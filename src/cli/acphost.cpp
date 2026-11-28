@@ -1749,9 +1749,17 @@ void AcpHost::sessionTurn(const PairedDevice &device, const QString &session, co
     if (request.method == "DELETE") {
         // The device stops the turn (its questions too, as a client's cancel answers them).
         if (it->state == HostTurn::State::Running && s && !s->closed) {
-            deliver(s, QJsonObject{{u"jsonrpc"_s, u"2.0"_s},
-                                   {u"method"_s, u"session/cancel"_s},
-                                   {u"params"_s, QJsonObject{{u"sessionId"_s, session}}}});
+            const QJsonObject cancel{{u"jsonrpc"_s, u"2.0"_s},
+                                     {u"method"_s, u"session/cancel"_s},
+                                     {u"params"_s, QJsonObject{{u"sessionId"_s, session}}}};
+            // (Behind the messages that wait — a thread's prompt waits for its checkpoint, which git
+            // takes slowly on Windows —: a stop that overtook its prompt would stop nothing.)
+            if (s->holding || !s->held.isEmpty()) {
+                s->held.append({cancel, 0});
+                flushHeld(s);
+            } else {
+                deliver(s, cancel);
+            }
             for (qsizetype i = s->asked.size() - 1; i >= 0; --i) {
                 if (s->asked.at(i).session == session)
                     answerQuestion(s, i, QJsonObject{{u"outcome"_s, u"cancelled"_s}});

@@ -2309,6 +2309,38 @@ private Q_SLOTS:
         QVERIFY(!agentRead(u"session/new"_s).last().value(u"params"_s).toObject().contains(u"_meta"_s));
     }
 
+    void cancelWhileCheckpointing()
+    {
+        // A thread's turn stopped by the device while the checkpoint before it is still being taken
+        // (git is slow: Windows) — the stop must not overtake the prompt it stops: the turn ends.
+#ifdef Q_OS_WIN
+        QSKIP("the slow git is a shell script");
+#else
+        const QString repo = m_tmp.filePath(u"Wolny żółw"_s);
+        QVERIFY(gitRepo(repo));
+        const QString slowGit = m_tmp.filePath(u"wolny-git"_s);
+        writeFile(slowGit, "#!/bin/sh\ncase \"$*\" in *write-tree*) sleep 2;; esac\nexec git \"$@\"\n");
+        QFile(slowGit).setPermissions(QFile::permissions(slowGit) | QFileDevice::ExeOwner);
+        const QString file = m_tmp.filePath(u"projekty-wolne.json"_s);
+        writeFile(file, acp::hostProjectsJson({{u"wolny"_s, u"Wolny żółw"_s, repo, QString()}}));
+        AcpHostOptions o = projectOptions(file);
+        o.gitProgram = slowGit;
+        startHost(*m_ctx, o);
+        const auto [token, device] = pairDevice();
+        std::unique_ptr<Talk> t = talk(token);
+        const acp::CodeSession code{u"wolny"_s, QString(), QString()};
+        QVERIFY(t->client->prompt(u"AI/Wolno.md"_s, codeTurn(u"czekaj"_s, code)));
+        QTRY_VERIFY_WITH_TIMEOUT(!t->client->sessionId(u"AI/Wolno.md"_s).isEmpty(), kTimeoutMs);
+        const QString session = t->client->sessionId(u"AI/Wolno.md"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(m_host->turn(device, session), kTimeoutMs);
+        QCOMPARE(m_host->turn(device, session)->state, HostTurn::State::Running);
+        QVERIFY(m_host->turn(device, session)->checkpoint.isEmpty()); // (still being taken)
+        acp::cancelRemoteTurn(m_transport.get(), QUrl(m_base), token, session);
+        QTRY_COMPARE_WITH_TIMEOUT(m_host->turn(device, session)->state, HostTurn::State::Done, kTimeoutMs);
+        QCOMPARE(m_host->turn(device, session)->stopReason, u"cancelled"_s);
+#endif
+    }
+
     void codeGit()
     {
         // A device's thread commits, pushes, opens a pull request (a fake gh) and reverts its turn
