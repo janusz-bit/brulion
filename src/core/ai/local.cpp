@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -824,13 +825,8 @@ namespace {
 /// `text` as a regular expression matching it (the letters that mean something there escaped).
 QString regexLiteral(const QString &text)
 {
-    QString out;
-    for (const QChar c : text) {
-        if (QStringView(u".^$|()*+?[]{}\\").contains(c))
-            out += u'\\';
-        out += c;
-    }
-    return out;
+    static const QRegularExpression meaningful(uR"(([.^$|()*+?\[\]{}\\]))"_s);
+    return QString(text).replace(meaningful, uR"(\\1)"_s);
 }
 
 } // namespace

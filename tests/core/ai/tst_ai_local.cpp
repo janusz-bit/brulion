@@ -1598,6 +1598,16 @@ private Q_SLOTS:
         QCOMPARE(bound->rules, u"root ::= \"[CALL|a.b]\" \"x\" <[7]>\n"_s);
         QCOMPARE(bound->triggerPatterns, QStringList{uR"([\s\S]*?(\[CALL\|a\.b\])[\s\S]*)"_s});
         QVERIFY(bound->triggerTokens.isEmpty());
+        // Token 0 is a token like any other (a vocabulary's first).
+        ai::local::Grammar first;
+        first.rules = u"root ::= <[@0]>\n"_s;
+        first.tags = {Piece{u"<call>"_s, true, {}}};
+        first.triggers = {0};
+        const std::optional<ai::local::BoundGrammar> zero = ai::local::bindGrammar(first, {{u"<call>"_s, 0}});
+        QVERIFY(zero);
+        QCOMPARE(zero->rules, u"root ::= <[0]>\n"_s);
+        QCOMPARE(zero->triggerTokens, QList<int>{0});
+        QVERIFY(zero->triggerPatterns.isEmpty());
         // No grammar: nothing to bind.
         const std::optional<ai::local::BoundGrammar> none = ai::local::bindGrammar(ai::local::Grammar(), {});
         QVERIFY(none && none->rules.isEmpty() && none->triggerTokens.isEmpty() && none->triggerPatterns.isEmpty());
