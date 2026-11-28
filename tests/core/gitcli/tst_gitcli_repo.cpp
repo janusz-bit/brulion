@@ -247,6 +247,7 @@ private Q_SLOTS:
     void singleLines();
     void hunkOfARangeReverted();
     void hunkOfARangeStaged();
+    void hunkOfAnAddedOrDeletedFile();
     void commitChosenFiles();
     void commitStagedOnly();
     void commitOnNewBranch();
@@ -2013,6 +2014,45 @@ void TestGitCliRepo::hunkOfARangeStaged()
     QVERIFY(!await<Outcome>([&](auto done) {
         client.stageHunkOf(repo.root, u"plik ż.txt"_s, u"-x"_s, QString(), 3, 3, done);
     }).ok);
+}
+
+// Another source's added file: its hunk reverted takes the file away; a deleted one's brings it
+// back; an added file of a turn staged puts it into the index.
+void TestGitCliRepo::hunkOfAnAddedOrDeletedFile()
+{
+    Repo repo;
+    repo.write(u"stary.txt"_s, "a\nb\n");
+    repo.commitAll(u"a"_s);
+    repo.write(u"nowy ż.txt"_s, "x\ny\n");
+    QVERIFY(QFile::remove(repo.path(u"stary.txt"_s)));
+    repo.commitAll(u"b"_s);
+    Client client;
+    Outcome o = await<Outcome>([&](auto done) {
+        client.revertHunk(repo.root, u"nowy ż.txt"_s, u"HEAD~1"_s, u"HEAD"_s, 1, 2, done);
+    });
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QVERIFY(!QFileInfo::exists(repo.path(u"nowy ż.txt"_s)));
+    // (A deleted file has no new lines: its hunk is found by line 1 of the old side… as git counts it.)
+    o = await<Outcome>([&](auto done) {
+        client.revertHunk(repo.root, u"stary.txt"_s, u"HEAD~1"_s, u"HEAD"_s, 1, 1, done);
+    });
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QCOMPARE(repo.read(u"stary.txt"_s), QByteArray("a\nb\n"));
+    // A turn's new file staged.
+    QVERIFY(await<Outcome>([&](auto done) { client.checkpoint(repo.root, u"t0"_s, done); }).ok);
+    repo.write(u"z tury.txt"_s, "1\n2\n");
+    o = await<Outcome>([&](auto done) {
+        client.stageHunkOf(repo.root, u"z tury.txt"_s, Client::checkpointRef(u"t0"_s), QString(), 1, 2, done);
+    });
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QCOMPARE(repo.run({u"show"_s, u":z tury.txt"_s}), QByteArray("1\n2\n"));
+    // And one reverted: gone (to the trash).
+    repo.write(u"druga z tury.txt"_s, "3\n");
+    o = await<Outcome>([&](auto done) {
+        client.revertHunk(repo.root, u"druga z tury.txt"_s, Client::checkpointRef(u"t0"_s), QString(), 1, 1, done);
+    });
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QVERIFY(!QFileInfo::exists(repo.path(u"druga z tury.txt"_s)));
 }
 
 void TestGitCliRepo::hunks()

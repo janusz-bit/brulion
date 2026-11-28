@@ -288,15 +288,17 @@ Item {
     function onHunk(action: string, first: int, last: int): void {
         panel.discardLines = false
         if (action === "stage" && !panel.uncommitted) {
-            // (Another source's hunk: into the index where its lines are as the source's base has them.)
-            repo.stageHunkOf(panel.selectedPath, repo.comparisonBase, repo.compareTarget, first, last)
+            // (Another source's hunk: into the index where its lines are as the source's base has them;
+            // a deleted file's has no lines of its own — git counts it at line 1.)
+            repo.stageHunkOf(panel.selectedPath, repo.comparisonBase, repo.compareTarget, Math.max(1, first),
+                             Math.max(1, last))
         } else if (action === "stage") {
             repo.stageHunk(panel.selectedPath, first, last)
         } else if (action === "unstage") {
             repo.unstageHunk(panel.selectedPath, first, last)
         } else if (action === "revert") {
-            panel.discardFirst = first
-            panel.discardLast = last
+            panel.discardFirst = Math.max(1, first)
+            panel.discardLast = Math.max(1, last)
             hunkRevertDialog.open()
         } else {
             panel.discardFirst = first
@@ -1077,8 +1079,9 @@ Item {
                             canStageLines: diffView.hunks && panel.selectedUnstaged && !panel.selectedStaged
                             canDiscardLines: diffView.hunks && panel.selectedUnstaged && !panel.selectedStaged
                             // (Another source's hunk of a changed file: taken out of the files alone.)
-                            canRevert: !panel.uncommitted && repo.compareLoaded && panel.selectedStatus === "modified"
-                                       && !panel.selectedBinary
+                            canRevert: !panel.uncommitted && repo.compareLoaded && !panel.selectedBinary
+                                       && (panel.selectedStatus === "modified" || panel.selectedStatus === "added"
+                                           || panel.selectedStatus === "deleted")
                             onHunkRequested: (action, first, last) => panel.onHunk(action, first, last)
                             onLinesRequested: (action, from, to) => panel.onLines(action, from, to)
                             onCommented: (text) => panel.addToChat(text)

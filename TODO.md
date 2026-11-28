@@ -12,7 +12,7 @@ done in the repository simply disappears from the list.
   run on Windows too: the ConPTY terminal, git, gh). Missing: Code mode tried by hand on Windows and on
   macOS at all; t3.json read again when it changes, on Windows (CI's runner saw no change of it:
   tst_shell_codeprojects configInProject skips it there); a terminal on Windows before 10 1809;
-  hunks of another source's added or deleted file (docs/CODE-GIT.md "Not done (yet)"); for a thread of another computer's project (continued from
+  for a thread of another computer's project (continued from
   the phone through `acp serve --projects`): the terminal from the phone, a thread the app of the second of two computers with a project of
   the same id started there (its page names the id it has there, which is the first computer's here); T3 Code's in-app browser for `previewUrl` (the
   system's opens it),

@@ -375,7 +375,10 @@ compareTarget, first, last)` → `gitcli::Client::revertHunk()`, that hunk of `g
 taken out of the work tree alone with `git apply -R` (the index untouched; refused, nothing written,
 when its lines changed since) and `gitHunkStage` too (`CodeGit.stageHunkOf()` → `gitcli::Client::stageHunkOf()`:
 that hunk into the index with `git apply --cached`, refused where the index's lines are not as the
-source's base has them — a commit's own change is in the index already)), "N unchanged lines" rows that show the whole file, changed words marked,
+source's base has them — a commit's own change is in the index already); an added or deleted file's
+one hunk too — reverted it goes or comes back —, and a turn's new file git does not track yet,
+which no diff against the work tree shows, is staged whole (`git add`) or reverted whole (to the
+trash)), "N unchanged lines" rows that show the whole file, changed words marked,
 line numbers; long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
 whitespace changes (`gitDiffIdentical` when nothing else changed). **Find** (Ctrl+F while the diff
 has focus, or the options' "Find in the diff"): `gitDiffFindBar` (`gitDiffFind`,
@@ -490,8 +493,7 @@ no "Write with AI" for it); every path is checked on both sides (`isSafeRelative
 
 ## Not done (yet)
 
-* Hunks of untracked, conflicted or binary files; those of another source's added or deleted file
-  reverted or staged; single lines of a file that has staged changes (their numbers would be the
+* Hunks of untracked (Uncommitted), conflicted or binary files; single lines of a file that has staged changes (their numbers would be the
   index's: offered while nothing of it is staged).
 * Editing the message of a merge.
 * Watching the whole working tree for changes git does not see (the panel relies on

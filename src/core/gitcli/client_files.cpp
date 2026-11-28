@@ -341,12 +341,33 @@ void Client::applyRangeHunk(const QString &folder, const QString &path, const QS
     if (!target.isEmpty())
         range << target;
     const bool stage = action == HunkAction::Stage;
-    applyPart(folder, path, action, [first, last, stage](const FilePatch &patch) -> PatchPart {
-        const QList<int> hunks = hunksTouching(patch, first, last, true);
-        const int n = int(hunks.size());
-        return {hunks.isEmpty() ? QByteArray() : patchOf(patch, hunks, !stage),
-                stage ? GitMessages::tr("Staged %n hunk(s)", "", n) : GitMessages::tr("Reverted %n hunk(s)", "", n)};
-    }, std::move(done), range);
+    const auto apply = [this, folder, path, range, first, last, stage, action](std::function<void(const Outcome &)> finished) {
+        applyPart(folder, path, action, [first, last, stage](const FilePatch &patch) -> PatchPart {
+            const QList<int> hunks = hunksTouching(patch, first, last, true);
+            const int n = int(hunks.size());
+            return {hunks.isEmpty() ? QByteArray() : patchOf(patch, hunks, !stage),
+                    stage ? GitMessages::tr("Staged %n hunk(s)", "", n) : GitMessages::tr("Reverted %n hunk(s)", "", n)};
+        }, std::move(finished), range);
+    };
+    if (!target.isEmpty()) {
+        apply(std::move(done));
+        return;
+    }
+    // Against the work tree a file git does not track yet is in no diff: a turn's new file — staged
+    // whole (`git add`), or reverted whole (discard(): to the trash).
+    RunOptions ro;
+    ro.readOnly = true;
+    git(folder, {u"ls-files"_s, u"--error-unmatch"_s, u"--"_s, u":(literal)"_s + path}, ro,
+        [this, folder, path, stage, apply, done = std::move(done)](const RunResult &tracked) mutable {
+            if (tracked.ok() || !isSafeRelativePath(path) || !QFileInfo(inTree(folder, path)).isFile()) {
+                apply(std::move(done));
+                return;
+            }
+            if (stage)
+                this->stage(folder, {path}, std::move(done));
+            else
+                discard(folder, path, QString(), std::move(done));
+        });
 }
 
 void Client::applyLines(const QString &folder, const QString &path, HunkAction action, int oldFirst, int oldLast,
