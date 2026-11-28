@@ -318,7 +318,7 @@ void Engine::searchCommand(const QString &pattern, bool forward, int count)
         m.kind = MotionKind::Exclusive;
         m.valid = true;
         const Range range = rangeOf(m, cur, m_cmdPending.op, false);
-        setMark(u'`', cur);
+        recordJump(cur);
         applyOperator(m_cmdPending.op, range, m_cmdPending.reg, 1, false);
         Command recorded = m_cmdPending;
         recorded.keys = u"n"_s; // the repeat goes to the next match
@@ -332,7 +332,7 @@ void Engine::searchCommand(const QString &pattern, bool forward, int count)
         }
         return;
     }
-    setMark(u'`', cur);
+    recordJump(cur);
     moveTo(p);
 }
 
@@ -473,7 +473,7 @@ void Engine::runExCommand(const QString &input)
             return;
         }
         // :N — that line.
-        setMark(u'`', m_buffer->cursor());
+        recordJump(m_buffer->cursor());
         moveTo(firstNonBlank(std::clamp(last, 0, lastLine())));
         return;
     }
@@ -649,7 +649,7 @@ void Engine::globalCommand(int first, int last, bool given, bool invert, const Q
     const QString command = parsed->rest.trimmed();
     if (command.isEmpty()) {
         // :g/text/ prints the lines: the caret goes to the last one.
-        setMark(u'`', m_buffer->cursor());
+        recordJump(m_buffer->cursor());
         moveTo(firstNonBlank(lastMatch));
         return;
     }

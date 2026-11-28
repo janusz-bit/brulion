@@ -2882,7 +2882,7 @@ selection), source mode's (`handleVimSourceKey`; a text selected with the mouse 
 becomes the visual selection). In insert mode Vim takes only Esc and Ctrl+[ — every other key is
 the editor's as without Vim (Enter splits the block, the completion popups, Tab indents). In the
 command modes (normal, visual, replace) it takes every key that types a character and the keys Vim
-has (Esc, Enter, Backspace, Delete, the arrows, Home, End, PgUp, PgDn, Ctrl+R, Ctrl+D, Ctrl+U, Ctrl+A, Ctrl+X); of
+has (Esc, Enter, Backspace, Delete, the arrows, Home, End, PgUp, PgDn, Ctrl+R, Ctrl+D, Ctrl+U, Ctrl+A, Ctrl+X, Ctrl+O, Ctrl+I); of
 the rest only the editor's shortcuts go on (`vimPasses`: Ctrl, Alt or Meta with anything, Tab /
 Shift+Tab, F-keys, Shift+arrows), nothing that would type. The TextEdit is read-only in the command
 modes (`InlineEditor.vimCommands`; no input method composes into it) with a block caret over the
@@ -2970,6 +2970,7 @@ in the tab's history, at its start closes the tab when there are others, else go
 | `f` `F` `t` `T` + a character, `;` `,` | in the line |
 | `/` `?` `n` `N` `*` `#` (`g*` `g#`) | search: Vim's patterns (below), smart case (a capital letter: exact case), wraps around; `*` `#` a whole word (`\<word\>`, the `"/` register) |
 | Ctrl+D / Ctrl+U, PgDn / PgUp | half a screen / a screen |
+| Ctrl+O / Ctrl+I (counts) | the jump list: back to the places jumps left, forward again (below) |
 | `m` + `a`–`z`; `` ` `` `'` + mark, `` `` `` `''` `` `. `` `` `^ `` `'<` `'>` | marks (a block's mark follows the block) |
 | `d` `c` `y` `>` `<` `g~` `gu` `gU` + motion or text object; doubled (`dd` `cc` `yy` `>>` `<<` `g~~` `guu` `gUU`) for lines | operators (counts before and after) |
 | `iw` `aw` `iW` `aW` `ip` `ap` `i"` `a"` `i'` `a'` `` i` `` `` a` `` `i(` `a(` `ib` `ab` `i[` `a[` `i{` `a{` `iB` `aB` `i<` `a<` | text objects (also in visual mode) |
@@ -3068,15 +3069,25 @@ current line without one) as Vim does, line numbers counted once; keys are writt
 mappings (`<Esc>` `<CR>` `<C-a>`: typed as those letters in the command line), an unfinished command
 or insert ends as Esc would end it, a failing line does not stop the next ones.
 
+**The jump list.** Ctrl+O goes back to where the last jumps started, Ctrl+I forward again (counts:
+`3<C-o>`), as Vim keeps them: a jump — `G` `gg` `:N`, the searches (`/` `?` `n` `N` `*` `#`), `%`,
+`(` `)` `{` `}`, `H` `M` `L`, a mark's `` ` `` `'`, `:g` without a command — records the place it
+left; a line is in the list once (its newest place), at most 100 places; Ctrl+O from the newest
+place records the caret's first, so that Ctrl+I comes back to it. The places are anchors, as the
+marks are: a block's place follows the block when blocks above it go, and the list starts afresh
+with the marks (another page, the page's source mode); going between pages is the app's Back.
+
 **Clashes with the app's keys.** The app's shortcuts keep working in normal mode where Vim has
-nothing on them (Ctrl+K, Ctrl+O, Ctrl+F, Ctrl+E, Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, Ctrl+A, Tab,
-Alt+↑ …). Vim's in the command modes: Ctrl+R (redo; also over a custom shortcut given Ctrl+R —
-it works in insert mode and elsewhere), Ctrl+D / Ctrl+U, Ctrl+A / Ctrl+X (numbers: the editor's select all
-and cut give way in the command modes, not in insert and replace mode), Ctrl+[ (Esc), and Ctrl+W, Ctrl+U,
-Ctrl+H in the command line. Esc in normal mode with nothing to cancel does not select the block (`V` does): it
-goes on to the view — focus mode ends. Ctrl+V (block visual mode), Ctrl+O, Ctrl+I (the jump list),
-Ctrl+F, Ctrl+E, Ctrl+N, Ctrl+P keep the app's meaning, not Vim's. Not there: block visual mode and
-the jump list — TODO.md has them.
+nothing on them (Ctrl+K, Ctrl+F, Ctrl+E, Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, Ctrl+A, Tab, Alt+↑ …).
+Vim's in the command modes (`vim::Engine::ownsControl()`, the one rule `VimSession.ownsShortcut()`
+gives the window's and the editor's shortcuts): Ctrl+R (redo; also over a custom shortcut given
+Ctrl+R — it works in insert mode and elsewhere), Ctrl+D / Ctrl+U, Ctrl+A / Ctrl+X (numbers: the
+editor's select all and cut give way in the command modes, not in insert and replace mode), Ctrl+[
+(Esc), in normal mode Ctrl+O / Ctrl+I (the jump list: the quick switcher's Ctrl+O and italic's
+Ctrl+I give way there, Tab stays the editor's indent), and Ctrl+W, Ctrl+U, Ctrl+H in the command
+line. Esc in normal mode with nothing to cancel does not select the block (`V` does): it goes on to
+the view — focus mode ends. Ctrl+V (block visual mode), Ctrl+F, Ctrl+E, Ctrl+N, Ctrl+P keep the
+app's meaning, not Vim's. Not there: block visual mode — TODO.md has it.
 
 Tests: `tst_vim` (the engine on a TextBuffer: 650+ key sequences with Polish text, counts, undo
 grouping, the dot repeat, registers and the clipboard, the command line, numbers, sentences, H M L,

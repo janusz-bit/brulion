@@ -166,11 +166,12 @@ Znasz Vima? Włącz *Ustawienia → Edytor → Klawisze Vima* (ten sam przełąc
 | `qa` … `q`, `@a`, `@@`, `@:` | nagraj makro, odtwórz je |
 | `:g/tekst/pol`, `:v/tekst/pol`, `:normal klawisze` | polecenie na pasujących wierszach (albo niepasujących), klawisze wpisane w wierszach |
 | `ma`, `` `a ``, `'a` | znaczniki |
+| Ctrl+O, Ctrl+I | z powrotem tam, skąd był skok, i znów naprzód |
 | `za` `zo` `zc` `zR` `zM` | zwijanie i rozwijanie bloków |
 
 Polskie litery: polecenie to znak, który daje klawisz. Na polskiej klawiaturze programisty wszystko jest tam, gdzie ma to Vim, a ą, ę, ż… są tylko tym, czego polecenia szukają: `fą` skacze do następnego „ą”, `rż` zamienia literę na „ż”.
 
-Gdzie Vim spotyka się z Brulionem: Ctrl+R to ponów, a Ctrl+A / Ctrl+X zmieniają liczby (zaznacz wszystko i wytnij działają w trybie wstawiania); Esc w trybie normalnym nie zaznacza bloku (robi to `V`) — wychodzi z trybu skupienia; Ctrl+V, Ctrl+F, Ctrl+E, Ctrl+O, Tab i pozostałe skróty aplikacji działają tak jak bez Vima. Jeszcze ich nie ma: zaznaczenia blokowego Ctrl+V i listy skoków (Ctrl+O / Ctrl+I).
+Gdzie Vim spotyka się z Brulionem: Ctrl+R to ponów, a Ctrl+A / Ctrl+X zmieniają liczby (zaznacz wszystko i wytnij działają w trybie wstawiania); Esc w trybie normalnym nie zaznacza bloku (robi to `V`) — wychodzi z trybu skupienia; w trybie normalnym Ctrl+O i Ctrl+I cofają się i idą naprzód po miejscach, z których zaczynały się skoki (`G`, wyszukiwanie, znacznik) — w trybie wstawiania Ctrl+O przechodzi do strony; Ctrl+V, Ctrl+F, Ctrl+E, Tab i pozostałe skróty aplikacji działają tak jak bez Vima. Jeszcze go nie ma: zaznaczenia blokowego Ctrl+V.
 
 ## Rysunki
 W edytorze rysunku (gdy nie piszesz tekstu). Więcej: [[Rysunki|Rysunki]].

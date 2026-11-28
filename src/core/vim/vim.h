@@ -286,10 +286,15 @@ public:
     Buffer *buffer() const { return m_buffer; }
 
     /// The editor's key: true when the engine took it (the editor must not act on it). In insert
-    /// mode only Esc / Ctrl+[ are taken; in the other modes every key that types a character, and
-    /// the special keys Vim has (Esc, Enter, Backspace, Delete, the arrows, Home, End, Ctrl+R,
-    /// Ctrl+D, Ctrl+U); other keys with Ctrl, Alt or Meta are left to the editor's shortcuts.
+    /// mode only Esc / Ctrl+[ are taken; in the other modes every key that types a character, the
+    /// special keys Vim has (Esc, Enter, Backspace, Delete, the arrows, Home, End) and the Ctrl
+    /// keys of ownsControl(); other keys with Ctrl, Alt or Meta are left to the editor's shortcuts.
     bool feed(const Key &key);
+    /// Whether Ctrl + `letter` (A–Z, '[') is Vim's now — the editor's and the window's shortcuts
+    /// give way to it: in the command modes Ctrl+R (redo), Ctrl+D / Ctrl+U, Ctrl+[ (Esc), Ctrl+A /
+    /// Ctrl+X (not in replace mode: the editor's select all and cut there), in normal mode Ctrl+O /
+    /// Ctrl+I (the jump list), in the command line also Ctrl+W and Ctrl+H; none in insert mode.
+    bool ownsControl(QChar letter) const;
 
     Mode mode() const { return m_mode; }
     /// The keys of a command being typed ("2d", "\"a", "f") — Vim's showcmd.
@@ -401,7 +406,12 @@ private:
     void recordChange(const Command &cmd, bool insertsText);
     void setMark(QChar name, Position p);
     bool markPosition(QChar name, Position &p);
-    void jumpMarkHere();
+    /// A jump leaves `from`: the `` mark and the jump list (one place a line, its newest; at most
+    /// JumpListSize), as Vim's setpcmark().
+    void recordJump(Position from);
+    /// Ctrl+O (count < 0) / Ctrl+I (count > 0): the place `count` older / newer in the jump list;
+    /// false when there is none (Ctrl+O from the newest place records the caret's first).
+    bool jumpInList(int count);
 
     // The command line (excommand.cpp).
     void runCommandLine(QChar type, const QString &text);
@@ -486,6 +496,9 @@ private:
     int m_historyIndex = -1;
     // Marks.
     QHash<QChar, QVariant> m_marks;
+    static constexpr int JumpListSize = 100;
+    QList<QVariant> m_jumps; ///< the jump list's places (anchors), oldest first
+    int m_jumpIndex = 0;     ///< where Ctrl+O / Ctrl+I stand in it (its size: past the newest)
     Message m_message = Message::None;
     QString m_messageArg;
     int m_messageCount = 0;

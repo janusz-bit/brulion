@@ -89,6 +89,7 @@ private Q_SLOTS:
     void substituteMessages();
     void invalidPatterns_data();
     void globalMessages();
+    void jumpListLimits();
     void invalidPatterns();
     void marks();
     void searchWraps();
@@ -219,6 +220,35 @@ void TestVim::keys_data()
     QTest::newRow("* \"/") << u"|foo bar"_s << u"*\"/P"_s << u"\\<foo\\|>foo bar"_s;
     QTest::newRow("* decomposed letters") << u"|z\u0307uk zu z\u0307uk"_s << u"*"_s << u"z\u0307uk zu |z\u0307uk"_s;
     QTest::newRow("Ctrl+D") << u"|1\n2\n3\n4\n5\n6"_s << u"<C-d>"_s << u"1\n2\n3\n4\n5\n|6"_s;
+    // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).
+    QTest::newRow("Ctrl+O after G") << u"a|b\nc\nd"_s << u"G<C-o>"_s << u"a|b\nc\nd"_s;
+    QTest::newRow("Ctrl+O Ctrl+I") << u"|a\nb\nc"_s << u"G<C-o><C-i>"_s << u"a\nb\n|c"_s;
+    QTest::newRow("Ctrl+O to the jump before") << u"|a\nb\nc\nd\ne"_s << u"Ggg<C-o>"_s << u"a\nb\nc\nd\n|e"_s;
+    QTest::newRow("Ctrl+O past the oldest") << u"|a\nb\nc\nd\ne"_s << u"Ggg<C-o><C-o>"_s << u"a\nb\nc\nd\n|e"_s;
+    QTest::newRow("Ctrl+I back to the newest") << u"|a\nb\nc\nd\ne"_s << u"Ggg<C-o><C-i>"_s << u"|a\nb\nc\nd\ne"_s;
+    QTest::newRow("Ctrl+I past the newest") << u"|a\nb"_s << u"G<C-o><C-i><C-i>"_s << u"a\n|b"_s;
+    QTest::newRow("Ctrl+I with no jump") << u"|a\nb"_s << u"<C-i>"_s << u"|a\nb"_s;
+    QTest::newRow("Ctrl+O with no jump") << u"a\n|b"_s << u"<C-o>"_s << u"a\n|b"_s;
+    QTest::newRow("2 Ctrl+O over :N") << u"|a\nb\nc\nd"_s << u":2<CR>:3<CR>:4<CR>2<C-o>"_s << u"a\n|b\nc\nd"_s;
+    QTest::newRow("Ctrl+O after /") << u"|a\nb\nc\nd"_s << u"/d<CR><C-o>"_s << u"|a\nb\nc\nd"_s;
+    QTest::newRow("Ctrl+O after n") << u"|x\ny\nx\ny\nx"_s << u"/x<CR>n<C-o>"_s << u"x\ny\n|x\ny\nx"_s;
+    QTest::newRow("Ctrl+O one line once") << u"a\nbb\n|cc\nd\ne"_s << u"lGggjj<C-o>"_s << u"a\nbb\ncc\nd\n|e"_s;
+    QTest::newRow("Ctrl+O after a jump from an old place")
+            << u"|a\nb\nc\nd\ne"_s << u"ggG<C-o>3G<C-o><C-o>"_s << u"a\nb\nc\nd\n|e"_s;
+    QTest::newRow("Ctrl+O after %") << u"|(a\nb)"_s << u"%<C-o>"_s << u"|(a\nb)"_s;
+    QTest::newRow("Ctrl+O after a mark") << u"|a\nb\nc"_s << u"Gmagg'a<C-o>"_s << u"|a\nb\nc"_s;
+    QTest::newRow("Ctrl+O after }") << u"|a\n\nb"_s << u"}<C-o>"_s << u"|a\n\nb"_s;
+    QTest::newRow("Ctrl+O follows an edit above") << u"a\n|b\nc"_s << u"Gggdd<C-o>"_s << u"b\n|c"_s;
+    QTest::newRow("j is no jump") << u"|a\nb\nc"_s << u"jj<C-o>"_s << u"a\nb\n|c"_s;
+    QTest::newRow("d Ctrl+O is nothing") << u"|a\nb"_s << u"Gd<C-o>"_s << u"a\n|b"_s;
+    QTest::newRow("a failing Ctrl+O stops :normal") << u"|ab"_s << u":normal <lt>C-o>x<CR>"_s << u"|ab"_s;
+    QTest::newRow("Ctrl+O goes on in :normal") << u"|ab\ncd"_s << u":normal G<lt>C-o>x<CR>"_s << u"|b\ncd"_s;
+    QTest::newRow("Ctrl+O after a deleted line") << u"|a\nb\nc\nd"_s << u":2<CR>:4<CR>:2<CR>dd<C-o>"_s << u"a\nc\n|d"_s;
+    QTest::newRow("Ctrl+O drops the oldest place's deleted line")
+            << u"|a\nb\nc\nd"_s << u"Gggdd<C-o><C-o>"_s << u"b\nc\n|d"_s;
+    QTest::newRow("Ctrl+O after :g without a command") << u"|a\nx\nb"_s << u":g/x/<CR><C-o>"_s << u"|a\nx\nb"_s;
+    QTest::newRow("Ctrl+O skips a deleted line")
+            << u"|a\nb\nc\nd"_s << u":2<CR>:4<CR>:2<CR>dd<C-o><C-o>"_s << u"|a\nc\nd"_s;
 
     // Deleting.
     QTest::newRow("dw") << u"|Zażółć gęślą jaźń"_s << u"dw"_s << u"|gęślą jaźń"_s;
@@ -957,6 +987,27 @@ void TestVim::invalidPatterns()
     QCOMPARE(dump(f.buffer), u"|a(b\nc"_s);
 }
 
+void TestVim::jumpListLimits()
+{
+    // At most 100 places: of 104 jumps the four oldest are gone.
+    QStringList lines;
+    for (int i = 1; i <= 105; ++i)
+        lines.append(QString::number(i));
+    Fixture f(u"|"_s + lines.join(u'\n'));
+    for (int i = 2; i <= 105; ++i)
+        f.run(u":%1<CR>"_s.arg(i));
+    f.run(u"104<C-o>"_s);
+    QCOMPARE(f.buffer.cursor().line, 104); // (no such place)
+    f.run(u"99<C-o>"_s);
+    QCOMPARE(f.buffer.cursor().line, 5);
+    // Another buffer starts its own list, as its marks.
+    TextBuffer other;
+    load(other, u"|x\ny"_s);
+    f.engine.setBuffer(&other);
+    f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s});
+    QCOMPARE(other.cursor().line, 0);
+}
+
 void TestVim::globalMessages()
 {
     Fixture f(u"|a\nb"_s);
@@ -1031,7 +1082,7 @@ void TestVim::keysLeftToTheEditor()
     QVERIFY(!f.engine.feed(Key::special(Qt::Key_Return, Qt::ControlModifier)));
     QVERIFY(!f.engine.feed(Key::special(Qt::Key_F2)));
     QVERIFY(!f.engine.feed(Key{Qt::Key_E, Qt::ControlModifier, u"\x05"_s}));
-    QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s})); // the jump list is not there
+    QVERIFY(!f.engine.feed(Key{Qt::Key_W, Qt::ControlModifier, u"\x17"_s})); // (the command line's only)
     Key altX{Qt::Key_X, Qt::AltModifier, u"x"_s};
     QVERIFY(!f.engine.feed(altX));
     // Vim's own: Ctrl+R, Ctrl+D, Ctrl+U, Ctrl+[, Esc; typed characters always.
@@ -1040,6 +1091,8 @@ void TestVim::keysLeftToTheEditor()
     QVERIFY(f.engine.feed(Key{Qt::Key_A, Qt::ControlModifier, u"\x01"_s})); // a number: the editor's select all gives way
     QVERIFY(f.engine.feed(Key{Qt::Key_X, Qt::ControlModifier, u"\x18"_s}));
     QVERIFY(f.engine.feed(Key::special(Qt::Key_BracketLeft, Qt::ControlModifier)));
+    QVERIFY(f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s})); // the jump list (quick switcher's key)
+    QVERIFY(f.engine.feed(Key{Qt::Key_I, Qt::ControlModifier, u"\t"_s}));   // (italic's key)
     QVERIFY(f.engine.feed(Key::fromText(u"Q"_s))); // no command: taken all the same
     QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
     // Insert mode: only Esc.
@@ -1050,8 +1103,14 @@ void TestVim::keysLeftToTheEditor()
     QVERIFY(!f.engine.feed(Key::special(Qt::Key_R, Qt::ControlModifier)));
     QVERIFY(!f.engine.feed(Key{Qt::Key_A, Qt::ControlModifier, u"\x01"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_X, Qt::ControlModifier, u"\x18"_s}));
+    QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s}));
+    QVERIFY(!f.engine.feed(Key{Qt::Key_I, Qt::ControlModifier, u"\t"_s}));
     QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
     QCOMPARE(f.engine.mode(), Mode::Normal);
+    // Visual mode: Ctrl+O / Ctrl+I are the editor's (no jumps there).
+    QVERIFY(f.engine.feed(Key::fromText(u"v"_s)));
+    QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s}));
+    QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
     // Replace mode: Ctrl+A and Ctrl+X are the editor's too (select all, cut).
     QVERIFY(f.engine.feed(Key::fromText(u"R"_s)));
     QVERIFY(!f.engine.feed(Key{Qt::Key_A, Qt::ControlModifier, u"\x01"_s}));

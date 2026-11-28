@@ -103,6 +103,9 @@ public:
     /// The blocks shown as selected are Vim's own: a visual selection's band, or the caret on a
     /// table (which selects it) — not a selection to take over as visual line mode.
     Q_INVOKABLE bool ownsBlockSelection() const;
+    /// Whether a shortcut of the window or the editor (Ctrl + a letter or [) is Vim's now and
+    /// must yield to it (vim::Engine::ownsControl(): Ctrl+R, Ctrl+O / Ctrl+I in normal mode…).
+    Q_INVOKABLE bool ownsShortcut(int key, int modifiers) const;
 
     // Tests.
     vim::Engine *engine() { return m_engine.get(); }

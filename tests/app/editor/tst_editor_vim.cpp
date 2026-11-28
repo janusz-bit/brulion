@@ -89,6 +89,8 @@ private Q_SLOTS:
     void sourceModeUndo();
     void macrosOverBlocks();
     void globalOverBlocks();
+    void jumpListOverBlocks();
+    void shortcutsVimOwns();
     void viewLinesOverBlocks();
     void sourceModeMore();
     void normalModeKeyCost();
@@ -678,6 +680,48 @@ void TestEditorVim::macrosOverBlocks()
     QCOMPARE(h.text(), u"- a.\n- b.\n- c.\n- d.\n"_s);
     h.run(u"u"_s);
     QCOMPARE(h.text(), u"- a.\n- b\n- c\n- d\n"_s);
+}
+
+void TestEditorVim::jumpListOverBlocks()
+{
+    Editor e(u"- ala\n- kot\n- ola\n- pies\n"_s);
+    e.at(1, 2);
+    e.run(u"G<C-o>"_s);
+    QCOMPARE(e.caret(), u"1:2"_s);
+    e.run(u"<C-i>"_s);
+    QCOMPARE(e.caret(), u"3:0"_s);
+    // A block's place follows the block when a block above it goes.
+    e.run(u"gg/ola<CR>ggdd<C-o>"_s);
+    QCOMPARE(e.text(), u"- kot\n- ola\n- pies\n"_s);
+    QCOMPARE(e.caret(), u"1:0"_s);
+}
+
+void TestEditorVim::shortcutsVimOwns()
+{
+    Editor e(u"- ala\n- kot\n"_s);
+    e.at(0, 0);
+    const auto ctrl = int(Qt::ControlModifier);
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_O, ctrl)); // the jump list
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_I, ctrl));
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_R, ctrl)); // redo
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_BracketLeft, ctrl));
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_K, ctrl)); // the palette's
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, ctrl | int(Qt::ShiftModifier)));
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, 0));
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_W, ctrl));
+    e.run(u":"_s);
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_W, ctrl)); // a word back in the command line
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, ctrl));
+    e.run(u"<Esc>v"_s);
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, ctrl)); // (visual mode: no jumps)
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_A, ctrl));
+    e.run(u"<Esc>R"_s);
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_A, ctrl)); // the editor's select all
+    e.run(u"<Esc>i"_s);
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_R, ctrl)); // insert mode: none
+    e.run(u"<Esc>"_s);
+    e.vim.setEnabled(false);
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_R, ctrl));
 }
 
 void TestEditorVim::globalOverBlocks()

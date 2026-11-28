@@ -166,11 +166,12 @@ Used to Vim? Turn on *Settings → Editor → Vim keys* (the same switch is at t
 | `qa` … `q`, `@a`, `@@`, `@:` | record, play a macro |
 | `:g/text/cmd`, `:v/text/cmd`, `:normal keys` | a command on the lines that match (or do not), keys typed on lines |
 | `ma`, `` `a ``, `'a` | marks |
+| Ctrl+O, Ctrl+I | back to where a jump started, forward again |
 | `za` `zo` `zc` `zR` `zM` | fold and unfold blocks |
 
 Polish letters: a command is the character its key types. On the Polish programmer's keyboard everything is where Vim has it, and ą, ę, ż… are only what commands look for: `fą` jumps to the next “ą”, `rż` turns the letter into “ż”.
 
-Where Vim and Brulion meet: Ctrl+R is redo and Ctrl+A / Ctrl+X change numbers (select all and cut work in insert mode); Esc in normal mode does not select the block (`V` does) — it leaves focus mode; Ctrl+V, Ctrl+F, Ctrl+E, Ctrl+O, Tab and the app's other shortcuts keep working as they do without Vim. Not there yet: the block selection of Ctrl+V, the jump list (Ctrl+O / Ctrl+I).
+Where Vim and Brulion meet: Ctrl+R is redo and Ctrl+A / Ctrl+X change numbers (select all and cut work in insert mode); Esc in normal mode does not select the block (`V` does) — it leaves focus mode; in normal mode Ctrl+O and Ctrl+I go back and forward over the places you jumped from (`G`, a search, a mark) — Ctrl+O jumps to a page in insert mode; Ctrl+V, Ctrl+F, Ctrl+E, Tab and the app's other shortcuts keep working as they do without Vim. Not there yet: the block selection of Ctrl+V.
 
 ## Drawings
 In the drawing editor (when you aren't typing text). More: [[Drawings|Drawings]].

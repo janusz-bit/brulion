@@ -2251,18 +2251,10 @@ bool AtramentView::event(QEvent *e)
         auto *vim = qobject_cast<brulion::editor::VimSession *>(m_vimSession.data());
         auto *key = static_cast<QKeyEvent *>(e);
         const Qt::KeyboardModifiers mods = key->modifiers();
-        // BlockEditor.vimOwnsShortcut: Ctrl+R, Ctrl+D, Ctrl+U, Ctrl+A, Ctrl+X, Ctrl+[ in Vim's
-        // command modes, Ctrl+W and Ctrl+H in its command line.
-        if (vim && vim->enabled() && vim->commands() && editRow() >= 0 && (mods & Qt::ControlModifier)
-            && !(mods & (Qt::AltModifier | Qt::MetaModifier | Qt::ShiftModifier))) {
-            const int k = key->key();
-            const bool owned = (!vim->commandLine().isEmpty() && (k == Qt::Key_W || k == Qt::Key_H))
-                               || ((k == Qt::Key_A || k == Qt::Key_X) && vim->mode() != u"replace")
-                               || k == Qt::Key_R || k == Qt::Key_D || k == Qt::Key_U || k == Qt::Key_BracketLeft;
-            if (owned) {
-                e->accept();
-                return true;
-            }
+        // BlockEditor.vimOwnsShortcut: Vim's Ctrl keys in its command modes (Ctrl+R, Ctrl+O…).
+        if (vim && vim->commands() && editRow() >= 0 && vim->ownsShortcut(key->key(), int(mods))) {
+            e->accept();
+            return true;
         }
     }
 #endif

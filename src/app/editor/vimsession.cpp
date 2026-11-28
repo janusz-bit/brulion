@@ -322,6 +322,19 @@ void VimSession::startInsert()
     publish();
 }
 
+bool VimSession::ownsShortcut(int key, int modifiers) const
+{
+    const auto mods = Qt::KeyboardModifiers(modifiers);
+    if (!m_enabled || !(mods & Qt::ControlModifier)
+        || (mods & (Qt::AltModifier | Qt::MetaModifier | Qt::ShiftModifier)))
+        return false;
+    if (key == Qt::Key_BracketLeft)
+        return m_engine->ownsControl(u'[');
+    if (key < Qt::Key_A || key > Qt::Key_Z)
+        return false;
+    return m_engine->ownsControl(QChar(u'A' + (key - Qt::Key_A)));
+}
+
 bool VimSession::ownsBlockSelection() const
 {
     if (!m_enabled || m_engine->buffer() != &m_page)

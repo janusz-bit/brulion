@@ -325,6 +325,8 @@ void Engine::setBuffer(Buffer *buffer)
     reset();
     m_buffer = buffer;
     m_marks.clear();
+    m_jumps.clear();
+    m_jumpIndex = 0;
     m_hasLastVisual = false;
 }
 
@@ -532,9 +534,53 @@ bool Engine::markPosition(QChar name, Position &p)
     return p.line >= 0;
 }
 
-void Engine::jumpMarkHere()
+void Engine::recordJump(Position from)
 {
-    setMark(u'`', m_buffer->cursor());
+    setMark(u'`', from);
+    for (int i = int(m_jumps.size()) - 1; i >= 0; --i) {
+        if (m_buffer->anchorPosition(m_jumps.at(i)).line == from.line)
+            m_jumps.removeAt(i);
+    }
+    m_jumps.append(m_buffer->anchor(from));
+    if (m_jumps.size() > JumpListSize)
+        m_jumps.removeFirst();
+    m_jumpIndex = int(m_jumps.size());
+}
+
+bool Engine::jumpInList(int count)
+{
+    // Places whose line went (a deleted block) are no more, as Vim drops their marks.
+    for (int i = int(m_jumps.size()) - 1; i >= 0; --i) {
+        if (m_buffer->anchorPosition(m_jumps.at(i)).line < 0) {
+            m_jumps.removeAt(i);
+            if (i < m_jumpIndex)
+                --m_jumpIndex;
+        }
+    }
+    if (m_jumpIndex + count < 0 || m_jumpIndex + count >= m_jumps.size())
+        return false;
+    if (m_jumpIndex == m_jumps.size()) {
+        recordJump(m_buffer->cursor());
+        --m_jumpIndex; // (the place just recorded)
+        if (m_jumpIndex + count < 0)
+            return false;
+    }
+    m_jumpIndex += count;
+    moveTo(clampNormal(m_buffer->anchorPosition(m_jumps.at(m_jumpIndex))));
+    return true;
+}
+
+bool Engine::ownsControl(QChar letter) const
+{
+    if (m_mode == Mode::Insert)
+        return false;
+    if (QStringView(u"RDU[").contains(letter))
+        return true;
+    if (QStringView(u"AX").contains(letter))
+        return m_mode != Mode::Replace;
+    if (QStringView(u"OI").contains(letter))
+        return m_mode == Mode::Normal && m_cmdType.isNull();
+    return QStringView(u"WH").contains(letter) && !m_cmdType.isNull();
 }
 
 // --- Keys --------------------------------------------------------------------------------------
@@ -621,12 +667,10 @@ bool Engine::feed(const Key &key)
     }
     if (!m_cmdType.isNull())
         return feedCommandLine(t);
-    // Of Ctrl+letter only Vim's keys that clash with no shortcut of the editor in a command mode:
-    // Ctrl+R (redo), Ctrl+D / Ctrl+U (half a screen), Ctrl+A / Ctrl+X (a number: the editor's
-    // select all and cut give way), Ctrl+[ (Esc, above).
+    // Of Ctrl+letter only Vim's keys of ownsControl() (Esc, Enter, Backspace are tokens of their
+    // own keys too).
     if (t.size() == 1 && t[0].unicode() < 0x20 && t[0] != QChar(Esc) && t[0] != QChar(Enter) && t[0] != QChar(Backspace)
-        && t[0] != QChar(ctrl('R')) && t[0] != QChar(ctrl('D')) && t[0] != QChar(ctrl('U'))
-        && !((t[0] == QChar(ctrl('A')) || t[0] == QChar(ctrl('X'))) && m_mode != Mode::Replace)) {
+        && !ownsControl(QChar(char16_t(t[0].unicode() + 0x40)))) {
         m_pending.clear();
         return false;
     }
@@ -899,7 +943,7 @@ Engine::Parse Engine::parse(const QString &keys, Command &cmd) const
         }
     }
     // Commands of one key.
-    static const QString normalOne = u"iaIAoOxXsSR~JpPu.DCYvV:&"_s;
+    static const QString normalOne = u"iaIAoOxXsSR~JpPu.DCYvV:&\x0f\t"_s; // (\x0f \t: Ctrl+O, Ctrl+I)
     static const QString visualOne = u"xXsSR~JpPuUDCYvVoO:rIA"_s;
     const QString &ones = visual ? visualOne : normalOne;
     if (ones.contains(c) || c == QChar(ctrl('R')) || c == QChar(ctrl('A')) || c == QChar(ctrl('X'))
@@ -1471,7 +1515,7 @@ void Engine::execute(const Command &cmd, bool repeating)
                 return;
             }
             if (m.jump)
-                setMark(u'`', cur);
+                recordJump(cur);
             range = rangeOf(m, cur, cmd.op, false);
             m_buffer->setCursor(cur);
         }
@@ -1499,7 +1543,7 @@ void Engine::execute(const Command &cmd, bool repeating)
             return;
         }
         if (m.jump)
-            setMark(u'`', cur);
+            recordJump(cur);
         Position to = m.to;
         if (m.keepWant) {
             syncWant(cur);
@@ -1650,6 +1694,9 @@ void Engine::execute(const Command &cmd, bool repeating)
         undo(n, false);
     } else if (k == QChar(ctrl('R'))) {
         undo(n, true);
+    } else if (k == QChar(ctrl('O')) || k == QChar(ctrl('I'))) {
+        if (!jumpInList(k == QChar(ctrl('O')) ? -n : n))
+            m_failed = true;
     } else if (k == u".") {
         repeatLastChange(cmd.count);
     } else if (k == u"v" || k == u"V") {
@@ -1726,7 +1773,7 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
             return;
         }
         if (m.jump)
-            setMark(u'`', cur);
+            recordJump(cur);
         Position to = m.to;
         if (m.keepWant) {
             syncWant(cur);
