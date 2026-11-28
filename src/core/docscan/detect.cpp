@@ -28,12 +28,11 @@ int edgeMedian(const Gray &image)
     return values.at(values.size() / 2);
 }
 
-/// Each pixel's difference from `background`, and their histogram.
+/// Each pixel's difference from `background`, counted into `histogram` (all zeros at first).
 QList<quint8> differences(const Gray &image, int background, std::array<int, 256> &histogram)
 {
     QList<quint8> out;
     out.reserve(image.pixels.size());
-    histogram.fill(0);
     for (const char c : image.pixels) {
         const int d = std::abs(int(quint8(c)) - background);
         out.append(quint8(d));
@@ -42,39 +41,56 @@ QList<quint8> differences(const Gray &image, int background, std::array<int, 256
     return out;
 }
 
+bool inside(int x, int y, int w, int h)
+{
+    return x >= 0 && y >= 0 && x < w && y < h;
+}
+
+/// Pixel `i` joins the flood when its mask is `value` and it was not seen yet.
+void join(const Mask &mask, quint8 value, int i, QList<quint8> &seen, QList<int> &out)
+{
+    if (mask.at(i) == value && !seen.at(i)) {
+        seen[i] = 1;
+        out.append(i);
+    }
+}
+
+/// The pixels (indices) reached from `seeds` (4-connected) over pixels whose mask is `value`; each
+/// one marked in `seen`.
+QList<int> flood(const Mask &mask, quint8 value, int w, int h, const QList<int> &seeds, QList<quint8> &seen)
+{
+    QList<int> out;
+    for (const int s : seeds)
+        join(mask, value, s, seen, out);
+    for (qsizetype q = 0; q < out.size(); ++q) {
+        const int x = out.at(q) % w;
+        const int y = out.at(q) / w;
+        const int next[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
+        for (const auto &n : next) {
+            if (inside(n[0], n[1], w, h))
+                join(mask, value, n[1] * w + n[0], seen, out);
+        }
+    }
+    return out;
+}
+
+/// The indices of a w × h image's outermost pixels.
+QList<int> edgeIndices(int w, int h)
+{
+    QList<int> out;
+    for (int x = 0; x < w; ++x)
+        out << x << (h - 1) * w + x;
+    for (int y = 0; y < h; ++y)
+        out << y * w << y * w + w - 1;
+    return out;
+}
+
 /// What the background reaches from the image's edge over pixels outside `mask` (4-connected) stays
 /// out; everything else — the page with its text and lines — is in.
 Mask filled(const Mask &mask, int w, int h)
 {
-    Mask reached(mask.size(), 0);
-    QList<int> queue;
-    const auto visit = [&](int x, int y) {
-        const int i = y * w + x;
-        if (!mask.at(i) && !reached.at(i)) {
-            reached[i] = 1;
-            queue.append(i);
-        }
-    };
-    for (int x = 0; x < w; ++x) {
-        visit(x, 0);
-        visit(x, h - 1);
-    }
-    for (int y = 0; y < h; ++y) {
-        visit(0, y);
-        visit(w - 1, y);
-    }
-    for (qsizetype q = 0; q < queue.size(); ++q) {
-        const int x = queue.at(q) % w;
-        const int y = queue.at(q) / w;
-        if (x > 0)
-            visit(x - 1, y);
-        if (x + 1 < w)
-            visit(x + 1, y);
-        if (y > 0)
-            visit(x, y - 1);
-        if (y + 1 < h)
-            visit(x, y + 1);
-    }
+    QList<quint8> reached(mask.size(), 0);
+    flood(mask, 0, w, h, edgeIndices(w, h), reached);
     Mask out(mask.size(), 0);
     for (qsizetype i = 0; i < mask.size(); ++i)
         out[i] = reached.at(i) ? 0 : 1;
@@ -85,23 +101,7 @@ Mask filled(const Mask &mask, int w, int h)
 /// in `seen`.
 QList<int> regionAt(const Mask &mask, int w, int h, int start, QList<quint8> &seen)
 {
-    QList<int> region{start};
-    seen[start] = 1;
-    for (qsizetype q = 0; q < region.size(); ++q) {
-        const int x = region.at(q) % w;
-        const int y = region.at(q) / w;
-        const int next[4][2] = {{x - 1, y}, {x + 1, y}, {x, y - 1}, {x, y + 1}};
-        for (const auto &n : next) {
-            if (n[0] < 0 || n[1] < 0 || n[0] >= w || n[1] >= h)
-                continue;
-            const int i = n[1] * w + n[0];
-            if (mask.at(i) && !seen.at(i)) {
-                seen[i] = 1;
-                region.append(i);
-            }
-        }
-    }
-    return region;
+    return flood(mask, 1, w, h, {start}, seen);
 }
 
 /// The largest region of `mask` (its pixels' indices); empty when there is none.
@@ -119,6 +119,12 @@ QList<int> largestRegion(const Mask &mask, int w, int h)
     return best;
 }
 
+/// Pixel `i` at (x, y) of the region has a neighbour outside it (not on the image's edge).
+bool besideOutside(int i, const Mask &inRegion, int w)
+{
+    return !inRegion.at(i - 1) || !inRegion.at(i + 1) || !inRegion.at(i - w) || !inRegion.at(i + w);
+}
+
 /// The region's pixels with a neighbour outside it (or on the image's edge), and how many lie on
 /// the image's edge.
 QList<QPoint> edgePixels(const QList<int> &region, const Mask &inRegion, int w, int h, int *onImageEdge)
@@ -130,7 +136,7 @@ QList<QPoint> edgePixels(const QList<int> &region, const Mask &inRegion, int w, 
         const int y = i / w;
         const bool imageEdge = x == 0 || y == 0 || x == w - 1 || y == h - 1;
         *onImageEdge += imageEdge ? 1 : 0;
-        if (imageEdge || !inRegion.at(i - 1) || !inRegion.at(i + 1) || !inRegion.at(i - w) || !inRegion.at(i + w))
+        if (imageEdge || besideOutside(i, inRegion, w))
             out.append({x, y});
     }
     return out;
@@ -141,8 +147,8 @@ double cross(QPointF o, QPointF a, QPointF b)
     return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
 }
 
-/// The convex hull of the pixels' outer corners (Andrew's monotone chain), clockwise on the screen.
-QList<QPointF> hullOf(const QList<QPoint> &pixels)
+/// The pixels' outer corners, sorted by x then y, each once.
+QList<QPointF> cornersOf(const QList<QPoint> &pixels)
 {
     QList<QPointF> points;
     points.reserve(pixels.size() * 4);
@@ -153,6 +159,13 @@ QList<QPointF> hullOf(const QList<QPoint> &pixels)
     std::sort(points.begin(), points.end(),
               [](QPointF a, QPointF b) { return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y()); });
     points.erase(std::unique(points.begin(), points.end()), points.end());
+    return points;
+}
+
+/// The convex hull of the pixels' outer corners (Andrew's monotone chain), clockwise on the screen.
+QList<QPointF> hullOf(const QList<QPoint> &pixels)
+{
+    const QList<QPointF> points = cornersOf(pixels);
     if (points.size() < 3)
         return points;
     QList<QPointF> hull(points.size() * 2);

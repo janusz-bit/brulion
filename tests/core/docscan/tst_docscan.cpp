@@ -128,6 +128,8 @@ private Q_SLOTS:
     void imagesOfPixels()
     {
         QVERIFY(Rgb::filled(0, 5, 0).isNull());
+        QCOMPARE(Rgb::filled(0, 5, 0).height, 0);
+        QCOMPARE(Gray::filled(5, 0, 0).width, 0);
         QVERIFY(Gray::filled(5, -1, 0).isNull());
         QVERIFY(Rgb().isNull());
         const Rgb colour = Rgb::filled(3, 2, rgb(300, -5, 128));
@@ -168,6 +170,11 @@ private Q_SLOTS:
         QCOMPARE(shrunk(g, 4).pixels, g.pixels); // (small enough already)
         QCOMPARE(shrunk(g, 0).width, 1);         // (at least one pixel a side)
         QVERIFY(shrunk(Gray(), 10).isNull());
+        // A malformed image (a size, no pixels) stays as it is, whatever its size.
+        Gray hollow;
+        hollow.width = 40;
+        hollow.height = 40;
+        QVERIFY(shrunk(hollow, 2).isNull());
         // An odd size: means of what each pixel covers.
         Gray odd = Gray::filled(5, 3, 90);
         odd.set(4, 2, 0);
@@ -261,6 +268,7 @@ private Q_SLOTS:
         QCOMPARE(straightenedSize(fullQuad(QSizeF(400, 200)), 100), QSize(100, 50));
         QCOMPARE(straightenedSize(fullQuad(QSizeF(40, 20)), 100), QSize(40, 20));
         QCOMPARE(straightenedSize(fullQuad(QSizeF(1000, 1)), 10), QSize(10, 1));
+        QCOMPARE(straightenedSize(fullQuad(QSizeF(1, 1000)), 10), QSize(1, 10));
         QVERIFY(straightenedSize({QPointF(0, 0), QPointF(10, 10), QPointF(10, 0), QPointF(0, 10)}, 100).isEmpty());
     }
 
@@ -450,6 +458,10 @@ private Q_SLOTS:
         // Nothing for a quad that is no page, nor of no photo.
         QVERIFY(straighten(photo, {QPointF(0, 0), QPointF(10, 10), QPointF(10, 0), QPointF(0, 10)}).isNull());
         QVERIFY(straighten(Rgb(), corners).isNull());
+        // Every column of the page sampled: the paper at its left and right edges.
+        const Gray edges = toGray(exact);
+        QVERIFY(edges.at(0, edges.height / 2) > 150);
+        QVERIFY(edges.at(edges.width - 1, edges.height / 2) > 150);
         // At most the size asked for.
         const Rgb small = straighten(photo, corners, 100);
         QCOMPARE(std::max(small.width, small.height), 100);
@@ -490,6 +502,20 @@ private Q_SLOTS:
         QVERIFY(light.at(143, 120) > 150);
         QVERIFY(light.at(10, 100) > light.at(290, 100));
         QVERIFY(paperLight(Gray()).isNull());
+        // The light reaches the page's last columns and rows (blocks rounded up).
+        Gray edgeLit = Gray::filled(30, 30, 100);
+        for (int y = 0; y < 30; ++y) {
+            for (int x = 22; x < 30; ++x)
+                edgeLit.set(x, y, 250);
+        }
+        QVERIFY(paperLight(edgeLit).at(29, 15) > 200);
+        // A pixel brighter than the light around it is white, not wrapped round to black.
+        Gray spot = Gray::filled(40, 40, 100);
+        spot.set(20, 20, 255);
+        QCOMPARE(int(evenedOut(spot).at(20, 20)), 255);
+        // A white page stays white (nothing is darkest).
+        for (const char c : evenedOut(Gray::filled(10, 10, 255)).pixels)
+            QCOMPARE(int(quint8(c)), 255);
         QVERIFY(evenedOut(Gray()).isNull());
         QVERIFY(applyLook(Rgb(), Look::Document).isNull());
     }

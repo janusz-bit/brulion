@@ -114,6 +114,8 @@ private Q_SLOTS:
         broken[2] = 'x';
         QVERIFY(!jpegInfo(broken));
         QVERIFY(!jpegInfo(jpeg(0, 20)));
+        QCOMPARE(jpegInfo(jpeg(1, 1, 1))->width, 1);
+        QCOMPARE(jpegInfo(jpeg(1, 1, 1))->height, 1);
         QVERIFY(!jpegInfo(jpeg(20, 0)));
         QVERIFY(!jpegInfo(jpeg(20, 10, 0)));
     }
@@ -129,8 +131,11 @@ private Q_SLOTS:
         QCOMPARE(landscape.width(), PdfLongSide);
         QCOMPARE(landscape.height(), PdfLongSide / 4);
         QCOMPARE(pdfPageSize(300, 300), QSizeF(PdfLongSide, PdfLongSide));
-        QVERIFY(pdfPageSize(0, 10).isEmpty());
-        QVERIFY(pdfPageSize(10, -1).isEmpty());
+        QCOMPARE(pdfPageSize(1, 2), QSizeF(PdfLongSide / 2, PdfLongSide));
+        QCOMPARE(pdfPageSize(2, 1), QSizeF(PdfLongSide, PdfLongSide / 2));
+        QCOMPARE(pdfPageSize(0, 10), QSizeF());
+        QCOMPARE(pdfPageSize(10, 0), QSizeF());
+        QCOMPARE(pdfPageSize(10, -1), QSizeF());
     }
 
     void pagesOfAScan()

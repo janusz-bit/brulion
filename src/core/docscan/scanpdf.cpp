@@ -17,15 +17,22 @@ bool isFrame(quint8 marker)
     return marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc;
 }
 
-/// A number as PDF writes it: at most two decimals, no trailing zeros.
+/// The frame header at `at` (its marker): the picture's size and components; std::nullopt when it
+/// is cut short or says nothing.
+std::optional<JpegInfo> frameAt(QByteArrayView jpeg, qsizetype at)
+{
+    if (at + 10 > jpeg.size())
+        return std::nullopt;
+    const JpegInfo info{be16(jpeg, at + 7), be16(jpeg, at + 5), quint8(jpeg[at + 9])};
+    if (info.width <= 0 || info.height <= 0 || info.components <= 0)
+        return std::nullopt;
+    return info;
+}
+
+/// A number as PDF writes it: two decimals (a hundredth of a point).
 QByteArray number(double v)
 {
-    QByteArray s = QByteArray::number(v, 'f', 2);
-    while (s.endsWith('0'))
-        s.chop(1);
-    if (s.endsWith('.'))
-        s.chop(1);
-    return s;
+    return QByteArray::number(v, 'f', 2);
 }
 
 /// The PDF being written, with the offset of each object.
@@ -72,14 +79,8 @@ std::optional<JpegInfo> jpegInfo(QByteArrayView jpeg)
             return std::nullopt;
         const quint8 marker = quint8(jpeg[at + 1]);
         const int length = be16(jpeg, at + 2);
-        if (isFrame(marker)) {
-            if (at + 10 > jpeg.size())
-                return std::nullopt;
-            const JpegInfo info{be16(jpeg, at + 7), be16(jpeg, at + 5), quint8(jpeg[at + 9])};
-            if (info.width <= 0 || info.height <= 0 || info.components <= 0)
-                return std::nullopt;
-            return info;
-        }
+        if (isFrame(marker))
+            return frameAt(jpeg, at);
         at += 2 + length;
     }
     return std::nullopt;

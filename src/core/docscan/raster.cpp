@@ -5,26 +5,31 @@
 
 namespace brulion::docscan {
 
+namespace {
+
+/// A width × height image of `Image` with every element of its buffer `fill` (null for no size).
+template<typename Image, typename Element>
+Image filledImage(int width, int height, Element fill)
+{
+    Image out;
+    if (width > 0 && height > 0) {
+        out.width = width;
+        out.height = height;
+        out.pixels.fill(fill, qsizetype(width) * height);
+    }
+    return out;
+}
+
+} // namespace
+
 Rgb Rgb::filled(int width, int height, quint32 fill)
 {
-    Rgb out;
-    if (width <= 0 || height <= 0)
-        return out;
-    out.width = width;
-    out.height = height;
-    out.pixels.fill(fill, qsizetype(width) * height);
-    return out;
+    return filledImage<Rgb>(width, height, fill);
 }
 
 Gray Gray::filled(int width, int height, quint8 fill)
 {
-    Gray out;
-    if (width <= 0 || height <= 0)
-        return out;
-    out.width = width;
-    out.height = height;
-    out.pixels.fill(char(fill), qsizetype(width) * height);
-    return out;
+    return filledImage<Gray>(width, height, char(fill));
 }
 
 quint32 rgb(int r, int g, int b)
