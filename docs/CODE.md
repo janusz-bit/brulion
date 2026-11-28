@@ -331,6 +331,17 @@ worktree to take away). **Turn into project** (its menu; `CodeThreads::turnIntoP
 folder as a project and makes the page name it (`project:` the new id, no `worktree:`); "Initialize
 git" in its Changes panel then makes it a repository.
 
+## Mentions with #
+
+In a thread's composer "#" (at the start or after a space or "(", `codefiles::hashAt()`) offers, as
+the words after it are typed (`WorkspaceChats.hashMentions(path, query, 8)`, ChatView's
+`chatHashMentions` chips): a **pull request** when they are a number (`#42` written — the agent reads
+it as the repository's), the project's **other threads** whose title has them (`#[Title]` written;
+the project of each thread page read once a modification), and the agent's **models** (its `model`
+option's choices: a tap chooses it for the thread, the "#…" is taken out). A message's `#[Title]`s
+(`codefiles::threadsNamed()`) also go to the agent as links to those threads' pages (at most 5,
+`WorkspaceChats::threadTitled()`), as a message's @-files do.
+
 ## Settling and snoozing
 
 T3 Code's sidebar sections: **Settle** ("the task is done for now"), **Snooze** ("defer until later").
@@ -613,5 +624,4 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   project's ignored files (`.env`) to a clone on another computer, cloning on a computer that shares
   its agents from the phone.
 * T3 Code's in-app browser for `previewUrl` (the system's opens it).
-* Rendered PDF files in the viewer, mentions of threads and pull requests
-  (docs/CODE-FILES.md "Not done").
+* Rendered PDF files in the viewer, review comments as chips in the composer (docs/CODE-FILES.md "Not done").

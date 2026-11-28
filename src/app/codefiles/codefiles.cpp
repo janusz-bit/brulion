@@ -97,6 +97,26 @@ int CodeFiles::mentionEnd(const QString &text, int caret, const QString &path) c
     return codefiles::mentionEnd(text, caret, path);
 }
 
+int CodeFiles::hashStart(const QString &text, int caret) const
+{
+    return hashAt(text, caret).start;
+}
+
+QString CodeFiles::hashQuery(const QString &text, int caret) const
+{
+    return hashAt(text, caret).query;
+}
+
+QString CodeFiles::withHash(const QString &text, int caret, const QString &token) const
+{
+    return codefiles::withHash(text, caret, token);
+}
+
+int CodeFiles::hashEnd(const QString &text, int caret, const QString &token) const
+{
+    return codefiles::hashEnd(text, caret, token);
+}
+
 QString CodeFiles::reviewComment(const QString &path, int from, int to, const QString &lines,
                                  const QString &comment) const
 {

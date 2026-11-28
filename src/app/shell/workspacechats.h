@@ -394,6 +394,14 @@ public:
     /// The threads that work in `folder` (a worktree's, or a project's own: the threads without a
     /// worktree), their paths — not archived ones only, every thread of the notebook.
     Q_INVOKABLE QStringList threadsIn(const QString &folder) const;
+    /// What "#" offers in the composer of the thread `path` (docs/CODE.md "Mentions with #"), as
+    /// `query` is typed: {kind, title, token, value, iconName} — "thread": the project's other
+    /// threads whose title has it (token "#[Title]"), "model": the thread's agent's models
+    /// (value: the choice; nothing written, the model chosen), "pullRequest": a number typed
+    /// ("#42"). At most `limit`.
+    Q_INVOKABLE QVariantList hashMentions(const QString &path, const QString &query, int limit) const;
+    /// The thread of `project` titled `title` (a `#[Title]` of a message; "" none).
+    QString threadTitled(const QString &project, const QString &title) const;
     /// A turn of a thread that works in `folder` runs (or waits in line, or saves its checkpoint):
     /// its branch must not be switched under it.
     Q_INVOKABLE bool runningIn(const QString &folder) const;
@@ -988,6 +996,10 @@ private:
     QHash<QString, int> m_checkpointing;
     int m_checkpointToken = 0;
     int m_checkpointSerial = 0;
+    /// The project of each thread page, read once a modification (threadsOf()): path → {mtime, project}.
+    mutable QHash<QString, std::pair<qint64, QString>> m_projectOf;
+    /// The threads of `project`: {path, title}.
+    QList<std::pair<QString, QString>> threadsOf(const QString &project) const;
     int m_workLogSerial = 0;
     /// Keeps what turn `t` did (its tools and plan, how long) for the answer `number` of `path`.
     void keepWorkLog(const ChatTurn *t, const QString &path, int number);

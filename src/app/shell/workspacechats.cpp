@@ -1327,6 +1327,66 @@ QStringList WorkspaceChats::threadsIn(const QString &folder) const
     return out;
 }
 
+QList<std::pair<QString, QString>> WorkspaceChats::threadsOf(const QString &project) const
+{
+    QList<std::pair<QString, QString>> out;
+    if (project.isEmpty() || !m_workspace->ready() || !m_workspace->vault())
+        return out;
+    for (const FileStat &f : m_workspace->vault()->markdownFiles()) {
+        if (!chat::inFolder(f.path))
+            continue;
+        auto known = m_projectOf.constFind(f.path);
+        if (known == m_projectOf.cend() || known->first != f.mtime) {
+            bool ok = false;
+            const QString read = chat::parse(m_workspace->read(f.path, &ok)).project;
+            known = m_projectOf.insert(f.path, {f.mtime, ok ? read : QString()});
+        }
+        if (known->second == project)
+            out.append({f.path, chat::splitTitle(paths::pageTitle(f.path)).second});
+    }
+    return out;
+}
+
+QVariantList WorkspaceChats::hashMentions(const QString &path, const QString &query, int limit) const
+{
+    QVariantList out;
+    bool ok = false;
+    const chat::Conversation c = chat::parse(m_workspace->read(path, &ok));
+    if (!ok || c.project.isEmpty())
+        return out;
+    const QString q = query.trimmed();
+    // A pull request by its number.
+    static const QRegularExpression number(u"^[1-9][0-9]{0,8}$"_s);
+    if (number.match(q).hasMatch())
+        out << QVariantMap{{u"kind"_s, u"pullRequest"_s}, {u"title"_s, tr("Pull request #%1").arg(q)},
+                           {u"token"_s, QString(u'#' + q)}, {u"iconName"_s, u"git-pull-request"_s}};
+    for (const auto &[page, title] : threadsOf(c.project)) {
+        if (out.size() >= limit)
+            return out;
+        if (page.compare(path, Qt::CaseInsensitive) != 0 && title.contains(q, Qt::CaseInsensitive))
+            out << QVariantMap{{u"kind"_s, u"thread"_s}, {u"title"_s, title}, {u"token"_s, QString(u"#["_s + title + u']')},
+                               {u"iconName"_s, u"message-square"_s}};
+    }
+    for (const QVariant &v : agentChoices(path, c.partner, u"model"_s)) {
+        const QVariantMap choice = v.toMap();
+        const QString name = choice.value(u"name"_s).toString();
+        if (out.size() >= limit)
+            break;
+        if (name.contains(q, Qt::CaseInsensitive) || choice.value(u"value"_s).toString().contains(q, Qt::CaseInsensitive))
+            out << QVariantMap{{u"kind"_s, u"model"_s}, {u"title"_s, name}, {u"token"_s, QString()},
+                               {u"value"_s, choice.value(u"value"_s)}, {u"iconName"_s, u"cpu"_s}};
+    }
+    return out;
+}
+
+QString WorkspaceChats::threadTitled(const QString &project, const QString &title) const
+{
+    for (const auto &[page, name] : threadsOf(project))
+        if (name == title)
+            return page;
+    return {};
+}
+
 bool WorkspaceChats::runningIn(const QString &folder) const
 {
     const QString clean = QDir::cleanPath(folder);

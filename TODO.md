@@ -21,7 +21,7 @@ done in the repository simply disappears from the list.
   docs/CODE.md "Settling and snoozing"); in the file
   viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders);
   in a thread's composer:
-  mentions of threads, models and pull requests (`#`), review comments as chips instead of text.
+  review comments as chips instead of text.
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,
   Claude, any OpenAI-compatible API, a server of one's own, or a model on the device itself) and

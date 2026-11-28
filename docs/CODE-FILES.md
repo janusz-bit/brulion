@@ -291,7 +291,6 @@ pages of the notebook.)
 * A rendered view of PDF files (here: binary files), the files of an
   archive opened (the listing only), archives other than ZIP;
   an editor with the viewer's colours (the edit is plain text).
-* T3 Code's mentions of threads and models, and `#` for pull requests.
-* Review comments as chips in the composer: here they are text.
+* Review comments as chips in the composer (they are text; `#` mentions: docs/CODE.md "Mentions with #").
 * The index following the disk on Windows (only the refreshes there: a watched folder cannot be
   deleted).

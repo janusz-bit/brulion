@@ -547,6 +547,28 @@ private Q_SLOTS:
 
     // ---- @-mentions -------------------------------------------------------------------------------
 
+    // "#" in a thread's composer (threads, models, pull requests): where it is being written, the
+    // token written in its place (or nothing), the threads a message names with #[…].
+    void hashMentions()
+    {
+        QCOMPARE(hashAt(u"#"_s, 1).start, 0);
+        QCOMPARE(hashAt(u"Zobacz #rab"_s, 11).query, u"rab"_s);
+        QCOMPARE(hashAt(u"Zobacz #rab"_s, 11).start, 7);
+        QCOMPARE(hashAt(u"(#12"_s, 4).query, u"12"_s);
+        QCOMPARE(hashAt(u"a#b"_s, 3).start, -1);   // (inside a word: none)
+        QCOMPARE(hashAt(u"# Nagłówek"_s, 10).start, -1); // (a space after it ends it)
+        QCOMPARE(hashAt(u"#żółw"_s, 5).query, u"żółw"_s);
+        QCOMPARE(withHash(u"Zobacz #rab dalej"_s, 11, u"#[Rabat dla klientów]"_s),
+                 u"Zobacz #[Rabat dla klientów] dalej"_s);
+        QCOMPARE(withHash(u"Zobacz #12"_s, 10, u"#123"_s), u"Zobacz #123 "_s);
+        QCOMPARE(withHash(u"Użyj #opu teraz"_s, 9, QString()), u"Użyj teraz"_s); // (a model: nothing written)
+        QCOMPARE(withHash(u"bez"_s, 3, u"#1"_s), QString());
+        QCOMPARE(hashEnd(u"Zobacz #rab"_s, 11, u"#[Rabat]"_s), 16);
+        QCOMPARE(threadsNamed(u"Jak w #[Rabat dla klientów] i #[Koszyk], znowu #[Rabat dla klientów]; #12 [x]"_s),
+                 (QStringList{u"Rabat dla klientów"_s, u"Koszyk"_s}));
+        QCOMPARE(threadsNamed(u"#[]"_s), QStringList());
+    }
+
     void mentionsAt_data()
     {
         QTest::addColumn<QString>("text");

@@ -186,6 +186,7 @@ FocusScope {
     property int findIndex: -1
     property string findQuery
     readonly property list<int> noRows: []
+    readonly property list<var> noHashRows: []
     function openFind(): void {
         root.findOpen = true
         findField.forceActiveFocus()
@@ -592,6 +593,20 @@ FocusScope {
         input.text = next >= 0 ? root.recallList[next] : ""
         input.cursorPosition = input.length
         return true
+    }
+    /// A "#" mention chosen (a thread's composer, WorkspaceChats.hashMentions): a thread's or a pull
+    /// request's token in place of what was typed; a model: chosen for the thread, the "#…" taken out.
+    function insertHash(kind: string, token: string, value: string): void {
+        const caret = 0 + input.cursorPosition
+        const typed = "" + input.text
+        if (kind === "model")
+            root.chats.setAgentOption(root.path, root.partnerHere, "model", value)
+        const next = "" + CodeFiles.withHash(typed, caret, token)
+        if (next === "" && kind !== "model")
+            return
+        input.text = next
+        input.cursorPosition = CodeFiles.hashEnd(typed, caret, token)
+        input.forceActiveFocus()
     }
     /// A page named at the caret: its link in place of what was typed ("@Do" → "[[Dom]] "); in a
     /// thread a file of its folder: "@src/ma" → "@src/main.cpp ".
@@ -2994,6 +3009,39 @@ FocusScope {
                                 input.cursorPosition = input.length
                                 input.forceActiveFocus()
                             }
+                        }
+                    }
+                }
+
+                // "#" in a thread (docs/CODE.md "Mentions with #"): its project's threads, a pull
+                // request's number, the agent's models; a tap writes the thread's or pull request's
+                // token, or chooses the model.
+                Flow {
+                    id: hashList
+                    objectName: "chatHashMentions"
+                    readonly property list<var> rows: root.codeThread && root.path !== ""
+                                                      && CodeFiles.hashStart(input.text, input.cursorPosition) >= 0
+                                                      ? root.chats.hashMentions(root.path, CodeFiles.hashQuery(input.text, input.cursorPosition), 8)
+                                                      : root.noHashRows
+                    Layout.fillWidth: true
+                    visible: hashList.rows.length > 0
+                    spacing: Theme.space1
+                    Repeater {
+                        model: hashList.rows
+                        delegate: BChip {
+                            id: hashChip
+                            required property var modelData
+                            readonly property string kind: AppController.routeText(hashChip.modelData, "kind")
+                            readonly property string token: AppController.routeText(hashChip.modelData, "token")
+                            readonly property string value: AppController.routeText(hashChip.modelData, "value")
+                            objectName: "chatHashMention"
+                            size: "small"
+                            interactive: true
+                            iconName: AppController.routeText(hashChip.modelData, "iconName")
+                            text: AppController.routeText(hashChip.modelData, "title")
+                            Accessible.name: hashChip.kind === "model" ? qsTr("Use the model %1").arg(hashChip.text)
+                                                                       : qsTr("Name %1").arg(hashChip.text)
+                            onClicked: root.insertHash(hashChip.kind, hashChip.token, hashChip.value)
                         }
                     }
                 }

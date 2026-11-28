@@ -103,6 +103,17 @@ MentionAt mentionAt(QStringView text, int caret);
 QString withMention(QStringView text, int caret, QStringView path);
 /// Where the caret goes after withMention().
 int mentionEnd(QStringView text, int caret, QStringView path);
+/// Where a "#" mention (a thread's composer: threads, models, pull requests) being written at `caret`
+/// starts and what it is so far: "#" at the start or after a space or "(" and letters, digits,
+/// marks, "-", "_", "."; start -1: none.
+MentionAt hashAt(QStringView text, int caret);
+/// `text` with that mention replaced by `token` and a space ("#[Thread title]", "#123"); `token`
+/// "": taken out with the space after it (a model chosen instead). "" when none is being written.
+QString withHash(QStringView text, int caret, QStringView token);
+/// Where the caret goes after withHash().
+int hashEnd(QStringView text, int caret, QStringView token);
+/// The threads a message names with `#[Title]`, in order, each once.
+QStringList threadsNamed(QStringView message);
 /// The paths a message names with "@" (and `@"…"`), in order, each once; a trailing ".", ",",
 /// ":", ";", ")", "!" or "?" is no part of one.
 QStringList mentionedPaths(QStringView message);

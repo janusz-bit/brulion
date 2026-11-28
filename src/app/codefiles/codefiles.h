@@ -41,6 +41,13 @@ public:
     /// `text` with that mention replaced by "@<path> " ("" none), and where the caret goes then.
     Q_INVOKABLE QString withMention(const QString &text, int caret, const QString &path) const;
     Q_INVOKABLE int mentionEnd(const QString &text, int caret, const QString &path) const;
+    /// A "#" mention being written at `caret` (codefiles::hashAt(): threads, models, pull
+    /// requests): where it starts (-1 none), what it is so far, the text with `token` in its place
+    /// ("" taken out) and where the caret goes then.
+    Q_INVOKABLE int hashStart(const QString &text, int caret) const;
+    Q_INVOKABLE QString hashQuery(const QString &text, int caret) const;
+    Q_INVOKABLE QString withHash(const QString &text, int caret, const QString &token) const;
+    Q_INVOKABLE int hashEnd(const QString &text, int caret, const QString &token) const;
 
     /// The composer's text of a review comment on lines `from` … `to` of `path` (viewer.h).
     Q_INVOKABLE QString reviewComment(const QString &path, int from, int to, const QString &lines,

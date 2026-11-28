@@ -1325,6 +1325,15 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
                 break;
             input.prompt << acp::Block::link(fileUrl(code.folder, relative), QFileInfo(relative).fileName());
         }
+        // Other threads of the project named with "#[Title]": their pages as links (at most 5).
+        int threads = 0;
+        for (const QString &title : codefiles::threadsNamed(newest.value(u"content"_s).toString())) {
+            const QString thread = m_workspace->chats()->threadTitled(code.project, title);
+            if (thread.isEmpty() || thread.compare(path, Qt::CaseInsensitive) == 0 || ++threads > 5)
+                continue;
+            input.prompt << acp::Block::link(fileUrl(agent->isRemote() ? agent->root : m_workspace->rootPath(), thread),
+                                             QFileInfo(thread).fileName());
+        }
     }
     // The pages the message names ([[…]], as T3 Code's @-mentions): their text where the agent
     // takes it (at most 5, not the conversation itself nor the page it is about).

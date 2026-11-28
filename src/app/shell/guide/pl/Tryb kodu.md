@@ -58,6 +58,7 @@ Panel obok wątku ma trzy karty: **Zmiany**, **Pliki** i **Szukaj**.
 - **Ctrl+F** w karcie Pliki szuka tekstu w pokazanym pliku (Enter — następny wynik, Shift+Enter — poprzedni; `Aa`, `ab` i `.*` jak niżej).
 - **Ctrl+Shift+F** szuka tekstu we wszystkich plikach projektu (bez ignorowanych); wynik otwiera plik w swoim wierszu. `Aa`, `ab` i `.*` to wielkość liter, całe słowa i wyrażenia regularne.
 - Wpisz **@** w wiadomości wątku, żeby wskazać plik albo folder projektu (`@src/main.cpp`); agent dostaje też same wskazane pliki.
+- Wpisz **#**, żeby wskazać inny wątek projektu (agent dostaje jego rozmowę), pull request po numerze (`#42`) albo wybrać model agenta.
 - Plik, do którego agent podlinkuje w odpowiedzi, otwiera się w karcie Pliki w swoim wierszu.
 
 ## Terminal

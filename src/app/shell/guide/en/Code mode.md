@@ -58,6 +58,7 @@ The panel beside the thread has three tabs: **Changes**, **Files** and **Search*
 - **Ctrl+F** in the Files tab finds text in the file shown (Enter for the next match, Shift+Enter for the one before; `Aa`, `ab` and `.*` as below).
 - **Ctrl+Shift+F** searches the text of every file of the project (ignored files left out); a result opens the file at its line. `Aa`, `ab` and `.*` match case, whole words and regular expressions.
 - Type **@** in a thread's message to name a file or folder of the project (`@src/main.cpp`); the agent also gets the named files themselves.
+- Type **#** to name another thread of the project (the agent gets its conversation), a pull request by its number (`#42`), or to pick the agent's model.
 - A file the agent links to in its answer opens in the Files tab at its line.
 
 ## The terminal

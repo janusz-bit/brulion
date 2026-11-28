@@ -1037,6 +1037,26 @@ private Q_SLOTS:
         QCOMPARE(links, QStringList{QUrl::fromLocalFile(QDir(folder).filePath(u"Dom.md"_s)).toString(QUrl::FullyEncoded)});
         QCOMPARE(mentioned.first().toObject().value(u"text"_s).toString(),
                  u"Popraw @Dom.md, @src/ i @brak.md oraz @../poza.md"_s);
+        // Another thread named with "#[…]": its page goes as a link too; "#" offers the project's
+        // threads, the agent's models and a pull request's number.
+        const QString other = u"AI/2026-11-20 Rabat dla klientów.md"_s;
+        QVERIFY(ws->write(other, u"---\nproject: %1\n---\n- 🧑 Rabat\n"_s.arg(id)));
+        const QVariantList offered = chats->hashMentions(path, u"rab"_s, 8);
+        QVERIFY(!offered.isEmpty());
+        QCOMPARE(offered.first().toMap().value(u"kind"_s).toString(), u"thread"_s);
+        QCOMPARE(offered.first().toMap().value(u"token"_s).toString(), u"#[Rabat dla klientów]"_s);
+        QVERIFY(chats->hashMentions(path, u"żaden"_s, 8).isEmpty());
+        const QVariantList number = chats->hashMentions(path, u"42"_s, 8);
+        QCOMPARE(number.first().toMap().value(u"kind"_s).toString(), u"pullRequest"_s);
+        QCOMPARE(number.first().toMap().value(u"token"_s).toString(), u"#42"_s);
+        QCOMPARE(chats->send(path, u"Jak w #[Rabat dla klientów] i #[Nie ma takiego]"_s), path);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(path)->running(), 20000);
+        QStringList threadLinks;
+        for (const QJsonValue &block : promptOf(logged(u"session/prompt"_s).last())) {
+            if (block.toObject().value(u"type"_s).toString() == u"resource_link"_s)
+                threadLinks << block.toObject().value(u"uri"_s).toString();
+        }
+        QCOMPARE(threadLinks, QStringList{QUrl::fromLocalFile(QDir(ws->rootPath()).filePath(other)).toString(QUrl::FullyEncoded)});
         // A worktree of its own: set, and gone — the turn says so.
         QVERIFY(chats->setThreadWorktree(path, m_tmp.filePath(u"drzewo"_s), u"brulion/drzewo"_s));
         place = chats->threadPlace(path);

@@ -388,6 +388,61 @@ Dropped droppedFiles(const QString &folder, const QStringList &paths)
     return out;
 }
 
+namespace {
+
+bool isHashChar(QChar c)
+{
+    return c.isLetterOrNumber() || c.isMark() || c == u'-' || c == u'_' || c == u'.';
+}
+
+} // namespace
+
+MentionAt hashAt(QStringView text, int caret)
+{
+    if (caret < 0 || caret > text.size())
+        return {};
+    qsizetype at = caret;
+    while (at > 0 && isHashChar(text.at(at - 1)))
+        --at;
+    if (at > 0 && text.at(at - 1) == u'#' && (at == 1 || text.at(at - 2).isSpace() || text.at(at - 2) == u'('))
+        return {int(at - 1), text.sliced(at, caret - at).toString()};
+    return {};
+}
+
+QString withHash(QStringView text, int caret, QStringView token)
+{
+    const MentionAt m = hashAt(text, caret);
+    if (m.start < 0)
+        return {};
+    QStringView rest = text.sliced(caret);
+    qsizetype skip = 0;
+    while (skip < rest.size() && isHashChar(rest.at(skip)))
+        ++skip;
+    rest = rest.sliced(skip);
+    if (token.isEmpty()) // (nothing written: the space after it goes too)
+        return text.first(m.start).toString() + (rest.startsWith(u' ') ? rest.sliced(1) : rest).toString();
+    return text.first(m.start).toString() + token.toString() + (rest.startsWith(u' ') ? QString() : u" "_s)
+           + rest.toString();
+}
+
+int hashEnd(QStringView text, int caret, QStringView token)
+{
+    const MentionAt m = hashAt(text, caret);
+    return m.start < 0 ? caret : int(m.start + token.size() + (token.isEmpty() ? 0 : 1));
+}
+
+QStringList threadsNamed(QStringView message)
+{
+    static const QRegularExpression named(uR"(#\[([^\[\]\n]{1,120})\])"_s);
+    QStringList out;
+    for (auto it = named.globalMatchView(message); it.hasNext();) {
+        const QString title = it.next().captured(1).trimmed();
+        if (!title.isEmpty() && !out.contains(title))
+            out << title;
+    }
+    return out;
+}
+
 MentionAt mentionAt(QStringView text, int caret)
 {
     if (caret < 0 || caret > text.size())
