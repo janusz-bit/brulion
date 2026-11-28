@@ -451,6 +451,8 @@ public:
     /// "" when written, else why in words (nothing written).
     Q_INVOKABLE QString annotatePdf(const QString &path, int page, const QVariantList &areas, const QString &kind,
                                     const QString &text);
+    /// A note at (x, y) of page `page` (fractions of it): annotatePdf's "note".
+    Q_INVOKABLE QString addPdfNote(const QString &path, int page, qreal x, qreal y, const QString &text);
     /// The file is a PDF by its name (paths::isPdfPath): PageView opens it in the PDF viewer.
     Q_INVOKABLE bool isPdf(const QString &path) const;
     /// "<mtime ms>-<size>" of the vault's file ("" when there is none): the PDF viewer reloads

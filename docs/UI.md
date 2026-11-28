@@ -6221,7 +6221,9 @@ the wide window's side panel lists them), "Showing the first 20 000 pages." beyo
   writes a highlight over the selection's rectangles into the PDF itself (`Workspace.annotatePdf` →
   `pdfoutline::addAnnotations`: an incremental update, the file's bytes untouched, History keeping
   the version before; refused for an encrypted PDF, said in a toast), the viewer reloading the file
-  and drawing it as the PDF's own annotation; Ctrl+A selects the current page's text; Esc
+  and drawing it as the PDF's own annotation; the right-click menu's **Add a note here…** asks for
+  a text (`pdfNoteDialog`) and writes a note there (`Workspace.addPdfNote`, a `/Text` annotation
+  whose icon's top-left is the click); Ctrl+A selects the current page's text; Esc
   clears the selection first. Each request runs on `PdfRenderPool` (priority Selection) and a newer
   one makes the older moot, so a fast drag never queues work.
 * **Contents** (the PDF's outline, read once it opens: `PdfReader::outline()` — poppler's own, and

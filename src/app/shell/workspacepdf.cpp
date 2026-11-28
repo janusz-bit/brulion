@@ -497,4 +497,10 @@ QString Workspace::annotatePdf(const QString &path, int page, const QVariantList
     return writeAttachment(path, *written) ? QString() : tr("The PDF could not be saved.");
 }
 
+QString Workspace::addPdfNote(const QString &path, int page, qreal x, qreal y, const QString &text)
+{
+    return annotatePdf(path, page, {QVariantMap{{u"x"_s, x}, {u"y"_s, y}, {u"width"_s, 0}, {u"height"_s, 0}}}, u"note"_s,
+                       text);
+}
+
 } // namespace brulion::shell

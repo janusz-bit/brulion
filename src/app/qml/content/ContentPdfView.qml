@@ -52,6 +52,8 @@ Item {
     property bool refsInSidePanel: false
     /// The page a right click was on (the selection menu's "Select the whole page").
     property int contextPage: 0
+    /// Where the right click was on contextPage (fractions of it): a note's place.
+    property point notePoint: Qt.point(0, 0)
 
     readonly property alias model: pdf
     readonly property string fileName: {
@@ -1196,6 +1198,8 @@ Item {
                     root.forceActiveFocus()
                     if (mouse.button === Qt.RightButton) {
                         root.contextPage = pdf.pageAt(mouse.x, mouse.y)
+                        if (root.contextPage > 0 && root.pagePoint(mouse.x, mouse.y, root.contextPage))
+                            root.notePoint = root._hitAt
                         root._at = flick.mapFromItem(pagesMouse, mouse.x, mouse.y)
                         selectionMenu.popup(flick, root._at.x, root._at.y)
                         return
@@ -1337,6 +1341,13 @@ Item {
             shortcut: "Ctrl+C"
             enabled: root.hasSelection
             onTriggered: root.copySelection()
+        }
+        BMenuItem {
+            objectName: "pdfMenuNote"
+            text: qsTr("Add a note here…")
+            iconName: "message-square"
+            enabled: root.ready && root.contextPage > 0
+            onTriggered: noteDialog.open()
         }
         BMenuItem {
             objectName: "pdfMenuHighlight"
@@ -1550,6 +1561,38 @@ Item {
                     root.jumpToTarget(entry.page, entry.targetTop)
                 }
             }
+        }
+    }
+
+    // ---- A note of one's own, written into the PDF (Workspace.annotatePdf) -----------------------
+
+    function addNote(text: string): void {
+        const problem = Workspace.addPdfNote(root.path, root.contextPage, root.notePoint.x, root.notePoint.y, text)
+        AppController.toast(problem !== "" ? problem : qsTr("Note added to the PDF"), problem !== "" ? "error" : "success")
+    }
+
+    BDialog {
+        id: noteDialog
+        objectName: "pdfNoteDialog"
+        parent: T.Overlay.overlay
+        title: qsTr("Note in the PDF")
+        subtitle: qsTr("Saved in the PDF itself: other PDF apps show it too.")
+        acceptText: qsTr("Add")
+        preferredWidth: 420
+        initialFocusItem: noteField
+        acceptEnabled: Js.trim(noteField.text) !== ""
+        onAccepted: {
+            root.addNote(Js.trim(noteField.text))
+            noteField.text = ""
+        }
+        onClosed: root.forceActiveFocus()
+
+        BTextArea {
+            id: noteField
+            objectName: "pdfNoteField"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(implicitHeight, 96)
+            placeholderText: qsTr("The note's text")
         }
     }
 

@@ -128,7 +128,7 @@ private Q_SLOTS:
         const QByteArray before = fixture(u"wyklad.pdf"_s);
         const QVariantList line{QVariantMap{{u"x"_s, 0.1}, {u"y"_s, 0.2}, {u"width"_s, 0.5}, {u"height"_s, 0.03}}};
         QCOMPARE(o.ws->annotatePdf(path, 1, line, u"highlight"_s, u"Ważne zdanie"_s), QString());
-        QCOMPARE(o.ws->annotatePdf(path, 1, line, u"note"_s, u"Zapytać o to"_s), QString());
+        QCOMPARE(o.ws->addPdfNote(path, 1, 0.5, 0.25, u"Zapytać o to"_s), QString());
         QFile f(o.root + u"/"_s + path);
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray after = f.readAll();
@@ -138,6 +138,8 @@ private Q_SLOTS:
         QCOMPARE(got[0].kind, u"Highlight"_s);
         QCOMPARE(got[0].text, u"Ważne zdanie"_s);
         QCOMPARE(got[1].kind, u"Text"_s);
+        QCOMPARE(got[1].text, u"Zapytać o to"_s);
+        QVERIFY(std::abs(got[1].area.left() - 0.5) < 1e-3 && std::abs(got[1].area.top() - 0.25) < 1e-3);
         // What cannot be: said, nothing written.
         QVERIFY(!o.ws->annotatePdf(u"assets/sejf.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
         QVERIFY(!o.ws->annotatePdf(u"assets/strona.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
