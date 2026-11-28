@@ -1048,6 +1048,10 @@ private:
     atrament::AnyElement databaseHeader(QAbstractItemModel *columns, float columnWidth);
     atrament::AnyElement databaseList(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseGallery(std::size_t row, const QModelIndex &index, float textX);
+    atrament::AnyElement databaseBoard(std::size_t row, const QModelIndex &index, float textX);
+    atrament::AnyElement databaseFrame(quint64 uid, float textX, const QString &name, atrament::AnyElement inside);
+    atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, bool gallery);
+    void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx);
     atrament::AnyElement databaseCover(const QString &picture, const QString &colour, const QString &key);
     atrament::AnyElement databaseCells(std::size_t row, int viewRow, const QStringList &cells, int columns, float columnWidth);
     // Whether database row `row` is drawn by Atrament (a table, its results in, not handed to QML).

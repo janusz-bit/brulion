@@ -68,7 +68,8 @@ bool PageView::drawsDatabase(int row) const
     ViewResultModel *model = databaseModel(row);
     if (!model || !model->ready() || !model->ok() || model->held())
         return false;
-    if (model->kind() != u"table" && model->kind() != u"list" && model->kind() != u"gallery")
+    static const QStringList drawn{u"table"_s, u"list"_s, u"gallery"_s, u"board"_s};
+    if (!drawn.contains(model->kind()))
         return false;
     const quint64 uid = m_model->index(row, 0).data(BlockListModel::UidRole).toString().toULongLong();
     return !m_media->views[uid].qml;
@@ -83,6 +84,8 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
         return databaseList(row, index, textX);
     if (model->kind() == u"gallery")
         return databaseGallery(row, index, textX);
+    if (model->kind() == u"board")
+        return databaseBoard(row, index, textX);
     QAbstractItemModel *columns = model->columnModel();
     const int columnCount = columns->rowCount();
     const MediaLook &look = m_mediaLook;
@@ -120,14 +123,7 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
             .ariaLabel(u16View(translated("DatabaseView", "Table")))
             .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
             .onClick([selfId, row, uid](const at::ClickEvent &, at::Window &, at::App &a) {
-                a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &c) {
-                    // Handed to the QML view: its row is the delegate's until it leaves the view.
-                    v.m_media->views[uid].qml = true;
-                    v.m_extents.markAllEstimated();
-                    c.notify();
-                    if (v.onDatabaseCell)
-                        v.onDatabaseCell(int(row), -1, -1);
-                });
+                a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &c) { v.handDatabaseToQml(row, uid, c); });
             })
             .child(std::move(table));
 }
@@ -165,72 +161,59 @@ at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index,
                                       })
                                       .child(at::text(u16View(rt->text)).spans(renderedSpans(*rt, m_palette)).maxLines(1)));
     }
-    return at::div()
-            .id(at::ElementId::number(uid))
-            .relative()
-            .wFull()
-            .ml(textX)
-            .flexCol()
-            .py(4)
-            .bg(look.queryBackground)
-            .border(1)
-            .borderColor(look.border)
-            .rounded(look.radius)
-            .role(at::Role::List)
-            .ariaLabel(u16View(translated("DatabaseView", "List")))
-            .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
-            .child(std::move(list));
+    return databaseFrame(uid, textX, translated("DatabaseView", "List"), std::move(list).py(4));
 }
 
-// A gallery (DatabaseView's cards): each shown row a card — its cover (a picture through the
-// picture cache, a colour, else the backing), its headline, three details at most; a click opens it.
+// A gallery (DatabaseView's cards): each shown row a card wrapped across the column.
 at::AnyElement PageView::databaseGallery(std::size_t row, const QModelIndex &index, float textX)
 {
     ViewResultModel *model = databaseModel(int(row));
     const MediaLook &look = m_mediaLook;
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
-    Media::View &v = m_media->views[uid];
-    PageView *self = this;
     at::Div cards = at::div().flexRow().flexWrap().gap(look.spacing).p(look.spacing);
     const QList<int> shown = model->shownRows();
-    for (qsizetype k = 0; k < shown.size(); ++k) {
-        const int r = shown.at(k);
-        if (v.cells.size() <= std::size_t(k))
-            v.cells.resize(std::size_t(k) + 1);
-        auto &cache = v.cells[std::size_t(k)];
-        const QModelIndex at = model->index(r);
-        const auto headline = renderedOnce(cache, 0, at.data(ViewResultModel::HeadlineRole).toString());
-        at::Div card = at::div()
-                               .id(at::ElementId(u"card", quint64(r)))
-                               .w(200)
-                               .flexCol()
-                               .gap(4)
-                               .bg(look.queryBackground)
-                               .border(1)
-                               .borderColor(look.border)
-                               .rounded(look.radius)
-                               .overflowHidden()
-                               .cursorPointer()
-                               .role(at::Role::ListItem)
-                               .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
-                                   if (ViewResultModel *m = self->databaseModel(int(row))) {
-                                       const QVariantMap answer = m->open(r);
-                                       if (self->onQueryAnswer)
-                                           self->onQueryAnswer(int(row), answer);
-                                   }
-                               })
-                               .child(databaseCover(model->rowCover(r), model->rowCoverColor(r), u"cover:"_s + QString::number(uid)
-                                                                                                    + u':' + QString::number(r)))
-                               .child(at::div().px(8).fontMedium().child(
-                                       at::text(u16View(headline->text)).spans(renderedSpans(*headline, m_palette)).maxLines(2)));
-        const QStringList details = model->rowDetails(r);
-        for (qsizetype d = 0; d < std::min<qsizetype>(details.size(), 3); ++d) {
-            const auto line = renderedOnce(cache, std::size_t(d) + 1, details.at(d));
-            std::move(card).child(at::div().px(8).textSize(look.smallSize).child(
-                    at::text(u16View(line->text)).spans(renderedSpans(*line, m_palette)).maxLines(1)));
-        }
-        std::move(cards).child(std::move(card).pb(8));
+    for (qsizetype k = 0; k < shown.size(); ++k)
+        std::move(cards).child(databaseCard(row, uid, shown.at(k), 200, true));
+    return databaseFrame(uid, textX, translated("DatabaseView", "Gallery"), std::move(cards));
+}
+
+// A board: a column per group (its label and count) with its rows' cards, sideways scrolled; a
+// card dragged hands the board to the QML view (which moves it between the columns).
+at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index, float textX)
+{
+    ViewResultModel *model = databaseModel(int(row));
+    const MediaLook &look = m_mediaLook;
+    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    at::Div columns = at::div().flexRow().itemsStart().gap(look.spacing).p(look.spacing);
+    for (int g = 0; g < model->groupCount(); ++g) {
+        const QList<int> rows = model->groupRows(g);
+        at::Div column = at::div()
+                                 .w(240)
+                                 .flexShrink0()
+                                 .flexCol()
+                                 .gap(look.spacing)
+                                 .role(at::Role::List)
+                                 .ariaLabel(u16View(model->groupLabel(g)))
+                                 .child(at::div()
+                                                .flexRow()
+                                                .gap(6)
+                                                .px(4)
+                                                .textSize(look.smallSize)
+                                                .fontSemibold()
+                                                .textColor(m_palette.muted)
+                                                .child(at::text(u16View(model->groupLabel(g))))
+                                                .child(at::text(u16View(QString::number(rows.size())))));
+        for (const int r : rows)
+            std::move(column).child(databaseCard(row, uid, r, 240, false));
+        std::move(columns).child(std::move(column));
     }
+    return databaseFrame(uid, textX, translated("DatabaseView", "Board"), at::div().overflowXScroll().child(std::move(columns)));
+}
+
+// A database view's frame (the query block's): the layout inside, named for screen readers.
+at::AnyElement PageView::databaseFrame(quint64 uid, float textX, const QString &name, at::AnyElement inside)
+{
+    const MediaLook &look = m_mediaLook;
     return at::div()
             .id(at::ElementId::number(uid))
             .relative()
@@ -241,9 +224,76 @@ at::AnyElement PageView::databaseGallery(std::size_t row, const QModelIndex &ind
             .borderColor(look.border)
             .rounded(look.radius)
             .role(at::Role::List)
-            .ariaLabel(u16View(translated("DatabaseView", "Gallery")))
+            .ariaLabel(u16View(name))
             .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
-            .child(std::move(cards));
+            .child(std::move(inside));
+}
+
+// A row's card (DatabaseView's Card): its cover (always in a gallery, else when it has one), its
+// headline, three details at most; a click opens the row, a drag hands the view to QML.
+at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float width, bool gallery)
+{
+    ViewResultModel *model = databaseModel(int(row));
+    const MediaLook &look = m_mediaLook;
+    Media::View &v = m_media->views[uid];
+    if (v.cells.size() <= std::size_t(r))
+        v.cells.resize(std::size_t(r) + 1);
+    auto &cache = v.cells[std::size_t(r)];
+    const QModelIndex at = model->index(r);
+    const auto headline = renderedOnce(cache, 0, at.data(ViewResultModel::HeadlineRole).toString());
+    const QString cover = model->rowCover(r);
+    const QString colour = model->rowCoverColor(r);
+    PageView *self = this;
+    const at::EntityId selfId = m_selfId;
+    at::Div card = at::div()
+                           .id(at::ElementId(u"card", quint64(r)))
+                           .w(width)
+                           .flexCol()
+                           .gap(4)
+                           .pb(8)
+                           .bg(look.queryBackground)
+                           .border(1)
+                           .borderColor(look.border)
+                           .rounded(look.radius)
+                           .overflowHidden()
+                           .cursorPointer()
+                           .role(at::Role::ListItem)
+                           .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
+                               if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                   const QVariantMap answer = m->open(r);
+                                   if (self->onQueryAnswer)
+                                       self->onQueryAnswer(int(row), answer);
+                               }
+                           })
+                           .onMouseMove([selfId, row, uid](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
+                               if (e.pressedButton != at::MouseButton::Left)
+                                   return;
+                               a.updateEntity<PageView>(selfId, [&](PageView &pv, at::Context<PageView> &c) { pv.handDatabaseToQml(row, uid, c); });
+                           });
+    if (gallery || !cover.isEmpty() || !colour.isEmpty())
+        std::move(card).child(databaseCover(cover, colour, u"cover:"_s + QString::number(uid) + u':' + QString::number(r)));
+    std::move(card).child(at::div().px(8).pt(gallery ? 0 : 8).fontMedium().child(
+            at::text(u16View(headline->text)).spans(renderedSpans(*headline, m_palette)).maxLines(2)));
+    const QStringList details = model->rowDetails(r);
+    for (qsizetype d = 0; d < std::min<qsizetype>(details.size(), 3); ++d) {
+        const auto line = renderedOnce(cache, std::size_t(d) + 1, details.at(d));
+        std::move(card).child(at::div().px(8).textSize(look.smallSize).child(
+                at::text(u16View(line->text)).spans(renderedSpans(*line, m_palette)).maxLines(1)));
+    }
+    return std::move(card);
+}
+
+// The view handed to the QML view (a click on a table, a drag on a card): its row the delegate's
+// until it leaves the view.
+void PageView::handDatabaseToQml(std::size_t row, quint64 uid, at::Context<PageView> &cx)
+{
+    if (m_media->views[uid].qml)
+        return;
+    m_media->views[uid].qml = true;
+    m_extents.markAllEstimated();
+    cx.notify();
+    if (onDatabaseCell)
+        onDatabaseCell(int(row), -1, -1);
 }
 
 // A card's cover: its picture (decoded by the picture cache), else its colour, else the backing.

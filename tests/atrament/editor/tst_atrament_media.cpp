@@ -194,6 +194,7 @@ private Q_SLOTS:
     void databaseTableDrawn();
     void databaseListDrawn();
     void databaseGalleryDrawn();
+    void databaseBoardDrawn();
     void pictureKeepsItsSizeAndIsDrawn();
     void pictureNamedForScreenReaders();
     void pictureClickOpensBesideEdits();
@@ -1249,7 +1250,7 @@ void TestAtramentMedia::cardsToldOncePerFile()
 
 // A ```query block with `view:table` drawn by Atrament once its results are in: the columns'
 // labels over the rows' cells (their text rendered: a tag a tag), a table for screen readers; a
-// click hands the row to the QML view (DatabaseView edits it); a board stays the QML view's.
+// click hands the row to the QML view (DatabaseView edits it).
 void TestAtramentMedia::databaseTableDrawn()
 {
     Harness h(u"Zakupy\n\n```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
@@ -1297,14 +1298,39 @@ void TestAtramentMedia::databaseTableDrawn()
     Harness off(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
                 [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); });
     QVERIFY(!off.view().drawsRow(0));
-    // A board: the QML view's.
+}
+
+// A `view:board`: a column per group with its cards, drawn by Atrament; a card dragged hands the
+// board to the QML view (which moves cards between the columns); a click opens a card's row.
+void TestAtramentMedia::databaseBoardDrawn()
+{
     Harness board(u"```query\ntype:tasks tag:zakupy view:board\n```\n"_s,
-                  [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); }, {800, 700},
-                  AllKinds | PageView::Databases);
-    for (int i = 0; i < 50; ++i) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                  [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n- [x] Chleb #zakupy\n"_s); },
+                  {900, 700}, AllKinds | PageView::Databases);
+    board.window().setAccessibilityEnabled(true);
+    board.tw.settle();
+    for (int i = 0; i < 300 && !board.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
         board.tw.settle();
     }
+    QVERIFY(board.view().drawsRow(0));
+    ViewResultModel *model = board.view().databaseModel(0);
+    QVERIFY(model->groupCount() >= 2);
+    const at::AccessibilityNode *mleko = board.node(at::Role::ListItem, u"Mleko");
+    const at::AccessibilityNode *chleb = board.node(at::Role::ListItem, u"Chleb");
+    QVERIFY2(mleko && chleb, qPrintable(str(board.window().accessibilityTree().dump())));
+    QVERIFY(std::abs(mleko->bounds.left() - chleb->bounds.left()) > 100); // (their columns side by side)
+    QVERIFY(board.node(at::Role::List, model->groupLabel(0).toStdU16String()));
+    board.tw.simulateClick(mleko->bounds.center());
+    QVERIFY(board.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s));
+    QVERIFY(board.view().drawsRow(0));
+    int asked = -1;
+    board.page.update(board.app, [&asked](PageView &v, at::Context<PageView> &) { v.onDatabaseCell = [&asked](int r, int, int) { asked = r; }; });
+    const at::Point from = chleb->bounds.center();
+    board.tw.simulateMouseDown(from);
+    board.tw.simulateMouseMove({from.x + 30, from.y}, at::MouseButton::Left);
+    board.tw.simulateMouseUp({from.x + 30, from.y});
+    QCOMPARE(asked, 0);
     QVERIFY(!board.view().drawsRow(0));
 }
 

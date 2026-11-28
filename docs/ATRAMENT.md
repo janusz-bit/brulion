@@ -1532,6 +1532,12 @@ scrolling, `tst_atrament_editor`) before the next:
      picture through the picture cache, fitted to cover; a colour cover; else the backing), its
      headline (two lines), three details at most — wrapped across the column; a click opens the row.
      Tested by `tst_atrament_media` databaseGalleryDrawn.
+     **The board** (step c, read): a column per group (its label and count, a list for screen
+     readers) with its rows' cards (the gallery's card, its cover only when it has one), sideways
+     scrolled; a click opens a card's row, a card dragged hands the board to the QML view, which
+     moves it between the columns (Atrament's own drag: not yet). Tested by `tst_atrament_media`
+     databaseBoardDrawn. The table, list, gallery and board share the frame and the card
+     (`databaseFrame`, `databaseCard`) and the hand-over (`handDatabaseToQml`).
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's
