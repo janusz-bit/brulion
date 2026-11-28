@@ -66,6 +66,8 @@ type Settings = {
     clozeHighlights: boolean,
     clozeBold: boolean,
     clozeCurly: boolean,
+    -- The plugin's "cloze patterns" of one's own ("<<[123;;]answer[;;hint]>>"): what opens and closes one.
+    clozePatterns: { { open: string, close: string } },
     foldersAsDecks: boolean,
     parseKey: string, -- what a note's cards depend on: cached cards are valid for the same key
     -- Whole-note reviews (the plugin's note settings, docs/SYNTAX.md §15 "Notes to review"):
@@ -974,7 +976,7 @@ end
 -- too). Linear in the line.
 local function deletionsOf(st: Settings, line: string): { Deletion }
     local out: { Deletion } = {}
-    if not (st.clozeHighlights or st.clozeBold or st.clozeCurly or string.find(line, "{{", 1, true)) then
+    if not (st.clozeHighlights or st.clozeBold or st.clozeCurly or #st.clozePatterns > 0 or string.find(line, "{{", 1, true)) then
         return out
     end
     -- Inline code blanked (the same length): its `==` and `{{` are code.
@@ -984,30 +986,33 @@ local function deletionsOf(st: Settings, line: string): { Deletion }
             return string.rep(" ", #fence * 2 + #inner)
         end)
     end
-    -- A deletion that opens and closes with the same two characters (`==`, `**`).
-    local function pairs2(mark: string, pattern: number)
+    -- A deletion between `open` and `close` (`==` and `==`, `**`, a pattern of one's own).
+    local function delimited(open: string, close: string, pattern: number)
         local at = 1
         while true do
-            local a = string.find(scan, mark, at, true)
+            local a = string.find(scan, open, at, true)
             if not a then
                 break
             end
-            local z = string.find(scan, mark, a + 3, true)
+            local z = string.find(scan, close, a + #open + 1, true)
             if not z then
                 break
             end
-            local answer, number, hint = deletionInside(line:sub(a + 2, z - 1), pattern)
+            local answer, number, hint = deletionInside(line:sub(a + #open, z - 1), pattern)
             if trim(answer) ~= "" then
-                table.insert(out, { from = a, to = z + 1, answer = answer, number = number, hint = hint, pattern = pattern })
+                table.insert(out, { from = a, to = z + #close - 1, answer = answer, number = number, hint = hint, pattern = pattern })
             end
-            at = z + 2
+            at = z + #close
         end
     end
     if st.clozeHighlights then
-        pairs2("==", 1)
+        delimited("==", "==", 1)
     end
     if st.clozeBold then
-        pairs2("**", 3)
+        delimited("**", "**", 3)
+    end
+    for k, p in st.clozePatterns do
+        delimited(p.open, p.close, 4 + k)
     end
     local at = 1
     while string.find(scan, "{{", at, true) do
@@ -1960,6 +1965,23 @@ local function wordList(given: any, pattern: string): { string }
     return out
 end
 
+-- The plugin's cloze patterns: the text before "[123;;]answer" and after "[;;hint]" of each
+-- (one without "answer", or with nothing around it, is none).
+local function clozePatternsOf(given: any): { { open: string, close: string } }
+    local out = {}
+    for _, p in wordList(given, "[^\n]+") do
+        local at = string.find(p, "answer", 1, true)
+        if at then
+            local open = p:sub(1, at - 1):gsub("%[123;;%]$", "")
+            local close = p:sub(at + 6):gsub("^%[;;hint%]", "")
+            if open ~= "" and close ~= "" then
+                table.insert(out, { open = open, close = close })
+            end
+        end
+    end
+    return out
+end
+
 -- Tags given as a list or a text ("#szkic, plan"): lower case, without "#".
 local function tagList(given: any): { string }
     local out: { string } = {}
@@ -2056,6 +2078,7 @@ local function settingsOf(args: { [string]: any }?): Settings
         table.concat(clean, ","), single, singleRev, multi, multiRev, endMarker,
         if highlights then "h" else "-", if bold then "b" else "-", if curly then "c" else "-",
         if folders then "f" else "-", table.concat(tagList(a.tagsToIgnore), ","),
+        table.concat(wordList(a.clozePatterns, "[^\n]+"), "\t"),
         table.concat(wordList(a.foldersToIgnore, "[^,\n]+"), ","),
     }, "\n")
     return {
@@ -2067,6 +2090,7 @@ local function settingsOf(args: { [string]: any }?): Settings
         clozeHighlights = highlights,
         clozeBold = bold,
         clozeCurly = curly,
+        clozePatterns = clozePatternsOf(a.clozePatterns),
         foldersAsDecks = folders,
         parseKey = key,
         reviewTags = reviewTags,

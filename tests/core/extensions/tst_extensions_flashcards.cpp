@@ -573,6 +573,16 @@ private Q_SLOTS:
                 << tag + u"{{c1::żółw}} {{cloze Paryż}}\n\n{{cloze Rzym}}\n"_s << s(u"clozeCurly"_s, true)
                 << QStringList{u"cloze 1/1 **[…]** {{cloze Paryż}} → ==żółw== {{cloze Paryż}}"_s};
         QTest::newRow("curly clozes off by default") << tag + u"{{Warszawa}}\n"_s << QVariantMap{} << QStringList{};
+        // The plugin's "cloze patterns" of one's own: text, then [123;;]answer[;;hint], then text.
+        QTest::newRow("a cloze pattern of one's own")
+                << tag + u"Stolica to <<Warszawa>>, a <<1;;Kraków;;dawna>>.\n"_s
+                << s(u"clozePatterns"_s, QVariantList{u"<<[123;;]answer[;;hint]>>"_s})
+                << QStringList{u"cloze 1/1 Stolica to Warszawa, a **[dawna]**. → Stolica to Warszawa, a ==Kraków==."_s};
+        QTest::newRow("cloze patterns as a text, two of them")
+                << tag + u"<<żółw>> i |kot|\n"_s << s(u"clozePatterns"_s, u"<<[123;;]answer[;;hint]>>\n|[123;;]answer[;;hint]|"_s)
+                << QStringList{u"cloze 1/2 **[…]** i kot → ==żółw== i kot"_s, u"cloze 2/2 żółw i **[…]** → żółw i ==kot=="_s};
+        QTest::newRow("a pattern without its answer is none")
+                << tag + u"<<żółw>>\n"_s << s(u"clozePatterns"_s, QVariantList{u"<<x>>"_s}) << QStringList{};
         QTest::newRow("empty curly and bold clozes are none")
                 << tag + u"{{}} i **** i {{  }}\n"_s << QVariantMap{{u"clozeCurly"_s, true}, {u"clozeBold"_s, true}}
                 << QStringList{};

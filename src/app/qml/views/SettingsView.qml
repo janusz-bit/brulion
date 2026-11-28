@@ -1881,6 +1881,28 @@ Item {
                         accessibleName: qsTr("Tags of notes to review")
                     }
                 }
+                // The plugin's cloze patterns of one's own, one a line (they hold ";;": no other separator).
+                ShellSettingRow {
+                    id: clozePatternsRow
+                    visible: AppSettings.flashcardsEnabled
+                    title: qsTr("Cloze patterns")
+                    description: qsTr("One a line, as in the Spaced Repetition plugin: the text before, [123;;]answer[;;hint], the text after — for example <<[123;;]answer[;;hint]>>. Kept in this notebook.")
+                    readonly property string configText: AppController.routeText(Workspace.config.flashcards, "clozePatterns")
+                    BTextArea {
+                        id: clozePatternsField
+                        objectName: "flashcardsClozePatternsSetting"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(implicitHeight, 64)
+                        monospace: true
+                        enabled: Workspace.isOpen
+                        accessibleName: qsTr("Cloze patterns")
+                        Binding on text { value: clozePatternsRow.configText; when: !clozePatternsField.activeFocus }
+                        onActiveFocusChanged: {
+                            if (!activeFocus && text !== clozePatternsRow.configText)
+                                Workspace.setConfig({ flashcards: { clozePatterns: text } })
+                        }
+                    }
+                }
                 // The plugin's tags and folders to ignore (docs/SYNTAX.md §15 "Settings of the cards").
                 ShellSettingRow {
                     visible: AppSettings.flashcardsEnabled

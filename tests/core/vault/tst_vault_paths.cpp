@@ -532,6 +532,9 @@ private Q_SLOTS:
                                              << u"noteTagsToIgnore"_s << u"wstrzymane"_s;
         QTest::newRow("folders to ignore") << "{\"flashcards\":{\"foldersToIgnore\":[\" Archiwum \",\"**/\x2a.excalidraw.md\",\"Archiwum\"]}}"_ba
                                            << 0 << u"foldersToIgnore"_s << u"Archiwum|**/\x2a.excalidraw.md"_s;
+        QTest::newRow("cloze patterns") << R"({"flashcards":{"clozePatterns":["<<[123;;]answer[;;hint]>>","|[123;;]answer[;;hint]|"]}})"_ba
+                                        << 0 << u"clozePatterns"_s << u"<<[123;;]answer[;;hint]>>|"
+                                                                     "|[123;;]answer[;;hint]|"_s;
         QTest::newRow("folders to ignore that are none") << R"({"flashcards":{"foldersToIgnore":[1]}})"_ba << 1
                                                          << u"foldersToIgnore"_s << QString();
         // FSRS's own parameters (fitted to the review log): 21 numbers, kept inside FSRS's bounds.
@@ -584,6 +587,8 @@ private Q_SLOTS:
             got = fc.tagsToIgnore.join(u',');
         else if (field == u"noteTagsToIgnore"_s)
             got = fc.noteTagsToIgnore.join(u',');
+        else if (field == u"clozePatterns"_s)
+            got = fc.clozePatterns.join(u'|');
         else if (field == u"foldersToIgnore"_s)
             got = fc.foldersToIgnore.join(u'|');
         else if (field == u"weights"_s) {
@@ -751,6 +756,10 @@ private Q_SLOTS:
         QVERIFY(applyFlashcardsConfig(c, {{u"foldersToIgnore"_s, QString()}, {u"tagsToIgnore"_s, QString()}}));
         QVERIFY(c.foldersToIgnore.isEmpty() && c.tagsToIgnore.isEmpty());
         QVERIFY(!flashcardsSettings(c).contains(u"foldersToIgnore"_s));
+        // Cloze patterns: a text of them one per line.
+        QVERIFY(applyFlashcardsConfig(c, {{u"clozePatterns"_s, u"<<[123;;]answer[;;hint]>>\n\n|[123;;]answer[;;hint]|"_s}}));
+        QCOMPARE(c.clozePatterns.size(), 2);
+        QCOMPARE(flashcardsSettings(c).value(u"clozePatterns"_s).toStringList(), c.clozePatterns);
         // FSRS's parameters: 21 numbers (a list, or a text the settings or the command line give),
         // clipped to FSRS's bounds; an empty one is the defaults again.
         QVariantList weights;

@@ -56,6 +56,7 @@ constexpr auto kFcWeights = "fsrsWeights"_L1;
 constexpr auto kFcTagsToIgnore = "tagsToIgnore"_L1;
 constexpr auto kFcNoteTagsToIgnore = "noteTagsToIgnore"_L1;
 constexpr auto kFcFoldersToIgnore = "foldersToIgnore"_L1;
+constexpr auto kFcClozePatterns = "clozePatterns"_L1;
 
 /// A number of the note-review algorithm: its key, range and whether it is a whole number, read
 /// from and written to its field (an int or a double of FlashcardsConfig).
@@ -250,8 +251,18 @@ std::optional<QStringList> tagsValue(const QJsonValue &v)
     return normalizeFlashcardTags(raw);
 }
 
-/// Folders to ignore: `parts` trimmed, the empty ones and repeats left out.
-QStringList foldersOf(const QStringList &parts)
+/// A setting that is a list of texts (folders to ignore, cloze patterns): a JSON array of strings,
+/// or one text split at `separator`; trimmed, the empty ones and repeats left out.
+struct ListKey {
+    QLatin1StringView key;
+    QStringList FlashcardsConfig::*field;
+    char16_t separator;
+};
+const ListKey ListKeys[] = {{kFcFoldersToIgnore, &FlashcardsConfig::foldersToIgnore, u','},
+                            {kFcClozePatterns, &FlashcardsConfig::clozePatterns, u'\n'}};
+
+/// `parts` trimmed, the empty ones and repeats left out.
+QStringList textsOf(const QStringList &parts)
 {
     QStringList out;
     for (const QString &p : parts) {
@@ -262,11 +273,11 @@ QStringList foldersOf(const QStringList &parts)
     return out;
 }
 
-/// Folders to ignore as JSON: an array of strings or one text split at commas.
-std::optional<QStringList> foldersValue(const QJsonValue &v)
+/// A list setting as JSON: an array of strings or one text split at `separator`.
+std::optional<QStringList> listValue(const QJsonValue &v, char16_t separator)
 {
     if (v.isString())
-        return foldersOf(v.toString().split(u','));
+        return textsOf(v.toString().split(QChar(separator)));
     if (!v.isArray())
         return std::nullopt;
     QStringList parts;
@@ -275,7 +286,7 @@ std::optional<QStringList> foldersValue(const QJsonValue &v)
             return std::nullopt;
         parts << item.toString();
     }
-    return foldersOf(parts);
+    return textsOf(parts);
 }
 
 /// FSRS's parameters: `numbers` clipped to FSRS's bounds when they are all 21, none for none.
@@ -333,8 +344,8 @@ std::optional<bool> readFlashcardKey(FlashcardsConfig &fc, QStringView key, cons
     }
     if (key == kFcWeights)
         return assigned(fc.fsrsWeights, weightsValue(v));
-    if (key == kFcFoldersToIgnore)
-        return assigned(fc.foldersToIgnore, foldersValue(v));
+    if (const ListKey *l = entryOf(ListKeys, key))
+        return assigned(fc.*(l->field), listValue(v, l->separator));
     return std::nullopt;
 }
 
@@ -389,8 +400,10 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
             weights.append(w);
         o.insert(kFcWeights, weights);
     }
-    if (const QStringList folders = foldersOf(c.foldersToIgnore); !folders.isEmpty())
-        o.insert(kFcFoldersToIgnore, QJsonArray::fromStringList(folders));
+    for (const ListKey &l : ListKeys) {
+        if (const QStringList list = textsOf(c.*(l.field)); !list.isEmpty())
+            o.insert(l.key, QJsonArray::fromStringList(list));
+    }
     return o;
 }
 
@@ -398,7 +411,7 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
 bool isFlashcardKey(QStringView key)
 {
     return entryOf(TagKeys, key) || entryOf(TextKeys, key) || entryOf(FlagKeys, key) || entryOf(AlgorithmNumbers, key)
-           || key == kFcWeights || key == kFcFoldersToIgnore;
+           || key == kFcWeights || entryOf(ListKeys, key);
 }
 
 /// The keys of a file's "flashcards" object this version does not know (a newer one's), kept as
@@ -675,11 +688,11 @@ bool applyFlashcardKey(FlashcardsConfig &c, QStringView key, const QVariant &v)
         return applyTags(c, *t, v);
     if (key == kFcWeights)
         return applyWeights(c, v);
-    if (key == kFcFoldersToIgnore) {
+    if (const ListKey *l = entryOf(ListKeys, key)) {
         const int type = v.metaType().id();
         if (type != QMetaType::QString && type != QMetaType::QStringList && type != QMetaType::QVariantList)
             return false;
-        c.foldersToIgnore = foldersOf(type == QMetaType::QString ? v.toString().split(u',') : v.toStringList());
+        c.*(l->field) = textsOf(type == QMetaType::QString ? v.toString().split(QChar(l->separator)) : v.toStringList());
         return true;
     }
     if (entryOf(TextKeys, key))
@@ -721,8 +734,10 @@ QVariantMap flashcardsSettings(const FlashcardsConfig &c)
         if (const QStringList tags = normalizeFlashcardTags(c.*(t.field)); !tags.isEmpty())
             m.insert(t.key, tags.join(u", "_s));
     }
-    if (const QStringList folders = foldersOf(c.foldersToIgnore); !folders.isEmpty())
-        m.insert(kFcFoldersToIgnore, folders);
+    for (const ListKey &l : ListKeys) {
+        if (const QStringList list = textsOf(c.*(l.field)); !list.isEmpty())
+            m.insert(l.key, list);
+    }
     if (!c.fsrsWeights.isEmpty()) {
         QVariantList weights;
         for (double w : c.fsrsWeights)
