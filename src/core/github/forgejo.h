@@ -6,29 +6,14 @@
 // Part of the github module — see github/github.h for the overview.
 #pragma once
 
-#include "github/client.h"
-#include "log/redact.h"
-
-#include <QHash>
-#include <QUrl>
+#include "github/resthost.h"
 
 namespace brulion::github {
 
-class ForgejoClient : public RepoHost {
+class ForgejoClient : public RestHost {
     Q_OBJECT
 public:
-    /// `base`: the server ("https://codeberg.org"); `transport` is not owned and must outlive it.
     ForgejoClient(sync::HttpTransport *transport, const QUrl &base, QObject *parent = nullptr);
-    ~ForgejoClient() override;
-    Q_DISABLE_COPY_MOVE(ForgejoClient)
-
-    /// An access token ("" none: public repositories, read only). Masked in every log line.
-    void setToken(const QString &token);
-    QUrl base() const { return m_base; }
-
-    bool hasToken() const override { return !m_token.isEmpty(); }
-    void cancel() override;
-    bool writesTrees() const override { return false; }
 
     void user(Done<User> done) override;
     void repository(const RepoId &repo, Done<Repository> done) override;
@@ -49,34 +34,18 @@ public:
     void commitFiles(const RepoId &repo, const QString &branch, const QString &parent, const QList<FileChange> &changes,
                      const QString &message, Done<FileCommitResult> done) override;
 
-    // Not there (writesTrees() false; proposals refused before): answered with Validation.
-    void createBlob(const RepoId &repo, const QByteArray &content, Done<QString> done) override;
-    void createTree(const RepoId &repo, const QString &baseTree, const QList<NewTreeEntry> &entries,
-                    Done<QString> done) override;
-    void createCommit(const RepoId &repo, const QString &message, const QString &tree, const QStringList &parents,
-                      Done<QString> done) override;
-    void updateBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) override;
-    void createBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) override;
-    void createFork(const RepoId &repo, Done<Repository> done) override;
-    void createPullRequest(const RepoId &repo, const QString &title, const QString &body, const QString &head,
-                           const QString &base, Done<PullRequest> done) override;
-    void pullRequest(const RepoId &repo, int number, Done<PullRequest> done) override;
+
+protected:
+    QString apiPrefix() const override { return QStringLiteral("api/v1/"); }
+    std::pair<QByteArray, QByteArray> authorization(const QString &token) const override
+    {
+        return {"Authorization", "token " + token.toUtf8()};
+    }
 
 private:
-    using Json = std::function<void(const GitHubError &, const QJsonDocument &)>;
-    void api(const QByteArray &method, const QString &path, const QJsonDocument &body, Json done);
     QString repoPath(const RepoId &repo) const;
-    template<typename T>
-    void unsupported(const Done<T> &done);
     void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes,
                     const QString &message, Done<FileCommitResult> done);
-
-    sync::HttpTransport *m_transport;
-    QUrl m_base;
-    QString m_token;
-    logging::ScopedSecret m_secret;
-    int m_nextCall = 0;
-    QHash<int, std::function<void(const sync::HttpResponse &)>> m_open;
 };
 
 } // namespace brulion::github

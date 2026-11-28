@@ -13,6 +13,7 @@ brulion_add_core_module(github
         address.h address.cpp
         gitobjects.h gitobjects.cpp
         client.h client.cpp
+        resthost.h resthost.cpp
         forgejo.h forgejo.cpp
         reposync.h reposync.cpp reposync_commit.cpp
         reposync_p.h

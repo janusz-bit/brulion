@@ -17,8 +17,6 @@ namespace brulion::github {
 
 namespace {
 
-constexpr int kCancelledStatus = -1;
-
 QString queryValue(const QString &value)
 {
     return QString::fromLatin1(QUrl::toPercentEncoding(value));
@@ -37,73 +35,14 @@ GitHubError parseError(const QString &what)
 } // namespace
 
 ForgejoClient::ForgejoClient(sync::HttpTransport *transport, const QUrl &base, QObject *parent)
-    : RepoHost(parent), m_transport(transport), m_base(base)
+    : RestHost(transport, base, parent)
 {
-}
-
-ForgejoClient::~ForgejoClient() = default;
-
-void ForgejoClient::setToken(const QString &token)
-{
-    m_token = token.trimmed();
-    m_secret.reset(m_token);
-}
-
-void ForgejoClient::cancel()
-{
-    const auto open = std::exchange(m_open, {});
-    for (const auto &handler : open) {
-        QMetaObject::invokeMethod(
-                this,
-                [handler] {
-                    sync::HttpResponse response;
-                    response.status = kCancelledStatus;
-                    response.networkError = u"Cancelled"_s;
-                    handler(response);
-                },
-                Qt::QueuedConnection);
-    }
+    setName(u"Forgejo"_s);
 }
 
 QString ForgejoClient::repoPath(const RepoId &repo) const
 {
     return u"repos/"_s + encodePath(repo.owner) + u'/' + encodePath(repo.name);
-}
-
-void ForgejoClient::api(const QByteArray &method, const QString &path, const QJsonDocument &body, Json done)
-{
-    sync::HttpRequest request;
-    request.method = method;
-    QUrl url = m_base;
-    const QString query = path.contains(u'?') ? path.section(u'?', 1) : QString();
-    url.setPath(m_base.path().chopped(m_base.path().endsWith(u'/') ? 1 : 0) + u"/api/v1/"_s + path.section(u'?', 0, 0),
-                QUrl::TolerantMode);
-    if (!query.isEmpty())
-        url.setQuery(query, QUrl::TolerantMode);
-    request.url = url;
-    request.body = body.isNull() ? QByteArray() : body.toJson(QJsonDocument::Compact);
-    request.timeoutMs = 60000;
-    request.headers.emplaceBack("Accept", "application/json");
-    if (!request.body.isEmpty())
-        request.headers.emplaceBack("Content-Type", "application/json");
-    // (Only to the server given: the transport follows no redirect elsewhere.)
-    if (!m_token.isEmpty())
-        request.headers.emplaceBack("Authorization", "token " + m_token.toUtf8());
-    const int call = ++m_nextCall;
-    m_open.insert(call, [done](const sync::HttpResponse &response) {
-        const GitHubError error = response.status >= 200 && response.status < 300 ? GitHubError()
-                                                                                    : GitHubClient::errorOf(response);
-        done(error, error.isError() ? QJsonDocument() : QJsonDocument::fromJson(response.body));
-    });
-    qCDebug(logging::lcNet).noquote() << u"Forgejo %1 %2"_s.arg(QString::fromLatin1(method),
-                                                                url.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery));
-    QPointer<ForgejoClient> self(this);
-    m_transport->send(request, [self, call](const sync::HttpResponse &response) {
-        if (!self)
-            return;
-        if (const auto handler = self->m_open.take(call))
-            handler(response);
-    });
 }
 
 void ForgejoClient::user(Done<User> done)
@@ -215,25 +154,10 @@ void ForgejoClient::blob(const RepoId &repo, const QString &sha, Done<QByteArray
 
 void ForgejoClient::rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done)
 {
-    // (The contents API's base64 through the folder's listing would take two requests: the raw file.)
-    sync::HttpRequest request;
-    request.method = "GET";
-    QUrl url = m_base;
-    url.setPath(m_base.path().chopped(m_base.path().endsWith(u'/') ? 1 : 0) + u"/api/v1/"_s + repoPath(repo)
-                        + u"/raw/"_s + encodePath(path),
-                QUrl::TolerantMode);
-    url.setQuery(u"ref="_s + queryValue(commit), QUrl::TolerantMode);
-    request.url = url;
-    request.timeoutMs = 60000;
-    if (!m_token.isEmpty())
-        request.headers.emplaceBack("Authorization", "token " + m_token.toUtf8());
-    QPointer<ForgejoClient> self(this);
-    m_transport->send(request, [self, done](const sync::HttpResponse &response) {
-        if (!self)
-            return;
-        const bool ok = response.status >= 200 && response.status < 300;
-        done(ok ? GitHubError() : GitHubClient::errorOf(response), ok ? response.body : QByteArray());
-    });
+    request("GET", repoPath(repo) + u"/raw/"_s + encodePath(path) + u"?ref="_s + queryValue(commit), {},
+            [done](const GitHubError &error, const sync::HttpResponse &response) {
+                done(error, error.isError() ? QByteArray() : response.body);
+            });
 }
 
 void ForgejoClient::commits(const RepoId &repo, const QString &ref, const QString &path, int limit,
@@ -333,56 +257,6 @@ void ForgejoClient::writeFiles(const RepoId &repo, const QString &branch, const 
                                FileCommitResult{commit, tree});
                       });
         });
-}
-
-template<typename T>
-void ForgejoClient::unsupported(const Done<T> &done)
-{
-    QTimer::singleShot(0, this, [done] {
-        done(GitHubError::make(GitHubError::Code::Validation, u"Not on a Forgejo server"_s), T{});
-    });
-}
-
-void ForgejoClient::createBlob(const RepoId &, const QByteArray &, Done<QString> done)
-{
-    unsupported(done);
-}
-
-void ForgejoClient::createTree(const RepoId &, const QString &, const QList<NewTreeEntry> &, Done<QString> done)
-{
-    unsupported(done);
-}
-
-void ForgejoClient::createCommit(const RepoId &, const QString &, const QString &, const QStringList &,
-                                 Done<QString> done)
-{
-    unsupported(done);
-}
-
-void ForgejoClient::updateBranch(const RepoId &, const QString &, const QString &, Finished done)
-{
-    QTimer::singleShot(0, this, [done] { done(GitHubError::make(GitHubError::Code::Validation, u"Not on a Forgejo server"_s)); });
-}
-
-void ForgejoClient::createBranch(const RepoId &, const QString &, const QString &, Finished done)
-{
-    QTimer::singleShot(0, this, [done] { done(GitHubError::make(GitHubError::Code::Validation, u"Not on a Forgejo server"_s)); });
-}
-
-void ForgejoClient::createFork(const RepoId &, Done<Repository> done)
-{
-    unsupported(done);
-}
-
-void ForgejoClient::createPullRequest(const RepoId &, const QString &, const QString &, const QString &,
-                                      const QString &, Done<PullRequest> done)
-{
-    unsupported(done);
-}
-
-void ForgejoClient::pullRequest(const RepoId &, int, Done<PullRequest> done)
-{
-    unsupported(done);
 }
 
 } // namespace brulion::github
