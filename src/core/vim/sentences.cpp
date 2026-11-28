@@ -348,29 +348,18 @@ QList<SentenceItem> sentenceItemsBack(const Buffer *b, const Sentences &sentence
     return items;
 }
 
-/// `as` from a sentence: `n` sentences, each with the blanks after it; the last item taken.
-int sentencesWithBlanks(const QList<SentenceItem> &items, int at, int n)
+/// The last item `as` takes from `at`: `n` sentences — each with the blanks after it
+/// (`withBlanks`: from a sentence), or the blanks and the sentence after them (from blanks).
+int asLastItem(const QList<SentenceItem> &items, int at, int n, bool withBlanks)
 {
     int last = at;
     for (int pos = at, taken = 0; pos < items.size() && taken < n; ++pos) {
         last = pos;
-        if (!items[pos].gap) {
-            ++taken;
-            if (pos + 1 < items.size() && items[pos + 1].gap)
-                last = ++pos;
-        }
-    }
-    return last;
-}
-
-/// `as` from blanks: the blanks and the sentence after them, `n` times; the last item taken.
-int blanksWithSentences(const QList<SentenceItem> &items, int at, int n)
-{
-    int last = at;
-    for (int pos = at, taken = 0; pos < items.size() && taken < n; ++pos) {
-        last = pos;
-        if (!items[pos].gap)
-            ++taken;
+        if (items[pos].gap)
+            continue;
+        ++taken;
+        if (withBlanks && pos + 1 < items.size() && items[pos + 1].gap)
+            last = ++pos;
     }
     return last;
 }
@@ -473,7 +462,7 @@ Engine::Range Engine::sentenceObject(bool inner, int count, Position cursor) con
         return r;
     int last = std::min(at + n - 1, int(items.size()) - 1);
     if (!inner)
-        last = items[at].gap ? blanksWithSentences(items, at, n) : sentencesWithBlanks(items, at, n);
+        last = asLastItem(items, at, n, !items[at].gap);
     r.from = items[at].from;
     r.to = items[last].to;
     // No blanks after it: those before it (not a line's indentation).

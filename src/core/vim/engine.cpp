@@ -1332,10 +1332,7 @@ namespace {
 /// The indentation of `next` J takes away (none for gJ: `spaces` false).
 int joinedIndent(const QString &next, bool spaces)
 {
-    int lead = 0;
-    while (spaces && lead < next.size() && (next[lead] == u' ' || next[lead] == u'\t'))
-        ++lead;
-    return lead;
+    return spaces ? int(indentationOf(next).size()) : 0;
 }
 
 /// What J puts between `line` and the rest of the next line (`rest`): a space, none after a blank
