@@ -2,6 +2,7 @@
 // — a cross-reference table, one with wrong offsets, none, a cross-reference stream with its
 // objects in an object stream —, destinations of every kind, titles in every encoding, and hostile
 // outlines (loops, depth, many entries, encryption).
+#include "pdfoutline/pdfannotate.h"
 #include "pdfoutline/pdfoutline.h"
 
 #include <QByteArray>
@@ -15,6 +16,7 @@ using namespace Qt::StringLiterals;
 using brulion::pdfoutline::Entry;
 using brulion::pdfoutline::Limits;
 using brulion::pdfoutline::readOutline;
+using namespace brulion::pdfoutline;
 
 namespace {
 
@@ -373,6 +375,97 @@ private Q_SLOTS:
         QVERIFY(readOutline(QByteArrayView()).isEmpty());
         QVERIFY(readOutline(pdfOf(withOutline({"<< /Title (A) /Dest " + QByteArray(100'000, '[') + " >>"}))).size() <= 1);
         QVERIFY(readOutline(pdfOf(withOutline({"<< /Title (Niedokończony"}))).size() <= 1);
+    }
+
+    // ---- annotations made in Brulion (pdfannotate.h) -----------------------------------------
+
+    static NewAnnotation highlight(int page, QRectF area, const QString &text)
+    {
+        NewAnnotation a;
+        a.kind = NewAnnotation::Kind::Highlight;
+        a.page = page;
+        a.areas = {area};
+        a.text = text;
+        a.author = u"Łucja"_s;
+        a.when = QDateTime(QDate(2026, 11, 28), QTime(18, 30));
+        return a;
+    }
+
+    void annotationsAdded_data()
+    {
+        QTest::addColumn<int>("xref");
+        QTest::newRow("a cross-reference table") << int(Xref::Table);
+        QTest::newRow("a cross-reference stream, pages in an object stream") << int(Xref::Stream);
+    }
+    void annotationsAdded()
+    {
+        // A highlight on page 2 and a note on page 3 (landscape): appended, the file before them
+        // untouched; read back where they were put; the outline still read.
+        QFETCH(int, xref);
+        QList<QByteArray> objects = withOutline({"<< /Title (Wst\352p) /Parent 6 0 R /Dest [3 0 R /Fit] >>"});
+        const QByteArray pdf = pdfOf(objects, Xref(xref));
+        NewAnnotation note = highlight(3, QRectF(0.1, 0.2, 0, 0), u"Notatka (z nawiasem) — żółw"_s);
+        note.kind = NewAnnotation::Kind::Note;
+        QString error;
+        const std::optional<QByteArray> out =
+                addAnnotations(pdf, {highlight(2, QRectF(0.1, 0.5, 0.8, 0.02), u"Ważne"_s), note}, &error);
+        QVERIFY2(out, qPrintable(error));
+        QVERIFY(out->startsWith(pdf));
+        QVERIFY(out->endsWith("%%EOF\n"));
+        const QList<Annotation> got = readAnnotations(*out);
+        QCOMPARE(got.size(), 2);
+        QCOMPARE(got[0].page, 2);
+        QCOMPARE(got[0].kind, u"Highlight"_s);
+        QCOMPARE(got[0].text, u"Ważne"_s);
+        QCOMPARE(got[0].author, u"Łucja"_s);
+        QVERIFY2(std::abs(got[0].area.top() - 0.5) < 1e-3 && std::abs(got[0].area.left() - 0.1) < 1e-3
+                         && std::abs(got[0].area.width() - 0.8) < 1e-3 && std::abs(got[0].area.height() - 0.02) < 1e-3,
+                 qPrintable(u"%1 %2 %3 %4"_s.arg(got[0].area.left()).arg(got[0].area.top()).arg(got[0].area.width()).arg(got[0].area.height())));
+        QCOMPARE(got[1].page, 3);
+        QCOMPARE(got[1].kind, u"Text"_s);
+        QCOMPARE(got[1].text, u"Notatka (z nawiasem) — żółw"_s);
+        QVERIFY(std::abs(got[1].area.left() - 0.1) < 1e-3 && std::abs(got[1].area.top() - 0.2) < 1e-3);
+        QCOMPARE(lines(readOutline(*out)), lines(readOutline(pdf)));
+        QVERIFY(readAnnotations(pdf).isEmpty());
+        // Again on the updated file: a second update after the first, both read.
+        const std::optional<QByteArray> twice = addAnnotations(*out, {highlight(2, QRectF(0.2, 0.1, 0.3, 0.05), u"Druga"_s)});
+        QVERIFY(twice && twice->startsWith(*out));
+        const QList<Annotation> all = readAnnotations(*twice);
+        QCOMPARE(all.size(), 3);
+        QCOMPARE(all[0].text, u"Ważne"_s);
+        QCOMPARE(all[1].text, u"Druga"_s);
+    }
+
+    void annotationsKeepThePagesOwn()
+    {
+        // A page's own /Annots — written in it, or an array object of its own — stay, the new after them.
+        QList<QByteArray> objects = withOutline({"<< /Title (A) /Parent 6 0 R /Dest [3 0 R /Fit] >>",
+                                                 "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (Stara) >>",
+                                                 "[8 0 R]"});
+        objects[2] = "<< /Type /Page /Parent 2 0 R /Annots [8 0 R] >>";
+        objects[3] = "<< /Type /Page /Parent 2 0 R /Annots 9 0 R >>";
+        const std::optional<QByteArray> out = addAnnotations(
+                pdfOf(objects), {highlight(1, QRectF(0.1, 0.1, 0.1, 0.1), u"Nowa 1"_s), highlight(2, QRectF(0.1, 0.1, 0.1, 0.1), u"Nowa 2"_s)});
+        QVERIFY(out);
+        QStringList texts;
+        for (const Annotation &a : readAnnotations(*out))
+            texts << QString::number(a.page) + u' ' + a.text;
+        QCOMPARE(texts, (QStringList{u"1 Stara"_s, u"1 Nowa 1"_s, u"2 Stara"_s, u"2 Nowa 2"_s}));
+    }
+
+    void annotationsRefused()
+    {
+        QString error;
+        const QByteArray pdf = pdfOf(withOutline({"<< /Title (A) /Parent 6 0 R /Dest [3 0 R /Fit] >>"}));
+        QVERIFY(!addAnnotations(pdf, {highlight(4, QRectF(0, 0, 0.1, 0.1), u"x"_s)}, &error));
+        QCOMPARE(error, u"page"_s);
+        QVERIFY(!addAnnotations(pdf, {highlight(0, QRectF(0, 0, 0.1, 0.1), u"x"_s)}, &error));
+        QVERIFY(!addAnnotations(pdfOf(withOutline({}), Xref::Table, "/Encrypt 99 0 R"), {highlight(1, QRectF(), u"x"_s)}, &error));
+        QCOMPARE(error, u"encrypted"_s);
+        QVERIFY(!addAnnotations("to nie jest PDF", {highlight(1, QRectF(), u"x"_s)}, &error));
+        QCOMPARE(error, u"not-pdf"_s);
+        // Nothing to add: the file as it was.
+        QCOMPARE(addAnnotations(pdf, {}).value_or(QByteArray()), pdf);
     }
 };
 

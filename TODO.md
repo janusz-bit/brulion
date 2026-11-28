@@ -214,8 +214,10 @@ done in the repository simply disappears from the list.
   * the PDF table of contents of the builds with Qt PDF (Windows, AppImage), now read by core
     `pdfoutline` from the file: checked by its tests and on CI's Qt PDF builds, not yet by hand
     with real PDFs there (an encrypted PDF has none);
-  * creating your own annotations (highlights, notes) saved in the PDF — today existing ones are
-    only shown, new ones are made in another app.
+  * creating your own annotations (highlights, notes) in the viewer — the core writes them into the
+    PDF (`pdfoutline::addAnnotations`: an incremental update, the file's bytes untouched; read back
+    by `readAnnotations`, checked with qpdf), the viewer has no tools to make them yet (selecting
+    text to highlight, a note's place and text, saving the file, Undo).
 * **Spell checking — check on devices and further ideas.** Underlining errors in the edited
   block, in source mode and in the rendered blocks, suggestions, the user dictionary and "Ignore"
   (docs/UI.md "Spell checking") are checked automatically on a computer (Hunspell, tests and the

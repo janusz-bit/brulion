@@ -1,18 +1,24 @@
 #include "pdfoutline/pdfoutline.h"
+#include "pdfoutline/pdfannotate.h"
 
 #include "io/zip.h"
 
 #include <QByteArray>
 #include <QHash>
 #include <QMap>
+#include <QPointF>
+#include <QRectF>
 #include <QSet>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
 #include <string_view>
 #include <variant>
+
+using namespace Qt::StringLiterals;
 
 namespace brulion::pdfoutline {
 
@@ -978,6 +984,384 @@ private:
     QList<Entry> m_out;
 };
 
+// ---- annotations: written as an incremental update, read back ------------------------------------
+
+/// A number as PDF writes it: no exponent, at most four decimals, no trailing zeros.
+QByteArray numberText(double v)
+{
+    QByteArray t = QByteArray::number(std::isfinite(v) ? v : 0.0, 'f', 4);
+    while (t.contains('.') && (t.endsWith('0') || t.endsWith('.')))
+        t.chop(1);
+    return t == "-0" ? QByteArray("0") : t;
+}
+
+/// A name with every byte outside the regular characters as #xx.
+QByteArray nameText(const QByteArray &name)
+{
+    QByteArray out = "/";
+    for (const char c : name) {
+        const auto b = quint8(c);
+        if (b < 0x21 || b > 0x7e || c == '#' || isDelimiter(c))
+            out += '#' + QByteArray::number(b, 16).rightJustified(2, '0');
+        else
+            out += c;
+    }
+    return out;
+}
+
+QByteArray serialized(const Object &o, int depth = 0);
+
+/// An array or a dictionary written as PDF syntax ("" when `o` is neither).
+QByteArray serializedContainer(const Object &o, int depth)
+{
+    if (const Array *a = o.array()) {
+        QByteArray out = "[";
+        for (const Object &item : *a)
+            out += (out.size() > 1 ? " " : "") + serialized(item, depth + 1);
+        return out + ']';
+    }
+    if (const Dict *d = o.dict()) {
+        QByteArray out = "<<";
+        for (auto it = d->cbegin(); it != d->cend(); ++it)
+            out += nameText(it.key()) + ' ' + serialized(*it, depth + 1) + ' ';
+        return out + ">>";
+    }
+    return {};
+}
+
+/// `o` written as PDF syntax (strings in hex: no escaping to get wrong); nesting bounded.
+QByteArray serialized(const Object &o, int depth)
+{
+    if (depth > MaxNesting)
+        return "null";
+    if (const auto *b = std::get_if<bool>(&o.value))
+        return *b ? "true" : "false";
+    if (const auto n = o.number())
+        return numberText(*n);
+    if (const QByteArray *str = o.string())
+        return '<' + str->toHex() + '>';
+    if (const QByteArray *name = o.name())
+        return nameText(*name);
+    if (const Ref *r = o.ref())
+        return QByteArray::number(r->num) + ' ' + QByteArray::number(r->gen) + " R";
+    const QByteArray container = serializedContainer(o, depth);
+    return container.isEmpty() ? QByteArray("null") : container;
+}
+
+Object number(double v)
+{
+    return Object{v};
+}
+Object nameObject(const char *name)
+{
+    return Object{Name{QByteArray(name)}};
+}
+/// A text string: UTF-16BE with its byte order mark.
+Object textObject(const QString &text)
+{
+    QByteArray bytes("\xFE\xFF", 2);
+    for (const QChar c : text) {
+        bytes += char(c.unicode() >> 8);
+        bytes += char(c.unicode() & 0xff);
+    }
+    return Object{String{bytes}};
+}
+Object arrayObject(Array items)
+{
+    return Object{std::make_shared<Array>(std::move(items))};
+}
+
+/// A page: its reference, its dictionary and its /MediaBox (inherited).
+struct PageRef {
+    Ref ref;
+    Object dict;
+    QRectF box; ///< in PDF units, y up
+};
+
+/// The pages of `doc` in order (bounded as the outline's reader is).
+class PageList {
+public:
+    PageList(Document &doc, const Limits &limits) : m_doc(doc), m_limits(limits) { }
+
+    QList<PageRef> read(const Object &root)
+    {
+        add(get(root.dict(), "Pages"), QRectF(0, 0, 612, 792));
+        return m_out;
+    }
+
+private:
+    void add(const Object &node, QRectF box)
+    {
+        const Ref *r = node.ref();
+        if (!r || m_seen.contains(r->num) || m_out.size() >= m_limits.maxPages)
+            return;
+        m_seen.insert(r->num);
+        const Object o = m_doc.resolve(node);
+        if (!o.dict())
+            return;
+        box = mediaBox(o, box);
+        const Object kids = m_doc.resolve(get(o.dict(), "Kids"));
+        if (const Array *list = kids.array()) {
+            for (const Object &kid : *list)
+                add(kid, box);
+        } else {
+            m_out.append({*r, o, box});
+        }
+    }
+
+    /// The /MediaBox of node `o`, else `inherited`.
+    QRectF mediaBox(const Object &o, const QRectF &inherited)
+    {
+        const Object media = m_doc.resolve(get(o.dict(), "MediaBox"));
+        const Array *b = media.array();
+        if (!b || b->size() != 4)
+            return inherited;
+        const double x0 = b->at(0).number().value_or(0), y0 = b->at(1).number().value_or(0);
+        const double x1 = b->at(2).number().value_or(0), y1 = b->at(3).number().value_or(0);
+        if (x1 == x0 || y1 == y0)
+            return inherited;
+        return QRectF(QPointF(std::min(x0, x1), std::min(y0, y1)), QPointF(std::max(x0, x1), std::max(y0, y1)));
+    }
+
+    Document &m_doc;
+    const Limits &m_limits;
+    QSet<int> m_seen;
+    QList<PageRef> m_out;
+};
+
+/// A fraction of `box` from its top-left as PDF's rectangle [x0 y0 x1 y1].
+std::array<double, 4> pdfRect(const QRectF &f, const QRectF &box)
+{
+    const double x0 = box.left() + f.left() * box.width(), x1 = box.left() + f.right() * box.width();
+    const double y1 = box.bottom() - f.top() * box.height(), y0 = box.bottom() - f.bottom() * box.height();
+    return {x0, y0, x1, y1};
+}
+
+/// PDF's rectangle [x0 y0 x1 y1] as a fraction of `box` from its top-left.
+QRectF fractionOf(const Array &rect, const QRectF &box)
+{
+    if (rect.size() != 4 || box.width() <= 0 || box.height() <= 0)
+        return {};
+    const double x0 = rect[0].number().value_or(0), y0 = rect[1].number().value_or(0);
+    const double x1 = rect[2].number().value_or(0), y1 = rect[3].number().value_or(0);
+    const double left = (std::min(x0, x1) - box.left()) / box.width();
+    const double top = (box.bottom() - std::max(y0, y1)) / box.height();
+    return QRectF(left, top, std::abs(x1 - x0) / box.width(), std::abs(y1 - y0) / box.height());
+}
+
+Array rectArray(const std::array<double, 4> &r)
+{
+    return {number(r[0]), number(r[1]), number(r[2]), number(r[3])};
+}
+
+/// The dictionary of a new annotation on `page`.
+Object annotationDict(const NewAnnotation &a, const PageRef &page, int serial)
+{
+    auto d = std::make_shared<Dict>();
+    const bool note = a.kind == NewAnnotation::Kind::Note;
+    (*d)["Type"] = nameObject("Annot");
+    (*d)["Subtype"] = nameObject(note ? "Text" : "Highlight");
+    QRectF all;
+    Array quads;
+    for (const QRectF &area : a.areas) {
+        all = all.isNull() ? area : all.united(area);
+        const auto r = pdfRect(area, page.box); // (QuadPoints: top-left, top-right, bottom-left, bottom-right)
+        quads += Array{number(r[0]), number(r[3]), number(r[2]), number(r[3]), number(r[0]), number(r[1]), number(r[2]), number(r[1])};
+    }
+    if (note) {
+        const auto r = pdfRect(QRectF(all.topLeft(), QSizeF()), page.box);
+        (*d)["Rect"] = arrayObject({number(r[0]), number(r[3] - 20), number(r[0] + 20), number(r[3])});
+        (*d)["Name"] = nameObject("Comment");
+    } else {
+        (*d)["Rect"] = arrayObject(rectArray(pdfRect(all, page.box)));
+        (*d)["QuadPoints"] = arrayObject(quads);
+    }
+    (*d)["C"] = arrayObject({number(a.red), number(a.green), number(a.blue)});
+    (*d)["F"] = number(4); // print
+    (*d)["P"] = Object{page.ref};
+    (*d)["NM"] = textObject(u"brulion-"_s + QString::number(serial));
+    if (!a.text.isEmpty())
+        (*d)["Contents"] = textObject(a.text);
+    if (!a.author.isEmpty())
+        (*d)["T"] = textObject(a.author);
+    if (a.when.isValid())
+        (*d)["M"] = Object{String{"D:" + a.when.toString(u"yyyyMMddHHmmss"_s).toLatin1()}};
+    return Object{d};
+}
+
+/// The offset after "startxref" at the file's end (where its last cross-reference section is).
+std::optional<qsizetype> lastXref(QByteArrayView data)
+{
+    const qsizetype at = data.lastIndexOf("startxref");
+    if (at < 0)
+        return std::nullopt;
+    Parser p(data, at + 9);
+    bool ok = false;
+    const qsizetype offset = p.word().toLongLong(&ok);
+    return ok && offset >= 0 && offset < data.size() ? std::optional<qsizetype>(offset) : std::nullopt;
+}
+
+/// The cross-reference table of `written` (object number → offset; generation 0 for new
+/// objects, the page's own for changed pages), consecutive numbers in one subsection.
+QByteArray xrefTable(const QMap<int, std::pair<qsizetype, int>> &written)
+{
+    QByteArray out = "xref\n";
+    auto it = written.cbegin();
+    while (it != written.cend()) {
+        auto end = it;
+        int count = 0;
+        while (end != written.cend() && end.key() == it.key() + count) {
+            ++end;
+            ++count;
+        }
+        out += QByteArray::number(it.key()) + ' ' + QByteArray::number(count) + '\n';
+        for (; it != end; ++it)
+            out += QByteArray::number(it->first).rightJustified(10, '0') + ' '
+                   + QByteArray::number(it->second).rightJustified(5, '0') + " n\r\n";
+    }
+    return out;
+}
+
+/// Writes the update: the new objects after the file, each remembered for the table.
+struct Update {
+    QByteArray body;
+    qsizetype base = 0;
+    QMap<int, std::pair<qsizetype, int>> written;
+
+    void object(int num, int gen, const QByteArray &text)
+    {
+        written.insert(num, {base + body.size(), gen});
+        body += QByteArray::number(num) + ' ' + QByteArray::number(gen) + " obj\n" + text + "\nendobj\n";
+    }
+};
+
+/// What an update needs of the file: its pages, its trailer's /Size and /Root, its last section.
+struct Target {
+    QList<PageRef> pages;
+    int size = 0;
+    qsizetype prev = 0;
+};
+
+/// The file's target, or the reason it cannot be annotated ("encrypted", "unreadable").
+std::variant<Target, QString> targetOf(QByteArrayView pdf, Document &doc, const Limits &limits)
+{
+    const Dict *trailer = doc.trailer();
+    if (trailer && !get(trailer, "Encrypt").isNull())
+        return u"encrypted"_s;
+    const Object root = doc.resolve(get(trailer, "Root"));
+    Target t;
+    t.pages = root.dict() ? PageList(doc, limits).read(root) : QList<PageRef>();
+    const auto size = get(trailer, "Size").number();
+    const auto prev = lastXref(pdf);
+    if (t.pages.isEmpty() || !size || !prev || !get(trailer, "Root").ref())
+        return u"unreadable"_s;
+    t.size = int(*size);
+    t.prev = *prev;
+    return t;
+}
+
+/// The update's trailer: the new /Size, the file's /Root, /Info and /ID, /Prev its last section.
+QByteArray trailerOf(const Dict *trailer, int size, qsizetype prev)
+{
+    auto d = std::make_shared<Dict>();
+    (*d)["Size"] = number(size);
+    (*d)["Prev"] = number(double(prev));
+    for (const char *key : {"Root", "Info", "ID"}) {
+        if (const Object &v = get(trailer, key); !v.isNull())
+            (*d)[key] = v;
+    }
+    return serialized(Object{d});
+}
+
+/// Each changed page written again with the references `added` (by page index) after its own.
+void writePages(Update &update, Document &doc, const QList<PageRef> &pages, const QMap<int, Array> &added)
+{
+    for (auto it = added.cbegin(); it != added.cend(); ++it) {
+        const PageRef &page = pages.at(it.key());
+        Dict changed = *page.dict.dict();
+        const Object own = doc.resolve(get(&changed, "Annots"));
+        Array annots = own.array() ? *own.array() : Array();
+        annots += *it;
+        changed["Annots"] = arrayObject(annots);
+        update.object(page.ref.num, page.ref.gen, serialized(Object{std::make_shared<Dict>(changed)}));
+    }
+}
+
+std::optional<QByteArray> annotate(QByteArrayView pdf, const QList<NewAnnotation> &annotations, QString *error,
+                                   const Limits &limits)
+{
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return std::optional<QByteArray>();
+    };
+    if (pdf.indexOf("%PDF") < 0)
+        return fail(u"not-pdf"_s);
+    Document doc(pdf, limits);
+    const auto found = targetOf(pdf, doc, limits);
+    if (const QString *why = std::get_if<QString>(&found))
+        return fail(*why);
+    const Target &t = std::get<Target>(found);
+    if (std::ranges::any_of(annotations, [&t](const NewAnnotation &a) { return a.page < 1 || a.page > t.pages.size(); }))
+        return fail(u"page"_s);
+    Update update;
+    update.base = pdf.size() + (pdf.endsWith('\n') ? 0 : 1);
+    int next = t.size;
+    QMap<int, Array> added; // page index → the references of its new annotations
+    for (const NewAnnotation &a : annotations) {
+        const int num = next++;
+        update.object(num, 0, serialized(annotationDict(a, t.pages.at(a.page - 1), num)));
+        added[a.page - 1].append(Object{Ref{num, 0}});
+    }
+    writePages(update, doc, t.pages, added);
+    const qsizetype xrefAt = update.base + update.body.size();
+    QByteArray out = pdf.toByteArray();
+    if (!pdf.endsWith('\n'))
+        out += '\n';
+    out += update.body + xrefTable(update.written) + "trailer\n" + trailerOf(doc.trailer(), next, t.prev)
+           + "\nstartxref\n" + QByteArray::number(xrefAt) + "\n%%EOF\n";
+    return out;
+}
+
+/// A text string's text ("" when `o` is none).
+QString textOf(const Object &o)
+{
+    return o.string() ? textString(*o.string()) : QString();
+}
+
+/// The annotation `item` of `page` (nullopt: no dictionary with a /Subtype).
+std::optional<Annotation> annotationOf(Document &doc, const Object &item, const PageRef &page)
+{
+    const Object a = doc.resolve(item);
+    const QByteArray *subtype = get(a.dict(), "Subtype").name();
+    if (!subtype)
+        return std::nullopt;
+    const Object rect = doc.resolve(get(a.dict(), "Rect"));
+    return Annotation{0, QString::fromLatin1(*subtype), rect.array() ? fractionOf(*rect.array(), page.box) : QRectF(),
+                      textOf(doc.resolve(get(a.dict(), "Contents"))), textOf(doc.resolve(get(a.dict(), "T")))};
+}
+
+QList<Annotation> annotationsOf(QByteArrayView pdf, const Limits &limits)
+{
+    Document doc(pdf, limits);
+    const Dict *trailer = doc.trailer();
+    if (!trailer || !get(trailer, "Encrypt").isNull())
+        return {};
+    const Object root = doc.resolve(get(trailer, "Root"));
+    if (!root.dict())
+        return {};
+    QList<Annotation> out;
+    const QList<PageRef> pages = PageList(doc, limits).read(root);
+    for (qsizetype i = 0; i < pages.size() && out.size() < limits.maxItems; ++i) {
+        const Object annots = doc.resolve(get(pages.at(i).dict.dict(), "Annots"));
+        for (const Object &item : annots.array() ? *annots.array() : Array()) {
+            if (const std::optional<Annotation> a = annotationOf(doc, item, pages.at(i)))
+                out.append({int(i) + 1, a->kind, a->area, a->text, a->author});
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 QList<Entry> readOutline(QByteArrayView pdf, const Limits &limits)
@@ -986,6 +1370,19 @@ QList<Entry> readOutline(QByteArrayView pdf, const Limits &limits)
         return {};
     Reader reader(pdf, limits);
     return reader.run();
+}
+
+std::optional<QByteArray> addAnnotations(QByteArrayView pdf, const QList<NewAnnotation> &annotations, QString *error,
+                                         const Limits &limits)
+{
+    if (annotations.isEmpty())
+        return pdf.toByteArray();
+    return annotate(pdf, annotations, error, limits);
+}
+
+QList<Annotation> readAnnotations(QByteArrayView pdf, const Limits &limits)
+{
+    return pdf.indexOf("%PDF") < 0 ? QList<Annotation>() : annotationsOf(pdf, limits);
 }
 
 } // namespace brulion::pdfoutline
