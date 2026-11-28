@@ -507,7 +507,7 @@ Details in docs/PERFORMANCE.md, "Next steps":
   (`cmake/startup-order.txt` is made on Linux and read by lld only — names with the standard
   library's types in them differ under the NDK's, and GNU ld takes another kind of file); the
   order file is written by hand (`scripts/startup-order.py` before a release; the AppImage jobs warn
-  when under 90 % of its names are left, not when the start runs new functions); a view that was let go of comes back at its top, not where it was scrolled; every image plugin
+  when under 90 % of its names are left, not when the start runs new functions); every image plugin
   still loaded by Atrament's picture cache, a drawing's backdrop and render, and Paper's import
   (they guess the format or ask `supportedImageFormats()`: picturesize.h `canReadImageFormat`
   instead, docs/PERFORMANCE.md "One image plugin for a picture"); poppler and

@@ -3841,8 +3841,7 @@ system itself lets go of a cached app's pages, and neither that nor the graphics
 tried); Windows (its working set can be emptied the same way); the functions' order for Android
 (the order file is made on Linux; names with the standard library's types in them differ under
 the NDK's);
-the views let go come back at their top, not where they were scrolled; poppler and what it
-brings are linked, not loaded with the first PDF;
+poppler and what it brings are linked, not loaded with the first PDF;
 Qt Wayland keeps a picture of the whole window for its own title bar where the compositor draws
 none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer allocator arenas (2–8 MB less
 private memory, but the index of 10 000 notes took 15 % longer to load in one run).

@@ -254,6 +254,11 @@ FocusScope {
             takeFocus()
     }
     /// The keyboard to the list (made shown, or shown the first time after being built ahead).
+    /// Where the list is scrolled (a kept view let go comes back there: ShellRouteView).
+    BListScrollState { id: scrollState; list: list }
+    function viewState(): var { return scrollState.state() }
+    function restoreViewState(state: var): void { scrollState.restore(state) }
+
     function takeFocus(): void {
         list.forceActiveFocus()
     }

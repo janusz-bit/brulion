@@ -71,6 +71,7 @@ set(BRULION_UI_QML
     qml/components/BReminderDialog.qml
     qml/components/BRichText.qml
     qml/components/BRowScrollBar.qml
+    qml/components/BListScrollState.qml
     qml/components/BScrollBar.qml
     qml/components/BSearchField.qml
     qml/components/BSectionHeader.qml

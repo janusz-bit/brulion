@@ -11,7 +11,8 @@
 //   * none of them when the app is away (ui::MemoryPolicy::letGo()).
 //
 // A view is "let go" by setting its Loader's property `kept` to false (KeptLoader: `active:
-// shown || kept`): the Loader deletes it, and makes it again when it is shown next.
+// shown || kept`): the Loader deletes it, and makes it again when it is shown next — scrolled where
+// it was: the keeper asks the view for its viewState() before (takeState()).
 //
 //   ViewKeeper { id: keeper; limit: MemoryPolicy.keptViews; idleMs: MemoryPolicy.hiddenViewMs }
 //   Component.onCompleted: keeper.add("tasks", tasksLoader)
@@ -23,6 +24,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
 
 namespace brulion::shell {
 
@@ -55,6 +57,12 @@ public:
     Q_INVOKABLE void letGoHidden();
     /// Nothing is held any more (the pane shows no route: its Loaders were emptied).
     Q_INVOKABLE void clear();
+    /// Where the view `key` was scrolled when it was let go (its viewState(), ViewTraits), once:
+    /// ShellRouteView gives it to the view made again. {} for a view kept, or one without
+    /// viewState().
+    Q_INVOKABLE QVariantMap takeState(const QString &key);
+    /// takeState(key) would give a state.
+    Q_INVOKABLE bool hasState(const QString &key) const { return m_states.contains(key); }
 
 Q_SIGNALS:
     void limitChanged();
@@ -74,6 +82,7 @@ private:
     QTimer m_idle;
     int m_limit = -1;
     int m_idleMs = 0;
+    QHash<QString, QVariantMap> m_states; ///< takeState(): the views let go, where they were scrolled
 };
 
 } // namespace brulion::shell

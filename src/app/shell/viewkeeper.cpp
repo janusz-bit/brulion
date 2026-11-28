@@ -2,6 +2,7 @@
 
 #include "memorykeeper.h"
 #include "memorypolicy.h"
+#include "viewtraits.h"
 
 #include <QVariant>
 
@@ -100,6 +101,7 @@ void ViewKeeper::clear()
 {
     m_idle.stop();
     m_shown.clear();
+    m_states.clear(); // (the views made next are of another route or notebook)
     if (m_hidden.isEmpty())
         return;
     m_hidden.clear();
@@ -121,13 +123,26 @@ void ViewKeeper::trim()
 
 void ViewKeeper::drop(const QString &key)
 {
-    if (QObject *loader = m_loaders.value(key))
+    if (QObject *loader = m_loaders.value(key)) {
+        // Where it was scrolled, before it goes (Loader.item: the view).
+        if (auto *view = loader->property("item").value<QObject *>()) {
+            ViewTraits traits;
+            traits.setView(view);
+            if (QVariantMap state = traits.viewState(); !state.isEmpty())
+                m_states.insert(key, std::move(state));
+        }
         loader->setProperty("kept", false);
+    }
     // What the view held goes back to the system once the app is quiet (its deletion comes first:
     // the keeper waits).
     if (ui::MemoryKeeper *keeper = ui::MemoryKeeper::instance())
         keeper->released();
     Q_EMIT letGo(key);
+}
+
+QVariantMap ViewKeeper::takeState(const QString &key)
+{
+    return m_states.take(key);
 }
 
 } // namespace brulion::shell

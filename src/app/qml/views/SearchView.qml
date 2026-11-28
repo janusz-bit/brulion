@@ -195,6 +195,11 @@ FocusScope {
     /// made shown, shown the first time after being built ahead, or shown again (kept while other
     /// views were). Not on touch screens: the on-screen keyboard would come up over the recent
     /// searches and the results whenever the tab is tapped; a tap on the field brings it.
+    /// Where the list is scrolled (a kept view let go comes back there: ShellRouteView).
+    BListScrollState { id: scrollState; list: list }
+    function viewState(): var { return scrollState.state() }
+    function restoreViewState(state: var): void { scrollState.restore(state) }
+
     function takeFocus(): void {
         if (Theme.touchUi) {
             field.focus = false

@@ -12076,6 +12076,27 @@ void checkViewsKept(QQuickWindow *window, AppController *app, const Check &check
     check(tasks && viewIn("TasksView") == tasks && tasks->isVisible(), "shown again, it is the view kept");
     check(routeView->property("recentView").toString() == u"tasks", "the view gone to last is remembered");
 
+    // Scrolled down before it is let go below, it comes back there (ViewKeeper.takeState).
+    const auto stateOf = [](QQuickItem *view) {
+        QVariant state;
+        if (view)
+            QMetaObject::invokeMethod(view, "viewState", Q_RETURN_ARG(QVariant, state));
+        return state.toMap();
+    };
+    QQuickItem *tasksList = nullptr;
+    for (QQuickItem *item : tasks ? tasks->findChildren<QQuickItem *>() : QList<QQuickItem *>()) {
+        if (isA(item, "QQuickListView") && item->property("count").toInt() > 0) {
+            tasksList = item;
+            break;
+        }
+    }
+    const bool scrollable = tasksList && tasksList->property("contentHeight").toReal() > tasksList->height() + 200;
+    QVariantMap scrolledTo;
+    if (scrollable) {
+        tasksList->setProperty("contentY", tasksList->property("originY").toReal() + 160);
+        settle(30);
+        scrolledTo = stateOf(tasks);
+    }
     // Three hidden views a pane (the four of a phone's bottom navigation never rebuild each
     // other): the ones shown most recently.
     show(u"calendar"_s);
@@ -12088,6 +12109,14 @@ void checkViewsKept(QQuickWindow *window, AppController *app, const Check &check
                   && viewIn("CalendarView") && viewIn("AllPagesView") && viewIn("SearchView"),
           "a fourth one lets go of the view shown longest ago");
     show(u"tasks"_s);
+    if (scrollable) {
+        QQuickItem *again = viewIn("TasksView");
+        check(again && again != tasks
+                      && waitFor([&] { return stateOf(again).value(u"row"_s) == scrolledTo.value(u"row"_s); }, 5000),
+              "made again, Tasks is scrolled where it was let go");
+    } else {
+        std::fprintf(stderr, "selftest: Tasks cannot scroll here: where a view let go comes back is not checked\n");
+    }
     show(u"journals"_s);
     check(hidden() == (QStringList{u"tasks"_s, u"search"_s, u"allPages"_s}) && !viewIn("CalendarView"),
           "going on keeps the last three");

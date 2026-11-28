@@ -130,6 +130,11 @@ FocusScope {
             takeFocus()
     }
     /// The keyboard to the filter (made shown, or shown the first time after being built ahead).
+    /// Where the list is scrolled (a kept view let go comes back there: ShellRouteView).
+    BListScrollState { id: scrollState; list: list }
+    function viewState(): var { return scrollState.state() }
+    function restoreViewState(state: var): void { scrollState.restore(state) }
+
     function takeFocus(): void {
         // Keyboard users can type to filter at once; on touch screens that would pop up the
         // on-screen keyboard over the list the user came to browse.

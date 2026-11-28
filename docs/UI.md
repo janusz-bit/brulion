@@ -3179,7 +3179,11 @@ pane holds the three hidden views shown most recently (`MemoryPolicy.keptViews`:
 through the four views of a phone's bottom navigation never rebuilds one; with a page or another
 view in between, the one shown longest ago is), lets go of all of them once no view was
 switched for five minutes (`hiddenViewMs`), and when the app is away (below); a view let go is
-made again when it is shown next, with its route — not where it was scrolled. The main window's
+made again when it is shown next, with its route and scrolled where it was: before letting go
+the keeper takes the view's `viewState()` (the Journal: the day at the top; All pages, Tasks and
+Search: the first row in view and how far into it, `BListScrollState`), and `ShellRouteView` gives
+it to the view made again (`ViewKeeper.takeState`; a notebook opened forgets them). Calendar keeps
+none (it shows its month anew). The main window's
 main pane also builds one of them ahead, in the background
 (`ShellRouteView.preloadViews`): a moment after the notebook is ready and indexed, the view the
 user went to last on this device (`ui/recentView`; none on a first start), by an asynchronous

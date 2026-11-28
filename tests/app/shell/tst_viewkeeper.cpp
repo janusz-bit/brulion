@@ -11,6 +11,14 @@ using brulion::shell::ViewKeeper;
 
 namespace {
 
+/// A view with viewState() (ShellRouteView's views: where they are scrolled).
+class ScrolledView : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE QVariantMap viewState() const { return {{u"row"_s, row}, {u"offset"_s, 12}}; }
+    int row = 0;
+};
+
 constexpr int Slowdown = BRULION_TEST_SLOWDOWN;
 
 /// Stands for ShellRouteView's KeptLoader: a QObject with the property `kept`.
@@ -209,6 +217,29 @@ private Q_SLOTS:
         keeper.letGoHidden(); // (nothing hidden: nothing)
         QCOMPARE(gone.size(), 2);
         QCOMPARE(hidden.size(), 1);
+    }
+
+    /// A view let go keeps where it was scrolled: the keeper asks it for its viewState() first,
+    /// and gives it to the view made again (once).
+    void aViewLetGoKeepsWhereItWasScrolled()
+    {
+        ViewKeeper keeper;
+        keeper.setLimit(1);
+        Loaders loaders(keeper);
+        ScrolledView tasks;
+        tasks.row = 240;
+        loaders.byKey.value(u"tasks"_s)->setProperty("item", QVariant::fromValue<QObject *>(&tasks));
+        loaders.show(keeper, u"tasks"_s);
+        loaders.show(keeper, u"search"_s);
+        QCOMPARE(keeper.takeState(u"tasks"_s), QVariantMap()); // (kept: it is still scrolled there)
+        loaders.show(keeper, u"calendar"_s); // over the limit: tasks goes
+        QVERIFY(!loaders.byKey.value(u"tasks"_s)->property("kept").toBool());
+        QVERIFY(keeper.hasState(u"tasks"_s));
+        QCOMPARE(keeper.takeState(u"tasks"_s), (QVariantMap{{u"row"_s, 240}, {u"offset"_s, 12}}));
+        QVERIFY(!keeper.hasState(u"tasks"_s));
+        QCOMPARE(keeper.takeState(u"tasks"_s), QVariantMap());
+        // A view without viewState() (or not made) leaves nothing.
+        QCOMPARE(keeper.takeState(u"search"_s), QVariantMap());
     }
 
     void clear()

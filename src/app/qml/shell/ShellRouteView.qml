@@ -377,7 +377,12 @@ Item {
     Connections {
         target: Workspace
         // Another notebook: its own views may be built ahead.
-        function onOpenChanged(): void { root._preloaded = false }
+        function onOpenChanged(): void {
+            root._preloaded = false
+            // (Where another notebook's views were scrolled means nothing here.)
+            for (let i = 0; i < root.allKept.length; ++i)
+                keeper.takeState(root.allKept[i])
+        }
     }
 
     onRouteChanged: showRoute()
@@ -405,6 +410,9 @@ Item {
             item.opacity = 0
             fadeIn.start()
         }
+        // A kept view made again after it was let go: scrolled where it was (ViewKeeper.takeState).
+        if (item && root.shownLoader !== null && keeper.hasState(root.shownKey))
+            traits.restoreViewState(keeper.takeState(root.shownKey))
         traits.applyPendingState()
         // A kept view shown the first time (built ahead, hidden, it left the keyboard alone).
         const kept = root.shownLoader as KeptLoader
