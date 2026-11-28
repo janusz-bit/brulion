@@ -3071,6 +3071,18 @@ Item {
                         onActivated: (value) => AppSettings.codeWorktreeCleanup = "" + value
                     }
                 }
+                ShellSettingRow {
+                    title: qsTr("Remove worktrees untouched for")
+                    description: qsTr("Whatever their threads, settled or not: a worktree without uncommitted changes, no agent working in it and no message in its threads for so long. Its branch and commits stay, and a toast offers Undo.")
+                    BSegmented {
+                        objectName: "codeWorktreeIdleSetting"
+                        accessibleName: qsTr("Remove worktrees untouched for")
+                        model: [{ value: "never", text: qsTr("Never") }, { value: "30", text: qsTr("30 days") },
+                                { value: "90", text: qsTr("90 days") }]
+                        currentValue: AppSettings.codeWorktreeIdle
+                        onActivated: (value) => AppSettings.codeWorktreeIdle = "" + value
+                    }
+                }
                 // Experimental: terminals drawn by Atrament, Brulion's own UI framework
                 // (docs/CODE-TERMINAL.md "Drawn by Atrament", docs/ATRAMENT.md M3).
                 SettingSwitch {

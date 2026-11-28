@@ -195,6 +195,8 @@ class AppSettings : public QObject {
     /// "Remove the worktrees of settled threads" (key `code/worktreeCleanup`; CodeThreads::
     /// setWorktreeCleanup): "never" (the default), "merged" (once its pull request is merged), "1",
     /// "3", "7" or "30" (also that many days after it settled).
+    /// Code mode: a worktree untouched this long goes whatever its threads ("never", "30", "90" days).
+    Q_PROPERTY(QString codeWorktreeIdle READ codeWorktreeIdle WRITE setCodeWorktreeIdle NOTIFY codeWorktreeIdleChanged FINAL)
     Q_PROPERTY(QString codeWorktreeCleanup READ codeWorktreeCleanup WRITE setCodeWorktreeCleanup NOTIFY
                        codeWorktreeCleanupChanged FINAL)
     /// "Tool calls in chat" (key `ai/chatToolCalls`; docs/UI.md "AI agents (ACP)"): "all" (default:
@@ -528,6 +530,9 @@ public:
     /// codeAutoSettle() in days (0: never).
     int codeAutoSettleDays() const;
     QString codeWorktreeCleanup() const;
+    QString codeWorktreeIdle() const;
+    void setCodeWorktreeIdle(const QString &days);
+    int codeWorktreeIdleDays() const;
     void setCodeWorktreeCleanup(const QString &when);
     QString chatToolCalls() const;
     void setChatToolCalls(const QString &shown);
@@ -832,6 +837,7 @@ Q_SIGNALS:
     void aiChatAutoArchiveChanged();
     void codeAutoSettleChanged();
     void codeWorktreeCleanupChanged();
+    void codeWorktreeIdleChanged();
     void chatToolCallsChanged();
     void editorLineSpacingChanged();
     void editorFontChanged();

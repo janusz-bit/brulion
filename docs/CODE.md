@@ -409,6 +409,12 @@ auto-settle: never
   Wake, "Never settle by itself"; settling and snoozing show a toast whose Undo puts it back
   (`AppController.toastUndoChatMark(…, "settled" | "snoozed", on)`).
 
+**Worktrees untouched for long** (Settings → Extensions → Code mode → *Remove worktrees untouched for*:
+never — the default —, 30 or 90 days; AppSettings `code/worktreeIdle`, `CodeThreads.worktreeIdleDays`)
+go whatever their threads, settled or not, at the same hourly tidy (`codethreads::removesIdleWorktree()`):
+no uncommitted change, no turn running in it, and the newest message of the threads that work in it
+that old; its branch stays, the toast's Undo makes it again.
+
 ## Threads on the phone
 
 A thread runs on the computer that has its project — also when the user writes on the phone (or
@@ -616,8 +622,7 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   the commit message and pull request written by AI there; a waiting message of a turn the
   computer's app runs taken back there; projects of two computers with the same id
   (the first computer's is listed).
-* Multi-repository projects and custom worktree layouts (t3.json's ignoreRepositories, worktreeLayout); worktrees cleaned up by
-  their age alone, whatever their threads (settled threads' worktrees are: "Settling and snoozing").
+* Multi-repository projects and custom worktree layouts (t3.json's ignoreRepositories, worktreeLayout).
 * Cloning: other hosts' repository lists (GitLab, Forgejo, Bitbucket — their addresses clone, their
   lists are not shown), T3 Code's "Clone into host folders" (`<host>/<owner>/<repo>`), a new project
   made from nothing (`git init` with a README, a GitHub repository published for it), copying a

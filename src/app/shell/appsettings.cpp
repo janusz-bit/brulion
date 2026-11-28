@@ -92,6 +92,7 @@ constexpr auto kAiChatNotify = "ai/chatNotify"_L1;
 constexpr auto kAiChatAutoArchive = "ai/chatAutoArchive"_L1;
 constexpr auto kCodeAutoSettle = "code/autoSettle"_L1;
 constexpr auto kCodeWorktreeCleanup = "code/worktreeCleanup"_L1;
+constexpr auto kCodeWorktreeIdle = "code/worktreeIdle"_L1;
 constexpr auto kAiDefaultPartner = "ai/defaultPartner"_L1;
 constexpr auto kAiAgentNotify = "ai/agentNotify"_L1;
 constexpr auto kExtensionsNotify = "extensions/notify"_L1;
@@ -996,6 +997,20 @@ void AppSettings::setCodeWorktreeCleanup(const QString &when)
     if (store(kCodeWorktreeCleanup, when == u"merged" ? when : dayChoice(when), codeWorktreeCleanup()))
         Q_EMIT codeWorktreeCleanupChanged();
 }
+
+QString AppSettings::codeWorktreeIdle() const
+{
+    const QString days = m_settings->value(kCodeWorktreeIdle).toString();
+    return days == u"30" || days == u"90" ? days : u"never"_s;
+}
+
+void AppSettings::setCodeWorktreeIdle(const QString &days)
+{
+    if (store(kCodeWorktreeIdle, days == u"30" || days == u"90" ? days : u"never"_s, codeWorktreeIdle()))
+        Q_EMIT codeWorktreeIdleChanged();
+}
+
+int AppSettings::codeWorktreeIdleDays() const { return daysOf(codeWorktreeIdle()); }
 
 QString AppSettings::chatToolCalls() const
 {

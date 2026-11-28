@@ -480,6 +480,38 @@ private Q_SLOTS:
         threads->setWorktreeCleanup(u"bzdura"_s);
         QCOMPARE(threads->worktreeCleanup(), u"never"_s);
     }
+
+    // Untouched for 30 days: its worktree goes, though its thread was never settled; one with a
+    // newer message keeps it.
+    void idleWorktreeTidies()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("the fake gh is a shell script");
+#endif
+        if (QStandardPaths::findExecutable(u"git"_s).isEmpty())
+            QSKIP("no git");
+        auto ws = open(threads());
+        CodeThreads *threads = ws->codeThreads();
+        threads->setAutoSettleDays(0);
+        threads->setWorktreeCleanup(u"never"_s);
+        QCOMPARE(threads->tidy(), 0);
+        threads->setWorktreeIdleDays(30);
+        QCOMPARE(threads->worktreeIdleDays(), 30);
+        QSignalSpy tidied(threads, &CodeThreads::tidied);
+        QSignalSpy cleaned(threads, &CodeThreads::worktreeCleaned);
+        QString folder;
+        const QString path = threadWithWorktree(ws.get(), QString(), QString(), &folder);
+        QCOMPARE(threads->tidy(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(tidied.size(), 1, 30000);
+        QVERIFY(QFileInfo(folder).isDir()); // (its last message a day ago)
+        m_now = m_now.addDays(30);
+        QCOMPARE(threads->tidy(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(tidied.size(), 2, 30000);
+        QCOMPARE(cleaned.size(), 1);
+        QVERIFY(!QFileInfo::exists(folder));
+        QVERIFY(!ws->read(path).contains(u"settled:"_s));
+        m_now = m_now.addDays(-30);
+    }
 };
 
 QTEST_MAIN(TestContentCodeThreads)

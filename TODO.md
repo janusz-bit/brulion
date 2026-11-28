@@ -16,9 +16,7 @@ done in the repository simply disappears from the list.
   the phone through `acp serve --projects`): the terminal from the phone, projects of two computers with the same
   id; T3 Code's in-app browser for `previewUrl` (the
   system's opens it),
-  multi-repository projects and custom worktree layouts; worktrees cleaned
-  up by their age alone, whatever their threads (a settled thread's is, after its merge or some days:
-  docs/CODE.md "Settling and snoozing"); in the file
+  multi-repository projects and custom worktree layouts; in the file
   viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders).
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,

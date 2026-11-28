@@ -392,6 +392,16 @@ private Q_SLOTS:
             QCOMPARE(s.codeWorktreeCleanup(), u"never"_s);
             s.setCodeAutoSettle(u"3"_s);
             QCOMPARE(s.codeAutoSettleDays(), 3);
+            // Worktrees untouched for so long: never by default, 30 or 90 days, nothing else.
+            QCOMPARE(s.codeWorktreeIdle(), u"never"_s);
+            QSignalSpy idle(&s, &AppSettings::codeWorktreeIdleChanged);
+            s.setCodeWorktreeIdle(u"90"_s);
+            s.setCodeWorktreeIdle(u"90"_s);
+            QCOMPARE(idle.size(), 1);
+            QCOMPARE(s.codeWorktreeIdleDays(), 90);
+            s.setCodeWorktreeIdle(u"45"_s);
+            QCOMPARE(s.codeWorktreeIdle(), u"never"_s);
+            QCOMPARE(s.codeWorktreeIdleDays(), 0);
         }
         QSettings(file, QSettings::IniFormat).setValue(u"code/autoSettle"_s, u"tydzień"_s);
         AppSettings s(file, m_tmp.path());

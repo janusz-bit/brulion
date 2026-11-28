@@ -333,6 +333,33 @@ private Q_SLOTS:
                  removes);
     }
 
+    // A worktree untouched for so many days goes whatever its threads (settled or not): no
+    // uncommitted change, no turn running in it, its threads' newest message that old.
+    void removesIdleWorktree_data()
+    {
+        QTest::addColumn<QString>("last");
+        QTest::addColumn<int>("days");
+        QTest::addColumn<int>("changes");
+        QTest::addColumn<bool>("running");
+        QTest::addColumn<bool>("removes");
+        QTest::newRow("old enough") << "2026-08-30 12:00" << 90 << 0 << false << true;
+        QTest::newRow("a minute short") << "2026-08-30 12:01" << 90 << 0 << false << false;
+        QTest::newRow("off") << "2025-01-01 00:00" << 0 << 0 << false << false;
+        QTest::newRow("changes") << "2025-01-01 00:00" << 30 << 1 << false << false;
+        QTest::newRow("running") << "2025-01-01 00:00" << 30 << 0 << true << false;
+        QTest::newRow("no activity known") << "" << 30 << 0 << false << false;
+    }
+    void removesIdleWorktree()
+    {
+        QFETCH(QString, last);
+        QFETCH(int, days);
+        QFETCH(int, changes);
+        QFETCH(bool, running);
+        QFETCH(bool, removes);
+        QCOMPARE(brulion::codethreads::removesIdleWorktree(at(last), days, at(u"2026-11-28 12:00"_s), changes, running),
+                 removes);
+    }
+
     void timesRead_data()
     {
         QTest::addColumn<QString>("value");

@@ -564,10 +564,12 @@ AppController::AppController(const Options &options, QObject *parent)
         const bool mine = m_workspace->isOpen() && !inDocsVault();
         m_workspace->codeThreads()->setAutoSettleDays(mine ? m_settings->codeAutoSettleDays() : 0);
         m_workspace->codeThreads()->setWorktreeCleanup(mine ? m_settings->codeWorktreeCleanup() : u"never"_s);
+        m_workspace->codeThreads()->setWorktreeIdleDays(mine ? m_settings->codeWorktreeIdleDays() : 0);
     };
     autoSettle();
     connect(m_settings.get(), &AppSettings::codeAutoSettleChanged, this, autoSettle);
     connect(m_settings.get(), &AppSettings::codeWorktreeCleanupChanged, this, autoSettle);
+    connect(m_settings.get(), &AppSettings::codeWorktreeIdleChanged, this, autoSettle);
     connect(m_workspace.get(), &Workspace::openChanged, this, autoSettle);
     connect(this, &AppController::inDocsVaultChanged, this, autoSettle);
     connect(m_workspace->codeThreads(), &CodeThreads::autoSettled, this, [this](const QStringList &paths, int days) {

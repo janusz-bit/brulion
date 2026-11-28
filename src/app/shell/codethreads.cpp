@@ -179,6 +179,28 @@ QStringList CodeThreads::settleUntouched()
     return out;
 }
 
+void CodeThreads::setWorktreeIdleDays(int days)
+{
+    const int clean = std::max(0, days);
+    if (clean == m_idleDays)
+        return;
+    m_idleDays = clean;
+    Q_EMIT worktreeCleanupChanged();
+}
+
+QDateTime CodeThreads::lastActivityIn(const QString &folder) const
+{
+    QDateTime last;
+    for (const QString &path : m_chats->threadsIn(folder)) {
+        bool ok = false;
+        const chat::Conversation c = chat::parse(threadContent(path, &ok));
+        for (const chat::Message &m : c.messages)
+            if (m.time.isValid() && (!last.isValid() || m.time > last))
+                last = m.time;
+    }
+    return last;
+}
+
 void CodeThreads::setWorktreeCleanup(const QString &cleanup)
 {
     const codethreads::Cleanup c = codethreads::cleanupOf(cleanup);
@@ -208,7 +230,7 @@ int CodeThreads::tidy()
 {
     if (m_tidying > 0 || !m_workspace->ready() || !m_workspace->vault())
         return 0;
-    if (m_autoSettleDays <= 0 && m_cleanup == u"never")
+    if (m_autoSettleDays <= 0 && m_cleanup == u"never" && m_idleDays <= 0)
         return 0;
     const QList<std::pair<QString, chat::Conversation>> threads = worktreeThreads();
     m_tidying = int(threads.size());
@@ -237,7 +259,7 @@ void CodeThreads::pullRequestKnown(const QString &path, const QString &state)
                                                codethreads::pullRequestOf(state), m_chats->heldBack(path))
         && settle(path))
         Q_EMIT autoSettled({path}, 0);
-    if (m_cleanup == u"never") {
+    if (m_cleanup == u"never" && m_idleDays <= 0) {
         tidyDone();
         return;
     }
@@ -252,9 +274,7 @@ void CodeThreads::changesKnown(const QString &path, const QString &state, int ch
     const QString content = threadContent(path, &ok);
     const chat::Conversation c = ok ? chat::parse(content) : chat::Conversation();
     if (ok && QFileInfo(c.worktree).isDir() && !m_removing.contains(QDir::cleanPath(c.worktree))
-        && codethreads::removesWorktree(codethreads::readState(content), codethreads::pullRequestOf(state),
-                                        codethreads::cleanupOf(m_cleanup), m_workspace->now(), changes,
-                                        othersActiveIn(path, c.worktree))) {
+        && removes(path, content, c.worktree, state, changes)) {
         const QString folder = c.worktree;
         auto *projects = m_workspace->projects();
         auto connection = std::make_shared<QMetaObject::Connection>();
@@ -275,6 +295,17 @@ void CodeThreads::changesKnown(const QString &path, const QString &state, int ch
         disconnect(*connection);
     }
     tidyDone();
+}
+
+bool CodeThreads::removes(const QString &path, const QString &content, const QString &folder, const QString &state,
+                          int changes) const
+{
+    // (Settled long enough or merged — or, whatever its threads, untouched long enough.)
+    return codethreads::removesWorktree(codethreads::readState(content), codethreads::pullRequestOf(state),
+                                        codethreads::cleanupOf(m_cleanup), m_workspace->now(), changes,
+                                        othersActiveIn(path, folder))
+           || codethreads::removesIdleWorktree(lastActivityIn(folder), m_idleDays, m_workspace->now(), changes,
+                                               m_chats->runningIn(folder));
 }
 
 void CodeThreads::tidyDone()

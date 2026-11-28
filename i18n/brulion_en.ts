@@ -1858,7 +1858,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3606"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3618"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1866,7 +1866,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3471"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3483"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1914,7 +1914,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3295"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3307"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1922,7 +1922,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3473"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3485"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -3023,7 +3023,7 @@
     </message>
     <message numerus="yes">
         <location filename="../src/app/shell/appcontroller.cpp" line="546"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="577"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="579"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3040,7 +3040,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="574"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="576"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3048,7 +3048,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="576"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="578"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>

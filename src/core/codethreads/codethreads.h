@@ -114,6 +114,10 @@ Cleanup cleanupOf(QStringView setting);
 bool removesWorktree(const State &state, PullRequest pr, const Cleanup &cleanup, const QDateTime &now,
                      int changes, bool othersActive);
 
+/// A worktree untouched for `days` (0: never) goes whatever its threads: `lastActivity` (its
+/// threads' newest message) that long before `now`, no uncommitted change, no turn running in it.
+bool removesIdleWorktree(const QDateTime &lastActivity, int days, const QDateTime &now, int changes, bool running);
+
 /// The local "yyyy-MM-dd HH:mm" of `time` (what the keys hold).
 QString formatTime(const QDateTime &time);
 /// A key's value read: "yyyy-MM-dd HH:mm", "yyyy-MM-ddTHH:mm[:ss]", a bare date (00:00); quotes

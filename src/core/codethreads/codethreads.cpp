@@ -185,4 +185,9 @@ bool removesWorktree(const State &state, PullRequest pr, const Cleanup &cleanup,
     return cleanup.when == Cleanup::When::Days && state.settled.addDays(cleanup.days) <= now;
 }
 
+bool removesIdleWorktree(const QDateTime &lastActivity, int days, const QDateTime &now, int changes, bool running)
+{
+    return days > 0 && changes == 0 && !running && lastActivity.isValid() && lastActivity.addDays(days) <= now;
+}
+
 } // namespace brulion::codethreads

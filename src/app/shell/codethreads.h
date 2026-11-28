@@ -44,6 +44,9 @@ class CodeThreads : public QObject {
     /// When a settled thread's worktree is removed by itself (codethreads::cleanupOf(): "never" — the
     /// default —, "merged", "7", "30"). A device setting (AppSettings `code/worktreeCleanup`).
     Q_PROPERTY(QString worktreeCleanup READ worktreeCleanup WRITE setWorktreeCleanup NOTIFY worktreeCleanupChanged FINAL)
+    /// A worktree untouched this many days goes whatever its threads (0 never; codethreads::
+    /// removesIdleWorktree()). A device setting (AppSettings `code/worktreeIdle`).
+    Q_PROPERTY(int worktreeIdleDays READ worktreeIdleDays WRITE setWorktreeIdleDays NOTIFY worktreeCleanupChanged FINAL)
 
 public:
     static constexpr int DefaultAutoSettleDays = 7;
@@ -73,6 +76,8 @@ public:
     /// there are any).
     QStringList settleUntouched();
     QString worktreeCleanup() const { return m_cleanup; }
+    int worktreeIdleDays() const { return m_idleDays; }
+    void setWorktreeIdleDays(int days);
     void setWorktreeCleanup(const QString &cleanup);
     /// Every thread with a worktree of its own on this device: its pull request asked of gh — merged
     /// or closed, it settles (while autoSettleDays() > 0) —, then, settled, its worktree removed when
@@ -120,6 +125,12 @@ private:
 
     int m_autoSettleDays = DefaultAutoSettleDays;
     QString m_cleanup = QStringLiteral("never");
+    int m_idleDays = 0;
+    /// The newest message of the threads that work in `folder` (invalid: none known).
+    QDateTime lastActivityIn(const QString &folder) const;
+    /// changesKnown(): the worktree `folder` of the thread `path` goes now.
+    bool removes(const QString &path, const QString &content, const QString &folder, const QString &state,
+                 int changes) const;
     int m_tidying = 0;
     /// Worktrees being removed (one removal of a folder two settled threads share).
     QSet<QString> m_removing;
