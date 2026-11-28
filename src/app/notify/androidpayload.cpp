@@ -44,6 +44,13 @@ QJsonObject androidTimerItem(const ScheduledNotification &notification)
     return item;
 }
 
+QJsonObject androidMessageItem(const ScheduledNotification &notification)
+{
+    QJsonObject item = androidTimerItem(notification);
+    item.insert(u"alarm"_s, notification.alarm);
+    return item;
+}
+
 QList<AndroidDoneRequest> androidDoneRequests(const QJsonArray &array)
 {
     QList<AndroidDoneRequest> out;

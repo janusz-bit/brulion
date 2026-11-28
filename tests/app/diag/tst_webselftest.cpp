@@ -635,13 +635,14 @@ private Q_SLOTS:
         const QString path = u"AI/2026-10-14 Co wiesz o żółwiu.md"_s;
         Q_EMIT ws->chats()->written(path);
         Q_EMIT ws->chats()->written(path);
-        Q_EMIT ws->chats()->notificationWanted(path, u"Co wiesz o żółwiu"_s, u"Żółw stepowy żyje długo."_s);
+        Q_EMIT ws->chats()->notificationWanted(path, u"Co wiesz o żółwiu"_s, u"Żółw stepowy żyje długo."_s, false);
         report = published.last("brulionChatSelfTest");
         QCOMPARE(report.value(u"sent"_s).toArray(), QJsonArray{path});
         QCOMPARE(report.value(u"notified"_s).toArray(),
                  (QJsonArray{QJsonObject{{u"path"_s, path},
                                          {u"title"_s, u"Co wiesz o żółwiu"_s},
-                                         {u"text"_s, u"Żółw stepowy żyje długo."_s}}}));
+                                         {u"text"_s, u"Żółw stepowy żyje długo."_s},
+                                         {u"question"_s, false}}}));
         QCOMPARE(report, test.report());
     }
 };

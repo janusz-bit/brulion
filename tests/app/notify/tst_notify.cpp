@@ -826,6 +826,35 @@ private Q_SLOTS:
         QVERIFY(!androidReminderItem(reminder()).contains(u"timer"_s));
     }
 
+    void androidMessagePayload()
+    {
+        // A message of the app (the AI chat's answer, a question: AndroidNotifier::showMessage) is a
+        // timer's end a second later — no "Done", no "Snooze" —, and rings as an alarm when it is
+        // one: an AI agent's question with "Ring like an alarm when the AI asks".
+        ScheduledNotification question;
+        question.id = u"brulion-message:AI/2026-11-28 Remont.md"_s;
+        question.nativeId = brulion::nativeIdFor(question.id);
+        question.title = u"Remont"_s;
+        question.body = u"Claude Code pyta: Zapisać Zgoda.md?"_s;
+        question.at = QDateTime(QDate(2026, 11, 28), QTime(18, 0, 1));
+        question.path = u"AI/2026-11-28 Remont.md"_s;
+        question.taskLine = 2; // (never "Done")
+        question.alarm = true;
+        question.ringMinutes = 2;
+        QJsonObject item = androidMessageItem(question);
+        QCOMPARE(item.value(u"timer"_s).toBool(), true);
+        QCOMPARE(item.value(u"task"_s).toBool(), false);
+        QCOMPARE(item.value(u"alarm"_s).toBool(), true);
+        QCOMPARE(item.value(u"ringMinutes"_s).toInt(), 2);
+        QCOMPARE(item.value(u"path"_s).toString(), question.path);
+        QCOMPARE(item.value(u"body"_s).toString(), question.body);
+        // An answer: no alarm.
+        question.alarm = false;
+        item = androidMessageItem(question);
+        QCOMPARE(item.value(u"alarm"_s).toBool(), false);
+        QCOMPARE(item.value(u"timer"_s).toBool(), true);
+    }
+
     void timersArmedApart()
     {
         // The base notifier (the desktop's) arms nothing — the app shows the end itself — but

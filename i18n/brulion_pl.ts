@@ -24909,6 +24909,16 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Pozwól agentom AI wysyłać powiadomienia</translation>
     </message>
     <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2412"/>
+        <source>Ring like an alarm when the AI asks</source>
+        <translation>Dzwoń jak budzik, gdy AI o coś pyta</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2413"/>
+        <source>A conversation&apos;s question — an AI agent on another computer asking while the phone is in your pocket — rings like an alarm for the alarms&apos; ring time instead of one sound.</source>
+        <translation>Pytanie rozmowy — agenta AI na innym komputerze, gdy telefon jest w kieszeni — dzwoni jak budzik przez czas dzwonienia budzików, a nie jednym dźwiękiem.</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="2486"/>
         <source>Show all</source>
         <translation>Wszystkie</translation>

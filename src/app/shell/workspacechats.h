@@ -856,8 +856,9 @@ Q_SIGNALS:
     /// A turn of `path` was answered, failed or asks something, and the user hears of it
     /// (setNotifyMode()): a system notification with `title`, the conversation's name, and
     /// `text` — the answer's first line, why it failed, what it asks (workspaceintegration.cpp
-    /// shows it; a click opens the conversation). Kept in the NotificationCenter as well.
-    void notificationWanted(const QString &path, const QString &title, const QString &text);
+    /// shows it; a click opens the conversation; `question`: it asks, and may ring as an alarm —
+    /// AppSettings::aiQuestionAlarm). Kept in the NotificationCenter as well.
+    void notificationWanted(const QString &path, const QString &title, const QString &text, bool question);
     void agentChecked(const QString &id, bool ok, const QString &text);
     /// A pairing ended: `text` says with whom and which agents, or why not ("" nothing to say:
     /// agentHostNeedsCode() came).
@@ -949,7 +950,7 @@ private:
     bool setMark(const QString &path, int mark, bool on);
     void setUnread(const QString &path, bool unread);
     /// notificationWanted() when the mode and what is on screen say so.
-    void notifyUser(const QString &path, const QString &text);
+    void notifyUser(const QString &path, const QString &text, bool question = false);
     /// Now, for cameBack(): ms since the epoch, later than the one before.
     qint64 stamp();
     qint64 m_lastStamp = 0;

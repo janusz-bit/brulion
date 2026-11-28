@@ -116,7 +116,8 @@ void wireReminders(AppController *app)
     chatNotify();
     QObject::connect(settings, &AppSettings::aiChatNotifyChanged, chats, chatNotify);
     QObject::connect(chats, &WorkspaceChats::notificationWanted, notifier,
-                     [app, ws, guard](const QString &path, const QString &title, const QString &text) {
+                     [app, ws, guard, settings](const QString &path, const QString &title, const QString &text,
+                                                bool question) {
                          if (!guard || !guard->canShow())
                              return;
                          const bool hide = app->appLock() && app->appLock()->hidesNotificationText();
@@ -131,6 +132,9 @@ void wireReminders(AppController *app)
                          n.at = ws->now();
                          n.path = path;
                          n.vault = ws->vault() ? ws->vault()->id() : QString();
+                         // A question that may ring as an alarm, for the alarms' ring time.
+                         n.alarm = question && settings->aiQuestionAlarm();
+                         n.ringMinutes = settings->alarmRingMinutes();
                          guard->showMessage(n);
                      });
     // A notification an AI agent, an extension or a script sends (NotificationCenter::post): a

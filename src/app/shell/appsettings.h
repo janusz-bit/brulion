@@ -177,6 +177,10 @@ class AppSettings : public QObject {
     /// "Let AI agents send notifications" (key `ai/agentNotify`, on by default;
     /// WorkspaceChats::setAgentNotifications).
     Q_PROPERTY(bool aiAgentNotify READ aiAgentNotify WRITE setAiAgentNotify NOTIFY aiAgentNotifyChanged FINAL)
+    /// "Ring like an alarm when the AI asks" (key `ai/questionAlarm`, off by default): the chat's
+    /// notification of a question — an AI agent's on another computer while the phone is in a
+    /// pocket, the assistant's — rings as an alarm for the alarms' ring time instead of one sound.
+    Q_PROPERTY(bool aiQuestionAlarm READ aiQuestionAlarm WRITE setAiQuestionAlarm NOTIFY aiQuestionAlarmChanged FINAL)
     /// The app's mode (key `ui/mode`; docs/CODE.md): "notes" — the notebook (the default) — or
     /// "code": projects and AI agents' threads, as in T3 Code. A device setting.
     Q_PROPERTY(QString appMode READ appMode WRITE setAppMode NOTIFY appModeChanged FINAL)
@@ -517,6 +521,8 @@ public:
     void setAiDefaultPartner(const QString &partner);
     bool aiAgentNotify() const;
     void setAiAgentNotify(bool on);
+    bool aiQuestionAlarm() const;
+    void setAiQuestionAlarm(bool on);
     bool extensionsNotify() const;
     void setExtensionsNotify(bool on);
     QString appMode() const;
@@ -832,6 +838,7 @@ Q_SIGNALS:
     void aiChatNotifyChanged();
     void aiDefaultPartnerChanged();
     void aiAgentNotifyChanged();
+    void aiQuestionAlarmChanged();
     void extensionsNotifyChanged();
     void appModeChanged();
     void aiChatAutoArchiveChanged();

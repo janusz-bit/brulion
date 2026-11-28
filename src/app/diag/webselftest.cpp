@@ -622,9 +622,10 @@ void ChatSelfTest::sent(const QString &path)
     publish();
 }
 
-void ChatSelfTest::notified(const QString &path, const QString &title, const QString &text)
+void ChatSelfTest::notified(const QString &path, const QString &title, const QString &text, bool question)
 {
-    m_notified.append(QJsonObject{{u"path"_s, path}, {u"title"_s, title}, {u"text"_s, text}});
+    m_notified.append(
+            QJsonObject{{u"path"_s, path}, {u"title"_s, title}, {u"text"_s, text}, {u"question"_s, question}});
     publish();
 }
 

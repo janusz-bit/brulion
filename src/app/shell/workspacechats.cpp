@@ -388,7 +388,7 @@ void WorkspaceChats::questionsMoved()
         moved = true;
         if (asks) {
             t->m_cameBack = stamp();
-            notifyUser(t->m_path, questionText(t->m_path).section(u'\n', 0, 0).trimmed());
+            notifyUser(t->m_path, questionText(t->m_path).section(u'\n', 0, 0).trimmed(), true);
             // (Another computer's turn: its app wakes its parent there.)
             if (t->m_remoteHost.isEmpty())
                 wake(t->m_path, int(chat::Wake::Asking), questionText(t->m_path));
@@ -1945,7 +1945,7 @@ void WorkspaceChats::setNotifyMode(const QString &mode)
     m_notifyMode = mode == u"always" || mode == u"never" ? mode : u"background"_s;
 }
 
-void WorkspaceChats::notifyUser(const QString &path, const QString &text)
+void WorkspaceChats::notifyUser(const QString &path, const QString &text, bool question)
 {
     // (A side chat is the user's aside: shown inside its conversation, never a notification.)
     if (path.isEmpty() || m_notifyMode == u"never" || isSideChat(path))
@@ -1956,7 +1956,7 @@ void WorkspaceChats::notifyUser(const QString &path, const QString &text)
         return;
     m_workspace->notifications()->record(NotificationCenter::Kind::Chat, partnerLabel(partnerOf(path)), nameOf(path),
                                          text, path);
-    Q_EMIT notificationWanted(path, nameOf(path), text);
+    Q_EMIT notificationWanted(path, nameOf(path), text, question);
 }
 
 bool WorkspaceChats::appActive() const

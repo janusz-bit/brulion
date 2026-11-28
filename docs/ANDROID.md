@@ -1345,8 +1345,9 @@ kept the screen on, and an answer the app lost came only when Brulion ran again)
 
 * **Its notification** (channel "AI at work" — the model on the phone uses it too: [A model on the phone](#a-model-on-the-phone) —, quiet: no sound, no vibration, no heads-up) says what
   runs — "Claude Code is answering…", "2 AI agents are answering…", or the first question waiting
-  for your answer ("Claude Code asks: Write Dom.md") — and under it the computer and the
-  conversation; **Stop** stops those turns (on the computer too), a tap brings Brulion to the front.
+  for your answer ("Claude Code asks: Write Dom.md"; the question comes as the chat's own
+  notification too, and with "Ring like an alarm when the AI asks" rings as an alarm: docs/UI.md
+  "AI chat") — and under it the computer and the conversation; **Stop** stops those turns (on the computer too), a tap brings Brulion to the front.
   Android 12+ shows a foreground service's notification after a few seconds, so a short turn shows
   none. Without the notification permission (Android 13+: [Permissions](#permissions), Settings →
   Extensions → AI agents → Notifications) the service runs all the same, its notification only in
@@ -2525,8 +2526,9 @@ loading QML (so that the tap that started the app reaches the UI); as long as no
   buttons are tapped — one on the bottom navigation opens its page (made), one on the keyboard's
   editing toolbar marks the edited block (`#oznaczone` in today's journal); behind the home screen — the agent's notification on the
   channel `agents` while it works, its answer then the app's notification — and with the screen
-  off its state, and the screenshot refused at once as not on screen; no call waits for an answer
-  that never comes.
+  off its state, and the screenshot refused at once as not on screen; with "Ring like an alarm
+  when the AI asks" switched on in Settings, its question behind the home screen (10 s after the
+  prompt) rings on the alarm channel; no call waits for an answer that never comes.
   The app's data is cleared first (an earlier run's conversations would count), and a prompt
   counts as sent once the agent on the host has it. Screenshots `ra-*.png`, the conversation
   `ra-conversation.md`, the server's log `ra-serve.log`.

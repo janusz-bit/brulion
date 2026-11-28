@@ -1662,6 +1662,7 @@ private Q_SLOTS:
         QCOMPARE(wanted.at(0).at(0).toString(), path);
         QCOMPARE(wanted.at(0).at(1).toString(), u"Co jutro"_s);
         QCOMPARE(wanted.at(0).at(2).toString(), u"Pojutrze nic."_s);
+        QCOMPARE(wanted.at(0).at(3).toBool(), false); // (an answer: no question)
         // Shown, but the window not active: the user is not looking.
         chats->showing(path, true);
         m_model.replies = {answer(u"Dobrze."_s)};
@@ -1695,6 +1696,8 @@ private Q_SLOTS:
         QTRY_COMPARE(wanted.size(), 5);
         QVERIFY2(wanted.at(4).at(2).toString().contains(u"Zakupy"_s), qPrintable(wanted.at(4).at(2).toString()));
         QVERIFY(!wanted.at(4).at(2).toString().contains(u'\n'));
+        QCOMPARE(wanted.at(4).at(3).toBool(), true); // a question: it may ring as an alarm
+        QCOMPARE(wanted.at(3).at(3).toBool(), false); // (a failure: no question)
         ws->extensions()->answerChoice(ws->extensions()->questionOptions().value(0));
         QTRY_COMPARE(wanted.size(), 6); // (and its answer)
         QCOMPARE(wanted.at(5).at(2).toString(), u"Dopisałem."_s);

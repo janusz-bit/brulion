@@ -95,6 +95,7 @@ constexpr auto kCodeWorktreeCleanup = "code/worktreeCleanup"_L1;
 constexpr auto kCodeWorktreeIdle = "code/worktreeIdle"_L1;
 constexpr auto kAiDefaultPartner = "ai/defaultPartner"_L1;
 constexpr auto kAiAgentNotify = "ai/agentNotify"_L1;
+constexpr auto kAiQuestionAlarm = "ai/questionAlarm"_L1;
 constexpr auto kExtensionsNotify = "extensions/notify"_L1;
 constexpr auto kAppMode = "ui/mode"_L1;
 constexpr auto kChatToolCalls = "ai/chatToolCalls"_L1;
@@ -933,6 +934,17 @@ void AppSettings::setAiAgentNotify(bool on)
 {
     if (store(kAiAgentNotify, on, aiAgentNotify()))
         Q_EMIT aiAgentNotifyChanged();
+}
+
+bool AppSettings::aiQuestionAlarm() const
+{
+    return m_settings->value(kAiQuestionAlarm, false).toBool();
+}
+
+void AppSettings::setAiQuestionAlarm(bool on)
+{
+    if (store(kAiQuestionAlarm, on, aiQuestionAlarm()))
+        Q_EMIT aiQuestionAlarmChanged();
 }
 
 QString AppSettings::appMode() const

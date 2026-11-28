@@ -2452,6 +2452,15 @@ Item {
                         onActivated: (value) => AppSettings.aiChatNotify = "" + value
                     }
                 }
+                // A question rung as an alarm (AppSettings::aiQuestionAlarm; docs/UI.md "AI chat"): an AI
+                // agent on another computer asking while the phone is in a pocket is heard.
+                SettingSwitch {
+                    objectName: "aiQuestionAlarmSetting"
+                    text: qsTr("Ring like an alarm when the AI asks")
+                    description: qsTr("A conversation's question — an AI agent on another computer asking while the phone is in your pocket — rings like an alarm for the alarms' ring time instead of one sound.")
+                    checked: AppSettings.aiQuestionAlarm
+                    onToggled: AppSettings.aiQuestionAlarm = checked
+                }
                 // An AI agent's notifications of its own (WorkspaceChats::notify: brulion_app_chat_notify;
                 // docs/CLI.md "Conversations").
                 SettingSwitch {

@@ -775,6 +775,18 @@ ui_tap() { # <ERE> [first|last] [pause]: a tap on the item named so (the topmost
   adb shell input tap "$xy"
   sleep "${3:-2}"
 }
+ui_show() { # <ERE> [swipes]: the page dragged up (8 times at most) until the item so named is on
+  # screen, clear of the bottom
+  local _ y
+  for ((_ = 0; _ < ${2:-8}; _++)); do
+    y=$(ui_y "$1")
+    if [[ -n $y ]] && ((y < SCREEN_H * 80 / 100)); then return 0; fi
+    adb shell input swipe $((SCREEN_W / 2)) $((SCREEN_H * 65 / 100)) $((SCREEN_W / 2)) $((SCREEN_H * 40 / 100)) 600
+    sleep 2
+  done
+  echo "    not brought on screen: $1"
+  return 1
+}
 # The drawer's list on screen, "top bottom" (in the last dump): below the notebook's row (its
 # "Switch notebook" ("Przełącz notatnik")), above the sync footer ("Sync: …" ("Synchronizacja: …"));
 # nothing when the drawer is closed. Its rows (and the "Pages" header above them) scroll inside it
@@ -1535,6 +1547,19 @@ PY
 # b.d.luau: "Key 'raed' not found in table …", line 5). Single quotes: the JSON's \" and \n reach the agent.
 # shellcheck disable=SC2016 # (the backquotes are the page's code fence, not a command)
 RA_TYPES='aplikacja brulion_app_eval {"code": "local r = b.checkExtension(\"Próba typów\", [=[---\ntags: [extension]\n---\n```luau\nlocal function later() return b.raed(1) end\n```\n]=]) return r.types"}'
+ra_toolbar_show() { # <ERE>: the keyboard's editing toolbar swiped sideways (it scrolls: the extensions'
+  # buttons come after its insert tools) until the item so named is on it
+  local _ bar_y
+  for _ in 1 2 3 4 5; do
+    ui_has "$1" && return 0
+    bar_y=$(ui_y 'Narzędzia edycji')
+    [[ -n $bar_y ]] || return 1
+    adb shell input swipe $((SCREEN_W * 85 / 100)) "$bar_y" $((SCREEN_W * 25 / 100)) "$bar_y" 400
+    sleep 1
+  done
+  ui_has "$1"
+}
+ra_question_alarm() { [[ $(ra_settings) == *"questionAlarm=true"* ]]; } # the app's settings say so
 ra_answer_notified() { # the answer's notification (the chat's), its text the agent's answer
   local dump
   dump=$(adb shell dumpsys notification --noredact | tr -d '\r')
@@ -1584,14 +1609,14 @@ if ((REMOTEAGENT)); then
   adb shell am start -a android.intent.action.VIEW -d "'$link'" >/dev/null
   check "the pairing dialog is filled in" wait_for 60 ui_has 'Sparuj'
   app_shot ra-1-pair
-  ui_tap 'Sparuj' last 4
+  ui_tap 'Sparuj' last 4 || true
   check "the host lists the phone" wait_for 30 ra_paired
   check "the app keeps the agent" wait_for 20 ra_kept
   # 2. Its live tools: "Let it change the app while it runs".
-  ui_tap 'Edytuj…' last
-  ui_tap 'Pozwól mu zmieniać działającą aplikację.*' first 1
+  ui_tap 'Edytuj…' last || true
+  ui_tap 'Pozwól mu zmieniać działającą aplikację.*' first 1 || true
   app_shot ra-2-agent
-  ui_tap 'Zapisz' last
+  ui_tap 'Zapisz' last || true
   check "the agent may change the app" wait_for 10 ra_app_access
   # 3. In front: the app's state and a screenshot of its window, written on the host.
   check "the prompt is sent to the agent" ra_prompt "aplikacja lista && brulion_app_state {} && brulion_app_screenshot {\"path\": \"$OUT/ra-front.png\"}"
@@ -1616,20 +1641,16 @@ if ((REMOTEAGENT)); then
   adb shell am start -a android.intent.action.VIEW -d "'brulion://view?name=journals'" >/dev/null
   check "its button on the bottom navigation" wait_for 30 ui_has 'Zakładki'
   app_shot ra-5-bottom-nav
-  ui_tap 'Zakładki' first 3
+  ui_tap 'Zakładki' first 3 || true
   check "… opens its page, made" wait_for 20 ra_vault_has 'Zakładki.md'
   adb shell am start -a android.intent.action.VIEW -d "'brulion://view?name=journals'" >/dev/null
   wait_for 30 ui_has "$RA_FIRST_BLOCK" || true
   adb shell input tap $((SCREEN_W * 24 / 100)) "$(ui_y "$RA_FIRST_BLOCK")"
   check "a tap on today's first block brings up the keyboard" wait_for 15 ime_shown
   sleep 2
-  # (The toolbar scrolls sideways: the extensions' buttons come after its insert tools.)
-  bar_y=$(ui_y 'Narzędzia edycji')
-  [[ -n $bar_y ]] && adb shell input swipe $((SCREEN_W * 85 / 100)) "$bar_y" $((SCREEN_W * 10 / 100)) "$bar_y" 300
-  sleep 1
-  check "its button on the keyboard's toolbar" wait_for 10 ui_has 'Oznacz blok.*'
+  check "its button on the keyboard's toolbar" ra_toolbar_show 'Oznacz blok.*'
   app_shot ra-6-keyboard-toolbar
-  ui_tap 'Oznacz blok.*' first 3
+  ui_tap 'Oznacz blok.*' first 3 || true
   check "… runs its command on the edited block" wait_for 20 ra_journal_has '#oznaczone'
   adb shell input keyevent KEYCODE_BACK # (the keyboard down)
   sleep 1
@@ -1669,6 +1690,23 @@ if ((REMOTEAGENT)); then
   adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
   sleep 3
   app_shot ra-4-after
+  # A question of the agent while the phone is in a pocket (behind the home screen) rings as an
+  # alarm with "Ring like an alarm when the AI asks" (Settings → Extensions → AI): asked 10 s after
+  # the prompt (the fake agent's "pozwolenie za chwilę").
+  start_app '--demo --locale pl --route chat'
+  wait_for 20 running || true
+  adb shell am start -a android.intent.action.VIEW -d "'brulion://view?name=settings&section=extensions'" >/dev/null
+  # (Far down the long Extensions section: the AI group after the built-in extensions.)
+  check "Settings show \"Ring like an alarm when the AI asks\"" ui_show 'Dzwoń jak budzik, gdy AI o coś pyta.*' 40
+  ui_tap 'Dzwoń jak budzik, gdy AI o coś pyta.*' first 2 || true
+  check "… switched on" wait_for 10 ra_question_alarm
+  check "the prompt is sent to the agent" ra_prompt "pozwolenie za chwilę"
+  adb shell input keyevent KEYCODE_HOME
+  sleep 20
+  adb shell dumpsys notification --noredact >"$OUT/ra-question.txt"
+  adb logcat -d -v time >"$OUT/ra-logcat-question.txt"
+  check "the agent's question rings as an alarm" grep -q "pkg=$PKG .*Notification(channel=alarms" "$OUT/ra-question.txt"
+  check "… saying what it asks" grep -q 'android.text=String (Udawany agent pyta: Write Zgoda.md)' "$OUT/ra-question.txt"
   ra_chat >"$OUT/ra-conversation.md"
   check "no call waited in vain" bash -c "! grep -q 'no_answer' '$OUT/ra-conversation.md'"
   check "the app is still running" running
@@ -1762,17 +1800,6 @@ lk_front() { # Brulion brought back to the front as its launcher icon does
   adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 5
 }
-lk_show() { # <ERE>: the page dragged up until the item so named is on screen, clear of the bottom
-  local _ y
-  for _ in 1 2 3 4 5 6 7 8; do
-    y=$(ui_y "$1")
-    if [[ -n $y ]] && ((y < SCREEN_H * 80 / 100)); then return 0; fi
-    adb shell input swipe $((SCREEN_W / 2)) $((SCREEN_H * 65 / 100)) $((SCREEN_W / 2)) $((SCREEN_H * 40 / 100)) 600
-    sleep 2
-  done
-  echo "    not brought on screen: $1"
-  return 1
-}
 if ((LOCK)); then
   info "App lock: $APP_APK on ${SCREEN_W}x$SCREEN_H, density $DENSITY, API $android_api"
   adb install -r -g "$APP_APK" >/dev/null
@@ -1843,7 +1870,7 @@ if ((LOCK)); then
   wait_for 20 lk_locked || true
   lk_type_pin 2580 || true
   check "Settings → Privacy after unlocking" wait_for 15 ui_has 'Zmień PIN…'
-  lk_show 'Ukrywaj ekran Brulionu.*' || true
+  ui_show 'Ukrywaj ekran Brulionu.*' || true
   ui_tap 'Ukrywaj ekran Brulionu.*' last || true
   ui_tap 'Zawsze' last || true
   check "\"Always\": FLAG_SECURE while unlocked (screenshots black)" wait_for 10 lk_secure
@@ -1866,7 +1893,7 @@ if ((LOCK)); then
     ui_tap 'OK' last || true
     check "the phone's lock is chosen (the toast)" wait_for 8 ui_has 'Brulion odblokowuje się blokadą telefonu'
     app_shot lk-9-device-method
-    lk_show 'Zablokuj teraz' || true
+    ui_show 'Zablokuj teraz' || true
     ui_tap 'Zablokuj teraz' last 4 || true
     app_shot lk-10-device-prompt
     # The system's prompt for the phone's PIN (its own window): typed, Enter.

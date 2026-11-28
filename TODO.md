@@ -52,12 +52,14 @@ done in the repository simply disappears from the list.
   tailnet —, on the phone and in the browser (docs/CLI.md "AI agents for other devices",
   services.brulion-acp). Missing: a try from a real phone in a real tailnet (the offer in the
   notebook, the pairing by tailnet identity, the firewall's port; Tailscale Serve's header only
-  against the fake tailscaled), tailscaled's LocalAPI on Windows (its named pipe) and macOS (the
+  against the fake tailscaled), tailscaled's LocalAPI against a real tailscaled on Windows (its
+  named pipe under its own name: Windows CI's tst_tailscale windowsPipe) and macOS (the
   `tailscale` program answers there: untried), a try with a real agent from a real phone (its
-  foreground service with the screen off included; a question that comes while the phone is in a
-  pocket only changes that quiet notification's text — it could alert), a try with
-  Gemini CLI (it needs a Google sign-in) and on Windows (a preset's `npx.cmd` through `cmd.exe
-  /c`) and macOS; and a try of the other direction, Brulion's assistant as an ACP agent
+  foreground service with the screen off included; a question while the phone is in a pocket
+  comes as the chat's notification, and rings as an alarm with "Ring like an alarm when the AI
+  asks": the emulator's `--remote-agent`), a try with Gemini CLI (it needs a Google sign-in), a real
+  Node.js' `npx.cmd` on Windows (a batch file like it through `cmd.exe /c`: Windows CI's
+  tst_shell_agents npxPresetThroughCmdExe) and macOS; and a try of the other direction, Brulion's assistant as an ACP agent
   (`brulion-cli acp agent`, docs/CLI.md "The assistant in Zed and JetBrains"), in a real Zed and a
   JetBrains IDE.
 * **AI agents on another computer changing the app live: on a real phone** — the tunnel is there

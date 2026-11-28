@@ -246,7 +246,7 @@ private:
 
 /// The AI chat (`?selftest=chat`, "brulionChatSelfTest"; also what lets a test tab's `?route=` open a
 /// conversation with its prompt): the conversations a message was written to (`sent`), the
-/// notifications the chat asked for (`notified`: path, title, text) and the failures it showed
+/// notifications the chat asked for (`notified`: path, title, text, question) and the failures it showed
 /// (`failures`) — what a page's script cannot read off the canvas. Published at the start and on
 /// every change.
 class ChatSelfTest : public QObject {
@@ -259,7 +259,7 @@ public:
 
 private:
     void sent(const QString &path);
-    void notified(const QString &path, const QString &title, const QString &text);
+    void notified(const QString &path, const QString &title, const QString &text, bool question);
     void failed();
     void publish();
 

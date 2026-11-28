@@ -1703,7 +1703,13 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   conversation), **In the background** (only while the app is not active, the default) or
   **Never**; never for a conversation shown in an active window. The app lock's "Hide the note's
   text in notifications" makes it "AI chat" — "Something new in a conversation". The toast for a
-  question nobody sees stays as it was.
+  question nobody sees stays as it was. **Settings → Extensions → AI → Ring like an alarm when the
+  AI asks** (`aiQuestionAlarmSetting`, `AppSettings.aiQuestionAlarm`, key `ai/questionAlarm`, off by
+  default): a question's notification (`WorkspaceChats::notificationWanted`'s `question`) rings as
+  an alarm for the alarms' ring time (Settings → Reminders) instead of one sound — Android's alarm
+  channel and screen (`androidMessageItem`), the desktop's and the browser's alarm — so an AI agent
+  on another computer asking while the phone is in a pocket is heard, not only the quiet text of
+  its running turn's notification.
 * **An AI agent's own notifications** (T3 Code's notifications from the agent; `chatNotify`, the tool
   `brulion_app_chat_notify`, docs/CLI.md "Conversations"): an agent tells the user what they asked to
   hear of ("let me know when the build is done") — `ChatControl`'s `chatNotify` →

@@ -40,6 +40,10 @@ QJsonObject androidReminderItem(const ScheduledNotification &notification);
 /// item with `timer: true` — its notification has no "Snooze" and no "Done" — and its moment to
 /// the millisecond.
 QJsonObject androidTimerItem(const ScheduledNotification &notification);
+/// A message of the app (the AI chat's answer, failure or question: AndroidNotifier::showMessage)
+/// shown as a timer's end: androidTimerItem(), and an alarm when the message rings as one (an AI
+/// agent's question with "Ring like an alarm when the AI asks", its `ringMinutes`).
+QJsonObject androidMessageItem(const ScheduledNotification &notification);
 
 /// All reminders, in order; entries without a valid time are left out.
 QJsonArray androidReminderPayload(const QList<ScheduledNotification> &notifications);
