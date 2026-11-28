@@ -4,8 +4,8 @@
 // request (a branch of the repository or of the user's fork; updated while open), with the guards
 // that keep notes from being lost.
 #include "fakeforgejo.h"
-#include "fakegitlab.h"
 #include "fakegithub.h"
+#include "fakegitlab.h"
 #include "github/forgejo.h"
 #include "github/gitlab.h"
 
@@ -1170,8 +1170,8 @@ void TestGitHubSync::otherHostCalls()
 
     // A folder that is not there.
     const QString head = github.head(kRepo, u"main"_s);
-    auto [folderError, entries] = OtherHost::wait<QList<TreeEntry>>(
-            [&](auto done) { host.client->folder(repo, u"Nie ma"_s, head, done); });
+    auto [folderError, entries] =
+            OtherHost::wait<QList<TreeEntry>>([&](auto done) { host.client->folder(repo, u"Nie ma"_s, head, done); });
     QCOMPARE(folderError.code, GitHubError::Code::NotFound);
 
     // A commit on a head that moved on: refused before anything is written; a file made there

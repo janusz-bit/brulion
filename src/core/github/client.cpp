@@ -218,7 +218,8 @@ FileCommit gitHubCommitOf(const QJsonObject &object)
 {
     const QJsonObject commit = object.value(u"commit"_s).toObject();
     const QJsonObject author = commit.value(u"author"_s).toObject();
-    return FileCommit{object.value(u"sha"_s).toString(), commit.value(u"message"_s).toString().section(u'\n', 0, 0).left(300),
+    return FileCommit{object.value(u"sha"_s).toString(),
+                      commit.value(u"message"_s).toString().section(u'\n', 0, 0).left(300),
                       author.value(u"name"_s).toString().left(200),
                       QDateTime::fromString(author.value(u"date"_s).toString(), Qt::ISODate).toUTC()};
 }
@@ -299,8 +300,8 @@ QString errorCodeName(GitHubError::Code code)
     return {};
 }
 
-GitHubClient::GitHubClient(sync::HttpTransport *transport, QObject *parent)
-    : RepoHost(parent), m_transport(transport) { }
+GitHubClient::GitHubClient(sync::HttpTransport *transport, QObject *parent) : RepoHost(parent), m_transport(transport)
+{ }
 
 GitHubClient::~GitHubClient() = default;
 

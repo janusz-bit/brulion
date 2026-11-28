@@ -44,8 +44,8 @@ protected:
     QList<FileCommit> fileCommitsIn(const QJsonArray &list, int count) const override;
     void treeOfCommit(const RepoId &repo, const QString &commit, Done<QString> done) override;
     /// One commit of actions (POST …/repository/commits); its tree: the commit.
-    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes,
-                    const QString &message, Done<FileCommitResult> done) override;
+    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes, const QString &message,
+                    Done<FileCommitResult> done) override;
 
 private:
     struct Place {

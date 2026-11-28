@@ -37,8 +37,8 @@ protected:
     QList<FileCommit> fileCommitsIn(const QJsonArray &list, int count) const override;
     void treeOfCommit(const RepoId &repo, const QString &commit, Done<QString> done) override;
     /// One ChangeFiles (POST …/contents), each file with the blob it came from.
-    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes,
-                    const QString &message, Done<FileCommitResult> done) override;
+    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes, const QString &message,
+                    Done<FileCommitResult> done) override;
 
 private:
     QString repoPath(const RepoId &repo) const;

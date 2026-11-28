@@ -115,8 +115,8 @@ QString GitLabClient::treePath(const RepoId &repo, const Place &place, bool recu
 {
     return projectPath(repo) + u"/repository/tree?ref="_s + encoded(place.ref)
            + (place.path.isEmpty() ? QString() : QString(u"&path="_s + encoded(place.path)))
-           + (recursive ? u"&recursive=true"_s : QString()) + u"&per_page="_s + QString::number(kPageSize)
-           + u"&page="_s + QString::number(page);
+           + (recursive ? u"&recursive=true"_s : QString()) + u"&per_page="_s + QString::number(kPageSize) + u"&page="_s
+           + QString::number(page);
 }
 
 void GitLabClient::listTree(const RepoId &repo, const Place &place, bool recursive, int page, QList<TreeEntry> got,
@@ -124,8 +124,8 @@ void GitLabClient::listTree(const RepoId &repo, const Place &place, bool recursi
 {
     QPointer<GitLabClient> self(this);
     request("GET", treePath(repo, place, recursive, page), {},
-            [self, repo, place, recursive, page, got = std::move(got), done](const GitHubError &error,
-                                                                            const sync::HttpResponse &response) mutable {
+            [self, repo, place, recursive, page, got = std::move(got),
+             done](const GitHubError &error, const sync::HttpResponse &response) mutable {
                 if (!self)
                     return;
                 const QJsonDocument doc = QJsonDocument::fromJson(response.body);
@@ -142,7 +142,8 @@ void GitLabClient::listTree(const RepoId &repo, const Place &place, bool recursi
                     return;
                 }
                 if (next > kMaxPages) {
-                    done(GitHubError::make(GitHubError::Code::TooLarge, u"The folder has too many files to list"_s), {});
+                    done(GitHubError::make(GitHubError::Code::TooLarge, u"The folder has too many files to list"_s),
+                         {});
                     return;
                 }
                 self->listTree(repo, place, recursive, next, std::move(got), done);
@@ -176,12 +177,15 @@ void GitLabClient::folder(const RepoId &repo, const QString &path, const QString
 void GitLabClient::blob(const RepoId &repo, const QString &sha, Done<QByteArray> done)
 {
     bytes(projectPath(repo) + u"/repository/blobs/"_s + encoded(sha) + u"/raw"_s,
-          [sha, done](const GitHubError &error, const QByteArray &content) { verifiedBlob(sha, error, content, done); });
+          [sha, done](const GitHubError &error, const QByteArray &content) {
+              verifiedBlob(sha, error, content, done);
+          });
 }
 
 void GitLabClient::rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done)
 {
-    bytes(projectPath(repo) + u"/repository/files/"_s + encoded(path) + u"/raw?ref="_s + encoded(commit), std::move(done));
+    bytes(projectPath(repo) + u"/repository/files/"_s + encoded(path) + u"/raw?ref="_s + encoded(commit),
+          std::move(done));
 }
 
 QString GitLabClient::commitsPath(const RepoId &repo, const QString &ref, const QString &path, int count) const

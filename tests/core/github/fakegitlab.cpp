@@ -64,16 +64,16 @@ void FakeGitLab::project(const QString &repo, const QString &rest, const HttpReq
                 return done(r);
             const QJsonObject p = objectOf(r);
             const bool push = p.value(u"permissions"_s).toObject().value(u"push"_s).toBool();
-            done(jsonAnswer(200, QJsonObject{
-                                         {u"path_with_namespace"_s, p.value(u"full_name"_s)},
-                                         {u"default_branch"_s, p.value(u"default_branch"_s)},
-                                         {u"visibility"_s, p.value(u"private"_s).toBool() ? u"private"_s : u"public"_s},
-                                         {u"archived"_s, p.value(u"archived"_s)},
-                                         {u"empty_repo"_s, empty},
-                                         {u"web_url"_s, QString(u"https://gitlab.com/"_s + p.value(u"full_name"_s).toString())},
-                                         {u"permissions"_s,
-                                          QJsonObject{{u"project_access"_s,
-                                                       QJsonObject{{u"access_level"_s, push ? 30 : 10}}}}}}));
+            done(jsonAnswer(
+                    200,
+                    QJsonObject{{u"path_with_namespace"_s, p.value(u"full_name"_s)},
+                                {u"default_branch"_s, p.value(u"default_branch"_s)},
+                                {u"visibility"_s, p.value(u"private"_s).toBool() ? u"private"_s : u"public"_s},
+                                {u"archived"_s, p.value(u"archived"_s)},
+                                {u"empty_repo"_s, empty},
+                                {u"web_url"_s, QString(u"https://gitlab.com/"_s + p.value(u"full_name"_s).toString())},
+                                {u"permissions"_s, QJsonObject{{u"project_access"_s,
+                                                                QJsonObject{{u"access_level"_s, push ? 30 : 10}}}}}}));
         });
     }
     if (rest.startsWith(u"repository/branches/"_s)) {
@@ -100,35 +100,37 @@ void FakeGitLab::project(const QString &repo, const QString &rest, const HttpReq
     if (rest.startsWith(u"repository/files/"_s) && rest.endsWith(u"/raw"_s)) {
         const QString file = decoded(rest.mid(17).chopped(4));
         const QString commit = commitOf(repo, query.queryItemValue(u"ref"_s, QUrl::FullyDecoded));
-        return askGitHub(m_github, "GET", base + u"/contents/"_s + QString::fromLatin1(QUrl::toPercentEncoding(file, "/"))
-                                                  + u"?ref="_s + commit,
-                         {}, [this, base, done](const HttpResponse &r) {
-                             if (r.status != 200)
-                                 return done(r);
-                             askGitHub(m_github, "GET", base + u"/git/blobs/"_s + objectOf(r).value(u"sha"_s).toString(),
-                                       {}, done, "application/vnd.github.raw+json");
-                         });
+        return askGitHub(
+                m_github, "GET",
+                base + u"/contents/"_s + QString::fromLatin1(QUrl::toPercentEncoding(file, "/")) + u"?ref="_s + commit,
+                {}, [this, base, done](const HttpResponse &r) {
+                    if (r.status != 200)
+                        return done(r);
+                    askGitHub(m_github, "GET", base + u"/git/blobs/"_s + objectOf(r).value(u"sha"_s).toString(), {},
+                              done, "application/vnd.github.raw+json");
+                });
     }
     if (rest == u"repository/commits"_s && request.method == "GET") {
-        return askGitHub(m_github, "GET",
-                         base + u"/commits?sha="_s + query.queryItemValue(u"ref_name"_s, QUrl::FullyEncoded)
-                                 + u"&path="_s + query.queryItemValue(u"path"_s, QUrl::FullyEncoded) + u"&per_page="_s
-                                 + query.queryItemValue(u"per_page"_s),
-                         {}, [done](const HttpResponse &r) {
-                             if (r.status != 200)
-                                 return done(r);
-                             QJsonArray list;
-                             for (const QJsonValue v : QJsonDocument::fromJson(r.body).array()) {
-                                 const QJsonObject c = v.toObject().value(u"commit"_s).toObject();
-                                 const QJsonObject author = c.value(u"author"_s).toObject();
-                                 list.append(QJsonObject{{u"id"_s, v.toObject().value(u"sha"_s)},
-                                                         {u"title"_s, c.value(u"message"_s).toString().section(u'\n', 0, 0)},
-                                                         {u"message"_s, c.value(u"message"_s)},
-                                                         {u"author_name"_s, author.value(u"name"_s)},
-                                                         {u"authored_date"_s, author.value(u"date"_s)}});
-                             }
-                             done(jsonAnswer(200, list));
-                         });
+        return askGitHub(
+                m_github, "GET",
+                base + u"/commits?sha="_s + query.queryItemValue(u"ref_name"_s, QUrl::FullyEncoded) + u"&path="_s
+                        + query.queryItemValue(u"path"_s, QUrl::FullyEncoded) + u"&per_page="_s
+                        + query.queryItemValue(u"per_page"_s),
+                {}, [done](const HttpResponse &r) {
+                    if (r.status != 200)
+                        return done(r);
+                    QJsonArray list;
+                    for (const QJsonValue v : QJsonDocument::fromJson(r.body).array()) {
+                        const QJsonObject c = v.toObject().value(u"commit"_s).toObject();
+                        const QJsonObject author = c.value(u"author"_s).toObject();
+                        list.append(QJsonObject{{u"id"_s, v.toObject().value(u"sha"_s)},
+                                                {u"title"_s, c.value(u"message"_s).toString().section(u'\n', 0, 0)},
+                                                {u"message"_s, c.value(u"message"_s)},
+                                                {u"author_name"_s, author.value(u"name"_s)},
+                                                {u"authored_date"_s, author.value(u"date"_s)}});
+                    }
+                    done(jsonAnswer(200, list));
+                });
     }
     if (rest == u"repository/commits"_s && request.method == "POST")
         return commitActions(repo, QJsonDocument::fromJson(request.body).object(), done);
@@ -154,7 +156,8 @@ void FakeGitLab::treeListing(const QString &repo, const HttpRequest &request, Ht
     // A page of the entries (GitLab's id: Git's own, of folders too).
     const auto answer = [perPage, page, done](const QJsonArray &all) {
         QJsonArray slice;
-        for (qsizetype i = qsizetype(page - 1) * perPage; i < std::min<qsizetype>(all.size(), qsizetype(page) * perPage); ++i)
+        for (qsizetype i = qsizetype(page - 1) * perPage;
+             i < std::min<qsizetype>(all.size(), qsizetype(page) * perPage); ++i)
             slice.append(all.at(i));
         HttpResponse r = jsonAnswer(200, slice);
         if (qsizetype(page) * perPage < all.size())
@@ -163,7 +166,9 @@ void FakeGitLab::treeListing(const QString &repo, const HttpRequest &request, Ht
     };
     if (!recursive) {
         // (One folder: GitHub's listing of its contents, which names its folders' trees.)
-        const QString where = folder.isEmpty() ? QString() : QString(u'/' + QString::fromLatin1(QUrl::toPercentEncoding(folder, "/")));
+        const QString where = folder.isEmpty()
+                                      ? QString()
+                                      : QString(u'/' + QString::fromLatin1(QUrl::toPercentEncoding(folder, "/")));
         return askGitHub(m_github, "GET", base + u"/contents"_s + where + u"?ref="_s + commit, {},
                          [answer, done](const HttpResponse &r) {
                              if (r.status != 200)
@@ -181,30 +186,31 @@ void FakeGitLab::treeListing(const QString &repo, const HttpRequest &request, Ht
                              answer(all);
                          });
     }
-    askGitHub(m_github, "GET", base + u"/git/commits/"_s + commit, {}, [this, base, folder, answer, done](const HttpResponse &c) {
-        if (c.status != 200)
-            return done(notFound());
-        const QString tree = objectOf(c).value(u"tree"_s).toObject().value(u"sha"_s).toString();
-        askGitHub(m_github, "GET", base + u"/git/trees/"_s + tree + u"?recursive=1"_s, {},
-                  [folder, answer, done](const HttpResponse &t) {
-                      const QString prefix = folder.isEmpty() ? QString() : QString(folder + u'/');
-                      QJsonArray all;
-                      for (const QJsonValue v : objectOf(t).value(u"tree"_s).toArray()) {
-                          const QJsonObject e = v.toObject();
-                          const QString path = e.value(u"path"_s).toString();
-                          if (!path.startsWith(prefix))
-                              continue;
-                          all.append(QJsonObject{{u"id"_s, e.value(u"sha"_s)},
-                                                 {u"name"_s, path.section(u'/', -1)},
-                                                 {u"type"_s, e.value(u"type"_s)},
-                                                 {u"path"_s, path},
-                                                 {u"mode"_s, e.value(u"mode"_s)}});
-                      }
-                      if (all.isEmpty() && !folder.isEmpty())
-                          return done(notFound());
-                      answer(all);
-                  });
-    });
+    askGitHub(m_github, "GET", base + u"/git/commits/"_s + commit, {},
+              [this, base, folder, answer, done](const HttpResponse &c) {
+                  if (c.status != 200)
+                      return done(notFound());
+                  const QString tree = objectOf(c).value(u"tree"_s).toObject().value(u"sha"_s).toString();
+                  askGitHub(m_github, "GET", base + u"/git/trees/"_s + tree + u"?recursive=1"_s, {},
+                            [folder, answer, done](const HttpResponse &t) {
+                                const QString prefix = folder.isEmpty() ? QString() : QString(folder + u'/');
+                                QJsonArray all;
+                                for (const QJsonValue v : objectOf(t).value(u"tree"_s).toArray()) {
+                                    const QJsonObject e = v.toObject();
+                                    const QString path = e.value(u"path"_s).toString();
+                                    if (!path.startsWith(prefix))
+                                        continue;
+                                    all.append(QJsonObject{{u"id"_s, e.value(u"sha"_s)},
+                                                           {u"name"_s, path.section(u'/', -1)},
+                                                           {u"type"_s, e.value(u"type"_s)},
+                                                           {u"path"_s, path},
+                                                           {u"mode"_s, e.value(u"mode"_s)}});
+                                }
+                                if (all.isEmpty() && !folder.isEmpty())
+                                    return done(notFound());
+                                answer(all);
+                            });
+              });
 }
 
 void FakeGitLab::commitActions(const QString &repo, const QJsonObject &body, HttpCallback done)
@@ -222,8 +228,9 @@ void FakeGitLab::commitActions(const QString &repo, const QJsonObject &body, Htt
             return done(jsonAnswer(400, QJsonObject{{u"message"_s, u"A file with this name doesn't exist"_s}}));
         // (Content is text unless `encoding` is base64.)
         const QString content = a.value(u"content"_s).toString();
-        const QByteArray bytes = a.value(u"encoding"_s).toString() == u"base64"_s ? QByteArray::fromBase64(content.toLatin1())
-                                                                                  : content.toUtf8();
+        const QByteArray bytes = a.value(u"encoding"_s).toString() == u"base64"_s
+                                         ? QByteArray::fromBase64(content.toLatin1())
+                                         : content.toUtf8();
         changes.insert(path, action == u"delete"_s ? std::nullopt : std::optional(bytes));
     }
     const QString commit = m_github->push(repo, branch, changes, body.value(u"commit_message"_s).toString());

@@ -8,7 +8,6 @@
 #include <QJsonObject>
 #include <QUrlQuery>
 
-
 using namespace Qt::StringLiterals;
 using brulion::sync::HttpCallback;
 using brulion::sync::HttpRequest;
@@ -53,8 +52,10 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
             if (r.status != 200)
                 return done(r);
             const QJsonObject b = objectOf(r);
-            done(jsonAnswer(200, QJsonObject{{u"name"_s, b.value(u"name"_s)},
-                                             {u"commit"_s, QJsonObject{{u"id"_s, b.value(u"commit"_s).toObject().value(u"sha"_s)}}}}));
+            done(jsonAnswer(200,
+                            QJsonObject{{u"name"_s, b.value(u"name"_s)},
+                                        {u"commit"_s,
+                                         QJsonObject{{u"id"_s, b.value(u"commit"_s).toObject().value(u"sha"_s)}}}}));
         });
     }
     if (rest == u"branches"_s) {
@@ -78,12 +79,15 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
         return github("GET", base + u'/' + rest + (recursive ? u"?recursive=1"_s : QString()), {}, done);
     }
     if (rest.startsWith(u"git/blobs/"_s)) {
-        return github("GET", base + u'/' + rest, {}, [done](const HttpResponse &r) {
-            if (r.status != 200)
-                return done(r);
-            done(jsonAnswer(200, QJsonObject{{u"encoding"_s, u"base64"_s},
-                                             {u"content"_s, QString::fromLatin1(r.body.toBase64())}}));
-        }, "application/vnd.github.raw+json");
+        return github(
+                "GET", base + u'/' + rest, {},
+                [done](const HttpResponse &r) {
+                    if (r.status != 200)
+                        return done(r);
+                    done(jsonAnswer(200, QJsonObject{{u"encoding"_s, u"base64"_s},
+                                                     {u"content"_s, QString::fromLatin1(r.body.toBase64())}}));
+                },
+                "application/vnd.github.raw+json");
     }
     if (rest == u"commits"_s) {
         return github("GET",
@@ -94,8 +98,9 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
     }
     if (rest.startsWith(u"raw/"_s)) {
         const QString file = rest.mid(4);
-        return github("GET", base + u"/contents/"_s + file + u"?ref="_s + query.queryItemValue(u"ref"_s, QUrl::FullyEncoded), {},
-                      [this, base, done](const HttpResponse &r) {
+        return github("GET",
+                      base + u"/contents/"_s + file + u"?ref="_s + query.queryItemValue(u"ref"_s, QUrl::FullyEncoded),
+                      {}, [this, base, done](const HttpResponse &r) {
                           if (r.status != 200)
                               return done(r);
                           const QString sha = objectOf(r).value(u"sha"_s).toString();
@@ -105,17 +110,22 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
     if (rest == u"contents"_s && request.method == "POST")
         return changeFiles(base, QJsonDocument::fromJson(request.body).object(), done);
     if (rest.startsWith(u"contents"_s) && request.method == "GET")
-        return github("GET", base + u'/' + rest + u"?ref="_s + query.queryItemValue(u"ref"_s, QUrl::FullyEncoded), {}, done);
+        return github("GET", base + u'/' + rest + u"?ref="_s + query.queryItemValue(u"ref"_s, QUrl::FullyEncoded), {},
+                      done);
     if (rest.startsWith(u"contents/"_s) && request.method == "POST") {
         const QJsonObject in = QJsonDocument::fromJson(request.body).object();
         QJsonObject out{{u"message"_s, in.value(u"message"_s)}, {u"content"_s, in.value(u"content"_s)}};
         if (in.contains(u"branch"_s))
             out.insert(u"branch"_s, in.value(u"branch"_s));
-        return github("PUT", base + u'/' + rest, QJsonDocument(out).toJson(QJsonDocument::Compact),
-                      [done](const HttpResponse &r) {
-                          done(jsonAnswer(r.status == 200 || r.status == 201 ? 201 : r.status,
-                                          QJsonObject{{u"commit"_s, QJsonObject{{u"sha"_s, objectOf(r).value(u"commit"_s).toObject().value(u"sha"_s)}}}}));
-                      });
+        return github(
+                "PUT", base + u'/' + rest, QJsonDocument(out).toJson(QJsonDocument::Compact),
+                [done](const HttpResponse &r) {
+                    done(jsonAnswer(
+                            r.status == 200 || r.status == 201 ? 201 : r.status,
+                            QJsonObject{{u"commit"_s,
+                                         QJsonObject{{u"sha"_s,
+                                                      objectOf(r).value(u"commit"_s).toObject().value(u"sha"_s)}}}}));
+                });
     }
     done(jsonAnswer(404, QJsonObject{{u"message"_s, u"Not Found"_s}}));
 }

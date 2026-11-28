@@ -75,10 +75,12 @@ QString ForgejoClient::branchListPath(const RepoId &repo, const QString &) const
 
 void ForgejoClient::treeOfCommit(const RepoId &repo, const QString &commit, Done<QString> done)
 {
-    api("GET", repoPath(repo) + u"/git/commits/"_s + commit, {}, [done](const GitHubError &error, const QJsonDocument &c) {
-        const QString tree = object(c).value(u"commit"_s).toObject().value(u"tree"_s).toObject().value(u"sha"_s).toString();
-        done(error.isError() || isSha(tree) ? error : parseError(u"No tree in the answer"_s), tree);
-    });
+    api("GET", repoPath(repo) + u"/git/commits/"_s + commit, {},
+        [done](const GitHubError &error, const QJsonDocument &c) {
+            const QString tree =
+                    object(c).value(u"commit"_s).toObject().value(u"tree"_s).toObject().value(u"sha"_s).toString();
+            done(error.isError() || isSha(tree) ? error : parseError(u"No tree in the answer"_s), tree);
+        });
 }
 
 void ForgejoClient::repository(const RepoId &repo, Done<Repository> done)
@@ -91,7 +93,8 @@ void ForgejoClient::repository(const RepoId &repo, Done<Repository> done)
 void ForgejoClient::tree(const RepoId &repo, const QString &sha, bool recursive, Done<Tree> done)
 {
     api("GET",
-        repoPath(repo) + u"/git/trees/"_s + encodePath(sha) + (recursive ? u"?recursive=true&per_page=100000"_s : QString()),
+        repoPath(repo) + u"/git/trees/"_s + encodePath(sha)
+                + (recursive ? u"?recursive=true&per_page=100000"_s : QString()),
         {}, [done](const GitHubError &error, const QJsonDocument &doc) {
             done(error, error.isError() ? Tree{} : detail::treeOf(object(doc)));
         });
@@ -103,8 +106,7 @@ void ForgejoClient::folder(const RepoId &repo, const QString &path, const QStrin
     api("GET", repoPath(repo) + u"/contents"_s + where + u"?ref="_s + queryValue(ref), {},
         [done](const GitHubError &error, const QJsonDocument &doc) {
             if (error.isError() || !doc.isArray()) {
-                done(error.isError() ? error
-                                     : GitHubError::make(GitHubError::Code::NotFound, u"Not a folder"_s, 404),
+                done(error.isError() ? error : GitHubError::make(GitHubError::Code::NotFound, u"Not a folder"_s, 404),
                      {});
                 return;
             }
@@ -113,7 +115,9 @@ void ForgejoClient::folder(const RepoId &repo, const QString &path, const QStrin
                 const QJsonObject o = v.toObject();
                 const QString type = o.value(u"type"_s).toString();
                 entries.append(TreeEntry{o.value(u"name"_s).toString(), QString(),
-                                         type == u"dir"_s ? u"tree"_s : type == u"submodule"_s ? u"commit"_s : u"blob"_s,
+                                         type == u"dir"_s         ? u"tree"_s
+                                         : type == u"submodule"_s ? u"commit"_s
+                                                                  : u"blob"_s,
                                          o.value(u"sha"_s).toString(), o.value(u"size"_s).toInteger(-1)});
             }
             done({}, entries);
@@ -124,7 +128,8 @@ void ForgejoClient::blob(const RepoId &repo, const QString &sha, Done<QByteArray
 {
     api("GET", repoPath(repo) + u"/git/blobs/"_s + encodePath(sha), {},
         [sha, done](const GitHubError &error, const QJsonDocument &doc) {
-            verifiedBlob(sha, error, QByteArray::fromBase64(object(doc).value(u"content"_s).toString().toLatin1()), done);
+            verifiedBlob(sha, error, QByteArray::fromBase64(object(doc).value(u"content"_s).toString().toLatin1()),
+                         done);
         });
 }
 

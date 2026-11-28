@@ -17,8 +17,7 @@ namespace brulion::github {
 
 RestHost::RestHost(sync::HttpTransport *transport, const QUrl &base, QObject *parent)
     : RepoHost(parent), m_transport(transport), m_base(base)
-{
-}
+{ }
 
 RestHost::~RestHost() = default;
 
@@ -99,8 +98,9 @@ void RestHost::user(Done<User> done)
     QPointer<RestHost> self(this);
     api("GET", u"user"_s, {}, [self, done](const GitHubError &error, const QJsonDocument &doc) {
         const User u = self ? self->userOf(doc.object()) : User{};
-        done(error.isError() || !u.login.isEmpty() ? error
-                                                   : GitHubError::make(GitHubError::Code::Parse, u"No user in the answer"_s),
+        done(error.isError() || !u.login.isEmpty()
+                     ? error
+                     : GitHubError::make(GitHubError::Code::Parse, u"No user in the answer"_s),
              u);
     });
 }
@@ -109,16 +109,17 @@ void RestHost::branch(const RepoId &repo, const QString &name, const QString &,
                       std::function<void(const GitHubError &, const BranchHead &, bool)> done)
 {
     QPointer<RestHost> self(this);
-    api("GET", branchPath(repo, name), {}, [self, repo, name, done](const GitHubError &error, const QJsonDocument &doc) {
-        if (!self)
-            return;
-        if (error.code == GitHubError::Code::NotFound)
-            self->emptyOrMissing(repo, error, done);
-        else if (error.isError())
-            done(error, {}, false);
-        else
-            self->headOf(repo, name, doc.object(), done);
-    });
+    api("GET", branchPath(repo, name), {},
+        [self, repo, name, done](const GitHubError &error, const QJsonDocument &doc) {
+            if (!self)
+                return;
+            if (error.code == GitHubError::Code::NotFound)
+                self->emptyOrMissing(repo, error, done);
+            else if (error.isError())
+                done(error, {}, false);
+            else
+                self->headOf(repo, name, doc.object(), done);
+        });
 }
 
 void RestHost::headOf(const RepoId &repo, const QString &name, const QJsonObject &branch,
@@ -187,24 +188,28 @@ void RestHost::commitFiles(const RepoId &repo, const QString &branch, const QStr
 {
     // The head first: a branch that moved on is pulled again (RepoSync) before anything is written.
     QPointer<RestHost> self(this);
-    this->branch(repo, branch, {}, [self, repo, branch, parent, changes, message, done](
-                                           const GitHubError &error, const BranchHead &head, bool) {
-        if (!self)
-            return;
-        if (error.isError() || head.commit != parent) {
-            done(error.isError() ? error
-                                 : GitHubError::make(GitHubError::Code::NotFastForward, u"The branch moved on"_s, 409),
-                 {});
-            return;
-        }
-        self->writeFiles(repo, branch, changes, message, [done](const GitHubError &written, const FileCommitResult &made) {
-            // (A file changed there meanwhile: as a branch that moved on.)
-            GitHubError e = written;
-            if (e.code == GitHubError::Code::Validation || e.code == GitHubError::Code::Conflict)
-                e.code = GitHubError::Code::NotFastForward;
-            done(e, made);
-        });
-    });
+    this->branch(repo, branch, {},
+                 [self, repo, branch, parent, changes, message, done](const GitHubError &error, const BranchHead &head,
+                                                                      bool) {
+                     if (!self)
+                         return;
+                     if (error.isError() || head.commit != parent) {
+                         done(error.isError() ? error
+                                              : GitHubError::make(GitHubError::Code::NotFastForward,
+                                                                  u"The branch moved on"_s, 409),
+                              {});
+                         return;
+                     }
+                     self->writeFiles(repo, branch, changes, message,
+                                      [done](const GitHubError &written, const FileCommitResult &made) {
+                                          // (A file changed there meanwhile: as a branch that moved on.)
+                                          GitHubError e = written;
+                                          if (e.code == GitHubError::Code::Validation
+                                              || e.code == GitHubError::Code::Conflict)
+                                              e.code = GitHubError::Code::NotFastForward;
+                                          done(e, made);
+                                      });
+                 });
 }
 
 void RestHost::createBlob(const RepoId &, const QByteArray &, Done<QString> done)
