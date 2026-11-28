@@ -15,8 +15,10 @@ LiveTranscript::LiveTranscript(QObject *parent) : QObject(parent) { }
 
 LiveTranscript::~LiveTranscript()
 {
-    if (m_recorder)
+    if (m_recorder) {
         m_recorder->setSampleListener({});
+        m_recorder->setSamplesWanted(false);
+    }
     if (m_inFlight && m_transcriber)
         m_transcriber->cancelLive();
 }
@@ -28,6 +30,7 @@ void LiveTranscript::setRecorder(VoiceRecorder *recorder)
     if (m_recorder) {
         disconnect(m_recorder, nullptr, this, nullptr);
         m_recorder->setSampleListener({});
+        m_recorder->setSamplesWanted(false);
     }
     end();
     m_recorder = recorder;
@@ -35,6 +38,7 @@ void LiveTranscript::setRecorder(VoiceRecorder *recorder)
         connect(recorder, &VoiceRecorder::stateChanged, this, &LiveTranscript::onRecorderState);
         connect(recorder, &QObject::destroyed, this, [this] { end(); });
         listen();
+        updateWanted();
         onRecorderState();
     }
     Q_EMIT recorderChanged();
@@ -49,10 +53,12 @@ void LiveTranscript::setTranscriber(Transcriber *transcriber)
     m_transcriber = transcriber;
     if (transcriber) {
         connect(transcriber, &Transcriber::liveReadyChanged, this, [this] {
+            updateWanted();
             if (m_recording && m_status != u"slow")
                 setStatus(canHear() ? (m_windows > 0 ? u"hearing"_s : u"waiting"_s) : u"off"_s);
         });
     }
+    updateWanted();
     Q_EMIT transcriberChanged();
 }
 
@@ -61,6 +67,7 @@ void LiveTranscript::setEnabled(bool on)
     if (on == m_enabled)
         return;
     m_enabled = on;
+    updateWanted();
     Q_EMIT enabledChanged();
     if (m_recording && m_status != u"slow")
         setStatus(canHear() ? (m_windows > 0 ? u"hearing"_s : u"waiting"_s) : u"off"_s);
@@ -100,6 +107,13 @@ void LiveTranscript::setStatus(const QString &status)
         return;
     m_status = status;
     Q_EMIT statusChanged();
+}
+
+void LiveTranscript::updateWanted()
+{
+    // (The next recording's: the system's own recorder, which passes no samples, left out.)
+    if (m_recorder)
+        m_recorder->setSamplesWanted(m_enabled && m_transcriber && m_transcriber->liveReady());
 }
 
 bool LiveTranscript::canHear() const

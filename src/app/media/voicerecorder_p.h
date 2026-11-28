@@ -42,6 +42,10 @@ struct VoiceRecorder::Backend {
     bool listened() const { return bool(recorder->m_listener); }
     void hear(const float *samples, qsizetype count, int rate) { recorder->hearSamples(samples, count, rate); }
     QString file() const { return recorder->m_filePath; }
+    bool samplesWanted() const { return recorder->m_samplesWanted; }
+    bool bufferInput() const { return recorder->m_bufferInput; }
+    /// The WAV written here stands in for an encoded file: encoded once saved.
+    void setEncodeAfter(bool after) { recorder->m_encodeAfter = after; }
     /// The recording reached media::MaxRecordingMs.
     bool full() const;
     void stopByItself() { recorder->stop(); }

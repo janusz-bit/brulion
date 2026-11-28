@@ -267,6 +267,8 @@ private Q_SLOTS:
             LiveTranscript live;
             live.setTranscriber(t.get());
             live.setRecorder(r.get());
+            // (Nothing to hear with: the recorder may let the system record.)
+            QVERIFY(!r->samplesWanted());
             r->start();
             QCOMPARE(live.status(), u"off"_s);
             speak(r.get(), 0, 4);
@@ -279,23 +281,52 @@ private Q_SLOTS:
         LiveTranscript live;
         live.setTranscriber(t.get());
         live.setRecorder(r.get());
+        QVERIFY(!r->samplesWanted());
         r->start();
         QCOMPARE(live.status(), u"off"_s);
         speak(r.get(), 0, 4);
         QCOMPARE(m_heard.windows.load(), 0);
         r->cancel();
         t->setLive(true);
+        // The samples wanted while it may hear (the recorder then records them itself).
+        QVERIFY(r->samplesWanted());
         live.setEnabled(false);
+        QVERIFY(!r->samplesWanted());
         r->start();
         speak(r.get(), 0, 4);
         QCOMPARE(m_heard.windows.load(), 0);
         QCOMPARE(live.text(), QString());
         // On again mid-recording: it hears from then on.
         live.setEnabled(true);
+        QVERIFY(r->samplesWanted());
         QCOMPARE(live.status(), u"waiting"_s);
         speak(r.get(), 4, 7);
         QTRY_VERIFY_WITH_TIMEOUT(live.windows() >= 1, test::kRoomyMs);
         r->cancel();
+        live.setRecorder(nullptr);
+        QVERIFY(!r->samplesWanted());
+    }
+
+    void samplesWantedWhateverTheOrder()
+    {
+        // The recorder told the samples are wanted however the two are joined, and no more once
+        // the live text is gone.
+        auto r = recorder();
+        if (!r->available())
+            QSKIP("this build records nothing (no Qt Multimedia)");
+        auto t = transcriber(true);
+        {
+            LiveTranscript live;
+            live.setTranscriber(t.get());
+            live.setRecorder(r.get());
+            QVERIFY(r->samplesWanted());
+        }
+        QVERIFY(!r->samplesWanted());
+        LiveTranscript live;
+        live.setRecorder(r.get());
+        QVERIFY(!r->samplesWanted());
+        live.setTranscriber(t.get());
+        QVERIFY(r->samplesWanted());
     }
 
     void aTranscriptionGoesFirst()

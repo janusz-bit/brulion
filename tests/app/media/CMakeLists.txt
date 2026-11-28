@@ -7,7 +7,9 @@
 #                         (a tone as WAV — and MP3, M4A, Ogg, FLAC, WebM, MP4 written by this
 #                         build's own recorder where it encodes): probed, played to the end
 #                         without a sound card, decoded to 16 kHz; recorded from a fed tone as
-#                         M4A / Ogg / WAV, paused, cancelled — skipped where the build has no Qt
+#                         M4A / Ogg / WAV, paused, cancelled; as WAV made into M4A afterwards where
+#                         the backend takes no samples (the system's recorder left out for text while
+#                         recording), the microphone itself — skipped where the build has no Qt
 #                         Multimedia;
 #   tst_media_transcriber the speech queue (Transcriber) with a fake recognizer and decoder: the
 #                         model files, the queue in order, cancel, the transcript placed, errors;

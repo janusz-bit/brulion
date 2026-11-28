@@ -106,6 +106,8 @@ private:
     void setStatus(const QString &status);
     /// Recording, and it may hear (enabled, the transcriber ready for it).
     bool canHear() const;
+    /// Tells the recorder whether the samples will be heard (VoiceRecorder::samplesWanted).
+    void updateWanted();
     void start();
     void end();
 

@@ -98,7 +98,7 @@ public:
                 {QMediaFormat::Mpeg4Audio, QMediaFormat::AudioCodec::AAC, "m4a"},
                 {QMediaFormat::Ogg, QMediaFormat::AudioCodec::Opus, "ogg"},
         };
-        if (!wavOnly) {
+        if (!wavOnly && bufferInput()) {
             for (const Encoding &e : encodings) {
                 QMediaFormat format(e.file);
                 format.setAudioCodec(e.codec);
@@ -109,8 +109,8 @@ public:
             }
         }
         // No buffer input (Qt's native Android backend): the system's own recorder, from the
-        // microphone straight into the file.
-        if (!m_recorder && !wavOnly && feedRate <= 0) {
+        // microphone straight into the file — unless the samples are wanted here.
+        if (VoiceRecorder::systemRecords(m_recorder != nullptr, wavOnly, feedRate > 0, samplesWanted())) {
             for (const Encoding &e : encodings) {
                 QMediaFormat format(e.file);
                 format.setAudioCodec(e.codec);
@@ -122,6 +122,8 @@ public:
         }
         if (!m_recorder && !openWav())
             return VoiceRecorder::tr("The recording cannot be written: %1").arg(m_wav.errorString());
+        // (WAV in place of an encoded file: the system encodes it once saved.)
+        setEncodeAfter(!m_recorder && !wavOnly);
         if (m_source) {
             m_io = m_source->start();
             if (!m_io || m_source->error() != QtAudio::NoError) {

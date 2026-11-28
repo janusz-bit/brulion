@@ -48,6 +48,7 @@ qt_add_library(brulion_platform STATIC
     processmemory.h processmemory.cpp
     filesync.h filesync.cpp
     capture.h capture.cpp
+    audioencode.h
     devicefolder.h devicefolder.cpp
     pty.h
 )
@@ -216,6 +217,14 @@ if(ANDROID)
     target_sources(brulion_platform PRIVATE capture_android.cpp)
 else()
     target_sources(brulion_platform PRIVATE capture_none.cpp)
+endif()
+
+# A WAV recording made into M4A by the system's encoder (audioencode.h): Android — MediaCodec and
+# MediaMuxer (AudioEncoder.kt); elsewhere none.
+if(ANDROID)
+    target_sources(brulion_platform PRIVATE audioencode_android.cpp)
+else()
+    target_sources(brulion_platform PRIVATE audioencode_none.cpp)
 endif()
 
 # A program on a pseudo-terminal (pty.h; docs/CODE-TERMINAL.md): POSIX desktops — Linux, macOS, the

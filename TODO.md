@@ -319,9 +319,9 @@ done in the repository simply disappears from the list.
   the system's MediaRecorder writing a voice note, the microphone's permission) and of the
   AppImage's and Windows' packages with Qt Multimedia (built by CI only); players inside the
   browser version (Qt Multimedia's WebAssembly backend over the notebook's files — today a new tab)
-  and recording there; text while recording on Android, whose system recorder (Qt's Android
-  backend) passes no samples through the app — it needs the FFmpeg backend's buffer input or a
-  recorder of its own over QAudioSource (docs/UI.md "Voice notes" → Text while recording); ggml's barrier between two
+  and recording there; text while recording on a real Android phone (the app's own WAV over
+  QAudioSource, then `AudioEncoder.kt`'s M4A: a long note's encoding time, the file playing in
+  Android's players and Obsidian; docs/UI.md "Voice notes" → Text while recording); ggml's barrier between two
   steps of a computation still spins — Whisper now computes with fewer threads on a busy processor
   (docs/PERFORMANCE.md "Speech recognition on a busy processor"), a barrier that sleeps would need a
   change to ggml itself.

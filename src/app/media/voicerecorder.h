@@ -10,7 +10,11 @@
 // AAC in MPEG-4 (".m4a": plays on every phone, browser and computer, Obsidian on an iPhone too),
 // else Opus in Ogg (".ogg"), else WAV of 16-bit samples written here (".wav": any device, no
 // encoder needed — also when the encoder fails to start). The samples come from QAudioSource, so the
-// meter and the duration are the recorder's own on every backend.
+// meter and the duration are the recorder's own on every backend — except where the backend has no
+// buffer input (Qt's native Android one): the system's own recorder writes the file there, unless
+// the samples are wanted (`samplesWanted`: text while recording) — then they are recorded here as
+// WAV, which the system's encoder makes into M4A once saved (platform/audioencode.h; the WAV
+// stays where it cannot).
 //
 // States: "idle" → "asking" (the microphone permission) → "recording" ⇄ "paused" → "saving" →
 // "done" (`filePath`; finished()) — or "denied" (no permission), "failed" (`error`; failed()),
@@ -95,6 +99,22 @@ public:
     void feed(const QByteArray &pcm16);
     /// Tests: the encoders are not tried (WAV).
     void setWavOnly(bool wav) { m_wavOnly = wav; }
+    /// Someone hears the samples as they come (LiveTranscript, with text while recording on): the
+    /// system's own recorder, which passes none here, is not used for the next recording.
+    void setSamplesWanted(bool wanted) { m_samplesWanted = wanted; }
+    bool samplesWanted() const { return m_samplesWanted; }
+    /// The system's own recorder writes the file (no samples here): when no encoder over buffer
+    /// input opened, WAV was not asked for, the microphone records (not the test feed) and no one
+    /// wants the samples.
+    static bool systemRecords(bool encoderOpened, bool wavOnly, bool fed, bool samplesWanted);
+    /// Tests: as a backend without buffer input (Qt's Android one): no encoder of Qt's is tried.
+    void setBufferInput(bool on) { m_bufferInput = on; }
+    /// Makes a WAV recording into M4A: `done(ok, error)` later, on the GUI thread.
+    using WavEncoder = std::function<void(const QString &wav, const QString &m4a,
+                                          std::function<void(bool ok, const QString &error)> done)>;
+    /// Tests: the system's encoder replaced (an empty one: none). The default is the platform's
+    /// (platform/audioencode.h: Android's MediaCodec; none elsewhere).
+    static void setWavEncoder(WavEncoder encoder);
     /// Gets the samples as they are recorded: one channel (the channels' mean), floats in [-1, 1],
     /// `rate` a second, on the GUI thread — text while recording (livetranscript.h). None come
     /// where the system records by itself (`metered` false) or while paused. One listener at a
@@ -123,6 +143,10 @@ private:
 
     void setState(const QString &state, const QString &error = {});
     void begin();
+    /// What the last recording left (levels, time, file) cleared for the next one.
+    void clearRecording();
+    /// The microphone's permission answered.
+    void permitted(bool granted);
     /// The file the recording goes into, with `extension`.
     QString newFile(const QString &extension);
     void pushLevel(double level);
@@ -132,6 +156,8 @@ private:
     /// The system's recorder says how long the recording is (no samples pass here).
     void setDuration(qint64 ms);
     void saved(bool ok, const QString &error);
+    /// The WAV recorded in place of the system's recorder made into M4A (else kept), then "done".
+    void encodeAfterwards();
 
     std::unique_ptr<Backend> m_backend;
     QString m_state = QStringLiteral("idle");
@@ -146,6 +172,10 @@ private:
     QString m_namePrefix = QStringLiteral("Recording");
     QString m_folder;
     bool m_wavOnly = false;
+    bool m_samplesWanted = false;
+    bool m_bufferInput = true;
+    /// This recording is WAV only because the system's recorder could not be used: encoded once saved.
+    bool m_encodeAfter = false;
     SampleListener m_listener;
     int m_feedRate = 0;
     int m_feedChannels = 0;

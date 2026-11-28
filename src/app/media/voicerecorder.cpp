@@ -2,12 +2,16 @@
 
 #include "voicerecorder_p.h"
 
+#include "audioencode.h"
 #include "media/media.h"
 #include "media/pcm.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QPointer>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -37,7 +41,25 @@ void removeWhenFree(const QString &path, int attemptsLeft = 50)
                        [path, attemptsLeft] { removeWhenFree(path, attemptsLeft - 1); });
 }
 
+Q_LOGGING_CATEGORY(lcEncode, "brulion.media.recorder")
+
+VoiceRecorder::WavEncoder &wavEncoder()
+{
+    static VoiceRecorder::WavEncoder encoder = platform::wavToM4aEncoder();
+    return encoder;
+}
+
 } // namespace
+
+bool VoiceRecorder::systemRecords(bool encoderOpened, bool wavOnly, bool fed, bool samplesWanted)
+{
+    return !encoderOpened && !wavOnly && !fed && !samplesWanted;
+}
+
+void VoiceRecorder::setWavEncoder(WavEncoder encoder)
+{
+    wavEncoder() = std::move(encoder);
+}
 
 bool VoiceRecorder::Backend::full() const
 {
@@ -130,6 +152,17 @@ void VoiceRecorder::start()
         Q_EMIT failed(m_error);
         return;
     }
+    clearRecording();
+    if (m_feedRate > 0) {
+        begin();
+        return;
+    }
+    setState(u"asking"_s);
+    m_backend->requestPermission([this](bool granted) { permitted(granted); });
+}
+
+void VoiceRecorder::clearRecording()
+{
     m_levels.clear();
     m_durationMs = 0;
     m_frames = 0;
@@ -138,21 +171,18 @@ void VoiceRecorder::start()
     m_metered = true;
     Q_EMIT levelChanged();
     Q_EMIT durationChanged();
-    if (m_feedRate > 0) {
-        begin();
+}
+
+void VoiceRecorder::permitted(bool granted)
+{
+    if (m_state != u"asking")
+        return; // (cancelled meanwhile)
+    if (!granted) {
+        setState(u"denied"_s, tr("Brulion may not use the microphone."));
+        Q_EMIT failed(m_error);
         return;
     }
-    setState(u"asking"_s);
-    m_backend->requestPermission([this](bool granted) {
-        if (m_state != u"asking")
-            return; // (cancelled meanwhile)
-        if (!granted) {
-            setState(u"denied"_s, tr("Brulion may not use the microphone."));
-            Q_EMIT failed(m_error);
-            return;
-        }
-        begin();
-    });
+    begin();
 }
 
 void VoiceRecorder::begin()
@@ -224,8 +254,36 @@ void VoiceRecorder::saved(bool ok, const QString &error)
         Q_EMIT failed(why);
         return;
     }
+    if (m_encodeAfter && wavEncoder()) {
+        encodeAfterwards();
+        return;
+    }
     setState(u"done"_s);
     Q_EMIT finished(m_filePath);
+}
+
+void VoiceRecorder::encodeAfterwards()
+{
+    const QString wav = m_filePath;
+    const QString m4a = wav.chopped(3) + u"m4a"_s;
+    QPointer<VoiceRecorder> self(this);
+    wavEncoder()(wav, m4a, [self, wav, m4a](bool ok, const QString &error) {
+        // (Cancelled meanwhile, or another recording since: not this one's any more.)
+        if (!self || self->m_state != u"saving" || self->m_filePath != wav) {
+            QFile::remove(m4a);
+            return;
+        }
+        if (ok && QFileInfo(m4a).size() > 0) {
+            QFile::remove(wav);
+            self->m_filePath = m4a;
+            self->m_format = u"m4a"_s;
+        } else {
+            qCWarning(lcEncode).noquote() << u"the recording stays WAV: "_s + error;
+            QFile::remove(m4a);
+        }
+        self->setState(u"done"_s);
+        Q_EMIT self->finished(self->m_filePath);
+    });
 }
 
 void VoiceRecorder::cancel()

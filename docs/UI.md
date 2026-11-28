@@ -6464,9 +6464,15 @@ failure says why with **Try again**. It stops by itself after three hours.
   the recording, twice, ends it for that recording ("Text while recording stopped: this device hears
   it too slowly") and marks the model too slow on this device (`speech/liveSlow`,
   `Transcriber.liveSlow`): no text while recording with it until **Try again** in the settings
-  (`speechLiveRetry`), where a note says so. None with the system's own recorder (Android without
-  the FFmpeg backend: no samples pass through the app, `metered` false). Tests: `tst_media_live`,
-  `tst_speech_live`, `tst_media_transcriber`, `tst_media_dictation`.
+  (`speechLiveRetry`), where a note says so. Where the backend takes no samples from the app (Qt's
+  Android backend: the system's own recorder writes the file, `metered` false) the recorder is told
+  the samples are wanted (`VoiceRecorder.samplesWanted`, set by `LiveTranscript` while the setting
+  is on and the model ready) and records them itself as WAV through QAudioSource — the meter and
+  the text while recording as everywhere — and once saved the system's encoder makes the WAV into
+  M4A (`platform/audioencode.h`: Android's MediaCodec and MediaMuxer, `AudioEncoder.kt`, on a
+  thread of its own; the WAV deleted), else it stays WAV. Tests: `tst_media_live`,
+  `tst_speech_live`, `tst_media_transcriber`, `tst_media_dictation`, `tst_media_engine`
+  (`systemRecords`, `encodedAfterwards`).
 * **Tests without a microphone**: with `BRULION_TEST_MICROPHONE` set every recorder hears a made-up
   voice (a tone that swells and fades) — the shell self-test's voice note, screenshots.
 

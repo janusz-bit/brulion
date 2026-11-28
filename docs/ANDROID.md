@@ -1073,7 +1073,10 @@ FFmpeg backend is left out of the APK (`src/app/media/area.cmake`: it would add 
 ABI; `-DBRULION_ANDROID_FFMPEG=ON` packages it): `nix/android.nix` fails a build whose APK has it, or
 lacks the Android one. A voice note is written by the system's `MediaRecorder` (AAC in MPEG-4), so
 the recorder shows a breathing microphone instead of the level meter there (with the FFmpeg backend
-the samples pass through the app and the meter shows). The microphone's permission: above,
+the samples pass through the app and the meter shows) — unless text while recording is on with a
+speech model: then the app records the samples itself as WAV (meter and text while recording
+shown) and `AudioEncoder.kt` makes it into AAC in MPEG-4 with MediaCodec and MediaMuxer once saved
+(the WAV kept if that fails; docs/UI.md "Voice notes" → Text while recording). The microphone's permission: above,
 "Permissions". Transcripts run on the phone (the plugin `libbrulion_speech.so` beside llama.cpp's
 libraries, 64-bit APKs; docs/UI.md "Voice notes"); like a model's answer they run only while the
 app is on screen.

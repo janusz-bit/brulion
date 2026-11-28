@@ -18,6 +18,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QUrl>
 
 #include <testtiming.h>
@@ -253,6 +254,150 @@ private Q_SLOTS:
         const std::optional<QList<float>> samples = media::decodeAudio(file, nullptr, &error);
         QVERIFY2(samples, qPrintable(error));
         QCOMPARE(strongest(*samples, {220, 440, 660, 880}), 440.0);
+    }
+
+    void systemRecords_data()
+    {
+        QTest::addColumn<bool>("encoderOpened");
+        QTest::addColumn<bool>("wavOnly");
+        QTest::addColumn<bool>("fed");
+        QTest::addColumn<bool>("samplesWanted");
+        QTest::addColumn<bool>("system");
+        QTest::newRow("no buffer input") << false << false << false << false << true;
+        QTest::newRow("text while recording") << false << false << false << true << false;
+        QTest::newRow("an encoder") << true << false << false << false << false;
+        QTest::newRow("WAV asked for") << false << true << false << false << false;
+        QTest::newRow("the test feed") << false << false << true << false << false;
+    }
+    void systemRecords()
+    {
+        // The system's own recorder (Qt's Android backend: no buffer input) only when nothing here
+        // needs the samples: with text while recording they come through QAudioSource instead.
+        QFETCH(bool, encoderOpened);
+        QFETCH(bool, wavOnly);
+        QFETCH(bool, fed);
+        QFETCH(bool, samplesWanted);
+        QFETCH(bool, system);
+        QCOMPARE(media::VoiceRecorder::systemRecords(encoderOpened, wavOnly, fed, samplesWanted), system);
+    }
+
+    void encodedAfterwards_data()
+    {
+        QTest::addColumn<QString>("encoder");
+        QTest::addColumn<QString>("format");
+        QTest::newRow("encoded") << u"works"_s << u"m4a"_s;
+        QTest::newRow("the encoder failed half-way") << u"fails"_s << u"wav"_s;
+        QTest::newRow("it says it wrote, wrote nothing") << u"empty"_s << u"wav"_s;
+        QTest::newRow("no encoder") << u"none"_s << u"wav"_s;
+    }
+    void encodedAfterwards()
+    {
+        // A backend without buffer input and text while recording: the samples heard as they come
+        // and written as WAV, which the system's encoder then makes into M4A (the WAV deleted); a
+        // failed encoder keeps the WAV, as does a system without one.
+        QFETCH(QString, encoder);
+        QFETCH(QString, format);
+        QStringList asked;
+        if (encoder == u"none"_s) {
+            media::VoiceRecorder::setWavEncoder({});
+        } else {
+            const bool says = encoder != u"fails"_s;
+            const bool writes = encoder != u"empty"_s;
+            media::VoiceRecorder::setWavEncoder(
+                    [&asked, says, writes](const QString &wav, const QString &m4a,
+                                           std::function<void(bool, const QString &)> done) {
+                        asked = {wav, m4a};
+                        QFile out(m4a);
+                        QVERIFY(out.open(QIODevice::WriteOnly));
+                        if (writes)
+                            out.write("ftypM4A ");
+                        QTimer::singleShot(0, [done, says] { done(says, says ? QString() : u"no AAC encoder"_s); });
+                    });
+        }
+        media::VoiceRecorder recorder;
+        recorder.setFolder(m_dir.filePath(u"bez wejścia %1"_s.arg(encoder)));
+        recorder.useFeed(48000, 1);
+        recorder.setBufferInput(false);
+        recorder.setSamplesWanted(true);
+        qsizetype heard = 0;
+        recorder.setSampleListener([&heard](const float *, qsizetype count, int) { heard += count; });
+        QSignalSpy finished(&recorder, &media::VoiceRecorder::finished);
+        recorder.start();
+        QCOMPARE(recorder.format(), u"wav"_s);
+        QVERIFY(recorder.metered());
+        const QString wav = recorder.filePath();
+        feedTone(recorder, 440, 1.0);
+        QCOMPARE(heard, qsizetype(48000));
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty(), test::kRoomyMs);
+        media::VoiceRecorder::setWavEncoder(nullptr);
+        QCOMPARE(recorder.state(), u"done"_s);
+        const QString file = finished.first().at(0).toString();
+        QCOMPARE(file, recorder.filePath());
+        QCOMPARE(recorder.format(), format);
+        QVERIFY(file.endsWith(u'.' + format));
+        QVERIFY(QFileInfo(file).size() > 0);
+        if (encoder != u"none"_s)
+            QCOMPARE(asked, (QStringList{wav, wav.chopped(3) + u"m4a"_s}));
+        QCOMPARE(QFileInfo::exists(wav), format == u"wav"_s);
+        QCOMPARE(QDir(recorder.filePath().section(u'/', 0, -2)).entryList(QDir::Files).size(), 1);
+
+        // The next recording starts from nothing (a WAV again, no time, no file yet named).
+        recorder.start();
+        QCOMPARE(recorder.duration(), 0.0);
+        QCOMPARE(recorder.format(), u"wav"_s);
+        QVERIFY(recorder.filePath() != file);
+        recorder.cancel();
+    }
+
+    void cancelledWhileEncoding()
+    {
+        // Cancelled while the system encodes: neither file is left.
+        std::function<void(bool, const QString &)> pending;
+        QString made;
+        media::VoiceRecorder::setWavEncoder([&pending, &made](const QString &, const QString &m4a,
+                                                              std::function<void(bool, const QString &)> done) {
+            made = m4a;
+            QFile out(m4a);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write("ftypM4A ");
+            pending = std::move(done);
+        });
+        media::VoiceRecorder recorder;
+        const QString folder = m_dir.filePath(u"anulowane w trakcie"_s);
+        recorder.setFolder(folder);
+        recorder.useFeed(48000, 1);
+        recorder.setBufferInput(false);
+        recorder.setSamplesWanted(true);
+        recorder.start();
+        feedTone(recorder, 440, 0.5);
+        recorder.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(bool(pending), test::kRoomyMs);
+        QCOMPARE(recorder.state(), u"saving"_s);
+        recorder.cancel();
+        pending(true, {});
+        media::VoiceRecorder::setWavEncoder(nullptr);
+        QCOMPARE(recorder.state(), u"idle"_s);
+        QTRY_VERIFY(QDir(folder).entryList(QDir::Files).isEmpty());
+    }
+
+    void fromTheMicrophone()
+    {
+        // The microphone itself (here none answers: the sound server is unreachable): asked for,
+        // then recording or why not — never left idle or asking.
+        media::VoiceRecorder recorder;
+        recorder.setFolder(m_dir.filePath(u"mikrofon"_s));
+        QSignalSpy failed(&recorder, &media::VoiceRecorder::failed);
+        recorder.start();
+        QTRY_VERIFY_WITH_TIMEOUT(recorder.state() != u"asking"_s, test::kRoomyMs);
+        const QString state = recorder.state();
+        // (The desktop always permits it: never "denied".)
+        QVERIFY2(state == u"recording"_s || state == u"failed"_s, qPrintable(state));
+        QCOMPARE(failed.isEmpty(), state == u"recording"_s);
+        if (state != u"recording"_s)
+            QVERIFY(!recorder.error().isEmpty());
+        recorder.cancel();
+        QCOMPARE(recorder.state(), u"idle"_s);
     }
 
     void cancels()
