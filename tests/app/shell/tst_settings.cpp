@@ -300,7 +300,10 @@ private Q_SLOTS:
         AppSettings s(nextFile(), m_tmp.path());
         QCOMPARE(s.layoutText(), u"#rail(journals, calendar, tasks, |, habits, gym, flashcards, |, allPages, tags, graph, |, search)\n"
                                  u"#panel(pages, favorites, recent)\n"
-                                 u"#bottom(journals, allPages, search, tasks, calendar)\n#tabs(bar)\n"_s);
+                                 u"#bottom(journals, allPages, search, tasks, calendar)\n#tabs(bar)\n"
+                                 u"#more(favorite, rename, move, history, find, replace, newTab, newWindow, splitView, "
+                                 u"sidePanel, otherApp, reveal, qrCode, pictureText, addProperty, ignoreTasks, noteMode, "
+                                 u"noteOptions, notifications, importNotes, trash)\n"_s);
         QCOMPARE(s.railViews().first(), u"code"_s);
         QCOMPARE(s.railGroup(u"journals"_s), 0);
         QCOMPARE(s.railGroup(u"gym"_s), 1);
@@ -322,13 +325,24 @@ private Q_SLOTS:
         // Printed back: what was applied.
         QVERIFY(s.layoutText().startsWith(u"#rail(tasks, journals, |, search, -graph, |, calendar"_s));
         QVERIFY(s.layoutText().contains(u"#panel(recent, -favorites, pages)"_s));
+        // The "More" menu's entries hidden (its order is the app's); kept, printed.
+        QVERIFY(s.moreShown(u"qrCode"_s));
+        QSignalSpy more(&s, &AppSettings::moreHiddenChanged);
+        QVERIFY(s.applyLayoutText(u"#more(-qrCode, favorite, -history)"_s).isEmpty());
+        QVERIFY(!s.moreShown(u"qrCode"_s) && !s.moreShown(u"history"_s) && s.moreShown(u"favorite"_s));
+        QCOMPARE(more.size(), 1);
+        QVERIFY(s.layoutText().contains(u"history, -history"_s) == false);
+        QVERIFY(s.layoutText().contains(u"move, -history, find"_s));
+        QVERIFY(!AppSettings(s.fileName(), m_tmp.path()).moreShown(u"qrCode"_s));
+        QVERIFY(s.applyLayoutText(u"#more(qrCode, history)"_s).isEmpty());
+        QVERIFY(s.moreShown(u"qrCode"_s) && s.moreShown(u"history"_s));
         // The tab bar hidden, then shown again; kept.
         QVERIFY(s.tabBar());
         QSignalSpy tabs(&s, &AppSettings::tabBarChanged);
         QVERIFY(s.applyLayoutText(u"#tabs(-bar)"_s).isEmpty());
         QVERIFY(!s.tabBar());
         QCOMPARE(tabs.size(), 1);
-        QVERIFY(s.layoutText().endsWith(u"#tabs(-bar)\n"_s));
+        QVERIFY(s.layoutText().contains(u"#tabs(-bar)\n"_s));
         QVERIFY(!AppSettings(s.fileName(), m_tmp.path()).tabBar());
         QVERIFY(s.applyLayoutText(u"#tabs(bar)"_s).isEmpty());
         QVERIFY(s.tabBar());

@@ -129,11 +129,6 @@ done in the repository simply disappears from the list.
   extension buttons checked on a real phone (the self-test's phone run has them).
 * **Gym: next steps** — the exercises' pictures checked on a real phone; the rest timer's notification with the
   app closed checked on a real phone (the emulator's test passes) and on a desktop that quit (nothing can show it there: a scheduled notification of the system?).
-* **A small language for the interface layout: what is still missing** — the icon bar's order and
-  groups, the pages panel's sections and the bottom bar are written as text in Settings → Appearance →
-  Layout → "Edit as text…", and a notebook's own in its settings note (docs/NOTEBOOK-SETTINGS.md "The
-  layout language"; the tab bar too: `#tabs(-bar)`); missing: the "More" menu's contents as a place.
-
 * **Pictures from the internet — check on a real phone.** The Android emulator
   (`scripts/android-emulator-test.sh --web-pictures`) and the Chromium and Firefox browsers
   (`tests/web`, GitHub Actions) check this automatically; a real phone remains

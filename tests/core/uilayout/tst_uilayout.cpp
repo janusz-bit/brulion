@@ -97,6 +97,7 @@ private Q_SLOTS:
         QVERIFY(v.value(u"panel"_s).contains(u"favorites"_s));
         QVERIFY(v.value(u"bottom"_s).contains(u"graph"_s));
         QCOMPARE(v.value(u"tabs"_s), QStringList{u"bar"_s}); // (the tab bar: `#tabs(-bar)` hides it)
+        QVERIFY(v.value(u"more"_s).contains(u"qrCode"_s) && v.value(u"more"_s).contains(u"trash"_s));
         // Another vocabulary: its places only.
         const Layout l = parse(u"#a(x, y)\n#rail(tasks)"_s, Vocabulary{{u"a"_s, {u"x"_s, u"y"_s}}});
         QCOMPARE(shown(l, u"a", {}), (QStringList{u"x"_s, u"y"_s}));

@@ -89,6 +89,9 @@ class AppSettings : public QObject {
     /// The tab bar of a wide window while two or more tabs are open (`#tabs(bar)` / `#tabs(-bar)` in
     /// the layout's text); off: the tabs still are, switched with the keys and the top bar's switcher.
     Q_PROPERTY(bool tabBar READ tabBar WRITE setTabBar NOTIFY tabBarChanged FINAL)
+    /// The top bar's "More" menu entries hidden (`#more(-qrCode)` in the layout's text; the ids of
+    /// uilayout's "more" place).
+    Q_PROPERTY(QStringList moreHidden READ moreHidden WRITE setMoreHidden NOTIFY moreHiddenChanged FINAL)
     Q_PROPERTY(bool layoutFollowsNotebook READ layoutFollowsNotebook WRITE setLayoutFollowsNotebook NOTIFY
                        layoutFollowsNotebookChanged FINAL)
     /// Quick capture's + on the top bar of phones and narrow windows (wide ones always show it).
@@ -411,6 +414,11 @@ public:
     bool layoutFollowsNotebook() const;
     bool tabBar() const;
     void setTabBar(bool on);
+    QStringList moreHidden() const;
+    /// The "More" place's items as layoutText() prints them ("-id" hidden).
+    QStringList moreItems() const;
+    void setMoreHidden(const QStringList &ids);
+    Q_INVOKABLE bool moreShown(const QString &id) const { return !moreHidden().contains(id); }
     void setLayoutFollowsNotebook(bool on);
     /// The group of the icon bar `view` is in (0 the first; the app's own when railOrder is empty;
     /// a view railOrder leaves out: after its groups).
@@ -803,6 +811,7 @@ Q_SIGNALS:
     void railOrderChanged();
     void layoutFollowsNotebookChanged();
     void tabBarChanged();
+    void moreHiddenChanged();
     void captureButtonShownChanged();
     void railExpandsChanged();
     void gymEnabledChanged();

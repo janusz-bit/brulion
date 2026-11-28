@@ -61,6 +61,7 @@ constexpr auto kBottomNavTabs = "ui/bottomNav/tabs"_L1;
 constexpr auto kRailOrder = "ui/rail/order"_L1;
 constexpr auto kLayoutFollowsNotebook = "ui/layout/followNotebook"_L1;
 constexpr auto kTabBar = "ui/tabs/bar"_L1;
+constexpr auto kMoreHidden = "ui/more/hidden"_L1;
 constexpr auto kCaptureButton = "ui/captureButton"_L1;
 constexpr auto kRailExpands = "ui/rail/expands"_L1;
 constexpr auto kGym = "extensions/silownia"_L1;
@@ -505,6 +506,29 @@ void AppSettings::setTabBar(bool on)
         Q_EMIT tabBarChanged();
 }
 
+QStringList AppSettings::moreHidden() const
+{
+    QStringList out;
+    const QStringList known = uilayout::defaultVocabulary().value(u"more"_s);
+    for (const QString &id : m_settings->value(kMoreHidden).toStringList())
+        if (known.contains(id) && !out.contains(id))
+            out << id;
+    return out;
+}
+
+void AppSettings::setMoreHidden(const QStringList &ids)
+{
+    QStringList clean;
+    const QStringList known = uilayout::defaultVocabulary().value(u"more"_s);
+    for (const QString &id : ids)
+        if (known.contains(id) && !clean.contains(id))
+            clean << id;
+    if (clean == moreHidden())
+        return;
+    m_settings->setValue(kMoreHidden, clean);
+    Q_EMIT moreHiddenChanged();
+}
+
 void AppSettings::setLayoutFollowsNotebook(bool on)
 {
     if (store(kLayoutFollowsNotebook, on, layoutFollowsNotebook()))
@@ -533,6 +557,15 @@ int AppSettings::railGroup(const QString &view) const
     return view == u"code" ? 0 : group + 1;
 }
 
+QStringList AppSettings::moreItems() const
+{
+    QStringList out;
+    const QStringList hidden = moreHidden();
+    for (const QString &id : uilayout::defaultVocabulary().value(u"more"_s))
+        out << (hidden.contains(id) ? u'-' + id : id);
+    return out;
+}
+
 QString AppSettings::layoutText() const
 {
     const QStringList hidden = sidebarHidden();
@@ -557,7 +590,8 @@ QString AppSettings::layoutText() const
     layout.places = {{u"rail"_s, rail},
                      {u"panel"_s, panel},
                      {u"bottom"_s, bottomNavTabs()},
-                     {u"tabs"_s, {tabBar() ? u"bar"_s : u"-bar"_s}}};
+                     {u"tabs"_s, {tabBar() ? u"bar"_s : u"-bar"_s}},
+                     {u"more"_s, moreItems()}};
     return uilayout::print(layout);
 }
 
@@ -585,6 +619,17 @@ QStringList AppSettings::applyLayoutText(const QString &text)
         setBottomNavTabs(uilayout::shown(layout, u"bottom", {}));
     if (const uilayout::Place *tabs = layout.place(u"tabs"))
         setTabBar(!tabs->items.contains(u"-bar"_s));
+    // ("More": the entries written hidden or shown; those left out as they were.)
+    if (const uilayout::Place *more = layout.place(u"more")) {
+        QStringList hiddenMore = moreHidden();
+        for (const QString &item : more->items) {
+            const bool off = item.startsWith(u'-');
+            hiddenMore.removeAll(off ? item.mid(1) : item);
+            if (off)
+                hiddenMore << item.mid(1);
+        }
+        setMoreHidden(hiddenMore);
+    }
     setSidebarHidden(hidden);
     return layout.warnings;
 }

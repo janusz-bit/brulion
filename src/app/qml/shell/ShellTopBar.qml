@@ -716,6 +716,7 @@ Rectangle {
                     spacing: 2
                     MenuTile {
                         objectName: "menuFavorite"
+                        visible: AppSettings.moreHidden.indexOf("favorite") < 0
                         text: qsTr("Favorite")
                         accessibleName: bar.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
                         iconName: "star"
@@ -727,7 +728,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuRenamePage"
-                        visible: bar.routeView === "page"
+                        visible: bar.routeView === "page" && AppSettings.moreHidden.indexOf("rename") < 0
                         text: qsTr("Rename")
                         accessibleName: qsTr("Rename…")
                         iconName: "pencil"
@@ -738,7 +739,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuMovePage"
-                        visible: bar.routeView === "page"
+                        visible: bar.routeView === "page" && AppSettings.moreHidden.indexOf("move") < 0
                         text: qsTr("Move")
                         accessibleName: qsTr("Move to…")
                         iconName: "folder-input"
@@ -749,7 +750,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuPageHistory"
-                        visible: !bar.pdf && !bar.fileOnly
+                        visible: !bar.pdf && !bar.fileOnly && AppSettings.moreHidden.indexOf("history") < 0
                         text: qsTr("History")
                         accessibleName: qsTr("Page history")
                         iconName: "history"
@@ -768,7 +769,7 @@ Rectangle {
             // ---- The note's mode: document, outline, Markdown source --------------------------
             Column {
                 objectName: "menuNoteMode"
-                visible: bar.inNote && bar.noteMode !== ""
+                visible: bar.inNote && bar.noteMode !== "" && AppSettings.moreHidden.indexOf("noteMode") < 0
                 height: visible ? implicitHeight : 0
                 bottomPadding: Theme.space1
                 spacing: 2
@@ -792,7 +793,7 @@ Rectangle {
             // A picture: its two views (PageView switches them for this action too).
             BMenuItem {
                 objectName: "menuPictureText"
-                visible: bar.inEditor && bar.picture
+                visible: bar.inEditor && bar.picture && AppSettings.moreHidden.indexOf("pictureText") < 0
                 height: visible ? implicitHeight : 0
                 text: bar.pictureAsText ? qsTr("Show picture") : qsTr("Show as text")
                 iconName: bar.pictureAsText ? "image" : "code"
@@ -814,6 +815,7 @@ Rectangle {
                     spacing: 2
                     MenuTile {
                         objectName: "menuOpenInNewTab"
+                        visible: AppSettings.moreHidden.indexOf("newTab") < 0
                         text: qsTr("New tab")
                         accessibleName: qsTr("Open in new tab")
                         iconName: "plus"
@@ -824,7 +826,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuOpenInNewWindow"
-                        visible: AppController.windowsAllowed
+                        visible: AppController.windowsAllowed && AppSettings.moreHidden.indexOf("newWindow") < 0
                         text: qsTr("Window")
                         accessibleName: qsTr("Open in new window")
                         iconName: "app-window"
@@ -835,7 +837,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuOpenInSidePanel"
-                        visible: bar.onPage
+                        visible: bar.onPage && AppSettings.moreHidden.indexOf("sidePanel") < 0
                         text: qsTr("Side panel")
                         accessibleName: qsTr("Open in side panel")
                         iconName: "panel-right"
@@ -846,6 +848,7 @@ Rectangle {
                     }
                     MenuTile {
                         objectName: "menuSplitView"
+                        visible: AppSettings.moreHidden.indexOf("splitView") < 0
                         text: AppController.splitTab !== 0 ? qsTr("Unsplit") : qsTr("Split")
                         accessibleName: AppController.splitTab !== 0 ? qsTr("Close split view") : qsTr("Split view")
                         iconName: AppController.splitTab !== 0 ? "square" : "columns-2"
@@ -861,7 +864,7 @@ Rectangle {
             }
             BMenuItem {
                 objectName: "menuOpenInNewTabNarrow"
-                visible: Theme.narrow
+                visible: Theme.narrow && AppSettings.moreHidden.indexOf("newTab") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Open in new tab")
                 iconName: "plus"
@@ -881,7 +884,7 @@ Rectangle {
             }
             BMenuItem {
                 objectName: "menuSidePanelNarrow"
-                visible: Theme.narrow && bar.contextAvailable
+                visible: Theme.narrow && bar.contextAvailable && AppSettings.moreHidden.indexOf("sidePanel") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Show side panel")
                 iconName: "panel-right"
@@ -893,7 +896,7 @@ Rectangle {
             BMenuItem {
                 // The properties panel's add row of the page shown (the day being written in).
                 objectName: "menuAddProperty"
-                visible: bar.inNote
+                visible: bar.inNote && AppSettings.moreHidden.indexOf("addProperty") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Add property")
                 iconName: "plus"
@@ -905,7 +908,7 @@ Rectangle {
                 // The page's tasks out of Tasks, the calendar and task queries, or back (the
                 // property `zadania:: ignoruj` / `tasks:: ignore`, PageView "toggleTasksIgnored").
                 objectName: "menuIgnoreTasks"
-                visible: bar.inNote && bar.onPage
+                visible: bar.inNote && bar.onPage && AppSettings.moreHidden.indexOf("ignoreTasks") < 0
                 height: visible ? implicitHeight : 0
                 text: bar.tasksIgnored ? qsTr("Show this page's tasks in Tasks") : qsTr("Ignore tasks on this page")
                 iconName: bar.tasksIgnored ? "list-checks" : "eye-off"
@@ -916,7 +919,7 @@ Rectangle {
                 // The note's own options: its tasks, line numbers, picture frames, text width
                 // (PageView "openNoteOptionsDialog", docs/UI.md "Note options").
                 objectName: "menuNoteOptions"
-                visible: bar.inNote && bar.onPage
+                visible: bar.inNote && bar.onPage && AppSettings.moreHidden.indexOf("noteOptions") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Note options…")
                 iconName: "sliders-horizontal"
@@ -925,7 +928,7 @@ Rectangle {
             }
             BMenuItem {
                 objectName: "menuFindInNote"
-                visible: ["page", "journal", "journals"].indexOf(AppController.currentView) >= 0
+                visible: ["page", "journal", "journals"].indexOf(AppController.currentView) >= 0 && AppSettings.moreHidden.indexOf("find") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Find in note")
                 iconName: "search"
@@ -934,7 +937,7 @@ Rectangle {
             }
             BMenuItem {
                 objectName: "menuRevealPage"
-                visible: bar.onPage
+                visible: bar.onPage && AppSettings.moreHidden.indexOf("reveal") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Show in tree")
                 iconName: "folder-tree"
@@ -944,7 +947,7 @@ Rectangle {
                 // The note as QR codes another phone's camera reads (docs/UI.md "QR code"); in the
                 // journal's stream the day being written in.
                 objectName: "menuQrCode"
-                visible: bar.inNote
+                visible: bar.inNote && AppSettings.moreHidden.indexOf("qrCode") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("QR code…")
                 iconName: "qr-code"
@@ -954,7 +957,7 @@ Rectangle {
                 id: openInOtherAppItem
                 objectName: "menuOpenInOtherApp"
                 // A PDF; another attachment of the allow-list (DOCX, XLSX, MP3…: name and first bytes).
-                visible: bar.onPage && (bar.pdf || (bar.fileOnly && Workspace.canOpenInOtherApp(bar.pagePath)))
+                visible: bar.onPage && (bar.pdf || (bar.fileOnly && Workspace.canOpenInOtherApp(bar.pagePath))) && AppSettings.moreHidden.indexOf("otherApp") < 0
                 height: visible ? implicitHeight : 0
                 text: Qt.platform.os === "wasm" ? qsTr("Open in a new tab") : qsTr("Open in another app")
                 iconName: "external-link"
@@ -975,7 +978,7 @@ Rectangle {
             }
             BMenuItem {
                 objectName: "menuTrashPage"
-                visible: bar.onPage
+                visible: bar.onPage && AppSettings.moreHidden.indexOf("trash") < 0
                 height: visible ? implicitHeight : 0
                 text: qsTr("Move to trash")
                 iconName: "trash-2"
@@ -1018,6 +1021,8 @@ Rectangle {
                 BMenuItem {
                     // Straight to the import tab: notes from Obsidian, Logseq, Notion… (docs/UI.md).
                     objectName: "menuImportNotes"
+                    visible: AppSettings.moreHidden.indexOf("importNotes") < 0
+                    height: visible ? implicitHeight : 0
                     text: qsTr("Import notes")
                     iconName: "download"
                     onTriggered: AppController.navigate({ view: "importExport", tab: "import" })
@@ -1029,7 +1034,7 @@ Rectangle {
                 }
                 BMenuItem {
                     objectName: "menuReplaceInNotebook"
-                    visible: !AppController.inDocsVault
+                    visible: !AppController.inDocsVault && AppSettings.moreHidden.indexOf("replace") < 0
                     height: visible ? implicitHeight : 0
                     text: qsTr("Replace in notebook")
                     iconName: "repeat"
@@ -1042,6 +1047,8 @@ Rectangle {
                 }
                 BMenuItem {
                     objectName: "menuNotifications"
+                    visible: AppSettings.moreHidden.indexOf("notifications") < 0
+                    height: visible ? implicitHeight : 0
                     text: Workspace.notifications.unread > 0 ? qsTr("Notifications (%1)").arg(Workspace.notifications.unread) : qsTr("Notifications")
                     iconName: "bell"
                     onTriggered: AppController.navigate({ view: "notifications" })

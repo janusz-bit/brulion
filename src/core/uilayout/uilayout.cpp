@@ -72,6 +72,11 @@ const Vocabulary &defaultVocabulary()
                          u"tags"_s, u"graph"_s, u"search"_s}},
             {u"panel"_s, {u"pages"_s, u"favorites"_s, u"recent"_s}},
             {u"tabs"_s, {u"bar"_s}},
+            // (The top bar's "More" menu: its entries hidden or shown — their order is the app's.)
+            {u"more"_s, {u"favorite"_s, u"rename"_s, u"move"_s, u"history"_s, u"find"_s, u"replace"_s, u"newTab"_s,
+                         u"newWindow"_s, u"splitView"_s, u"sidePanel"_s, u"otherApp"_s, u"reveal"_s, u"qrCode"_s,
+                         u"pictureText"_s, u"addProperty"_s, u"ignoreTasks"_s, u"noteMode"_s, u"noteOptions"_s,
+                         u"notifications"_s, u"importNotes"_s, u"trash"_s}},
             {u"bottom"_s, {u"journals"_s, u"calendar"_s, u"search"_s, u"tasks"_s, u"habits"_s, u"gym"_s, u"flashcards"_s,
                            u"allPages"_s, u"tags"_s, u"graph"_s}},
     };
