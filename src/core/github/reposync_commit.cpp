@@ -260,6 +260,39 @@ void RepoSync::commitFirstFile(std::shared_ptr<Run> run)
                       });
 }
 
+void RepoSync::addEntry(Run &run, const VaultPath &path)
+{
+    const State &state = run.state;
+    const QString base = state.files.value(path);
+    const std::optional<QString> current = localSha(path);
+    if (!current || *current == base)
+        return; // unreadable here (left out), or the same as GitHub's
+    NewTreeEntry entry;
+    entry.path = m_link.repoPath(state.names.value(path, path));
+    entry.mode = state.executable.contains(path) ? ExecutableMode.toString() : FileMode.toString();
+    run.bases.insert(entry.path, base);
+    if (current->isEmpty()) {
+        if (base.isEmpty())
+            return;
+        run.entries.append(entry); // removed here
+        run.newShas.insert(path, QString());
+        run.commit.committed.append(path);
+        return;
+    }
+    bool ok = false;
+    const QByteArray bytes = m_vault->readBinary(path, &ok);
+    if (!ok)
+        return;
+    const QString sha = blobSha(bytes);
+    if (inlineable(bytes))
+        entry.content = bytes;
+    else
+        run.blobs.append({run.entries.size(), bytes, sha});
+    run.entries.append(entry);
+    run.newShas.insert(path, sha);
+    run.commit.committed.append(path);
+}
+
 void RepoSync::prepareEntries(std::shared_ptr<Run> run, const std::function<void()> &then)
 {
     run->entries.clear();
@@ -269,37 +302,8 @@ void RepoSync::prepareEntries(std::shared_ptr<Run> run, const std::function<void
     run->newShas.clear();
     run->bases.clear();
     run->commit.committed = run->firstCommitted;
-    const State &state = run->state;
-    for (const VaultPath &path : std::as_const(run->targets)) {
-        const QString base = state.files.value(path);
-        const std::optional<QString> current = localSha(path);
-        if (!current || *current == base)
-            continue; // unreadable here (left out), or the same as GitHub's
-        NewTreeEntry entry;
-        entry.path = m_link.repoPath(state.names.value(path, path));
-        entry.mode = state.executable.contains(path) ? ExecutableMode.toString() : FileMode.toString();
-        run->bases.insert(entry.path, base);
-        if (current->isEmpty()) {
-            if (base.isEmpty())
-                continue;
-            run->entries.append(entry); // removed here
-            run->newShas.insert(path, QString());
-            run->commit.committed.append(path);
-            continue;
-        }
-        bool ok = false;
-        const QByteArray bytes = m_vault->readBinary(path, &ok);
-        if (!ok)
-            continue;
-        const QString sha = blobSha(bytes);
-        if (inlineable(bytes))
-            entry.content = bytes;
-        else
-            run->blobs.append({run->entries.size(), bytes, sha});
-        run->entries.append(entry);
-        run->newShas.insert(path, sha);
-        run->commit.committed.append(path);
-    }
+    for (const VaultPath &path : std::as_const(run->targets))
+        addEntry(*run, path);
     if (run->entries.isEmpty()) {
         if (!run->firstCommitted.isEmpty()) {
             afterCommitted(run, run->state.commit, run->state.tree);

@@ -4,8 +4,10 @@
 // request (a branch of the repository or of the user's fork; updated while open), with the guards
 // that keep notes from being lost.
 #include "fakeforgejo.h"
+#include "fakegitlab.h"
 #include "fakegithub.h"
 #include "github/forgejo.h"
+#include "github/gitlab.h"
 
 #include "github/github.h"
 #include "sync/conflicts.h"
@@ -253,7 +255,12 @@ private Q_SLOTS:
     void proposeFromFork();
     void noteHistory();
     void commitThroughAHostWithoutTrees();
-    void forgejoNotebook();
+    void otherHostNotebook_data();
+    void otherHostNotebook();
+    void otherHostEmptyRepository_data();
+    void otherHostEmptyRepository();
+    void otherHostCalls_data();
+    void otherHostCalls();
     void proposeInOwnRepository();
     void emptyRepository();
     void lfsPointersLeftOut();
@@ -982,40 +989,97 @@ void TestGitHubSync::commitThroughAHostWithoutTrees()
     QCOMPARE(nb.propose(u"Propozycja"_s).refused, u"unsupported"_s);
 }
 
-void TestGitHubSync::forgejoNotebook()
+namespace {
+
+/// A Forgejo or GitLab server in front of `github`'s store, and its client.
+struct OtherHost {
+    OtherHost(const QString &kind, FakeGitHub *github)
+    {
+        if (kind == u"forgejo"_s) {
+            forgejo = std::make_unique<githubtest::FakeForgejo>(github);
+            client = std::make_unique<ForgejoClient>(forgejo.get(), QUrl(u"https://codeberg.org"_s));
+        } else {
+            gitlab = std::make_unique<githubtest::FakeGitLab>(github);
+            client = std::make_unique<GitLabClient>(gitlab.get(), QUrl(u"https://gitlab.com"_s));
+        }
+        client->setToken(u"host-token"_s);
+    }
+    /// Requests the server answered (method and API path).
+    QStringList log() const { return forgejo ? forgejo->log : gitlab->log; }
+    /// Connects `nb` to the folder `folder` of jan/notatki there.
+    void link(Notebook &nb, const QString &folder) const
+    {
+        nb.sync = std::make_unique<RepoSync>(nb.vault.get(), client.get(), nb.vault->store());
+        nb.sync->setClock([&nb] { return nb.clock; });
+        RepoLink link;
+        link.repo = RepoId{u"jan"_s, u"notatki"_s};
+        link.branch = u"main"_s;
+        link.folder = folder;
+        nb.sync->setLink(link);
+    }
+    template<typename T, typename Call>
+    static std::pair<GitHubError, T> wait(Call call)
+    {
+        std::optional<std::pair<GitHubError, T>> result;
+        call([&result](const GitHubError &error, const T &value) { result = {error, value}; });
+        if (!waitFor([&result] { return result.has_value(); }))
+            qFatal("the host did not answer");
+        return *result;
+    }
+    std::unique_ptr<githubtest::FakeForgejo> forgejo;
+    std::unique_ptr<githubtest::FakeGitLab> gitlab;
+    std::unique_ptr<RestHost> client;
+};
+
+void hostKinds()
 {
-    // A notebook in a Forgejo repository (Codeberg): pulled through its API, changes committed as
-    // one ChangeFiles, a file changed there meanwhile pulled first, a note's history, no proposals.
+    QTest::addColumn<QString>("kind");
+    QTest::addColumn<QString>("commitCall");
+    QTest::newRow("Forgejo") << u"forgejo"_s << u"POST repos/jan/notatki/contents"_s;
+    QTest::newRow("GitLab") << u"gitlab"_s << u"POST projects/jan/notatki/repository/commits"_s;
+}
+
+} // namespace
+
+void TestGitHubSync::otherHostNotebook_data()
+{
+    hostKinds();
+}
+
+void TestGitHubSync::otherHostNotebook()
+{
+    // A notebook in a Forgejo repository (Codeberg) or a GitLab project: pulled through its API
+    // (GitLab's tree page by page), changes committed as one commit of files, a file changed there
+    // meanwhile pulled first, a note's history, no proposals.
+    QFETCH(QString, kind);
+    QFETCH(QString, commitCall);
     FakeGitHub github;
     github.createRepo(u"jan"_s, u"notatki"_s, sampleRepo());
-    githubtest::FakeForgejo codeberg(&github);
+    OtherHost host(kind, &github);
     Notebook nb(&github, u"Notatki"_s);
-    auto host = std::make_unique<ForgejoClient>(&codeberg, QUrl(u"https://codeberg.org"_s));
-    host->setToken(u"forgejo-token"_s);
-    nb.sync = std::make_unique<RepoSync>(nb.vault.get(), host.get(), nb.vault->store());
-    nb.sync->setClock([&nb] { return nb.clock; });
-    RepoLink link;
-    link.repo = RepoId{u"jan"_s, u"notatki"_s};
-    link.branch = u"main"_s;
-    link.folder = u"Notatki"_s;
-    nb.sync->setLink(link);
+    host.link(nb, u"Notatki"_s);
     const PullReport first = nb.pull();
     QVERIFY2(!first.failed(), qPrintable(first.error.message));
+    QCOMPARE(nb.files(), (QStringList{u"Dziennik/2026-11-07.md"_s, u"Zażółć gęślą.md"_s, u"obrazy/kot.png"_s}));
     QCOMPARE(nb.read(u"Zażółć gęślą.md"_s), u8(u"# Zażółć gęślą jaźń\n\n- pierwsza\n- druga\n- trzecia\n"_s));
     QCOMPARE(nb.read(u"obrazy/kot.png"_s), QByteArray("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16));
-    QVERIFY(codeberg.log.contains(u"GET repos/jan/notatki/branches/main"_s));
+    QVERIFY(nb.changes().isEmpty());
+    if (host.gitlab)
+        QCOMPARE(host.gitlab->token, QByteArray("host-token"));
 
-    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- z Codeberga\n"_s));
+    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- stamtąd\n"_s));
     nb.write(u"Nowa.md"_s, "- nowa\n");
     QVERIFY(nb.vault->remove(u"Dziennik/2026-11-07.md"_s));
-    const CommitReport report = nb.commit(u"Z Forgejo"_s);
+    const CommitReport report = nb.commit(u"Zmiany stamtąd"_s);
     QVERIFY2(!report.failed(), qPrintable(report.error.message + report.refused));
     QCOMPARE(report.committed.size(), 3);
-    QVERIFY(github.file(kRepo, u"main"_s, u"Notatki/Zażółć gęślą.md"_s)->contains("z Codeberga"));
+    QVERIFY(github.file(kRepo, u"main"_s, u"Notatki/Zażółć gęślą.md"_s)->contains("stamtąd"));
     QCOMPARE(github.file(kRepo, u"main"_s, u"Notatki/Nowa.md"_s).value(), QByteArray("- nowa\n"));
     QVERIFY(!github.file(kRepo, u"main"_s, u"Notatki/Dziennik/2026-11-07.md"_s));
-    QCOMPARE(github.messageOf(github.head(kRepo, u"main"_s)), u"Z Forgejo"_s);
-    QVERIFY(codeberg.log.contains(u"POST repos/jan/notatki/contents"_s));
+    QCOMPARE(github.messageOf(github.head(kRepo, u"main"_s)), u"Zmiany stamtąd"_s);
+    QVERIFY(host.log().contains(commitCall));
+    QVERIFY(nb.changes().isEmpty());
+    QVERIFY(!nb.pull().failed());
     QVERIFY(nb.changes().isEmpty());
 
     // Changed there meanwhile: pulled (and merged) first, then committed.
@@ -1033,6 +1097,100 @@ void TestGitHubSync::forgejoNotebook()
     QCOMPARE(nb.versionAt(u"Nowa.md"_s, commits.at(1).sha).second, QByteArray("- nowa\n"));
     nb.write(u"Inna.md"_s, "- zmieniona\n");
     QCOMPARE(nb.propose(u"Propozycja"_s).refused, u"unsupported"_s);
+}
+
+void TestGitHubSync::otherHostEmptyRepository_data()
+{
+    hostKinds();
+}
+
+void TestGitHubSync::otherHostEmptyRepository()
+{
+    // A repository made there without a first commit: told apart from a missing branch, its first
+    // file written by the contents API, the others in a commit after it.
+    QFETCH(QString, kind);
+    FakeGitHub github;
+    github.createRepo(u"jan"_s, u"notatki"_s);
+    OtherHost host(kind, &github);
+    Notebook nb(&github, QString());
+    host.link(nb, QString());
+    nb.write(u"Dziennik/2026-11-08.md"_s, "- dziś\n");
+    nb.write(u"Witaj.md"_s, "# Witaj\n");
+    const PullReport pull = nb.pull();
+    QVERIFY2(!pull.failed(), qPrintable(pull.error.message + pull.refused));
+    QVERIFY(pull.emptyRepository);
+    const CommitReport report = nb.commit(u"Pierwsze notatki"_s);
+    QVERIFY2(!report.failed(), qPrintable(report.error.message + report.refused));
+    QCOMPARE(github.files(kRepo, u"main"_s).keys(), (QStringList{u"Dziennik/2026-11-08.md"_s, u"Witaj.md"_s}));
+    QVERIFY(nb.changes().isEmpty());
+
+    // A branch that is not there (the repository has commits): NotFound, not empty.
+    auto [error, head] = OtherHost::wait<BranchHead>([&host](auto done) {
+        host.client->branch(RepoId{u"jan"_s, u"notatki"_s}, u"nie-ma"_s, {},
+                            [done](const GitHubError &e, const BranchHead &h, bool) { done(e, h); });
+    });
+    QCOMPARE(error.code, GitHubError::Code::NotFound);
+}
+
+void TestGitHubSync::otherHostCalls_data()
+{
+    hostKinds();
+}
+
+void TestGitHubSync::otherHostCalls()
+{
+    // The signed-in user, branch names by prefix, and what such a host does not have.
+    QFETCH(QString, kind);
+    FakeGitHub github;
+    github.createRepo(u"jan"_s, u"notatki"_s, sampleRepo());
+    github.push(kRepo, u"brulion/telefon"_s, {{u"Notatki/x.md"_s, QByteArray("x\n")}});
+    github.push(kRepo, u"inna"_s, {{u"Notatki/y.md"_s, QByteArray("y\n")}});
+    OtherHost host(kind, &github);
+    const RepoId repo{u"jan"_s, u"notatki"_s};
+    auto [userError, user] = OtherHost::wait<User>([&host](auto done) { host.client->user(done); });
+    QVERIFY2(!userError.isError(), qPrintable(userError.message));
+    QCOMPARE(user.login, u"jan"_s);
+    auto [namesError, names] =
+            OtherHost::wait<QStringList>([&](auto done) { host.client->branchNames(repo, u"brulion/"_s, done); });
+    QVERIFY(!namesError.isError());
+    QCOMPARE(names, QStringList{u"brulion/telefon"_s});
+    auto [repoError, info] = OtherHost::wait<Repository>([&](auto done) { host.client->repository(repo, done); });
+    QVERIFY(!repoError.isError());
+    QCOMPARE(info.defaultBranch, u"main"_s);
+    QCOMPARE(info.id.owner, u"jan"_s);
+    QCOMPARE(info.id.name, u"notatki"_s);
+    QVERIFY(info.permissionsKnown);
+    QVERIFY(info.canPush);
+    QVERIFY(!info.empty);
+    auto [forkError, fork] = OtherHost::wait<Repository>([&](auto done) { host.client->createFork(repo, done); });
+    QCOMPARE(forkError.code, GitHubError::Code::Validation);
+    auto [blobError, blob] = OtherHost::wait<QString>([&](auto done) { host.client->createBlob(repo, "x", done); });
+    QCOMPARE(blobError.code, GitHubError::Code::Validation);
+    QVERIFY(!host.client->writesTrees());
+
+    // A folder that is not there.
+    const QString head = github.head(kRepo, u"main"_s);
+    auto [folderError, entries] = OtherHost::wait<QList<TreeEntry>>(
+            [&](auto done) { host.client->folder(repo, u"Nie ma"_s, head, done); });
+    QCOMPARE(folderError.code, GitHubError::Code::NotFound);
+
+    // A commit on a head that moved on: refused before anything is written; a file made there
+    // meanwhile (created here too) refused the same way.
+    FileChange change;
+    change.path = u"Notatki/Zażółć gęślą.md"_s;
+    change.bytes = "- tutaj\n";
+    auto [movedError, moved] = OtherHost::wait<FileCommitResult>([&](auto done) {
+        host.client->commitFiles(repo, u"main"_s, QString(40, u'0'), {change}, u"Stara głowa"_s, done);
+    });
+    QCOMPARE(movedError.code, GitHubError::Code::NotFastForward);
+    auto [staleError, stale] = OtherHost::wait<FileCommitResult>(
+            [&](auto done) { host.client->commitFiles(repo, u"main"_s, head, {change}, u"Już jest"_s, done); });
+    QCOMPARE(staleError.code, GitHubError::Code::NotFastForward);
+    QCOMPARE(github.head(kRepo, u"main"_s), head);
+
+    // Without a token: none sent, none claimed.
+    host.client->setToken(QString());
+    QVERIFY(!host.client->hasToken());
 }
 
 QTEST_GUILESS_MAIN(TestGitHubSync)

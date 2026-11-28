@@ -77,6 +77,8 @@ struct Repository {
     bool isPrivate = false;
     bool isFork = false;
     bool archived = false;
+    /// No commit yet (Forgejo's `empty`, GitLab's `empty_repo`; GitHub answers 409 instead).
+    bool empty = false;
     /// What the token may do here (GitHub sends `permissions` only to a signed-in user).
     bool permissionsKnown = false;
     bool canPush = false;
@@ -181,6 +183,14 @@ namespace detail {
 /// GitHub's JSON of a repository and of a tree — Forgejo's has the same shape.
 Repository repositoryOf(const QJsonObject &object);
 Tree treeOf(const QJsonObject &object);
+/// One commit of GitHub's JSON of a file's commits (Forgejo's too).
+FileCommit gitHubCommitOf(const QJsonObject &object);
+/// The first `count` commits of `list` read by `of` (those without a commit id left out).
+QList<FileCommit> fileCommitsOf(const QJsonArray &list, int count, FileCommit (*of)(const QJsonObject &));
+/// Nothing when `bytes` are blob `sha`, else Integrity.
+GitHubError verifiedBlob(const QString &sha, const QByteArray &bytes);
+/// Every open call answered with Cancelled (queued on `context`).
+void cancelAll(QObject *context, QHash<int, std::function<void(const sync::HttpResponse &)>> open);
 } // namespace detail
 
 /// A Git host as RepoSync uses one (github::GitHubClient; other hosts — Forgejo, GitLab — through

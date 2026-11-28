@@ -305,6 +305,8 @@ private:
     void storeRepository(const Repository &repository);
     void newProposalHead(std::shared_ptr<Run> run);
     void commitFirstFile(std::shared_ptr<Run> run);
+    /// One target into the commit's entries (when it differs from the version pulled).
+    void addEntry(Run &run, const VaultPath &path);
     void prepareEntries(std::shared_ptr<Run> run, const std::function<void()> &then);
     void uploadBlobs(std::shared_ptr<Run> run, const std::function<void()> &then);
     void writeCommit(std::shared_ptr<Run> run);

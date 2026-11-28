@@ -420,8 +420,12 @@ done in the repository simply disappears from the list.
     anonymous rate limit with the raw.githubusercontent.com downloads, a fine-grained token, a
     repository with thousands of files and a folder deep inside it, an empty repository's first
     commit, the CORS answers of api.github.com with a token;
-  * other Git hosts (GitLab, Codeberg/Forgejo, a server of one's own) and plain Git: their own
-    REST APIs, or a Git library on the desktop and Android (no git in the browser);
+  * other Git hosts in the app: the core speaks Forgejo/Gitea and GitLab (`ForgejoClient`,
+    `GitLabClient`, tested against in-memory servers only) — the start screen's and GitHubPanel's
+    server address and its own token (kept per server), the host told by its API's answer, the
+    panel's texts naming the host; checks against codeberg.org and gitlab.com (CORS of each in the
+    browser, a GitLab subgroup's project, a listing of thousands of files); plain Git (a Git
+    library on the desktop and Android; no git in the browser);
   * a sign-in without pasting a token (GitHub's device flow needs a registered OAuth app and is
     refused by browsers' CORS).
 

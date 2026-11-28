@@ -15,25 +15,13 @@ class ForgejoClient : public RestHost {
 public:
     ForgejoClient(sync::HttpTransport *transport, const QUrl &base, QObject *parent = nullptr);
 
-    void user(Done<User> done) override;
     void repository(const RepoId &repo, Done<Repository> done) override;
-    /// No ETags there: the head is always given (`notModified` false).
-    void branch(const RepoId &repo, const QString &name, const QString &etag,
-                std::function<void(const GitHubError &, const BranchHead &, bool notModified)> done) override;
-    void branchNames(const RepoId &repo, const QString &prefix, Done<QStringList> done) override;
     void tree(const RepoId &repo, const QString &sha, bool recursive, Done<Tree> done) override;
     void folder(const RepoId &repo, const QString &path, const QString &ref, Done<QList<TreeEntry>> done) override;
     void blob(const RepoId &repo, const QString &sha, Done<QByteArray> done) override;
     void rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done) override;
-    void commits(const RepoId &repo, const QString &ref, const QString &path, int limit,
-                 Done<QList<FileCommit>> done) override;
     void putFile(const RepoId &repo, const QString &path, const QString &branch, const QString &message,
                  const QByteArray &content, Done<QString> done) override;
-    /// The branch's head checked first (NotFastForward when it is no longer `parent`), then one
-    /// ChangeFiles; the new commit and its tree.
-    void commitFiles(const RepoId &repo, const QString &branch, const QString &parent, const QList<FileChange> &changes,
-                     const QString &message, Done<FileCommitResult> done) override;
-
 
 protected:
     QString apiPrefix() const override { return QStringLiteral("api/v1/"); }
@@ -42,10 +30,18 @@ protected:
         return {"Authorization", "token " + token.toUtf8()};
     }
 
+    User userOf(const QJsonObject &object) const override;
+    QString branchPath(const RepoId &repo, const QString &name) const override;
+    QString branchListPath(const RepoId &repo, const QString &prefix) const override;
+    QString commitsPath(const RepoId &repo, const QString &ref, const QString &path, int count) const override;
+    QList<FileCommit> fileCommitsIn(const QJsonArray &list, int count) const override;
+    void treeOfCommit(const RepoId &repo, const QString &commit, Done<QString> done) override;
+    /// One ChangeFiles (POST …/contents), each file with the blob it came from.
+    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes,
+                    const QString &message, Done<FileCommitResult> done) override;
+
 private:
     QString repoPath(const RepoId &repo) const;
-    void writeFiles(const RepoId &repo, const QString &branch, const QList<FileChange> &changes,
-                    const QString &message, Done<FileCommitResult> done);
 };
 
 } // namespace brulion::github

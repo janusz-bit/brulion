@@ -74,6 +74,7 @@ Repository repositoryOf(const QJsonObject &object)
     repo.isPrivate = object.value(u"private"_s).toBool();
     repo.isFork = object.value(u"fork"_s).toBool();
     repo.archived = object.value(u"archived"_s).toBool();
+    repo.empty = object.value(u"empty"_s).toBool();
     const QJsonValue permissions = object.value(u"permissions"_s);
     repo.permissionsKnown = permissions.isObject();
     repo.canPush = permissions.toObject().value(u"push"_s).toBool();
@@ -213,6 +214,50 @@ Tree treeOf(const QJsonObject &object)
     return brulion::github::treeOf(object);
 }
 
+FileCommit gitHubCommitOf(const QJsonObject &object)
+{
+    const QJsonObject commit = object.value(u"commit"_s).toObject();
+    const QJsonObject author = commit.value(u"author"_s).toObject();
+    return FileCommit{object.value(u"sha"_s).toString(), commit.value(u"message"_s).toString().section(u'\n', 0, 0).left(300),
+                      author.value(u"name"_s).toString().left(200),
+                      QDateTime::fromString(author.value(u"date"_s).toString(), Qt::ISODate).toUTC()};
+}
+
+QList<FileCommit> fileCommitsOf(const QJsonArray &list, int count, FileCommit (*of)(const QJsonObject &))
+{
+    QList<FileCommit> commits;
+    for (const QJsonValue value : list) {
+        const FileCommit c = of(value.toObject());
+        if (isSha(c.sha))
+            commits.append(c);
+        if (commits.size() >= count)
+            break;
+    }
+    return commits;
+}
+
+GitHubError verifiedBlob(const QString &sha, const QByteArray &bytes)
+{
+    // (Only the blob asked for: its bytes must be it.)
+    return blobSha(bytes) == sha ? GitHubError()
+                                 : GitHubError::make(GitHubError::Code::Integrity, u"The server sent another blob"_s);
+}
+
+void cancelAll(QObject *context, QHash<int, std::function<void(const sync::HttpResponse &)>> open)
+{
+    for (const auto &handler : open) {
+        QMetaObject::invokeMethod(
+                context,
+                [handler] {
+                    sync::HttpResponse response;
+                    response.status = kCancelledStatus;
+                    response.networkError = u"Cancelled"_s;
+                    handler(response);
+                },
+                Qt::QueuedConnection);
+    }
+}
+
 } // namespace detail
 
 bool GitHubError::isFatal() const
@@ -267,18 +312,7 @@ void GitHubClient::setToken(const QString &token)
 
 void GitHubClient::cancel()
 {
-    const auto open = std::exchange(m_open, {});
-    for (const auto &handler : open) {
-        QMetaObject::invokeMethod(
-                this,
-                [handler] {
-                    sync::HttpResponse response;
-                    response.status = kCancelledStatus;
-                    response.networkError = u"Cancelled"_s;
-                    handler(response);
-                },
-                Qt::QueuedConnection);
-    }
+    detail::cancelAll(this, std::exchange(m_open, {}));
 }
 
 GitHubError GitHubClient::errorOf(const sync::HttpResponse &response)
@@ -521,22 +555,7 @@ void GitHubClient::commits(const RepoId &repo, const QString &ref, const QString
                 done(error, {});
                 return;
             }
-            QList<FileCommit> list;
-            for (const QJsonValue value : doc.array()) {
-                const QJsonObject o = value.toObject();
-                const QJsonObject commit = o.value(u"commit"_s).toObject();
-                const QJsonObject author = commit.value(u"author"_s).toObject();
-                FileCommit c{o.value(u"sha"_s).toString(),
-                             commit.value(u"message"_s).toString().section(u'\n', 0, 0).left(300),
-                             author.value(u"name"_s).toString().left(200),
-                             QDateTime::fromString(author.value(u"date"_s).toString(), Qt::ISODate).toUTC()};
-                if (!isSha(c.sha))
-                    continue;
-                list.append(c);
-                if (list.size() >= perPage)
-                    break;
-            }
-            done({}, list);
+            done({}, detail::fileCommitsOf(doc.array(), perPage, detail::gitHubCommitOf));
         });
 }
 

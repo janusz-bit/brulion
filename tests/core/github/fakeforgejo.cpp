@@ -1,4 +1,5 @@
 #include "fakeforgejo.h"
+#include "fakehost.h"
 
 #include "github/gitobjects.h"
 
@@ -15,36 +16,10 @@ using brulion::sync::HttpResponse;
 
 namespace githubtest {
 
-namespace {
-
-HttpResponse jsonAnswer(int status, const QJsonValue &value)
-{
-    HttpResponse r;
-    r.status = status;
-    r.headers.insert("content-type", "application/json");
-    r.body = value.isArray() ? QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact)
-                             : QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact);
-    return r;
-}
-
-QJsonObject objectOf(const HttpResponse &r)
-{
-    return QJsonDocument::fromJson(r.body).object();
-}
-
-} // namespace
-
 void FakeForgejo::github(const QByteArray &method, const QString &path, const QByteArray &body,
                          std::function<void(const HttpResponse &)> then, const QByteArray &accept)
 {
-    HttpRequest request;
-    request.method = method;
-    request.url = QUrl(u"https://api.github.com/"_s + path, QUrl::TolerantMode);
-    request.body = body;
-    request.headers.emplaceBack("Authorization", "Bearer " + m_github->token.toUtf8());
-    if (!accept.isEmpty())
-        request.headers.emplaceBack("Accept", accept);
-    m_github->send(request, std::move(then));
+    askGitHub(m_github, method, path, body, std::move(then), accept);
 }
 
 void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
@@ -63,8 +38,16 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
     const QString repo = parts.at(1) + u'/' + parts.at(2);
     const QString rest = parts.mid(3).join(u'/');
     const QString base = u"repos/"_s + repo;
-    if (rest.isEmpty())
-        return github("GET", base, {}, done);
+    if (rest.isEmpty()) {
+        const bool empty = m_github->repo(repo) && m_github->repo(repo)->branches.isEmpty();
+        return github("GET", base, {}, [done, empty](const HttpResponse &r) {
+            if (r.status != 200)
+                return done(r);
+            QJsonObject o = objectOf(r);
+            o.insert(u"empty"_s, empty);
+            done(jsonAnswer(200, o));
+        });
+    }
     if (rest.startsWith(u"branches/"_s)) {
         return github("GET", base + u'/' + rest, {}, [done](const HttpResponse &r) {
             if (r.status != 200)
@@ -125,9 +108,9 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
         return github("GET", base + u'/' + rest + u"?ref="_s + query.queryItemValue(u"ref"_s, QUrl::FullyEncoded), {}, done);
     if (rest.startsWith(u"contents/"_s) && request.method == "POST") {
         const QJsonObject in = QJsonDocument::fromJson(request.body).object();
-        const QJsonObject out{{u"message"_s, in.value(u"message"_s)},
-                              {u"content"_s, in.value(u"content"_s)},
-                              {u"branch"_s, in.value(u"branch"_s)}};
+        QJsonObject out{{u"message"_s, in.value(u"message"_s)}, {u"content"_s, in.value(u"content"_s)}};
+        if (in.contains(u"branch"_s))
+            out.insert(u"branch"_s, in.value(u"branch"_s));
         return github("PUT", base + u'/' + rest, QJsonDocument(out).toJson(QJsonDocument::Compact),
                       [done](const HttpResponse &r) {
                           done(jsonAnswer(r.status == 200 || r.status == 201 ? 201 : r.status,

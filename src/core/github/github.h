@@ -8,7 +8,9 @@
 //
 // Why the REST API and not Git: one implementation for the desktop, Android and the browser, no
 // native library to build for each, and only the notebook's folder travels — never the history.
-// Other Git hosts are not supported (docs/UI.md says what to use instead).
+// Other hosts answer RepoHost through their own REST APIs (resthost.h: Forgejo/Gitea and GitLab,
+// which write no trees: RepoSync commits files there and makes no proposals); the app offers only
+// GitHub so far (docs/UI.md).
 //
 // API overview
 //
@@ -33,6 +35,16 @@
 //                 Conflict | NotFastForward | Validation | Server | Network | Timeout | Parse |
 //                 Integrity | TooLarge | Cancelled, status, message, resetAt, retryAfterSeconds},
 //                 errorCodeName(); rateLimit()
+//   resthost.h    RestHost(transport, base) — a host reached through its REST API: setToken, the
+//                 user, a branch's head (an empty repository told apart from a missing branch),
+//                 branch names, a file's commits, commitFiles (the head checked, then one commit of
+//                 the files; a file changed there meanwhile is NotFastForward); no trees, refs,
+//                 forks or pull requests of its own (writesTrees() false)
+//   forgejo.h     ForgejoClient — Forgejo and Gitea (Codeberg) through /api/v1: ChangeFiles, each
+//                 file with the blob it came from
+//   gitlab.h      GitLabClient — GitLab through /api/v4 (PRIVATE-TOKEN): the tree listed page by
+//                 page by commit and path (a commit stands for its root tree; no sizes), commits of
+//                 actions
 //   reposync.h    RepoLink{repo, branch, folder}; isNotebookPath(path) (what of a folder is the
 //                 notebook's: no hidden files, no .github, .git, …); RepoSync(vault, client, store):
 //                 setLink, pull(done) -> PullReport, commit(message, paths, done) -> CommitReport,

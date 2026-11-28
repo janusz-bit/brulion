@@ -7883,8 +7883,10 @@ a notebook (`Workspace.github`, `shell/workspacegithub.h`, over the core module 
 docs/ARCHITECTURE.md). One implementation everywhere, the browser included: Brulion talks to
 GitHub's REST API (api.github.com answers the browser's CORS requests), not to Git — no git
 program or library, and only the folder's files travel, never the history. Other Git hosts are
-not supported (GitLab, Codeberg, a server of one's own: a Git client beside a Syncthing or plain
-folder does that on the desktop).
+not offered yet: the core speaks Forgejo/Gitea (Codeberg) and GitLab (`github::ForgejoClient`,
+`github::GitLabClient` — pulls, commits of files, a note's history, no proposals; tested against
+in-memory servers), the app links only GitHub repositories so far (until then a Git client beside
+a Syncthing or plain folder does that on the desktop).
 
 * **Committed by itself** — `WorkspaceGitHub.autoCommitMinutes` (the notebook's setting
   `github/notebooks/<id>/autoCommit`; GitHubPanel's "Commit by itself": off, 5, 15, 60): each change
