@@ -392,6 +392,19 @@ QJsonObject notificationJson(const ScheduledNotification &n)
             {u"line"_s, n.line}};
 }
 
+namespace {
+
+/// FSRS's parameters as the settings' text ("0.21, 1.29, …"; "" none).
+QString weightsText(const QList<double> &weights)
+{
+    QStringList numbers;
+    for (double w : weights)
+        numbers << QString::number(w);
+    return numbers.join(u", "_s);
+}
+
+} // namespace
+
 QJsonObject vaultConfigJson(const VaultConfig &c)
 {
     return {{u"journalsFolder"_s, c.journalsFolder},
@@ -426,7 +439,8 @@ QJsonObject vaultConfigJson(const VaultConfig &c)
                          {u"easyBonus"_s, c.flashcards.easyBonus},
                          {u"lapsesIntervalChange"_s, c.flashcards.lapsesIntervalChange},
                          {u"maxNoteInterval"_s, c.flashcards.maxNoteInterval},
-                         {u"loadBalance"_s, c.flashcards.loadBalance}}},
+                         {u"loadBalance"_s, c.flashcards.loadBalance},
+                         {u"fsrsWeights"_s, weightsText(c.flashcards.fsrsWeights)}}},
             {u"themePage"_s, c.themePage}};
 }
 

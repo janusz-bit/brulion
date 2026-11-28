@@ -525,6 +525,20 @@ private Q_SLOTS:
                                                     << 4 << u"algorithm"_s << u"250,1.3,0.5,36525,true"_s;
         QTest::newRow("the algorithm in words") << R"({"flashcards":{"baseEase":"dużo","loadBalance":"tak"}})"_ba << 2
                                                 << u"algorithm"_s << u"250,1.3,0.5,36525,true"_s;
+        // FSRS's own parameters (fitted to the review log): 21 numbers, kept inside FSRS's bounds.
+        QTest::newRow("FSRS parameters") << R"({"flashcards":{"fsrsWeights":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.2]}})"_ba << 0 << u"weights"_s
+                                         << u"0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.2"_s;
+        QTest::newRow("FSRS parameters out of bounds")
+                << R"({"flashcards":{"fsrsWeights":[500,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,5]}})"_ba
+                << 0 << u"weights"_s << u"100,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.8"_s;
+        QTest::newRow("twenty FSRS parameters") << R"({"flashcards":{"fsrsWeights":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658]}})"_ba << 1 << u"weights"_s
+                                                << QString();
+        QTest::newRow("an FSRS parameter in words")
+                << R"({"flashcards":{"fsrsWeights":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,"dużo"]}})"_ba << 1 << u"weights"_s << QString();
+        QTest::newRow("no FSRS parameters") << R"({"flashcards":{"fsrsWeights":[]}})"_ba << 0 << u"weights"_s
+                                            << QString();
+        QTest::newRow("FSRS parameters as a text") << R"({"flashcards":{"fsrsWeights":"0.2"}})"_ba << 1
+                                                   << u"weights"_s << QString();
         QTest::newRow("a fraction of a whole ease") << R"({"flashcards":{"baseEase":250.5}})"_ba << 1 << u"algorithm"_s
                                                     << u"250,1.3,0.5,36525,true"_s;
     }
@@ -557,7 +571,12 @@ private Q_SLOTS:
             got = flag(fc.foldersAsDecks);
         else if (field == u"reviewTags"_s)
             got = fc.reviewTags.join(u',');
-        else if (field == u"algorithm"_s)
+        else if (field == u"weights"_s) {
+            QStringList numbers;
+            for (double w : fc.fsrsWeights)
+                numbers << QString::number(w);
+            got = numbers.join(u',');
+        } else if (field == u"algorithm"_s)
             got = QStringList{QString::number(fc.baseEase), QString::number(fc.easyBonus),
                               QString::number(fc.lapsesIntervalChange), QString::number(fc.maxNoteInterval),
                               flag(fc.loadBalance)}
@@ -580,6 +599,8 @@ private Q_SLOTS:
         fc.baseEase = 230;
         fc.easyBonus = 1.2;
         fc.loadBalance = false;
+        fc.fsrsWeights = {0.3, 1.2931, 4.5, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
+                          1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.25};
         // A key of a newer version stays, and so does everything else of the file.
         const ParsedVaultConfig old =
                 parseVaultConfig(R"({"flashcards":{"przyszłość":[1,2],"clozeCurly":true},"inne":"żółw"})"_ba);
@@ -599,6 +620,8 @@ private Q_SLOTS:
         QCOMPARE(o.value(u"loadBalance"_s).toBool(true), false);
         QVERIFY(!o.contains(u"lapsesIntervalChange"_s)); // the defaults are not written
         QVERIFY(!o.contains(u"maxNoteInterval"_s));
+        QCOMPARE(o.value(u"fsrsWeights"_s).toArray().size(), 21);
+        QCOMPARE(o.value(u"fsrsWeights"_s).toArray().at(2).toDouble(), 4.5);
         QCOMPARE(parsed.config.flashcards.reviewTags, QStringList{u"powtórka"_s});
         QCOMPARE(o.value(u"reviewTags"_s).toArray(), QJsonArray{u"powtórka"_s});
         QCOMPARE(o.value(u"multilineSeparator"_s).toString(), QString()); // "off" is written
@@ -639,6 +662,10 @@ private Q_SLOTS:
         eased = VaultConfig{};
         eased.flashcards.maxNoteInterval = 30;
         QVERIFY(!sameVaultConfig(eased, VaultConfig{}));
+        eased = VaultConfig{};
+        eased.flashcards.fsrsWeights = fc.fsrsWeights;
+        QVERIFY(!sameVaultConfig(eased, VaultConfig{}));
+        QVERIFY(!serializeVaultConfig(VaultConfig{}, {}).contains("fsrsWeights"));
     }
 
     void flashcardsApplyAndSettings()
@@ -700,6 +727,28 @@ private Q_SLOTS:
         QCOMPARE(c.easyBonus, 1.45);
         QCOMPARE(c.baseEase, 260);
         QVERIFY(!applyFlashcardsConfig(c, {{u"baseEase"_s, u"260,5"_s}}));
+        // FSRS's parameters: 21 numbers (a list, or a text the settings or the command line give),
+        // clipped to FSRS's bounds; an empty one is the defaults again.
+        QVariantList weights;
+        for (double w : {0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
+                         1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.9})
+            weights << w;
+        QVERIFY(applyFlashcardsConfig(c, {{u"fsrsWeights"_s, weights}}));
+        QCOMPARE(c.fsrsWeights.size(), 21);
+        QCOMPARE(c.fsrsWeights.last(), 0.8);
+        QCOMPARE(flashcardsSettings(c).value(u"fsrsWeights"_s).toList().size(), 21);
+        QVERIFY(applyFlashcardsConfig(c, {{u"fsrsWeights"_s, u"0.3, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, "
+                                                             "0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, "
+                                                             "1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.2"_s}}));
+        QCOMPARE(c.fsrsWeights.first(), 0.3);
+        const FlashcardsConfig fitted = c;
+        QVERIFY(!applyFlashcardsConfig(c, {{u"fsrsWeights"_s, QVariantList{1, 2, 3}}}));
+        QVERIFY(!applyFlashcardsConfig(c, {{u"fsrsWeights"_s, u"1, 2, dużo"_s}}));
+        QVERIFY(!applyFlashcardsConfig(c, {{u"fsrsWeights"_s, 5}}));
+        QVERIFY(c == fitted);
+        QVERIFY(applyFlashcardsConfig(c, {{u"fsrsWeights"_s, QString()}}));
+        QVERIFY(c.fsrsWeights.isEmpty());
+        QVERIFY(!flashcardsSettings(c).contains(u"fsrsWeights"_s));
         QCOMPARE(normalizeFlashcardTags({u"#Żółw"_s, u"  "_s, u"#"_s, u"a b"_s, u"żółw"_s}), (QStringList{u"żółw"_s}));
     }
 

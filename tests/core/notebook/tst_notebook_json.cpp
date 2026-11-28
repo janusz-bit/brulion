@@ -167,6 +167,11 @@ private Q_SLOTS:
         QCOMPARE(fc.value(u"maxNoteInterval"_s).toInt(), 365);
         QCOMPARE(fc.value(u"loadBalance"_s).toBool(true), false);
         QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"loadBalance"_s).toBool(false), true);
+        // FSRS's own parameters as a text the settings give back ("" while they are the defaults).
+        QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"fsrsWeights"_s).toString(u"x"_s), QString());
+        eased.flashcards.fsrsWeights = {0.3, 1.25};
+        QCOMPARE(vaultConfigJson(eased).value(u"flashcards"_s).toObject().value(u"fsrsWeights"_s).toString(),
+                 u"0.3, 1.25"_s);
         ScheduledNotification n;
         n.id = u"x"_s;
         n.at = QDateTime(QDate(2026, 10, 15), QTime(9, 0));

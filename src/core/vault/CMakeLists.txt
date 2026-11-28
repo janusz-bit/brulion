@@ -16,4 +16,4 @@ brulion_add_core_module(vault
         localstore.h localstore.cpp
         filesync.h
         vaultutil_p.h vaultutil.cpp
-    DEPS util text log periodic markdown)
+    DEPS util text log periodic markdown fsrsfit)

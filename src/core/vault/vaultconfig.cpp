@@ -1,5 +1,6 @@
 #include "vault/vaultconfig.h"
 
+#include "fsrsfit/fsrsfit.h"
 #include "periodic/periodic.h"
 #include "util/paths.h"
 
@@ -51,6 +52,7 @@ constexpr auto kFcCurly = "clozeCurly"_L1;
 constexpr auto kFcFolders = "foldersAsDecks"_L1;
 constexpr auto kFcReviewTags = "reviewTags"_L1;
 constexpr auto kFcLoadBalance = "loadBalance"_L1;
+constexpr auto kFcWeights = "fsrsWeights"_L1;
 
 /// A number of the note-review algorithm: its key, range and whether it is a whole number, read
 /// from and written to its field (an int or a double of FlashcardsConfig).
@@ -242,33 +244,61 @@ std::optional<QStringList> tagsValue(const QJsonValue &v)
     return normalizeFlashcardTags(raw);
 }
 
+/// FSRS's parameters: `numbers` clipped to FSRS's bounds when they are all 21, none for none.
+std::optional<QList<double>> weightsOf(const QList<std::optional<double>> &numbers)
+{
+    if (numbers.isEmpty())
+        return QList<double>();
+    if (numbers.size() != fsrsfit::ParamCount)
+        return std::nullopt;
+    fsrsfit::Weights w;
+    for (int i = 0; i < fsrsfit::ParamCount; ++i) {
+        if (!numbers.at(i) || !std::isfinite(*numbers.at(i)))
+            return std::nullopt;
+        w[i] = *numbers.at(i);
+    }
+    const fsrsfit::Weights c = fsrsfit::clipped(w);
+    return QList<double>(c.cbegin(), c.cend());
+}
+
+/// FSRS's parameters as a JSON array of 21 numbers (an empty one: the defaults).
+std::optional<QList<double>> weightsValue(const QJsonValue &v)
+{
+    if (!v.isArray())
+        return std::nullopt;
+    QList<std::optional<double>> numbers;
+    for (const QJsonValue &n : v.toArray())
+        numbers.append(n.isDouble() ? std::optional<double>(n.toDouble()) : std::nullopt);
+    return weightsOf(numbers);
+}
+
+/// `value` into `field` when there is one; whether there was.
+template<typename T>
+bool assigned(T &field, const std::optional<T> &value)
+{
+    if (value)
+        field = *value;
+    return value.has_value();
+}
+
 /// The value `v` of the flashcard setting `key` into `fc`: true, false when it is no such value
 /// (the default stays), nullopt for a key this version does not know (kept in the file).
 std::optional<bool> readFlashcardKey(FlashcardsConfig &fc, QStringView key, const QJsonValue &v)
 {
-    if (const TagKey *t = entryOf(TagKeys, key)) {
-        const auto tags = tagsValue(v);
-        if (tags)
-            fc.*(t->field) = *tags;
-        return tags.has_value();
-    }
-    if (const TextKey *t = entryOf(TextKeys, key)) {
-        const auto value = separatorValue(v, t->trim);
-        if (value)
-            fc.*(t->field) = *value;
-        return value.has_value();
-    }
-    if (const FlagKey *f = entryOf(FlagKeys, key)) {
-        if (v.isBool())
-            fc.*(f->field) = v.toBool();
-        return v.isBool();
-    }
+    if (const TagKey *t = entryOf(TagKeys, key))
+        return assigned(fc.*(t->field), tagsValue(v));
+    if (const TextKey *t = entryOf(TextKeys, key))
+        return assigned(fc.*(t->field), separatorValue(v, t->trim));
+    if (const FlagKey *f = entryOf(FlagKeys, key))
+        return assigned(fc.*(f->field), v.isBool() ? std::optional<bool>(v.toBool()) : std::nullopt);
     if (const AlgorithmNumber *n = entryOf(AlgorithmNumbers, key)) {
         const auto value = n->parse(v);
         if (value)
             n->set(fc, *value);
         return value.has_value();
     }
+    if (key == kFcWeights)
+        return assigned(fc.fsrsWeights, weightsValue(v));
     return std::nullopt;
 }
 
@@ -317,13 +347,20 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
             o.insert(t.key, *ok);
     }
     insertChangedFlagsAndNumbers(o, c, d);
+    if (!c.fsrsWeights.isEmpty()) {
+        QJsonArray weights;
+        for (double w : c.fsrsWeights)
+            weights.append(w);
+        o.insert(kFcWeights, weights);
+    }
     return o;
 }
 
 /// `key` is a flashcard setting of this version (one it writes, or leaves out at its default).
 bool isFlashcardKey(QStringView key)
 {
-    return entryOf(TagKeys, key) || entryOf(TextKeys, key) || entryOf(FlagKeys, key) || entryOf(AlgorithmNumbers, key);
+    return entryOf(TagKeys, key) || entryOf(TextKeys, key) || entryOf(FlagKeys, key) || entryOf(AlgorithmNumbers, key)
+           || key == kFcWeights;
 }
 
 /// The keys of a file's "flashcards" object this version does not know (a newer one's), kept as
@@ -562,6 +599,23 @@ std::optional<double> numberOf(const QVariant &v)
     return ok ? std::optional<double>(n) : std::nullopt;
 }
 
+/// `v` as FSRS's parameters of `c`: a list of numbers, or a text of them ("0.2, 1.3 …", "" the
+/// defaults); false when it is neither or not 21 of them.
+bool applyWeights(FlashcardsConfig &c, const QVariant &v)
+{
+    QList<std::optional<double>> numbers;
+    if (v.metaType().id() == QMetaType::QString) {
+        static const QRegularExpression separators(u"[,;\\s]+"_s);
+        for (const QString &word : v.toString().split(separators, Qt::SkipEmptyParts))
+            numbers.append(numberOf(word));
+    } else if (v.metaType().id() == QMetaType::QVariantList) {
+        for (const QVariant &n : v.toList())
+            numbers.append(numberOf(n));
+    } else
+        return false;
+    return assigned(c.fsrsWeights, weightsOf(numbers));
+}
+
 /// `v` as the tags setting `t` of `c` (a text "a, b" or a list); false when it is neither.
 bool applyTags(FlashcardsConfig &c, const TagKey &t, const QVariant &v)
 {
@@ -581,6 +635,8 @@ bool applyFlashcardKey(FlashcardsConfig &c, QStringView key, const QVariant &v)
 {
     if (const TagKey *t = entryOf(TagKeys, key))
         return applyTags(c, *t, v);
+    if (key == kFcWeights)
+        return applyWeights(c, v);
     if (entryOf(TextKeys, key))
         return v.metaType().id() == QMetaType::QString && readFlashcardKey(c, key, QJsonValue(v.toString())) == true;
     if (entryOf(FlagKeys, key))
@@ -620,6 +676,12 @@ QVariantMap flashcardsSettings(const FlashcardsConfig &c)
         m.insert(u"tags"_s, tags.join(u", "_s));
     if (const QStringList reviewTags = normalizeFlashcardTags(c.reviewTags); !reviewTags.isEmpty())
         m.insert(u"reviewTags"_s, reviewTags.join(u", "_s));
+    if (!c.fsrsWeights.isEmpty()) {
+        QVariantList weights;
+        for (double w : c.fsrsWeights)
+            weights.append(w);
+        m.insert(kFcWeights, weights);
+    }
     return m;
 }
 

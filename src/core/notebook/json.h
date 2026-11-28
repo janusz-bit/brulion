@@ -86,7 +86,8 @@ QJsonObject notificationJson(const ScheduledNotification &notification);
 /// attachmentsFolder, templatesFolder, journalTemplate, defaultReminderTime, weekStartsOn,
 /// journalMode, pageMode, weekly and monthly settings, flashcards {tags ("a, b" or ""), the
 /// separators, the end marker, the cloze kinds, foldersAsDecks, reviewTags ("a, b" or ""), the note-review
-/// algorithm: baseEase, easyBonus, lapsesIntervalChange, maxNoteInterval, loadBalance}.
+/// algorithm: baseEase, easyBonus, lapsesIntervalChange, maxNoteInterval, loadBalance; fsrsWeights, FSRS's
+/// own parameters as a text "0.21, 1.29, …" ("": the defaults)}.
 QJsonObject vaultConfigJson(const VaultConfig &config);
 
 } // namespace brulion::notebook

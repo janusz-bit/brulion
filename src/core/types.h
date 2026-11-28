@@ -572,6 +572,8 @@ struct FlashcardsConfig {
     double lapsesIntervalChange = 0.5; ///< Hard's factor of the interval (0.1 … 1)
     int maxNoteInterval = 36525;       ///< days (1 … 36525)
     bool loadBalance = true;           ///< a due day moved to a quieter one nearby
+    /// FSRS-6's 21 parameters fitted to the notebook's review log (fsrsfit/fsrsfit.h); empty: the defaults
+    QList<double> fsrsWeights;
 
     friend bool operator==(const FlashcardsConfig &, const FlashcardsConfig &) = default;
 };
