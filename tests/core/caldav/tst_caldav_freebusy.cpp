@@ -91,6 +91,58 @@ private Q_SLOTS:
         QCOMPARE(parseFreeBusy(two).first().start, utc(2026, 11, 30, 6));
     }
 
+    // RFC 6638 §5: the organizer asks the outbox for the attendees' free/busy.
+    void attendeesRequest()
+    {
+        const QByteArray ics = freeBusyRequest(u"jan@example.pl"_s, {u"ala@example.pl"_s, u"mailto:Ola@Example.pl"_s},
+                                               utc(2026, 11, 30, 8), utc(2026, 11, 30, 16), u"fb-1"_s, utc(2026, 11, 28, 12));
+        const QString text = QString::fromUtf8(ics);
+        QVERIFY2(text.startsWith(u"BEGIN:VCALENDAR\r\n"_s), qPrintable(text));
+        for (const QString &line : {u"METHOD:REQUEST"_s, u"BEGIN:VFREEBUSY"_s, u"UID:fb-1"_s,
+                                    u"DTSTAMP:20261128T120000Z"_s, u"DTSTART:20261130T080000Z"_s,
+                                    u"DTEND:20261130T160000Z"_s, u"ORGANIZER:mailto:jan@example.pl"_s,
+                                    u"ATTENDEE:mailto:ala@example.pl"_s, u"ATTENDEE:mailto:Ola@Example.pl"_s,
+                                    u"END:VFREEBUSY"_s})
+            QVERIFY2(text.contains(line + u"\r\n"_s), qPrintable(line));
+    }
+
+    void scheduleResponse()
+    {
+        const QByteArray xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<C:schedule-response xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+ <C:response>
+  <C:recipient><D:href>mailto:ala@example.pl</D:href></C:recipient>
+  <C:request-status>2.0;Success</C:request-status>
+  <C:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+METHOD:REPLY
+BEGIN:VFREEBUSY
+FREEBUSY:20261130T090000Z/PT1H
+END:VFREEBUSY
+END:VCALENDAR
+</C:calendar-data>
+ </C:response>
+ <C:response>
+  <C:recipient><D:href>MAILTO:nikt@example.pl</D:href></C:recipient>
+  <C:request-status>3.7;Invalid calendar user</C:request-status>
+ </C:response>
+ <x:response xmlns:x="urn:ietf:params:xml:ns:caldav"><x:recipient><D:href>mailto:żółw@example.pl</D:href></x:recipient><x:request-status>2.0</x:request-status><x:calendar-data/></x:response>
+</C:schedule-response>)";
+        const QList<AttendeeBusy> got = parseScheduleResponse(xml);
+        QCOMPARE(got.size(), 3);
+        QCOMPARE(got[0].address, u"ala@example.pl"_s);
+        QVERIFY(got[0].known);
+        QCOMPARE(got[0].periods, (QList<BusyPeriod>{{utc(2026, 11, 30, 9), utc(2026, 11, 30, 10), u"BUSY"_s}}));
+        QCOMPARE(got[1].address, u"nikt@example.pl"_s);
+        QVERIFY(!got[1].known);
+        QCOMPARE(got[1].status, u"3.7;Invalid calendar user"_s);
+        QVERIFY(got[1].periods.isEmpty());
+        QCOMPARE(got[2].address, u"żółw@example.pl"_s);
+        QVERIFY(got[2].known);
+        QVERIFY(parseScheduleResponse("<nie-xml").isEmpty());
+        QVERIFY(parseScheduleResponse("").isEmpty());
+    }
+
     void merged()
     {
         const QList<BusyPeriod> m = mergedBusy({{utc(2026, 11, 30, 10), utc(2026, 11, 30, 11), u"BUSY"_s},

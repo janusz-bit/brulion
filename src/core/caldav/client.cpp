@@ -137,6 +137,16 @@ QStringList addressesOf(const Multistatus &ms)
     return out;
 }
 
+/// The principal's schedule-outbox-URL, absolute ("" none).
+QString outboxOf(const Multistatus &ms, const QUrl &principal)
+{
+    for (const DavResponse &resp : ms.responses) {
+        if (const PropValue *outbox = resp.prop(NsCalDav, u"schedule-outbox-URL"); outbox && !outbox->hrefs.isEmpty())
+            return principal.resolved(QUrl(outbox->hrefs.first())).toString(QUrl::FullyEncoded);
+    }
+    return {};
+}
+
 bool isCalendar(const DavResponse &resp)
 {
     const PropValue *type = resp.prop(NsDav, u"resourcetype");
@@ -354,6 +364,7 @@ void CalDavClient::discover(std::function<void(const Discovery &)> done)
                               }
                               QUrl home = principal;
                               result.addresses = addressesOf(ms);
+                              result.outboxUrl = outboxOf(ms, principal);
                               for (const DavResponse &resp : ms.responses) {
                                   if (const PropValue *set = resp.prop(NsCalDav, u"calendar-home-set");
                                       set && !set->hrefs.isEmpty()) {
@@ -587,6 +598,23 @@ void CalDavClient::freeBusy(const QUrl &calendar, const QDateTime &from, const Q
                           return;
                       }
                       done(parseFreeBusy(r.body), {});
+                  });
+}
+
+void CalDavClient::attendeesBusy(const QUrl &outbox, const QString &organizer, const QStringList &attendees,
+                                 const QDateTime &from, const QDateTime &to,
+                                 std::function<void(const QList<AttendeeBusy> &, const sync::WebDavError &)> done)
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const QString uid = u"brulion-fb-"_s + QString::number(now.toMSecsSinceEpoch());
+    Private::send(d, "POST", outbox, freeBusyRequest(organizer, attendees, from, to, uid, now),
+                  {{"Content-Type", "text/calendar; charset=utf-8; method=REQUEST"}},
+                  [outbox, done](const sync::HttpResponse &r) {
+                      if (r.status != 200) {
+                          done({}, errorFor(r, u"POST schedule-outbox"_s, outbox));
+                          return;
+                      }
+                      done(parseScheduleResponse(r.body), {});
                   });
 }
 

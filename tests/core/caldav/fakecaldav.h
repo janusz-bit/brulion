@@ -38,6 +38,7 @@ public:
         bool multiget = true;         ///< REPORT calendar-multiget
         bool putEtag = true;          ///< ETag header on PUT answers
         bool privileges = true;       ///< current-user-privilege-set
+        bool outbox = true;           ///< the principal's schedule-outbox-URL (RFC 6638)
         QString prefix = QStringLiteral("d"); ///< DAV: prefix in answers ("" = default namespace)
         /// calendar-user-address-set of the principal (its own path is added after these)
         QStringList addresses = {QStringLiteral("mailto:Jan.Kowalski@example.pl"), QStringLiteral("MAILTO:jan@example.pl"),

@@ -337,9 +337,51 @@ void TestCalDavClient::freeBusy()
     QVERIFY(!a.second.isError());
     QCOMPARE(a.first.size(), 2);
     QCOMPARE(a.first.at(1).start, QDateTime(QDate(2026, 11, 30), QTime(12, 0), QTimeZone::UTC));
-    const FakeCalDav::LoggedRequest &sent = server.requests.last();
+    const FakeCalDav::LoggedRequest sent = server.requests.last();
     QCOMPARE(sent.method, QByteArray("REPORT"));
     QCOMPARE(sent.depth, QByteArray("1"));
+    // The attendees' through the account's outbox (RFC 6638): a POST of a VFREEBUSY request.
+    QByteArray posted;
+    server.hook = [&posted](const brulion::sync::HttpRequest &request, const QString &path) -> std::optional<brulion::sync::HttpResponse> {
+        if (request.method != "POST" || !path.contains(u"/outbox/"_s))
+            return std::nullopt;
+        posted = request.body;
+        brulion::sync::HttpResponse r;
+        r.status = 200;
+        r.body = "<C:schedule-response xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><C:response>"
+                 "<C:recipient><D:href>mailto:ala@example.pl</D:href></C:recipient><C:request-status>2.0</C:request-status>"
+                 "<C:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nFREEBUSY:20261130T090000Z/PT1H\r\nEND:VFREEBUSY\r\n"
+                 "END:VCALENDAR\r\n</C:calendar-data></C:response></C:schedule-response>";
+        return r;
+    };
+    CalDavClient account(&server, QUrl(server.options().origin), u"jan"_s, server.options().password);
+    const Discovery found = discover(account);
+    QCOMPARE(found.outboxUrl, server.url(u"/dav/outbox/jan/"_s));
+    {
+        FakeCalDav::Options plain;
+        plain.outbox = false; // a server without RFC 6638 scheduling
+        FakeCalDav other(plain);
+        CalDavClient bare(&other, QUrl(other.options().origin), u"jan"_s, other.options().password);
+        QCOMPARE(discover(bare).outboxUrl, QString());
+    }
+    std::optional<std::pair<QList<AttendeeBusy>, brulion::sync::WebDavError>> theirs;
+    client.attendeesBusy(QUrl(found.outboxUrl), u"jan@example.pl"_s, {u"ala@example.pl"_s}, from, from.addDays(1),
+                         [&theirs](const QList<AttendeeBusy> &b, const brulion::sync::WebDavError &e) { theirs = {{b, e}}; });
+    for (int i = 0; i < 1000 && !theirs; ++i)
+        QTest::qWait(5);
+    QVERIFY(theirs && !theirs->second.isError());
+    QCOMPARE(theirs->first.size(), 1);
+    QCOMPARE(theirs->first.first().periods.size(), 1);
+    QVERIFY(posted.contains("ATTENDEE:mailto:ala@example.pl"));
+    const FakeCalDav::LoggedRequest post = server.requests.last();
+    QCOMPARE(post.method, QByteArray("POST"));
+    server.hook = [&status](const brulion::sync::HttpRequest &request, const QString &) -> std::optional<brulion::sync::HttpResponse> {
+        if (request.method != "REPORT" || !request.body.contains("free-busy-query"))
+            return std::nullopt;
+        brulion::sync::HttpResponse r;
+        r.status = status;
+        return r;
+    };
     QVERIFY(sent.body.contains("start=\"20261130T000000Z\" end=\"20261201T000000Z\""));
     for (int refused : {403, 501}) {
         status = refused;

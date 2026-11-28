@@ -47,6 +47,8 @@ struct Discovery {
     /// The principal's calendar-user-address-set (RFC 6638): how invitations name the account —
     /// participantAddress() form ("jan@example.pl"; a URI as written).
     QStringList addresses;
+    /// The principal's schedule-outbox-URL (RFC 6638; "" none): where free/busy of others is asked.
+    QString outboxUrl;
     QList<CalendarInfo> calendars; ///< by order, then name
     sync::WebDavError error;
 };
@@ -122,6 +124,10 @@ public:
     /// free-busy-query: needs the read-free-busy privilege; 403/501 when the server gives none).
     void freeBusy(const QUrl &calendar, const QDateTime &from, const QDateTime &to,
                   std::function<void(const QList<BusyPeriod> &, const sync::WebDavError &)> done);
+    /// The free/busy of `attendees` in [`from`, `to`), asked by `organizer` (one of the account's
+    /// addresses) through the account's schedule `outbox` (RFC 6638 §5: a POST their servers answer).
+    void attendeesBusy(const QUrl &outbox, const QString &organizer, const QStringList &attendees, const QDateTime &from,
+                       const QDateTime &to, std::function<void(const QList<AttendeeBusy> &, const sync::WebDavError &)> done);
     /// DELETE `path` if it still has `ifMatch` ("" = whatever it is). A member already gone is fine.
     void remove(const QString &path, const QString &ifMatch, std::function<void(const sync::WebDavError &)> done);
 

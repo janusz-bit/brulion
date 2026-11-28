@@ -3,6 +3,8 @@
 #include "io/ical.h"
 
 #include <QRegularExpression>
+#include <QUrl>
+#include <QXmlStreamReader>
 
 #include <algorithm>
 #include <optional>
@@ -82,6 +84,48 @@ bool byStart(const BusyPeriod &a, const BusyPeriod &b)
     return a.start < b.start;
 }
 
+/// "mailto:x" of an address given with or without its scheme.
+QString mailto(const QString &address)
+{
+    const QString a = address.trimmed();
+    return a.startsWith(u"mailto:"_s, Qt::CaseInsensitive) ? a : u"mailto:"_s + a;
+}
+
+/// An address without "mailto:" (any case) and percent-encoding.
+QString addressOf(const QString &href)
+{
+    QString a = QUrl::fromPercentEncoding(href.trimmed().toUtf8());
+    if (a.startsWith(u"mailto:"_s, Qt::CaseInsensitive))
+        a = a.mid(7);
+    return a;
+}
+
+/// One <response> of a schedule-response, the reader at its start element.
+AttendeeBusy recipientOf(QXmlStreamReader &xml)
+{
+    AttendeeBusy out;
+    while (xml.readNextStartElement()) {
+        const QStringView name = xml.name();
+        if (name == u"recipient") {
+            while (xml.readNextStartElement())
+                if (xml.name() == u"href")
+                    out.address = addressOf(xml.readElementText());
+                else
+                    xml.skipCurrentElement();
+        } else if (name == u"request-status") {
+            out.status = xml.readElementText().trimmed();
+        } else if (name == u"calendar-data") {
+            out.periods = parseFreeBusy(xml.readElementText().toUtf8());
+        } else {
+            xml.skipCurrentElement();
+        }
+    }
+    out.known = out.status.startsWith(u"2."_s) || out.status == u"2";
+    if (!out.known)
+        out.periods.clear();
+    return out;
+}
+
 } // namespace
 
 QByteArray freeBusyQueryBody(const QDateTime &from, const QDateTime &to)
@@ -91,6 +135,42 @@ QByteArray freeBusyQueryBody(const QDateTime &from, const QDateTime &to)
            "  <C:time-range start=\""
            + ical::formatUtc(from).toLatin1() + "\" end=\"" + ical::formatUtc(to).toLatin1()
            + "\"/>\n</C:free-busy-query>\n";
+}
+
+QByteArray freeBusyRequest(const QString &organizer, const QStringList &attendees, const QDateTime &from,
+                           const QDateTime &to, const QString &uid, const QDateTime &stamp)
+{
+    ical::Writer w;
+    w.begin(u"VCALENDAR");
+    w.property(u"VERSION", u"2.0");
+    w.property(u"PRODID", u"-//Brulion//CalDAV//EN");
+    w.property(u"METHOD", u"REQUEST");
+    w.begin(u"VFREEBUSY");
+    w.property(u"UID", uid);
+    w.property(u"DTSTAMP", ical::formatUtc(stamp));
+    w.property(u"DTSTART", ical::formatUtc(from));
+    w.property(u"DTEND", ical::formatUtc(to));
+    w.property(u"ORGANIZER", mailto(organizer));
+    for (const QString &a : attendees)
+        w.property(u"ATTENDEE", mailto(a));
+    w.end(u"VFREEBUSY");
+    w.end(u"VCALENDAR");
+    return w.data();
+}
+
+QList<AttendeeBusy> parseScheduleResponse(QByteArrayView data, int maxRecipients)
+{
+    QList<AttendeeBusy> out;
+    QXmlStreamReader xml(data.toByteArray());
+    if (!xml.readNextStartElement() || xml.name() != u"schedule-response")
+        return out;
+    while (xml.readNextStartElement() && out.size() < maxRecipients) {
+        if (xml.name() == u"response")
+            out.append(recipientOf(xml));
+        else
+            xml.skipCurrentElement();
+    }
+    return out;
 }
 
 QList<BusyPeriod> parseFreeBusy(QByteArrayView ics, int maxPeriods)

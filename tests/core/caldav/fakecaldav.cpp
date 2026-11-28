@@ -300,7 +300,10 @@ HttpResponse FakeCalDav::handle(const HttpRequest &request, const QString &rawPa
                                                      u"<c:calendar-user-address-set>%8</c:calendar-user-address-set>"_s
                                                              .arg(tag(u"href"_s), home, tag(u"displayname"_s), m_options.user,
                                                                   tag(u"resourcetype"_s), tag(u"collection"_s), tag(u"principal"_s),
-                                                                  addresses)));
+                                                                  addresses)
+                                                     + (m_options.outbox ? u"<c:schedule-outbox-URL><%1>%2</%1></c:schedule-outbox-URL>"_s
+                                                                                   .arg(tag(u"href"_s), m_options.root + u"outbox/"_s + m_options.user + u'/')
+                                                                         : QString())));
             return r;
         }
         if (withSlash == home) {
