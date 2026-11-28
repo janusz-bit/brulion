@@ -22,7 +22,7 @@ How: the app runs under callgrind (valgrind) — every function that ran is know
 driven by the benchmark probe (tests/bench/app), offscreen; a few minutes in all.
 
   nix develop -c scripts/startup-order.py --bin build-rel/src/app/brulion
-  nix develop -c scripts/startup-order.py --check build-rel/src/app/brulion
+  nix develop -c scripts/startup-order.py --check build-rel/src/app/brulion [--warn-below 90]
 
 --bin: an optimised build (Release, RelWithDebInfo) of the sources the order is for, with its
 symbols. --check: how many of the file's names that build has, and how much of its code they are.
@@ -184,15 +184,23 @@ def record(binary, probe, vault, work, name, scenario, env):
     return max(files, key=os.path.getsize)
 
 
-def check(binary):
+def check(binary, order=ORDER, warn_below=None):
     functions, data = text_symbols(binary)
-    listed = [line.strip() for line in open(ORDER) if line.strip() and not line.startswith("#")]
+    listed = [line.strip() for line in open(order) if line.strip() and not line.startswith("#")]
     known = [n for n in listed if n in functions or n in data]
     code = sum(functions[n][1] for n in listed if n in functions)
     total = sum(size for _, size in functions.values())
+    share = 100.0 * len(known) / max(1, len(listed))
     print("%s: %d names, %d of them in %s (%.0f %%); their code: %.1f of %.1f MB"
-          % (os.path.relpath(ORDER, ROOT), len(listed), len(known), binary,
-             100.0 * len(known) / max(1, len(listed)), code / 1e6, total / 1e6))
+          % (os.path.relpath(order, ROOT), len(listed), len(known), binary, share, code / 1e6, total / 1e6))
+    if warn_below is not None and share < warn_below:
+        # Stale: functions renamed or gone since it was written (new ones it cannot know of).
+        # In GitHub Actions a warning of the run, on its summary page.
+        text = ("cmake/startup-order.txt is stale: %.0f %% of its names are in this build (under %g %%); "
+                "write it again: nix develop -c scripts/startup-order.py --bin <an optimised build>"
+                % (share, warn_below))
+        print(("::warning file=cmake/startup-order.txt::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: ")
+              + text)
     return 0 if len(known) * 2 >= len(listed) else 1
 
 
@@ -201,10 +209,13 @@ def main():
     ap.add_argument("--bin", help="an optimised build of the app with its symbols")
     ap.add_argument("--check", metavar="BIN", help="only report how much of the file that build has")
     ap.add_argument("--out", default=ORDER)
+    ap.add_argument("--order", default=ORDER, help="with --check: the file to check (default: the repository's)")
+    ap.add_argument("--warn-below", type=float, metavar="PERCENT",
+                    help="with --check: warn (in GitHub Actions: a warning of the run) when fewer of its names are in the build")
     ap.add_argument("--work", help="where the runs' files go (default: a temporary folder, removed)")
     args = ap.parse_args()
     if args.check:
-        return check(os.path.abspath(args.check))
+        return check(os.path.abspath(args.check), os.path.abspath(args.order), args.warn_below)
     if not args.bin:
         ap.error("--bin or --check")
     binary = os.path.abspath(args.bin)

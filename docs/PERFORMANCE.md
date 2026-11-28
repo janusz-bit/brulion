@@ -3697,7 +3697,10 @@ used for a while —, "Spell checking", "Compiled QML"):
   15.2 → 12.0 MB. `scripts/startup-order.py` writes the file in four minutes — the app under
   callgrind, driven by the benchmark probe: every function that ran, none sampled; a name the
   program no longer has is skipped by the linker, and `tst_scripts_startup_order` fails when
-  fewer than half are left.
+  fewer than half are left. The AppImage jobs check it after every build (`--check … --warn-below
+  90`, 2026-11-28: 97 % of the 23 031 names were there): under 90 % the run carries a warning on its
+  summary page that says to write it again — functions renamed or removed since; new ones the
+  start runs are not in it either, which only a new run of the script finds.
 * **QML files are loaded when first used.** `ShellRouteView` loads a view from its file when it
   is first shown (`Loader.setSource` with the view's first properties, `Binding`s afterwards).
   Nothing the first screen does not show is named by what it shows any more: the start screens,

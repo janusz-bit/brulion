@@ -13,3 +13,18 @@ if ! python3 "$script" --check "$app"; then
     echo "      write it again: nix develop -c scripts/startup-order.py --bin <an optimised build of the app>"
     exit 1
 fi
+
+# A file many of whose names the build lacks is stale: under --warn-below it says so (in GitHub
+# Actions as a warning of the run, which its summary page shows), and still passes above half.
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+real=$(nm --defined-only "$app" | awk '$2 ~ /[tT]/ {print $3; exit}')
+[[ -n $real ]] || { echo "FAIL: no function in $app"; exit 1; }
+printf '# test\n%s\n%s\nno_such_function_1\n' "$real" "$real" >"$tmp/order.txt"
+out=$(GITHUB_ACTIONS=true python3 "$script" --check "$app" --order "$tmp/order.txt" --warn-below 90) ||
+    { echo "FAIL: 2 of 3 names found should pass: $out"; exit 1; }
+grep -q '^::warning file=cmake/startup-order.txt::' <<<"$out" || { echo "FAIL: no warning: $out"; exit 1; }
+out=$(python3 "$script" --check "$app" --order "$tmp/order.txt" --warn-below 60)
+! grep -q '::warning' <<<"$out" || { echo "FAIL: a warning above the limit: $out"; exit 1; }
+printf '%s\nno_such_function_1\nno_such_function_2\n' "$real" >"$tmp/order.txt"
+! python3 "$script" --check "$app" --order "$tmp/order.txt" >/dev/null || { echo "FAIL: 1 of 3 passed"; exit 1; }
+echo "ok"

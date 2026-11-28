@@ -129,6 +129,12 @@ jobs:
           ccache -z
           scripts/appimage-build.sh
 
+      # cmake/startup-order.txt is written by hand before a release (scripts/startup-order.py): a
+      # warning of the run when many of its names are gone from the program (renamed or removed).
+      - name: Is the start-up order current
+        if: ${{ steps.build.outcome == 'success' }}
+        run: python3 scripts/startup-order.py --check build-appimage/src/app/brulion --warn-below 90
+
       - name: Save the compiler cache
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@v6
