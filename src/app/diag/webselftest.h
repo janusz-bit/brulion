@@ -1,8 +1,9 @@
 // Self-tests of the browser build that need the running app (tests/web, the Playwright harness;
 // docs/WEB.md "Browser tests (Playwright)"): `?selftest=webpictures`, `?selftest=pen`, `?selftest=pdf`,
-// `?selftest=pdfauto` and `?selftest=linkparts` (wasm/index.html → --selftest-webpictures /
-// --selftest-pen / --selftest-pdf / --selftest-pdfauto / --selftest-linkparts; main.cpp starts them
-// once the notebook is open).
+// `?selftest=pdfauto`, `?selftest=linkparts` and `?selftest=chat` (wasm/index.html →
+// --selftest-webpictures / --selftest-pen / --selftest-pdf / --selftest-pdfauto /
+// --selftest-linkparts / --selftest-chat; main.cpp starts them once the notebook is open — the
+// chat's at once).
 //
 //   WebPicturesSelfTest   the pictures from the internet of one page as the editor fetches them
 //                         (published as "brulionWebPictureSelfTest"), then an export with copies
@@ -16,6 +17,8 @@
 //   LinkPartsSelfTest     the links of the rendered text holding a path part of a link
 //                         ("brulionLinkPartsSelfTest": where each part is on screen) and the route
 //                         shown
+//   ChatSelfTest          the AI chat ("brulionChatSelfTest": what it sent, the notifications it
+//                         asked for, the failures it showed)
 //   startBrowserSelfTests the flows named by the app's arguments, once the app is ready
 //
 // Platform-neutral: results go through `publish` (in the browser platform::publishSelfTestResult:
@@ -241,10 +244,38 @@ private:
     QJsonObject m_last;
 };
 
+/// The AI chat (`?selftest=chat`, "brulionChatSelfTest"; also what lets a test tab's `?route=` open a
+/// conversation with its prompt): the conversations a message was written to (`sent`), the
+/// notifications the chat asked for (`notified`: path, title, text) and the failures it showed
+/// (`failures`) — what a page's script cannot read off the canvas. Published at the start and on
+/// every change.
+class ChatSelfTest : public QObject {
+    Q_OBJECT
+public:
+    ChatSelfTest(shell::Workspace *workspace, PublishFn publish, QObject *parent = nullptr);
+
+    void start();
+    QJsonObject report() const { return m_report; }
+
+private:
+    void sent(const QString &path);
+    void notified(const QString &path, const QString &title, const QString &text);
+    void failed();
+    void publish();
+
+    QPointer<shell::Workspace> m_workspace;
+    PublishFn m_publish;
+    QStringList m_sent;
+    QJsonArray m_notified;
+    QStringList m_failures;
+    QJsonObject m_report;
+};
+
 /// main.cpp, the browser: starts the flows `args` names (--selftest-webpictures: the pictures of
 /// today's journal; --selftest-pen; --selftest-pdf; --selftest-pdfauto: the PDF test opening
 /// `assets/wykład.pdf` itself 2 s after; --selftest-linkparts) once `app`'s status is "ready" (at
-/// once when it already is). Nothing without those arguments.
+/// once when it already is); --selftest-chat at once (a start route's message goes as soon as the
+/// notebook is ready). Nothing without those arguments.
 void startBrowserSelfTests(QQmlApplicationEngine *engine, shell::AppController *app, const QStringList &args,
                            PublishFn publish);
 

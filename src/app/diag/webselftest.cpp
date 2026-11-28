@@ -4,6 +4,7 @@
 #include "drawingcanvas.h"
 #include "exportcontroller.h"
 #include "workspace.h"
+#include "workspacechats.h"
 
 #include "drawing/drawing.h"
 #include "io/exporter.h"
@@ -595,6 +596,68 @@ void PdfSelfTest::openNow(const QString &path)
                                              {u"errors"_s, QJsonArray::fromStringList(errors)}});
 }
 
+// ---- ChatSelfTest ------------------------------------------------------------------------------
+
+ChatSelfTest::ChatSelfTest(shell::Workspace *workspace, PublishFn publish, QObject *parent)
+    : QObject(parent), m_workspace(workspace), m_publish(std::move(publish))
+{
+}
+
+void ChatSelfTest::start()
+{
+    if (m_workspace) {
+        shell::WorkspaceChats *chats = m_workspace->chats();
+        connect(chats, &shell::WorkspaceChats::written, this, &ChatSelfTest::sent);
+        connect(chats, &shell::WorkspaceChats::notificationWanted, this, &ChatSelfTest::notified);
+        connect(chats, &shell::WorkspaceChats::stateChanged, this, &ChatSelfTest::failed);
+    }
+    publish();
+}
+
+void ChatSelfTest::sent(const QString &path)
+{
+    if (m_sent.contains(path))
+        return;
+    m_sent.append(path);
+    publish();
+}
+
+void ChatSelfTest::notified(const QString &path, const QString &title, const QString &text)
+{
+    m_notified.append(QJsonObject{{u"path"_s, path}, {u"title"_s, title}, {u"text"_s, text}});
+    publish();
+}
+
+/// A failure the chat shows now (a new conversation's or a sent one's), each once.
+void ChatSelfTest::failed()
+{
+    if (!m_workspace)
+        return;
+    shell::WorkspaceChats *chats = m_workspace->chats();
+    QStringList paths{QString()};
+    paths.append(m_sent);
+    bool changed = false;
+    for (const QString &path : std::as_const(paths)) {
+        const QString failure = chats->turn(path)->failure();
+        if (!failure.isEmpty() && !m_failures.contains(failure)) {
+            m_failures.append(failure);
+            changed = true;
+        }
+    }
+    if (changed)
+        publish();
+}
+
+void ChatSelfTest::publish()
+{
+    m_report = QJsonObject{{u"ready"_s, true},
+                           {u"sent"_s, QJsonArray::fromStringList(m_sent)},
+                           {u"notified"_s, m_notified},
+                           {u"failures"_s, QJsonArray::fromStringList(m_failures)}};
+    if (m_publish)
+        m_publish("brulionChatSelfTest", m_report);
+}
+
 // ---- main.cpp --------------------------------------------------------------------------------
 
 void startBrowserSelfTests(QQmlApplicationEngine *engine, shell::AppController *app, const QStringList &args,
@@ -605,6 +668,9 @@ void startBrowserSelfTests(QQmlApplicationEngine *engine, shell::AppController *
     const bool pdfAuto = args.contains(u"--selftest-pdfauto"_s);
     const bool pdf = pdfAuto || args.contains(u"--selftest-pdf"_s);
     const bool linkParts = args.contains(u"--selftest-linkparts"_s);
+    // (At once: a start route's message goes as soon as the notebook is ready, maybe before "ready".)
+    if (app && args.contains(u"--selftest-chat"_s))
+        (new ChatSelfTest(app->workspace(), publish, app))->start();
     if (!app || (!pictures && !pen && !pdf && !linkParts))
         return;
     const auto run = [engine, app, pictures, pen, pdf, pdfAuto, linkParts, publish = std::move(publish)] {

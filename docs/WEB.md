@@ -128,8 +128,8 @@ URL parameters (for debugging):
 * `?nosw` — do not register the service worker.
 * `?selftest=storage`, `?selftest=notify`, `?selftest=glyphs`, `?selftest=keyboard`,
   `?selftest=share`, `?selftest=storage,notify` — tests (below).
-* Only in a tab marked for tests: `?selftest=webpictures`, `?selftest=pen` (tests on the
-  open notebook: "Browser tests (Playwright)"), `?selftest=pickfiles,savefile`
+* Only in a tab marked for tests: `?selftest=webpictures`, `?selftest=pen`, `?selftest=chat` (tests
+  on the open notebook: "Browser tests (Playwright)"), `?selftest=pickfiles,savefile`
   (file picker and download on successive clicks: `scripts/wasm-smoke.mjs
   --pick-files`) and together with them `?route=<view>` or
   `?route=<JSON route>` — the first view after the notebook opens (like `--route`, e.g.

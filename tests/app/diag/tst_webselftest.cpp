@@ -7,6 +7,7 @@
 
 #include "drawingcanvas.h"
 #include "workspace.h"
+#include "workspacechats.h"
 
 #include "drawing/drawing.h"
 
@@ -18,6 +19,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -606,6 +608,41 @@ private Q_SLOTS:
         // The text gone: not ready.
         item->setVisible(false);
         QTRY_VERIFY(!published.last("brulionLinkPartsSelfTest").value(u"ready"_s).toBool());
+    }
+
+    // The AI chat (?selftest=chat): what it sent, the notifications it asked for and the failures
+    // it showed — what a page's script cannot read off the canvas.
+    void chatReportsWhatItDid()
+    {
+        auto ws = openVault({{u"journals/2026-10-14.md"_s, "- Zażółć gęślą jaźń\n"}});
+        QVERIFY(ws->isOpen());
+        Published published;
+        brulion::diag::ChatSelfTest test(ws.get(), published.fn());
+        test.start();
+        QJsonObject report = published.last("brulionChatSelfTest");
+        QVERIFY(report.value(u"ready"_s).toBool());
+        QCOMPARE(report.value(u"sent"_s).toArray(), QJsonArray());
+        QCOMPARE(report.value(u"failures"_s).toArray(), QJsonArray());
+
+        // A message while the assistant is off: refused, and the chat says why.
+        QCOMPARE(ws->chats()->send(QString(), u"Co wiesz o żółwiu?"_s, QString(), {}, QString()), QString());
+        report = published.last("brulionChatSelfTest");
+        QCOMPARE(report.value(u"failures"_s).toArray().size(), 1);
+        QVERIFY2(report.value(u"failures"_s).toArray().at(0).toString().contains(u"assistant is off"_s),
+                 QJsonDocument(report).toJson().constData());
+
+        // A conversation written to (twice: listed once) and a notification of its answer wanted.
+        const QString path = u"AI/2026-10-14 Co wiesz o żółwiu.md"_s;
+        Q_EMIT ws->chats()->written(path);
+        Q_EMIT ws->chats()->written(path);
+        Q_EMIT ws->chats()->notificationWanted(path, u"Co wiesz o żółwiu"_s, u"Żółw stepowy żyje długo."_s);
+        report = published.last("brulionChatSelfTest");
+        QCOMPARE(report.value(u"sent"_s).toArray(), QJsonArray{path});
+        QCOMPARE(report.value(u"notified"_s).toArray(),
+                 (QJsonArray{QJsonObject{{u"path"_s, path},
+                                         {u"title"_s, u"Co wiesz o żółwiu"_s},
+                                         {u"text"_s, u"Żółw stepowy żyje długo."_s}}}));
+        QCOMPARE(report, test.report());
     }
 };
 
