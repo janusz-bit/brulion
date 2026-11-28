@@ -359,10 +359,9 @@ done in the repository simply disappears from the list.
   * OCR on the phone (decided against for now: +25 MB per ABI, docs/ANDROID.md) — reconsider with an
     on-demand download of the engine and models;
   * the text of other attachments: DOC and PPT (binary formats); the pictures inside documents (OCR);
-  * the recognized text written into a scanned PDF as its text layer ("Make searchable…"): the core
-    writes it (`pdfoutline::addTextLayer`: invisible words over the page, Polish letters through
-    the font's /Differences — read back by pdftotext), the viewer's command that takes the page's
-    OCR words into it is still missing; handwriting in drawings;
+  * by hand: **Make searchable** on real scans (the invisible words' places over the picture,
+    selecting and searching them in other PDF apps — checked with pdftotext and qpdf only);
+    handwriting in drawings;
   * by hand: DOCX, PPTX, ODT and EPUB files made by real programs (Word, LibreOffice, Calibre, Google
     Docs exports) on a phone and the AppImage — the extractor is tested on files built from the
     formats' XML, not on files of every producer.

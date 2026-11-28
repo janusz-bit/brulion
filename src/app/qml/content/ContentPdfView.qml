@@ -856,6 +856,14 @@ Item {
             enabled: root.drawJob === 0
             onTriggered: root.drawOnPage()
         }
+        HidingMenuItem {
+            // A scan whose pages OCR read: their words written into it as its text layer.
+            objectName: "pdfMenuMakeSearchable"
+            visible: pdf.textless
+            text: qsTr("Make searchable")
+            iconName: "scan-text"
+            onTriggered: root.told(Workspace.makePdfSearchable(root.path), qsTr("The PDF has its text now"))
+        }
         BMenuItem {
             objectName: "pdfMenuOpenElsewhere"
             text: root.openElsewhereText

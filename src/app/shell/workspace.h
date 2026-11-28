@@ -466,6 +466,9 @@ public:
     /// "" when written, else why in words.
     Q_INVOKABLE QString removePdfAnnotation(const QString &path, int page, int index);
     Q_INVOKABLE QString setPdfAnnotationText(const QString &path, int page, int index, const QString &text);
+    /// "Make searchable": the words OCR recognized on the PDF's pages (the attachments' index)
+    /// written into it as its text layer (pdfoutline::addTextLayer); "" when written, else why.
+    Q_INVOKABLE QString makePdfSearchable(const QString &path);
     /// A note at (x, y) of page `page` (fractions of it): annotatePdf's "note".
     Q_INVOKABLE QString addPdfNote(const QString &path, int page, qreal x, qreal y, const QString &text);
     /// The file is a PDF by its name (paths::isPdfPath): PageView opens it in the PDF viewer.

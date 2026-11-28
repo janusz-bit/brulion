@@ -159,6 +159,8 @@ private Q_SLOTS:
             QVERIFY(again.open(QIODevice::ReadOnly));
             QCOMPARE(brulion::pdfoutline::readAnnotations(again.readAll()).size(), 1);
         }
+        // "Make searchable" before OCR read anything: said, nothing written.
+        QVERIFY(o.ws->makePdfSearchable(path).startsWith(u"No recognized text yet"_s));
         // What cannot be: said, nothing written.
         QVERIFY(!o.ws->annotatePdf(u"assets/sejf.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
         QVERIFY(!o.ws->annotatePdf(u"assets/strona.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());

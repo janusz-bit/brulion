@@ -18,6 +18,8 @@
 #include "drawing/drawing.h"
 #include "markdown/inline.h"
 #include "pdfoutline/pdfannotate.h"
+#include "pdftextlayer.h"
+#include "attachmentindexer.h"
 #include "notebook/embeds.h"
 #include "util/paths.h"
 #include "vault/vault.h"
@@ -543,6 +545,32 @@ QString Workspace::removePdfAnnotation(const QString &path, int page, int index)
 QString Workspace::setPdfAnnotationText(const QString &path, int page, int index, const QString &text)
 {
     return changePdfAnnotations(path, {{pdfoutline::AnnotationChange::Kind::SetText, page, index, text}});
+}
+
+QString Workspace::makePdfSearchable(const QString &path)
+{
+    const QString file = paths::normalize(path);
+    QList<std::pair<int, attachments::Page>> pages;
+    for (int n = 1; m_attachments && n <= 10'000; ++n) {
+        const std::optional<attachments::Page> page = m_attachments->page(file, n);
+        if (!page)
+            break;
+        pages.append({n, *page});
+    }
+    const QList<pdfoutline::PageText> layer = pdfview::textLayerOf(pages);
+    if (layer.isEmpty())
+        return tr("No recognized text yet: with text recognition on (Settings → Search), Brulion reads "
+                  "the scan's pages first.");
+    bool ok = false;
+    const QByteArray pdf = m_vault ? m_vault->readBinary(file, &ok) : QByteArray();
+    if (!ok)
+        return tr("The PDF could not be read.");
+    QString why;
+    const std::optional<QByteArray> written = pdfoutline::addTextLayer(pdf, layer, &why);
+    if (!written)
+        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
+                                   : tr("This PDF cannot be annotated.");
+    return writeAttachment(file, *written) ? QString() : tr("The PDF could not be saved.");
 }
 
 } // namespace brulion::shell
