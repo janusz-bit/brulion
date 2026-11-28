@@ -3006,7 +3006,8 @@ keep their case when case is ignored (Vim's way), ranges in `[ ]` do not. The pa
 Pike VM: all its threads step over the line together, so the time grows with the line's length
 times the pattern's size and a pattern from a note (`:g` in a macro, a hostile `\(a*\)*b`) never
 hangs the editor as a backtracking engine would. At most 1000 characters and 4096 instructions;
-what Vim has beyond this list (`\@>`, `\%d123`, `\%V` …) is refused with the reason ("Invalid
+what Vim has beyond this list (`\@>`, `\%d123`, `\%V`, `\n` and `\_s` — a line break: a pattern matches
+within one line — …) is refused with the reason ("Invalid
 pattern: not supported: \v"), never matched as text. The matches are Vim's: the leftmost, and of
 the matches there the first by priority (greedy before lazy, the first alternative first); a
 search takes a line's matches one after another (`'cpoptions'` c: `n` on the 1 of "12" with `\d\+`

@@ -468,7 +468,12 @@ private:
     /// \t \e \r \n, a class (\s \d …), or the character itself (\. \* \[ \/ \\ …).
     NodePtr escapedCharacter(QChar e)
     {
-        static const QHash<QChar, char32_t> controls{{u't', u'\t'}, {u'e', 0x1b}, {u'r', u'\r'}, {u'n', u'\n'}};
+        // (\n and \_ would match over a line break: a pattern matches within one line)
+        if (e == u'n' || e == u'_') {
+            fail(u"not supported: \\%1 (a pattern matches within one line)"_s.arg(e));
+            return nullptr;
+        }
+        static const QHash<QChar, char32_t> controls{{u't', u'\t'}, {u'e', 0x1b}, {u'r', u'\r'}};
         if (const auto it = controls.constFind(e); it != controls.cend())
             return leaf(Node::Char, *it);
         if (isClassEscape(e)) {

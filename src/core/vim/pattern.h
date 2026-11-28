@@ -8,7 +8,8 @@
 //                                a word's start and end
 //   \s \S \d \D \w \W \a \A \l \L \u \U \x \X \h \H   classes (ASCII as in Vim, \w and \< \> the
 //                                word characters of isWordCharacter(): Polish words are words)
-//   \t \e \r \n  \. \* \[ \] \~ \/ \\ \^ \$   escaped characters
+//   \t \e \r  \. \* \[ \] \~ \/ \\ \^ \$   escaped characters (\n and \_x, which would match over a
+//                                line break, are refused)
 //   \c \C                        ignore case / match case (else smart case: a capital letter in the
 //                                pattern — not one after a backslash — matches case)
 //   \zs \ze                      where the match starts / ends (what is around them must match)

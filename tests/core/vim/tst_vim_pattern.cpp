@@ -225,6 +225,8 @@ private Q_SLOTS:
         QTest::newRow("\\z of another letter") << u"a\\zxb"_s << u"not supported: \\zx"_s;
         QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
         QTest::newRow("unknown escape") << u"\\%d123"_s << u"not supported: \\%d"_s;
+        QTest::newRow("a line break") << u"a\\nb"_s << u"not supported: \\n"_s;
+        QTest::newRow("\\_ items") << u"a\\_sb"_s << u"not supported: \\_"_s;
         QTest::newRow("\\@> atomic") << u"a\\(b\\)\\@>"_s << u"not supported: \\@>"_s;
         QTest::newRow("\\@ alone") << u"\\@=a"_s << u"nothing to repeat"_s;
         QTest::newRow("a look in a look") << u"a\\(b\\(c\\)\\@=\\)\\@="_s << u"not supported: a look inside a look"_s;
