@@ -193,6 +193,7 @@ private Q_SLOTS:
     void longNameOnOneLine();
     void databaseTableDrawn();
     void databaseListDrawn();
+    void databaseGalleryDrawn();
     void pictureKeepsItsSizeAndIsDrawn();
     void pictureNamedForScreenReaders();
     void pictureClickOpensBesideEdits();
@@ -1337,6 +1338,36 @@ void TestAtramentMedia::databaseListDrawn()
     QCOMPARE(answered, 0);
     // (Its page is another file: the host was asked to open it there.)
     QVERIFY2(h.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s), qPrintable(QString::number(answer.size())));
+}
+
+// A `view:gallery`: each row a card (its cover, its headline) drawn by Atrament; a click opens it.
+void TestAtramentMedia::databaseGalleryDrawn()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:gallery\n```\n"_s,
+              [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n- [ ] Masło #zakupy\n"_s); },
+              {800, 700}, AllKinds | PageView::Databases);
+    h.window().setAccessibilityEnabled(true);
+    h.tw.settle();
+    for (int i = 0; i < 300 && !h.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    QVERIFY(h.view().drawsRow(0));
+    const QString dump = str(h.window().accessibilityTree().dump());
+    QVERIFY2(dump.contains(u"Mleko"_s) && dump.contains(u"Masło"_s), qPrintable(dump));
+    const at::AccessibilityNode *mleko = h.node(at::Role::ListItem, u"Mleko");
+    const at::AccessibilityNode *maslo = h.node(at::Role::ListItem, u"Masło");
+    QVERIFY(mleko && maslo);
+    // Side by side, 200 px wide, the cover's backing over the text.
+    QVERIFY(std::abs(mleko->bounds.top() - maslo->bounds.top()) < 0.6f);
+    QCOMPARE(mleko->bounds.width(), 200.0f);
+    int backing = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == PageView::MediaLook{}.backing && q->bounds.height() == 120)
+            ++backing;
+    QCOMPARE(backing, 2);
+    h.tw.simulateClick(maslo->bounds.center());
+    QVERIFY(h.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s));
 }
 
 QTEST_MAIN(TestAtramentMedia)

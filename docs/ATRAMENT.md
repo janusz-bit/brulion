@@ -1527,7 +1527,11 @@ scrolling, `tst_atrament_editor`) before the next:
      `rowLine`, rendered text read once), a list for screen readers; a click on a line opens its row
      (ViewResultModel::open: this page's block scrolled to through onQueryAnswer, another page
      opened by the host). Tested by `tst_atrament_media` databaseListDrawn. Not yet: a link inside a
-     line followed by itself (the whole line opens), the gallery.
+     line followed by itself (the whole line opens).
+     **The gallery** (step b's second half): each shown row a 200 px card — its cover (the row's
+     picture through the picture cache, fitted to cover; a colour cover; else the backing), its
+     headline (two lines), three details at most — wrapped across the column; a click opens the row.
+     Tested by `tst_atrament_media` databaseGalleryDrawn.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

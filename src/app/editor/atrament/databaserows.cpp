@@ -68,7 +68,7 @@ bool PageView::drawsDatabase(int row) const
     ViewResultModel *model = databaseModel(row);
     if (!model || !model->ready() || !model->ok() || model->held())
         return false;
-    if (model->kind() != u"table" && model->kind() != u"list")
+    if (model->kind() != u"table" && model->kind() != u"list" && model->kind() != u"gallery")
         return false;
     const quint64 uid = m_model->index(row, 0).data(BlockListModel::UidRole).toString().toULongLong();
     return !m_media->views[uid].qml;
@@ -81,6 +81,8 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
     ViewResultModel *model = databaseModel(int(row));
     if (model->kind() == u"list")
         return databaseList(row, index, textX);
+    if (model->kind() == u"gallery")
+        return databaseGallery(row, index, textX);
     QAbstractItemModel *columns = model->columnModel();
     const int columnCount = columns->rowCount();
     const MediaLook &look = m_mediaLook;
@@ -178,6 +180,89 @@ at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index,
             .ariaLabel(u16View(translated("DatabaseView", "List")))
             .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
             .child(std::move(list));
+}
+
+// A gallery (DatabaseView's cards): each shown row a card — its cover (a picture through the
+// picture cache, a colour, else the backing), its headline, three details at most; a click opens it.
+at::AnyElement PageView::databaseGallery(std::size_t row, const QModelIndex &index, float textX)
+{
+    ViewResultModel *model = databaseModel(int(row));
+    const MediaLook &look = m_mediaLook;
+    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    Media::View &v = m_media->views[uid];
+    PageView *self = this;
+    at::Div cards = at::div().flexRow().flexWrap().gap(look.spacing).p(look.spacing);
+    const QList<int> shown = model->shownRows();
+    for (qsizetype k = 0; k < shown.size(); ++k) {
+        const int r = shown.at(k);
+        if (v.cells.size() <= std::size_t(k))
+            v.cells.resize(std::size_t(k) + 1);
+        auto &cache = v.cells[std::size_t(k)];
+        const QModelIndex at = model->index(r);
+        const auto headline = renderedOnce(cache, 0, at.data(ViewResultModel::HeadlineRole).toString());
+        at::Div card = at::div()
+                               .id(at::ElementId(u"card", quint64(r)))
+                               .w(200)
+                               .flexCol()
+                               .gap(4)
+                               .bg(look.queryBackground)
+                               .border(1)
+                               .borderColor(look.border)
+                               .rounded(look.radius)
+                               .overflowHidden()
+                               .cursorPointer()
+                               .role(at::Role::ListItem)
+                               .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
+                                   if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                       const QVariantMap answer = m->open(r);
+                                       if (self->onQueryAnswer)
+                                           self->onQueryAnswer(int(row), answer);
+                                   }
+                               })
+                               .child(databaseCover(model->rowCover(r), model->rowCoverColor(r), u"cover:"_s + QString::number(uid)
+                                                                                                    + u':' + QString::number(r)))
+                               .child(at::div().px(8).fontMedium().child(
+                                       at::text(u16View(headline->text)).spans(renderedSpans(*headline, m_palette)).maxLines(2)));
+        const QStringList details = model->rowDetails(r);
+        for (qsizetype d = 0; d < std::min<qsizetype>(details.size(), 3); ++d) {
+            const auto line = renderedOnce(cache, std::size_t(d) + 1, details.at(d));
+            std::move(card).child(at::div().px(8).textSize(look.smallSize).child(
+                    at::text(u16View(line->text)).spans(renderedSpans(*line, m_palette)).maxLines(1)));
+        }
+        std::move(cards).child(std::move(card).pb(8));
+    }
+    return at::div()
+            .id(at::ElementId::number(uid))
+            .relative()
+            .wFull()
+            .ml(textX)
+            .bg(look.queryBackground)
+            .border(1)
+            .borderColor(look.border)
+            .rounded(look.radius)
+            .role(at::Role::List)
+            .ariaLabel(u16View(translated("DatabaseView", "Gallery")))
+            .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
+            .child(std::move(cards));
+}
+
+// A card's cover: its picture (decoded by the picture cache), else its colour, else the backing.
+at::AnyElement PageView::databaseCover(const QString &picture, const QString &colour, const QString &key)
+{
+    const MediaLook &look = m_mediaLook;
+    const at::Color fill = colour.isEmpty() ? look.backing : cssColor(colour, look.backing);
+    PageView *self = this;
+    const QUrl url(picture);
+    return at::div().wFull().h(120).bg(fill).child(at::canvas([self, url, key](at::Rect b, at::Window &w, at::App &) {
+                                                       if (url.isEmpty())
+                                                           return;
+                                                       const PictureCache::Result p = self->pictureCache().picture(
+                                                               key, url, PictureCache::sideFor(b.width(), b.height(), w.scaleFactor()));
+                                                       if (p.image)
+                                                           w.paintPicture(at::Img::fitRect({float(p.image->width), float(p.image->height)}, b,
+                                                                                           at::ObjectFit::Cover),
+                                                                          {}, p.image);
+                                                   }).absolute().inset(0)).relative();
 }
 
 // The columns' labels, the sorted one's arrow.
