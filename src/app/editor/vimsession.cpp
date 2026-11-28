@@ -235,6 +235,7 @@ QString VimSession::messageText(vim::Message m, const QString &arg, int count, i
     case vim::Message::Unsupported: return tr("Not supported: %1").arg(arg);
     case vim::Message::ReadOnly: return tr("This text cannot be changed here");
     case vim::Message::MacroStopped: return tr("Macro stopped: it ran for too long");
+    case vim::Message::InvalidPattern: return tr("Invalid pattern: %1").arg(arg);
     }
     return {};
 }

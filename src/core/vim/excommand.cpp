@@ -59,13 +59,15 @@ QString untilDelimiter(const QString &s, int &i, QChar delimiter)
     return out;
 }
 
-/// A pattern of plain text: `\x` is x (`\/`, `\\`, `\.`), a backslash before a letter or a digit
-/// stays (the text has it).
-QString unescapePattern(const QString &s)
+/// The pattern between two `delimiter`s as vim::Pattern reads it: a backslash before the delimiter
+/// goes (`\/` in /…/, `\#` in :s#…#, `\?` in ?…? are the characters), every other escape stays.
+QString patternOf(const QString &s, QChar delimiter)
 {
     QString out;
     for (int i = 0; i < s.size(); ++i) {
-        if (s[i] == u'\\' && i + 1 < s.size() && !s[i + 1].isLetterOrNumber()) {
+        if (s[i] == u'\\' && i + 1 < s.size()) {
+            if (s[i + 1] != delimiter)
+                out += s[i];
             out += s[++i];
             continue;
         }
@@ -74,38 +76,136 @@ QString unescapePattern(const QString &s)
     return out;
 }
 
-Qt::CaseSensitivity smartCase(const QString &pattern)
+/// An escape of the replacement: \0–\9 the match and its groups, \r and \n a line break, \t a tab,
+/// \x x (\& \\).
+QString escapedReplacement(QChar e, const Pattern::Match &match, const QString &line)
 {
-    for (const QChar c : pattern)
-        if (c.isUpper())
-            return Qt::CaseSensitive;
-    return Qt::CaseInsensitive;
+    if (isAsciiDigit(e))
+        return match.text(line, e.unicode() - u'0');
+    if (e == u'r' || e == u'n')
+        return u"\n"_s;
+    if (e == u't')
+        return u"\t"_s;
+    return QString(e);
 }
 
-/// The replacement for one match: & is the match, \& an ampersand, \r and \n a line break, \t a
-/// tab, \\ a backslash, \x x.
-QString replacementFor(const QString &rep, const QString &match)
+/// The replacement for one match of `line`: & is the match, the rest escapedReplacement()'s.
+QString replacementFor(const QString &rep, const Pattern::Match &match, const QString &line)
 {
     QString out;
     for (int i = 0; i < rep.size(); ++i) {
-        const QChar c = rep[i];
-        if (c == u'&') {
-            out += match;
-            continue;
-        }
-        if (c == u'\\' && i + 1 < rep.size()) {
-            const QChar d = rep[++i];
-            if (d == u'r' || d == u'n')
-                out += u'\n';
-            else if (d == u't')
-                out += u'\t';
-            else
-                out += d;
-            continue;
-        }
-        out += c;
+        if (rep[i] == u'&')
+            out += match.text(line, 0);
+        else if (rep[i] == u'\\' && i + 1 < rep.size())
+            out += escapedReplacement(rep[++i], match, line);
+        else
+            out += rep[i];
     }
     return out;
+}
+
+/// Where :s looks for the match after `m`: where it ended, a character on for an empty one.
+int afterMatch(const QString &line, const Pattern::Match &m)
+{
+    return m.start == m.end ? nextBoundary(line, m.end) : m.end;
+}
+
+/// The matches :s replaces in `line` (all of them with `global`), as Vim takes them: after an
+/// empty match the search goes on a character later, an empty match where the last one ended is
+/// none, and nothing more is looked for at the line's end (`x*` in "abc": before a, b and c).
+QList<Pattern::Match> substituteMatches(const Pattern &pattern, const QString &line, bool global)
+{
+    QList<Pattern::Match> found;
+    std::optional<Pattern::Match> m = pattern.find(line, 0);
+    if (m)
+        found.append(*m);
+    while (global && m && afterMatch(line, *m) < line.size()) {
+        m = pattern.find(line, afterMatch(line, *m));
+        if (m && (m->start != m->end || m->start != found.last().end))
+            found.append(*m);
+    }
+    return found;
+}
+
+/// The part of `line` from its first match to its last one's end, the matches replaced.
+QString replacedPart(const QString &line, const QList<Pattern::Match> &matches, const QString &replacement)
+{
+    QString changed;
+    int pos = matches.first().start;
+    for (const Pattern::Match &m : matches) {
+        changed += line.mid(pos, m.start - pos) + replacementFor(replacement, m, line);
+        pos = m.end;
+    }
+    return changed;
+}
+
+/// A character that can delimit a pattern (:s/…/, :g#…#): not a letter, a digit, a blank, " or |.
+bool isDelimiter(QChar c)
+{
+    return !(c.isLetterOrNumber() || c == u' ' || c == u'"' || c == u'|');
+}
+
+struct PatternCommand {
+    QString pattern;
+    QString rest; ///< after the pattern's closing delimiter
+};
+
+/// `/pattern/rest` with any delimiter (an empty pattern: `lastSearch`, Vim's), nothing at all the
+/// last search; nullopt: `args` starts with no delimiter.
+std::optional<PatternCommand> patternCommandOf(const QString &args, const QString &lastSearch)
+{
+    if (args.isEmpty())
+        return PatternCommand{lastSearch, {}};
+    if (!isDelimiter(args[0]))
+        return std::nullopt;
+    int i = 1;
+    PatternCommand c{patternOf(untilDelimiter(args, i, args[0]), args[0]), args.mid(i)};
+    if (c.pattern.isEmpty())
+        c.pattern = lastSearch;
+    return c;
+}
+
+struct SubstituteCommand {
+    QString pattern;
+    QString replacement;
+    QString flags;
+};
+
+/// :s's arguments: /pattern/replacement/flags, or only flags (`:s`, `:s g`, `&`) for the last ones.
+/// A new pattern and replacement become the last ones.
+SubstituteCommand substituteCommandOf(const QString &args, Shared &shared)
+{
+    if (args.isEmpty() || !isDelimiter(args[0]))
+        return {shared.lastSubstitute, shared.lastReplacement, args.trimmed()};
+    const PatternCommand p = *patternCommandOf(args, shared.lastSearch);
+    int i = 0;
+    SubstituteCommand c{p.pattern, untilDelimiter(p.rest, i, args[0]), {}};
+    c.flags = p.rest.mid(i).trimmed();
+    shared.lastSubstitute = c.pattern;
+    shared.lastReplacement = c.replacement;
+    return c;
+}
+
+struct SubstituteFlags {
+    bool global = false;
+    bool countOnly = false;
+    QString casePrefix; ///< \\c (i) or \\C (I) before the pattern
+};
+
+/// :s's flags: g (every match; twice: none), i / I (ignore / match case), n (count only); the rest
+/// (c e &, a count) do nothing (no confirmation: every match is replaced).
+SubstituteFlags substituteFlags(const QString &flags)
+{
+    SubstituteFlags how;
+    for (const QChar f : flags) {
+        if (f == u'g')
+            how.global = !how.global;
+        else if (f == u'i' || f == u'I')
+            how.casePrefix = f == u'i' ? u"\\c"_s : u"\\C"_s;
+        else if (f == u'n')
+            how.countOnly = true;
+    }
+    return how;
 }
 
 } // namespace
@@ -191,14 +291,13 @@ void Engine::runCommandLine(QChar type, const QString &text)
     const bool forward = type == u'/';
     // A trailing delimiter (/foo/) ends the pattern; offsets after it are not supported.
     int i = 0;
-    QString pattern = unescapePattern(untilDelimiter(text, i, type));
+    QString pattern = patternOf(untilDelimiter(text, i, type), type);
     if (pattern.isEmpty())
         pattern = m_shared->lastSearch;
     if (pattern.isEmpty())
         return;
     m_shared->lastSearch = pattern;
     m_shared->lastSearchForward = forward;
-    m_shared->lastSearchWholeWord = false;
     searchCommand(pattern, forward, std::max(1, m_cmdPending.count));
 }
 
@@ -208,7 +307,7 @@ void Engine::searchCommand(const QString &pattern, bool forward, int count)
     Position p = cur;
     bool found = false;
     for (int k = 0; k < count; ++k) {
-        p = searchFrom(p, pattern, forward, false, true, found);
+        p = searchFrom(p, pattern, forward, true, found);
         if (!found)
             return;
     }
@@ -459,108 +558,61 @@ void Engine::runExCommand(const QString &input)
     setMessage(Message::NotAnEditorCommand, text);
 }
 
-void Engine::substitute(int first, int last, const QString &argsIn)
+void Engine::substitute(int first, int last, const QString &args)
 {
-    QString &lastPattern = m_shared->lastSubstitute;
-    QString &lastReplacement = m_shared->lastReplacement;
-    QString pattern, replacement, flags;
-    QString args = argsIn;
-    if (args.isEmpty() || args[0].isLetterOrNumber() || args[0] == u' ' || args[0] == u'"' || args[0] == u'|') {
-        // :s or :s g (repeat the last one with these flags).
-        if (lastPattern.isEmpty()) {
-            setMessage(Message::PatternNotFound, QString());
-            return;
-        }
-        pattern = lastPattern;
-        replacement = lastReplacement;
-        flags = args.trimmed();
-    } else {
-        const QChar delimiter = args[0];
-        int i = 1;
-        pattern = untilDelimiter(args, i, delimiter);
-        replacement = untilDelimiter(args, i, delimiter);
-        flags = args.mid(i).trimmed();
-        if (pattern.isEmpty())
-            pattern = lastPattern.isEmpty() ? m_shared->lastSearch : lastPattern;
-        lastPattern = pattern;
-        lastReplacement = replacement;
-    }
-    const QString needle = unescapePattern(pattern);
-    if (needle.isEmpty()) {
+    const SubstituteCommand command = substituteCommandOf(args, *m_shared);
+    if (command.pattern.isEmpty()) {
         setMessage(Message::PatternNotFound, QString());
         return;
     }
-    m_shared->lastSearch = needle;
-    m_shared->lastSearchWholeWord = false;
-    bool global = false, countOnly = false;
-    Qt::CaseSensitivity cs = smartCase(needle);
-    for (const QChar f : flags) {
-        if (f == u'g')
-            global = !global;
-        else if (f == u'i')
-            cs = Qt::CaseInsensitive;
-        else if (f == u'I')
-            cs = Qt::CaseSensitive;
-        else if (f == u'n')
-            countOnly = true;
-        else if (f == u'c' || f == u'e' || f == u'&' || f == u' ')
-            continue; // (no confirmation: every match is replaced)
-        else if (isAsciiDigit(f))
-            break;
-    }
-    int substitutions = 0;
-    int linesChanged = 0;
-    int lastChanged = -1;
-    int addedLines = 0; // line breaks put in at or above the last changed line
-    if (!countOnly)
+    m_shared->lastSearch = command.pattern;
+    const SubstituteFlags how = substituteFlags(command.flags);
+    const std::optional<Pattern> compiled = compiledPattern(how.casePrefix + command.pattern);
+    if (!compiled)
+        return;
+    if (!how.countOnly)
         beginChange();
-    // From the last line up: a replacement with line breaks moves the lines below it only.
-    for (int l = last; l >= first; --l) {
-        const QString s = lineText(l);
-        int at = int(s.indexOf(needle, 0, cs));
-        if (at < 0)
-            continue;
-        QString out;
-        int from = at;
-        int pos = 0;
-        int count = 0;
-        while (at >= 0) {
-            out += s.mid(pos, at - pos);
-            out += replacementFor(replacement, s.mid(at, needle.size()));
-            pos = at + int(needle.size());
-            ++count;
-            if (!global)
-                break;
-            at = int(s.indexOf(needle, pos, cs));
-        }
-        substitutions += count;
-        ++linesChanged;
-        if (lastChanged < 0)
-            lastChanged = l;
-        if (countOnly)
-            continue;
-        // Only the changed part of the line is replaced.
-        const QString changed = out.mid(from);
-        addedLines += int(changed.count(u'\n'));
-        if (!m_buffer->replace(Position{l, from}, Position{l, pos}, changed)) {
-            setMessage(Message::ReadOnly);
-            break;
-        }
-    }
-    if (!countOnly)
+    const Substitution done = substituteLines(first, last, *compiled, command.replacement, how.global, how.countOnly);
+    if (!how.countOnly)
         endChange();
-    if (substitutions == 0) {
-        setMessage(Message::PatternNotFound, needle);
+    if (done.count == 0) {
+        setMessage(Message::PatternNotFound, command.pattern);
         return;
     }
-    if (!countOnly) {
-        moveTo(firstNonBlank(std::min(lastChanged + addedLines, lastLine())));
+    if (!how.countOnly) {
+        moveTo(firstNonBlank(std::min(done.lastLine + done.addedLines, lastLine())));
         Command c;
         c.keys = u"&"_s;
         c.all = u"&"_s;
         recordChange(c, false);
     }
-    setMessage(Message::Substituted, needle, substitutions, linesChanged);
+    setMessage(Message::Substituted, command.pattern, done.count, done.lines);
+}
+
+Engine::Substitution Engine::substituteLines(int first, int last, const Pattern &pattern, const QString &replacement,
+                                             bool global, bool countOnly)
+{
+    Substitution done;
+    for (int l = last; l >= first; --l) {
+        const QString s = lineText(l);
+        const QList<Pattern::Match> matches = substituteMatches(pattern, s, global);
+        if (matches.isEmpty())
+            continue;
+        done.count += int(matches.size());
+        ++done.lines;
+        if (done.lastLine < 0)
+            done.lastLine = l;
+        if (countOnly)
+            continue;
+        // Only the changed part of the line is replaced.
+        const QString changed = replacedPart(s, matches, replacement);
+        done.addedLines += int(changed.count(u'\n'));
+        if (!m_buffer->replace(Position{l, matches.first().start}, Position{l, matches.last().end}, changed)) {
+            setMessage(Message::ReadOnly);
+            break;
+        }
+    }
+    return done;
 }
 
 void Engine::globalCommand(int first, int last, bool given, bool invert, const QString &args)
@@ -569,56 +621,58 @@ void Engine::globalCommand(int first, int last, bool given, bool invert, const Q
         setMessage(Message::NotAnEditorCommand, u"global"_s);
         return;
     }
-    QString pattern;
-    QString command;
-    if (args.isEmpty()) {
-        pattern = m_shared->lastSearch;
-    } else {
-        const QChar delimiter = args[0];
-        if (delimiter.isLetterOrNumber() || delimiter == u' ' || delimiter == u'"' || delimiter == u'|') {
-            setMessage(Message::NotAnEditorCommand, args);
-            return;
-        }
-        int i = 1;
-        pattern = unescapePattern(untilDelimiter(args, i, delimiter));
-        command = args.mid(i).trimmed();
-        if (pattern.isEmpty())
-            pattern = m_shared->lastSearch;
+    const std::optional<PatternCommand> parsed = patternCommandOf(args, m_shared->lastSearch);
+    if (!parsed) {
+        setMessage(Message::NotAnEditorCommand, args);
+        return;
     }
-    if (pattern.isEmpty()) {
+    if (parsed->pattern.isEmpty()) {
         setMessage(Message::PatternNotFound, QString());
         return;
     }
-    m_shared->lastSearch = pattern;
-    m_shared->lastSearchWholeWord = false;
-    const Qt::CaseSensitivity cs = smartCase(pattern);
+    m_shared->lastSearch = parsed->pattern;
+    const std::optional<Pattern> compiled = compiledPattern(parsed->pattern);
+    if (!compiled)
+        return;
     if (!given) {
         first = 0;
         last = lastLine();
     }
     // The matching lines are marked first, then each one gets the command (a line a command removed
     // is gone from the list; the lines it moves are followed).
-    QList<QVariant> marked;
     int lastMatch = -1;
-    for (int l = first; l <= last; ++l) {
-        if (lineText(l).contains(pattern, cs) != invert) {
-            marked.append(m_buffer->lineAnchor(l));
-            lastMatch = l;
-        }
-    }
+    const QList<QVariant> marked = markedLines(first, last, *compiled, invert, lastMatch);
     if (marked.isEmpty()) {
-        setMessage(Message::PatternNotFound, pattern);
+        setMessage(Message::PatternNotFound, parsed->pattern);
         return;
     }
+    const QString command = parsed->rest.trimmed();
     if (command.isEmpty()) {
         // :g/text/ prints the lines: the caret goes to the last one.
         setMark(u'`', m_buffer->cursor());
         moveTo(firstNonBlank(lastMatch));
         return;
     }
+    runOnMarked(marked, command);
+}
+
+QList<QVariant> Engine::markedLines(int first, int last, const Pattern &pattern, bool invert, int &lastMatch) const
+{
+    QList<QVariant> marked;
+    for (int l = first; l <= last; ++l) {
+        if (pattern.find(lineText(l)).has_value() != invert) {
+            marked.append(m_buffer->lineAnchor(l));
+            lastMatch = l;
+        }
+    }
+    return marked;
+}
+
+void Engine::runOnMarked(const QList<QVariant> &marked, const QString &command)
+{
     const QScopedValueRollback<bool> inGlobal(m_inGlobal, true);
     m_buffer->beginChange(); // the whole of it is one step of undo
-    for (const QVariant &anchor : std::as_const(marked)) {
+    for (const QVariant &anchor : marked) {
         const int line = m_buffer->lineOfAnchor(anchor);
         if (line < 0 || line > lastLine())
             continue;

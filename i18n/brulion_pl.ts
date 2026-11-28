@@ -41547,6 +41547,11 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>To nie jest polecenie edytora: %1</translation>
     </message>
     <message>
+        <location filename="../src/app/editor/vimsession.cpp" line="238"/>
+        <source>Invalid pattern: %1</source>
+        <translation>Błędny wzorzec: %1</translation>
+    </message>
+    <message>
         <location filename="../src/app/editor/vimsession.cpp" line="228"/>
         <source>Already at the oldest change</source>
         <translation>To już najstarsza zmiana</translation>

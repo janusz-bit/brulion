@@ -87,6 +87,9 @@ private Q_SLOTS:
     void clipboardRegister();
     void commandLine();
     void substituteMessages();
+    void invalidPatterns_data();
+    void globalMessages();
+    void invalidPatterns();
     void marks();
     void searchWraps();
     void keysLeftToTheEditor();
@@ -178,6 +181,7 @@ void TestVim::keys_data()
     QTest::newRow("*") << u"|foo bar foo"_s << u"*"_s << u"foo bar |foo"_s;
     QTest::newRow("* whole words") << u"|foo foobar foo"_s << u"*"_s << u"foo foobar |foo"_s;
     QTest::newRow("#") << u"foo bar |foo"_s << u"#"_s << u"|foo bar foo"_s;
+    QTest::newRow("# goes back") << u"ab x |ab y ab"_s << u"#"_s << u"|ab x ab y ab"_s;
     QTest::newRow("* wraps") << u"foo bar |foo"_s << u"*"_s << u"|foo bar foo"_s;
     QTest::newRow("*n") << u"|ab x ab y ab"_s << u"*n"_s << u"ab x ab y |ab"_s;
     QTest::newRow("/") << u"|jeden dwa trzy dwa"_s << u"/dwa<CR>"_s << u"jeden |dwa trzy dwa"_s;
@@ -191,6 +195,29 @@ void TestVim::keys_data()
     QTest::newRow("/ trailing slash") << u"|x dwa"_s << u"/dwa/<CR>"_s << u"x |dwa"_s;
     QTest::newRow("?") << u"jeden dwa |trzy"_s << u"?dwa<CR>"_s << u"jeden |dwa trzy"_s;
     QTest::newRow("/ not found") << u"|abc"_s << u"/zzz<CR>"_s << u"|abc"_s;
+    // Vim's patterns (vim::Pattern).
+    QTest::newRow("/ \\d\\+") << u"|ab 12 cd 345"_s << u"/\\d\\+<CR>"_s << u"ab |12 cd 345"_s;
+    QTest::newRow("/ \\d\\+ n") << u"|ab 12 cd 345"_s << u"/\\d\\+<CR>n"_s << u"ab 12 cd |345"_s;
+    QTest::newRow("? inside a match") << u"ab 12 cd 34|5"_s << u"?\\d\\+<CR>"_s << u"ab 12 cd |345"_s;
+    QTest::newRow("/ a dot is any") << u"|xabc a.c"_s << u"/a.c<CR>"_s << u"x|abc a.c"_s;
+    QTest::newRow("/ \\.") << u"|xabc a.c"_s << u"/a\\.c<CR>"_s << u"xabc |a.c"_s;
+    QTest::newRow("/ \\< \\>") << u"|ala kala ala"_s << u"/\\<ala\\><CR>"_s << u"ala kala |ala"_s;
+    QTest::newRow("/ \\|") << u"|x kot pies"_s << u"/pies\\|kot<CR>"_s << u"x |kot pies"_s;
+    QTest::newRow("/ Polish class") << u"|abc żółw"_s << u"/[ąćęłńóśźż]<CR>"_s << u"abc |żółw"_s;
+    QTest::newRow("/ \\C") << u"|x Ala ala"_s << u"/\\Cala<CR>"_s << u"x Ala |ala"_s;
+    QTest::newRow("/ \\c") << u"|x ala Ala"_s << u"/\\cAla<CR>"_s << u"x |ala Ala"_s;
+    QTest::newRow("/ \\/") << u"|a/b c"_s << u"/\\/b<CR>"_s << u"a|/b c"_s;
+    QTest::newRow("/ $") << u"|abc\nde"_s << u"/$<CR>"_s << u"ab|c\nde"_s;
+    QTest::newRow("/ $ n") << u"|abc\nde"_s << u"/$<CR>n"_s << u"abc\nd|e"_s;
+    QTest::newRow("/ $ on one-letter lines") << u"|a\nb"_s << u"/$<CR>"_s << u"a\n|b"_s;
+    QTest::newRow("/ ^") << u"a|bc\nde"_s << u"/^<CR>"_s << u"abc\n|de"_s;
+    QTest::newRow("? ^") << u"ab|c\nde"_s << u"?^<CR>"_s << u"|abc\nde"_s;
+    QTest::newRow("? $") << u"abc\nde\nf|g"_s << u"?$<CR>"_s << u"abc\nd|e\nfg"_s;
+    QTest::newRow("? \\?") << u"a? b?|c"_s << u"?b\\?<CR>"_s << u"a? |b?c"_s;
+    QTest::newRow("d/ pattern") << u"|ab 12"_s << u"d/\\d<CR>"_s << u"|12"_s;
+    QTest::newRow("/ invalid") << u"|a(b"_s << u"/a\\(b<CR>"_s << u"|a(b"_s;
+    QTest::newRow("* \"/") << u"|foo bar"_s << u"*\"/P"_s << u"\\<foo\\|>foo bar"_s;
+    QTest::newRow("* decomposed letters") << u"|z\u0307uk zu z\u0307uk"_s << u"*"_s << u"z\u0307uk zu |z\u0307uk"_s;
     QTest::newRow("Ctrl+D") << u"|1\n2\n3\n4\n5\n6"_s << u"<C-d>"_s << u"1\n2\n3\n4\n5\n|6"_s;
 
     // Deleting.
@@ -439,7 +466,29 @@ void TestVim::keys_data()
     QTest::newRow(":s") << u"|aaa"_s << u":s/a/b/<CR>"_s << u"|baa"_s;
     QTest::newRow(":s g") << u"|aaa"_s << u":s/a/b/g<CR>"_s << u"|bbb"_s;
     QTest::newRow(":%s") << u"|x\nx x"_s << u":%s/x/y/g<CR>"_s << u"y\n|y y"_s;
-    QTest::newRow(":s plain text") << u"|abc a.c"_s << u":s/a.c/X/<CR>"_s << u"|abc X"_s;
+    QTest::newRow(":s a dot is any") << u"|abc a.c"_s << u":s/a.c/X/<CR>"_s << u"|X a.c"_s;
+    QTest::newRow(":s \\.") << u"|abc a.c"_s << u":s/a\\.c/X/<CR>"_s << u"|abc X"_s;
+    QTest::newRow(":s groups") << u"|Jan Kowalski"_s << u":s/\\(\\w\\+\\) \\(\\w\\+\\)/\\2 \\1/<CR>"_s
+                               << u"|Kowalski Jan"_s;
+    QTest::newRow(":s \\0") << u"|abc"_s << u":s/\\u\\|b/<\\0>/g<CR>"_s << u"|a<b>c"_s;
+    QTest::newRow(":s an unmatched group") << u"|ab"_s << u":s/a\\(x\\)\\=b/[\\1]/<CR>"_s << u"|[]"_s;
+    QTest::newRow(":s empty matches") << u"|abc"_s << u":s/x*/-/g<CR>"_s << u"|-a-b-c"_s;
+    QTest::newRow(":s an empty match after one") << u"|abc"_s << u":s/b*/-/g<CR>"_s << u"|-a-c"_s;
+    QTest::newRow(":s \\| and an empty one") << u"|aaa"_s << u":s/a\\|/-/g<CR>"_s << u"|---"_s;
+    QTest::newRow(":s $") << u"|abc"_s << u":s/$/!/<CR>"_s << u"|abc!"_s;
+    QTest::newRow(":s ^") << u"|abc"_s << u":s/^/> /<CR>"_s << u"|> abc"_s;
+    QTest::newRow(":s ^ of an empty line") << u"|"_s << u":s/^/x/<CR>"_s << u"|x"_s;
+    QTest::newRow(":s Polish class") << u"|źdźbło"_s << u":s/[źż]/z/g<CR>"_s << u"|zdzbło"_s;
+    QTest::newRow(":s i over a capital") << u"|ala"_s << u":s/Ala/x/i<CR>"_s << u"|x"_s;
+    QTest::newRow(":s I") << u"|Ala ala"_s << u":s/ala/x/I<CR>"_s << u"|Ala x"_s;
+    QTest::newRow(":s \\#") << u"|a#b"_s << u":s#a\\#b#X#<CR>"_s << u"|X"_s;
+    QTest::newRow(":s empty pattern is the last search")
+            << u"|foo bar\nbar foo"_s << u":s/foo/X/<CR>/bar<CR>:%s//Y/<CR>"_s << u"X Y\n|Y foo"_s;
+    QTest::newRow(":s after *") << u"|ab abc ab"_s << u"*:s//X/g<CR>"_s << u"|X abc X"_s;
+    QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
+    QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
+    QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;
+    QTest::newRow(". after :s types nothing") << u"|a\na"_s << u"ix<Esc>:s/a/b/<CR>j."_s << u"xb\n|b"_s;
     QTest::newRow(":s &") << u"|ab"_s << u":s/ab/[&]/<CR>"_s << u"|[ab]"_s;
     QTest::newRow(":s \\&") << u"|ab"_s << u":s/ab/\\&/<CR>"_s << u"|&"_s;
     QTest::newRow(":s Polish") << u"|żaba żuk"_s << u":s/ż/rz/g<CR>"_s << u"|rzaba rzuk"_s;
@@ -666,7 +715,13 @@ void TestVim::keys_data()
     QTest::newRow(":g ignores case") << u"|A1\nb"_s << u":g/a/d<CR>"_s << u"|b"_s;
     QTest::newRow(":g Polish") << u"|Zażółć\nx\nZażółć"_s << u":g/Zażółć/d<CR>"_s << u"|x"_s;
     QTest::newRow(":g all lines") << u"|a1\na2"_s << u":g/a/d<CR>"_s << u"|"_s;
-    QTest::newRow(":g a dot is a dot") << u"|a\nb"_s << u":g/./d<CR>"_s << u"|a\nb"_s;
+    QTest::newRow(":g a dot is any") << u"|a\n\nb"_s << u":g/./d<CR>"_s << u"|"_s;
+    QTest::newRow(":g \\.") << u"|a.b\nab"_s << u":g/a\\.b/d<CR>"_s << u"|ab"_s;
+    QTest::newRow(":g ^ task") << u"|- [ ] a\n- [x] b\n- [ ] c"_s << u":g/^- \\[ \\]/d<CR>"_s << u"|- [x] b"_s;
+    QTest::newRow(":v pattern") << u"|a1\nb\na22"_s << u":v/\\d$/d<CR>"_s << u"a1\n|a22"_s;
+    QTest::newRow(":g invalid") << u"|a\nb"_s << u":g/a\\{x}/d<CR>"_s << u"|a\nb"_s;
+    QTest::newRow(":g \\#") << u"|a#b\nab"_s << u":g#a\\#b#d<CR>"_s << u"|ab"_s;
+    QTest::newRow(":g \\+ is + in :g+…+") << u"|a+b\nab"_s << u":g+a\\+b+d<CR>"_s << u"|ab"_s;
     QTest::newRow(":g j") << u"|a\nb\na\nc"_s << u":g/a/j<CR>"_s << u"a b\na| c"_s;
     QTest::newRow(":g normal") << u"|a\nb\nc\nb"_s << u":g/b/norm Ax<CR>"_s << u"a\nbx\nc\nb|x"_s;
     QTest::newRow(":g no match") << u"|a\nb"_s << u":g/zzz/d<CR>"_s << u"|a\nb"_s;
@@ -878,6 +933,42 @@ void TestVim::substituteMessages()
     QCOMPARE(f.buffer.text(), u"x x\nx\ncd"_s);
 }
 
+void TestVim::invalidPatterns_data()
+{
+    QTest::addColumn<QString>("keys");
+    QTest::addColumn<QString>("why");
+    QTest::newRow("/") << u"/a\\(b<CR>"_s << u"\\( without \\)"_s;
+    QTest::newRow("?") << u"?[b<CR>"_s << u"[ without ]"_s;
+    QTest::newRow("/ ends in \\") << u"/a\\<CR>"_s << u"a pattern ends in \\"_s;
+    QTest::newRow(":s") << u":s/a\\(b/x/<CR>"_s << u"\\( without \\)"_s;
+    QTest::newRow(":%s with i") << u":%s/\\vb/x/i<CR>"_s << u"not supported: \\v"_s;
+    QTest::newRow(":g") << u":g/\\+a/d<CR>"_s << u"nothing to repeat"_s;
+    QTest::newRow(":v") << u":v/a\\{x}/d<CR>"_s << u"\\{x} is no count"_s;
+}
+
+void TestVim::invalidPatterns()
+{
+    QFETCH(QString, keys);
+    QFETCH(QString, why);
+    Fixture f(u"|a(b\nc"_s);
+    f.run(keys);
+    QCOMPARE(f.engine.message(), Message::InvalidPattern);
+    QCOMPARE(f.engine.messageArg(), why);
+    QCOMPARE(dump(f.buffer), u"|a(b\nc"_s);
+}
+
+void TestVim::globalMessages()
+{
+    Fixture f(u"|a\nb"_s);
+    f.run(u":g a/d<CR>"_s);
+    QCOMPARE(f.engine.message(), Message::NotAnEditorCommand);
+    QCOMPARE(f.engine.messageArg(), u"a/d"_s);
+    f.run(u":g/zz/d<CR>"_s);
+    QCOMPARE(f.engine.message(), Message::PatternNotFound);
+    QCOMPARE(f.engine.messageArg(), u"zz"_s);
+    QCOMPARE(dump(f.buffer), u"|a\nb"_s);
+}
+
 void TestVim::marks()
 {
     Fixture f(u"|a\nb\nc\nd"_s);
@@ -907,6 +998,24 @@ void TestVim::searchWraps()
     QCOMPARE(f.engine.message(), Message::PatternNotFound);
     QCOMPARE(dump(f.buffer), u"a x\nb\nc |x"_s);
     QCOMPARE(f.shared.get(u'/').text, u"nic"_s);
+    // A search typed after / says where it went round too.
+    Fixture h(u"a x\n|b"_s);
+    h.run(u"/x<CR>"_s);
+    QCOMPARE(h.engine.message(), Message::SearchHitBottom);
+    QCOMPARE(dump(h.buffer), u"a |x\nb"_s);
+    // A match on the caret's line says nothing; # on the only such word goes round to it.
+    Fixture g(u"|a x y x"_s);
+    g.run(u"/x<CR>"_s);
+    QCOMPARE(g.engine.message(), Message::None);
+    g.run(u"n"_s);
+    QCOMPARE(g.engine.message(), Message::None);
+    QCOMPARE(dump(g.buffer), u"a x y |x"_s);
+    g.run(u"0ww#"_s);
+    QCOMPARE(g.engine.message(), Message::SearchHitTop);
+    QCOMPARE(dump(g.buffer), u"a x |y x"_s);
+    g.run(u"*"_s);
+    QCOMPARE(g.engine.message(), Message::SearchHitBottom);
+    QCOMPARE(dump(g.buffer), u"a x |y x"_s);
 }
 
 void TestVim::keysLeftToTheEditor()

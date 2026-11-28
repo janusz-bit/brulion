@@ -237,9 +237,10 @@ done in the repository simply disappears from the list.
   * the rendered blocks underline no word inside a Markdown link's text (the traced rendering keeps
     a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
 * **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — block visual mode (Ctrl+V:
-  the app's paste today), patterns in `/` `?` `:s` `:g` (plain text today: a safe pattern engine
-  first), the jump list (Ctrl+O / Ctrl+I: the app's keys today), `is` / `as` growing a visual
-  selection; the macros, Ctrl+A / Ctrl+X, sentences, H M L and `:g` / `:normal` are tested on the
+  the app's paste today), the jump list (Ctrl+O / Ctrl+I: the app's keys today), `is` / `as`
+  growing a visual selection, of the patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over
+  line breaks (`\n`), of `:s`'s replacement `~` and `\u` `\U` `\l` `\L` `\e` `\E`; the macros,
+  Ctrl+A / Ctrl+X, sentences, H M L, the patterns and `:g` / `:normal` are tested on the
   engine, over blocks and over source text only — checked with a hardware keyboard on an Android
   phone and in the browser build (offscreen and the shell self-test only so far; H M L read the
   view of BlockEditor and SourceEditor, which only a real window shows).

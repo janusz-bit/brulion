@@ -6,8 +6,8 @@
 //   \(…\)  \%(…\)  \|            a group (\1–\9, at most 9) and one that keeps nothing; alternatives
 //   ^ (first)  $ (last)  \< \>   the line's start and end (elsewhere they are the characters),
 //                                a word's start and end
-//   \s \S \d \D \w \W \a \A \l \L \u \U \x \X \h \H   classes (ASCII as in Vim, \w also letters of
-//                                any language: Polish words are words)
+//   \s \S \d \D \w \W \a \A \l \L \u \U \x \X \h \H   classes (ASCII as in Vim, \w and \< \> the
+//                                word characters of isWordCharacter(): Polish words are words)
 //   \t \e \r \n  \. \* \[ \] \~ \/ \\ \^ \$   escaped characters
 //   \c \C                        ignore case / match case (else smart case: a capital letter in the
 //                                pattern — not one after a backslash — matches case)
@@ -26,6 +26,7 @@
 
 #include <array>
 #include <optional>
+#include <utility>
 
 namespace brulion::vim {
 
@@ -33,6 +34,11 @@ namespace detail {
 struct Thread;
 struct Machine;
 } // namespace detail
+
+/// Whether `c` belongs to a word — of `w` `b` `e`, `*`, `\<` `\>` and `\w`: a letter or a digit of any
+/// language, `_`, a combining mark (a decomposed "ż" is one word) or a character beyond the BMP (an
+/// emoji, or half of one, goes with the word it stands in).
+bool isWordCharacter(char32_t c);
 
 class Pattern {
 public:
@@ -56,6 +62,9 @@ public:
     /// start — each looked for where the last one ended, as Vim's backward search takes them
     /// ('cpoptions' c): "aa" in "aaa" before 3 is the one at 0.
     std::optional<Match> findLast(const QString &line, int before) const;
+    /// The first match starting after `after`, of the same matches one after another (Vim's
+    /// forward search): on the 1 of "12", \d\+ goes on past the 2.
+    std::optional<Match> findAfter(const QString &line, int after) const;
     /// Whether the pattern ignores case (\c, or smart case without a capital).
     bool ignoresCase() const { return m_ignoreCase; }
 
@@ -80,11 +89,19 @@ public:
 
 private:
     std::optional<Match> run(const QString &line, int from) const;
+    /// The match after `m` of the matches one after another: looked for where `m` ended (an empty
+    /// one: a character on); none at the line's end.
+    std::optional<Match> nextInTurn(const QString &line, const Match &m) const;
+    /// The matches one after another from the line's start, split at `column`: the last one starting
+    /// before it, the first one starting at or after it.
+    std::pair<std::optional<Match>, std::optional<Match>> aroundInTurn(const QString &line, int column) const;
+    /// Whether `c` is in the set's ranges (`ranges`) or its named classes, which keep their case.
+    static bool inRanges(const Set &set, char32_t c);
+    static bool inNamedOf(const Set &set, char32_t c);
     /// Whether instruction `i` (a character, any, a class) takes `c`.
     bool takes(const Instruction &i, char32_t c) const;
     bool inSet(const Set &set, char32_t c) const;
     bool sameChar(char32_t a, char32_t b) const;
-    static bool hasChar(const Set &set, char32_t c);
     static Match matchOf(const std::array<int, 20> &saves);
     /// One character's step of the VM: the threads of `current` that take `c` (none: the line's end)
     /// into `next`, the first to reach the match into `matched`.

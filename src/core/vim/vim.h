@@ -21,12 +21,15 @@
 // F t T ; , % | + - _ Enter, n N * #, ` ' marks, Ctrl+D / Ctrl+U), operators (d c y > < g~ gu gU)
 // with motions and text objects (iw aw iW aW ip ap i" a" i' a' i` a` i( a( ib ab i[ a[ i{ a{ iB aB
 // i< a< is as), sentences ( ), H M L, Ctrl+A / Ctrl+X on numbers, macros (q @), dd cc yy D C S s x
-// X r R ~ J gJ p P gp gP Y, u and Ctrl+R (the buffer's undo / redo), the dot repeat, registers ("" "0-"9 "- "a-"z "A-"Z "+ "* "_ ". "/ ":), marks (m, `, ', '<,
-// '>, ``), :w :q :q! :wq :x :{line} :[range]s/old/new/[gin] (plain text: no patterns), :g :v
-// :normal and :noh.
+// X r R ~ J gJ p P gp gP Y, u and Ctrl+R (the buffer's undo / redo), the dot repeat, registers
+// ("" "0-"9 "- "a-"z "A-"Z "+ "* "_ ". "/ ":), marks (m, `, ', '<, '>, ``), :w :q :q! :wq :x
+// :{line} :[range]s/pattern/new/[giIn], :g :v :normal and :noh; the searches (/ ? n N * #), :s
+// and :g take Vim's patterns (vim::Pattern, pattern.h).
 // Commands are read from the character a key types, not its place on the keyboard (Vim's way):
 // with a Polish layout the letters are Latin, and ą ę ó … are only arguments (fą, rź, /żółw).
 #pragma once
+
+#include "vim/pattern.h"
 
 #include <QChar>
 #include <QHash>
@@ -112,9 +115,10 @@ enum class Message {
     InvalidRange,
     NotSaved, ///< :w found nothing to save to (or the save failed)
     Saved,
-    Unsupported, ///< arg: what (a command the engine does not have)
-    ReadOnly,    ///< the buffer refused an edit
-    MacroStopped, ///< a macro ran for too long (a recursive one that never fails)
+    Unsupported,    ///< arg: what (a command the engine does not have)
+    ReadOnly,       ///< the buffer refused an edit
+    MacroStopped,   ///< a macro ran for too long (a recursive one that never fails)
+    InvalidPattern, ///< arg: why vim::Pattern refused it
 };
 
 /// A buffer the engine edits — the block editor's page, the source mode's text, TextBuffer.
@@ -231,9 +235,8 @@ public:
     static bool isRegister(QChar name);
     static bool isWritable(QChar name);
 
-    QString lastSearch;
+    QString lastSearch; ///< a pattern (vim::Pattern), "/ register: `*`'s is \<word\>
     bool lastSearchForward = true;
-    bool lastSearchWholeWord = false;
     QString lastSubstitute; ///< :s's text and replacement (:s and & without them)
     QString lastReplacement;
     QString lastInserted; ///< ". register
@@ -359,8 +362,11 @@ private:
     // Motions (motions.cpp).
     Motion motion(const QString &keys, const QString &arg, int count, bool hasCount, bool forOperator);
     Range textObject(const QString &keys, int count, Position anchor, Position cursor, bool visual) const;
-    Position searchFrom(Position from, const QString &pattern, bool forward, bool wholeWord, bool wrapMessages,
-                        bool &found);
+    /// The next (previous) match of `pattern` from `from`, wrapping around; `from` with a message
+    /// (not found, an invalid pattern) when there is none.
+    Position searchFrom(Position from, const QString &pattern, bool forward, bool wrapMessages, bool &found);
+    /// `pattern` compiled; nullopt with Message::InvalidPattern.
+    std::optional<Pattern> compiledPattern(const QString &pattern);
     // Helpers.
     int lineLength(int line) const;
     QString lineText(int line) const;
@@ -403,8 +409,22 @@ private:
     bool parseLineRange(const QString &text, int &i, int &first, int &last, bool &given);
     bool parseLineAddress(const QString &text, int &i, int &line);
     void substitute(int first, int last, const QString &args);
+    /// What :s did to lines `first`–`last` (from the last one up: a line break put in moves only
+    /// the lines below it).
+    struct Substitution {
+        int count = 0;
+        int lines = 0;
+        int lastLine = -1;  ///< the last line changed, -1 none
+        int addedLines = 0; ///< line breaks put in at or above it
+    };
+    Substitution substituteLines(int first, int last, const Pattern &pattern, const QString &replacement, bool global,
+                                 bool countOnly);
     void searchCommand(const QString &pattern, bool forward, int count);
     void globalCommand(int first, int last, bool given, bool invert, const QString &args);
+    /// The anchors of the lines `first`–`last` that match `pattern` (or do not: `invert`).
+    QList<QVariant> markedLines(int first, int last, const Pattern &pattern, bool invert, int &lastMatch) const;
+    /// :g's `command` on each marked line still there, as one step of undo.
+    void runOnMarked(const QList<QVariant> &marked, const QString &command);
     void normalCommand(int first, int last, bool given, const QString &keys);
 
     // Numbers (numbers.cpp): Ctrl+A / Ctrl+X.

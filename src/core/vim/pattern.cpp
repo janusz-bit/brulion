@@ -9,6 +9,11 @@ using namespace Qt::StringLiterals;
 
 namespace brulion::vim {
 
+bool isWordCharacter(char32_t c)
+{
+    return c == u'_' || QChar::isLetterOrNumber(c) || QChar::isMark(c) || c > 0xFFFF || QChar::isSurrogate(c);
+}
+
 namespace {
 
 constexpr int Slots = 20; // \0–\9, a start and an end each
@@ -26,11 +31,6 @@ char32_t charAt(const QString &s, int i, int *width)
     return c.unicode();
 }
 
-bool isWordChar(char32_t c)
-{
-    return c == u'_' || QChar::isLetterOrNumber(c);
-}
-
 struct NamedRange {
     char name;
     char32_t first, last;
@@ -46,7 +46,7 @@ constexpr NamedRange kNamedRanges[] = {
 bool inNamed(char name, char32_t c)
 {
     if (name == 'w')
-        return isWordChar(c);
+        return isWordCharacter(c);
     if (name == 's')
         return c == u' ' || c == u'\t';
     for (const NamedRange &r : kNamedRanges) {
@@ -528,12 +528,17 @@ QString Pattern::Match::text(const QString &line, int n) const
     return line.mid(groups[n].first, groups[n].second - groups[n].first);
 }
 
-bool Pattern::hasChar(const Set &set, char32_t c)
+bool Pattern::inRanges(const Set &set, char32_t c)
 {
     for (const Range &r : set.ranges) {
         if (c >= r.first && c <= r.last)
             return true;
     }
+    return false;
+}
+
+bool Pattern::inNamedOf(const Set &set, char32_t c)
+{
     for (const char name : set.named) {
         const bool negated = name >= 'A' && name <= 'Z';
         if (inNamed(char(negated ? name - 'A' + 'a' : name), c) != negated)
@@ -544,8 +549,9 @@ bool Pattern::hasChar(const Set &set, char32_t c)
 
 bool Pattern::inSet(const Set &set, char32_t c) const
 {
-    const bool in =
-            hasChar(set, c) || (m_ignoreCase && (hasChar(set, QChar::toLower(c)) || hasChar(set, QChar::toUpper(c))));
+    // Ignoring case folds the characters and ranges, never \u \l (Vim's way).
+    const bool in = inNamedOf(set, c) || inRanges(set, c)
+                    || (m_ignoreCase && (inRanges(set, QChar::toLower(c)) || inRanges(set, QChar::toUpper(c))));
     return in != set.negated;
 }
 
@@ -642,13 +648,13 @@ struct Machine {
         if (line.at(back).isLowSurrogate() && back > 0 && line.at(back - 1).isHighSurrogate())
             --back;
         int width = 0;
-        return isWordChar(charAt(line, back, &width));
+        return isWordCharacter(charAt(line, back, &width));
     }
 
     bool atWordEdge(int at, bool start) const
     {
         int width = 0;
-        const bool after = at < line.size() && isWordChar(charAt(line, at, &width));
+        const bool after = at < line.size() && isWordCharacter(charAt(line, at, &width));
         const bool before = wordBefore(at);
         return start ? (after && !before) : (before && !after);
     }
@@ -727,24 +733,38 @@ std::optional<Pattern::Match> Pattern::find(const QString &line, int from) const
     return run(line, from);
 }
 
+std::optional<Pattern::Match> Pattern::nextInTurn(const QString &line, const Match &m) const
+{
+    int next = m.end;
+    if (next == m.start) {
+        if (next >= line.size())
+            return std::nullopt;
+        int width = 0;
+        charAt(line, next, &width);
+        next += width;
+    }
+    return find(line, next);
+}
+
+std::pair<std::optional<Pattern::Match>, std::optional<Pattern::Match>> Pattern::aroundInTurn(const QString &line,
+                                                                                              int column) const
+{
+    // The matches one after another, as Vim's searches take them with 'cpoptions' c (its default).
+    std::optional<Match> before;
+    std::optional<Match> m = find(line, 0);
+    for (; m && m->start < column; m = nextInTurn(line, *m))
+        before = m;
+    return {before, m};
+}
+
 std::optional<Pattern::Match> Pattern::findLast(const QString &line, int before) const
 {
-    // The matches one after another, each looked for from where the last one ended (an empty one:
-    // a character on), as Vim's backward search takes them with 'cpoptions' c (its default).
-    std::optional<Match> best;
-    for (std::optional<Match> m = find(line, 0); m && m->start < before;) {
-        best = m;
-        int next = m->end;
-        if (next == m->start) {
-            if (next >= line.size())
-                break;
-            int width = 0;
-            charAt(line, next, &width);
-            next += width;
-        }
-        m = find(line, next);
-    }
-    return best;
+    return aroundInTurn(line, before).first;
+}
+
+std::optional<Pattern::Match> Pattern::findAfter(const QString &line, int after) const
+{
+    return aroundInTurn(line, after + 1).second;
 }
 
 } // namespace brulion::vim

@@ -71,6 +71,10 @@ private Q_SLOTS:
         QTest::newRow("\\c ignores case") << u"\\cŻÓŁW"_s << u"żółw"_s << 0 << 0 << 4;
         QTest::newRow("\\C keeps case") << u"\\Cżółw"_s << u"ŻÓŁW żółw"_s << 0 << 5 << 9;
         QTest::newRow("escape not uppercase") << u"\\S\\+"_s << u"  Ab"_s << 0 << 2 << 4;
+        QTest::newRow("\\u keeps its case") << u"\\c\\u"_s << u"aB"_s << 0 << 1 << 2;
+        QTest::newRow("\\l keeps its case") << u"\\l"_s << u"Ab"_s << 0 << 1 << 2;
+        QTest::newRow("a range ignores case") << u"\\c[A-Z]"_s << u"1b"_s << 0 << 1 << 2;
+        QTest::newRow("[\\u] keeps its case") << u"\\c[\\u]"_s << u"aB"_s << 0 << 1 << 2;
         QTest::newRow("empty match") << u"x*"_s << u"abc"_s << 1 << 1 << 1;
         QTest::newRow("surrogate pair") << u"😀."_s << u"a😀b"_s << 0 << 1 << 4;
         QTest::newRow("lone high surrogate at the end") << u"."_s << (u"a"_s + QChar(0xD83D)) << 1 << 1 << 2;
@@ -121,6 +125,40 @@ private Q_SLOTS:
         const std::optional<Pattern> p = Pattern::compile(pattern);
         QVERIFY(p);
         const std::optional<Pattern::Match> m = p->findLast(text, before);
+        if (start < 0) {
+            QVERIFY(!m);
+            return;
+        }
+        QVERIFY(m);
+        QCOMPARE(m->start, start);
+        QCOMPARE(m->end, end);
+    }
+
+    void findAfter_data()
+    {
+        QTest::addColumn<QString>("pattern");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<int>("after");
+        QTest::addColumn<int>("start");
+        QTest::addColumn<int>("end");
+        QTest::newRow("past the match it is in") << u"\\d\\+"_s << u"ab 12 cd 345"_s << 3 << 9 << 12;
+        QTest::newRow("the next one") << u"ab"_s << u"ab ab"_s << 0 << 3 << 5;
+        QTest::newRow("one after another") << u"aa"_s << u"aaaa"_s << 0 << 2 << 4; // (Vim's: not 1)
+        QTest::newRow("before the first") << u"b"_s << u"ab"_s << -1 << 1 << 2;
+        QTest::newRow("none after") << u"a"_s << u"ab"_s << 0 << -1 << -1;
+        QTest::newRow("an empty one at the end") << u"$"_s << u"abc"_s << 2 << 3 << 3;
+        QTest::newRow("empty ones a character on") << u"x*"_s << u"abc"_s << 0 << 1 << 1;
+    }
+    void findAfter()
+    {
+        QFETCH(QString, pattern);
+        QFETCH(QString, text);
+        QFETCH(int, after);
+        QFETCH(int, start);
+        QFETCH(int, end);
+        const std::optional<Pattern> p = Pattern::compile(pattern);
+        QVERIFY(p);
+        const std::optional<Pattern::Match> m = p->findAfter(text, after);
         if (start < 0) {
             QVERIFY(!m);
             return;

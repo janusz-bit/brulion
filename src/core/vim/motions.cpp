@@ -19,7 +19,7 @@ int charClass(QChar c)
 {
     if (c == u' ' || c == u'\t' || c == QChar(0x00A0) || c.isSpace())
         return 0;
-    if (c.isLetterOrNumber() || c == u'_' || c.isMark() || c.isSurrogate())
+    if (isWordCharacter(c.unicode()))
         return 2;
     return 1;
 }
@@ -256,52 +256,45 @@ QChar matchingBracket(QChar c, bool &forward)
     }
 }
 
-/// Smart case: a pattern with a capital letter matches its case, else any case.
-Qt::CaseSensitivity caseFor(const QString &pattern)
+/// Where the caret stands on a match at `start` of `line`: on it, or on the line's last character
+/// for a match at its end ($).
+int caretOn(const QString &line, int start)
 {
-    for (const QChar c : pattern)
-        if (c.isUpper())
-            return Qt::CaseSensitive;
-    return Qt::CaseInsensitive;
+    return start < line.size() || start == 0 ? start : previousBoundary(line, start);
 }
 
-bool wholeWordAt(const QString &s, int at, int length)
+/// The match a search takes in `line`: after the caret's `column` (before it: backward) on the
+/// caret's own line (`caret` given), else the first (last) one.
+std::optional<Pattern::Match> lineMatch(const Pattern &pattern, const QString &line, std::optional<int> caret,
+                                        bool forward)
 {
-    if (at > 0 && charClass(s[at - 1]) == 2)
-        return false;
-    if (at + length < s.size() && charClass(s[at + length]) == 2)
-        return false;
-    return true;
+    if (forward)
+        return pattern.findAfter(line, caret.value_or(-1));
+    return pattern.findLast(line, caret.value_or(int(line.size()) + 1));
 }
 
-/// The first match of `pattern` in `s` at or after `from` (-1 none).
-int findIn(const QString &s, const QString &pattern, int from, Qt::CaseSensitivity cs, bool wholeWord)
+/// Where a search from `column` stops in `line`, the k-th of its round over `lines` lines (0 the
+/// caret's own line: only past the caret; `lines` the same line again: only up to it); nullopt:
+/// not in this line.
+std::optional<int> searchStop(const Pattern &pattern, const QString &line, int k, int lines, int column, bool forward)
 {
-    int at = from;
-    while (at <= s.size()) {
-        at = int(s.indexOf(pattern, at, cs));
-        if (at < 0)
-            return -1;
-        if (!wholeWord || wholeWordAt(s, at, int(pattern.size())))
-            return at;
-        ++at;
-    }
-    return -1;
+    const std::optional<Pattern::Match> m =
+            lineMatch(pattern, line, k == 0 ? std::optional<int>(column) : std::nullopt, forward);
+    if (!m)
+        return std::nullopt;
+    const int at = caretOn(line, m->start);
+    const bool beyond = forward ? at > column : at < column;
+    if ((k == 0 && !beyond) || (k == lines && beyond))
+        return std::nullopt; // ($ on the caret's last character)
+    return at;
 }
 
-/// The last match of `pattern` in `s` starting before `before` (-1 none).
-int findLastIn(const QString &s, const QString &pattern, int before, Qt::CaseSensitivity cs, bool wholeWord)
+/// The message of a search that went round the end (the top, backward) to `line`.
+std::optional<Message> wrapNotice(int k, int line, int fromLine, bool forward)
 {
-    int at = before - 1;
-    while (at >= 0) {
-        at = int(s.lastIndexOf(pattern, at, cs));
-        if (at < 0)
-            return -1;
-        if (!wholeWord || wholeWordAt(s, at, int(pattern.size())))
-            return at;
-        --at;
-    }
-    return -1;
+    if (k == 0 || (forward ? line > fromLine : line < fromLine))
+        return std::nullopt;
+    return forward ? Message::SearchHitBottom : Message::SearchHitTop;
 }
 
 } // namespace
@@ -670,7 +663,6 @@ Engine::Motion Engine::motion(const QString &keys, const QString &arg, int count
     if (keys == u"n" || keys == u"N" || keys == u"*" || keys == u"#" || keys == u"g*" || keys == u"g#") {
         QString pattern = m_shared->lastSearch;
         bool forward = m_shared->lastSearchForward;
-        bool whole = m_shared->lastSearchWholeWord;
         if (keys == u"*" || keys == u"#" || keys == u"g*" || keys == u"g#") {
             // The word under (or after) the caret.
             const QString s = lineText(cur.line);
@@ -684,12 +676,13 @@ Engine::Motion Engine::motion(const QString &keys, const QString &arg, int count
                 ++end;
             while (start > 0 && charClass(s[start - 1]) == 2)
                 --start;
+            // A word has no character a pattern reads (isWordCharacter()).
             pattern = s.mid(start, end - start);
+            if (keys.size() == 1)
+                pattern = u"\\<"_s + pattern + u"\\>"_s;
             forward = keys == u"*" || keys == u"g*";
-            whole = keys.size() == 1;
             m_shared->lastSearch = pattern;
             m_shared->lastSearchForward = forward;
-            m_shared->lastSearchWholeWord = whole;
             m_shared->searchHistory.removeAll(pattern);
             m_shared->searchHistory.append(pattern);
             m_buffer->setCursor(Position{cur.line, start}); // a match in the word itself is no move
@@ -701,7 +694,7 @@ Engine::Motion Engine::motion(const QString &keys, const QString &arg, int count
         Position p = m_buffer->cursor();
         bool found = false;
         for (int i = 0; i < n; ++i) {
-            p = searchFrom(p, pattern, forward, whole, true, found);
+            p = searchFrom(p, pattern, forward, true, found);
             if (!found) {
                 m_buffer->setCursor(cur);
                 return m;
@@ -1026,53 +1019,32 @@ Engine::Range Engine::textObject(const QString &keys, int count, Position anchor
 
 // --- Searching ---------------------------------------------------------------------------------
 
-Position Engine::searchFrom(Position from, const QString &pattern, bool forward, bool wholeWord, bool wrapMessages,
-                            bool &found)
+std::optional<Pattern> Engine::compiledPattern(const QString &pattern)
+{
+    QString why;
+    std::optional<Pattern> compiled = Pattern::compile(pattern, &why);
+    if (!compiled)
+        setMessage(Message::InvalidPattern, why);
+    return compiled;
+}
+
+Position Engine::searchFrom(Position from, const QString &pattern, bool forward, bool wrapMessages, bool &found)
 {
     found = false;
-    const Qt::CaseSensitivity cs = caseFor(pattern);
+    const std::optional<Pattern> compiled = compiledPattern(pattern);
+    if (!compiled)
+        return from;
     const int lines = m_buffer->lineCount();
-    if (forward) {
-        const QString first = lineText(from.line);
-        int at = findIn(first, pattern, nextBoundary(first, from.column), cs, wholeWord);
-        if (at >= 0 && from.column < first.size()) {
-            found = true;
-            return Position{from.line, at};
-        }
-        for (int k = 1; k <= lines; ++k) {
-            const int line = (from.line + k) % lines;
-            const QString s = lineText(line);
-            const int start = (k == lines) ? 0 : 0;
-            at = findIn(s, pattern, start, cs, wholeWord);
-            if (k == lines && at >= from.column + 1)
-                at = -1;
-            if (at >= 0) {
-                found = true;
-                if (line <= from.line && wrapMessages)
-                    setMessage(Message::SearchHitBottom);
-                return Position{line, at};
-            }
-        }
-    } else {
-        const QString first = lineText(from.line);
-        int at = findLastIn(first, pattern, from.column, cs, wholeWord);
-        if (at >= 0) {
-            found = true;
-            return Position{from.line, at};
-        }
-        for (int k = 1; k <= lines; ++k) {
-            const int line = ((from.line - k) % lines + lines) % lines;
-            const QString s = lineText(line);
-            at = findLastIn(s, pattern, int(s.size()) + 1, cs, wholeWord);
-            if (k == lines && at <= from.column)
-                at = -1;
-            if (at >= 0) {
-                found = true;
-                if (line >= from.line && wrapMessages)
-                    setMessage(Message::SearchHitTop);
-                return Position{line, at};
-            }
-        }
+    // The caret's own line first (after / before it), then the others round to it again.
+    for (int k = 0; k <= lines; ++k) {
+        const int line = ((from.line + (forward ? k : -k)) % lines + lines) % lines;
+        const std::optional<int> at = searchStop(*compiled, lineText(line), k, lines, from.column, forward);
+        if (!at)
+            continue;
+        found = true;
+        if (const std::optional<Message> notice = wrapNotice(k, line, from.line, forward); notice && wrapMessages)
+            setMessage(*notice);
+        return Position{line, *at};
     }
     setMessage(Message::PatternNotFound, pattern);
     return from;

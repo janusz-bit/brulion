@@ -688,11 +688,13 @@ void TestEditorVim::globalOverBlocks()
     QCOMPARE(e.text(), u"- kot\n- pies\n"_s);
     e.run(u"u"_s); // one step
     QCOMPARE(e.text(), u"- ala\n- kot\n- ola\n- pies\n- ela\n"_s);
-    e.run(u"gg:v/la/s/$/?/<CR>"_s);
-    QCOMPARE(e.text(), u"- ala\n- kot\n- ola\n- pies\n- ela\n"_s); // (plain text: "$" is not found)
+    e.run(u"gg:v/la/s/$/?/<CR>"_s); // a pattern: "$" is each block's end
+    QCOMPARE(e.text(), u"- ala\n- kot?\n- ola\n- pies?\n- ela\n"_s);
     e.run(u":g/la/normal A!<CR>"_s);
-    QCOMPARE(e.text(), u"- ala!\n- kot\n- ola!\n- pies\n- ela!\n"_s);
+    QCOMPARE(e.text(), u"- ala!\n- kot?\n- ola!\n- pies?\n- ela!\n"_s);
     e.run(u"u"_s);
+    QCOMPARE(e.text(), u"- ala\n- kot?\n- ola\n- pies?\n- ela\n"_s);
+    e.run(u":g/^\\(k\\|p\\)/s/?$//<CR>"_s); // groups and ^ in a block's text
     QCOMPARE(e.text(), u"- ala\n- kot\n- ola\n- pies\n- ela\n"_s);
     // The marked blocks are followed: a command that removes the first block does not shift the rest.
     Editor f(u"- h\n- x1\n- x2\n- x3\n"_s);

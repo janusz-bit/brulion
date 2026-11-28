@@ -2968,7 +2968,7 @@ in the tab's history, at its start closes the tab when there are others, else go
 | `0` `^` `$` `g_` `|`, Home, End | in the line |
 | `gg` `G` `N%` `{` `}` `%` | the page, paragraphs (empty lines), the matching bracket |
 | `f` `F` `t` `T` + a character, `;` `,` | in the line |
-| `/` `?` `n` `N` `*` `#` (`g*` `g#`) | search: plain text, smart case (a capital letter: exact case), wraps around |
+| `/` `?` `n` `N` `*` `#` (`g*` `g#`) | search: Vim's patterns (below), smart case (a capital letter: exact case), wraps around; `*` `#` a whole word (`\<word\>`, the `"/` register) |
 | Ctrl+D / Ctrl+U, PgDn / PgUp | half a screen / a screen |
 | `m` + `a`–`z`; `` ` `` `'` + mark, `` `` `` `''` `` `. `` `` `^ `` `'<` `'>` | marks (a block's mark follows the block) |
 | `d` `c` `y` `>` `<` `g~` `gu` `gU` + motion or text object; doubled (`dd` `cc` `yy` `>>` `<<` `g~~` `guu` `gUU`) for lines | operators (counts before and after) |
@@ -2977,13 +2977,33 @@ in the tab's history, at its start closes the tab when there are others, else go
 | `u`, Ctrl+R, `.` (with a new count) | undo, redo, repeat the last change |
 | `"a`–`"z` (`"A`–`"Z` append), `""` `"0`–`"9` `"-` `"_`, `"+` `"*` (the system clipboard), `".` `"/` `":` | registers |
 | `:w` `:q` `:q!` `:wq` `:x` `ZZ` `ZQ`, `:N` `:$`, `:[range]d` `y` `>` `<` `j`, `:u` `:red`, `:noh` | the command line (ranges: `%` `.` `$` N `'a` `'<,'>` `+N` `-N`) |
-| `:[range]s/old/new/[g i I n]`, `:s`, `&` | substitute plain text (never a pattern): `&` in the new text is the match, `\r` a line break, any delimiter |
+| `:[range]s/pattern/new/[g i I n]`, `:s`, `&` | substitute: `&` and `\0` in the new text are the match, `\1`–`\9` its groups, `\r` a line break, any delimiter; an empty pattern is the last search's (`*` then `:%s//new/g`) |
 | `za` `zo` `zc` `zR` `zM`, `zt` `zz` `zb` | folds, scrolling |
 | `(` `)`, `is` `as` (also in visual mode) | sentences (below) |
 | `H` `M` `L` (`3H` `3L`: the third line from the top / bottom) | the first non-blank of the view's top, middle, bottom line; a linewise motion and a jump (below) |
 | Ctrl+A, Ctrl+X (counts; visual mode: each line's first number in the selection, `g` Ctrl+A / `g` Ctrl+X: each one more) | add to / subtract from a number (below) |
 | `q{a-z A-Z 0-9}` … `q`, `@{reg}` `@@` `@:` (counts) | macros (below) |
-| `:[range]g/text/cmd`, `:[range]v/text/cmd` (`:g!`), `:[range]norm[al] keys` | a command on the lines that have the text (or have not), keys typed on lines (below) |
+| `:[range]g/pattern/cmd`, `:[range]v/pattern/cmd` (`:g!`), `:[range]norm[al] keys` | a command on the lines that match (or do not), keys typed on lines (below) |
+
+**Patterns.** `/` `?` `n` `N` `*` `#`, `:s`, `:g` and `:v` read Vim's patterns in its default
+"magic" syntax (`vim::Pattern`, `src/core/vim/pattern.h`), within a line: `.`, `[abc]` `[^a-z]`,
+`*` `\+` `\=` `\?` `\{n,m}` (greedy) and `\{-n,m}` (the fewest), `\(…\)` (`\1`–`\9`) and `\%(…\)`,
+`\|`, `^` `$` (the line's start and end where they stand first / last, else the characters), `\<`
+`\>`, the classes `\s` `\d` `\w` `\a` `\l` `\u` `\x` `\h` and their capitals, `\t` `\e`, escaped
+characters, `\c` `\C`. A word is the same as for `w` and `*` — letters of any language, digits, `_`,
+combining marks (a decomposed "ż") — and `\w` takes it too, so Polish words are words; `\u` and `\l`
+keep their case when case is ignored (Vim's way), ranges in `[ ]` do not. The pattern runs on a
+Pike VM: all its threads step over the line together, so the time grows with the line's length
+times the pattern's size and a pattern from a note (`:g` in a macro, a hostile `\(a*\)*b`) never
+hangs the editor as a backtracking engine would. At most 1000 characters and 4096 instructions;
+what Vim has beyond this list (`\v` `\V` `\zs` `\%[` `\@=` …) is refused with the reason ("Invalid
+pattern: not supported: \v"), never matched as text. The matches are Vim's: the leftmost, and of
+the matches there the first by priority (greedy before lazy, the first alternative first); a
+search takes a line's matches one after another (`'cpoptions'` c: `n` on the 1 of "12" with `\d\+`
+goes past the 2), a match at the line's end (`$`) puts the caret on its last character; `:s` takes
+an empty match a character after the last one and none where the last one ended or at the line's
+end (`:s/x*/-/g` on "abc" is "-a-b-c", `:s/b*/-/g` "-a-c", as in Vim 9). `i` / `I` of `:s` are
+`\c` / `\C`.
 
 **Sentences.** A sentence ends at `.` `!` `?` followed by the end of the line or a blank (closing
 `)` `]` `"` `'` `”` `»` may stand between); an empty line is a boundary and is a stop of `(` `)`
@@ -3055,8 +3075,8 @@ it works in insert mode and elsewhere), Ctrl+D / Ctrl+U, Ctrl+A / Ctrl+X (number
 and cut give way in the command modes, not in insert and replace mode), Ctrl+[ (Esc), and Ctrl+W, Ctrl+U,
 Ctrl+H in the command line. Esc in normal mode with nothing to cancel does not select the block (`V` does): it
 goes on to the view — focus mode ends. Ctrl+V (block visual mode), Ctrl+O, Ctrl+I (the jump list),
-Ctrl+F, Ctrl+E, Ctrl+N, Ctrl+P keep the app's meaning, not Vim's. Not there: block visual mode,
-patterns in `/` and `:s` (a safe pattern engine first), the jump list — TODO.md has them.
+Ctrl+F, Ctrl+E, Ctrl+N, Ctrl+P keep the app's meaning, not Vim's. Not there: block visual mode and
+the jump list — TODO.md has them.
 
 Tests: `tst_vim` (the engine on a TextBuffer: 650+ key sequences with Polish text, counts, undo
 grouping, the dot repeat, registers and the clipboard, the command line, numbers, sentences, H M L,
