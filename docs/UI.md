@@ -4519,7 +4519,8 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   Task: to do, Heading 1, Heading 2, Table, Reminder…, Due date…, File… (any files as links),
   Image… —, then text blocks — Code block, Quote, Callout, Heading 3, Divider —, dates — Alarm…,
   Scheduled…, Repeat…, Today, Tomorrow, Date…, Current time, High / Low priority —, inserts —
-  Picture from the internet…, Drawing (a new drawing, opened in the drawing editor), Drawing on a
+  Picture from the internet…, Photo (the camera's photo at the caret) and Scan document (photos of
+  pages into one PDF: "Photo and scan"), Drawing (a new drawing, opened in the drawing editor), Drawing on a
   picture or PDF… (drawings on a picture or a PDF's pages: "Drawing editor" → Backdrop), Embed,
   Block reference, Template…, Table from CSV… —, data — Calculation, Query, Diagram, Chart, Math
   formula — and last the other task statuses, Task: in progress / done / waiting / cancelled /
@@ -6349,6 +6350,63 @@ failure says why with **Try again**. It stops by itself after three hours.
   `tst_speech_live`, `tst_media_transcriber`, `tst_media_dictation`.
 * **Tests without a microphone**: with `BRULION_TEST_MICROPHONE` set every recorder hears a made-up
   voice (a tone that swells and fades) — the shell self-test's voice note, screenshots.
+
+## Photo and scan (`qml/scan/ScanView.qml`, `src/app/scan`, `shell/workspacecamera.h`, core `docscan`)
+
+**Photo** — the slash command **Photo** (`/zdjęcie`, `/aparat`, `/camera`, …; `EditorDialogs.takePhoto`)
+asks the device's camera app for a photo (`Workspace.camera.takePhoto(note)`: platform/capture.h's
+`PhotoCamera` — Android's camera app through `ACTION_IMAGE_CAPTURE`, no CAMERA permission of
+Brulion's own; docs/ANDROID.md "Camera and dictation"). The photo goes where the caret was (the
+block tracked while the camera is in front: `PageController.trackBlock`; gone, a block of its own at
+the page's end) through `PageController.insertRecording` — stored in the attachments folder,
+`![[photo-….jpg]]`, the cache's file removed. Without a camera (the desktop, the browser, a phone
+without a camera app) or when it cannot be asked, the command picks a picture file instead
+(`pickImage`, as **Image…**).
+
+**Scan document** — the slash command **Scan document** (`/skan`, `/paragon`, `/receipt`, `/pdf`, …;
+`EditorDialogs.scanDocument`) opens `ScanView` over the whole window for the note (a `ScanSession`):
+
+* **The photo**: the camera's (`Workspace.camera.takeScanPage(scan, note)`: "Waiting for the
+  camera…"), or without a camera a picture file (`FilePicker`; on a phone **Pick a picture** beside
+  the camera). Read upright by its EXIF orientation (`QImageReader::setAutoTransform`, as the picture
+  view does) and worked on at most 2600 px a side (`scan::MaxPhotoSide`).
+* **The corners** (`scanCorner0` … `3`, touch-target handles, the outline between them in the accent
+  colour — the danger colour while they make no page): found on the photo by core
+  `docscan::detectDocument` (the sheet against the photo's edge, its largest quadrilateral, the sides
+  fitted again; docs/ARCHITECTURE.md `docscan`), else at the photo's edges. Each is dragged with the
+  mouse or a finger (`ScanSession.setCorner`, fractions of the photo, kept inside it); **Whole photo**
+  (`wholePhoto`) and **Corners found** (`resetCorners`) put them back.
+* **The look** (`scanLook`, a `BSegmented`): **Original**, **Document** (the default: gray, the light
+  evened out against the paper's brightest pixels per block, the darkest percent black) and **Black
+  and white** (Otsu's threshold of the document look).
+* **Done** (`scanDone`, enabled while the corners make a convex page of at least 1 % of the photo):
+  the perspective of the corners onto a rectangle as wide as the longer of its top and bottom sides
+  and as high as the longer of its sides (`docscan::straighten`, bilinear), in the look chosen, a JPEG
+  page (gray when it is: a third of the size). Done runs on the GUI thread (a fraction of a second
+  for a 2600 px page).
+* **The pages** (`scanPages`: a row of thumbnails with "Page n" and a remove button each), **Add
+  page** (`scanAddPage`: the next photo), **Retake** / **Another picture** while cropping.
+* **Save PDF** (`scanSave`): the pages as one PDF (`docscan::scanPdf`: the JPEGs as they are,
+  DCTDecode, each page as large as A4's longer side allows for its proportions), named after the
+  scan's time ("Scan 2026-11-28 10.15.pdf", Polish "Skan …"; `ScanSession::setClock`: the app's
+  clock), stored and embedded at the caret (`PageController.insertRecording`), the scan's folder
+  removed.
+* **Close** (×, Escape, Back): at once without pages; with pages the bar asks "Throw away the 2
+  scanned pages?" — **Throw away** / **Keep scanning**.
+
+**Over the end of the process** (Android may end the app while the camera app is in front):
+everything a scan has lives in its folder of the cache (`scan/<id>`: the note in `page.txt`, the photo
+being cropped, `page-001.jpg` …), and what a photo is for travels with it — purposes `page:<note>`
+and `scan:<scan>:<note>`, the AI chat's being its drafts' paths (`platform::isEditorPhoto`; one camera,
+each taker given its own photos: `PhotoCamera::takePhotosWhere`). `WorkspaceCamera` (`Workspace.camera`)
+places each: a note's photo to the editor that asked (`photoTaken`), else — the editor gone, or a new
+process — at the end of its note (`storeAtEnd`: today's journal when the note is gone; the shell's
+toast "The photo from the camera was added to its note"); a scan's photo into its scan's folder — to
+the view that asked (`scanPhotoTaken`), else `scanWaiting`: AppShell opens the scan again with its
+pages (`ScanView.resumeScan`) and its PDF goes to the end of its note; a scan thrown away meanwhile:
+the photo goes. Tests: `tst_docscan`, `tst_docscan_pdf` (core), `tst_scansession`, `tst_capture`,
+`tst_shell_workspace_camera`, the playground's `scantest` (ctest `tst_editor_qml_scan`, `_touch`:
+"/skan" typed, the sample photo's corners, a corner dragged, Done, Save, a scan thrown away).
 
 ## Scrolling performance
 

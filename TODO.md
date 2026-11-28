@@ -313,8 +313,13 @@ done in the repository simply disappears from the list.
   steps of a computation still spins — Whisper now computes with fewer threads on a busy processor
   (docs/PERFORMANCE.md "Speech recognition on a busy processor"), a barrier that sleeps would need a
   change to ggml itself.
-* **Photo and scan from the camera** — `/Photo` on the phone, straightening and cropping a
-  document, scanning to PDF.
+* **Photo and scan from the camera: checks on a real phone** — `/Photo` and `/Scan document` are
+  done (docs/UI.md "Photo and scan") and tested with a camera played; to check on a real Android
+  phone: the camera app's photo for a note and a scan's pages, also when Android ends Brulion while
+  the camera is in front (the photo at the end of its note, the scan opened again with its pages),
+  dragging the corners with a finger (a magnifier under the finger if it hides the corner), how long
+  Done takes on a slower phone (it straightens on the GUI thread), and finding the page on real
+  photos (paper on a light desk, glare, a curved page of a book).
 * **On-device automation: checks on real devices** — brulion:// links, Tasker's intents, the Quick
   Settings tiles and the launcher's shortcuts are there (docs/UI.md "Automation", docs/ANDROID.md
   "Automation"; the emulator: `scripts/android-emulator-test.sh --automation`); to be checked by
