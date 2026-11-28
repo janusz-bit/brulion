@@ -140,6 +140,24 @@ private Q_SLOTS:
         QCOMPARE(got[1].kind, u"Text"_s);
         QCOMPARE(got[1].text, u"Zapytać o to"_s);
         QVERIFY(std::abs(got[1].area.left() - 0.5) < 1e-3 && std::abs(got[1].area.top() - 0.25) < 1e-3);
+        // The annotation under a point (the note's icon, the highlight's line), then changed and removed.
+        QVariantMap at = o.ws->pdfAnnotationAt(path, 1, 0.5 + 0.005, 0.25 + 0.005);
+        QCOMPARE(at.value(u"kind"_s).toString(), u"note"_s);
+        QCOMPARE(at.value(u"text"_s).toString(), u"Zapytać o to"_s);
+        const int note = at.value(u"index"_s).toInt();
+        at = o.ws->pdfAnnotationAt(path, 1, 0.3, 0.21);
+        QCOMPARE(at.value(u"kind"_s).toString(), u"highlight"_s);
+        QVERIFY(o.ws->pdfAnnotationAt(path, 1, 0.95, 0.95).isEmpty());
+        QCOMPARE(o.ws->setPdfAnnotationText(path, 1, note, u"Zapytać o termin"_s), QString());
+        QCOMPARE(o.ws->pdfAnnotationAt(path, 1, 0.505, 0.255).value(u"text"_s).toString(), u"Zapytać o termin"_s);
+        QCOMPARE(o.ws->removePdfAnnotation(path, 1, at.value(u"index"_s).toInt()), QString());
+        QVERIFY(o.ws->pdfAnnotationAt(path, 1, 0.3, 0.21).isEmpty());
+        QVERIFY(!o.ws->removePdfAnnotation(path, 1, 42).isEmpty());
+        {
+            QFile again(o.root + u"/"_s + path);
+            QVERIFY(again.open(QIODevice::ReadOnly));
+            QCOMPARE(brulion::pdfoutline::readAnnotations(again.readAll()).size(), 1);
+        }
         // What cannot be: said, nothing written.
         QVERIFY(!o.ws->annotatePdf(u"assets/sejf.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
         QVERIFY(!o.ws->annotatePdf(u"assets/strona.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
@@ -149,7 +167,7 @@ private Q_SLOTS:
         QVERIFY(!o.ws->annotatePdf(u"assets/brak.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
         f.close();
         QVERIFY(f.open(QIODevice::ReadOnly));
-        QCOMPARE(f.readAll(), after);
+        QCOMPARE(brulion::pdfoutline::readAnnotations(f.readAll()).size(), 1);
     }
 
     void namesAndVersions()

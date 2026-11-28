@@ -6223,7 +6223,12 @@ the wide window's side panel lists them), "Showing the first 20 000 pages." beyo
   the version before; refused for an encrypted PDF, said in a toast), the viewer reloading the file
   and drawing it as the PDF's own annotation; the right-click menu's **Add a note here…** asks for
   a text (`pdfNoteDialog`) and writes a note there (`Workspace.addPdfNote`, a `/Text` annotation
-  whose icon's top-left is the click); Ctrl+A selects the current page's text; Esc
+  whose icon's top-left is the click; **Note** beside Highlight puts one at the selection's first
+  line — a finger's way); right-clicking an annotation of the PDF (`Workspace.pdfAnnotationAt`, the
+  last drawn there) adds **Edit the note…** (a note's text) and **Remove the annotation**
+  (`setPdfAnnotationText`, `removePdfAnnotation` → `pdfoutline::changeAnnotations`, an
+  incremental update again); a finger's long press on an annotation, or on a page with no text to
+  select (a scan), opens that menu instead of selecting a word; Ctrl+A selects the current page's text; Esc
   clears the selection first. Each request runs on `PdfRenderPool` (priority Selection) and a newer
   one makes the older moot, so a fast drag never queues work.
 * **Contents** (the PDF's outline, read once it opens: `PdfReader::outline()` — poppler's own, and

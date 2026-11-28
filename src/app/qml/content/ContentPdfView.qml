@@ -54,6 +54,13 @@ Item {
     property int contextPage: 0
     /// Where the right click was on contextPage (fractions of it): a note's place.
     property point notePoint: Qt.point(0, 0)
+    /// The PDF's annotation there (Workspace.pdfAnnotationAt): its index (-1 none), kind and text.
+    property int annotationIndex: -1
+    property string annotationKind
+    property string annotationText
+    /// The note dialog edits annotationIndex's text instead of adding one.
+    property bool editingNote: false
+    property var _annotation: ({})
 
     readonly property alias model: pdf
     readonly property string fileName: {
@@ -1197,11 +1204,7 @@ Item {
                         return
                     root.forceActiveFocus()
                     if (mouse.button === Qt.RightButton) {
-                        root.contextPage = pdf.pageAt(mouse.x, mouse.y)
-                        if (root.contextPage > 0 && root.pagePoint(mouse.x, mouse.y, root.contextPage))
-                            root.notePoint = root._hitAt
-                        root._at = flick.mapFromItem(pagesMouse, mouse.x, mouse.y)
-                        selectionMenu.popup(flick, root._at.x, root._at.y)
+                        root.openPageMenu(mouse.x, mouse.y)
                         return
                     }
                     if (pdf.selectionAvailable)
@@ -1246,8 +1249,13 @@ Item {
                 }
                 onTapped: if (root.hasSelection) pdf.clearSelection()
                 onLongPressed: {
-                    const p = touchTap.point.position
-                    if (pdf.selectionAvailable && root.ready && root.beginSelection(p.x, p.y)) {
+                    const px = touchTap.point.position.x
+                    const py = touchTap.point.position.y
+                    // An annotation under the finger, or a page without text to select (a scan):
+                    // the page's menu — the annotation's edit and removal, a note here.
+                    if (root.ready && (root.annotationUnder(px, py) || !pdf.selectionAvailable || pdf.textless)) {
+                        root.openPageMenu(px, py)
+                    } else if (pdf.selectionAvailable && root.ready && root.beginSelection(px, py)) {
                         root.touchSelecting = true
                         pdf.selectWord(root.selectPage, root.selectFrom)
                     }
@@ -1291,6 +1299,7 @@ Item {
             }
             BButton {
                 // …and "Highlight" beside it.
+                id: highlightButton
                 objectName: "pdfHighlightButton"
                 visible: copyButton.visible
                 z: 3
@@ -1301,6 +1310,19 @@ Item {
                 iconName: "highlighter"
                 text: qsTr("Highlight")
                 onClicked: root.highlightSelection()
+            }
+            BButton {
+                // …and "Note" after it: a note of one's own at the selection.
+                objectName: "pdfNoteButton"
+                visible: copyButton.visible
+                z: 3
+                x: copyButton.x + copyButton.width + Theme.space2 + highlightButton.width + Theme.space2
+                y: copyButton.y
+                size: "small"
+                variant: "secondary"
+                iconName: "message-square"
+                text: qsTr("Note")
+                onClicked: root.noteAtSelection()
             }
         }
 
@@ -1347,7 +1369,21 @@ Item {
             text: qsTr("Add a note here…")
             iconName: "message-square"
             enabled: root.ready && root.contextPage > 0
-            onTriggered: noteDialog.open()
+            onTriggered: root.openNote(false)
+        }
+        BMenuItem {
+            objectName: "pdfMenuEditNote"
+            visible: root.annotationIndex >= 0 && root.annotationKind === "note"
+            text: qsTr("Edit the note…")
+            iconName: "pencil"
+            onTriggered: root.openNote(true)
+        }
+        BMenuItem {
+            objectName: "pdfMenuRemoveAnnotation"
+            visible: root.annotationIndex >= 0
+            text: qsTr("Remove the annotation")
+            iconName: "trash-2"
+            onTriggered: root.removeAnnotation()
         }
         BMenuItem {
             objectName: "pdfMenuHighlight"
@@ -1566,6 +1602,57 @@ Item {
 
     // ---- A note of one's own, written into the PDF (Workspace.annotatePdf) -----------------------
 
+    /// The menu at (x, y) of the pages: the page and the place there, the annotation under it.
+    function openPageMenu(x: real, y: real): void {
+        root.contextPage = pdf.pageAt(x, y)
+        root.annotationIndex = -1
+        if (root.contextPage > 0 && root.pagePoint(x, y, root.contextPage)) {
+            root.notePoint = root._hitAt
+            root.readAnnotationAt(root.contextPage, root._hitAt.x, root._hitAt.y)
+        }
+        root._at = flick.mapFromItem(pagesMouse, x, y)
+        selectionMenu.popup(flick, root._at.x, root._at.y)
+    }
+    /// Is there an annotation of the PDF at (x, y) of the pages?
+    function annotationUnder(x: real, y: real): bool {
+        const page = pdf.pageAt(x, y)
+        if (page <= 0 || !root.pagePoint(x, y, page))
+            return false
+        root.readAnnotationAt(page, root._hitAt.x, root._hitAt.y)
+        return root.annotationIndex >= 0
+    }
+    /// A note at the selection's first line (a finger's way to place one where it read).
+    function noteAtSelection(): void {
+        root.contextPage = pdf.selectionPage
+        root.notePoint = Qt.point(pdf.selectionAnchor.x, pdf.selectionAnchor.y)
+        root.openNote(false)
+    }
+    function readAnnotationAt(page: int, x: real, y: real): void {
+        root._annotation = Workspace.pdfAnnotationAt(root.path, page, x, y)
+        root.annotationIndex = AppController.routeInt(root._annotation, "index", -1)
+        root.annotationKind = AppController.routeText(root._annotation, "kind")
+        root.annotationText = AppController.routeText(root._annotation, "text")
+    }
+    function told(problem: string, done: string): void {
+        AppController.toast(problem !== "" ? problem : done, problem !== "" ? "error" : "success")
+    }
+    function openNote(editing: bool): void {
+        root.editingNote = editing
+        noteField.text = editing ? root.annotationText : ""
+        noteDialog.open()
+    }
+    function saveNote(text: string): void {
+        if (root.editingNote)
+            root.told(Workspace.setPdfAnnotationText(root.path, root.contextPage, root.annotationIndex, text),
+                      qsTr("Note changed"))
+        else
+            root.addNote(text)
+    }
+    function removeAnnotation(): void {
+        root.told(Workspace.removePdfAnnotation(root.path, root.contextPage, root.annotationIndex),
+                  qsTr("Annotation removed from the PDF"))
+    }
+
     function addNote(text: string): void {
         const problem = Workspace.addPdfNote(root.path, root.contextPage, root.notePoint.x, root.notePoint.y, text)
         AppController.toast(problem !== "" ? problem : qsTr("Note added to the PDF"), problem !== "" ? "error" : "success")
@@ -1575,14 +1662,14 @@ Item {
         id: noteDialog
         objectName: "pdfNoteDialog"
         parent: T.Overlay.overlay
-        title: qsTr("Note in the PDF")
+        title: root.editingNote ? qsTr("Edit the note") : qsTr("Note in the PDF")
         subtitle: qsTr("Saved in the PDF itself: other PDF apps show it too.")
-        acceptText: qsTr("Add")
+        acceptText: root.editingNote ? qsTr("Save") : qsTr("Add")
         preferredWidth: 420
         initialFocusItem: noteField
         acceptEnabled: Js.trim(noteField.text) !== ""
         onAccepted: {
-            root.addNote(Js.trim(noteField.text))
+            root.saveNote(Js.trim(noteField.text))
             noteField.text = ""
         }
         onClosed: root.forceActiveFocus()

@@ -503,4 +503,46 @@ QString Workspace::addPdfNote(const QString &path, int page, qreal x, qreal y, c
                        text);
 }
 
+QVariantMap Workspace::pdfAnnotationAt(const QString &path, int page, qreal x, qreal y) const
+{
+    if (!m_vault)
+        return {};
+    bool ok = false;
+    const QByteArray pdf = m_vault->readBinary(paths::normalize(path), &ok);
+    QVariantMap found;
+    for (const pdfoutline::Annotation &a : ok ? pdfoutline::readAnnotations(pdf) : QList<pdfoutline::Annotation>()) {
+        if (a.page != page || a.kind == u"Link" || !a.area.adjusted(-0.005, -0.005, 0.005, 0.005).contains(QPointF(x, y)))
+            continue;
+        const QString kind = a.kind == u"Text" ? u"note"_s : a.kind.toLower();
+        found = {{u"index"_s, a.index}, {u"kind"_s, kind}, {u"text"_s, a.text}};
+    }
+    return found;
+}
+
+/// `changes` made to the PDF at `path` (pdfoutline::changeAnnotations), "" or why in words.
+QString Workspace::changePdfAnnotations(const QString &path, const QList<pdfoutline::AnnotationChange> &changes)
+{
+    bool ok = false;
+    const QByteArray pdf = m_vault ? m_vault->readBinary(paths::normalize(path), &ok) : QByteArray();
+    if (!ok)
+        return tr("The PDF could not be read.");
+    QString why;
+    const std::optional<QByteArray> written = pdfoutline::changeAnnotations(pdf, changes, &why);
+    if (!written)
+        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
+               : why == u"annotation" || why == u"page" ? tr("The PDF has no such annotation.")
+                                                        : tr("This PDF cannot be annotated.");
+    return writeAttachment(path, *written) ? QString() : tr("The PDF could not be saved.");
+}
+
+QString Workspace::removePdfAnnotation(const QString &path, int page, int index)
+{
+    return changePdfAnnotations(path, {{pdfoutline::AnnotationChange::Kind::Remove, page, index, {}}});
+}
+
+QString Workspace::setPdfAnnotationText(const QString &path, int page, int index, const QString &text)
+{
+    return changePdfAnnotations(path, {{pdfoutline::AnnotationChange::Kind::SetText, page, index, text}});
+}
+
 } // namespace brulion::shell

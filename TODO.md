@@ -214,10 +214,9 @@ done in the repository simply disappears from the list.
   * the PDF table of contents of the builds with Qt PDF (Windows, AppImage), now read by core
     `pdfoutline` from the file: checked by its tests and on CI's Qt PDF builds, not yet by hand
     with real PDFs there (an encrypted PDF has none);
-  * annotations of one's own: **Highlight** and **Add a note here…** write them into the PDF
-    (`Workspace.annotatePdf`); missing: removing or editing one, a note placed with a finger (the
-    menu is a right click's), and checks by hand in other PDF apps (Acrobat, Okular, pdf.js) —
-    checked with qpdf and Brulion's reader only.
+  * annotations of one's own (highlight, note, edit a note, remove; a finger's long press and
+    **Note** at a selection): checked with qpdf and Brulion's reader and the offscreen tests only —
+    by hand in other PDF apps (Acrobat, Okular, pdf.js) and with a finger on a real phone.
 * **Spell checking — check on devices and further ideas.** Underlining errors in the edited
   block, in source mode and in the rendered blocks, suggestions, the user dictionary and "Ignore"
   (docs/UI.md "Spell checking") are checked automatically on a computer (Hunspell, tests and the

@@ -95,6 +95,10 @@ namespace brulion::pdfview {
 class PdfThumbnails;
 } // namespace brulion::pdfview
 
+namespace brulion::pdfoutline {
+struct AnnotationChange;
+} // namespace brulion::pdfoutline
+
 namespace brulion::shell {
 
 /// Write `content` to `path` so that the text it replaces is kept in the vault's version history
@@ -451,6 +455,13 @@ public:
     /// "" when written, else why in words (nothing written).
     Q_INVOKABLE QString annotatePdf(const QString &path, int page, const QVariantList &areas, const QString &kind,
                                     const QString &text);
+    /// The PDF's annotation at (x, y) of page `page` (fractions of it; the last drawn wins): {index,
+    /// kind: "highlight" | "note" | the PDF's /Subtype in lower case, text}; {} none.
+    Q_INVOKABLE QVariantMap pdfAnnotationAt(const QString &path, int page, qreal x, qreal y) const;
+    /// Annotation `index` of page `page` (pdfAnnotationAt's) removed from the PDF, or its text set;
+    /// "" when written, else why in words.
+    Q_INVOKABLE QString removePdfAnnotation(const QString &path, int page, int index);
+    Q_INVOKABLE QString setPdfAnnotationText(const QString &path, int page, int index, const QString &text);
     /// A note at (x, y) of page `page` (fractions of it): annotatePdf's "note".
     Q_INVOKABLE QString addPdfNote(const QString &path, int page, qreal x, qreal y, const QString &text);
     /// The file is a PDF by its name (paths::isPdfPath): PageView opens it in the PDF viewer.
@@ -880,6 +891,8 @@ Q_SIGNALS:
     void moveImpactReady(const QString &path, const QString &targetFolder, const QVariantMap &impact);
 
 private:
+    /// `changes` of the PDF at `path`'s annotations written (workspacepdf.cpp): "" or why in words.
+    QString changePdfAnnotations(const QString &path, const QList<pdfoutline::AnnotationChange> &changes);
     /// CodeProjects' branch namer: the AI of Settings → Extensions → AI asked for a new worktree's
     /// branch name from the thread's first `message` (codeai::branchName) — done(its answer), or
     /// done("") at once when it is not set up; what stops the question.
