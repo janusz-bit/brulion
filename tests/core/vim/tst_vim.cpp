@@ -273,6 +273,12 @@ void TestVim::keys_data()
     QTest::newRow("Ctrl+V 2jJ") << u"|a\nb\nc\nd"_s << u"<C-v>2jJ"_s << u"a b| c\nd"_s;
     QTest::newRow("Ctrl+V I a line break") << u"|ab\ncd"_s << u"<C-v>jIx<CR>y<Esc>"_s << u"x\n|yab\ncd"_s;
     QTest::newRow("Ctrl+V y p u") << u"|ab\ncd"_s << u"<C-v>jy$pu"_s << u"a|b\ncd"_s;
+    QTest::newRow("Ctrl+V I .") << u"|ab\ncd\nef\ngh"_s << u"<C-v>jIx<Esc>2j."_s << u"xab\nxcd\n|xef\nxgh"_s;
+    QTest::newRow("Ctrl+V A .") << u"|ab\ncd\nef\ngh"_s << u"<C-v>jAy<Esc>2j."_s << u"ayb\ncyd\n|eyf\ngyh"_s;
+    QTest::newRow("Ctrl+V c .") << u"|abc\ndef\nghi\njkl"_s << u"<C-v>jlcz<Esc>2j0."_s << u"zc\nzf\n|zi\nzl"_s;
+    QTest::newRow("Ctrl+V . from a short line")
+            << u"|abcd\nabcd\nab\nabcd"_s << u"<C-v>jdlljj."_s << u"bcd\nbcd\n|a\nacd"_s;
+    QTest::newRow("Ctrl+V $A .") << u"|ab\ncd\nef\ngh"_s << u"<C-v>j$A!<Esc>2j."_s << u"ab!\ncd!\n|ef!\ngh!"_s;
     QTest::newRow("Ctrl+V >") << u"|abc\ndef\nghi"_s << u"<C-v>j>"_s << u"|\tabc\n\tdef\nghi"_s;
     QTest::newRow("Ctrl+V p is not there") << u"|ab\ncd"_s << u"yl<C-v>jp<Esc>"_s << u"ab\n|cd"_s;
     // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).

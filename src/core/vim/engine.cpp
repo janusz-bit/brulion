@@ -1445,8 +1445,10 @@ Position Engine::repeatedSelectionEnd(const Shared::Change &ch, Position cur)
     if (ch.visualBlock) {
         // As wide and as high a block from the caret.
         m_wantEnd = ch.visualColumnSpan < 0;
-        return Position{line,
-                        columnOfVirtual(line, virtualColumn(cur.line, cur.column) + std::max(0, ch.visualColumnSpan))};
+        const Position end{
+                line, columnOfVirtual(line, virtualColumn(cur.line, cur.column) + std::max(0, ch.visualColumnSpan))};
+        m_want = end.column; // (not an earlier wanted column: the block is as wide as it was)
+        return end;
     }
     if (ch.visualLines)
         return Position{line, 0};

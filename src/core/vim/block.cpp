@@ -167,14 +167,19 @@ void Engine::recordBlockChange(const Command &cmd, const Block &block, const QSt
 {
     if (k == u"y" || k == u"Y" || m_repeating)
         return;
-    Shared::Change &ch = m_shared->lastChange;
-    ch = Shared::Change{};
+    m_shared->lastChange = blockChange(cmd, block);
+}
+
+Shared::Change Engine::blockChange(const Command &cmd, const Block &block) const
+{
+    Shared::Change ch;
     ch.keys = cmd.all;
     ch.count = cmd.count;
     ch.reg = cmd.reg;
     ch.visual = ch.visualBlock = true;
     ch.visualLineSpan = block.bottom - block.top;
     ch.visualColumnSpan = block.toEnd ? -1 : block.right - block.left;
+    return ch;
 }
 
 bool Engine::blockRemove(const Block &block, const Command &cmd, const QString &)
@@ -192,6 +197,11 @@ bool Engine::blockYank(const Block &block, const Command &cmd, const QString &)
 bool Engine::blockInsert(const Block &block, const Command &cmd, const QString &k)
 {
     insertIntoBlock(block, k, cmd.count);
+    if (!m_repeating) {
+        // Recorded at Esc with what was typed (finishInsert), so that `.` types it again.
+        m_visualChange = blockChange(cmd, block);
+        m_visualChangePending = true;
+    }
     return false;
 }
 

@@ -434,6 +434,8 @@ private:
     bool executeBlock(const Command &cmd);
     void blockOtherCorner();
     void recordBlockChange(const Command &cmd, const Block &block, const QString &keys);
+    /// What `.` needs of a block's command: its keys and the block's size.
+    Shared::Change blockChange(const Command &cmd, const Block &block) const;
     // The commands over a block (`keys`: d, y, c, I, r, ~, J, >…): true when the caret then goes
     // to the block's start and `.` repeats them.
     bool blockRemove(const Block &block, const Command &cmd, const QString &keys);
