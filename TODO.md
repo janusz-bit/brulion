@@ -467,7 +467,8 @@ Details in docs/PERFORMANCE.md, "Next steps":
   the cost — a sorted index of them changed nothing —, resolving them twice is: a link of a journal
   resolves to nothing when it comes and again when its page does; resolving the links of a
   loader's batch once at its end would do it once), the browser's first load without a ready index (11–16 % longer
-  than before wave 5) and measuring indexing on a Raspberry Pi and a phone (L1c; the Journal and
+  than before wave 5; 2026-11-28 on the desktop: "index ready" 2.6–2.7 s for 1 000 notes, the
+  Journal's change no part of it — docs/PERFORMANCE.md "L1c, first part") and measuring indexing on a Raspberry Pi and a phone (L1c; the Journal and
   the vault's bookkeeping left the loading on 2026-11-28, docs/PERFORMANCE.md "L1c, first part");
 * measuring the refresh of lists after saving (tasks, calendar, reminders, queries) on a Raspberry
   Pi (before the change 0.95 s, target < 0.2 s) and lowering its baseline row in

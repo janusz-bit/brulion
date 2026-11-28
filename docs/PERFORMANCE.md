@@ -2951,6 +2951,14 @@ Journal's delegates 9 %; `JournalListModel::refresh` 4.2 %; `Vault::adoptRead` 6
   `bench_vault adoptReads` (10 000 notes adopted, one P-core, `-perfcounter instructions:u`, three
   runs each, alternated): **2.01 → 1.24 × 10⁸** instructions (−39 %).
 
+**In the browser** (the same day, MinSizeRel, `wasm-bench.mjs --visits repeat` with the 1 000-note
+vault in IndexedDB and no index cache, headless Chromium with SwiftShader, three rounds of five
+alternated; load 2–20 while they ran, the first attempt at load up to 94 thrown away): "index
+ready" 2.59 s before the Journal's change and 2.71 s after (medians of 15), draws 1 292 and
+1 386, main-thread work 2.45 and 2.46 s — the same within the noise. The Journal's day list was no
+part of the browser's cold load (its refreshes there are throttled to four a second, L1b, and its
+days arrive first); what is left of the wave 5 regression there is not in it.
+
 Left for L1c: the relinks (a source's links walked once per arriving key: batching a loader step's
 keys walks each source once), timing it all in a quiet window, the Pi and the browser. (A profile of
 the app on main after 2026-11-28's Code mode commits no longer fits the `vault_open` → `ready`
