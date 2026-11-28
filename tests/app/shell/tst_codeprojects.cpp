@@ -492,11 +492,6 @@ private Q_SLOTS:
         QCOMPARE(scripts.at(2).toMap().value(u"name"_s).toString(), u"Setup"_s);
         // (Only the device's are kept: never the file's.)
         QVERIFY(kept.contains("npm run dev") && !kept.contains("npm ci"));
-#ifdef Q_OS_WIN
-        // TODO.md: t3.json read again when it changes is not verified on Windows (CI's runner saw no
-        // change of it through QFileSystemWatcher).
-        QSKIP("t3.json read again when it changes: not verified on Windows");
-#endif
         // The file changes: read again by itself.
         QSignalSpy changed(&projects, &CodeProjects::changed);
         QVERIFY(writeFile(folder + u"/t3.json"_s, R"({"scripts":[{"name":"Lint","command":"eslint .","icon":"lint"}]})"));
@@ -519,6 +514,25 @@ private Q_SLOTS:
         QFile f(folder + u"/t3.json"_s);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(f.readAll(), QByteArray(R"({"scripts":[{"name":"Nowy","command":"echo"}]})"));
+    }
+
+    // Without the folder watcher's events (Windows' runners saw none): t3.json read again by
+    // comparing its size and time every ConfigPollMs — changed, gone, made again.
+    void configPolled()
+    {
+        const QString folder = fresh(u"bez obserwatora"_s);
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(writeFile(folder + u"/t3.json"_s, R"({"scripts":[{"name":"Dev","command":"x"}]})"));
+        CodeProjects projects;
+        projects.setFileWatching(false);
+        const QString id = projects.add(folder);
+        QCOMPARE(projects.scripts(id).size(), 1);
+        QVERIFY(writeFile(folder + u"/t3.json"_s, R"({"scripts":[{"name":"Dev","command":"x"},{"name":"Testy","command":"y"}]})"));
+        QTRY_COMPARE_WITH_TIMEOUT(projects.scripts(id).size(), 2, CodeProjects::ConfigPollMs * 5);
+        QVERIFY(QFile::remove(folder + u"/t3.json"_s));
+        QTRY_COMPARE_WITH_TIMEOUT(projects.scripts(id).size(), 0, CodeProjects::ConfigPollMs * 5);
+        QVERIFY(writeFile(folder + u"/t3.json"_s, R"({"scripts":[{"name":"Nowy","command":"z"}]})"));
+        QTRY_COMPARE_WITH_TIMEOUT(projects.scripts(id).size(), 1, CodeProjects::ConfigPollMs * 5);
     }
 
     void mergeIds()

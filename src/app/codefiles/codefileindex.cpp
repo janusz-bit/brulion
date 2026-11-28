@@ -123,6 +123,8 @@ FileIndexCache::FileIndexCache(QObject *parent) : QObject(parent), m_git(new git
     stopFlag()->store(false);
     m_watchTimer.setSingleShot(true);
     m_watchTimer.setInterval(WatchDelayMs);
+    m_pollTimer.setInterval(PollMs);
+    connect(&m_pollTimer, &QTimer::timeout, this, &FileIndexCache::poll);
     connect(&m_watchTimer, &QTimer::timeout, this, [this] {
         for (const QString &folder : std::exchange(m_changed, {}))
             if (m_slots.contains(folder))
@@ -130,25 +132,60 @@ FileIndexCache::FileIndexCache(QObject *parent) : QObject(parent), m_git(new git
     });
 }
 
+qint64 FileIndexCache::stampOf(const QString &dir)
+{
+    const QFileInfo info(dir);
+    return info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1;
+}
+
+void FileIndexCache::setPolling(bool on)
+{
+    if (on == m_polling)
+        return;
+    m_polling = on;
+    for (auto it = m_slots.begin(); it != m_slots.end(); ++it) {
+        forget(*it);
+        watch(it.key(), *it);
+    }
+}
+
+void FileIndexCache::poll()
+{
+    QStringList changed;
+    for (auto it = m_slots.begin(); it != m_slots.end(); ++it) {
+        for (auto d = it->stamps.cbegin(); d != it->stamps.cend(); ++d) {
+            if (stampOf(d.key()) != d.value()) {
+                changed << it.key();
+                break;
+            }
+        }
+    }
+    for (const QString &folder : std::as_const(changed))
+        changedOnDisk(folder);
+}
+
 void FileIndexCache::watch(const QString &folder, Slot &slot)
 {
-#ifdef Q_OS_WIN
-    // (A watched folder cannot be deleted there while its change handle is open: a worktree removed,
-    // a folder deleted by the agent would fail. The 15 s refresh and each turn's end follow the disk.)
-    Q_UNUSED(folder);
-    Q_UNUSED(slot);
-#else
     QStringList wanted{QDir::cleanPath(folder)};
     if (slot.index)
         for (const QString &sub : slot.index->folders(MaxWatched - 1))
             wanted << QDir::cleanPath(folder + u'/' + sub);
+    // (Windows: a watched folder cannot be deleted there while its change handle is open — a worktree
+    // removed, a folder deleted by the agent would fail —: its folders' times compared instead.)
+    if (m_polling) {
+        slot.stamps.clear();
+        for (const QString &dir : std::as_const(wanted))
+            slot.stamps.insert(dir, stampOf(dir));
+        if (!m_pollTimer.isActive())
+            m_pollTimer.start();
+        return;
+    }
     if (!slot.watcher) {
         slot.watcher = new QFileSystemWatcher(this);
         connect(slot.watcher, &QFileSystemWatcher::directoryChanged, this,
                 [this, folder](const QString &) { changedOnDisk(folder); });
     }
     watchOnly(slot.watcher, wanted);
-#endif
 }
 
 void FileIndexCache::watchOnly(QFileSystemWatcher *watcher, const QStringList &wanted)
@@ -178,12 +215,15 @@ void FileIndexCache::changedOnDisk(const QString &folder)
 void FileIndexCache::forget(Slot &slot)
 {
     delete std::exchange(slot.watcher, nullptr);
+    slot.stamps.clear();
 }
 
 int FileIndexCache::watchedCount(const QString &folder) const
 {
     const auto it = m_slots.constFind(cleanFolder(folder));
-    return it != m_slots.cend() && it->watcher ? int(it->watcher->directories().size()) : 0;
+    if (it == m_slots.cend())
+        return 0;
+    return m_polling ? int(it->stamps.size()) : it->watcher ? int(it->watcher->directories().size()) : 0;
 }
 
 FileIndexCache::~FileIndexCache()

@@ -10,15 +10,13 @@ done in the repository simply disappears from the list.
   the terminal and the project's files — picker, viewer, search, @-mentions — are there
   (docs/CODE.md; tried with a real Claude Code and Codex: tst_shell_agents realAgentThread; its tests
   run on Windows too: the ConPTY terminal, git, gh). Missing: Code mode tried by hand on Windows and on
-  macOS at all; t3.json read again when it changes, on Windows (CI's runner saw no change of it:
-  tst_shell_codeprojects configInProject skips it there); a terminal on Windows before 10 1809;
+  macOS at all; a terminal on Windows before 10 1809;
   for a thread of another computer's project (continued from
   the phone through `acp serve --projects`): the terminal from the phone, a thread the app of the second of two computers with a project of
   the same id started there (its page names the id it has there, which is the first computer's here); T3 Code's in-app browser for `previewUrl` (the
-  system's opens it),
+  system's opens it: it needs a web engine, docs/CODE.md "Not done"),
   multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
-  yet: docs/CODE.md "Not done"); in the file
-  viewer (docs/CODE-FILES.md): the index following the disk on Windows (Linux and macOS watch the folders).
+  yet: docs/CODE.md "Not done").
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,
   Claude, any OpenAI-compatible API, a server of one's own, or a model on the device itself) and

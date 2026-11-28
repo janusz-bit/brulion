@@ -105,7 +105,8 @@ A project's `t3.json` at its root (T3 Code's project file: `$schema`, `iconPath`
 `defaultThreadEnvMode`, `worktreeSubmodules`, `worktreeSparsePatternsPath`, `scripts` — the fields
 Brulion does not use, `ignoreRepositories` and `worktreeLayout`, are ignored) is read when the project is added or
 loaded and again when it changes (a `QFileSystemWatcher` on the project's folder and the file,
-debounced), **never written**. `parseConfig()` is pure and strict: at most 256 KB, a JSON object;
+debounced — and every `ConfigPollMs`, 2 s, its size and time compared with what was read, for the
+systems whose watcher misses it: Windows' runners saw no event of it), **never written**. `parseConfig()` is pure and strict: at most 256 KB, a JSON object;
 `scripts` a list of objects with a non-empty `name` and `command` as text (a name cleaned of control
 and format characters, at most 60 characters; a command at most 4000), `icon` one of `play` (the
 default), `test`, `lint`, `configure`, `build`, `debug`, `runOnWorktreeCreate`, `async`, `stopOnSettle`,

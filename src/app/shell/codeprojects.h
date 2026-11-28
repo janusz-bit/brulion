@@ -192,6 +192,10 @@ public:
     /// Where scratch threads' folders go (default ~/.brulion/scratch).
     QString scratchRoot() const;
     void setScratchRoot(const QString &root) { m_scratchRoot = root; }
+    /// How often the t3.json files are compared with what was read (besides the folder watcher).
+    static constexpr int ConfigPollMs = 2000;
+    /// Tests: no file system watcher — only the comparison every ConfigPollMs.
+    void setFileWatching(bool on) { m_fileWatching = on; }
     /// The largest t3.json read.
     static constexpr qsizetype MaxConfigBytes = 256 * 1024;
 
@@ -534,6 +538,14 @@ private:
     int m_namerTimeoutMs = BranchNameTimeoutMs;
     QFileSystemWatcher *m_watcher = nullptr;
     QTimer m_configTimer;
+    /// Every ConfigPollMs the t3.json files' size and time compared with the last seen (m_configSeen):
+    /// the watcher's events do not come on every system (Windows' runners saw none).
+    QTimer m_configPoll;
+    QHash<QString, QString> m_configSeen;
+    bool m_fileWatching = true;
+    void pollConfigs();
+    /// A t3.json's size and time ("" none).
+    static QString configStamp(const QString &folder);
     QStringList m_configDue;
     /// dropOnThread()'s files not taken yet, by thread: {pictures, text}.
     QHash<QString, std::pair<QList<QUrl>, QString>> m_drops;

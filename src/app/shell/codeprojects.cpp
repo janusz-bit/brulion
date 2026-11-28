@@ -101,6 +101,8 @@ CodeProjects::CodeProjects(QObject *parent) : QObject(parent)
         if (any)
             Q_EMIT changed();
     });
+    m_configPoll.setInterval(ConfigPollMs);
+    connect(&m_configPoll, &QTimer::timeout, this, &CodeProjects::pollConfigs);
     // (git reports progress many times a second: the list follows a few times a second.)
     m_cloneTimer.setSingleShot(true);
     m_cloneTimer.setInterval(250);

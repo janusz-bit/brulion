@@ -48,9 +48,11 @@ written), every 15 s while the picker is open (`CodeFileIndex.live`), Reload —
 disk changes: a `QFileSystemWatcher` on the folder and its indexed folders (`FileIndex::folders()`,
 shallow first, at most `MaxWatched` = 2 000 — the system's inotify watches are shared) builds it again
 `WatchDelayMs` (400 ms, coalesced) after a file is made, deleted or renamed in one of them; the
-watched set follows each build (a new folder watched, a deleted one dropped). Not on Windows, where a
+watched set follows each build (a new folder watched, a deleted one dropped). On Windows, where a
 watched folder cannot be deleted while its change handle is open (a worktree removed, a folder the
-agent deletes): there the refreshes above follow the disk. `CodeFileIndex` (QML)
+agent deletes), the same folders' modification times are compared every `PollMs` (1 s; `polling()`,
+`setPolling()` for tests) instead — a file made, deleted or renamed changes its folder's time — and a
+changed one builds the index again the same way. `CodeFileIndex` (QML)
 is one view of a folder's index: `query`, `kinds` ("all", "files", "folders"), `limit`, `recent`
 (paths listed first while nothing is typed), `active` (false: nothing computed — a thread's
 composer while no "@" is being written); its `rows` carry `path`, `name`, `folder`, `isFolder`,
@@ -303,5 +305,3 @@ pages of the notebook.)
 * Zoom, search and links in a PDF (the notebook's viewer has them), the files of an
   archive opened (the listing only), archives other than ZIP;
   an editor with the viewer's colours (the edit is plain text).
-* The index following the disk on Windows (only the refreshes there: a watched folder cannot be
-  deleted).

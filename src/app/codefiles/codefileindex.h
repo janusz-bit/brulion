@@ -13,8 +13,8 @@
 // a `live` view refreshes every 15 s; the Code view refreshes at each turn's end. At most 8
 // folders are kept (the least recently asked for goes). Each index follows the disk by itself: a
 // QFileSystemWatcher on the folder and its indexed folders (shallow first, at most MaxWatched)
-// builds it again WatchDelayMs after a file is made, deleted or renamed in one of them (not on
-// Windows: a watched folder cannot be deleted there).
+// builds it again WatchDelayMs after a file is made, deleted or renamed in one of them (on Windows,
+// where a watched folder cannot be deleted, their times are compared every PollMs instead).
 //
 // Queries: over up to 20 000 entries at once, on the GUI thread (well under a millisecond a
 // thousand entries); bigger indexes on a pool thread, the newest query's result kept (rows change
@@ -64,6 +64,11 @@ public:
     static constexpr int WatchDelayMs = 400;
     /// How many folders of `folder`'s index are watched (tests).
     int watchedCount(const QString &folder) const;
+    /// The folders' times compared every PollMs instead of a watcher — on Windows, where a watched
+    /// folder cannot be deleted (a worktree removed, a folder the agent deletes); tests elsewhere.
+    bool polling() const { return m_polling; }
+    void setPolling(bool on);
+    static constexpr int PollMs = 1000;
     /// git's output read at most (64 MiB).
     static constexpr qsizetype MaxGitOutput = 64 * 1024 * 1024;
     /// Tests: git as this program ("" none: every folder is walked).
@@ -83,7 +88,12 @@ private:
         int generation = 0;
         /// Its folders watched (owned by the cache; null until the first build).
         QFileSystemWatcher *watcher = nullptr;
+        /// Polling instead (polling()): its folders' modification times as last seen.
+        QHash<QString, qint64> stamps;
     };
+    /// The folders' times compared with what was seen (polling()): a changed one, its index again.
+    void poll();
+    static qint64 stampOf(const QString &dir);
     /// `folder`'s watcher set to the index's folders.
     void watch(const QString &folder, Slot &slot);
     void changedOnDisk(const QString &folder);
@@ -100,6 +110,12 @@ private:
     /// Folders changed on disk, built again when m_watchTimer fires.
     QStringList m_changed;
     QTimer m_watchTimer;
+    QTimer m_pollTimer;
+#ifdef Q_OS_WIN
+    bool m_polling = true;
+#else
+    bool m_polling = false;
+#endif
 };
 
 class CodeFileIndex : public QObject {

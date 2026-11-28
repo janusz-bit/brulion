@@ -75,11 +75,24 @@ private Q_SLOTS:
 
     // The index follows the disk: a file made in a subfolder, a folder deleted — found without a
     // refresh, a moment later (the folders are watched).
+    // (Watched, or — Windows' way — its folders' times compared every PollMs.)
+    void indexFollowsTheDisk_data()
+    {
+        QTest::addColumn<bool>("polling");
+#ifndef Q_OS_WIN
+        QTest::newRow("watched") << false;
+#endif
+        QTest::newRow("polled") << true;
+    }
     void indexFollowsTheDisk()
     {
-#ifdef Q_OS_WIN
-        QSKIP("no folders are watched on Windows (a watched folder cannot be deleted there)");
+        QFETCH(bool, polling);
+        FileIndexCache::instance()->setPolling(polling);
+        auto unpoll = qScopeGuard([] {
+#ifndef Q_OS_WIN
+            FileIndexCache::instance()->setPolling(false);
 #endif
+        });
         QTemporaryDir dir;
         QVERIFY(writeFile(dir.filePath(u"src/main.cpp"_s), "int main() {}\n"));
         QVERIFY(writeFile(dir.filePath(u"docs/a.md"_s), "a\n"));

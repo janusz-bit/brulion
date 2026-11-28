@@ -230,6 +230,7 @@ void CodeProjects::readConfig(const QString &id)
         m_configs.remove(id);
         return;
     }
+    m_configSeen.insert(id, configStamp(folder));
     QFile file(QDir(folder).filePath(u"t3.json"_s));
     if (!QFileInfo(file.fileName()).isFile() || !file.open(QIODevice::ReadOnly)) {
         m_configs.insert(id, Config{});
@@ -247,8 +248,35 @@ void CodeProjects::reloadConfig(const QString &id)
         Q_EMIT changed();
 }
 
+QString CodeProjects::configStamp(const QString &folder)
+{
+    const QFileInfo file(QDir(folder).filePath(u"t3.json"_s));
+    return file.isFile() ? QString::number(file.size()) + u':' + QString::number(file.lastModified().toMSecsSinceEpoch())
+                         : QString();
+}
+
+void CodeProjects::pollConfigs()
+{
+    for (const Project &p : std::as_const(m_projects)) {
+        const QString stamp = configStamp(p.path);
+        const auto seen = m_configSeen.constFind(p.id);
+        if (seen != m_configSeen.cend() && *seen != stamp && !m_configDue.contains(p.id)) {
+            m_configDue << p.id;
+            m_configTimer.start();
+        }
+        m_configSeen.insert(p.id, stamp);
+    }
+}
+
 void CodeProjects::watchConfigs()
 {
+    // (Compared every ConfigPollMs too: what the watcher misses.)
+    if (m_projects.isEmpty())
+        m_configPoll.stop();
+    else if (!m_configPoll.isActive())
+        m_configPoll.start();
+    if (!m_fileWatching)
+        return;
     // The projects' folders (a t3.json made or deleted) and their t3.json files (one changed).
     QStringList wanted;
     for (const Project &p : std::as_const(m_projects)) {
