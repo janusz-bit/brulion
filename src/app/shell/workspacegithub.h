@@ -102,6 +102,10 @@ class WorkspaceGitHub : public QObject {
     Q_PROPERTY(QVariantList changes READ changes NOTIFY changesChanged FINAL)
     Q_PROPERTY(int changeCount READ changeCount NOTIFY changesChanged FINAL)
     Q_PROPERTY(QVariantMap proposal READ proposal NOTIFY changesChanged FINAL)
+    /// This notebook's changes committed by themselves this many minutes after the last edit (0: off;
+    /// kept per notebook): every change, with defaultCommitMessage(), when the token may push and
+    /// nothing else runs (as GitJournal and Obsidian Git do).
+    Q_PROPERTY(int autoCommitMinutes READ autoCommitMinutes WRITE setAutoCommitMinutes NOTIFY autoCommitChanged FINAL)
 
 public:
     /// Automatic pulls while the app is in front.
@@ -179,6 +183,10 @@ public:
     Q_INVOKABLE void propose(const QString &title, const QString &body, const QStringList &leaveOut = {});
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void refreshChanges();
+    int autoCommitMinutes() const;
+    void setAutoCommitMinutes(int minutes);
+    /// Tests: the wait after the last edit in ms instead of the minutes (0: the minutes again).
+    void setAutoCommitDelayMs(int ms) { m_autoCommitDelayMs = ms; }
     Q_INVOKABLE void refreshProposal();
     /// Forget the proposal shown (a merged or closed one).
     Q_INVOKABLE void forgetProposal();
@@ -210,6 +218,7 @@ public:
     static QString notebookKey(const QString &notebookPath, const QString &name);
 
 Q_SIGNALS:
+    void autoCommitChanged();
     void linkChanged();
     void accountChanged();
     void checkingChanged();
@@ -279,6 +288,10 @@ private:
     QTimer m_pullTimer;
     QTimer m_startTimer;
     QTimer m_changesTimer;
+    QTimer m_autoCommitTimer;
+    int m_autoCommitDelayMs = 0;
+    /// The wait after an edit ran out: commit every change, when nothing runs and the token may push.
+    void autoCommit();
 };
 
 /// An owner-only secret file, as AppSettings keeps the Nextcloud app password (the GitHub token;

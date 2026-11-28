@@ -254,6 +254,23 @@ ColumnLayout {
             text: qsTr("Your token may not write to this repository: changes go as a pull request from your copy of it.")
         }
 
+        // Commits by themselves a while after the last edit (GitJournal, Obsidian Git).
+        RowLayout {
+            Layout.fillWidth: true
+            visible: panel.github.canPush
+            spacing: Theme.space2
+            BText { text: qsTr("Commit by itself"); variant: "small"; color: Theme.fgMuted }
+            BSegmented {
+                objectName: "githubAutoCommit"
+                size: "small"
+                model: [{ value: 0, text: qsTr("off") }, { value: 5, text: qsTr("5 min after an edit") },
+                        { value: 15, text: qsTr("15 min") }, { value: 60, text: qsTr("1 h") }]
+                currentValue: panel.github.autoCommitMinutes
+                accessibleName: qsTr("Commit the changes by themselves, a while after the last edit")
+                onActivated: (value) => panel.github.autoCommitMinutes = value
+            }
+        }
+
         // What the last operation did.
         Hint {
             visible: !panel.busy && AppController.routeText(panel.github.lastReport, "text") !== ""

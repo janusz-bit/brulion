@@ -75,6 +75,8 @@ WorkspaceGitHub::WorkspaceGitHub(QObject *parent) : QObject(parent)
     m_changesTimer.setSingleShot(true);
     m_changesTimer.setInterval(700);
     connect(&m_changesTimer, &QTimer::timeout, this, &WorkspaceGitHub::refreshChanges);
+    m_autoCommitTimer.setSingleShot(true);
+    connect(&m_autoCommitTimer, &QTimer::timeout, this, &WorkspaceGitHub::autoCommit);
 }
 
 WorkspaceGitHub::~WorkspaceGitHub()
@@ -225,6 +227,7 @@ void WorkspaceGitHub::detach()
     m_pullTimer.stop();
     m_startTimer.stop();
     m_changesTimer.stop();
+    m_autoCommitTimer.stop();
     const bool had = m_repo != nullptr;
     m_repo.reset(); // a running operation ends without its callback
     m_vault.clear();
@@ -493,8 +496,40 @@ QVariantMap WorkspaceGitHub::proposal() const
 
 void WorkspaceGitHub::scheduleChanges()
 {
-    if (m_repo)
-        m_changesTimer.start();
+    if (!m_repo)
+        return;
+    m_changesTimer.start();
+    // (Each edit starts the wait again: committed a while after the last one.)
+    if (const int minutes = autoCommitMinutes(); minutes > 0)
+        m_autoCommitTimer.start(m_autoCommitDelayMs > 0 ? m_autoCommitDelayMs : minutes * 60 * 1000);
+}
+
+int WorkspaceGitHub::autoCommitMinutes() const
+{
+    return m_vault ? std::clamp(setting(notebookKey(m_vault->rootPath(), u"autoCommit"_s), 0).toInt(), 0, 24 * 60) : 0;
+}
+
+void WorkspaceGitHub::setAutoCommitMinutes(int minutes)
+{
+    if (!m_vault || minutes == autoCommitMinutes())
+        return;
+    setSetting(notebookKey(m_vault->rootPath(), u"autoCommit"_s), std::clamp(minutes, 0, 24 * 60));
+    if (minutes <= 0)
+        m_autoCommitTimer.stop();
+    Q_EMIT autoCommitChanged();
+}
+
+void WorkspaceGitHub::autoCommit()
+{
+    if (!m_repo || autoCommitMinutes() <= 0 || !canPush())
+        return;
+    // (Something runs, or the list is not read yet: a minute later.)
+    if (busy() || m_changesTimer.isActive()) {
+        m_autoCommitTimer.start(m_autoCommitDelayMs > 0 ? m_autoCommitDelayMs : 60 * 1000);
+        return;
+    }
+    if (changeCount() > 0)
+        commit(defaultCommitMessage(changeCount()));
 }
 
 void WorkspaceGitHub::refreshChanges()

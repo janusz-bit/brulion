@@ -406,7 +406,7 @@ done in the repository simply disappears from the list.
   * other Git hosts (GitLab, Codeberg/Forgejo, a server of one's own) and plain Git: their own
     REST APIs, or a Git library on the desktop and Android (no git in the browser);
   * a sign-in without pasting a token (GitHub's device flow needs a registered OAuth app and is
-    refused by browsers' CORS), automatic commits after edits (GitJournal, Obsidian Git).
+    refused by browsers' CORS).
 
 ## Platforms and distribution
 

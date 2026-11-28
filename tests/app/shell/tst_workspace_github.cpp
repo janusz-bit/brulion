@@ -301,6 +301,42 @@ private Q_SLOTS:
         QVERIFY(m_settings.value(WorkspaceGitHub::notebookKey(root, u"repository"_s)).toString().isEmpty());
     }
 
+    void autoCommit()
+    {
+        // Committed by itself a while after the last edit, when asked for (per notebook): every
+        // change of the notebook with the default message; off, nothing goes.
+        FakeGitHub github;
+        github.createRepo(u"jan"_s, u"notatki"_s, repoFiles());
+        auto ws = open(&github);
+        WorkspaceGitHub *gh = ws->github();
+        QVERIFY(saveToken(gh, github.token));
+        QString message;
+        QVERIFY2(link(gh, u"jan/notatki/tree/main/Notatki"_s, &message), qPrintable(message));
+        QVERIFY(operation(gh, [gh] { gh->pull(); }).value(0).toBool());
+        QCOMPARE(gh->autoCommitMinutes(), 0);
+        gh->setAutoCommitDelayMs(100); // (tests: the delay itself instead of the minutes)
+        // Off: an edit waits for the user.
+        QVERIFY(ws->vault()->writeText(u"Plan.md"_s, u"- plan\n- sam\n"_s));
+        QTest::qWait(600);
+        QCOMPARE(github.file(u"jan/notatki"_s, u"main"_s, u"Notatki/Plan.md"_s).value(), QByteArray("- plan\n"));
+        // On: a while after the last edit, committed (another edit meanwhile starts the wait again).
+        QSignalSpy minutes(gh, &WorkspaceGitHub::autoCommitChanged);
+        gh->setAutoCommitMinutes(15);
+        QCOMPARE(minutes.size(), 1);
+        QCOMPARE(m_settings.value(WorkspaceGitHub::notebookKey(ws->vault()->rootPath(), u"autoCommit"_s)).toInt(), 15);
+        QVERIFY(ws->vault()->writeText(u"Plan.md"_s, u"- plan\n- sam\n- znowu\n"_s));
+        QTRY_COMPARE_WITH_TIMEOUT(github.file(u"jan/notatki"_s, u"main"_s, u"Notatki/Plan.md"_s).value(),
+                                  QByteArray("- plan\n- sam\n- znowu\n"), 10000);
+        QCOMPARE(github.messageOf(github.head(u"jan/notatki"_s, u"main"_s)), gh->defaultCommitMessage(1));
+        QTRY_COMPARE(gh->changeCount(), 0);
+        // Turned off again: kept per notebook, nothing more goes.
+        gh->setAutoCommitMinutes(0);
+        QVERIFY(ws->vault()->writeText(u"Plan.md"_s, u"- tylko tu\n"_s));
+        QTest::qWait(600);
+        QCOMPARE(github.file(u"jan/notatki"_s, u"main"_s, u"Notatki/Plan.md"_s).value(),
+                 QByteArray("- plan\n- sam\n- znowu\n"));
+    }
+
     void conflictsAndRefusals()
     {
         FakeGitHub github;

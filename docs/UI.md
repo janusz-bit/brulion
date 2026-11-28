@@ -7709,6 +7709,11 @@ program or library, and only the folder's files travel, never the history. Other
 not supported (GitLab, Codeberg, a server of one's own: a Git client beside a Syncthing or plain
 folder does that on the desktop).
 
+* **Committed by itself** — `WorkspaceGitHub.autoCommitMinutes` (the notebook's setting
+  `github/notebooks/<id>/autoCommit`; GitHubPanel's "Commit by itself": off, 5, 15, 60): each change
+  of the notebook starts the wait again, and when it runs out every change is committed with
+  `defaultCommitMessage()` — when the token may push (`canPush`), nothing else runs and the list of
+  changes is read (else a minute later).
 * **A note's history there** — HistoryView's model (`content::HistoryModel`) adds the page's
   versions on GitHub when the notebook is linked: `RepoSync::history()` (the linked branch's commits
   that changed it, `GitHubClient::commits()`, 30 at most) as rows of reason `github` ("On GitHub:
