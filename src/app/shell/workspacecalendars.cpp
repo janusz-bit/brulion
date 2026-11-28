@@ -12,6 +12,8 @@
 #include "vault/vault.h"
 #include "workspacegithub.h"
 
+#include <QPointer>
+#include <QRegularExpression>
 #include <QDir>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -979,7 +981,7 @@ void WorkspaceCalendars::discover(const QString &server, const QString &user, co
         }
         self->m_lastDiscovery = QVariantMap{
                 {u"server"_s, srv}, {u"user"_s, usr}, {u"principal"_s, d.principalUrl}, {u"home"_s, d.homeUrl},
-                {u"addresses"_s, d.addresses}};
+                {u"addresses"_s, d.addresses}, {u"outbox"_s, d.outboxUrl}};
         QVariantList calendars;
         QSet<QString> used;
         if (self->m_store) {
@@ -1052,6 +1054,7 @@ QString WorkspaceCalendars::addAccount(const QString &server, const QString &use
         account.principalUrl = m_lastDiscovery.value(u"principal"_s).toString();
         account.homeUrl = m_lastDiscovery.value(u"home"_s).toString();
         account.addresses = m_lastDiscovery.value(u"addresses"_s).toStringList();
+        account.outboxUrl = m_lastDiscovery.value(u"outbox"_s).toString();
     }
     if (!pass.isEmpty() && !writeSecretFile(passwordFile(account.id), pass)) {
         Q_EMIT errorOccurred(tr("The password could not be saved."));
@@ -1282,6 +1285,93 @@ QString WorkspaceCalendars::human(const QDateTime &time) const
     const QDateTime local = time.toTimeZone(m_zone.isValid() ? m_zone : QTimeZone(QTimeZone::LocalTime));
     return dates::formatHuman(DateSpec{local.date(), QTime(local.time().hour(), local.time().minute())},
                               localeOf(m_language), now().date());
+}
+
+void WorkspaceCalendars::checkBusy(const QString &calendarId, const QString &attendees, const QString &startDate,
+                                   const QString &startTime, const QString &endDate, const QString &endTime, bool allDay)
+{
+    const caldav::CalendarSettings settings = m_store ? m_store->settings() : caldav::CalendarSettings();
+    const caldav::CalendarEntry *entry = settings.calendar(calendarId);
+    const auto range = busyRange(startDate, startTime, endDate, endTime, allDay);
+    if (!m_sync || !entry || !range) {
+        Q_EMIT busyChecked(tr("Free/busy cannot be asked for this calendar."));
+        return;
+    }
+    static const QRegularExpression separators(u"[,;\\s]+"_s);
+    const QStringList people = attendees.split(separators, Qt::SkipEmptyParts);
+    const QDateTime start = range->first;
+    const QDateTime end = range->second;
+    const QString name = entry->name;
+    const QDate first = start.date();
+    QPointer<WorkspaceCalendars> self(this);
+    m_sync->busy(calendarId, people, start, end, [self, name, first](const caldav::BusyCheck &check) {
+        if (self)
+            Q_EMIT self->busyChecked(self->busyText(check, name, first));
+    });
+}
+
+std::optional<std::pair<QDateTime, QDateTime>> WorkspaceCalendars::busyRange(const QString &startDate,
+                                                                            const QString &startTime,
+                                                                            const QString &endDate,
+                                                                            const QString &endTime, bool allDay) const
+{
+    const QDate first = QDate::fromString(startDate, Qt::ISODate);
+    const QDate last = QDate::fromString(endDate, Qt::ISODate);
+    const QTime from = allDay ? QTime(0, 0) : QTime::fromString(startTime, u"H:mm"_s);
+    const QTime to = allDay ? QTime(0, 0) : QTime::fromString(endTime, u"H:mm"_s);
+    if (!first.isValid() || !last.isValid() || !from.isValid() || !to.isValid())
+        return std::nullopt;
+    return std::pair{QDateTime(first, from, m_zone), QDateTime(allDay ? last.addDays(1) : last, to, m_zone)};
+}
+
+QString WorkspaceCalendars::periodsText(const QList<caldav::BusyPeriod> &periods, const QDate &day) const
+{
+    QStringList out;
+    for (const caldav::BusyPeriod &p : periods) {
+        const QDateTime a = p.start.toTimeZone(m_zone);
+        const QDateTime b = p.end.toTimeZone(m_zone);
+        const QString at = a.date() == day ? a.toString(u"HH:mm"_s) : a.toString(u"yyyy-MM-dd HH:mm"_s);
+        const QString until = b.date() == a.date() ? b.toString(u"HH:mm"_s) : b.toString(u"yyyy-MM-dd HH:mm"_s);
+        out << at + u'–' + until;
+    }
+    return out.join(u", "_s);
+}
+
+QString WorkspaceCalendars::busyText(const caldav::BusyCheck &check, const QString &calendarName, const QDate &day) const
+{
+    if (!check.problem.isEmpty())
+        return errorText(check.problem);
+    QStringList out;
+    if (!check.calendarProblem.isEmpty())
+        out << tr("%1 tells no free/busy.").arg(calendarName);
+    else if (check.calendar.isEmpty())
+        out << tr("%1 is free then.").arg(calendarName);
+    else
+        out << tr("%1 is busy %2.").arg(calendarName, periodsText(check.calendar, day));
+    for (const caldav::AttendeeBusy &a : check.attendees)
+        out << attendeeText(a, day);
+    if (!check.attendeesProblem.isEmpty())
+        out << attendeesProblemText(check.attendeesProblem);
+    return out.join(u' ');
+}
+
+QString WorkspaceCalendars::attendeeText(const caldav::AttendeeBusy &a, const QDate &day) const
+{
+    if (!a.known)
+        return tr("%1: unknown (%2).").arg(a.address, a.status);
+    if (a.periods.isEmpty())
+        return tr("%1: free.").arg(a.address);
+    return tr("%1: busy %2.").arg(a.address, periodsText(caldav::mergedBusy(a.periods), day));
+}
+
+QString WorkspaceCalendars::attendeesProblemText(const QString &code) const
+{
+    if (code == u"no-outbox")
+        return tr("The server does not tell others' free/busy (no scheduling), or the account was added before "
+                  "Brulion asked it: add the account again.");
+    if (code == u"no-address")
+        return tr("The account has no address to ask others' free/busy with.");
+    return tr("The invitees' free/busy could not be asked (%1).").arg(code);
 }
 
 QString WorkspaceCalendars::errorText(const QString &code) const

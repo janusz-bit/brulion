@@ -44,6 +44,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 #include <memory>
 
 class QFileSystemWatcher;
@@ -68,6 +69,9 @@ struct CalendarData;
 struct CalendarSettings;
 struct EventEdit;
 struct EventIntent;
+struct BusyCheck;
+struct BusyPeriod;
+struct AttendeeBusy;
 struct CalendarRunReport;
 struct Discovery;
 } // namespace brulion::caldav
@@ -213,6 +217,11 @@ public:
     /// event or series; the server sends the organizer the reply). False when the event invites
     /// no address of the account (eventDetails' canAnswer) or the answer is none of those.
     Q_INVOKABLE bool answerEvent(const QString &key, const QString &answer);
+    /// Free/busy for the event dialog: calendar `calendarId`'s own busy times and those of
+    /// `attendees` (e-mail addresses separated by commas, semicolons or spaces) between the start
+    /// and the end (local wall-clock; all day: the whole days); busyChecked(text) tells them in words.
+    Q_INVOKABLE void checkBusy(const QString &calendarId, const QString &attendees, const QString &startDate,
+                               const QString &startTime, const QString &endDate, const QString &endTime, bool allDay);
     /// The journal's line about an event ("- 10:00–11:00 Zebranie (Praca)").
     Q_INVOKABLE QString journalLine(const QString &key) const;
 
@@ -227,6 +236,8 @@ Q_SIGNALS:
     void conflictsFound(const QStringList &titles);
     /// A run held deletions back.
     void deletionsHeld(int count);
+    /// What checkBusy() found, in words (one sentence per calendar and invitee).
+    void busyChecked(const QString &text);
 
 private:
     struct Shown;
@@ -253,6 +264,16 @@ private:
     QVariantMap subscriptionRow(const caldav::Subscription &sub) const;
     QVariantMap calendarRow(const caldav::CalendarSettings &settings, const caldav::CalendarEntry &c) const;
     QString errorText(const QString &code) const;
+    /// checkBusy()'s answer in words.
+    QString busyText(const caldav::BusyCheck &check, const QString &calendarName, const QDate &day) const;
+    /// The dialog's start and end as moments in the device's zone (all day: the whole days).
+    std::optional<std::pair<QDateTime, QDateTime>> busyRange(const QString &startDate, const QString &startTime,
+                                                             const QString &endDate, const QString &endTime,
+                                                             bool allDay) const;
+    QString attendeeText(const caldav::AttendeeBusy &attendee, const QDate &day) const;
+    QString attendeesProblemText(const QString &code) const;
+    /// "09:00–10:30, 13:00–14:00" in the device's zone (another day than `day`: with its date).
+    QString periodsText(const QList<caldav::BusyPeriod> &periods, const QDate &day) const;
     QString human(const QDateTime &time) const;
     QString nextColor() const;
     QDateTime now() const;

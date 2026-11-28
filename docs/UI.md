@@ -8107,7 +8107,14 @@ Nextcloud app password (`<app data>/secrets/caldav-<account>`). A second device 
   not repeat / every day / every weekday / every week / every 2 weeks / every month / every year,
   a reminder: none / at the start / 5, 15, 30 minutes / 1 hour / 1 day before, place, description;
   for a series "This event / All events": one occurrence becomes an override with its
-  `RECURRENCE-ID`) and "Delete" (a series asks "This event" — an `EXDATE` — or "All events"). "New
+  `RECURRENCE-ID`) and "Delete" (a series asks "This event" — an `EXDATE` — or "All events"). Under
+  the form, **Who is free?** (`WorkspaceCalendars.checkBusy` → `CalendarSync::busy`, `busyChecked(text)`
+  under the button): the calendar's own busy times between the start and the end (RFC 4791
+  free-busy-query, merged, in the device's zone) and, for the e-mail addresses typed beside it,
+  each person's as their server tells it through the account's schedule outbox (RFC 6638 §5;
+  `Account::outboxUrl`, kept from the discovery when the account was added — an account added
+  before is told to be added again); a server without scheduling, an unknown address ("unknown
+  (3.7;…)") or a failure is said in words. Nobody is invited by it. "New
   event" picks the calendar among the writable ones. Changes show at once (the calendar's cache) and
   are sent by a run that starts then; when the server changed the event meanwhile, the account's
   policy decides (keep the newer by `LAST-MODIFIED`, or keep both — the edit as a new event). What

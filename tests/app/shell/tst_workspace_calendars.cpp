@@ -75,6 +75,7 @@ private Q_SLOTS:
     void changesFromTheCommandLine();
     void inboxOfTheOpenNotebook();
     void noNotebook();
+    void busyInTheEventDialog();
 
 private:
     void waitIdle();
@@ -220,6 +221,63 @@ void TestWorkspaceCalendars::subscription()
     QVERIFY(cal->removeCalendar(id));
     QVERIFY(!cal->hasCalendars());
     QVERIFY(cal->eventsBetween(QDate(2026, 11, 1), QDate(2026, 11, 30)).isEmpty());
+}
+
+// Free/busy in the event dialog: the calendar's own busy times and each invitee's, in words,
+// in the device's zone; the account's outbox kept from its discovery.
+void TestWorkspaceCalendars::busyInTheEventDialog()
+{
+    WorkspaceCalendars *cal = m_ws->calendars();
+    FakeCalDav::Calendar praca;
+    praca.name = u"Praca"_s;
+    m_server.addCalendar(u"praca"_s, praca);
+    QSignalSpy found(cal, &WorkspaceCalendars::discovered);
+    cal->discover(m_server.url(u"/"_s), u"jan"_s, m_server.options().password);
+    QTRY_COMPARE(found.size(), 1);
+    const QString url = found.first().at(2).toList().first().toMap().value(u"url"_s).toString();
+    QVERIFY(!cal->addAccount(m_server.url(u"/"_s), u"jan"_s, m_server.options().password, {url}, {}).isEmpty());
+    const QString calendarId =
+            cal->accounts().first().toMap().value(u"calendars"_s).toList().first().toMap().value(u"id"_s).toString();
+    m_server.hook = [](const brulion::sync::HttpRequest &request, const QString &path) -> std::optional<brulion::sync::HttpResponse> {
+        brulion::sync::HttpResponse r;
+        r.status = 200;
+        if (request.method == "REPORT" && request.body.contains("free-busy-query")) {
+            r.body = "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nFREEBUSY:20261130T080000Z/PT1H30M\r\nEND:VFREEBUSY\r\n"
+                     "END:VCALENDAR\r\n";
+            return r;
+        }
+        if (request.method == "POST" && path.contains(u"/outbox/"_s)) {
+            r.body = "<C:schedule-response xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">"
+                     "<C:response><C:recipient><D:href>mailto:ala@example.pl</D:href></C:recipient>"
+                     "<C:request-status>2.0</C:request-status><C:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\n"
+                     "FREEBUSY:20261130T120000Z/PT1H\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n</C:calendar-data></C:response>"
+                     "<C:response><C:recipient><D:href>mailto:ola@example.pl</D:href></C:recipient>"
+                     "<C:request-status>2.0</C:request-status><C:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\n"
+                     "END:VFREEBUSY\r\nEND:VCALENDAR\r\n</C:calendar-data></C:response>"
+                     "<C:response><C:recipient><D:href>mailto:nikt@example.pl</D:href></C:recipient>"
+                     "<C:request-status>3.7;Invalid calendar user</C:request-status></C:response></C:schedule-response>";
+            return r;
+        }
+        return std::nullopt;
+    };
+    QSignalSpy checked(cal, &WorkspaceCalendars::busyChecked);
+    cal->checkBusy(calendarId, u"ala@example.pl, ola@example.pl; nikt@example.pl"_s, u"2026-11-30"_s, u"08:00"_s,
+                   u"2026-11-30"_s, u"18:00"_s, false);
+    QTRY_COMPARE(checked.size(), 1);
+    const QString text = checked.first().at(0).toString();
+    QVERIFY2(text.contains(u"Praca is busy 09:00–10:30."_s), qPrintable(text));
+    QVERIFY2(text.contains(u"ala@example.pl: busy 13:00–14:00."_s), qPrintable(text));
+    QVERIFY2(text.contains(u"ola@example.pl: free."_s), qPrintable(text));
+    QVERIFY2(text.contains(u"nikt@example.pl: unknown (3.7;Invalid calendar user)."_s), qPrintable(text));
+    // No one invited, an all-day event: the calendar alone, the whole day.
+    cal->checkBusy(calendarId, QString(), u"2026-11-30"_s, QString(), u"2026-11-30"_s, QString(), true);
+    QTRY_COMPARE(checked.size(), 2);
+    QCOMPARE(checked.last().at(0).toString(), u"Praca is busy 09:00–10:30."_s);
+    // An unknown calendar: said.
+    cal->checkBusy(u"brak"_s, QString(), u"2026-11-30"_s, u"08:00"_s, u"2026-11-30"_s, u"09:00"_s, false);
+    QTRY_COMPARE(checked.size(), 3);
+    QVERIFY(!checked.last().at(0).toString().isEmpty());
+    m_server.hook = {};
 }
 
 void TestWorkspaceCalendars::accountTasksAndEvents()

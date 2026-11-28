@@ -53,10 +53,27 @@ BDialog {
     property string scope: "all"
     /// The date the inline picker sets: "start" | "end" | "" (none shown).
     property string pickerFor
+    /// What "Who is free?" found (WorkspaceCalendars.checkBusy), "" none yet.
+    property string busyText
+    property bool busyAsking: false
     readonly property bool timesValid: allDay || (DatesHelper.normalizeTime(startTime) !== ""
                                                   && DatesHelper.normalizeTime(endTime) !== "")
     readonly property bool endBeforeStart: DatesHelper.compare(endDate + (allDay ? "" : " " + endTime),
                                                                startDate + (allDay ? "" : " " + startTime)) < 0
+
+    function askBusy(): void {
+        const people = peopleField.text
+        busyAsking = true
+        busyText = ""
+        calendars.checkBusy(calendarId, people, startDate, startTime, endDate, endTime, allDay)
+    }
+    Connections {
+        target: control.calendars
+        function onBusyChecked(text: string): void {
+            control.busyText = text
+            control.busyAsking = false
+        }
+    }
 
     signal journalRequested(string date, string line)
     signal message(string text, string kind)
@@ -545,6 +562,37 @@ BDialog {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.max(implicitHeight, 72)
             placeholderText: qsTr("Description")
+        }
+        // Free/busy (docs/UI.md "Calendars"): the calendar's own busy times and the people's
+        // asked through the account's server (CalendarSync::busy).
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space2
+            BTextField {
+                id: peopleField
+                objectName: "eventBusyPeople"
+                Layout.fillWidth: true
+                placeholderText: qsTr("E-mail addresses of people to check")
+                leadingIcon: "user"
+                inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
+            }
+            BButton {
+                objectName: "eventBusyButton"
+                size: "small"
+                text: qsTr("Who is free?")
+                enabled: control.calendars !== null && control.calendarId !== "" && control.timesValid
+                         && !control.endBeforeStart && !control.busyAsking
+                onClicked: control.askBusy()
+            }
+        }
+        BText {
+            objectName: "eventBusyText"
+            Layout.fillWidth: true
+            visible: control.busyText !== "" || control.busyAsking
+            text: control.busyAsking ? qsTr("Asking the calendars…") : control.busyText
+            variant: "small"
+            color: Theme.fgMuted
+            wrapMode: Text.Wrap
         }
     }
 
