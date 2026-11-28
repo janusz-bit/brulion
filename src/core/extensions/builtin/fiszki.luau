@@ -78,6 +78,7 @@ type Settings = {
     tagsToIgnore: { string },
     noteTagsToIgnore: { string },
     foldersToIgnore: { string },
+    openRandomNote: boolean, -- the plugin's: the next note drawn from the due (then the new) ones
     baseEase: number, -- 250
     easyBonus: number, -- 1.3
     lapsesIntervalChange: number, -- 0.5: a Hard's factor
@@ -2098,6 +2099,7 @@ local function settingsOf(args: { [string]: any }?): Settings
         tagsToIgnore = tagList(a.tagsToIgnore),
         noteTagsToIgnore = tagList(a.noteTagsToIgnore),
         foldersToIgnore = wordList(a.foldersToIgnore, "[^,\n]+"),
+        openRandomNote = a.openRandomNote == true or a.openRandomNote == "true",
         baseEase = math.floor(num("baseEase", 250, 130, 1000)),
         easyBonus = num("easyBonus", 1.3, 1, 5),
         lapsesIntervalChange = num("lapsesIntervalChange", 0.5, 0.1, 1),
@@ -3082,6 +3084,18 @@ local function daysText(today: number, due: number): string
     return intervalText(math.max(1, due - today) * 1440)
 end
 
+-- The note `list` offers next: its first, or with openRandomNote one drawn by the day and the
+-- session's steps (the same however often the view is drawn).
+local function nextNote(st: Settings, list: { NoteRow }, today: number, steps: number): NoteRow?
+    if #list == 0 then
+        return nil
+    end
+    if not st.openRandomNote then
+        return list[1]
+    end
+    return list[fnv1a32(tostring(today) .. ":" .. tostring(steps)) % #list + 1]
+end
+
 local function notesView(params: { [string]: any }): Node
     local st = settingsOf(params)
     local now = nowMinutes()
@@ -3092,7 +3106,7 @@ local function notesView(params: { [string]: any }): Node
     local i = ui()
     local nodes: { Node } = {}
     local group = params.group
-    local row: NoteRow? = q.due[1] or q.new[1]
+    local row: NoteRow? = nextNote(st, q.due, today, s.done + s.skips) or nextNote(st, q.new, today, s.done + s.skips)
     s.total = math.max(s.total, s.done + #q.due + #q.new)
     if row == nil then
         if #rows == 0 then

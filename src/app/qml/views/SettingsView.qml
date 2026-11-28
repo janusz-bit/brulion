@@ -1992,6 +1992,15 @@ Item {
                     }
                 }
                 SettingSwitch {
+                    objectName: "flashcardsRandomNoteSetting"
+                    visible: AppSettings.flashcardsEnabled
+                    text: qsTr("Review notes in random order")
+                    description: qsTr("The next note to review is drawn from the due ones (then the new ones) instead of the earliest first, as the plugin's “open a random note”. Kept in this notebook.")
+                    checked: AppController.routeFlag(Workspace.config.flashcards, "openRandomNote")
+                    enabled: Workspace.isOpen
+                    onToggled: Workspace.setConfig({ flashcards: { openRandomNote: checked } })
+                }
+                SettingSwitch {
                     objectName: "flashcardsLoadBalanceSetting"
                     visible: AppSettings.flashcardsEnabled
                     text: qsTr("Balance the notes' review days")

@@ -1317,6 +1317,41 @@ private Q_SLOTS:
     // The review view: the note as Markdown (without its frontmatter), the plugin's three grades
     // with the days they schedule, Skip, Undo (the note as it was, byte for byte), a note changed
     // meanwhile refused, a long note in chunks.
+    // The plugin's openRandomNote: the next note to review drawn from the due ones (then the new
+    // ones), the same one however often the view is drawn; every note still comes.
+    void randomNote()
+    {
+        QHash<QString, QString> files;
+        for (const QString &n : {u"A"_s, u"B"_s, u"C"_s, u"D"_s, u"E"_s, u"F"_s})
+            files.insert(n + u".md"_s, u"---\ntags: [review]\nsr-due: 2026-11-1%1\nsr-interval: 3\nsr-ease: 250\n---\nNotatka %2\n"_s
+                                               .arg(n == u"F"_s ? 9 : 1).arg(n));
+        files.insert(u"Nowa.md"_s, u"#review\n\nNowa notatka\n"_s);
+        QVERIFY(open(files));
+        const QVariantMap random{{u"openRandomNote"_s, true}};
+        const auto shown = [this](const QVariantMap &params) {
+            return firstOfType(render(u"notes"_s, params), u"markdown"_s).value(u"text"_s).toString();
+        };
+        QCOMPARE(shown({}), u"Notatka A"_s); // (without it: the earliest due, by path)
+        QStringList seen;
+        for (int k = 0; k < 7; ++k) {
+            const QString now = shown(random);
+            QCOMPARE(shown(random), now); // (drawn again: the same)
+            seen << now;
+            const QVariantMap view = render(u"notes"_s, random);
+            QVariantMap args = firstOfType(view, u"button"_s, u"skip"_s).value(u"args"_s).toMap();
+            QVERIFY(act2(u"skip"_s, args).ok());
+        }
+        // The due ones first, in some order not by path; the new one last.
+        QCOMPARE(seen.last(), u"#review\n\nNowa notatka"_s);
+        QStringList due = seen.mid(0, 6);
+        QVERIFY2(due != (QStringList{u"Notatka A"_s, u"Notatka B"_s, u"Notatka C"_s, u"Notatka D"_s, u"Notatka E"_s,
+                                     u"Notatka F"_s}),
+                 qPrintable(due.join(u", "_s)));
+        std::sort(due.begin(), due.end());
+        QCOMPARE(due, (QStringList{u"Notatka A"_s, u"Notatka B"_s, u"Notatka C"_s, u"Notatka D"_s, u"Notatka E"_s,
+                                   u"Notatka F"_s}));
+    }
+
     void noteSession()
     {
         const QString first = u"---\ntags: [review]\nsr-due: 2026-11-19\nsr-interval: 4\nsr-ease: 260\n---\n# Notatka\n\nTreść ąę\n"_s;

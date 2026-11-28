@@ -440,6 +440,7 @@ QJsonObject vaultConfigJson(const VaultConfig &c)
                          {u"foldersToIgnore"_s, c.flashcards.foldersToIgnore.join(u", "_s)},
                          {u"clozePatterns"_s, c.flashcards.clozePatterns.join(u'\n')},
                          {u"clozesAsInputs"_s, c.flashcards.clozesAsInputs},
+                         {u"openRandomNote"_s, c.flashcards.openRandomNote},
                          {u"baseEase"_s, c.flashcards.baseEase},
                          {u"easyBonus"_s, c.flashcards.easyBonus},
                          {u"lapsesIntervalChange"_s, c.flashcards.lapsesIntervalChange},

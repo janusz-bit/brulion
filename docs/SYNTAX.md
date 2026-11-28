@@ -2983,6 +2983,7 @@ property of the notes).
 | Tags to ignore (`tagsToIgnore`) | none | the plugin's `flashcardTagsToIgnore`: a note with one of them (in its frontmatter or its text) or a tag under one gives no cards, whatever its deck tags |
 | Tags of notes not to review (`noteTagsToIgnore`) | none | the plugin's `noteTagsToIgnore`: a note to review with one of them is left out of the notes' reviews |
 | Folders to ignore (`foldersToIgnore`) | none | the plugin's `noteFoldersToIgnore`: a path starting with one, or matching it as a glob (`**` any text, `*` any text within a folder, `?` one character), gives no cards and is not reviewed (a text: separated by commas) |
+| Notes in random order (`openRandomNote`) | off | the plugin's `openRandomNote`: the next note to review is drawn from the due ones (then the new ones) — the same one however often the view is drawn, by the day and the session's steps — instead of the earliest first. (Its `autoNextNote` is how Brulion's notes' review always goes: a graded note gives way to the next.) |
 | Tags of notes to review (`reviewTags`) | `review` | the notes with one of them are reviewed as a whole (below, "Notes to review"); the plugin's "Note review tags" |
 | Base ease of notes (`baseEase`) | 250 | a new note's ease, a whole number 130–1000 (below, "Notes to review": Scheduling) |
 | Easy bonus (`easyBonus`) | 1.3 | Easy's extra factor of a note's interval, 1–5 |

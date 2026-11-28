@@ -273,7 +273,7 @@ done in the repository simply disappears from the list.
   kept outside the notes (`tracked_files.json`), SiYuan's cards (their state is no Markdown), picture
   occlusion, and a session checked by hand on a real phone and tablet. The
   plugin's whole-note reviews (`#review`, `sr-due:` …) are there (docs/SYNTAX.md §15 "Notes to
-  review"); missing from them: the plugin's link weighting of a new note's ease, "open a random note" and "open the next note after a review", and the
+  review"); missing from them: the plugin's link weighting of a new note's ease, and the
   notes' review checked on a real phone.
 
 ## Tasks and calendar
