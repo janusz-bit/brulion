@@ -1644,9 +1644,11 @@ scrolling, `tst_atrament_editor`) before the next:
      (cardDraggedToAnotherColumn, cardDragCancelled — Esc, outside, its own column, a click —,
      pillDraggedToAnotherDay, cardDraggedWithAFinger), `tst_atrament_media` databaseBoardDrawn and
      AtramentSelfTest's boardDrag (Qt's mouse events through AtramentView: pressed, moved, the
-     column its target, the value written, the board still Atrament's). Not yet: the board
-     scrolled sideways at its edges while a card is dragged (EdgeScroller), a card's drag in the
-     browser build and with a finger on a real phone.
+     column its target, the value written, the board still Atrament's). Then the board scrolls
+     sideways while a card is held near its left or right edge (the page's EdgeScroller speed on the
+     board's ScrollHandle, the column under the card found again at each step), and every column is
+     as tall as the tallest, so a card drops anywhere along it (boardScrolledAtItsEdge). Not yet: a
+     card's drag in the browser build and with a finger on a real phone.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

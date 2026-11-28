@@ -227,6 +227,7 @@ struct PageView::Media {
         // (databasedrag.cpp: where a card is dropped, its ghost).
         std::vector<std::optional<atrament::Rect>> cards, groups, days;
         std::optional<atrament::Rect> frameBounds;
+        atrament::ScrollHandle boardScroll; // a board's sideways scroll (a dragged card's edges)
         float columnWidth = 0;
         int columns = 0;
         std::optional<atrament::Rect> cellBounds(int viewRow, int column) const

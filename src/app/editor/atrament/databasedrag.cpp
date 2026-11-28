@@ -133,7 +133,27 @@ void PageView::cardDragMoved(at::Point p, at::Context<PageView> &cx)
     d.at = p;
     const Media::View &v = m_media->views[d.uid];
     d.target = indexAt(d.from >= 0 ? v.groups : v.days, p);
+    if (d.from >= 0)
+        followBoardEdge(cx);
     cx.notify();
+}
+
+// Near a board's left or right edge it scrolls sideways while the card stays there (the page's
+// edge-scroll speed), the column under the card found again at each step.
+void PageView::followBoardEdge(at::Context<PageView> &cx)
+{
+    const ViewDragState &d = m_viewDrag;
+    const std::optional<at::Rect> frame = m_media->views[d.uid].frameBounds;
+    const float speed = frame ? at::edgeScrollSpeed(d.at.x, frame->left(), frame->right()) : 0;
+    at::App *app = &cx.app();
+    const at::EntityId self = m_selfId;
+    m_viewDragScroll.update(cx.app(), speed, [app, self](float dx) {
+        app->updateEntity<PageView>(self, [dx](PageView &v, at::Context<PageView> &c) {
+            Media::View &view = v.m_media->views[v.m_viewDrag.uid];
+            view.boardScroll.setOffset({view.boardScroll.offset().x + dx, 0});
+            v.cardDragMoved(v.m_viewDrag.at, c);
+        });
+    });
 }
 
 // The window's mouse events while a card is pressed (the page's drag layer, or the journal around:
@@ -186,6 +206,7 @@ bool PageView::dragTargets(quint64 uid, int target) const
 void PageView::endCardDrag(bool drop, at::Context<PageView> &cx)
 {
     const ViewDragState d = std::exchange(m_viewDrag, {});
+    m_viewDragScroll.stop();
     cx.notify();
     if (!d.moving)
         return;

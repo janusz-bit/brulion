@@ -240,6 +240,7 @@ private Q_SLOTS:
     void cardDragCancelled();
     void pillDraggedToAnotherDay();
     void cardDraggedWithAFinger();
+    void boardScrolledAtItsEdge();
 };
 
 void TestAtramentDatabases::fieldBesideSteps_data()
@@ -900,6 +901,43 @@ void TestAtramentDatabases::cardDraggedWithAFinger()
     QCOMPARE(h.view().viewState().drag.target, zakupy);
     h.tw.simulateTouchUp(to);
     QVERIFY2(h.file(u"Dom.md"_s).contains(u"etap: zakupy"_s), qPrintable(h.file(u"Dom.md"_s)));
+}
+
+// A card held at the board's right edge scrolls the board sideways (wider than the page: a column
+// per stage), the column under the pointer then a further one.
+void TestAtramentDatabases::boardScrolledAtItsEdge()
+{
+    Harness h(Board);
+    for (const QString &stage : {u"projekt"_s, u"odbiór"_s, u"rozliczenie"_s, u"archiwum"_s})
+        h.host.setFile(stage + u".md"_s, project(stage, 10, stage, false));
+    h.results()->refresh();
+    h.waitRefreshed([&h] { return h.results()->groupCount() >= 6; });
+    QVERIFY(h.waitCards());
+    const int dom = h.rowOf(u"Dom"_s);
+    const at::Point from = h.view().databaseCardBounds(h.row, dom)->center();
+    const at::AccessibilityNode *board = nullptr;
+    for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+        if (n->role == at::Role::List && n->name == u"Board")
+            board = n;
+    QVERIFY(board);
+    const at::Point edge{board->bounds.right() - 6, from.y};
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove(edge, at::MouseButton::Left);
+    const int before = h.view().viewState().drag.target;
+    const float left = h.view().databaseGroupBounds(h.row, 0)->left();
+    h.tw.advance(std::chrono::milliseconds(800));
+    h.tw.settle();
+    QVERIFY2(h.view().databaseGroupBounds(h.row, 0)->left() < left - 100, "the board scrolled");
+    h.tw.simulateMouseMove({edge.x - 20, edge.y}, at::MouseButton::Left); // (in the last column, not its padding)
+    QVERIFY2(h.view().viewState().drag.target > before,
+             qPrintable(u"%1 → %2"_s.arg(before).arg(h.view().viewState().drag.target)));
+    // Away from the edge: it stops.
+    h.tw.simulateMouseMove(from, at::MouseButton::Left);
+    const float stopped = h.view().databaseGroupBounds(h.row, 0)->left();
+    h.tw.advance(std::chrono::milliseconds(300));
+    h.tw.settle();
+    QCOMPARE(h.view().databaseGroupBounds(h.row, 0)->left(), stopped);
+    h.keys(u"escape");
 }
 
 QTEST_MAIN(TestAtramentDatabases)

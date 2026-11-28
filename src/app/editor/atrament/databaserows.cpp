@@ -199,7 +199,8 @@ at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index
     ViewResultModel *model = databaseModel(int(row));
     const MediaLook &look = m_mediaLook;
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
-    at::Div columns = at::div().flexRow().itemsStart().gap(look.spacing).p(look.spacing);
+    // (Every column as tall as the tallest: a card is dropped anywhere along its column.)
+    at::Div columns = at::div().flexRow().gap(look.spacing).p(look.spacing);
     Media::View &view = m_media->views[uid];
     for (int g = 0; g < model->groupCount(); ++g) {
         const QList<int> rows = model->groupRows(g);
@@ -230,7 +231,7 @@ at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index
         std::move(columns).child(std::move(column));
     }
     return databaseFrame(row, uid, textX, translated("DatabaseView", "Board"),
-                         at::div().overflowXScroll().child(std::move(columns)));
+                         at::div().overflowXScroll().trackScroll(view.boardScroll).child(std::move(columns)));
 }
 
 // A calendar: the month's title with its arrows, the weekdays, 6 weeks of days with their rows as

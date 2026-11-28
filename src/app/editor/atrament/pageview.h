@@ -1140,6 +1140,8 @@ private:
         bool moving = false;
         atrament::PointerKind pointer = atrament::PointerKind::Mouse;
     } m_viewDrag;
+    atrament::EdgeScroller m_viewDragScroll; // a board scrolled sideways at its edges
+    void followBoardEdge(atrament::Context<PageView> &cx);
     enum class ViewPart { Card, Group, Day };
     std::optional<atrament::Rect> viewPartBounds(int row, ViewPart part, int i) const;
     quint64 heldViewUid() const; // the view this page holds: its field open, a card dragged (0: none)
