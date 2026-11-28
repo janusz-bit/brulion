@@ -611,6 +611,18 @@ void TestVim::keys_data()
     QTest::newRow(":s empty pattern is the last search")
             << u"|foo bar\nbar foo"_s << u":s/foo/X/<CR>/bar<CR>:%s//Y/<CR>"_s << u"X Y\n|Y foo"_s;
     QTest::newRow(":s after *") << u"|ab abc ab"_s << u"*:s//X/g<CR>"_s << u"|X abc X"_s;
+    QTest::newRow(":s \\u") << u"|ala ma"_s << u":s/\\w\\+/\\u&/<CR>"_s << u"|Ala ma"_s;
+    QTest::newRow(":s \\U g") << u"|ala ma"_s << u":s/\\w\\+/\\U&/g<CR>"_s << u"|ALA MA"_s;
+    QTest::newRow(":s \\U \\E") << u"|ala ma kota"_s << u":s/\\(\\w\\+\\) \\(\\w\\+\\)/\\U\\1\\E \\2/<CR>"_s
+                                << u"|ALA ma kota"_s;
+    QTest::newRow(":s \\l") << u"|ALA"_s << u":s/\\w\\+/\\l&/<CR>"_s << u"|aLA"_s;
+    QTest::newRow(":s \\L Polish") << u"|ŻÓŁW"_s << u":s/\\w\\+/\\L&/<CR>"_s << u"|żółw"_s; // (\\w: Polish letters too)
+    QTest::newRow(":s \\u\\L Polish") << u"|ŻÓŁW"_s << u":s/\\w\\+/\\u\\L&/<CR>"_s << u"|Żółw"_s;
+    QTest::newRow(":s \\U \\e") << u"|ab cd"_s << u":s/ab/\\Ux\\ey/<CR>"_s << u"|Xy cd"_s;
+    QTest::newRow(":s \\U a literal") << u"|ab"_s << u":s/ab/\\Uxy/<CR>"_s << u"|XY"_s;
+    QTest::newRow(":s \\l before \\U") << u"|ab"_s << u":s/ab/\\l\\UAB/<CR>"_s << u"|aB"_s;
+    QTest::newRow(":s ~") << u"|a b"_s << u":s/a/x/<CR>:s/b/~y/<CR>"_s << u"|x xy"_s;
+    QTest::newRow(":s \\~") << u"|a"_s << u":s/a/\\~/<CR>"_s << u"|~"_s;
     QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
     QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
     QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;

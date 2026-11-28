@@ -238,14 +238,12 @@ done in the repository simply disappears from the list.
     a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
 * **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — visual block drawn as a
   rectangle on a page (a band of blocks, or the text between its corners in one block, today;
-  source mode draws it); of the
-  patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over line breaks (`\n`), of `:s`'s
-  replacement `~` and `\u` `\U` `\l` `\L` `\e` `\E`; the macros, Ctrl+A / Ctrl+X, sentences (`is` /
-  `as` growing a selection too), H M L, the patterns, the jump list, visual block and `:g` /
-  `:normal` are tested on the
-  engine, over blocks and over source text only — checked with a hardware keyboard on an Android
-  phone and in the browser build (offscreen and the shell self-test only so far; H M L read the
-  view of BlockEditor and SourceEditor, which only a real window shows).
+  source mode draws it); of the patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over line
+  breaks (`\n`); the macros, Ctrl+A / Ctrl+X, sentences (`is` / `as` growing a selection too), H M
+  L, the patterns, the jump list, visual block and `:g` / `:normal` are tested on the engine, over
+  blocks and over source text only — checked with a hardware keyboard on an Android phone and in
+  the browser build (offscreen and the shell self-test only so far; H M L read the view of
+  BlockEditor and SourceEditor, which only a real window shows).
 * **Start screen on real devices** — the redesigned start screen (docs/UI.md "The start screen")
   was checked offscreen only: on an Android phone, a recent notebook on shared storage without
   "All files access" (shown as available, opening it asks) and the rows' × as touch targets; in

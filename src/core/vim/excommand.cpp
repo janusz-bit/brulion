@@ -92,15 +92,65 @@ QString escapedReplacement(QChar e, const Pattern::Match &match, const QString &
     return QString(e);
 }
 
+/// A replacement's text as it is built, with Vim's case escapes: \u \l the next character, \U \L
+/// every one until \E or \e (a \u or \l before them wins for its character).
+class ReplacementText {
+public:
+    /// Takes `e` after a backslash when it is one of them.
+    bool caseEscape(QChar e)
+    {
+        if (e == u'u' || e == u'l')
+            m_next = e;
+        else if (e == u'U' || e == u'L')
+            m_all = e;
+        else if (e == u'E' || e == u'e')
+            m_all = QChar();
+        else
+            return false;
+        return true;
+    }
+    void add(const QString &piece)
+    {
+        for (int i = 0; i < piece.size();) {
+            const int next = nextBoundary(piece, i);
+            const QChar how = m_next.isNull() ? m_all.toLower() : m_next;
+            const QString c = piece.mid(i, next - i);
+            text += how == u'u' ? c.toUpper() : how == u'l' ? c.toLower() : c;
+            m_next = QChar();
+            i = next;
+        }
+    }
+    QString text;
+
+private:
+    QChar m_next; ///< u or l
+    QChar m_all;  ///< U or L
+};
+
 /// The replacement for one match of `line`: & is the match, the rest escapedReplacement()'s.
 QString replacementFor(const QString &rep, const Pattern::Match &match, const QString &line)
 {
-    QString out;
+    ReplacementText out;
     for (int i = 0; i < rep.size(); ++i) {
         if (rep[i] == u'&')
-            out += match.text(line, 0);
+            out.add(match.text(line, 0));
+        else if (rep[i] != u'\\' || i + 1 >= rep.size())
+            out.add(QString(rep[i]));
+        else if (const QChar e = rep[++i]; !out.caseEscape(e))
+            out.add(escapedReplacement(e, match, line));
+    }
+    return out.text;
+}
+
+/// A replacement's ~ is the last one (Vim's: before anything else is read); \~ stays a ~.
+QString withLastReplacement(const QString &rep, const QString &last)
+{
+    QString out;
+    for (int i = 0; i < rep.size(); ++i) {
+        if (rep[i] == u'~')
+            out += last;
         else if (rep[i] == u'\\' && i + 1 < rep.size())
-            out += escapedReplacement(rep[++i], match, line);
+            out += rep.mid(i++, 2);
         else
             out += rep[i];
     }
@@ -182,7 +232,7 @@ SubstituteCommand substituteCommandOf(const QString &args, Shared &shared)
         return {shared.lastSubstitute, shared.lastReplacement, args.trimmed()};
     const PatternCommand p = *patternCommandOf(args, shared.lastSearch);
     int i = 0;
-    SubstituteCommand c{p.pattern, untilDelimiter(p.rest, i, args[0]), {}};
+    SubstituteCommand c{p.pattern, withLastReplacement(untilDelimiter(p.rest, i, args[0]), shared.lastReplacement), {}};
     c.flags = p.rest.mid(i).trimmed();
     shared.lastSubstitute = c.pattern;
     shared.lastReplacement = c.replacement;

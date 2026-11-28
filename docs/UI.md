@@ -2978,7 +2978,7 @@ in the tab's history, at its start closes the tab when there are others, else go
 | `u`, Ctrl+R, `.` (with a new count) | undo, redo, repeat the last change |
 | `"a`–`"z` (`"A`–`"Z` append), `""` `"0`–`"9` `"-` `"_`, `"+` `"*` (the system clipboard), `".` `"/` `":` | registers |
 | `:w` `:q` `:q!` `:wq` `:x` `ZZ` `ZQ`, `:N` `:$`, `:[range]d` `y` `>` `<` `j`, `:u` `:red`, `:noh` | the command line (ranges: `%` `.` `$` N `'a` `'<,'>` `+N` `-N`) |
-| `:[range]s/pattern/new/[g i I n]`, `:s`, `&` | substitute: `&` and `\0` in the new text are the match, `\1`–`\9` its groups, `\r` a line break, any delimiter; an empty pattern is the last search's (`*` then `:%s//new/g`); `.` repeats no command line, `&` neither (Vim's) |
+| `:[range]s/pattern/new/[g i I n]`, `:s`, `&` | substitute: `&` and `\0` in the new text are the match, `\1`–`\9` its groups, `\r` a line break, `\u` `\l` the next character's case, `\U` `\L` every one's until `\E` / `\e`, `~` the last replacement, any delimiter; an empty pattern is the last search's (`*` then `:%s//new/g`); `.` repeats no command line, `&` neither (Vim's) |
 | `za` `zo` `zc` `zR` `zM`, `zt` `zz` `zb` | folds, scrolling |
 | `(` `)`, `is` `as` (also in visual mode) | sentences (below) |
 | `H` `M` `L` (`3H` `3L`: the third line from the top / bottom) | the first non-blank of the view's top, middle, bottom line; a linewise motion and a jump (below) |
