@@ -4,7 +4,8 @@
 //   "… pozwolenie …"  asks whether it may write Zgoda.md (session/request_permission); allowed: it
 //                     writes the file and says "Zapisano.", else "Nie zapisano."; answered
 //                     "cancelled": ends the turn with that stop reason. "… później …" too: it asks
-//                     1.5 s later (the device may be gone by then)
+//                     1.5 s later (the device may be gone by then); "… za chwilę …" 10 s later (the
+//                     phone gone into a pocket meanwhile)
 //   "… czekaj …"      answers nothing until the turn is cancelled (session/cancel)
 //   "… długo …"       "Długo: " and 70 000 × "ż" as the answer being written, then nothing until the
 //                     turn is cancelled (an answer longer than a device is given at once)
@@ -420,6 +421,8 @@ int main(int argc, char **argv)
                 waitingSession = session;
                 if (text.contains(u"później"_s))
                     QThread::msleep(1500);
+                else if (text.contains(u"za chwilę"_s)) // (time for the phone to go into a pocket)
+                    QThread::msleep(10000);
                 update(session, {{u"sessionUpdate"_s, u"tool_call"_s}, {u"toolCallId"_s, u"w1"_s},
                                  {u"title"_s, u"Write Zgoda.md"_s}, {u"kind"_s, u"edit"_s}, {u"status"_s, u"pending"_s}});
                 write({{u"id"_s, u"perm-1"_s},

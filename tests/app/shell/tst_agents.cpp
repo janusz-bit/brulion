@@ -404,6 +404,38 @@ private Q_SLOTS:
         QCOMPARE(next.first().toObject().value(u"text"_s).toString(), u"A pojutrze?"_s);
     }
 
+    /// Windows: a preset's `npx …` is npx.cmd, a batch file, started through cmd.exe /c — here one
+    /// on PATH in a folder with a space (as "C:\Program Files\nodejs"), handing its arguments on to
+    /// the fake agent with %* as Node.js' does: the conversation goes over the batch file's stdin
+    /// and stdout as over an .exe's. Elsewhere npx is a program of its own.
+    void npxPresetThroughCmdExe()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("npx.cmd through cmd.exe is Windows'");
+#else
+        const QString bin = m_tmp.filePath(u"Program Files/nodejs"_s);
+        QVERIFY(QDir().mkpath(bin));
+        const QByteArray agent = QDir::toNativeSeparators(QStringLiteral(FAKE_ACP_AGENT)).toLocal8Bit();
+        QVERIFY(writeRaw(bin + u"/npx.cmd"_s, "@echo off\r\n\"" + agent + "\" %*\r\n"));
+        const QByteArray path = qgetenv("PATH");
+        const auto restore = qScopeGuard([path] { qputenv("PATH", path); });
+        qputenv("PATH", QDir::toNativeSeparators(bin).toLocal8Bit() + ';' + path);
+        QCOMPARE(QFileInfo(QStandardPaths::findExecutable(u"npx"_s)).fileName().toLower(), u"npx.cmd"_s);
+
+        const QString preset = u"npx -y @agentclientprotocol/claude-agent-acp"_s;
+        auto ws = open({AgentConfig{u"claude"_s, u"Claude Code"_s, preset, false}});
+        WorkspaceChats *chats = ws->chats();
+        const QString conversation = chats->send(QString(), u"Co mam jutro?"_s, QString(), {}, u"acp:claude"_s);
+        QVERIFY(!conversation.isEmpty());
+        shell::ChatTurn *turn = chats->turn(conversation);
+        QTRY_VERIFY_WITH_TIMEOUT(!turn->running(), 20000);
+        QCOMPARE(turn->failure(), QString());
+        QVERIFY2(ws->read(conversation).contains(u"- 🤖 Odpowiedź na: Co mam jutro?"_s),
+                 qPrintable(ws->read(conversation)));
+        QCOMPARE(logged(u"initialize"_s).size(), 1);
+#endif
+    }
+
     /// Brulion's tools found (a stand-in brulion-cli on PATH where the real one is not): the fake
     /// agent never starts them.
     bool toolsThere()

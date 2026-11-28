@@ -10,7 +10,9 @@
 #include "tailscale/tailscale.h"
 
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSysInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -383,6 +385,42 @@ private Q_SLOTS:
         auto [nobody, e4] = ask(u"100.70.0.1"_s, 1);
         QVERIFY(!nobody);
         QVERIFY(e4.isEmpty());
+    }
+
+    // Windows: tailscaled's own pipe, by its full name under ProtectedPrefix\Administrators (only an
+    // administrator's process may make a pipe there: a user's program cannot pose as tailscaled).
+    // A LocalApi as made, with nothing set, asks it — CI's Windows runner is an administrator and
+    // has no Tailscale of its own. Elsewhere there is no such pipe.
+    void windowsPipe()
+    {
+        if (QSysInfo::kernelType() != u"winnt")
+            QSKIP("tailscaled's named pipe is Windows'");
+        const QByteArray given = qgetenv("BRULION_TAILSCALE_SOCKET");
+        qunsetenv("BRULION_TAILSCALE_SOCKET");
+        const auto restore = qScopeGuard([given] {
+            if (!given.isEmpty())
+                qputenv("BRULION_TAILSCALE_SOCKET", given);
+        });
+        const QString pipe = u"\\\\.\\pipe\\ProtectedPrefix\\Administrators\\Tailscale\\tailscaled"_s;
+        QCOMPARE(LocalApi::defaultSocketPath(), pipe);
+        FakeTailscaled ts(pipe);
+        if (!ts.listening())
+            QSKIP("the pipe cannot be made here: no administrator, or a Tailscale of its own runs");
+        QCOMPARE(ts.path(), pipe);
+        ts.status = FakeTailscaled::statusJson(u"windows.tail1ea20e.ts.net"_s, {u"100.108.227.26"_s}, kOwner);
+        LocalApi api;
+        QCOMPARE(api.socketPath(), pipe);
+        api.setProgram(QString());
+        std::optional<Status> status;
+        QString error = u"-"_s;
+        api.status([&](const std::optional<Status> &s, const QString &e) {
+            status = s;
+            error = e;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(error != u"-", kTimeoutMs);
+        QVERIFY2(status, qPrintable(error));
+        QCOMPARE(status->dnsName, u"windows.tail1ea20e.ts.net"_s);
+        QCOMPARE(ts.hosts.last(), u"local-tailscaled.sock"_s);
     }
 
     void localApiFailures()
