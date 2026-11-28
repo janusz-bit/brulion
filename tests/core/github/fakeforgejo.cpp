@@ -7,7 +7,6 @@
 #include <QJsonObject>
 #include <QUrlQuery>
 
-#include <memory>
 
 using namespace Qt::StringLiterals;
 using brulion::sync::HttpCallback;
@@ -156,50 +155,19 @@ void FakeForgejo::changeFiles(const QString &repo, const QJsonObject &body, Http
                 return done(jsonAnswer(422, QJsonObject{{u"message"_s, u"sha does not match"_s}}));
         }
     }
-    // GitHub's blobs, a tree on the head's, a commit and the branch moved.
-    auto entries = std::make_shared<QJsonArray>();
-    auto next = std::make_shared<std::function<void(qsizetype)>>();
-    *next = [=, this](qsizetype i) {
-        if (i == files.size()) {
-            github("GET", repo + u"/branches/"_s + branch, {}, [=, this](const HttpResponse &b) {
-                const QString tree = objectOf(b).value(u"commit"_s).toObject().value(u"commit"_s).toObject().value(u"tree"_s).toObject().value(u"sha"_s).toString();
-                const QJsonObject treeBody{{u"base_tree"_s, tree}, {u"tree"_s, *entries}};
-                github("POST", repo + u"/git/trees"_s, QJsonDocument(treeBody).toJson(QJsonDocument::Compact),
-                       [=, this](const HttpResponse &t) {
-                           const QJsonObject commitBody{{u"message"_s, body.value(u"message"_s)},
-                                                        {u"tree"_s, objectOf(t).value(u"sha"_s)},
-                                                        {u"parents"_s, QJsonArray{head}}};
-                           github("POST", repo + u"/git/commits"_s, QJsonDocument(commitBody).toJson(QJsonDocument::Compact),
-                                  [=, this](const HttpResponse &c) {
-                                      const QString commit = objectOf(c).value(u"sha"_s).toString();
-                                      github("PATCH", repo + u"/git/refs/heads/"_s + branch,
-                                             QJsonDocument(QJsonObject{{u"sha"_s, commit}}).toJson(QJsonDocument::Compact),
-                                             [=](const HttpResponse &u) {
-                                                 if (u.status != 200)
-                                                     return done(u);
-                                                 done(jsonAnswer(201, QJsonObject{{u"commit"_s, QJsonObject{{u"sha"_s, commit}}}}));
-                                             });
-                                  });
-                       });
-            });
-            return;
-        }
-        const QJsonObject f = files.at(i).toObject();
-        const QString path = f.value(u"path"_s).toString();
-        if (f.value(u"operation"_s).toString() == u"delete"_s) {
-            entries->append(QJsonObject{{u"path"_s, path}, {u"mode"_s, u"100644"_s}, {u"type"_s, u"blob"_s},
-                                        {u"sha"_s, QJsonValue::Null}});
-            return (*next)(i + 1);
-        }
-        const QJsonObject blob{{u"content"_s, f.value(u"content"_s)}, {u"encoding"_s, u"base64"_s}};
-        github("POST", repo + u"/git/blobs"_s, QJsonDocument(blob).toJson(QJsonDocument::Compact),
-               [=](const HttpResponse &r) {
-                   entries->append(QJsonObject{{u"path"_s, path}, {u"mode"_s, u"100644"_s}, {u"type"_s, u"blob"_s},
-                                               {u"sha"_s, objectOf(r).value(u"sha"_s)}});
-                   (*next)(i + 1);
-               });
-    };
-    (*next)(0);
+    // One commit of them on the branch (FakeGitHub's own push: the same store).
+    QMap<QString, std::optional<QByteArray>> changes;
+    for (const QJsonValue v : files) {
+        const QJsonObject f = v.toObject();
+        changes.insert(f.value(u"path"_s).toString(),
+                       f.value(u"operation"_s).toString() == u"delete"_s
+                               ? std::nullopt
+                               : std::optional(QByteArray::fromBase64(f.value(u"content"_s).toString().toLatin1())));
+    }
+    if (m_github->head(name, branch) != head)
+        return done(jsonAnswer(409, QJsonObject{{u"message"_s, u"the branch moved"_s}}));
+    const QString commit = m_github->push(name, branch, changes, body.value(u"message"_s).toString());
+    done(jsonAnswer(201, QJsonObject{{u"commit"_s, QJsonObject{{u"sha"_s, commit}}}}));
 }
 
 } // namespace githubtest
