@@ -52,11 +52,10 @@ bool WorkspaceCamera::available() const
 bool WorkspaceCamera::ask(const QString &purpose)
 {
     connectCamera();
-    platform::PhotoCamera *camera = platform::photoCamera();
-    if (!camera || !m_workspace->ready() || !camera->take(m_workspace->vault()->id(), purpose))
-        return false;
-    m_asked.insert(purpose);
-    return true;
+    const bool asked = m_workspace->ready() && platform::askCamera(m_workspace->vault()->id(), purpose);
+    if (asked)
+        m_asked.insert(purpose);
+    return asked;
 }
 
 bool WorkspaceCamera::takePhoto(const QString &page)
@@ -78,21 +77,15 @@ QString WorkspaceCamera::waitingScan(const QString &page) const
 
 void WorkspaceCamera::connectCamera()
 {
-    // (Once per camera: one replaced is deleted, its connections with it.)
-    if (platform::PhotoCamera *camera = platform::photoCamera()) {
-        connect(camera, &platform::PhotoCamera::photosWaiting, this, &WorkspaceCamera::takeCapturedPhotos,
-                Qt::UniqueConnection);
-        connect(camera, &platform::PhotoCamera::failed, this, &WorkspaceCamera::cameraFailed, Qt::UniqueConnection);
-    }
+    platform::followCamera(this, &WorkspaceCamera::takeCapturedPhotos, &WorkspaceCamera::cameraFailed);
     takeCapturedPhotos();
 }
 
 void WorkspaceCamera::takeCapturedPhotos()
 {
-    platform::PhotoCamera *camera = platform::photoCamera();
-    if (!camera || !m_workspace->ready())
+    if (!m_workspace->ready())
         return; // (they wait with the camera for this notebook)
-    for (const platform::CapturedPhoto &photo : camera->takePhotosWhere(m_workspace->vault()->id(), forEditor))
+    for (const platform::CapturedPhoto &photo : platform::takeCameraPhotos(m_workspace->vault()->id(), forEditor))
         placePhoto(photo);
 }
 
@@ -104,27 +97,7 @@ void WorkspaceCamera::placePhoto(const platform::CapturedPhoto &photo)
         return;
     }
     if (photo.purpose.startsWith(platform::ScanPhotoPrefix)) {
-        const bool asked = m_asked.remove(photo.purpose);
-        const QString rest = photo.purpose.mid(platform::ScanPhotoPrefix.size());
-        const QString scan = rest.section(u':', 0, 0);
-        const QString folder = scan::ScanSession::folderOf(scan);
-        if (folder.isEmpty() || !QFileInfo(folder).isDir()) {
-            QFile::remove(photo.file); // (the scan was thrown away meanwhile)
-            return;
-        }
-        // Into the scan's folder: the photo waits there to be cropped, over the process's end too.
-        const QStringList old = QDir(folder).entryList({u"photo.*"_s}, QDir::Files);
-        for (const QString &name : old)
-            QFile::remove(folder + u'/' + name);
-        const QString kept = folder + u"/photo.jpg"_s;
-        if (!QFile::rename(photo.file, kept) && !(QFile::copy(photo.file, kept) && QFile::remove(photo.file))) {
-            Q_EMIT captureFailed(noteOf(photo.purpose), tr("The photo could not be stored in the notebook."));
-            return;
-        }
-        if (asked)
-            Q_EMIT scanPhotoTaken(scan, kept);
-        else
-            Q_EMIT scanWaiting(scan, noteOf(photo.purpose));
+        placeScanPage(photo);
         return;
     }
     const QString page = noteOf(photo.purpose);
@@ -133,6 +106,31 @@ void WorkspaceCamera::placePhoto(const platform::CapturedPhoto &photo)
     // Nobody stored it (the editor that asked is gone, or a new process): at the end of its note.
     if (QFileInfo(photo.file).isFile())
         storeAtEnd(page, photo.file);
+}
+
+void WorkspaceCamera::placeScanPage(const platform::CapturedPhoto &photo)
+{
+    const bool asked = m_asked.remove(photo.purpose);
+    const QString rest = photo.purpose.mid(platform::ScanPhotoPrefix.size());
+    const QString scan = rest.section(u':', 0, 0);
+    const QString folder = scan::ScanSession::folderOf(scan);
+    if (folder.isEmpty() || !QFileInfo(folder).isDir()) {
+        QFile::remove(photo.file); // (the scan was thrown away meanwhile)
+        return;
+    }
+    // Into the scan's folder: the photo waits there to be cropped, over the process's end too.
+    const QStringList old = QDir(folder).entryList({u"photo.*"_s}, QDir::Files);
+    for (const QString &name : old)
+        QFile::remove(folder + u'/' + name);
+    const QString kept = folder + u"/photo.jpg"_s;
+    if (!QFile::rename(photo.file, kept) && !(QFile::copy(photo.file, kept) && QFile::remove(photo.file))) {
+        Q_EMIT captureFailed(noteOf(photo.purpose), tr("The photo could not be stored in the notebook."));
+        return;
+    }
+    if (asked)
+        Q_EMIT scanPhotoTaken(scan, kept);
+    else
+        Q_EMIT scanWaiting(scan, noteOf(photo.purpose));
 }
 
 void WorkspaceCamera::cameraFailed(const QString &purpose, const QString &why)

@@ -2331,20 +2331,12 @@ void WorkspaceChats::useSpeechRecognizer()
 bool WorkspaceChats::takePhoto(const QString &draft)
 {
     connectCamera();
-    platform::PhotoCamera *camera = platform::photoCamera();
-    if (!camera || !m_workspace->ready())
-        return false;
-    return camera->take(m_workspace->vault()->id(), draft);
+    return m_workspace->ready() && platform::askCamera(m_workspace->vault()->id(), draft);
 }
 
 void WorkspaceChats::connectCamera()
 {
-    // (Once per camera: one replaced is deleted, its connections with it.)
-    if (platform::PhotoCamera *camera = platform::photoCamera()) {
-        connect(camera, &platform::PhotoCamera::photosWaiting, this, &WorkspaceChats::takeCapturedPhotos,
-                Qt::UniqueConnection);
-        connect(camera, &platform::PhotoCamera::failed, this, &WorkspaceChats::cameraFailed, Qt::UniqueConnection);
-    }
+    platform::followCamera(this, &WorkspaceChats::takeCapturedPhotos, &WorkspaceChats::cameraFailed);
     takeCapturedPhotos();
 }
 
@@ -2356,12 +2348,11 @@ void WorkspaceChats::cameraFailed(const QString &draft, const QString &why)
 
 void WorkspaceChats::takeCapturedPhotos()
 {
-    platform::PhotoCamera *camera = platform::photoCamera();
-    if (!camera || !m_workspace->ready())
+    if (!m_workspace->ready())
         return; // (they wait with the camera for this notebook)
     // (The editor's photos — a page's, a scan's — are WorkspaceCamera's.)
     const auto forDrafts = [](QStringView purpose) { return !platform::isEditorPhoto(purpose); };
-    for (const platform::CapturedPhoto &photo : camera->takePhotosWhere(m_workspace->vault()->id(), forDrafts))
+    for (const platform::CapturedPhoto &photo : platform::takeCameraPhotos(m_workspace->vault()->id(), forDrafts))
         placePhoto(photo);
 }
 

@@ -76,7 +76,7 @@ private:
     void connectCamera();
     void takeCapturedPhotos();
     void placePhoto(const platform::CapturedPhoto &photo);
-    void placeScanPage(const QString &rest, const QString &file);
+    void placeScanPage(const platform::CapturedPhoto &photo);
     void cameraFailed(const QString &purpose, const QString &why);
     bool ask(const QString &purpose);
 

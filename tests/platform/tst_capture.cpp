@@ -168,6 +168,23 @@ private Q_SLOTS:
         QVERIFY(!second);
     }
 
+    // The camera of now's photos for a taker: none without a camera, the registered one's otherwise.
+    void photosOfTheCameraOfNow()
+    {
+        QVERIFY(brulion::platform::takeCameraPhotos(u"nb"_s, forEditor).isEmpty()); // (no camera here)
+        auto *camera = new WaitingCamera;
+        brulion::platform::setPhotoCamera(camera);
+        camera->waiting = {{u"/c/1.jpg"_s, u"nb"_s, u"page:A.md"_s}, {u"/c/2.jpg"_s, u"nb"_s, u"AI/B.md"_s}};
+        const QList<CapturedPhoto> editor = brulion::platform::takeCameraPhotos(u"nb"_s, forEditor);
+        QCOMPARE(editor.size(), 1);
+        QCOMPARE(editor.first().file, u"/c/1.jpg"_s);
+        QCOMPARE(brulion::platform::takeCameraPhotos(u"nb"_s, forChat).size(), 1);
+        QVERIFY(brulion::platform::askCamera(u"nb"_s, u"page:A.md"_s));
+        QVERIFY(!brulion::platform::askCamera(QString(), u"page:A.md"_s)); // (no notebook)
+        brulion::platform::setPhotoCamera(nullptr);
+        QVERIFY(!brulion::platform::askCamera(u"nb"_s, u"page:A.md"_s)); // (no camera)
+    }
+
     // The editor's photos (a page's, a scan's) and the chat's drafts' told apart by their purpose.
     void editorsPurposes()
     {

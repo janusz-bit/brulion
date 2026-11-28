@@ -144,4 +144,21 @@ PhotoCamera *photoCamera();
 /// one replaces it); nullptr: the system's again.
 void setPhotoCamera(PhotoCamera *camera);
 
+/// Asks the camera of now for a photo (PhotoCamera::take()); false without a camera or a notebook,
+/// or when it could not be asked.
+bool askCamera(const QString &notebook, const QString &purpose);
+/// The camera of now's photos of `notebook` that `wanted` takes (PhotoCamera::takePhotosWhere());
+/// none without a camera.
+QList<CapturedPhoto> takeCameraPhotos(const QString &notebook, bool (*wanted)(QStringView purpose));
+/// `taker`'s `waiting` and `failed` connected to the camera of now's photosWaiting() and failed()
+/// (once: a camera replaced is deleted, its connections with it); nothing without a camera.
+template<typename Taker>
+void followCamera(Taker *taker, void (Taker::*waiting)(), void (Taker::*failed)(const QString &, const QString &))
+{
+    if (PhotoCamera *camera = photoCamera()) {
+        QObject::connect(camera, &PhotoCamera::photosWaiting, taker, waiting, Qt::UniqueConnection);
+        QObject::connect(camera, &PhotoCamera::failed, taker, failed, Qt::UniqueConnection);
+    }
+}
+
 } // namespace brulion::platform

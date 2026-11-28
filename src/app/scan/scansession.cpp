@@ -28,10 +28,22 @@ QString &rootOverride()
     return root;
 }
 
-std::function<QDateTime()> &scanClock()
+/// The clock setClock() set; empty: the system's.
+std::function<QDateTime()> &clockSet()
 {
-    static std::function<QDateTime()> c = [] { return QDateTime::currentDateTime(); };
+    static std::function<QDateTime()> c;
     return c;
+}
+
+QDateTime scanNow()
+{
+    return clockSet() ? clockSet()() : QDateTime::currentDateTime();
+}
+
+/// Corner `c` of a photo of `size` pixels as fractions of it (nothing for no photo).
+QPointF fractionOf(QPointF c, QSize size)
+{
+    return size.isEmpty() ? QPointF() : QPointF(c.x() / size.width(), c.y() / size.height());
 }
 
 /// What QFile opens for `file`: a file:// URL's path; a path or an Android content:// URL as it is.
@@ -77,7 +89,7 @@ void ScanSession::setFolderRoot(const QString &folder)
 
 void ScanSession::setClock(std::function<QDateTime()> c)
 {
-    scanClock() = c ? std::move(c) : [] { return QDateTime::currentDateTime(); };
+    clockSet() = std::move(c);
 }
 
 QString ScanSession::folderOf(const QString &id)
@@ -139,7 +151,7 @@ bool ScanSession::start(const QString &page)
     clearPhoto();
     m_id.clear();
     readPages();
-    QString id = QString::number(scanClock()().toMSecsSinceEpoch());
+    QString id = QString::number(scanNow().toMSecsSinceEpoch());
     while (QFileInfo::exists(folderOf(id)))
         id = QString::number(id.toLongLong() + 1);
     if (!QDir().mkpath(folderOf(id)) || !writeFile(folderOf(id) + u"/page.txt"_s, page.toUtf8())) {
@@ -205,9 +217,7 @@ bool ScanSession::openPhoto(const QString &file)
 
 QPointF ScanSession::corner(int i) const
 {
-    if (i < 0 || i > 3 || m_photo.isNull())
-        return {};
-    return {m_corners[i].x() / m_photo.width(), m_corners[i].y() / m_photo.height()};
+    return i < 0 || i > 3 ? QPointF() : fractionOf(m_corners[i], m_photo.size());
 }
 
 void ScanSession::setCorner(int i, qreal x, qreal y)
@@ -287,9 +297,8 @@ void ScanSession::clearPhoto()
 
 QUrl ScanSession::pageUrl(int i) const
 {
-    if (i < 0 || i >= m_pages.size())
-        return {};
-    return QUrl::fromLocalFile(m_pages.at(i));
+    const QString file = m_pages.value(i);
+    return file.isEmpty() ? QUrl() : QUrl::fromLocalFile(file);
 }
 
 void ScanSession::removePage(int i)
@@ -325,7 +334,7 @@ QString ScanSession::writePdf(const QString &namePrefix)
         setError(m_pages.isEmpty() ? tr("There are no pages to save.") : tr("The pages could not be read."));
         return {};
     }
-    const QString name = namePrefix + u' ' + scanClock()().toString(u"yyyy-MM-dd HH.mm"_s) + u".pdf"_s;
+    const QString name = namePrefix + u' ' + scanNow().toString(u"yyyy-MM-dd HH.mm"_s) + u".pdf"_s;
     const QString path = folder() + u'/' + name;
     if (!writeFile(path, pdf)) {
         setError(tr("The PDF could not be written: the app's cache cannot be written."));
@@ -358,9 +367,7 @@ bool ScanSession::writeSample(const QString &file) const
 
 QPointF ScanSession::sampleCorner(int i) const
 {
-    if (i < 0 || i > 3)
-        return {};
-    return {SampleCorners[i].x() / SampleSize.width(), SampleCorners[i].y() / SampleSize.height()};
+    return i < 0 || i > 3 ? QPointF() : fractionOf(SampleCorners[i], SampleSize);
 }
 
 bool ScanSession::cornerNear(int i, qreal x, qreal y, qreal tolerance) const

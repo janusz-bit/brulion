@@ -155,6 +155,7 @@ private Q_SLOTS:
         QVERIFY(s.photo().isEmpty());
         QVERIFY(!s.cornersValid());
         QCOMPARE(s.look(), u"document"_s);
+        QVERIFY(!s.cornerNear(0, 0, 0, 1)); // (no photo)
 
         // The photo: copied into the scan's folder, the sheet's corners found on it.
         QVERIFY(s.openPhoto(QUrl::fromLocalFile(m_sample).toString()));
@@ -168,6 +169,15 @@ private Q_SLOTS:
             QVERIFY2(distance(s.corner(i), s.sampleCorner(i)) < 0.015, qPrintable(QString::number(i)));
         QCOMPARE(s.corner(4), QPointF());
         QCOMPARE(s.corner(-1), QPointF());
+        // (The self-tests' checks of the same.)
+        QVERIFY(s.cornersNearSample(0.015));
+        QVERIFY(!s.cornersNearSample(0.0001));
+        QVERIFY(s.cornerNear(1, s.corner(1).x(), s.corner(1).y(), 0));
+        QVERIFY(s.cornerNear(1, s.corner(1).x() + 0.009, s.corner(1).y() - 0.009, 0.01));
+        QVERIFY(!s.cornerNear(1, s.corner(1).x() + 0.02, s.corner(1).y(), 0.01));
+        QVERIFY(!s.cornerNear(1, s.corner(1).x(), s.corner(1).y() - 0.02, 0.01));
+        QVERIFY(!s.cornerNear(4, 0, 0, 1));
+        QVERIFY(!s.cornerNear(-1, 0, 0, 1));
 
         // A corner moved, kept inside the photo; crossed corners make no page.
         const int before = s.cornersRevision();

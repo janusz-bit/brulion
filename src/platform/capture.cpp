@@ -91,6 +91,18 @@ QList<CapturedPhoto> PhotoCamera::takePhotosWhere(const QString &notebook, bool 
     return out;
 }
 
+bool askCamera(const QString &notebook, const QString &purpose)
+{
+    PhotoCamera *camera = photoCamera();
+    return camera && !notebook.isEmpty() && camera->take(notebook, purpose);
+}
+
+QList<CapturedPhoto> takeCameraPhotos(const QString &notebook, bool (*wanted)(QStringView purpose))
+{
+    PhotoCamera *camera = photoCamera();
+    return camera ? camera->takePhotosWhere(notebook, wanted) : QList<CapturedPhoto>();
+}
+
 QList<CapturedPhoto> capturedPhotos(const QJsonArray &array)
 {
     QList<CapturedPhoto> photos;
