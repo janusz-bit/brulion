@@ -1523,6 +1523,11 @@ scrolling, `tst_atrament_editor`) before the next:
      (databaseTableDrawn: drawn, its texts, the click's hand-over, off without the kind, a board
      left to QML). Not yet: the click goes on into the QML view (today it takes a second click to
      edit), ```base blocks and .base embeds (`base: true`), the other layouts.
+     **The list** (step b, its first half): a `view:list`'s shown rows as their lines (the model's
+     `rowLine`, rendered text read once), a list for screen readers; a click on a line opens its row
+     (ViewResultModel::open: this page's block scrolled to through onQueryAnswer, another page
+     opened by the host). Tested by `tst_atrament_media` databaseListDrawn. Not yet: a link inside a
+     line followed by itself (the whole line opens), the gallery.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

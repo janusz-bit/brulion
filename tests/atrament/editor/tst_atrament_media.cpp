@@ -192,6 +192,7 @@ private Q_SLOTS:
     void cardsToldOncePerFile();
     void longNameOnOneLine();
     void databaseTableDrawn();
+    void databaseListDrawn();
     void pictureKeepsItsSizeAndIsDrawn();
     void pictureNamedForScreenReaders();
     void pictureClickOpensBesideEdits();
@@ -1304,6 +1305,38 @@ void TestAtramentMedia::databaseTableDrawn()
         board.tw.settle();
     }
     QVERIFY(!board.view().drawsRow(0));
+}
+
+// A `view:list`: each row's line drawn by Atrament, a list for screen readers; a click on a line
+// opens its row (the model's answer to onQueryAnswer).
+void TestAtramentMedia::databaseListDrawn()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:list\n```\n"_s,
+              [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n- [ ] Masło #zakupy\n"_s); },
+              {800, 700}, AllKinds | PageView::Databases);
+    h.window().setAccessibilityEnabled(true);
+    h.tw.settle();
+    for (int i = 0; i < 300 && !h.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    QVERIFY(h.view().drawsRow(0));
+    const QString dump = str(h.window().accessibilityTree().dump());
+    QVERIFY2(dump.contains(u"Mleko"_s) && dump.contains(u"Masło"_s) && dump.contains(u"list"_s), qPrintable(dump));
+    QVariantMap answer;
+    int answered = -1;
+    h.page.update(h.app, [&](PageView &v, at::Context<PageView> &) {
+        v.onQueryAnswer = [&](int r, const QVariantMap &a) {
+            answered = r;
+            answer = a;
+        };
+    });
+    const at::AccessibilityNode *item = h.node(at::Role::ListItem, u"Mleko");
+    QVERIFY2(item, qPrintable(dump));
+    h.tw.simulateClick(item->bounds.center());
+    QCOMPARE(answered, 0);
+    // (Its page is another file: the host was asked to open it there.)
+    QVERIFY2(h.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s), qPrintable(QString::number(answer.size())));
 }
 
 QTEST_MAIN(TestAtramentMedia)

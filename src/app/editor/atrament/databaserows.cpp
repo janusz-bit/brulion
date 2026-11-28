@@ -66,16 +66,21 @@ bool PageView::drawsDatabase(int row) const
     if (!(m_mediaKinds & Databases))
         return false;
     ViewResultModel *model = databaseModel(row);
-    if (!model || !model->ready() || !model->ok() || model->kind() != u"table" || model->held())
+    if (!model || !model->ready() || !model->ok() || model->held())
+        return false;
+    if (model->kind() != u"table" && model->kind() != u"list")
         return false;
     const quint64 uid = m_model->index(row, 0).data(BlockListModel::UidRole).toString().toULongLong();
     return !m_media->views[uid].qml;
 }
 
-// The table: its header, its rows, its summaries; a click hands it to the QML view.
+// The table: its header, its rows, its summaries; a click hands it to the QML view. A list: its
+// rows' lines.
 at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, float textX)
 {
     ViewResultModel *model = databaseModel(int(row));
+    if (model->kind() == u"list")
+        return databaseList(row, index, textX);
     QAbstractItemModel *columns = model->columnModel();
     const int columnCount = columns->rowCount();
     const MediaLook &look = m_mediaLook;
@@ -123,6 +128,56 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
                 });
             })
             .child(std::move(table));
+}
+
+// A list (DatabaseView's listComponent): each shown row's line, one line; a click opens the row
+// (on this page: the editor scrolls to it, onQueryAnswer).
+at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index, float textX)
+{
+    ViewResultModel *model = databaseModel(int(row));
+    const MediaLook &look = m_mediaLook;
+    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    Media::View &v = m_media->views[uid];
+    if (v.cells.empty())
+        v.cells.resize(1);
+    PageView *self = this;
+    at::Div list = at::div().flexCol();
+    const QList<int> shown = model->shownRows();
+    for (qsizetype k = 0; k < shown.size(); ++k) {
+        const int r = shown.at(k);
+        const auto rt = renderedOnce(v.cells.front(), std::size_t(k), model->rowLine(r));
+        std::move(list).child(at::div()
+                                      .id(at::ElementId(u"line", quint64(r)))
+                                      .px(8)
+                                      .py(4)
+                                      .rounded(look.radiusSm)
+                                      .hover([hover = look.hover](at::Style &s) { s.background = at::Background::solid(hover); })
+                                      .cursorPointer()
+                                      .role(at::Role::ListItem)
+                                      .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
+                                          if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                              const QVariantMap answer = m->open(r);
+                                              if (self->onQueryAnswer)
+                                                  self->onQueryAnswer(int(row), answer);
+                                          }
+                                      })
+                                      .child(at::text(u16View(rt->text)).spans(renderedSpans(*rt, m_palette)).maxLines(1)));
+    }
+    return at::div()
+            .id(at::ElementId::number(uid))
+            .relative()
+            .wFull()
+            .ml(textX)
+            .flexCol()
+            .py(4)
+            .bg(look.queryBackground)
+            .border(1)
+            .borderColor(look.border)
+            .rounded(look.radius)
+            .role(at::Role::List)
+            .ariaLabel(u16View(translated("DatabaseView", "List")))
+            .when(!look.uiFamily.empty(), [&look](at::Div &&d) { return std::move(d).fontFamily(look.uiFamily); })
+            .child(std::move(list));
 }
 
 // The columns' labels, the sorted one's arrow.
