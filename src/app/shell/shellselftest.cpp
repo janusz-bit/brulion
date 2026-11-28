@@ -8482,11 +8482,12 @@ struct CodeModeModel : ai::LocalBackend {
         requests << request;
         ai::Reply reply;
         reply.ok = true;
+        // (The pull request's question first: it names the coding thread's conversation too.)
         reply.text = request.system.contains(u"git commit messages"_s) ? u"Popraw dodawanie w calc.py"_s
-                     : request.system.contains(u"coding thread"_s) ? u"Naprawa dodawania"_s
-                     : request.system.contains(u"pull request"_s)
+                     : request.system.contains(u"of a pull request"_s)
                              ? u"Popraw dodawanie\n\n## Summary\n- add dodaje zamiast odejmować"_s
-                             : u"popraw-dodawanie"_s;
+                     : request.system.contains(u"coding thread"_s) ? u"Naprawa dodawania"_s
+                                                                   : u"popraw-dodawanie"_s;
         reply.raw = "{}";
         QTimer::singleShot(0, [done, reply] { done(reply); });
     }
@@ -8532,13 +8533,18 @@ void checkCodeModeGitTexts(QQuickWindow *window, const Check &check, const QStri
     QPointF at;
     if (steadyItem(window, [&] { return named(u"gitPullRequestWriteAi"_s); }, &at))
         tapOrClick(window, at, touch);
-    check(waitFor([&] {
-              QQuickItem *title = named(u"gitPullRequestTitle"_s);
-              QQuickItem *body = named(u"gitPullRequestBody"_s);
-              return title && body && title->property("text").toString() == u"Popraw dodawanie"
-                     && body->property("text").toString().startsWith(u"## Summary"_s);
-          }),
-          "the pull request's “Write with AI” fills its title and description");
+    QString seen;
+    const bool filled = waitFor([&] {
+        QQuickItem *title = named(u"gitPullRequestTitle"_s);
+        QQuickItem *body = named(u"gitPullRequestBody"_s);
+        seen = title && body ? title->property("text").toString() + u" | "_s + body->property("text").toString().left(80)
+                             : u"(no dialog)"_s;
+        return title && body && title->property("text").toString() == u"Popraw dodawanie"
+               && body->property("text").toString().startsWith(u"## Summary"_s);
+    });
+    if (!filled)
+        qWarning().noquote() << "selftest: the pull request dialog shows:" << seen;
+    check(filled, "the pull request's “Write with AI” fills its title and description");
     check(model.asked(u"Head branch: popraw"_s) && model.asked(u"Popraw dodawanie w calc.py"_s),
           "asked with the branch's commits");
     if (QObject *prDialog = changes->findChild<QObject *>(u"gitPullRequestDialog"_s))
