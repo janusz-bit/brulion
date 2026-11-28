@@ -3026,11 +3026,11 @@ abbreviations (`np` `tzn` `tj` `itd` `itp` `tzw` `ok` `dr` `prof` `mgr` `inż` `
 line's start (`1. `) is none; and a period whose next word, on the same line, starts with a small
 letter is none ("ok. 5 kg. i tak"). `?` and `!` always end one. `)` goes to the start of the next
 sentence (at the last one: the text's last character), `(` to the start of this one, else of the
-previous one; both are jumps and motions of operators (`d)`, `c(`). `is` is the sentence without
+previous one — a count beyond the sentences there are is no move (Vim's); both are jumps and motions of operators (`d)`, `c(`). `is` is the sentence without
 the blanks after it (the blanks between sentences are an item of their own for `is`), `as` with the
 blanks after it — none after the last one of a paragraph: the blanks before it; the line break
 after a sentence belongs to `as` only when another sentence follows in the paragraph. A count takes
-more sentences (`2das`). In visual mode over more than a character `is` and `as` grow the
+more sentences (`2das`); on an empty line `is` and `as` are the line (`dis` deletes it). In visual mode over more than a character `is` and `as` grow the
 selection as Vim's do: its moving end goes on by a sentence or the blanks after it (`is`, a count:
 that many) or by both (`as`) — the item it stands in counts first unless it is on that item's last
 character (backwards: its first); a line break alone between two sentences is no item (`v$is` takes

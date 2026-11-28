@@ -432,7 +432,10 @@ Engine::Motion Engine::sentenceMotion(bool forward, int count, bool forOperator)
             p = q;
             continue;
         }
-        // No more sentences: the end (or the start) of the text.
+        // No more sentences: the end (or the start) of the text — unless more were asked for than
+        // there are (Vim's: the motion fails).
+        if (k < std::max(1, count) - 1)
+            return m;
         if (forward) {
             const int last = lastLine();
             p = Position{last, lineLength(last)};
@@ -458,7 +461,9 @@ Engine::Range Engine::sentenceObject(bool inner, int count, Position cursor) con
     const Sentences sentences(m_buffer);
     const int n = std::max(1, count);
     if (lineText(cursor.line).isEmpty()) {
+        // An empty line: the line (Vim's).
         r.from = r.to = Position{cursor.line, 0};
+        r.linewise = true;
         r.valid = true;
         return r;
     }

@@ -790,7 +790,9 @@ void TestVim::keys_data()
     QTest::newRow("((") << u"Pierwsze zdanie. Dru|gie zdanie!"_s << u"(("_s << u"|Pierwsze zdanie. Drugie zdanie!"_s;
     QTest::newRow("( at the very start") << u"|Pierwsze."_s << u"("_s << u"|Pierwsze."_s;
     QTest::newRow("2(") << u"A. B. C. D|."_s << u"2("_s << u"A. B. |C. D."_s;
-    QTest::newRow("9( past the start") << u"A. B|."_s << u"9("_s << u"|A. B."_s;
+    QTest::newRow("9( past the start") << u"A. B|."_s << u"9("_s << u"A. B|."_s; // (Vim's: no move)
+    QTest::newRow("9) past the end") << u"|A. B."_s << u"9)"_s << u"|A. B."_s;
+    QTest::newRow("3( to the first") << u"A. B. C|."_s << u"3("_s << u"|A. B. C."_s;
     QTest::newRow(") abbreviation") << u"|Kup np. mleko. Potem idź."_s << u")"_s << u"Kup np. mleko. |Potem idź."_s;
     QTest::newRow(") title") << u"|Dr. Kowalski przyszedł. Nowe zdanie."_s << u")"_s
                              << u"Dr. Kowalski przyszedł. |Nowe zdanie."_s;
@@ -848,7 +850,10 @@ void TestVim::keys_data()
                                                              << u"|Kot ma Alę."_s;
     QTest::newRow("as at a paragraph's end keeps the break") << u"Jeden. Dw|a.\n\nTrzy."_s << u"das"_s
                                                              << u"Jeden|.\n\nTrzy."_s;
-    QTest::newRow("is on an empty line") << u"a.\n|\nb."_s << u"dis"_s << u"a.\n|\nb."_s;
+    QTest::newRow("is on an empty line") << u"a.\n|\nb."_s << u"dis"_s << u"a.\n|b."_s; // (Vim's: the line)
+    QTest::newRow("dis on the second of two empty lines") << u"a.\n\n|\nb."_s << u"dis"_s << u"a.\n\n|b."_s;
+    QTest::newRow("das on an empty line") << u"a.\n|\nb."_s << u"das"_s << u"a.\n|b."_s;
+    QTest::newRow("yis on an empty line") << u"a.\n|\nb."_s << u"yisP"_s << u"a.\n|\n\nb."_s;
     QTest::newRow("yis $p") << u"|Ala. Ola."_s << u"yis$p"_s << u"Ala. Ola.Ala|."_s;
     QTest::newRow("vis d") << u"Ala. Ol|a. Ela."_s << u"visd"_s << u"Ala. | Ela."_s;
     QTest::newRow("vas d") << u"Ala. Ol|a. Ela."_s << u"vasd"_s << u"Ala. |Ela."_s;
