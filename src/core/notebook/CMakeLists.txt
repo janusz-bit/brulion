@@ -10,6 +10,7 @@
 # The shell's Workspace delegates to it; brulion-cli (src/cli) is built on it.
 # Public headers: notebook.h (overview), capture.h, journals.h, pages.h, links.h, itemref.h,
 # json.h (also of Dataview results), session.h, share.h, embeds.h, cleanup.h, replace.h, periodicnotes.h (weekly and monthly notes),
+# reviewlog.h (the flashcards' review log for fitting FSRS),
 # tasktools.h (task dependencies and clocks for the app's views), views.h (database views of queries
 # and bases as JSON: the app's view blocks and base pages, brulion-cli query / base).
 brulion_add_core_module(notebook
@@ -27,8 +28,9 @@ brulion_add_core_module(notebook
         pages.h pages.cpp
         periodicnotes.h periodicnotes.cpp
         replace.h replace.cpp
+        reviewlog.h reviewlog.cpp
         session.h session.cpp
         share.h share.cpp
         tasktools.h tasktools.cpp
         views.h views.cpp
-    DEPS util text dates markdown vault index dataview views reminders log drawing periodic)
+    DEPS util text dates markdown vault index dataview views reminders log drawing periodic fsrsfit)

@@ -9,6 +9,8 @@
 #include "extensions/builtin.h"
 #include "extensions/engine.h"
 #include "extensions/notebookhost.h"
+#include "fsrsfit/fsrsfit.h"
+#include "notebook/reviewlog.h"
 #include "index/vaultindex.h"
 #include "vault/vault.h"
 #include "vault/vaultconfig.h"
@@ -307,6 +309,70 @@ Result cardStats(Call &call)
     return call.ok(o, text + u'\n');
 }
 
+/// What card fit says of `r`.
+QString fitText(const fsrsfit::Result &r)
+{
+    const int needed = fsrsfit::Options().minReviews;
+    if (r.reviews < needed)
+        return tr("Not enough reviews to fit FSRS: %1 of the %2 needed (reviews a day or more after the last, of cards "
+                  "first seen in the log)")
+                .arg(r.reviews)
+                .arg(needed);
+    if (!r.fitted)
+        return tr("The parameters in use already fit the %1 reviews best (log loss %2)")
+                .arg(r.reviews)
+                .arg(r.lossBefore, 0, 'f', 4);
+    return tr("Fitted to %1 reviews of %2 cards: log loss %3 → %4")
+            .arg(r.reviews)
+            .arg(r.cards)
+            .arg(r.lossBefore, 0, 'f', 4)
+            .arg(r.lossAfter, 0, 'f', 4);
+}
+
+/// `weights` as the notebook's FSRS parameters, under the lock (nothing written by a dry run);
+/// false, with call.error, when the settings could not be saved.
+bool saveWeights(Call &call, Vault &v, const fsrsfit::Weights &weights)
+{
+    if (call.dryRun())
+        return true;
+    if (!call.lock())
+        return false;
+    VaultConfig next = v.config();
+    next.flashcards.fsrsWeights = QList<double>(weights.cbegin(), weights.cend());
+    if (v.saveConfig(next))
+        return true;
+    call.setError(ExitInternal, u"config_not_saved"_s, tr("The notebook's settings could not be saved"));
+    return false;
+}
+
+/// card fit [--save] [--from-defaults]: FSRS's parameters fitted to the review log, saved into the
+/// notebook's settings with --save.
+Result cardFit(Call &call)
+{
+    Vault *v = call.vault();
+    if (!v)
+        return call.failed();
+    const FlashcardsConfig config = v->config().flashcards;
+    const fsrsfit::Weights start =
+            call.flag(u"fromDefaults"_s) ? fsrsfit::defaultWeights() : notebook::notebookWeights(config);
+    const fsrsfit::Result r = fsrsfit::fit(notebook::reviewLog(*v), start);
+    QJsonArray weights;
+    for (double w : r.weights)
+        weights.append(w);
+    QJsonObject o{{u"fitted"_s, r.fitted},         {u"cards"_s, r.cards},
+                  {u"reviews"_s, r.reviews},       {u"needed"_s, fsrsfit::Options().minReviews},
+                  {u"lossBefore"_s, r.lossBefore}, {u"lossAfter"_s, r.lossAfter},
+                  {u"weights"_s, weights},         {u"saved"_s, false}};
+    QString text = fitText(r);
+    if (r.fitted && call.flag(u"save"_s)) {
+        if (!saveWeights(call, *v, r.weights))
+            return call.failed();
+        o.insert(u"saved"_s, !call.dryRun());
+        text += call.dryRun() ? tr("; not saved (a dry run)") : tr("; saved in the notebook's settings");
+    }
+    return call.ok(o, text + u'\n');
+}
+
 } // namespace
 
 void addCardCommands(QList<Command> &out)
@@ -411,6 +477,23 @@ void addCardCommands(QList<Command> &out)
               option(u"reviewTags"_s, ArgType::String,
                      QT_TRANSLATE_NOOP("brulion::cli", "The tags that make a note a note to review (default: review)"))};
     c.run = cardReviewNote;
+    c.writes = true;
+    out.append(c);
+
+    c = Command();
+    c.id = u"card.fit"_s;
+    c.summary = cliText(QT_TRANSLATE_NOOP("brulion::cli", "Fit FSRS's parameters to the notebook's own reviews"));
+    c.help = cliText(QT_TRANSLATE_NOOP(
+            "brulion::cli",
+            "Reads the review log (Fiszki/Powtórki YYYY-MM, Flashcards/Reviews YYYY-MM), replays each card's reviews "
+            "through FSRS-6 and moves its 21 parameters to predict the recalls and lapses better (docs/SYNTAX.md "
+            "\"Fitting the parameters\"). With --save they go into the notebook's settings (.brulion/config.json "
+            "\"flashcards\" \"fsrsWeights\"), which every device then schedules with."));
+    c.args = {option(u"save"_s, ArgType::Bool,
+                     QT_TRANSLATE_NOOP("brulion::cli", "Save the fitted parameters in the notebook's settings")),
+              option(u"fromDefaults"_s, ArgType::Bool,
+                     QT_TRANSLATE_NOOP("brulion::cli", "Start from FSRS's defaults, not the notebook's own parameters"))};
+    c.run = cardFit;
     c.writes = true;
     out.append(c);
 

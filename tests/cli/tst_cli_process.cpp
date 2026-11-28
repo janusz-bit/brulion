@@ -925,6 +925,56 @@ private Q_SLOTS:
         }
     }
 
+    // card fit (docs/SYNTAX.md §15 "Fitting the parameters"): the review log read back, FSRS fitted
+    // to it, saved in the notebook's settings only with --save (and not by a dry run).
+    void cardFit()
+    {
+        // A hundred cards all remembered twenty and forty days after a first Good: FSRS's defaults
+        // expect much less.
+        QByteArray log = "Powtórki fiszek: 2026-10.\n\n";
+        for (int i = 0; i < 100; ++i) {
+            const QByteArray card = " · Karta " + QByteArray::number(i) + " <!--k" + QByteArray::number(i) + "-->\n";
+            log += "- 2026-08-01 10:00 dobrze · nowa" + card;
+            log += "- 2026-08-21 10:00 dobrze · powtórka" + card;
+            log += "- 2026-09-30 10:00 dobrze · powtórka" + card;
+        }
+        const QString dir = vault({{u"Fiszki/Powtórki 2026-10.md"_s, log}, {u"Nauka.md"_s, "#fiszki\nA::B\n"}});
+        Run r = run(dir, {u"card"_s, u"fit"_s});
+        QCOMPARE(r.code, 0);
+        QVERIFY2(r.result().value(u"fitted"_s).toBool(), qPrintable(r.describe()));
+        QCOMPARE(r.result().value(u"cards"_s).toInt(), 100);
+        QCOMPARE(r.result().value(u"reviews"_s).toInt(), 200);
+        QVERIFY(r.result().value(u"lossAfter"_s).toDouble() < r.result().value(u"lossBefore"_s).toDouble());
+        QCOMPARE(r.result().value(u"weights"_s).toArray().size(), 21);
+        QVERIFY(!r.result().value(u"saved"_s).toBool());
+        QVERIFY(!QFile::exists(dir + u"/.brulion/config.json"_s));
+        r = run(dir, {u"--dry-run"_s, u"card"_s, u"fit"_s, u"--save"_s});
+        QCOMPARE(r.code, 0);
+        QVERIFY(!QFile::exists(dir + u"/.brulion/config.json"_s));
+        r = run(dir, {u"card"_s, u"fit"_s, u"--save"_s});
+        QCOMPARE(r.code, 0);
+        QVERIFY(r.result().value(u"saved"_s).toBool());
+        const QJsonObject config = QJsonDocument::fromJson(readFile(dir + u"/.brulion/config.json"_s)).object();
+        QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"fsrsWeights"_s).toArray(),
+                 r.result().value(u"weights"_s).toArray());
+        // The next fit starts from what is saved (--from-defaults: from FSRS's defaults again).
+        const double saved = r.result().value(u"lossAfter"_s).toDouble();
+        const double defaults = r.result().value(u"lossBefore"_s).toDouble();
+        r = run(dir, {u"card"_s, u"fit"_s});
+        QCOMPARE(r.code, 0);
+        QVERIFY(qFuzzyCompare(r.result().value(u"lossBefore"_s).toDouble(), saved));
+        r = run(dir, {u"card"_s, u"fit"_s, u"--from-defaults"_s});
+        QVERIFY(qFuzzyCompare(r.result().value(u"lossBefore"_s).toDouble(), defaults));
+        // Too few reviews: said, nothing fitted.
+        const QString small = vault({{u"Flashcards/Reviews 2026-10.md"_s,
+                                      "- 2026-10-01 10:00 good · new · A\n- 2026-10-05 10:00 again · review · A\n"}});
+        r = run(small, {u"card"_s, u"fit"_s, u"--save"_s});
+        QCOMPARE(r.code, 0);
+        QVERIFY(!r.result().value(u"fitted"_s).toBool());
+        QCOMPARE(r.result().value(u"reviews"_s).toInt(), 1);
+        QVERIFY(!QFile::exists(small + u"/.brulion/config.json"_s));
+    }
+
     // card notes / card review-note (docs/SYNTAX.md §15 "Notes to review"): the notes tagged #review
     // as a whole, their state in the frontmatter, the plugin's scheduling (kNow is 2026-10-14).
     void cardNotes()
