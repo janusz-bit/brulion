@@ -173,6 +173,28 @@ private Q_SLOTS:
                 u"{\"id\":\"n3\",\"type\":\"diagram\",\"text\":\"(typ, którego Brulion nie zna)\",\"x\":0,\"y\":200,\"width\":200,\"height\":100}"_s));
     }
 
+    // Advanced Canvas' portals (its portals-canvas-extension.ts): a file node of a canvas with
+    // "portal": true, the edges into the other canvas kept in it as "interdimensionalEdges"; Brulion
+    // reads it as that canvas's card (drawn as its picture) and keeps both as written when it is
+    // moved or another card changes.
+    void advancedCanvasPortal()
+    {
+        const QString text =
+                uR"({"nodes":[{"id":"p","type":"file","file":"Plany/Kuchnia.canvas","portal":true,"x":0,"y":0,"width":600,"height":400,"interdimensionalEdges":[{"id":"e9","fromNode":"acportal||p||k1","fromSide":"right","toNode":"t","toSide":"left"}]},{"id":"t","type":"text","text":"Lista zakupów","x":700,"y":0,"width":200,"height":80}],"edges":[]})"_s;
+        const Canvas c = read(text);
+        QCOMPARE(c.nodes.size(), 2);
+        QVERIFY(c.nodes.at(0).isFile());
+        QCOMPARE(c.nodes.at(0).file, u"Plany/Kuchnia.canvas"_s);
+        QVERIFY(c.edges.isEmpty());
+        QCOMPARE(writeCanvas(c), text);
+        Canvas moved = moveNodes(c, {u"p"_s}, QPointF(10, 20));
+        moved = setNodeText(moved, u"t"_s, u"Lista zakupów — żółw"_s);
+        const QString out = writeCanvas(moved);
+        QVERIFY2(out.contains(u"\"portal\":true"_s), qPrintable(out));
+        QVERIFY2(out.contains(u"\"interdimensionalEdges\":[{\"id\":\"e9\",\"fromNode\":\"acportal||p||k1\""_s), qPrintable(out));
+        QVERIFY(out.contains(u"\"x\":10,\"y\":20"_s));
+    }
+
     void addedNodeInObsidianLayout()
     {
         const QString text = canvasfixtures::specSample();

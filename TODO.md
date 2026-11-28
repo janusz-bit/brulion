@@ -260,8 +260,9 @@ done in the repository simply disappears from the list.
   delegates") were checked in the offscreen self-test only — with a hardware keyboard on a real
   computer, a tablet and in the browser build — and touch UIs have no range selection, only the
   cell toolbar's "Next cell".
-* **Obsidian compatibility: what remains** — canvases keep the Advanced Canvas plugin's portals
-  in the file but draw plain cards; Dataview's `dataviewjs` blocks and inline
+* **Obsidian compatibility: what remains** — an Advanced Canvas portal is drawn as the other
+  canvas's picture: its cards cannot be moved or linked inside it, and the edges into it
+  (`interdimensionalEdges`) are kept, not drawn; Dataview's `dataviewjs` blocks and inline
   `$= …` queries stay code (JavaScript: no script engine for notes; docs/SYNTAX.md §10 "Dataview
   queries"); a Dataview `CALENDAR` was tested with the mouse and the offscreen self-test, not yet
   with a finger on a real phone.

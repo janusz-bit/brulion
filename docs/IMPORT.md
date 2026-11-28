@@ -154,7 +154,8 @@ instead of a path) is skipped with a warning, and Brulion keeps its own.
   canvas's notes and the links in its text cards count as links in Brulion too (backlinks, the
   graph), its cards are found by search, and renaming or moving a page rewrites the canvases that
   show it. Not shown: Obsidian's embedded web pages (a link card shows its address), the
-  Advanced Canvas plugin's portals (kept in the file); its shapes, borders and text alignment are
+  inside of the Advanced Canvas plugin's portals (a portal is the other canvas's card, its picture;
+  the edges into it are kept in the file); its shapes, borders and text alignment are
   drawn on the board and in the canvas's picture. In notes, a canvas is
   linked as `[[Plan.canvas]]`, as in Obsidian.
 * Brulion keeps **favorites** (Obsidian's bookmarks from `.obsidian/bookmarks.json` are not read)

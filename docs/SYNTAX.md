@@ -713,8 +713,12 @@ the vault path of a note, a picture, a PDF, a drawing, another canvas or any fil
 `#Heading` or `#^block-id` of a note — the card shows that section or block), `link` (`url`: a web
 address; Brulion shows the address as a card and never fetches the page), `group` (a labelled
 frame: `label`, `background` — a picture's vault path —, `backgroundStyle` `cover` | `ratio` |
-`repeat`). A node of another type (plugins: Advanced Canvas' portals) is kept as written and drawn
-as a plain card with its text. The Advanced Canvas plugin's `styleAttributes` of a node are kept as
+`repeat`). A node of another type (a plugin's) is kept as written and drawn as a plain card with
+its text. An Advanced Canvas **portal** is a `file` node of another canvas with `"portal": true`
+(the plugin's portals-canvas-extension: the other canvas's nodes are shown inside it and never
+saved; edges from them to this canvas's cards are kept in the node as `interdimensionalEdges`):
+Brulion draws it as that canvas's card — its picture — and keeps `portal` and
+`interdimensionalEdges` as written; the other canvas's cards cannot be moved or linked in it. The Advanced Canvas plugin's `styleAttributes` of a node are kept as
 written and read for drawing it (`canvas::nodeStyle`): `shape` (`pill`, `circle`, `diamond`,
 `parallelogram`, `predefined-process`, `document`, `database`), `border` (`dashed`, `dotted`,
 `invisible`) and `textAlign` (`center`, `right`) — the canvas's picture (exports, an embed's
