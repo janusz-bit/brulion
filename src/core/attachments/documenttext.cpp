@@ -56,6 +56,10 @@ struct TextBudget {
 struct Paragraphs {
     QStringList list;
     TextBudget *budget = nullptr;
+    /// OpenDocument: a sheet (table:table) or a slide (draw:page) ends a page of its own; `breaks`
+    /// are the indexes of `list` where one ended.
+    bool pagePerPart = false;
+    QList<qsizetype> breaks;
     bool full() const { return budget->exhausted(); }
     void add(const QString &text)
     {
@@ -429,6 +433,10 @@ bool readParagraphs(QByteArrayView data, Dialect dialect, Paragraphs &out, const
                 const QString text = open.takeLast();
                 out.add(text);
             }
+            if (dialect == Dialect::OpenDocument && out.pagePerPart
+                && ((name == u"table" && inNamespace(xml, "opendocument:xmlns:table"_L1))
+                    || (name == u"page" && inNamespace(xml, "opendocument:xmlns:drawing"_L1))))
+                out.breaks.append(out.list.size());
             break;
         }
         default: break;
@@ -800,7 +808,19 @@ DocumentText readWorkbook(Context &c)
     return result;
 }
 
-DocumentText readOpenDocument(Context &c)
+/// `paragraphs` cut at `breaks` (each part's own pages, an empty part none), else as one text.
+QStringList paginateParts(const QStringList &paragraphs, const QList<qsizetype> &breaks, qsizetype target)
+{
+    QStringList pages;
+    qsizetype from = 0;
+    for (const qsizetype end : breaks) {
+        pages += paginate(paragraphs.mid(from, end - from), target);
+        from = end;
+    }
+    return pages + paginate(paragraphs.mid(from), target);
+}
+
+DocumentText readOpenDocumentParts(Context &c, bool pagePerPart)
 {
     DocumentText result;
     QByteArray manifest;
@@ -810,6 +830,7 @@ DocumentText readOpenDocument(Context &c)
     }
     Paragraphs paragraphs;
     paragraphs.budget = &c.budget;
+    paragraphs.pagePerPart = pagePerPart;
     const Part status = readPart(c, u"content.xml"_s, Dialect::OpenDocument, paragraphs);
     if (status == Part::Locked)
         c.locked = true;
@@ -819,8 +840,20 @@ DocumentText readOpenDocument(Context &c)
     // The master pages' headers and footers (their only paragraphs in styles.xml), after the text.
     if (!c.cancelledNow && !paragraphs.full())
         readPart(c, u"styles.xml"_s, Dialect::OpenDocument, paragraphs);
-    result.pages = paginate(paragraphs.list, c.limits.partChars);
+    result.pages = paginateParts(paragraphs.list, paragraphs.breaks, c.limits.partChars);
     return result;
+}
+
+/// A text: one flow of paragraphs.
+DocumentText readOpenDocument(Context &c)
+{
+    return readOpenDocumentParts(c, false);
+}
+
+/// A spreadsheet or a presentation: each sheet or slide its own pages.
+DocumentText readOpenDocumentSheets(Context &c)
+{
+    return readOpenDocumentParts(c, true);
 }
 
 /// XHTML elements that end a paragraph (before and after them).
@@ -985,8 +1018,8 @@ constexpr FormatInfo Formats[] = {
         {DocumentFormat::Odt, Kind::Odt, u".odt", readOpenDocument},
         {DocumentFormat::Epub, Kind::Epub, u".epub", readEpub},
         {DocumentFormat::Xlsx, Kind::Xlsx, u".xlsx", readWorkbook},
-        {DocumentFormat::Ods, Kind::Ods, u".ods", readOpenDocument},
-        {DocumentFormat::Odp, Kind::Odp, u".odp", readOpenDocument},
+        {DocumentFormat::Ods, Kind::Ods, u".ods", readOpenDocumentSheets},
+        {DocumentFormat::Odp, Kind::Odp, u".odp", readOpenDocumentSheets},
 };
 
 /// `result` as its reading ended: locked when a part was (an ODT's encrypted parts) and nothing was

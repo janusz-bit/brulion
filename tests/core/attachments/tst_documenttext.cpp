@@ -435,6 +435,31 @@ private Q_SLOTS:
                                 "</office:document-content>"_s),
                 entry(u"META-INF/manifest.xml"_s, u"<manifest/>"_s)};
         QCOMPARE(mustRead(zip(odp), DocumentFormat::Odp).pages, QStringList{u"Slajd o łące"_s});
+        // Each sheet and each slide a page of its own (a hit names it), an empty one none.
+        const QString two = u"<office:spreadsheet><table:table table:name='A'><table:table-row><table:table-cell>"
+                             "<text:p>Pierwszy arkusz</text:p></table:table-cell></table:table-row></table:table>"
+                             "<table:table table:name='Pusty'/>"
+                             "<table:table table:name='B'><table:table-row><table:table-cell><text:p>Drugi arkusz</text:p>"
+                             "</table:table-cell></table:table-row></table:table></office:spreadsheet>"_s;
+        ods[1] = entry(u"content.xml"_s, u"<office:document-content "_s + Odf
+                                                 + u" xmlns:table='urn:oasis:names:tc:opendocument:xmlns:table:1.0'><office:body>"_s
+                                                 + two + u"</office:body></office:document-content>"_s);
+        QCOMPARE(mustRead(zip(ods), DocumentFormat::Ods).pages, (QStringList{u"Pierwszy arkusz"_s, u"Drugi arkusz"_s}));
+        odp[1] = entry(u"content.xml"_s,
+                       u"<office:document-content "_s + Odf
+                               + u" xmlns:draw='urn:oasis:names:tc:opendocument:xmlns:drawing:1.0'><office:body>"
+                                 "<office:presentation><draw:page><draw:frame><draw:text-box><text:p>Slajd 1</text:p>"
+                                 "</draw:text-box></draw:frame></draw:page><draw:page><draw:frame><draw:text-box>"
+                                 "<text:p>Slajd 2</text:p></draw:text-box></draw:frame></draw:page></office:presentation>"
+                                 "</office:body></office:document-content>"_s);
+        QCOMPARE(mustRead(zip(odp), DocumentFormat::Odp).pages, (QStringList{u"Slajd 1"_s, u"Slajd 2"_s}));
+        // A text's tables stay in its text.
+        QCOMPARE(mustRead(odt(u"<text:p>Przed</text:p><table:table xmlns:table='urn:oasis:names:tc:opendocument:xmlns:table:1.0'>"
+                               "<table:table-row><table:table-cell><text:p>Komórka</text:p></table:table-cell></table:table-row>"
+                               "</table:table><text:p>Po</text:p>"_s),
+                          DocumentFormat::Odt)
+                         .pages,
+                 QStringList{u"Przed\nKomórka\nPo"_s});
         QCOMPARE(kindName(kindOf(DocumentFormat::Odp)), u"document"_s);
         QCOMPARE(kindName(kindOf(DocumentFormat::Xlsx)), u"document"_s);
     }
