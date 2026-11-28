@@ -3108,7 +3108,7 @@
 <context>
     <name>brulion::shell::RemoteProjects</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/remoteprojects.cpp" line="481"/>
+        <location filename="../src/app/shell/remoteprojects.cpp" line="494"/>
         <source>The turn was reverted: %n file(s) put back</source>
         <translation type="unfinished">
             <numerusform></numerusform>
