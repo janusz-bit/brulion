@@ -163,6 +163,14 @@ std::optional<RemoteProjects::Project> RemoteProjects::find(const QString &id) c
     return std::nullopt;
 }
 
+QString RemoteProjects::idOn(const QString &host, const QString &remoteId) const
+{
+    for (const Project &p : projects())
+        if (p.host == host && p.remoteId == remoteId)
+            return p.id;
+    return {};
+}
+
 QString RemoteProjects::remoteIdOf(const QString &id) const
 {
     const std::optional<Project> p = find(id);

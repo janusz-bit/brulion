@@ -99,6 +99,9 @@ public:
     std::optional<Computer> computerOf(const QString &id) const;
     /// The id project `id` (this device's) has on its computer.
     QString remoteIdOf(const QString &id) const;
+    /// The id this device lists the project `remoteId` of the computer named `host` by ("" none
+    /// such): a thread page that computer wrote names its own id and `computer: <host>`.
+    QString idOn(const QString &host, const QString &remoteId) const;
 
     /// Asks every computer for its projects again.
     Q_INVOKABLE void refresh();

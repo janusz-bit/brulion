@@ -593,6 +593,7 @@ Conversation parse(QStringView content)
         static const QRegularExpression parent(u"^parent:[ \\t]*(.*)$"_s, QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression side(u"^side:[ \\t]*(.*)$"_s, QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression project(u"^project:[ \\t]*(.*)$"_s, QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression computer(u"^computer:[ \\t]*(.*)$"_s, QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression worktree(u"^worktree:[ \\t]*(.*)$"_s,
                                                  QRegularExpression::CaseInsensitiveOption);
         static const QRegularExpression branch(u"^branch:[ \\t]*(.*)$"_s, QRegularExpression::CaseInsensitiveOption);
@@ -608,7 +609,7 @@ Conversation parse(QStringView content)
         QString from;
         QString forkedFrom;
         QString besides;
-        QString inProject, inWorktree, onBranch;
+        QString inProject, inWorktree, onBranch, onComputer;
         int ownFrom = 0;
         bool pinned = false, archived = false;
         for (qsizetype j = 1; j < lines.size(); ++j) {
@@ -624,6 +625,7 @@ Conversation parse(QStringView content)
                 conversation.project = inProject;
                 conversation.worktree = inWorktree;
                 conversation.branch = onBranch;
+                conversation.computer = onComputer;
                 break;
             }
             if (const auto m = fork.matchView(lines.at(j)); m.hasMatch())
@@ -644,6 +646,8 @@ Conversation parse(QStringView content)
                 inWorktree = unquoted(m.captured(1));
             if (const auto m = branch.matchView(lines.at(j)); m.hasMatch())
                 onBranch = unquoted(m.captured(1));
+            if (const auto m = computer.matchView(lines.at(j)); m.hasMatch())
+                onComputer = unquoted(m.captured(1));
             if (const auto m = sideFrom.matchView(lines.at(j)); m.hasMatch())
                 ownFrom = std::max(0, m.captured(1).toInt() - 1);
         }

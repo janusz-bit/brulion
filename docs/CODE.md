@@ -318,6 +318,18 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
   `<computer>-claude`, finds `claude`), else the first one —, a thread of another computer's project by
   that computer's agents the same way (below).
 
+## Projects of two computers with one id
+
+Each device lists another computer's project by its id there, unless one listed before (this
+device's own or an earlier computer's) has it: then `<id>~<computer>` (RemoteProjects). A thread's
+page names the project by its id on the computer it belongs to and that computer:
+`startThread()` of this device's own project writes `computer: "<WorkspaceAgents::deviceName()>"`.
+Reading a page (`WorkspaceChats::projectHere()`): no `computer:` — a page written before — or this
+device's name: the id as it is; another computer's: the id listed here for its project of that id
+(`RemoteProjects::idOn(host, id)`), else the project is unknown here (`threadPlace()`'s `known` false,
+`host` that computer) — never this device's own project that happens to have the same id.
+`threadPlace()`, `threadFolder()`, `threadsIn()` and the `#` mentions' threads go by it.
+
 ## Threads without a project
 
 T3 Code's scratch threads: a thread that needs no project. The projects' list ends with **No project**

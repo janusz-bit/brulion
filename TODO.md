@@ -12,8 +12,8 @@ done in the repository simply disappears from the list.
   run on Windows too: the ConPTY terminal, git, gh). Missing: Code mode tried by hand on Windows and on
   macOS at all; a terminal on Windows before 10 1809;
   for a thread of another computer's project (continued from
-  the phone through `acp serve --projects`): the terminal from the phone, a thread the app of the second of two computers with a project of
-  the same id started there (its page names the id it has there, which is the first computer's here); T3 Code's in-app browser for `previewUrl` (the
+  the phone through `acp serve --projects`): the terminal from the phone (a thread of a project of two computers with one id is read right:
+  `computer:`, docs/CODE.md); T3 Code's in-app browser for `previewUrl` (the
   system's opens it: it needs a web engine, docs/CODE.md "Not done"),
   multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
   yet: docs/CODE.md "Not done").

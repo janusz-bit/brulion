@@ -78,6 +78,13 @@ private Q_SLOTS:
         QVERIFY(projects.createWorktree(u"brulion~laptop-ali"_s, u"Nowy wątek"_s));
         QVERIFY(computers.sent.last().url.path().endsWith(u"/projects/brulion/worktrees"_s));
         QCOMPARE(computers.sent.last().url.host(), u"laptop"_s);
+        // A thread page a computer wrote names its own id and the computer (`computer:`): here, the id
+        // this device lists it by.
+        QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"brulion"_s), u"brulion~laptop-ali"_s);
+        QCOMPARE(projects.idOn(u"nixos"_s, u"brulion"_s), u"brulion"_s);
+        QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"laptop-tylko"_s), u"laptop-tylko"_s);
+        QCOMPARE(projects.idOn(u"nieznany"_s, u"brulion"_s), QString());
+        QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"brak"_s), QString());
     }
 };
 

@@ -162,6 +162,10 @@ struct Conversation {
     QString project{};
     QString worktree{};
     QString branch{};
+    /// The device whose project `project` names (`computer:`; "" this one's — a page written before
+    /// it was kept): a page another computer's app wrote names its own id (docs/CODE.md "Projects of
+    /// two computers with one id").
+    QString computer{};
 };
 
 /// What the turn of a sub-conversation that wakes its parent came to (wakeMessage()).

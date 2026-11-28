@@ -1258,10 +1258,19 @@ QVariantMap WorkspaceChats::threadPlace(const QString &path) const
     bool ok = false;
     // (A thread another computer's app runs that this device's copy lacks yet: that computer's page.)
     const QString theirs = computerPage(path);
-    const chat::Conversation c = chat::parse(theirs.isEmpty() ? m_workspace->read(path, &ok) : theirs);
+    chat::Conversation c = chat::parse(theirs.isEmpty() ? m_workspace->read(path, &ok) : theirs);
     ok = ok || !theirs.isEmpty();
     if (!ok || c.project.isEmpty())
         return {};
+    // (A page another computer wrote names that computer's id: the one listed here for it.)
+    if (!c.computer.isEmpty() && c.computer != WorkspaceAgents::deviceName()) {
+        const QString here = projectHere(c);
+        if (here.isEmpty())
+            return {{u"project"_s, c.project}, {u"projectName"_s, c.project}, {u"worktree"_s, c.worktree},
+                    {u"branch"_s, c.branch}, {u"folder"_s, QString()}, {u"known"_s, false}, {u"exists"_s, false},
+                    {u"host"_s, c.computer}};
+        c.project = here;
+    }
     const CodeProjects *projects = m_workspace->projects();
     const bool known = projects->contains(c.project);
     if (projects->isRemote(c.project)) {
@@ -1318,13 +1327,23 @@ QStringList WorkspaceChats::threadsIn(const QString &folder) const
             continue;
         bool ok = false;
         const chat::Conversation c = chat::parse(m_workspace->read(f.path, &ok));
-        if (!ok || c.project.isEmpty())
+        const QString project = ok ? projectHere(c) : QString();
+        if (project.isEmpty())
             continue;
-        const QString in = !c.worktree.isEmpty() ? c.worktree : projects->folderOf(c.project);
+        const QString in = !c.worktree.isEmpty() ? c.worktree : projects->folderOf(project);
         if (!in.isEmpty() && QDir::cleanPath(in) == clean)
             out << f.path;
     }
     return out;
+}
+
+QString WorkspaceChats::projectHere(const chat::Conversation &c) const
+{
+    // (Its page names this computer, or no computer — written before `computer:` was: the id as it is;
+    // another computer: the id this device lists that computer's project by, "" none.)
+    if (c.computer.isEmpty() || c.computer == WorkspaceAgents::deviceName())
+        return c.project;
+    return m_agents->remoteProjects() ? m_agents->remoteProjects()->idOn(c.computer, c.project) : QString();
 }
 
 QList<std::pair<QString, QString>> WorkspaceChats::threadsOf(const QString &project) const
@@ -1338,7 +1357,7 @@ QList<std::pair<QString, QString>> WorkspaceChats::threadsOf(const QString &proj
         auto known = m_projectOf.constFind(f.path);
         if (known == m_projectOf.cend() || known->first != f.mtime) {
             bool ok = false;
-            const QString read = chat::parse(m_workspace->read(f.path, &ok)).project;
+            const QString read = projectHere(chat::parse(m_workspace->read(f.path, &ok)));
             known = m_projectOf.insert(f.path, {f.mtime, ok ? read : QString()});
         }
         if (known->second == project)
@@ -1480,6 +1499,10 @@ QString WorkspaceChats::sendMessage(const QString &path, const QString &text, co
         if (thread) {
             // A thread of Code mode: where it works (the worktree quoted: a path may hold ": ").
             content = chat::setField(content, u"project", thread->project);
+            // (Which computer's project: another device of the notebook may list one of that id from
+            // another computer — docs/CODE.md "Projects of two computers with one id".)
+            if (!m_workspace->projects()->isRemote(thread->project))
+                content = chat::setField(content, u"computer", QString(u'"' + WorkspaceAgents::deviceName() + u'"'));
             if (!thread->pullRequest.isEmpty())
                 content = chat::setField(content, u"pr",
                                          QString(u'"' + QString(thread->pullRequest).replace(u'"', u'\'') + u'"'));

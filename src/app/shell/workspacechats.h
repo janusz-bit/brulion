@@ -43,6 +43,7 @@
 #include "agentlimits.h"
 #include "agentshare.h"
 #include "ai/ai.h"
+#include "chat/chat.h"
 #include "agentusage.h"
 #include "chatlineage.h"
 #include "chatschedules.h"
@@ -402,6 +403,9 @@ public:
     Q_INVOKABLE QVariantList hashMentions(const QString &path, const QString &query, int limit) const;
     /// The thread of `project` titled `title` (a `#[Title]` of a message; "" none).
     QString threadTitled(const QString &project, const QString &title) const;
+    /// The id this device knows a thread's project by: its page's `project:` when the page names this
+    /// computer or none; another computer's — the id listed here for its project of that id ("" none).
+    QString projectHere(const chat::Conversation &c) const;
     /// A turn of a thread that works in `folder` runs (or waits in line, or saves its checkpoint):
     /// its branch must not be switched under it.
     Q_INVOKABLE bool runningIn(const QString &folder) const;

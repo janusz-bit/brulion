@@ -975,6 +975,8 @@ private Q_SLOTS:
             QCOMPARE(QProcess::execute(u"git"_s, {u"-C"_s, folder, u"rev-parse"_s, u"-q"_s, u"--verify"_s,
                                                   u"refs/brulion/checkpoints/"_s + checkpoint}),
                      0);
+            // (… and its page names this computer, whose project it is.)
+            QVERIFY2(ws->read(path).contains(u"computer: \""_s + WorkspaceAgents::deviceName() + u'"'), qPrintable(ws->read(path)));
             // (… and its page names it, for the notebook's other devices.)
             QVERIFY2(ws->read(path).contains(u"checkpoint: "_s + checkpoint), qPrintable(ws->read(path)));
             // A snapshot where the turn ended too: what the user changes after it is no turn's.
@@ -1010,6 +1012,16 @@ private Q_SLOTS:
         QVERIFY(place.value(u"exists"_s).toBool());
         QCOMPARE(chats->threadFolder(path), QDir::cleanPath(folder));
         QVERIFY(chats->threadPlace(u"Dom.md"_s).isEmpty());
+        // A page another computer wrote about its project of the same id: not this device's project
+        // (that computer's, listed here when it is paired: tst_remoteprojects idOn).
+        const QString foreign = u"AI/2026-11-20 Z innego komputera.md"_s;
+        QVERIFY(ws->write(foreign, u"---\nproject: %1\ncomputer: \"Inny komputer\"\n---\n- 🧑 x\n"_s.arg(id)));
+        QVERIFY(!chats->threadPlace(foreign).value(u"known"_s).toBool());
+        QCOMPARE(chats->threadPlace(foreign).value(u"host"_s).toString(), u"Inny komputer"_s);
+        QCOMPARE(chats->threadFolder(foreign), QString());
+        QVERIFY(ws->write(foreign, u"---\nproject: %1\ncomputer: \"%2\"\n---\n- 🧑 x\n"_s.arg(id, WorkspaceAgents::deviceName())));
+        QCOMPARE(chats->threadFolder(foreign), QDir::cleanPath(folder)); // (this computer's own: as before)
+        QVERIFY(!ws->deletePage(foreign).isEmpty());
         // The threads of a folder (a deleted thread's worktree: another one uses it?); unread again.
         QCOMPARE(chats->threadsIn(folder + u"/"_s), QStringList{path});
         QVERIFY(chats->threadsIn(m_tmp.filePath(u"inny"_s)).isEmpty());
