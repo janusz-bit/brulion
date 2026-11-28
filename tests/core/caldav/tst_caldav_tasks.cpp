@@ -154,6 +154,7 @@ class TestCalDavTasks : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase();
+    void busyCheck();
     void firstSyncBringsTheServersTasks();
     void editsOnTheServer();
     void editsInTheNotes();
@@ -968,4 +969,79 @@ void TestCalDavTasks::brokenMembersAndOffline()
 }
 
 QTEST_GUILESS_MAIN(TestCalDavTasks)
+// Free/busy for the event dialog (docs/UI.md "Calendars"): the calendar's own busy periods
+// (free-busy-query), merged, and each invitee's through the account's outbox, organized by the
+// account's first address; without an outbox or an address the invitees are not asked; without
+// a password nothing is.
+void TestCalDavTasks::busyCheck()
+{
+    FakeCalDav server;
+    server.addCalendar(u"praca"_s, praca());
+    Device dev(&server);
+    QByteArray posted;
+    server.hook = [&posted](const brulion::sync::HttpRequest &request, const QString &path) -> std::optional<brulion::sync::HttpResponse> {
+        brulion::sync::HttpResponse r;
+        r.status = 200;
+        if (request.method == "REPORT" && request.body.contains("free-busy-query")) {
+            r.body = "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nFREEBUSY:20261130T080000Z/PT1H,20261130T083000Z/PT1H\r\n"
+                     "END:VFREEBUSY\r\nEND:VCALENDAR\r\n";
+            return r;
+        }
+        if (request.method == "POST" && path.endsWith(u"/outbox/jan/"_s)) {
+            posted = request.body;
+            r.body = "<C:schedule-response xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><C:response>"
+                     "<C:recipient><D:href>mailto:ala@example.pl</D:href></C:recipient><C:request-status>2.0</C:request-status>"
+                     "<C:calendar-data>BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nFREEBUSY:20261130T120000Z/PT1H\r\nEND:VFREEBUSY\r\n"
+                     "END:VCALENDAR\r\n</C:calendar-data></C:response></C:schedule-response>";
+            return r;
+        }
+        return std::nullopt;
+    };
+    const QDateTime from(QDate(2026, 11, 30), QTime(0, 0), QTimeZone::UTC);
+    const auto check = [&](const QStringList &attendees) {
+        std::optional<BusyCheck> got;
+        dev.sync->busy(u"c-1"_s, attendees, from, from.addDays(1), [&got](const BusyCheck &b) { got = b; });
+        for (int i = 0; i < 1000 && !got; ++i)
+            QTest::qWait(5);
+        return got.value_or(BusyCheck{});
+    };
+    // No outbox known yet: the calendar's own periods, the invitees not asked.
+    BusyCheck b = check({u"ala@example.pl"_s});
+    QCOMPARE(b.problem, QString());
+    QCOMPARE(b.calendar.size(), 1); // merged: 8:00–9:30
+    QCOMPARE(b.calendar.first().end, QDateTime(QDate(2026, 11, 30), QTime(9, 30), QTimeZone::UTC));
+    QVERIFY(b.attendees.isEmpty());
+    QCOMPARE(b.attendeesProblem, u"no-outbox"_s);
+    QVERIFY(posted.isEmpty());
+    // With the account's outbox and address: the invitee's too.
+    CalendarSettings settings = dev.store->settings();
+    settings.accounts[0].outboxUrl = server.url(u"/dav/outbox/jan/"_s);
+    settings.accounts[0].addresses = {u"jan@example.pl"_s};
+    dev.store->saveSettings(settings);
+    b = check({u"ala@example.pl"_s});
+    QCOMPARE(b.attendeesProblem, QString());
+    QCOMPARE(b.attendees.size(), 1);
+    QCOMPARE(b.attendees.first().periods.first().start, QDateTime(QDate(2026, 11, 30), QTime(12, 0), QTimeZone::UTC));
+    QVERIFY(posted.contains("ORGANIZER:mailto:jan@example.pl"));
+    // Nobody to ask: the outbox is not.
+    posted.clear();
+    b = check({});
+    QVERIFY(posted.isEmpty());
+    QCOMPARE(b.attendeesProblem, QString());
+    // The outbox kept in the store.
+    QCOMPARE(CalendarStore(dev.own->path() + u"/state/calendars"_s).settings().accounts.first().outboxUrl,
+             server.url(u"/dav/outbox/jan/"_s));
+    // An address of no account's: without one the invitees are not asked.
+    settings.accounts[0].addresses.clear();
+    dev.store->saveSettings(settings);
+    QCOMPARE(check({u"ala@example.pl"_s}).attendeesProblem, u"no-address"_s);
+    // An unknown calendar, no password.
+    std::optional<BusyCheck> none;
+    dev.sync->busy(u"brak"_s, {}, from, from.addDays(1), [&none](const BusyCheck &x) { none = x; });
+    QTRY_VERIFY(none.has_value());
+    QCOMPARE(none->problem, u"unknown-calendar"_s);
+    dev.sync->setPasswords([](const QString &) { return QString(); });
+    QCOMPARE(check({}).problem, u"auth"_s);
+}
+
 #include "tst_caldav_tasks.moc"

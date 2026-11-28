@@ -322,6 +322,59 @@ std::shared_ptr<CalDavClient> CalendarSync::client(const Account &account, QStri
     return e.client;
 }
 
+namespace {
+
+/// Why the invitees cannot be asked through `account` ("" they can, or there are none).
+QString attendeesProblemOf(const Account &account, const QStringList &attendees)
+{
+    if (attendees.isEmpty())
+        return {};
+    if (account.outboxUrl.isEmpty())
+        return u"no-outbox"_s;
+    return account.addresses.isEmpty() ? u"no-address"_s : QString();
+}
+
+} // namespace
+
+void CalendarSync::busy(const QString &calendarId, const QStringList &attendees, const QDateTime &from,
+                        const QDateTime &to, std::function<void(const BusyCheck &)> done)
+{
+    const CalendarSettings settings = m_store->settings();
+    const CalendarEntry *entry = settings.calendar(calendarId);
+    const Account *account = entry ? settings.account(entry->account) : nullptr;
+    BusyCheck result;
+    if (!account) {
+        result.problem = u"unknown-calendar"_s;
+        done(result);
+        return;
+    }
+    const std::shared_ptr<CalDavClient> c = client(*account, &result.problem);
+    if (!c) {
+        done(result);
+        return;
+    }
+    result.attendeesProblem = attendeesProblemOf(*account, attendees);
+    const bool askAttendees = !attendees.isEmpty() && result.attendeesProblem.isEmpty();
+    const QUrl outbox(account->outboxUrl);
+    const QString organizer = account->addresses.value(0);
+    c->freeBusy(QUrl(entry->url), from, to,
+                [c, result, askAttendees, outbox, organizer, attendees, from, to,
+                 done](const QList<BusyPeriod> &periods, const sync::WebDavError &error) mutable {
+                    result.calendar = mergedBusy(periods);
+                    result.calendarProblem = error.isError() ? sync::errorCodeName(error.code) : QString();
+                    if (!askAttendees) {
+                        done(result);
+                        return;
+                    }
+                    c->attendeesBusy(outbox, organizer, attendees, from, to,
+                                     [result, done](const QList<AttendeeBusy> &theirs, const sync::WebDavError &e) mutable {
+                                         result.attendees = theirs;
+                                         result.attendeesProblem = e.isError() ? sync::errorCodeName(e.code) : QString();
+                                         done(result);
+                                     });
+                });
+}
+
 void CalendarSync::discover(const QString &server, const QString &user, const QString &password,
                             std::function<void(const Discovery &)> done)
 {

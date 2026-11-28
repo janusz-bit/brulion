@@ -49,6 +49,8 @@ struct Account {
     QString homeUrl;
     /// How invitations name the account (Discovery::addresses; participantAddress() form).
     QStringList addresses;
+    /// The principal's schedule-outbox-URL (Discovery::outboxUrl; "" none or not known yet).
+    QString outboxUrl;
     QString name;         ///< shown ("jan @ chmura.example.pl")
     ConflictPolicy conflicts = ConflictPolicy::Newer;
     int intervalMinutes = 15; ///< automatic sync (5 … 1440)

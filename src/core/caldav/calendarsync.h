@@ -57,6 +57,18 @@ struct CalendarRunReport {
     sync::SyncReport toSyncReport() const;
 };
 
+/// What the event dialog shows of free/busy (CalendarSync::busy).
+struct BusyCheck {
+    QString problem;                ///< "" or why nothing was asked: unknown-calendar, auth, not-ready
+    QList<BusyPeriod> calendar;     ///< the calendar's own busy periods (merged), UTC
+    QString calendarProblem;        ///< "" or the error code of its free-busy-query
+    QList<AttendeeBusy> attendees;  ///< each invitee's, as their servers told
+    /// "" or why the invitees were not asked: no-outbox (the server has no RFC 6638 scheduling,
+    /// or the account was set up before it was asked), no-address (the account has no address to
+    /// organize with), or the error code of the outbox's answer.
+    QString attendeesProblem;
+};
+
 class CalendarSync : public QObject, public sync::SyncRunner {
     Q_OBJECT
 public:
@@ -102,6 +114,11 @@ public:
     /// Find an account's calendars (the setup dialog): discovery with these credentials.
     void discover(const QString &server, const QString &user, const QString &password,
                   std::function<void(const Discovery &)> done);
+
+    /// Free/busy in [from, to) for an event of calendar `calendarId`: that calendar's own (RFC
+    /// 4791 free-busy-query) and `attendees`' (e-mail addresses, through the account's outbox).
+    void busy(const QString &calendarId, const QStringList &attendees, const QDateTime &from, const QDateTime &to,
+              std::function<void(const BusyCheck &)> done);
 
     QDateTime now() const;
 
