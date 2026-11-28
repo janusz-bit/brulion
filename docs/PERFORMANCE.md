@@ -3728,7 +3728,9 @@ used for a while —, "Spell checking", "Compiled QML"):
   start runs are not in it either, which only a new run of the script finds. The AppImage links
   with lld since 2026-11-28 (`scripts/appimage-build.sh`: Ubuntu's `lld-18` beside `clang-18`,
   `CMAKE_LINKER_TYPE=LLD` with CMake 3.29 or newer), so it is laid out by the file too and gets
-  `--icf=safe`; before, GNU ld took neither.
+  `--icf=safe`; before, GNU ld took neither. Android's libbrulion is laid out by the same file
+  (lld there too): 92 % of its 23 031 names are in an Android build, the rest name the standard
+  library's types, which the NDK's libc++ calls `std::__ndk1`.
 * **QML files are loaded when first used.** `ShellRouteView` loads a view from its file when it
   is first shown (`Loader.setSource` with the view's first properties, `Binding`s afterwards).
   Nothing the first screen does not show is named by what it shows any more: the start screens,
