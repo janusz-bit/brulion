@@ -220,8 +220,8 @@ void TestAtramentSpell::wordBeingTypedWaits()
 
 void TestAtramentSpell::drawnRowsMarkedWhereShownAsWritten()
 {
-    // A wrong word as written (also in bold) and inside a link's text (shown as a whole: left
-    // alone, as spellmarks.h does).
+    // A wrong word as written (also in bold) and inside a link's plain text (the renderer traces a
+    // link's label apart: marked as spellmarks.h marks it).
     Harness h(u"- kot zażułć ma\n- **zażułć** i [zażułć](https://example.org)\n"_s);
     QVERIFY(h.view().spellMarks(0).empty()); // asked: pending
     h.settleSpelling();
@@ -233,9 +233,10 @@ void TestAtramentSpell::drawnRowsMarkedWhereShownAsWritten()
     QCOMPARE(marks0[0].start, int(shown0.indexOf(u"zażułć"_s)));
     QCOMPARE(marks0[0].end, marks0[0].start + 6);
     const auto marks1 = h.view().spellMarks(1);
-    QCOMPARE(marks1.size(), std::size_t(1));
+    QCOMPARE(marks1.size(), std::size_t(2));
     const QString shown1 = str(h.view().rowText(1)->layout()->text());
     QCOMPARE(marks1[0].start, int(shown1.indexOf(u"zażułć"_s))); // the bold one, the first
+    QCOMPARE(marks1[1].start, int(shown1.lastIndexOf(u"zażułć"_s))); // the link's
     // Drawn: red under the word of row 0.
     const at::Rect word = t0->layout()->selectionRects(marks0[0]).front().translated(t0->bounds().origin);
     bool red = false;

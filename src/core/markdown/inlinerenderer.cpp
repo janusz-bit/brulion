@@ -71,6 +71,12 @@ struct Atom {
     int pair = -1;
     /// A footnote reference `[^1]`: its html is made once it is kept (they may overlap a lot).
     bool footnote = false;
+    /// A part shown as written (a link's plain label): its html range (from the atom's html start)
+    /// and its range in the text — traced apart, so spell checking sees its words. -1: none.
+    qsizetype innerHtmlFrom = -1;
+    qsizetype innerHtmlTo = -1;
+    qsizetype innerFrom = -1;
+    qsizetype innerTo = -1;
 };
 
 QString esc(QStringView s)
@@ -136,6 +142,21 @@ QString link(const QString &href, const QString &color, const QString &labelHtml
 {
     return u"<a href=\""_s + href.toHtmlEscaped() + u"\" style=\"color:"_s + safeColor(color)
            + u";text-decoration:none\">"_s + labelHtml + u"</a>"_s;
+}
+
+/// A Markdown link's label shown as written — one line without markup, the <a> of `html` ending
+/// with it —: `inner` gets its ranges (traced apart: spell checking sees its words).
+void plainLabel(Atom &inner, const QString &html, const QString &label, QStringView labelText, const InlineItem &item)
+{
+    // (A no-break space after a one-letter word is the renderer's own: the text is still as written.)
+    const auto spaced = [](QString t) { return t.replace(u"&nbsp;"_s, u" "_s).replace(QChar(0xA0), u' '); };
+    if (item.kind != InlineKind::Markdown || labelText.isEmpty() || labelText.contains(u'\n')
+        || spaced(label) != esc(labelText) || !html.endsWith(label + u"</a>"_s))
+        return;
+    inner.innerHtmlTo = html.size() - 4;
+    inner.innerHtmlFrom = inner.innerHtmlTo - label.size();
+    inner.innerFrom = item.md.textFrom;
+    inner.innerTo = item.md.textTo;
 }
 
 /// A page's icon in front of a link to it (RenderContext::pageIcon), a link to `href` of its own: an
@@ -306,6 +327,10 @@ struct Piece {
     bool canClose = false;
     QString openTags = {};
     QString closeTags = {};
+    qsizetype innerHtmlFrom = -1; ///< Html: Atom's
+    qsizetype innerHtmlTo = -1;
+    qsizetype innerFrom = -1;
+    qsizetype innerTo = -1;
 };
 
 bool isDelimChar(QChar c)
@@ -364,7 +389,14 @@ QList<Piece> buildPieces(QStringView text, const QList<Atom> &atoms)
     QChar before = space;
     for (const Atom &atom : atoms) {
         addGap(pos, atom.from, before, atom.html.isEmpty() ? space : letter);
-        pieces.append(Piece{.type = Piece::Type::Html, .from = atom.from, .to = atom.to, .html = atom.html});
+        pieces.append(Piece{.type = Piece::Type::Html,
+                            .from = atom.from,
+                            .to = atom.to,
+                            .html = atom.html,
+                            .innerHtmlFrom = atom.innerHtmlFrom,
+                            .innerHtmlTo = atom.innerHtmlTo,
+                            .innerFrom = atom.innerFrom,
+                            .innerTo = atom.innerTo});
         pos = atom.to;
         before = atom.html.isEmpty() ? space : letter;
     }
@@ -567,7 +599,15 @@ QString assemble(QStringView text, const QList<Piece> &pieces, const Trace &trac
             break;
         }
         case Piece::Type::Html:
-            anchor(out.size(), out.size() + p.html.size(), p.from, p.to);
+            if (p.innerHtmlFrom >= 0) {
+                // Three anchors: before the part shown as written, the part, after it.
+                const qsizetype at = out.size();
+                anchor(at, at + p.innerHtmlFrom, p.from, p.innerFrom);
+                anchor(at + p.innerHtmlFrom, at + p.innerHtmlTo, p.innerFrom, p.innerTo);
+                anchor(at + p.innerHtmlTo, at + p.html.size(), p.innerTo, p.to);
+            } else {
+                anchor(out.size(), out.size() + p.html.size(), p.from, p.to);
+            }
             out += p.html;
             break;
         case Piece::Type::Delim:
@@ -1045,6 +1085,7 @@ QString InlineRenderer::renderInline(QStringView text, bool topLevel, int depth,
         lexInline(text, masked, [&](const InlineItem &item) {
             const QStringView source = text.sliced(item.from, item.to - item.from);
             QString html;
+            Atom inner; // (a link's plain label: its ranges)
             switch (item.kind) {
             case InlineKind::Wiki: {
                 const WikiParts &w = item.wiki;
@@ -1127,6 +1168,8 @@ QString InlineRenderer::renderInline(QStringView text, bool topLevel, int depth,
                 if (hasUrlScheme(dest.target)) {
                     const QString href = externalHref(dest.target);
                     html = href.isEmpty() ? escapeText(source) : link(href, pal.link, label);
+                    if (!href.isEmpty())
+                        plainLabel(inner, html, label, labelText, item);
                     break;
                 }
                 const bool resolved = resolves(dest.target);
@@ -1134,6 +1177,7 @@ QString InlineRenderer::renderInline(QStringView text, bool topLevel, int depth,
                 if (resolved && item.kind == InlineKind::Markdown && !dest.target.isEmpty() && m_ctx.pageIcon)
                     html = iconLink(href, pal.link, m_ctx.pageIcon(dest.target));
                 html += link(href, resolved ? pal.link : pal.unresolved, label);
+                plainLabel(inner, html, label, labelText, item);
                 break;
             }
             case InlineKind::BlockRef:
@@ -1187,7 +1231,8 @@ QString InlineRenderer::renderInline(QStringView text, bool topLevel, int depth,
                        + esc(item.target) + u"&nbsp;</a>"_s;
                 break;
             }
-            atoms.append({item.from, item.to, html});
+            atoms.append({item.from, item.to, html, -1, false, inner.innerHtmlFrom, inner.innerHtmlTo, inner.innerFrom,
+                          inner.innerTo});
         });
 
         // Metadata tokens as chips.

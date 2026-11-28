@@ -233,8 +233,8 @@ done in the repository simply disappears from the list.
     a real Android phone with "Underline in the whole page" on (every word on screen to the system's
     checker: how long it takes, battery) and a source-mode page of 0.5 MB in a Release build on
     the phone (the slices were measured on a computer's Debug build only);
-  * the rendered blocks underline no word inside a Markdown link's text (the traced rendering keeps
-    a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
+  * the rendered blocks underline no word inside a link's label with emphasis (a plain label is
+    traced apart and underlined) and nothing in transclusions, query results or the RenderedTextItem.
 * **Vim mode: check with a hardware keyboard** (docs/UI.md "Vim mode") — the engine is tested over
   blocks and over source text (tst_vim's rows checked against Vim 9.2 by `scripts/vim-oracle.py`,
   offscreen and the shell self-test); still to check by hand with a hardware keyboard on an Android

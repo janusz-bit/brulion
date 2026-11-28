@@ -962,8 +962,14 @@ private Q_SLOTS:
                                   << QStringList{u"Zażułć"_s, u"gęśla"_s, u"jaźni"_s};
         QTest::newRow("escapes before") << u"A & B < \"kotta\""_s << paragraph << QStringList{u"kotta"_s};
         QTest::newRow("no-break space") << u"w kotta z psa"_s << paragraph << QStringList{u"kotta"_s};
-        QTest::newRow("link text is a whole")
-                << u"[kotta](https://x.pl) kotta"_s << paragraph << QStringList{u"kotta"_s};
+        QTest::newRow("a link's plain text")
+                << u"[kotta i gęśla](https://x.pl) kotta"_s << paragraph << QStringList{u"kotta"_s, u"gęśla"_s, u"kotta"_s};
+        QTest::newRow("a link to a page")
+                << u"[Ala ma kotta](Notatka.md)"_s << paragraph << QStringList{u"kotta"_s};
+        QTest::newRow("a link's text with emphasis is a whole")
+                << u"[**kotta**](https://x.pl) kotta"_s << paragraph << QStringList{u"kotta"_s};
+        QTest::newRow("a picture's text is a whole")
+                << u"![kotta](obraz.png) kotta"_s << paragraph << QStringList{u"kotta"_s};
         QTest::newRow("code and tag") << u"`kotta` #kotta [[kotta]]"_s << paragraph << QStringList{};
         QTest::newRow("lines") << u"pierwsza kotta\ndruga gęśla"_s << paragraph << QStringList{u"kotta"_s, u"gęśla"_s};
         QTest::newRow("heading") << u"## Nagłówek kotta"_s << int(BlockKind::Heading) << QStringList{u"kotta"_s};

@@ -4361,8 +4361,10 @@ documentation notebook.
   (`spellmarks.h`, `BlockListModel::spellMarkedHtml`): through the source anchors of the traced
   rendering (`renderBlockTraced`, kept per row while the HTML is), each verbatim piece of a word
   gets `<span style="text-decoration:underline;text-decoration-color:…">` — plain text, emphasis,
-  headings, quotes, callouts; a word inside a construct rendered as a whole (a Markdown link's
-  text) is not underlined until the block is edited. The marked HTML is kept per row while the html
+  headings, quotes, callouts, a Markdown link's plain one-line label (the renderer traces it apart
+  from the link's brackets and address: `Atom::inner…`); a word inside a construct rendered as a
+  whole (a link's label with emphasis, a picture's text, a wiki link) is not underlined until the
+  block is edited. The marked HTML is kept per row while the html
   and the words are the same. A text with marks is shown by the tinted TextEdit (as a text with
   chips): a right-click on a marked word maps the TextEdit's position through the rendering's
   source map (`RenderedText::displayRange`, `PageController.misspelledInRendered`) and opens the
