@@ -140,6 +140,11 @@ T.ItemDelegate {
     // as soon as it is created — the agenda is a lazy list, and a row that grew after the list had
     // placed it pushed the days below it while the agenda scrolled (docs/UI.md "Scrolling
     // performance").
+    /// Room for the kind chip (wide enough rows). A list whose rows' width a layout sets from their
+    /// heights (the calendar's day panel) gives its own width instead: a chip shown or hidden by the
+    /// row's width would change its height, the layout its width — a binding loop.
+    property bool chipRoom: control.width > 300
+
     contentItem: Item {
         id: content
         readonly property int spacing: Theme.touchUi ? 6 : 8
@@ -252,7 +257,7 @@ T.ItemDelegate {
             id: chip
             x: content.width - width
             y: Theme.touchUi ? 10 : 2
-            visible: control.kindLabel !== "" && control.width > 300
+            visible: control.kindLabel !== "" && control.chipRoom
             size: "small"
             variant: control.variant
             showIcon: control.recurring

@@ -78,6 +78,8 @@ FocusScope {
     component EntryRow: PlanningItemRow {
         required property var modelData
         Layout.fillWidth: true
+        // (The panel's width, not the row's: see PlanningItemRow.chipRoom.)
+        chipRoom: root.width > 320
         entry: modelData
         onOpened: root.itemOpened(modelData)
         onTaskToggled: root.itemToggled(modelData)
