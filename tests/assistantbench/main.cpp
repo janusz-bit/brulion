@@ -211,8 +211,10 @@ public:
                 assistantbench::writtenAnswer(m_model.format, asked, reply, u"<|im_end|>"_s, &error);
         std::optional<assistantbench::Tokenized> prompt;
         std::optional<assistantbench::Tokenized> answer;
-        if (written)
-            prompt = m_server->tokenize(ai::local::prompt(m_model.format, asked).pieces, &error);
+        if (written) {
+            const ai::local::Prompt asPrompt = ai::local::prompt(m_model.format, asked);
+            prompt = m_server->tokenize(asPrompt.pieces, &error, asPrompt.stable);
+        }
         if (prompt)
             answer = m_server->tokenize(*written, &error);
         if (!answer) {
@@ -578,8 +580,9 @@ int main(int argc, char *argv[])
                 return 2;
             }
             vocabulary = std::make_shared<const assistantbench::Vocabulary>(std::move(*read));
-            if (known.format != u"lfm3" || !vocabulary->controls.contains(u"<|im_end|>"_s)) {
-                err() << "--server: the training data knows the end of a turn of the format lfm3 only" << Qt::endl;
+            // (Measuring takes any format the app writes, a model of one's own too.)
+            if (parser.isSet(trainingOpt) && (known.format != u"lfm3" || !vocabulary->controls.contains(u"<|im_end|>"_s))) {
+                err() << "--training: the training data knows the end of a turn of the format lfm3 only" << Qt::endl;
                 return 2;
             }
             err() << model << ": " << parser.value(contextOpt) << " tokens at once, llama-server at "

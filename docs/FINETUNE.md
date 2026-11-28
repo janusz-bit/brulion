@@ -257,6 +257,19 @@ the GPU. The first requests of the 42 tasks have the same number of tokens as on
 RTX 5060 Laptop (8 GB) the 42 tasks take 2½ minutes instead of 28; the answers differ from the
 device's as two processors' arithmetic does (28 and 29 of 42 passed).
 
+Since 2026-11-28 the server also keeps the calls to the request's tools by the app's grammar
+(`ai::local::bindGrammar`, the one binding of a grammar to a vocabulary the app's runner uses too:
+lazy from a call's first tag on, `grammar_triggers` its token or the pattern of its letters) — before
+that a model on the bench could call a tool the request did not offer, which the app's runner never
+lets it write. llama-server samples on the processor then (its sampling on the GPU takes no
+grammar): the 88 hand-written tasks of Brulion Assistant 1.7B in a minute, the 245 generated ones in
+a minute and a half. A model of one's own runs there too (`--model-id own`, its file as `--model`;
+refused only with `--training`, whose sequences know LFM3's end of a turn): a loose tag
+(`<tool_call>` of the Hermes convention) is its token where the vocabulary has one and letters
+where not, the vocabulary's first token (BOS) goes before a prompt that leaves it to the tokenizer
+(Llama 3's, Gemma's) where the tokenizer adds one, and a SentencePiece vocabulary (Gemma's, "llama"
+in the file) is read as well as a byte-level BPE one.
+
 **Attempts**: `--attempts N` runs each task N times, the seeds `--seed`, `--seed`+1… (default the
 app's), at `--temperature` (default the app's 0.1); the summary adds the tasks done at least once.
 `--training <file>` writes the passed attempts as training data (below) — not one the assistant

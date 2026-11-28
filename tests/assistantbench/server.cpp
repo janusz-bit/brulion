@@ -109,6 +109,38 @@ QByteArray bytesOfBpe(const QByteArray &text)
     return bytes;
 }
 
+/// A SentencePiece token's text as its bytes: "▁" a space; a byte token ("<0x0A>") that byte.
+QByteArray bytesOfSpm(const QByteArray &text, bool byte)
+{
+    if (byte) {
+        bool ok = false;
+        const int value = text.mid(3, 2).toInt(&ok, 16);
+        return ok && text.startsWith("<0x") && text.size() == 6 ? QByteArray(1, char(value)) : QByteArray();
+    }
+    return QByteArray(text).replace("\xe2\x96\x81", " ");
+}
+
+/// The fields of a llama-server request that keep its answer to `grammar` as the app's runner
+/// keeps it (ai/llamarunner.cpp): the rules for this vocabulary, applied from a trigger on — its
+/// token (type 0) or the pattern of its letters (type 2, as llama.cpp takes a pattern: whole).
+/// None for no grammar, or one the vocabulary cannot take (the runner goes without it too).
+QJsonObject grammarFields(const ai::local::Grammar &grammar, const Vocabulary &vocabulary)
+{
+    if (grammar.isEmpty())
+        return {};
+    const std::optional<ai::local::BoundGrammar> bound = ai::local::bindGrammar(grammar, vocabulary.controls);
+    if (!bound)
+        return {};
+    QJsonArray triggers;
+    for (const int token : bound->triggerTokens) {
+        triggers.append(QJsonObject{
+                {u"type"_s, 0}, {u"value"_s, QString::fromUtf8(vocabulary.bytes.value(token))}, {u"token"_s, token}});
+    }
+    for (const QString &pattern : bound->triggerPatterns)
+        triggers.append(QJsonObject{{u"type"_s, 2}, {u"value"_s, pattern}});
+    return QJsonObject{{u"grammar"_s, bound->rules}, {u"grammar_lazy"_s, true}, {u"grammar_triggers"_s, triggers}};
+}
+
 } // namespace
 
 std::optional<Vocabulary> readVocabulary(const QString &ggufFile, QString *error)
@@ -168,8 +200,10 @@ std::optional<Vocabulary> readVocabulary(const QString &ggufFile, QString *error
         return fail(u"its header ends too early or is damaged"_s);
     if (texts.isEmpty() || texts.size() != types.size())
         return fail(u"no vocabulary (tokenizer.ggml.tokens, tokenizer.ggml.token_type)"_s);
-    if (model != "gpt2")
-        return fail(u"a tokenizer of the kind \"%1\" (only byte-level BPE, \"gpt2\")"_s.arg(QString::fromUtf8(model)));
+    const bool spm = model == "llama";
+    if (model != "gpt2" && !spm)
+        return fail(u"a tokenizer of the kind \"%1\" (only byte-level BPE, \"gpt2\", and SentencePiece, \"llama\")"_s.arg(
+                QString::fromUtf8(model)));
 
     Vocabulary vocabulary;
     vocabulary.bytes.reserve(texts.size());
@@ -181,6 +215,8 @@ std::optional<Vocabulary> readVocabulary(const QString &ggufFile, QString *error
             vocabulary.controls.insert(QString::fromUtf8(text), int(id));
         if (kind == 3 || kind == 4)
             vocabulary.bytes.append(text);
+        else if ((kind == 1 || kind == 6) && spm)
+            vocabulary.bytes.append(bytesOfSpm(text, kind == 6));
         else if (kind == 1 || kind == 6)
             vocabulary.bytes.append(bytesOfBpe(text));
         else
@@ -289,29 +325,69 @@ bool ServerRunner::tokenizeText(const QString &text, QList<int> *out, QString *e
     return true;
 }
 
-std::optional<Tokenized> ServerRunner::tokenize(const QList<ai::local::Piece> &pieces, QString *error)
+std::optional<Tokenized> ServerRunner::tokenize(const QList<ai::local::Piece> &pieces, QString *error, qsizetype stable)
 {
     Tokenized out;
-    for (const ai::local::Piece &piece : pieces) {
+    QString words; // texts (and loose tags in letters) read as one, as the app's runner reads them
+    const auto flushWords = [&] {
+        if (words.isEmpty())
+            return true;
         QList<int> tokens;
+        if (!tokenizeText(words, &tokens, error))
+            return false;
+        out.pieces.append(ai::local::Piece{words, false, {}});
+        out.tokens.append(tokens);
+        words.clear();
+        return true;
+    };
+    for (qsizetype i = 0; i < pieces.size(); ++i) {
+        const ai::local::Piece &piece = pieces.at(i);
+        if (i == stable && !flushWords())
+            return std::nullopt;
         if (!piece.image.isEmpty()) {
             *error = u"the bench's llama-server reads no pictures"_s;
             return std::nullopt;
         }
-        if (piece.special) {
-            const int token = m_vocabulary->controls.value(piece.text, -1);
-            if (token < 0) {
-                *error = u"the model has no token \"%1\": its file is not of the model chosen"_s.arg(piece.text);
-                return std::nullopt;
-            }
-            tokens.append(token);
-        } else if (!tokenizeText(piece.text, &tokens, error)) {
+        const int token = piece.special ? m_vocabulary->controls.value(piece.text, -1) : -1;
+        if (!piece.special || (piece.loose && token < 0)) {
+            words += piece.text; // (a loose tag this vocabulary spells in letters)
+            continue;
+        }
+        if (token < 0) {
+            *error = u"the model has no token \"%1\": its file is not of the model chosen"_s.arg(piece.text);
             return std::nullopt;
         }
+        if (!flushWords())
+            return std::nullopt;
         out.pieces.append(piece);
-        out.tokens.append(tokens);
+        out.tokens.append(QList<int>{token});
     }
+    if (!flushWords())
+        return std::nullopt;
     return out;
+}
+
+std::optional<int> ServerRunner::firstToken(QString *error)
+{
+    if (m_firstToken)
+        return m_firstToken;
+    // (What the tokenizer adds before a text when asked: llama_vocab_get_add_bos and its token.)
+    const auto tokensOf = [&](bool special) -> std::optional<QJsonArray> {
+        const std::optional<QJsonObject> answer = post(
+                u"/tokenize"_s,
+                QJsonObject{{u"content"_s, u"a"_s}, {u"add_special"_s, special}, {u"parse_special"_s, false}}, 60000,
+                error);
+        if (!answer)
+            return std::nullopt;
+        return answer->value(u"tokens"_s).toArray();
+    };
+    const std::optional<QJsonArray> with = tokensOf(true);
+    const std::optional<QJsonArray> without = with ? tokensOf(false) : std::nullopt;
+    if (!without)
+        return std::nullopt;
+    const bool added = with->size() > without->size() && (without->isEmpty() || with->first() != without->first());
+    m_firstToken = added ? with->first().toInt() : -1;
+    return m_firstToken;
 }
 
 ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, const Params &params)
@@ -320,9 +396,18 @@ ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, 
     m_lastPrompt = {};
     m_lastAnswer = {};
 
-    const std::optional<Tokenized> read = tokenize(prompt.pieces, &r.error);
+    std::optional<Tokenized> read = tokenize(prompt.pieces, &r.error, prompt.stable);
     if (!read)
         return r;
+    if (prompt.bos) {
+        const std::optional<int> first = firstToken(&r.error);
+        if (!first)
+            return r;
+        if (*first >= 0) {
+            read->pieces.prepend(ai::local::Piece{QString::fromUtf8(m_vocabulary->bytes.value(*first)), true, {}});
+            read->tokens.prepend(QList<int>{*first});
+        }
+    }
     const Tokenized &asked = *read;
     QJsonArray promptTokens;
     for (const int t : asked.all())
@@ -343,7 +428,7 @@ ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, 
 
     const int room = m_contextTokens - r.promptTokens;
     const int most = params.maxTokens > 0 ? std::min(params.maxTokens, room) : room;
-    const QJsonObject body{
+    QJsonObject body{
             {u"prompt"_s, promptTokens},
             {u"n_predict"_s, most},
             // The app's sampling (ai/llamarunner.cpp): nothing else of the server's.
@@ -370,6 +455,9 @@ ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, 
             {u"return_tokens"_s, true}, // (its bytes are the vocabulary's)
             {u"stream"_s, false},
     };
+    const QJsonObject grammar = grammarFields(prompt.grammar, *m_vocabulary);
+    for (auto it = grammar.begin(); it != grammar.end(); ++it)
+        body.insert(it.key(), it.value());
     // (The server answers when the whole answer is written: as long as the app gives a model.)
     const std::optional<QJsonObject> answer =
             post(u"/completion"_s, body, params.timeoutMs > 0 ? params.timeoutMs : ai::TimeoutMs, &r.error);

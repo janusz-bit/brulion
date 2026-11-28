@@ -8,7 +8,9 @@
 // system text's example date given as a fact); text checks (folded words,
 // groups, expressions by line, one that must match nowhere); a solution's step for what a result
 // already shows passed; task files that are malformed refused with where and why. The model on a
-// llama-server: its vocabulary read from the model's file (server.h); the training data of a run
+// llama-server: its vocabulary read from the model's file — byte-level BPE or SentencePiece —, its
+// calls kept to the app's grammar, a loose tag in letters where the vocabulary has no token for it,
+// the vocabulary's first token where the tokenizer adds one (server.h); the training data of a run
 // (training.h): one sequence while each prompt goes on from the one before, the model's own
 // answers the only part learnt; a solution's step written as the model would have written it (a
 // teacher's turns).
@@ -20,11 +22,18 @@
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
+
+#include <memory>
+#include <tuple>
 
 using namespace Qt::StringLiterals;
 using namespace brulion;
@@ -179,6 +188,100 @@ QString shown(const QJsonArray &s)
         parts << (o.value(u"train"_s).toBool() ? u'[' + text + u']' : text);
     }
     return parts.join(u'|');
+}
+
+/// llama.cpp's server as far as ServerRunner asks it, on this thread: /tokenize gives a token per
+/// letter (its code point; `bos` first when add_special is asked and the vocabulary adds one),
+/// /completion the answer `answer` (its tokens, an end of turn) — and every /completion's body is
+/// kept.
+class FakeLlamaServer {
+public:
+    explicit FakeLlamaServer(int bos = -1) : m_bos(bos)
+    {
+        m_server.listen(QHostAddress::LocalHost);
+        QObject::connect(&m_server, &QTcpServer::newConnection, &m_server, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection())
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket] { serve(socket); });
+        });
+    }
+
+    QUrl url() const { return QUrl(u"http://127.0.0.1:%1"_s.arg(m_server.serverPort())); }
+
+    QList<int> answer;
+    QList<QJsonObject> completions;
+
+private:
+    void serve(QTcpSocket *socket)
+    {
+        QByteArray &buffer = m_buffers[socket];
+        buffer += socket->readAll();
+        for (;;) {
+            const qsizetype headersEnd = buffer.indexOf("\r\n\r\n");
+            if (headersEnd < 0)
+                return;
+            const QByteArray headers = buffer.left(headersEnd).toLower();
+            const qsizetype at = headers.indexOf("content-length:");
+            const qsizetype length = at < 0 ? 0 : headers.mid(at + 15, headers.indexOf('\r', at) - at - 15).trimmed().toLongLong();
+            if (buffer.size() < headersEnd + 4 + length)
+                return;
+            const QByteArray path = buffer.left(buffer.indexOf('\r')).split(' ').value(1);
+            const QJsonObject body = QJsonDocument::fromJson(buffer.mid(headersEnd + 4, length)).object();
+            buffer.remove(0, headersEnd + 4 + length);
+            QJsonObject reply;
+            if (path == "/tokenize") {
+                QJsonArray tokens;
+                if (body.value(u"add_special"_s).toBool() && m_bos >= 0)
+                    tokens.append(m_bos);
+                for (const char32_t letter : body.value(u"content"_s).toString().toUcs4())
+                    tokens.append(int(letter));
+                reply.insert(u"tokens"_s, tokens);
+            } else {
+                completions.append(body);
+                QJsonArray tokens;
+                for (const int t : std::as_const(answer))
+                    tokens.append(t);
+                reply = QJsonObject{{u"tokens"_s, tokens}, {u"stop_type"_s, u"eos"_s}, {u"timings"_s, QJsonObject()}};
+            }
+            const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                          + QByteArray::number(json.size()) + "\r\n\r\n" + json);
+        }
+    }
+
+    QTcpServer m_server;
+    int m_bos;
+    QHash<QTcpSocket *, QByteArray> m_buffers;
+};
+
+/// A vocabulary of the bytes (tokens 0–255: one byte each, as the fake server's letters of ASCII)
+/// and these control tokens after them (256 on).
+std::shared_ptr<const Vocabulary> vocabularyWith(const QStringList &controls)
+{
+    auto v = std::make_shared<Vocabulary>();
+    for (int b = 0; b < 256; ++b)
+        v->bytes.append(QByteArray(1, char(b)));
+    for (const QString &c : controls) {
+        v->controls.insert(c, int(v->bytes.size()));
+        v->bytes.append(c.toUtf8());
+    }
+    return v;
+}
+
+/// The code points of `text`: its tokens as the fake server reads them.
+QList<int> lettersOf(const QString &text)
+{
+    QList<int> out;
+    for (const char32_t letter : text.toUcs4())
+        out.append(int(letter));
+    return out;
+}
+
+QList<int> promptOf(const QJsonObject &completion)
+{
+    QList<int> out;
+    for (const QJsonValue v : completion.value(u"prompt"_s).toArray())
+        out.append(v.toInt());
+    return out;
 }
 
 } // namespace
@@ -819,7 +922,21 @@ private Q_SLOTS:
 
         QVERIFY(!readVocabulary(file(u"notes.md"_s, "# Not a model\n"), &error));
         QVERIFY2(error.contains(u"not a GGUF file"_s), qPrintable(error));
-        QVERIFY(!readVocabulary(file(u"spm.gguf"_s, ggufWith({{"tokenizer.ggml.model", 8, QByteArray("llama")},
+        // SentencePiece's (Gemma's): "▁" a space, a byte token "<0x0A>" its byte.
+        const QVariantList pieces{QByteArray("a"), QByteArray("\xe2\x96\x81" "b"), QByteArray("<end_of_turn>"),
+                                  QByteArray("<0x0A>"), QByteArray("<0xC3>"), QByteArray("<unused0>"),
+                                  QByteArray("\xc3\xb3\xe2\x96\x81")};
+        const QVariantList pieceTypes{1, 1, 3, 6, 6, 5, 1};
+        const std::optional<Vocabulary> spm = readVocabulary(
+                file(u"spm.gguf"_s, ggufWith({{"tokenizer.ggml.model", 8, QByteArray("llama")},
+                                              {"tokenizer.ggml.tokens", 9, pieces},
+                                              {"tokenizer.ggml.token_type", 9, pieceTypes}})),
+                &error);
+        QVERIFY2(spm, qPrintable(error));
+        QCOMPARE(spm->controls, (QHash<QString, int>{{u"<end_of_turn>"_s, 2}}));
+        QCOMPARE(spm->bytes, (QList<QByteArray>{"a", " b", "<end_of_turn>", "\n", "\xc3", "", "\xc3\xb3 "}));
+
+        QVERIFY(!readVocabulary(file(u"wpm.gguf"_s, ggufWith({{"tokenizer.ggml.model", 8, QByteArray("bert")},
                                                                 {"tokenizer.ggml.tokens", 9, tokens},
                                                                 {"tokenizer.ggml.token_type", 9, types}})),
                                 &error));
@@ -829,6 +946,91 @@ private Q_SLOTS:
                                                                .chopped(5)),
                                 &error));
         QVERIFY2(error.contains(u"ends too early"_s), qPrintable(error));
+    }
+
+    void theServerKeepsCallsToTheGrammar()
+    {
+        // As the app's runner keeps a model's tool calls to the request's tools (local::Grammar),
+        // so does the server: the same rules, lazy from the call's first tag on — its token here.
+        FakeLlamaServer fake;
+        const auto vocabulary =
+                vocabularyWith({u"<|im_start|>"_s, u"<|im_end|>"_s, u"<tool_call>"_s, u"</tool_call>"_s});
+        fake.answer = lettersOf(u"Hi"_s) << vocabulary->controls.value(u"<|im_end|>"_s);
+        ServerRunner runner(fake.url(), vocabulary, 4096);
+        const ai::Tool search{u"search_notes"_s, u"Searches."_s,
+                              QJsonObject{{u"type"_s, u"object"_s},
+                                          {u"properties"_s, QJsonObject{{u"query"_s, QJsonObject{{u"type"_s, u"string"_s}}}}}}};
+        ai::local::Prompt prompt;
+        prompt.pieces = {ai::local::Piece{u"<|im_start|>"_s, true, {}}, ai::local::Piece{u"user\nSzukaj"_s, false, {}}};
+        prompt.grammar = ai::local::toolGrammar(u"chatml"_s, {search});
+        const ai::LocalRunner::Result r = runner.generate(prompt, {});
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(fake.completions.size(), 1);
+        const QJsonObject body = fake.completions.constFirst();
+        const std::optional<ai::local::BoundGrammar> bound =
+                ai::local::bindGrammar(prompt.grammar, vocabulary->controls);
+        QVERIFY(bound);
+        QCOMPARE(body.value(u"grammar"_s).toString(), bound->rules);
+        QCOMPARE(body.value(u"grammar_lazy"_s).toBool(), true);
+        const int call = vocabulary->controls.value(u"<tool_call>"_s);
+        QCOMPARE(body.value(u"grammar_triggers"_s).toArray(),
+                 (QJsonArray{QJsonObject{{u"type"_s, 0}, {u"value"_s, u"<tool_call>"_s}, {u"token"_s, call}}}));
+
+        // Its tags in letters (a vocabulary without them): the trigger is their pattern.
+        FakeLlamaServer letters;
+        const auto plain = vocabularyWith({u"<|im_start|>"_s, u"<|im_end|>"_s});
+        letters.answer = {plain->controls.value(u"<|im_end|>"_s)};
+        ServerRunner lettersRunner(letters.url(), plain, 4096);
+        QVERIFY(lettersRunner.generate(prompt, {}).error.isEmpty());
+        QCOMPARE(letters.completions.constFirst().value(u"grammar_triggers"_s).toArray(),
+                 (QJsonArray{QJsonObject{{u"type"_s, 2}, {u"value"_s, uR"([\s\S]*?(<tool_call>)[\s\S]*)"_s}}}));
+        // A request without tools: no grammar.
+        prompt.grammar = {};
+        QVERIFY(lettersRunner.generate(prompt, {}).error.isEmpty());
+        QVERIFY(!letters.completions.constLast().contains(u"grammar"_s));
+    }
+
+    void aLooseTagIsItsLettersWhereTheVocabularyHasNoToken()
+    {
+        // The tags of a model of one's own ("<tool_call>", "<think>": Piece::loose) are one token
+        // in Qwen's vocabulary and letters in Llama's — as the app's runner reads them.
+        ai::local::Prompt prompt;
+        ai::local::Piece open{u"<tool_call>"_s, true, {}};
+        open.loose = true;
+        prompt.pieces = {ai::local::Piece{u"a"_s, false, {}}, open, ai::local::Piece{u"b"_s, false, {}}};
+        for (const bool hasTag : {true, false}) {
+            FakeLlamaServer fake;
+            const auto vocabulary = vocabularyWith(hasTag ? QStringList{u"<|eot_id|>"_s, u"<tool_call>"_s}
+                                                          : QStringList{u"<|eot_id|>"_s});
+            fake.answer = {vocabulary->controls.value(u"<|eot_id|>"_s)};
+            ServerRunner runner(fake.url(), vocabulary, 4096);
+            const ai::LocalRunner::Result r = runner.generate(prompt, {});
+            QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+            const QList<int> expected = hasTag ? QList<int>{'a', vocabulary->controls.value(u"<tool_call>"_s), 'b'}
+                                               : lettersOf(u"a<tool_call>b"_s);
+            QCOMPARE(promptOf(fake.completions.constFirst()), expected);
+        }
+    }
+
+    void theVocabularysFirstTokenWhereItAddsOne()
+    {
+        // A format that leaves the first token (BOS) to the tokenizer (Prompt::bos: Llama 3's,
+        // Gemma's) gets it where the vocabulary adds one, as llama.cpp's templates and the app's
+        // runner do; LFM3's prompt writes its own (bos false).
+        const auto vocabulary = vocabularyWith({u"<|eot_id|>"_s});
+        for (const auto &[bos, asked, first] :
+             {std::tuple{1, true, 1}, std::tuple{1, false, int('x')}, std::tuple{-1, true, int('x')}}) {
+            FakeLlamaServer fake(bos);
+            fake.answer = {vocabulary->controls.value(u"<|eot_id|>"_s)};
+            ServerRunner runner(fake.url(), vocabulary, 4096);
+            ai::local::Prompt prompt;
+            prompt.pieces = {ai::local::Piece{u"xy"_s, false, {}}};
+            prompt.bos = asked;
+            QVERIFY(runner.generate(prompt, {}).error.isEmpty());
+            const QList<int> tokens = promptOf(fake.completions.constFirst());
+            QCOMPARE(tokens.value(0), first);
+            QCOMPARE(tokens.size(), first == 1 ? 3 : 2);
+        }
     }
 
     void trainingSequences_data()
