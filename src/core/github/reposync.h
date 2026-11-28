@@ -277,6 +277,8 @@ private:
     static bool alive(const Run &run);
     void startPull(std::shared_ptr<Run> run);
     void pullBranch(std::shared_ptr<Run> run);
+    /// prepareEntries()'s files as one RepoHost::commitFiles() (a host that writes no trees).
+    void commitWithoutTrees(std::shared_ptr<Run> run);
     void pullFolder(std::shared_ptr<Run> run);
     void pullTree(std::shared_ptr<Run> run, const QString &folderSha);
     void planPull(std::shared_ptr<Run> run, const QList<TreeEntry> &entries);

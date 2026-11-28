@@ -14,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <algorithm>
 #include <memory>
@@ -126,6 +127,97 @@ struct Notebook {
     }
 };
 
+/// A host that writes no trees (as Forgejo's and GitLab's APIs): every tree, blob and commit call
+/// fails, so RepoSync must commit through commitFiles() — answered here by GitHub's own calls on
+/// the same FakeGitHub (blobs inline in a tree, a commit, the branch moved; never forced).
+class FilesOnlyHost : public GitHubClient {
+public:
+    using GitHubClient::GitHubClient;
+    int commitFilesCalls = 0;
+    bool writesTrees() const override { return false; }
+    void createBlob(const RepoId &, const QByteArray &, Done<QString> done) override { refuse(done); }
+    void createTree(const RepoId &, const QString &, const QList<NewTreeEntry> &, Done<QString> done) override
+    {
+        refuse(done);
+    }
+    void createCommit(const RepoId &, const QString &, const QString &, const QStringList &,
+                      Done<QString> done) override
+    {
+        refuse(done);
+    }
+    void updateBranch(const RepoId &, const QString &, const QString &, Finished done) override
+    {
+        QTimer::singleShot(0, [done] { done(GitHubError::make(GitHubError::Code::Validation, u"no refs here"_s)); });
+    }
+    void commitFiles(const RepoId &repo, const QString &branch, const QString &parent, const QList<FileChange> &changes,
+                     const QString &message, Done<FileCommitResult> done) override
+    {
+        ++commitFilesCalls;
+        // (Each file as a blob first — binary ones too —, then one tree, a commit, the branch moved.)
+        auto entries = std::make_shared<QList<NewTreeEntry>>();
+        auto next = std::make_shared<std::function<void(qsizetype)>>();
+        *next = [=, this](qsizetype i) {
+            if (i == changes.size())
+                return finishCommit(repo, branch, parent, *entries, message, done);
+            NewTreeEntry e;
+            e.path = changes.at(i).path;
+            e.mode = changes.at(i).mode;
+            if (changes.at(i).removed) {
+                entries->append(e);
+                return (*next)(i + 1);
+            }
+            GitHubClient::createBlob(repo, changes.at(i).bytes, [=](const GitHubError &error, const QString &sha) {
+                if (error.isError())
+                    return done(error, {});
+                NewTreeEntry withBlob = e;
+                withBlob.sha = sha;
+                entries->append(withBlob);
+                (*next)(i + 1);
+            });
+        };
+        (*next)(0);
+    }
+
+    void finishCommit(const RepoId &repo, const QString &branch, const QString &parent,
+                      const QList<NewTreeEntry> &entries, const QString &message, const Done<FileCommitResult> &done)
+    {
+        GitHubClient::branch(
+                repo, branch, {},
+                [this, repo, branch, parent, entries, message, done](const GitHubError &error, const BranchHead &head,
+                                                                     bool) {
+                    if (error.isError() || head.commit != parent) {
+                        done(error.isError() ? error : GitHubError::make(GitHubError::Code::NotFastForward, u"moved"_s),
+                             {});
+                        return;
+                    }
+                    GitHubClient::createTree(
+                            repo, head.tree, entries, [=, this](const GitHubError &e1, const QString &tree) {
+                                if (e1.isError())
+                                    return done(e1, {});
+                                GitHubClient::createCommit(
+                                        repo, message, tree, {parent},
+                                        [=, this](const GitHubError &e2, const QString &commit) {
+                                            if (e2.isError())
+                                                return done(e2, {});
+                                            GitHubClient::updateBranch(
+                                                    repo, branch, commit, [=](const GitHubError &e3) {
+                                                        done(e3, e3.isError() ? FileCommitResult{}
+                                                                              : FileCommitResult{commit, tree});
+                                                    });
+                                        });
+                            });
+                });
+    }
+
+private:
+    template<typename T>
+    static void refuse(const Done<T> &done)
+    {
+        QTimer::singleShot(0,
+                           [done] { done(GitHubError::make(GitHubError::Code::Validation, u"no trees here"_s), T{}); });
+    }
+};
+
 QMap<QString, QByteArray> sampleRepo()
 {
     return {
@@ -158,6 +250,7 @@ private Q_SLOTS:
     void branchMovedMeanwhile();
     void proposeFromFork();
     void noteHistory();
+    void commitThroughAHostWithoutTrees();
     void proposeInOwnRepository();
     void emptyRepository();
     void lfsPointersLeftOut();
@@ -838,6 +931,52 @@ void TestGitHubSync::noteHistory()
     // A note that was never committed: no versions.
     nb.write(u"Nowa.md"_s, "- nowa\n");
     QVERIFY(nb.history(u"Nowa.md"_s).second.isEmpty());
+}
+
+void TestGitHubSync::commitThroughAHostWithoutTrees()
+{
+    // A host that writes no trees: the changes go as one commitFiles() — added, changed (binary
+    // too) and deleted files, the branch moved meanwhile pulled again first —; proposals refused.
+    FakeGitHub github;
+    github.createRepo(u"jan"_s, u"notatki"_s, sampleRepo());
+    Notebook nb(&github, u"Notatki"_s);
+    auto host = std::make_unique<FilesOnlyHost>(&github);
+    host->setToken(github.token);
+    nb.sync = std::make_unique<RepoSync>(nb.vault.get(), host.get(), nb.vault->store());
+    nb.sync->setClock([&nb] { return nb.clock; });
+    RepoLink link;
+    link.repo = RepoId{u"jan"_s, u"notatki"_s};
+    link.branch = u"main"_s;
+    link.folder = u"Notatki"_s;
+    nb.sync->setLink(link);
+    QVERIFY(!nb.pull().failed());
+    const QString before = github.head(kRepo, u"main"_s);
+    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- zmienione\n"_s));
+    nb.write(u"obrazy/pies.png"_s, QByteArray("\x89PNG\r\n\x1a\n\x01\x02", 10));
+    QVERIFY(nb.vault->remove(u"Dziennik/2026-11-07.md"_s));
+    const CommitReport report = nb.commit(u"Bez drzew"_s);
+    QVERIFY2(!report.failed(), qPrintable(report.error.message + report.refused));
+    QCOMPARE(host->commitFilesCalls, 1);
+    QCOMPARE(report.committed.size(), 3);
+    const QString after = github.head(kRepo, u"main"_s);
+    QCOMPARE(report.commit, after);
+    QCOMPARE(github.parentsOf(after), QStringList{before});
+    QVERIFY(github.file(kRepo, u"main"_s, u"Notatki/Zażółć gęślą.md"_s)->contains("zmienione"));
+    QCOMPARE(github.file(kRepo, u"main"_s, u"Notatki/obrazy/pies.png"_s).value(),
+             QByteArray("\x89PNG\r\n\x1a\n\x01\x02", 10));
+    QVERIFY(!github.file(kRepo, u"main"_s, u"Notatki/Dziennik/2026-11-07.md"_s));
+    QVERIFY(nb.changes().isEmpty());
+    QCOMPARE(nb.sync->headCommit(), after);
+    // The branch moved meanwhile: pulled first, then committed on top.
+    github.push(kRepo, u"main"_s, {{u"Notatki/Z boku.md"_s, QByteArray("- z boku\n")}});
+    nb.write(u"Pomysły.md"_s, "- nowy\n");
+    const CommitReport again = nb.commit(u"Po zmianie z boku"_s);
+    QVERIFY2(!again.failed(), qPrintable(again.error.message + again.refused));
+    QCOMPARE(github.file(kRepo, u"main"_s, u"Notatki/Pomysły.md"_s).value(), QByteArray("- nowy\n"));
+    QVERIFY(nb.has(u"Z boku.md"_s));
+    // A proposal needs a host that writes trees.
+    nb.write(u"Pomysły.md"_s, "- inny\n");
+    QCOMPARE(nb.propose(u"Propozycja"_s).refused, u"unsupported"_s);
 }
 
 QTEST_GUILESS_MAIN(TestGitHubSync)

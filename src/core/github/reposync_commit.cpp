@@ -81,6 +81,12 @@ void RepoSync::startCommit(std::shared_ptr<Run> run)
         reportCommit(run);
         return;
     }
+    // A host that writes no trees makes no proposals (they are merge commits of a branch of theirs).
+    if (run->operation == Operation::Propose && !m_client->writesTrees()) {
+        run->commit.refused = u"unsupported"_s;
+        reportCommit(run);
+        return;
+    }
     // Always on the branch's newest version: a pull first (endPull() continues here).
     startPull(run);
 }
@@ -301,7 +307,44 @@ void RepoSync::prepareEntries(std::shared_ptr<Run> run, const std::function<void
         reportCommit(run);
         return;
     }
+    if (!m_client->writesTrees()) {
+        commitWithoutTrees(run);
+        return;
+    }
     uploadBlobs(run, then);
+}
+
+void RepoSync::commitWithoutTrees(std::shared_ptr<Run> run)
+{
+    // Every entry as a file of one commit: its text inline, a larger or binary one's bytes too.
+    QList<FileChange> changes;
+    for (qsizetype i = 0; i < run->entries.size(); ++i) {
+        const NewTreeEntry &e = run->entries.at(i);
+        FileChange change{e.path, e.content.value_or(QByteArray()), false, e.mode};
+        const auto blob = std::ranges::find(run->blobs, i, &Run::Blob::entry);
+        if (blob != run->blobs.cend())
+            change.bytes = blob->bytes;
+        else if (e.isDeletion())
+            change.removed = true;
+        changes.append(change);
+    }
+    Q_EMIT progress(u"commit"_s, 0, 0);
+    m_client->commitFiles(run->target, m_link.branch, run->state.commit, changes, run->message,
+                          [this, run](const GitHubError &error, const FileCommitResult &made) {
+                              if (!alive(*run))
+                                  return;
+                              if (error.code == GitHubError::Code::NotFastForward && run->attempts < 1) {
+                                  // Someone pushed meanwhile: their version pulled (and merged) first.
+                                  ++run->attempts;
+                                  startPull(run);
+                                  return;
+                              }
+                              if (error.isError()) {
+                                  failCommit(run, error);
+                                  return;
+                              }
+                              afterCommitted(run, made.commit, made.tree);
+                          });
 }
 
 void RepoSync::uploadBlobs(std::shared_ptr<Run> run, const std::function<void()> &then)

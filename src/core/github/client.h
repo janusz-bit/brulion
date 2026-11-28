@@ -161,6 +161,19 @@ struct RateLimit {
 /// Asynchronous calls of the API; every callback runs exactly once from the event loop (never
 /// inside the call), unless the client is destroyed first; cancel() answers every open call with
 /// Cancelled. Requests go to api.github.com and raw.githubusercontent.com only.
+/// One file of a commit made without trees (RepoHost::commitFiles()): from the repository's root.
+struct FileChange {
+    QString path;
+    QByteArray bytes;     ///< the file's new content
+    bool removed = false; ///< deleted (no bytes)
+    QString mode = QStringLiteral("100644");
+};
+/// What commitFiles() made: the new commit and its root tree.
+struct FileCommitResult {
+    QString commit;
+    QString tree;
+};
+
 /// A Git host as RepoSync uses one (github::GitHubClient; other hosts — Forgejo, GitLab — through
 /// their own REST APIs): a repository's branches, trees, blobs, commits, forks and pull requests.
 /// Asynchronous; every callback runs exactly once from the event loop, unless the host is destroyed
@@ -203,6 +216,15 @@ public:
     virtual void pullRequest(const RepoId &repo, int number, Done<PullRequest> done) = 0;
     virtual void putFile(const RepoId &repo, const QString &path, const QString &branch, const QString &message,
                          const QByteArray &content, Done<QString> done) = 0;
+
+    /// The host writes trees and commits of its own (createBlob(), createTree(), createCommit(),
+    /// updateBranch(): GitHub); a host that does not commits through commitFiles() alone — and makes
+    /// no proposals.
+    virtual bool writesTrees() const { return true; }
+    /// One commit of `changes` on `branch`, whose head must still be `parent` (NotFastForward when
+    /// it moved): the new commit and tree. Hosts that write trees need not answer it.
+    virtual void commitFiles(const RepoId &repo, const QString &branch, const QString &parent,
+                             const QList<FileChange> &changes, const QString &message, Done<FileCommitResult> done);
 };
 
 class GitHubClient : public RepoHost {

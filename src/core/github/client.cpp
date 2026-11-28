@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QTimer>
 
 #include <algorithm>
 #include <limits>
@@ -683,6 +684,15 @@ void GitHubClient::updatePages(const RepoId &repo, const QString &branch, const 
         [done = std::move(done)](const GitHubError &error, const QJsonDocument &, const sync::HttpResponse &) {
             done(error);
         });
+}
+
+void RepoHost::commitFiles(const RepoId &, const QString &, const QString &, const QList<FileChange> &, const QString &,
+                           Done<FileCommitResult> done)
+{
+    // (A host that writes trees commits through them: RepoSync never asks it for this.)
+    QTimer::singleShot(0, this, [done] {
+        done(GitHubError::make(GitHubError::Code::Validation, u"This host commits through trees"_s), {});
+    });
 }
 
 } // namespace brulion::github
