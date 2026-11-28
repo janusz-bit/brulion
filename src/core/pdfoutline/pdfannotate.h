@@ -1,4 +1,4 @@
-// Annotations of a PDF (ISO 32000-1 §12.5): the highlights and notes made in Brulion's PDF viewer
+// Annotations of a PDF (ISO 32000-1 §12.5) and a scan's text layer: the highlights and notes made in Brulion's PDF viewer
 // written into the file as an incremental update — the file's bytes untouched, the new annotation
 // objects, each changed page (its /Annots with them), a cross-reference table and a trailer whose
 // /Prev is the file's last one appended (§7.5.6) —, and the annotations of a file read back. Pure
@@ -59,6 +59,23 @@ struct AnnotationChange {
 /// from its last index down, so the indexes are those readAnnotations gave.
 std::optional<QByteArray> changeAnnotations(QByteArrayView pdf, const QList<AnnotationChange> &changes,
                                             QString *error = nullptr, const Limits &limits = {});
+
+/// A word of a page's recognized text and where it is on the page (fractions from its top-left).
+struct LayerWord {
+    QString text;
+    QRectF area;
+};
+struct PageText {
+    int page = 1; ///< 1-based
+    QList<LayerWord> words;
+};
+
+/// `pdf` made searchable: each page's `words` written over it as invisible text (rendering mode 3,
+/// Helvetica with the Polish letters in its encoding's /Differences, each word stretched to its
+/// box), after the page's own content wrapped in q … Q — an incremental update again. Characters
+/// the encoding has not are "?". Errors as addAnnotations's.
+std::optional<QByteArray> addTextLayer(QByteArrayView pdf, const QList<PageText> &pages, QString *error = nullptr,
+                                       const Limits &limits = {});
 
 /// The annotations of `pdf`, by page then in each page's order (an encrypted file: none).
 QList<Annotation> readAnnotations(QByteArrayView pdf, const Limits &limits = {});

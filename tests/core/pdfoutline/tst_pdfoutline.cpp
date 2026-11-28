@@ -554,6 +554,43 @@ private Q_SLOTS:
         QCOMPARE(changeAnnotations(*added, {}).value_or(QByteArray()), *added);
     }
 
+    // "Make searchable": a scan's recognized words over its page as invisible text — the page's
+    // own content wrapped in q … Q, a font of its own in its resources (inherited ones kept).
+    void textLayer()
+    {
+        QList<QByteArray> objects = withOutline({"<< /Title (A) /Parent 6 0 R /Dest [3 0 R /Fit] >>",
+                                                 "<< /Length 16 >>\nstream\n1 0 0 1 50 50 cm\nendstream",
+                                                 "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> >> >>"});
+        objects[1] = "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 595 842] /Resources 9 0 R >>";
+        objects[2] = "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>";
+        const QByteArray pdf = pdfOf(objects);
+        QString error;
+        const std::optional<QByteArray> out = addTextLayer(
+                pdf, {{1, {{u"Żółw"_s, QRectF(0.1, 0.1, 0.2, 0.02)}, {u"(nawias)\\"_s, QRectF(0.4, 0.1, 0.3, 0.02)},
+                           {u"日本"_s, QRectF(0.1, 0.2, 0.1, 0.02)}}}},
+                &error);
+        QVERIFY2(out, qPrintable(error));
+        QVERIFY(out->startsWith(pdf));
+        const QByteArray update = out->mid(pdf.size());
+        QVERIFY2(update.contains("3 Tr"), update.constData());
+        QVERIFY2(update.contains("(\\217\\363\\206w) Tj"), update.constData());   // Żółw in the font's encoding
+        QVERIFY2(update.contains("(\\(nawias\\)\\\\) Tj"), update.constData());   // escaped
+        QVERIFY2(update.contains(QByteArray("(?").append("?) Tj")), update.constData());                  // no glyphs for them
+        QVERIFY2(update.contains("/Differences [128 /aogonek /Aogonek /cacute"), update.constData());
+        QVERIFY2(update.contains("/BaseFont /Helvetica"), update.constData());
+        // The page: its own content between a q and a Q, the words after; the inherited font kept.
+        QVERIFY2(update.contains("/Contents ["), update.constData());
+        QVERIFY2(update.contains(" 8 0 R "), update.constData());
+        QVERIFY2(update.contains("/F1 <<") && update.contains("/BrulionOcr "), update.constData());
+        // A word's place: x of its box's left in PDF units, its baseline near the box's bottom.
+        QVERIFY2(update.contains("1 0 0 1 59.5 744.328 Tm"), update.constData()); // 0.1·595; the bottom 842 − 0.12·842, + 0.2 of the size
+        // The outline and the annotations still read; a page that is none refused.
+        QCOMPARE(lines(readOutline(*out)), lines(readOutline(pdf)));
+        QVERIFY(!addTextLayer(pdf, {{7, {{u"x"_s, QRectF(0, 0, 0.1, 0.1)}}}}, &error));
+        QCOMPARE(error, u"page"_s);
+        QCOMPARE(addTextLayer(pdf, {}).value_or(QByteArray()), pdf);
+    }
+
     void annotationsRefused()
     {
         QString error;

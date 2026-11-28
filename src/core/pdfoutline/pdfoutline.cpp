@@ -1471,6 +1471,157 @@ QList<Entry> readOutline(QByteArrayView pdf, const Limits &limits)
     return reader.run();
 }
 
+namespace {
+
+// ---- a scan's text layer -----------------------------------------------------------------------
+
+/// The text layer's font: Helvetica in WinAnsiEncoding, codes 128–143 the Polish letters it lacks.
+constexpr char16_t PolishLetters[] = u"ąĄćĆęĘłŁńŃśŚźŹżŻ";
+constexpr const char *PolishGlyphs[] = {"aogonek", "Aogonek", "cacute", "Cacute", "eogonek", "Eogonek",
+                                        "lslash",  "Lslash",  "nacute", "Nacute", "sacute",  "Sacute",
+                                        "zacute",  "Zacute",  "zdotaccent", "Zdotaccent"};
+
+Object fontObject()
+{
+    Array differences{number(128)};
+    for (const char *glyph : PolishGlyphs)
+        differences.append(nameObject(glyph));
+    auto encoding = std::make_shared<Dict>();
+    (*encoding)["Type"] = nameObject("Encoding");
+    (*encoding)["BaseEncoding"] = nameObject("WinAnsiEncoding");
+    (*encoding)["Differences"] = arrayObject(differences);
+    auto font = std::make_shared<Dict>();
+    (*font)["Type"] = nameObject("Font");
+    (*font)["Subtype"] = nameObject("Type1");
+    (*font)["BaseFont"] = nameObject("Helvetica");
+    (*font)["Encoding"] = Object{encoding};
+    return Object{font};
+}
+
+/// `text` in the font's encoding as a PDF literal string: ASCII and Latin-1 as they are, the
+/// Polish letters 128–143, anything else "?"; bytes from 128 and ( ) \ escaped.
+/// The font's code of `c`: ASCII and Latin-1 as they are, a Polish letter 128–143, else "?".
+int fontCode(QChar c)
+{
+    const std::size_t polish = std::u16string_view(PolishLetters).find(c.unicode());
+    if (polish != std::u16string_view::npos)
+        return 128 + int(polish);
+    const char16_t u = c.unicode();
+    return (u >= 0x20 && u < 0x7f) || (u >= 0xa0 && u <= 0xff) ? int(u) : '?';
+}
+
+QByteArray encodedString(const QString &text)
+{
+    QByteArray out = "(";
+    for (const QChar c : text) {
+        const int code = fontCode(c);
+        if (code == '(' || code == ')' || code == '\\')
+            out += '\\' + QByteArray(1, char(code));
+        else if (code >= 128)
+            out += '\\' + QByteArray::number(code, 8);
+        else
+            out += char(code);
+    }
+    return out + ')';
+}
+
+/// A stream object's text: its dictionary with /Length, then its data.
+QByteArray streamText(const QByteArray &data)
+{
+    return "<< /Length " + QByteArray::number(data.size()) + " >>\nstream\n" + data + "\nendstream";
+}
+
+/// The invisible words of a page over its `box` (rendering mode 3, each stretched to its width by
+/// Tz with Helvetica's average advance taken as half the size).
+QByteArray layerContent(const QList<LayerWord> &words, const QRectF &box)
+{
+    QByteArray out = "Q\nBT\n3 Tr\n";
+    for (const LayerWord &w : words) {
+        if (w.text.isEmpty() || w.area.width() <= 0 || w.area.height() <= 0)
+            continue;
+        const auto r = pdfRect(w.area, box);
+        const double size = std::max(1.0, r[3] - r[1]);
+        const double natural = 0.5 * size * double(w.text.size());
+        out += "/BrulionOcr " + numberText(size) + " Tf " + numberText(100 * (r[2] - r[0]) / natural) + " Tz 1 0 0 1 "
+               + numberText(r[0]) + ' ' + numberText(r[1] + 0.2 * size) + " Tm " + encodedString(w.text) + " Tj\n";
+    }
+    return out + "ET\n";
+}
+
+/// The page's resources (its own, else the nearest parent's; a reference resolved), as a dictionary.
+Dict resourcesOf(Document &doc, const Object &page)
+{
+    Object node = page;
+    for (int depth = 0; depth < 32 && node.dict(); ++depth) {
+        const Object resources = doc.resolve(get(node.dict(), "Resources"));
+        if (resources.dict())
+            return *resources.dict();
+        node = doc.resolve(get(node.dict(), "Parent"));
+    }
+    return {};
+}
+
+/// `resources` with the layer's font named /BrulionOcr in its /Font.
+Object withLayerFont(Document &doc, Dict resources, const Ref &font)
+{
+    const Object fonts = doc.resolve(get(&resources, "Font"));
+    Dict f = fonts.dict() ? *fonts.dict() : Dict();
+    f["BrulionOcr"] = Object{font};
+    resources["Font"] = Object{std::make_shared<Dict>(f)};
+    return Object{std::make_shared<Dict>(resources)};
+}
+
+/// The page's content as an array with `before` first and `after` last.
+Object contentsAround(Document &doc, const Dict &page, const Ref &before, const Ref &after)
+{
+    Array contents{Object{before}};
+    const Object &own = get(&page, "Contents");
+    if (const Object resolved = doc.resolve(own); resolved.array())
+        contents += *resolved.array();
+    else if (!own.isNull())
+        contents.append(own);
+    contents.append(Object{after});
+    return arrayObject(contents);
+}
+
+} // namespace
+
+std::optional<QByteArray> addTextLayer(QByteArrayView pdf, const QList<PageText> &pages, QString *error,
+                                       const Limits &limits)
+{
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return std::optional<QByteArray>();
+    };
+    if (pages.isEmpty())
+        return pdf.toByteArray();
+    Document doc(pdf, limits);
+    const auto found = targetOf(pdf, doc, limits);
+    if (const QString *why = std::get_if<QString>(&found))
+        return fail(*why);
+    const Target &t = std::get<Target>(found);
+    if (std::ranges::any_of(pages, [&t](const PageText &p) { return p.page < 1 || p.page > t.pages.size(); }))
+        return fail(u"page"_s);
+    Update update;
+    update.base = pdf.size() + (pdf.endsWith('\n') ? 0 : 1);
+    int next = t.size;
+    const Ref font{next++, 0};
+    update.object(font.num, 0, serialized(fontObject()));
+    const Ref open{next++, 0};
+    update.object(open.num, 0, streamText("q"));
+    for (const PageText &text : pages) {
+        const PageRef &page = t.pages.at(text.page - 1);
+        const Ref words{next++, 0};
+        update.object(words.num, 0, streamText(layerContent(text.words, page.box)));
+        Dict changed = *page.dict.dict();
+        changed["Resources"] = withLayerFont(doc, resourcesOf(doc, page.dict), font);
+        changed["Contents"] = contentsAround(doc, changed, open, words);
+        update.object(page.ref.num, page.ref.gen, serialized(Object{std::make_shared<Dict>(changed)}));
+    }
+    return finished(pdf, update, doc.trailer(), next, t.prev);
+}
+
 QList<Annotation> readAnnotations(QByteArrayView pdf, const Limits &limits)
 {
     return pdf.indexOf("%PDF") < 0 ? QList<Annotation>() : annotationsOf(pdf, limits);
