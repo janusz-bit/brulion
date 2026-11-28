@@ -4,6 +4,8 @@
 #include "dateshelper.h"
 #include "diffhelper.h"
 #include "qttranslations.h"
+
+#include <QResource>
 #include "texthelper.h"
 
 #include <QCoreApplication>
@@ -85,6 +87,10 @@ private Q_SLOTS:
                  qPrintable(qt.loadedFrom(u"qtdeclarative"_s)));
         QCOMPARE(qtText("QPlatformTheme", "Cancel"), u"Anuluj"_s);
         QCOMPARE(qtText("QPlatformTheme", "Open"), u"Otwórz"_s);
+        // Stored uncompressed: QTranslator reads them where they lie, not unpacked onto the heap.
+        for (const QString &catalog : {u"qtbase"_s, u"qtdeclarative"_s})
+            QCOMPARE(QResource(u":/i18n/qt/"_s + catalog + u"_pl.qm"_s).compressionAlgorithm(),
+                     QResource::NoCompression);
         QCOMPARE(qtText("QFileDialog", "New Folder"), u"Nowy katalog"_s);
         // Switching back and forth replaces the catalogs (English: Qt's own texts).
         QCOMPARE(qt.setLanguage(u"en"_s), 0);

@@ -463,8 +463,16 @@ brulion_set_warnings(brulion)
 qt_add_translations(brulion
     TS_FILE_DIR ${PROJECT_SOURCE_DIR}/i18n
     TS_FILE_BASE brulion
-    RESOURCE_PREFIX /i18n
+    QM_FILES_OUTPUT_VARIABLE _brulion_qm_files
     LUPDATE_OPTIONS -no-obsolete)
+# The .qm files stored uncompressed (":/i18n/brulion_<lang>.qm"): QTranslator then reads a
+# resource where it lies in the program's file, instead of unpacking it onto the heap (the Polish
+# one is 1.3 MB; docs/PERFORMANCE.md "Memory: only what is in use").
+qt_add_resources(brulion brulion_translations
+    PREFIX /i18n
+    BASE ${CMAKE_CURRENT_BINARY_DIR}
+    FILES ${_brulion_qm_files}
+    OPTIONS --no-compress)
 
 include(GNUInstallDirs)
 install(TARGETS brulion

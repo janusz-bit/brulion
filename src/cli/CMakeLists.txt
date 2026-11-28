@@ -91,7 +91,8 @@ if(COMMAND qt_add_lrelease)
     qt_add_resources(brulion-cli brulion_cli_translations
         PREFIX /i18n
         BASE ${CMAKE_CURRENT_BINARY_DIR}
-        FILES ${brulion_cli_qm_files})
+        FILES ${brulion_cli_qm_files}
+        OPTIONS --no-compress) # (read in place, not unpacked: src/app/CMakeLists.txt)
 else()
     message(STATUS "brulion-cli: no Qt LinguistTools, its messages stay English")
 endif()

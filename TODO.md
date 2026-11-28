@@ -509,8 +509,7 @@ Details in docs/PERFORMANCE.md, "Next steps":
   order file is written by hand (`scripts/startup-order.py` before a release) — CI could say when
   it is stale; a view that was let go of comes back at its top, not where it was scrolled; Qt
   loads every image plugin for a PNG (53 libraries with KDE's formats installed); poppler and
-  what it brings are linked, not loaded with the first PDF; the Polish translation is unpacked
-  onto the heap (1.3 MB); Qt Wayland keeps a picture of the whole window for its own title bar
+  what it brings are linked, not loaded with the first PDF; Qt Wayland keeps a picture of the whole window for its own title bar
   where the compositor draws none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer
   allocator arenas on the Raspberry Pi (the desktop, 2026-11-28: −10 to −21 MB, +5.6 % CPU while
   indexing, no later `ready`; docs/PERFORMANCE.md "Measured on the desktop") — then

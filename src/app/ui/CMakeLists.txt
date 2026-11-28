@@ -269,7 +269,8 @@ if(_brulion_qt_tr_files)
     qt_add_resources(brulion_ui_helpers brulion_qt_translations
         PREFIX /i18n/qt
         BASE ${CMAKE_CURRENT_BINARY_DIR}/qt-translations
-        FILES ${_brulion_qt_tr_files})
+        FILES ${_brulion_qt_tr_files}
+        OPTIONS --no-compress) # (read in place, not unpacked: src/app/CMakeLists.txt)
 else()
     message(WARNING "Qt's Polish translations (qtbase_pl.qm) not found: Qt's own texts (dialog buttons) "
                     "stay English unless Qt has them installed. Set BRULION_QT_TRANSLATIONS_DIR.")

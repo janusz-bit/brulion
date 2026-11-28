@@ -3840,10 +3840,21 @@ tried); Windows (its working set can be emptied the same way); the functions' or
 the NDK's);
 the views let go come back at their top, not where they were scrolled; Qt loads every image
 plugin for a PNG (53 libraries with KDE's formats installed); poppler and what it brings are
-linked, not loaded with the first PDF; the Polish translation is unpacked onto the heap (1.3 MB);
+linked, not loaded with the first PDF;
 Qt Wayland keeps a picture of the whole window for its own title bar where the compositor draws
 none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer allocator arenas (2–8 MB less
 private memory, but the index of 10 000 notes took 15 % longer to load in one run).
+
+**The translations read in place** (2026-11-28). The `.qm` catalogs were resources compressed with
+zstd, and QTranslator copies a compressed resource onto the heap to read it (it points into a
+resource only when it is stored as it is: Qt's qtranslator.cpp). They are stored uncompressed now
+(`--no-compress` for the app's, brulion-cli's and Qt's own catalogs: src/app/CMakeLists.txt,
+src/cli, src/app/ui): with the Polish interface 1.74 MB less heap (`brulion_pl.qm` 1.51 MB,
+`qtbase_pl.qm` 0.16, `qtdeclarative_pl.qm` 0.06), with the English one 0.08 MB (the plural forms of
+`brulion_en.qm`); the pages of a catalog are read from the program's file as texts are looked up.
+The program files grow by what zstd took off (the app 1.42 MB, brulion-cli 1.25 MB; in an APK, whose
+libraries are stored uncompressed, the same, but its download is compressed). `tst_ui_helpers`
+`qtTranslations` checks Qt's catalogs are stored so.
 
 Reproduce: tests/bench/app/README.md, scenario `memory`. Guards: `tst_memory_policy`,
 `tst_processmemory` (`programPages`), `tst_scripts_startup_order`, `tst_shell_viewkeeper`,
