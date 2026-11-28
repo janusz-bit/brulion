@@ -92,6 +92,11 @@ brulion_add_test(tst_shell_workspace_encryption SOURCES tst_workspace_encryption
 # saved again and shown again (their versioned URL).
 brulion_add_test(tst_shell_workspace_pictures SOURCES tst_workspace_pictures.cpp ../minihttpserver.h
     LIBS brulion_shell brulion_editor brulion_core_drawing Qt6::Network)
+# The editor's photos and scans from the camera on the real Workspace (WorkspaceCamera), the phone's
+# camera app played: a note's photo to the editor that asked or the end of its note (also in a new
+# process), the chat's and the editor's photos from one camera, a scan's page into its folder.
+brulion_add_test(tst_shell_workspace_camera SOURCES tst_workspace_camera.cpp
+    LIBS brulion_shell brulion_editor brulion_scan brulion_platform)
 # The editor's AI assistant on the real Workspace (WritingSession), an OpenAI-compatible server
 # played (../fakeaiserver.h): a rewrite streamed and put into the block as one undo step, a preset
 # waited for, a summary and a continuation of blocks, source mode's paragraph, Stop, failures; Code

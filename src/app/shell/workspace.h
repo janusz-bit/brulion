@@ -62,6 +62,7 @@
 #include "types.h"
 #include "workspacebackups.h"
 #include "workspacecalendars.h"
+#include "workspacecamera.h"
 #include "workspacechats.h"
 #include "workspaceencryption.h"
 #include "workspaceextensions.h"
@@ -154,6 +155,8 @@ class Workspace : public EditorHost, public QueryHost {
     Q_PROPERTY(brulion::shell::SemanticSearch *semantic READ semantic CONSTANT FINAL)
     /// The conversations with the AI assistant (pages in AI/; docs/UI.md "AI chat").
     Q_PROPERTY(brulion::shell::WorkspaceChats *chats READ chats CONSTANT FINAL)
+    /// The editor's photos and scans from the camera (workspacecamera.h; docs/UI.md "Photo and scan").
+    Q_PROPERTY(brulion::shell::WorkspaceCamera *camera READ camera CONSTANT FINAL)
     /// What the app told the user, and the way in for agents' and extensions' own notifications
     /// (notificationcenter.h; docs/UI.md "Notifications").
     Q_PROPERTY(brulion::shell::NotificationCenter *notifications READ notifications CONSTANT FINAL)
@@ -262,6 +265,7 @@ public:
     /// The attachments' text cache (tests; default: <app cache>/attachment-text).
     void setAttachmentCacheDir(const QString &dir) { m_attachmentCacheDir = dir; }
     WorkspaceChats *chats() const { return m_chats; }
+    WorkspaceCamera *camera() const { return m_camera; }
     NotificationCenter *notifications() const { return m_notifications; }
     CodeProjects *projects() const { return m_projects; }
     CodeThreads *codeThreads() const { return m_codeThreads; }
@@ -970,6 +974,7 @@ private:
     /// The extensions changed the app: their input rules and tag styles taken again.
     void followExtensionStyles();
     WorkspaceChats *m_chats = nullptr;
+    WorkspaceCamera *m_camera = nullptr;
     NotificationCenter *m_notifications = nullptr;
     CodeProjects *m_projects = nullptr;
     CodeThreads *m_codeThreads = nullptr;

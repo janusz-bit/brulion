@@ -6,6 +6,7 @@
 #include "blocktext.h"
 #include "dictation.h"
 #include "mediaengine.h"
+#include "scansession.h"
 #include "voicerecorder.h"
 
 #include "caldav/eventalarms.h"
@@ -2242,6 +2243,8 @@ void AppController::setUpSpeech()
     // The voice notes' names follow the app's clock (--now in screenshots); a build that records
     // nothing has no "Voice note" command.
     media::VoiceRecorder::setClock([this] { return now(); });
+    // (And a scan's PDF: docs/UI.md "Photo and scan".)
+    scan::ScanSession::setClock([this] { return now(); });
     if (!media::mediaSupported())
         editor::setUnavailableSlashCommands({u"voiceNote"_s});
 #if !defined(Q_OS_ANDROID)

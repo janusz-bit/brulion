@@ -304,6 +304,13 @@ struct WorkspaceChatsForeign {
     QML_UNCREATABLE("Use Workspace.chats")
 };
 
+struct WorkspaceCameraForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::shell::WorkspaceCamera)
+    QML_NAMED_ELEMENT(WorkspaceCamera)
+    QML_UNCREATABLE("Use Workspace.camera")
+};
+
 struct AgentShareForeign {
     Q_GADGET
     QML_FOREIGN(brulion::shell::AgentShare)

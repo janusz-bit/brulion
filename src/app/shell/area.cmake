@@ -90,6 +90,7 @@ qt_add_library(brulion_shell STATIC
     ${_brulion_shell_dir}/appscripting.h ${_brulion_shell_dir}/appscripting.cpp
     ${_brulion_shell_dir}/themepages.h ${_brulion_shell_dir}/themepages.cpp
     ${_brulion_shell_dir}/workspacechats.h ${_brulion_shell_dir}/workspacechats.cpp ${_brulion_shell_dir}/chattitles.cpp
+    ${_brulion_shell_dir}/workspacecamera.h ${_brulion_shell_dir}/workspacecamera.cpp
     ${_brulion_shell_dir}/chatlineage.h ${_brulion_shell_dir}/chatlineage.cpp
     ${_brulion_shell_dir}/chatschedules.h ${_brulion_shell_dir}/chatschedules.cpp
     ${_brulion_shell_dir}/chatsecrets.h ${_brulion_shell_dir}/chatsecrets.cpp
@@ -162,6 +163,9 @@ target_link_libraries(brulion_shell PUBLIC brulion_media PRIVATE brulion_editor)
 # The text of PDFs and pictures for the search (src/app/attachments — its area is included before this
 # one): Workspace.attachments, its type in workspace.h.
 target_link_libraries(brulion_shell PUBLIC brulion_attachments)
+# The editor's photos and scans (Workspace.camera, workspacecamera.h): a scan's folder
+# (src/app/scan — its area is included before this one).
+target_link_libraries(brulion_shell PRIVATE brulion_scan)
 target_compile_definitions(brulion_shell PRIVATE BRULION_VERSION="${PROJECT_VERSION}"
     BRULION_UPDATE_CHECK=$<BOOL:${BRULION_UPDATE_CHECK}>)
 # Where "Report response" sends a report of an AI answer (aireportdraft.h): the email address of
