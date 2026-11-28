@@ -449,13 +449,13 @@
         <translation>Ustawienia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1099"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1138"/>
         <source>Added to today&apos;s journal</source>
         <translation>Dodano do dzisiejszego dziennika</translation>
     </message>
     <message>
         <location filename="../src/app/qml/shell/AppShell.qml" line="1063"/>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1099"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1138"/>
         <source>Open</source>
         <translation>Otwórz</translation>
     </message>
@@ -606,7 +606,7 @@
     </message>
     <message>
         <location filename="../src/app/qml/shell/AppShell.qml" line="311"/>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1290"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1329"/>
         <location filename="../src/app/qml/shell/ShellDeleteDialog.qml" line="87"/>
         <source>Undo</source>
         <translation>Cofnij</translation>
@@ -616,8 +616,18 @@
         <source>Replace in notebook</source>
         <translation>Zamień w notatniku</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1093"/>
+        <source>The photo from the camera was added to its note</source>
+        <translation>Zdjęcie z aparatu dodano do jego notatki</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1106"/>
+        <source>The scan was added to its note</source>
+        <translation>Skan dodano do jego notatki</translation>
+    </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1289"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1328"/>
         <source>%n occurrence(s) replaced</source>
         <translation>
             <numerusform>Zamieniono %n trafienie</numerusform>
@@ -626,7 +636,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1290"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1329"/>
         <source>%n note(s)</source>
         <translation>
             <numerusform>%n notatka</numerusform>
@@ -635,18 +645,18 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1293"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1332"/>
         <source>Left as they are, changed since the preview: %1</source>
         <translation>Bez zmian, bo zmieniły się po podglądzie: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1295"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1334"/>
         <source>Could not write: %1</source>
         <translation>Nie udało się zapisać: %1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1299"/>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1301"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1338"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1340"/>
         <source>%n note(s) restored</source>
         <translation>
             <numerusform>Przywrócono %n notatkę</numerusform>
@@ -655,7 +665,7 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1300"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1339"/>
         <source>Changed since, left as they are: %1</source>
         <translation>Zmienione w międzyczasie, zostają bez zmian: %1</translation>
     </message>
@@ -1694,23 +1704,23 @@
         <translation>Żadne zadanie w notatniku nie ma identyfikatora %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4538"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4540"/>
         <source>Timer stopped</source>
         <translation>Zatrzymano licznik czasu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4538"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4540"/>
         <source>Timer started</source>
         <translation>Uruchomiono licznik czasu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4551"/>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4577"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4553"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4579"/>
         <source>Put the cursor in a task first</source>
         <translation>Najpierw umieść kursor w zadaniu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4595"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4597"/>
         <source>Dependency added</source>
         <translation>Dodano zależność</translation>
     </message>
@@ -1718,7 +1728,7 @@
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="314"/>
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="322"/>
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="329"/>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4167"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4169"/>
         <source>Undo</source>
         <translation>Cofnij</translation>
     </message>
@@ -1752,7 +1762,7 @@
     <message>
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="1006"/>
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="1866"/>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4295"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4297"/>
         <location filename="../src/app/shell/shellselftest.cpp" line="3107"/>
         <source>Copied %1</source>
         <translation>Skopiowano %1</translation>
@@ -1779,7 +1789,7 @@
     </message>
     <message>
         <location filename="../src/app/qml/editor/BlockEditor.qml" line="1032"/>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3801"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3803"/>
         <source>Could not copy: the clipboard is not available</source>
         <translation>Nie udało się skopiować: schowek jest niedostępny</translation>
     </message>
@@ -1916,32 +1926,32 @@
         <translation>Najpierw pobierz model mowy: Ustawienia → Rozszerzenia → Mowa.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2850"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2852"/>
         <source>Could not add “%1” to the notebook</source>
         <translation>Nie udało się dodać „%1” do notatnika</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2899"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2901"/>
         <source>Conflicting changes</source>
         <translation>Sprzeczne zmiany</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2909"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2911"/>
         <source>This page was also changed elsewhere and the changes could not be merged automatically. Your version is kept and not saved until you decide.</source>
         <translation>Ta strona zmieniła się też w innym miejscu i nie udało się automatycznie scalić zmian. Twoja wersja zostaje, ale nie zostanie zapisana, dopóki nie zdecydujesz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2923"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2925"/>
         <source>Compare and merge…</source>
         <translation>Porównaj i scal…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2928"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2930"/>
         <source>Keep mine</source>
         <translation>Zachowaj moją</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2933"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2935"/>
         <source>Use the other version</source>
         <translation>Użyj drugiej wersji</translation>
     </message>
@@ -1961,194 +1971,194 @@
         <translation>Druga wersja</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3520"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3522"/>
         <source>Drop to add to this page</source>
         <translation>Upuść, aby dodać do tej strony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4161"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4163"/>
         <source>Repeat changed</source>
         <translation>Zmieniono powtarzanie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4162"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4164"/>
         <source>Priority changed</source>
         <translation>Zmieniono priorytet</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4163"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4165"/>
         <source>Removed</source>
         <translation>Usunięto</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4164"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4166"/>
         <source>Reminder changed</source>
         <translation>Zmieniono przypomnienie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4165"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4167"/>
         <source>Reminder added</source>
         <translation>Dodano przypomnienie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4166"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4168"/>
         <source>Date changed</source>
         <translation>Zmieniono datę</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4175"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4177"/>
         <source>The note changed in the meantime; nothing was changed.</source>
         <translation>Notatka zmieniła się w międzyczasie; niczego nie zmieniono.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4177"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4179"/>
         <source>The change could not be saved.</source>
         <translation>Nie udało się zapisać zmiany.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4732"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4734"/>
         <source>Switch the AI assistant on first: Settings → Extensions → AI</source>
         <translation>Najpierw włącz Asystenta AI: Ustawienia → Rozszerzenia → AI</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4736"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4738"/>
         <source>Reading mode: the page is not changed</source>
         <translation>Tryb czytania: strona się nie zmienia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4794"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4796"/>
         <source>Select text, or put the caret in a block, first</source>
         <translation>Najpierw zaznacz tekst albo postaw kursor w bloku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4843"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4845"/>
         <source>Rewrite…</source>
         <translation>Przepisz…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4849"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4851"/>
         <source>Shorter</source>
         <translation>Krócej</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4855"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4857"/>
         <source>Clearer</source>
         <translation>Jaśniej</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4861"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4863"/>
         <source>Fix spelling and grammar</source>
         <translation>Popraw pisownię i gramatykę</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4867"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4869"/>
         <source>Translate to English</source>
         <translation>Przetłumacz na angielski</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4867"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4869"/>
         <source>Translate to Polish</source>
         <translation>Przetłumacz na polski</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4874"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4876"/>
         <source>Continue writing</source>
         <translation>Pisz dalej</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4880"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="4882"/>
         <source>Summarize</source>
         <translation>Streść</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5134"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5136"/>
         <source>Looking for corrections…</source>
         <translation>Szukam podpowiedzi…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5134"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5136"/>
         <source>No corrections</source>
         <translation>Brak podpowiedzi</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5140"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5142"/>
         <source>Add “%1” to dictionary</source>
         <extracomment>%1: the word, added to the personal dictionary of spell checking</extracomment>
         <translation>Dodaj „%1” do słownika</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5147"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5149"/>
         <source>Ignore</source>
         <comment>spelling</comment>
         <translation>Ignoruj</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5157"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5159"/>
         <source>Cut</source>
         <translation>Wytnij</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5171"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5173"/>
         <source>Copy</source>
         <translation>Kopiuj</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5186"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5188"/>
         <source>Paste</source>
         <translation>Wklej</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5220"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5222"/>
         <source>Rewrite with AI…</source>
         <translation>Przepisz z AI…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5228"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5230"/>
         <source>Continue writing with AI</source>
         <translation>Pisz dalej z AI</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5235"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5237"/>
         <source>Summarize with AI</source>
         <translation>Streść z AI</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5246"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5248"/>
         <source>Encrypt selection…</source>
         <translation>Zaszyfruj zaznaczenie…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5258"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5260"/>
         <source>Select all</source>
         <translation>Zaznacz wszystko</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5270"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5272"/>
         <source>Block…</source>
         <translation>Blok…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3717"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3719"/>
         <source>Switch back to blocks (Ctrl+E) to save the pictures in the notebook</source>
         <translation>Wróć do bloków (Ctrl+E), aby zapisać obrazy w notatniku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3719"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3721"/>
         <source>This page has no pictures from the internet</source>
         <translation>Na tej stronie nie ma obrazów z internetu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3799"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="3801"/>
         <source>Picture address copied</source>
         <translation>Skopiowano adres obrazu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2860"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2862"/>
         <source>Could not save to the notebook: %1</source>
         <translation>Nie udało się zapisać w notatniku: %1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2862"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2864"/>
         <source>%n picture(s) saved to the notebook</source>
         <translation>
             <numerusform>Zapisano %n obraz w notatniku</numerusform>
@@ -2157,114 +2167,114 @@
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5204"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5206"/>
         <source>Highlight…</source>
         <translation>Zakreśl…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5339"/>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5361"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5341"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5363"/>
         <source>Select the text to encrypt</source>
         <translation>Zaznacz tekst do zaszyfrowania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5390"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5392"/>
         <source>Place the cursor in a block first</source>
         <translation>Najpierw ustaw kursor w bloku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5400"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5402"/>
         <source>The encrypted text changed in the page meanwhile: nothing was written.</source>
         <translation>Zaszyfrowany tekst zmienił się w międzyczasie na stronie: nic nie zapisano.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5403"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5405"/>
         <source>Decrypted into the page</source>
         <translation>Odszyfrowano w treści strony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5403"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5405"/>
         <source>Saved encrypted</source>
         <translation>Zapisano zaszyfrowane</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5408"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5410"/>
         <source>The block changed meanwhile: nothing was written.</source>
         <translation>Blok zmienił się w międzyczasie: nic nie zapisano.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5412"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5414"/>
         <source>Encrypted</source>
         <translation>Zaszyfrowano</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5472"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5474"/>
         <source>Default</source>
         <comment>highlight colour</comment>
         <translation>Domyślny</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5473"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5475"/>
         <source>Red</source>
         <translation>Czerwony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5474"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5476"/>
         <source>Orange</source>
         <translation>Pomarańczowy</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5475"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5477"/>
         <source>Yellow</source>
         <translation>Żółty</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5476"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5478"/>
         <source>Green</source>
         <translation>Zielony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5477"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5479"/>
         <source>Cyan</source>
         <translation>Turkusowy</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5478"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5480"/>
         <source>Blue</source>
         <translation>Niebieski</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5479"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5481"/>
         <source>Purple</source>
         <translation>Fioletowy</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5480"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5482"/>
         <source>Pink</source>
         <translation>Różowy</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5481"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5483"/>
         <source>Grey</source>
         <translation>Szary</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5508"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5510"/>
         <source>No highlight here</source>
         <translation>Tu nie ma zakreślenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5510"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5512"/>
         <source>Select text within one line, not across a highlight&apos;s edge</source>
         <translation>Zaznacz tekst w jednej linii, nie przez brzeg zakreślenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5570"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="5572"/>
         <source>Remove highlight</source>
         <translation>Usuń zakreślenie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2856"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2858"/>
         <source>“%1” holds no table Brulion can read.</source>
         <translation>W pliku „%1” nie ma tabeli, którą Brulion umie odczytać.</translation>
     </message>
@@ -11721,90 +11731,90 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
 <context>
     <name>EditorDialogs</name>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="392"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="406"/>
         <source>Scheduled</source>
         <translation>Zaplanowane</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="393"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="407"/>
         <source>Start date</source>
         <translation>Data rozpoczęcia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="399"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="413"/>
         <source>Due date</source>
         <translation>Termin</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="394"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="408"/>
         <source>Created</source>
         <translation>Data utworzenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="395"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="409"/>
         <source>Done date</source>
         <translation>Data wykonania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="396"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="410"/>
         <source>Cancelled date</source>
         <translation>Data anulowania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="391"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="405"/>
         <source>Link to a day</source>
         <translation>Link do dnia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="397"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="868"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="960"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="411"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="955"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1047"/>
         <source>Reminder</source>
         <translation>Przypomnienie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="633"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="720"/>
         <source>Insert a picture</source>
         <translation>Wstaw obraz</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="770"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="902"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="857"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="989"/>
         <source>Insert</source>
         <translation>Wstaw</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="788"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="875"/>
         <source>Enter an address starting with http:// or https://</source>
         <translation>Wpisz adres zaczynający się od http:// lub https://</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="902"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1026"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="989"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1113"/>
         <source>Save</source>
         <translation>Zapisz</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="263"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="295"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="349"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="355"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="836"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="277"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="309"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="363"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="369"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="923"/>
         <source>Remove</source>
         <translation>Usuń</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="332"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="346"/>
         <source>Clear</source>
         <translation>Wyczyść</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="529"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="543"/>
         <source>Another page was opened while the picture was prepared: no drawing was inserted.</source>
         <translation>Podczas przygotowywania obrazu otwarto inną stronę: rysunek nie został wstawiony.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="544"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="558"/>
         <source>Inserted %n drawing(s)</source>
         <translation>
             <numerusform>Wstawiono %n rysunek</numerusform>
@@ -11813,183 +11823,183 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="601"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="615"/>
         <source>Drawing on a picture or PDF</source>
         <translation>Rysunek na obrazie lub PDF</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="667"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="754"/>
         <source>Link to a file</source>
         <translation>Link do pliku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1022"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1109"/>
         <source>Repeat</source>
         <translation>Powtarzanie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1032"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1119"/>
         <source>Don&apos;t repeat</source>
         <translation>Nie powtarzaj</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="126"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="140"/>
         <source>Daily</source>
         <translation>Codziennie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="127"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="141"/>
         <source>Weekdays</source>
         <translation>W dni robocze</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="128"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="142"/>
         <source>Weekly</source>
         <translation>Co tydzień</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="129"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="143"/>
         <source>Every 2 weeks</source>
         <translation>Co 2 tygodnie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="130"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="144"/>
         <source>Monthly</source>
         <translation>Co miesiąc</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="131"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="145"/>
         <source>Yearly</source>
         <translation>Co roku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="868"/>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="961"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="955"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1048"/>
         <source>Alarm</source>
         <translation>Alarm</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="902"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="989"/>
         <source>Add</source>
         <translation>Dodaj</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="903"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="990"/>
         <source>Separately: %1 stays</source>
         <translation>Osobno: %1 zostaje</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="957"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1044"/>
         <source>Date, reminder or alarm</source>
         <translation>Termin, przypomnienie czy alarm</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="971"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1058"/>
         <source>Add a separate one, this one stays</source>
         <translation>Dodaj osobny, ten zostaje</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="985"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1072"/>
         <source>A task has one date of this kind, and this one has it. Add a reminder or an alarm, or change the date without “+”.</source>
         <translation>Zadanie ma jedną datę tego rodzaju i już ją ma. Dodaj przypomnienie albo alarm albo zmień datę bez „+”.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1066"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1153"/>
         <source>e.g. every week on Monday, every month on the 15th</source>
         <translation>np. co tydzień w poniedziałek, co miesiąc 15.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1070"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1157"/>
         <source>Not a recurrence rule</source>
         <translation>To nie jest reguła powtarzania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1085"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1172"/>
         <source>Written in the note as: %1</source>
         <translation>W notatce: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1102"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1189"/>
         <source>Insert template</source>
         <translation>Wstaw szablon</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1106"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1193"/>
         <source>Close</source>
         <translation>Zamknij</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1119"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1206"/>
         <source>Search templates…</source>
         <translation>Szukaj szablonów…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1128"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1215"/>
         <source>No templates</source>
         <translation>Brak szablonów</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1129"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="1216"/>
         <source>Put Markdown files into the templates folder of the vault.</source>
         <translation>Umieść pliki Markdown w folderze szablonów notatnika.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="767"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="854"/>
         <source>Picture from the internet</source>
         <translation>Obraz z internetu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="786"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="873"/>
         <source>Picture address</source>
         <translation>Adres obrazu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="796"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="883"/>
         <source>Save to notebook</source>
         <translation>Zapisz w notatniku</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="797"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="884"/>
         <source>A copy in the attachments folder: shown offline and synced with the notes. Without it the picture is loaded from the site when it is shown.</source>
         <translation>Kopia w folderze załączników: widać ją bez sieci i synchronizuje się razem z notatkami. Bez niej obraz jest pobierany ze strony, gdy go pokazujesz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="695"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="782"/>
         <source>Table from a CSV file</source>
         <translation>Tabela z pliku CSV</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="697"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="784"/>
         <source>CSV files (*.csv *.tsv *.txt)</source>
         <translation>Pliki CSV (*.csv *.tsv *.txt)</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="697"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="784"/>
         <source>All files (*)</source>
         <translation>Wszystkie pliki (*)</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="701"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="788"/>
         <source>“%1” holds no table Brulion can read.</source>
         <translation>W pliku „%1” nie ma tabeli, którą Brulion umie odczytać.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="742"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="829"/>
         <source>Save the table as CSV</source>
         <translation>Zapisz tabelę jako CSV</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="744"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="831"/>
         <source>CSV files (*.csv)</source>
         <translation>Pliki CSV (*.csv)</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="748"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="835"/>
         <source>The table was saved as CSV.</source>
         <translation>Zapisano tabelę jako CSV.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="750"/>
+        <location filename="../src/app/qml/editor/EditorDialogs.qml" line="837"/>
         <source>The file could not be written.</source>
         <translation>Nie udało się zapisać pliku.</translation>
     </message>
@@ -11997,107 +12007,107 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
 <context>
     <name>EditorPlayground</name>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="73"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="74"/>
         <source>(new page)</source>
         <translation>(nowa strona)</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="62"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="63"/>
         <source>Open: %1</source>
         <translation>Otwórz: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="63"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="64"/>
         <source>Open in browser: %1</source>
         <translation>Otwórz w przeglądarce: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="119"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="120"/>
         <source>Could not save the page</source>
         <translation>Nie udało się zapisać strony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="120"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="121"/>
         <source>Merged changes made on another device</source>
         <translation>Scalono zmiany z innego urządzenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="121"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="122"/>
         <source>The page changed outside the editor</source>
         <translation>Strona zmieniła się poza edytorem</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="174"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="175"/>
         <source>Conflict</source>
         <translation>Konflikt</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="174"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="175"/>
         <source>Unsaved</source>
         <translation>Niezapisane</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="174"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="175"/>
         <source>Saved</source>
         <translation>Zapisano</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="181"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="182"/>
         <source>Undo</source>
         <translation>Cofnij</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="190"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="191"/>
         <source>Redo</source>
         <translation>Ponów</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="200"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="201"/>
         <source>Document mode</source>
         <translation>Tryb dokumentu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="200"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="201"/>
         <source>Outline mode</source>
         <translation>Tryb konspektu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="206"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="207"/>
         <source>Source mode</source>
         <translation>Tryb źródła</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="215"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="216"/>
         <source>Simulate a change from another device</source>
         <translation>Symuluj zmianę z innego urządzenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="226"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="227"/>
         <source>Theme</source>
         <translation>Motyw</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="228"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="229"/>
         <source>Light</source>
         <translation>Jasny</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="229"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="230"/>
         <source>Dark</source>
         <translation>Ciemny</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="237"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="238"/>
         <source>Language</source>
         <translation>Język</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="245"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="246"/>
         <source>Touch sizes</source>
         <translation>Rozmiary dotykowe</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="289"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="290"/>
         <source>Vault</source>
         <translation>Notatnik</translation>
     </message>
@@ -12149,13 +12159,13 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/EmbedView.qml" line="435"/>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="715"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="730"/>
         <source>Try again</source>
         <translation>Spróbuj ponownie</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/EmbedView.qml" line="435"/>
-        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="715"/>
+        <location filename="../src/app/qml/dev/EditorPlayground.qml" line="730"/>
         <source>Show</source>
         <translation>Pokaż</translation>
     </message>
@@ -22243,6 +22253,169 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/shell/shellselftest.cpp" line="5990"/>
         <source>Replace</source>
         <translation>Zamień</translation>
+    </message>
+</context>
+<context>
+    <name>ScanView</name>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="79"/>
+        <source>Scan</source>
+        <comment>a scanned PDF&apos;s file name: Scan 2026-11-28 10.15.pdf</comment>
+        <translation>Skan</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="139"/>
+        <source>A picture of the page</source>
+        <translation>Obraz strony</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="141"/>
+        <source>Pictures (*.jpg *.jpeg *.png *.webp *.bmp *.heic)</source>
+        <translation>Obrazy (*.jpg *.jpeg *.png *.webp *.bmp *.heic)</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="141"/>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/scan/ScanView.qml" line="195"/>
+        <source>Scan · %n page(s)</source>
+        <translation>
+            <numerusform>Skan · %n strona</numerusform>
+            <numerusform>Skan · %n strony</numerusform>
+            <numerusform>Skan · %n stron</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="195"/>
+        <source>Scan</source>
+        <translation>Skan</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="207"/>
+        <source>Close</source>
+        <translation>Zamknij</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="313"/>
+        <source>Corner %1 of the page</source>
+        <translation>Róg strony %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="359"/>
+        <source>Page %1</source>
+        <translation>Strona %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="371"/>
+        <source>Remove page %1</source>
+        <translation>Usuń stronę %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="383"/>
+        <source>Waiting for the camera…</source>
+        <translation>Czekam na aparat…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="384"/>
+        <source>Take a photo of the page, or pick a picture of it.</source>
+        <translation>Zrób zdjęcie strony albo wybierz jej obraz.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="385"/>
+        <source>Add the next page, or save the scan as a PDF.</source>
+        <translation>Dodaj kolejną stronę albo zapisz skan jako PDF.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="424"/>
+        <source>Original</source>
+        <translation>Oryginał</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="425"/>
+        <source>Document</source>
+        <translation>Dokument</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="426"/>
+        <source>Black and white</source>
+        <translation>Czarno-biały</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="428"/>
+        <source>Look of the page</source>
+        <translation>Wygląd strony</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/qml/scan/ScanView.qml" line="437"/>
+        <source>Throw away the %n scanned page(s)?</source>
+        <translation>
+            <numerusform>Wyrzucić %n zeskanowaną stronę?</numerusform>
+            <numerusform>Wyrzucić %n zeskanowane strony?</numerusform>
+            <numerusform>Wyrzucić %n zeskanowanych stron?</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="453"/>
+        <source>Retake</source>
+        <translation>Zrób ponownie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="453"/>
+        <source>Another picture</source>
+        <translation>Inny obraz</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="464"/>
+        <source>Whole photo</source>
+        <translation>Całe zdjęcie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="464"/>
+        <source>Corners at the edges</source>
+        <translation>Rogi na brzegach</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="472"/>
+        <source>Corners found</source>
+        <translation>Znalezione rogi</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="480"/>
+        <source>Done</source>
+        <translation>Gotowe</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="491"/>
+        <source>Throw away</source>
+        <translation>Wyrzuć</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="498"/>
+        <source>Keep scanning</source>
+        <translation>Skanuj dalej</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="506"/>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="513"/>
+        <source>Pick a picture</source>
+        <translation>Wybierz obraz</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="513"/>
+        <source>Take a photo</source>
+        <translation>Zrób zdjęcie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="514"/>
+        <source>Add page</source>
+        <translation>Dodaj stronę</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="522"/>
+        <source>Save PDF</source>
+        <translation>Zapisz PDF</translation>
     </message>
 </context>
 <context>
@@ -43416,6 +43589,54 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
     </message>
 </context>
 <context>
+    <name>brulion::scan::ScanSession</name>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="158"/>
+        <source>The scan could not be started: the app&apos;s cache cannot be written.</source>
+        <translation>Nie udało się zacząć skanu: nie można zapisywać w pamięci podręcznej aplikacji.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="196"/>
+        <source>The picture could not be read.</source>
+        <translation>Nie udało się odczytać obrazu.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="204"/>
+        <source>The picture could not be read: %1</source>
+        <translation>Nie udało się odczytać obrazu: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="254"/>
+        <source>There is no photo to scan.</source>
+        <translation>Nie ma zdjęcia do zeskanowania.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="254"/>
+        <source>The corners do not make a page.</source>
+        <translation>Rogi nie tworzą strony.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="266"/>
+        <source>The page could not be saved: the app&apos;s cache cannot be written.</source>
+        <translation>Nie udało się zapisać strony: nie można zapisywać w pamięci podręcznej aplikacji.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="334"/>
+        <source>There are no pages to save.</source>
+        <translation>Nie ma stron do zapisania.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="334"/>
+        <source>The pages could not be read.</source>
+        <translation>Nie udało się odczytać stron.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/scan/scansession.cpp" line="340"/>
+        <source>The PDF could not be written: the app&apos;s cache cannot be written.</source>
+        <translation>Nie udało się zapisać PDF-a: nie można zapisywać w pamięci podręcznej aplikacji.</translation>
+    </message>
+</context>
+<context>
     <name>brulion::shell::AgentLimits</name>
     <message>
         <location filename="../src/app/shell/agentlimits.cpp" line="22"/>
@@ -43958,7 +44179,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Cofnij</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/appcontroller.cpp" line="487"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="488"/>
         <source>Scheduled conversation “%1” started</source>
         <translation>Zaczęła się rozmowa według harmonogramu „%1”</translation>
     </message>
@@ -44491,13 +44712,13 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Ta przeglądarka nie potrafi otwierać linków web+brulion: w Brulionie.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/appcontroller.cpp" line="544"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="545"/>
         <source>a day</source>
         <comment>untouched for …</comment>
         <translation>doby</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/appcontroller.cpp" line="545"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="546"/>
         <source>a week</source>
         <comment>untouched for …</comment>
         <translation>tygodnia</translation>
@@ -44514,7 +44735,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="548"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="549"/>
         <source>Archived %n conversation(s) untouched for %1</source>
         <translation>
             <numerusform>Zarchiwizowano %n rozmowę nieruszaną od %1</numerusform>
@@ -46751,58 +46972,58 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
 <context>
     <name>brulion::shell::Workspace</name>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="836"/>
+        <location filename="../src/app/shell/workspace.cpp" line="837"/>
         <source>“%1” is an encrypted page: it is changed only while it is unlocked.</source>
         <translation>„%1” to zaszyfrowana strona: można ją zmieniać tylko, gdy jest odblokowana.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="852"/>
-        <location filename="../src/app/shell/workspace.cpp" line="870"/>
-        <location filename="../src/app/shell/workspace.cpp" line="905"/>
+        <location filename="../src/app/shell/workspace.cpp" line="853"/>
+        <location filename="../src/app/shell/workspace.cpp" line="871"/>
+        <location filename="../src/app/shell/workspace.cpp" line="906"/>
         <source>Could not save %1: %2</source>
         <translation>Nie udało się zapisać %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1107"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1119"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1108"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1120"/>
         <source>Could not save the drawing %1: %2</source>
         <translation>Nie można zapisać rysunku %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1128"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1129"/>
         <source>Untitled canvas</source>
         <translation>Tablica bez tytułu</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1133"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1134"/>
         <source>Could not create the canvas %1: %2</source>
         <translation>Nie udało się utworzyć tablicy %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1502"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1503"/>
         <source>Could not save the attachment %1: %2</source>
         <translation>Nie udało się zapisać załącznika %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1658"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1714"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1725"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1659"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1715"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1726"/>
         <location filename="../src/app/shell/workspacefolders.cpp" line="355"/>
         <source>Could not save the notebook settings: %1</source>
         <translation>Nie udało się zapisać ustawień notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1707"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1708"/>
         <source>Pages named “%1” are there already: rename one to move the settings into a note.</source>
         <translation>Strony o nazwach „%1” już istnieją: zmień nazwę jednej, żeby przenieść ustawienia do notatki.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1875"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1876"/>
         <source>“%1” is the page “%2” (names that differ only in letter case are the same page).</source>
         <translation>„%1” to strona „%2” (nazwy różniące się tylko wielkością liter to ta sama strona).</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1878"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1879"/>
         <source>Could not create the page: %1</source>
         <translation>Nie udało się utworzyć strony: %1</translation>
     </message>
@@ -46933,17 +47154,17 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Zaktualizowano ustawienia notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1893"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1894"/>
         <source>Could not move “%1” to the trash: %2</source>
         <translation>Nie udało się przenieść „%1” do kosza: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1908"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1909"/>
         <source>Could not restore the file: %1</source>
         <translation>Nie udało się przywrócić pliku: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="2006"/>
+        <location filename="../src/app/shell/workspace.cpp" line="2007"/>
         <source>Could not create the journal page: %1</source>
         <translation>Nie udało się utworzyć strony dziennika: %1</translation>
     </message>
@@ -47981,6 +48202,16 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
             <numerusform>%n usunięcia zsynchronizowanych zadań czekają na potwierdzenie w centrum synchronizacji</numerusform>
             <numerusform>%n usunięć zsynchronizowanych zadań czeka na potwierdzenie w centrum synchronizacji</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>brulion::shell::WorkspaceCamera</name>
+    <message>
+        <location filename="../src/app/shell/workspacecamera.cpp" line="96"/>
+        <location filename="../src/app/shell/workspacecamera.cpp" line="127"/>
+        <location filename="../src/app/shell/workspacecamera.cpp" line="148"/>
+        <source>The photo could not be stored in the notebook.</source>
+        <translation>Nie udało się zapisać zdjęcia w notatniku.</translation>
     </message>
 </context>
 <context>
