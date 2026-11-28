@@ -3115,9 +3115,14 @@ dot repeat of `I` / `A` / `c`. On a page a block over several blocks is drawn as
 one block and in source mode as the text between its corners — the rectangle itself is not
 drawn yet (TODO.md).
 
-Tests: `tst_vim` (the engine on a TextBuffer: 650+ key sequences with Polish text, counts, undo
-grouping, the dot repeat, registers and the clipboard, the command line, numbers, sentences, H M L,
-macros, `:g` and `:normal`, boundaries and malformed input), `tst_editor_vim` (VimSession over a PageController and over a source TextEdit: blocks as
+Tests: `tst_vim` (the engine on a TextBuffer: 700+ key sequences with Polish text, counts, undo
+grouping, the dot repeat, registers and the clipboard, the command line, patterns, the jump list,
+visual block, numbers, sentences, H M L, macros, `:g` and `:normal`, boundaries and malformed
+input), `tst_vim_pattern` (vim::Pattern alone, hostile patterns in linear time),
+`scripts/vim-oracle.py` (real Vim as the oracle: `nix shell nixpkgs#vim -c scripts/vim-oracle.py
+tests/core/vim/tst_vim.cpp` prints the rows whose result in Vim 9 differs — the ones that do are
+listed in its comment: the oracle's own (:normal), and the app's on purpose; `--rows` gives Vim's
+result for rows of one's own, the way the visual block rows were written), `tst_editor_vim` (VimSession over a PageController and over a source TextEdit: blocks as
 lines, one undo step per change, visual selections, folds, tables and the frontmatter, block ids,
 registers across pages, `:w` `:q`, macros, `:g` and sentences over blocks and over source text, H M L
 with the view's answer, a key's cost on a 5000-block page against a keystroke's), the

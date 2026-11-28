@@ -71,6 +71,16 @@ if(BRULION_BASH AND TARGET brulion AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(tst_scripts_startup_order PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
+# scripts/vim-oracle.py (tst_vim's rows through real Vim, docs/UI.md "Vim mode"): its parts that
+# need no Vim (the rows read, the Vim script written), a short run when a vim is on PATH; needs
+# python3 (skipped without it).
+if(BRULION_BASH)
+    add_test(NAME tst_scripts_vim_oracle
+             COMMAND ${BRULION_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tst_vim_oracle.sh
+                     ${PROJECT_SOURCE_DIR}/scripts/vim-oracle.py ${PROJECT_SOURCE_DIR}/tests/core/vim/tst_vim.cpp)
+    set_tests_properties(tst_scripts_vim_oracle PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 # The privacy policy's page (docs/PRIVACY.md -> privacy.html of the site, docs/GOOGLE_PLAY.md):
 # scripts/markdown-page.py on Markdown it knows and must refuse, then on the real policy; needs
 # python3 (skipped without it).
