@@ -1650,7 +1650,17 @@ ApplicationWindow {
         // ---- Document mode (docs/UI.md "Note modes"): the trip plan reads as a document --------
         if (window.at()) { page.save(); page.path = host.documentPath }
     }
+    /// The document's nested list laid out: under load its rows settle a frame or two after it
+    /// opens (the guide's check reads where the next item starts).
+    function documentSettled(): bool {
+        const nested = rowOf("Wejście od Palenicy")
+        const nestedItem = window.shownItem(nested)
+        const after = window.shownItem(nested + 1)
+        return page.loaded && nestedItem !== null && after !== null && Math.abs(after.y - (nestedItem.y + nestedItem.height)) < 0.5
+    }
     function selfTestDocumentPart2(): void {
+        if (window.at())
+            window.waiting(window.documentSettled())
         if (window.at()) {
             check(page.loaded && page.mode === "document" && editor.documentMode, "the document sample opens as a document")
             const para = rowOf("Pierwszego dnia")
