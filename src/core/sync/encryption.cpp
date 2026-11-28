@@ -247,8 +247,11 @@ std::optional<crypto::SecureBytes> open(const Keys &keys, QByteArrayView sealed)
     if (!last)
         return std::nullopt;
     crypto::SecureBytes plain(body->size() + last->size());
-    std::memcpy(plain.data(), body->constData(), std::size_t(body->size()));
-    std::memcpy(plain.data() + body->size(), last->constData(), std::size_t(last->size()));
+    // (An empty file has no buffer at all: memcpy may not be given its null pointer, even for 0 bytes.)
+    if (!body->isEmpty())
+        std::memcpy(plain.data(), body->constData(), std::size_t(body->size()));
+    if (!last->isEmpty())
+        std::memcpy(plain.data() + body->size(), last->constData(), std::size_t(last->size()));
     return plain;
 }
 
