@@ -1834,9 +1834,17 @@ What that says:
   against 7.9 with 12 000 (+1.25 [+0.4, +2.25]: 5 tasks better, none worse — an interval over only
   eight tasks), in 7.1 requests a task against 4.0, 7 738 new tokens read against 5 727, 2 071
   written against 1 308, the largest prompt 7 370 tokens against 6 050 — every piece read on stays
-  in the conversation. The setting's reason for them (a phone's LFM3-VL 2B in circles with results
-  of 12 000, above) was the phone's; on the bench they are no help to LFM3 1.7B anywhere. They stay
-  as they are for now — the rule here was the shipped model's — and TODO.md has the open question.
+  in the conversation. LFM3-VL 2B (the other model the app offers, its text part on the server)
+  the same, only more so: with 4 000 51.5 of the 88 (46–57) and 165.75 of the 245 (162–173), with
+  12 000 52.75 (49–56) and 162.0 (152–169) — within the noise (+1.25 [−2.5, +5.0], −3.75
+  [−11.25, +3.25]) —, but on the long pages 2.6 of 8 against 7.1 (+4.5 [+2.5, +6.1]): with 4 000
+  it goes round in circles, 10.4 requests a task against 4.7, 18 of its 64 attempts out of turns,
+  13 259 new tokens read against 6 001, the largest prompt 8 078 against 5 908. The reason the
+  shorter results were given (a phone's LFM3-VL 2B in circles, its context growing with results of
+  12 000 characters, above) was the phone's; on the bench it is the shorter results that bring the
+  circles, and they help neither model anywhere. They stay as they are for now — the rule of this
+  measurement was the shipped model's, and the phone is not measured — and TODO.md has the open
+  question.
 * Brulion Assistant against LFM3 1.7B, each as the app gives it: as many of the hand-written tasks
   (−1.5 [−9.5, +6.0]), 13 more of the generated (+13.25 [+4.5, +22.0]: what it was trained on), with
   a twentieth of the tokens written (73 against 1 454 a hand-written task — it does not think) and half

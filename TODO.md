@@ -102,6 +102,13 @@ done in the repository simply disappears from the list.
     app and with the screen off, a running service switching between dataSync and specialUse, the
     copy of a picked model file of one's own from a document provider, and whether Google Play
     accepts specialUse for it (docs/GOOGLE_PLAY.md);
+  * the shorter tool results (4 000 characters) of the models on the device that were not trained
+    on the assistant: on the bench's long pages LFM3 1.7B did 7.9 of 8 with 12 000 against 6.6,
+    LFM3-VL 2B 7.1 against 2.6 (with 4 000 it goes round in circles: 10.4 requests a task against
+    4.7, twice the tokens), and the same within the noise on the 88 + 245 tasks
+    (docs/PERFORMANCE.md "The tool sets and the results' length") — the opposite of the phone's
+    observation they came from; try 12 000 on the Pixel (its speed, a long page) before making it
+    the one rule in `serving()` (asystent.luau);
   * Brulion Assistant 1.7B never reads a page on (`read_page` with `from`): a page longer than its
     results' 12 000 characters is cut for it, past the bench's long pages (6.6–7.2 KB:
     docs/PERFORMANCE.md "The tool sets and the results' length"); and on the bench's llama-server
