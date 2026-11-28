@@ -293,6 +293,15 @@ void TestVim::keys_data()
     QTest::newRow("Ctrl+V p of a block") << u"|ab\ncd\nwxyz\nwxyz"_s << u"<C-v>jy2jl<C-v>jp"_s
                                          << u"ab\ncd\nw|ayz\nwcyz"_s;
     QTest::newRow("Ctrl+V p of a line") << u"|top\nabc\ndef"_s << u"yyj<C-v>jlp"_s << u"top\nc\nf\n|top"_s;
+    QTest::newRow("Ctrl+V c u") << u"|abc\ndef"_s << u"<C-v>jlcxy<Esc>u"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V A on a short line u") << u"ab|c\na"_s << u"<C-v>jAx<Esc>u"_s << u"ab|c\na"_s;
+    QTest::newRow("Ctrl+V I u") << u"a|bc\ndef"_s << u"<C-v>jIx<Esc>u"_s << u"a|bc\ndef"_s;
+    QTest::newRow("Ctrl+V d u") << u"|abc\ndef"_s << u"<C-v>jldu"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V p u") << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlpu"_s << u"Q\n|abc\ndef"_s;
+    // (Vim deletes the block and puts nothing; the engine refuses, as its visual p does.)
+    QTest::newRow("Ctrl+V p of an empty register") << u"|ab\ncd"_s << u"<C-v>jp"_s << u"|ab\ncd"_s;
+    QTest::newRow("Ctrl+V Ctrl+A with no number stops :normal")
+            << u"|ab\ncd"_s << u":normal <lt>C-v>j<lt>C-a>x<CR>"_s << u"|ab\ncd"_s;
     QTest::newRow("Ctrl+V p keeps what it replaced")
             << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlpG$p"_s << u"Q\nQc\nQf|ab\n  de"_s;
     // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).
@@ -708,6 +717,10 @@ void TestVim::keys_data()
     QTest::newRow("V g C-a skips lines without a number") << u"|0\nx\n0"_s << u"VGg<C-a>"_s << u"|1\nx\n2"_s;
     QTest::newRow("v C-a") << u"|a1 b2"_s << u"vl<C-a>"_s << u"|a2 b2"_s;
     QTest::newRow("v C-a a number outside the selection") << u"|a b2"_s << u"vl<C-a>"_s << u"|a b2"_s;
+    QTest::newRow("C-a hex, F its only letter") << u"|0xF"_s << u"11<C-a>"_s << u"0x1|A"_s;
+    QTest::newRow("C-a 0X without letters") << u"|0X19"_s << u"<C-a>"_s << u"0X1|A"_s;
+    QTest::newRow("C-a 0X with small letters") << u"|0Xab"_s << u"<C-a>"_s << u"0Xa|c"_s;
+    QTest::newRow("C-a hex, text after it") << u"|0x1 ab"_s << u"<C-a>"_s << u"0x|2 ab"_s;
     QTest::newRow("v C-a part of a number") << u"x|10"_s << u"v<C-a>"_s << u"x|20"_s; // (Vim's: the selected digits)
     QTest::newRow("v C-a from inside a number") << u"x1|0 5"_s << u"v<C-a>"_s << u"x1|1 5"_s;
     QTest::newRow("v C-a the whole number") << u"x|10"_s << u"vl<C-a>"_s << u"x|11"_s;

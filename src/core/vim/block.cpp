@@ -300,8 +300,7 @@ bool Engine::blockPut(const Block &block, const Command &cmd, const QString &)
     if (put.linewise) {
         m_buffer->putLines(block.bottom, true, put);
     } else if (put.blockwise || put.text.contains(u'\n')) {
-        m_buffer->setCursor(Position{block.top, columnOfVirtual(block.top, block.left)});
-        Register pieces = put;
+        Register pieces = put; // (the caret at the block's start: executeBlock's)
         pieces.blockwise = true;
         putBlock(pieces, cmd.count, false);
     } else {
@@ -355,6 +354,7 @@ void Engine::deleteBlock(const Block &block, QChar reg, bool yankOnly)
         return;
     }
     m_shared->deleted(reg, r);
+    const bool own = !m_changeOpen; // (inside p's or c's change: part of that one step)
     beginChange();
     for (int l = block.bottom; l >= block.top; --l) {
         const auto [from, to] = blockPiece(block, l);
@@ -363,7 +363,8 @@ void Engine::deleteBlock(const Block &block, QChar reg, bool yankOnly)
             break;
         }
     }
-    endChange();
+    if (own)
+        endChange();
 }
 
 QList<int> Engine::blockInsertLines(const Block &block, bool append, bool change) const
@@ -400,10 +401,16 @@ void Engine::insertIntoBlock(const Block &block, const QString &how, int count)
     const bool change = how != u"I" && !append;
     m_blockInsert = BlockInsert{};
     m_blockInsert.lines = blockInsertLines(block, append, change);
+    const int column = append && !block.toEnd ? block.right + 1 : block.left;
+    // What is taken, the blanks of A and what is typed: one step (ended at Esc), whose undo comes
+    // back where the typing starts (Vim's).
+    m_buffer->setCursor(
+            Position{block.top, append && block.toEnd ? lineLength(block.top) : columnOfVirtual(block.top, column)});
+    beginChange();
     if (change)
         deleteBlock(block, QChar(), false);
     m_blockInsert.active = true;
-    m_blockInsert.column = append && !block.toEnd ? block.right + 1 : block.left;
+    m_blockInsert.column = column;
     m_blockInsert.append = append;
     m_blockInsert.toEnd = append && block.toEnd;
     if (!change)

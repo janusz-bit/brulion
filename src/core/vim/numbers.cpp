@@ -158,7 +158,7 @@ bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 de
     const int offset = within ? fromColumn : 0;
     const QString s = within ? lineText(line).mid(fromColumn, toColumn - fromColumn) : lineText(line);
     NumberSpan n;
-    if (!findNumber(s, fromColumn - offset, n) || n.start + offset >= toColumn)
+    if (!findNumber(s, fromColumn - offset, n))
         return false;
     const QString text = n.kind == NumberSpan::Decimal ? decimalAdded(s, n, delta) : radixAdded(s, n, delta);
     if (!m_buffer->replace(Position{line, n.start + offset}, Position{line, n.end + offset}, text)) {
@@ -185,8 +185,7 @@ void Engine::addToNumber(qint64 delta)
 
 void Engine::addToNumbersInSelection(Position from, Position to, bool lines, qint64 delta, bool progressive)
 {
-    // The selection's last line ends at its line break: not a line of its own.
-    const int last = std::min(lastLine(), !lines && to.column == 0 && to.line > from.line ? to.line - 1 : to.line);
+    const int last = std::min(lastLine(), to.line); // (a last line up to its line break: no characters)
     qint64 step = delta;
     bool any = false;
     beginChange();
