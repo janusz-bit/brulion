@@ -1838,7 +1838,7 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    `tests/atrament/views/tst_atrament_daypanel` (today's and another day's panel, every click, the
    fold) and the month's self-test (the side column drawn by Atrament, the selected day's plan in
    it). **Not yet**: the phone's sheet and the stacked panel, the gate's measurements.
-7. **Code mode's file view** (design, 2026-11-28; the first of "After the three views";
+7. **Code mode's file view** (designed and built 2026-11-28; the first of "After the three views";
    `src/app/views/atrament/codelinesview.h`, `qml/codefiles/CodeFileAtramentLines.qml`, AtramentView
    kind `"codefile"` over the panel's `CodeFileDocument`): CodeFileView's ListView of lines drawn
    by Atrament, behind `viewsAtrament`. Each line a row of the monospace line's height (a uniform
@@ -1852,10 +1852,9 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    colour. Mouse and keys as CodeFileView's: a click selects a line, Shift+click extends, a drag over
    the numbers selects a range (the view scrolled at its edges), a right-click selects the line
    unless it is in the selection and asks for the line menu; Esc clears, Ctrl+C copies, Ctrl+F asks
-   for the find bar. The selection is the view's own (from / to lines, told as `"selection"`
-   {from, to} so CodeFileView's properties, its bar — Comment…, Copy, × — and its menu follow); what
-   it asks goes to `viewAction`: `"menu"` {line, x, y}, `"copy"`, `"find"`; `viewShowRow(line - 1)`
-   shows a line (CodeFileView.showLine), the marked one from the look. The bar, the menu and the
+   for the find bar. The selection stays CodeFileView's (its bar — Comment…, Copy, × — and its menu
+   follow it), the view asking for changes through `viewAction` (below, "As built");
+   `viewShowRow(line - 1)` shows a line (CodeFileView.showLine), the marked one from the look. The bar, the menu and the
    find bar stay QML over the view. For screen readers a list of lines, each named by its number
    and text. Tests: `tests/atrament/views/tst_atrament_codefile` over a `CodeFileDocument` of a
    temporary file (colours, the gutter fixed while scrolled sideways, a cut line, tabs, matches,
@@ -1864,6 +1863,23 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    in the files panel (real clicks and drags, the bar's Comment… with its range, Copy read back
    from the clipboard). Then the diff (`GitDiffView.qml`): the same rows with two gutters and the
    added / removed tints.
+   **As built**: one writer for the selection — CodeFileView keeps `selFrom` / `selTo` /
+   `markedLine` and gives them to the view with its look (`selFrom`, `selTo`, `marked`), so the
+   panel's clearSelection() after a comment reaches the lines too; the view asks `"select"`
+   {line, extend} (a click, Shift+click, a press on a number and each line a drag over the numbers
+   reaches), `"menu"` {line, x, y} (on the press, as the other views' menus), `"clear"` (Esc),
+   `"copy"`, `"find"`; CodeFileView.atramentAction() answers as its delegates and keys did. The
+   sideways scroll is the view's own offset, moved by the wheel's x (Shift with a vertical wheel)
+   and by a bar under the lines (a scroller as wide as the lines, synced in its prepaint); the
+   numbers are drawn over the scrolled text. `currentRow()` / `revealRow()` give CodeFileView's
+   topLine() / scrollTo() (a file read again keeps its place), `showRow()` its showLine(). Tests:
+   `tst_atrament_codefile` (12 cases) and the self-test in the gallery (`--gallery --section
+   codefile`, the file `tests/data/code/kalkulator.py`; ctest `tst_views_qml_atrament_codefile`:
+   a click and the bar, Shift+click, the bar's Copy and Ctrl+C read back, a drag over the numbers,
+   a right-click's menu, Esc, Ctrl+F, a line shown in the middle and marked, the first line in
+   view). **Not yet**: touch UIs (the ListView stays: a finger's drag over the numbers), the find
+   bar's matches are drawn (their segments) but not scrolled to by the view itself (CodeFileView's
+   showLine does), the diff.
 
 ### After the three views
 

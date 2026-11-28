@@ -13,6 +13,8 @@ brulion_add_test(tst_atrament_week SOURCES tst_atrament_week.cpp LIBS brulion_vi
 brulion_add_test(tst_atrament_daypanel SOURCES tst_atrament_daypanel.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_daypanel PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_week PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_codefile SOURCES tst_atrament_codefile.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_codefile PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 # The Tasks view's rows drawn by Atrament in the real app (`--atrament-views`,
 # qml/dev/TasksAtramentSelfTest.qml): a task's box ticking it off and on in its file, its status
@@ -80,5 +82,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     set_tests_properties(tst_views_qml_atrament_week PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_week_home}/data;XDG_CONFIG_HOME=${_week_home}/config;XDG_CACHE_HOME=${_week_home}/cache;XDG_STATE_HOME=${_week_home}/state${_week_profile}"
         FIXTURES_REQUIRED views_week_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Code mode's file viewer with its lines drawn by Atrament, in the gallery
+    # (qml/dev/CodeFileAtramentSelfTest.qml; tests/data/code/kalkulator.py): a click, Shift+click, the
+    # bar's Copy and Ctrl+C, a drag over the numbers, a right-click's menu, Esc, Ctrl+F, a line shown.
+    set(_codefile_home ${CMAKE_CURRENT_BINARY_DIR}/views-codefile-atrament-home)
+    brulion_test_profile(_codefile_profile views-codefile-atrament)
+    add_test(NAME tst_views_qml_atrament_codefile_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_codefile_home} ${_codefile_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_codefile_home PROPERTIES FIXTURES_SETUP views_codefile_atrament_home)
+    add_test(NAME tst_views_qml_atrament_codefile
+        COMMAND brulion --gallery --section codefile --editor-script codefile-atrament-selftest --atrament-views
+            --no-single-instance --size 1200x800 --locale pl)
+    set_tests_properties(tst_views_qml_atrament_codefile PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};BRULION_SELFTEST_DATA_DIR=${PROJECT_SOURCE_DIR}/tests/data;XDG_DATA_HOME=${_codefile_home}/data;XDG_CONFIG_HOME=${_codefile_home}/config;XDG_CACHE_HOME=${_codefile_home}/cache;XDG_STATE_HOME=${_codefile_home}/state${_codefile_profile}"
+        FIXTURES_REQUIRED views_codefile_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
 endif()

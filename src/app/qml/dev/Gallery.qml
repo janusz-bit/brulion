@@ -40,6 +40,7 @@ ApplicationWindow {
         { key: "timepicker", title: "Wybór godziny", glyph: "clock" },
         { key: "reminder", title: "Przypomnienie", glyph: "alarm-clock" },
         { key: "diff", title: "Porównanie wersji", glyph: "file-diff" },
+        { key: "codefile", title: "Plik projektu", glyph: "code" },
         { key: "merge", title: "Scalanie konfliktów", glyph: "git-merge" },
         { key: "palette", title: "Paleta poleceń", glyph: "command" },
         { key: "switcher", title: "Szybkie przejście", glyph: "file-text" },
@@ -263,6 +264,7 @@ ApplicationWindow {
                     case "timepicker": return timePickerSection
                     case "reminder": return reminderSection
                     case "diff": return diffSection
+                    case "codefile": return codeFileSection
                     case "merge": return mergeSection
                     case "palette": return paletteSection
                     case "switcher": return switcherSection
@@ -1574,6 +1576,44 @@ ApplicationWindow {
                 oldLabel: "Laptop"
                 newLabel: "Ten telefon"
                 context: 1
+            }
+        }
+    }
+
+    /// Code mode's file viewer (CodeFileView) over the self-tests' sample (tests/data/code; its
+    /// folder from DevTools.selfTestDataDir()): with `--atrament-views` its lines drawn by Atrament,
+    /// and `--editor-script codefile-atrament-selftest` runs their self-test.
+    property string copiedLines: ""
+    property int findAsked: 0
+    property int commentFrom: 0
+    property int commentTo: 0
+    Component {
+        id: codeFileSection
+        GallerySection {
+            title: "Plik projektu"
+            description: "Wiersze pliku z numerami i kolorami składni; kliknięcie zaznacza wiersz, Shift poszerza zaznaczenie, przeciągnięcie po numerach zaznacza zakres."
+
+            CodeFileView {
+                id: codeFileView
+                objectName: "galleryCodeFileView"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 420
+                path: "kalkulator.py"
+                document: CodeFileDocument {
+                    folder: DevTools.selfTestDataDir() !== "" ? DevTools.selfTestDataDir() + "/code" : ""
+                    path: "kalkulator.py"
+                }
+                onCopyRequested: (text) => window.copiedLines = text
+                onFindRequested: window.findAsked += 1
+                onCommentRequested: (from, to) => {
+                    window.commentFrom = from
+                    window.commentTo = to
+                }
+            }
+            Loader {
+                active: DevTools.editorScript === "codefile-atrament-selftest"
+                source: "CodeFileAtramentSelfTest.qml"
+                onLoaded: QmlCall.set(item, "fileView", codeFileView)
             }
         }
     }

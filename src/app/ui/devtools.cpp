@@ -191,6 +191,11 @@ void DevTools::attach(QQmlApplicationEngine *engine)
     startScrollProbe(engine, m_probeArguments);
 }
 
+QString DevTools::selfTestDataDir() const
+{
+    return qEnvironmentVariable("BRULION_SELFTEST_DATA_DIR");
+}
+
 void DevTools::holdScreenshot(bool hold)
 {
     if (hold == m_screenshotHeld)

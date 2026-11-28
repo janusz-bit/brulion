@@ -141,6 +141,9 @@ public:
     /// 50 ms, takes the shot one poll after the release, and gives up waiting after 5 s with a
     /// warning. No effect without --screenshot.
     Q_INVOKABLE void holdScreenshot(bool hold);
+    /// The folder of a self-test's files (the environment's BRULION_SELFTEST_DATA_DIR, which the
+    /// tests set to tests/data; "" when unset).
+    Q_INVOKABLE QString selfTestDataDir() const;
 
 Q_SIGNALS:
     void languageChanged();

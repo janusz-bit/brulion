@@ -2,7 +2,8 @@
 // each a kind of kKinds: `view: "tasks"` — TasksView over the TaskListModel in `viewModel` —,
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
-// DayPanelView over it —; their look from `viewLook` and
+// DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —;
+// their look from `viewLook` and
 // the item's colours, their rows' requests as `viewAction` (x, y in this item: the Atrament window's
 // coordinates are the item's).
 #include "atramentview.h"
@@ -10,6 +11,8 @@
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
 #include "agendaview.h"
 #include "calendarmodel.h"
+#include "codefiledocument.h"
+#include "codelinesview.h"
 #include "dateshelper.h"
 #include "monthview.h"
 #include "weekview.h"
@@ -122,6 +125,7 @@ void configure(views::SearchResultsView &v, QQmlEngine *engine)
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
 }
 void configure(views::MonthView &, QQmlEngine *) { }
+void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -165,7 +169,8 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},
-                       {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>}};
+                       {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>},
+                       {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>}};
 
 const Kind *kindNamed(const QString &name)
 {

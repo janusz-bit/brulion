@@ -11,6 +11,9 @@ import Brulion
 // with a click extends it, a drag over the numbers selects a range; Esc clears. Over a selection a
 // bar: "Comment…" (commentRequested(from, to)) and Copy (the lines); a right click has both and
 // "Copy the path with the lines". Ctrl+C copies the selected lines; Ctrl+F asks for the find bar.
+// With AppSettings.viewsAtrament (or `--atrament-views`) on a mouse UI the lines are drawn by
+// Atrament (CodeFileAtramentLines; docs/ATRAMENT.md "The views in Atrament (M3)", step 7): the
+// selection and the marked line stay this view's, what the lines ask comes to atramentAction().
 FocusScope {
     id: view
 
@@ -32,6 +35,12 @@ FocusScope {
     signal findRequested()
 
     readonly property int lineCount: view.document !== null ? view.document.lineCount : 0
+    readonly property bool atrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews) && !Theme.touchUi
+    /// The lines drawn by Atrament (null: the ListView's).
+    property Item atramentLines: null
+    /// The line menu is open (self-tests); closeMenu() closes it.
+    readonly property bool menuOpen: lineMenu.opened
+    function closeMenu(): void { lineMenu.close() }
     readonly property real charWidth: metrics.height > 0 ? metrics.advanceWidth("0") : 7
     readonly property real lineHeight: Math.ceil(metrics.height * 1.35)
     readonly property int digits: ("" + Math.max(9, view.lineCount)).length
@@ -42,6 +51,10 @@ FocusScope {
     /// Line `line` in view (in the middle) and marked; 0: the file's start.
     function showLine(line: int): void {
         view.markedLine = line
+        if (view.atramentLines !== null) {
+            QmlCall.call1(view.atramentLines, "viewShowRow", line > 0 && line <= view.lineCount ? line - 1 : -1)
+            return
+        }
         // (The lines' starts in view: a file opened at a line is read from its left edge.)
         lines.contentX = lines.originX
         if (line <= 0 || line > view.lineCount) {
@@ -52,11 +65,15 @@ FocusScope {
     }
     /// The first line in view (1-based; 0 none).
     function topLine(): int {
+        if (view.atramentLines !== null)
+            return view.lineCount > 0 ? QmlCall.integer(QmlCall.call(view.atramentLines, "viewCurrentRow")) + 1 : 0
         return view.lineAtContentY(lines.contentY)
     }
     /// `line` at the top of the view (a file read again keeps its place).
     function scrollTo(line: int): void {
-        if (line > 0 && line <= view.lineCount)
+        if (line > 0 && line <= view.lineCount && view.atramentLines !== null)
+            QmlCall.call1(view.atramentLines, "viewRevealRow", line - 1)
+        else if (line > 0 && line <= view.lineCount)
             lines.positionViewAtIndex(line - 1, ListView.Beginning)
     }
     function select(line: int, extend: bool): void {
@@ -76,6 +93,29 @@ FocusScope {
     }
     function rangeText(): string {
         return view.selLast > view.selFirst ? view.selFirst + "-" + view.selLast : "" + view.selFirst
+    }
+    /// What the lines drawn by Atrament ask (views/atrament/codelinesview.h's actions): what the
+    /// delegates' handlers and the keys do.
+    MapHolder { id: asked }
+    function atramentAction(action: string, args: var): void {
+        asked.map = args
+        const line = 0 + AppController.routeInt(asked.map, "line", 0)
+        const extend = asked.map.extend === true
+        const x = 0 + AppController.routeInt(asked.map, "x", 0)
+        const y = 0 + AppController.routeInt(asked.map, "y", 0)
+        if (action === "select") {
+            view.select(line, extend)
+        } else if (action === "menu") {
+            if (line < view.selFirst || line > view.selLast)
+                view.select(line, false)
+            lineMenu.popup(x, y)
+        } else if (action === "clear") {
+            view.clearSelection()
+        } else if (action === "copy") {
+            view.copyRequested(view.selectedText())
+        } else if (action === "find") {
+            view.findRequested()
+        }
     }
     /// The line under `y` of the list's content (1-based; 0 none).
     function lineAtContentY(y: real): int {
@@ -107,12 +147,33 @@ FocusScope {
         color: Theme.bg
     }
 
+    // The lines drawn by Atrament (loaded by file name: built where Atrament's views are).
+    Loader {
+        id: atramentLoader
+        anchors.fill: parent
+        focus: true
+        active: view.atrament
+        source: "CodeFileAtramentLines.qml"
+        onLoaded: {
+            QmlCall.set(atramentLoader.item, "fileView", view)
+            QmlCall.set(atramentLoader.item, "viewModel", view.document)
+            view.atramentLines = atramentLoader.item as Item
+        }
+        Component.onDestruction: view.atramentLines = null
+    }
+    Binding { target: view.atramentLines; property: "selFrom"; value: view.selFrom; when: view.atramentLines !== null }
+    Binding { target: view.atramentLines; property: "selTo"; value: view.selTo; when: view.atramentLines !== null }
+    Binding { target: view.atramentLines; property: "marked"; value: view.markedLine; when: view.atramentLines !== null }
+    Binding { target: view.atramentLines; property: "charWidth"; value: view.charWidth; when: view.atramentLines !== null }
+    Binding { target: view.atramentLines; property: "codeLineHeight"; value: view.lineHeight; when: view.atramentLines !== null }
+
     ListView {
         id: lines
         objectName: "codeFileLines"
         anchors.fill: parent
         clip: true
-        model: view.document
+        visible: !view.atrament
+        model: view.atrament ? null : view.document
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.AutoFlickIfNeeded
         contentWidth: Math.max(width, view.textWidth)
