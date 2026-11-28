@@ -67,6 +67,12 @@ public:
 private:
     int positionOf(vim::Position p) const;
     void showBlock(vim::Position anchor, vim::Position cursor);
+    /// The TextEdit's selection [start, end) (start the anchor's side) of a visual line / character
+    /// selection.
+    std::pair<int, int> linesSelection(vim::Position anchor, vim::Position cursor) const;
+    std::pair<int, int> textSelection(vim::Position anchor, vim::Position cursor) const;
+    /// The text position after the character at `p` (an inclusive end).
+    int afterCharacter(vim::Position p) const;
     vim::Position positionAt(int pos) const;
     int caret() const;
     void setCaret(int pos);

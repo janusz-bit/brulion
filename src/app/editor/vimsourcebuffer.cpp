@@ -128,66 +128,48 @@ void VimSourceBuffer::showSelection(Position anchor, Position cursor, vim::Selec
     }
     m_cursor = cursor;
     m_selectionShown = true;
-    int start = 0, end = 0;
-    if (shape == vim::SelectionShape::Lines) {
-        const int first = std::min(anchor.line, cursor.line);
-        const int last = std::max(anchor.line, cursor.line);
-        const int from = positionOf(Position{first, 0});
-        const int to = positionOf(Position{last, int(line(last).size())});
-        start = cursor.line >= anchor.line ? from : to;
-        end = cursor.line >= anchor.line ? to : from;
-    } else {
-        const int a = positionOf(anchor);
-        const int c = positionOf(cursor);
-        // Both ends included: the later one's character too.
-        const auto after = [&](Position p, int pos) {
-            const QString text = line(p.line);
-            return p.column >= text.size() ? pos + 1 : pos + (vim::nextBoundary(text, p.column) - p.column);
-        };
-        if (c >= a) {
-            start = a;
-            end = std::min(after(cursor, c), document() ? document()->characterCount() - 1 : c);
-        } else {
-            start = std::min(after(anchor, a), document() ? document()->characterCount() - 1 : a);
-            end = c;
-        }
-    }
+    const auto [start, end] =
+            shape == vim::SelectionShape::Lines ? linesSelection(anchor, cursor) : textSelection(anchor, cursor);
     QMetaObject::invokeMethod(m_edit, "deselect");
     m_edit->setProperty("cursorPosition", start);
     QMetaObject::invokeMethod(m_edit, "moveCursorSelection", Q_ARG(int, end));
 }
 
-namespace {
-
-/// The column of `line` at `characters` characters from its start (its end when shorter), and the
-/// other way.
-int columnAt(const QString &line, int characters)
+std::pair<int, int> VimSourceBuffer::linesSelection(Position anchor, Position cursor) const
 {
-    int i = 0;
-    for (int v = 0; v < characters && i < line.size(); ++v)
-        i = vim::nextBoundary(line, i);
-    return i;
-}
-int charactersBefore(const QString &line, int column)
-{
-    int v = 0;
-    for (int i = 0; i < column && i < line.size(); i = vim::nextBoundary(line, i))
-        ++v;
-    return v;
+    const int first = std::min(anchor.line, cursor.line);
+    const int last = std::max(anchor.line, cursor.line);
+    const int from = positionOf(Position{first, 0});
+    const int to = positionOf(Position{last, int(line(last).size())});
+    return cursor.line >= anchor.line ? std::pair{from, to} : std::pair{to, from};
 }
 
-} // namespace
+int VimSourceBuffer::afterCharacter(Position p) const
+{
+    const QString text = line(p.line);
+    const int pos = positionOf(p);
+    const int after = p.column >= text.size() ? pos + 1 : pos + (vim::nextBoundary(text, p.column) - p.column);
+    return document() ? std::min(after, document()->characterCount() - 1) : pos;
+}
+
+std::pair<int, int> VimSourceBuffer::textSelection(Position anchor, Position cursor) const
+{
+    // Both ends included: the later one's character too.
+    const int a = positionOf(anchor);
+    const int c = positionOf(cursor);
+    return c >= a ? std::pair{a, afterCharacter(cursor)} : std::pair{afterCharacter(anchor), c};
+}
 
 void VimSourceBuffer::showBlock(Position anchor, Position cursor)
 {
     m_cursor = cursor;
     m_selectionShown = true;
-    const int a = charactersBefore(line(anchor.line), anchor.column);
-    const int c = charactersBefore(line(cursor.line), cursor.column);
+    const int a = vim::charactersBefore(line(anchor.line), anchor.column);
+    const int c = vim::charactersBefore(line(cursor.line), cursor.column);
     for (int l = std::min(anchor.line, cursor.line); l <= std::max(anchor.line, cursor.line); ++l) {
         const QString text = line(l);
-        m_block << positionOf(Position{l, columnAt(text, std::min(a, c))})
-                << positionOf(Position{l, columnAt(text, std::max(a, c) + 1)});
+        m_block << positionOf(Position{l, vim::columnAtCharacters(text, std::min(a, c))})
+                << positionOf(Position{l, vim::columnAtCharacters(text, std::max(a, c) + 1)});
     }
     QMetaObject::invokeMethod(m_edit, "deselect");
     m_edit->setProperty("cursorPosition", positionOf(cursor));

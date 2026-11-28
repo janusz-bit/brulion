@@ -38,14 +38,24 @@ int charsOf(const QString &s)
 
 } // namespace
 
+int columnAtCharacters(const QString &text, int characters)
+{
+    return walk(text, All, characters).first;
+}
+
+int charactersBefore(const QString &text, int column)
+{
+    return walk(text, column, All).second;
+}
+
 int Engine::virtualColumn(int line, int column) const
 {
-    return walk(lineText(line), column, All).second;
+    return charactersBefore(lineText(line), column);
 }
 
 int Engine::columnOfVirtual(int line, int virtualColumn) const
 {
-    return walk(lineText(line), All, virtualColumn).first;
+    return columnAtCharacters(lineText(line), virtualColumn);
 }
 
 Position Engine::blockCorner(Position cursor) const
@@ -285,13 +295,9 @@ bool Engine::blockPut(const Block &block, const Command &cmd, const QString &)
         return false;
     }
     beginChange();
-    QList<int> lines; // the lines the block had text in
-    for (int l = block.top; l <= block.bottom; ++l)
-        if (const auto [from, to] = blockPiece(block, l); to > from)
-            lines.append(l);
+    const QList<int> lines = blockTextLines(block);
     deleteBlock(block, QChar(), false);
-    const bool asLines = put.linewise;
-    if (asLines) {
+    if (put.linewise) {
         m_buffer->putLines(block.bottom, true, put);
     } else if (put.blockwise || put.text.contains(u'\n')) {
         m_buffer->setCursor(Position{block.top, columnOfVirtual(block.top, block.left)});
@@ -299,15 +305,29 @@ bool Engine::blockPut(const Block &block, const Command &cmd, const QString &)
         pieces.blockwise = true;
         putBlock(pieces, cmd.count, false);
     } else {
-        for (qsizetype i = lines.size() - 1; i >= 0; --i) {
-            const Position at{lines.at(i), columnOfVirtual(lines.at(i), block.left)};
-            m_buffer->replace(at, at, put.text.repeated(std::max(1, cmd.count)));
-        }
+        putInLines(lines, block.left, put.text.repeated(std::max(1, cmd.count)));
     }
     endChange();
-    if (asLines)
+    if (put.linewise)
         moveTo(firstNonBlank(std::min(block.bottom + 1, lastLine())));
-    return !asLines;
+    return !put.linewise;
+}
+
+QList<int> Engine::blockTextLines(const Block &block) const
+{
+    QList<int> lines;
+    for (int l = block.top; l <= block.bottom; ++l)
+        if (const auto [from, to] = blockPiece(block, l); to > from)
+            lines.append(l);
+    return lines;
+}
+
+void Engine::putInLines(const QList<int> &lines, int column, const QString &text)
+{
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        const Position at{lines.at(i), columnOfVirtual(lines.at(i), column)};
+        m_buffer->replace(at, at, text);
+    }
 }
 
 bool Engine::blockShift(const Block &block, const Command &cmd, const QString &k)

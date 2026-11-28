@@ -106,6 +106,51 @@ quint64 parseRadix(const QString &digits, int radix)
 
 /// Adds `delta` to the first number of `line` that ends after `fromColumn` and starts before
 /// `toColumn`; `caret` is its last character afterwards.
+namespace {
+
+/// A decimal number's text with `delta` added: its sign, its leading zeros' width; it stops at the
+/// 64-bit limits.
+QString decimalAdded(const QString &s, const NumberSpan &n, qint64 delta)
+{
+    const QString digits = s.mid(n.digits, n.end - n.digits);
+    qint64 value = parseDecimal(digits);
+    if (n.negative)
+        value = -value;
+    qint64 sum = 0;
+    if (qAddOverflow(value, delta, &sum))
+        sum = delta > 0 ? std::numeric_limits<qint64>::max() : -std::numeric_limits<qint64>::max();
+    QString magnitude = QString::number(sum < 0 ? -sum : sum);
+    if (digits.size() > 1 && digits[0] == u'0')
+        magnitude = magnitude.rightJustified(int(digits.size()), u'0');
+    return (sum < 0 ? u"-"_s : QString()) + magnitude;
+}
+
+/// Whether a hexadecimal number's digits are written in capitals (its 0X when it has no letters).
+bool upperHex(const QString &s, const NumberSpan &n, const QString &digits)
+{
+    bool upper = false;
+    bool lower = false;
+    for (const QChar c : digits) {
+        upper = upper || (c >= u'A' && c <= u'F');
+        lower = lower || (c >= u'a' && c <= u'f');
+    }
+    return upper || (!lower && s[n.start + 1] == u'X');
+}
+
+/// A hexadecimal or binary number's text with `delta` added: its width and its digits' case; it
+/// wraps around at 64 bits.
+QString radixAdded(const QString &s, const NumberSpan &n, qint64 delta)
+{
+    const QString digits = s.mid(n.digits, n.end - n.digits);
+    const int radix = n.kind == NumberSpan::Hex ? 16 : 2;
+    QString body = QString::number(parseRadix(digits, radix) + quint64(delta), radix);
+    if (n.kind == NumberSpan::Hex && upperHex(s, n, digits))
+        body = body.toUpper();
+    return s.mid(n.start, 2) + body.rightJustified(int(digits.size()), u'0');
+}
+
+} // namespace
+
 bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret, bool within)
 {
     // within: of the characters [fromColumn, toColumn) only — a visual selection's (Vim's: a
@@ -115,40 +160,7 @@ bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 de
     NumberSpan n;
     if (!findNumber(s, fromColumn - offset, n) || n.start + offset >= toColumn)
         return false;
-    const QString digits = s.mid(n.digits, n.end - n.digits);
-    QString text;
-    if (n.kind == NumberSpan::Decimal) {
-        qint64 value = parseDecimal(digits);
-        if (n.negative)
-            value = -value;
-        qint64 sum = 0;
-        if (qAddOverflow(value, delta, &sum))
-            sum = delta > 0 ? std::numeric_limits<qint64>::max() : -std::numeric_limits<qint64>::max();
-        QString magnitude = QString::number(sum < 0 ? -sum : sum);
-        if (digits.size() > 1 && digits[0] == u'0')
-            magnitude = magnitude.rightJustified(int(digits.size()), u'0');
-        text = (sum < 0 ? u"-"_s : QString()) + magnitude;
-    } else {
-        const int radix = n.kind == NumberSpan::Hex ? 16 : 2;
-        const quint64 value = parseRadix(digits, radix) + quint64(delta);
-        QString body = QString::number(value, radix);
-        bool upper = false;
-        if (n.kind == NumberSpan::Hex) {
-            bool lower = false;
-            for (const QChar c : digits) {
-                if (c >= u'A' && c <= u'F')
-                    upper = true;
-                else if (c >= u'a' && c <= u'f')
-                    lower = true;
-            }
-            if (!upper && !lower)
-                upper = s[n.start + 1] == u'X';
-            if (upper)
-                body = body.toUpper();
-        }
-        body = body.rightJustified(int(digits.size()), u'0');
-        text = s.mid(n.start, 2) + body;
-    }
+    const QString text = n.kind == NumberSpan::Decimal ? decimalAdded(s, n, delta) : radixAdded(s, n, delta);
     if (!m_buffer->replace(Position{line, n.start + offset}, Position{line, n.end + offset}, text)) {
         setMessage(Message::ReadOnly);
         return false;
@@ -173,25 +185,26 @@ void Engine::addToNumber(qint64 delta)
 
 void Engine::addToNumbersInSelection(Position from, Position to, bool lines, qint64 delta, bool progressive)
 {
-    const int last = std::min(lastLine(), to.line);
+    // The selection's last line ends at its line break: not a line of its own.
+    const int last = std::min(lastLine(), !lines && to.column == 0 && to.line > from.line ? to.line - 1 : to.line);
     qint64 step = delta;
     bool any = false;
     beginChange();
     for (int l = from.line; l <= last; ++l) {
-        if (!lines && l == to.line && to.column == 0 && l > from.line)
-            break; // the line break at the end of the selection
-        const int fromColumn = !lines && l == from.line ? from.column : 0;
-        const int toColumn = !lines && l == to.line ? to.column : lineLength(l);
+        const auto [fromColumn, toColumn] = lines ? std::pair{0, lineLength(l)} : selectedColumns(l, from, to);
         Position caret;
         if (addToNumberOnLine(l, fromColumn, toColumn, step, caret, true)) {
             any = true;
-            if (progressive)
-                step += delta;
+            step += progressive ? delta : 0;
         }
     }
     endChange();
-    if (!any)
-        m_failed = true;
+    m_failed = m_failed || !any;
+}
+
+std::pair<int, int> Engine::selectedColumns(int line, Position from, Position to) const
+{
+    return {line == from.line ? from.column : 0, line == to.line ? to.column : lineLength(line)};
 }
 
 } // namespace brulion::vim

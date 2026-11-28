@@ -447,6 +447,10 @@ private:
     bool blockShift(const Block &block, const Command &cmd, const QString &keys);
     bool blockNumbers(const Block &block, const Command &cmd, const QString &keys);
     bool blockPut(const Block &block, const Command &cmd, const QString &keys);
+    /// The lines the block has text in.
+    QList<int> blockTextLines(const Block &block) const;
+    /// `text` into each of `lines` at the virtual `column`.
+    void putInLines(const QList<int> &lines, int column, const QString &text);
     /// `edit` (line, from, to) on each line's piece, from the last line up, as one change.
     void editPieces(const Block &block, const std::function<void(int, int, int)> &edit);
     void deleteBlock(const Block &block, QChar reg, bool yankOnly);
@@ -505,6 +509,8 @@ private:
 
     // Numbers (numbers.cpp): Ctrl+A / Ctrl+X.
     bool addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret, bool within = false);
+    /// The columns of `line` a character selection [from, to) has.
+    std::pair<int, int> selectedColumns(int line, Position from, Position to) const;
     void addToNumber(qint64 delta);
     void addToNumbersInSelection(Position from, Position to, bool lines, qint64 delta, bool progressive);
 
@@ -585,6 +591,10 @@ int charClass(QChar c);
 /// combining marks belong to the character before them).
 int nextBoundary(const QString &text, int i);
 int previousBoundary(const QString &text, int i);
+/// The column of `text` `characters` characters from its start (its end when it is shorter), and
+/// the number of characters before `column` — the virtual columns of a visual block.
+int columnAtCharacters(const QString &text, int characters);
+int charactersBefore(const QString &text, int column);
 /// The leading blanks of `line`.
 QString indentationOf(const QString &line);
 
