@@ -578,6 +578,20 @@ void traceText(QStringView text, qsizetype from, qsizetype to, qsizetype htmlAt,
     close(to);
 }
 
+/// The anchors of an HTML piece at `at` of the output: one, or three around a part shown as
+/// written (before it, it, after it).
+template<typename Anchor>
+void htmlAnchors(const Piece &p, qsizetype at, const Anchor &anchor)
+{
+    if (p.innerHtmlFrom < 0) {
+        anchor(at, at + p.html.size(), p.from, p.to);
+        return;
+    }
+    anchor(at, at + p.innerHtmlFrom, p.from, p.innerFrom);
+    anchor(at + p.innerHtmlFrom, at + p.innerHtmlTo, p.innerFrom, p.innerTo);
+    anchor(at + p.innerHtmlTo, at + p.html.size(), p.innerTo, p.to);
+}
+
 QString assemble(QStringView text, const QList<Piece> &pieces, const Trace &trace)
 {
     QString out;
@@ -599,15 +613,7 @@ QString assemble(QStringView text, const QList<Piece> &pieces, const Trace &trac
             break;
         }
         case Piece::Type::Html:
-            if (p.innerHtmlFrom >= 0) {
-                // Three anchors: before the part shown as written, the part, after it.
-                const qsizetype at = out.size();
-                anchor(at, at + p.innerHtmlFrom, p.from, p.innerFrom);
-                anchor(at + p.innerHtmlFrom, at + p.innerHtmlTo, p.innerFrom, p.innerTo);
-                anchor(at + p.innerHtmlTo, at + p.html.size(), p.innerTo, p.to);
-            } else {
-                anchor(out.size(), out.size() + p.html.size(), p.from, p.to);
-            }
+            htmlAnchors(p, out.size(), anchor);
             out += p.html;
             break;
         case Piece::Type::Delim:

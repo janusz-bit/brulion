@@ -469,6 +469,25 @@ QVariantList Workspace::drawingsOnPdfPage(const QString &rawPdfPath, int page, c
     return out;
 }
 
+namespace {
+
+/// The places of `areas` ([{x, y, width, height}] fractions of a page): the valid ones, or every
+/// one for a note (its icon at a point).
+QList<QRectF> areasOf(const QVariantList &areas, bool note)
+{
+    QList<QRectF> out;
+    for (const QVariant &v : areas) {
+        const QVariantMap m = v.toMap();
+        const QRectF r(m.value(u"x"_s).toDouble(), m.value(u"y"_s).toDouble(), m.value(u"width"_s).toDouble(),
+                       m.value(u"height"_s).toDouble());
+        if (r.isValid() || note)
+            out.append(r);
+    }
+    return out;
+}
+
+} // namespace
+
 QString Workspace::annotatePdf(const QString &path, int page, const QVariantList &areas, const QString &kind,
                                const QString &text)
 {
@@ -477,25 +496,26 @@ QString Workspace::annotatePdf(const QString &path, int page, const QVariantList
     a.page = page;
     a.text = text;
     a.when = QDateTime::currentDateTime();
-    for (const QVariant &v : areas) {
-        const QVariantMap m = v.toMap();
-        const QRectF r(m.value(u"x"_s).toDouble(), m.value(u"y"_s).toDouble(), m.value(u"width"_s).toDouble(),
-                       m.value(u"height"_s).toDouble());
-        if (r.isValid() || a.kind == pdfoutline::NewAnnotation::Kind::Note)
-            a.areas.append(r);
-    }
+    a.areas = areasOf(areas, a.kind == pdfoutline::NewAnnotation::Kind::Note);
     if (!m_vault || (kind != u"highlight" && kind != u"note") || a.areas.isEmpty())
         return tr("Nothing to mark here.");
+    return rewritePdf(path, [&a](const QByteArray &pdf, QString *why) { return pdfoutline::addAnnotations(pdf, {a}, why); });
+}
+
+QString Workspace::rewritePdf(const QString &path,
+                              const std::function<std::optional<QByteArray>(const QByteArray &, QString *)> &change)
+{
     bool ok = false;
-    const QByteArray pdf = m_vault->readBinary(paths::normalize(path), &ok);
+    const QByteArray pdf = m_vault ? m_vault->readBinary(paths::normalize(path), &ok) : QByteArray();
     if (!ok)
         return tr("The PDF could not be read.");
     QString why;
-    const std::optional<QByteArray> written = pdfoutline::addAnnotations(pdf, {a}, &why);
+    const std::optional<QByteArray> written = change(pdf, &why);
     if (!written)
-        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
-               : why == u"page"    ? tr("The PDF has no such page.")
-                                   : tr("This PDF cannot be annotated.");
+        return why == u"encrypted"                   ? tr("Annotations cannot be added to an encrypted PDF.")
+               : why == u"page"                      ? tr("The PDF has no such page.")
+               : why == u"annotation"                ? tr("The PDF has no such annotation.")
+                                                     : tr("This PDF cannot be annotated.");
     return writeAttachment(path, *written) ? QString() : tr("The PDF could not be saved.");
 }
 
@@ -524,17 +544,9 @@ QVariantMap Workspace::pdfAnnotationAt(const QString &path, int page, qreal x, q
 /// `changes` made to the PDF at `path` (pdfoutline::changeAnnotations), "" or why in words.
 QString Workspace::changePdfAnnotations(const QString &path, const QList<pdfoutline::AnnotationChange> &changes)
 {
-    bool ok = false;
-    const QByteArray pdf = m_vault ? m_vault->readBinary(paths::normalize(path), &ok) : QByteArray();
-    if (!ok)
-        return tr("The PDF could not be read.");
-    QString why;
-    const std::optional<QByteArray> written = pdfoutline::changeAnnotations(pdf, changes, &why);
-    if (!written)
-        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
-               : why == u"annotation" || why == u"page" ? tr("The PDF has no such annotation.")
-                                                        : tr("This PDF cannot be annotated.");
-    return writeAttachment(path, *written) ? QString() : tr("The PDF could not be saved.");
+    return rewritePdf(path, [&changes](const QByteArray &pdf, QString *why) {
+        return pdfoutline::changeAnnotations(pdf, changes, why);
+    });
 }
 
 QString Workspace::removePdfAnnotation(const QString &path, int page, int index)
@@ -549,7 +561,17 @@ QString Workspace::setPdfAnnotationText(const QString &path, int page, int index
 
 QString Workspace::makePdfSearchable(const QString &path)
 {
-    const QString file = paths::normalize(path);
+    const QList<pdfoutline::PageText> layer = pdfview::textLayerOf(recordPages(paths::normalize(path)));
+    if (layer.isEmpty())
+        return tr("No recognized text yet: with text recognition on (Settings → Search), Brulion reads "
+                  "the scan's pages first.");
+    return rewritePdf(path, [&layer](const QByteArray &pdf, QString *why) {
+        return pdfoutline::addTextLayer(pdf, layer, why);
+    });
+}
+
+QList<std::pair<int, attachments::Page>> Workspace::recordPages(const QString &file) const
+{
     QList<std::pair<int, attachments::Page>> pages;
     for (int n = 1; m_attachments && n <= 10'000; ++n) {
         const std::optional<attachments::Page> page = m_attachments->page(file, n);
@@ -557,20 +579,7 @@ QString Workspace::makePdfSearchable(const QString &path)
             break;
         pages.append({n, *page});
     }
-    const QList<pdfoutline::PageText> layer = pdfview::textLayerOf(pages);
-    if (layer.isEmpty())
-        return tr("No recognized text yet: with text recognition on (Settings → Search), Brulion reads "
-                  "the scan's pages first.");
-    bool ok = false;
-    const QByteArray pdf = m_vault ? m_vault->readBinary(file, &ok) : QByteArray();
-    if (!ok)
-        return tr("The PDF could not be read.");
-    QString why;
-    const std::optional<QByteArray> written = pdfoutline::addTextLayer(pdf, layer, &why);
-    if (!written)
-        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
-                                   : tr("This PDF cannot be annotated.");
-    return writeAttachment(file, *written) ? QString() : tr("The PDF could not be saved.");
+    return pages;
 }
 
 } // namespace brulion::shell

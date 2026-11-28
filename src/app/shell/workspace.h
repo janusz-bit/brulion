@@ -82,6 +82,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 #include <memory>
 
 namespace brulion {
@@ -101,6 +102,7 @@ struct AnnotationChange;
 
 namespace brulion::attachments {
 enum class DocumentFormat : quint8;
+struct Page;
 } // namespace brulion::attachments
 
 namespace brulion::shell {
@@ -902,6 +904,11 @@ private:
     QString documentText(const QString &path, attachments::DocumentFormat format, bool *ok);
     /// `changes` of the PDF at `path`'s annotations written (workspacepdf.cpp): "" or why in words.
     QString changePdfAnnotations(const QString &path, const QList<pdfoutline::AnnotationChange> &changes);
+    /// The PDF at `path` written again as `change` makes it ("" when written, else why in words).
+    QString rewritePdf(const QString &path,
+                       const std::function<std::optional<QByteArray>(const QByteArray &, QString *)> &change);
+    /// The attachments' index's pages of `file`, in order (Make searchable).
+    QList<std::pair<int, attachments::Page>> recordPages(const QString &file) const;
     /// CodeProjects' branch namer: the AI of Settings → Extensions → AI asked for a new worktree's
     /// branch name from the thread's first `message` (codeai::branchName) — done(its answer), or
     /// done("") at once when it is not set up; what stops the question.

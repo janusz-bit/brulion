@@ -13,6 +13,7 @@
 #include <QSet>
 
 #include <functional>
+#include <tuple>
 
 namespace brulion::canvasview {
 
@@ -88,9 +89,10 @@ private:
         QString textAlign;
         bool sameAs(const Row &o) const
         {
-            return node.sameAs(o.node) && selected == o.selected && fileKind == o.fileKind && filePath == o.filePath
-                   && title == o.title && order == o.order && shape == o.shape && border == o.border
-                   && outline == o.outline && textAlign == o.textAlign;
+            return node.sameAs(o.node)
+                   && std::tie(selected, fileKind, filePath, title, order, shape, border, outline, textAlign)
+                              == std::tie(o.selected, o.fileKind, o.filePath, o.title, o.order, o.shape, o.border,
+                                          o.outline, o.textAlign);
         }
     };
     QList<Row> m_rows;

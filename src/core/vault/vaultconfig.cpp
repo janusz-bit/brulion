@@ -383,6 +383,21 @@ void insertChangedFlagsAndNumbers(QJsonObject &o, const FlashcardsConfig &c, con
     }
 }
 
+/// FSRS's own parameters and the list settings of `c` into `o` (each only when it has any).
+void insertWeightsAndLists(QJsonObject &o, const FlashcardsConfig &c)
+{
+    if (!c.fsrsWeights.isEmpty()) {
+        QJsonArray weights;
+        for (double w : c.fsrsWeights)
+            weights.append(w);
+        o.insert(kFcWeights, weights);
+    }
+    for (const ListKey &l : ListKeys) {
+        if (const QStringList list = textsOf(c.*(l.field)); !list.isEmpty())
+            o.insert(l.key, QJsonArray::fromStringList(list));
+    }
+}
+
 /// The values of `c` that differ from the defaults, as the "flashcards" object (empty: none).
 QJsonObject flashcardsObject(const FlashcardsConfig &c)
 {
@@ -398,16 +413,7 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
             o.insert(t.key, *ok);
     }
     insertChangedFlagsAndNumbers(o, c, d);
-    if (!c.fsrsWeights.isEmpty()) {
-        QJsonArray weights;
-        for (double w : c.fsrsWeights)
-            weights.append(w);
-        o.insert(kFcWeights, weights);
-    }
-    for (const ListKey &l : ListKeys) {
-        if (const QStringList list = textsOf(c.*(l.field)); !list.isEmpty())
-            o.insert(l.key, QJsonArray::fromStringList(list));
-    }
+    insertWeightsAndLists(o, c);
     return o;
 }
 
@@ -684,21 +690,35 @@ bool applyTags(FlashcardsConfig &c, const TagKey &t, const QVariant &v)
     return tags.has_value();
 }
 
-/// `v` as the setting `key` of `c` (QML's and the command line's values: texts, flags, numbers or
-/// their texts); false when `key` is none or `v` is no value of it.
-bool applyFlashcardKey(FlashcardsConfig &c, QStringView key, const QVariant &v)
+/// `v` as the list setting `l` of `c`: a text split at its separator, or a list; false otherwise.
+bool applyList(FlashcardsConfig &c, const ListKey &l, const QVariant &v)
+{
+    const int type = v.metaType().id();
+    if (type != QMetaType::QString && type != QMetaType::QStringList && type != QMetaType::QVariantList)
+        return false;
+    c.*(l.field) = textsOf(type == QMetaType::QString ? v.toString().split(QChar(l.separator)) : v.toStringList());
+    return true;
+}
+
+/// `v` as a setting of `c` that is a list (tags, FSRS's parameters, texts); nullopt when `key` is
+/// none of those.
+std::optional<bool> applyListed(FlashcardsConfig &c, QStringView key, const QVariant &v)
 {
     if (const TagKey *t = entryOf(TagKeys, key))
         return applyTags(c, *t, v);
     if (key == kFcWeights)
         return applyWeights(c, v);
-    if (const ListKey *l = entryOf(ListKeys, key)) {
-        const int type = v.metaType().id();
-        if (type != QMetaType::QString && type != QMetaType::QStringList && type != QMetaType::QVariantList)
-            return false;
-        c.*(l->field) = textsOf(type == QMetaType::QString ? v.toString().split(QChar(l->separator)) : v.toStringList());
-        return true;
-    }
+    if (const ListKey *l = entryOf(ListKeys, key))
+        return applyList(c, *l, v);
+    return std::nullopt;
+}
+
+/// `v` as the setting `key` of `c` (QML's and the command line's values: texts, flags, numbers or
+/// their texts); false when `key` is none or `v` is no value of it.
+bool applyFlashcardKey(FlashcardsConfig &c, QStringView key, const QVariant &v)
+{
+    if (const std::optional<bool> listed = applyListed(c, key, v))
+        return *listed;
     if (entryOf(TextKeys, key))
         return v.metaType().id() == QMetaType::QString && readFlashcardKey(c, key, QJsonValue(v.toString())) == true;
     if (entryOf(FlagKeys, key))
