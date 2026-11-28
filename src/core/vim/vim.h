@@ -413,6 +413,8 @@ private:
     /// Ctrl+O (count < 0) / Ctrl+I (count > 0): the place `count` older / newer in the jump list;
     /// false when there is none (Ctrl+O from the newest place records the caret's first).
     bool jumpInList(int count);
+    /// Drops the jump list's places whose line went; whether the place m_jumpIndex stood on did.
+    bool dropGoneJumps();
 
     // The command line (excommand.cpp).
     void runCommandLine(QChar type, const QString &text);

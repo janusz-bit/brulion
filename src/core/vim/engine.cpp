@@ -547,16 +547,27 @@ void Engine::recordJump(Position from)
     m_jumpIndex = int(m_jumps.size());
 }
 
-bool Engine::jumpInList(int count)
+bool Engine::dropGoneJumps()
 {
-    // Places whose line went (a deleted block) are no more, as Vim drops their marks.
+    bool hole = false;
     for (int i = int(m_jumps.size()) - 1; i >= 0; --i) {
         if (m_buffer->anchorPosition(m_jumps.at(i)).line < 0) {
             m_jumps.removeAt(i);
+            hole = hole || i == m_jumpIndex;
             if (i < m_jumpIndex)
                 --m_jumpIndex;
         }
     }
+    return hole;
+}
+
+bool Engine::jumpInList(int count)
+{
+    // Places whose line went (a deleted block) are no more. Vim moves them to the line after; so
+    // when the place Ctrl+O / Ctrl+I stands on went, Ctrl+I's next is the one after it, which
+    // m_jumpIndex points to now (a hole: one less to go).
+    if (dropGoneJumps() && count > 0)
+        --m_jumpIndex;
     if (m_jumpIndex + count < 0 || m_jumpIndex + count >= m_jumps.size())
         return false;
     if (m_jumpIndex == m_jumps.size()) {
@@ -1308,6 +1319,28 @@ void Engine::put(QChar reg, int count, bool after, bool cursorAfter)
         moveTo(clampNormal(at));
 }
 
+namespace {
+
+/// The indentation of `next` J takes away (none for gJ: `spaces` false).
+int joinedIndent(const QString &next, bool spaces)
+{
+    int lead = 0;
+    while (spaces && lead < next.size() && (next[lead] == u' ' || next[lead] == u'\t'))
+        ++lead;
+    return lead;
+}
+
+/// What J puts between `line` and the rest of the next line (`rest`): a space, none after a blank
+/// or before `)` or with nothing to join (Vim's); none for gJ.
+QString joinSeparator(const QString &line, QStringView rest, bool spaces)
+{
+    const bool space = spaces && !rest.isEmpty() && !line.isEmpty() && !line.endsWith(u' ') && !line.endsWith(u'\t')
+                       && rest.front() != u')';
+    return space ? u" "_s : QString();
+}
+
+} // namespace
+
 void Engine::join(int count, bool spaces)
 {
     const Position cur = m_buffer->cursor();
@@ -1319,25 +1352,15 @@ void Engine::join(int count, bool spaces)
     for (int k = 0; k < joins && cur.line < lastLine(); ++k) {
         const QString s = lineText(cur.line);
         const QString next = lineText(cur.line + 1);
-        int lead = 0;
-        if (spaces)
-            while (lead < next.size() && (next[lead] == u' ' || next[lead] == u'\t'))
-                ++lead;
-        QString sep;
-        if (spaces && lead < next.size() && !s.isEmpty() && !s.endsWith(u' ') && !s.endsWith(u'\t')
-            && next[lead] != u')')
-            sep = u" "_s;
-        int end = int(s.size());
-        if (spaces && sep.isEmpty() && lead >= next.size()) {
-            // An empty or blank next line: nothing added.
-        }
+        const int lead = joinedIndent(next, spaces);
+        const QString sep = joinSeparator(s, QStringView(next).mid(lead), spaces);
+        const int end = int(s.size());
         if (!m_buffer->replace(Position{cur.line, end}, Position{cur.line + 1, lead}, sep)) {
             setMessage(Message::ReadOnly);
             break;
         }
-        at = Position{cur.line, end > 0 && sep.isEmpty() && spaces ? end - (s.endsWith(u' ') ? 1 : 0) : end};
-        if (!spaces)
-            at = Position{cur.line, std::max(0, end - 1) + (end > 0 ? 1 : 0)};
+        // Vim's: on the space put in, or where the joined text starts when none was.
+        at = Position{cur.line, end};
     }
     endChange();
     moveTo(clampNormal(at));
@@ -1524,6 +1547,8 @@ void Engine::execute(const Command &cmd, bool repeating)
             return;
         }
         applyOperator(cmd.op, range, cmd.reg, n, false);
+        if (cmd.doubled && cmd.op.startsWith(u'g'))
+            moveTo(firstNonBlank(range.from.line)); // g~~ guu gUU: Vim's place
         if (cmd.op != u"y" && cmd.op != u"c")
             recordChange(cmd, false);
         if (cmd.op == u"c") {

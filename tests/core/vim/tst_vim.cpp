@@ -241,6 +241,13 @@ void TestVim::keys_data()
     QTest::newRow("Ctrl+O follows an edit above") << u"a\n|b\nc"_s << u"Gggdd<C-o>"_s << u"b\n|c"_s;
     QTest::newRow("j is no jump") << u"|a\nb\nc"_s << u"jj<C-o>"_s << u"a\nb\n|c"_s;
     QTest::newRow("d Ctrl+O is nothing") << u"|a\nb"_s << u"Gd<C-o>"_s << u"a\n|b"_s;
+    QTest::newRow("Ctrl+O from the only place's line") << u"|a\nb"_s << u"Gk<C-o>"_s << u"|a\nb"_s;
+    QTest::newRow("y/ is a jump") << u"|a\nb\n1\nc"_s << u"y/1<CR>jG<C-o><C-o>"_s << u"|a\nb\n1\nc"_s;
+    QTest::newRow("Ctrl+I after its place went") << u"|a\nb\nc"_s << u"G<C-o>dd<C-i>"_s << u"b\n|c"_s;
+    QTest::newRow("Ctrl+I after a place between went")
+            << u"|a\nb\nc\nd"_s << u":2<CR>:4<CR><C-o>dd<C-i>"_s << u"a\nc\n|d"_s;
+    QTest::newRow("Ctrl+O after a place between went")
+            << u"|a\nb\nc\nd"_s << u":2<CR>:4<CR><C-o>dd<C-o>"_s << u"|a\nc\nd"_s;
     QTest::newRow("a failing Ctrl+O stops :normal") << u"|ab"_s << u":normal <lt>C-o>x<CR>"_s << u"|ab"_s;
     QTest::newRow("Ctrl+O goes on in :normal") << u"|ab\ncd"_s << u":normal G<lt>C-o>x<CR>"_s << u"|b\ncd"_s;
     QTest::newRow("Ctrl+O after a deleted line") << u"|a\nb\nc\nd"_s << u":2<CR>:4<CR>:2<CR>dd<C-o>"_s << u"a\nc\n|d"_s;
@@ -365,7 +372,9 @@ void TestVim::keys_data()
     // Joining.
     QTest::newRow("J") << u"|a\n  b"_s << u"J"_s << u"a| b"_s;
     QTest::newRow("3J") << u"|a\nb\nc"_s << u"3J"_s << u"a b| c"_s;
-    QTest::newRow("J trailing space") << u"|a \nb"_s << u"J"_s << u"a| b"_s;
+    QTest::newRow("J trailing space") << u"|a \nb"_s << u"J"_s << u"a |b"_s; // (no space put in: on the joined text)
+    QTest::newRow("gJ trailing space") << u"|a \nb"_s << u"gJ"_s << u"a |b"_s;
+    QTest::newRow("J before )") << u"|a\n)b"_s << u"J"_s << u"a|)b"_s;
     QTest::newRow("J empty next") << u"|a\n\nb"_s << u"J"_s << u"|a\nb"_s;
     QTest::newRow("J )") << u"|f(a\n)"_s << u"J"_s << u"f(a|)"_s;
     QTest::newRow("gJ") << u"|a\n  b"_s << u"gJ"_s << u"a|  b"_s;
@@ -384,7 +393,10 @@ void TestVim::keys_data()
     QTest::newRow("gUgU") << u"|ab"_s << u"gUgU"_s << u"|AB"_s;
     QTest::newRow("guiw") << u"|ŻÓŁW"_s << u"guiw"_s << u"|żółw"_s;
     QTest::newRow("gUw") << u"|ab cd"_s << u"gUw"_s << u"|AB cd"_s;
-    QTest::newRow("g~~") << u"a|B"_s << u"g~~"_s << u"A|b"_s;
+    QTest::newRow("g~~") << u"a|B"_s << u"g~~"_s << u"|Ab"_s;
+    QTest::newRow("g~~ indented") << u"  a|B"_s << u"g~~"_s << u"  |Ab"_s;
+    QTest::newRow("guu") << u"Ab |C"_s << u"guu"_s << u"|ab c"_s;
+    QTest::newRow("g~j keeps the column") << u"a|B\ncD"_s << u"g~j"_s << u"A|b\nCd"_s;
 
     // Shifting.
     QTest::newRow(">>") << u"|a"_s << u">>"_s << u"\t|a"_s;
@@ -518,7 +530,8 @@ void TestVim::keys_data()
     QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
     QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
     QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;
-    QTest::newRow(". after :s types nothing") << u"|a\na"_s << u"ix<Esc>:s/a/b/<CR>j."_s << u"xb\n|b"_s;
+    QTest::newRow(". after :s repeats the change before") << u"|a\na"_s << u"ix<Esc>:s/a/b/<CR>j."_s << u"xb\n|xa"_s;
+    QTest::newRow(". after & too") << u"|a\na\nx"_s << u"ix<Esc>:s/a/b/<CR>j&."_s << u"xb\n|xb\nx"_s;
     QTest::newRow(":s &") << u"|ab"_s << u":s/ab/[&]/<CR>"_s << u"|[ab]"_s;
     QTest::newRow(":s \\&") << u"|ab"_s << u":s/ab/\\&/<CR>"_s << u"|&"_s;
     QTest::newRow(":s Polish") << u"|żaba żuk"_s << u":s/ż/rz/g<CR>"_s << u"|rzaba rzuk"_s;
@@ -543,7 +556,8 @@ void TestVim::keys_data()
     QTest::newRow(":%d") << u"|a\nb"_s << u":%d<CR>"_s << u"|"_s;
     QTest::newRow(":y") << u"|a\nb"_s << u":y<CR>jp"_s << u"a\nb\n|a"_s;
     QTest::newRow(":>") << u"|a"_s << u":><CR>"_s << u"\t|a"_s;
-    QTest::newRow(":j") << u"|a\nb"_s << u":j<CR>"_s << u"a| b"_s;
+    QTest::newRow(":j") << u"|a\nb"_s << u":j<CR>"_s << u"|a b"_s;
+    QTest::newRow(":j indented") << u"|  a\nb"_s << u":j<CR>"_s << u"  |a b"_s;
     QTest::newRow(":u") << u"|a b"_s << u"dw:u<CR>"_s << u"|a b"_s;
     QTest::newRow(": Esc") << u"|abc"_s << u":s/a/b/<Esc>"_s << u"|abc"_s;
     QTest::newRow(": Backspace past") << u"|abc"_s << u":<BS>x"_s << u"|bc"_s;
@@ -702,6 +716,7 @@ void TestVim::keys_data()
     QTest::newRow("yis $p") << u"|Ala. Ola."_s << u"yis$p"_s << u"Ala. Ola.Ala|."_s;
     QTest::newRow("vis d") << u"Ala. Ol|a. Ela."_s << u"visd"_s << u"Ala. | Ela."_s;
     QTest::newRow("vas d") << u"Ala. Ol|a. Ela."_s << u"vasd"_s << u"Ala. |Ela."_s;
+    QTest::newRow("das from blanks") << u"Ala.| Ola. Ela."_s << u"das"_s << u"Ala.| Ela."_s;
     QTest::newRow("3das from blanks at the end") << u"Ala.| Ola."_s << u"3das"_s << u"Ala|."_s;
     QTest::newRow("5dis at the end") << u"Ala. |Ola."_s << u"5dis"_s << u"Ala.| "_s;
     QTest::newRow("visis grows") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"visisd"_s
@@ -788,8 +803,8 @@ void TestVim::keys_data()
     QTest::newRow(":v pattern") << u"|a1\nb\na22"_s << u":v/\\d$/d<CR>"_s << u"a1\n|a22"_s;
     QTest::newRow(":g invalid") << u"|a\nb"_s << u":g/a\\{x}/d<CR>"_s << u"|a\nb"_s;
     QTest::newRow(":g \\#") << u"|a#b\nab"_s << u":g#a\\#b#d<CR>"_s << u"|ab"_s;
-    QTest::newRow(":g \\+ is + in :g+…+") << u"|a+b\nab"_s << u":g+a\\+b+d<CR>"_s << u"|ab"_s;
-    QTest::newRow(":g j") << u"|a\nb\na\nc"_s << u":g/a/j<CR>"_s << u"a b\na| c"_s;
+    QTest::newRow(":g+…+ keeps \\+ a repeat") << u"|a+b\nab"_s << u":g+a\\+b+d<CR>"_s << u"|a+b"_s; // (Vim's)
+    QTest::newRow(":g j") << u"|a\nb\na\nc"_s << u":g/a/j<CR>"_s << u"a b\n|a c"_s;
     QTest::newRow(":g normal") << u"|a\nb\nc\nb"_s << u":g/b/norm Ax<CR>"_s << u"a\nbx\nc\nb|x"_s;
     QTest::newRow(":g no match") << u"|a\nb"_s << u":g/zzz/d<CR>"_s << u"|a\nb"_s;
     QTest::newRow(":g y A") << u"|a1\nb\na2"_s << u":g/a/y A<CR>G\"ap"_s << u"a1\nb\na2\n|a1\na2"_s;

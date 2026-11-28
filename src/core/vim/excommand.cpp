@@ -59,14 +59,17 @@ QString untilDelimiter(const QString &s, int &i, QChar delimiter)
     return out;
 }
 
-/// The pattern between two `delimiter`s as vim::Pattern reads it: a backslash before the delimiter
-/// goes (`\/` in /…/, `\#` in :s#…#, `\?` in ?…? are the characters), every other escape stays.
+/// The pattern between two `delimiter`s as vim::Pattern reads it — Vim's skip_regexp(): between
+/// ?…? a `\?` is a `?`; every other escape stays as it is (`\/` and `\#` are those characters
+/// anyway, `\+` between +…+ is still a repeat).
 QString patternOf(const QString &s, QChar delimiter)
 {
+    if (delimiter != u'?')
+        return s;
     QString out;
     for (int i = 0; i < s.size(); ++i) {
         if (s[i] == u'\\' && i + 1 < s.size()) {
-            if (s[i + 1] != delimiter)
+            if (s[i + 1] != u'?')
                 out += s[i];
             out += s[++i];
             continue;
@@ -541,6 +544,7 @@ void Engine::runExCommand(const QString &input)
     if (name == u"j" || is(u"j"_s, u"join"_s)) {
         moveTo(Position{first, 0});
         join(std::max(2, last - first + 1), !bang);
+        moveTo(firstNonBlank(first)); // (an Ex command's place, as Vim's :join)
         return;
     }
     if (name == u"u" || is(u"u"_s, u"undo"_s)) {
@@ -579,13 +583,9 @@ void Engine::substitute(int first, int last, const QString &args)
         setMessage(Message::PatternNotFound, command.pattern);
         return;
     }
-    if (!how.countOnly) {
+    // (No change for `.`: Vim repeats no command line, `&` included.)
+    if (!how.countOnly)
         moveTo(firstNonBlank(std::min(done.lastLine + done.addedLines, lastLine())));
-        Command c;
-        c.keys = u"&"_s;
-        c.all = u"&"_s;
-        recordChange(c, false);
-    }
     setMessage(Message::Substituted, command.pattern, done.count, done.lines);
 }
 

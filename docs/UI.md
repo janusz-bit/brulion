@@ -2978,7 +2978,7 @@ in the tab's history, at its start closes the tab when there are others, else go
 | `u`, Ctrl+R, `.` (with a new count) | undo, redo, repeat the last change |
 | `"a`–`"z` (`"A`–`"Z` append), `""` `"0`–`"9` `"-` `"_`, `"+` `"*` (the system clipboard), `".` `"/` `":` | registers |
 | `:w` `:q` `:q!` `:wq` `:x` `ZZ` `ZQ`, `:N` `:$`, `:[range]d` `y` `>` `<` `j`, `:u` `:red`, `:noh` | the command line (ranges: `%` `.` `$` N `'a` `'<,'>` `+N` `-N`) |
-| `:[range]s/pattern/new/[g i I n]`, `:s`, `&` | substitute: `&` and `\0` in the new text are the match, `\1`–`\9` its groups, `\r` a line break, any delimiter; an empty pattern is the last search's (`*` then `:%s//new/g`) |
+| `:[range]s/pattern/new/[g i I n]`, `:s`, `&` | substitute: `&` and `\0` in the new text are the match, `\1`–`\9` its groups, `\r` a line break, any delimiter; an empty pattern is the last search's (`*` then `:%s//new/g`); `.` repeats no command line, `&` neither (Vim's) |
 | `za` `zo` `zc` `zR` `zM`, `zt` `zz` `zb` | folds, scrolling |
 | `(` `)`, `is` `as` (also in visual mode) | sentences (below) |
 | `H` `M` `L` (`3H` `3L`: the third line from the top / bottom) | the first non-blank of the view's top, middle, bottom line; a linewise motion and a jump (below) |
@@ -3063,8 +3063,9 @@ text, Enter (a new block: as the editor's Enter without its list continuation, c
 auto-pairing), Backspace, Delete, ←, →, Home, End; other keys are skipped. The status shows
 "recording @a" (`VimSession.recording`) until `q`; turning the setting off ends it.
 
-**`:g` and `:normal`.** `:g/text/cmd` — text is plain (smart case, as `/`), any delimiter but a
-letter, digit, blank, `"` or `|`; no `cmd` goes to the last matching line; `cmd` is any command of
+**`:g` and `:normal`.** `:g/pattern/cmd` — a pattern as `/`'s (smart case), any delimiter but a
+letter, digit, blank, `"` or `|` (an escaped delimiter stays an escape, as in Vim: `\+` between
+`+…+` is a repeat; only `\?` between `?…?` is a `?`); no `cmd` goes to the last matching line; `cmd` is any command of
 the command line, also `normal`; `:g!` and `:v` take the lines without the text; a range limits it
 (default the whole page). The matching lines are marked first (`Buffer::lineAnchor()`: block uids
 on a page, text cursors at the lines' ends in source mode — a removed line is gone from the list)
@@ -3079,7 +3080,8 @@ or insert ends as Esc would end it, a failing line does not stop the next ones.
 `(` `)` `{` `}`, `H` `M` `L`, a mark's `` ` `` `'`, `:g` without a command — records the place it
 left; a line is in the list once (its newest place), at most 100 places; Ctrl+O from the newest
 place records the caret's first, so that Ctrl+I comes back to it. The places are anchors, as the
-marks are: a block's place follows the block when blocks above it go, and the list starts afresh
+marks are: a block's place follows the block when blocks above it go, a place whose line went is
+dropped (Ctrl+I from it goes on to the next one, as Vim's, which moves it to the line after), and the list starts afresh
 with the marks (another page, the page's source mode); going between pages is the app's Back.
 
 **Clashes with the app's keys.** The app's shortcuts keep working in normal mode where Vim has
