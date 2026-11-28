@@ -3128,7 +3128,8 @@ it, a text in each of its lines — and keep what they replaced in the unnamed r
 Source mode draws the block: a band on each of its lines
 (`VimSession.blockSelection`, the lines' text positions, drawn by SourceEditor; the TextEdit
 selects nothing then); a page shows a block over several blocks as their band and one in a
-single block as the text between its corners (TODO.md). The caret's corner on a line shorter than
+single block as the text between its corners (a page's blocks are drawn as rich text, not
+edited text: no rectangle there). The caret's corner on a line shorter than
 the wanted column is at its end, where Vim's visual caret stands.
 
 Tests: `tst_vim` (the engine on a TextBuffer: 700+ key sequences with Polish text, counts, undo
