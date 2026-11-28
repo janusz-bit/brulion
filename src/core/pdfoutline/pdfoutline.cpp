@@ -832,9 +832,12 @@ private:
         if (!d)
             return;
         double height = inheritedHeight;
-        if (const Array *box = m_doc.resolve(get(d, "MediaBox")).array(); box && box->size() == 4)
+        // (Each resolved object kept while its array is read: an array is a part of it.)
+        const Object mediaBox = m_doc.resolve(get(d, "MediaBox"));
+        if (const Array *box = mediaBox.array(); box && box->size() == 4)
             height = std::abs(box->at(3).number().value_or(0) - box->at(1).number().value_or(0));
-        if (const Array *kids = m_doc.resolve(get(d, "Kids")).array()) {
+        const Object kidsObject = m_doc.resolve(get(d, "Kids"));
+        if (const Array *kids = kidsObject.array()) {
             for (const Object &kid : *kids)
                 readPages(kid, height);
         } else {
@@ -854,7 +857,8 @@ private:
             if (!d)
                 return;
             Entry e;
-            const QByteArray *title = m_doc.resolve(get(d, "Title")).string();
+            const Object titleObject = m_doc.resolve(get(d, "Title"));
+            const QByteArray *title = titleObject.string();
             e.title = title ? textString(*title) : QString();
             e.level = level;
             place(e, destinationOf(d));
@@ -906,7 +910,8 @@ private:
             return {};
         if (const Object found = inNames(m_doc.resolve(get(d, "Names")).array(), name); !found.isNull())
             return found;
-        if (const Array *kids = m_doc.resolve(get(d, "Kids")).array()) {
+        const Object kidsObject = m_doc.resolve(get(d, "Kids"));
+        if (const Array *kids = kidsObject.array()) {
             for (const Object &kid : *kids) {
                 const Object found = inTree(kid, name, seen, depth + 1);
                 if (!found.isNull())
