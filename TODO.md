@@ -504,9 +504,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   window's graphics can be released on Android (`MemoryPolicy.setReleasesGraphics`, Linux only so
   far); letting go of the program's own pages on Android (`platform::releaseProgramPages()`; the
   system does it for cached apps by itself on recent versions) and on Windows (its working set
-  can be emptied the same way); the functions' start-up order for Android and for the AppImage
-  (`cmake/startup-order.txt` is made on Linux and read by lld only — names with the standard
-  library's types in them differ under the NDK's, and GNU ld takes another kind of file); the
+  can be emptied the same way); the functions' start-up order for Android (`cmake/startup-order.txt` is made on Linux and read
+  by lld only — names with the standard library's types in them differ under the NDK's; the
+  AppImage links with Ubuntu's lld-18 since 2026-11-28, so it has the order too: how much of its
+  start is resident then is not measured yet); the
   order file is written by hand (`scripts/startup-order.py` before a release; the AppImage jobs warn
   when under 90 % of its names are left, not when the start runs new functions); every image plugin
   still loaded by Atrament's picture cache, a drawing's backdrop and render, and Paper's import

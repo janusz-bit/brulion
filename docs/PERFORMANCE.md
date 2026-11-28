@@ -3705,7 +3705,10 @@ used for a while —, "Spell checking", "Compiled QML"):
   fewer than half are left. The AppImage jobs check it after every build (`--check … --warn-below
   90`, 2026-11-28: 97 % of the 23 031 names were there): under 90 % the run carries a warning on its
   summary page that says to write it again — functions renamed or removed since; new ones the
-  start runs are not in it either, which only a new run of the script finds.
+  start runs are not in it either, which only a new run of the script finds. The AppImage links
+  with lld since 2026-11-28 (`scripts/appimage-build.sh`: Ubuntu's `lld-18` beside `clang-18`,
+  `CMAKE_LINKER_TYPE=LLD` with CMake 3.29 or newer), so it is laid out by the file too and gets
+  `--icf=safe`; before, GNU ld took neither.
 * **QML files are loaded when first used.** `ShellRouteView` loads a view from its file when it
   is first shown (`Loader.setSource` with the view's first properties, `Binding`s afterwards).
   Nothing the first screen does not show is named by what it shows any more: the start screens,

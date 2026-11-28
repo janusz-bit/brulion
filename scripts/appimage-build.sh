@@ -135,8 +135,11 @@ install_deps() {
   # smaller app at the same speed) — the distribution's (Ubuntu 24.04), else LLVM's own apt
   # repository (Ubuntu 22.04 has Clang 14 at most).
   local llvm_repo=0
+  # (Its lld too: the order of the functions a start runs, cmake/startup-order.txt, and identical
+  # code folded — what the linker gives the Nix package — need lld; GNU ld takes neither.)
   if installable clang-18; then
     packages+=(clang-18)
+    installable lld-18 && packages+=(lld-18)
   else
     llvm_repo=1
   fi
@@ -150,7 +153,7 @@ install_deps() {
     echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-18 main" |
       "${sudo[@]}" tee /etc/apt/sources.list.d/llvm-18.list >/dev/null
     "${sudo[@]}" apt-get update -q
-    "${sudo[@]}" apt-get install -y -q --no-install-recommends clang-18
+    "${sudo[@]}" apt-get install -y -q --no-install-recommends clang-18 lld-18
   fi
 }
 
@@ -360,6 +363,17 @@ if [[ $LOCAL_AI == on ]]; then
 else
   local_ai_args=(-DBRULION_LOCAL_AI=OFF)
 fi
+# lld where Clang has its own (cmake/BrulionSize.cmake: the start-up order, --icf=safe), with a
+# CMake that can be told (CMAKE_LINKER_TYPE, 3.29); else the system's linker as before.
+linker_args=()
+if [[ ${CXX:-} =~ clang\+\+-([0-9]+)$ ]] && command -v "ld.lld-${BASH_REMATCH[1]}" >/dev/null; then
+  cmake_version=$(cmake --version | sed -nE '1s/^cmake version ([0-9]+)\.([0-9]+).*/\1 \2/p')
+  read -r cmake_major cmake_minor <<<"$cmake_version"
+  if ((cmake_major > 3 || (cmake_major == 3 && cmake_minor >= 29))); then
+    linker_args=(-DCMAKE_LINKER_TYPE=LLD)
+    echo "linker: lld (ld.lld-${BASH_REMATCH[1]})"
+  fi
+fi
 launcher_args=()
 if command -v ccache >/dev/null; then
   launcher_args=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
@@ -379,7 +393,7 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DBUILD_TESTING="$([[ ${BRULION_APPIMAGE_TESTS:-1} == 1 ]] && echo ON || echo OFF)" \
   -DBRULION_WERROR="${BRULION_WERROR:-ON}" \
   -DBRULION_SPELL_BACKEND=hunspell \
-  "${local_ai_args[@]}" "${launcher_args[@]}"
+  "${local_ai_args[@]}" "${launcher_args[@]}" "${linker_args[@]}"
 
 info "Building (-j$JOBS)"
 cmake --build "$BUILD_DIR" --parallel "$JOBS"
