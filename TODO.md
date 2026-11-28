@@ -102,11 +102,12 @@ done in the repository simply disappears from the list.
     app and with the screen off, a running service switching between dataSync and specialUse, the
     copy of a picked model file of one's own from a document provider, and whether Google Play
     accepts specialUse for it (docs/GOOGLE_PLAY.md);
-  * models of one's own measured with the assistant (`brulion-assistantbench --model-id own
-    --as-app` with Qwen3 4B, Gemma 3, Llama 3.2 files: Qwen3 0.6B calls a tool right but did 0–1 of
-    six tasks), and the smaller tool set (off by default: 28 against 32 of 39 tasks on LFM3 1.7B,
-    one attempt each — docs/PERFORMANCE.md) measured with more attempts and the shorter results
-    apart from it;
+  * Brulion Assistant 1.7B never reads a page on (`read_page` with `from`): a page longer than its
+    results' 12 000 characters is cut for it, past the bench's long pages (6.6–7.2 KB:
+    docs/PERFORMANCE.md "The tool sets and the results' length"); and on the bench's llama-server
+    a look at a picture fails the attempt (it reads no pictures) where the app answers the tool
+    with an error and the model goes on, and so does a grammar with nowhere left to go (the app's
+    runner writes on without it);
   * stores: F-Droid's and Google Play's rules for an app that downloads model weights under a
     licence that is not free software (a store build without it: `BRULION_LOCAL_AI=OFF`).
 * **Extensibility as in Emacs and TiddlyWiki: what is still missing** — extension pages, approval

@@ -1792,10 +1792,10 @@ Tasks done, the mean of the attempts (each attempt runs every task once; their s
 | | 12 tools, 4 000 | 75.0 (74–76) | 232.0 (231–233) | 2.0 (2–2) | 16 |
 | | 8 tools, 4 000 | 74.5 (73–77) | 206.75 (205–208) | 3.1 (2–4) | 122 |
 | | 8 tools, 12 000 | 73.0 (72–74) | 207.0 (206–208) | 6.4 (5–7) | 142 |
-| LFM3 1.7B (thinking) | **12 tools, 4 000** (its own) | **75.5** (74–76) | **218.75** (218–221) | | 102 |
-| | 12 tools, 12 000 | 74.25 (72–76) | 218.75 (215–223) | | 111 |
-| | 8 tools, 4 000 | 68.75 (66–72) | 206.25 (202–209) | | 413 |
-| | 8 tools, 12 000 | 70.0 (65–73) | 204.25 (200–210) | | 410 |
+| LFM3 1.7B (thinking) | **12 tools, 4 000** (its own) | **75.5** (74–76) | **218.75** (218–221) | **6.6** (5–8) | 102 |
+| | 12 tools, 12 000 | 74.25 (72–76) | 218.75 (215–223) | 7.9 (7–8) | 111 |
+| | 8 tools, 4 000 | 68.75 (66–72) | 206.25 (202–209) | 6.25 (5–8) | 413 |
+| | 8 tools, 12 000 | 70.0 (65–73) | 204.25 (200–210) | 7.9 (7–8) | 410 |
 
 Differences from each model's own variant, task by task (the mean over its attempts, summed over the
 tasks), with a 95 % interval from 5 000 resamplings of the tasks: a difference whose interval holds
@@ -1806,9 +1806,9 @@ zero is within the noise.
 | Brulion Assistant 1.7B | 12 tools, 4 000 | +1.0 [−0.5, +3.0] | 0.0 [−0.75, +0.75] | **−3.0 [−6.0, −1.0]** |
 | | 8 tools, 4 000 | +0.5 [−3.5, +4.25] | **−25.25 [−34.25, −17.25]** | **−1.9 [−4.0, −0.25]** |
 | | 8 tools, 12 000 | −1.0 [−5.0, +2.75] | **−25.0 [−34.25, −17.0]** | +1.4 [−0.5, +3.75] |
-| LFM3 1.7B | 12 tools, 12 000 | −1.25 [−5.5, +2.5] | 0.0 [−3.75, +3.5] | |
-| | 8 tools, 4 000 | **−6.75 [−11.75, −2.0]** | **−12.5 [−21.0, −4.75]** | |
-| | 8 tools, 12 000 | **−5.5 [−10.0, −1.0]** | **−14.5 [−22.75, −6.75]** | |
+| LFM3 1.7B | 12 tools, 12 000 | −1.25 [−5.5, +2.5] | 0.0 [−3.75, +3.5] | **+1.25 [+0.4, +2.25]** |
+| | 8 tools, 4 000 | **−6.75 [−11.75, −2.0]** | **−12.5 [−21.0, −4.75]** | −0.4 [−1.0, +0.25] |
+| | 8 tools, 12 000 | **−5.5 [−10.0, −1.0]** | **−14.5 [−22.75, −6.75]** | **+1.25 [+0.4, +2.25]** |
 
 What that says:
 
@@ -1828,12 +1828,48 @@ What that says:
   `read_page`'s `from` in the schema, and the answers are the same within the noise. On the long
   pages they are worse for Brulion Assistant: it reads a page's first 4 000 characters and answers
   from them — 64 `read_page` calls, none with `from` —, so the two baking times and what came after
-  the windows, 8 of 8 attempts each with 12 000, are 0 of 8 with 4 000. It keeps its 12 000 (it was trained so: docs/FINETUNE.md). LFM3 1.7B on the long pages:
-  below, with the models of one's own.
+  the windows, 8 of 8 attempts each with 12 000, are 0 of 8 with 4 000. It keeps its 12 000 (it
+  was trained so: docs/FINETUNE.md). LFM3 1.7B does read on (316 of its 532 `read_page` calls with
+  `from`), but the shorter results cost it there too: 6.6 of 8
+  against 7.9 with 12 000 (+1.25 [+0.4, +2.25]: 5 tasks better, none worse — an interval over only
+  eight tasks), in 7.1 requests a task against 4.0, 7 738 new tokens read against 5 727, 2 071
+  written against 1 308, the largest prompt 7 370 tokens against 6 050 — every piece read on stays
+  in the conversation. The setting's reason for them (a phone's LFM3-VL 2B in circles with results
+  of 12 000, above) was the phone's; on the bench they are no help to LFM3 1.7B anywhere. They stay
+  as they are for now — the rule here was the shipped model's — and TODO.md has the open question.
 * Brulion Assistant against LFM3 1.7B, each as the app gives it: as many of the hand-written tasks
   (−1.5 [−9.5, +6.0]), 13 more of the generated (+13.25 [+4.5, +22.0]: what it was trained on), with
   a twentieth of the tokens written (73 against 1 454 a hand-written task — it does not think) and half
   the requests (2.4 against 5.1).
+
+**Models of one's own with the assistant** (2026-11-28; the same bench and server,
+`--model-id own --as-app`: each file read as Settings → Add a model file… reads it — its chat format
+and facts from its header — and given what the app gives a model of one's own: the twelve tools,
+results of 4 000 characters, its own thinking; Q4 files a phone can hold, from Hugging Face; four
+attempts a task, eight on the long pages; the cache of Qwen3's and Llama's context in q8_0 — 16 384
+tokens for 4–5 conversations fit 8 GB no other way —, the app keeps f16):
+
+| Model (file, licence) | Format | 88 hand-written | 245 generated | 8 on long pages | Requests a task | Tokens written a task | Failed calls |
+|---|---|---|---|---|---|---|---|
+| LFM3 1.7B (the app's, above) | LFM3, thinks | 75.5 (74–76) | 218.75 (218–221) | 6.6 (5–8) | 5.1 | 1 454 | 102 |
+| Qwen3 4B — `Qwen/Qwen3-4B-GGUF`, Q4_K_M, 2.5 GB; Apache 2.0 | ChatML, thinks | 50.75 (50–52) | 147.5 (142–154) | 1.4 (1–2) | 2.2 | 852 | 249 |
+| Gemma 3 4B — `ggml-org/gemma-3-4b-it-qat-GGUF`, Q4_0 (Google's QAT), 2.5 GB; Gemma Terms of Use | Gemma | 23.5 (21–28) | 66.75 (63–70) | 1.75 (1–2) | 2.2 | 129 | 497 |
+| Llama 3.2 3B — `bartowski/Llama-3.2-3B-Instruct-GGUF`, Q4_K_M, 2.0 GB; Llama 3.2 Community License | Llama 3 | 21.75 (19–24) | 62.75 (59–66) | 1.0 (1–1) | 7.5 | 526 | 2 172 |
+
+Every one does fewer than LFM3 1.7B, far beyond the noise (hand-written / generated / long pages:
+Qwen3 4B −24.75 [−34.0, −15.25] / −71.25 [−85.0, −57.5] / −5.25; Gemma 3 4B −52.0 / −152.0 / −4.9;
+Llama 3.2 3B −53.75 / −156.0 / −5.6). Their calls are well-formed — the grammar keeps them to the
+tools —, what they ask is not: Qwen3 4B makes up filters of the query language (`words:`,
+`contains:`, `type:` twice, `status:open|doing`) and then says it found nothing, and appends to a page
+by a name of its own ("zakupy" for "Lista zakupów"); Gemma 3 4B answers without a tool in a third of
+the generated tasks (317 of 980 attempts) and makes refs up (`task-12345`, `INV-119`); Llama 3.2 3B
+goes round in circles — in 80 of its 352 hand-written attempts the 16 turns ran out —, writes notes
+with `write_extension` (76 pages refused) and gives "search_notes" as a block's ref. (About
+50 of Llama's 1 332 attempts ended at a look at a picture, which the bench's server cannot take —
+the app answers the tool with an error and the model goes on —, and 2 where llama-server's grammar
+had nowhere left to go — the app's runner then writes on without it —; Gemma's 4 and 1: counted as
+failed, they are at most 4 % of the attempts.) None of them is to be recommended for the assistant over the models the app
+offers; the guide (src/app/shell/guide, "A model of your own") says so in numbers.
 
 **In the AppImages and on Windows** (2026-11-25, `appimage.yml` and `windows.yml` on the branch
 against v0.29.0's runs the day before, which had no model on the device; the packages also differ
