@@ -309,6 +309,45 @@ private Q_SLOTS:
             QVERIFY(qAbs(m.value(u"r"_s).toDouble() - 0.9024733) < 1e-6);
     }
 
+    // The notebook's own parameters (fitted to its reviews: "flashcards" "fsrsWeights"), 21 numbers
+    // as a list or a text; anything else is the defaults.
+    void ownWeights_data()
+    {
+        QTest::addColumn<QVariant>("weights");
+        QTest::addColumn<double>("stability"); // a first Good's
+        QVariantList list{0.212, 1.2931, 5.5,    8.2956, 6.4133, 0.8334, 3.0194, 0.001,  1.8722, 0.1666, 0.796,
+                          1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542};
+        QTest::newRow("a list") << QVariant(list) << 5.5;
+        QStringList words;
+        for (const QVariant &v : std::as_const(list))
+            words << v.toString();
+        QTest::newRow("a text") << QVariant(words.join(u", "_s)) << 5.5;
+        QTest::newRow("none") << QVariant() << 2.3065;
+        QTest::newRow("empty") << QVariant(QString()) << 2.3065;
+        QVariantList shorter = list;
+        shorter.removeLast();
+        QTest::newRow("twenty") << QVariant(shorter) << 2.3065;
+        QVariantList word = list;
+        word[3] = u"dużo"_s;
+        QTest::newRow("a word") << QVariant(word) << 2.3065;
+        QVariantList negative = list;
+        negative[20] = -0.1;
+        QTest::newRow("a decay of no sense") << QVariant(negative) << 2.3065;
+    }
+    void ownWeights()
+    {
+        QFETCH(QVariant, weights);
+        QFETCH(double, stability);
+        QVERIFY(open({}));
+        QVariantMap args;
+        if (weights.isValid())
+            args.insert(u"fsrsWeights"_s, weights);
+        const QVariantMap m = steps({3, 3}, args).value(0).toMap();
+        QVERIFY2(qAbs(m.value(u"stability"_s).toDouble() - stability) < 1e-9, qPrintable(m.value(u"stability"_s).toString()));
+        // Back to the defaults for a call without them.
+        QVERIFY(qAbs(steps({3}).value(0).toMap().value(u"stability"_s).toDouble() - 2.3065) < 1e-9);
+    }
+
     // py-fsrs's step tests: Hard repeats a later step, a lone relearning step's Hard is 1.5 × it,
     // Again in review relearns 10 minutes, then Good graduates (at least a day).
     void steps_()
@@ -762,6 +801,8 @@ private Q_SLOTS:
         // The review log: a line for the grade, in the notes' language.
         const QString log = onDisk(u"Fiszki/Powtórki 2026-11.md"_s);
         QVERIFY2(log.contains(u"- 2026-11-20 18:30 dobrze · "_s) && log.contains(question), qPrintable(log));
+        // … naming the card (for fitting FSRS to one's reviews: docs/SYNTAX.md "The review log").
+        QVERIFY2(log.contains(u" <!--"_s + card.value(u"id"_s).toString() + u"-->\n"_s), qPrintable(log));
     }
 
     // Siblings: the second side of a two-way card keeps the first's placeholder in front of it,

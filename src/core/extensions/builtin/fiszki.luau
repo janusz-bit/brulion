@@ -410,12 +410,51 @@ end
 -- Mulberry32, as ts-fsrs 6 draws it) instead of Python's global random() — the same interval on
 -- every device and in every test.
 
-local W = {
+local DEFAULT_W = {
     0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796,
     1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
 } -- (the papers' w[i] is W[i + 1])
+-- The parameters in use: the defaults or the notebook's own (fitted to its review log by
+-- brulion-cli cards fit or the settings: "flashcards" "fsrsWeights"), set by settingsOf.
+local W = table.clone(DEFAULT_W)
 local DECAY = -W[21]
 local FACTOR = 0.9 ^ (1 / DECAY) - 1
+
+-- The 21 parameters of `given` (a list of numbers or a text "0.2, 1.3, …"), or nil when it is no
+-- such list or one FSRS cannot use (a first stability or the decay not above 0, the decay above 1).
+local function weightsOf(given: any): { number }?
+    local words: { any } = {}
+    if type(given) == "table" then
+        words = given
+    elseif type(given) == "string" then
+        for w in string.gmatch(given, "[^,%s]+") do
+            table.insert(words, w)
+        end
+    end
+    if #words ~= 21 then
+        return nil
+    end
+    local out = {}
+    for i, w in words do
+        local x = tonumber(w)
+        if x == nil or x ~= x or x == math.huge or x == -math.huge then
+            return nil
+        end
+        out[i] = x :: number
+    end
+    for i = 1, 4 do
+        if out[i] <= 0 then
+            return nil
+        end
+    end
+    return if out[21] > 0 and out[21] <= 1 then out else nil
+end
+
+local function useWeights(w: { number }?)
+    W = w or table.clone(DEFAULT_W)
+    DECAY = -W[21]
+    FACTOR = 0.9 ^ (1 / DECAY) - 1
+end
 local S_MIN = 0.001
 local FUZZ_RANGES = { { 2.5, 7.0, 0.15 }, { 7.0, 20.0, 0.1 }, { 20.0, math.huge, 0.05 } }
 
@@ -1871,6 +1910,7 @@ local function settingsOf(args: { [string]: any }?): Settings
         end
         return math.clamp(x :: number, lo, hi)
     end
+    useWeights(weightsOf(a.fsrsWeights))
     -- (A retention may come as a percentage: 90.)
     local given = tonumber(a.retention)
     local retention = if finite(given) and (given :: number) > 1 then (given :: number) / 100 else given
@@ -2170,7 +2210,8 @@ local function writeLog(c: Card, g: number, state: number, now: number): Step?
     if utf8.len(words) and (utf8.len(words) :: number) > 80 then
         words = words:sub(1, (utf8.offset(words, 80) :: number) - 1) .. "…"
     end
-    local text = string.format("- %s %s · %s · %s", stampOf(now), w.grades[g], w.states[state], words)
+    -- (The card's id at the end, hidden: what fitting FSRS to one's reviews groups them by.)
+    local text = string.format("- %s %s · %s · %s <!--%s-->", stampOf(now), w.grades[g], w.states[state], words, c.id)
     if b.page(page) == nil then
         b.write(page, string.format(w.logTitle, monthOf(day)) .. "\n\n" .. text .. "\n")
     else
