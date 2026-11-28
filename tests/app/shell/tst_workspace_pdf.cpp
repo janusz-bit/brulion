@@ -16,6 +16,7 @@
 #include "openexternal.h"
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
+#include "pdfoutline/pdfannotate.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -115,6 +116,38 @@ private Q_SLOTS:
             pool->waitForDone(10000);
         // The files closed, so that the temporary folder goes (Windows keeps open files).
         brulion::pdfview::PdfReaderPool::instance().closeIdle();
+    }
+
+    // A highlight and a note made in the viewer: written into the PDF (an incremental update), read
+    // back; refused for an encrypted PDF, a file that is no PDF, a page or an area that is none.
+    void annotations()
+    {
+        Opened o = open(u"adnotacje"_s);
+        QVERIFY(o.ws);
+        const QString path = u"assets/wykład.pdf"_s;
+        const QByteArray before = fixture(u"wyklad.pdf"_s);
+        const QVariantList line{QVariantMap{{u"x"_s, 0.1}, {u"y"_s, 0.2}, {u"width"_s, 0.5}, {u"height"_s, 0.03}}};
+        QCOMPARE(o.ws->annotatePdf(path, 1, line, u"highlight"_s, u"Ważne zdanie"_s), QString());
+        QCOMPARE(o.ws->annotatePdf(path, 1, line, u"note"_s, u"Zapytać o to"_s), QString());
+        QFile f(o.root + u"/"_s + path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray after = f.readAll();
+        QVERIFY(after.startsWith(before));
+        const QList<brulion::pdfoutline::Annotation> got = brulion::pdfoutline::readAnnotations(after);
+        QCOMPARE(got.size(), 2);
+        QCOMPARE(got[0].kind, u"Highlight"_s);
+        QCOMPARE(got[0].text, u"Ważne zdanie"_s);
+        QCOMPARE(got[1].kind, u"Text"_s);
+        // What cannot be: said, nothing written.
+        QVERIFY(!o.ws->annotatePdf(u"assets/sejf.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
+        QVERIFY(!o.ws->annotatePdf(u"assets/strona.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
+        QVERIFY(!o.ws->annotatePdf(path, 999, line, u"highlight"_s, QString()).isEmpty());
+        QVERIFY(!o.ws->annotatePdf(path, 1, {}, u"highlight"_s, QString()).isEmpty());
+        QVERIFY(!o.ws->annotatePdf(path, 1, line, u"strzałka"_s, QString()).isEmpty());
+        QVERIFY(!o.ws->annotatePdf(u"assets/brak.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
+        f.close();
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), after);
     }
 
     void namesAndVersions()

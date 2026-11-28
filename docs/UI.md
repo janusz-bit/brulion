@@ -6217,7 +6217,11 @@ the wide window's side panel lists them), "Showing the first 20 000 pages." beyo
   is tinted one blue on the white page in both themes; a small **Copy** over its first line, Ctrl+C,
   and the right-click menu (Copy, Select the whole page, Contents) copy it (`copySelection`:
   `pdfCopyText` — CR LF as LF, soft hyphens and pdfium's U+0002 dropped, trailing white space
-  trimmed) with the toast "Copied to the clipboard"; Ctrl+A selects the current page's text; Esc
+  trimmed) with the toast "Copied to the clipboard"; **Highlight** beside Copy and in the menu
+  writes a highlight over the selection's rectangles into the PDF itself (`Workspace.annotatePdf` →
+  `pdfoutline::addAnnotations`: an incremental update, the file's bytes untouched, History keeping
+  the version before; refused for an encrypted PDF, said in a toast), the viewer reloading the file
+  and drawing it as the PDF's own annotation; Ctrl+A selects the current page's text; Esc
   clears the selection first. Each request runs on `PdfRenderPool` (priority Selection) and a newer
   one makes the older moot, so a fast drag never queues work.
 * **Contents** (the PDF's outline, read once it opens: `PdfReader::outline()` — poppler's own, and

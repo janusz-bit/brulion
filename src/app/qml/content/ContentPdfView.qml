@@ -535,6 +535,19 @@ Item {
         if (pdf.copySelection())
             AppController.toast(qsTr("Copied to the clipboard"), "success")
     }
+    /// The selection highlighted in the PDF itself (Workspace.annotatePdf: written into the file,
+    /// which the viewer then reloads).
+    function highlightSelection(): void {
+        const page = pdf.selectionPage
+        const areas = pdf.selectionRects(page)
+        const problem = Workspace.annotatePdf(root.path, page, areas, "highlight", "")
+        if (problem !== "") {
+            AppController.toast(problem, "error")
+            return
+        }
+        pdf.clearSelection()
+        AppController.toast(qsTr("Highlighted in the PDF"), "success")
+    }
     function selectAllOnPage(): void {
         if (pdf.selectionAvailable && root.ready)
             pdf.selectAll(root.shownPage)
@@ -1272,6 +1285,19 @@ Item {
                 text: qsTr("Copy")
                 onClicked: root.copySelection()
             }
+            BButton {
+                // …and "Highlight" beside it.
+                objectName: "pdfHighlightButton"
+                visible: copyButton.visible
+                z: 3
+                x: copyButton.x + copyButton.width + Theme.space2
+                y: copyButton.y
+                size: "small"
+                variant: "secondary"
+                iconName: "highlighter"
+                text: qsTr("Highlight")
+                onClicked: root.highlightSelection()
+            }
         }
 
         UiText {
@@ -1311,6 +1337,13 @@ Item {
             shortcut: "Ctrl+C"
             enabled: root.hasSelection
             onTriggered: root.copySelection()
+        }
+        BMenuItem {
+            objectName: "pdfMenuHighlight"
+            text: qsTr("Highlight")
+            iconName: "highlighter"
+            enabled: root.hasSelection
+            onTriggered: root.highlightSelection()
         }
         BMenuItem {
             objectName: "pdfMenuSelectPage"

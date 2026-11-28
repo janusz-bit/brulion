@@ -17,6 +17,7 @@
 #include "drawing/backdrop.h"
 #include "drawing/drawing.h"
 #include "markdown/inline.h"
+#include "pdfoutline/pdfannotate.h"
 #include "notebook/embeds.h"
 #include "util/paths.h"
 #include "vault/vault.h"
@@ -464,6 +465,36 @@ QVariantList Workspace::drawingsOnPdfPage(const QString &rawPdfPath, int page, c
                     QVariantMap{{u"path"_s, path}, {u"name"_s, QFileInfo(paths::basename(path)).completeBaseName()}});
     }
     return out;
+}
+
+QString Workspace::annotatePdf(const QString &path, int page, const QVariantList &areas, const QString &kind,
+                               const QString &text)
+{
+    pdfoutline::NewAnnotation a;
+    a.kind = kind == u"note" ? pdfoutline::NewAnnotation::Kind::Note : pdfoutline::NewAnnotation::Kind::Highlight;
+    a.page = page;
+    a.text = text;
+    a.when = QDateTime::currentDateTime();
+    for (const QVariant &v : areas) {
+        const QVariantMap m = v.toMap();
+        const QRectF r(m.value(u"x"_s).toDouble(), m.value(u"y"_s).toDouble(), m.value(u"width"_s).toDouble(),
+                       m.value(u"height"_s).toDouble());
+        if (r.isValid() || a.kind == pdfoutline::NewAnnotation::Kind::Note)
+            a.areas.append(r);
+    }
+    if (!m_vault || (kind != u"highlight" && kind != u"note") || a.areas.isEmpty())
+        return tr("Nothing to mark here.");
+    bool ok = false;
+    const QByteArray pdf = m_vault->readBinary(paths::normalize(path), &ok);
+    if (!ok)
+        return tr("The PDF could not be read.");
+    QString why;
+    const std::optional<QByteArray> written = pdfoutline::addAnnotations(pdf, {a}, &why);
+    if (!written)
+        return why == u"encrypted" ? tr("Annotations cannot be added to an encrypted PDF.")
+               : why == u"page"    ? tr("The PDF has no such page.")
+                                   : tr("This PDF cannot be annotated.");
+    return writeAttachment(path, *written) ? QString() : tr("The PDF could not be saved.");
 }
 
 } // namespace brulion::shell

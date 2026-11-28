@@ -445,6 +445,12 @@ public:
     // ---- PDFs (workspacepdf.cpp; docs/UI.md "PDF viewer") ------------------------------------
     bool pdfViewable() const override;
     bool pdfSearchable() const;
+    /// An annotation made in the PDF viewer written into the PDF at `path` (an incremental update,
+    /// pdfoutline/pdfannotate.h): `kind` "highlight" over `areas` ([{x, y, width, height}] fractions
+    /// of page `page`, the selection's rectangles) or "note" at the first one; `text` its comment.
+    /// "" when written, else why in words (nothing written).
+    Q_INVOKABLE QString annotatePdf(const QString &path, int page, const QVariantList &areas, const QString &kind,
+                                    const QString &text);
     /// The file is a PDF by its name (paths::isPdfPath): PageView opens it in the PDF viewer.
     Q_INVOKABLE bool isPdf(const QString &path) const;
     /// "<mtime ms>-<size>" of the vault's file ("" when there is none): the PDF viewer reloads
