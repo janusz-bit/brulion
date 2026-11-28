@@ -645,6 +645,16 @@ void TestVim::keys_data()
     QTest::newRow(":s \\m back") << u"|ab a+b"_s << u":s/\\va+\\mb+/X/<CR>"_s << u"|ab a+b"_s;
     QTest::newRow("/ \\v") << u"|x 12 y"_s << u"/\\v\\d+<CR>"_s << u"x |12 y"_s;
     QTest::newRow(":s \\v %( )") << u"|abab x"_s << u":s/\\v%(ab)+/X/<CR>"_s << u"|X x"_s;
+    QTest::newRow(":s \\%[") << u"|fu func function funct x"_s << u":s/fu\\%[nction]/X/g<CR>"_s << u"|X X X X x"_s;
+    QTest::newRow(":s \\%[ word") << u"|r re rea read reader"_s << u":s/\\<r\\%[ead]\\>/X/g<CR>"_s
+                                  << u"|X X X X reader"_s;
+    QTest::newRow(":s \\%[ class") << u"|ab ac ad"_s << u":s/a\\%[[bc]]/X/g<CR>"_s << u"|X X Xd"_s;
+    QTest::newRow(":s \\@=") << u"|foobar foobaz"_s << u":s/foo\\(bar\\)\\@=/X/g<CR>"_s << u"|Xbar foobaz"_s;
+    QTest::newRow(":s \\@!") << u"|foobar foobaz"_s << u":s/foo\\(bar\\)\\@!/X/g<CR>"_s << u"|foobar Xbaz"_s;
+    QTest::newRow(":s \\@<=") << u"|xfoo yfoo"_s << u":s/\\(x\\)\\@<=foo/X/g<CR>"_s << u"|xX yfoo"_s;
+    QTest::newRow(":s \\@<!") << u"|xfoo yfoo"_s << u":s/\\(x\\)\\@<!foo/X/g<CR>"_s << u"|xfoo yX"_s;
+    QTest::newRow(":s \\&") << u"|foobar barfoo"_s << u":s/.*bar\\&foo.../X/<CR>"_s << u"|X barfoo"_s;
+    QTest::newRow(":s \\v lookahead") << u"|foobar foobaz"_s << u":s/\\vfoo(bar)@=/X/g<CR>"_s << u"|Xbar foobaz"_s;
     QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
     QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
     QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;
@@ -1149,7 +1159,7 @@ void TestVim::invalidPatterns_data()
     QTest::newRow("?") << u"?[b<CR>"_s << u"[ without ]"_s;
     QTest::newRow("/ ends in \\") << u"/a\\<CR>"_s << u"a pattern ends in \\"_s;
     QTest::newRow(":s") << u":s/a\\(b/x/<CR>"_s << u"\\( without \\)"_s;
-    QTest::newRow(":%s with i") << u":%s/b\\@=/x/i<CR>"_s << u"not supported: \\@"_s;
+    QTest::newRow(":%s with i") << u":%s/b\\@>/x/i<CR>"_s << u"not supported: \\@>"_s;
     QTest::newRow(":g") << u":g/\\+a/d<CR>"_s << u"nothing to repeat"_s;
     QTest::newRow(":v") << u":v/a\\{x}/d<CR>"_s << u"\\{x} is no count"_s;
 }

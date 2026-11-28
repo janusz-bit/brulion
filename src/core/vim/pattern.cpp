@@ -80,7 +80,8 @@ struct Node {
         Alt,
         Repeat,
         MatchStart,
-        MatchEnd
+        MatchEnd,
+        Look ///< min: 1 behind, max: 1 negated
     } kind;
     char32_t ch = 0;
     int index = -1;        ///< Class: the set; Group: the group's number (-1 keeps nothing)
@@ -89,6 +90,23 @@ struct Node {
     QList<std::shared_ptr<Node>> children;
 };
 using NodePtr = std::shared_ptr<Node>;
+
+/// `n` matching the same text backwards: its sequences turned round, ^ and $, \< and \> swapped
+/// (a lookahead's atom, run over the line reversed); \zs \ze mean nothing there.
+std::shared_ptr<Node> reversed(const std::shared_ptr<Node> &n)
+{
+    static const QHash<int, Node::Kind> swapped{{Node::LineStart, Node::LineEnd}, {Node::LineEnd, Node::LineStart},
+                                                {Node::WordStart, Node::WordEnd}, {Node::WordEnd, Node::WordStart},
+                                                {Node::MatchStart, Node::Concat}, {Node::MatchEnd, Node::Concat}};
+    auto r = std::make_shared<Node>(*n);
+    r->kind = swapped.value(n->kind, n->kind);
+    r->children.clear();
+    for (const std::shared_ptr<Node> &c : n->children)
+        r->children.append(reversed(c));
+    if (n->kind == Node::Concat)
+        std::reverse(r->children.begin(), r->children.end());
+    return r;
+}
 
 NodePtr leaf(Node::Kind kind, char32_t ch = 0, int index = -1)
 {
@@ -107,7 +125,7 @@ constexpr Pattern::Op kLeafOps[] = {Pattern::Op::Char,      Pattern::Op::Any,   
 bool isAssertion(Node::Kind k)
 {
     return k == Node::LineStart || k == Node::LineEnd || k == Node::WordStart || k == Node::WordEnd
-           || k == Node::MatchStart || k == Node::MatchEnd;
+           || k == Node::MatchStart || k == Node::MatchEnd || k == Node::Look;
 }
 
 /// A repeat's bounds (-1 none above) and whether it takes the most.
@@ -166,6 +184,12 @@ public:
             return std::nullopt;
         }
         m_pattern.m_ignoreCase = m_case == 0 ? !m_capital : m_case < 0;
+        for (Pattern::Look &l : m_pattern.m_looks) {
+            auto sub = std::make_shared<Pattern>(*l.pattern);
+            sub->m_sets = m_pattern.m_sets;
+            sub->m_ignoreCase = m_pattern.m_ignoreCase;
+            l.pattern = sub;
+        }
         return std::move(m_pattern);
     }
 
@@ -180,17 +204,42 @@ private:
     {
         return m_at + 1 < m_text.size() && m_text.at(m_at) == u'\\' && m_text.at(m_at + 1) == c;
     }
-    bool atBranchEnd() const { return atEnd() || peekEscape(u'|') || peekEscape(u')'); }
+    bool atBranchEnd() const { return atEnd() || peekEscape(u'|') || peekEscape(u')') || peekEscape(u'&'); }
 
     NodePtr alternation()
     {
         auto alt = leaf(Node::Alt);
-        alt->children.append(concat());
+        alt->children.append(branch());
         while (m_error.isEmpty() && peekEscape(u'|')) {
             m_at += 2;
-            alt->children.append(concat());
+            alt->children.append(branch());
         }
         return alt->children.size() == 1 ? alt->children.first() : alt;
+    }
+
+    /// concat \& concat …: the last one where all the others match too (lookaheads before it).
+    NodePtr branch()
+    {
+        NodePtr last = concat();
+        if (!peekEscape(u'&'))
+            return last;
+        auto seq = leaf(Node::Concat);
+        while (m_error.isEmpty() && peekEscape(u'&')) {
+            m_at += 2;
+            seq->children.append(look(last, false, false));
+            last = concat();
+        }
+        seq->children.append(last);
+        return seq;
+    }
+
+    static NodePtr look(const NodePtr &atom, bool behind, bool negate)
+    {
+        auto n = leaf(Node::Look);
+        n->min = behind ? 1 : 0;
+        n->max = negate ? 1 : 0;
+        n->children.append(atom);
+        return n;
     }
 
     NodePtr concat()
@@ -210,6 +259,8 @@ private:
         NodePtr atom = this->atom(first);
         if (!atom || !m_error.isEmpty())
             return atom;
+        if (peekEscape(u'@'))
+            return lookOperator(atom);
         if (const std::optional<Repeat> r = repeatOperator()) {
             if (isAssertion(atom->kind)) {
                 fail(u"nothing to repeat"_s);
@@ -225,6 +276,22 @@ private:
                 fail(u"a repeat of a repeat"_s);
         }
         return atom;
+    }
+
+    /// \@= \@! \@<= \@<! after `atom` (\@> and a limit's digits refused).
+    NodePtr lookOperator(const NodePtr &atom)
+    {
+        m_at += 2;
+        const QStringView rest = QStringView(m_text).mid(m_at);
+        static const QStringList kinds{u"="_s, u"!"_s, u"<="_s, u"<!"_s};
+        for (qsizetype k = 0; k < kinds.size(); ++k) {
+            if (rest.startsWith(kinds.at(k))) {
+                m_at += int(kinds.at(k).size());
+                return look(atom, k >= 2, k % 2 == 1);
+            }
+        }
+        fail(u"not supported: \\@%1"_s.arg(rest.left(1)));
+        return nullptr;
     }
 
     bool repeatNext() const
@@ -309,8 +376,8 @@ private:
             fail(u"nothing to repeat"_s);
             return nullptr;
         }
-        if (QStringView(u"@&").contains(e)) { // (a lookaround; a branch of two that both match)
-            fail(u"not supported: \\%1"_s.arg(e));
+        if (e == u'@' || e == u'&') {
+            fail(u"nothing to repeat"_s); // (a lookaround or \& with nothing before it)
             return nullptr;
         }
         return structureAtom(e);
@@ -327,6 +394,49 @@ private:
         case u'z': return matchEdge();
         default: return nullptr;
         }
+    }
+
+    /// \%[abc]: a, then b, then c as far as they are there — \%(a\%(b\%(c\)\=\)\=\)\=.
+    NodePtr optionalSequence()
+    {
+        const QList<NodePtr> items = sequenceItems();
+        if (!m_error.isEmpty())
+            return nullptr;
+        NodePtr tail;
+        for (qsizetype i = items.size() - 1; i >= 0; --i)
+            tail = optionalThen(items.at(i), tail);
+        return tail;
+    }
+
+    /// \%[…]'s atoms up to its ], read (and the ]).
+    QList<NodePtr> sequenceItems()
+    {
+        QList<NodePtr> items;
+        while (m_error.isEmpty() && !atEnd() && m_text.at(m_at) != u']') {
+            if (NodePtr a = atom(false))
+                items.append(a);
+        }
+        if (m_error.isEmpty() && atEnd())
+            fail(u"\\%[ without ]"_s);
+        if (m_error.isEmpty() && items.isEmpty())
+            fail(u"\\%[] is empty"_s);
+        ++m_at;
+        return items;
+    }
+
+    /// \%(item then\)\=
+    static NodePtr optionalThen(const NodePtr &item, const NodePtr &then)
+    {
+        auto seq = leaf(Node::Concat);
+        seq->children.append(item);
+        if (then)
+            seq->children.append(then);
+        auto optional = leaf(Node::Repeat);
+        optional->min = 0;
+        optional->max = 1;
+        optional->greedy = true;
+        optional->children.append(seq);
+        return optional;
     }
 
     /// \zs \ze: where the match starts and ends (the rest of the pattern must match all the same).
@@ -346,6 +456,10 @@ private:
         if (!atEnd() && m_text.at(m_at) == u'(') {
             ++m_at;
             return group(false);
+        }
+        if (!atEnd() && m_text.at(m_at) == u'[') {
+            ++m_at;
+            return optionalSequence();
         }
         fail(u"not supported: \\%%1"_s.arg(atEnd() ? QString() : m_text.mid(m_at, 1)));
         return nullptr;
@@ -484,8 +598,28 @@ private:
         case Node::Alt: emitAlt(n); break;
         case Node::MatchStart: add({Pattern::Op::Save, 0, ZsSlot}); break;
         case Node::MatchEnd: add({Pattern::Op::Save, 0, ZeSlot}); break;
+        case Node::Look: emitLook(n); break;
         default: emitRepeat(n); break;
         }
+    }
+
+    /// A lookaround's own program (the sets are the pattern's), then a Look of it here.
+    void emitLook(const Node &n)
+    {
+        if (m_inLook) {
+            fail(u"not supported: a look inside a look"_s);
+            return;
+        }
+        const bool behind = n.min == 1;
+        const QList<Pattern::Instruction> outer = std::exchange(m_pattern.m_program, {});
+        m_inLook = true;
+        emit(behind ? *n.children.first() : *reversed(n.children.first()));
+        add({Pattern::Op::Match});
+        m_inLook = false;
+        auto sub = std::make_shared<Pattern>();
+        sub->m_program = std::exchange(m_pattern.m_program, outer);
+        m_pattern.m_looks.append(Pattern::Look{sub, behind, n.max == 1});
+        add({Pattern::Op::Look, 0, int(m_pattern.m_looks.size()) - 1});
     }
 
     void emitConcat(const Node &n)
@@ -551,6 +685,7 @@ private:
     int m_at = 0;
     int m_groups = 0;
     int m_case = 0; ///< -1 \c, 1 \C, 0 smart case
+    bool m_inLook = false;
     bool m_capital = false;
     QString m_error;
     Pattern m_pattern;
@@ -616,9 +751,10 @@ bool modeSwitch(QChar e, Magic &mode)
 /// `c` appended as magic writes it; true when it starts a [ ] class.
 bool appendMagic(QString &out, QChar c, bool escaped, Magic mode)
 {
-    // (very magic's %( is magic's \%( — the parenthesis plain after it)
-    const bool percentGroup = mode == Magic::Very && !escaped && c == u'(' && out.endsWith(u"\\%"_s);
-    const QString magic = percentGroup ? QString(c) : magicCharacter(c, escaped, mode);
+    // (very magic's %( is magic's \%(, its @= @<! … magic's \@= \@<!: what follows plain)
+    const bool plain = mode == Magic::Very && !escaped
+                       && ((c == u'(' && out.endsWith(u"\\%"_s)) || out.endsWith(u"\\@"_s) || out.endsWith(u"\\@<"_s));
+    const QString magic = plain ? QString(c) : magicCharacter(c, escaped, mode);
     out += magic;
     return magic == u"["_s;
 }
@@ -712,6 +848,8 @@ struct Machine {
     QList<int> seen; ///< the step an instruction was last added in
     int step = 0;
     QList<Thread> stack; ///< (add()'s, kept: no allocation per thread)
+    const Pattern *owner = nullptr;      ///< (its lookarounds)
+    mutable QHash<int, QBitArray> looks; ///< where each lookaround holds, once asked
 
     /// Adds the thread at `pc` and whatever it reaches without a character, in priority order.
     void add(QList<Thread> &list, int pc0, const Saves &saves0, int at)
@@ -756,20 +894,29 @@ struct Machine {
         case Pattern::Op::Class:
         case Pattern::Op::Match: return false;
         default:
-            if (passes(i.op, at))
+            if (passes(i, at))
                 stack.append(Thread{t.pc + 1, t.saves});
             return true;
         }
     }
 
-    /// Whether the assertion `op` (^ $ \< \>) holds at `at`.
-    bool passes(Pattern::Op op, int at) const
+    /// Whether the assertion `i` (^ $ \< \> a lookaround) holds at `at`.
+    bool passes(const Pattern::Instruction &i, int at) const
     {
-        switch (op) {
+        switch (i.op) {
         case Pattern::Op::LineStart: return at == 0;
         case Pattern::Op::LineEnd: return at == line.size();
-        default: return atWordEdge(at, op == Pattern::Op::WordStart);
+        case Pattern::Op::Look: return lookHolds(i.x, at);
+        default: return atWordEdge(at, i.op == Pattern::Op::WordStart);
         }
+    }
+
+    bool lookHolds(int index, int at) const
+    {
+        auto it = looks.find(index);
+        if (it == looks.end())
+            it = looks.insert(index, owner->lookBits(index, line));
+        return it->testBit(at);
     }
 
     bool wordBefore(int at) const
@@ -808,7 +955,7 @@ using detail::Thread;
 
 std::optional<Pattern::Match> Pattern::run(const QString &line, int from) const
 {
-    Machine m{m_program, line, QList<int>(m_program.size(), -1), 0, {}};
+    Machine m{m_program, line, QList<int>(m_program.size(), -1), 0, {}, this, {}};
     QList<Thread> current, next;
     Saves none;
     none.fill(-1);
@@ -865,6 +1012,67 @@ Pattern::Match Pattern::matchOf(const std::array<int, 22> &saves)
 std::optional<Pattern::Match> Pattern::find(const QString &line, int from) const
 {
     return run(line, from);
+}
+
+QBitArray Pattern::matchEnds(const QString &line) const
+{
+    QBitArray ends(int(line.size()) + 1);
+    Machine m{m_program, line, QList<int>(m_program.size(), -1), 0, {}, this, {}};
+    QList<Thread> current, next;
+    Saves none;
+    none.fill(-1);
+    int at = 0;
+    m.add(current, 0, none, at);
+    while (true) {
+        int width = 0;
+        const bool more = at < line.size();
+        const char32_t c = more ? charAt(line, at, &width) : 0;
+        ++m.step;
+        next.clear();
+        for (const Thread &t : current) {
+            const Instruction &i = m_program[t.pc];
+            if (i.op == Op::Match)
+                ends.setBit(at);
+            else if (more && takes(i, c))
+                m.add(next, t.pc + 1, t.saves, at + width);
+        }
+        if (!more)
+            break;
+        at += width;
+        m.add(next, 0, none, at); // (a start at every place)
+        std::swap(current, next);
+    }
+    return ends;
+}
+
+namespace {
+
+/// `s` backwards by characters (a surrogate pair stays one): positions p of `s` are size - p here.
+QString reversedText(const QString &s)
+{
+    QString out(s.size(), QChar());
+    for (int i = 0; i < s.size();) {
+        int width = 0;
+        charAt(s, i, &width);
+        for (int k = 0; k < width; ++k)
+            out[s.size() - i - width + k] = s[i + k];
+        i += width;
+    }
+    return out;
+}
+
+} // namespace
+
+QBitArray Pattern::lookBits(int index, const QString &line) const
+{
+    const Look &l = m_looks.at(index);
+    // Behind: where a match of the atom ends; ahead: where one starts — where the reversed atom's
+    // match ends in the reversed line.
+    const QBitArray ends = l.pattern->matchEnds(l.behind ? line : reversedText(line));
+    QBitArray holds(ends.size());
+    for (qsizetype p = 0; p < ends.size(); ++p)
+        holds.setBit(p, ends.testBit(l.behind ? p : ends.size() - 1 - p) != l.negate);
+    return holds;
 }
 
 std::optional<Pattern::Match> Pattern::nextInTurn(const QString &line, const Match &m) const

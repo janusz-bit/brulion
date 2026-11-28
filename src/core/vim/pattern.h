@@ -12,6 +12,9 @@
 //   \c \C                        ignore case / match case (else smart case: a capital letter in the
 //                                pattern — not one after a backslash — matches case)
 //   \zs \ze                      where the match starts / ends (what is around them must match)
+//   \@= \@! \@<= \@<! \&          the atom before them matches (or not) ahead / behind, without
+//                                taking it (not one inside another); a\&b: b where a matches too
+//   \%[abc]                      as many of a, b, c in turn as there are
 //   \v \m \M \V                  very magic, magic, nomagic, very nomagic from there on (read by
 //                                turning the pattern into the magic syntax first)
 //
@@ -21,13 +24,15 @@
 // backtracking engine's (\(a*\)*b) can. The leftmost match wins, among its threads the first by
 // Vim's priority (greedy before lazy, the first alternative first), as Vim's own engine chooses.
 // A pattern is at most 1000 characters and 4096 instructions; what Vim has beyond this list
-// (\%[ \@= \& …) is refused with the reason, never matched as text.
+// (\@> \%d123 \{-} … ) is refused with the reason, never matched as text.
 #pragma once
 
+#include <QBitArray>
 #include <QList>
 #include <QString>
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -74,7 +79,7 @@ public:
     static constexpr int MaxLength = 1000;
     static constexpr int MaxInstructions = 4096;
 
-    enum class Op : quint8 { Char, Any, Class, Split, Jump, Save, LineStart, LineEnd, WordStart, WordEnd, Match };
+    enum class Op : quint8 { Char, Any, Class, Split, Jump, Save, LineStart, LineEnd, WordStart, WordEnd, Look, Match };
     struct Range {
         char32_t first;
         char32_t last;
@@ -82,7 +87,7 @@ public:
     struct Instruction {
         Op op = Op::Match;
         char32_t ch = 0;  ///< Char
-        int x = 0, y = 0; ///< Split (x first), Jump (x), Save (x: the slot), Class (y: the set)
+        int x = 0, y = 0; ///< Split (x first), Jump (x), Save (x: the slot), Class (y: the set), Look (x)
     };
     struct Set {
         QList<Range> ranges;
@@ -90,8 +95,23 @@ public:
         bool negated = false;
     };
 
+    /// A lookaround (\@= \@! \@<= \@<!, and \&'s branches): its own program — behind: the atom's,
+    /// ahead: the atom's reversed, run over the line reversed —, and whether it is negated.
+    struct Look {
+        std::shared_ptr<const Pattern> pattern;
+        bool behind = false;
+        bool negate = false;
+    };
+
+    /// Where look `index` holds in `line` (a bit for each position, the line's end included; a
+    /// negated one where its atom does not match): in one run over the line, so a lookaround
+    /// costs the line's length times its size.
+    QBitArray lookBits(int index, const QString &line) const;
+
 private:
     std::optional<Match> run(const QString &line, int from) const;
+    /// The positions some match of this program ends at, starting anywhere (one run).
+    QBitArray matchEnds(const QString &line) const;
     /// The match after `m` of the matches one after another: looked for where `m` ended (an empty
     /// one: a character on); none at the line's end.
     std::optional<Match> nextInTurn(const QString &line, const Match &m) const;
@@ -113,6 +133,7 @@ private:
 
     QList<Instruction> m_program;
     QList<Set> m_sets;
+    QList<Look> m_looks;
     bool m_ignoreCase = false;
     friend class PatternCompiler;
 };

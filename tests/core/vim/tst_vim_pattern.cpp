@@ -66,6 +66,15 @@ private Q_SLOTS:
         QTest::newRow("\\V a class by \\[") << u"\\V\\[ab]\\+"_s << u"xaab"_s << 0 << 1 << 4;
         QTest::newRow("\\M star literal") << u"\\Ma*"_s << u"aa a*"_s << 0 << 3 << 5;
         QTest::newRow("\\v Polish") << u"\\v(ż|ź)+"_s << u"aźżb"_s << 0 << 1 << 3;
+        QTest::newRow("\\%[ all") << u"fu\\%[nc]"_s << u"x func"_s << 0 << 2 << 6;
+        QTest::newRow("\\%[ part") << u"fu\\%[nc]x"_s << u"funx"_s << 0 << 0 << 4;
+        QTest::newRow("\\@= ahead") << u"a\\(b\\)\\@="_s << u"ac ab"_s << 0 << 3 << 4;
+        QTest::newRow("\\@! not ahead") << u"a\\(b\\)\\@!"_s << u"ab ac"_s << 0 << 3 << 4;
+        QTest::newRow("\\@<= behind") << u"\\(x\\)\\@<=a"_s << u"ya xa"_s << 0 << 4 << 5;
+        QTest::newRow("\\@<! not behind") << u"\\(x\\)\\@<!a"_s << u"xa ya"_s << 0 << 4 << 5;
+        QTest::newRow("\\& both") << u"\\w*b\\&a\\w"_s << u"ac ab"_s << 0 << 3 << 5;
+        QTest::newRow("\\@= at the end") << u"a\\($\\)\\@="_s << u"ab a"_s << 0 << 3 << 4;
+        QTest::newRow("\\@<= Polish") << u"\\(ż\\)\\@<=ółw"_s << u"ółw żółw"_s << 0 << 5 << 8;
         QTest::newRow("\\zs") << u"foo\\zsbar"_s << u"foobar"_s << 0 << 3 << 6;
         QTest::newRow("\\ze") << u"foo\\zebar"_s << u"xfoobar"_s << 0 << 1 << 4;
         QTest::newRow("\\zs in a repeat: the last") << u"\\(a\\zs\\)\\+b"_s << u"aaab"_s << 0 << 3 << 4;
@@ -214,8 +223,12 @@ private Q_SLOTS:
         QTest::newRow("nothing to repeat") << u"\\+a"_s << u"nothing to repeat"_s;
         QTest::newRow("\\z of another letter") << u"a\\zxb"_s << u"not supported: \\zx"_s;
         QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
-        QTest::newRow("unknown escape") << u"\\%[ab]"_s << u"not supported: \\%["_s;
-        QTest::newRow("\\v lookaround") << u"\\va(b)@="_s << u"not supported: \\@"_s;
+        QTest::newRow("unknown escape") << u"\\%d123"_s << u"not supported: \\%d"_s;
+        QTest::newRow("\\@> atomic") << u"a\\(b\\)\\@>"_s << u"not supported: \\@>"_s;
+        QTest::newRow("\\@ alone") << u"\\@=a"_s << u"nothing to repeat"_s;
+        QTest::newRow("a look in a look") << u"a\\(b\\(c\\)\\@=\\)\\@="_s << u"not supported: a look inside a look"_s;
+        QTest::newRow("\\%[ empty") << u"a\\%[]"_s << u"\\%[] is empty"_s;
+        QTest::newRow("\\%[ without ]") << u"a\\%[bc"_s << u"\\%[ without ]"_s;
         QTest::newRow("\\v a class not closed") << u"\\va["_s << u"[ without ]"_s;
         QTest::newRow("too long") << QString(u"a"_s).repeated(1001) << u"longer than 1000"_s;
         QTest::newRow("too large") << u"\\(\\(a\\{255}\\)\\{255}\\)"_s << u"too large"_s;
@@ -237,6 +250,9 @@ private Q_SLOTS:
         QTest::newRow("nested stars") << u"\\(a*\\)*b"_s;
         QTest::newRow("alternation overlap") << u"\\(a\\|aa\\)*b"_s;
         QTest::newRow("counted nested") << u"\\(a\\{1,10}\\)\\{1,10}b"_s;
+        QTest::newRow("a lookahead at every place") << u"\\(a*b\\)\\@=a"_s;
+        QTest::newRow("a lookbehind at every place") << u"\\(a*b\\)\\@<=a"_s;
+        QTest::newRow("\\& at every place") << u"a*b\\&a"_s;
     }
     void hostilePatternsAreLinear()
     {
