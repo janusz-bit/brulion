@@ -483,16 +483,14 @@ Position Engine::afterChar(Position p) const
 
 void Engine::moveTo(Position p, bool keepWant)
 {
-    const Position c =
-            (m_mode == Mode::Visual || m_mode == Mode::VisualLine || m_mode == Mode::Normal) ? clampNormal(p) : p;
+    const Position c = (isVisual(m_mode) || m_mode == Mode::Normal) ? clampNormal(p) : p;
     if (!keepWant) {
         m_want = c.column;
         m_wantEnd = false;
     }
     m_wantAt = c;
-    if (m_mode == Mode::Visual || m_mode == Mode::VisualLine)
-        m_buffer->showSelection(m_visualAnchor, c,
-                                m_mode == Mode::VisualLine ? SelectionShape::Lines : SelectionShape::Characters);
+    if (isVisual(m_mode))
+        m_buffer->showSelection(m_visualAnchor, c, visualShape());
     else
         m_buffer->setCursor(c);
 }
@@ -591,6 +589,8 @@ bool Engine::ownsControl(QChar letter) const
         return m_mode != Mode::Replace;
     if (QStringView(u"OI").contains(letter))
         return m_mode == Mode::Normal && m_cmdType.isNull();
+    if (QStringView(u"VQ").contains(letter)) // (block visual mode: the editor's paste gives way)
+        return m_mode != Mode::Replace && m_cmdType.isNull();
     return QStringView(u"WH").contains(letter) && !m_cmdType.isNull();
 }
 
@@ -811,7 +811,7 @@ Engine::Parse Engine::parseMotion(const QString &keys, int &i, Command &cmd, boo
 Engine::Parse Engine::parse(const QString &keys, Command &cmd) const
 {
     int i = 0;
-    const bool visual = m_mode == Mode::Visual || m_mode == Mode::VisualLine;
+    const bool visual = isVisual(m_mode);
     int count1 = 0;
     bool counted = false;
     for (int round = 0; round < 2; ++round) {
@@ -954,8 +954,9 @@ Engine::Parse Engine::parse(const QString &keys, Command &cmd) const
         }
     }
     // Commands of one key.
-    static const QString normalOne = u"iaIAoOxXsSR~JpPu.DCYvV:&\x0f\t"_s; // (\x0f \t: Ctrl+O, Ctrl+I)
-    static const QString visualOne = u"xXsSR~JpPuUDCYvVoO:rIA"_s;
+    // (\x0f \t: Ctrl+O, Ctrl+I; \x16 \x11: Ctrl+V, Ctrl+Q)
+    static const QString normalOne = u"iaIAoOxXsSR~JpPu.DCYvV:&\x0f\t\x16\x11"_s;
+    static const QString visualOne = u"xXsSR~JpPuUDCYvVoO:rIA\x16\x11"_s;
     const QString &ones = visual ? visualOne : normalOne;
     if (ones.contains(c) || c == QChar(ctrl('R')) || c == QChar(ctrl('A')) || c == QChar(ctrl('X'))
         || c == QChar(Delete) || c == QChar(Insert)) {
@@ -968,7 +969,7 @@ Engine::Parse Engine::parse(const QString &keys, Command &cmd) const
 
 bool Engine::feedToken(const QString &token)
 {
-    const bool visual = m_mode == Mode::Visual || m_mode == Mode::VisualLine;
+    const bool visual = isVisual(m_mode);
     if (token == tok(Esc)) {
         if (!m_pending.isEmpty()) {
             m_pending.clear();
@@ -976,10 +977,7 @@ bool Engine::feedToken(const QString &token)
         }
         if (visual) {
             const Position cur = m_buffer->cursor();
-            m_lastVisualStart = std::min(m_visualAnchor, cur);
-            m_lastVisualEnd = std::max(m_visualAnchor, cur);
-            m_lastVisualLines = m_mode == Mode::VisualLine;
-            m_hasLastVisual = true;
+            rememberVisual(cur);
             setMode(Mode::Normal);
             m_buffer->setCursor(clampNormal(cur));
         }
@@ -1227,6 +1225,8 @@ void Engine::finishInsert()
         }
         m_buffer->setCursor(end);
     }
+    if (m_blockInsert.active)
+        finishBlockInsert(m_insertStart, m_buffer->cursor());
     m_insertCount = 1;
     if (!m_repeating) {
         m_shared->lastInserted = inserted;
@@ -1255,7 +1255,8 @@ void Engine::finishInsert()
     Position c = m_buffer->cursor();
     if (c.column > 0)
         c = prevChar(c);
-    m_buffer->setCursor(clampNormal(c));
+    m_buffer->setCursor(clampNormal(m_blockInsert.caret.value_or(c)));
+    m_blockInsert = BlockInsert{};
     m_want = m_buffer->cursor().column;
     m_wantEnd = false;
 }
@@ -1265,6 +1266,12 @@ void Engine::put(QChar reg, int count, bool after, bool cursorAfter)
     const Register r = m_shared->get(reg);
     if (r.isEmpty()) {
         setMessage(Message::RegisterEmpty, reg.isNull() ? u"\""_s : QString(reg));
+        return;
+    }
+    if (r.blockwise) {
+        beginChange();
+        putBlock(r, count, after);
+        endChange();
         return;
     }
     const int n = std::max(1, count);
@@ -1431,6 +1438,25 @@ void Engine::recordChange(const Command &cmd, bool insertsText)
     setMark(u'.', m_buffer->cursor());
 }
 
+Position Engine::repeatedSelectionEnd(const Shared::Change &ch, Position cur)
+{
+    const int line = std::min(lastLine(), cur.line + ch.visualLineSpan);
+    if (ch.visualBlock) {
+        // As wide and as high a block from the caret.
+        m_wantEnd = ch.visualColumnSpan < 0;
+        return Position{line,
+                        columnOfVirtual(line, virtualColumn(cur.line, cur.column) + std::max(0, ch.visualColumnSpan))};
+    }
+    if (ch.visualLines)
+        return Position{line, 0};
+    if (ch.visualLineSpan != 0)
+        return clampNormal(Position{line, ch.visualColumnSpan});
+    Position end = cur;
+    for (int k = 0; k < ch.visualColumnSpan; ++k)
+        end = nextChar(end);
+    return end;
+}
+
 void Engine::repeatLastChange(int count)
 {
     const Shared::Change ch = m_shared->lastChange;
@@ -1442,26 +1468,18 @@ void Engine::repeatLastChange(int count)
         // A visual operator again over as much text from the caret.
         const Position cur = m_buffer->cursor();
         const Mode saved = m_mode;
-        m_mode = ch.visualLines ? Mode::VisualLine : Mode::Visual;
+        const Mode mode = ch.visualBlock ? Mode::VisualBlock : ch.visualLines ? Mode::VisualLine : Mode::Visual;
+        m_mode = mode;
         const Parse p = parse(ch.keys, cmd);
         m_mode = saved;
         if (p != Parse::Done)
             return;
         cmd.reg = ch.reg;
         cmd.count = ch.count;
-        Position end;
-        if (ch.visualLines) {
-            end = Position{std::min(lastLine(), cur.line + ch.visualLineSpan), 0};
-        } else if (ch.visualLineSpan == 0) {
-            end = cur;
-            for (int k = 0; k < ch.visualColumnSpan; ++k)
-                end = nextChar(end);
-        } else {
-            end = clampNormal(Position{std::min(lastLine(), cur.line + ch.visualLineSpan), ch.visualColumnSpan});
-        }
+        const Position end = repeatedSelectionEnd(ch, cur);
         m_visualAnchor = cur;
-        m_mode = ch.visualLines ? Mode::VisualLine : Mode::Visual;
-        m_buffer->showSelection(cur, end, ch.visualLines ? SelectionShape::Lines : SelectionShape::Characters);
+        m_mode = mode;
+        m_buffer->showSelection(cur, end, visualShape());
         executeVisual(cmd, true);
         if (ch.insertsText && (m_mode == Mode::Insert || m_mode == Mode::Replace)) {
             const Position at = m_buffer->cursor();
@@ -1724,16 +1742,16 @@ void Engine::execute(const Command &cmd, bool repeating)
             m_failed = true;
     } else if (k == u".") {
         repeatLastChange(cmd.count);
-    } else if (k == u"v" || k == u"V") {
+    } else if (k == u"v" || k == u"V" || k == QChar(ctrl('V')) || k == QChar(ctrl('Q'))) {
         m_visualAnchor = cur;
-        setMode(k == u"v" ? Mode::Visual : Mode::VisualLine);
+        setMode(k == u"v" ? Mode::Visual : k == u"V" ? Mode::VisualLine : Mode::VisualBlock);
         syncWant(cur);
         moveTo(cur, true);
     } else if (k == u"gv") {
         if (!m_hasLastVisual)
             return;
         m_visualAnchor = Position{std::min(m_lastVisualStart.line, lastLine()), m_lastVisualStart.column};
-        setMode(m_lastVisualLines ? Mode::VisualLine : Mode::Visual);
+        setMode(m_lastVisualBlock ? Mode::VisualBlock : m_lastVisualLines ? Mode::VisualLine : Mode::Visual);
         moveTo(Position{std::min(m_lastVisualEnd.line, lastLine()), m_lastVisualEnd.column}, true);
     } else if (k == u"m") {
         setMark(cmd.arg[0], cur);
@@ -1805,7 +1823,7 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
             const int len = lineLength(to.line);
             to.column = m_wantEnd ? len : std::min(m_want, std::max(0, len - 1));
             if (m_wantEnd) {
-                m_buffer->showSelection(m_visualAnchor, to, lines ? SelectionShape::Lines : SelectionShape::Characters);
+                m_buffer->showSelection(m_visualAnchor, to, visualShape());
                 m_wantAt = to;
             } else {
                 moveTo(to, true);
@@ -1818,7 +1836,7 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
             m_want = to.column;
             m_wantEnd = true;
             m_wantAt = to;
-            m_buffer->showSelection(m_visualAnchor, to, lines ? SelectionShape::Lines : SelectionShape::Characters);
+            m_buffer->showSelection(m_visualAnchor, to, visualShape());
             return;
         }
         moveTo(to);
@@ -1852,19 +1870,18 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
         }
         return;
     }
+    if (m_mode == Mode::VisualBlock && executeBlock(cmd))
+        return;
     if (k == u"o" || k == u"O") {
         const Position a = m_visualAnchor;
         m_visualAnchor = cur;
         moveTo(a);
         return;
     }
-    if (k == u"v" || k == u"V") {
-        const Mode want = k == u"v" ? Mode::Visual : Mode::VisualLine;
+    if (k == u"v" || k == u"V" || k == QChar(ctrl('V')) || k == QChar(ctrl('Q'))) {
+        const Mode want = k == u"v" ? Mode::Visual : k == u"V" ? Mode::VisualLine : Mode::VisualBlock;
         if (m_mode == want) {
-            m_lastVisualStart = std::min(m_visualAnchor, cur);
-            m_lastVisualEnd = std::max(m_visualAnchor, cur);
-            m_lastVisualLines = lines;
-            m_hasLastVisual = true;
+            rememberVisual(cur);
             setMode(Mode::Normal);
             m_buffer->setCursor(clampNormal(cur));
         } else {
@@ -1881,6 +1898,7 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
     m_lastVisualStart = a;
     m_lastVisualEnd = b;
     m_lastVisualLines = lines;
+    m_lastVisualBlock = false;
     m_hasLastVisual = true;
     if (k == u":") {
         setMode(Mode::Normal);

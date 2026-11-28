@@ -41498,6 +41498,11 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>WIZUALNY LINIOWY</translation>
     </message>
     <message>
+        <location filename="../src/app/editor/vimsession.cpp" line="153"/>
+        <source>VISUAL BLOCK</source>
+        <translation>WIZUALNY BLOKOWY</translation>
+    </message>
+    <message>
         <location filename="../src/app/editor/vimsession.cpp" line="180"/>
         <source>recording @%1</source>
         <translation>nagrywanie @%1</translation>

@@ -2962,7 +2962,7 @@ in the tab's history, at its start closes the tab when there are others, else go
 |---|---|
 | `i` `a` `I` `A` `o` `O` `gi`, Insert; Esc / Ctrl+[ | insert mode; back to normal mode (the caret steps back) |
 | `R` (Backspace restores) | replace mode |
-| `v` `V`, `o` (other end), `gv` | visual, visual line |
+| `v` `V`, Ctrl+V (Ctrl+Q), `o` (other end; `O` in a block: the other corner on the line), `gv` | visual, visual line, visual block (below) |
 | `h` `j` `k` `l`, arrows, Space, Backspace, Enter, `+` `-` `_` | characters and lines (counts) |
 | `w` `W` `b` `B` `e` `E` `ge` `gE` | words (Polish letters are word characters) |
 | `0` `^` `$` `g_` `|`, Home, End | in the line |
@@ -3085,16 +3085,35 @@ dropped (Ctrl+I from it goes on to the next one, as Vim's, which moves it to the
 with the marks (another page, the page's source mode); going between pages is the app's Back.
 
 **Clashes with the app's keys.** The app's shortcuts keep working in normal mode where Vim has
-nothing on them (Ctrl+K, Ctrl+F, Ctrl+E, Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, Ctrl+A, Tab, Alt+↑ …).
+nothing on them (Ctrl+K, Ctrl+F, Ctrl+E, Ctrl+Z / Ctrl+Y, Ctrl+C, Ctrl+A, Tab, Alt+↑ …).
 Vim's in the command modes (`vim::Engine::ownsControl()`, the one rule `VimSession.ownsShortcut()`
 gives the window's and the editor's shortcuts): Ctrl+R (redo; also over a custom shortcut given
 Ctrl+R — it works in insert mode and elsewhere), Ctrl+D / Ctrl+U, Ctrl+A / Ctrl+X (numbers: the
 editor's select all and cut give way in the command modes, not in insert and replace mode), Ctrl+[
 (Esc), in normal mode Ctrl+O / Ctrl+I (the jump list: the quick switcher's Ctrl+O and italic's
-Ctrl+I give way there, Tab stays the editor's indent), and Ctrl+W, Ctrl+U, Ctrl+H in the command
-line. Esc in normal mode with nothing to cancel does not select the block (`V` does): it goes on to
-the view — focus mode ends. Ctrl+V (block visual mode), Ctrl+F, Ctrl+E, Ctrl+N, Ctrl+P keep the
-app's meaning, not Vim's. Not there: block visual mode — TODO.md has it.
+Ctrl+I give way there, Tab stays the editor's indent), in normal and the visual modes Ctrl+V and
+Ctrl+Q (visual block: the editor's paste gives way there — `p`, `"+p` and insert mode's Ctrl+V
+paste), and Ctrl+W, Ctrl+U, Ctrl+H in the command line. Esc in normal mode with nothing to cancel
+does not select the block (`V` does): it goes on to the view — focus mode ends. Ctrl+F, Ctrl+E,
+Ctrl+N, Ctrl+P keep the app's meaning, not Vim's.
+
+**Visual block.** Ctrl+V (or Ctrl+Q, as in Vim) selects the rectangle between the anchor and the
+caret (`block.cpp`): lines from one to the other, columns counted in characters from the line's
+start — a Polish letter, a decomposed one, an emoji and a tab are one each (Vim counts a tab's
+width). `$` takes every line to its end, `o` the opposite corner, `O` the other corner on the
+line; `v` `V` Ctrl+V switch the shape or end it. Over it, as Vim's (every case checked with Vim
+9.2): `d` `x` Delete `X` take each line's piece (into a register of pieces), `D` to the lines'
+ends, `y` `Y` copy the pieces, `c` `s` (`C`: to the ends) take them and insert on the first line —
+what is typed goes to every line the block had text in, at Esc —, `I` before the block on every
+line reaching into it, `A` after it on every line (short ones padded with blanks; `$A` at each
+end), a count repeating the text (`2Ix`), `r` a character in every place, `~` `u` `U`, `J`, `>`
+`<` the lines, `:` the lines' range; `.` repeats a block's edit over as large a block from the
+caret. A put of pieces (`p` `P` after a block's `y` or `d`) puts them in a column from the caret,
+on the lines below — new ones at the end —, padded with blanks to the block's width before text
+after it. Not yet: `p` over a block and Ctrl+A / Ctrl+X in one (they say "Not supported"), the
+dot repeat of `I` / `A` / `c`. On a page a block over several blocks is drawn as their band, in
+one block and in source mode as the text between its corners — the rectangle itself is not
+drawn yet (TODO.md).
 
 Tests: `tst_vim` (the engine on a TextBuffer: 650+ key sequences with Polish text, counts, undo
 grouping, the dot repeat, registers and the clipboard, the command line, numbers, sentences, H M L,

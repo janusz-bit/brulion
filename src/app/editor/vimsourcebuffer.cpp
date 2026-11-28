@@ -385,7 +385,7 @@ bool VimSourceBuffer::redo()
 
 void VimSourceBuffer::modeChanged(vim::Mode mode)
 {
-    if (mode != vim::Mode::Visual && mode != vim::Mode::VisualLine && m_selectionShown) {
+    if (!vim::isVisual(mode) && m_selectionShown) {
         m_selectionShown = false;
         if (m_edit)
             QMetaObject::invokeMethod(m_edit, "deselect");

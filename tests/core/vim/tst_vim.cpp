@@ -220,6 +220,61 @@ void TestVim::keys_data()
     QTest::newRow("* \"/") << u"|foo bar"_s << u"*\"/P"_s << u"\\<foo\\|>foo bar"_s;
     QTest::newRow("* decomposed letters") << u"|z\u0307uk zu z\u0307uk"_s << u"*"_s << u"z\u0307uk zu |z\u0307uk"_s;
     QTest::newRow("Ctrl+D") << u"|1\n2\n3\n4\n5\n6"_s << u"<C-d>"_s << u"1\n2\n3\n4\n5\n|6"_s;
+    // Visual block mode (Ctrl+V, Ctrl+Q), each row as Vim 9.2 does it.
+    QTest::newRow("Ctrl+V d") << u"|abc\ndef"_s << u"<C-v>jld"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V x") << u"|abc\ndef"_s << u"<C-v>jlx"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V Delete") << u"|abc\ndef"_s << u"<C-v>jl<Del>"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V y P") << u"|abc\ndef"_s << u"<C-v>jly$p"_s << u"abc|ab\ndefde"_s;
+    QTest::newRow("Ctrl+V y P before") << u"|abc\ndef"_s << u"<C-v>jlyP"_s << u"|ababc\ndedef"_s;
+    QTest::newRow("Ctrl+V I") << u"a|bc\ndef"_s << u"<C-v>jIx<Esc>"_s << u"a|xbc\ndxef"_s;
+    QTest::newRow("Ctrl+V A") << u"a|bc\ndef"_s << u"<C-v>jAx<Esc>"_s << u"a|bxc\ndexf"_s;
+    QTest::newRow("Ctrl+V $A") << u"|abc\nde"_s << u"<C-v>j$Ax<Esc>"_s << u"|abcx\ndex"_s;
+    QTest::newRow("Ctrl+V c") << u"|abc\ndef"_s << u"<C-v>jlcxy<Esc>"_s << u"x|yc\nxyf"_s;
+    QTest::newRow("Ctrl+V s") << u"|abc\ndef"_s << u"<C-v>jlsq<Esc>"_s << u"|qc\nqf"_s;
+    QTest::newRow("Ctrl+V r") << u"|abc\ndef"_s << u"<C-v>jlrz"_s << u"|zzc\nzzf"_s;
+    QTest::newRow("Ctrl+V ~") << u"|abc\ndef"_s << u"<C-v>jl~"_s << u"|ABc\nDEf"_s;
+    QTest::newRow("Ctrl+V U") << u"|abc\ndef"_s << u"<C-v>jlU"_s << u"|ABc\nDEf"_s;
+    QTest::newRow("Ctrl+V u") << u"|ABC\nDEF"_s << u"<C-v>jlu"_s << u"|abC\ndeF"_s;
+    QTest::newRow("Ctrl+V o") << u"|abc\ndef"_s << u"<C-v>jlod"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V O") << u"|abc\ndef"_s << u"<C-v>jlOd"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V short line") << u"a|bc\na\nabc"_s << u"<C-v>2jld"_s << u"|a\na\na"_s;
+    QTest::newRow("Ctrl+V $ d") << u"a|bc\nd\nefgh"_s << u"<C-v>2j$d"_s << u"|a\nd\ne"_s;
+    QTest::newRow("Ctrl+V Polish") << u"|żółw\nźdźbło"_s << u"<C-v>jld"_s << u"|łw\nźbło"_s;
+    QTest::newRow("Ctrl+V I short") << u"a|bc\n\nabc"_s << u"<C-v>2jIx<Esc>"_s << u"a|xbc\n\naxbc"_s;
+    QTest::newRow("Ctrl+V A short") << u"ab|c\na"_s << u"<C-v>jAx<Esc>"_s << u"a|bcx\na  x"_s;
+    QTest::newRow("Ctrl+V Esc") << u"|abc\ndef"_s << u"<C-v>jl<Esc>"_s << u"abc\nd|ef"_s;
+    QTest::newRow("Ctrl+V v") << u"|abc\ndef"_s << u"<C-v>jlvd"_s << u"|f"_s;
+    QTest::newRow("v Ctrl+V") << u"|abc\ndef"_s << u"vjl<C-v>d"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V Ctrl+V") << u"|abc\ndef"_s << u"<C-v>jl<C-v>x"_s << u"abc\nd|f"_s;
+    QTest::newRow("Ctrl+V J") << u"|abc\ndef\nghi"_s << u"<C-v>jJ"_s << u"abc| def\nghi"_s;
+    QTest::newRow("Ctrl+V gv") << u"|abc\ndef"_s << u"<C-v>jl<Esc>gggvd"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V d .") << u"|abcd\nefgh\nijkl\nmnop"_s << u"<C-v>jld2j."_s << u"cd\ngh\n|kl\nop"_s;
+    QTest::newRow("Ctrl+V y register") << u"|ab\ncd"_s << u"<C-v>jy$p"_s << u"ab|a\ncdc"_s;
+    QTest::newRow("Ctrl+V up") << u"abc\nd|ef"_s << u"<C-v>khd"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V I count") << u"|ab\ncd"_s << u"<C-v>j2Ix<Esc>"_s << u"|xxab\nxxcd"_s;
+    QTest::newRow("Ctrl+V c Polish") << u"|żółw\nźdźbło"_s << u"<C-v>jlcą<Esc>"_s << u"|ąłw\nąźbło"_s;
+    QTest::newRow("Ctrl+V o Esc") << u"|abc\ndef"_s << u"<C-v>jlo<Esc>"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V a short corner") << u"ab|c\na"_s << u"<C-v>jd"_s << u"|a\na"_s;
+    QTest::newRow("Ctrl+V a short line between") << u"ab|c\na\nabc"_s << u"<C-v>2jd"_s << u"a|b\na\nab"_s;
+    QTest::newRow("Ctrl+V past a short line") << u"ab|c\na\nabcd"_s << u"<C-v>jjld"_s << u"a|b\na\nab"_s;
+    QTest::newRow("Ctrl+V $ y p") << u"|ab\ncde"_s << u"<C-v>j$yGo<Esc>p"_s << u"ab\ncde\n|ab\ncde"_s;
+    QTest::newRow("Ctrl+V : s") << u"|abc\ndef"_s << u"<C-v>j:s/./X/<CR>"_s << u"Xbc\n|Xef"_s;
+    QTest::newRow("Ctrl+V C") << u"a|bc\ndef"_s << u"<C-v>jCx<Esc>"_s << u"a|x\ndx"_s;
+    QTest::newRow("Ctrl+V D") << u"a|bc\ndef"_s << u"<C-v>jD"_s << u"|a\nd"_s;
+    QTest::newRow("Ctrl+V X") << u"a|bc\ndef"_s << u"<C-v>jX"_s << u"a|c\ndf"_s;
+    QTest::newRow("Ctrl+V Y") << u"a|bc\ndef"_s << u"<C-v>jYGp"_s << u"abc\nd|bef\n e"_s;
+    QTest::newRow("Ctrl+Q") << u"|abc\ndef"_s << u"<C-q>jld"_s << u"|c\nf"_s;
+    QTest::newRow("Ctrl+V O Esc") << u"|abc\ndef"_s << u"<C-v>jlO<Esc>"_s << u"abc\n|def"_s;
+    QTest::newRow("Ctrl+V d . from a column")
+            << u"|abcd\nefgh\nijkl\nmnop"_s << u"l<C-v>jld2j."_s << u"ad\neh\ni|l\nmp"_s;
+    QTest::newRow("Ctrl+V one column d .") << u"|abc\ndef\nghi"_s << u"<C-v>jdj."_s << u"bc\n|f\nhi"_s;
+    QTest::newRow("Ctrl+V r u") << u"|abc\ndef"_s << u"<C-v>jlrzu"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V ~ u") << u"|abc\ndef"_s << u"<C-v>jl~u"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V 2jJ") << u"|a\nb\nc\nd"_s << u"<C-v>2jJ"_s << u"a b| c\nd"_s;
+    QTest::newRow("Ctrl+V I a line break") << u"|ab\ncd"_s << u"<C-v>jIx<CR>y<Esc>"_s << u"x\n|yab\ncd"_s;
+    QTest::newRow("Ctrl+V y p u") << u"|ab\ncd"_s << u"<C-v>jy$pu"_s << u"a|b\ncd"_s;
+    QTest::newRow("Ctrl+V >") << u"|abc\ndef\nghi"_s << u"<C-v>j>"_s << u"|\tabc\n\tdef\nghi"_s;
+    QTest::newRow("Ctrl+V p is not there") << u"|ab\ncd"_s << u"yl<C-v>jp<Esc>"_s << u"ab\n|cd"_s;
     // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).
     QTest::newRow("Ctrl+O after G") << u"a|b\nc\nd"_s << u"G<C-o>"_s << u"a|b\nc\nd"_s;
     QTest::newRow("Ctrl+O Ctrl+I") << u"|a\nb\nc"_s << u"G<C-o><C-i>"_s << u"a\nb\n|c"_s;
@@ -1155,6 +1210,7 @@ void TestVim::keysLeftToTheEditor()
     QVERIFY(!f.engine.feed(Key::special(Qt::Key_R, Qt::ControlModifier)));
     QVERIFY(!f.engine.feed(Key{Qt::Key_A, Qt::ControlModifier, u"\x01"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_X, Qt::ControlModifier, u"\x18"_s}));
+    QVERIFY(!f.engine.feed(Key{Qt::Key_V, Qt::ControlModifier, u"\x16"_s})); // (insert mode's paste)
     QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_I, Qt::ControlModifier, u"\t"_s}));
     QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
@@ -1162,6 +1218,10 @@ void TestVim::keysLeftToTheEditor()
     // Visual mode: Ctrl+O / Ctrl+I are the editor's (no jumps there).
     QVERIFY(f.engine.feed(Key::fromText(u"v"_s)));
     QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s}));
+    QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
+    // Replace mode: Ctrl+V is the editor's paste.
+    QVERIFY(f.engine.feed(Key::fromText(u"R"_s)));
+    QVERIFY(!f.engine.feed(Key{Qt::Key_V, Qt::ControlModifier, u"\x16"_s}));
     QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));
     // Replace mode: Ctrl+A and Ctrl+X are the editor's too (select all, cut).
     QVERIFY(f.engine.feed(Key::fromText(u"R"_s)));
@@ -1248,6 +1308,9 @@ void TestVim::readOnlyBuffer()
     f.run(u"o"_s);
     QCOMPARE(f.engine.mode(), Mode::Normal);
     QCOMPARE(f.engine.message(), Message::ReadOnly);
+    f.run(u"<C-v>kld"_s); // a block's delete
+    QCOMPARE(f.engine.message(), Message::ReadOnly);
+    QCOMPARE(f.buffer.text(), u"abc\ndef"_s);
 }
 
 void TestVim::boundaries_data()

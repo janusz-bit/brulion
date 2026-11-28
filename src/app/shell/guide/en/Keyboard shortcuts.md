@@ -151,7 +151,7 @@ Used to Vim? Turn on *Settings → Editor → Vim keys* (the same switch is at t
 | `h` `j` `k` `l`, `w` `b` `e`, `0` `^` `$`, `gg` `G`, `{` `}`, `%` | moving (with a count: `3j`, `2w`) |
 | `f` `t` `F` `T` + a letter, `;` `,` | to a character in the line |
 | `i` `a` `I` `A` `o` `O`, `R`, Esc | insert mode, replace mode, back to normal mode |
-| `v` `V`, `o` | visual mode (characters, lines), its other end |
+| `v` `V`, Ctrl+V, `o` | visual mode (characters, lines, a block), its other end |
 | `d` `c` `y` `>` `<` + a motion (`dw`, `cw`, `y$`, `>j`) | delete, change, copy, indent |
 | `iw` `aw` `ip` `i"` `i(` `i[` `i{` … | text objects (`ciw`, `da(`, `yip`) |
 | `dd` `cc` `yy` `>>` `<<` | whole lines (blocks) |
@@ -171,7 +171,7 @@ Used to Vim? Turn on *Settings → Editor → Vim keys* (the same switch is at t
 
 Polish letters: a command is the character its key types. On the Polish programmer's keyboard everything is where Vim has it, and ą, ę, ż… are only what commands look for: `fą` jumps to the next “ą”, `rż` turns the letter into “ż”.
 
-Where Vim and Brulion meet: Ctrl+R is redo and Ctrl+A / Ctrl+X change numbers (select all and cut work in insert mode); Esc in normal mode does not select the block (`V` does) — it leaves focus mode; in normal mode Ctrl+O and Ctrl+I go back and forward over the places you jumped from (`G`, a search, a mark) — Ctrl+O jumps to a page in insert mode; Ctrl+V, Ctrl+F, Ctrl+E, Tab and the app's other shortcuts keep working as they do without Vim. Not there yet: the block selection of Ctrl+V.
+Where Vim and Brulion meet: Ctrl+R is redo and Ctrl+A / Ctrl+X change numbers (select all and cut work in insert mode); Esc in normal mode does not select the block (`V` does) — it leaves focus mode; in normal mode Ctrl+O and Ctrl+I go back and forward over the places you jumped from (`G`, a search, a mark) — Ctrl+O jumps to a page in insert mode; Ctrl+V in normal mode selects a block (columns over several lines: `d`, `c`, `I` and `A` work on every line of it) — paste with `p`, `"+p` or Ctrl+V in insert mode; Ctrl+F, Ctrl+E, Tab and the app's other shortcuts keep working as they do without Vim.
 
 ## Drawings
 In the drawing editor (when you aren't typing text). More: [[Drawings|Drawings]].

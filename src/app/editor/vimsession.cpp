@@ -136,6 +136,7 @@ QString VimSession::mode() const
     case vim::Mode::Replace: return u"replace"_s;
     case vim::Mode::Visual: return u"visual"_s;
     case vim::Mode::VisualLine: return u"visualLine"_s;
+    case vim::Mode::VisualBlock: return u"visualBlock"_s;
     }
     return {};
 }
@@ -150,6 +151,7 @@ QString VimSession::modeLabel() const
     case vim::Mode::Replace: return tr("REPLACE");
     case vim::Mode::Visual: return tr("VISUAL");
     case vim::Mode::VisualLine: return tr("VISUAL LINE");
+    case vim::Mode::VisualBlock: return tr("VISUAL BLOCK");
     }
     return {};
 }
@@ -340,9 +342,7 @@ bool VimSession::ownsBlockSelection() const
     if (!m_enabled || m_engine->buffer() != &m_page)
         return false;
     // The caret on a table selects it; a visual selection over blocks is a band of Vim's own.
-    return m_page.ownsBlockSelection()
-           || (m_page.showsBlocks()
-               && (m_engine->mode() == vim::Mode::Visual || m_engine->mode() == vim::Mode::VisualLine));
+    return m_page.ownsBlockSelection() || (m_page.showsBlocks() && vim::isVisual(m_engine->mode()));
 }
 
 void VimSession::adoptBlockSelection()

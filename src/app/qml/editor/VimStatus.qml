@@ -44,7 +44,7 @@ Rectangle {
             height: modeText.implicitHeight + 2
             radius: 3
             color: bar.mode === "insert" ? Theme.accentSolid
-                 : bar.mode === "visual" || bar.mode === "visualLine" ? Theme.warningBg
+                 : bar.mode === "visual" || bar.mode === "visualLine" || bar.mode === "visualBlock" ? Theme.warningBg
                  : bar.mode === "replace" ? Theme.dangerBg : Theme.bgSunken
             BText {
                 id: modeText
@@ -54,7 +54,7 @@ Rectangle {
                 font.pixelSize: Theme.textXs
                 font.bold: true
                 color: bar.mode === "insert" ? Theme.fgOnAccent
-                     : bar.mode === "visual" || bar.mode === "visualLine" ? Theme.warningText
+                     : bar.mode === "visual" || bar.mode === "visualLine" || bar.mode === "visualBlock" ? Theme.warningText
                      : bar.mode === "replace" ? Theme.dangerText : Theme.fgMuted
             }
         }

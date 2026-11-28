@@ -91,6 +91,7 @@ private Q_SLOTS:
     void globalOverBlocks();
     void jumpListOverBlocks();
     void shortcutsVimOwns();
+    void visualBlockOverBlocks();
     void viewLinesOverBlocks();
     void sourceModeMore();
     void normalModeKeyCost();
@@ -696,6 +697,25 @@ void TestEditorVim::jumpListOverBlocks()
     QCOMPARE(e.caret(), u"1:0"_s);
 }
 
+void TestEditorVim::visualBlockOverBlocks()
+{
+    Editor e(u"- abc\n- def\n- g\n"_s);
+    e.at(0, 0);
+    e.run(u"<C-v>j"_s);
+    QCOMPARE(e.vim.mode(), u"visualBlock"_s);
+    QCOMPARE(e.vim.modeLabel(), u"VISUAL BLOCK"_s);
+    e.run(u"ld"_s);
+    QCOMPARE(e.text(), u"- c\n- f\n- g\n"_s);
+    e.run(u"u"_s); // one step
+    QCOMPARE(e.text(), u"- abc\n- def\n- g\n"_s);
+    // I on every block reaching into it (the short third one is left), as one step.
+    e.at(0, 1);
+    e.run(u"<C-v>jjIX<Esc>"_s);
+    QCOMPARE(e.text(), u"- aXbc\n- dXef\n- g\n"_s);
+    e.run(u"u"_s);
+    QCOMPARE(e.text(), u"- abc\n- def\n- g\n"_s);
+}
+
 void TestEditorVim::shortcutsVimOwns()
 {
     Editor e(u"- ala\n- kot\n"_s);
@@ -705,6 +725,8 @@ void TestEditorVim::shortcutsVimOwns()
     QVERIFY(e.vim.ownsShortcut(Qt::Key_I, ctrl));
     QVERIFY(e.vim.ownsShortcut(Qt::Key_R, ctrl)); // redo
     QVERIFY(e.vim.ownsShortcut(Qt::Key_BracketLeft, ctrl));
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_V, ctrl)); // visual block (the editor's paste gives way)
+    QVERIFY(e.vim.ownsShortcut(Qt::Key_Q, ctrl));
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_K, ctrl)); // the palette's
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, ctrl | int(Qt::ShiftModifier)));
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_O, 0));
@@ -719,6 +741,7 @@ void TestEditorVim::shortcutsVimOwns()
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_A, ctrl)); // the editor's select all
     e.run(u"<Esc>i"_s);
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_R, ctrl)); // insert mode: none
+    QVERIFY(!e.vim.ownsShortcut(Qt::Key_V, ctrl)); // (paste)
     e.run(u"<Esc>"_s);
     e.vim.setEnabled(false);
     QVERIFY(!e.vim.ownsShortcut(Qt::Key_R, ctrl));

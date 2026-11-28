@@ -54,11 +54,18 @@ struct Position {
 
 enum class Mode {
     Normal,
-    Insert,     ///< the editor takes typing (the engine only watches for Esc)
-    Replace,    ///< R: typed characters replace the text (the engine types them)
-    Visual,     ///< v: characters from the anchor to the caret (both included)
-    VisualLine, ///< V: whole lines
+    Insert,      ///< the editor takes typing (the engine only watches for Esc)
+    Replace,     ///< R: typed characters replace the text (the engine types them)
+    Visual,      ///< v: characters from the anchor to the caret (both included)
+    VisualLine,  ///< V: whole lines
+    VisualBlock, ///< Ctrl+V (Ctrl+Q): the rectangle of the anchor's and the caret's columns
 };
+
+/// Whether `m` is one of the visual modes.
+constexpr bool isVisual(Mode m)
+{
+    return m == Mode::Visual || m == Mode::VisualLine || m == Mode::VisualBlock;
+}
 
 /// z commands on folds (the block editor's folded blocks).
 enum class FoldAction { Toggle, Open, Close, OpenAll, CloseAll };
@@ -66,7 +73,8 @@ enum class FoldAction { Toggle, Open, Close, OpenAll, CloseAll };
 enum class ScrollTo { Top, Center, Bottom };
 
 /// The shape of a selection shown by the buffer.
-enum class SelectionShape { None, Characters, Lines };
+/// Block: the rectangle between the two corners, in characters from the lines' start.
+enum class SelectionShape { None, Characters, Lines, Block };
 
 /// A register's content (Vim's `:registers`).
 struct Register {
@@ -76,6 +84,7 @@ struct Register {
     /// the indentation relative to the first one) — what a put into a block editor inserts as
     /// blocks; empty otherwise.
     QString blocks;
+    bool blockwise = false; ///< a visual block's pieces (one a line): a put puts them in a column
     bool isEmpty() const { return text.isEmpty() && !linewise; }
     friend bool operator==(const Register &, const Register &) = default;
 };
@@ -265,6 +274,7 @@ public:
         // A visual operator: the size of the selection it worked on.
         bool visual = false;
         bool visualLines = false;
+        bool visualBlock = false; ///< visualColumnSpan: the block's width - 1 (-1: to the lines' end)
         int visualLineSpan = 0;   ///< lines - 1
         int visualColumnSpan = 0; ///< on one line: characters - 1; else the last line's end column
     };
@@ -398,6 +408,53 @@ private:
     void changeCase(const Range &range, const QString &op);
     void put(QChar reg, int count, bool after, bool cursorAfter);
     void join(int count, bool spaces);
+
+    // Visual block mode (block.cpp).
+    struct Block {
+        int top = 0, bottom = 0; ///< lines
+        int left = 0, right = 0; ///< virtual columns: characters from the line's start, included
+        bool toEnd = false;      ///< $: every line to its end
+    };
+    struct BlockInsert {
+        bool active = false;
+        QList<int> lines;              ///< the lines the text typed on the block's first line goes to
+        int column = 0;                ///< at this virtual column
+        bool append = false;           ///< A: short lines padded with blanks (else they are skipped)
+        bool toEnd = false;            ///< $A: at each line's end
+        std::optional<Position> caret; ///< where Esc leaves the caret (I, A: the block's start)
+    };
+    Block currentBlock() const;
+    int virtualColumn(int line, int column) const;
+    int columnOfVirtual(int line, int virtualColumn) const;
+    /// [from, to) of `line` in `block` (both the line's end when the line is shorter).
+    std::pair<int, int> blockPiece(const Block &block, int line) const;
+    /// A command of visual block mode; false: not one of its own (visual mode's code goes on).
+    bool executeBlock(const Command &cmd);
+    void blockOtherCorner();
+    void recordBlockChange(const Command &cmd, const Block &block, const QString &keys);
+    // The commands over a block (`keys`: d, y, c, I, r, ~, J, >…): true when the caret then goes
+    // to the block's start and `.` repeats them.
+    bool blockRemove(const Block &block, const Command &cmd, const QString &keys);
+    bool blockYank(const Block &block, const Command &cmd, const QString &keys);
+    bool blockInsert(const Block &block, const Command &cmd, const QString &keys);
+    bool blockReplace(const Block &block, const Command &cmd, const QString &keys);
+    bool blockCase(const Block &block, const Command &cmd, const QString &keys);
+    bool blockJoin(const Block &block, const Command &cmd, const QString &keys);
+    bool blockShift(const Block &block, const Command &cmd, const QString &keys);
+    /// `edit` (line, from, to) on each line's piece, from the last line up, as one change.
+    void editPieces(const Block &block, const std::function<void(int, int, int)> &edit);
+    void deleteBlock(const Block &block, QChar reg, bool yankOnly);
+    void insertIntoBlock(const Block &block, const QString &how, int count);
+    QList<int> blockInsertLines(const Block &block, bool append, bool change) const;
+    /// Where I / A / c start typing on the block's first line (A past its end: blanks up to there).
+    Position blockInsertStart(const Block &block, bool append, int column);
+    void finishBlockInsert(Position start, Position end);
+    void putBlock(const Register &reg, int count, bool after);
+    SelectionShape visualShape() const;
+    /// The far end of a visual change's selection repeated by `.` from `cur`: as large as it was.
+    Position repeatedSelectionEnd(const Shared::Change &ch, Position cur);
+    /// '< '> and gv's mode: the selection being left.
+    void rememberVisual(Position cursor);
     void replaceChars(int count, const QString &with);
     void toggleCase(int count);
     void enterInsert(Position at, const QString &how);
@@ -474,6 +531,7 @@ private:
     Position m_visualAnchor;
     Position m_lastVisualStart, m_lastVisualEnd; ///< '< '>
     bool m_lastVisualLines = false;
+    bool m_lastVisualBlock = false;
     bool m_hasLastVisual = false;
     // The insert in progress.
     Position m_insertStart;
@@ -491,6 +549,7 @@ private:
     bool m_failed = false; ///< the last key's command failed (a motion that did not move…)
     bool m_inGlobal = false;
     QStringList m_replaced;        ///< replace mode: the characters typed over (Backspace)
+    BlockInsert m_blockInsert;
     Shared::Change m_visualChange; ///< a visual c: its change, recorded at Esc
     bool m_visualChangePending = false;
     // The command line.

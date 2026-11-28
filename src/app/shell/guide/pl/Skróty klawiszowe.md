@@ -151,7 +151,7 @@ Znasz Vima? Włącz *Ustawienia → Edytor → Klawisze Vima* (ten sam przełąc
 | `h` `j` `k` `l`, `w` `b` `e`, `0` `^` `$`, `gg` `G`, `{` `}`, `%` | ruch (z liczbą: `3j`, `2w`) |
 | `f` `t` `F` `T` + litera, `;` `,` | do znaku w wierszu |
 | `i` `a` `I` `A` `o` `O`, `R`, Esc | tryb wstawiania, tryb zastępowania, powrót do trybu normalnego |
-| `v` `V`, `o` | tryb wizualny (znaki, wiersze), jego drugi koniec |
+| `v` `V`, Ctrl+V, `o` | tryb wizualny (znaki, wiersze, blok), jego drugi koniec |
 | `d` `c` `y` `>` `<` + ruch (`dw`, `cw`, `y$`, `>j`) | usuń, zmień, kopiuj, wetnij |
 | `iw` `aw` `ip` `i"` `i(` `i[` `i{` … | obiekty tekstu (`ciw`, `da(`, `yip`) |
 | `dd` `cc` `yy` `>>` `<<` | całe wiersze (bloki) |
@@ -171,7 +171,7 @@ Znasz Vima? Włącz *Ustawienia → Edytor → Klawisze Vima* (ten sam przełąc
 
 Polskie litery: polecenie to znak, który daje klawisz. Na polskiej klawiaturze programisty wszystko jest tam, gdzie ma to Vim, a ą, ę, ż… są tylko tym, czego polecenia szukają: `fą` skacze do następnego „ą”, `rż` zamienia literę na „ż”.
 
-Gdzie Vim spotyka się z Brulionem: Ctrl+R to ponów, a Ctrl+A / Ctrl+X zmieniają liczby (zaznacz wszystko i wytnij działają w trybie wstawiania); Esc w trybie normalnym nie zaznacza bloku (robi to `V`) — wychodzi z trybu skupienia; w trybie normalnym Ctrl+O i Ctrl+I cofają się i idą naprzód po miejscach, z których zaczynały się skoki (`G`, wyszukiwanie, znacznik) — w trybie wstawiania Ctrl+O przechodzi do strony; Ctrl+V, Ctrl+F, Ctrl+E, Tab i pozostałe skróty aplikacji działają tak jak bez Vima. Jeszcze go nie ma: zaznaczenia blokowego Ctrl+V.
+Gdzie Vim spotyka się z Brulionem: Ctrl+R to ponów, a Ctrl+A / Ctrl+X zmieniają liczby (zaznacz wszystko i wytnij działają w trybie wstawiania); Esc w trybie normalnym nie zaznacza bloku (robi to `V`) — wychodzi z trybu skupienia; w trybie normalnym Ctrl+O i Ctrl+I cofają się i idą naprzód po miejscach, z których zaczynały się skoki (`G`, wyszukiwanie, znacznik) — w trybie wstawiania Ctrl+O przechodzi do strony; Ctrl+V w trybie normalnym zaznacza blok (kolumny w kilku wierszach: `d`, `c`, `I` i `A` działają na każdym jego wierszu) — wklejasz wtedy przez `p`, `"+p` albo Ctrl+V w trybie wstawiania; Ctrl+F, Ctrl+E, Tab i pozostałe skróty aplikacji działają tak jak bez Vima.
 
 ## Rysunki
 W edytorze rysunku (gdy nie piszesz tekstu). Więcej: [[Rysunki|Rysunki]].

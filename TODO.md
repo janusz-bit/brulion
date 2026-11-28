@@ -236,11 +236,13 @@ done in the repository simply disappears from the list.
     the phone (the slices were measured on a computer's Debug build only);
   * the rendered blocks underline no word inside a Markdown link's text (the traced rendering keeps
     a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
-* **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — block visual mode (Ctrl+V:
-  the app's paste today), of the patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over
-  line breaks (`\n`), of `:s`'s replacement `~` and `\u` `\U` `\l` `\L` `\e` `\E`; the macros,
-  Ctrl+A / Ctrl+X, sentences (`is` / `as` growing a selection too), H M L, the patterns, the jump
-  list and `:g` / `:normal` are tested on the
+* **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — visual block drawn as a
+  rectangle (a band of blocks on a page, the text between its corners in source mode today), `p`
+  over a block, Ctrl+A / Ctrl+X in one, the dot repeat of a block's `I` / `A` / `c`; of the
+  patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over line breaks (`\n`), of `:s`'s
+  replacement `~` and `\u` `\U` `\l` `\L` `\e` `\E`; the macros, Ctrl+A / Ctrl+X, sentences (`is` /
+  `as` growing a selection too), H M L, the patterns, the jump list, visual block and `:g` /
+  `:normal` are tested on the
   engine, over blocks and over source text only — checked with a hardware keyboard on an Android
   phone and in the browser build (offscreen and the shell self-test only so far; H M L read the
   view of BlockEditor and SourceEditor, which only a real window shows).
