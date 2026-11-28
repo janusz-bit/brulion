@@ -16,9 +16,12 @@
 #include "text/textlayout.h"
 #include "text/textsystem.h"
 
+#include <algorithm>
+
 namespace brulion::editor::atr {
 
 namespace at = brulion::atrament;
+using namespace Qt::StringLiterals;
 
 namespace {
 
@@ -40,6 +43,22 @@ std::shared_ptr<const at::TextLayout> labelLayout(at::App &app, std::u16string_v
     return app.textSystem().layout(label, std::span<const at::FontRun>(&run, 1), at::ParagraphStyle{});
 }
 
+// The chip a caret at `offset` is strictly inside (none: null).
+const LineChip *chipAround(const std::vector<LineChip> &chips, int offset)
+{
+    const auto it = std::find_if(chips.begin(), chips.end(),
+                                 [offset](const LineChip &c) { return offset > c.from && offset < c.to; });
+    return it != chips.end() ? &*it : nullptr;
+}
+
+// The selection `sel` snapped out of `chip`: a caret to the chip's end (where it is drawn); a
+// selection's moving end over the whole chip, away from its anchor (InlineEditor.chipSnap()).
+at::InputHandler::Selection snapped(at::InputHandler::Selection sel, const LineChip &chip)
+{
+    const int focus = sel.anchor <= sel.focus ? chip.to : chip.from;
+    return {sel.anchor == sel.focus ? focus : sel.anchor, focus};
+}
+
 } // namespace
 
 void PageView::setReminderChips(bool on, at::Context<PageView> &cx)
@@ -48,12 +67,40 @@ void PageView::setReminderChips(bool on, at::Context<PageView> &cx)
         return;
     m_reminderChips = on;
     applyEditStyler(cx);
+    applyCellStyler(cx);
     cx.notify();
 }
 
-void PageView::appendEditChips(const std::vector<LineChip> &chips, std::vector<at::TextSpan> &spans)
+EditStyler::Extras PageView::chipExtras() const
 {
-    m_editChips = chips;
+    EditStyler::Extras extras;
+    extras.chips = m_reminderChips;
+    if (m_controller) {
+        extras.chipLocale = m_controller->locale() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+        extras.chipToday = m_model ? m_model->today() : QDate();
+    }
+    return extras;
+}
+
+std::vector<at::TextSpan> PageView::highlighted(std::u16string_view text, MarkdownMode mode, bool luau,
+                                                EditStyler::Extras *extras) const
+{
+    if (m_styles)
+        return m_styles->spans(text, mode, luau, extras);
+    std::vector<at::TextSpan> spans;
+    if (m_editStyler && mode != MarkdownMode::Code)
+        spans = m_editStyler(text);
+    if (extras) {
+        // The lines' prose and chips by the same rules, without a palette's colours.
+        static const EditStyler plain(QVariantMap{}, std::u16string());
+        (void)plain.spans(text, mode, luau, extras);
+    }
+    return spans;
+}
+
+void PageView::appendEditChips(ChipField field, const std::vector<LineChip> &chips, std::vector<at::TextSpan> &spans)
+{
+    chipsOf(field).chips = chips;
     if (chips.empty() || !m_app)
         return;
     at::App *app = m_app;
@@ -85,22 +132,33 @@ void PageView::appendEditChips(const std::vector<LineChip> &chips, std::vector<a
         };
         const int from = chip.from;
         const int to = chip.to;
-        object.onClick = [app, self, from, to](const at::ClickEvent &click, at::Rect, at::Window &) {
+        object.onClick = [app, self, field, from, to](const at::ClickEvent &click, at::Rect, at::Window &) {
             const bool menu = click.up.button == at::MouseButton::Right;
             const at::Point where = click.up.position;
             app->updateEntity<PageView>(
-                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(from, to, menu, where, c); });
+                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(field, from, to, menu, where, c); });
         };
-        object.onLongPress = [app, self, from, to](at::Point where, at::Rect, at::Window &) {
+        object.onLongPress = [app, self, field, from, to](at::Point where, at::Rect, at::Window &) {
             app->updateEntity<PageView>(
-                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(from, to, true, where, c); });
+                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(field, from, to, true, where, c); });
         };
         spans.push_back(at::TextSpan{at::Range{from, to}, {}, std::move(object)});
     }
 }
 
-void PageView::chipActivated(int from, int to, bool menu, at::Point where, at::Context<PageView> &cx)
+void PageView::chipActivated(ChipField field, int from, int to, bool menu, at::Point where, at::Context<PageView> &cx)
 {
+    if (field == ChipField::Cell) {
+        // The cell left first (its text is the page's cell: the dialog or the menu rewrites the
+        // token there), then asked as the cell's rendered chip asks.
+        const TableCell cell = editedCell();
+        const auto &ask = menu ? onCellLinkMenu : onCellLink;
+        if (!ask)
+            return;
+        stopEditingCell(cx);
+        ask(cell.row, cell.tableRow, cell.column, u"date:%1-%2"_s.arg(from).arg(to), where);
+        return;
+    }
     const int row = editedRow();
     if (row < 0 || !onReminderChip)
         return;
@@ -110,40 +168,44 @@ void PageView::chipActivated(int from, int to, bool menu, at::Point where, at::C
     onReminderChip(row, from, to, menu, where);
 }
 
-bool PageView::snapCaretOutOfChips(at::Context<PageView> &cx)
+std::optional<at::Rect> PageView::cellChipBounds(int index) const
 {
-    if (!m_input || !m_reminderChips || m_inputCode)
+    if (!m_cellInput || !m_app || index < 0 || std::size_t(index) >= m_cellChips.chips.size())
+        return std::nullopt;
+    const at::TextInput &field = m_cellInput->read(*m_app);
+    const at::TextLayout *layout = field.layout();
+    if (!layout)
+        return std::nullopt;
+    const int from = m_cellChips.chips[std::size_t(index)].from;
+    const auto boxes = layout->inlineBoxes();
+    const auto it = std::find_if(boxes.begin(), boxes.end(), [from](const at::PlacedInlineBox &b) { return b.start == from; });
+    return it != boxes.end() ? std::optional(it->bounds.translated(field.bounds().value_or(at::Rect{}).origin)) : std::nullopt;
+}
+
+void PageView::findChips(FieldChips &found, std::u16string_view text) const
+{
+    EditStyler::Extras extras = chipExtras();
+    static const EditStyler plain(QVariantMap{}, std::u16string());
+    (void)plain.spans(text, MarkdownMode::Inline, false, &extras);
+    found.chips = std::move(extras.chipsFound);
+    found.text.assign(text);
+}
+
+bool PageView::snapCaretOutOfChips(ChipField field, at::Context<PageView> &cx)
+{
+    const std::optional<at::Entity<at::TextInput>> &entity = field == ChipField::Cell ? m_cellInput : m_input;
+    FieldChips &found = chipsOf(field);
+    if (!entity || !found.on || entity->read(cx.app()).markedRange())
         return false;
-    const at::TextInput &input = m_input->read(cx.app());
-    if (input.markedRange())
+    const at::TextInput &input = entity->read(cx.app());
+    if (input.text() != found.text)
+        findChips(found, input.text()); // (it came from the controller, or was typed)
+    const LineChip *chip = chipAround(found.chips, input.selection().focus);
+    if (!chip)
         return false;
-    if (input.text() != m_editChipsText) {
-        // The text has not been styled yet (it came from the controller, or was typed): its chips
-        // by the same rules now.
-        EditStyler::Extras extras;
-        extras.chips = true;
-        if (m_controller) {
-            extras.chipLocale = m_controller->locale() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
-            extras.chipToday = m_model ? m_model->today() : QDate();
-        }
-        static const EditStyler plain(QVariantMap{}, std::u16string());
-        (void)plain.spans(input.text(), MarkdownMode::Inline, false, &extras);
-        m_editChips = std::move(extras.chipsFound);
-        m_editChipsText = input.text();
-    }
-    const at::InputHandler::Selection sel = input.selection();
-    for (const LineChip &chip : m_editChips) {
-        if (sel.focus <= chip.from || sel.focus >= chip.to)
-            continue;
-        // A caret to the chip's end (where it is drawn); a selection's moving end over the whole
-        // chip, away from its anchor (InlineEditor.chipSnap()).
-        const bool caret = sel.anchor == sel.focus;
-        const int focus = caret || sel.anchor < sel.focus ? chip.to : chip.from;
-        const int anchor = caret ? focus : sel.anchor;
-        m_input->update(cx.app(), [&](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(anchor, focus, c); });
-        return true;
-    }
-    return false;
+    const at::InputHandler::Selection to = snapped(input.selection(), *chip);
+    entity->update(cx.app(), [&to](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(to.anchor, to.focus, c); });
+    return true;
 }
 
 } // namespace brulion::editor::atr

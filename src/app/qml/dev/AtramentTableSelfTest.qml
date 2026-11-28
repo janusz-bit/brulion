@@ -21,7 +21,8 @@ import Brulion
 // between cells, Shift+arrows and Shift+click selecting a rectangle, Ctrl+C / Ctrl+X / Delete /
 // Ctrl+V on it, "Copy cells as Markdown", a typed character editing the cell, Esc; on a phone the
 // toolbar's next cell, undo and "hide keyboard"; each change one undo step, the page's text back
-// byte for byte. (TableSelfTest's chart part is the chart's, drawn by Atrament too: not here.)
+// byte for byte; a reminder in the edited cell a chip whose click opens the reminder's dialog and
+// right-click the token's menu (desktop). (TableSelfTest's chart part is the chart's, drawn by Atrament too: not here.)
 // Steps run on the playground's step runner (EditorPlayground.runSteps).
 QtObject {
     id: test
@@ -244,6 +245,7 @@ QtObject {
         stepsPart8()
         stepsPart9()
         stepsTouch()
+        stepsChips()
     }
     function stepsPart1(): void {
         if (test.window.at()) {
@@ -601,6 +603,65 @@ QtObject {
         if (test.window.at()) test.keyClick(Qt.Key_Escape, Qt.NoModifier)
         if (test.window.at()) test.window.waitStep(test.editingNone(), "closed")
         if (test.window.at()) check(test.window.pageText() === test.before, "the page is as it was")
+    }
+    /// A reminder in the edited cell's field (desktop): a chip, whose click leaves the cell and opens
+    /// the reminder's dialog on the token, whose right-click opens the token's menu; the page
+    /// unchanged by either.
+    readonly property string reminder: "⏰ 2026-11-28 18:00"
+    /// The playground's reminder dialog (a typed property: compiled lookups).
+    final property BReminderDialog dialog: null
+    function dialogOpen(): bool {
+        test.dialog = test.window.reminderBox()
+        return test.dialog !== null && test.dialog.opened
+    }
+    /// The token's menu (BlockEditor.dateMenu), typed the same way.
+    final property BMenu tokenMenu: null
+    function tokenMenuOpen(): bool {
+        test.tokenMenu = test.editor.dateMenu
+        return test.tokenMenu !== null && test.tokenMenu.opened
+    }
+    function chipX(): real {
+        const t = test.table()
+        return t ? QmlCall.number(QmlCall.call1(t, "chipCenterX", 0)) : -1
+    }
+    function chipY(): real {
+        const t = test.table()
+        return t ? QmlCall.number(QmlCall.call1(t, "chipCenterY", 0)) : -1
+    }
+    function clickChip(button: int): void {
+        const b = button
+        const x = test.chipX()
+        const y = test.chipY()
+        test.window.taskEvents.mouseClick(test.view(), x, y, b, Qt.NoModifier, -1)
+    }
+    function stepsChips(): void {
+        if (test.window.touchRun)
+            return
+        if (test.window.at()) {
+            test.page.setTableCell(test.row, 0, 1, test.reminder, false)
+            test.before = test.window.pageText()
+        }
+        if (test.window.at()) test.tapCell(0, 1)
+        if (test.window.at()) test.window.waitStep(test.editing(0, 1) && test.cellText() === test.reminder && test.chipX() > 0,
+                                                   "the edited cell's reminder is a chip: " + test.cellText() + " at " + test.chipX())
+        if (test.window.at()) test.clickChip(Qt.LeftButton)
+        if (test.window.at()) test.window.waitStep(test.dialogOpen() && test.editingNone(),
+                                                   "a click on the chip leaves the cell and opens the reminder's dialog")
+        if (test.window.at()) {
+            const time = test.window.dialogField(test.dialog, "datePickerTime") as BTextField
+            check(time !== null && time.text === "18:00", "the dialog is the token's: " + (time ? time.text : "no time field"))
+            test.dialog.reject()
+        }
+        if (test.window.at()) test.window.waitStep(!test.dialogOpen() && test.window.pageText() === test.before,
+                                                   "closed, the page unchanged")
+        if (test.window.at()) test.tapCell(0, 1)
+        if (test.window.at()) test.window.waitStep(test.editing(0, 1) && test.chipX() > 0, "the cell edited again")
+        if (test.window.at()) test.clickChip(Qt.RightButton)
+        if (test.window.at()) test.window.waitStep(test.tokenMenuOpen() && test.editingNone(),
+                                                   "a right-click on the chip opens the token's menu")
+        if (test.window.at()) test.tokenMenu.close()
+        if (test.window.at()) test.window.waitStep(!test.tokenMenuOpen() && test.window.pageText() === test.before,
+                                                   "the menu closes, the page unchanged")
     }
     /// The touch toolbar's cell tools (a phone): the next cell, undo with the cell edited on, "hide
     /// keyboard"; the edited cell above the toolbar.

@@ -5,7 +5,8 @@
 // palette's chip colours while the text keeps the token as written, one unit for the caret (→ / ←
 // over it, Backspace removing it, a caret put inside going to its end), a click opening its dialog
 // and a right-click or a finger held on it its menu without moving the caret, its words in the
-// UI's language relative to today.
+// UI's language relative to today; the same in a table cell's field (tablerows.cpp), whose chip
+// asks as the cell's rendered chip does.
 #include "blocklistmodel.h"
 #include "editorhost.h"
 #include "editstyles.h"
@@ -96,15 +97,28 @@ struct Harness {
         tw.settle();
     }
     // The chip's box in the window (the field's inline box over the token).
-    at::Rect chipBox(int from)
+    at::Rect chipBox(int from) { return chipBoxIn(input(), from); }
+    static at::Rect chipBoxIn(const at::TextInput &field, int from)
     {
-        const at::TextLayout *layout = input().layout();
+        const at::TextLayout *layout = field.layout();
         if (!layout)
             return {};
         for (const at::PlacedInlineBox &b : layout->inlineBoxes())
             if (b.start == from)
-                return b.bounds.translated(input().bounds().value_or(at::Rect{}).origin);
+                return b.bounds.translated(field.bounds().value_or(at::Rect{}).origin);
         return {};
+    }
+    // The edited table cell's field (tables drawn by Atrament).
+    const at::TextInput &cell() { return view().cellInput()->read(app); }
+    bool editCell(int row, int tableRow, int column, int cursor)
+    {
+        bool edited = false;
+        page.update(app, [&](PageView &v, at::Context<PageView> &cx) {
+            v.setDrawsTables(true, PageView::TableLook{}, cx);
+            edited = v.editCell(row, tableRow, column, cursor, cx);
+        });
+        tw.settle();
+        return edited;
     }
 };
 
@@ -128,6 +142,7 @@ private Q_SLOTS:
     void caretTreatsTheChipAsOne();
     void clicksOpenTheDialogOrTheMenu();
     void wordsFollowTheLocaleAndTheDay();
+    void chipInAnEditedCell();
 };
 
 void TestAtramentChips::chipWhileEditing()
@@ -237,6 +252,107 @@ void TestAtramentChips::wordsFollowTheLocaleAndTheDay()
     h.tw.settle();
     QVERIFY(h.view().editChips().empty());
     QVERIFY(h.input().layout()->inlineBoxes().empty());
+}
+
+// A table cell edited in its field: its ⏰ token is a chip as in a block — the pill of its words,
+// one unit for the caret — and a click or a right-click on it leaves the cell and asks what the
+// cell's rendered chip asks (onCellLink: the token's dialog; onCellLinkMenu: its menu), the token
+// named by its range in the cell's text, which the page's cell holds too. A formula is plain.
+void TestAtramentChips::chipInAnEditedCell()
+{
+    Harness h(u"| Zakupy | Kiedy |\n|---|---|\n| **Mleko** | %1 |\n| Chleb | =\"%1\" |\n"_s.arg(Token));
+    struct Asked {
+        int row, tableRow, column;
+        QString link;
+        bool menu;
+    };
+    QList<Asked> asked;
+    h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
+        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) { asked.append({row, r, c, href, false}); };
+        v.onCellLinkMenu = [&asked](int row, int r, int c, const QString &href, at::Point) {
+            asked.append({row, r, c, href, true});
+        };
+    });
+    QVERIFY(h.editCell(0, 0, 1, 0));
+    QCOMPARE(str(h.cell().text()), Token);
+    QCOMPARE(int(h.view().cellChips().size()), 1);
+    QCOMPARE(h.view().cellChips().front().label, u"⏰ jutro 18:00"_s);
+    const at::Rect box = Harness::chipBoxIn(h.cell(), 0);
+    QVERIFY(box.width() > 20);
+    QVERIFY(magentaIn(h.tw, box));
+    // (Where it is drawn: the self-tests' click.)
+    QCOMPARE(h.view().cellChipBounds(0), std::optional(box));
+    QVERIFY(!h.view().cellChipBounds(1));
+    QVERIFY(!h.view().cellChipBounds(-1));
+    // A caret put inside goes to its end; a selection's moving end over the whole chip, either way.
+    h.view().cellInput()->update(h.app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(3, 3, c); });
+    h.tw.settle();
+    QCOMPARE(h.cell().selection().focus, int(Token.size()));
+    h.view().cellInput()->update(h.app, [](at::TextInput &t, at::Context<at::TextInput> &c) {
+        t.setSelection(int(Token.size()), 3, c);
+    });
+    h.tw.settle();
+    QCOMPARE(h.cell().selection().anchor, int(Token.size()));
+    QCOMPARE(h.cell().selection().focus, 0);
+    // (A cell edited from inside its chip: the caret at its end at once.)
+    QVERIFY(h.editCell(0, 0, 1, 3));
+    QCOMPARE(h.cell().selection().focus, int(Token.size()));
+    // Nobody to ask: the click does nothing, the cell stays edited.
+    h.page.update(h.app, [](PageView &v, at::Context<PageView> &) { v.onCellLink = nullptr; });
+    h.tw.simulateClick(Harness::chipBoxIn(h.cell(), 0).center());
+    QCOMPARE(h.view().editedCell().row, 0);
+    h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
+        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) { asked.append({row, r, c, href, false}); };
+    });
+    // A click: the token's dialog, as the rendered cell's chip opens it; the cell left.
+    const at::Point middle = box.center();
+    h.tw.simulateClick(middle);
+    QCOMPARE(asked.size(), 1);
+    const QString link = u"date:0-%1"_s.arg(Token.size());
+    QCOMPARE(asked[0].link, link);
+    QCOMPARE(asked[0].row, 0);
+    QCOMPARE(asked[0].tableRow, 0);
+    QCOMPARE(asked[0].column, 1);
+    QVERIFY(!asked[0].menu);
+    QCOMPARE(h.view().editedCell().row, -1);
+    QVERIFY(h.view().cellChips().empty());
+    QVERIFY(!h.view().cellChipBounds(0));
+    // (The link names the token in the page's cell: its chip.)
+    const QVariantMap chip = h.controller.tableCellChip(0, 0, 1, link);
+    QCOMPARE(chip.value(u"kind"_s).toString(), u"reminder"_s);
+    QCOMPARE(chip.value(u"from"_s).toInt(), 0);
+    QCOMPARE(chip.value(u"to"_s).toInt(), int(Token.size()));
+    // Edited again, a right-click and a finger held: its menu.
+    QVERIFY(h.editCell(0, 0, 1, -1));
+    h.tw.simulateClick(Harness::chipBoxIn(h.cell(), 0).center(), at::MouseButton::Right);
+    QCOMPARE(asked.size(), 2);
+    QVERIFY(asked[1].menu);
+    QCOMPARE(asked[1].link, link);
+    QVERIFY(h.editCell(0, 0, 1, -1));
+    const at::Point held = Harness::chipBoxIn(h.cell(), 0).center();
+    h.tw.simulateTouchDown(held);
+    h.tw.advance(600ms);
+    h.tw.simulateTouchUp(held);
+    QCOMPARE(asked.size(), 3);
+    QVERIFY(asked[2].menu);
+    // Off: the cell's token is text.
+    QVERIFY(h.editCell(0, 0, 1, -1));
+    h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { v.setReminderChips(false, cx); });
+    h.tw.settle();
+    QVERIFY(h.view().cellChips().empty());
+    QVERIFY(h.cell().layout()->inlineBoxes().empty());
+    // (The highlighter's Markdown still, without chips.)
+    QVERIFY(h.editCell(0, 0, 0, -1));
+    QVERIFY(!h.cell().spans().empty());
+    QVERIFY(h.editCell(0, 0, 1, -1));
+    h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { v.setReminderChips(true, cx); });
+    h.tw.settle();
+    QCOMPARE(int(h.view().cellChips().size()), 1);
+    // A formula's text: no chip.
+    QVERIFY(h.editCell(0, 1, 1, -1));
+    QVERIFY(str(h.cell().text()).startsWith(u'='));
+    QVERIFY(h.view().cellChips().empty());
+    QVERIFY(h.cell().layout()->inlineBoxes().empty());
 }
 
 QTEST_MAIN(TestAtramentChips)

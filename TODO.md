@@ -281,13 +281,15 @@ done in the repository simply disappears from the list.
   (`CalDavClient::freeBusy` asks a calendar's busy periods; nothing shows them yet, nor asks an
   invitee's through the schedule outbox); Google's own CalDAV (it needs an OAuth sign-in — its secret iCal
   address works as a subscription).
-* **Reminder chips in Markdown source mode and table cells** — in an edited block a ⏰ is a chip
-  with its words, its menu and the caret over it as one unit (docs/UI.md); the source mode's
-  TextEdit and a table cell's TextField still show the token's raw text (`⏰ 2026-11-20 18:00`).
-  Source mode would need the highlighter's chips with a file position → block and range mapping for
-  the dialog and the menu; a cell, a TextEdit with the highlighter in place of its TextField. Also
-  untried on a real phone: the long press on an edited chip with Android's and GrapheneOS's own
-  text selection handles.
+* **Reminder chips in Markdown source mode and the QML table cell** — in an edited block a ⏰ is a
+  chip with its words, its menu and the caret over it as one unit (docs/UI.md), and so in a table
+  cell edited in the editor drawn by Atrament (docs/ATRAMENT.md, "Reminder chips while editing");
+  the source mode's TextEdit and the QML editor's cell TextField (TableBlockView, without
+  `editorAtrament`) still show the token's raw text (`⏰ 2026-11-20 18:00`). Source mode would need
+  the highlighter's chips with a file position → block and range mapping for the dialog and the
+  menu; the QML cell, a TextEdit with the highlighter in place of its TextField. Also untried on a
+  real phone: the long press on an edited chip with Android's and GrapheneOS's own text selection
+  handles.
 * **A binding loop in the calendar's day panel** — with the side panel about 300 px wide (a
   1000 px window) a day whose entries include a closed task logs "Binding loop detected for
   property width" at PlanningItemRow's text column (`qml/planning/PlanningItemRow.qml`): the chip

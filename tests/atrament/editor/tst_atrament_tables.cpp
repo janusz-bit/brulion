@@ -209,6 +209,7 @@ private Q_SLOTS:
     void typingWritesTheFile();
     void tabAndEnterBetweenCells();
     void arrowsAcrossRowsAndOutOfTheTable();
+    void farCellScrolledTo();
     void escapeCancelsTheCell();
     void undoKeepsTheCellEdited();
     void rowsAndColumnsByKeys();
@@ -326,10 +327,12 @@ void TestAtramentTables::gridGeometry()
     QVERIFY(long_->layout()->lines().front().width <= wrapped.cell(0, 0, 0).width() - 2 * look.cellPadding + 0.01f);
     QCOMPARE(wrapped.cell(0, 0, 0).height(), look.rowHeight);
     QCOMPARE(wrapped.cell(0, 1, 0).height(), look.rowHeight);
-    // Edited, the whole text is in its field.
+    // Edited, the whole text is in its field, wrapped in its column.
     wrapped.page.update(wrapped.app, [](PageView &v, at::Context<PageView> &cx) { QVERIFY(v.editCell(0, 0, 0, -1, cx)); });
     wrapped.tw.settle();
     QVERIFY(wrapped.inputText().endsWith(u"kolumny tabeli"_s));
+    const at::TextLayout *field = wrapped.view().cellInput()->read(wrapped.app).layout();
+    QVERIFY(field && field->lines().size() > 1);
 }
 
 void TestAtramentTables::gridLook()
@@ -698,6 +701,24 @@ void TestAtramentTables::arrowsAcrossRowsAndOutOfTheTable()
     h.keys(u"up");
     QVERIFY2(h.editing(2, 1), qPrintable(u"%1 %2"_s.arg(h.view().editedCell().tableRow).arg(h.view().editedCell().column)));
     QCOMPARE(h.controller.text(), before); // moving wrote nothing
+}
+
+// A cell of a table far down the page edited: the page scrolls to the table.
+void TestAtramentTables::farCellScrolledTo()
+{
+    QString content;
+    for (int i = 0; i < 60; ++i)
+        content += u"- Akapit %1 o źdźbłach\n"_s.arg(i);
+    content += u"\n| Zadanie | Ile |\n|---|---|\n| Mleko | 2 |\n"_s;
+    Harness h(content);
+    const int table = h.model()->rowCount() - 1;
+    QVERIFY(!h.view().drawsRow(std::size_t(table)) || !h.view().rowBounds(table)
+            || h.view().rowBounds(table)->top() > 400);
+    h.page.update(h.app, [table](PageView &v, at::Context<PageView> &cx) { QVERIFY(v.editCell(table, 0, 1, -1, cx)); });
+    h.tw.settle();
+    const std::optional<at::Rect> b = h.view().rowBounds(table);
+    QVERIFY(b);
+    QVERIFY2(b->top() >= 0 && b->bottom() <= 400, qPrintable(u"%1–%2"_s.arg(b->top()).arg(b->bottom())));
 }
 
 void TestAtramentTables::escapeCancelsTheCell()

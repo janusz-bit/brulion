@@ -109,6 +109,12 @@ struct PageMetrics {
     bool touch = false;        // a touch UI: fold arrows always shown
 };
 
+// The middle of a box drawn (none: none).
+inline std::optional<atrament::Point> middleOf(const std::optional<atrament::Rect> &box)
+{
+    return box ? std::optional(box->center()) : std::nullopt;
+}
+
 class PageView {
 public:
     PageView(atrament::Context<PageView> &cx, BlockListModel *model, PageMetrics metrics = {},
@@ -940,8 +946,7 @@ public:
     std::optional<atrament::Rect> databaseCellBounds(int row, int viewRow, int column) const;
     std::optional<atrament::Point> databaseCellPoint(int row, int viewRow, int column) const
     {
-        const std::optional<atrament::Rect> b = databaseCellBounds(row, viewRow, column);
-        return b ? std::optional(b->center()) : std::nullopt;
+        return middleOf(databaseCellBounds(row, viewRow, column));
     }
     // Where the last frame drew videos' screens: the row, the embed's index, window bounds, whether
     // the player's frames show (else the poster).
@@ -1180,8 +1185,14 @@ public:
     // token's editText range, the window point. On by default.
     void setReminderChips(bool on, atrament::Context<PageView> &cx);
     std::function<void(int row, int from, int to, bool menu, atrament::Point at)> onReminderChip;
-    // The edited text's chips as last styled (editText ranges; tests).
-    const std::vector<LineChip> &editChips() const { return m_editChips; }
+    // The edited text's chips as last styled (editText ranges; tests), and the edited table cell's
+    // (ranges of its text; their click / right-click ask as the cell's rendered chip does:
+    // onCellLink / onCellLinkMenu with "date:from-to", the cell left first).
+    const std::vector<LineChip> &editChips() const { return m_editChips.chips; }
+    const std::vector<LineChip> &cellChips() const { return m_cellChips.chips; }
+    // Where the edited cell's `index`-th chip is drawn (window px; none: no such chip).
+    std::optional<atrament::Rect> cellChipBounds(int index) const;
+    std::optional<atrament::Point> cellChipPoint(int index) const { return middleOf(cellChipBounds(index)); }
 
     // Vim (docs/UI.md "Vim mode"): the editor's VimSession takes the edited block's keys first, by
     // BlockEditor.handleEditorKey's rules; in its normal, visual and replace modes the field takes
@@ -1217,16 +1228,42 @@ private:
     bool pasteEdited(atrament::Context<PageView> &cx, QVariantMap *result);
     void editedRowTapped(int row, const atrament::MouseUpEvent &e);
     void restyleInput(atrament::Context<PageView> &cx);
+    // Whether the edited field (`code`: a code block's, a calculation's) needs a styler at all, and
+    // that styler (a code block's language `lang`; a calculation's spans in the note's face).
+    bool stylesInput(bool code) const;
+    atrament::TextInput::Styler inputStyler(const QString &lang, bool calc);
     // The edited text's spans: the highlighter's, the find bar's, the spelling's, the chips'.
     std::vector<atrament::TextSpan> editSpans(std::u16string_view text, bool code, bool luau);
-    // Reminder chips (pagechips.cpp).
+    // Reminder chips (pagechips.cpp), in two fields: the edited block's and the edited cell's.
+    enum class ChipField : std::uint8_t { Block, Cell };
+    struct FieldChips {
+        bool on = false;              // the field shows chips (not code, not a formula)
+        std::vector<LineChip> chips;  // as last styled
+        std::u16string text;          // the text they were found in
+    };
     bool m_reminderChips = true;
-    std::vector<LineChip> m_editChips;
-    std::u16string m_editChipsText; // the text they were found in
-    void appendEditChips(const std::vector<LineChip> &chips, std::vector<atrament::TextSpan> &spans);
-    void chipActivated(int from, int to, bool menu, atrament::Point at, atrament::Context<PageView> &cx);
+    FieldChips m_editChips, m_cellChips;
+    FieldChips &chipsOf(ChipField field) { return field == ChipField::Cell ? m_cellChips : m_editChips; }
+    // The chips' rules: on when the page shows them, in the UI's language, relative to today.
+    EditStyler::Extras chipExtras() const;
+    // The highlighter's spans of a field's text (EditStyler's, else the plain styler's) with the
+    // prose and chips `extras` asks for.
+    std::vector<atrament::TextSpan> highlighted(std::u16string_view text, MarkdownMode mode, bool luau,
+                                                EditStyler::Extras *extras) const;
+    void appendEditChips(ChipField field, const std::vector<LineChip> &chips, std::vector<atrament::TextSpan> &spans);
+    void chipActivated(ChipField field, int from, int to, bool menu, atrament::Point at, atrament::Context<PageView> &cx);
     // A caret strictly inside a chip goes to its end, a selection's moving end over the whole chip.
-    bool snapCaretOutOfChips(atrament::Context<PageView> &cx);
+    bool snapCaretOutOfChips(ChipField field, atrament::Context<PageView> &cx);
+    // The edited cell's field styled: a cell's Markdown by the Inline rules with its chips (a
+    // formula: plain, in the code face).
+    void applyCellStyler(atrament::Context<PageView> &cx);
+    bool m_cellFormula = false;
+    // The cell's field, made once; a cell's text in it (`label` for screen readers, the caret at
+    // `cursor`, −1 its end), its own undo cleared (the page's is the controller's).
+    void makeCellInput(atrament::Context<PageView> &cx);
+    void loadCellInput(const QString &text, const QString &label, int cursor, atrament::Context<PageView> &cx);
+    // The chips of `text` by the field's rules (the text was not styled yet).
+    void findChips(FieldChips &found, std::u16string_view text) const;
     // Vim (pagevim.cpp).
     QPointer<VimSession> m_vim;
     std::vector<QMetaObject::Connection> m_vimConnections;

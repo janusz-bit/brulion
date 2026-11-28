@@ -2364,6 +2364,22 @@ qreal AtramentTableItem::cellCenterY(int r, int c) const
     return b.isEmpty() ? -1 : b.center().y();
 }
 
+std::optional<at::Point> AtramentTableItem::chipCenter(int index) const
+{
+    const PageView *p = page();
+    return p ? p->cellChipPoint(index) : std::nullopt;
+}
+
+qreal AtramentTableItem::chipCenterX(int index) const
+{
+    return chipCenter(index).value_or(at::Point{-1, -1}).x;
+}
+
+qreal AtramentTableItem::chipCenterY(int index) const
+{
+    return chipCenter(index).value_or(at::Point{-1, -1}).y;
+}
+
 QList<int> AtramentTableItem::shownRows() const
 {
     QList<int> out;
@@ -2509,6 +2525,8 @@ bool AtramentTableItem::filterFocused(int) const { return false; }
 QString AtramentTableItem::filterStatusText() const { return {}; }
 qreal AtramentTableItem::cellCenterX(int, int) const { return -1; }
 qreal AtramentTableItem::cellCenterY(int, int) const { return -1; }
+qreal AtramentTableItem::chipCenterX(int) const { return -1; }
+qreal AtramentTableItem::chipCenterY(int) const { return -1; }
 bool AtramentTableItem::hasSelection() const { return false; }
 bool AtramentTableItem::inSelection(int, int) const { return false; }
 QList<int> AtramentTableItem::selectedRows() const { return {}; }

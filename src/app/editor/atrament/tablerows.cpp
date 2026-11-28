@@ -652,37 +652,14 @@ bool PageView::editCell(int row, int tableRow, int column, int cursor, at::Conte
     m_cellUid = 0;
     m_controller->setSelectedRow(-1);
     m_controller->stopEditing();
-    if (!m_cellInput) {
-        at::TextInputOptions options;
-        options.multiline = true; // (wrapped in its column, as the cell's text; its line breaks are the keys')
-        options.caretColor = m_editCaret;
-        options.selectionColor = m_editSelection;
-        m_cellInput = cx.newEntity<at::TextInput>(std::move(options));
-        m_cellSubscriptions.push_back(cx.subscribe<at::TextInput::Changed>(
-                *m_cellInput,
-                [](PageView &v, const at::TextInput::Changed &, at::Context<PageView> &c) { v.cellInputChanged(c); }));
-    }
+    makeCellInput(cx);
     m_cellUid = uid;
     m_cellRow = tableRow;
     m_cellColumn = column;
     m_cellLastText = text;
-    // The highlighter's Inline rules over a cell's Markdown (a formula: plain, in the code face).
-    at::TextInput::Styler styler;
-    if (!formula)
-        styler = m_styles ? m_styles->styler(MarkdownMode::Inline) : m_editStyler;
-    const std::u16string value(u16View(text));
-    const QString label = tableText("Cell %1").arg(shown);
-    m_cellInput->update(cx.app(), [&](at::TextInput &t, at::Context<at::TextInput> &c) {
-        t.setColors(m_editCaret, m_editSelection, c);
-        t.setLabel(u16View(label), c);
-        t.setStyler(styler, c);
-        if (t.text() != value)
-            t.setText(value, c);
-        const int caret = cursor < 0 ? int(value.size()) : std::clamp(cursor, 0, int(value.size()));
-        t.setSelection(caret, caret, c);
-        // The page's undo stack is the controller's.
-        t.clearUndo();
-    });
+    m_cellFormula = formula;
+    applyCellStyler(cx);
+    loadCellInput(text, tableText("Cell %1").arg(shown), cursor, cx);
     focusCellInput(cx);
     // A table not on screen is scrolled to (the field then keeps its caret in view itself).
     if (std::find(m_drawn.begin(), m_drawn.end(), std::size_t(row)) == m_drawn.end())
@@ -693,6 +670,39 @@ bool PageView::editCell(int row, int tableRow, int column, int cursor, at::Conte
     if (onCellEditingChanged)
         onCellEditingChanged(row);
     return true;
+}
+
+void PageView::makeCellInput(at::Context<PageView> &cx)
+{
+    if (m_cellInput)
+        return;
+    at::TextInputOptions options;
+    options.multiline = true; // (wrapped in its column, as the cell's text; its line breaks are the keys')
+    options.caretColor = m_editCaret;
+    options.selectionColor = m_editSelection;
+    m_cellInput = cx.newEntity<at::TextInput>(std::move(options));
+    m_cellSubscriptions.push_back(cx.subscribe<at::TextInput::Changed>(
+            *m_cellInput, [](PageView &v, const at::TextInput::Changed &, at::Context<PageView> &c) { v.cellInputChanged(c); }));
+    // (A caret put inside a reminder chip goes to its end.)
+    m_cellSubscriptions.push_back(cx.subscribe<at::TextInput::SelectionChanged>(
+            *m_cellInput, [](PageView &v, const at::TextInput::SelectionChanged &, at::Context<PageView> &c) {
+                v.snapCaretOutOfChips(ChipField::Cell, c);
+            }));
+}
+
+void PageView::loadCellInput(const QString &text, const QString &label, int cursor, at::Context<PageView> &cx)
+{
+    const std::u16string value(u16View(text));
+    m_cellInput->update(cx.app(), [&](at::TextInput &t, at::Context<at::TextInput> &c) {
+        t.setColors(m_editCaret, m_editSelection, c);
+        t.setLabel(u16View(label), c);
+        if (t.text() != value)
+            t.setText(value, c);
+        const int caret = cursor < 0 ? int(value.size()) : std::clamp(cursor, 0, int(value.size()));
+        t.setSelection(caret, caret, c);
+        // The page's undo stack is the controller's.
+        t.clearUndo();
+    });
 }
 
 bool PageView::editFirstCell(int row, at::Context<PageView> &cx)
@@ -760,6 +770,26 @@ void PageView::focusCellInput(at::Context<PageView> &cx)
     }
 }
 
+void PageView::applyCellStyler(at::Context<PageView> &cx)
+{
+    if (!m_cellInput)
+        return;
+    m_cellChips = {};
+    m_cellChips.on = m_reminderChips && !m_cellFormula;
+    at::TextInput::Styler styler;
+    if (m_cellChips.on)
+        styler = [this](std::u16string_view text) {
+            EditStyler::Extras extras = chipExtras();
+            std::vector<at::TextSpan> spans = highlighted(text, MarkdownMode::Inline, false, &extras);
+            m_cellChips.text.assign(text);
+            appendEditChips(ChipField::Cell, extras.chipsFound, spans);
+            return spans;
+        };
+    else if (!m_cellFormula)
+        styler = m_styles ? m_styles->styler(MarkdownMode::Inline) : m_editStyler;
+    m_cellInput->update(cx.app(), [&styler](at::TextInput &t, at::Context<at::TextInput> &c) { t.setStyler(styler, c); });
+}
+
 void PageView::stopEditingCell(at::Context<PageView> &cx)
 {
     if (!m_cellUid)
@@ -768,6 +798,7 @@ void PageView::stopEditingCell(at::Context<PageView> &cx)
     m_cellUid = 0;
     m_cellRow = -1;
     m_cellColumn = -1;
+    m_cellChips.chips.clear();
     // The field is gone: the keyboard with it.
     if (m_cellInput) {
         for (const std::unique_ptr<at::Window> &w : cx.app().windows()) {

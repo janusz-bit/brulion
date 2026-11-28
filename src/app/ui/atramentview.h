@@ -104,6 +104,12 @@ public:
     Q_INVOKABLE QString filterStatusText() const;
     Q_INVOKABLE qreal cellCenterX(int r, int c) const;
     Q_INVOKABLE qreal cellCenterY(int r, int c) const;
+    // The middle of the edited cell's `index`-th reminder chip (−1: none): what the self-tests click.
+    Q_INVOKABLE qreal chipCenterX(int index) const;
+    Q_INVOKABLE qreal chipCenterY(int index) const;
+#ifdef BRULION_HAS_ATRAMENT_EDITOR
+    std::optional<brulion::atrament::Point> chipCenter(int index) const;
+#endif
 
 Q_SIGNALS:
     void changed();

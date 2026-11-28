@@ -1120,7 +1120,16 @@ scrolling, `tst_atrament_editor`) before the next:
      inside by the controller or Vim goes to its end, a selection's moving end over it: chipSnap);
      a click is its dialog, a right-click or a finger held on it its menu, neither moving the caret
      (`onReminderChip`, `AtramentView.reminderChipActivated` →
-     `BlockEditor.editReminderInText` / `openReminderMenuAt`).
+     `BlockEditor.editReminderInText` / `openReminderMenuAt`). **A table cell's field** too
+     (2026-11-28; each field's `FieldChips`, the block's and the edited cell's): its tokens are the
+     same chips (a formula's text none), one unit for its caret; a click or a right-click leaves the
+     cell and asks what the cell's rendered chip asks — `onCellLink` / `onCellLinkMenu` with the
+     token's `date:from-to` in the cell's text, which the page's cell holds too (written per
+     keystroke) → `BlockEditor.openCellTokenDialog` (the reminder's dialog) / `openCellTokenMenu`,
+     the change written by `PageController.applyTableCellToken`. Tested by `tst_atrament_chips`
+     (chipInAnEditedCell) and `AtramentTableSelfTest`'s last steps (`tst_editor_qml_atrament_table`:
+     a real click on the drawn chip opens the reminder's dialog on the token's 18:00, a right-click
+     its menu, the page unchanged).
    * **Vim** (`pagevim.cpp`; `PageView::setVim`, `AtramentView.vimSession`: `BlockEditor.vimSession`;
      the decision under "Open questions"): the edited block's keys go to the `VimSession` first by
      `BlockEditor.handleEditorKey`'s rules (an idle Esc goes on to the editor, a mouse's selection

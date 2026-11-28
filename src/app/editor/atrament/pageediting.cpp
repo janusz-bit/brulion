@@ -157,56 +157,52 @@ void PageView::applyEditStyler(at::Context<PageView> &cx)
     const QString lang = code ? m_model->index(row, 0).data(BlockListModel::LangRole).toString() : QString();
     m_inputCode = code || calc;
     m_inputLanguage = calc ? QStringLiteral("calc") : lang;
+    m_editChips = {};
+    m_editChips.on = m_reminderChips && !m_inputCode;
     // The highlighter's spans (EditStyler's rules for the row's kind, else the plain styler), the
     // find bar's matches, the misspelled words and the reminder chips over them (editSpans()); a
     // calculation's by the code rules (its comments) in the note's face (CalcBlockView's
     // highlightMode "code").
-    at::TextInput::Styler styler;
-    const bool luau = lang == u"luau" || lang == u"lua";
-    const bool asCode = code || calc;
-    if (m_styles || (m_editStyler && !asCode) || !m_find.query.isEmpty() || (!asCode && (editSpellActive() || m_reminderChips)))
-        styler = [this, asCode, luau, calc](std::u16string_view text) {
-            std::vector<at::TextSpan> spans = editSpans(text, asCode, luau);
-            if (calc)
-                for (at::TextSpan &span : spans)
-                    span.style.fontFamily.reset();
-            return spans;
-        };
+    const at::TextInput::Styler styler = stylesInput(m_inputCode) ? inputStyler(lang, calc) : at::TextInput::Styler();
     m_input->update(cx.app(), [&styler](at::TextInput &t, at::Context<at::TextInput> &c) { t.setStyler(styler, c); });
+}
+
+at::TextInput::Styler PageView::inputStyler(const QString &lang, bool calc)
+{
+    const bool luau = lang == u"luau" || lang == u"lua";
+    const bool asCode = m_inputCode;
+    return [this, asCode, luau, calc](std::u16string_view text) {
+        std::vector<at::TextSpan> spans = editSpans(text, asCode, luau);
+        if (calc)
+            for (at::TextSpan &span : spans)
+                span.style.fontFamily.reset();
+        return spans;
+    };
+}
+
+bool PageView::stylesInput(bool code) const
+{
+    // A palette's highlighter, the plain styler over text, the find bar's matches, spelling or chips.
+    return m_styles || !m_find.query.isEmpty() || (!code && (m_editStyler || editSpellActive() || m_reminderChips));
 }
 
 std::vector<at::TextSpan> PageView::editSpans(std::u16string_view text, bool code, bool luau)
 {
-    std::vector<at::TextSpan> spans;
-    EditStyler::Extras extras;
-    extras.chips = !code && m_reminderChips;
-    if (m_controller) {
-        extras.chipLocale = m_controller->locale() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
-        extras.chipToday = m_model ? m_model->today() : QDate();
-    }
+    EditStyler::Extras extras = chipExtras();
+    extras.chips = extras.chips && !code;
     const bool spelled = !code && editSpellActive();
     const bool wantsExtras = spelled || extras.chips;
-    const MarkdownMode mode = code ? MarkdownMode::Code : MarkdownMode::Inline;
-    if (m_styles) {
-        spans = m_styles->spans(text, mode, luau, wantsExtras ? &extras : nullptr);
-    } else {
-        if (m_editStyler && !code)
-            spans = m_editStyler(text);
-        if (wantsExtras) {
-            // The lines' prose and chips by the same rules, without a palette's colours.
-            static const EditStyler plain(QVariantMap{}, std::u16string());
-            (void)plain.spans(text, mode, luau, &extras);
-        }
-    }
+    std::vector<at::TextSpan> spans =
+            highlighted(text, code ? MarkdownMode::Code : MarkdownMode::Inline, luau, wantsExtras ? &extras : nullptr);
     appendFindSpans(QStringView(text.data(), qsizetype(text.size())), spans);
     m_editSpell.wrong.clear();
     m_editSpell.suppressed = -1;
     if (spelled)
         appendEditSpelling(text, extras.prose, spans);
-    m_editChips.clear();
-    m_editChipsText.assign(text);
+    m_editChips.chips.clear();
+    m_editChips.text.assign(text);
     if (extras.chips)
-        appendEditChips(extras.chipsFound, spans);
+        appendEditChips(ChipField::Block, extras.chipsFound, spans);
     return spans;
 }
 
@@ -400,7 +396,7 @@ void PageView::inputSelectionChanged(at::Context<PageView> &cx)
     if (!m_input || !m_controller || editedRow() < 0)
         return;
     // A caret put inside a reminder chip goes to its end (this runs again for its new place).
-    if (snapCaretOutOfChips(cx))
+    if (snapCaretOutOfChips(ChipField::Block, cx))
         return;
     const at::TextInput &input = m_input->read(cx.app());
     // (A change of the text tells the controller its caret with the text.)
