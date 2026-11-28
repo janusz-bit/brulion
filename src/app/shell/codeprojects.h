@@ -196,6 +196,9 @@ public:
     static constexpr int ConfigPollMs = 2000;
     /// Tests: no file system watcher — only the comparison every ConfigPollMs.
     void setFileWatching(bool on) { m_fileWatching = on; }
+    /// Tests: how many times a t3.json was read, and how many paths the watcher has.
+    int configReads() const { return m_configReads; }
+    int watchedConfigPaths() const;
     /// The largest t3.json read.
     static constexpr qsizetype MaxConfigBytes = 256 * 1024;
 
@@ -543,6 +546,7 @@ private:
     QTimer m_configPoll;
     QHash<QString, QString> m_configSeen;
     bool m_fileWatching = true;
+    int m_configReads = 0;
     void pollConfigs();
     /// A t3.json's size and time ("" none).
     static QString configStamp(const QString &folder);

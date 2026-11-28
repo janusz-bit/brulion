@@ -527,6 +527,11 @@ private Q_SLOTS:
         projects.setFileWatching(false);
         const QString id = projects.add(folder);
         QCOMPARE(projects.scripts(id).size(), 1);
+        QCOMPARE(projects.watchedConfigPaths(), 0); // (no watcher at all)
+        // Nothing changed: nothing read again.
+        const int reads = projects.configReads();
+        QTest::qWait(CodeProjects::ConfigPollMs * 2 + 500);
+        QCOMPARE(projects.configReads(), reads);
         QVERIFY(writeFile(folder + u"/t3.json"_s, R"({"scripts":[{"name":"Dev","command":"x"},{"name":"Testy","command":"y"}]})"));
         QTRY_COMPARE_WITH_TIMEOUT(projects.scripts(id).size(), 2, CodeProjects::ConfigPollMs * 5);
         QVERIFY(QFile::remove(folder + u"/t3.json"_s));

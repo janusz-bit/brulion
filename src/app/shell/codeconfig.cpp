@@ -231,6 +231,7 @@ void CodeProjects::readConfig(const QString &id)
         return;
     }
     m_configSeen.insert(id, configStamp(folder));
+    ++m_configReads;
     QFile file(QDir(folder).filePath(u"t3.json"_s));
     if (!QFileInfo(file.fileName()).isFile() || !file.open(QIODevice::ReadOnly)) {
         m_configs.insert(id, Config{});
@@ -253,6 +254,11 @@ QString CodeProjects::configStamp(const QString &folder)
     const QFileInfo file(QDir(folder).filePath(u"t3.json"_s));
     return file.isFile() ? QString::number(file.size()) + u':' + QString::number(file.lastModified().toMSecsSinceEpoch())
                          : QString();
+}
+
+int CodeProjects::watchedConfigPaths() const
+{
+    return m_watcher ? int(m_watcher->files().size() + m_watcher->directories().size()) : 0;
 }
 
 void CodeProjects::pollConfigs()
