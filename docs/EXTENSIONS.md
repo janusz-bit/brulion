@@ -1754,8 +1754,12 @@ small models** (the assistant's own settings, off by default), eight tools inste
 `update_block`, `write_page`, `look_at_picture`, described in fewer words (no list of pages: a
 search finds them; no extensions: a small model writes none that loads) — and a shorter system text
 (the notes' syntax and five rules): some half of what its first question reads before its state is
-kept on disk, and less to choose from. It is off by default because LFM3 1.7B did fewer of the
-bench's tasks so, and no faster (docs/PERFORMANCE.md "Fewer tools for a small model").
+kept on disk, and less to choose from. It is off by default: with it LFM3 1.7B did 7 fewer of the
+bench's 88 hand-written tasks and 12 fewer of its 245 generated ones (four attempts each, beyond the
+noise) and read no fewer tokens in all — more requests, four times the failed calls. Brulion
+Assistant 1.7B keeps its twelve tools and results of 12 000 characters: given 4 000 it answered from
+a long page's first part instead of reading on with `from` (docs/PERFORMANCE.md "The tool sets and
+the results' length").
 
 ### Chat partners
 

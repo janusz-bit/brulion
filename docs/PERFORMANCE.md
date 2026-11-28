@@ -1760,15 +1760,80 @@ pieces, one of them its middle byte alone (token 246), refused — and the model
 reminders: 0 of 16 with that grammar, 12 of 16 with the text as letters, `[^\x00]*`, as without a
 grammar; `tst_ai_llama_formats` lets every token of such a call through, with BRULION_LOCAL_MODEL).
 
-Measured with `brulion-assistantbench --as-app` (LFM3 1.7B Q4_0 on the laptop, one attempt a task,
-the app's sampling): the eight tools, the shorter system text and results of 4 000 characters did
-16 of home-en's 23 tasks and 12 of dom-pl's first 16, the whole set with 12 000-character results
-19 and 13 — 28 against 32 of 39 —, and took no less time (65 s a task against 53 on dom-pl, the
-machine as busy). Its failures were long searches that did not end within the 16 turns (a week's
-tasks, the unpaid invoices: no list of pages to fall back on). So the setting "Fewer tools for
-small models" is off by default; the shorter results stay for every model on the device that was
-not trained on the assistant. A tiny model of one's own (Qwen3 0.6B) did 0 and 1 of six such tasks:
-it mostly answers without calling a tool.
+First measured with `brulion-assistantbench --as-app` (LFM3 1.7B Q4_0 on the laptop, one attempt a
+task, the app's sampling): the eight tools, the shorter system text and results of 4 000 characters
+did 16 of home-en's 23 tasks and 12 of dom-pl's first 16, the whole set with 12 000-character
+results 19 and 13 — 28 against 32 of 39 —, and took no less time (65 s a task against 53 on dom-pl,
+the machine as busy). A tiny model of one's own (Qwen3 0.6B) did 0 and 1 of six such tasks: it
+mostly answers without calling a tool. Measured again below with four attempts a task, on all of the
+bench's sets.
+
+**The tool sets and the results' length, four attempts a task** (2026-11-28). `brulion-assistantbench
+--server … --as-app` on the RTX 5060 Laptop: llama-server 1.0.0 (build 12359 — not the app's pinned
+v0.9.0; every comparison here is between runs of it), 16 conversations at once, the calls kept to
+the app's grammar (since that day: before, a model on the bench's server could call a tool the
+request did not offer — docs/FINETUNE.md "Running it"); each task four times, the app's seed and the
+next three at its sampling (temperature 0.1), and the eight tasks on long pages eight times
+(`finetune/long-tasks`, docs/FINETUNE.md; Brulion Assistant's with 6 conversations at once); the assistant of main 5fcff646 with what `serving()` gives
+fixed by `--assistant` to one of four:
+
+| Variant | Tools and system text | A tool's result at most | Who gets it in the app |
+|---|---|---|---|
+| 12 tools, 12 000 | the 12, the whole system text | 12 000 characters | Brulion Assistant 1.7B, a provider on the network |
+| 12 tools, 4 000 | the 12 (`read_page` with `from`), the whole system text | 4 000, cut saying how to read on | every other model on the device |
+| 8 tools, 4 000 | the 8, the short system text | 4 000 | a small one with "Fewer tools for small models" on |
+| 8 tools, 12 000 | the 8, the short system text | 12 000 | none (measured to tell the two changes apart) |
+
+Tasks done, the mean of the attempts (each attempt runs every task once; their spread in brackets):
+
+| Model | Variant | 88 hand-written | 245 generated (test) | 8 on long pages | Failed tool calls (hand + generated) |
+|---|---|---|---|---|---|
+| Brulion Assistant 1.7B (no thinking) | **12 tools, 12 000** (its own) | **74.0** (74–74) | **232.0** (231–233) | **5.0** (5–5) | 16 |
+| | 12 tools, 4 000 | 75.0 (74–76) | 232.0 (231–233) | 2.0 (2–2) | 16 |
+| | 8 tools, 4 000 | 74.5 (73–77) | 206.75 (205–208) | 3.1 (2–4) | 122 |
+| | 8 tools, 12 000 | 73.0 (72–74) | 207.0 (206–208) | 6.4 (5–7) | 142 |
+| LFM3 1.7B (thinking) | **12 tools, 4 000** (its own) | **75.5** (74–76) | **218.75** (218–221) | | 102 |
+| | 12 tools, 12 000 | 74.25 (72–76) | 218.75 (215–223) | | 111 |
+| | 8 tools, 4 000 | 68.75 (66–72) | 206.25 (202–209) | | 413 |
+| | 8 tools, 12 000 | 70.0 (65–73) | 204.25 (200–210) | | 410 |
+
+Differences from each model's own variant, task by task (the mean over its attempts, summed over the
+tasks), with a 95 % interval from 5 000 resamplings of the tasks: a difference whose interval holds
+zero is within the noise.
+
+| Model | Variant | 88 hand-written | 245 generated | 8 on long pages |
+|---|---|---|---|---|
+| Brulion Assistant 1.7B | 12 tools, 4 000 | +1.0 [−0.5, +3.0] | 0.0 [−0.75, +0.75] | **−3.0 [−6.0, −1.0]** |
+| | 8 tools, 4 000 | +0.5 [−3.5, +4.25] | **−25.25 [−34.25, −17.25]** | **−1.9 [−4.0, −0.25]** |
+| | 8 tools, 12 000 | −1.0 [−5.0, +2.75] | **−25.0 [−34.25, −17.0]** | +1.4 [−0.5, +3.75] |
+| LFM3 1.7B | 12 tools, 12 000 | −1.25 [−5.5, +2.5] | 0.0 [−3.75, +3.5] | |
+| | 8 tools, 4 000 | **−6.75 [−11.75, −2.0]** | **−12.5 [−21.0, −4.75]** | |
+| | 8 tools, 12 000 | **−5.5 [−10.0, −1.0]** | **−14.5 [−22.75, −6.75]** | |
+
+What that says:
+
+* **The eight tools are worse beyond the noise** for both models wherever they differ: Brulion
+  Assistant does 25 fewer of the generated tasks (it was trained on the twelve: without `list_pages`
+  it appends to a "Shopping list" the notebook calls "Shopping List" — 36 of its failed calls — and
+  reads a book's page that is a line of the reading list), LFM3 1.7B 7 fewer of the hand-written and
+  12–15 fewer of the generated (four times the failed calls: journal days read by a date that has no
+  note). Nor do they save the device anything: the system text and the tools are half as long (the
+  largest prompt 2 800–3 200 against 4 100–4 500 tokens of LFM3 1.7B), but there are more requests (5.4
+  against 5.1 a task) and as many tokens read and written in all (3 582 against 3 505 new tokens a
+  hand-written task, 1 664 against 1 454 written). The setting stays off.
+* **The shorter results change nothing on the 88 + 245 tasks** — not one of their pages is longer
+  than 3 KB: in the last requests of the 1 332 attempts of each variant ("… more characters" in
+  the traces) no result of Brulion Assistant's was cut, and of LFM3 1.7B's one with 4 000 (a query
+  over the reading list's many lines) and four of the eight tools': what differs there is
+  `read_page`'s `from` in the schema, and the answers are the same within the noise. On the long
+  pages they are worse for Brulion Assistant: it reads a page's first 4 000 characters and answers
+  from them — 64 `read_page` calls, none with `from` —, so the two baking times and what came after
+  the windows, 8 of 8 attempts each with 12 000, are 0 of 8 with 4 000. It keeps its 12 000 (it was trained so: docs/FINETUNE.md). LFM3 1.7B on the long pages:
+  below, with the models of one's own.
+* Brulion Assistant against LFM3 1.7B, each as the app gives it: as many of the hand-written tasks
+  (−1.5 [−9.5, +6.0]), 13 more of the generated (+13.25 [+4.5, +22.0]: what it was trained on), with
+  a twentieth of the tokens written (73 against 1 454 a hand-written task — it does not think) and half
+  the requests (2.4 against 5.1).
 
 **In the AppImages and on Windows** (2026-11-25, `appimage.yml` and `windows.yml` on the branch
 against v0.29.0's runs the day before, which had no model on the device; the packages also differ
