@@ -1245,6 +1245,8 @@ struct Target {
 /// The file's target, or the reason it cannot be annotated ("encrypted", "unreadable").
 std::variant<Target, QString> targetOf(QByteArrayView pdf, Document &doc, const Limits &limits)
 {
+    if (pdf.indexOf("%PDF") < 0)
+        return u"not-pdf"_s;
     const Dict *trailer = doc.trailer();
     if (trailer && !get(trailer, "Encrypt").isNull())
         return u"encrypted"_s;
@@ -1273,30 +1275,53 @@ QByteArray trailerOf(const Dict *trailer, int size, qsizetype prev)
     return serialized(Object{d});
 }
 
+/// `pdf` with `update` appended: its objects, their cross-reference table and the trailer.
+QByteArray finished(QByteArrayView pdf, const Update &update, const Dict *trailer, int size, qsizetype prev)
+{
+    const qsizetype xrefAt = update.base + update.body.size();
+    QByteArray out = pdf.toByteArray();
+    if (!pdf.endsWith('\n'))
+        out += '\n';
+    return out + update.body + xrefTable(update.written) + "trailer\n" + trailerOf(trailer, size, prev)
+           + "\nstartxref\n" + QByteArray::number(xrefAt) + "\n%%EOF\n";
+}
+
+/// `page` written again with its /Annots as `edit` leaves them (false from `edit`: not written).
+template<typename Edit>
+bool rewritePage(Update &update, Document &doc, const PageRef &page, Edit edit)
+{
+    Dict changed = *page.dict.dict();
+    const Object own = doc.resolve(get(&changed, "Annots"));
+    Array list = own.array() ? *own.array() : Array();
+    if (!edit(list))
+        return false;
+    changed["Annots"] = arrayObject(list);
+    update.object(page.ref.num, page.ref.gen, serialized(Object{std::make_shared<Dict>(changed)}));
+    return true;
+}
+
 /// Each changed page written again with the references `added` (by page index) after its own.
 void writePages(Update &update, Document &doc, const QList<PageRef> &pages, const QMap<int, Array> &added)
 {
-    for (auto it = added.cbegin(); it != added.cend(); ++it) {
-        const PageRef &page = pages.at(it.key());
-        Dict changed = *page.dict.dict();
-        const Object own = doc.resolve(get(&changed, "Annots"));
-        Array annots = own.array() ? *own.array() : Array();
-        annots += *it;
-        changed["Annots"] = arrayObject(annots);
-        update.object(page.ref.num, page.ref.gen, serialized(Object{std::make_shared<Dict>(changed)}));
-    }
+    for (auto it = added.cbegin(); it != added.cend(); ++it)
+        rewritePage(update, doc, pages.at(it.key()), [&it](Array &list) {
+            list += *it;
+            return true;
+        });
 }
 
-std::optional<QByteArray> annotate(QByteArrayView pdf, const QList<NewAnnotation> &annotations, QString *error,
+} // namespace
+
+std::optional<QByteArray> addAnnotations(QByteArrayView pdf, const QList<NewAnnotation> &annotations, QString *error,
                                    const Limits &limits)
 {
+    if (annotations.isEmpty())
+        return pdf.toByteArray();
     const auto fail = [error](const QString &why) {
         if (error)
             *error = why;
         return std::optional<QByteArray>();
     };
-    if (pdf.indexOf("%PDF") < 0)
-        return fail(u"not-pdf"_s);
     Document doc(pdf, limits);
     const auto found = targetOf(pdf, doc, limits);
     if (const QString *why = std::get_if<QString>(&found))
@@ -1314,14 +1339,10 @@ std::optional<QByteArray> annotate(QByteArrayView pdf, const QList<NewAnnotation
         added[a.page - 1].append(Object{Ref{num, 0}});
     }
     writePages(update, doc, t.pages, added);
-    const qsizetype xrefAt = update.base + update.body.size();
-    QByteArray out = pdf.toByteArray();
-    if (!pdf.endsWith('\n'))
-        out += '\n';
-    out += update.body + xrefTable(update.written) + "trailer\n" + trailerOf(doc.trailer(), next, t.prev)
-           + "\nstartxref\n" + QByteArray::number(xrefAt) + "\n%%EOF\n";
-    return out;
+    return finished(pdf, update, doc.trailer(), next, t.prev);
 }
+
+namespace {
 
 /// A text string's text ("" when `o` is none).
 QString textOf(const Object &o)
@@ -1337,9 +1358,83 @@ std::optional<Annotation> annotationOf(Document &doc, const Object &item, const 
     if (!subtype)
         return std::nullopt;
     const Object rect = doc.resolve(get(a.dict(), "Rect"));
-    return Annotation{0, QString::fromLatin1(*subtype), rect.array() ? fractionOf(*rect.array(), page.box) : QRectF(),
+    return Annotation{0, 0, QString::fromLatin1(*subtype), rect.array() ? fractionOf(*rect.array(), page.box) : QRectF(),
                       textOf(doc.resolve(get(a.dict(), "Contents"))), textOf(doc.resolve(get(a.dict(), "T")))};
 }
+
+/// `annotation` (a dictionary) with its /Contents `text` ("" none).
+Object withText(const Object &annotation, const QString &text)
+{
+    Dict d = *annotation.dict();
+    if (text.isEmpty())
+        d.remove("Contents");
+    else
+        d["Contents"] = textObject(text);
+    return Object{std::make_shared<Dict>(d)};
+}
+
+/// One page's changes applied to its /Annots `list`: texts set (an object of its own written again
+/// into `update`, one written in the list changed there), removals from the last index down.
+/// False when one names no annotation.
+bool applyChanges(Update &update, Document &doc, Array &list, QList<AnnotationChange> changes)
+{
+    std::ranges::sort(changes, std::greater<>(), &AnnotationChange::index);
+    for (const AnnotationChange &c : std::as_const(changes)) {
+        if (c.index < 0 || c.index >= list.size() || !doc.resolve(list.at(c.index)).dict())
+            return false;
+        if (c.kind == AnnotationChange::Kind::Remove) {
+            list.removeAt(c.index);
+        } else if (const Ref *r = list.at(c.index).ref()) {
+            update.object(r->num, r->gen, serialized(withText(doc.resolve(list.at(c.index)), c.text)));
+        } else {
+            list[c.index] = withText(list.at(c.index), c.text);
+        }
+    }
+    return true;
+}
+
+/// Each page of `byPage` (index → its changes) written again with its /Annots changed; false when
+/// a change names no annotation.
+bool writeChangedPages(Update &update, Document &doc, const QList<PageRef> &pages,
+                       const QMap<int, QList<AnnotationChange>> &byPage)
+{
+    return std::ranges::all_of(byPage.keys(), [&](int page) {
+        return rewritePage(update, doc, pages.at(page),
+                           [&](Array &list) { return applyChanges(update, doc, list, byPage.value(page)); });
+    });
+}
+
+} // namespace
+
+std::optional<QByteArray> changeAnnotations(QByteArrayView pdf, const QList<AnnotationChange> &changes, QString *error,
+                                 const Limits &limits)
+{
+    if (changes.isEmpty())
+        return pdf.toByteArray();
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return std::optional<QByteArray>();
+    };
+    Document doc(pdf, limits);
+    const auto found = targetOf(pdf, doc, limits);
+    if (const QString *why = std::get_if<QString>(&found))
+        return fail(*why);
+    const Target &t = std::get<Target>(found);
+    QMap<int, QList<AnnotationChange>> byPage;
+    for (const AnnotationChange &c : changes) {
+        if (c.page < 1 || c.page > t.pages.size())
+            return fail(u"page"_s);
+        byPage[c.page - 1].append(c);
+    }
+    Update update;
+    update.base = pdf.size() + (pdf.endsWith('\n') ? 0 : 1);
+    if (!writeChangedPages(update, doc, t.pages, byPage))
+        return fail(u"annotation"_s);
+    return finished(pdf, update, doc.trailer(), t.size, t.prev);
+}
+
+namespace {
 
 QList<Annotation> annotationsOf(QByteArrayView pdf, const Limits &limits)
 {
@@ -1354,9 +1449,13 @@ QList<Annotation> annotationsOf(QByteArrayView pdf, const Limits &limits)
     const QList<PageRef> pages = PageList(doc, limits).read(root);
     for (qsizetype i = 0; i < pages.size() && out.size() < limits.maxItems; ++i) {
         const Object annots = doc.resolve(get(pages.at(i).dict.dict(), "Annots"));
-        for (const Object &item : annots.array() ? *annots.array() : Array()) {
-            if (const std::optional<Annotation> a = annotationOf(doc, item, pages.at(i)))
-                out.append({int(i) + 1, a->kind, a->area, a->text, a->author});
+        const Array list = annots.array() ? *annots.array() : Array();
+        for (qsizetype k = 0; k < list.size(); ++k) {
+            if (std::optional<Annotation> a = annotationOf(doc, list.at(k), pages.at(i))) {
+                a->page = int(i) + 1;
+                a->index = int(k);
+                out.append(*a);
+            }
         }
     }
     return out;
@@ -1370,14 +1469,6 @@ QList<Entry> readOutline(QByteArrayView pdf, const Limits &limits)
         return {};
     Reader reader(pdf, limits);
     return reader.run();
-}
-
-std::optional<QByteArray> addAnnotations(QByteArrayView pdf, const QList<NewAnnotation> &annotations, QString *error,
-                                         const Limits &limits)
-{
-    if (annotations.isEmpty())
-        return pdf.toByteArray();
-    return annotate(pdf, annotations, error, limits);
 }
 
 QList<Annotation> readAnnotations(QByteArrayView pdf, const Limits &limits)

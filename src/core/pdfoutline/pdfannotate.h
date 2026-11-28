@@ -32,6 +32,7 @@ struct NewAnnotation {
 
 struct Annotation {
     int page = 0;
+    int index = 0; ///< its place in the page's /Annots (what changeAnnotations names it by)
     QString kind;  ///< the /Subtype: "Highlight", "Text" (a note), "Link"…
     QRectF area;   ///< its /Rect as fractions of the page from its top-left
     QString text;
@@ -43,6 +44,21 @@ struct Annotation {
 /// catalog or pages). No annotations: `pdf` as it is.
 std::optional<QByteArray> addAnnotations(QByteArrayView pdf, const QList<NewAnnotation> &annotations,
                                          QString *error = nullptr, const Limits &limits = {});
+
+/// A change of an existing annotation: removed, or its text (/Contents) set ("" removes it).
+struct AnnotationChange {
+    enum class Kind { Remove, SetText };
+    Kind kind = Kind::Remove;
+    int page = 1;   ///< 1-based
+    int index = 0;  ///< Annotation::index
+    QString text;
+};
+
+/// `pdf` with `changes` made (an incremental update appended), or nullopt with `error`: those of
+/// addAnnotations and "annotation" (no such annotation on its page). A page's removals are made
+/// from its last index down, so the indexes are those readAnnotations gave.
+std::optional<QByteArray> changeAnnotations(QByteArrayView pdf, const QList<AnnotationChange> &changes,
+                                            QString *error = nullptr, const Limits &limits = {});
 
 /// The annotations of `pdf`, by page then in each page's order (an encrypted file: none).
 QList<Annotation> readAnnotations(QByteArrayView pdf, const Limits &limits = {});

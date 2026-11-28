@@ -510,6 +510,50 @@ private Q_SLOTS:
         QCOMPARE(error, u"unreadable"_s);
     }
 
+    // Removing and changing annotations: the page's own (an object, or written in its /Annots)
+    // and Brulion's, by their indexes; an incremental update again.
+    void annotationsChanged()
+    {
+        QList<QByteArray> objects = withOutline({"<< /Title (A) /Parent 6 0 R /Dest [3 0 R /Fit] >>",
+                                                 "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (Stara) >>"});
+        objects[2] = "<< /Type /Page /Parent 2 0 R /Annots [8 0 R << /Type /Annot /Subtype /Text /Rect [40 40 60 60] "
+                     "/Contents (Wpisana) >>] >>";
+        const QByteArray pdf = pdfOf(objects);
+        const std::optional<QByteArray> added = addAnnotations(pdf, {highlight(1, QRectF(0.1, 0.1, 0.2, 0.05), u"Nowa"_s)});
+        QVERIFY(added);
+        QList<Annotation> got = readAnnotations(*added);
+        QCOMPARE(got.size(), 3);
+        QCOMPARE(got[2].index, 2);
+        using Change = AnnotationChange;
+        QString error;
+        const std::optional<QByteArray> changed = changeAnnotations(
+                *added, {{Change::Kind::SetText, 1, 0, u"Poprawiona — żółw"_s}, {Change::Kind::SetText, 1, 1, u"Też"_s},
+                         {Change::Kind::Remove, 1, 2, {}}},
+                &error);
+        QVERIFY2(changed, qPrintable(error));
+        QVERIFY(changed->startsWith(*added));
+        got = readAnnotations(*changed);
+        QCOMPARE(got.size(), 2);
+        QCOMPARE(got[0].text, u"Poprawiona — żółw"_s);
+        QCOMPARE(got[1].text, u"Też"_s);
+        // Two removals of one page by the old indexes; then an empty text removes /Contents.
+        const std::optional<QByteArray> fewer =
+                changeAnnotations(*added, {{Change::Kind::Remove, 1, 0, {}}, {Change::Kind::Remove, 1, 2, {}}});
+        QVERIFY(fewer);
+        got = readAnnotations(*fewer);
+        QCOMPARE(got.size(), 1);
+        QCOMPARE(got[0].text, u"Wpisana"_s);
+        const std::optional<QByteArray> blank = changeAnnotations(*fewer, {{Change::Kind::SetText, 1, 0, QString()}});
+        QVERIFY(blank);
+        QCOMPARE(readAnnotations(*blank).first().text, QString());
+        // What is none: said, nothing made.
+        QVERIFY(!changeAnnotations(*added, {{Change::Kind::Remove, 1, 7, {}}}, &error));
+        QCOMPARE(error, u"annotation"_s);
+        QVERIFY(!changeAnnotations(*added, {{Change::Kind::Remove, 9, 0, {}}}, &error));
+        QCOMPARE(error, u"page"_s);
+        QCOMPARE(changeAnnotations(*added, {}).value_or(QByteArray()), *added);
+    }
+
     void annotationsRefused()
     {
         QString error;
