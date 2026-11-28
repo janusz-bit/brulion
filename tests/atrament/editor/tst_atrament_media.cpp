@@ -195,6 +195,7 @@ private Q_SLOTS:
     void databaseListDrawn();
     void databaseGalleryDrawn();
     void databaseBoardDrawn();
+    void databaseCalendarDrawn();
     void pictureKeepsItsSizeAndIsDrawn();
     void pictureNamedForScreenReaders();
     void pictureClickOpensBesideEdits();
@@ -1394,6 +1395,45 @@ void TestAtramentMedia::databaseGalleryDrawn()
     QCOMPARE(backing, 2);
     h.tw.simulateClick(maslo->bounds.center());
     QVERIFY(h.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s));
+}
+
+// A `view:calendar`: the month's title, its 42 days, the rows on their dates as pills drawn by
+// Atrament; a pill's click opens its row, the arrows move the month, a day's click hands the
+// calendar to the QML view.
+void TestAtramentMedia::databaseCalendarDrawn()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s,
+              [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy 📅 2026-11-27\n"_s); }, {900, 800},
+              AllKinds | PageView::Databases);
+    h.window().setAccessibilityEnabled(true);
+    h.tw.settle();
+    for (int i = 0; i < 300 && !h.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    QVERIFY(h.view().drawsRow(0));
+    ViewResultModel *model = h.view().databaseModel(0);
+    const QString dump = str(h.window().accessibilityTree().dump());
+    QVERIFY2(dump.contains(model->monthTitle()) && dump.contains(u"2026-11-27"_s), qPrintable(dump));
+    const at::AccessibilityNode *pill = h.node(at::Role::Button, u"Mleko");
+    QVERIFY2(pill, qPrintable(dump));
+    h.tw.simulateClick(pill->bounds.center());
+    QVERIFY(h.host.lastRoute().value(u"path"_s).toString().endsWith(u"Lista.md"_s));
+    QVERIFY(h.view().drawsRow(0));
+    const QString month = model->month();
+    h.tw.simulateClick(h.node(at::Role::Button, u"Next month")->bounds.center());
+    for (int i = 0; i < 100 && model->month() == month; ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    QVERIFY(model->month() != month);
+    int asked = -1;
+    h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) { v.onDatabaseCell = [&asked](int r, int, int) { asked = r; }; });
+    h.tw.settle();
+    const at::AccessibilityNode *day = h.node(at::Role::Cell, model->dayDate(10).toStdU16String());
+    QVERIFY(day);
+    h.tw.simulateClick({day->bounds.center().x, day->bounds.bottom() - 4});
+    QCOMPARE(asked, 0);
 }
 
 QTEST_MAIN(TestAtramentMedia)

@@ -1538,6 +1538,13 @@ scrolling, `tst_atrament_editor`) before the next:
      moves it between the columns (Atrament's own drag: not yet). Tested by `tst_atrament_media`
      databaseBoardDrawn. The table, list, gallery and board share the frame and the card
      (`databaseFrame`, `databaseCard`) and the hand-over (`handDatabaseToQml`).
+     **The calendar** (step d, read): the month's title with its arrows (ViewResultModel::moveMonth),
+     the weekdays, 6 weeks of days (another month's faint, today's bold) with their rows as pills —
+     three, then "+N" — named by their first cell; a pill's click opens its row, a day's click hands
+     the calendar to the QML view (which adds rows to a day and drags them between days). Tested by
+     `tst_atrament_media` databaseCalendarDrawn. Left of the design: ```base blocks and .base embeds
+     through the same layouts, a Dataview CALENDAR's dots, the click going on into the QML view,
+     Atrament's own drags and cell editing (step e).
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

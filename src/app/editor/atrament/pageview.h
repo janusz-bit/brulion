@@ -1049,6 +1049,7 @@ private:
     atrament::AnyElement databaseList(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseGallery(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseBoard(std::size_t row, const QModelIndex &index, float textX);
+    atrament::AnyElement databaseCalendar(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseFrame(quint64 uid, float textX, const QString &name, atrament::AnyElement inside);
     atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, bool gallery);
     void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx);

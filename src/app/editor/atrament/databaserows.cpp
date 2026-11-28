@@ -68,7 +68,7 @@ bool PageView::drawsDatabase(int row) const
     ViewResultModel *model = databaseModel(row);
     if (!model || !model->ready() || !model->ok() || model->held())
         return false;
-    static const QStringList drawn{u"table"_s, u"list"_s, u"gallery"_s, u"board"_s};
+    static const QStringList drawn{u"table"_s, u"list"_s, u"gallery"_s, u"board"_s, u"calendar"_s};
     if (!drawn.contains(model->kind()))
         return false;
     const quint64 uid = m_model->index(row, 0).data(BlockListModel::UidRole).toString().toULongLong();
@@ -86,6 +86,8 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
         return databaseGallery(row, index, textX);
     if (model->kind() == u"board")
         return databaseBoard(row, index, textX);
+    if (model->kind() == u"calendar")
+        return databaseCalendar(row, index, textX);
     QAbstractItemModel *columns = model->columnModel();
     const int columnCount = columns->rowCount();
     const MediaLook &look = m_mediaLook;
@@ -208,6 +210,109 @@ at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index
         std::move(columns).child(std::move(column));
     }
     return databaseFrame(uid, textX, translated("DatabaseView", "Board"), at::div().overflowXScroll().child(std::move(columns)));
+}
+
+// A calendar: the month's title with its arrows, the weekdays, 6 weeks of days with their rows as
+// pills (three, then "+N"); a pill's click opens its row, a day's (other than a pill) hands the
+// calendar to the QML view (which adds rows and moves them between days).
+at::AnyElement PageView::databaseCalendar(std::size_t row, const QModelIndex &index, float textX)
+{
+    ViewResultModel *model = databaseModel(int(row));
+    const MediaLook &look = m_mediaLook;
+    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    PageView *self = this;
+    const at::EntityId selfId = m_selfId;
+    auto arrow = [&](const QString &icon, const QString &words, int months) {
+        return at::div()
+                .id(at::ElementId(u"month", quint64(months + 1)))
+                .size(26)
+                .flexRow()
+                .itemsCenter()
+                .justifyCenter()
+                .roundedFull()
+                .cursorPointer()
+                .role(at::Role::Button)
+                .ariaLabel(u16View(words))
+                .onClick([self, row, months](const at::ClickEvent &, at::Window &, at::App &) {
+                    if (ViewResultModel *m = self->databaseModel(int(row)))
+                        m->moveMonth(months);
+                })
+                .child(at::text(u16View(icon)));
+    };
+    at::Div head = at::div()
+                           .flexRow()
+                           .itemsCenter()
+                           .gap(6)
+                           .px(8)
+                           .py(6)
+                           .fontSemibold()
+                           .child(arrow(u"‹"_s, translated("DatabaseView", "Previous month"), -1))
+                           .child(at::div().flex1().child(at::text(u16View(model->monthTitle()))))
+                           .child(arrow(u"›"_s, translated("DatabaseView", "Next month"), 1));
+    at::Div weekdays = at::div().flexRow().textSize(look.tinySize).textColor(m_palette.muted);
+    for (const QString &name : model->weekDays())
+        std::move(weekdays).child(at::div().flex1().px(6).child(at::text(u16View(name))));
+    at::Div grid = at::div().flexCol().child(std::move(head)).child(std::move(weekdays));
+    for (int w = 0; w < 6; ++w) {
+        at::Div week = at::div().flexRow();
+        for (int d = w * 7; d < w * 7 + 7; ++d) {
+            at::Div day = at::div()
+                                  .id(at::ElementId(u"day", quint64(d)))
+                                  .flex1()
+                                  .minW0()
+                                  .minH(72)
+                                  .flexCol()
+                                  .gap(2)
+                                  .p(4)
+                                  .borderT(1)
+                                  .borderColor(look.frame)
+                                  .role(at::Role::Cell)
+                                  .ariaLabel(u16View(model->dayDate(d)))
+                                  .onClick([selfId, row, uid](const at::ClickEvent &, at::Window &, at::App &a) {
+                                      a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &c) {
+                                          v.handDatabaseToQml(row, uid, c);
+                                      });
+                                  })
+                                  .child(at::div()
+                                                 .textSize(look.smallSize)
+                                                 .when(model->dayIsToday(d), [](at::Div &&n) { return std::move(n).fontBold(); })
+                                                 .textColor(model->dayInMonth(d) ? m_palette.text : look.faint)
+                                                 .child(at::text(u16View(QString::number(model->dayNumber(d))))));
+            const QList<int> rows = model->dayRows(d);
+            for (qsizetype k = 0; k < std::min<qsizetype>(rows.size(), 3); ++k) {
+                const int r = rows.at(k);
+                // (Its first cell's text: a task's words, a page's title.)
+                const QModelIndex at = model->index(r);
+                const QString first = at.data(ViewResultModel::TextsRole).toStringList().value(0);
+                const QString title = first.isEmpty() ? at.data(ViewResultModel::TitleRole).toString() : first;
+                std::move(day).child(at::div()
+                                             .id(at::ElementId(u"pill", quint64(r)))
+                                             .px(4)
+                                             .rounded(look.radiusSm)
+                                             .bg(look.chipBackground)
+                                             .textSize(look.tinySize)
+                                             .textColor(look.chipText)
+                                             .cursorPointer()
+                                             .role(at::Role::Button)
+                                             .ariaLabel(u16View(title))
+                                             .onClick([self, row, r](const at::ClickEvent &, at::Window &w, at::App &) {
+                                                 if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                                     const QVariantMap answer = m->open(r);
+                                                     if (self->onQueryAnswer)
+                                                         self->onQueryAnswer(int(row), answer);
+                                                 }
+                                                 w.stopPropagation();
+                                             })
+                                             .child(at::text(u16View(title)).maxLines(1)));
+            }
+            if (rows.size() > 3)
+                std::move(day).child(at::div().textSize(look.tinySize).textColor(look.faint).child(
+                        at::text(u16View(u"+"_s + QString::number(rows.size() - 3)))));
+            std::move(week).child(std::move(day));
+        }
+        std::move(grid).child(std::move(week));
+    }
+    return databaseFrame(uid, textX, translated("DatabaseView", "Calendar"), std::move(grid));
 }
 
 // A database view's frame (the query block's): the layout inside, named for screen readers.
