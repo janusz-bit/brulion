@@ -196,6 +196,7 @@ private Q_SLOTS:
     void databaseGalleryDrawn();
     void databaseBoardDrawn();
     void databaseCalendarDrawn();
+    void baseBlockDrawn();
     void pictureKeepsItsSizeAndIsDrawn();
     void pictureNamedForScreenReaders();
     void pictureClickOpensBesideEdits();
@@ -1434,6 +1435,29 @@ void TestAtramentMedia::databaseCalendarDrawn()
     QVERIFY(day);
     h.tw.simulateClick({day->bounds.center().x, day->bounds.bottom() - 4});
     QCOMPARE(asked, 0);
+}
+
+// A ```base block (Obsidian Bases) runs as a base and is drawn by Atrament as its view's table.
+void TestAtramentMedia::baseBlockDrawn()
+{
+    Harness h(u"```base\nfilters:\n  and:\n    - file.hasTag(\"zakupy\")\nviews:\n  - type: table\n    name: Lista\n```\n"_s,
+              [](FakeEditorHost &host) {
+                  host.setFile(u"Mleko.md"_s, u"---\ntags: [zakupy]\n---\nMleko\n"_s);
+                  host.setFile(u"Chleb.md"_s, u"---\ntags: [zakupy]\n---\nChleb\n"_s);
+              },
+              {800, 700}, AllKinds | PageView::Databases);
+    h.window().setAccessibilityEnabled(true);
+    h.tw.settle();
+    for (int i = 0; i < 300 && !h.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    ViewResultModel *model = h.view().databaseModel(0);
+    QVERIFY(model);
+    QCOMPARE(model->language(), u"base"_s);
+    QVERIFY2(h.view().drawsRow(0), qPrintable(model->error() + u" / "_s + model->kind()));
+    const QString dump = str(h.window().accessibilityTree().dump());
+    QVERIFY2(dump.contains(u"Mleko"_s) && dump.contains(u"Chleb"_s), qPrintable(dump));
 }
 
 QTEST_MAIN(TestAtramentMedia)

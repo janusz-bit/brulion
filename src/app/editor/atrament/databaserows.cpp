@@ -32,6 +32,8 @@ ViewResultModel *PageView::databaseModel(int row) const
     const QModelIndex index = m_model->index(row, 0);
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
     const QString source = m_model->editTextAt(row);
+    // (The view's language: "query" for a ```query with `view:`, "base" for a ```base block.)
+    const QString language = index.data(BlockListModel::QueryRole).toMap().value(u"view"_s).toString();
     Media::View &v = m_media->views[uid];
     v.frame = m_frame;
     if (!v.model) {
@@ -39,7 +41,7 @@ ViewResultModel *PageView::databaseModel(int row) const
         ViewResultModel *model = v.model.get();
         model->classBegin();
         model->setController(m_controller);
-        model->setLanguage(u"query"_s);
+        model->setLanguage(language);
         model->setBlockRow(row);
         model->setSource(source);
         model->componentComplete();
@@ -56,6 +58,7 @@ ViewResultModel *PageView::databaseModel(int row) const
     }
     if (v.model->controller() != m_controller.data())
         v.model->setController(m_controller);
+    v.model->setLanguage(language);
     v.model->setSource(source); // (edited elsewhere: debounced by the model)
     v.model->setBlockRow(row);
     return v.model.get();

@@ -1542,8 +1542,10 @@ scrolling, `tst_atrament_editor`) before the next:
      the weekdays, 6 weeks of days (another month's faint, today's bold) with their rows as pills —
      three, then "+N" — named by their first cell; a pill's click opens its row, a day's click hands
      the calendar to the QML view (which adds rows to a day and drags them between days). Tested by
-     `tst_atrament_media` databaseCalendarDrawn. Left of the design: ```base blocks and .base embeds
-     through the same layouts, a Dataview CALENDAR's dots, the click going on into the QML view,
+     `tst_atrament_media` databaseCalendarDrawn. A ```base block runs as a base (the view's language
+     from the block: QueryRole's `view`) through the same layouts (baseBlockDrawn). Left of the
+     design: .base embeds (`![[Zakupy.base]]`: an embed's own model by its path and view name), a
+     Dataview CALENDAR's dots, the click going on into the QML view,
      Atrament's own drags and cell editing (step e).
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
