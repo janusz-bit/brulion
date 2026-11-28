@@ -96,12 +96,6 @@ void Engine::rememberVisual(Position cursor)
 
 namespace {
 
-/// Keys over a block that are not there yet: p P (a put over a block).
-bool blockUnsupported(const QString &k)
-{
-    return k == u"p" || k == u"P";
-}
-
 QString caseOperator(const QString &k)
 {
     if (k == u"~" || k == u"g~")
@@ -143,15 +137,12 @@ bool Engine::executeBlock(const Command &cmd)
             {tok(ctrl('X')), &Engine::blockNumbers},
             {u"g\x01"_s, &Engine::blockNumbers},
             {u"g\x18"_s, &Engine::blockNumbers},
+            {u"p"_s, &Engine::blockPut},
+            {u"P"_s, &Engine::blockPut},
     };
     const QString k = cmd.op.isEmpty() ? cmd.keys : cmd.op;
     if (k == u"O") {
         blockOtherCorner();
-        return true;
-    }
-    if (blockUnsupported(k)) {
-        setMessage(Message::Unsupported, k);
-        m_failed = true;
         return true;
     }
     const Handler handler = handlers.value(k);
@@ -281,6 +272,42 @@ bool Engine::blockNumbers(const Block &block, const Command &cmd, const QString 
     endChange();
     m_failed = m_failed || !any;
     return true;
+}
+
+bool Engine::blockPut(const Block &block, const Command &cmd, const QString &)
+{
+    // The block goes (into the unnamed register, as Vim's) and the register comes in its place: a
+    // block's pieces as a block, lines below it, a text in each of its lines.
+    const Register put = m_shared->get(cmd.reg);
+    if (put.isEmpty()) {
+        setMessage(Message::RegisterEmpty, cmd.reg.isNull() ? u"\""_s : QString(cmd.reg));
+        m_failed = true;
+        return false;
+    }
+    beginChange();
+    QList<int> lines; // the lines the block had text in
+    for (int l = block.top; l <= block.bottom; ++l)
+        if (const auto [from, to] = blockPiece(block, l); to > from)
+            lines.append(l);
+    deleteBlock(block, QChar(), false);
+    const bool asLines = put.linewise;
+    if (asLines) {
+        m_buffer->putLines(block.bottom, true, put);
+    } else if (put.blockwise || put.text.contains(u'\n')) {
+        m_buffer->setCursor(Position{block.top, columnOfVirtual(block.top, block.left)});
+        Register pieces = put;
+        pieces.blockwise = true;
+        putBlock(pieces, cmd.count, false);
+    } else {
+        for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+            const Position at{lines.at(i), columnOfVirtual(lines.at(i), block.left)};
+            m_buffer->replace(at, at, put.text.repeated(std::max(1, cmd.count)));
+        }
+    }
+    endChange();
+    if (asLines)
+        moveTo(firstNonBlank(std::min(block.bottom + 1, lastLine())));
+    return !asLines;
 }
 
 bool Engine::blockShift(const Block &block, const Command &cmd, const QString &k)

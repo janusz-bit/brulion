@@ -3113,7 +3113,8 @@ end), a count repeating the text (`2Ix`), `r` a character in every place, `~` `u
 over as large a block from the caret. A put of pieces (`p` `P` after a block's `y` or `d`) puts them in a column from the caret,
 on the lines below — new ones at the end —, padded with blanks to the block's width before text
 after it; Ctrl+A / Ctrl+X (`g`: each line one more) each line's first number among the block's
-characters. Not yet: `p` over a block (it says "Not supported").
+characters; `p` / `P` replace the block with a register — a block's pieces as a block, lines below
+it, a text in each of its lines — and keep what they replaced in the unnamed register (Vim's).
 Source mode draws the block: a band on each of its lines
 (`VimSession.blockSelection`, the lines' text positions, drawn by SourceEditor; the TextEdit
 selects nothing then); a page shows a block over several blocks as their band and one in a

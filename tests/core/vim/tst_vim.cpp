@@ -287,7 +287,14 @@ void TestVim::keys_data()
     QTest::newRow("Ctrl+V Ctrl+A inside a number") << u"|x10\nx20"_s << u"ll<C-v>j<C-a>"_s << u"x1|1\nx21"_s;
     QTest::newRow("Ctrl+V Ctrl+A none") << u"|ab\ncd"_s << u"<C-v>j<C-a>"_s << u"|ab\ncd"_s;
     QTest::newRow("Ctrl+V >") << u"|abc\ndef\nghi"_s << u"<C-v>j>"_s << u"|\tabc\n\tdef\nghi"_s;
-    QTest::newRow("Ctrl+V p is not there") << u"|ab\ncd"_s << u"yl<C-v>jp<Esc>"_s << u"ab\n|cd"_s;
+    QTest::newRow("Ctrl+V p of a character's register") << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlp"_s << u"Q\n|Qc\nQf"_s;
+    QTest::newRow("Ctrl+V p in the middle") << u"|xyz\nabc\ndef"_s << u"yllj<C-v>jlp"_s << u"xyz\na|x\ndx"_s;
+    QTest::newRow("Ctrl+V P") << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlP"_s << u"Q\n|Qc\nQf"_s;
+    QTest::newRow("Ctrl+V p of a block") << u"|ab\ncd\nwxyz\nwxyz"_s << u"<C-v>jy2jl<C-v>jp"_s
+                                         << u"ab\ncd\nw|ayz\nwcyz"_s;
+    QTest::newRow("Ctrl+V p of a line") << u"|top\nabc\ndef"_s << u"yyj<C-v>jlp"_s << u"top\nc\nf\n|top"_s;
+    QTest::newRow("Ctrl+V p keeps what it replaced")
+            << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlpG$p"_s << u"Q\nQc\nQf|ab\n  de"_s;
     // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).
     QTest::newRow("Ctrl+O after G") << u"a|b\nc\nd"_s << u"G<C-o>"_s << u"a|b\nc\nd"_s;
     QTest::newRow("Ctrl+O Ctrl+I") << u"|a\nb\nc"_s << u"G<C-o><C-i>"_s << u"a\nb\n|c"_s;

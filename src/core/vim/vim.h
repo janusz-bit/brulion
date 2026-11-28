@@ -446,6 +446,7 @@ private:
     bool blockJoin(const Block &block, const Command &cmd, const QString &keys);
     bool blockShift(const Block &block, const Command &cmd, const QString &keys);
     bool blockNumbers(const Block &block, const Command &cmd, const QString &keys);
+    bool blockPut(const Block &block, const Command &cmd, const QString &keys);
     /// `edit` (line, from, to) on each line's piece, from the last line up, as one change.
     void editPieces(const Block &block, const std::function<void(int, int, int)> &edit);
     void deleteBlock(const Block &block, QChar reg, bool yankOnly);
