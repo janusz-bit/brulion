@@ -139,5 +139,8 @@ Dropped droppedFiles(const QString &folder, const QStringList &paths);
 /// (one line: "src/a.cpp:12"; the fence longer than any run of backticks in the lines; no
 /// comment: no last line).
 QString reviewComment(QStringView path, int from, int to, QStringView lines, QStringView comment);
+/// A review comment's chip in the composer: its first line (the place), " · " and the comment's
+/// first 40 characters ("…" when longer); "" for an empty one.
+QString reviewLabel(QStringView review);
 
 } // namespace brulion::codefiles

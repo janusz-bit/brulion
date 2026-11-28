@@ -45,6 +45,8 @@ public:
     /// requests): where it starts (-1 none), what it is so far, the text with `token` in its place
     /// ("" taken out) and where the caret goes then.
     Q_INVOKABLE int hashStart(const QString &text, int caret) const;
+    /// A review comment's chip (codefiles::reviewLabel()).
+    Q_INVOKABLE QString reviewLabel(const QString &review) const;
     Q_INVOKABLE QString hashQuery(const QString &text, int caret) const;
     Q_INVOKABLE QString withHash(const QString &text, int caret, const QString &token) const;
     Q_INVOKABLE int hashEnd(const QString &text, int caret, const QString &token) const;

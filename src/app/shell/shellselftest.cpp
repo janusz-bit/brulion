@@ -8681,6 +8681,25 @@ void checkCodeMode(QQuickWindow *window, AppController *app, const Check &check)
         sendKey(window, Qt::Key_Escape);
         check(waitFor([&] { return named(u"chatFindField"_s) == nullptr; }), "Escape closes find in the thread");
     }
+    // Review comments wait as chips above the field (× takes one back); taken into the message's text
+    // when it goes.
+    if (QQuickItem *chatView = named(u"codeChat"_s)) {
+        const QString review = u"calc.py:2\n```python\n    return a - b\n```\nOdejmuje zamiast dodawać."_s;
+        uidriver::callQml(chatView, "addReview", {review});
+        uidriver::callQml(chatView, "addReview", {review}); // (once)
+        check(waitFor([&] { return named(u"chatReview"_s) != nullptr; }), "a review comment shows as a chip");
+        check(chatView->property("reviews").toStringList().size() == 1, "the same comment once");
+        QQuickItem *chip = named(u"chatReview"_s);
+        check(chip && chip->property("text").toString() == u"calc.py:2 · Odejmuje zamiast dodawać.",
+              "the chip names the place and the comment");
+        uidriver::callQml(chatView, "takeReviews");
+        QQuickItem *field = named(u"chatInput"_s);
+        check(field && field->property("text").toString().startsWith(u"calc.py:2\n```python"_s)
+                      && chatView->property("reviews").toStringList().isEmpty(),
+              "sent, the comment goes before the message's text");
+        if (field)
+            field->setProperty("text", QString());
+    }
     // "Regenerate title" in the thread's row's menu: the AI names it anew, the view follows.
     if (wide)
         thread = checkCodeModeTitle(window, app, check, model, thread);

@@ -386,7 +386,7 @@ screens) extends the selection; `gitDiffCommentBar` (`gitDiffSelection`, `gitDif
 `gitDiffCommentAdd` "Add to chat", `gitDiffCommentCancel`) — the file, the lines ("lines 10–14", or
 "old line 3" for deleted ones), the lines in a fenced block (the file's language; `diff` with + / −
 when deleted lines are among them; the fence longer than any run of backticks) and the comment go to
-the composer, where several comments collect before sending.
+the composer, where several comments collect as chips before sending (docs/CODE-FILES.md "Review comments").
 
 **`GitCommitDialog`** (`gitCommitDialog`; property `git`, `openFor()`, signal `commitRequested(…)`,
 which the panel checks against the default branch): the files (`gitCommitFiles`:

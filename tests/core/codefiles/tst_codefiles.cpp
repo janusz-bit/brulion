@@ -650,6 +650,12 @@ private Q_SLOTS:
         QCOMPARE(reviewComment(u"README", 3, 3, u"x", u""), u"README:3\n```\nx\n```"_s);
         // Lines given the other way round; backticks inside make a longer fence.
         QCOMPARE(reviewComment(u"a.md", 5, 2, u"```js\nx\n```", u"ok"), u"a.md:2-5\n````markdown\n```js\nx\n```\n````\nok"_s);
+        // Its chip in the composer: where, and the comment's start.
+        QCOMPARE(reviewLabel(reviewComment(u"src/a.cpp", 12, 14, u"int a;\n", u"Za dużo zmiennych.")),
+                 u"src/a.cpp:12-14 · Za dużo zmiennych."_s);
+        QCOMPARE(reviewLabel(reviewComment(u"README", 3, 3, u"x", u"")), u"README:3"_s);
+        QCOMPARE(reviewLabel(reviewComment(u"a", 1, 1, u"x", QString(80, u'ż'))), u"a:1 · "_s + QString(39, u'ż') + u"…"_s);
+        QCOMPARE(reviewLabel(u"  "_s), QString());
     }
 };
 

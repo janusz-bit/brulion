@@ -443,6 +443,22 @@ QStringList threadsNamed(QStringView message)
     return out;
 }
 
+QString reviewLabel(QStringView review)
+{
+    const QStringView text = review.trimmed();
+    if (text.isEmpty())
+        return {};
+    const qsizetype firstBreak = text.indexOf(u'\n');
+    const QString place = text.first(firstBreak < 0 ? text.size() : firstBreak).toString();
+    // (The comment: what follows the fence's closing line, when there is one.)
+    const qsizetype fenceEnd = text.lastIndexOf(u"```");
+    const qsizetype afterFence = fenceEnd < 0 ? -1 : text.indexOf(u'\n', fenceEnd);
+    const QString comment = afterFence < 0 ? QString() : text.sliced(afterFence + 1).trimmed().toString();
+    if (comment.isEmpty())
+        return place;
+    return place + u" · "_s + (comment.size() > 40 ? comment.left(39) + u"…"_s : comment);
+}
+
 MentionAt mentionAt(QStringView text, int caret)
 {
     if (caret < 0 || caret > text.size())

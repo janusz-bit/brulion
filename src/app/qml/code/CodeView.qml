@@ -1062,7 +1062,7 @@ FocusScope {
                                 AppController.toast(url !== "" ? message + "\n" + url : message, ok ? "success" : "error")
                         }
                         onOpenFile: (path, line) => Workspace.projects.openInEditor(path, line)
-                        onAddToChat: (text) => chat.addToComposer(text)
+                        onAddToChat: (text) => chat.addReview(text)
                         onCopyText: (text) => {
                             if (pageTools.copyText(text))
                                 AppController.toast(qsTr("Copied: %1").arg(text), "success")
@@ -1084,7 +1084,7 @@ FocusScope {
                         sourceComponent: CodeFilesPanel {
                             objectName: "codeFiles"
                             folder: root.folder
-                            onAddToChat: (text) => chat.addToComposer(text)
+                            onAddToChat: (text) => chat.addReview(text)
                             onPickRequested: (query) => root.openFilePicker(query)
                         }
                     }

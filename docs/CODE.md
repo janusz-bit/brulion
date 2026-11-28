@@ -624,4 +624,4 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   project's ignored files (`.env`) to a clone on another computer, cloning on a computer that shares
   its agents from the phone.
 * T3 Code's in-app browser for `previewUrl` (the system's opens it).
-* Rendered PDF files in the viewer, review comments as chips in the composer (docs/CODE-FILES.md "Not done").
+* Rendered PDF files in the viewer (docs/CODE-FILES.md "Not done").

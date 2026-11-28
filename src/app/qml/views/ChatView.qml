@@ -416,6 +416,7 @@ FocusScope {
             root.askAsideFromField()
             return
         }
+        root.takeReviews()
         const text = "" + Js.trim(input.typedText) // (plain text: read again after calls)
         if (text === "" && root.attached.length === 0)
             return
@@ -642,6 +643,26 @@ FocusScope {
             return false
         root.fileLinkActivated(path, line)
         return true
+    }
+    /// Code mode's review comments (a diff's or a file's lines with a comment: CodeFiles.reviewComment),
+    /// shown as chips above the field until the message goes — then before its text, each once.
+    property list<string> reviews
+    function addReview(text: string): void {
+        const added = Js.trim(text)
+        if (added === "")
+            return
+        root.reviews = Js.uniqueStrings(Js.appendedString(root.reviews, added))
+        input.forceActiveFocus()
+    }
+    /// The reviews into the field's text (before what is typed), the chips gone: send() sends them.
+    function takeReviews(): void {
+        if (root.reviews.length === 0)
+            return
+        const typed = "" + Js.trim("" + input.text)
+        const all = Js.appendedString(root.reviews, typed)
+        const joined = "" + Js.joinNonEmpty(all, "\n\n")
+        root.reviews = root.noStrings
+        input.text = joined
     }
     /// Text added to the field from elsewhere — Code mode's "Add to chat" of a terminal's selection
     /// or a diff's lines —, at its end after a blank line, the field focused (nothing is sent).
@@ -3009,6 +3030,29 @@ FocusScope {
                                 input.cursorPosition = input.length
                                 input.forceActiveFocus()
                             }
+                        }
+                    }
+                }
+
+                // Review comments waiting for the message: a chip each (× takes it back).
+                Flow {
+                    objectName: "chatReviews"
+                    Layout.fillWidth: true
+                    visible: root.reviews.length > 0
+                    spacing: Theme.space1
+                    Repeater {
+                        model: root.reviews
+                        delegate: BChip {
+                            id: reviewChip
+                            required property string modelData
+                            required property int index
+                            objectName: "chatReview"
+                            size: "small"
+                            iconName: "message-square"
+                            removable: true
+                            text: CodeFiles.reviewLabel(reviewChip.modelData)
+                            Accessible.name: qsTr("Review comment: %1").arg(reviewChip.text)
+                            onRemoveClicked: root.reviews = Js.removedStringAt(root.reviews, reviewChip.index)
                         }
                     }
                 }

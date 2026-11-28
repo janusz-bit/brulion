@@ -97,6 +97,11 @@ int CodeFiles::mentionEnd(const QString &text, int caret, const QString &path) c
     return codefiles::mentionEnd(text, caret, path);
 }
 
+QString CodeFiles::reviewLabel(const QString &review) const
+{
+    return codefiles::reviewLabel(review);
+}
+
 int CodeFiles::hashStart(const QString &text, int caret) const
 {
     return hashAt(text, caret).start;

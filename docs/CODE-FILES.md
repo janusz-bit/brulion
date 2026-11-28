@@ -187,8 +187,11 @@ the query: its matches are found in the new text.
 
 ### Review comments
 
-"Comment…" asks for a short text (`codeFileCommentDialog`), then the thread's composer gets
-(`ChatView.addToComposer()`, nothing is sent):
+"Comment…" asks for a short text (`codeFileCommentDialog`), then the thread's composer gets it as a
+chip above the field (`ChatView.addReview()`, `chatReviews` / `chatReview`: "src/app/main.cpp:12-14 ·
+the comment's start", `codefiles::reviewLabel()`; × takes it back, the same one is there once; the
+Changes panel's diff comments too). When the message goes (`takeReviews()`), each one is written
+before its text, separated by blank lines — nothing is sent before that:
 
 ````
 src/app/main.cpp:12-14
@@ -291,6 +294,5 @@ pages of the notebook.)
 * A rendered view of PDF files (here: binary files), the files of an
   archive opened (the listing only), archives other than ZIP;
   an editor with the viewer's colours (the edit is plain text).
-* Review comments as chips in the composer (they are text; `#` mentions: docs/CODE.md "Mentions with #").
 * The index following the disk on Windows (only the refreshes there: a watched folder cannot be
   deleted).

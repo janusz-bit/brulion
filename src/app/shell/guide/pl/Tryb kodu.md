@@ -52,7 +52,7 @@ To, co aplikacja na komputerze uruchomiła sama, telefon śledzi na żywo: **Na 
 ## Pliki i wyszukiwanie
 Panel obok wątku ma trzy karty: **Zmiany**, **Pliki** i **Szukaj**.
 - **Ctrl+P** (albo *Przejdź do pliku…* w palecie) znajduje plik projektu po kilku literach nazwy — `cvw` znajdzie `CodeView.qml`; Enter otwiera go w karcie **Pliki**, Ctrl+Enter w Twoim edytorze.
-- **Pliki** pokazują plik z kolorami i numerami wierszy (obrazy jako obrazy). Kliknij wiersz — Shift+klik albo przeciągnięcie po numerach zaznacza więcej — i wybierz **Skomentuj…**: wiersze z Twoim komentarzem trafiają do wiadomości wątku, żeby agent się nimi zajął.
+- **Pliki** pokazują plik z kolorami i numerami wierszy (obrazy jako obrazy). Kliknij wiersz — Shift+klik albo przeciągnięcie po numerach zaznacza więcej — i wybierz **Skomentuj…**: wiersze z Twoim komentarzem czekają jako chip nad wiadomością wątku (× go zabiera) i idą razem z nią, żeby agent się nimi zajął.
 - Plik CSV albo TSV wygląda jak tabela, plik Markdown albo HTML jest sformatowany (przycisk obok pokazuje jego tekst), a archiwum ZIP pokazuje swoje pliki.
 - **Edytuj** (ołówek w karcie Pliki) zmienia pokazany plik; **Zapisz** (Ctrl+S) zapisuje go z jego własnymi końcami linii. Jeśli agent zmienił plik w międzyczasie, Brulion go nie nadpisze: wczytaj go ponownie i edytuj jeszcze raz.
 - **Ctrl+F** w karcie Pliki szuka tekstu w pokazanym pliku (Enter — następny wynik, Shift+Enter — poprzedni; `Aa`, `ab` i `.*` jak niżej).

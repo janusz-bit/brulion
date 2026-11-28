@@ -19,9 +19,7 @@ done in the repository simply disappears from the list.
   multi-repository projects and custom worktree layouts; worktrees cleaned
   up by their age alone, whatever their threads (a settled thread's is, after its merge or some days:
   docs/CODE.md "Settling and snoozing"); in the file
-  viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders);
-  in a thread's composer:
-  review comments as chips instead of text.
+  viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders).
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,
   Claude, any OpenAI-compatible API, a server of one's own, or a model on the device itself) and
