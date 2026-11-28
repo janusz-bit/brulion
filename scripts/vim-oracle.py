@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Vim as the oracle of tst_vim's rows (docs/UI.md "Vim mode", Tests).
+r"""Real Vim as the oracle of tst_vim's rows (docs/UI.md "Vim mode", Tests).
 
     nix shell nixpkgs#vim -c scripts/vim-oracle.py tests/core/vim/tst_vim.cpp
     scripts/vim-oracle.py --rows rows.json          # [name, before, keys] rows of one's own
@@ -13,8 +13,9 @@ whose result in Vim differs is printed as JSON: [name, before, keys, Vim's after
 
 The keys go through :normal, so some rows differ for the oracle's reasons, not the engine's: a
 failing command ends the keys, Esc in a command line runs it, `q` records nothing, undo steps
-are :normal's. Others differ on purpose (docs/UI.md: Ctrl+A on dates, abbreviations in
-sentences, decomposed letters as word characters, <Esc> notation in :normal).
+are :normal's. Others differ on purpose (docs/UI.md: Ctrl+A on dates and at the 64-bit limits,
+abbreviations in sentences, decomposed and Polish letters as word characters (\w too), <Esc>
+notation in :normal, a visual p of an empty register refused).
 """
 import json
 import os
