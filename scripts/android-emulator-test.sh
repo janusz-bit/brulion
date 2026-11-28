@@ -1540,6 +1540,17 @@ ra_answer_notified() { # the answer's notification (the chat's), its text the ag
   dump=$(adb shell dumpsys notification --noredact | tr -d '\r')
   [[ $dump == *'android.text=String (Aplikacja: '* ]]
 }
+# A live extension the agent loads into the app on the phone: a button of the bottom navigation
+# opening a page, one of the keyboard's toolbar marking the edited block (Luau in JSON).
+RA_LOAD='aplikacja brulion_app_load {"id": "telefon", "permissions": "write,app", "title": "Telefon", "code": "b.command(\"oznacz\", function(ctx)\n  b.replaceBlock(ctx.block.ref, ctx.block.text .. \" #oznaczone\")\nend, { label = \"Oznacz blok\" })\nb.app.contribute(\"bottomNav\", { id = \"zakladki\", label = \"Zakładki\", icon = \"bookmark\", page = \"Zakładki\" })\nb.app.contribute(\"keyboardToolbar\", { id = \"flaga\", label = \"Oznacz blok\", icon = \"flag\", command = \"oznacz\" })\n"}'
+RA_FIRST_BLOCK='Pierwszy dzień z Brulionem #przewodnik' # (today's first block of the sample notebook)
+ra_vault_has() { [[ -n $(adb shell run-as "$PKG" find files -name "'$1'" 2>/dev/null | tr -d '\r') ]]; } # <file name>
+ra_journal_has() { # <text>: today's journal of the sample notebook holds it
+  local day journal
+  day=$(adb shell date +%Y-%m-%d | tr -d '\r')
+  journal=$(adb shell run-as "$PKG" find files -path "'*/journals/$day.md'" -exec cat {} + 2>/dev/null | tr -d '\r')
+  [[ $journal == *"$1"* ]]
+}
 ra_prompts() { grep -c '"method":"session/prompt"' "$OUT/ra-agent.log" 2>/dev/null || true; } # the agent heard
 ra_prompt() { # <prompt>: a prompt link to the paired agent, its field filled; Send, until the agent
   # on the host has the prompt (a busy emulator let a tap land while the keyboard came up)
@@ -1596,6 +1607,32 @@ if ((REMOTEAGENT)); then
   ra_chat >"$OUT/ra-conversation.md"
   check "… Luau's type checker found b.raed (line 5)" \
     grep -q '"kind":"type","line":5,"message":"[^"]*raed' "$OUT/ra-conversation.md"
+  # The app as code from the agent: a live extension (for this run of the app) with a button on the
+  # bottom navigation and one on the keyboard's editing toolbar (b.app.contribute), tapped here.
+  check "the prompt is sent to the agent" ra_prompt "$RA_LOAD"
+  check "the agent loaded a live extension on the phone" wait_for 90 ra_answered 3
+  ra_chat >"$OUT/ra-conversation.md"
+  check "… which loads" grep -q '"command":"app.load","ok":true' "$OUT/ra-conversation.md"
+  adb shell am start -a android.intent.action.VIEW -d "'brulion://view?name=journals'" >/dev/null
+  check "its button on the bottom navigation" wait_for 30 ui_has 'Zakładki'
+  app_shot ra-5-bottom-nav
+  ui_tap 'Zakładki' first 3
+  check "… opens its page, made" wait_for 20 ra_vault_has 'Zakładki.md'
+  adb shell am start -a android.intent.action.VIEW -d "'brulion://view?name=journals'" >/dev/null
+  wait_for 30 ui_has "$RA_FIRST_BLOCK" || true
+  adb shell input tap $((SCREEN_W * 24 / 100)) "$(ui_y "$RA_FIRST_BLOCK")"
+  check "a tap on today's first block brings up the keyboard" wait_for 15 ime_shown
+  sleep 2
+  # (The toolbar scrolls sideways: the extensions' buttons come after its insert tools.)
+  bar_y=$(ui_y 'Narzędzia edycji')
+  [[ -n $bar_y ]] && adb shell input swipe $((SCREEN_W * 85 / 100)) "$bar_y" $((SCREEN_W * 10 / 100)) "$bar_y" 300
+  sleep 1
+  check "its button on the keyboard's toolbar" wait_for 10 ui_has 'Oznacz blok.*'
+  app_shot ra-6-keyboard-toolbar
+  ui_tap 'Oznacz blok.*' first 3
+  check "… runs its command on the edited block" wait_for 20 ra_journal_has '#oznaczone'
+  adb shell input keyevent KEYCODE_BACK # (the keyboard down)
+  sleep 1
   # 4. Behind the home screen while the agent works: its foreground service keeps the app answering.
   # (The agent works 20 s first, its calls coming well after the app went behind.) What Android shows
   # meanwhile is kept for a look (the agent's service and its notification): ra-*.txt.
@@ -1608,7 +1645,7 @@ if ((REMOTEAGENT)); then
   # up to 10 s after it starts, and takes it away 3 s after the turn.)
   check "the agent's notification while it works behind" \
     grep -q "pkg=$PKG .*Notification(channel=agents" "$OUT/ra-notifications.txt"
-  check "the agent answered with the app behind" wait_for 90 ra_answered 3
+  check "the agent answered with the app behind" wait_for 90 ra_answered 4
   ra_chat >"$OUT/ra-conversation.md"
   check "… the app's state from behind" ra_states 2
   # No surface behind the home screen: refused at once, never a call that holds the app (it held
@@ -1624,7 +1661,7 @@ if ((REMOTEAGENT)); then
   check "Brulion is in front again" wait_for 20 running
   check "the prompt is sent to the agent" ra_prompt "aplikacja pauza {\"ms\": 10000} && brulion_app_state {} && brulion_app_screenshot {\"path\": \"$OUT/ra-dark.png\"}"
   adb shell input keyevent KEYCODE_SLEEP
-  check "the agent answered with the screen off" wait_for 90 ra_answered 4
+  check "the agent answered with the screen off" wait_for 90 ra_answered 5
   ra_chat >"$OUT/ra-conversation.md"
   check "… the app's state with the screen off" ra_states 3
   check "… its screenshot refused: not on screen" ra_refused 2
