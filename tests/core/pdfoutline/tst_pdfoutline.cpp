@@ -453,6 +453,63 @@ private Q_SLOTS:
         QCOMPARE(texts, (QStringList{u"1 Stara"_s, u"1 Nowa 1"_s, u"2 Stara"_s, u"2 Nowa 2"_s}));
     }
 
+    // The update's bytes: every new or changed object where its cross-reference entry says, the
+    // places in PDF units (a MediaBox not at the origin; none at all: US Letter), names escaped.
+    void annotationsExactBytes()
+    {
+        QList<QByteArray> objects = withOutline({"<< /Title (A) /Parent 6 0 R /Dest [3 0 R /Fit] >>"});
+        objects[1] = "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>";
+        objects[2] = "<< /Type /Page /Parent 2 0 R /MediaBox [10 20 605 862] /Dziwna#20nazwa /A#23B >>";
+        objects[3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 0 0] >>";
+        objects[4] = "<< /Type /Page /Parent 2 0 R >>"; // (no longer a kid)
+        NewAnnotation note = highlight(2, QRectF(0.5, 0.5, 0, 0), u"x"_s);
+        note.kind = NewAnnotation::Kind::Note;
+        NewAnnotation first = highlight(1, QRectF(0.1, 0.5, 0.8, 0.02), u"y"_s);
+        NewAnnotation corner = highlight(1, QRectF(0.1, 0.2, 0, 0), u"z"_s);
+        corner.kind = NewAnnotation::Kind::Note;
+        const QByteArray pdf = pdfOf(objects);
+        const std::optional<QByteArray> out = addAnnotations(pdf, {first, corner, note});
+        QVERIFY(out);
+        const QByteArray update = out->mid(pdf.size());
+        QVERIFY2(update.contains("/QuadPoints [69.5 441 545.5 441 69.5 424.16 545.5 424.16]"), update.constData());
+        QVERIFY2(update.contains("/Rect [69.5 424.16 545.5 441]"), update.constData());
+        QVERIFY2(update.contains("/Rect [69.5 673.6 89.5 693.6]"), update.constData());
+        QVERIFY2(update.contains("/Rect [306 376 326 396]"), update.constData()); // (US Letter's middle)
+        QVERIFY2(update.contains("/Dziwna#20nazwa /A#23B"), update.constData());
+        QVERIFY(update.contains("/Subtype /Highlight") && update.contains("/Subtype /Text"));
+        QVERIFY(update.contains("/M <443a3230323631313238313833303030>")); // D:20261128183000
+        // The table: each entry's offset at its object's "num gen obj".
+        const qsizetype table = out->lastIndexOf("\nxref\n") + 1;
+        QVERIFY(table > pdf.size());
+        const qsizetype startxref = out->lastIndexOf("startxref\n");
+        QCOMPARE(out->mid(startxref + 10).split('\n').first().toLongLong(), qint64(table));
+        const QList<QByteArray> rows = out->mid(table, out->indexOf("trailer", table) - table).split('\n');
+        int entries = 0;
+        int num = 0;
+        for (const QByteArray &row : rows.mid(1)) {
+            const QList<QByteArray> parts = row.trimmed().split(' ');
+            if (parts.size() == 2) {
+                num = parts[0].toInt();
+                continue;
+            }
+            if (parts.size() != 3)
+                continue;
+            QCOMPARE(row.size(), 19); // (+ the \n split off: 20 bytes)
+            const QByteArray at = out->mid(parts[0].toLongLong(), 30);
+            const QByteArray expected = QByteArray::number(num) + ' ' + QByteArray::number(parts[1].toInt()) + " obj";
+            QVERIFY2(at.startsWith(expected), at.constData());
+            ++num;
+            ++entries;
+        }
+        QCOMPARE(entries, 5); // three annotations, two pages
+        const QByteArray prev = "/Prev " + pdf.mid(pdf.lastIndexOf("startxref") + 10).split('\n').first();
+        QVERIFY(out->contains(prev));
+        // A file without startxref (no table at all): it cannot be updated.
+        QString error;
+        QVERIFY(!addAnnotations(pdfOf(objects, Xref::None), {first}, &error));
+        QCOMPARE(error, u"unreadable"_s);
+    }
+
     void annotationsRefused()
     {
         QString error;
