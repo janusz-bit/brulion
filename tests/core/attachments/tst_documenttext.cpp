@@ -397,6 +397,19 @@ private Q_SLOTS:
                  QStringList{u"Rozdział pierwszy\nZażółć   gęślą\tjaźń\nnowa linia koniec\nTreść przypisu o łące\n"
                              "Przypis dalej\nUwaga recenzenta\nPo uwadze\nPunkt listy"_s});
     }
+    // A text's headers and footers are its master pages' in styles.xml: after its text.
+    void odtHeadersAndFooters()
+    {
+        const QString styles = u"<office:document-styles "_s + Odf
+                               + u" xmlns:style='urn:oasis:names:tc:opendocument:xmlns:style:1.0'><office:master-styles><style:master-page style:name='Standard'>"
+                                 "<style:header><text:p>Nagłówek firmy Żółw</text:p></style:header>"
+                                 "<style:footer><text:p>Stopka — poufne</text:p></style:footer>"
+                                 "</style:master-page></office:master-styles></office:document-styles>"_s;
+        QCOMPARE(mustRead(odt(u"<text:p>Treść</text:p>"_s, {entry(u"styles.xml"_s, styles)}), DocumentFormat::Odt).pages,
+                 QStringList{u"Treść\nNagłówek firmy Żółw\nStopka — poufne"_s});
+        // No styles.xml: the text alone.
+        QCOMPARE(mustRead(odt(u"<text:p>Treść</text:p>"_s), DocumentFormat::Odt).pages, QStringList{u"Treść"_s});
+    }
     void odsAndOdp()
     {
         // A spreadsheet's and a presentation's content.xml: the same paragraphs as a text's.

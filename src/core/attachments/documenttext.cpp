@@ -816,6 +816,9 @@ DocumentText readOpenDocument(Context &c)
     if (status != Part::Ok)
         return result;
     result.status = DocumentText::Status::Ok;
+    // The master pages' headers and footers (their only paragraphs in styles.xml), after the text.
+    if (!c.cancelledNow && !paragraphs.full())
+        readPart(c, u"styles.xml"_s, Dialect::OpenDocument, paragraphs);
     result.pages = paginate(paragraphs.list, c.limits.partChars);
     return result;
 }

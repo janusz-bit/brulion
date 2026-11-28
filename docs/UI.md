@@ -4110,7 +4110,8 @@ offline. User guide: the documentation's page
   paragraph ends. **PPTX**: `ppt/slides/slideN.xml` in the order of `ppt/presentation.xml`'s slide
   list (else by their numbers), one **slide** a page (`a:p` / `a:t`; no speaker notes). **ODT**:
   `content.xml` — `text:p`, `text:h`, spaces, tabs, line breaks, footnotes and notes in the margin
-  (not tracked changes' deleted text, not comments' authors and dates), parts as DOCX. **EPUB**:
+  (not tracked changes' deleted text, not comments' authors and dates), then the master pages'
+  headers and footers (`styles.xml`), parts as DOCX. **EPUB**:
   `META-INF/container.xml` → the package's spine → the XHTML files in that order, one page a file (one
   over 30,000 characters is cut at paragraph ends); paragraphs at block elements, no scripts, styles,
   head or SVG, HTML's named entities (`&nbsp;`) resolved. A hit's "page" is that slide, file or part.
