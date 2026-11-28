@@ -152,6 +152,15 @@ tables and links — its scripts, styles, event handlers and pictures never reac
 `codeFilesRenderedToggle` shows its text instead and back; a file opened at a line (an agent's link, a search result), Find (Ctrl+F) and
 Edit show the text.
 
+### PDF files
+
+A PDF (`.pdf`, binary or all of text: `CodeFileDocument.pdf`) shows its pages one under another, as wide
+as the panel (`CodeFilePdf`, `codeFilePdf` / `codeFilePdfPage`), through the notebook PDF viewer's
+model — `PdfViewModel` with the file's absolute path: pages laid out and drawn off the GUI thread,
+only those near the view. No zoom, search or drawing there (the notebook's viewer has them; "Open
+in another app" is the header's); a PDF with a password or one that cannot be read says so; a build
+without a PDF renderer too. Nothing to edit or find.
+
 ### Archives
 
 A ZIP archive (`.zip`, `.jar`, `.docx` … — what starts as one and opens: `io::listZipFile()`, nothing
@@ -291,7 +300,7 @@ pages of the notebook.)
 
 ## Not done (yet)
 
-* A rendered view of PDF files (here: binary files), the files of an
+* Zoom, search and links in a PDF (the notebook's viewer has them), the files of an
   archive opened (the listing only), archives other than ZIP;
   an editor with the viewer's colours (the edit is plain text).
 * The index following the disk on Windows (only the refreshes there: a watched folder cannot be

@@ -53,6 +53,8 @@ class CodeFileDocument : public QAbstractListModel {
     Q_PROPERTY(int matchCount READ matchCount NOTIFY findChanged FINAL)
     /// It can be edited here (save()): a text file read whole, valid UTF-8.
     Q_PROPERTY(bool editable READ editable NOTIFY loaded FINAL)
+    /// A PDF (a file named .pdf, binary or text-like): the panel shows its pages (CodeFilePdf).
+    Q_PROPERTY(bool pdf READ pdf NOTIFY loaded FINAL)
     /// A ZIP archive read: its lines list its files (archiveLines()), nothing to edit.
     Q_PROPERTY(bool archive READ archive NOTIFY loaded FINAL)
     /// A Markdown or HTML file read (.md, .markdown, .html, .htm): renderedHtml() shows it rendered.
@@ -101,6 +103,7 @@ public:
     Q_INVOKABLE QString save(const QString &text);
     bool renderable() const;
     bool archive() const { return m_archive; }
+    bool pdf() const;
     /// The most files of an archive listed.
     static constexpr int MaxArchiveLines = 10'000;
     /// The lines of an archive's listing (pure): "<size, right-aligned>  <path>" a file, " (encrypted)"

@@ -637,4 +637,4 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   web engine — Qt WebEngine (Chromium, some 150 MB more in every package, none for the browser build) or Qt
   WebView (WebEngine again on Linux and Windows) —, which the app has none of; Qt Quick's own rich text
   shows no live page.
-* Rendered PDF files in the viewer (docs/CODE-FILES.md "Not done").
+* Zoom and search in a PDF of the viewer (docs/CODE-FILES.md "Not done").

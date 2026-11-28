@@ -18,7 +18,7 @@ done in the repository simply disappears from the list.
   system's opens it),
   multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
   yet: docs/CODE.md "Not done"); in the file
-  viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders).
+  viewer (docs/CODE-FILES.md): the index following the disk on Windows (Linux and macOS watch the folders).
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,
   Claude, any OpenAI-compatible API, a server of one's own, or a model on the device itself) and

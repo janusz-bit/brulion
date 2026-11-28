@@ -452,6 +452,18 @@ private Q_SLOTS:
         doc.setPath(u"zepsuta.zip"_s);
         QTRY_COMPARE(doc.kind(), u"binary"_s);
         QVERIFY(!doc.archive());
+        QVERIFY(!doc.pdf());
+        // A PDF: binary, its pages shown by the panel.
+        QVERIFY(writeFile(dir.filePath(u"Raport.PDF"_s), QByteArray("%PDF-1.4\n\0\x01\x02\x03 binarne", 22)));
+        doc.setPath(u"Raport.PDF"_s);
+        QTRY_COMPARE(doc.kind(), u"binary"_s);
+        QVERIFY(doc.pdf());
+        // (One all of text — a PDF may be —: its pages too.)
+        QVERIFY(writeFile(dir.filePath(u"tekst.pdf"_s), "%PDF-1.4\n1 0 obj\n<< >>\nendobj\n"));
+        doc.setPath(u"tekst.pdf"_s);
+        QTRY_COMPARE(doc.kind(), u"text"_s);
+        QVERIFY(doc.pdf());
+        QVERIFY(!doc.editable());
         // More files than shown: a last line says so.
         QList<brulion::io::FileEntry> many;
         for (int i = 0; i < CodeFileDocument::MaxArchiveLines + 3; ++i)

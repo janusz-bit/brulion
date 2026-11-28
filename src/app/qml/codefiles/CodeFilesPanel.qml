@@ -257,7 +257,7 @@ Item {
                 iconName: "scan-text"
                 label: qsTr("Find in file")
                 shortcut: "Ctrl+F"
-                enabled: doc.kind === "text"
+                enabled: doc.kind === "text" && !doc.pdf
                 onClicked: panel.openFind()
             }
             BIconButton {
@@ -448,7 +448,7 @@ Item {
                 id: view
                 objectName: "codeFileView"
                 anchors.fill: parent
-                visible: doc.kind === "text" && !panel.editing && !panel.showingTable && !panel.showingRendered
+                visible: doc.kind === "text" && !panel.editing && !panel.showingTable && !panel.showingRendered && !doc.pdf
                 document: doc
                 path: panel.path
                 onCommentRequested: (from, to) => panel.startComment(from, to)
@@ -478,12 +478,22 @@ Item {
                 anchors.centerIn: parent
                 visible: doc.kind === "loading"
             }
+            // A PDF: its pages (the notebook PDF viewer's model; nothing to show without a renderer).
+            Loader {
+                anchors.fill: parent
+                active: doc.pdf
+                visible: doc.pdf
+                sourceComponent: CodeFilePdf {
+                    file: doc.absolutePath
+                    version: "" + doc.size
+                }
+            }
             BEmptyState {
                 objectName: "codeFilesMessage"
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 2 * Theme.space4, maximumWidth)
                 visible: panel.path !== "" && doc.kind !== "text" && doc.kind !== "picture" && doc.kind !== "loading"
-                         && doc.kind !== ""
+                         && doc.kind !== "" && !doc.pdf
                 compact: true
                 iconName: doc.kind === "folder" ? "folder" : doc.kind === "missing" ? "file" : "triangle-alert"
                 title: doc.kind === "binary" ? qsTr("Binary file")

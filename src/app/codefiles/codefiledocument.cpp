@@ -416,7 +416,7 @@ void CodeFileDocument::apply(Loaded l)
 
 bool CodeFileDocument::editable() const
 {
-    return m_kind == u"text" && !m_truncated && !m_shape.lossy && !m_hash.isEmpty();
+    return m_kind == u"text" && !m_truncated && !m_shape.lossy && !m_hash.isEmpty() && !pdf();
 }
 
 QStringList CodeFileDocument::archiveLines(const io::ZipListing &listing)
@@ -429,6 +429,13 @@ QStringList CodeFileDocument::archiveLines(const io::ZipListing &listing)
     if (listing.cut)
         out << tr("… and more files (%n listed)", "", int(listing.entries.size()));
     return out;
+}
+
+bool CodeFileDocument::pdf() const
+{
+    // (Binary, or text-like — a PDF may be all ASCII —: its pages either way.)
+    return (m_kind == u"binary" || m_kind == u"text")
+           && QFileInfo(m_path).suffix().compare(u"pdf"_s, Qt::CaseInsensitive) == 0;
 }
 
 bool CodeFileDocument::renderable() const
