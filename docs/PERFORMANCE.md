@@ -3685,7 +3685,9 @@ used for a while —, "Spell checking", "Compiled QML"):
 * **The program's own pages go when they are not used.** Twelve seconds after the last key,
   click, touch or turn of the wheel (the first window shown counts as the first thing done) and
   whenever the app is away, the pages of the program and its libraries are let go of
-  (`platform::releaseProgramPages()`, Linux: `madvise(MADV_DONTNEED)` on the segments of the
+  (`platform::releaseProgramPages()`; Windows since 2026-11-28: the committed image pages that
+  are not writable taken out of the working set — `VirtualUnlock` of pages not locked —, which go
+  to the standby list, `tst_processmemory` in the Windows job; Linux: `madvise(MADV_DONTNEED)` on the segments of the
   loaded ELF objects that are not writable, under the loader's lock, and of those only the
   mappings the kernel reports as file-backed, private, not writable, not locked and without a
   page of the process's own; the libraries OpenGL calls go through are left alone — a driver may
@@ -3846,7 +3848,7 @@ outside); compacting the fields of `Task` and `Link` (under 1 MB).
 
 **Not done** (TODO.md "Memory: what is left"): a real phone (PSS, the background; there the
 system itself lets go of a cached app's pages, and neither that nor the graphics release were
-tried); Windows (its working set can be emptied the same way); the functions' order for Android
+tried); the functions' order for Android
 (the order file is made on Linux; names with the standard library's types in them differ under
 the NDK's);
 poppler and what it brings are linked, not loaded with the first PDF;

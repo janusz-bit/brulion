@@ -50,9 +50,13 @@ constexpr bool Glibc = true;
 constexpr bool Glibc = false;
 #endif
 
-/// The process's resident pages of files (RssFile of /proc/self/status), in bytes; -1 elsewhere.
+/// The process's resident pages of files (RssFile of /proc/self/status), in bytes; Windows: its
+/// whole working set (what releaseProgramPages() shrinks); -1 elsewhere.
 qint64 residentFileBytes()
 {
+#if defined(Q_OS_WIN)
+    return platform::residentBytes();
+#else
     QFile status(QStringLiteral("/proc/self/status"));
     if (!status.open(QIODevice::ReadOnly))
         return -1;
@@ -61,6 +65,7 @@ qint64 residentFileBytes()
             return line.mid(8).trimmed().split(' ').first().toLongLong() * 1024;
     }
     return -1;
+#endif
 }
 
 /// Something that runs code and reads tables of several libraries, with a result to compare.
@@ -134,7 +139,7 @@ private Q_SLOTS:
 
     void residentSize()
     {
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
         const qint64 before = platform::residentBytes();
         QVERIFY(before > 0);
         void *memory = block(std::size_t(64 * MiB));
@@ -195,9 +200,15 @@ private Q_SLOTS:
         const qint64 released = platform::releaseProgramPages();
         const qint64 fileAfter = residentFileBytes();
         // The libraries of a Qt test are 20–40 MB resident; most of it goes (what this very
-        // function and the call run on comes straight back).
-        QVERIFY2(released > 8 * MiB, megabytes("released", released, 0).constData());
-        QVERIFY2(fileBefore - fileAfter > 8 * MiB, megabytes("pages of files", fileBefore, fileAfter).constData());
+        // function and the call run on comes straight back). (Windows: the working set as a
+        // whole, of which the libraries' code is less: a lower bar.)
+#if defined(Q_OS_WIN)
+        constexpr qint64 Least = 2 * MiB;
+#else
+        constexpr qint64 Least = 8 * MiB;
+#endif
+        QVERIFY2(released > Least, megabytes("released", released, 0).constData());
+        QVERIFY2(fileBefore - fileAfter > Least, megabytes("pages of files", fileBefore, fileAfter).constData());
         // Code, constants, relocated tables and the test's own variable: all as before.
         QCOMPARE(work(), before);
         QCOMPARE(QByteArray(g_names[2]), QByteArray("jaźń"));

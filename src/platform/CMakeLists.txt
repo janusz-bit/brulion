@@ -53,6 +53,9 @@ qt_add_library(brulion_platform STATIC
 )
 target_include_directories(brulion_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_platform PUBLIC brulion_core Qt6::Gui)
+if(WIN32)
+    target_link_libraries(brulion_platform PRIVATE psapi) # processmemory.cpp: GetProcessMemoryInfo
+endif()
 brulion_set_warnings(brulion_platform)
 # platform::playStoreBuild(): the app for Google Play (the top CMakeLists.txt's BRULION_PLAY).
 set_property(SOURCE platform.cpp APPEND PROPERTY COMPILE_DEFINITIONS

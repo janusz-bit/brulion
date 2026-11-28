@@ -502,9 +502,9 @@ Details in docs/PERFORMANCE.md, "Next steps":
 * **Memory: what is left** (docs/PERFORMANCE.md "Memory: only what is in use") — a real phone:
   PSS in use and in the background, the kept views and the away rules there, and whether a hidden
   window's graphics can be released on Android (`MemoryPolicy.setReleasesGraphics`, Linux only so
-  far); letting go of the program's own pages on Android (`platform::releaseProgramPages()`; the
-  system does it for cached apps by itself on recent versions) and on Windows (its working set
-  can be emptied the same way); the functions' start-up order for Android (`cmake/startup-order.txt` is made on Linux and read
+  far); letting go of the program's own pages on Android (`platform::releaseProgramPages()`, done on
+  Linux and Windows; the system does it for cached apps by itself on recent versions, and the
+  unit test does not run on the emulator); the functions' start-up order for Android (`cmake/startup-order.txt` is made on Linux and read
   by lld only — names with the standard library's types in them differ under the NDK's; the
   AppImage links with Ubuntu's lld-18 since 2026-11-28, so it has the order too: how much of its
   start is resident then is not measured yet); the

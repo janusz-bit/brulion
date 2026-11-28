@@ -22,6 +22,14 @@
 #endif
 #endif
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
+
 #if defined(__GLIBC__) && !defined(Q_OS_ANDROID) && !defined(BRULION_SANITIZED)
 #define BRULION_GLIBC_MALLOC 1
 // (The same builds: where it was tried. A sanitizer keeps its own view of the mappings.)
@@ -243,9 +251,42 @@ int sweepObject(struct dl_phdr_info *info, size_t, void *data)
 } // namespace
 #endif
 
+#if defined(Q_OS_WIN)
+namespace {
+
+/// The process's working set, in bytes (-1: not known).
+qint64 workingSetBytes()
+{
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof counters;
+    return GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters) ? qint64(counters.WorkingSetSize) : -1;
+}
+
+/// The program's and its libraries' pages that hold nothing of the process's own — committed
+/// image pages that are not writable (code, constants: what Windows reads again from the file) —
+/// taken out of the working set. VirtualUnlock() of pages that are not locked does that (it says
+/// "not locked", ERROR_NOT_LOCKED, and removes them): they go to the standby list, and come back
+/// from there or the file on the next touch. Nothing of the heap, the stacks or data written.
+void unlockImagePages()
+{
+    constexpr DWORD ReadOnly = PAGE_READONLY | PAGE_EXECUTE | PAGE_EXECUTE_READ;
+    MEMORY_BASIC_INFORMATION info{};
+    for (auto *at = static_cast<char *>(nullptr);
+         VirtualQuery(at, &info, sizeof info) == sizeof info; at = static_cast<char *>(info.BaseAddress) + info.RegionSize) {
+        if (info.State == MEM_COMMIT && info.Type == MEM_IMAGE && (info.Protect & ReadOnly) != 0
+            && (info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0)
+            VirtualUnlock(info.BaseAddress, info.RegionSize); // (false, ERROR_NOT_LOCKED: as meant)
+        if (info.RegionSize == 0)
+            break;
+    }
+}
+
+} // namespace
+#endif
+
 bool canReleaseProgramPages()
 {
-#if defined(BRULION_PROGRAM_PAGES)
+#if defined(BRULION_PROGRAM_PAGES) || defined(Q_OS_WIN)
     return true;
 #else
     return false;
@@ -260,6 +301,12 @@ qint64 releaseProgramPages()
         sweep.pageSize = std::uintptr_t(size);
     dl_iterate_phdr(&sweepObject, &sweep);
     return sweep.bytes;
+#elif defined(Q_OS_WIN)
+    // (What left the working set: the pages of the call itself come straight back.)
+    const qint64 before = workingSetBytes();
+    unlockImagePages();
+    const qint64 after = workingSetBytes();
+    return before >= 0 && after >= 0 && before > after ? before - after : 0;
 #else
     return 0;
 #endif
@@ -279,6 +326,8 @@ qint64 residentBytes()
     const qint64 pages = fields.at(1).toLongLong(&ok);
     const long pageSize = sysconf(_SC_PAGESIZE);
     return ok && pageSize > 0 ? pages * pageSize : -1;
+#elif defined(Q_OS_WIN)
+    return workingSetBytes();
 #else
     return -1;
 #endif

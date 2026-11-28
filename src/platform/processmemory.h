@@ -40,11 +40,11 @@ bool keepsFreedMemory();
 /// where the platform has no such call.
 bool releaseFreeMemory();
 
-/// The memory the process holds resident, in bytes (Linux and Android: /proc/self/statm; -1
-/// elsewhere).
+/// The memory the process holds resident, in bytes (Linux and Android: /proc/self/statm; Windows:
+/// its working set; -1 elsewhere).
 qint64 residentBytes();
 
-/// Whether releaseProgramPages() does anything on this platform (Linux with glibc).
+/// Whether releaseProgramPages() does anything on this platform (Linux with glibc, Windows).
 bool canReleaseProgramPages();
 
 /// Lets go of the pages of the program and of its libraries that the process has mapped — their
@@ -64,8 +64,13 @@ bool canReleaseProgramPages();
 /// through (libGL*, libEGL*, libOpenGL*, libglapi*, libnvidia*) are left alone: a driver may
 /// rewrite their entry points in place at any moment.
 ///
+/// Windows: the not writable image pages of the process (its program's and libraries' code and
+/// constants) are taken out of its working set (VirtualUnlock of pages not locked); they stay on
+/// the standby list and come back from it or the file when touched.
+///
 /// Thread-safe; milliseconds (it reads /proc/self/smaps); call it from a worker thread. Returns
-/// the resident bytes of the ranges let go (0: nothing, or not on this platform).
+/// the resident bytes of the ranges let go (Windows: how much the working set shrank; 0: nothing,
+/// or not on this platform).
 qint64 releaseProgramPages();
 
 } // namespace brulion::platform
