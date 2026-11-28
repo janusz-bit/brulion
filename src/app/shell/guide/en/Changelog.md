@@ -16,6 +16,14 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 - **Settle and snooze threads** — **Settle** a finished thread, **Snooze** one until a time while its agent works; a new message brings it back. Files dropped on a thread start its message ([[Code mode]]).
 - **Find in the file viewer** — **Ctrl+F** in Code mode's Files tab.
 - **Atrament edits pages** — **Settings → Editor → Draw the editor with Atrament** now edits pages and the journal there: every kind of block, chips and menus, spelling, Vim keys, block selection and drag to move.
+- **Code mode's git from the phone** — **Commit…**, **Push**, **Create PR…** and **Revert this turn…** for a thread of another computer's project, done there; a new worktree there from a branch you pick among that computer's.
+- **Code mode** — single lines and hunks staged, thrown away and reverted; the AI names new threads and their branches; AI-written pull requests follow the repository's template; threads without a project (**Turn into project**); Markdown rendered and ZIP files listed in the file viewer.
+- **More drawn by Atrament** — the journal, database views, the calendar's views, search results, the task list, sounds and videos (behind its settings).
+- **Search in more documents** — spreadsheets, ODP presentations, PPTX speaker notes.
+- **Invitations answered** — **Your answer** in an event's dialog.
+- **Flashcards, typed** — **Type the answer**; the review algorithm in the notebook's settings.
+- **The notebook's own dictionary** — `.brulion/dictionary.txt`, synced.
+- **Extensions replace views** — `b.app.replaceView`.
 - **Reminders of subscribed calendars** — an ICS subscription's **Ring the reminders of events**.
 - **Calendars from the command line** — `brulion-cli calendar add`, `edit`, `delete` (and the MCP tools).
 

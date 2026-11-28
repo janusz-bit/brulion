@@ -16,6 +16,14 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 - **Odkładanie i usypianie wątków** — **Odłóż** skończony wątek, **Uśpij** wątek do danej pory, a agent pracuje dalej; nowa wiadomość go przywraca. Pliki upuszczone na wątek zaczynają jego wiadomość ([[Tryb kodu]]).
 - **Szukanie w przeglądarce plików** — **Ctrl+F** w zakładce Pliki trybu Kod.
 - **Atrament edytuje strony** — **Ustawienia → Edytor → Rysuj edytor Atramentem** pozwala teraz tam edytować strony i dziennik: każdy rodzaj bloku, chipy i menu, pisownia, klawisze Vima, zaznaczanie bloków i przeciąganie.
+- **Git trybu Kod z telefonu** — **Zatwierdź…**, **Wypchnij**, **Utwórz pull request…** i **Cofnij tę turę…** w wątku projektu z innego komputera, wykonywane tam; nowy worktree tam z gałęzi wybranej spośród gałęzi tamtego komputera.
+- **Tryb Kod** — pojedyncze linie i fragmenty dodawane do indeksu, wyrzucane i cofane; AI nazywa nowe wątki i ich gałęzie; pull requesty pisane przez AI trzymają się szablonu repozytorium; wątki bez projektu (**Zamień w projekt**); Markdown wyrenderowany i lista plików ZIP w przeglądarce plików.
+- **Więcej rysuje Atrament** — dziennik, widoki bazodanowe, widoki kalendarza, wyniki wyszukiwania, lista zadań, dźwięki i filmy (za ustawieniami).
+- **Szukanie w kolejnych dokumentach** — arkusze, prezentacje ODP, notatki prelegenta PPTX.
+- **Odpowiedzi na zaproszenia** — **Twoja odpowiedź** w oknie wydarzenia.
+- **Fiszki z wpisywaniem** — **Wpisuj odpowiedź**; algorytm powtórek w ustawieniach notatnika.
+- **Słownik notatnika** — `.brulion/dictionary.txt`, synchronizowany.
+- **Rozszerzenia zastępują widoki** — `b.app.replaceView`.
 - **Przypomnienia subskrybowanych kalendarzy** — **Dzwoń przypomnieniami wydarzeń** w subskrypcji ICS.
 - **Kalendarze z wiersza poleceń** — `brulion-cli calendar add`, `edit`, `delete` (i narzędzia MCP).
 
