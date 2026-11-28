@@ -975,6 +975,50 @@ private Q_SLOTS:
         QVERIFY(hits.at(0).nameOnly);
         QCOMPARE(hits.at(0).kind, Kind::Docx);
     }
+
+    // ---- RTF ----
+    void rtfText_data()
+    {
+        QTest::addColumn<QByteArray>("rtf");
+        QTest::addColumn<QStringList>("pages");
+        QTest::newRow("paragraphs, groups, a font table left out")
+                << QByteArray("{\\rtf1\\ansi\\ansicpg1250\\deff0{\\fonttbl{\\f0\\fswiss Arial;}}{\\colortbl;\\red0\\green0\\blue0;}"
+                              "\\pard\\f0\\fs24 Pierwszy {\\b pogrubiony} akapit.\\par\nDrugi\\tab po tabulatorze\\line nowa linia\\par}")
+                << QStringList{u"Pierwszy pogrubiony akapit.\nDrugi\tpo tabulatorze\nnowa linia"_s};
+        QTest::newRow("windows-1250 bytes") << QByteArray("{\\rtf1\\ansi\\ansicpg1250 Za\\'bf\\'f3\\'b3\\'e6 g\\'ea\\'9cl\\'b9 ja\\'9f\\'f1\\par}")
+                                            << QStringList{u"Zażółć gęślą jaźń"_s};
+        QTest::newRow("windows-1252 by default") << QByteArray("{\\rtf1\\ansi Caf\\'e9 na\\'efve\\par}")
+                                                 << QStringList{u"Café naïve"_s};
+        QTest::newRow("unicode with its fallback skipped")
+                << QByteArray("{\\rtf1\\ansi\\uc1 \\u380?\\u243?\\u322?w \\uc2 \\u8212??x\\uc1 \\u-10179?\\u-8704?\\par}")
+                << QStringList{u"żółw —x😀"_s};
+        QTest::newRow("escapes, an optional hyphen, a non-breaking space")
+                << QByteArray("{\\rtf1 a\\{b\\}c\\\\d e\\-f g\\~h\\_i\\par}") << QStringList{u"a{b}c\\d ef g h‑i"_s};
+        QTest::newRow("skipped destinations: \\* , info, a picture, a field's instruction")
+                << QByteArray("{\\rtf1{\\info{\\title Tytu\\'b3}{\\author Jan}}{\\*\\generator Word;}"
+                              "{\\pict\\pngblip 89504e47}{\\field{\\*\\fldinst HYPERLINK \"x\"}{\\fldrslt link}} tekst\\par}")
+                << QStringList{u"link tekst"_s};
+        QTest::newRow("not RTF") << QByteArray("Zwykły tekst") << QStringList{};
+        QTest::newRow("unclosed, nested too deep") << QByteArray("{\\rtf1" + QByteArray(5000, '{') + " x") << QStringList{u"x"_s};
+    }
+    void rtfText()
+    {
+        QFETCH(QByteArray, rtf);
+        QFETCH(QStringList, pages);
+        const DocumentText text = mustRead(rtf, DocumentFormat::Rtf);
+        if (pages.isEmpty()) {
+            QCOMPARE(text.status, Status::Unreadable);
+            return;
+        }
+        QCOMPARE(text.status, Status::Ok);
+        QCOMPARE(text.pages, pages);
+    }
+    void rtfFormat()
+    {
+        QCOMPARE(documentFormatOf(u"Umowa.RTF"), std::optional<DocumentFormat>(DocumentFormat::Rtf));
+        QCOMPARE(kindName(kindOf(DocumentFormat::Rtf)), u"document"_s);
+        QVERIFY(isDocumentKind(Kind::Rtf));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDocumentText)

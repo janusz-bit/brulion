@@ -50,10 +50,10 @@ QT_END_NAMESPACE
 
 namespace brulion::attachments {
 
-enum class DocumentFormat : quint8 { Docx, Pptx, Odt, Epub, Xlsx, Ods, Odp };
+enum class DocumentFormat : quint8 { Docx, Pptx, Odt, Epub, Xlsx, Ods, Odp, Rtf };
 
-/// The format a file's name says (".docx", ".pptx", ".odt", ".epub", ".xlsx", ".ods", ".odp", any
-/// case); nullopt for any other name.
+/// The format a file's name says (".docx", ".pptx", ".odt", ".epub", ".xlsx", ".ods", ".odp",
+/// ".rtf", any case); nullopt for any other name.
 std::optional<DocumentFormat> documentFormatOf(QStringView path);
 /// The record kind of a format's files, and back.
 Kind kindOf(DocumentFormat format);

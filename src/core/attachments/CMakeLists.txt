@@ -16,6 +16,7 @@ brulion_add_core_module(attachments
         attachmentsearch.h attachmentsearch.cpp
         searchfilters.h searchfilters.cpp
         documenttext.h documenttext.cpp
+        rtftext.h rtftext.cpp
     DEPS util text index)
 # (The documents are ZIP files: miniz reads them through a device, nothing else of the archive.)
 target_link_libraries(brulion_core_attachments PRIVATE brulion_miniz)

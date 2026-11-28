@@ -1,4 +1,5 @@
 #include "attachments/documenttext.h"
+#include "attachments/rtftext.h"
 
 #include <QHash>
 #include <QIODevice>
@@ -339,6 +340,16 @@ QString htmlEntity(QStringView name)
 
 enum class Dialect : quint8 { Word, Slide, OpenDocument };
 
+/// Does the OpenDocument element ending at `xml` end a page of its own (a sheet or a slide, when
+/// `out` pages them)?
+bool endsPart(const QXmlStreamReader &xml, const Paragraphs &out)
+{
+    const QStringView name = xml.name();
+    return out.pagePerPart
+           && ((name == u"table" && inNamespace(xml, "opendocument:xmlns:table"_L1))
+               || (name == u"page" && inNamespace(xml, "opendocument:xmlns:drawing"_L1)));
+}
+
 /// The paragraphs of an Office Open XML or OpenDocument part: a stack of open paragraphs (a text
 /// box or a footnote inside one nests), the text pieces by dialect. False: stopped by `cancelled`.
 bool readParagraphs(QByteArrayView data, Dialect dialect, Paragraphs &out, const std::function<bool()> &cancelled)
@@ -433,9 +444,7 @@ bool readParagraphs(QByteArrayView data, Dialect dialect, Paragraphs &out, const
                 const QString text = open.takeLast();
                 out.add(text);
             }
-            if (dialect == Dialect::OpenDocument && out.pagePerPart
-                && ((name == u"table" && inNamespace(xml, "opendocument:xmlns:table"_L1))
-                    || (name == u"page" && inNamespace(xml, "opendocument:xmlns:drawing"_L1))))
+            if (dialect == Dialect::OpenDocument && endsPart(xml, out))
                 out.breaks.append(out.list.size());
             break;
         }
@@ -516,6 +525,16 @@ Part readPart(Context &c, const QString &name, Dialect dialect, Paragraphs &out)
     return Part::Ok;
 }
 
+/// `parts` read after each other into `paragraphs` (until cancelled or full).
+void readParts(Context &c, const QStringList &parts, Paragraphs &paragraphs)
+{
+    for (const QString &part : parts) {
+        if (c.cancelledNow || paragraphs.full())
+            return;
+        readPart(c, part, Dialect::Word, paragraphs);
+    }
+}
+
 /// The comments, headers and footers `main`'s relationships name, in that order, each once (a
 /// header several sections use is one part).
 QStringList wordSideParts(Context &c, const QString &main)
@@ -559,13 +578,8 @@ DocumentText readWord(Context &c)
     // The footnotes and endnotes after the text (the parts a main part's relationships name: in
     // Word's own layout they are next to it).
     const QString folder = main.left(main.lastIndexOf(u'/') + 1);
-    const QStringList parts = QStringList{folder + u"footnotes.xml"_s, folder + u"endnotes.xml"_s}
-                              + wordSideParts(c, main);
-    for (const QString &part : parts) {
-        if (c.cancelledNow || paragraphs.full())
-            break;
-        readPart(c, part, Dialect::Word, paragraphs);
-    }
+    readParts(c, QStringList{folder + u"footnotes.xml"_s, folder + u"endnotes.xml"_s} + wordSideParts(c, main),
+              paragraphs);
     result.pages = paginate(paragraphs.list, c.limits.partChars);
     return result;
 }
@@ -1020,6 +1034,7 @@ constexpr FormatInfo Formats[] = {
         {DocumentFormat::Xlsx, Kind::Xlsx, u".xlsx", readWorkbook},
         {DocumentFormat::Ods, Kind::Ods, u".ods", readOpenDocumentSheets},
         {DocumentFormat::Odp, Kind::Odp, u".odp", readOpenDocumentSheets},
+        {DocumentFormat::Rtf, Kind::Rtf, u".rtf", nullptr}, // (no archive: readRtf)
 };
 
 /// `result` as its reading ended: locked when a part was (an ODT's encrypted parts) and nothing was
@@ -1078,6 +1093,27 @@ QString kindName(Kind kind)
     return kind == Kind::Pptx ? u"presentation"_s : u"document"_s;
 }
 
+namespace {
+
+/// An RTF file's text: its paragraphs paginated as a DOCX's.
+std::optional<DocumentText> readRtf(QIODevice &device, const DocumentLimits &limits, const std::function<bool()> &cancelled)
+{
+    DocumentText result;
+    const QByteArray data = device.readAll();
+    bool truncated = false;
+    const std::optional<QStringList> paragraphs = rtfParagraphs(data, limits.maxTextChars, &truncated, cancelled);
+    if (cancelled && cancelled())
+        return std::nullopt;
+    if (!paragraphs)
+        return result;
+    result.status = DocumentText::Status::Ok;
+    result.pages = paginate(*paragraphs, limits.partChars);
+    result.truncated = truncated;
+    return result;
+}
+
+} // namespace
+
 std::optional<DocumentText> extractDocumentText(QIODevice &device, DocumentFormat format, const DocumentLimits &limits,
                                                 const std::function<bool()> &cancelled)
 {
@@ -1088,6 +1124,8 @@ std::optional<DocumentText> extractDocumentText(QIODevice &device, DocumentForma
         result.status = DocumentText::Status::TooLarge;
         return result;
     }
+    if (format == DocumentFormat::Rtf)
+        return readRtf(device, limits, cancelled);
     Archive archive(device, limits);
     if (!archive.open())
         return result;
