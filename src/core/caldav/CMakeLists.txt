@@ -26,5 +26,6 @@ brulion_add_core_module(caldav
         tasksync_p.h tasksync.cpp
         eventalarms.h eventalarms.cpp
         calendarsync.h calendarsync.cpp
+        freebusy.h freebusy.cpp
     DEPS util text dates markdown index vault notebook log sync io reminders
     QT Network)
