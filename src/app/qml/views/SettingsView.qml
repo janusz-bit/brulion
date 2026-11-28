@@ -1862,6 +1862,15 @@ Item {
                     onToggled: Workspace.setConfig({ flashcards: { clozeCurly: checked } })
                 }
                 SettingSwitch {
+                    objectName: "flashcardsClozesAsInputsSetting"
+                    visible: AppSettings.flashcardsEnabled
+                    text: qsTr("Type the words of clozes")
+                    description: qsTr("A cloze card asks for its hidden words in a field, checked when you show the answer, as the plugin's “convert cloze patterns to inputs”. Kept in this notebook.")
+                    checked: AppController.routeFlag(Workspace.config.flashcards, "clozesAsInputs")
+                    enabled: Workspace.isOpen
+                    onToggled: Workspace.setConfig({ flashcards: { clozesAsInputs: checked } })
+                }
+                SettingSwitch {
                     objectName: "flashcardsFoldersSetting"
                     visible: AppSettings.flashcardsEnabled
                     text: qsTr("Folders as decks")

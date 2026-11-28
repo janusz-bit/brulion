@@ -852,6 +852,39 @@ private Q_SLOTS:
 
     // A grade through the review view: reveal, grade (the state and the log written), undo (both
     // as they were, byte for byte).
+    // The plugin's convertClozePatternsToInputs (clozesAsInputs): a cloze card asks for its hidden
+    // words in a field (checked against them alone), the other cards do not; typeAnswer still asks all.
+    void clozesAsInputs()
+    {
+        QVERIFY(open({{u"Nauka.md"_s, u"---\ntags: [fiszki]\n---\nNajwyższe są ==Rysy== w Tatrach.\n\nStolica Peru::Lima\n"_s}}));
+        const QVariantMap inputs{{u"fuzz"_s, false}, {u"clozesAsInputs"_s, true}};
+        QVariantMap view = render(u"review"_s, inputs);
+        bool cloze = false;
+        for (const QVariantMap &n : nodes(view))
+            cloze = cloze || n.value(u"text"_s).toString().contains(u"[…]"_s);
+        const QVariantMap field = firstOfType(view, u"input"_s);
+        if (cloze) {
+            QCOMPARE(field.value(u"action"_s).toString(), u"typed"_s);
+            QVariantMap args = field.value(u"args"_s).toMap();
+            args.insert(u"value"_s, u"rysy"_s);
+            QVERIFY(act(u"typed"_s, args).ok());
+            view = render(u"review"_s, inputs);
+            bool right = false;
+            for (const QVariantMap &n : nodes(view))
+                right = right || (n.value(u"text"_s).toString().contains(u"rysy"_s) && n.value(u"tone"_s) == u"success"_s);
+            QVERIFY(right);
+        } else {
+            QVERIFY(field.isEmpty());
+        }
+        // The basic card alone: no field.
+        QVERIFY(open({{u"Nauka.md"_s, u"---\ntags: [fiszki]\n---\nStolica Peru::Lima\n"_s}}));
+        QVERIFY(firstOfType(render(u"review"_s, inputs), u"input"_s).isEmpty());
+        // The cloze alone: a field.
+        QVERIFY(open({{u"Nauka.md"_s, u"---\ntags: [fiszki]\n---\nNajwyższe są ==Rysy== w Tatrach.\n"_s}}));
+        QVERIFY(!firstOfType(render(u"review"_s, inputs), u"input"_s).isEmpty());
+        QVERIFY(firstOfType(render(u"review"_s, {{u"fuzz"_s, false}}), u"input"_s).isEmpty());
+    }
+
     void typingTheAnswer()
     {
         // With typeAnswer: a field before the answer is shown; the typed answer is shown with it,

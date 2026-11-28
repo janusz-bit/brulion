@@ -58,6 +58,7 @@ type Settings = {
     relearning: { number },
     fuzz: boolean,
     typeAnswer: boolean, -- a field for the answer before it is shown (a device setting)
+    clozesAsInputs: boolean, -- the plugin's convertClozePatternsToInputs: a field for a cloze's words
     -- The plugin's card settings (docs/SYNTAX.md §15 "Settings of the cards"):
     inline: { { sep: string, kind: string } }, -- the single-line separators, the longest first
     multi: string, -- "" = off
@@ -2109,6 +2110,7 @@ local function settingsOf(args: { [string]: any }?): Settings
         relearning = { 10 },
         fuzz = a.fuzz ~= false and a.fuzz ~= "false",
         typeAnswer = a.typeAnswer == true or a.typeAnswer == "true",
+        clozesAsInputs = a.clozesAsInputs == true or a.clozesAsInputs == "true",
     }
 end
 
@@ -2454,6 +2456,19 @@ local function answerWords(text: string): string
 end
 
 -- What was typed, with the answer: right (its words) or wrong.
+-- What a typed answer is checked against: a cloze's hidden words (its answer side's ==…==), else
+-- the whole answer.
+local function expectedAnswer(c: Card): string
+    if c.kind ~= "cloze" then
+        return c.answer
+    end
+    local words = {}
+    for w in string.gmatch(c.answer, "==(.-)==") do
+        table.insert(words, w)
+    end
+    return if #words > 0 then table.concat(words, " ") else c.answer
+end
+
 local function typedNode(i: any, typed: string, answer: string): Node
     local right = answerWords(typed) ~= "" and answerWords(typed) == answerWords(answer)
     return b.ui.text(string.format(i.typed, trim(typed)),
@@ -2527,17 +2542,18 @@ local function reviewView(params: { [string]: any }): Node
         table.insert(face, b.ui.divider())
         table.insert(face, b.ui.markdown(c.answer))
         if s.typed ~= nil then
-            table.insert(face, typedNode(i, s.typed :: string, c.answer))
+            table.insert(face, typedNode(i, s.typed :: string, expectedAnswer(c)))
         end
     end
     table.insert(nodes, b.ui.card(face))
     local args = { id = c.id, ref = c.stateRef, text = c.stateText, deck = deck }
     if not revealed then
-        if st.typeAnswer then
+        local typing = st.typeAnswer or (st.clozesAsInputs and c.kind == "cloze")
+        if typing then
             table.insert(nodes, b.ui.input({ placeholder = i.typeHint, action = "typed", args = args, submit = i.check }))
         end
         table.insert(nodes, b.ui.row({
-            b.ui.button(i.showAnswer, "reveal", args, { key = "space", primary = not st.typeAnswer, icon = "eye" }),
+            b.ui.button(i.showAnswer, "reveal", args, { key = "space", primary = not typing, icon = "eye" }),
         }))
     else
         local row: { Node } = {}

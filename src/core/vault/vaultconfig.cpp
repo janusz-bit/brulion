@@ -57,6 +57,7 @@ constexpr auto kFcTagsToIgnore = "tagsToIgnore"_L1;
 constexpr auto kFcNoteTagsToIgnore = "noteTagsToIgnore"_L1;
 constexpr auto kFcFoldersToIgnore = "foldersToIgnore"_L1;
 constexpr auto kFcClozePatterns = "clozePatterns"_L1;
+constexpr auto kFcClozesAsInputs = "clozesAsInputs"_L1;
 
 /// A number of the note-review algorithm: its key, range and whether it is a whole number, read
 /// from and written to its field (an int or a double of FlashcardsConfig).
@@ -124,6 +125,7 @@ const FlagKey FlagKeys[] = {
         {kFcHighlights, &FlashcardsConfig::clozeHighlights}, {kFcBold, &FlashcardsConfig::clozeBold},
         {kFcCurly, &FlashcardsConfig::clozeCurly},           {kFcFolders, &FlashcardsConfig::foldersAsDecks},
         {kFcLoadBalance, &FlashcardsConfig::loadBalance},
+        {kFcClozesAsInputs, &FlashcardsConfig::clozesAsInputs},
 };
 
 /// The entry of `table` for `key`, or nullptr.
@@ -727,7 +729,8 @@ QVariantMap flashcardsSettings(const FlashcardsConfig &c)
                   {u"clozeBold"_s, c.clozeBold},
                   {u"clozeCurly"_s, c.clozeCurly},
                   {u"foldersAsDecks"_s, c.foldersAsDecks},
-                  {u"loadBalance"_s, c.loadBalance}};
+                  {u"loadBalance"_s, c.loadBalance},
+                  {u"clozesAsInputs"_s, c.clozesAsInputs}};
     for (const AlgorithmNumber &n : AlgorithmNumbers)
         m.insert(n.key, n.get(c));
     for (const TagKey &t : TagKeys) {

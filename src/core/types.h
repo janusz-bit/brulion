@@ -565,6 +565,7 @@ struct FlashcardsConfig {
     bool clozeBold = false;      ///< `**answer**`
     bool clozeCurly = false;     ///< `{{answer}}`
     bool foldersAsDecks = false; ///< a card's deck is its note's folder
+    bool clozesAsInputs = false; ///< the plugin's convertClozePatternsToInputs: a cloze's words typed
     QStringList reviewTags;      ///< the tags of notes reviewed as a whole, as `tags`; empty: "review"
     QStringList tagsToIgnore;     ///< a note with one of them (or under one) gives no cards
     QStringList noteTagsToIgnore; ///< a note to review with one of them is not reviewed

@@ -511,6 +511,8 @@ private Q_SLOTS:
         QTest::newRow("clozes") << R"({"flashcards":{"clozeBold":true,"clozeCurly":true,"clozeHighlights":false}})"_ba
                                 << 0 << u"clozes"_s << u"false,true,true"_s;
         QTest::newRow("folders") << R"({"flashcards":{"foldersAsDecks":true}})"_ba << 0 << u"folders"_s << u"true"_s;
+        QTest::newRow("clozes as inputs") << R"({"flashcards":{"clozesAsInputs":true}})"_ba << 0 << u"clozesAsInputs"_s
+                                          << u"true"_s;
         QTest::newRow("review tags as a list") << R"({"flashcards":{"reviewTags":["#Powtórka","review","review"]}})"_ba << 0
                                                << u"reviewTags"_s << u"powtórka,review"_s;
         QTest::newRow("review tags as a text") << R"({"flashcards":{"reviewTags":"#Nauka, żółw"}})"_ba << 0
@@ -581,6 +583,8 @@ private Q_SLOTS:
             got = flag(fc.clozeHighlights) + u',' + flag(fc.clozeBold) + u',' + flag(fc.clozeCurly);
         else if (field == u"folders"_s)
             got = flag(fc.foldersAsDecks);
+        else if (field == u"clozesAsInputs"_s)
+            got = flag(fc.clozesAsInputs);
         else if (field == u"reviewTags"_s)
             got = fc.reviewTags.join(u',');
         else if (field == u"tagsToIgnore"_s)
