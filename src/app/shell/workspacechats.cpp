@@ -2359,7 +2359,9 @@ void WorkspaceChats::takeCapturedPhotos()
     platform::PhotoCamera *camera = platform::photoCamera();
     if (!camera || !m_workspace->ready())
         return; // (they wait with the camera for this notebook)
-    for (const platform::CapturedPhoto &photo : camera->takePhotos(m_workspace->vault()->id()))
+    // (The editor's photos — a page's, a scan's — are WorkspaceCamera's.)
+    const auto forDrafts = [](QStringView purpose) { return !platform::isEditorPhoto(purpose); };
+    for (const platform::CapturedPhoto &photo : camera->takePhotosWhere(m_workspace->vault()->id(), forDrafts))
         placePhoto(photo);
 }
 

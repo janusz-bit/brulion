@@ -33,6 +33,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringView>
 
 namespace brulion::platform {
 
@@ -89,6 +90,14 @@ struct CapturedPhoto {
     bool operator==(const CapturedPhoto &) const = default;
 };
 
+/// The purposes of the editor's photos (shell/workspacecamera.h, docs/UI.md "Photo and scan"): a
+/// photo for a page ("page:" and the page's path) and a page of a scan ("scan:", the scan's id, ":"
+/// and the page's path). The AI chat's purposes are its drafts' paths.
+inline constexpr QStringView PagePhotoPrefix = u"page:";
+inline constexpr QStringView ScanPhotoPrefix = u"scan:";
+/// `purpose` is one of the editor's (PagePhotoPrefix, ScanPhotoPrefix).
+bool isEditorPhoto(QStringView purpose);
+
 /// The photos of `array` as the Android camera hands them out ({file, notebook, purpose} each), in
 /// order; an entry without a file is left out. Pure.
 QList<CapturedPhoto> capturedPhotos(const QJsonArray &array);
@@ -106,6 +115,10 @@ public:
     /// while an earlier process of the app was gone; oldest first, each handed out once. The others
     /// wait for their notebook.
     virtual QList<CapturedPhoto> takePhotos(const QString &notebook) = 0;
+    /// takePhotos() for one of several takers (the AI chat's drafts, the editor's pages): the photos
+    /// of `notebook` (and of none) whose purpose `wanted` accepts, oldest first; the others are kept
+    /// in this process for the taker that wants them (each still handed out once).
+    QList<CapturedPhoto> takePhotosWhere(const QString &notebook, bool (*wanted)(QStringView purpose));
 
 protected:
     /// The camera app's answer as the Android camera says it ({taken: true}, or {purpose,
@@ -118,6 +131,10 @@ Q_SIGNALS:
     /// No photo for `purpose`: the camera could not be used (`why`, in English) or the user took
     /// none (`why` "").
     void failed(const QString &purpose, const QString &why);
+
+private:
+    /// Photos takePhotos() handed out that the taker of then did not want (takePhotosWhere()).
+    QList<CapturedPhoto> m_kept;
 };
 
 /// The camera photos are asked of: one the app registered (setPhotoCamera), else the system's

@@ -36,6 +36,32 @@ public:
     QList<CapturedPhoto> takePhotos(const QString &) override { return {}; }
 };
 
+/// A camera with photos waiting (as MediaCapture.kt keeps them), each handed out once.
+class WaitingCamera : public PhotoCamera {
+public:
+    QList<CapturedPhoto> waiting;
+    bool take(const QString &, const QString &) override { return true; }
+    QList<CapturedPhoto> takePhotos(const QString &notebook) override
+    {
+        QList<CapturedPhoto> out;
+        QList<CapturedPhoto> kept;
+        for (const CapturedPhoto &photo : std::as_const(waiting))
+            (photo.notebook.isEmpty() || photo.notebook == notebook ? out : kept).append(photo);
+        waiting = kept;
+        return out;
+    }
+};
+
+bool forChat(QStringView purpose)
+{
+    return !brulion::platform::isEditorPhoto(purpose);
+}
+
+bool forEditor(QStringView purpose)
+{
+    return brulion::platform::isEditorPhoto(purpose);
+}
+
 } // namespace
 
 class TestCapture : public QObject {
@@ -140,6 +166,53 @@ private Q_SLOTS:
         QCOMPARE(brulion::platform::photoCamera(), nullptr);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(!second);
+    }
+
+    // The editor's photos (a page's, a scan's) and the chat's drafts' told apart by their purpose.
+    void editorsPurposes()
+    {
+        using brulion::platform::isEditorPhoto;
+        QVERIFY(isEditorPhoto(u"page:Dziennik/2026-11-28.md"));
+        QVERIFY(isEditorPhoto(u"scan:1795000000000:Zakupy ąę.md"));
+        QVERIFY(!isEditorPhoto(u"AI/2026-11-27 Żółw.md"));
+        QVERIFY(!isEditorPhoto(u""));
+        QVERIFY(!isEditorPhoto(u"code:projekt"));
+        QVERIFY(!isEditorPhoto(u"Strony/page:x.md")); // (only at the start)
+    }
+
+    // Two takers of one camera: each gets its own photos, in order, each once — whichever asks
+    // first; another notebook's wait for it.
+    void photosSharedByTwoTakers()
+    {
+        WaitingCamera camera;
+        camera.waiting = {{u"/c/1.jpg"_s, u"nb"_s, u"AI/Rozmowa.md"_s},
+                          {u"/c/2.jpg"_s, u"nb"_s, u"page:Strona.md"_s},
+                          {u"/c/3.jpg"_s, QString(), u""_s},
+                          {u"/c/4.jpg"_s, u"inny"_s, u"page:Tam.md"_s},
+                          {u"/c/5.jpg"_s, u"nb"_s, u"scan:7:Strona.md"_s}};
+        const QList<CapturedPhoto> editor = camera.takePhotosWhere(u"nb"_s, forEditor);
+        QCOMPARE(editor.size(), 2);
+        QCOMPARE(editor.at(0).file, u"/c/2.jpg"_s);
+        QCOMPARE(editor.at(1).file, u"/c/5.jpg"_s);
+        // The chat's were kept for it (no new photo from the camera meanwhile).
+        const QList<CapturedPhoto> chat = camera.takePhotosWhere(u"nb"_s, forChat);
+        QCOMPARE(chat.size(), 2);
+        QCOMPARE(chat.at(0).file, u"/c/1.jpg"_s);
+        QCOMPARE(chat.at(1).file, u"/c/3.jpg"_s);
+        QVERIFY(camera.takePhotosWhere(u"nb"_s, forChat).isEmpty());
+        QVERIFY(camera.takePhotosWhere(u"nb"_s, forEditor).isEmpty());
+        // The other notebook's photo still waits with the camera, then goes to its notebook's taker.
+        QCOMPARE(camera.waiting.size(), 1);
+        QVERIFY(camera.takePhotosWhere(u"inny"_s, forChat).isEmpty());
+        QVERIFY(camera.waiting.isEmpty());
+        const QList<CapturedPhoto> other = camera.takePhotosWhere(u"inny"_s, forEditor);
+        QCOMPARE(other.size(), 1);
+        QCOMPARE(other.first().file, u"/c/4.jpg"_s);
+        // A kept photo of one notebook is not handed to another's taker.
+        camera.waiting = {{u"/c/6.jpg"_s, u"nb"_s, u"page:A.md"_s}};
+        QVERIFY(camera.takePhotosWhere(u"nb"_s, forChat).isEmpty());
+        QVERIFY(camera.takePhotosWhere(u"inny"_s, forEditor).isEmpty());
+        QCOMPARE(camera.takePhotosWhere(u"nb"_s, forEditor).size(), 1);
     }
 };
 

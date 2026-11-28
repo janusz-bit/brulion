@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QPointer>
 
+#include <utility>
+
 using namespace Qt::StringLiterals;
 
 namespace brulion::platform {
@@ -70,6 +72,23 @@ void PhotoCamera::answered(const QJsonObject &answer)
         Q_EMIT photosWaiting();
     else
         Q_EMIT failed(answer.value(u"purpose"_s).toString(), answer.value(u"error"_s).toString());
+}
+
+bool isEditorPhoto(QStringView purpose)
+{
+    return purpose.startsWith(PagePhotoPrefix) || purpose.startsWith(ScanPhotoPrefix);
+}
+
+QList<CapturedPhoto> PhotoCamera::takePhotosWhere(const QString &notebook, bool (*wanted)(QStringView purpose))
+{
+    QList<CapturedPhoto> pool = std::exchange(m_kept, {});
+    pool.append(takePhotos(notebook));
+    QList<CapturedPhoto> out;
+    for (const CapturedPhoto &photo : std::as_const(pool)) {
+        const bool ours = photo.notebook.isEmpty() || photo.notebook == notebook;
+        (ours && wanted(photo.purpose) ? out : m_kept).append(photo);
+    }
+    return out;
 }
 
 QList<CapturedPhoto> capturedPhotos(const QJsonArray &array)
