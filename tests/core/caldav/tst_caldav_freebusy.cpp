@@ -61,6 +61,11 @@ private Q_SLOTS:
                 << "FREEBUSY:20261130T080000/PT1H,nic,20261130T090000Z/20261130T080000Z,20261130T090000Z/P,"
                    "20261130T100000Z/PT0S,20261199T100000Z/PT1H,20261130T120000Z/PT1H\r\n"_ba
                 << QList<BusyPeriod>{{utc(2026, 11, 30, 12), utc(2026, 11, 30, 13), u"BUSY"_s}};
+        QTest::newRow("seconds") << "FREEBUSY:20261130T080030Z/20261130T090045Z\r\n"_ba
+                                 << QList<BusyPeriod>{{utc(2026, 11, 30, 8).addSecs(30), utc(2026, 11, 30, 9).addSecs(45),
+                                                       u"BUSY"_s}};
+        QTest::newRow("an hour that is none") << "FREEBUSY:20261130T250000Z/PT1H,20261130T080000Z/20261130T086000Z\r\n"_ba
+                                              << QList<BusyPeriod>{};
         QTest::newRow("none") << QByteArray() << QList<BusyPeriod>{};
     }
     void periods()
