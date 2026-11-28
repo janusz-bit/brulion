@@ -256,6 +256,30 @@ private Q_SLOTS:
                 entry(u"word/document.xml"_s, docxBody(para(u"Nie ten"_s)))};
         QCOMPARE(mustRead(zip(entries), DocumentFormat::Docx).pages, QStringList{u"Tekst w innym pliku"_s});
     }
+    // Headers, footers and comments: the parts the main part's relationships name, after its text,
+    // its footnotes and endnotes — each once, however many sections use it.
+    void docxHeadersFootersComments()
+    {
+        const QString rel = u"http://schemas.openxmlformats.org/officeDocument/2006/relationships/"_s;
+        QList<io::FileEntry> entries = {
+                entry(u"word/document.xml"_s, docxBody(para(u"Treść umowy"_s))),
+                entry(u"word/_rels/document.xml.rels"_s,
+                      u"<Relationships "_s + Rels + u"><Relationship Id='h1' Type='"_s + rel + u"header' Target='header1.xml'/>"
+                              + u"<Relationship Id='h2' Type='"_s + rel + u"header' Target='header1.xml'/>"
+                              + u"<Relationship Id='f1' Type='"_s + rel + u"footer' Target='footer1.xml'/>"
+                              + u"<Relationship Id='c1' Type='"_s + rel + u"comments' Target='comments.xml'/>"
+                              + u"<Relationship Id='s' Type='"_s + rel + u"styles' Target='styles.xml'/></Relationships>"_s),
+                entry(u"word/header1.xml"_s,
+                      u"<w:hdr "_s + W + u"><w:p><w:r><w:t>Nagłówek: Spółka Żółw</w:t></w:r></w:p></w:hdr>"_s),
+                entry(u"word/footer1.xml"_s, u"<w:ftr "_s + W + u"><w:p><w:r><w:t>Stopka — strona</w:t></w:r></w:p></w:ftr>"_s),
+                entry(u"word/comments.xml"_s,
+                      u"<w:comments "_s + W
+                              + u"><w:comment w:id='0' w:author='Łucja'><w:p><w:r><w:t>Sprawdzić termin</w:t></w:r></w:p>"
+                                "</w:comment></w:comments>"_s),
+                entry(u"word/styles.xml"_s, u"<w:styles "_s + W + u"><w:p><w:r><w:t>nie tekst</w:t></w:r></w:p></w:styles>"_s)};
+        QCOMPARE(mustRead(zip(entries), DocumentFormat::Docx).pages,
+                 QStringList{u"Treść umowy\nSprawdzić termin\nNagłówek: Spółka Żółw\nStopka — strona"_s});
+    }
     void docxParts()
     {
         QString body;

@@ -4104,7 +4104,8 @@ offline. User guide: the documentation's page
   Android; not the browser) —, the whole file never in memory: miniz reads the archive through the
   file, only the parts needed are unpacked. **DOCX**: `word/document.xml` (the part `_rels/.rels` names
   as the office document) — `w:p` paragraphs with `w:t`, tabs, line breaks, text boxes —, then the
-  footnotes and endnotes; the deleted text of tracked changes, field codes and the fallback copy of
+  footnotes and endnotes, then the comments, headers and footers its relationships name (each
+  part once, however many sections use it); the deleted text of tracked changes, field codes and the fallback copy of
   `mc:AlternateContent` are left out; the text is cut into **parts** of about 4000 characters at
   paragraph ends. **PPTX**: `ppt/slides/slideN.xml` in the order of `ppt/presentation.xml`'s slide
   list (else by their numbers), one **slide** a page (`a:p` / `a:t`; no speaker notes). **ODT**:

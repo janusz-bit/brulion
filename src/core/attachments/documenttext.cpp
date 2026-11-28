@@ -508,6 +508,25 @@ Part readPart(Context &c, const QString &name, Dialect dialect, Paragraphs &out)
     return Part::Ok;
 }
 
+/// The comments, headers and footers `main`'s relationships name, in that order, each once (a
+/// header several sections use is one part).
+QStringList wordSideParts(Context &c, const QString &main)
+{
+    QByteArray rels;
+    if (c.archive.read(relationshipsOf(main), rels) != Part::Ok)
+        return {};
+    const QList<Relationship> all = readRelationships(rels);
+    QStringList out;
+    for (const QStringView kind : {u"/comments", u"/header", u"/footer"}) {
+        for (const Relationship &r : all) {
+            const QString target = resolveTarget(main, r.target);
+            if (r.type.endsWith(kind) && !r.target.isEmpty() && !out.contains(target))
+                out.append(target);
+        }
+    }
+    return out;
+}
+
 DocumentText readWord(Context &c)
 {
     DocumentText result;
@@ -532,10 +551,12 @@ DocumentText readWord(Context &c)
     // The footnotes and endnotes after the text (the parts a main part's relationships name: in
     // Word's own layout they are next to it).
     const QString folder = main.left(main.lastIndexOf(u'/') + 1);
-    for (const QString &note : QStringList{folder + u"footnotes.xml"_s, folder + u"endnotes.xml"_s}) {
+    const QStringList parts = QStringList{folder + u"footnotes.xml"_s, folder + u"endnotes.xml"_s}
+                              + wordSideParts(c, main);
+    for (const QString &part : parts) {
         if (c.cancelledNow || paragraphs.full())
             break;
-        readPart(c, note, Dialect::Word, paragraphs);
+        readPart(c, part, Dialect::Word, paragraphs);
     }
     result.pages = paginate(paragraphs.list, c.limits.partChars);
     return result;
