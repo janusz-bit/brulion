@@ -373,7 +373,9 @@ discarding asks first; for a changed file of another source — a turn, the bran
 `gitHunkRevert` (`canRevert`): `gitHunkRevertDialog`, then `CodeGit.revertHunk(path, comparisonBase,
 compareTarget, first, last)` → `gitcli::Client::revertHunk()`, that hunk of `git diff <base> [<target>]`
 taken out of the work tree alone with `git apply -R` (the index untouched; refused, nothing written,
-when its lines changed since)), "N unchanged lines" rows that show the whole file, changed words marked,
+when its lines changed since) and `gitHunkStage` too (`CodeGit.stageHunkOf()` → `gitcli::Client::stageHunkOf()`:
+that hunk into the index with `git apply --cached`, refused where the index's lines are not as the
+source's base has them — a commit's own change is in the index already)), "N unchanged lines" rows that show the whole file, changed words marked,
 line numbers; long lines wrapped or, stacked, scrolled sideways (side by side: elided); hidden
 whitespace changes (`gitDiffIdentical` when nothing else changed). **Find** (Ctrl+F while the diff
 has focus, or the options' "Find in the diff"): `gitDiffFindBar` (`gitDiffFind`,
@@ -488,8 +490,8 @@ no "Write with AI" for it); every path is checked on both sides (`isSafeRelative
 
 ## Not done (yet)
 
-* Hunks of untracked, conflicted or binary files; the hunks of the other sources staged (they are
-  reverted, `gitHunkRevert`), those of an added or deleted file reverted; single lines of a file that has staged changes (their numbers would be the
+* Hunks of untracked, conflicted or binary files; those of another source's added or deleted file
+  reverted or staged; single lines of a file that has staged changes (their numbers would be the
   index's: offered while nothing of it is staged).
 * Editing the message of a merge.
 * Watching the whole working tree for changes git does not see (the panel relies on

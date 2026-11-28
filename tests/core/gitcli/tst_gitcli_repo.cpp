@@ -246,6 +246,7 @@ private Q_SLOTS:
     void hunks();
     void singleLines();
     void hunkOfARangeReverted();
+    void hunkOfARangeStaged();
     void commitChosenFiles();
     void commitStagedOnly();
     void commitOnNewBranch();
@@ -1975,6 +1976,43 @@ void TestGitCliRepo::hunkOfARangeReverted()
     });
     QVERIFY2(o.ok, qPrintable(o.message));
     QCOMPARE(repo.read(u"plik ż.txt"_s), "nowa 1\nnowa 2\nnowa 3\n" + expected);
+}
+
+// A hunk of another source staged alone: a turn's (checkpoint → work tree) into the index, where the
+// lines are as its base has them; the other hunk stays unstaged. Where the index has them otherwise
+// (a commit's own change, already in it): refused, the index as it was.
+void TestGitCliRepo::hunkOfARangeStaged()
+{
+    Repo repo;
+    QByteArray lines;
+    for (int i = 1; i <= 30; ++i)
+        lines += "linia " + QByteArray::number(i) + '\n';
+    repo.write(u"plik ż.txt"_s, lines);
+    repo.commitAll(u"a"_s);
+    Client client;
+    QVERIFY(await<Outcome>([&](auto done) { client.checkpoint(repo.root, u"przed"_s, done); }).ok);
+    QByteArray turn = lines;
+    turn.replace("linia 3\n", "LINIA 3\n");
+    turn.replace("linia 25\n", "LINIA 25\n");
+    repo.write(u"plik ż.txt"_s, turn);
+    Outcome o = await<Outcome>([&](auto done) {
+        client.stageHunkOf(repo.root, u"plik ż.txt"_s, Client::checkpointRef(u"przed"_s), QString(), 25, 25, done);
+    });
+    QVERIFY2(o.ok, qPrintable(o.message));
+    QVERIFY2(o.message.startsWith(u"Staged 1 hunk"_s), qPrintable(o.message));
+    const QByteArray staged = repo.run({u"show"_s, u":plik ż.txt"_s});
+    QVERIFY(staged.contains("LINIA 25\n") && staged.contains("linia 3\n"));
+    QCOMPARE(repo.read(u"plik ż.txt"_s), turn);
+    // A commit's change is in the index already: refused, nothing changed.
+    repo.commitAll(u"b"_s);
+    o = await<Outcome>([&](auto done) {
+        client.stageHunkOf(repo.root, u"plik ż.txt"_s, u"HEAD~1"_s, u"HEAD"_s, 3, 3, done);
+    });
+    QVERIFY(!o.ok);
+    QCOMPARE(repo.text({u"diff"_s, u"--cached"_s, u"--name-only"_s}), QString());
+    QVERIFY(!await<Outcome>([&](auto done) {
+        client.stageHunkOf(repo.root, u"plik ż.txt"_s, u"-x"_s, QString(), 3, 3, done);
+    }).ok);
 }
 
 void TestGitCliRepo::hunks()

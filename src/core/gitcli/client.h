@@ -467,6 +467,10 @@ public:
     /// are no longer as `target` has them.
     void revertHunk(const QString &folder, const QString &path, const QString &base, const QString &target, int first,
                     int last, std::function<void(const Outcome &)> done);
+    /// The same hunks staged (`git apply --cached`, the work tree untouched): a turn's change into the
+    /// index alone. Fails, staging nothing, when the index's lines are not as `base` has them.
+    void stageHunkOf(const QString &folder, const QString &path, const QString &base, const QString &target,
+                     int first, int last, std::function<void(const Outcome &)> done);
     /// Single lines of `path` staged, unstaged or thrown away: the deletions of its old lines
     /// [oldFirst, oldLast] and the insertions of its new lines [newFirst, newLast] (0, 0: none of
     /// that side) of git's diff, the rest of the file's changes left (linesOnly()).
@@ -517,6 +521,9 @@ private:
     void applyPart(const QString &folder, const QString &path, HunkAction action,
                    std::function<PatchPart(const FilePatch &)> part, std::function<void(const Outcome &)> done,
                    const QStringList &range = {});
+    /// revertHunk() / stageHunkOf(): `action` Discard or Stage of the range's hunks.
+    void applyRangeHunk(const QString &folder, const QString &path, const QString &base, const QString &target,
+                        int first, int last, HunkAction action, std::function<void(const Outcome &)> done);
     /// `git apply [--cached] [-R] -` of `chosen`'s patch as `action` says.
     void applyChosen(const QString &folder, HunkAction action, const PatchPart &chosen,
                      std::function<void(const Outcome &)> done);

@@ -287,7 +287,10 @@ Item {
     }
     function onHunk(action: string, first: int, last: int): void {
         panel.discardLines = false
-        if (action === "stage") {
+        if (action === "stage" && !panel.uncommitted) {
+            // (Another source's hunk: into the index where its lines are as the source's base has them.)
+            repo.stageHunkOf(panel.selectedPath, repo.comparisonBase, repo.compareTarget, first, last)
+        } else if (action === "stage") {
             repo.stageHunk(panel.selectedPath, first, last)
         } else if (action === "unstage") {
             repo.unstageHunk(panel.selectedPath, first, last)
@@ -1067,7 +1070,7 @@ Item {
                             ignoreWhitespace: panel.hideWhitespace
                             readonly property bool hunks: panel.uncommitted && panel.selectedStatus !== "untracked"
                                                           && panel.selectedStatus !== "conflicted" && !panel.selectedBinary
-                            canStage: diffView.hunks && panel.selectedUnstaged
+                            canStage: (diffView.hunks && panel.selectedUnstaged) || diffView.canRevert
                             canUnstage: diffView.hunks && panel.selectedStaged
                             canDiscard: diffView.hunks && panel.selectedUnstaged
                             // (Lines by their numbers: only while nothing of the file is staged.)

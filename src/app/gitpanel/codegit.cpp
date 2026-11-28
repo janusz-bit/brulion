@@ -1563,6 +1563,13 @@ void CodeGit::revertHunk(const QString &path, const QString &base, const QString
     });
 }
 
+void CodeGit::stageHunkOf(const QString &path, const QString &base, const QString &target, int first, int last)
+{
+    simpleAction(u"stageHunk"_s, [this, path, base, target, first, last](const QString &root, auto done) {
+        m_client.stageHunkOf(root, path, base, target, first, last, done);
+    });
+}
+
 // ---- Commits, pull requests, publishing ---------------------------------------------------------
 
 void CodeGit::commitFiles(const QString &message, const QStringList &paths, const QString &newBranch, bool push,

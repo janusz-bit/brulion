@@ -1632,6 +1632,12 @@ void TestCodeGit::hunkOfATurnReverted()
     QByteArray expected = lines;
     expected.replace("wiersz 2\n", "WIERSZ 2\n");
     QCOMPARE(repo.read(u"ż.txt"_s), expected);
+    // The other hunk staged from the turn: the index has it, the work tree as it was.
+    git.stageHunkOf(u"ż.txt"_s, gitcli::Client::checkpointRef(before), QString(), 2, 2);
+    QTRY_VERIFY_WITH_TIMEOUT(!finished(actions, u"stageHunk"_s).isEmpty(), Wait);
+    QVERIFY2(finished(actions, u"stageHunk"_s).at(1).toBool(), qPrintable(finished(actions, u"stageHunk"_s).at(2).toString()));
+    QVERIFY(repo.git({u"show"_s, u":ż.txt"_s}).contains("WIERSZ 2\n"));
+    QCOMPARE(repo.read(u"ż.txt"_s), expected);
 }
 
 QTEST_GUILESS_MAIN(TestCodeGit)

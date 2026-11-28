@@ -338,6 +338,9 @@ public:
     /// branch's, a commit's) changing `target`'s lines [first, last] taken out of the work tree
     /// (gitcli::Client::revertHunk()): actionFinished("revertHunk", …).
     Q_INVOKABLE void revertHunk(const QString &path, const QString &base, const QString &target, int first, int last);
+    /// The same hunk staged (gitcli::Client::stageHunkOf(): into the index where its lines are as
+    /// `base` has them): actionFinished("stageHunk", …).
+    Q_INVOKABLE void stageHunkOf(const QString &path, const QString &base, const QString &target, int first, int last);
     /// The changed lines among the diff's rows [from, to] (`rows`: diffRows()) staged / thrown away
     /// alone (gitcli::Client::applyLines(); the numbers are the work tree's and HEAD's: offered while
     /// nothing of the file is staged): actionFinished("stageLines" / "discardLines", …).

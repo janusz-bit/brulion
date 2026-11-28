@@ -320,6 +320,18 @@ void Client::applyHunk(const QString &folder, const QString &path, HunkAction ac
 void Client::revertHunk(const QString &folder, const QString &path, const QString &base, const QString &target,
                         int first, int last, std::function<void(const Outcome &)> done)
 {
+    applyRangeHunk(folder, path, base, target, first, last, HunkAction::Discard, std::move(done));
+}
+
+void Client::stageHunkOf(const QString &folder, const QString &path, const QString &base, const QString &target,
+                         int first, int last, std::function<void(const Outcome &)> done)
+{
+    applyRangeHunk(folder, path, base, target, first, last, HunkAction::Stage, std::move(done));
+}
+
+void Client::applyRangeHunk(const QString &folder, const QString &path, const QString &base, const QString &target,
+                            int first, int last, HunkAction action, std::function<void(const Outcome &)> done)
+{
     // (Revisions as git reads them, never an option.)
     if (base.isEmpty() || base.startsWith(u'-') || target.startsWith(u'-') || first <= 0 || last <= 0) {
         later([done = std::move(done)] { done(failedWith(GitMessages::tr("No such change to revert"))); });
@@ -328,10 +340,12 @@ void Client::revertHunk(const QString &folder, const QString &path, const QStrin
     QStringList range{base};
     if (!target.isEmpty())
         range << target;
-    applyPart(folder, path, HunkAction::Discard, [first, last](const FilePatch &patch) -> PatchPart {
+    const bool stage = action == HunkAction::Stage;
+    applyPart(folder, path, action, [first, last, stage](const FilePatch &patch) -> PatchPart {
         const QList<int> hunks = hunksTouching(patch, first, last, true);
-        return {hunks.isEmpty() ? QByteArray() : patchOf(patch, hunks, true),
-                GitMessages::tr("Reverted %n hunk(s)", "", int(hunks.size()))};
+        const int n = int(hunks.size());
+        return {hunks.isEmpty() ? QByteArray() : patchOf(patch, hunks, !stage),
+                stage ? GitMessages::tr("Staged %n hunk(s)", "", n) : GitMessages::tr("Reverted %n hunk(s)", "", n)};
     }, std::move(done), range);
 }
 
