@@ -74,6 +74,7 @@ private Q_SLOTS:
         QTest::newRow("\\@<! not behind") << u"\\(x\\)\\@<!a"_s << u"xa ya"_s << 0 << 4 << 5;
         QTest::newRow("\\& both") << u"\\w*b\\&a\\w"_s << u"ac ab"_s << 0 << 3 << 5;
         QTest::newRow("\\@= at the end") << u"a\\($\\)\\@="_s << u"ab a"_s << 0 << 3 << 4;
+        QTest::newRow("two lookarounds") << u"\\(a\\)\\@<=b\\(c\\)\\@="_s << u"bc abd abc"_s << 0 << 8 << 9;
         QTest::newRow("\\@<= Polish") << u"\\(ż\\)\\@<=ółw"_s << u"ółw żółw"_s << 0 << 5 << 8;
         QTest::newRow("\\zs") << u"foo\\zsbar"_s << u"foobar"_s << 0 << 3 << 6;
         QTest::newRow("\\ze") << u"foo\\zebar"_s << u"xfoobar"_s << 0 << 1 << 4;

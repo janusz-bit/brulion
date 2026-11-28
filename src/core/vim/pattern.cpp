@@ -1019,8 +1019,7 @@ QBitArray Pattern::matchEnds(const QString &line) const
     QBitArray ends(int(line.size()) + 1);
     Machine m{m_program, line, QList<int>(m_program.size(), -1), 0, {}, this, {}};
     QList<Thread> current, next;
-    Saves none;
-    none.fill(-1);
+    const Saves none{}; // (the saves are not read here: only where matches end)
     int at = 0;
     m.add(current, 0, none, at);
     while (true) {
