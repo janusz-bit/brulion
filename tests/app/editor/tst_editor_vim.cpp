@@ -596,6 +596,18 @@ void TestEditorVim::sourceMode()
     QCOMPARE(edit->property("selectedText").toString(), u"\t-"_s);
     e.vim.keys(u"<Esc>"_s);
     QCOMPARE(edit->property("selectedText").toString(), QString());
+    // Visual block: no selection of the TextEdit's, the lines' pieces for SourceEditor to draw.
+    edit->setProperty("text", u"\t- kot!\nżółw\nab\n"_s);
+    e.vim.keys(u"gg0l<C-v>jl"_s);
+    QCOMPARE(edit->property("selectedText").toString(), QString());
+    QCOMPARE(e.vim.blockSelection(), (QList<int>{1, 3, 9, 11}));
+    e.vim.keys(u"j"_s);
+    QCOMPARE(e.vim.blockSelection(), (QList<int>{1, 3, 9, 11, 14, 15}));
+    e.vim.keys(u"d"_s);
+    QCOMPARE(text(), u"\tkot!\nżw\na\n"_s);
+    QVERIFY(e.vim.blockSelection().isEmpty());
+    e.vim.keys(u"u"_s);
+    edit->setProperty("text", u"\t- kot!\n"_s);
     // The controller gets the text when it asks (SourceTextSync is the view's; here the
     // TextEdit's text is the source).
     e.page.setSourceText(text());

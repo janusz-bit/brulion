@@ -38,6 +38,9 @@ public:
     // vim::Buffer
     int lineCount() const override;
     QString line(int i) const override;
+    /// Vim's visual block while shown: the text positions [from, to) of each of its lines, one
+    /// after another (SourceEditor draws them; the TextEdit selects nothing then).
+    QList<int> blockSelection() const { return m_block; }
     vim::Position cursor() const override;
     void setCursor(vim::Position p) override;
     void showSelection(vim::Position anchor, vim::Position cursor, vim::SelectionShape shape) override;
@@ -63,6 +66,7 @@ public:
 
 private:
     int positionOf(vim::Position p) const;
+    void showBlock(vim::Position anchor, vim::Position cursor);
     vim::Position positionAt(int pos) const;
     int caret() const;
     void setCaret(int pos);
@@ -71,6 +75,7 @@ private:
     QPointer<QQuickItem> m_edit;
     vim::Position m_cursor;
     bool m_selectionShown = false;
+    QList<int> m_block;
     int m_depth = 0;
     int m_stepsBefore = 0;
     /// A change's steps of the document's history: its undo count before and after it.

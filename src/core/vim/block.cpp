@@ -48,15 +48,21 @@ int Engine::columnOfVirtual(int line, int virtualColumn) const
     return walk(lineText(line), All, virtualColumn).first;
 }
 
-Engine::Block Engine::currentBlock() const
+Position Engine::blockCorner(Position cursor) const
 {
-    const Position cur = m_buffer->cursor();
-    const int a = virtualColumn(m_visualAnchor.line, m_visualAnchor.column);
     // On a line shorter than the wanted column the corner is at its end, past its last character
     // (where Vim's visual caret stands).
-    const int length = virtualColumn(cur.line, lineLength(cur.line));
-    const int c = std::min(std::max(length, virtualColumn(cur.line, cur.column)),
-                           virtualColumn(cur.line, cur.column) + std::max(0, m_want - cur.column));
+    const int at = virtualColumn(cursor.line, cursor.column);
+    const int length = virtualColumn(cursor.line, lineLength(cursor.line));
+    return Position{cursor.line, columnOfVirtual(cursor.line, std::min(std::max(length, at),
+                                                                       at + std::max(0, m_want - cursor.column)))};
+}
+
+Engine::Block Engine::currentBlock() const
+{
+    const Position cur = blockCorner(m_buffer->cursor());
+    const int a = virtualColumn(m_visualAnchor.line, m_visualAnchor.column);
+    const int c = virtualColumn(cur.line, cur.column);
     Block b;
     b.top = std::min(m_visualAnchor.line, cur.line);
     b.bottom = std::max(m_visualAnchor.line, cur.line);

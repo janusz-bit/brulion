@@ -262,6 +262,24 @@ Flickable {
                 root.editor.vimSession.sourceEdit = null
         }
 
+        // Vim's visual block: a band on each of its lines (the TextEdit selects nothing then).
+        Repeater {
+            model: root.vimCommands && root.editor ? root.editor.vimSession.blockSelection.length / 2 : 0
+            delegate: Rectangle {
+                id: blockPiece
+                required property int index
+                property rect start: source.positionToRectangle(root.editor.vimSession.blockSelection[2 * index])
+                property rect end: source.positionToRectangle(root.editor.vimSession.blockSelection[2 * index + 1])
+                objectName: "vimSourceBlock"
+                visible: blockPiece.end.x > blockPiece.start.x
+                x: blockPiece.start.x
+                y: blockPiece.start.y
+                width: blockPiece.end.x - blockPiece.start.x
+                height: blockPiece.start.height
+                color: Theme.accent
+                opacity: 0.3
+            }
+        }
         // Vim's block caret (normal mode).
         Rectangle {
             objectName: "vimSourceCaret"

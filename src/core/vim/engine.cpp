@@ -488,9 +488,10 @@ void Engine::moveTo(Position p, bool keepWant)
         m_want = c.column;
         m_wantEnd = false;
     }
-    m_wantAt = c;
+    // (A block's corner on a short line is past its end: there the buffer's caret stands.)
+    m_wantAt = m_mode == Mode::VisualBlock ? blockCorner(c) : c;
     if (isVisual(m_mode))
-        m_buffer->showSelection(m_visualAnchor, c, visualShape());
+        m_buffer->showSelection(m_visualAnchor, m_wantAt, visualShape());
     else
         m_buffer->setCursor(c);
 }

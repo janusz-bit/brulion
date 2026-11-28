@@ -237,8 +237,8 @@ done in the repository simply disappears from the list.
   * the rendered blocks underline no word inside a Markdown link's text (the traced rendering keeps
     a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
 * **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — visual block drawn as a
-  rectangle (a band of blocks on a page, the text between its corners in source mode today), `p`
-  over a block, Ctrl+A / Ctrl+X in one, the dot repeat of a block's `I` / `A` / `c`; of the
+  rectangle on a page (a band of blocks, or the text between its corners in one block, today;
+  source mode draws it), `p` over a block, Ctrl+A / Ctrl+X in one, the dot repeat of a block's `I` / `A` / `c`; of the
   patterns `\v` `\V` `\zs` `\ze` `\%[` `\@=` and a match over line breaks (`\n`), of `:s`'s
   replacement `~` and `\u` `\U` `\l` `\L` `\e` `\E`; the macros, Ctrl+A / Ctrl+X, sentences (`is` /
   `as` growing a selection too), H M L, the patterns, the jump list, visual block and `:g` /

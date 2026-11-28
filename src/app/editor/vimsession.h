@@ -55,6 +55,8 @@ class VimSession : public QObject {
     /// All of it in one line for a status bar: the command line, else the mode with the pending
     /// keys or the message ("" while off).
     Q_PROPERTY(QString status READ status NOTIFY stateChanged FINAL)
+    /// Source mode's visual block: [from, to) text positions of its lines, one after another.
+    Q_PROPERTY(QList<int> blockSelection READ blockSelection NOTIFY stateChanged FINAL)
 
 public:
     explicit VimSession(QObject *parent = nullptr);
@@ -79,6 +81,7 @@ public:
     QString message() const { return m_message; }
     bool messageError() const { return m_messageError; }
     QString status() const;
+    QList<int> blockSelection() const;
 
     /// A key of the editor (Qt::Key, Qt::KeyboardModifiers, its text): true when Vim took it.
     Q_INVOKABLE bool key(int key, int modifiers, const QString &text);

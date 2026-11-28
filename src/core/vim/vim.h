@@ -424,6 +424,8 @@ private:
         std::optional<Position> caret; ///< where Esc leaves the caret (I, A: the block's start)
     };
     Block currentBlock() const;
+    /// The caret's corner of the block: on a line shorter than the wanted column, its end.
+    Position blockCorner(Position cursor) const;
     int virtualColumn(int line, int column) const;
     int columnOfVirtual(int line, int virtualColumn) const;
     /// [from, to) of `line` in `block` (both the line's end when the line is shorter).

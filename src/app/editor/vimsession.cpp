@@ -182,6 +182,11 @@ QString VimSession::recording() const
     return reg.isNull() ? QString() : tr("recording @%1").arg(reg);
 }
 
+QList<int> VimSession::blockSelection() const
+{
+    return m_enabled && m_engine->buffer() == &m_source ? m_source.blockSelection() : QList<int>();
+}
+
 QString VimSession::status() const
 {
     if (!m_enabled)

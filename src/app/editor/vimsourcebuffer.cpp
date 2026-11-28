@@ -117,8 +117,13 @@ void VimSourceBuffer::setCursor(Position p)
 
 void VimSourceBuffer::showSelection(Position anchor, Position cursor, vim::SelectionShape shape)
 {
+    m_block.clear();
     if (shape == vim::SelectionShape::None || !m_edit) {
         setCursor(cursor);
+        return;
+    }
+    if (shape == vim::SelectionShape::Block) {
+        showBlock(anchor, cursor);
         return;
     }
     m_cursor = cursor;
@@ -150,6 +155,42 @@ void VimSourceBuffer::showSelection(Position anchor, Position cursor, vim::Selec
     QMetaObject::invokeMethod(m_edit, "deselect");
     m_edit->setProperty("cursorPosition", start);
     QMetaObject::invokeMethod(m_edit, "moveCursorSelection", Q_ARG(int, end));
+}
+
+namespace {
+
+/// The column of `line` at `characters` characters from its start (its end when shorter), and the
+/// other way.
+int columnAt(const QString &line, int characters)
+{
+    int i = 0;
+    for (int v = 0; v < characters && i < line.size(); ++v)
+        i = vim::nextBoundary(line, i);
+    return i;
+}
+int charactersBefore(const QString &line, int column)
+{
+    int v = 0;
+    for (int i = 0; i < column && i < line.size(); i = vim::nextBoundary(line, i))
+        ++v;
+    return v;
+}
+
+} // namespace
+
+void VimSourceBuffer::showBlock(Position anchor, Position cursor)
+{
+    m_cursor = cursor;
+    m_selectionShown = true;
+    const int a = charactersBefore(line(anchor.line), anchor.column);
+    const int c = charactersBefore(line(cursor.line), cursor.column);
+    for (int l = std::min(anchor.line, cursor.line); l <= std::max(anchor.line, cursor.line); ++l) {
+        const QString text = line(l);
+        m_block << positionOf(Position{l, columnAt(text, std::min(a, c))})
+                << positionOf(Position{l, columnAt(text, std::max(a, c) + 1)});
+    }
+    QMetaObject::invokeMethod(m_edit, "deselect");
+    m_edit->setProperty("cursorPosition", positionOf(cursor));
 }
 
 bool VimSourceBuffer::replace(Position from, Position to, const QString &text)
@@ -385,6 +426,8 @@ bool VimSourceBuffer::redo()
 
 void VimSourceBuffer::modeChanged(vim::Mode mode)
 {
+    if (!vim::isVisual(mode))
+        m_block.clear();
     if (!vim::isVisual(mode) && m_selectionShown) {
         m_selectionShown = false;
         if (m_edit)

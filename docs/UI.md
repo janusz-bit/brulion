@@ -3111,9 +3111,11 @@ end), a count repeating the text (`2Ix`), `r` a character in every place, `~` `u
 caret. A put of pieces (`p` `P` after a block's `y` or `d`) puts them in a column from the caret,
 on the lines below — new ones at the end —, padded with blanks to the block's width before text
 after it. Not yet: `p` over a block and Ctrl+A / Ctrl+X in one (they say "Not supported"), the
-dot repeat of `I` / `A` / `c`. On a page a block over several blocks is drawn as their band, in
-one block and in source mode as the text between its corners — the rectangle itself is not
-drawn yet (TODO.md).
+dot repeat of `I` / `A` / `c`. Source mode draws the block: a band on each of its lines
+(`VimSession.blockSelection`, the lines' text positions, drawn by SourceEditor; the TextEdit
+selects nothing then); a page shows a block over several blocks as their band and one in a
+single block as the text between its corners (TODO.md). The caret's corner on a line shorter than
+the wanted column is at its end, where Vim's visual caret stands.
 
 Tests: `tst_vim` (the engine on a TextBuffer: 700+ key sequences with Polish text, counts, undo
 grouping, the dot repeat, registers and the clipboard, the command line, patterns, the jump list,
