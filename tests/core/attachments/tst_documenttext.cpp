@@ -998,6 +998,14 @@ private Q_SLOTS:
                 << QByteArray("{\\rtf1{\\info{\\title Tytu\\'b3}{\\author Jan}}{\\*\\generator Word;}"
                               "{\\pict\\pngblip 89504e47}{\\field{\\*\\fldinst HYPERLINK \"x\"}{\\fldrslt link}} tekst\\par}")
                 << QStringList{u"link tekst"_s};
+        QTest::newRow("a stray closing brace") << QByteArray("{\\rtf1 a}} b\\par}") << QStringList{u"a b"_s};
+        QTest::newRow("a backslash at the end") << QByteArray("{\\rtf1 a\\") << QStringList{u"a"_s};
+        QTest::newRow("a number of too many digits") << QByteArray("{\\rtf1 \\fs1234567890123x\\par}")
+                                                     << QStringList{u"23x"_s};
+        QTest::newRow("a byte at the very end") << QByteArray("{\\rtf1 x\\'41") << QStringList{u"xA"_s};
+        QTest::newRow("no fallback after \\u") << QByteArray("{\\rtf1\\uc0 \\u380 x\\par}") << QStringList{u"żx"_s};
+        QTest::newRow("a fallback written as a byte") << QByteArray("{\\rtf1\\uc1 \\u380\\'bfa\\par}")
+                                                      << QStringList{u"ża"_s};
         QTest::newRow("not RTF") << QByteArray("Zwykły tekst") << QStringList{};
         QTest::newRow("unclosed, nested too deep") << QByteArray("{\\rtf1" + QByteArray(5000, '{') + " x") << QStringList{u"x"_s};
     }
@@ -1012,6 +1020,25 @@ private Q_SLOTS:
         }
         QCOMPARE(text.status, Status::Ok);
         QCOMPARE(text.pages, pages);
+    }
+    void rtfLimits()
+    {
+        // The text cut at the limit: whole paragraphs, then the part of the next one that fits.
+        DocumentLimits limits;
+        limits.maxTextChars = 10;
+        const DocumentText text = mustRead("{\\rtf1 abcdef\\par ghijkl\\par mnop\\par}", DocumentFormat::Rtf, limits);
+        QCOMPARE(text.status, Status::Ok);
+        QVERIFY(text.truncated);
+        QCOMPARE(text.pages, QStringList{u"abcdef\nghi"_s});
+        limits.maxTextChars = 100;
+        const DocumentText whole = mustRead("{\\rtf1 abcdef\\par ghijkl\\par mnop\\par}", DocumentFormat::Rtf, limits);
+        QVERIFY(!whole.truncated);
+        QCOMPARE(whole.pages, QStringList{u"abcdef\nghijkl\nmnop"_s});
+        // Cancelled: nothing.
+        QBuffer device;
+        device.setData("{\\rtf1 abc\\par}");
+        device.open(QIODevice::ReadOnly);
+        QVERIFY(!extractDocumentText(device, DocumentFormat::Rtf, {}, [] { return true; }));
     }
     void rtfFormat()
     {
