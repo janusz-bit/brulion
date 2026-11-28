@@ -12,6 +12,7 @@
 //                    [--accessibility]   (prints the frame's semantic tree)
 
 #include "gallery.h"
+#include "galleryfonts.h"
 #include "offscreenrhi.h"
 #include "qthost.h"
 #include "ui/testplatform.h"

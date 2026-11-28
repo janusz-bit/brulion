@@ -1,0 +1,632 @@
+#include "wayland/waylandplatform.h"
+
+#include "raster/raster.h"
+#include "wayland/waylandinput.h"
+#include "xdg-shell-client-protocol.h"
+
+#include <wayland-client.h>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <vector>
+
+namespace brulion::atrament::wayland {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+} // namespace
+
+// --- the window ---------------------------------------------------------------------------------
+
+class WaylandWindow final : public PlatformWindow {
+public:
+    WaylandWindow(WaylandPlatform &platform, const WindowOptions &options);
+    ~WaylandWindow() override;
+
+    Size contentSize() const override { return m_size; }
+    float scaleFactor() const override { return 1; }
+    Point mousePosition() const override;
+    Modifiers modifiers() const override;
+    bool isActive() const override { return m_active; }
+    void requestFrame() override;
+    void present(const Scene &scene, Atlas &atlas) override;
+    void setCursor(CursorStyle) override { }
+    void setTitle(std::u16string_view title) override
+    {
+        xdg_toplevel_set_title(m_toplevel, utf8FromUtf16(title).c_str());
+    }
+
+    wl_surface *surface() const { return m_surface; }
+    void send(const PlatformInput &input)
+    {
+        if (m_callbacks.input)
+            m_callbacks.input(input);
+    }
+    void setActive(bool active)
+    {
+        m_active = active; // (the router tells each keyboard enter and leave once)
+        if (m_callbacks.activeChanged)
+            m_callbacks.activeChanged(active);
+    }
+    void drawNow();
+    bool closed() const { return m_closed; }
+
+private:
+    struct Buffer {
+        wl_buffer *buffer = nullptr;
+        std::uint32_t *data = nullptr;
+        std::size_t bytes = 0;
+        int width = 0;
+        int height = 0;
+        bool busy = false;
+    };
+    Buffer *freeBuffer(int width, int height);
+    std::unique_ptr<Buffer> newBuffer(int width, int height);
+    void destroyBuffer(Buffer &b);
+
+    static void configureSurface(void *data, xdg_surface *surface, std::uint32_t serial);
+    static void configureToplevel(void *data, xdg_toplevel *, std::int32_t width, std::int32_t height, wl_array *);
+    static void closeToplevel(void *data, xdg_toplevel *);
+    static void frameDone(void *data, wl_callback *callback, std::uint32_t);
+    static void bufferReleased(void *data, wl_buffer *buffer);
+
+    WaylandPlatform &m_platform;
+    wl_surface *m_surface = nullptr;
+    xdg_surface *m_xdgSurface = nullptr;
+    xdg_toplevel *m_toplevel = nullptr;
+    wl_callback *m_frameCallback = nullptr;
+    Size m_size;
+    Size m_pending;
+    bool m_configured = false;
+    bool m_wantFrame = false;
+    bool m_active = false;
+    bool m_closed = false;
+    std::vector<std::unique_ptr<Buffer>> m_buffers;
+    RasterRenderer m_renderer;
+    RasterTarget m_target;
+};
+
+// --- the platform's state ----------------------------------------------------------------------
+
+struct WaylandPlatform::Globals {
+    wl_display *display = nullptr;
+    wl_registry *registry = nullptr;
+    wl_compositor *compositor = nullptr;
+    wl_shm *shm = nullptr;
+    wl_seat *seat = nullptr;
+    xdg_wm_base *wm = nullptr;
+    wl_pointer *pointer = nullptr;
+    wl_keyboard *keyboard = nullptr;
+    std::uint32_t attached = 0; // the seat's capabilities taken
+    int wake = -1;
+    bool lost = false;
+
+    std::mutex mutex; // (post() from any thread)
+    std::deque<std::function<void()>> posted;
+    struct Timer {
+        Clock::time_point due;
+        std::function<void()> task;
+    };
+    std::map<TimerId, Timer> timers;
+    TimerId nextTimer = 1;
+
+    std::vector<WaylandWindow *> windows;
+    InputRouter input;
+
+    TimerId schedule(std::chrono::milliseconds delay, std::function<void()> task)
+    {
+        const TimerId id = nextTimer++;
+        timers.emplace(id, Timer{Clock::now() + delay, std::move(task)});
+        return id;
+    }
+    WaylandWindow *windowOf(wl_surface *surface) const
+    {
+        const auto it = std::find_if(windows.begin(), windows.end(),
+                                     [surface](WaylandWindow *w) { return w->surface() == surface; });
+        return it != windows.end() ? *it : nullptr;
+    }
+    bool alive(const WaylandWindow *w) const { return std::find(windows.begin(), windows.end(), w) != windows.end(); }
+};
+
+namespace {
+
+using Globals = WaylandPlatform::Globals;
+
+// The registry: the globals step 1 uses.
+void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const char *interface,
+                    std::uint32_t version);
+void registryRemove(void *, wl_registry *, std::uint32_t) { }
+const wl_registry_listener kRegistry{registryGlobal, registryRemove};
+
+void wmPing(void *, xdg_wm_base *wm, std::uint32_t serial)
+{
+    xdg_wm_base_pong(wm, serial);
+}
+const xdg_wm_base_listener kWm{wmPing};
+
+// --- the pointer and the keyboard: their arguments into the router
+Point pointOf(wl_fixed_t x, wl_fixed_t y)
+{
+    return {float(wl_fixed_to_double(x)), float(wl_fixed_to_double(y))};
+}
+void pointerEnter(void *data, wl_pointer *, std::uint32_t, wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+    auto &g = *static_cast<Globals *>(data);
+    g.input.pointerEnter(g.windowOf(surface), pointOf(x, y));
+}
+void pointerLeave(void *data, wl_pointer *, std::uint32_t, wl_surface *)
+{
+    static_cast<Globals *>(data)->input.pointerLeave();
+}
+void pointerMotion(void *data, wl_pointer *, std::uint32_t, wl_fixed_t x, wl_fixed_t y)
+{
+    static_cast<Globals *>(data)->input.pointerMotion(pointOf(x, y));
+}
+void pointerButton(void *data, wl_pointer *, std::uint32_t, std::uint32_t, std::uint32_t code, std::uint32_t state)
+{
+    static_cast<Globals *>(data)->input.pointerButton(code, state == WL_POINTER_BUTTON_STATE_PRESSED);
+}
+void pointerAxis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)
+{
+    static_cast<Globals *>(data)->input.pointerAxis(int(axis), wl_fixed_to_double(value));
+}
+void pointerFrame(void *, wl_pointer *) { }
+void pointerSource(void *, wl_pointer *, std::uint32_t) { }
+void pointerStop(void *, wl_pointer *, std::uint32_t, std::uint32_t) { }
+void pointerDiscrete(void *, wl_pointer *, std::uint32_t, std::int32_t) { }
+void pointerValue120(void *, wl_pointer *, std::uint32_t, std::int32_t) { }
+void pointerDirection(void *, wl_pointer *, std::uint32_t, std::uint32_t) { }
+void pointerWarp(void *, wl_pointer *, wl_fixed_t, wl_fixed_t) { }
+// (Every event of the newest wl_pointer: a seat bound at version 5 sends only the first nine.)
+const wl_pointer_listener kPointer{pointerEnter,    pointerLeave,    pointerMotion,    pointerButton,
+                                   pointerAxis,     pointerFrame,    pointerSource,    pointerStop,
+                                   pointerDiscrete, pointerValue120, pointerDirection, pointerWarp};
+
+void keyboardKeymap(void *data, wl_keyboard *, std::uint32_t format, std::int32_t fd, std::uint32_t size)
+{
+    // (XKB text v1, ending with a NUL the size counts; any other format maps nothing.)
+    void *map = mmap(nullptr, size * std::uint32_t(format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1), PROT_READ, MAP_PRIVATE,
+                     fd, 0);
+    close(fd);
+    if (map == MAP_FAILED)
+        return;
+    static_cast<Globals *>(data)->input.setKeymap(
+            {static_cast<const char *>(map), std::strlen(static_cast<const char *>(map))});
+    munmap(map, size);
+}
+void keyboardEnter(void *data, wl_keyboard *, std::uint32_t, wl_surface *surface, wl_array *)
+{
+    auto &g = *static_cast<Globals *>(data);
+    g.input.keyboardEnter(g.windowOf(surface));
+}
+void keyboardLeave(void *data, wl_keyboard *, std::uint32_t, wl_surface *)
+{
+    static_cast<Globals *>(data)->input.keyboardLeave();
+}
+void keyboardKey(void *data, wl_keyboard *, std::uint32_t, std::uint32_t, std::uint32_t key, std::uint32_t state)
+{
+    static_cast<Globals *>(data)->input.key(key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
+}
+void keyboardModifiers(void *data, wl_keyboard *, std::uint32_t, std::uint32_t depressed, std::uint32_t latched,
+                       std::uint32_t locked, std::uint32_t group)
+{
+    static_cast<Globals *>(data)->input.modifiers(depressed, latched, locked, group);
+}
+void keyboardRepeat(void *data, wl_keyboard *, std::int32_t rate, std::int32_t delay)
+{
+    static_cast<Globals *>(data)->input.repeatInfo(rate, delay);
+}
+const wl_keyboard_listener kKeyboard{keyboardKeymap, keyboardEnter,     keyboardLeave,
+                                     keyboardKey,    keyboardModifiers, keyboardRepeat};
+
+// The seat's pointer and keyboard, once each (a seat without them: none).
+void attachPointer(Globals &g, wl_seat *seat, bool added)
+{
+    if (!added)
+        return;
+    g.pointer = wl_seat_get_pointer(seat);
+    wl_pointer_add_listener(g.pointer, &kPointer, &g);
+}
+void attachKeyboard(Globals &g, wl_seat *seat, bool added)
+{
+    if (!added)
+        return;
+    g.keyboard = wl_seat_get_keyboard(seat);
+    wl_keyboard_add_listener(g.keyboard, &kKeyboard, &g);
+}
+void seatCapabilities(void *data, wl_seat *seat, std::uint32_t caps)
+{
+    auto &g = *static_cast<Globals *>(data);
+    const std::uint32_t added = caps & ~g.attached;
+    g.attached |= caps;
+    attachPointer(g, seat, added & WL_SEAT_CAPABILITY_POINTER);
+    attachKeyboard(g, seat, added & WL_SEAT_CAPABILITY_KEYBOARD);
+}
+void seatName(void *, wl_seat *, const char *) { }
+const wl_seat_listener kSeat{seatCapabilities, seatName};
+
+void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t version)
+{
+    auto &g = *static_cast<Globals *>(data);
+    if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+        g.compositor = static_cast<wl_compositor *>(
+                wl_registry_bind(registry, name, &wl_compositor_interface, std::min(version, 4u)));
+    } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
+        g.shm = static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
+        g.wm = static_cast<xdg_wm_base *>(
+                wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 2u)));
+        xdg_wm_base_add_listener(g.wm, &kWm, &g);
+    } else if (std::strcmp(interface, wl_seat_interface.name) == 0 && !g.seat) {
+        g.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
+        wl_seat_add_listener(g.seat, &kSeat, &g);
+    }
+}
+
+} // namespace
+
+// --- WaylandPlatform ------------------------------------------------------------------------------
+
+WaylandPlatform::WaylandPlatform() : m_globals(std::make_unique<Globals>()) { }
+
+std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
+{
+    wl_display *display = wl_display_connect(name);
+    if (!display)
+        return nullptr;
+    std::unique_ptr<WaylandPlatform> p(new WaylandPlatform);
+    Globals &g = *p->m_globals;
+    g.display = display;
+    g.wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    g.input.send = [](InputRouter::Target t, const PlatformInput &e) { static_cast<WaylandWindow *>(t)->send(e); };
+    g.input.activate = [](InputRouter::Target t, bool active) { static_cast<WaylandWindow *>(t)->setActive(active); };
+    g.input.schedule = [&g](std::chrono::milliseconds delay, std::function<void()> task) {
+        return g.schedule(delay, std::move(task));
+    };
+    g.input.cancel = [&g](TimerId id) { g.timers.erase(id); };
+    g.registry = wl_display_get_registry(display);
+    wl_registry_add_listener(g.registry, &kRegistry, &g);
+    wl_display_roundtrip(display);
+    wl_display_roundtrip(display); // (the seat's capabilities, the keymap)
+    if (!g.compositor || !g.shm || !g.wm)
+        return nullptr;
+    return p;
+}
+
+namespace {
+
+// A protocol object destroyed if it was made.
+template<class T>
+void release(T *object, void (*destroy)(T *))
+{
+    if (object)
+        destroy(object);
+}
+
+} // namespace
+
+WaylandPlatform::~WaylandPlatform()
+{
+    Globals &g = *m_globals;
+    release(g.pointer, wl_pointer_destroy);
+    release(g.keyboard, wl_keyboard_destroy);
+    release(g.seat, wl_seat_destroy);
+    release(g.wm, xdg_wm_base_destroy);
+    release(g.shm, wl_shm_destroy);
+    release(g.compositor, wl_compositor_destroy);
+    release(g.registry, wl_registry_destroy);
+    close(g.wake);
+    wl_display_disconnect(g.display);
+}
+
+std::unique_ptr<PlatformWindow> WaylandPlatform::openWindow(const WindowOptions &options)
+{
+    return std::make_unique<WaylandWindow>(*this, options);
+}
+
+void WaylandPlatform::post(std::function<void()> task)
+{
+    {
+        const std::lock_guard lock(m_globals->mutex);
+        m_globals->posted.push_back(std::move(task));
+    }
+    const std::uint64_t one = 1;
+    (void)!write(m_globals->wake, &one, sizeof one);
+}
+
+TimerId WaylandPlatform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
+{
+    return m_globals->schedule(delay, std::move(task));
+}
+
+void WaylandPlatform::cancel(TimerId timer)
+{
+    m_globals->timers.erase(timer);
+}
+
+std::chrono::milliseconds WaylandPlatform::untilNextTimer(std::chrono::milliseconds most) const
+{
+    std::chrono::milliseconds wait = most;
+    const auto now = Clock::now();
+    for (const auto &[id, t] : m_globals->timers)
+        wait = std::min(wait, std::max(std::chrono::milliseconds(0),
+                                       std::chrono::ceil<std::chrono::milliseconds>(t.due - now)));
+    return wait;
+}
+
+void WaylandPlatform::runDue()
+{
+    Globals &g = *m_globals;
+    std::deque<std::function<void()>> tasks;
+    {
+        const std::lock_guard lock(g.mutex);
+        tasks.swap(g.posted);
+    }
+    for (auto &task : tasks)
+        task();
+    const auto now = Clock::now();
+    std::vector<TimerId> due;
+    for (const auto &[id, t] : g.timers)
+        if (t.due <= now)
+            due.push_back(id);
+    for (const TimerId id : due) {
+        const auto it = g.timers.find(id);
+        if (it == g.timers.end())
+            continue; // (cancelled by one before it)
+        const std::function<void()> task = std::move(it->second.task);
+        g.timers.erase(it);
+        task();
+    }
+}
+
+bool WaylandPlatform::round(std::chrono::milliseconds wait)
+{
+    Globals &g = *m_globals;
+    while (wl_display_prepare_read(g.display) != 0)
+        wl_display_dispatch_pending(g.display);
+    wl_display_flush(g.display); // (a full socket: what is left goes in the next round)
+    pollfd fds[2] = {{wl_display_get_fd(g.display), POLLIN, 0}, {g.wake, POLLIN, 0}};
+    poll(fds, 2, int(untilNextTimer(wait).count()));
+    readEvents(fds[0].revents);
+    std::uint64_t woken = 0;
+    (void)!read(g.wake, &woken, sizeof woken); // (non-blocking: posted tasks wake the poll once)
+    wl_display_dispatch_pending(g.display);
+    runDue();
+    wl_display_flush(g.display);
+    return !g.lost;
+}
+
+void WaylandPlatform::readEvents(short revents)
+{
+    Globals &g = *m_globals;
+    if (!(revents & POLLIN)) {
+        wl_display_cancel_read(g.display);
+        g.lost = g.lost || (revents & (POLLERR | POLLHUP));
+        return;
+    }
+    g.lost = g.lost || wl_display_read_events(g.display) < 0;
+}
+
+bool WaylandPlatform::runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout)
+{
+    const auto deadline = Clock::now() + timeout;
+    while (!done()) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+        if (left.count() <= 0 || !round(std::min(left, std::chrono::milliseconds(100))))
+            return done();
+    }
+    return true;
+}
+
+int WaylandPlatform::run()
+{
+    const Globals &g = *m_globals;
+    return runUntil(
+                   [&g] {
+                       return std::none_of(g.windows.begin(), g.windows.end(),
+                                           [](WaylandWindow *w) { return !w->closed(); });
+                   },
+                   std::chrono::hours(24 * 365))
+                   ? 0
+                   : 1;
+}
+
+// --- WaylandWindow --------------------------------------------------------------------------------
+
+WaylandWindow::WaylandWindow(WaylandPlatform &platform, const WindowOptions &options)
+    : m_platform(platform), m_size(options.size)
+{
+    Globals &g = *platform.m_globals;
+    m_surface = wl_compositor_create_surface(g.compositor);
+    m_xdgSurface = xdg_wm_base_get_xdg_surface(g.wm, m_surface);
+    static const xdg_surface_listener surfaceListener{configureSurface};
+    xdg_surface_add_listener(m_xdgSurface, &surfaceListener, this);
+    m_toplevel = xdg_surface_get_toplevel(m_xdgSurface);
+    static const xdg_toplevel_listener toplevelListener{configureToplevel, closeToplevel,
+                                                        [](void *, xdg_toplevel *, std::int32_t, std::int32_t) { },
+                                                        [](void *, xdg_toplevel *, wl_array *) { }};
+    xdg_toplevel_add_listener(m_toplevel, &toplevelListener, this);
+    xdg_toplevel_set_app_id(m_toplevel, "brulion-atrament");
+    setTitle(options.title);
+    wl_surface_commit(m_surface); // (no buffer: asks for the first configure)
+    g.windows.push_back(this);
+}
+
+WaylandWindow::~WaylandWindow()
+{
+    Globals &g = *m_platform.m_globals;
+    std::erase(g.windows, this);
+    g.input.forget(this);
+    if (m_frameCallback)
+        wl_callback_destroy(m_frameCallback);
+    for (auto &b : m_buffers)
+        destroyBuffer(*b);
+    xdg_toplevel_destroy(m_toplevel);
+    xdg_surface_destroy(m_xdgSurface);
+    wl_surface_destroy(m_surface);
+    wl_display_flush(g.display);
+}
+
+Point WaylandWindow::mousePosition() const
+{
+    return m_platform.m_globals->input.pointer();
+}
+
+Modifiers WaylandWindow::modifiers() const
+{
+    return m_platform.m_globals->input.currentModifiers();
+}
+
+void WaylandWindow::requestFrame()
+{
+    m_wantFrame = true;
+    if (!m_configured || m_frameCallback)
+        return; // (configure or the frame callback draws it)
+    WaylandWindow *self = this;
+    Globals *g = m_platform.m_globals.get();
+    m_platform.post([g, self] {
+        if (g->alive(self))
+            self->drawNow();
+    });
+}
+
+void WaylandWindow::drawNow()
+{
+    if (!m_wantFrame || !m_configured)
+        return;
+    m_wantFrame = false;
+    if (m_callbacks.frame)
+        m_callbacks.frame();
+}
+
+void WaylandWindow::present(const Scene &scene, Atlas &atlas)
+{
+    const int w = std::max(1, int(std::ceil(m_size.width)));
+    const int h = std::max(1, int(std::ceil(m_size.height)));
+    if (m_target.width != w || m_target.height != h)
+        m_target.resize(w, h);
+    m_renderer.render(scene, atlas, m_target, white());
+    Buffer *b = freeBuffer(w, h);
+    if (!b)
+        return;
+    copyToArgb8888(m_target, b->data, w * 4);
+    b->busy = true;
+    wl_surface_attach(m_surface, b->buffer, 0, 0);
+    wl_surface_damage_buffer(m_surface, 0, 0, w, h);
+    if (!m_frameCallback) {
+        m_frameCallback = wl_surface_frame(m_surface);
+        static const wl_callback_listener frameListener{frameDone};
+        wl_callback_add_listener(m_frameCallback, &frameListener, this);
+    }
+    wl_surface_commit(m_surface);
+    ++m_platform.m_frames;
+    m_platform.m_lastBuffer = b->data;
+    m_platform.m_lastStride = w * 4;
+}
+
+WaylandWindow::Buffer *WaylandWindow::freeBuffer(int width, int height)
+{
+    for (auto &b : m_buffers) {
+        if (b->busy)
+            continue;
+        if (b->width == width && b->height == height)
+            return b.get();
+        destroyBuffer(*b);
+    }
+    std::erase_if(m_buffers, [](const std::unique_ptr<Buffer> &b) { return !b->buffer; });
+    std::unique_ptr<Buffer> b = newBuffer(width, height);
+    if (!b)
+        return nullptr;
+    m_buffers.push_back(std::move(b));
+    return m_buffers.back().get();
+}
+
+std::unique_ptr<WaylandWindow::Buffer> WaylandWindow::newBuffer(int width, int height)
+{
+    auto b = std::make_unique<Buffer>();
+    b->width = width;
+    b->height = height;
+    b->bytes = std::size_t(width) * std::size_t(height) * 4;
+    const int fd = memfd_create("atrament-buffer", MFD_CLOEXEC);
+    void *data = fd >= 0 && ftruncate(fd, off_t(b->bytes)) == 0
+                         ? mmap(nullptr, b->bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+                         : MAP_FAILED;
+    if (data == MAP_FAILED) {
+        close(fd);
+        return nullptr;
+    }
+    b->data = static_cast<std::uint32_t *>(data);
+    wl_shm_pool *pool = wl_shm_create_pool(m_platform.m_globals->shm, fd, std::int32_t(b->bytes));
+    b->buffer = wl_shm_pool_create_buffer(pool, 0, width, height, width * 4, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    close(fd);
+    static const wl_buffer_listener bufferListener{bufferReleased};
+    wl_buffer_add_listener(b->buffer, &bufferListener, b.get());
+    ++m_platform.m_buffersMade;
+    return b;
+}
+
+void WaylandWindow::destroyBuffer(Buffer &b)
+{
+    if (b.buffer)
+        wl_buffer_destroy(b.buffer);
+    if (b.data)
+        munmap(b.data, b.bytes);
+    b.buffer = nullptr;
+    b.data = nullptr;
+}
+
+void WaylandWindow::configureSurface(void *data, xdg_surface *surface, std::uint32_t serial)
+{
+    auto *w = static_cast<WaylandWindow *>(data);
+    xdg_surface_ack_configure(surface, serial);
+    const bool resized = w->m_pending.width > 0 && w->m_pending.height > 0 && w->m_pending != w->m_size;
+    if (resized)
+        w->m_size = w->m_pending;
+    w->m_configured = true;
+    if (resized && w->m_callbacks.resized)
+        w->m_callbacks.resized();
+    w->m_wantFrame = true;
+    w->drawNow();
+}
+
+void WaylandWindow::configureToplevel(void *data, xdg_toplevel *, std::int32_t width, std::int32_t height, wl_array *)
+{
+    static_cast<WaylandWindow *>(data)->m_pending = {float(width), float(height)};
+}
+
+void WaylandWindow::closeToplevel(void *data, xdg_toplevel *)
+{
+    auto *w = static_cast<WaylandWindow *>(data);
+    w->m_closed = true;
+    if (w->m_callbacks.closed)
+        w->m_callbacks.closed();
+}
+
+void WaylandWindow::frameDone(void *data, wl_callback *callback, std::uint32_t)
+{
+    auto *w = static_cast<WaylandWindow *>(data);
+    wl_callback_destroy(callback);
+    w->m_frameCallback = nullptr;
+    w->drawNow();
+}
+
+void WaylandWindow::bufferReleased(void *data, wl_buffer *)
+{
+    static_cast<Buffer *>(data)->busy = false;
+}
+
+} // namespace brulion::atrament::wayland

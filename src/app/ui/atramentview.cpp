@@ -1,6 +1,7 @@
 #include "atramentview.h"
 
 #include "gallery.h"
+#include "galleryfonts.h"
 #include "ui/app.h"
 
 #include <QCoreApplication>

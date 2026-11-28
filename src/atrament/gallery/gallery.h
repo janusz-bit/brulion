@@ -6,8 +6,6 @@
 
 #include "ui/atrament.h"
 
-#include <QStringList>
-
 #include <memory>
 #include <string>
 #include <vector>
@@ -62,10 +60,5 @@ private:
     Entity<TextInput> m_search;
     Entity<TextInput> m_note;
 };
-
-// Fonts from resource or file folders (every .ttf / .otf in them) into a collection, with
-// Brulion's fallback chain set. The developer app's: ":/atrament/fonts/ui", ":/atrament/fonts";
-// the Brulion app's: ":/fonts/ui", ":/fonts".
-std::shared_ptr<FontCollection> loadFonts(const QStringList &folders);
 
 } // namespace brulion::atrament::gallery

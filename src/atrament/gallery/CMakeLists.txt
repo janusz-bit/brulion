@@ -1,13 +1,30 @@
 # atrament-gallery: every Atrament element, for developing the framework (docs/ATRAMENT.md M0).
 # A developer tool: not installed, not translated (its texts are sample content).
+
+# The gallery's views, Qt-free: the developer apps below and the Brulion app's `--atrament` page
+# (src/app/ui/atramentview.h) show them.
+add_library(brulion_atrament_galleryview STATIC gallery.cpp gallery.h)
+target_include_directories(brulion_atrament_galleryview PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(brulion_atrament_galleryview PUBLIC brulion_atrament_ui)
+set_target_properties(brulion_atrament_galleryview PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+brulion_set_warning_flags(brulion_atrament_galleryview)
+
+# On Wayland with no Qt loaded (M4's gate for Linux: docs/ATRAMENT.md "M4, step 1").
+if(TARGET brulion_atrament_wayland)
+    add_executable(atrament-gallery-wayland waylandmain.cpp)
+    target_link_libraries(atrament-gallery-wayland PRIVATE brulion_atrament_galleryview brulion_atrament_wayland)
+    target_compile_definitions(atrament-gallery-wayland PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
+    set_target_properties(atrament-gallery-wayland PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    brulion_set_warning_flags(atrament-gallery-wayland)
+endif()
+
 if(NOT TARGET brulion_atrament_qt)
     return()
 endif()
-# The gallery's views as a library: the developer app below and the Brulion app's `--atrament`
-# page (src/app/ui/atramentview.h) show them.
-qt_add_library(brulion_atrament_gallery STATIC gallery.cpp gallery.h)
+# Its fonts from Qt resources, for the Qt apps.
+qt_add_library(brulion_atrament_gallery STATIC galleryfonts.cpp galleryfonts.h)
 target_include_directories(brulion_atrament_gallery PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(brulion_atrament_gallery PUBLIC brulion_atrament_qt Qt6::Quick)
+target_link_libraries(brulion_atrament_gallery PUBLIC brulion_atrament_galleryview brulion_atrament_qt Qt6::Quick)
 brulion_set_warnings(brulion_atrament_gallery)
 set_target_properties(brulion_atrament_gallery PROPERTIES QT_EXCLUDE_FROM_TRANSLATION ON)
 

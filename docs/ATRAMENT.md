@@ -627,7 +627,7 @@ Each milestone ends with something running and measured; the gates decide whethe
 | **M1 Editing** | text input element with selection, clipboard, undo hooks, the `InputHandler` through Qt (desktop + Android IME), virtualized lists (uniform and measured), images, keymaps, accessibility bridge | Polish text typed with Gboard (composition, autocorrect, gesture typing) and with a Linux IME into an Atrament field, TalkBack reads it. First check (2026-11-26, on the Android 16 emulator with Gboard — the phone was not connected): typing, gesture typing, a suggestion replacing the word (`replaceText`), Backspace, Enter in the multiline field, autocapitalisation, a long press selecting a word with Android's handles and Cut / Copy / Select all, the clipboard both ways (a Polish word cut and pasted from Gboard's clipboard), the caret kept above the keyboard, TalkBack's tree (tabs, buttons, a toggle, both fields with label and placeholder) and its focus following the field; three bugs found and fixed on the way (below). Gboard committed every letter there (no composition, so no autocorrect on space) — Qt Quick's own text fields alike: composition and Polish autocorrect still need the phone. Since then: scrolling with a finger and the fling ("Touch" above; tested on the test platform and through Qt's touch events), the tabs' selected state for TalkBack (a checked tab on Android), the focused row of a `uniformList` kept while scrolled away. Left, on the phone: composition and Polish autocorrect with Gboard, the fling's feel against native lists, TalkBack's speech. |
 | **M2 First Brulion view** | the journal / page block editor in Atrament inside the QML shell, behind a setting (design: "The block editor in Atrament" below); the QRhi GPU renderer (in place: every primitive kind, within 2 levels of the CPU renderer) | Memory per block < 2 KB (today 100–200 KB), scrolling a 1 000-block page at 120 fps on the desktop, the editor's existing behaviour tests pass against it. Measured 2026-11-27 (`tests/bench/bench_atrament_page`, docs/PERFORMANCE.md "Atrament's block editor against M2's gate"): the view keeps nothing per block shown (the model's rendered-text caches 5.2 kB), a scroll step of a 1 000-block page 1.2 ms of scene and 2.8 ms with the CPU renderer at 1280 × 800 (median; p95 3.5 ms), a keystroke 1.3 ms. After step 5 (every kind of block Atrament's), a 1 000-row page of every kind has no foreign row and scrolls at 1.9 ms a step with the CPU renderer (median; p95 4.9 ms, the machine under load). Again on 2026-11-28 on a quiet machine after the M2 closure: a scroll step of the text page 0.84 ms with the CPU renderer (p95 0.95 ms, the scene alone 0.38 ms), a keystroke 0.41 ms, the every-kind page 0.81 ms (p95 0.93 ms) with no foreign row; the view still keeps nothing per block over passes (+0–2 B). The behaviour tests' counterparts: `tst_editor_qml_atrament` (130 checks a run, desktop and phone, "Tests" below) and the C++ suites of each step; left: Bases and `view:` database views still hosted as QML rows (the media's **Not yet** items). |
 | **M3 Views** | calendar, tasks, search, settings, Code mode (editor, terminal), the chat; the shell (design and order: "The views in Atrament (M3)" below). First (2026-11-26, behind a setting): Code mode's terminal drawn by Atrament — `TerminalScreen` paints the grid, cursor, selection and matches from the shared glyph atlas while `TerminalView` keeps its Qt input (docs/CODE-TERMINAL.md "Drawn by Atrament"): a view's drawing can move before its input | No QML in the default journey. |
-| **M4 Own platforms** | Wayland (xdg-shell, layer-shell, text-input-v3, fractional scale), X11, Win32, Android (GameActivity + our own `InputConnection` in Kotlin), web (canvas + WebGPU / WebGL2, hidden textarea for the IME); the WebGPU renderer (Dawn) | The app runs with no QtGui/QtQuick loaded on Linux and Android. |
+| **M4 Own platforms** | Wayland (xdg-shell, layer-shell, text-input-v3, fractional scale), X11, Win32, Android (GameActivity + our own `InputConnection` in Kotlin), web (canvas + WebGPU / WebGL2, hidden textarea for the IME); the WebGPU renderer (Dawn). Step 1 built (2026-11-28, "M4, step 1" below): Atrament's own Wayland platform — xdg-shell, wl_shm with the CPU renderer, the pointer and the keyboard through xkbcommon —, the gallery as `atrament-gallery-wayland` with no Qt library linked, run on a headless weston in the tests | The app runs with no QtGui/QtQuick loaded on Linux and Android. |
 | **M5 Qt Quick out** | QtGui, Qt Quick, QML, Controls, Svg, Pdf leave the build (PDF through PDFium/poppler into a picture) | APK < 20 MB, start-up memory < 60 MB, first browser visit < 6 MB. |
 
 The targets in M5 are estimates of what the change can reach, not measurements.
@@ -1948,6 +1948,63 @@ desktop the project is built on: xdg-shell, text-input-v3, fractional scale, the
 clipboard protocols), then Android (GameActivity, our `InputConnection` in Kotlin, AccessibilityNodeProvider
 from the tree), X11 and Win32, the web last (a canvas with WebGPU / WebGL2, a hidden textarea for
 the IME) — each starting with the gallery and the test suite's golden frames on that platform.
+
+### M4, step 1: Wayland without Qt (designed and built 2026-11-28)
+
+The first platform of Atrament's own: `src/atrament/wayland/` (module `wayland`, built where
+wayland-client, wayland-protocols, xkbcommon and wayland-scanner are found; no Qt), implementing
+`ui/platform.h` as the Qt host and the test platform do:
+
+* **WaylandPlatform**: connects to the compositor (`WAYLAND_DISPLAY`; none: `connect()` gives
+  null), binds wl_compositor, wl_shm, wl_seat and xdg_wm_base (xdg-shell, generated by
+  wayland-scanner from wayland-protocols), and runs the loop: `poll()` on the display's fd, an
+  eventfd for `post()`ed tasks and the nearest `postDelayed()` timer as the timeout (the
+  steady clock, cancelled by id). The clipboard is the process's own at first (wl_data_device
+  next).
+* **A window**: wl_surface + xdg_surface + xdg_toplevel (its title; the compositor's size from
+  `configure`, the window's default before; `close` → Callbacks::closed). `requestFrame()` asks
+  for the surface's frame callback (or draws at once before the first one); `present()`
+  rasterizes the Scene with the CPU renderer (D6) into a RasterTarget and copies it into a
+  wl_shm buffer (premultiplied RGBA → ARGB8888 in the compositor's byte order), attached, damaged
+  and committed; two buffers, the free one drawn into (its `release`).
+* **Input**: wl_pointer → MouseMove / MouseDown / MouseUp (Linux button codes: left, right,
+  middle, back, forward) and ScrollWheel (axis values in surface px, a wheel's discrete steps as
+  lines of 40 px), the pointer's enter / leave; wl_keyboard → its keymap compiled by xkbcommon,
+  KeyDown / KeyUp as Keystrokes named as the Qt host names them (`enter`, `left`, `pageup`,
+  `f5`, letters lower-case…) with the typed text (`xkb_state_key_get_utf8`, never control
+  characters nor with Ctrl / Super), the modifiers from the keyboard's state, key repeat from
+  `repeat_info` (a timer), the window active between `enter` and `leave`.
+* **Not in step 1**: fractional scale (`wp_fractional_scale_v1`; the buffer is at scale 1, or the
+  output's integer scale from `preferred_buffer_scale`), the cursor's shape
+  (`wp_cursor_shape_v1`), text-input-v3 (input methods), touch, the data device, AccessKit.
+
+The pure parts are their own functions, tested without a compositor (`tst_atrament_wayland`):
+keysyms to Keystrokes, button codes to buttons, axis values to wheel deltas, a RasterTarget's
+pixels into a shm buffer. With a compositor — a headless weston started by the test when
+`weston` is on PATH (`nix shell nixpkgs#weston`; skipped otherwise, the Nix sandbox has none) —
+the gallery's view opens in a window, gets its configure, presents frames and receives its frame
+callbacks, the buffer committed being the frame the CPU renderer drew. The gallery's views move
+into a Qt-free library (its fonts' loading stays with the Qt app), so
+`atrament-gallery-wayland` shows the gallery with no Qt library loaded — M4's gate for Linux,
+measured by its `ldd` and a run under the headless compositor.
+
+**Built** (2026-11-28): `src/atrament/wayland/` — WaylandPlatform (xdg-shell from wayland-scanner,
+two-or-more wl_shm buffers from a memfd, the frame callback, the loop) and InputRouter: the seat's
+pointer and keyboard as Atrament's events, the Wayland listeners only unpacking their arguments
+into it (the keymap by xkbcommon, a key repeating after the compositor's delay at its rate, a
+window gone forgotten). The gallery's views are the Qt-free `brulion_atrament_galleryview`
+(their fonts from Qt resources: `galleryfonts.cpp`, for the Qt apps); `atrament-gallery-wayland
+[--section n] [--quit-after-frames n]` runs them. Tested by `tst_atrament_wayland` (40 checks):
+keysyms (the Polish layout's letters, Shift, Ctrl, function keys), buttons, the wheel, double
+clicks, UTF-8 both ways and broken sequences, pixels into a padded shm buffer, the router's
+pointer (enter, drags, double clicks, leave, a window gone) and keyboard (a real "pl" keymap:
+AltGr+a is ą, Ctrl, repeat after its delay and at its rate, stopped by its release, leaving or a
+window gone) — and on a headless weston (`nix shell nixpkgs#weston`): a window configured, its
+first frame's pixels in the committed buffer, a change drawn at the frame callback, posted tasks,
+timers and a cancelled one; the gallery's four sections drawn by the program with no Qt library
+(its `ldd`: libwayland-client, no libQt). **Not yet**: the gallery's input on a real compositor
+(weston's headless backend has no seat: the router is tested directly), fractional scale, the
+cursor's shape, text-input-v3, touch, the data device, AccessKit.
 
 ## Risks
 

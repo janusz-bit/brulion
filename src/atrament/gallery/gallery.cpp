@@ -1,12 +1,7 @@
 #include "gallery.h"
 
-#include "qthost.h"
 #include "text/fonts.h"
 #include "ui/controls.h"
-
-#include <QDir>
-#include <QString>
-#include <QStringList>
 
 #include <cmath>
 #include <cstdio>
@@ -56,20 +51,6 @@ const Theme &theme()
 {
     static const Theme t;
     return t;
-}
-
-std::shared_ptr<FontCollection> loadFonts(const QStringList &folders)
-{
-    auto fonts = std::make_shared<FontCollection>();
-    QStringList files;
-    for (const QString &dir : folders) {
-        const QDir d(dir);
-        for (const QString &f : d.entryList({ QStringLiteral("*.ttf"), QStringLiteral("*.otf") }, QDir::Files))
-            files << d.filePath(f);
-    }
-    addQtFonts(*fonts, files);
-    fonts->setFallbackFamilies({ u"Brulion Emoji", u"Brulion Math", u"Brulion Inter" });
-    return fonts;
 }
 
 Gallery::Gallery(Context<Gallery> &cx)
