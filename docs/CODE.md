@@ -628,5 +628,8 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   made from nothing (`git init` with a README, a GitHub repository published for it), copying a
   project's ignored files (`.env`) to a clone on another computer, cloning on a computer that shares
   its agents from the phone.
-* T3 Code's in-app browser for `previewUrl` (the system's opens it).
+* T3 Code's in-app browser for `previewUrl` (the system's opens it): a page that runs its scripts needs a
+  web engine — Qt WebEngine (Chromium, some 150 MB more in every package, none for the browser build) or Qt
+  WebView (WebEngine again on Linux and Windows) —, which the app has none of; Qt Quick's own rich text
+  shows no live page.
 * Rendered PDF files in the viewer (docs/CODE-FILES.md "Not done").
