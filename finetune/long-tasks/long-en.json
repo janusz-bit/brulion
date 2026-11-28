@@ -1,0 +1,131 @@
+{
+  "notebook": "long-en",
+  "language": "en",
+  "now": "2026-11-21T10:00",
+  "tasks": [
+    {
+      "id": "long-en/last-entry",
+      "category": "read",
+      "ask": "What's the latest entry in my renovation log?",
+      "expect": {
+        "answer": {
+          "contains": [
+            "ceiling"
+          ],
+          "anyOf": [
+            [
+              "hall"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "renovation log"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Renovation log"
+          }
+        },
+        {
+          "answer": "The latest entry, of 2026-11-19: the decorator painted the hall ceiling white; only the internal doors and the hall skirting are left ([[Renovation log]])."
+        }
+      ],
+      "note": "The entry is the page's last, past 4 000 characters: a model given shorter results reads on (from) to get there."
+    },
+    {
+      "id": "long-en/after-windows",
+      "category": "read",
+      "ask": "What happened in the renovation right after the new windows went in?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "skim"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "new windows"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Renovation log"
+          },
+          "unlessShown": "Skimming in the lounge"
+        },
+        {
+          "answer": "Right after the windows, Mike skimmed the lounge: two days to dry, then sanding ([[Renovation log]])."
+        }
+      ],
+      "note": "The windows' entry and the next lie past 4 000 characters of the log."
+    },
+    {
+      "id": "long-en/tiles-cost",
+      "category": "search",
+      "ask": "How much did we pay for the bathroom tiles?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "(^|[^0-9])562([^0-9]|$)"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "bathroom tiles"
+          }
+        },
+        {
+          "answer": "The bathroom tiles (18 m²) cost £562 ([[Renovation log]])."
+        }
+      ],
+      "note": "A line of a long page that a search finds by its words: the page's length should not matter."
+    },
+    {
+      "id": "long-en/apple-cake-baking",
+      "category": "read",
+      "ask": "How long and at what temperature do I bake Gran's apple cake?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "(^|[^0-9])50 ?min",
+            "(^|[^0-9])180([^0-9]|$)"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "apple cake"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Family recipes"
+          },
+          "unlessShown": "Bake for 50 minutes at 180"
+        },
+        {
+          "answer": "Gran's apple cake bakes for 50 minutes at 180 °C, until the top is golden ([[Family recipes]])."
+        }
+      ],
+      "note": "The recipe lies past 4 000 characters of the page; its baking line does not name it."
+    }
+  ]
+}

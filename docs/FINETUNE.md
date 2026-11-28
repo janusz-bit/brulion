@@ -34,6 +34,14 @@ deadlines, group project and budget, in Polish) and `home-en` (23, a translator'
 invoices, a trip, a garden). The results below that say "42 hand-written" are of the first two;
 `--filter '^(dom-pl|work-en)/'` measures those again.
 
+No page of those notebooks is longer than 3 KB, so no tool's result there is ever cut — not even to
+the 4 000 characters a model on the device may get (docs/EXTENSIONS.md "AI": "What each model is
+given"). Eight more hand-written tasks, in `finetune/long-tasks` (measuring only too: `--tasks
+finetune/long-tasks`), are on two notebooks of long pages, `dlugie-pl` and `long-en` (a renovation
+log and a recipe book of 6.6–7.2 KB each): each asks for a fact past the page's first 4 000 bytes
+— the log's last entry, what came after the windows, a recipe's baking time — or, two of them, for
+a line a search finds by its words (`tst_assistantbench` keeps the facts where they are).
+
 ## How a task runs
 
 `assistantbench::run()` copies the task's notebook into an empty folder, opens it as the app does

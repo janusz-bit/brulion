@@ -53,15 +53,20 @@ QString notebooks()
     return sourceDir() + u"/finetune/notebooks"_s;
 }
 
+/// The tasks of a folder of finetune/ (none, with a warning, when it cannot be read).
+QList<Task> tasksOf(const QString &folder)
+{
+    QString error;
+    const std::optional<QList<Task>> read = readTasks(sourceDir() + u"/finetune/"_s + folder, &error);
+    if (!read)
+        qWarning("%s", qPrintable(error));
+    return read.value_or(QList<Task>());
+}
+
+/// Every hand-written task: finetune/tasks and the long pages' (finetune/long-tasks).
 const QList<Task> &allTasks()
 {
-    static const QList<Task> tasks = [] {
-        QString error;
-        const std::optional<QList<Task>> read = readTasks(sourceDir() + u"/finetune/tasks"_s, &error);
-        if (!read)
-            qWarning("%s", qPrintable(error));
-        return read.value_or(QList<Task>());
-    }();
+    static const QList<Task> tasks = tasksOf(u"tasks"_s) + tasksOf(u"long-tasks"_s);
     return tasks;
 }
 
@@ -312,6 +317,30 @@ private Q_SLOTS:
         QCOMPARE(t.now, QDateTime(QDate(2026, 11, 16), QTime(9, 30)));
         QCOMPARE(t.notebook, u"dom-pl"_s);
         QCOMPARE(t.messages.size(), 1);
+    }
+
+    void longPagesAreLongerThanAResultOnTheDevice()
+    {
+        // The tasks of finetune/long-tasks measure the shorter results of a model on the device
+        // (asystent.luau: 4 000 characters a result against 12 000): each asks for a fact past the
+        // first 4 000 bytes of its page — the pages of finetune/tasks are all shorter — and within
+        // 12 000.
+        const QList<Task> tasks = tasksOf(u"long-tasks"_s);
+        QCOMPARE(tasks.size(), 8);
+        const QList<std::pair<QString, QByteArray>> facts{
+                {u"dlugie-pl/Dziennik remontu.md"_s, "Malarz pomalował sufit"},
+                {u"dlugie-pl/Dziennik remontu.md"_s, "Wymiana okien w salonie"},
+                {u"dlugie-pl/Przepisy babci.md"_s, "Piec 50 minut w 180"},
+                {u"long-en/Renovation log.md"_s, "The decorator painted the hall ceiling"},
+                {u"long-en/Renovation log.md"_s, "New windows in the lounge"},
+                {u"long-en/Family recipes.md"_s, "Bake for 50 minutes at 180"}};
+        for (const auto &[path, fact] : facts) {
+            QFile page(notebooks() + u'/' + path);
+            QVERIFY2(page.open(QIODevice::ReadOnly), qPrintable(path));
+            const QByteArray text = page.readAll();
+            const qsizetype at = text.indexOf(fact);
+            QVERIFY2(at > 4000 && at + fact.size() < 12000, qPrintable(u"%1: %2 at %3"_s.arg(path).arg(QString::fromUtf8(fact)).arg(at)));
+        }
     }
 
     void solutionsDoTheTasks_data()

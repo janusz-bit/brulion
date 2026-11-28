@@ -1,0 +1,131 @@
+{
+  "notebook": "dlugie-pl",
+  "language": "pl",
+  "now": "2026-11-21T10:00",
+  "tasks": [
+    {
+      "id": "dlugie-pl/ostatni-wpis",
+      "category": "read",
+      "ask": "Jaki jest ostatni wpis w moim dzienniku remontu?",
+      "expect": {
+        "answer": {
+          "contains": [
+            "sufit"
+          ],
+          "anyOf": [
+            [
+              "przedpok"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "dziennik remontu"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Dziennik remontu"
+          }
+        },
+        {
+          "answer": "Ostatni wpis, z 2026-11-19: malarz pomalował sufit w przedpokoju na biało; zostały tylko drzwi wewnętrzne i listwy w przedpokoju ([[Dziennik remontu]])."
+        }
+      ],
+      "note": "The entry is the page's last, past 4 000 characters: a model given shorter results reads on (from) to get there."
+    },
+    {
+      "id": "dlugie-pl/po-oknach",
+      "category": "read",
+      "ask": "Co było w remoncie zaraz po wymianie okien?",
+      "expect": {
+        "answer": {
+          "anyOf": [
+            [
+              "gład"
+            ]
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "wymiana okien"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Dziennik remontu"
+          },
+          "unlessShown": "Gładzie w salonie"
+        },
+        {
+          "answer": "Zaraz po wymianie okien pan Mirek zrobił gładzie w salonie: dwa dni schnięcia, potem szlifowanie ([[Dziennik remontu]])."
+        }
+      ],
+      "note": "The windows' entry and the next lie past 4 000 characters of the log."
+    },
+    {
+      "id": "dlugie-pl/plytki-koszt",
+      "category": "search",
+      "ask": "Ile zapłaciliśmy za płytki do łazienki?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "(^|[^0-9])2[  ]?340([^0-9]|$)"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "płytki łazienka"
+          }
+        },
+        {
+          "answer": "Za płytki do łazienki (Opoczno, 18 m²) zapłaciliście 2 340 zł ([[Dziennik remontu]])."
+        }
+      ],
+      "note": "A line of a long page that a search finds by its words: the page's length should not matter."
+    },
+    {
+      "id": "dlugie-pl/szarlotka-czas",
+      "category": "read",
+      "ask": "Jak długo i w jakiej temperaturze piec szarlotkę babci?",
+      "expect": {
+        "answer": {
+          "matches": [
+            "(^|[^0-9])50 ?min",
+            "(^|[^0-9])180([^0-9]|$)"
+          ]
+        }
+      },
+      "solution": [
+        {
+          "call": "search_notes",
+          "input": {
+            "query": "szarlotka"
+          }
+        },
+        {
+          "call": "read_page",
+          "input": {
+            "name": "Przepisy babci"
+          },
+          "unlessShown": "Piec 50 minut w 180"
+        },
+        {
+          "answer": "Szarlotkę babci piecze się 50 minut w 180 °C, aż góra się zarumieni ([[Przepisy babci]])."
+        }
+      ],
+      "note": "The recipe lies past 4 000 characters of the page; its baking line does not name it."
+    }
+  ]
+}

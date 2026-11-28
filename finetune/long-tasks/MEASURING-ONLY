@@ -1,0 +1,8 @@
+The hand-written tasks of this folder measure the assistant (docs/FINETUNE.md): they are never
+training data. brulion-assistantbench refuses --training with the tasks of a folder that has this
+file; training data come from the sets finetune/generate.py makes.
+
+These are on pages longer than a tool's result for a model on the device (4 000 characters): the
+fact asked for lies past it, so a model given shorter results reads on (read_page with `from`) or
+finds it otherwise. Run them with --tasks finetune/long-tasks (the notebooks are in
+finetune/notebooks: dlugie-pl, long-en).
