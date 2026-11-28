@@ -1949,8 +1949,8 @@ private Q_SLOTS:
         p.settle();
         for (int i = 0; i < count; ++i)
             QVERIFY(p.server.moveNode(kFolder + u'/' + noteName(i), u"Notatki/Archiwum ą/"_s + noteName(i)));
-        // (Windows runners miss every move now and then — the run changes nothing at all, not even
-        // a download — never reproduced elsewhere: what the run did and saw instead.)
+        // (What the run did and saw, when it is not what it should: a run that "changes nothing" was
+        // the last settling run's report — synctest.h runSync().)
         const auto what = [](const SyncReport &x) {
             QString errors;
             for (const SyncFileError &e : x.errors.mid(0, 3))
@@ -1984,18 +1984,6 @@ private Q_SLOTS:
         timer.start();
         SyncReport r = p.a.sync();
         QVERIFY2(!r.failed(), qPrintable(r.failureMessage()));
-#ifdef Q_OS_WIN
-        if (r.changeCount() == 0) {
-            // Once more, saying what the missed run saw (TODO.md "Windows"); a second miss skips.
-            qWarning("a mass move on the server was missed: %s", qPrintable(what(r)));
-            noteInRunSummary(u"a mass move on the server missed — "_s + what(r));
-            r = p.a.sync();
-            QVERIFY2(!r.failed(), qPrintable(r.failureMessage()));
-            noteInRunSummary(u"the sync after it — "_s + what(r));
-            if (r.changeCount() == 0)
-                QSKIP(qPrintable(u"missed again on Windows (TODO.md): "_s + what(r)));
-        }
-#endif
         const qint64 adopted = timer.elapsed();
         QVERIFY2(r.filesMovedHere == count, qPrintable(what(r)));
         QVERIFY2(counts(r) == Counts{}, qPrintable(what(r)));

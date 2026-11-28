@@ -4,6 +4,7 @@
 #pragma once
 
 #include "fakewebdavserver.h"
+#include "testtiming.h"
 #include "filesystemtraits.h"
 
 #include "sync/sync.h"
@@ -171,11 +172,18 @@ public:
     /// Run one sync to completion.
     SyncReport sync(const SyncRunOptions &options = {}) { return runSync(*engine, options); }
 
+    /// One run of its own, its report. A run an earlier call gave up waiting for is waited for
+    /// first: SyncEngine::sync() during a run only waits for that run, so the caller would get
+    /// that run's report — a stalled runner's sync of 1 500 files outlasting the wait made the next
+    /// sync "change nothing" (tst_sync_folders manyPagesMovedAtOnce, TODO.md "Windows"). The waits
+    /// are kRoomyMs (testtiming.h): a stall of the runner is no failure.
     static SyncReport runSync(SyncEngine &engine, const SyncRunOptions &options = {})
     {
+        if (!waitFor([&engine] { return !engine.isSyncing(); }, brulion::test::kRoomyMs))
+            qWarning("an earlier sync still runs");
         auto result = std::make_shared<std::optional<SyncReport>>();
         engine.sync(options, [result](const SyncReport &r) { *result = r; });
-        if (!waitFor([result] { return result->has_value(); })) {
+        if (!waitFor([result] { return result->has_value(); }, brulion::test::kRoomyMs)) {
             qWarning("sync did not finish in time");
             SyncReport failed;
             failed.remoteError = WebDavError::make(WebDavErrorCode::Timeout, u"test: sync did not finish"_s);

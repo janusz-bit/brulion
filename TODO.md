@@ -439,14 +439,12 @@ done in the repository simply disappears from the list.
 * **Signed files** — the installer and programs signed with a certificate, without the SmartScreen
   warning; then remove the "(test version)" label (docs/WINDOWS.md).
 * **Feedback on the desktop version** — collect it from the tester (who will look at it later).
-* **A mass move on the server missed by a sync** — on the Windows runners the sync right after
-  1 500 pages were moved into one folder on the server now and then changes nothing at all (not
-  even a download), in `tst_sync_folders` and `tst_sync_folders_streamed`
-  (`manyPagesMovedAtOnce`, which syncs once more there and skips on a second miss, printing what
-  the run saw); once a page renamed into a folder in the vault was refused there too (asked again
-  now, and a lasting refusal skips with the vault's reason). Never seen on Linux or Android. What a
-  missed run saw goes into the CI run's summary page (GITHUB_STEP_SUMMARY: ctest never shows a
-  passing or skipped test's output); find out why from it, or on a Windows machine.
+* **A page renamed into a folder refused once on a Windows runner** (`tst_sync_folders`
+  `manyPagesMovedAtOnce`; asked again a few times there now, a lasting refusal skips with the vault's
+  reason, which the Windows job prints as a "test note" in its log). Likely the cause of the mass
+  move that "changed nothing", found 2026-11-28: a settling sync of 1 500 files outlasted the test
+  helper's 20 s wait on a stalled runner and was still renaming when the test went on (synctest.h
+  `runSync` now waits for it); confirm from a refusal's note, then drop the retry.
 
 ## Performance
 

@@ -264,7 +264,20 @@ if ($Steps -contains 'test') {
     # ctest shows; the offscreen platform looks for fonts in Qt's own lib\fonts, which is empty.
     $env:QT_FORCE_STDERR_LOGGING = '1'
     $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR 'Fonts'
-    Exec ctest @('--test-dir', $BuildDir, '--output-on-failure', '--parallel', "$Jobs", '--timeout', '600')
+    try {
+        Exec ctest @('--test-dir', $BuildDir, '--output-on-failure', '--parallel', "$Jobs", '--timeout', '600')
+    } finally {
+        # What passing or skipped tests noted for the run's summary page (tst_sync_folders' missed
+        # mass move, TODO.md "Windows"), here too: ctest never shows their output, and the summary
+        # page is not readable through GitHub's API — the job's log is.
+        if ($env:GITHUB_STEP_SUMMARY -and (Test-Path $env:GITHUB_STEP_SUMMARY)) {
+            $notes = @(Get-Content $env:GITHUB_STEP_SUMMARY | Where-Object { $_ -like '- `tst_*' })
+            if ($notes.Count -gt 0) {
+                Info 'Notes of the tests (also on the summary page)'
+                $notes | ForEach-Object { Write-Host "test note: $_" }
+            }
+        }
+    }
 }
 
 # --- package -------------------------------------------------------------------------------------
