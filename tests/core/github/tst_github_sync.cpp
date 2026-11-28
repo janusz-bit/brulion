@@ -3,7 +3,9 @@
 // executable bit, a branch that moved meanwhile, an empty repository) and proposed as a pull
 // request (a branch of the repository or of the user's fork; updated while open), with the guards
 // that keep notes from being lost.
+#include "fakeforgejo.h"
 #include "fakegithub.h"
+#include "github/forgejo.h"
 
 #include "github/github.h"
 #include "sync/conflicts.h"
@@ -251,6 +253,7 @@ private Q_SLOTS:
     void proposeFromFork();
     void noteHistory();
     void commitThroughAHostWithoutTrees();
+    void forgejoNotebook();
     void proposeInOwnRepository();
     void emptyRepository();
     void lfsPointersLeftOut();
@@ -976,6 +979,59 @@ void TestGitHubSync::commitThroughAHostWithoutTrees()
     QVERIFY(nb.has(u"Z boku.md"_s));
     // A proposal needs a host that writes trees.
     nb.write(u"Pomysły.md"_s, "- inny\n");
+    QCOMPARE(nb.propose(u"Propozycja"_s).refused, u"unsupported"_s);
+}
+
+void TestGitHubSync::forgejoNotebook()
+{
+    // A notebook in a Forgejo repository (Codeberg): pulled through its API, changes committed as
+    // one ChangeFiles, a file changed there meanwhile pulled first, a note's history, no proposals.
+    FakeGitHub github;
+    github.createRepo(u"jan"_s, u"notatki"_s, sampleRepo());
+    githubtest::FakeForgejo codeberg(&github);
+    Notebook nb(&github, u"Notatki"_s);
+    auto host = std::make_unique<ForgejoClient>(&codeberg, QUrl(u"https://codeberg.org"_s));
+    host->setToken(u"forgejo-token"_s);
+    nb.sync = std::make_unique<RepoSync>(nb.vault.get(), host.get(), nb.vault->store());
+    nb.sync->setClock([&nb] { return nb.clock; });
+    RepoLink link;
+    link.repo = RepoId{u"jan"_s, u"notatki"_s};
+    link.branch = u"main"_s;
+    link.folder = u"Notatki"_s;
+    nb.sync->setLink(link);
+    const PullReport first = nb.pull();
+    QVERIFY2(!first.failed(), qPrintable(first.error.message));
+    QCOMPARE(nb.read(u"Zażółć gęślą.md"_s), u8(u"# Zażółć gęślą jaźń\n\n- pierwsza\n- druga\n- trzecia\n"_s));
+    QCOMPARE(nb.read(u"obrazy/kot.png"_s), QByteArray("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16));
+    QVERIFY(codeberg.log.contains(u"GET repos/jan/notatki/branches/main"_s));
+
+    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- z Codeberga\n"_s));
+    nb.write(u"Nowa.md"_s, "- nowa\n");
+    QVERIFY(nb.vault->remove(u"Dziennik/2026-11-07.md"_s));
+    const CommitReport report = nb.commit(u"Z Forgejo"_s);
+    QVERIFY2(!report.failed(), qPrintable(report.error.message + report.refused));
+    QCOMPARE(report.committed.size(), 3);
+    QVERIFY(github.file(kRepo, u"main"_s, u"Notatki/Zażółć gęślą.md"_s)->contains("z Codeberga"));
+    QCOMPARE(github.file(kRepo, u"main"_s, u"Notatki/Nowa.md"_s).value(), QByteArray("- nowa\n"));
+    QVERIFY(!github.file(kRepo, u"main"_s, u"Notatki/Dziennik/2026-11-07.md"_s));
+    QCOMPARE(github.messageOf(github.head(kRepo, u"main"_s)), u"Z Forgejo"_s);
+    QVERIFY(codeberg.log.contains(u"POST repos/jan/notatki/contents"_s));
+    QVERIFY(nb.changes().isEmpty());
+
+    // Changed there meanwhile: pulled (and merged) first, then committed.
+    github.push(kRepo, u"main"_s, {{u"Notatki/Nowa.md"_s, QByteArray("- nowa\n- tam\n")}});
+    nb.write(u"Inna.md"_s, "- inna\n");
+    const CommitReport again = nb.commit(u"Po zmianie tam"_s);
+    QVERIFY2(!again.failed(), qPrintable(again.error.message + again.refused));
+    QCOMPARE(nb.read(u"Nowa.md"_s), QByteArray("- nowa\n- tam\n"));
+    QCOMPARE(github.file(kRepo, u"main"_s, u"Notatki/Inna.md"_s).value(), QByteArray("- inna\n"));
+
+    // A note's history there; no proposals.
+    auto [error, commits] = nb.history(u"Nowa.md"_s);
+    QVERIFY2(!error.isError(), qPrintable(error.message));
+    QCOMPARE(commits.size(), 2);
+    QCOMPARE(nb.versionAt(u"Nowa.md"_s, commits.at(1).sha).second, QByteArray("- nowa\n"));
+    nb.write(u"Inna.md"_s, "- zmieniona\n");
     QCOMPARE(nb.propose(u"Propozycja"_s).refused, u"unsupported"_s);
 }
 

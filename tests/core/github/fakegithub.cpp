@@ -642,6 +642,14 @@ HttpResponse FakeGitHub::api(const HttpRequest &request, const LoggedRequest &lo
     }
     if (tail == u"commits"_s && method == "GET")
         return commitsTouching(r, request);
+    if (rest.value(0) == u"git"_s && rest.value(1) == u"commits"_s && rest.size() == 3 && method == "GET") {
+        const QString sha = rest.value(2);
+        if (!m_commits.contains(sha))
+            return message(404, u"Not Found"_s);
+        return json(200, QJsonObject{{u"sha"_s, sha},
+                                     {u"tree"_s, QJsonObject{{u"sha"_s, m_commits.value(sha).tree}}},
+                                     {u"message"_s, m_commits.value(sha).message}});
+    }
     if (tail == u"git/commits"_s && method == "POST") {
         if (!mayPush)
             return message(403, u"Resource not accessible by personal access token"_s);

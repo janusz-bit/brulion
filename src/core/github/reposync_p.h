@@ -5,6 +5,7 @@
 #include "github/reposync.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 
 namespace brulion::github {
 
@@ -85,6 +86,8 @@ struct RepoSync::Run {
         QString sha; ///< Git's id of `bytes`
     };
     QList<Blob> blobs;
+    /// The blob each entry's file came from (repository path → sha; "" new): commitWithoutTrees().
+    QHash<QString, QString> bases;
     qsizetype nextBlob = 0;
     int activeBlobs = 0;
     QHash<VaultPath, QString> newShas; ///< committed: path → blob id ("" removed)

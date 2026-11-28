@@ -267,6 +267,7 @@ void RepoSync::prepareEntries(std::shared_ptr<Run> run, const std::function<void
     run->nextBlob = 0;
     run->activeBlobs = 0;
     run->newShas.clear();
+    run->bases.clear();
     run->commit.committed = run->firstCommitted;
     const State &state = run->state;
     for (const VaultPath &path : std::as_const(run->targets)) {
@@ -277,6 +278,7 @@ void RepoSync::prepareEntries(std::shared_ptr<Run> run, const std::function<void
         NewTreeEntry entry;
         entry.path = m_link.repoPath(state.names.value(path, path));
         entry.mode = state.executable.contains(path) ? ExecutableMode.toString() : FileMode.toString();
+        run->bases.insert(entry.path, base);
         if (current->isEmpty()) {
             if (base.isEmpty())
                 continue;
@@ -320,7 +322,7 @@ void RepoSync::commitWithoutTrees(std::shared_ptr<Run> run)
     QList<FileChange> changes;
     for (qsizetype i = 0; i < run->entries.size(); ++i) {
         const NewTreeEntry &e = run->entries.at(i);
-        FileChange change{e.path, e.content.value_or(QByteArray()), false, e.mode};
+        FileChange change{e.path, e.content.value_or(QByteArray()), false, e.mode, run->bases.value(e.path)};
         const auto blob = std::ranges::find(run->blobs, i, &Run::Blob::entry);
         if (blob != run->blobs.cend())
             change.bytes = blob->bytes;

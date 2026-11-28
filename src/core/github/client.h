@@ -167,12 +167,21 @@ struct FileChange {
     QByteArray bytes;     ///< the file's new content
     bool removed = false; ///< deleted (no bytes)
     QString mode = QStringLiteral("100644");
+    /// The blob this device's version came from ("" a new file): a host that checks each file
+    /// (Forgejo's ChangeFiles) refuses a change of a file that moved on meanwhile.
+    QString base;
 };
 /// What commitFiles() made: the new commit and its root tree.
 struct FileCommitResult {
     QString commit;
     QString tree;
 };
+
+namespace detail {
+/// GitHub's JSON of a repository and of a tree — Forgejo's has the same shape.
+Repository repositoryOf(const QJsonObject &object);
+Tree treeOf(const QJsonObject &object);
+} // namespace detail
 
 /// A Git host as RepoSync uses one (github::GitHubClient; other hosts — Forgejo, GitLab — through
 /// their own REST APIs): a repository's branches, trees, blobs, commits, forks and pull requests.

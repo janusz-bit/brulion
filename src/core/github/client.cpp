@@ -201,6 +201,20 @@ auto bytesAnswer(GitHubClient::Done<QByteArray> done)
 
 } // namespace
 
+namespace detail {
+
+Repository repositoryOf(const QJsonObject &object)
+{
+    return brulion::github::repositoryOf(object);
+}
+
+Tree treeOf(const QJsonObject &object)
+{
+    return brulion::github::treeOf(object);
+}
+
+} // namespace detail
+
 bool GitHubError::isFatal() const
 {
     return code == Code::Auth || code == Code::RateLimited || code == Code::Network || code == Code::Timeout
