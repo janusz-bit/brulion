@@ -78,6 +78,8 @@ To własny format wtyczki Spaced Repetition, więc wtyczka ustawiona na FSRS kon
 
 Każda ocena to też wiersz dziennika powtórek, jednej strony na miesiąc: `Fiszki/Powtórki 2026-11` (w angielskim notatniku `Flashcards/Reviews 2026-11`). Z niego biorą się statystyki; możesz go usunąć w każdej chwili, wtedy tylko statystyki zaczną się od nowa.
 
+Gdy już trochę powtarzasz (co najmniej 64 powtórki w odstępie dnia lub więcej), **Ustawienia → Rozszerzenia → Fiszki → Dopasuj do moich powtórek** dopasowuje FSRS do Twojej pamięci: czyta dziennik powtórek i szuka parametrów, które najlepiej przewidują, co zapamiętałeś, a co zapomniałeś. Zostają w notatniku, więc każde urządzenie planuje potem z nimi; **Użyj domyślnych** wraca do parametrów samego FSRS.
+
 Powtórka zmienia jeden wiersz, więc dwa urządzenia, które powtarzają różne fiszki jednej notatki, scalają się czysto przez Nextcloud, a gdy powtórzysz tę samą fiszkę na obu, zostaje późniejsza powtórka. Z Syncthingiem dzieje się to samo, gdy scalisz kopię konfliktu w centrum synchronizacji.
 
 > [!tip] Z wiersza poleceń

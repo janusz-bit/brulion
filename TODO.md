@@ -256,9 +256,9 @@ done in the repository simply disappears from the list.
   queries"); a Dataview `CALENDAR` was tested with the mouse and the offscreen self-test, not yet
   with a finger on a real phone.
 * **Flashcards: what is still missing** — cards of the Spaced Repetition plugin and of Logseq, FSRS-6,
-  the state next to each card, decks, sessions and statistics are there (docs/SYNTAX.md §15,
-  docs/UI.md "Flashcards"); missing: FSRS parameters fitted to one's own reviews (an optimizer; the
-  review log names no card yet), the plugin's remaining settings (the tags to ignore, "cloze patterns" of one's own, cards shown
+  the state next to each card, decks, sessions, statistics and FSRS fitted to one's own reviews are
+  there (docs/SYNTAX.md §15,
+  docs/UI.md "Flashcards"); missing: the plugin's remaining settings (the tags to ignore, "cloze patterns" of one's own, cards shown
   as inputs, a bold or curly cloze drawn as one in the editor), the recall fork's FSRS state
   kept outside the notes (`tracked_files.json`), SiYuan's cards (their state is no Markdown), picture
   occlusion, and a session checked by hand on a real phone and tablet. The

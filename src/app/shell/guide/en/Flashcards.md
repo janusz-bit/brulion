@@ -78,6 +78,8 @@ It is the Spaced Repetition plugin's own format, so the plugin set to FSRS carri
 
 Every grade is also a line of a review log, one page a month: `Fiszki/Powtórki 2026-11` (in an English notebook `Flashcards/Reviews 2026-11`). The statistics are read from it; you can delete it at any time, only the statistics start again.
 
+Once you have reviewed for a while (at least 64 reviews a day or more apart), **Settings → Extensions → Flashcards → Fit to my reviews** fits FSRS to your own memory: it reads the review log and finds the parameters that best predict what you remembered and what you forgot. They are kept in the notebook, so every device then schedules with them; **Use the defaults** goes back to FSRS's own.
+
 Because a review changes one line, two devices that review different cards of one note merge cleanly through Nextcloud, and when you review the same card on both, the later review stays. With Syncthing the same happens when you merge the conflict copy in the sync center.
 
 > [!tip] From the command line

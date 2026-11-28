@@ -1001,7 +1001,12 @@ page; the icon `layers`): cards written in notes and scheduled with FSRS (docs/S
   for **Folders as decks**, the **tags of notes to review** ("review"; `flashcards.reviewTags`), the
   notes' review algorithm — **Base ease of notes**, **Easy bonus**, **Interval after Hard**, **Longest
   interval of notes** (number fields: a dot or a comma; a value out of its range is refused under
-  the field) and **Balance the notes' review days** —, and the code as a page ("Edit the code"). A field follows the config (a
+  the field) and **Balance the notes' review days** —, **Fit to my reviews** (`Workspace::fitFlashcards`,
+  workspaceflashcards.cpp: the review log read, FSRS fitted on a worker thread, saved as
+  `flashcards.fsrsWeights` when better; `flashcardsFitted(result, text)` puts what came of it under
+  the row, which otherwise says whether the notebook's own parameters or FSRS's defaults are used;
+  **Use the defaults** empties them; docs/SYNTAX.md §15 "Fitting the parameters"), and the code as a
+  page ("Edit the code"). A field follows the config (a
   sync's change shows) and saves when editing finishes. `AppController` gives the extension both
   with every view, action and command: `WorkspaceExtensions::setFlashcardSettings` (`withSettings`)
   gets the device's map with the notebook's keys over it, again on `Workspace::configChanged`.

@@ -103,6 +103,9 @@ brulion_add_test(tst_shell_workspace_camera SOURCES tst_workspace_camera.cpp
 # mode's texts by the same AI: AiAsk, a new worktree's branch name, "Regenerate title".
 brulion_add_test(tst_shell_writingsession SOURCES tst_writingsession.cpp ../fakeaiserver.h
     LIBS brulion_shell brulion_editor Qt6::Network)
+# FSRS fitted to the review log on the real Workspace (workspaceflashcards.cpp): told, saved in the
+# notebook's settings, nothing saved with too few reviews or once the notebook closed.
+brulion_add_test(tst_shell_workspace_flashcards SOURCES tst_workspace_flashcards.cpp LIBS brulion_shell)
 # PDFs on the real Workspace (workspacepdf.cpp): "Open in another app" through a recording hook
 # (what is refused and why), "Draw on this page" (the drawing embedded after the PDF's block, or
 # in today's journal), the drawings of a page, the thumbnails with this build's renderer.

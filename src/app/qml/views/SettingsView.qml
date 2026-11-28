@@ -1935,6 +1935,53 @@ Item {
                     enabled: Workspace.isOpen
                     onToggled: Workspace.setConfig({ flashcards: { loadBalance: checked } })
                 }
+                // FSRS fitted to this notebook's own reviews (Workspace.fitFlashcards; docs/SYNTAX.md
+                // §15 "Fitting the parameters"): what came of the last fit, or which parameters are used.
+                ShellSettingRow {
+                    id: fsrsRow
+                    objectName: "flashcardsFitSetting"
+                    visible: AppSettings.flashcardsEnabled
+                    property bool fitting: false
+                    property string outcome: ""
+                    readonly property bool own: AppController.routeText(Workspace.config.flashcards, "fsrsWeights") !== ""
+                    title: qsTr("Fit to my reviews")
+                    description: fsrsRow.fitting ? qsTr("Fitting FSRS to the review log…")
+                                 : fsrsRow.outcome !== "" ? fsrsRow.outcome
+                                 : fsrsRow.own ? qsTr("Cards are scheduled with parameters fitted to this notebook's reviews.")
+                                 : qsTr("Cards are scheduled with FSRS's default parameters. Fitting them to your review log predicts when you forget better (kept in this notebook).")
+                    Connections {
+                        target: Workspace
+                        function onFlashcardsFitted(result: var, text: string): void {
+                            fsrsRow.outcome = text
+                            fsrsRow.fitting = false
+                        }
+                    }
+                    BButton {
+                        objectName: "flashcardsFitButton"
+                        Layout.alignment: Qt.AlignVCenter
+                        size: "small"
+                        text: qsTr("Fit")
+                        enabled: Workspace.isOpen && !fsrsRow.fitting
+                        onClicked: {
+                            fsrsRow.fitting = true
+                            fsrsRow.outcome = ""
+                            Workspace.fitFlashcards(false)
+                        }
+                    }
+                    BButton {
+                        objectName: "flashcardsDefaultWeightsButton"
+                        Layout.alignment: Qt.AlignVCenter
+                        size: "small"
+                        variant: "ghost"
+                        visible: fsrsRow.own
+                        text: qsTr("Use the defaults")
+                        enabled: Workspace.isOpen && !fsrsRow.fitting
+                        onClicked: {
+                            fsrsRow.outcome = ""
+                            Workspace.setConfig({ flashcards: { fsrsWeights: "" } })
+                        }
+                    }
+                }
                 BuiltinSourceRow {
                     objectName: "flashcardsSourceSetting"
                     visible: AppSettings.flashcardsEnabled

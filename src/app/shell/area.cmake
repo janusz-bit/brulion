@@ -82,6 +82,7 @@ qt_add_library(brulion_shell STATIC
     ${_brulion_shell_dir}/workspaceclipboard.cpp
     ${_brulion_shell_dir}/workspacepictures.cpp
     ${_brulion_shell_dir}/workspacepdf.cpp
+    ${_brulion_shell_dir}/workspaceflashcards.cpp
     ${_brulion_shell_dir}/workspacereminders.h ${_brulion_shell_dir}/workspacereminders.cpp
     ${_brulion_shell_dir}/workspacebackups.h ${_brulion_shell_dir}/workspacebackups.cpp
     ${_brulion_shell_dir}/workspaceextensions.h ${_brulion_shell_dir}/workspaceextensions.cpp
@@ -147,7 +148,7 @@ target_link_libraries(brulion_shell
            brulion_core_encryption brulion_core_applock brulion_core_semantic
     PRIVATE Qt6::Network brulion_core_aireport brulion_core_tailscale brulion_core_appupdate brulion_core_util brulion_core_text brulion_core_sync brulion_core_io brulion_core_webpicture
             brulion_core_github brulion_core_caldav brulion_core_clipper brulion_core_gitcli brulion_core_codeai brulion_core_uilayout
-            brulion_core_drawing brulion_notify brulion_background
+            brulion_core_drawing brulion_core_fsrsfit brulion_notify brulion_background
             brulion_ui_helpers # folderchoices.cpp: TextHelper's fuzzy ranking
             brulion_ui_memory # viewkeeper.cpp: MemoryPolicy's letGo()
             brulion_ui_scale) # appsettings.cpp, appcontroller.cpp: the interface scale

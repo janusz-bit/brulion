@@ -3097,7 +3097,8 @@ the later one.
 ### Scheduling (FSRS-6)
 
 FSRS-6 with its published default parameters (21 weights; py-fsrs 6.3.3's scheduler, ported and
-tested against py-fsrs's, ts-fsrs's and fsrs-rs's vectors): grades **Again, Hard, Good, Easy**;
+tested against py-fsrs's, ts-fsrs's and fsrs-rs's vectors) — or the notebook's own, fitted to its
+review log (below, "Fitting the parameters"): grades **Again, Hard, Good, Easy**;
 learning steps 1 and 10 minutes, a relearning step of 10 minutes; the desired retention 90 %
 (Settings: 80–95 %); intervals of at least a day, at most 36 500, rounded half to even; a review on
 the same day by FSRS-6's short-term formula. The **fuzz** (intervals from 2,5 days on, ±5–15 %)
@@ -3117,15 +3118,35 @@ Every grade is a line of a page per month, `Fiszki/Powtórki 2026-11` (`Flashcar
 in an English notebook), appended at its end (two devices' lines merge as additions):
 
 ```markdown
-- 2026-11-20 18:30 dobrze · nowa · Stolica Peru
-- 2026-11-20 18:31 again · review · żółw
+- 2026-11-20 18:30 dobrze · nowa · Stolica Peru <!--3fa2b1c0-->
+- 2026-11-20 18:31 again · review · żółw <!--9d04e7aa-->
 ```
 
 The date and time, the grade (`znowu`, `trudne`, `dobrze`, `łatwe` or `again`, `hard`, `good`,
 `easy`), the card's state before it (`nowa`, `nauka`, `powtórka`, `ponowna` / `new`, `learning`,
-`review`, `relearning`) and its question's first 80 characters. Read for the statistics (reviews
-per day, the retention of review cards over 30 days) and the day's new cards; a line that is none
-is skipped. The page can be deleted: only those numbers start again.
+`review`, `relearning`), its question's first 80 characters and, hidden in a comment, the card's id
+(`card list`'s; a hash of its text, so it changes when the card's text does). Read for the
+statistics (reviews per day, the retention of review cards over 30 days), the day's new cards and
+fitting FSRS; a line that is none is skipped, and a line written before the ids (without one) names
+its card by its words. The page can be deleted: only those numbers start again.
+
+### Fitting the parameters
+
+**Settings → Extensions → Flashcards → Fit to my reviews** (`brulion-cli card fit --save`) fits FSRS-6's 21
+parameters to the notebook's own review log (`fsrsfit/fsrsfit.h`): each card's reviews, grouped by
+its id, are replayed through the same FSRS-6 as the scheduler, and the parameters move to predict
+the recalls (Hard, Good, Easy) and lapses (Again) of every review a day or more after the one
+before better — the mean log loss of the predicted recall, minimised by Adam with exact gradients,
+within fsrs-rs's bounds, with a weak pull towards where they started (a short log moves them
+little). Only cards whose first line in the log is a new card's count (a card reviewed before the
+log began has a state the log does not tell); reviews on the card's first day move its memory
+(FSRS's short-term formula) and are not scored. At least 64 scored reviews are needed; parameters
+that predict no better than those in use are not saved. Saved, they are the notebook's setting
+`"flashcards": {"fsrsWeights": [21 numbers]}` in `.brulion/config.json` — synced, so every device
+schedules with them —, clipped to FSRS's bounds when read, and the next fit starts from them
+(`--from-defaults`: from FSRS's defaults); **Use the defaults** (an empty `fsrsWeights`) goes back.
+The extension takes them as the option `fsrsWeights` (a list of 21 numbers or a text of them;
+anything else, or a first stability or a decay that is not above 0, is the defaults).
 
 ### In the editor
 

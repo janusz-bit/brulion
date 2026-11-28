@@ -433,6 +433,15 @@ public:
     QString webPageScheme() const { return m_webPageScheme; }
     QVariantMap vaultConfig() const override;
 
+    // ---- Flashcards (workspaceflashcards.cpp; docs/UI.md "Flashcards") -------------------------
+    /// FSRS's parameters fitted to the notebook's review log, on a worker thread; saved in the
+    /// notebook's settings ("flashcards" "fsrsWeights") when they predict its reviews better.
+    /// flashcardsFitted() tells {fitted, saved, cards, reviews, needed, lossBefore, lossAfter} and what
+    /// the settings say of it
+    /// (nothing when the notebook was closed or switched meanwhile). `fromDefaults`: start from
+    /// FSRS's defaults, not the notebook's own parameters.
+    Q_INVOKABLE void fitFlashcards(bool fromDefaults = false);
+
     // ---- PDFs (workspacepdf.cpp; docs/UI.md "PDF viewer") ------------------------------------
     bool pdfViewable() const override;
     bool pdfSearchable() const;
@@ -820,6 +829,7 @@ public:
     Q_INVOKABLE void setFoldState(const QString &path, const QVariantList &lines);
 
 Q_SIGNALS:
+    void flashcardsFitted(const QVariantMap &result, const QString &text);
     void openChanged();
     void indexingChanged();
     void indexProgressChanged();
