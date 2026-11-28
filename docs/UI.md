@@ -4174,9 +4174,11 @@ offline. User guide: the documentation's page
   the picture at any size; `Workspace.attachments.matchRects` — OCR's boxes on the picture as shown:
   a photo stored sideways is shown and read by OCR upright, by its EXIF orientation),
   "2 places" with × in the bar (wide views), and **Recognized text** shows what OCR read, read-only and
-  selectable ("It may hold mistakes"). A document opens its file the way any other attachment does
-  (PageView `fileRoute`, "Other attachments": read-only, **Open in another app**); the row's excerpt is
-  what shows the passage.
+  selectable ("It may hold mistakes"). A document opens its read-only page (PageView `fileRoute`, "Other
+  attachments", **Open in another app**) showing its **text** — `Workspace::read` gives a document
+  attachment's extracted text (`attachments::extractDocumentText`, its pages a blank line apart;
+  a protected, damaged or too large one: a sentence saying so, never its bytes) — with the query
+  found on it as on any page.
 * **OCR** (`platform/ocr.h`): Tesseract 4 or 5 loaded at run time through its C API (no build
   dependency): the Nix package and dev shell bring Tesseract 5 with the English and Polish "fast"
   models (`tessdata_fast`, 9 MB); the AppImage and Linux builds use the system's

@@ -17,6 +17,7 @@
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
 #include "pdfoutline/pdfannotate.h"
+#include "io/zip.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -168,6 +169,30 @@ private Q_SLOTS:
         f.close();
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(brulion::pdfoutline::readAnnotations(f.readAll()).size(), 1);
+    }
+
+    // A document attachment (DOCX…) read as its text, not its bytes: what its read-only page shows.
+    void documentsReadAsText()
+    {
+        Opened o = open(u"dokumenty"_s);
+        QVERIFY(o.ws);
+        const QByteArray w = "xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'";
+        const QByteArray docx = brulion::io::writeZip(
+                {{u"word/document.xml"_s,
+                  "<w:document " + w + "><w:body><w:p><w:r><w:t>Zażółć gęślą jaźń</w:t></w:r></w:p>"
+                  "<w:p><w:r><w:t>Druga linia</w:t></w:r></w:p></w:body></w:document>"}});
+        QVERIFY(writeFile(o.root + u"/assets/Umowa.docx"_s, docx));
+        o.ws->finishIndexing();
+        bool ok = false;
+        QCOMPARE(o.ws->read(u"assets/Umowa.docx"_s, &ok), u"Zażółć gęślą jaźń\nDruga linia"_s);
+        QVERIFY(ok);
+        // One that is no document after all: said in its place, never its bytes.
+        ok = false;
+        const QString broken = o.ws->read(u"assets/faktura.docx"_s, &ok);
+        QVERIFY(ok);
+        QVERIFY2(!broken.contains(u"MZ"_s) && !broken.isEmpty(), qPrintable(broken));
+        // Notes and other files as before.
+        QCOMPARE(o.ws->read(u"notatka.txt"_s, &ok), u"%PDF-1.4 to jednak tekst"_s);
     }
 
     void namesAndVersions()

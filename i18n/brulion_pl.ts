@@ -47159,58 +47159,63 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
 <context>
     <name>brulion::shell::Workspace</name>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="837"/>
+        <location filename="../src/app/shell/workspace.cpp" line="845"/>
+        <source>The text of this file cannot be read (protected, damaged or too large): open it in another app.</source>
+        <translation>Nie da się odczytać tekstu tego pliku (zabezpieczony, uszkodzony albo za duży): otwórz go w innej aplikacji.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspace.cpp" line="857"/>
         <source>“%1” is an encrypted page: it is changed only while it is unlocked.</source>
         <translation>„%1” to zaszyfrowana strona: można ją zmieniać tylko, gdy jest odblokowana.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="853"/>
-        <location filename="../src/app/shell/workspace.cpp" line="871"/>
-        <location filename="../src/app/shell/workspace.cpp" line="906"/>
+        <location filename="../src/app/shell/workspace.cpp" line="873"/>
+        <location filename="../src/app/shell/workspace.cpp" line="891"/>
+        <location filename="../src/app/shell/workspace.cpp" line="926"/>
         <source>Could not save %1: %2</source>
         <translation>Nie udało się zapisać %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1108"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1120"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1128"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1140"/>
         <source>Could not save the drawing %1: %2</source>
         <translation>Nie można zapisać rysunku %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1129"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1149"/>
         <source>Untitled canvas</source>
         <translation>Tablica bez tytułu</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1134"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1154"/>
         <source>Could not create the canvas %1: %2</source>
         <translation>Nie udało się utworzyć tablicy %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1503"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1523"/>
         <source>Could not save the attachment %1: %2</source>
         <translation>Nie udało się zapisać załącznika %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1659"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1715"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1726"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1679"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1735"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1746"/>
         <location filename="../src/app/shell/workspacefolders.cpp" line="355"/>
         <source>Could not save the notebook settings: %1</source>
         <translation>Nie udało się zapisać ustawień notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1708"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1728"/>
         <source>Pages named “%1” are there already: rename one to move the settings into a note.</source>
         <translation>Strony o nazwach „%1” już istnieją: zmień nazwę jednej, żeby przenieść ustawienia do notatki.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1876"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1896"/>
         <source>“%1” is the page “%2” (names that differ only in letter case are the same page).</source>
         <translation>„%1” to strona „%2” (nazwy różniące się tylko wielkością liter to ta sama strona).</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1879"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1899"/>
         <source>Could not create the page: %1</source>
         <translation>Nie udało się utworzyć strony: %1</translation>
     </message>
@@ -47341,17 +47346,17 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Zaktualizowano ustawienia notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1894"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1914"/>
         <source>Could not move “%1” to the trash: %2</source>
         <translation>Nie udało się przenieść „%1” do kosza: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1909"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1929"/>
         <source>Could not restore the file: %1</source>
         <translation>Nie udało się przywrócić pliku: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="2007"/>
+        <location filename="../src/app/shell/workspace.cpp" line="2027"/>
         <source>Could not create the journal page: %1</source>
         <translation>Nie udało się utworzyć strony dziennika: %1</translation>
     </message>

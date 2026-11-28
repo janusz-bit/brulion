@@ -1,5 +1,7 @@
 #include "workspace.h"
 
+#include "attachments/documenttext.h"
+
 #include "uilayout/uilayout.h"
 #include "vault/settingsnote.h"
 
@@ -823,7 +825,25 @@ QString Workspace::read(const QString &path, bool *ok)
             *ok = false;
         return {};
     }
+    // A document attachment (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP) reads as its text: its read-only
+    // page shows that, never the bytes of its archive.
+    if (const auto format = attachments::documentFormatOf(path))
+        return documentText(paths::normalize(path), *format, ok);
     return m_vault->readText(path, ok);
+}
+
+QString Workspace::documentText(const QString &path, attachments::DocumentFormat format, bool *ok)
+{
+    QFile file(m_vault->absolutePath(path));
+    const bool exists = file.open(QIODevice::ReadOnly);
+    if (ok)
+        *ok = exists;
+    if (!exists)
+        return {};
+    const std::optional<attachments::DocumentText> text = attachments::extractDocumentText(file, format);
+    if (!text || text->status != attachments::DocumentText::Status::Ok)
+        return tr("The text of this file cannot be read (protected, damaged or too large): open it in another app.");
+    return text->pages.join(u"\n\n"_s);
 }
 
 bool Workspace::refusesPlaintext(const QString &path, const QString &content)

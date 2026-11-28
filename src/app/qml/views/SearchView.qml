@@ -100,7 +100,7 @@ FocusScope {
             AppController.navigate({ view: "page", path: path, pdfPage: AppController.routeInt(resultInfo.map, "page", 1),
                                      open: "search", search: find }, pane)
         else if (kind === "picture" || kind === "document" || kind === "presentation")
-            // (A document has no viewer of its own: its file, read-only, with "Open in another app".)
+            // (A document has no viewer of its own: its text, read-only, with "Open in another app".)
             AppController.navigate({ view: "page", path: path, search: find }, pane)
         else
             AppController.openPage(path, resultInfo.map.line, pane)

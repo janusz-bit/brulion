@@ -99,6 +99,10 @@ namespace brulion::pdfoutline {
 struct AnnotationChange;
 } // namespace brulion::pdfoutline
 
+namespace brulion::attachments {
+enum class DocumentFormat : quint8;
+} // namespace brulion::attachments
+
 namespace brulion::shell {
 
 /// Write `content` to `path` so that the text it replaces is kept in the vault's version history
@@ -891,6 +895,8 @@ Q_SIGNALS:
     void moveImpactReady(const QString &path, const QString &targetFolder, const QVariantMap &impact);
 
 private:
+    /// The text of document attachment `path` (Workspace::read's), or why it has none.
+    QString documentText(const QString &path, attachments::DocumentFormat format, bool *ok);
     /// `changes` of the PDF at `path`'s annotations written (workspacepdf.cpp): "" or why in words.
     QString changePdfAnnotations(const QString &path, const QList<pdfoutline::AnnotationChange> &changes);
     /// CodeProjects' branch namer: the AI of Settings → Extensions → AI asked for a new worktree's
