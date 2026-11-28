@@ -37,6 +37,12 @@ Item {
     required property string cardShape
     required property string cardBorder
     required property string cardOutline
+    required property string cardTextAlign
+    // How its text lines up (Advanced Canvas: a shaped card's is centred both ways unless its
+    // textAlign says otherwise).
+    readonly property int textAlignment: cardTextAlign === "right" ? Text.AlignRight
+                                         : cardTextAlign === "center" || cardShape !== "" ? Text.AlignHCenter
+                                         : Text.AlignLeft
     readonly property bool shaped: cardOutline !== ""
     readonly property bool dashedBorder: cardBorder === "dashed" || cardBorder === "dotted"
     readonly property real strokeWidth: (selected ? 2.5 : tint !== "" ? 2 : 1) * px
@@ -233,9 +239,11 @@ Item {
             id: textRows
             visible: card.detailed && card.isText && !card.editing
             x: Theme.space3
-            y: Theme.space2 - card.scrollY
+            y: (card.cardShape !== "" ? Math.max(Theme.space2, (parent.height - contentHeight) / 2) : Theme.space2)
+               - card.scrollY
             width: parent.width - 2 * Theme.space3
             height: contentHeight
+            textAlignment: card.textAlignment
             entries: visible ? content.rows : card.noRows
         }
 

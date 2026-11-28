@@ -102,10 +102,12 @@ private Q_SLOTS:
         // The file changed outside (another device): the card's style follows, its row told.
         QSignalSpy changed(m, &QAbstractItemModel::dataChanged);
         b.editor->load(u"{\"nodes\":[\n{\"id\":\"a\",\"type\":\"text\",\"text\":\"Romb\",\"x\":0,\"y\":0,\"width\":200,\"height\":80,"
-                       "\"styleAttributes\":{\"shape\":\"pill\",\"border\":\"dotted\"}},\n"
+                       "\"styleAttributes\":{\"shape\":\"pill\",\"border\":\"dotted\",\"textAlign\":\"right\"}},\n"
                        "{\"id\":\"b\",\"type\":\"text\",\"text\":\"Zwykła\",\"x\":300,\"y\":0,\"width\":200,\"height\":80}\n],\"edges\":[]}"_s
                                .toUtf8());
         QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardShape")).toString(), u"pill"_s);
+        QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardTextAlign")).toString(), u"right"_s);
+        QCOMPARE(m->data(m->index(m->rowOf(u"b"_s)), roles.key("cardTextAlign")).toString(), QString());
         QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardBorder")).toString(), u"dotted"_s);
         QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardOutline")).toString(), QString());
         QVERIFY(!changed.isEmpty());

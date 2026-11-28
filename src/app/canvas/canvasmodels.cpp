@@ -93,6 +93,7 @@ QVariant CanvasNodeModel::data(const QModelIndex &index, int role) const
     case ShapeRole: return r.shape;
     case BorderRole: return r.border;
     case OutlineRole: return r.outline;
+    case TextAlignRole: return r.textAlign;
     case SelectedRole: return r.selected;
     case FileKindRole: return r.fileKind;
     case FilePathRole: return r.filePath;
@@ -122,6 +123,7 @@ QHash<int, QByteArray> CanvasNodeModel::roleNames() const
             {ShapeRole, "cardShape"},
             {BorderRole, "cardBorder"},
             {OutlineRole, "cardOutline"},
+            {TextAlignRole, "cardTextAlign"},
             {SelectedRole, "selected"},
             {FileKindRole, "fileKind"},
             {FilePathRole, "filePath"},
@@ -154,6 +156,7 @@ void CanvasNodeModel::sync(const canvas::Canvas &c, const QRectF &area, const QS
         const canvas::NodeStyle style = canvas::nodeStyle(n); // (before the origin goes)
         row.shape = style.shape;
         row.border = style.border;
+        row.textAlign = style.textAlign;
         row.outline = canvas::outlinePath(style.shape, canvas::nodeRect(n).size());
         row.node.origin.reset(); // (the model needs the fields only)
         row.selected = selected.contains(n.id);

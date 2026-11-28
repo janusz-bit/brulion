@@ -47,6 +47,7 @@ public:
         ShapeRole,  ///< nodeStyle().shape (Advanced Canvas)
         BorderRole, ///< nodeStyle().border
         OutlineRole, ///< canvas::outlinePath() of its shape and size ("" a rectangle)
+        TextAlignRole, ///< nodeStyle().textAlign ("" left; a shaped card centres it unless it says)
         SelectedRole,
         FileKindRole,
         FilePathRole,
@@ -84,11 +85,12 @@ private:
         QString shape;
         QString border;
         QString outline;
+        QString textAlign;
         bool sameAs(const Row &o) const
         {
             return node.sameAs(o.node) && selected == o.selected && fileKind == o.fileKind && filePath == o.filePath
                    && title == o.title && order == o.order && shape == o.shape && border == o.border
-                   && outline == o.outline;
+                   && outline == o.outline && textAlign == o.textAlign;
         }
     };
     QList<Row> m_rows;

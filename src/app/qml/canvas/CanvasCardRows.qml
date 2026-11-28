@@ -12,6 +12,8 @@ Item {
     id: rows
 
     property list<var> entries
+    /// How the rows' text lines up (Text.AlignLeft, AlignHCenter, AlignRight).
+    property int textAlignment: Text.AlignLeft
     /// The rows' text size (the board's zoom does the rest).
     property int bodySize: Theme.textEditor
     /// The rows' total height.
@@ -117,6 +119,7 @@ Item {
             x: entry.indent + (entry.isTask ? 22 : entry.hasBullet ? 20 : 0)
             y: 1
             width: parent.width - x
+            horizontalAlignment: rows.textAlignment
             html: visible ? entry.html : ""
             font.family: entry.code ? Theme.fontMono : Theme.fontEditor
             font.pixelSize: entry.fontSize
