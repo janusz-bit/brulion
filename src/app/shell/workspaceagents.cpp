@@ -1295,7 +1295,10 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
     // A thread of that computer's project: the session works there (its folder or the worktree).
     if (code.remote) {
         input.cwd = code.folder;
-        input.sessionMeta.insert(acp::CodeMetaKey, acp::CodeSession{code.project, code.worktree, code.branch}.toJson());
+        // (The project's id there: another computer's of the same id is "<id>~<computer>" here.)
+        input.sessionMeta.insert(
+                acp::CodeMetaKey,
+                acp::CodeSession{m_remoteProjects->remoteIdOf(code.project), code.worktree, code.branch}.toJson());
     }
 
     // The user's newest message, its pictures as pictures (a link to the file where the agent

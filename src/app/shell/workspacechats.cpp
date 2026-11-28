@@ -3387,7 +3387,7 @@ int WorkspaceChats::startThreadThere(const QString &project, const QString &text
     }
     const int request = m_nextStart++;
     const QPointer<WorkspaceChats> self(this);
-    m_agents->computerChats()->start(p->url, project, message, there, worktree, branch, *sent,
+    m_agents->computerChats()->start(p->url, p->remoteId, message, there, worktree, branch, *sent,
                                      [self, request, pictures](const QString &path, const QString &error) {
                                          if (!self)
                                              return;

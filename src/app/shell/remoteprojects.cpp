@@ -138,11 +138,17 @@ QString RemoteProjects::unreachable() const
 QList<RemoteProjects::Project> RemoteProjects::projects() const
 {
     QList<Project> out;
+    const auto taken = [&out](const QString &id) {
+        return std::ranges::any_of(out, [&id](const Project &q) { return q.id == id; });
+    };
     for (const Computer &c : m_computers) {
+        const QString host = c.host.isEmpty() ? QUrl(c.url).host() : c.host;
         for (const acp::RemoteProject &p : m_lists.value(c.url)) {
-            if (std::ranges::any_of(out, [&p](const Project &q) { return q.id == p.id; }))
-                continue;
-            out.append({p.id, p.name, p.path, c.host.isEmpty() ? QUrl(c.url).host() : c.host, c.url});
+            // (Another computer's project of that id came first: this one with its computer's name.)
+            QString id = p.id;
+            for (int n = 1; taken(id); ++n)
+                id = p.id + u'~' + acp::projectSlug(host) + (n > 1 ? u'-' + QString::number(n) : QString());
+            out.append({id, p.name, p.path, host, c.url, p.id});
         }
     }
     return out;
@@ -155,6 +161,12 @@ std::optional<RemoteProjects::Project> RemoteProjects::find(const QString &id) c
             return p;
     }
     return std::nullopt;
+}
+
+QString RemoteProjects::remoteIdOf(const QString &id) const
+{
+    const std::optional<Project> p = find(id);
+    return p ? p->remoteId : id;
 }
 
 std::optional<RemoteProjects::Computer> RemoteProjects::computerOf(const QString &id) const
@@ -236,7 +248,7 @@ bool RemoteProjects::createWorktree(const QString &id, const QString &title, con
         return false;
     const std::weak_ptr<bool> alive = m_alive;
     const Computer c = *computer;
-    acp::createRemoteWorktree(transport, QUrl(c.url), c.token, id, title, base.trimmed(),
+    acp::createRemoteWorktree(transport, QUrl(c.url), c.token, remoteIdOf(id), title, base.trimmed(),
                               [this, alive, id, c](const acp::RemoteWorktree &w, const acp::RemoteError &error) {
                                   if (alive.expired())
                                       return;
@@ -266,7 +278,7 @@ bool RemoteProjects::listBranches(const QString &id, const QString &folder)
         return false;
     const std::weak_ptr<bool> alive = m_alive;
     const Computer c = *computer;
-    acp::fetchRemoteBranches(transport, QUrl(c.url), c.token, id,
+    acp::fetchRemoteBranches(transport, QUrl(c.url), c.token, remoteIdOf(id),
                              [this, alive, folder, c](const QList<acp::RemoteBranch> &list, const acp::RemoteError &e) {
                                  if (alive.expired())
                                      return;
@@ -300,8 +312,9 @@ int RemoteProjects::requestChanges(const QString &id, const QString &worktree, c
     const std::weak_ptr<bool> alive = m_alive;
     const Computer c = *computer;
     acp::fetchRemoteChanges(
-            transport, QUrl(c.url), c.token, id, worktree, since,
-            [this, alive, serial, c](const QList<acp::RemoteChange> &changes, bool truncated, const acp::RemoteError &error) {
+            transport, QUrl(c.url), c.token, remoteIdOf(id), worktree, since,
+            [this, alive, serial, c](const QList<acp::RemoteChange> &changes, bool truncated,
+                                     const acp::RemoteError &error) {
                 if (alive.expired())
                     return;
                 QVariantList list;
@@ -340,7 +353,7 @@ int RemoteProjects::requestDiff(const QString &id, const QString &worktree, cons
     }
     const std::weak_ptr<bool> alive = m_alive;
     const Computer c = *computer;
-    acp::fetchRemoteDiff(transport, QUrl(c.url), c.token, id, worktree, since, path, oldPath,
+    acp::fetchRemoteDiff(transport, QUrl(c.url), c.token, remoteIdOf(id), worktree, since, path, oldPath,
                          [this, alive, serial, c](const acp::RemoteDiff &d, const acp::RemoteError &error) {
                              if (alive.expired())
                                  return;
@@ -377,7 +390,7 @@ void RemoteProjects::askGit(int serial, const QString &id, const QString &action
     }
     const std::weak_ptr<bool> alive = m_alive;
     const Computer c = *computer;
-    acp::remoteGit(transport, QUrl(c.url), c.token, id, request,
+    acp::remoteGit(transport, QUrl(c.url), c.token, remoteIdOf(id), request,
                    [this, alive, serial, action, failure, c, then](const acp::RemoteGitResult &result,
                                                                    const acp::RemoteError &error) {
                        if (alive.expired())

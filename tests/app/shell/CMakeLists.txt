@@ -393,3 +393,5 @@ set_tests_properties(tst_shell_agentshare PROPERTIES TIMEOUT ${_agentshare_timeo
 # and with a fake one, worktrees checked, removed and made again, clones added as projects, retried,
 # dismissed, stopped and tried again over https.
 brulion_add_test(tst_shell_codeprojects SOURCES tst_codeprojects.cpp LIBS brulion_shell)
+# Two computers with a project of the same id: both listed, each one's requests with its id there.
+brulion_add_test(tst_shell_remoteprojects SOURCES tst_remoteprojects.cpp LIBS brulion_shell)

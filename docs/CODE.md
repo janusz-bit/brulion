@@ -427,6 +427,9 @@ and starts new ones there.
   server reads it again by itself), a server of its own takes the same file.
 * **The phone** (any device paired with that computer) asks it for them (`GET projects`: id, name,
   folder there — `RemoteProjects`, again whenever Code mode's panel is shown and when the agents change;
+  two computers with a project of the same id are both listed: the second's id here is
+  "<id>~<its computer's name>" (`Project.remoteId` the id it has there, what every request there and
+  a thread's session name);
   the last lists kept in the notebook's device state, `code/remoteProjects`, so they show while the
   computer is not reached) and lists them in Code mode with the computer's name. Their threads are the
   notebook's pages as any thread's (`project:`, `worktree:`, `branch:` — the folders there), so a thread

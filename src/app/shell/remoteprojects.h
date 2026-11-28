@@ -69,6 +69,10 @@ public:
         QString path; ///< its folder there
         QString host; ///< the computer's name
         QString url;  ///< the computer's address (acp::normalizeRemoteBase())
+        /// Its id on that computer (what every request there names); `id` is this device's: the same,
+        /// unless an earlier computer has a project of that id — then "<id>~<the computer's name as
+        /// a slug>" (both listed).
+        QString remoteId;
         friend bool operator==(const Project &, const Project &) = default;
     };
 
@@ -93,6 +97,8 @@ public:
     std::optional<Project> find(const QString &id) const;
     /// The computer of a project ({} none).
     std::optional<Computer> computerOf(const QString &id) const;
+    /// The id project `id` (this device's) has on its computer.
+    QString remoteIdOf(const QString &id) const;
 
     /// Asks every computer for its projects again.
     Q_INVOKABLE void refresh();
