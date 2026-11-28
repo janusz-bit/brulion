@@ -1237,9 +1237,9 @@ private:
     // Reminder chips (pagechips.cpp), in two fields: the edited block's and the edited cell's.
     enum class ChipField : std::uint8_t { Block, Cell };
     struct FieldChips {
-        bool on = false;              // the field shows chips (not code, not a formula)
-        std::vector<LineChip> chips;  // as last styled
-        std::u16string text;          // the text they were found in
+        bool on = false;             // the field shows chips (not code, not a formula)
+        std::vector<LineChip> chips; // as last styled
+        std::u16string text;         // the text they were found in
     };
     bool m_reminderChips = true;
     FieldChips m_editChips, m_cellChips;
@@ -1251,7 +1251,8 @@ private:
     std::vector<atrament::TextSpan> highlighted(std::u16string_view text, MarkdownMode mode, bool luau,
                                                 EditStyler::Extras *extras) const;
     void appendEditChips(ChipField field, const std::vector<LineChip> &chips, std::vector<atrament::TextSpan> &spans);
-    void chipActivated(ChipField field, int from, int to, bool menu, atrament::Point at, atrament::Context<PageView> &cx);
+    void chipActivated(ChipField field, int from, int to, bool menu, atrament::Point at,
+                       atrament::Context<PageView> &cx);
     // A caret strictly inside a chip goes to its end, a selection's moving end over the whole chip.
     bool snapCaretOutOfChips(ChipField field, atrament::Context<PageView> &cx);
     // The edited cell's field styled: a cell's Markdown by the Inline rules with its chips (a

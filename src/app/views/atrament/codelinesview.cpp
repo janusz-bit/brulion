@@ -44,15 +44,16 @@ CodeLinesView::Part CodeLinesView::partNamed(const QString &name)
 }
 
 CodeLinesView::CodeLinesView(at::Context<CodeLinesView> &cx, QAbstractItemModel *model)
-    : m_model(model)
-    , m_id(cx.entityId())
+    : m_model(model), m_id(cx.entityId())
 {
     if (!model)
         return;
     // (Any change draws the lines in view again: they are read as they are drawn.)
     at::App *app = &cx.app();
     const at::EntityId id = cx.entityId();
-    auto redraw = [app, id] { app->updateEntity<CodeLinesView>(id, [](CodeLinesView &, at::Context<CodeLinesView> &c) { c.notify(); }); };
+    auto redraw = [app, id] {
+        app->updateEntity<CodeLinesView>(id, [](CodeLinesView &, at::Context<CodeLinesView> &c) { c.notify(); });
+    };
     auto roles = [this] {
         m_roles.clear();
         const QHash<int, QByteArray> names = m_model->roleNames();
@@ -161,13 +162,17 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
                                });
                            })
                            .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
-                               a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) { v.wheel(e, c); });
+                               a.updateEntity<CodeLinesView>(
+                                       id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) { v.wheel(e, c); });
                            })
                            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
-                               a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) { v.mouseMoved(e); });
+                               a.updateEntity<CodeLinesView>(
+                                       id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) { v.mouseMoved(e); });
                            })
                            .onMouseUp(at::MouseButton::Left, [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
-                               a.updateEntity<CodeLinesView>(id, [](CodeLinesView &v, at::Context<CodeLinesView> &) { v.m_dragging = false; });
+                               a.updateEntity<CodeLinesView>(id, [](CodeLinesView &v, at::Context<CodeLinesView> &) {
+                                   v.m_dragging = false;
+                               });
                            });
     std::move(root).child(linesArea());
     if (contentWidth() > m_viewWidth)
@@ -184,12 +189,17 @@ at::AnyElement CodeLinesView::linesArea()
             .flex1()
             .flexCol()
             .child(at::uniformList(u"lines", std::size_t(lineCount()),
-                                   [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement { return self->renderLine(row); })
+                                   [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
+                                       return self->renderLine(row);
+                                   })
                            .itemHeight(m_look.lineHeight)
                            .trackScroll(m_scroll)
                            .ariaLabel(u"Lines")
                            .flex1())
-            .child(at::canvas({}).onPrepaint([self](at::Rect b, at::Window &w, at::App &) { self->laidOut(b, w); }).absolute().inset(0));
+            .child(at::canvas({})
+                           .onPrepaint([self](at::Rect b, at::Window &w, at::App &) { self->laidOut(b, w); })
+                           .absolute()
+                           .inset(0));
 }
 
 void CodeLinesView::laidOut(at::Rect lines, at::Window &window)
@@ -230,7 +240,10 @@ at::AnyElement CodeLinesView::bar()
             .overflowXScroll()
             .trackScroll(m_barScroll)
             .child(at::div().w(contentWidth()).h(1).flexShrink0())
-            .child(at::canvas({}).onPrepaint([self](at::Rect, at::Window &w, at::App &) { self->syncBar(w); }).absolute().size(0));
+            .child(at::canvas({})
+                           .onPrepaint([self](at::Rect, at::Window &w, at::App &) { self->syncBar(w); })
+                           .absolute()
+                           .size(0));
 }
 
 // (Laid out: the bar dragged since moves the lines; the wheel's or setScrollX's offset moves the
@@ -279,12 +292,12 @@ at::AnyElement CodeLinesView::renderLine(std::size_t row)
                 });
             })
             .onMouseDown(at::MouseButton::Right,
-                       [id, line](const at::MouseDownEvent &e, at::Window &w, at::App &a) {
-                           a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) {
-                               v.m_focus.focus(w);
-                               v.act(u"menu"_s, {{u"line"_s, line}, {u"x"_s, e.position.x}, {u"y"_s, e.position.y}});
-                           });
-                       })
+                         [id, line](const at::MouseDownEvent &e, at::Window &w, at::App &a) {
+                             a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) {
+                                 v.m_focus.focus(w);
+                                 v.act(u"menu"_s, {{u"line"_s, line}, {u"x"_s, e.position.x}, {u"y"_s, e.position.y}});
+                             });
+                         })
             .child(lineText(r, index.data(roleOf("segments")).toList()))
             .child(gutter(r, line, selected || marked, selected ? m_look.selection : m_look.gutter))
             .child(tracker(r, Part::Line));

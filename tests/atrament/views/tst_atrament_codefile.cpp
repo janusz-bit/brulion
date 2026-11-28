@@ -53,8 +53,8 @@ std::shared_ptr<at::FontCollection> loadFonts()
     static std::shared_ptr<at::FontCollection> fonts = [] {
         auto f = std::make_shared<at::FontCollection>();
         const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "ui/BrulionJetBrainsMono-Regular.ttf",
-                                 "ui/BrulionJetBrainsMono-Bold.ttf"})
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf",
+                                 "ui/BrulionJetBrainsMono-Regular.ttf", "ui/BrulionJetBrainsMono-Bold.ttf"})
             f->addFontFile(dir + file);
         f->setFallbackFamilies({u"Brulion Inter"});
         return f;
@@ -144,8 +144,18 @@ struct Harness {
         view.update(app, [this](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.setLook(look, cx); });
         tw.settle();
     }
-    int first() { QCoreApplication::processEvents(); tw.settle(); return look.selectionFirst(); }
-    int last() { QCoreApplication::processEvents(); tw.settle(); return look.selectionLast(); }
+    int first()
+    {
+        QCoreApplication::processEvents();
+        tw.settle();
+        return look.selectionFirst();
+    }
+    int last()
+    {
+        QCoreApplication::processEvents();
+        tw.settle();
+        return look.selectionLast();
+    }
     const CodeLinesView &lines() { return view.read(app); }
     at::Window &window() { return *app.windows().front(); }
     // A drawn line's part (row from 0).
@@ -157,7 +167,8 @@ struct Harness {
     at::Pixel pixel(at::Point p) { return tw.pixel(int(p.x), int(p.y)); }
     bool near(at::Color c, at::Pixel p, int d = 10)
     {
-        return std::abs(int(c.r * 255) - p.r) <= d && std::abs(int(c.g * 255) - p.g) <= d && std::abs(int(c.b * 255) - p.b) <= d;
+        return std::abs(int(c.r * 255) - p.r) <= d && std::abs(int(c.g * 255) - p.g) <= d
+               && std::abs(int(c.b * 255) - p.b) <= d;
     }
     // A pixel close to `rgb` inside `r`.
     bool inkIn(at::Rect r, int red, int green, int blue)
@@ -445,7 +456,8 @@ void TestAtramentCodeFile::scrollingAfterAShownLine()
     QCOMPARE(h.lines().currentRow(), 0);
     h.view.update(h.app, [](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.revealRow(30, cx); });
     h.tw.settle();
-    h.view.update(h.app, [](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.showRow(200, cx); }); // (one past the last)
+    h.view.update(h.app,
+                  [](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.showRow(200, cx); }); // (one past the last)
     h.tw.settle();
     QCOMPARE(h.lines().currentRow(), 0);
     h.view.update(h.app, [](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.revealRow(30, cx); });
@@ -503,7 +515,11 @@ void TestAtramentCodeFile::sidewaysBarFollowsAndDrives()
     QString quads;
     for (const at::Primitive &p : h.tw.lastScene()->primitives())
         if (const auto *q = std::get_if<at::Quad>(&p); q && q->bounds.top() > 270)
-            quads += u"[%1,%2 %3x%4 a%5] "_s.arg(q->bounds.left()).arg(q->bounds.top()).arg(q->bounds.width()).arg(q->bounds.height()).arg(q->background.color.a);
+            quads += u"[%1,%2 %3x%4 a%5] "_s.arg(q->bounds.left())
+                             .arg(q->bounds.top())
+                             .arg(q->bounds.width())
+                             .arg(q->bounds.height())
+                             .arg(q->background.color.a);
     QVERIFY2(bar, qPrintable(quads));
     QVERIFY2(bar->right() > 280, qPrintable(QString::number(bar->right())));
     // The thumb dragged left: the lines follow.

@@ -143,8 +143,9 @@ public:
         bool matched = false;
         friend bool operator==(const LineSegment &, const LineSegment &) = default;
     };
-    static QList<LineSegment> lineSegments(QStringView line, const QList<CodeSpan> &spans, const QHash<int, QString> &colours,
-                                           int tabWidth, const QList<std::pair<int, int>> &matches = {},
+    static QList<LineSegment> lineSegments(QStringView line, const QList<CodeSpan> &spans,
+                                           const QHash<int, QString> &colours, int tabWidth,
+                                           const QList<std::pair<int, int>> &matches = {},
                                            const QString &matchColour = {});
     /// The StyledText of `line` with `spans` in `colours` (pure; tabs to `tabWidth` spaces), the
     /// `matches` ({from, length}) bold in `matchColour` ("" bold only): lineSegments() written out.

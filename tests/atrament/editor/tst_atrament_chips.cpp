@@ -268,7 +268,9 @@ void TestAtramentChips::chipInAnEditedCell()
     };
     QList<Asked> asked;
     h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
-        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) { asked.append({row, r, c, href, false}); };
+        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) {
+            asked.append({row, r, c, href, false});
+        };
         v.onCellLinkMenu = [&asked](int row, int r, int c, const QString &href, at::Point) {
             asked.append({row, r, c, href, true});
         };
@@ -285,12 +287,12 @@ void TestAtramentChips::chipInAnEditedCell()
     QVERIFY(!h.view().cellChipBounds(1));
     QVERIFY(!h.view().cellChipBounds(-1));
     // A caret put inside goes to its end; a selection's moving end over the whole chip, either way.
-    h.view().cellInput()->update(h.app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(3, 3, c); });
+    h.view().cellInput()->update(h.app,
+                                 [](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(3, 3, c); });
     h.tw.settle();
     QCOMPARE(h.cell().selection().focus, int(Token.size()));
-    h.view().cellInput()->update(h.app, [](at::TextInput &t, at::Context<at::TextInput> &c) {
-        t.setSelection(int(Token.size()), 3, c);
-    });
+    h.view().cellInput()->update(
+            h.app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(int(Token.size()), 3, c); });
     h.tw.settle();
     QCOMPARE(h.cell().selection().anchor, int(Token.size()));
     QCOMPARE(h.cell().selection().focus, 0);
@@ -302,7 +304,9 @@ void TestAtramentChips::chipInAnEditedCell()
     h.tw.simulateClick(Harness::chipBoxIn(h.cell(), 0).center());
     QCOMPARE(h.view().editedCell().row, 0);
     h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
-        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) { asked.append({row, r, c, href, false}); };
+        v.onCellLink = [&asked](int row, int r, int c, const QString &href, at::Point) {
+            asked.append({row, r, c, href, false});
+        };
     });
     // A click: the token's dialog, as the rendered cell's chip opens it; the cell left.
     const at::Point middle = box.center();

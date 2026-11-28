@@ -320,8 +320,11 @@ private Q_SLOTS:
         QCOMPARE(CodeFileDocument::lineSegments(u"ab\tc\x01\tź", {}, colours, 4),
                  (QList<Segment>{{u"ab  c  ź"_s, QString(), false}}));
         // Matches: in the match colour, across a span's edge.
-        QCOMPARE(CodeFileDocument::lineSegments(u"a \"żółw\"", {{2, 6, CodeToken::String}}, colours, 4, {{0, 4}}, u"#ff0000"_s),
-                 (QList<Segment>{{u"a "_s, u"#ff0000"_s, true}, {u"\"ż"_s, u"#ff0000"_s, true}, {u"ółw\""_s, u"#123456"_s, false}}));
+        QCOMPARE(CodeFileDocument::lineSegments(u"a \"żółw\"", {{2, 6, CodeToken::String}}, colours, 4, {{0, 4}},
+                                                u"#ff0000"_s),
+                 (QList<Segment>{{u"a "_s, u"#ff0000"_s, true},
+                                 {u"\"ż"_s, u"#ff0000"_s, true},
+                                 {u"ółw\""_s, u"#123456"_s, false}}));
         // A long line: cut, then "…".
         const QString longLine(CodeFileDocument::MaxLineLength + 10, u'x');
         const QList<Segment> cut = CodeFileDocument::lineSegments(longLine, {}, colours, 4);

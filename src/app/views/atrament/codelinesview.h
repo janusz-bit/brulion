@@ -40,17 +40,17 @@ namespace brulion::views::atr {
 
 // CodeFileView.qml's look (Theme).
 struct CodeLinesLook {
-    atrament::Color background = atrament::rgb(0xffffff); // Theme.bg
-    atrament::Color text = atrament::rgb(0x1f2328);       // Theme.fg: the text, a marked or selected line's number
-    atrament::Color faint = atrament::rgb(0x8c959f);      // Theme.fgFaint: the other numbers
-    atrament::Color gutter = atrament::rgb(0xf0f2f4);     // Theme.bgSunken
+    atrament::Color background = atrament::rgb(0xffffff);   // Theme.bg
+    atrament::Color text = atrament::rgb(0x1f2328);         // Theme.fg: the text, a marked or selected line's number
+    atrament::Color faint = atrament::rgb(0x8c959f);        // Theme.fgFaint: the other numbers
+    atrament::Color gutter = atrament::rgb(0xf0f2f4);       // Theme.bgSunken
     atrament::Color selection = atrament::rgba(0x3b5bdb33); // Theme.selection
-    atrament::Color mark = atrament::rgba(0xf2b33d40);    // Theme.mark
-    float textSize = 13;   // Theme.textSm
-    float lineHeight = 18; // ceil(the mono font's height × 1.35)
-    float charWidth = 8;   // the mono font's "0"
-    float padding = 8;     // Theme.space2
-    float barHeight = 10;  // the sideways bar under the lines
+    atrament::Color mark = atrament::rgba(0xf2b33d40);      // Theme.mark
+    float textSize = 13;                                    // Theme.textSm
+    float lineHeight = 18;                                  // ceil(the mono font's height × 1.35)
+    float charWidth = 8;                                    // the mono font's "0"
+    float padding = 8;                                      // Theme.space2
+    float barHeight = 10;                                   // the sideways bar under the lines
     std::u16string uiFamily;
     std::u16string monoFamily; // Theme.fontMono
     // CodeFileView's state: the selected lines (from 1, either way round; 0: none), the marked one.

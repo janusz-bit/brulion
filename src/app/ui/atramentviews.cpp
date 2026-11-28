@@ -14,13 +14,13 @@
 #include "codefiledocument.h"
 #include "codelinesview.h"
 #include "dateshelper.h"
-#include "monthview.h"
-#include "weekview.h"
 #include "daypanelview.h"
+#include "monthview.h"
 #include "searchmodel.h"
 #include "searchview.h"
 #include "tasklistmodel.h"
 #include "tasksview.h"
+#include "weekview.h"
 
 #include <QQmlEngine>
 #endif

@@ -2525,8 +2525,14 @@ bool AtramentTableItem::filterFocused(int) const { return false; }
 QString AtramentTableItem::filterStatusText() const { return {}; }
 qreal AtramentTableItem::cellCenterX(int, int) const { return -1; }
 qreal AtramentTableItem::cellCenterY(int, int) const { return -1; }
-qreal AtramentTableItem::chipCenterX(int) const { return -1; }
-qreal AtramentTableItem::chipCenterY(int) const { return -1; }
+qreal AtramentTableItem::chipCenterX(int) const
+{
+    return -1;
+}
+qreal AtramentTableItem::chipCenterY(int) const
+{
+    return -1;
+}
 bool AtramentTableItem::hasSelection() const { return false; }
 bool AtramentTableItem::inSelection(int, int) const { return false; }
 QList<int> AtramentTableItem::selectedRows() const { return {}; }

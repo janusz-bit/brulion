@@ -682,7 +682,8 @@ void PageView::makeCellInput(at::Context<PageView> &cx)
     options.selectionColor = m_editSelection;
     m_cellInput = cx.newEntity<at::TextInput>(std::move(options));
     m_cellSubscriptions.push_back(cx.subscribe<at::TextInput::Changed>(
-            *m_cellInput, [](PageView &v, const at::TextInput::Changed &, at::Context<PageView> &c) { v.cellInputChanged(c); }));
+            *m_cellInput,
+            [](PageView &v, const at::TextInput::Changed &, at::Context<PageView> &c) { v.cellInputChanged(c); }));
     // (A caret put inside a reminder chip goes to its end.)
     m_cellSubscriptions.push_back(cx.subscribe<at::TextInput::SelectionChanged>(
             *m_cellInput, [](PageView &v, const at::TextInput::SelectionChanged &, at::Context<PageView> &c) {
@@ -787,7 +788,8 @@ void PageView::applyCellStyler(at::Context<PageView> &cx)
         };
     else if (!m_cellFormula)
         styler = m_styles ? m_styles->styler(MarkdownMode::Inline) : m_editStyler;
-    m_cellInput->update(cx.app(), [&styler](at::TextInput &t, at::Context<at::TextInput> &c) { t.setStyler(styler, c); });
+    m_cellInput->update(cx.app(),
+                        [&styler](at::TextInput &t, at::Context<at::TextInput> &c) { t.setStyler(styler, c); });
 }
 
 void PageView::stopEditingCell(at::Context<PageView> &cx)

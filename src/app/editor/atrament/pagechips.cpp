@@ -135,12 +135,14 @@ void PageView::appendEditChips(ChipField field, const std::vector<LineChip> &chi
         object.onClick = [app, self, field, from, to](const at::ClickEvent &click, at::Rect, at::Window &) {
             const bool menu = click.up.button == at::MouseButton::Right;
             const at::Point where = click.up.position;
-            app->updateEntity<PageView>(
-                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(field, from, to, menu, where, c); });
+            app->updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &c) {
+                v.chipActivated(field, from, to, menu, where, c);
+            });
         };
         object.onLongPress = [app, self, field, from, to](at::Point where, at::Rect, at::Window &) {
-            app->updateEntity<PageView>(
-                    self, [&](PageView &v, at::Context<PageView> &c) { v.chipActivated(field, from, to, true, where, c); });
+            app->updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &c) {
+                v.chipActivated(field, from, to, true, where, c);
+            });
         };
         spans.push_back(at::TextSpan{at::Range{from, to}, {}, std::move(object)});
     }
@@ -178,8 +180,10 @@ std::optional<at::Rect> PageView::cellChipBounds(int index) const
         return std::nullopt;
     const int from = m_cellChips.chips[std::size_t(index)].from;
     const auto boxes = layout->inlineBoxes();
-    const auto it = std::find_if(boxes.begin(), boxes.end(), [from](const at::PlacedInlineBox &b) { return b.start == from; });
-    return it != boxes.end() ? std::optional(it->bounds.translated(field.bounds().value_or(at::Rect{}).origin)) : std::nullopt;
+    const auto it =
+            std::find_if(boxes.begin(), boxes.end(), [from](const at::PlacedInlineBox &b) { return b.start == from; });
+    return it != boxes.end() ? std::optional(it->bounds.translated(field.bounds().value_or(at::Rect{}).origin))
+                             : std::nullopt;
 }
 
 void PageView::findChips(FieldChips &found, std::u16string_view text) const
@@ -204,7 +208,8 @@ bool PageView::snapCaretOutOfChips(ChipField field, at::Context<PageView> &cx)
     if (!chip)
         return false;
     const at::InputHandler::Selection to = snapped(input.selection(), *chip);
-    entity->update(cx.app(), [&to](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(to.anchor, to.focus, c); });
+    entity->update(cx.app(),
+                   [&to](at::TextInput &t, at::Context<at::TextInput> &c) { t.setSelection(to.anchor, to.focus, c); });
     return true;
 }
 
