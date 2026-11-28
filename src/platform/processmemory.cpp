@@ -32,7 +32,10 @@
 
 #if defined(__GLIBC__) && !defined(Q_OS_ANDROID) && !defined(BRULION_SANITIZED)
 #define BRULION_GLIBC_MALLOC 1
-// (The same builds: where it was tried. A sanitizer keeps its own view of the mappings.)
+#endif
+// The program's own pages: glibc's Linux and Android's bionic (both have dl_iterate_phdr and the
+// kernel's /proc/self/smaps). (A sanitizer keeps its own view of the mappings.)
+#if (defined(BRULION_GLIBC_MALLOC) || (defined(Q_OS_ANDROID) && !defined(BRULION_SANITIZED)))
 #define BRULION_PROGRAM_PAGES 1
 #endif
 
@@ -216,7 +219,8 @@ int sweepObject(struct dl_phdr_info *info, size_t, void *data)
     // render thread, at any moment — also between the look at the mappings and the call below.
     if (!program) {
         const char *base = std::strrchr(info->dlpi_name, '/') + 1;
-        for (const char *family : {"libGL", "libEGL", "libOpenGL", "libglapi", "libnvidia"}) {
+        // (Android: its GLES and Vulkan loaders and drivers likewise.)
+        for (const char *family : {"libGL", "libEGL", "libOpenGL", "libglapi", "libnvidia", "libvulkan"}) {
             if (std::strncmp(base, family, std::strlen(family)) == 0)
                 return 0;
         }
