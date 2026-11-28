@@ -16,7 +16,8 @@ done in the repository simply disappears from the list.
   the phone through `acp serve --projects`): the terminal from the phone, projects of two computers with the same
   id; T3 Code's in-app browser for `previewUrl` (the
   system's opens it),
-  multi-repository projects and custom worktree layouts; in the file
+  multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
+  yet: docs/CODE.md "Not done"); in the file
   viewer (docs/CODE-FILES.md): rendered PDF files, the index following the disk on Windows (Linux and macOS watch the folders).
 
 * **AI: what is still missing** — extensions can ask a model (`b.ai` with tools and pictures,

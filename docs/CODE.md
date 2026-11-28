@@ -622,7 +622,9 @@ thread's files opening the viewer at their line (`CodeView.openFileInViewer(path
   the commit message and pull request written by AI there; a waiting message of a turn the
   computer's app runs taken back there; projects of two computers with the same id
   (the first computer's is listed).
-* Multi-repository projects and custom worktree layouts (t3.json's ignoreRepositories, worktreeLayout).
+* Multi-repository projects and custom worktree layouts: T3 Code 0.1.10 (its t3.json schema:
+  `$schema`, `iconPath`, `defaultThreadEnvMode`, `worktreeSubmodules`, `scripts`; nothing in its
+  settings either) has no such fields to follow — left until it has.
 * Cloning: other hosts' repository lists (GitLab, Forgejo, Bitbucket — their addresses clone, their
   lists are not shown), T3 Code's "Clone into host folders" (`<host>/<owner>/<repo>`), a new project
   made from nothing (`git init` with a README, a GitHub repository published for it), copying a
