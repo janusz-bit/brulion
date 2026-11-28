@@ -3623,7 +3623,12 @@ frame's size. (The probe's `scroll_insns_M` reads 99 M for `main` and 620 M now 
 comparable here: it subtracts the idle rate of the half second before the scroll, in which `main`
 was still loading its pictures. `perf` on both: 587 M and 647 M GUI instructions during the
 scroll, 6 % of the latter in `NearView`'s looks — one `mapRectToScene` per frame of a page per
-window frame.)
+window frame.) Since 2026-11-28 a frame looks only at the items whose Flickable's content moved in
+the window (its rectangle there, computed once per Flickable a frame), with a full look at least
+every 500 ms of frames and whenever an item is added or shown or the window changes: frames that
+scroll nothing (a caret's blink, an animation beside a still page of photos) map no picture
+(`tst_near_view` `aStillListIsNotLookedAtEveryFrame`: five frames over forty frames, 200 looks
+before, none now). While the page scrolls every frame still looks at its pictures, once each.
 
 Also fixed, from reading the code for objects that outlive their owners: the encryption dialog of
 a page view and the task dependency dialog of an editor were made on the window's overlay and

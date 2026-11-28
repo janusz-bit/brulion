@@ -19,7 +19,11 @@
 // frame's polish, on the GUI thread; a frame is drawn whenever anything on screen moved), each by
 // its rectangle in the window — one walk up its parents, ~0.5 µs —, whatever scrolls it: a list in
 // a list, a split pane, a popup. Nothing runs while nothing is drawn, except one timer for the
-// hidden items' grace. An item not in a window yet is not near.
+// hidden items' grace. An item not in a window yet is not near. An item inside a Flickable (a
+// list, a page) is looked at by a frame only when that Flickable's content moved in the window
+// (scrolled, resized: its rectangle in the window), or a full look is due (every 500 ms of frames,
+// an item added or shown, the window resized or exposed): a caret's blink over a still page of
+// photos maps none of them.
 //
 // A row its list has not placed yet is not near either: an item view (ListView, GridView) that
 // creates a row in the background, over several frames, parents it to its content at once — at
@@ -88,6 +92,8 @@ public:
     static void checkAll();
     /// How many items became far since the process started (tests).
     static qint64 releases();
+    /// How many times an item was looked at (its place in the window computed): tests.
+    static qint64 looks();
     /// Called whenever an item becomes far (the memory keeper: what it held is let go).
     static void setReleased(std::function<void()> released);
 
@@ -104,6 +110,9 @@ private:
     /// (-1: none).
     qint64 look(const QRectF &view, bool shown, qint64 now, const Reach &reach, bool *near);
     void setNear(bool near);
+    /// The content of the nearest Flickable around the item (null: none): what moves it when it
+    /// scrolls, found once per window.
+    QQuickItem *scroller();
 
     QPointer<QQuickItem> m_item;
     QPointer<NearViewTracker> m_tracker;
@@ -112,6 +121,8 @@ private:
     bool m_placed = false; ///< every list row around the item was placed by its view (once true, it stays)
     qint64 m_hiddenSince = -1;
     qint64 m_waitsSince = -1; ///< for its row to be placed
+    QPointer<QQuickItem> m_scroller;
+    bool m_scrollerKnown = false;
 };
 
 } // namespace brulion::ui

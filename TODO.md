@@ -495,9 +495,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   texture (half of what a shown picture takes where textures are main memory too: phones,
   integrated graphics); canvas cards and extension pages hold their pictures as before (they are
   small or few); the journal's kept days hold theirs for 30 s after the view is left; `NearView`
-  looks at every picture frame of a window once per frame (one `mapRectToScene` each: 6 % of the
-  GUI thread's instructions while a page of forty photos scrolls) — for pages of hundreds of
-  pictures, look per scroller and only when it moved;
+  looks at every picture frame of a scrolling list once per frame (one `mapRectToScene` each: 6 %
+  of the GUI thread's instructions while a page of forty photos scrolls; frames that move nothing
+  look at none since 2026-11-28) — for pages of hundreds of pictures, only the frames within the
+  list's reach (rows in order: a binary search by their place);
 * **Memory: what is left** (docs/PERFORMANCE.md "Memory: only what is in use") — a real phone:
   PSS in use and in the background, the kept views and the away rules there, and whether a hidden
   window's graphics can be released on Android (`MemoryPolicy.setReleasesGraphics`, Linux only so

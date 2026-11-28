@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QHash>
 #include <QList>
 #include <QLoggingCategory>
 #include <QQuickItem>
@@ -22,6 +23,7 @@ Q_LOGGING_CATEGORY(lcNearView, "brulion.nearview", QtWarningMsg)
 
 NearView::Reach g_reach;
 qint64 g_releases = 0;
+qint64 g_looks = 0;
 
 std::function<void()> &releasedHook()
 {
@@ -92,7 +94,7 @@ public:
         m_views.append(view);
         if (m_views.size() == 1) {
             // After the frame's polish, before its sync: the rows are where this frame shows them.
-            m_frame = connect(m_window, &QQuickWindow::afterAnimating, this, &NearViewTracker::check);
+            m_frame = connect(m_window, &QQuickWindow::afterAnimating, this, [this] { check(false); });
             m_window->installEventFilter(this);
         }
         schedule();
@@ -121,12 +123,14 @@ public:
                 this,
                 [this] {
                     m_scheduled = false;
-                    check();
+                    check(true);
                 },
                 Qt::QueuedConnection);
     }
 
-    void check()
+    /// `everything`: every item looked at; else (a frame) only those whose Flickable's content
+    /// moved, unless a full look is due (nearview.h).
+    void check(bool everything)
     {
         if (m_views.isEmpty() || m_checking)
             return;
@@ -135,6 +139,20 @@ public:
         const bool shown = m_window->isVisible() && m_window->isExposed();
         const QRectF view(0, 0, m_window->width(), m_window->height());
         const qint64 now = nowMs();
+        if (now - m_lastFull >= FullLookMs || view != m_lastView)
+            everything = true;
+        if (everything) {
+            m_lastFull = now;
+            m_lastView = view;
+        }
+        // Where each Flickable's content is in the window now (once a check each).
+        QHash<QQuickItem *, QRectF> places;
+        const auto placeOf = [&places](QQuickItem *content) {
+            auto it = places.find(content);
+            if (it == places.end())
+                it = places.insert(content, content->mapRectToScene(QRectF(QPointF(), content->size())));
+            return *it;
+        };
         qint64 grace = -1;
         // The verdicts first, then their signals: a handler may add or remove items here.
         struct Change {
@@ -143,6 +161,15 @@ public:
         };
         QVarLengthArray<Change, 16> changes;
         for (NearView *v : std::as_const(m_views)) {
+            QQuickItem *content = v->scroller();
+            if (content) {
+                const QRectF place = placeOf(content);
+                const auto last = m_places.constFind(content);
+                // (Only an item settled where it is: shown, placed, not in its grace.)
+                if (!everything && shown && last != m_places.cend() && *last == place && v->m_placed
+                    && v->m_hiddenSince < 0 && v->m_item && v->m_item->isVisible())
+                    continue;
+            }
             bool near = v->m_near;
             const qint64 left = v->look(view, shown, now, reach, &near);
             if (left >= 0 && (grace < 0 || left < grace))
@@ -155,6 +182,7 @@ public:
             m_grace.stop();
         else if (!m_grace.isActive() || m_grace.remainingTime() > grace + 1)
             m_grace.start(int(std::min<qint64>(grace + 1, 3600000)));
+        m_places = std::move(places);
         for (const Change &change : std::as_const(changes)) {
             if (change.view)
                 change.view->setNear(change.near);
@@ -181,7 +209,7 @@ private:
     {
         m_grace.setSingleShot(true);
         m_grace.setTimerType(Qt::CoarseTimer);
-        connect(&m_grace, &QTimer::timeout, this, &NearViewTracker::check);
+        connect(&m_grace, &QTimer::timeout, this, [this] { check(true); });
     }
 
     QQuickWindow *m_window = nullptr;
@@ -190,6 +218,13 @@ private:
     QTimer m_grace;
     bool m_scheduled = false;
     bool m_checking = false;
+    /// Frames look at every item at least this often (a row that grew above a picture moves it
+    /// without its list moving).
+    static constexpr qint64 FullLookMs = 500;
+    qint64 m_lastFull = -FullLookMs;
+    QRectF m_lastView;
+    /// Where each Flickable's content was at the last check.
+    QHash<QQuickItem *, QRectF> m_places;
 };
 
 NearView::Reach NearView::reach()
@@ -262,7 +297,7 @@ void NearView::checkAll()
     const QWindowList windows = QGuiApplication::allWindows();
     for (QWindow *window : windows) {
         if (NearViewTracker *tracker = NearViewTracker::existing(qobject_cast<QQuickWindow *>(window)))
-            tracker->check();
+            tracker->check(true);
     }
 }
 
@@ -271,13 +306,33 @@ qint64 NearView::releases()
     return g_releases;
 }
 
+qint64 NearView::looks()
+{
+    return g_looks;
+}
+
 void NearView::setReleased(std::function<void()> released)
 {
     releasedHook() = std::move(released);
 }
 
+QQuickItem *NearView::scroller()
+{
+    if (!m_scrollerKnown && m_item) {
+        m_scrollerKnown = true;
+        for (QQuickItem *p = m_item->parentItem(); p; p = p->parentItem()) {
+            if (p->inherits("QQuickFlickable")) {
+                m_scroller = p->property("contentItem").value<QQuickItem *>();
+                break;
+            }
+        }
+    }
+    return m_scroller;
+}
+
 void NearView::attach(QQuickWindow *window)
 {
+    m_scrollerKnown = false; // (another window: maybe another place)
     NearViewTracker *tracker = m_enabled && window ? NearViewTracker::forWindow(window) : nullptr;
     if (tracker == m_tracker) {
         if (tracker)
@@ -337,6 +392,7 @@ qint64 NearView::look(const QRectF &view, bool shown, qint64 now, const Reach &r
     const qreal dy = k * std::max(view.height(), reach.minScreen);
     const qreal dx = k * std::max(view.width(), reach.minScreen);
     // (An item without a size yet still has a place.)
+    ++g_looks;
     const QRectF rect =
             item->mapRectToScene(QRectF(0, 0, std::max<qreal>(1, item->width()), std::max<qreal>(1, item->height())));
     *near = rect.bottom() >= -dy && rect.top() <= view.height() + dy && rect.right() >= -dx

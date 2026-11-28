@@ -473,6 +473,59 @@ private Q_SLOTS:
     /// A list creates the rows beyond its view in the background, a piece per frame; until it
     /// places a row, the row sits at the list's top left — where a look takes it for one in view.
     /// (The pictures of a whole page were each decoded once for nothing that way.)
+    /// Inside a list, a frame looks only when the list moved (scrolled, resized, or a while
+    /// passed): a caret's blink or an animation elsewhere draws frames over a still page of photos,
+    /// and each look maps every picture's frame (docs/PERFORMANCE.md "Pictures and memory").
+    void aStillListIsNotLookedAtEveryFrame()
+    {
+        qmlRegisterUncreatableType<NearView>("NearViewTest", 1, 0, "NearView", u"attached"_s);
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import NearViewTest
+Flickable {
+    width: 400; height: 600; contentHeight: 40 * 300
+    Repeater {
+        model: 40
+        Rectangle {
+            required property int index
+            y: index * 300; width: 300; height: 200
+            objectName: "frame" + index
+            readonly property bool near: NearView.near
+        }
+    }
+    Rectangle { objectName: "blink"; width: 2; height: 20; x: 390 }
+}
+)", QUrl(u"file:///still.qml"_s));
+        std::unique_ptr<QQuickItem> flick(qobject_cast<QQuickItem *>(component.create()));
+        QVERIFY2(flick, qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(400, 600);
+        flick->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem *first = itemNamed(flick.get(), u"frame0"_s);
+        QQuickItem *last = itemNamed(flick.get(), u"frame39"_s);
+        QVERIFY(first && last);
+        QVERIFY(QTest::qWaitFor([&] { return first->property("near").toBool(); }, 10000 * Slowdown));
+        // Frames over the still list (a caret blinking): no picture looked at.
+        QQuickItem *blink = itemNamed(flick.get(), u"blink"_s);
+        QVERIFY(blink);
+        QTest::qWait(100); // (the frames of the first look done)
+        const qint64 before = NearView::looks();
+        for (int i = 0; i < 5; ++i) {
+            blink->setVisible(!blink->isVisible());
+            QTest::qWait(16);
+        }
+        QCOMPARE(NearView::looks(), before);
+        // Scrolled: looked at, the verdicts follow.
+        flick->setProperty("contentY", 39 * 300 - 100);
+        QVERIFY(QTest::qWaitFor([&] { return last->property("near").toBool(); }, 10000 * Slowdown));
+        QVERIFY(QTest::qWaitFor([&] { return !first->property("near").toBool(); }, 10000 * Slowdown));
+        QVERIFY(NearView::looks() > before);
+    }
+
     void rowsStillBeingCreated()
     {
         // The pieces by hand: one per call, a look after each, as a frame between two of them.
