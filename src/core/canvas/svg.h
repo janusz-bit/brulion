@@ -34,6 +34,12 @@ QString toSvg(const Canvas &c, const SvgOptions &options = {});
 /// The picture's size in pixels toSvg() writes (its width and height attributes).
 QSizeF svgSize(const Canvas &c, const SvgOptions &options = {});
 
+/// The outline of a card of `shape` (nodeStyle(): diamond, parallelogram, document,
+/// predefined-process — with its two inner lines —, database — with its lid) as an SVG path in the
+/// card's own units (0,0 its top-left, `size` its size): what the board draws for it. "" for a
+/// rectangle, a pill or a circle (the board's rounded rectangle draws those).
+QString outlinePath(const QString &shape, QSizeF size);
+
 /// The lines a card shows of Markdown text (inline marks taken off, list markers as "•", a
 /// heading's level in `headingLevels`), wrapped at `charsPerLine`, at most `maxLines`.
 QStringList plainLines(const QString &markdown, int charsPerLine, int maxLines, QList<int> *headingLevels = nullptr);

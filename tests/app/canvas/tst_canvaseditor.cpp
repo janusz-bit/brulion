@@ -85,6 +85,32 @@ class TestCanvasEditor : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void advancedCanvasShapes()
+    {
+        // The Advanced Canvas plugin's shape and border reach the board's cards (CanvasCard).
+        Board b(u"{\"nodes\":[\n{\"id\":\"a\",\"type\":\"text\",\"text\":\"Romb\",\"x\":0,\"y\":0,\"width\":200,\"height\":80,"
+                "\"styleAttributes\":{\"shape\":\"diamond\",\"border\":\"dashed\"}},\n"
+                "{\"id\":\"b\",\"type\":\"text\",\"text\":\"Zwykła\",\"x\":300,\"y\":0,\"width\":200,\"height\":80}\n],\"edges\":[]}"_s);
+        CanvasNodeModel *m = b.editor->nodes();
+        const int a = m->rowOf(u"a"_s);
+        QVERIFY(a >= 0);
+        const QHash<int, QByteArray> roles = m->roleNames();
+        QCOMPARE(m->data(m->index(a), roles.key("cardShape")).toString(), u"diamond"_s);
+        QCOMPARE(m->data(m->index(a), roles.key("cardBorder")).toString(), u"dashed"_s);
+        QCOMPARE(m->data(m->index(a), roles.key("cardOutline")).toString(), u"M100 0 L200 40 L100 80 L0 40 Z"_s);
+        QCOMPARE(m->data(m->index(m->rowOf(u"b"_s)), roles.key("cardShape")).toString(), QString());
+        // The file changed outside (another device): the card's style follows, its row told.
+        QSignalSpy changed(m, &QAbstractItemModel::dataChanged);
+        b.editor->load(u"{\"nodes\":[\n{\"id\":\"a\",\"type\":\"text\",\"text\":\"Romb\",\"x\":0,\"y\":0,\"width\":200,\"height\":80,"
+                       "\"styleAttributes\":{\"shape\":\"pill\",\"border\":\"dotted\"}},\n"
+                       "{\"id\":\"b\",\"type\":\"text\",\"text\":\"Zwykła\",\"x\":300,\"y\":0,\"width\":200,\"height\":80}\n],\"edges\":[]}"_s
+                               .toUtf8());
+        QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardShape")).toString(), u"pill"_s);
+        QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardBorder")).toString(), u"dotted"_s);
+        QCOMPARE(m->data(m->index(m->rowOf(u"a"_s)), roles.key("cardOutline")).toString(), QString());
+        QVERIFY(!changed.isEmpty());
+    }
+
     void loadAndWriteBack()
     {
         Board b(canvasfixtures::obsidian());

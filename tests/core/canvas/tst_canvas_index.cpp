@@ -268,6 +268,29 @@ private Q_SLOTS:
         QCOMPARE(writeCanvas(c), text);
     }
 
+    void outlinePaths_data()
+    {
+        QTest::addColumn<QString>("shape");
+        QTest::addColumn<QString>("path");
+        // A 200 × 80 card in its own units: what the board strokes and fills (PathSvg).
+        QTest::newRow("diamond") << u"diamond"_s << u"M100 0 L200 40 L100 80 L0 40 Z"_s;
+        QTest::newRow("parallelogram") << u"parallelogram"_s << u"M40 0 L200 0 L160 80 L0 80 Z"_s;
+        QTest::newRow("document") << u"document"_s << u"M0 0 H200 V66.67 Q150 53.33 100 66.67 T0 66.67 Z"_s;
+        QTest::newRow("predefined process") << u"predefined-process"_s
+                                            << u"M0 0 H200 V80 H0 Z M20 0 V80 M180 0 V80"_s;
+        QTest::newRow("database") << u"database"_s << u"M0 0 H200 V80 H0 Z M0 0 A100 12 0 1 0 200 0 A100 12 0 1 0 0 0"_s;
+        QTest::newRow("a rectangle") << QString() << QString();
+        QTest::newRow("a pill (the board rounds it)") << u"pill"_s << QString();
+    }
+    void outlinePaths()
+    {
+        QFETCH(QString, shape);
+        QFETCH(QString, path);
+        QCOMPARE(outlinePath(shape, QSizeF(200, 80)), path);
+        // A parallelogram's slant is a quarter of the width, at most half the height.
+        QCOMPARE(outlinePath(u"parallelogram"_s, QSizeF(200, 120)), u"M50 0 L200 0 L150 120 L0 120 Z"_s);
+    }
+
     void plainCardLines()
     {
         QList<int> levels;

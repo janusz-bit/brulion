@@ -1,6 +1,7 @@
 #include "canvasmodels.h"
 
 #include "canvas/geometry.h"
+#include "canvas/svg.h"
 #include "markdown/blockclipboard.h"
 
 #include <QPointF>
@@ -89,8 +90,9 @@ QVariant CanvasNodeModel::data(const QModelIndex &index, int role) const
     case LabelRole: return n.label;
     case BackgroundRole: return n.background;
     case BackgroundStyleRole: return n.backgroundStyle;
-    case ShapeRole: return canvas::nodeStyle(n).shape;
-    case BorderRole: return canvas::nodeStyle(n).border;
+    case ShapeRole: return r.shape;
+    case BorderRole: return r.border;
+    case OutlineRole: return r.outline;
     case SelectedRole: return r.selected;
     case FileKindRole: return r.fileKind;
     case FilePathRole: return r.filePath;
@@ -119,6 +121,7 @@ QHash<int, QByteArray> CanvasNodeModel::roleNames() const
             {BackgroundStyleRole, "backgroundStyle"},
             {ShapeRole, "cardShape"},
             {BorderRole, "cardBorder"},
+            {OutlineRole, "cardOutline"},
             {SelectedRole, "selected"},
             {FileKindRole, "fileKind"},
             {FilePathRole, "filePath"},
@@ -148,6 +151,10 @@ void CanvasNodeModel::sync(const canvas::Canvas &c, const QRectF &area, const QS
             continue;
         Row row;
         row.node = n;
+        const canvas::NodeStyle style = canvas::nodeStyle(n); // (before the origin goes)
+        row.shape = style.shape;
+        row.border = style.border;
+        row.outline = canvas::outlinePath(style.shape, canvas::nodeRect(n).size());
         row.node.origin.reset(); // (the model needs the fields only)
         row.selected = selected.contains(n.id);
         row.order = int(i);

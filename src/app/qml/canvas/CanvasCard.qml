@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Shapes
 import Brulion
 
 // CanvasCard — one node of a canvas (CanvasView; docs/UI.md "Canvas view"), placed in canvas units
@@ -29,11 +30,17 @@ Item {
     required property string cardLabel
     required property string background
     required property string backgroundStyle
-    /// The Advanced Canvas plugin's shape and border (core canvas::nodeStyle(): "" none). The board
-    /// rounds a pill and a circle and hides an invisible border; the other shapes and dashed or
-    /// dotted borders are drawn by the canvas's picture (canvas::toSvg) only.
+    /// The Advanced Canvas plugin's shape and border (core canvas::nodeStyle(): "" none): a pill
+    /// and a circle are rounded frames; the other shapes are their outline (cardOutline, core
+    /// canvas::outlinePath, in the card's units) filled and stroked by a Shape under the frame, as
+    /// are dashed and dotted borders; an invisible border is none.
     required property string cardShape
     required property string cardBorder
+    required property string cardOutline
+    readonly property bool shaped: cardOutline !== ""
+    readonly property bool dashedBorder: cardBorder === "dashed" || cardBorder === "dotted"
+    readonly property real strokeWidth: (selected ? 2.5 : tint !== "" ? 2 : 1) * px
+    readonly property color strokeColor: selected ? Theme.accent : cardBorder === "invisible" ? "transparent" : frameColor
     required property bool selected
     required property string fileKind
     required property string filePath
@@ -144,13 +151,40 @@ Item {
         border.width: 2 * card.px
         border.color: Theme.accent.alpha(0.35)
     }
+    // A shaped card's outline, or a dashed or dotted border (the frame above is clear then).
+    Shape {
+        visible: !card.isGroup && (card.shaped || card.dashedBorder)
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: card.shaped ? Theme.bgElevated : "transparent"
+            strokeColor: card.shaped ? card.strokeColor : "transparent"
+            strokeWidth: card.strokeWidth
+            strokeStyle: card.dashedBorder ? ShapePath.DashLine : ShapePath.SolidLine
+            dashPattern: card.cardBorder === "dotted" ? [1, 3] : [4, 3]
+            PathSvg { path: card.cardOutline }
+        }
+        ShapePath {
+            fillColor: "transparent"
+            strokeColor: card.shaped ? "transparent" : card.strokeColor
+            strokeWidth: card.strokeWidth
+            strokeStyle: ShapePath.DashLine
+            dashPattern: card.cardBorder === "dotted" ? [1, 3] : [4, 3]
+            PathRectangle {
+                width: card.width
+                height: card.height
+                radius: card.cardShape === "pill" || card.cardShape === "circle" ? Math.min(card.width, card.height) / 2
+                                                                               : Theme.radiusLg
+            }
+        }
+    }
     Rectangle {
         id: frame
         visible: !card.isGroup
         anchors.fill: parent
         radius: card.cardShape === "pill" || card.cardShape === "circle" ? Math.min(width, height) / 2 : Theme.radiusLg
-        color: Theme.bgElevated
-        border.width: card.selected ? 2.5 * card.px : card.cardBorder === "invisible" ? 0 : (card.tint !== "" ? 2 : 1) * card.px
+        color: card.shaped ? "transparent" : Theme.bgElevated
+        border.width: card.shaped || card.dashedBorder || card.cardBorder === "invisible" && !card.selected ? 0 : card.strokeWidth
         border.color: card.selected ? Theme.accent : card.frameColor
         clip: true
 
@@ -158,7 +192,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: frame.radius
-            visible: card.tint !== ""
+            visible: card.tint !== "" && !card.shaped
             color: card.tintColor.alpha(Theme.dark ? 0.14 : 0.08)
         }
 

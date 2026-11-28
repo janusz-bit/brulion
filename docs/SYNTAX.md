@@ -718,8 +718,8 @@ as a plain card with its text. The Advanced Canvas plugin's `styleAttributes` of
 written and read for drawing it (`canvas::nodeStyle`): `shape` (`pill`, `circle`, `diamond`,
 `parallelogram`, `predefined-process`, `document`, `database`), `border` (`dashed`, `dotted`,
 `invisible`) and `textAlign` (`center`, `right`) — the canvas's picture (exports, an embed's
-preview) draws them all; the board rounds a pill and a circle and hides an invisible border, the
-other shapes and dashed or dotted borders are rectangles there. A node lies in a group when its rectangle lies inside the group's:
+preview) draws them all; the board draws them too (`canvas::outlinePath`, a Shape under the card)
+— its text still starts at the card's top-left, not centred in a shape as the plugin's. A node lies in a group when its rectangle lies inside the group's:
 moving a group moves them.
 
 **Edges:** `id`, `fromNode`, `toNode`, optional `fromSide` / `toSide` (`top`, `right`, `bottom`,

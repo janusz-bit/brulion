@@ -242,6 +242,46 @@ QString aligned(const QString &inner, const QString &align, const QRectF &r)
            + u" 0)\">\n"_s + inner + u"</g>\n"_s;
 }
 
+namespace {
+
+QString pathOfPoints(const QList<QPointF> &points)
+{
+    QString d;
+    for (const QPointF &pt : points)
+        d += (d.isEmpty() ? u"M"_s : u" L"_s) + num(pt.x()) + u' ' + num(pt.y());
+    return d + u" Z"_s;
+}
+
+} // namespace
+
+QString outlinePath(const QString &shape, QSizeF size)
+{
+    const QRectF r(QPointF(0, 0), size);
+    const QString box = u"M0 0 H"_s + num(r.width()) + u" V"_s + num(r.height()) + u" H0 Z"_s;
+    if (shape == u"diamond")
+        return pathOfPoints({{r.center().x(), 0}, {r.right(), r.center().y()}, {r.center().x(), r.bottom()},
+                             {0, r.center().y()}});
+    if (shape == u"parallelogram") {
+        const double skew = std::min(r.width() / 4, r.height() / 2);
+        return pathOfPoints({{skew, 0}, {r.right(), 0}, {r.right() - skew, r.bottom()}, {0, r.bottom()}});
+    }
+    if (shape == u"document") {
+        const QString d = documentOf(r, QString());
+        return d.section(u'"', 1, 1);
+    }
+    if (shape == u"predefined-process") {
+        const double inset = std::min(r.width() / 10, 20.0);
+        return box + u" M"_s + num(inset) + u" 0 V"_s + num(r.height()) + u" M"_s + num(r.width() - inset) + u" 0 V"_s
+               + num(r.height());
+    }
+    if (shape == u"database") {
+        const QString rx = num(r.width() / 2), ry = num(std::min(r.height() / 6, 12.0));
+        return box + u" M0 0 A"_s + rx + u' ' + ry + u" 0 1 0 "_s + num(r.width()) + u" 0 A"_s + rx + u' ' + ry
+               + u" 0 1 0 0 0"_s;
+    }
+    return {};
+}
+
 QSizeF svgSize(const Canvas &c, const SvgOptions &options)
 {
     QRectF b = bounds(c);

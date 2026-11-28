@@ -46,6 +46,7 @@ public:
         BackgroundStyleRole,
         ShapeRole,  ///< nodeStyle().shape (Advanced Canvas)
         BorderRole, ///< nodeStyle().border
+        OutlineRole, ///< canvas::outlinePath() of its shape and size ("" a rectangle)
         SelectedRole,
         FileKindRole,
         FilePathRole,
@@ -79,10 +80,15 @@ private:
         QString filePath;
         QString title;
         int order = 0;
+        // The Advanced Canvas style (read from the node's origin, which the row does not keep).
+        QString shape;
+        QString border;
+        QString outline;
         bool sameAs(const Row &o) const
         {
             return node.sameAs(o.node) && selected == o.selected && fileKind == o.fileKind && filePath == o.filePath
-                   && title == o.title && order == o.order;
+                   && title == o.title && order == o.order && shape == o.shape && border == o.border
+                   && outline == o.outline;
         }
     };
     QList<Row> m_rows;

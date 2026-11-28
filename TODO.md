@@ -259,8 +259,8 @@ done in the repository simply disappears from the list.
   computer, a tablet and in the browser build — and touch UIs have no range selection, only the
   cell toolbar's "Next cell".
 * **Obsidian compatibility: what remains** — canvases keep the Advanced Canvas plugin's portals
-  in the file but draw plain cards, and its shapes other than a pill or a circle and its dashed or
-  dotted borders are rectangles on the board (the canvas's picture, `canvas::toSvg`, draws them); Dataview's `dataviewjs` blocks and inline
+  in the file but draw plain cards, and a shaped card's text starts at its top-left (the plugin
+  centres it in the shape); Dataview's `dataviewjs` blocks and inline
   `$= …` queries stay code (JavaScript: no script engine for notes; docs/SYNTAX.md §10 "Dataview
   queries"); a Dataview `CALENDAR` was tested with the mouse and the offscreen self-test, not yet
   with a finger on a real phone.
