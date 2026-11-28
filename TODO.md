@@ -512,7 +512,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   still loaded by Atrament's picture cache, a drawing's backdrop and render, and Paper's import
   (they guess the format or ask `supportedImageFormats()`: picturesize.h `canReadImageFormat`
   instead, docs/PERFORMANCE.md "One image plugin for a picture"); poppler and
-  what it brings are linked, not loaded with the first PDF; Qt Wayland keeps a picture of the whole window for its own title bar
+  what it brings are linked, not loaded with the first PDF (measured 2026-11-28 on the desktop's
+  Release build after a start of the sample notebook: poppler, poppler-qt6, NSS, NSPR, curl,
+  OpenJPEG, lcms2 and libtiff map 1.2 MB, 0.6 MB of it private — a plugin loaded with the first
+  PDF needs its own place in the Nix package, the AppImage and the tests' builds); Qt Wayland keeps a picture of the whole window for its own title bar
   where the compositor draws none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer
   allocator arenas on the Raspberry Pi (the desktop, 2026-11-28: −10 to −21 MB, +5.6 % CPU while
   indexing, no later `ready`; docs/PERFORMANCE.md "Measured on the desktop") — then
