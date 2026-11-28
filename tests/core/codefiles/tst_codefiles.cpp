@@ -564,6 +564,12 @@ private Q_SLOTS:
         QCOMPARE(withHash(u"Użyj #opu teraz"_s, 9, QString()), u"Użyj teraz"_s); // (a model: nothing written)
         QCOMPARE(withHash(u"bez"_s, 3, u"#1"_s), QString());
         QCOMPARE(hashEnd(u"Zobacz #rab"_s, 11, u"#[Rabat]"_s), 16);
+        QCOMPARE(hashEnd(u"Użyj #opu teraz"_s, 9, QString()), 5);
+        QCOMPARE(hashEnd(u"bez"_s, 3, u"#1"_s), 3);
+        QCOMPARE(hashAt(u"#a"_s, -1).start, -1);
+        QCOMPARE(hashAt(u"#a"_s, 3).start, -1);
+        QCOMPARE(hashAt(u"#a"_s, 2).start, 0);
+        QCOMPARE(withHash(u"Zobacz #12"_s, 9, u"#123"_s), u"Zobacz #123 "_s); // (the caret inside the word)
         QCOMPARE(threadsNamed(u"Jak w #[Rabat dla klientów] i #[Koszyk], znowu #[Rabat dla klientów]; #12 [x]"_s),
                  (QStringList{u"Rabat dla klientów"_s, u"Koszyk"_s}));
         QCOMPARE(threadsNamed(u"#[]"_s), QStringList());
@@ -656,6 +662,10 @@ private Q_SLOTS:
         QCOMPARE(reviewLabel(reviewComment(u"README", 3, 3, u"x", u"")), u"README:3"_s);
         QCOMPARE(reviewLabel(reviewComment(u"a", 1, 1, u"x", QString(80, u'ż'))), u"a:1 · "_s + QString(39, u'ż') + u"…"_s);
         QCOMPARE(reviewLabel(u"  "_s), QString());
+        QCOMPARE(reviewLabel(u"README:3"_s), u"README:3"_s);
+        QCOMPARE(reviewLabel(u"a:1\nbez bloku"_s), u"a:1"_s);
+        QCOMPARE(reviewLabel(reviewComment(u"a", 1, 1, u"x", QString(40, u'k'))), u"a:1 · "_s + QString(40, u'k'));
+        QCOMPARE(reviewLabel(reviewComment(u"a", 1, 1, u"x", QString(41, u'k'))), u"a:1 · "_s + QString(39, u'k') + u"…"_s);
     }
 };
 

@@ -345,6 +345,7 @@ private Q_SLOTS:
         QTest::newRow("old enough") << "2026-08-30 12:00" << 90 << 0 << false << true;
         QTest::newRow("a minute short") << "2026-08-30 12:01" << 90 << 0 << false << false;
         QTest::newRow("off") << "2025-01-01 00:00" << 0 << 0 << false << false;
+        QTest::newRow("one day") << "2026-11-27 12:00" << 1 << 0 << false << true;
         QTest::newRow("changes") << "2025-01-01 00:00" << 30 << 1 << false << false;
         QTest::newRow("running") << "2025-01-01 00:00" << 30 << 0 << true << false;
         QTest::newRow("no activity known") << "" << 30 << 0 << false << false;
