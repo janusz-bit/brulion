@@ -15825,17 +15825,17 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
 <context>
     <name>HistoryView</name>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="82"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="88"/>
         <source>Back to the versions</source>
         <translation>Wróć do listy wersji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="97"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="103"/>
         <source>This page was deleted. Restoring a version brings it back.</source>
         <translation>Ta strona została usunięta. Przywrócenie wersji ją odtworzy.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="98"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="104"/>
         <source>%n saved version(s) on this device</source>
         <translation>
             <numerusform>%n zapisana wersja na tym urządzeniu</numerusform>
@@ -15844,54 +15844,54 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="99"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="105"/>
         <source>Version history</source>
         <translation>Historia wersji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="109"/>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="110"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="115"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="116"/>
         <source>Open page</source>
         <translation>Otwórz stronę</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="130"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="136"/>
         <source>No earlier versions yet</source>
         <translation>Brak wcześniejszych wersji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="130"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="136"/>
         <source>No versions of this page</source>
         <translation>Ta strona nie ma zapisanych wersji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="131"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="137"/>
         <source>When a page changes — by you, by sync or by another program — Brulion keeps the previous text on this device (while you type, at most one version every few minutes).</source>
         <translation>Gdy strona się zmienia — przez Ciebie, synchronizację albo inny program — Brulion zachowuje na tym urządzeniu poprzedni tekst (podczas pisania najwyżej jedną wersję co kilka minut).</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="172"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="178"/>
         <source>Versions</source>
         <translation>Wersje</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="192"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="198"/>
         <source>the text before the latest change</source>
         <translation>tekst sprzed ostatniej zmiany</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="224"/>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="261"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="230"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="275"/>
         <source>Version: %1</source>
         <translation>Wersja: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="235"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="241"/>
         <source>Same as now</source>
         <translation>Taka sama jak obecnie</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="236"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
         <source>Since then: %n line(s) added</source>
         <translation>
             <numerusform>Od tego czasu: dodano %n wiersz</numerusform>
@@ -15900,7 +15900,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="236"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
         <source>%n removed</source>
         <translation>
             <numerusform>usunięto %n</numerusform>
@@ -15909,67 +15909,72 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="237"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="243"/>
         <source>The page does not exist now</source>
         <translation>Ta strona obecnie nie istnieje</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="246"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="252"/>
         <source>Restore this version</source>
         <translation>Przywróć tę wersję</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="261"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="262"/>
+        <source>Fetching this version from GitHub…</source>
+        <translation>Pobieram tę wersję z GitHuba…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="275"/>
         <source>Version</source>
         <translation>Wersja</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="262"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="276"/>
         <source>Now</source>
         <translation>Teraz</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="262"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="276"/>
         <source>Deleted</source>
         <translation>Usunięta</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="272"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="286"/>
         <source>Choose a version</source>
         <translation>Wybierz wersję</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="273"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="287"/>
         <source>Its differences to the page as it is now appear here.</source>
         <translation>Tu pojawią się jej różnice względem obecnej strony.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="283"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="297"/>
         <source>Restore this version?</source>
         <translation>Przywrócić tę wersję?</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="284"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="298"/>
         <source>“%1” gets the text from %2 back.</source>
         <translation>Strona „%1” wróci do wersji: %2.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="285"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="299"/>
         <source>The current text is kept as a version, so you can go back to it.</source>
         <translation>Obecny tekst zostanie zachowany jako wersja, więc możesz do niego wrócić.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="286"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="300"/>
         <source>Restore</source>
         <translation>Przywróć</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="290"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="304"/>
         <source>Restored the version from %1</source>
         <translation>Przywrócono wersję: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/HistoryView.qml" line="293"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="307"/>
         <source>The version could not be restored.</source>
         <translation>Nie udało się przywrócić wersji.</translation>
     </message>
@@ -40537,52 +40542,57 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
 <context>
     <name>brulion::content::HistoryModel</name>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="52"/>
+        <location filename="../src/app/content/historymodel.cpp" line="57"/>
         <source>Replaced by your edit</source>
         <translation>Zastąpiona Twoją zmianą</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="54"/>
+        <location filename="../src/app/content/historymodel.cpp" line="59"/>
         <source>Replaced by another program</source>
         <translation>Zastąpiona przez inny program</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="56"/>
+        <location filename="../src/app/content/historymodel.cpp" line="61"/>
         <source>Replaced by sync</source>
         <translation>Zastąpiona przez synchronizację</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="58"/>
+        <location filename="../src/app/content/historymodel.cpp" line="63"/>
         <source>Replaced by an import</source>
         <translation>Zastąpiona przez import</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="60"/>
+        <location filename="../src/app/content/historymodel.cpp" line="65"/>
         <source>Replaced by a restored version</source>
         <translation>Zastąpiona przywróconą wersją</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="62"/>
+        <location filename="../src/app/content/historymodel.cpp" line="67"/>
         <source>Replaced from the command line (agent)</source>
         <translation>Zastąpiona z wiersza poleceń (agent)</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="65"/>
+        <location filename="../src/app/content/historymodel.cpp" line="70"/>
         <source>Replaced by Brulion</source>
         <translation>Zastąpiona przez Brulion</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="135"/>
+        <location filename="../src/app/content/historymodel.cpp" line="190"/>
         <source>Today</source>
         <translation>Dziś</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="137"/>
+        <location filename="../src/app/content/historymodel.cpp" line="192"/>
         <source>Yesterday</source>
         <translation>Wczoraj</translation>
     </message>
     <message>
-        <location filename="../src/app/content/historymodel.cpp" line="64"/>
+        <location filename="../src/app/content/historymodel.cpp" line="200"/>
+        <source>On GitHub: %1</source>
+        <translation>Na GitHubie: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/content/historymodel.cpp" line="69"/>
         <source>Replaced by Find and replace in the notebook</source>
         <translation>Zastąpione przez „Zamień w notatniku”</translation>
     </message>

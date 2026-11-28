@@ -276,7 +276,7 @@ set_tests_properties(tst_shell_workspace_wiring_inline PROPERTIES
 # linking a notebook, pulls, commits, proposals, a repository opened as a new notebook.
 if(TARGET brulion_github_testsupport)
     brulion_add_test(tst_shell_workspace_github SOURCES tst_workspace_github.cpp
-        LIBS brulion_shell brulion_github_testsupport brulion_core_vault)
+        LIBS brulion_shell brulion_content brulion_github_testsupport brulion_core_vault)
 endif()
 if(TARGET brulion_sync_testsupport)
     brulion_add_test(tst_shell_workspace_sync SOURCES tst_workspace_sync.cpp

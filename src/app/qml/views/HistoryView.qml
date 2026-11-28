@@ -9,7 +9,8 @@ import Brulion
 // replaced it — your edit, another program, sync, an import — and the size) and, for the chosen
 // version, a diff against the page as it is now (BDiffView: side by side on wide windows) with
 // "Restore this version" (confirmed; the current text becomes a version itself, so a restore can be
-// undone the same way). Wide windows show the list and the diff next to each other, phones one
+// undone the same way). A notebook linked to GitHub lists the page's commits there too ("On GitHub:
+// …", their text fetched when one is chosen). Wide windows show the list and the diff next to each other, phones one
 // after the other (back returns to the list). A deleted page still has its versions: restoring
 // one brings the page back.
 // Contract with the shell (qml/shell/ShellRouteView.qml): `route`, optional `title`.
@@ -31,7 +32,12 @@ FocusScope {
     /// When the version shown was saved ("today 09:12"; "" for none).
     readonly property string versionWhen: selected >= 0 && history.count > selected
                                           ? AppController.routeText(history.get(selected), "when") : ""
-    readonly property string versionText: selected >= 0 && history.count > selected ? history.textAt(selected) : ""
+    // (textSerial: a GitHub version's text fetched meanwhile.)
+    readonly property string versionText: selected >= 0 && history.count > selected && history.textSerial >= 0
+                                          ? history.textAt(selected) : ""
+    /// The version shown is one on GitHub whose text is still being fetched.
+    readonly property bool versionFetching: selected >= 0 && history.count > selected && root.versionText === ""
+                                            && AppController.routeText(history.get(selected), "reason") === "github"
 
     function select(row: int): void {
         selected = row
@@ -244,13 +250,21 @@ FocusScope {
                         variant: "primary"
                         iconName: "undo-2"
                         text: qsTr("Restore this version")
-                        enabled: root.versionText !== history.currentText || !history.exists
+                        enabled: !root.versionFetching && (root.versionText !== history.currentText || !history.exists)
                         onClicked: restoreDialog.open()
                     }
                 }
 
+                BText {
+                    visible: root.versionFetching
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.compact ? Theme.space3 : Theme.space5
+                    text: qsTr("Fetching this version from GitHub…")
+                    variant: "small"
+                    color: Theme.fgMuted
+                }
                 BDiffView {
-                    visible: root.selected >= 0
+                    visible: root.selected >= 0 && !root.versionFetching
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.leftMargin: Theme.compact ? Theme.space2 : Theme.space4

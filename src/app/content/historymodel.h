@@ -10,11 +10,17 @@
 // reason ("user" | "external" | "sync" | "import" | "system" | "cli" | other), reasonLabel
 // (translated), reasonIcon (Lucide name), newest (the first row).
 // currentText / exists: the page as it is now (a deleted page has versions but no file).
+// A notebook linked to a GitHub repository (Workspace.github) adds the page's versions there: the
+// commits of the linked branch that changed it (reason "github", reasonLabel "On GitHub: <its
+// message>", sizeLabel its author and short id), in time order among this device's; their text is
+// fetched when first asked for (textAt() gives "" until then; textSerial changes when one came).
 #pragma once
 
 #include "workspacemodel.h"
 
 #include <QDateTime>
+#include <QHash>
+#include <QSet>
 
 namespace brulion::content {
 
@@ -27,6 +33,8 @@ class HistoryModel : public WorkspaceListModel {
     Q_PROPERTY(QString today READ today WRITE setToday NOTIFY todayChanged FINAL)
     Q_PROPERTY(QString currentText READ currentText NOTIFY currentChanged FINAL)
     Q_PROPERTY(bool exists READ exists NOTIFY currentChanged FINAL)
+    /// Changes when a GitHub version's text came (textAt() of it is no longer "").
+    Q_PROPERTY(int textSerial READ textSerial NOTIFY textsChanged FINAL)
 
 public:
     enum Role {
@@ -54,12 +62,16 @@ public:
     void setToday(const QString &today);
     QString currentText() const { return m_current; }
     bool exists() const { return m_exists; }
+    int textSerial() const { return m_textSerial; }
+    /// How many versions of the page on GitHub are asked for at most.
+    static constexpr int MaxGitHubVersions = 30;
 
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
     Q_INVOKABLE QVariantMap get(int row) const;
-    /// Text of the version in `row` ("" for a bad row).
+    /// Text of the version in `row` ("" for a bad row; a GitHub version's not fetched yet: "", and
+    /// fetched — textSerial).
     Q_INVOKABLE QString textAt(int row) const;
     /// Write the version in `row` back to the page (the current text is kept as a version first).
     Q_INVOKABLE bool restore(int row);
@@ -75,6 +87,7 @@ Q_SIGNALS:
     void localeChanged();
     void todayChanged();
     void currentChanged();
+    void textsChanged();
 
 protected:
     void refresh() override;
@@ -86,10 +99,22 @@ private:
         QDateTime time;
         qint64 size = 0;
         QString reason;
+        QString commit; ///< a GitHub version: its commit, message (first line) and author
+        QString message;
+        QString author;
 
         friend bool operator==(const Version &, const Version &) = default;
     };
+    /// The page's versions on GitHub asked for again (a new page, or none asked for yet).
+    void fetchGitHub();
+    void fetchText(const QString &commit);
     QList<Version> m_rows;
+    QList<Version> m_github;         ///< the page's versions on GitHub (m_githubPath's)
+    QString m_githubPath;            ///< the page they were asked for ("" none)
+    int m_githubAsk = 0;             ///< the newest request (an older answer is dropped)
+    QHash<QString, QString> m_texts; ///< commit → its text of the page
+    QSet<QString> m_fetching;
+    int m_textSerial = 0;
     QString m_path;
     QString m_locale = QStringLiteral("pl");
     QString m_today;

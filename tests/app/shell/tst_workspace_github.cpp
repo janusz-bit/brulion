@@ -4,6 +4,7 @@
 // proposed; a repository opened as a new notebook in the app's storage; the link per notebook in
 // the settings, unlinking; refusals and errors explained in the UI language; the status the sync
 // footer shows.
+#include "historymodel.h"
 #include "workspace.h"
 #include "workspacegithub.h"
 
@@ -238,6 +239,34 @@ private Q_SLOTS:
         QCOMPARE(github.file(u"jan/notatki"_s, u"feature/x"_s, u"Notatki/Plan.md"_s).value(),
                  QByteArray("- plan (gałąź)\n- więcej\n"));
         QVERIFY(!github.file(u"jan/notatki"_s, u"feature/x"_s, u"Notatki/Nowa.md"_s));
+
+        // The note's versions on GitHub beside those of this device (HistoryView's model): the
+        // commits that changed it, newest first, each one's text fetched when asked for.
+        brulion::content::HistoryModel history;
+        history.setWorkspace(ws.get());
+        history.setPath(u"Plan.md"_s);
+        history.refreshNow();
+        const auto githubRows = [&history] {
+            QList<int> rows;
+            for (int i = 0; i < history.rowCount(); ++i)
+                if (history.get(i).value(u"reason"_s).toString() == u"github"_s)
+                    rows << i;
+            return rows;
+        };
+        QTRY_COMPARE(githubRows().size(), 3); // (the repository made with it, the branch's, this commit)
+        const QList<int> rows = githubRows();
+        QCOMPARE(history.get(rows.at(0)).value(u"reasonLabel"_s).toString(), u"On GitHub: Więcej planu"_s);
+        QCOMPARE(history.get(rows.at(0)).value(u"reasonIcon"_s).toString(), u"git-commit"_s);
+        QVERIFY(history.get(rows.at(0)).value(u"sizeLabel"_s).toString().contains(u"Ala Żółwińska"_s));
+        QVERIFY(history.get(rows.at(0)).value(u"time"_s).toString()
+                > history.get(rows.at(1)).value(u"time"_s).toString());
+        // Its text: none yet, then the version's once fetched (textSerial tells the view).
+        QCOMPARE(history.textAt(rows.at(1)), QString());
+        QTRY_COMPARE(history.textAt(rows.at(1)), u"- plan (gałąź)\n"_s);
+        QVERIFY(history.textSerial() > 0);
+        // Restored: the page gets that text back (the current one kept as a version here).
+        QVERIFY(history.restore(rows.at(1)));
+        QCOMPARE(ws->vault()->readBinary(u"Plan.md"_s), QByteArray("- plan (gałąź)\n"));
         QCOMPARE(github.messageOf(github.head(u"jan/notatki"_s, u"feature/x"_s)), u"Więcej planu"_s);
         QCOMPARE(gh->changeCount(), 1);
         QCOMPARE(pathOf(gh->changes().first()), u"Nowa.md"_s);

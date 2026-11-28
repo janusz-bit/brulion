@@ -1179,7 +1179,7 @@
 <context>
     <name>HistoryView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="98"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="104"/>
         <source>%n saved version(s) on this device</source>
         <translation>
             <numerusform>%n saved version on this device</numerusform>
@@ -1187,7 +1187,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="236"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
         <source>Since then: %n line(s) added</source>
         <translation>
             <numerusform>Since then: %n line added</numerusform>
@@ -1195,7 +1195,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="236"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
         <source>%n removed</source>
         <translation>
             <numerusform>%n removed</numerusform>

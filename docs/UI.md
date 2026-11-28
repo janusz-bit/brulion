@@ -7709,6 +7709,13 @@ program or library, and only the folder's files travel, never the history. Other
 not supported (GitLab, Codeberg, a server of one's own: a Git client beside a Syncthing or plain
 folder does that on the desktop).
 
+* **A note's history there** — HistoryView's model (`content::HistoryModel`) adds the page's
+  versions on GitHub when the notebook is linked: `RepoSync::history()` (the linked branch's commits
+  that changed it, `GitHubClient::commits()`, 30 at most) as rows of reason `github` ("On GitHub:
+  <message>", the author and short id, icon `git-commit`) in time order among this device's; a
+  row's text is fetched when it is first shown (`RepoSync::versionAt()`: the folder listed at that
+  commit, then the blob the tree names; `textSerial` tells the view, "Fetching this version from
+  GitHub…" meanwhile), and Restore writes it as the page (the current text kept as a version).
 * **Opening one** — the start screen's card "Notes on GitHub?" → "Open from GitHub…"
   (`qml/io/GitHubOpenDialog.qml`), also "Open as a new notebook…" in the sync center's GitHub tab:
   the address as pasted — `owner/name`, a github.com page of the repository, of a folder
