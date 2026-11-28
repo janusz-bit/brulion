@@ -1492,6 +1492,49 @@ private Q_SLOTS:
         QCOMPARE(m_app.state(), QProcess::Running);
         stopApp();
     }
+
+    /// A start route of a new conversation with its prompt (--route; the browser's ?route= in a tab
+    /// marked for tests): the message goes once the notebook is ready. The first route is shown
+    /// before it is, and the send it asked for was dropped without a word — the prompt stayed in
+    /// the field.
+    void startRouteSendsItsPrompt()
+    {
+        stopApp();
+        {
+            QSettings settings(m_home + u"/config/Brulion/Brulion.ini"_s, QSettings::IniFormat);
+            settings.setValue(u"extensions/asystent"_s, true);
+            settings.setValue(u"ai/provider"_s, u"openai"_s);
+            // (Nobody answers there: the conversation keeps the message all the same.)
+            settings.setValue(u"ai/baseUrl"_s, u"http://127.0.0.1:9/v1"_s);
+            settings.setValue(u"ai/model"_s, u"fake"_s);
+        }
+        const auto cleanUp = qScopeGuard([this] {
+            stopApp();
+            QSettings settings(m_home + u"/config/Brulion/Brulion.ini"_s, QSettings::IniFormat);
+            settings.remove(u"extensions/asystent"_s);
+            settings.remove(u"ai"_s);
+            QDir(vaultFile(u"AI"_s)).removeRecursively();
+        });
+        const QString prompt = u"Co wiesz o żółwiu stepowym?"_s;
+        startApp(false, u"1280x800"_s,
+                 {u"--route"_s,
+                  QString::fromUtf8(QJsonDocument(QJsonObject{{u"view"_s, u"chat"_s},
+                                                              {u"new"_s, true},
+                                                              {u"prompt"_s, prompt}})
+                                            .toJson(QJsonDocument::Compact))});
+        // (The conversations of the tests before are there too.)
+        const auto conversation = [this, prompt] {
+            for (const QString &page : QDir(vaultFile(u"AI"_s)).entryList({u"*.md"_s}, QDir::Files)) {
+                const QString text = QString::fromUtf8(readFile(vaultFile(u"AI/"_s + page)));
+                if (text.contains(prompt))
+                    return text;
+            }
+            return QString();
+        };
+        // (Seconds when it goes. QTRY waits twice as long again before it says why: within a test
+        // function's 300 s.)
+        QTRY_VERIFY2_WITH_TIMEOUT(conversation().contains(prompt), qPrintable(conversation()), 15000 * kSlowdown);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestRemoteControl)

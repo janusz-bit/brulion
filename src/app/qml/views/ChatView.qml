@@ -79,6 +79,9 @@ FocusScope {
     property string page
     /// A new conversation is being written (the route's `new`).
     property bool starting
+    /// The route's prompt waits for the notebook to be ready: the first route (--route, the
+    /// browser's ?route=) is shown before it is, and a message sent then was dropped.
+    property bool sendWhenReady
     /// Who answers a new conversation ("" the built-in assistant; an extension's "id/command").
     property string newPartner
     /// The device's default partner as last seen (Workspace.chats.defaultPartner).
@@ -280,6 +283,7 @@ FocusScope {
         root.loadDraft()
         root.page = AppController.routeText(root.route, "page")
         root.starting = root.path === "" && AppController.routeFlag(root.route, "new")
+        root.sendWhenReady = false
         root.thoughtsOpen = false
         root.linkNote = ""
         root.seekLine = root.path !== "" ? AppController.routeInt(root.route, "line", -1) : -1
@@ -315,7 +319,10 @@ FocusScope {
             root.newPartner = root.codeThread ? root.chats.threadPartner() : root.knownDefault
         if (root.starting && prompt !== "") {
             input.text = prompt
-            sendLater.restart()
+            if (Workspace.ready)
+                sendLater.restart()
+            else
+                root.sendWhenReady = true
         } else if (root.conversationShown && (root.starting || !Theme.touchUi) && !root.sideOpen) {
             focusLater.restart() // (a side chat opened: its pane's field takes it)
         }
@@ -1107,6 +1114,16 @@ FocusScope {
     Later {
         id: sendLater
         onTriggered: root.send()
+    }
+    Connections {
+        target: Workspace
+        enabled: root.sendWhenReady
+        function onReadyChanged(): void {
+            if (!Workspace.ready)
+                return
+            root.sendWhenReady = false
+            sendLater.restart()
+        }
     }
     Later {
         id: focusLater
