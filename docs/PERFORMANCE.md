@@ -3644,6 +3644,21 @@ scrolls go into `QQuickItemPrivate::transformChanged` walking from the list to e
 of its rows — in `main` as now ("Pitfalls" below; gone since "Scrolling: empty texts no longer
 walked", 2026-11-28).
 
+**The decoded copy beside the texture: kept, and why** (2026-11-28). A shown picture is decoded
+at its frame's size (above) and held twice: as the texture (on a discrete GPU in its memory, on a
+phone or integrated graphics in main memory too) and as the decoded `QImage` in Qt Quick's pixmap
+cache — the default texture factory keeps it, at width × height × 4 bytes (a frame of 768 × 512:
+1.5 MB; forty of them 60 MB), so that the scene graph can make the texture again. It needs it: the
+app itself lets a hidden window's graphics go (`MemoryPolicy.setReleasesGraphics`, Linux) and makes
+them anew when shown, a second window shows the same picture from the same cache entry, and a lost
+GPU context is rebuilt from it. The editor's pictures are `file:` sources read by Qt's own reader,
+so the copy is not ours to drop. Dropping it needs a picture provider of our own whose texture
+factory decodes the file again in `createTexture()` and keeps nothing after the upload — every
+rebuild of the textures (each return of a hidden window, each context loss) then decodes every
+shown picture again, on the render thread, at the moment the window comes back. Worth it only
+where the copy is the larger half: measured on a phone first (TODO.md "Pictures and memory"),
+not changed here.
+
 Reproduce: tests/bench/app/README.md, scenario `pictures`. Guards: `tests/app/memory`
 (`tst_near_view`, `tst_memory_keeper`), `tests/platform/tst_processmemory`, the shell self-test's
 step "5r" (a page of thirty photos: which are loaded, at what size, the page as tall after

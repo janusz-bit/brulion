@@ -493,7 +493,9 @@ Details in docs/PERFORMANCE.md, "Next steps":
   page of photos on a real phone (PSS, and whether one screen of reach around the view is more
   than a phone needs); the copy of every shown picture Qt Quick keeps in main memory beside its
   texture (half of what a shown picture takes where textures are main memory too: phones,
-  integrated graphics); canvas cards and extension pages hold their pictures as before (they are
+  integrated graphics) — needed to make textures again (docs/PERFORMANCE.md "The decoded copy
+  beside the texture"): a provider that decodes again in `createTexture()` would drop it, at the
+  price of decoding every shown picture on each rebuild; measure its share on a phone first; canvas cards and extension pages hold their pictures as before (they are
   small or few); the journal's kept days hold theirs for 30 s after the view is left; `NearView`
   looks at every picture frame of a scrolling list once per frame (one `mapRectToScene` each: 6 %
   of the GUI thread's instructions while a page of forty photos scrolls; frames that move nothing
