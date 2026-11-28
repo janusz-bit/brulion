@@ -279,6 +279,13 @@ void TestVim::keys_data()
     QTest::newRow("Ctrl+V . from a short line")
             << u"|abcd\nabcd\nab\nabcd"_s << u"<C-v>jdlljj."_s << u"bcd\nbcd\n|a\nacd"_s;
     QTest::newRow("Ctrl+V $A .") << u"|ab\ncd\nef\ngh"_s << u"<C-v>j$A!<Esc>2j."_s << u"ab!\ncd!\n|ef!\ngh!"_s;
+    QTest::newRow("Ctrl+V Ctrl+A") << u"|1 a\n2 b\n3 c"_s << u"<C-v>jj<C-a>"_s << u"|2 a\n3 b\n4 c"_s;
+    QTest::newRow("Ctrl+V g Ctrl+A") << u"|1 a\n1 b\n1 c"_s << u"<C-v>jjg<C-a>"_s << u"|2 a\n3 b\n4 c"_s;
+    QTest::newRow("Ctrl+V Ctrl+X a count, the block's digits") << u"|10\n20"_s << u"<C-v>j5<C-x>"_s << u"|-40\n-30"_s;
+    QTest::newRow("Ctrl+V Ctrl+A in the block's columns")
+            << u"|a 1 9\nb 2 9"_s << u"ll<C-v>j<C-a>"_s << u"a |2 9\nb 3 9"_s;
+    QTest::newRow("Ctrl+V Ctrl+A inside a number") << u"|x10\nx20"_s << u"ll<C-v>j<C-a>"_s << u"x1|1\nx21"_s;
+    QTest::newRow("Ctrl+V Ctrl+A none") << u"|ab\ncd"_s << u"<C-v>j<C-a>"_s << u"|ab\ncd"_s;
     QTest::newRow("Ctrl+V >") << u"|abc\ndef\nghi"_s << u"<C-v>j>"_s << u"|\tabc\n\tdef\nghi"_s;
     QTest::newRow("Ctrl+V p is not there") << u"|ab\ncd"_s << u"yl<C-v>jp<Esc>"_s << u"ab\n|cd"_s;
     // The jump list (Ctrl+O / Ctrl+I), as Vim 9.2 keeps it (checked with its getjumplist()).
@@ -694,6 +701,10 @@ void TestVim::keys_data()
     QTest::newRow("V g C-a skips lines without a number") << u"|0\nx\n0"_s << u"VGg<C-a>"_s << u"|1\nx\n2"_s;
     QTest::newRow("v C-a") << u"|a1 b2"_s << u"vl<C-a>"_s << u"|a2 b2"_s;
     QTest::newRow("v C-a a number outside the selection") << u"|a b2"_s << u"vl<C-a>"_s << u"|a b2"_s;
+    QTest::newRow("v C-a part of a number") << u"x|10"_s << u"v<C-a>"_s << u"x|20"_s; // (Vim's: the selected digits)
+    QTest::newRow("v C-a from inside a number") << u"x1|0 5"_s << u"v<C-a>"_s << u"x1|1 5"_s;
+    QTest::newRow("v C-a the whole number") << u"x|10"_s << u"vl<C-a>"_s << u"x|11"_s;
+    QTest::newRow("v C-a after a minus") << u"-|5"_s << u"v<C-a>"_s << u"-|6"_s;
     QTest::newRow("v C-a two lines") << u"|1 1\n1 1"_s << u"vj<C-a>"_s << u"|2 1\n2 1"_s;
     QTest::newRow("V C-a dot") << u"|1\n2\n3\n4"_s << u"Vj<C-a>jj."_s << u"2\n3\n|4\n5"_s;
 

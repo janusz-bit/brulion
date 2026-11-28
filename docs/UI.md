@@ -3034,9 +3034,11 @@ time.
 in `2026-11-23` the day is 23 and `foo-1` is 1 (notes are full of dates). Leading zeros keep the
 width (`009` → `010`), hexadecimal and binary keep their width and the case of their digits and
 wrap around at 64 bits, decimal numbers stop at the 64-bit limits. The caret ends on the number's
-last character; the change is repeatable with `.` (a new count too) and one undo step. In normal
-and visual mode these keys are Vim's: select all and cut give way (BlockEditor's `vimOwnsShortcut`),
-in insert and replace mode they are the editor's.
+last character; the change is repeatable with `.` (a new count too) and one undo step. In visual
+mode a number is made of the selected characters only, as in Vim (a selection of the 1 of "10" is
+1, a `-` before the selection no sign); in a visual block each line's first number among the
+block's characters. In normal and visual mode these keys are Vim's: select all and cut give way
+(BlockEditor's `vimOwnsShortcut`), in insert and replace mode they are the editor's.
 
 **H M L.** The view is the editor's: `Buffer::viewLines()` asks `VimSession`, which emits
 `viewRequested()` and gets the answer through `setView(first, last)` before the signal returns —
@@ -3110,7 +3112,8 @@ end), a count repeating the text (`2Ix`), `r` a character in every place, `~` `u
 `<` the lines, `:` the lines' range; `.` repeats a block's edit — `I` `A` `c` with what was typed —
 over as large a block from the caret. A put of pieces (`p` `P` after a block's `y` or `d`) puts them in a column from the caret,
 on the lines below — new ones at the end —, padded with blanks to the block's width before text
-after it. Not yet: `p` over a block and Ctrl+A / Ctrl+X in one (they say "Not supported").
+after it; Ctrl+A / Ctrl+X (`g`: each line one more) each line's first number among the block's
+characters. Not yet: `p` over a block (it says "Not supported").
 Source mode draws the block: a band on each of its lines
 (`VimSession.blockSelection`, the lines' text positions, drawn by SourceEditor; the TextEdit
 selects nothing then); a page shows a block over several blocks as their band and one in a

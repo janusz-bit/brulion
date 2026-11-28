@@ -106,11 +106,14 @@ quint64 parseRadix(const QString &digits, int radix)
 
 /// Adds `delta` to the first number of `line` that ends after `fromColumn` and starts before
 /// `toColumn`; `caret` is its last character afterwards.
-bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret)
+bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret, bool within)
 {
-    const QString s = lineText(line);
+    // within: of the characters [fromColumn, toColumn) only — a visual selection's (Vim's: a
+    // selection of the 1 of "10" is 1, a "-" before it no sign).
+    const int offset = within ? fromColumn : 0;
+    const QString s = within ? lineText(line).mid(fromColumn, toColumn - fromColumn) : lineText(line);
     NumberSpan n;
-    if (!findNumber(s, fromColumn, n) || n.start >= toColumn)
+    if (!findNumber(s, fromColumn - offset, n) || n.start + offset >= toColumn)
         return false;
     const QString digits = s.mid(n.digits, n.end - n.digits);
     QString text;
@@ -146,11 +149,11 @@ bool Engine::addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 de
         body = body.rightJustified(int(digits.size()), u'0');
         text = s.mid(n.start, 2) + body;
     }
-    if (!m_buffer->replace(Position{line, n.start}, Position{line, n.end}, text)) {
+    if (!m_buffer->replace(Position{line, n.start + offset}, Position{line, n.end + offset}, text)) {
         setMessage(Message::ReadOnly);
         return false;
     }
-    caret = Position{line, n.start + int(text.size()) - 1};
+    caret = Position{line, n.start + offset + int(text.size()) - 1};
     return true;
 }
 
@@ -180,7 +183,7 @@ void Engine::addToNumbersInSelection(Position from, Position to, bool lines, qin
         const int fromColumn = !lines && l == from.line ? from.column : 0;
         const int toColumn = !lines && l == to.line ? to.column : lineLength(l);
         Position caret;
-        if (addToNumberOnLine(l, fromColumn, toColumn, step, caret)) {
+        if (addToNumberOnLine(l, fromColumn, toColumn, step, caret, true)) {
             any = true;
             if (progressive)
                 step += delta;

@@ -445,6 +445,7 @@ private:
     bool blockCase(const Block &block, const Command &cmd, const QString &keys);
     bool blockJoin(const Block &block, const Command &cmd, const QString &keys);
     bool blockShift(const Block &block, const Command &cmd, const QString &keys);
+    bool blockNumbers(const Block &block, const Command &cmd, const QString &keys);
     /// `edit` (line, from, to) on each line's piece, from the last line up, as one change.
     void editPieces(const Block &block, const std::function<void(int, int, int)> &edit);
     void deleteBlock(const Block &block, QChar reg, bool yankOnly);
@@ -502,7 +503,7 @@ private:
     void normalCommand(int first, int last, bool given, const QString &keys);
 
     // Numbers (numbers.cpp): Ctrl+A / Ctrl+X.
-    bool addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret);
+    bool addToNumberOnLine(int line, int fromColumn, int toColumn, qint64 delta, Position &caret, bool within = false);
     void addToNumber(qint64 delta);
     void addToNumbersInSelection(Position from, Position to, bool lines, qint64 delta, bool progressive);
 

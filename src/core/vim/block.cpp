@@ -96,11 +96,10 @@ void Engine::rememberVisual(Position cursor)
 
 namespace {
 
-/// Keys over a block that are not there yet: p P (a put over a block), Ctrl+A Ctrl+X.
+/// Keys over a block that are not there yet: p P (a put over a block).
 bool blockUnsupported(const QString &k)
 {
-    static const QStringList keys{u"p"_s, u"P"_s, tok(ctrl('A')), tok(ctrl('X')), u"g\x01"_s, u"g\x18"_s};
-    return keys.contains(k);
+    return k == u"p" || k == u"P";
 }
 
 QString caseOperator(const QString &k)
@@ -117,14 +116,33 @@ bool Engine::executeBlock(const Command &cmd)
     // Each a block's command; true: the caret then goes to the block's start and `.` repeats it.
     using Handler = bool (Engine::*)(const Block &, const Command &, const QString &);
     static const QHash<QString, Handler> handlers{
-            {u"d"_s, &Engine::blockRemove},  {u"x"_s, &Engine::blockRemove}, {tok(Delete), &Engine::blockRemove},
-            {u"X"_s, &Engine::blockRemove},  {u"D"_s, &Engine::blockRemove}, {u"y"_s, &Engine::blockYank},
-            {u"Y"_s, &Engine::blockYank},    {u"c"_s, &Engine::blockInsert}, {u"s"_s, &Engine::blockInsert},
-            {u"C"_s, &Engine::blockInsert},  {u"I"_s, &Engine::blockInsert}, {u"A"_s, &Engine::blockInsert},
-            {u"r"_s, &Engine::blockReplace}, {u"~"_s, &Engine::blockCase},   {u"u"_s, &Engine::blockCase},
-            {u"U"_s, &Engine::blockCase},    {u"g~"_s, &Engine::blockCase},  {u"gu"_s, &Engine::blockCase},
-            {u"gU"_s, &Engine::blockCase},   {u"J"_s, &Engine::blockJoin},   {u"gJ"_s, &Engine::blockJoin},
-            {u">"_s, &Engine::blockShift},   {u"<"_s, &Engine::blockShift},
+            {u"d"_s, &Engine::blockRemove},
+            {u"x"_s, &Engine::blockRemove},
+            {tok(Delete), &Engine::blockRemove},
+            {u"X"_s, &Engine::blockRemove},
+            {u"D"_s, &Engine::blockRemove},
+            {u"y"_s, &Engine::blockYank},
+            {u"Y"_s, &Engine::blockYank},
+            {u"c"_s, &Engine::blockInsert},
+            {u"s"_s, &Engine::blockInsert},
+            {u"C"_s, &Engine::blockInsert},
+            {u"I"_s, &Engine::blockInsert},
+            {u"A"_s, &Engine::blockInsert},
+            {u"r"_s, &Engine::blockReplace},
+            {u"~"_s, &Engine::blockCase},
+            {u"u"_s, &Engine::blockCase},
+            {u"U"_s, &Engine::blockCase},
+            {u"g~"_s, &Engine::blockCase},
+            {u"gu"_s, &Engine::blockCase},
+            {u"gU"_s, &Engine::blockCase},
+            {u"J"_s, &Engine::blockJoin},
+            {u"gJ"_s, &Engine::blockJoin},
+            {u">"_s, &Engine::blockShift},
+            {u"<"_s, &Engine::blockShift},
+            {tok(ctrl('A')), &Engine::blockNumbers},
+            {tok(ctrl('X')), &Engine::blockNumbers},
+            {u"g\x01"_s, &Engine::blockNumbers},
+            {u"g\x18"_s, &Engine::blockNumbers},
     };
     const QString k = cmd.op.isEmpty() ? cmd.keys : cmd.op;
     if (k == u"O") {
@@ -242,6 +260,27 @@ bool Engine::blockJoin(const Block &block, const Command &, const QString &k)
     m_buffer->setCursor(Position{block.top, 0});
     join(std::max(2, block.bottom - block.top + 1), k == u"J");
     return false;
+}
+
+bool Engine::blockNumbers(const Block &block, const Command &cmd, const QString &k)
+{
+    // Each line's first number among the block's own characters (Vim's: in "10" a block over the
+    // 1 counts 1); g Ctrl+A: each one more than the one above.
+    const qint64 delta = (k.back() == QChar(ctrl('A')) ? 1 : -1) * qint64(std::max(1, cmd.count));
+    qint64 step = delta;
+    bool any = false;
+    beginChange();
+    for (int l = block.top; l <= block.bottom; ++l) {
+        const auto [from, to] = blockPiece(block, l);
+        Position caret;
+        if (to > from && addToNumberOnLine(l, from, to, step, caret, true)) {
+            any = true;
+            step += k.size() == 2 ? delta : 0;
+        }
+    }
+    endChange();
+    m_failed = m_failed || !any;
+    return true;
 }
 
 bool Engine::blockShift(const Block &block, const Command &cmd, const QString &k)
