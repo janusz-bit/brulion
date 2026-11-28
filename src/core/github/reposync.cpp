@@ -1165,4 +1165,41 @@ void RepoSync::refreshProposal(std::function<void(const GitHubError &, const std
             });
 }
 
+void RepoSync::history(const VaultPath &path, int limit,
+                       std::function<void(const GitHubError &, const QList<FileCommit> &)> done)
+{
+    if (!m_client || !m_link.isValid()) {
+        done(GitHubError::make(GitHubError::Code::NotFound, u"No repository is linked"_s, 0), {});
+        return;
+    }
+    m_client->commits(m_link.repo, m_link.branch, m_link.repoPath(path), limit, std::move(done));
+}
+
+void RepoSync::versionAt(const VaultPath &path, const QString &commit,
+                         std::function<void(const GitHubError &, const QByteArray &)> done)
+{
+    if (!m_client || !m_link.isValid() || !isSha(commit)) {
+        done(GitHubError::make(GitHubError::Code::Validation, u"Not a commit of the repository"_s, 0), {});
+        return;
+    }
+    const QString inRepo = m_link.repoPath(path);
+    const QString folder = inRepo.contains(u'/') ? inRepo.section(u'/', 0, -2) : QString();
+    const QString name = inRepo.section(u'/', -1);
+    QPointer<GitHubClient> client = m_client;
+    const RepoId repo = m_link.repo;
+    m_client->folder(repo, folder, commit,
+                     [client, repo, name, done](const GitHubError &error, const QList<TreeEntry> &entries) {
+                         if (error.isError() || !client) {
+                             done(error, {});
+                             return;
+                         }
+                         const auto it = std::ranges::find(entries, name, &TreeEntry::path);
+                         if (it == entries.cend() || it->type != u"blob") {
+                             done(GitHubError::make(GitHubError::Code::NotFound, u"Not in that version"_s, 404), {});
+                             return;
+                         }
+                         client->blob(repo, it->sha, done);
+                     });
+}
+
 } // namespace brulion::github

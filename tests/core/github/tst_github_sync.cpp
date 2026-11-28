@@ -82,6 +82,22 @@ struct Notebook {
             qFatal("commit did not finish");
         return *report;
     }
+    std::pair<GitHubError, QList<FileCommit>> history(const QString &path, int limit = 30)
+    {
+        std::optional<std::pair<GitHubError, QList<FileCommit>>> out;
+        sync->history(path, limit, [&out](const GitHubError &e, const QList<FileCommit> &c) { out = {e, c}; });
+        if (!waitFor([&out] { return out.has_value(); }))
+            qFatal("history did not finish");
+        return *out;
+    }
+    std::pair<GitHubError, QByteArray> versionAt(const QString &path, const QString &commit)
+    {
+        std::optional<std::pair<GitHubError, QByteArray>> out;
+        sync->versionAt(path, commit, [&out](const GitHubError &e, const QByteArray &b) { out = {e, b}; });
+        if (!waitFor([&out] { return out.has_value(); }))
+            qFatal("versionAt did not finish");
+        return *out;
+    }
     CommitReport propose(const QString &title, const QString &body = {}, const QStringList &paths = {})
     {
         std::optional<CommitReport> report;
@@ -141,6 +157,7 @@ private Q_SLOTS:
     void withoutToken();
     void branchMovedMeanwhile();
     void proposeFromFork();
+    void noteHistory();
     void proposeInOwnRepository();
     void emptyRepository();
     void lfsPointersLeftOut();
@@ -776,6 +793,51 @@ void TestGitHubSync::guards()
     QVERIFY(waitFor([&] { return cancelled.has_value(); }));
     QCOMPARE(cancelled->error.code, GitHubError::Code::Cancelled);
     QVERIFY(!nb.sync->busy());
+}
+
+void TestGitHubSync::noteHistory()
+{
+    // A note's versions from the repository's commits that changed it (newest first, the folder's
+    // path in the repository), and its text at one of them — read back as the tree has it.
+    FakeGitHub github;
+    github.createRepo(u"jan"_s, u"notatki"_s, sampleRepo());
+    Notebook nb(&github, u"Notatki"_s);
+    QVERIFY(!nb.pull().failed());
+    const QString first = github.head(kRepo, u"main"_s);
+    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- druga wersja\n"_s));
+    QVERIFY(!nb.commit(u"Druga wersja\n\nOpis zmian"_s).failed());
+    const QString second = github.head(kRepo, u"main"_s);
+    nb.write(u"Pomysły.md"_s, "- inny plik\n"); // (another file's commit: not in this note's history)
+    QVERIFY(!nb.commit(u"Inny plik"_s).failed());
+    nb.write(u"Zażółć gęślą.md"_s, u8(u"# Zażółć gęślą jaźń\n\n- trzecia wersja\n"_s));
+    QVERIFY(!nb.commit(u"Trzecia wersja"_s).failed());
+    const QString third = github.head(kRepo, u"main"_s);
+
+    auto [error, commits] = nb.history(u"Zażółć gęślą.md"_s);
+    QVERIFY2(!error.isError(), qPrintable(error.message));
+    QCOMPARE(commits.size(), 3);
+    QCOMPARE(commits.at(0).sha, third);
+    QCOMPARE(commits.at(0).message, u"Trzecia wersja"_s);
+    QCOMPARE(commits.at(1).sha, second);
+    QCOMPARE(commits.at(1).message, u"Druga wersja"_s); // (the first line)
+    QCOMPARE(commits.at(2).sha, first);
+    QCOMPARE(commits.at(1).author, u"Ala Żółwińska"_s);
+    QVERIFY(commits.at(0).when > commits.at(1).when);
+    QVERIFY(github.count("GET", u"/commits"_s) >= 1);
+    // At most `limit`.
+    QCOMPARE(nb.history(u"Zażółć gęślą.md"_s, 2).second.size(), 2);
+
+    auto [readError, text] = nb.versionAt(u"Zażółć gęślą.md"_s, second);
+    QVERIFY2(!readError.isError(), qPrintable(readError.message));
+    QCOMPARE(text, u8(u"# Zażółć gęślą jaźń\n\n- druga wersja\n"_s));
+    QCOMPARE(nb.versionAt(u"Zażółć gęślą.md"_s, first).second,
+             u8(u"# Zażółć gęślą jaźń\n\n- pierwsza\n- druga\n- trzecia\n"_s));
+    // A note not in that commit, an id that is none: refused.
+    QCOMPARE(nb.versionAt(u"Pomysły.md"_s, first).first.code, GitHubError::Code::NotFound);
+    QVERIFY(nb.versionAt(u"Zażółć gęślą.md"_s, u"nie-sha"_s).first.isError());
+    // A note that was never committed: no versions.
+    nb.write(u"Nowa.md"_s, "- nowa\n");
+    QVERIFY(nb.history(u"Nowa.md"_s).second.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestGitHubSync)

@@ -224,6 +224,15 @@ public:
     /// Stop the running operation: what is written stays, its callback reports Cancelled.
     void cancel();
 
+    /// A note's versions in the repository: the commits of the linked branch that changed it
+    /// (GitHubClient::commits(), newest first, `limit` at most). Not an operation: runs beside one.
+    void history(const VaultPath &path, int limit,
+                 std::function<void(const GitHubError &, const QList<FileCommit> &)> done);
+    /// The note's bytes at `commit` (its folder listed at that commit, then its blob — as the tree
+    /// names it); NotFound when the commit has no such file.
+    void versionAt(const VaultPath &path, const QString &commit,
+                   std::function<void(const GitHubError &, const QByteArray &)> done);
+
     /// The notebook files that differ from the version last pulled or committed, sorted by path
     /// (files hashed only when their size or time changed); conflict copies made here are left out.
     QList<LocalChange> localChanges();

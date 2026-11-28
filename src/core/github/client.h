@@ -8,6 +8,7 @@
 #include "sync/http.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QHash>
 #include <QJsonDocument>
 #include <QList>
@@ -112,6 +113,15 @@ struct User {
     bool scopesKnown = false;
 };
 
+/// A commit that changed a file (commits()): its id, its message's first line, who wrote it and when.
+struct FileCommit {
+    QString sha;
+    QString message;
+    QString author; ///< the commit's author's name ("" none)
+    QDateTime when; ///< UTC
+    friend bool operator==(const FileCommit &, const FileCommit &) = default;
+};
+
 struct PullRequest {
     int number = 0;
     QUrl htmlUrl;
@@ -189,6 +199,9 @@ public:
     /// The entries of a folder at a commit (the contents API): its subfolders' tree shas.
     void folder(const RepoId &repo, const QString &path, const QString &ref, Done<QList<TreeEntry>> done);
     /// A blob's bytes (the API; counts against the limit).
+    /// The commits of `ref` (a branch or a commit) that changed `path`, newest first, `limit` at most
+    /// (100: one page; GET …/commits?sha=&path=). An empty repository: none.
+    void commits(const RepoId &repo, const QString &ref, const QString &path, int limit, Done<QList<FileCommit>> done);
     void blob(const RepoId &repo, const QString &sha, Done<QByteArray> done);
     /// A file of a commit from raw.githubusercontent.com (public repositories; not rate limited
     /// like the API).

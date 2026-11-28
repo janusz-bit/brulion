@@ -127,7 +127,10 @@ private:
         QString tree;
         QStringList parents;
         QString message;
+        int serial = 0; ///< the order it was made in (its date: a minute each, from 2026-11-01 08:00 UTC)
     };
+    /// GET …/commits?sha=&path=&per_page=: the commits reachable from `sha` that changed `path`.
+    brulion::sync::HttpResponse commitsTouching(const Repo &r, const brulion::sync::HttpRequest &request);
     brulion::sync::HttpResponse answer(const brulion::sync::HttpRequest &request, LoggedRequest &logged);
     brulion::sync::HttpResponse api(const brulion::sync::HttpRequest &request, const LoggedRequest &logged);
     brulion::sync::HttpResponse raw(const LoggedRequest &logged);

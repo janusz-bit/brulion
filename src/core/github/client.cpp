@@ -1,6 +1,7 @@
 #include "github/client.h"
 
 #include "github/address.h"
+#include "github/gitobjects.h"
 #include "log/categories.h"
 
 #include <QJsonArray>
@@ -484,6 +485,43 @@ void GitHubClient::branchNames(const RepoId &repo, const QString &prefix, Done<Q
                     names.append(full.sliced(heads.size()));
             }
             done({}, names);
+        });
+}
+
+void GitHubClient::commits(const RepoId &repo, const QString &ref, const QString &path, int limit,
+                           Done<QList<FileCommit>> done)
+{
+    const int perPage = std::clamp(limit, 1, 100);
+    api("GET",
+        repoPath(repo) + u"/commits?sha="_s + queryValue(ref) + u"&path="_s + queryValue(path) + u"&per_page="_s
+                + QString::number(perPage),
+        {},
+        [done = std::move(done), perPage](const GitHubError &error, const QJsonDocument &doc,
+                                          const sync::HttpResponse &) {
+            if (error.code == GitHubError::Code::EmptyRepository) {
+                done({}, {});
+                return;
+            }
+            if (error.isError()) {
+                done(error, {});
+                return;
+            }
+            QList<FileCommit> list;
+            for (const QJsonValue value : doc.array()) {
+                const QJsonObject o = value.toObject();
+                const QJsonObject commit = o.value(u"commit"_s).toObject();
+                const QJsonObject author = commit.value(u"author"_s).toObject();
+                FileCommit c{o.value(u"sha"_s).toString(),
+                             commit.value(u"message"_s).toString().section(u'\n', 0, 0).left(300),
+                             author.value(u"name"_s).toString().left(200),
+                             QDateTime::fromString(author.value(u"date"_s).toString(), Qt::ISODate).toUTC()};
+                if (!isSha(c.sha))
+                    continue;
+                list.append(c);
+                if (list.size() >= perPage)
+                    break;
+            }
+            done({}, list);
         });
 }
 

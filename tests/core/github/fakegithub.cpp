@@ -3,11 +3,16 @@
 #include "github/gitobjects.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTimeZone>
 #include <QTimer>
+#include <QUrlQuery>
+
 #include <QUrl>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 using brulion::sync::HttpRequest;
@@ -135,8 +140,53 @@ QString FakeGitHub::makeCommit(const QString &tree, const QStringList &parents, 
     const QString sha = sha1Hex((u"commit "_s + QString::number(++m_commitCounter) + u'\n' + tree + u'\n'
                                  + parents.join(u' ') + u'\n' + text)
                                         .toUtf8());
-    m_commits.insert(sha, Commit{tree, parents, text});
+    m_commits.insert(sha, Commit{tree, parents, text, m_commitCounter});
     return sha;
+}
+
+brulion::sync::HttpResponse FakeGitHub::commitsTouching(const Repo &r, const brulion::sync::HttpRequest &request)
+{
+    const QUrlQuery query(request.url);
+    const QString ref = query.queryItemValue(u"sha"_s, QUrl::FullyDecoded);
+    const QString path = query.queryItemValue(u"path"_s, QUrl::FullyDecoded);
+    const int perPage = std::clamp(query.queryItemValue(u"per_page"_s).toInt(), 1, 100);
+    const QString head = m_commits.contains(ref) ? ref : r.branches.value(ref.isEmpty() ? r.defaultBranch : ref);
+    // Every commit reachable from the head, newest first; those where the path differs from a parent.
+    QList<QString> reachable;
+    QStringList todo{head};
+    QSet<QString> seen;
+    while (!todo.isEmpty()) {
+        const QString c = todo.takeLast();
+        if (c.isEmpty() || seen.contains(c) || !m_commits.contains(c))
+            continue;
+        seen.insert(c);
+        reachable.append(c);
+        todo += m_commits.value(c).parents;
+    }
+    std::ranges::sort(reachable, [this](const QString &a, const QString &b) {
+        return m_commits.value(a).serial > m_commits.value(b).serial;
+    });
+    QJsonArray list;
+    for (const QString &c : std::as_const(reachable)) {
+        const Commit &commit = m_commits[c];
+        const auto at = [this, &path](const QString &tree) { return flatten(tree).value(path).sha; };
+        const QString mine = at(commit.tree);
+        bool changed = commit.parents.isEmpty() ? !mine.isEmpty() : false;
+        for (const QString &parent : commit.parents)
+            changed = changed || at(m_commits.value(parent).tree) != mine;
+        if (!changed)
+            continue;
+        const QString date = QDateTime(QDate(2026, 11, 1), QTime(8, 0), QTimeZone::UTC)
+                                     .addSecs(60LL * commit.serial)
+                                     .toString(Qt::ISODate);
+        const QJsonObject who{{u"name"_s, u"Ala Żółwińska"_s}, {u"email"_s, u"ala@example.com"_s}, {u"date"_s, date}};
+        list.append(QJsonObject{{u"sha"_s, c},
+                                {u"commit"_s, QJsonObject{{u"message"_s, commit.message}, {u"author"_s, who}}},
+                                {u"author"_s, QJsonObject{{u"login"_s, u"ala"_s}}}});
+        if (list.size() >= perPage)
+            break;
+    }
+    return json(200, list);
 }
 
 bool FakeGitHub::isAncestor(const QString &ancestor, const QString &commit) const
@@ -590,6 +640,8 @@ HttpResponse FakeGitHub::api(const HttpRequest &request, const LoggedRequest &lo
         const QString sha = writeTree(flat);
         return json(201, QJsonObject{{u"sha"_s, sha}});
     }
+    if (tail == u"commits"_s && method == "GET")
+        return commitsTouching(r, request);
     if (tail == u"git/commits"_s && method == "POST") {
         if (!mayPush)
             return message(403, u"Resource not accessible by personal access token"_s);
