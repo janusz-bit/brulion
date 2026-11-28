@@ -315,6 +315,10 @@ private:
         case u'<': return leaf(Node::WordStart);
         case u'>': return leaf(Node::WordEnd);
         case u'z': return matchEdge();
+        case u'@': // (lookaround)
+        case u'&': // (a branch of two that both match)
+            fail(u"not supported: \\%1"_s.arg(e));
+            return nullptr;
         default: return nullptr;
         }
     }
@@ -543,8 +547,81 @@ private:
     Pattern m_pattern;
 };
 
-std::optional<Pattern> Pattern::compile(const QString &pattern, QString *error)
+namespace {
+
+/// Vim's \v \m \M \V: how much of the pattern is special without a backslash.
+enum class Magic { Very, Magic, No, VeryNo };
+
+/// Characters special without a backslash in very magic mode beyond magic's (with it, literal).
+bool veryMagicSpecial(QChar c)
 {
+    return QStringView(u"()|+=?{@%<>").contains(c);
+}
+
+/// Characters special without a backslash in magic mode that nomagic (\M) and very nomagic (\V)
+/// make literal (and special with one).
+bool magicSpecial(QChar c, Magic mode)
+{
+    return QStringView(u".*[~").contains(c) || (mode == Magic::VeryNo && (c == u'^' || c == u'$'));
+}
+
+/// The class from `i` (just after its `[`) up to its `]`, copied as it is.
+qsizetype copyClass(const QString &s, qsizetype i, QString &out)
+{
+    const qsizetype start = i;
+    if (i < s.size() && s[i] == u'^')
+        out += s[i++];
+    for (; i < s.size(); ++i) {
+        out += s[i];
+        if (s[i] == u'\\' && i + 1 < s.size())
+            out += s[++i];
+        else if (s[i] == u']' && i > start + (s[start] == u'^' ? 1 : 0))
+            return i + 1;
+    }
+    return i;
+}
+
+/// One character `c` of `mode` (escaped: after a backslash) as the magic syntax writes it.
+QString magicCharacter(QChar c, bool escaped, Magic mode)
+{
+    const bool special = mode == Magic::Very ? veryMagicSpecial(c) : mode != Magic::Magic && magicSpecial(c, mode);
+    if (!special)
+        return escaped ? u"\\"_s + c : QString(c);
+    // In very magic the plain one is special, the escaped one literal; in (very) nomagic the other way.
+    const bool wantSpecial = (mode == Magic::Very) != escaped;
+    return wantSpecial == (mode == Magic::Very) ? u"\\"_s + c : QString(c);
+}
+
+/// `pattern` in the magic syntax vim::Pattern reads: \v \m \M \V switch how much is special from
+/// there on (Vim's), [ ] classes stay as they are.
+QString magicOf(const QString &pattern)
+{
+    static const QHash<QChar, Magic> switches{
+            {u'v', Magic::Very}, {u'm', Magic::Magic}, {u'M', Magic::No}, {u'V', Magic::VeryNo}};
+    QString out;
+    Magic mode = Magic::Magic;
+    for (qsizetype i = 0; i < pattern.size(); ++i) {
+        const bool escaped = pattern[i] == u'\\' && i + 1 < pattern.size();
+        const QChar c = escaped ? pattern[++i] : pattern[i];
+        if (escaped && switches.contains(c)) {
+            mode = switches.value(c);
+            continue;
+        }
+        // (very magic's %( is magic's \%( — the parenthesis plain after it)
+        const bool percentGroup = mode == Magic::Very && !escaped && c == u'(' && out.endsWith(u"\\%"_s);
+        const QString magic = percentGroup ? QString(c) : magicCharacter(c, escaped, mode);
+        out += magic;
+        if (magic == u"["_s)
+            i = copyClass(pattern, i + 1, out) - 1;
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<Pattern> Pattern::compile(const QString &source, QString *error)
+{
+    const QString pattern = magicOf(source);
     if (pattern.size() > MaxLength) {
         if (error)
             *error = u"a pattern longer than %1 characters"_s.arg(MaxLength);

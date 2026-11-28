@@ -12,6 +12,8 @@
 //   \c \C                        ignore case / match case (else smart case: a capital letter in the
 //                                pattern — not one after a backslash — matches case)
 //   \zs \ze                      where the match starts / ends (what is around them must match)
+//   \v \m \M \V                  very magic, magic, nomagic, very nomagic from there on (read by
+//                                turning the pattern into the magic syntax first)
 //
 // The pattern is compiled into instructions run by a Pike VM: every thread advances together over
 // the line, one step per character, so the time is linear in the line's length times the pattern's
@@ -19,7 +21,7 @@
 // backtracking engine's (\(a*\)*b) can. The leftmost match wins, among its threads the first by
 // Vim's priority (greedy before lazy, the first alternative first), as Vim's own engine chooses.
 // A pattern is at most 1000 characters and 4096 instructions; what Vim has beyond this list
-// (\v \V \%[ \@= …) is refused with the reason, never matched as text.
+// (\%[ \@= \& …) is refused with the reason, never matched as text.
 #pragma once
 
 #include <QList>

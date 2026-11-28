@@ -2992,13 +2992,15 @@ in the tab's history, at its start closes the tab when there are others, else go
 `\|`, `^` `$` (the line's start and end where they stand first / last, else the characters), `\<`
 `\>`, the classes `\s` `\d` `\w` `\a` `\l` `\u` `\x` `\h` and their capitals, `\t` `\e`, escaped
 characters, `\c` `\C`, `\zs` `\ze` (the match starts / ends there — `:s/foo\zsbar/X/` replaces the
-bar of a foobar —; the groups keep their own ends). A word is the same as for `w` and `*` — letters of any language, digits, `_`,
+bar of a foobar —; the groups keep their own ends), and `\v` `\m` `\M` `\V` (very magic, magic, nomagic,
+very nomagic from there on: `\v(\w+) (\w+)` is `\(\w\+\) \(\w\+\)`, `\Va.c` is the text "a.c";
+translated to the magic syntax first, `[ ]` classes as they are). A word is the same as for `w` and `*` — letters of any language, digits, `_`,
 combining marks (a decomposed "ż") — and `\w` takes it too, so Polish words are words; `\u` and `\l`
 keep their case when case is ignored (Vim's way), ranges in `[ ]` do not. The pattern runs on a
 Pike VM: all its threads step over the line together, so the time grows with the line's length
 times the pattern's size and a pattern from a note (`:g` in a macro, a hostile `\(a*\)*b`) never
 hangs the editor as a backtracking engine would. At most 1000 characters and 4096 instructions;
-what Vim has beyond this list (`\v` `\V` `\%[` `\@=` …) is refused with the reason ("Invalid
+what Vim has beyond this list (`\%[` `\@=` `\&` …) is refused with the reason ("Invalid
 pattern: not supported: \v"), never matched as text. The matches are Vim's: the leftmost, and of
 the matches there the first by priority (greedy before lazy, the first alternative first); a
 search takes a line's matches one after another (`'cpoptions'` c: `n` on the 1 of "12" with `\d\+`

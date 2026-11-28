@@ -630,6 +630,21 @@ void TestVim::keys_data()
     QTest::newRow(":s \\zs \\ze g") << u"|1  2 3"_s << u":s/\\d\\zs\\s\\+\\ze\\d/-/g<CR>"_s << u"|1-2-3"_s;
     QTest::newRow(":s \\zs &") << u"|ab"_s << u":s/a\\zsb/[&]/<CR>"_s << u"|a[b]"_s;
     QTest::newRow(":s \\zs in a group") << u"|xaby"_s << u":s/\\(a\\zsb\\)/<\\1>/<CR>"_s << u"|xa<ab>y"_s;
+    QTest::newRow(":s \\v group") << u"|ala ma kota"_s << u":s/\\v(\\w+) (\\w+)/\\2 \\1/<CR>"_s << u"|ma ala kota"_s;
+    QTest::newRow(":s \\v alternation") << u"|kot pies"_s << u":s/\\vpies|kot/X/g<CR>"_s << u"|X X"_s;
+    QTest::newRow(":s \\v counts") << u"|aaaa b"_s << u":s/\\va{2,3}/X/<CR>"_s << u"|Xa b"_s;
+    QTest::newRow(":s \\v word") << u"|ala kala"_s << u":s/\\v<ala>/X/g<CR>"_s << u"|X kala"_s;
+    QTest::newRow(":s \\v literal paren") << u"|f(x)"_s << u":s/\\v\\(x\\)/[y]/<CR>"_s << u"|f[y]"_s;
+    QTest::newRow(":s \\v optional") << u"|color colour"_s << u":s/\\vcolou?r/C/g<CR>"_s << u"|C C"_s;
+    QTest::newRow(":s \\v =") << u"|ab b"_s << u":s/\\va=b/X/g<CR>"_s << u"|X X"_s;
+    QTest::newRow(":s \\V dot") << u"|abc a.c"_s << u":s/\\Va.c/X/<CR>"_s << u"|abc X"_s;
+    QTest::newRow(":s \\V star") << u"|a*b aab"_s << u":s/\\Va*b/X/<CR>"_s << u"|X aab"_s;
+    QTest::newRow(":s \\V escaped dot") << u"|abc a.c"_s << u":s/\\Va\\.c/X/<CR>"_s << u"|X a.c"_s;
+    QTest::newRow(":s \\V ^") << u"|abc"_s << u":s/\\V^a/X/<CR>"_s << u"|abc"_s;
+    QTest::newRow(":s \\M") << u"|a.c abc"_s << u":s/\\Ma.c/X/<CR>"_s << u"|X abc"_s;
+    QTest::newRow(":s \\m back") << u"|ab a+b"_s << u":s/\\va+\\mb+/X/<CR>"_s << u"|ab a+b"_s;
+    QTest::newRow("/ \\v") << u"|x 12 y"_s << u"/\\v\\d+<CR>"_s << u"x |12 y"_s;
+    QTest::newRow(":s \\v %( )") << u"|abab x"_s << u":s/\\v%(ab)+/X/<CR>"_s << u"|X x"_s;
     QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
     QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
     QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;
@@ -1134,7 +1149,7 @@ void TestVim::invalidPatterns_data()
     QTest::newRow("?") << u"?[b<CR>"_s << u"[ without ]"_s;
     QTest::newRow("/ ends in \\") << u"/a\\<CR>"_s << u"a pattern ends in \\"_s;
     QTest::newRow(":s") << u":s/a\\(b/x/<CR>"_s << u"\\( without \\)"_s;
-    QTest::newRow(":%s with i") << u":%s/\\vb/x/i<CR>"_s << u"not supported: \\v"_s;
+    QTest::newRow(":%s with i") << u":%s/b\\@=/x/i<CR>"_s << u"not supported: \\@"_s;
     QTest::newRow(":g") << u":g/\\+a/d<CR>"_s << u"nothing to repeat"_s;
     QTest::newRow(":v") << u":v/a\\{x}/d<CR>"_s << u"\\{x} is no count"_s;
 }

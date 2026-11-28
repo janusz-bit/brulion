@@ -238,8 +238,7 @@ done in the repository simply disappears from the list.
     a link as a whole) and nothing in transclusions, query results or the RenderedTextItem.
 * **Vim mode: what Vim has beyond it** (docs/UI.md "Vim mode") — visual block drawn as a
   rectangle on a page (a band of blocks, or the text between its corners in one block, today;
-  source mode draws it); of the patterns `\v` `\V` `\%[` `\@=` and a match over line breaks
-  (`\n`); the macros, Ctrl+A / Ctrl+X, sentences (`is` / `as` growing a selection too), H M
+  source mode draws it); of the patterns `\%[` `\@=` `\&` and a match over line breaks (`\n`); the macros, Ctrl+A / Ctrl+X, sentences (`is` / `as` growing a selection too), H M
   L, the patterns, the jump list, visual block and `:g` / `:normal` are tested on the engine, over
   blocks and over source text only — checked with a hardware keyboard on an Android phone and in
   the browser build (offscreen and the shell self-test only so far; H M L read the view of

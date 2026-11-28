@@ -60,6 +60,11 @@ private Q_SLOTS:
         QTest::newRow("alternation first wins") << u"a\\|ab"_s << u"ab"_s << 0 << 0 << 1;
         QTest::newRow("group repeated") << u"\\(ab\\)\\+"_s << u"xababa"_s << 0 << 1 << 5;
         QTest::newRow("non-capturing group") << u"\\%(ab\\)\\{2}"_s << u"abab"_s << 0 << 0 << 4;
+        QTest::newRow("\\v classes stay") << u"\\v[(]+"_s << u"a((b"_s << 0 << 1 << 3;
+        QTest::newRow("\\v a class with ]") << u"\\v[]a]+x"_s << u"b]ax"_s << 0 << 1 << 4;
+        QTest::newRow("\\V a class by \\[") << u"\\V\\[ab]\\+"_s << u"xaab"_s << 0 << 1 << 4;
+        QTest::newRow("\\M star literal") << u"\\Ma*"_s << u"aa a*"_s << 0 << 3 << 5;
+        QTest::newRow("\\v Polish") << u"\\v(ż|ź)+"_s << u"aźżb"_s << 0 << 1 << 3;
         QTest::newRow("\\zs") << u"foo\\zsbar"_s << u"foobar"_s << 0 << 3 << 6;
         QTest::newRow("\\ze") << u"foo\\zebar"_s << u"xfoobar"_s << 0 << 1 << 4;
         QTest::newRow("\\zs in a repeat: the last") << u"\\(a\\zs\\)\\+b"_s << u"aaab"_s << 0 << 3 << 4;
@@ -209,7 +214,7 @@ private Q_SLOTS:
         QTest::newRow("\\z of another letter") << u"a\\zxb"_s << u"not supported: \\zx"_s;
         QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
         QTest::newRow("unknown escape") << u"\\%[ab]"_s << u"not supported: \\%["_s;
-        QTest::newRow("very magic") << u"\\vab+"_s << u"not supported: \\v"_s;
+        QTest::newRow("\\v lookaround") << u"\\va(b)@="_s << u"not supported: \\@"_s;
         QTest::newRow("too long") << QString(u"a"_s).repeated(1001) << u"longer than 1000"_s;
         QTest::newRow("too large") << u"\\(\\(a\\{255}\\)\\{255}\\)"_s << u"too large"_s;
     }
