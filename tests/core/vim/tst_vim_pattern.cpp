@@ -62,6 +62,7 @@ private Q_SLOTS:
         QTest::newRow("non-capturing group") << u"\\%(ab\\)\\{2}"_s << u"abab"_s << 0 << 0 << 4;
         QTest::newRow("\\v classes stay") << u"\\v[(]+"_s << u"a((b"_s << 0 << 1 << 3;
         QTest::newRow("\\v a class with ]") << u"\\v[]a]+x"_s << u"b]ax"_s << 0 << 1 << 4;
+        QTest::newRow("\\V a negated class") << u"\\V\\[^a]"_s << u"ab"_s << 0 << 1 << 2; // (^ stays the class's)
         QTest::newRow("\\V a class by \\[") << u"\\V\\[ab]\\+"_s << u"xaab"_s << 0 << 1 << 4;
         QTest::newRow("\\M star literal") << u"\\Ma*"_s << u"aa a*"_s << 0 << 3 << 5;
         QTest::newRow("\\v Polish") << u"\\v(ż|ź)+"_s << u"aźżb"_s << 0 << 1 << 3;
@@ -215,6 +216,7 @@ private Q_SLOTS:
         QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
         QTest::newRow("unknown escape") << u"\\%[ab]"_s << u"not supported: \\%["_s;
         QTest::newRow("\\v lookaround") << u"\\va(b)@="_s << u"not supported: \\@"_s;
+        QTest::newRow("\\v a class not closed") << u"\\va["_s << u"[ without ]"_s;
         QTest::newRow("too long") << QString(u"a"_s).repeated(1001) << u"longer than 1000"_s;
         QTest::newRow("too large") << u"\\(\\(a\\{255}\\)\\{255}\\)"_s << u"too large"_s;
     }
