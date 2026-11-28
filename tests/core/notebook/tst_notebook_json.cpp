@@ -167,6 +167,11 @@ private Q_SLOTS:
         QCOMPARE(fc.value(u"maxNoteInterval"_s).toInt(), 365);
         QCOMPARE(fc.value(u"loadBalance"_s).toBool(true), false);
         QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"loadBalance"_s).toBool(false), true);
+        // The tags and folders to ignore as the settings' texts.
+        eased.flashcards.foldersToIgnore = {u"Archiwum"_s, u"Kursy/2024"_s};
+        QCOMPARE(vaultConfigJson(eased).value(u"flashcards"_s).toObject().value(u"foldersToIgnore"_s).toString(),
+                 u"Archiwum, Kursy/2024"_s);
+        QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"tagsToIgnore"_s).toString(u"x"_s), QString());
         // FSRS's own parameters as a text the settings give back ("" while they are the defaults).
         QCOMPARE(config.value(u"flashcards"_s).toObject().value(u"fsrsWeights"_s).toString(u"x"_s), QString());
         eased.flashcards.fsrsWeights = {0.3, 1.25};

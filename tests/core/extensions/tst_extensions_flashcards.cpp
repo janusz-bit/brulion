@@ -1177,6 +1177,34 @@ private Q_SLOTS:
     // own), due notes by their day — the earliest first —, then new ones by path; counts; the
     // next grades' intervals (load balanced over the notes' due days); the due and new counts
     // next to the cards'.
+    // The plugin's tags and folders to ignore (flashcardTagsToIgnore, noteTagsToIgnore,
+    // noteFoldersToIgnore: a folder's path or a glob): an ignored note gives no cards; a note to
+    // review with a tag to ignore or in such a folder is not reviewed.
+    void ignoredTagsAndFolders()
+    {
+        QVERIFY(open({{u"Nauka.md"_s, u"#fiszki\n\nA::B\n"_s},
+                      {u"Szkic.md"_s, u"#fiszki #szkic\n\nC::D\n"_s},
+                      {u"Plan.md"_s, u"#fiszki #szkic/plan\n\nE::F\n"_s},
+                      {u"Archiwum/Stare.md"_s, u"#fiszki\n\nG::H\n"_s},
+                      {u"Kursy/2024/Lekcja.md"_s, u"#fiszki\n\nI::J\n"_s},
+                      {u"Kursy/Wstęp.md"_s, u"#fiszki\n\nK::L\n"_s},
+                      {u"Do powtórki.md"_s, u"#review\n\nTreść\n"_s},
+                      {u"Wstrzymana.md"_s, u"#review #wstrzymane\n\nTreść\n"_s},
+                      {u"Archiwum/Powtórka.md"_s, u"#review\n\nTreść\n"_s}}));
+        QCOMPARE(shortCards().size(), 6);
+        const QVariantMap ignoring{{u"tagsToIgnore"_s, u"#szkic"_s},
+                                   {u"foldersToIgnore"_s, QVariantList{u"Archiwum"_s, u"Kursy/*/*.md"_s}},
+                                   {u"noteTagsToIgnore"_s, u"wstrzymane"_s}};
+        QCOMPARE(shortCards(ignoring), (QStringList{u"basic 1/1 K → L"_s, u"basic 1/1 A → B"_s}));
+        QStringList notes;
+        QVariantMap args = ignoring;
+        for (const QVariant &n : command(u"notes"_s, args).value(u"notes"_s).toList())
+            notes << n.toMap().value(u"path"_s).toString();
+        QCOMPARE(notes, QStringList{u"Do powtórki.md"_s});
+        // A text of tags or folders works as a list does.
+        QCOMPARE(shortCards({{u"foldersToIgnore"_s, u"Archiwum, Kursy"_s}}).size(), 3);
+    }
+
     void noteQueue()
     {
         const auto note = [](const QString &tag, const QString &state) {

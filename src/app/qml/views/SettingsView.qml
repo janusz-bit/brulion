@@ -1881,6 +1881,40 @@ Item {
                         accessibleName: qsTr("Tags of notes to review")
                     }
                 }
+                // The plugin's tags and folders to ignore (docs/SYNTAX.md §15 "Settings of the cards").
+                ShellSettingRow {
+                    visible: AppSettings.flashcardsEnabled
+                    title: qsTr("Tags to ignore")
+                    description: qsTr("A note with one of these tags (or a tag under one) gives no flashcards. Kept in this notebook.")
+                    FlashcardsField {
+                        objectName: "flashcardsTagsToIgnoreSetting"
+                        key: "tagsToIgnore"
+                        placeholderText: qsTr("none")
+                        accessibleName: qsTr("Tags to ignore")
+                    }
+                }
+                ShellSettingRow {
+                    visible: AppSettings.flashcardsEnabled
+                    title: qsTr("Tags of notes not to review")
+                    description: qsTr("A note to review with one of these tags is left out of the notes' reviews. Kept in this notebook.")
+                    FlashcardsField {
+                        objectName: "flashcardsNoteTagsToIgnoreSetting"
+                        key: "noteTagsToIgnore"
+                        placeholderText: qsTr("none")
+                        accessibleName: qsTr("Tags of notes not to review")
+                    }
+                }
+                ShellSettingRow {
+                    visible: AppSettings.flashcardsEnabled
+                    title: qsTr("Folders to ignore")
+                    description: qsTr("Notes in these folders (paths or patterns like Archive/** separated by commas) give no flashcards and are not reviewed. Kept in this notebook.")
+                    FlashcardsField {
+                        objectName: "flashcardsFoldersToIgnoreSetting"
+                        key: "foldersToIgnore"
+                        placeholderText: qsTr("none")
+                        accessibleName: qsTr("Folders to ignore")
+                    }
+                }
                 // The plugin's note-review algorithm (docs/SYNTAX.md §15 "Notes to review").
                 ShellSettingRow {
                     visible: AppSettings.flashcardsEnabled

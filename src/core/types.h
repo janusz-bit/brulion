@@ -566,6 +566,9 @@ struct FlashcardsConfig {
     bool clozeCurly = false;     ///< `{{answer}}`
     bool foldersAsDecks = false; ///< a card's deck is its note's folder
     QStringList reviewTags;      ///< the tags of notes reviewed as a whole, as `tags`; empty: "review"
+    QStringList tagsToIgnore;     ///< a note with one of them (or under one) gives no cards
+    QStringList noteTagsToIgnore; ///< a note to review with one of them is not reviewed
+    QStringList foldersToIgnore;  ///< folders' paths or globs: their notes give no cards, are not reviewed
     // The plugin's note-review algorithm (§15 "Notes to review"), its names and defaults:
     int baseEase = 250;                ///< a new note's ease (130 … 1000)
     double easyBonus = 1.3;            ///< Easy's extra factor (1 … 5)

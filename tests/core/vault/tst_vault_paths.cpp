@@ -525,6 +525,15 @@ private Q_SLOTS:
                                                     << 4 << u"algorithm"_s << u"250,1.3,0.5,36525,true"_s;
         QTest::newRow("the algorithm in words") << R"({"flashcards":{"baseEase":"dużo","loadBalance":"tak"}})"_ba << 2
                                                 << u"algorithm"_s << u"250,1.3,0.5,36525,true"_s;
+        // The plugin's tags and folders to ignore.
+        QTest::newRow("tags to ignore") << R"({"flashcards":{"tagsToIgnore":"#Szkic, plan/Stary"}})"_ba << 0
+                                        << u"tagsToIgnore"_s << u"szkic,plan/stary"_s;
+        QTest::newRow("note tags to ignore") << R"({"flashcards":{"noteTagsToIgnore":["#Wstrzymane"]}})"_ba << 0
+                                             << u"noteTagsToIgnore"_s << u"wstrzymane"_s;
+        QTest::newRow("folders to ignore") << "{\"flashcards\":{\"foldersToIgnore\":[\" Archiwum \",\"**/\x2a.excalidraw.md\",\"Archiwum\"]}}"_ba
+                                           << 0 << u"foldersToIgnore"_s << u"Archiwum|**/\x2a.excalidraw.md"_s;
+        QTest::newRow("folders to ignore that are none") << R"({"flashcards":{"foldersToIgnore":[1]}})"_ba << 1
+                                                         << u"foldersToIgnore"_s << QString();
         // FSRS's own parameters (fitted to the review log): 21 numbers, kept inside FSRS's bounds.
         QTest::newRow("FSRS parameters") << R"({"flashcards":{"fsrsWeights":[0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.2]}})"_ba << 0 << u"weights"_s
                                          << u"0.212,1.2931,2.3065,8.2956,6.4133,0.8334,3.0194,0.001,1.8722,0.1666,0.796,1.4835,0.0614,0.2629,1.6483,0.6014,1.8729,0.5425,0.0912,0.0658,0.2"_s;
@@ -571,6 +580,12 @@ private Q_SLOTS:
             got = flag(fc.foldersAsDecks);
         else if (field == u"reviewTags"_s)
             got = fc.reviewTags.join(u',');
+        else if (field == u"tagsToIgnore"_s)
+            got = fc.tagsToIgnore.join(u',');
+        else if (field == u"noteTagsToIgnore"_s)
+            got = fc.noteTagsToIgnore.join(u',');
+        else if (field == u"foldersToIgnore"_s)
+            got = fc.foldersToIgnore.join(u'|');
         else if (field == u"weights"_s) {
             QStringList numbers;
             for (double w : fc.fsrsWeights)
@@ -727,6 +742,15 @@ private Q_SLOTS:
         QCOMPARE(c.easyBonus, 1.45);
         QCOMPARE(c.baseEase, 260);
         QVERIFY(!applyFlashcardsConfig(c, {{u"baseEase"_s, u"260,5"_s}}));
+        // Folders to ignore: a text of them (by commas) or a list; given to the extension as a list.
+        QVERIFY(applyFlashcardsConfig(c, {{u"foldersToIgnore"_s, u"Archiwum, Kursy/*/*.md"_s},
+                                          {u"tagsToIgnore"_s, u"#Szkic"_s}}));
+        QCOMPARE(c.foldersToIgnore, (QStringList{u"Archiwum"_s, u"Kursy/*/*.md"_s}));
+        QCOMPARE(flashcardsSettings(c).value(u"foldersToIgnore"_s).toStringList(), c.foldersToIgnore);
+        QCOMPARE(flashcardsSettings(c).value(u"tagsToIgnore"_s).toString(), u"szkic"_s);
+        QVERIFY(applyFlashcardsConfig(c, {{u"foldersToIgnore"_s, QString()}, {u"tagsToIgnore"_s, QString()}}));
+        QVERIFY(c.foldersToIgnore.isEmpty() && c.tagsToIgnore.isEmpty());
+        QVERIFY(!flashcardsSettings(c).contains(u"foldersToIgnore"_s));
         // FSRS's parameters: 21 numbers (a list, or a text the settings or the command line give),
         // clipped to FSRS's bounds; an empty one is the defaults again.
         QVariantList weights;

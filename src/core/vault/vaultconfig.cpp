@@ -53,6 +53,9 @@ constexpr auto kFcFolders = "foldersAsDecks"_L1;
 constexpr auto kFcReviewTags = "reviewTags"_L1;
 constexpr auto kFcLoadBalance = "loadBalance"_L1;
 constexpr auto kFcWeights = "fsrsWeights"_L1;
+constexpr auto kFcTagsToIgnore = "tagsToIgnore"_L1;
+constexpr auto kFcNoteTagsToIgnore = "noteTagsToIgnore"_L1;
+constexpr auto kFcFoldersToIgnore = "foldersToIgnore"_L1;
 
 /// A number of the note-review algorithm: its key, range and whether it is a whole number, read
 /// from and written to its field (an int or a double of FlashcardsConfig).
@@ -96,7 +99,10 @@ struct TagKey {
     QLatin1StringView key;
     QStringList FlashcardsConfig::*field;
 };
-const TagKey TagKeys[] = {{kFcTags, &FlashcardsConfig::tags}, {kFcReviewTags, &FlashcardsConfig::reviewTags}};
+const TagKey TagKeys[] = {{kFcTags, &FlashcardsConfig::tags},
+                          {kFcReviewTags, &FlashcardsConfig::reviewTags},
+                          {kFcTagsToIgnore, &FlashcardsConfig::tagsToIgnore},
+                          {kFcNoteTagsToIgnore, &FlashcardsConfig::noteTagsToIgnore}};
 struct TextKey {
     QLatin1StringView key;
     QString FlashcardsConfig::*field;
@@ -244,6 +250,34 @@ std::optional<QStringList> tagsValue(const QJsonValue &v)
     return normalizeFlashcardTags(raw);
 }
 
+/// Folders to ignore: `parts` trimmed, the empty ones and repeats left out.
+QStringList foldersOf(const QStringList &parts)
+{
+    QStringList out;
+    for (const QString &p : parts) {
+        const QString folder = p.trimmed();
+        if (!folder.isEmpty() && !out.contains(folder))
+            out.append(folder);
+    }
+    return out;
+}
+
+/// Folders to ignore as JSON: an array of strings or one text split at commas.
+std::optional<QStringList> foldersValue(const QJsonValue &v)
+{
+    if (v.isString())
+        return foldersOf(v.toString().split(u','));
+    if (!v.isArray())
+        return std::nullopt;
+    QStringList parts;
+    for (const QJsonValue &item : v.toArray()) {
+        if (!item.isString())
+            return std::nullopt;
+        parts << item.toString();
+    }
+    return foldersOf(parts);
+}
+
 /// FSRS's parameters: `numbers` clipped to FSRS's bounds when they are all 21, none for none.
 std::optional<QList<double>> weightsOf(const QList<std::optional<double>> &numbers)
 {
@@ -299,6 +333,8 @@ std::optional<bool> readFlashcardKey(FlashcardsConfig &fc, QStringView key, cons
     }
     if (key == kFcWeights)
         return assigned(fc.fsrsWeights, weightsValue(v));
+    if (key == kFcFoldersToIgnore)
+        return assigned(fc.foldersToIgnore, foldersValue(v));
     return std::nullopt;
 }
 
@@ -353,6 +389,8 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
             weights.append(w);
         o.insert(kFcWeights, weights);
     }
+    if (const QStringList folders = foldersOf(c.foldersToIgnore); !folders.isEmpty())
+        o.insert(kFcFoldersToIgnore, QJsonArray::fromStringList(folders));
     return o;
 }
 
@@ -360,7 +398,7 @@ QJsonObject flashcardsObject(const FlashcardsConfig &c)
 bool isFlashcardKey(QStringView key)
 {
     return entryOf(TagKeys, key) || entryOf(TextKeys, key) || entryOf(FlagKeys, key) || entryOf(AlgorithmNumbers, key)
-           || key == kFcWeights;
+           || key == kFcWeights || key == kFcFoldersToIgnore;
 }
 
 /// The keys of a file's "flashcards" object this version does not know (a newer one's), kept as
@@ -637,6 +675,13 @@ bool applyFlashcardKey(FlashcardsConfig &c, QStringView key, const QVariant &v)
         return applyTags(c, *t, v);
     if (key == kFcWeights)
         return applyWeights(c, v);
+    if (key == kFcFoldersToIgnore) {
+        const int type = v.metaType().id();
+        if (type != QMetaType::QString && type != QMetaType::QStringList && type != QMetaType::QVariantList)
+            return false;
+        c.foldersToIgnore = foldersOf(type == QMetaType::QString ? v.toString().split(u',') : v.toStringList());
+        return true;
+    }
     if (entryOf(TextKeys, key))
         return v.metaType().id() == QMetaType::QString && readFlashcardKey(c, key, QJsonValue(v.toString())) == true;
     if (entryOf(FlagKeys, key))
@@ -672,10 +717,12 @@ QVariantMap flashcardsSettings(const FlashcardsConfig &c)
                   {u"loadBalance"_s, c.loadBalance}};
     for (const AlgorithmNumber &n : AlgorithmNumbers)
         m.insert(n.key, n.get(c));
-    if (const QStringList tags = normalizeFlashcardTags(c.tags); !tags.isEmpty())
-        m.insert(u"tags"_s, tags.join(u", "_s));
-    if (const QStringList reviewTags = normalizeFlashcardTags(c.reviewTags); !reviewTags.isEmpty())
-        m.insert(u"reviewTags"_s, reviewTags.join(u", "_s));
+    for (const TagKey &t : TagKeys) {
+        if (const QStringList tags = normalizeFlashcardTags(c.*(t.field)); !tags.isEmpty())
+            m.insert(t.key, tags.join(u", "_s));
+    }
+    if (const QStringList folders = foldersOf(c.foldersToIgnore); !folders.isEmpty())
+        m.insert(kFcFoldersToIgnore, folders);
     if (!c.fsrsWeights.isEmpty()) {
         QVariantList weights;
         for (double w : c.fsrsWeights)

@@ -70,6 +70,11 @@ type Settings = {
     parseKey: string, -- what a note's cards depend on: cached cards are valid for the same key
     -- Whole-note reviews (the plugin's note settings, docs/SYNTAX.md §15 "Notes to review"):
     reviewTags: { string },
+    -- The plugin's "Tags to ignore" of cards and of notes, and its "Folders to ignore" (a folder's
+    -- path or a glob: a note there gives no cards and is not reviewed).
+    tagsToIgnore: { string },
+    noteTagsToIgnore: { string },
+    foldersToIgnore: { string },
     baseEase: number, -- 250
     easyBonus: number, -- 1.3
     lapsesIntervalChange: number, -- 0.5: a Hard's factor
@@ -1702,6 +1707,63 @@ local function isLogPage(path: string): boolean
     return false
 end
 
+-- Is `tag` (a page's) one of `tags` or under one ("szkic/plan" under "szkic")?
+local function tagIn(tags: { string }, tag: string): boolean
+    local t = b.lower((tag:gsub("^#", "")))
+    for _, x in tags do
+        if t == x or t:sub(1, #x + 1) == x .. "/" then
+            return true
+        end
+    end
+    return false
+end
+
+-- A glob as a Lua pattern: ** any text, * any text without "/", ? one character other than "/".
+local function globPattern(glob: string): string
+    local out = glob:gsub("[%^%$%(%)%%%.%[%]%+%-]", "%%%0"):gsub("%*%*", "\0"):gsub("%*", "[^/]*")
+        :gsub("%?", "[^/]"):gsub("\0", ".*")
+    return "^" .. out .. "$"
+end
+
+-- Is `path` in one of `folders` (the plugin's rule: the path starts with it, or the glob matches)?
+local function inFolders(folders: { string }, path: string): boolean
+    for _, f in folders do
+        if path:sub(1, #f) == f or string.find(path, globPattern(f)) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Is the page `info` left out by the plugin's ignore settings (`tags`: the ones that count)?
+local function ignoredPage(st: Settings, info: Page?, tags: { string }): boolean
+    if info == nil then
+        return false
+    end
+    if inFolders(st.foldersToIgnore, info.path) then
+        return true
+    end
+    for _, t in info.tags or {} do
+        if tagIn(tags, t) then
+            return true
+        end
+    end
+    -- (The tags in its text too, as the plugin's cache has them.)
+    if #tags == 0 then
+        return false
+    end
+    for _, line in b.lines(info.path) or {} do
+        if string.find(line.text, "#", 1, true) then
+            for _, t in tagsOf(line.text) do
+                if tagIn(tags, t) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 local function collect(st: Settings): { Card }
     local tagsKey = st.parseKey
     if cache.revision == b.revision() and cache.tags == tagsKey then
@@ -1748,7 +1810,7 @@ local function collect(st: Settings): { Card }
     local byPath: { { path: string, name: string } } = {}
     for _, name in list do
         local info = b.page(name)
-        if info then
+        if info and not ignoredPage(st, info, st.tagsToIgnore) then
             table.insert(byPath, { path = info.path, name = name })
         end
     end
@@ -1878,6 +1940,38 @@ end
 local DEFAULT_TAGS = { "flashcards", "fiszki" }
 
 -- Settings from a view's params or a command's args (the app passes its own; text or numbers).
+-- The texts of `given`: a list's strings, or a text's parts matching `pattern`, trimmed, "" left out.
+local function wordList(given: any, pattern: string): { string }
+    local out: { string } = {}
+    local parts: { any } = {}
+    if type(given) == "table" then
+        parts = given
+    elseif type(given) == "string" then
+        for t in string.gmatch(given, pattern) do
+            table.insert(parts, t)
+        end
+    end
+    for _, t in parts do
+        local w = if type(t) == "string" then trim(t) else ""
+        if w ~= "" and not table.find(out, w) then
+            table.insert(out, w)
+        end
+    end
+    return out
+end
+
+-- Tags given as a list or a text ("#szkic, plan"): lower case, without "#".
+local function tagList(given: any): { string }
+    local out: { string } = {}
+    for _, t in wordList(given, "[^,%s]+") do
+        local tag = b.lower(trim((t:gsub("^#", ""))))
+        if tag ~= "" and not table.find(out, tag) then
+            table.insert(out, tag)
+        end
+    end
+    return out
+end
+
 local function settingsOf(args: { [string]: any }?): Settings
     local a = args or {}
     local tags = {}
@@ -1954,33 +2048,15 @@ local function settingsOf(args: { [string]: any }?): Settings
     local highlights, bold, curly = flag("clozeHighlights", true), flag("clozeBold", false), flag("clozeCurly", false)
     local folders = flag("foldersAsDecks", false)
     -- The tags of the notes reviewed as a whole (the plugin's "Note review tags", default #review).
-    local reviewTags = {}
-    local reviewListed = a.reviewTags
-    local reviewWords: { string } = {}
-    if type(reviewListed) == "table" then
-        for _, t in reviewListed do
-            if type(t) == "string" then
-                table.insert(reviewWords, t)
-            end
-        end
-    elseif type(reviewListed) == "string" then
-        for t in string.gmatch(reviewListed, "[^,%s]+") do
-            table.insert(reviewWords, t)
-        end
-    end
-    for _, t in reviewWords do
-        local tag = b.lower(trim((t:gsub("^#", ""))))
-        if tag ~= "" and not table.find(reviewTags, tag) then
-            table.insert(reviewTags, tag)
-        end
-    end
+    local reviewTags = tagList(a.reviewTags)
     if #reviewTags == 0 then
         reviewTags = { "review" }
     end
     local key = table.concat({
         table.concat(clean, ","), single, singleRev, multi, multiRev, endMarker,
         if highlights then "h" else "-", if bold then "b" else "-", if curly then "c" else "-",
-        if folders then "f" else "-",
+        if folders then "f" else "-", table.concat(tagList(a.tagsToIgnore), ","),
+        table.concat(wordList(a.foldersToIgnore, "[^,\n]+"), ","),
     }, "\n")
     return {
         tags = clean,
@@ -1994,6 +2070,9 @@ local function settingsOf(args: { [string]: any }?): Settings
         foldersAsDecks = folders,
         parseKey = key,
         reviewTags = reviewTags,
+        tagsToIgnore = tagList(a.tagsToIgnore),
+        noteTagsToIgnore = tagList(a.noteTagsToIgnore),
+        foldersToIgnore = wordList(a.foldersToIgnore, "[^,\n]+"),
         baseEase = math.floor(num("baseEase", 250, 130, 1000)),
         easyBonus = num("easyBonus", 1.3, 1, 5),
         lapsesIntervalChange = num("lapsesIntervalChange", 0.5, 0.1, 1),
@@ -2737,7 +2816,8 @@ local notesCache = { revision = -1, key = "", rows = {} :: { NoteRow } }
 
 -- The notes with a review tag (their own, a block's, a sub-tag's), by path, each with its state.
 local function collectNotes(st: Settings): { NoteRow }
-    local key = table.concat(st.reviewTags, ",")
+    local key = table.concat(st.reviewTags, ",") .. "\n" .. table.concat(st.noteTagsToIgnore, ",") .. "\n"
+        .. table.concat(st.foldersToIgnore, ",")
     if notesCache.revision == b.revision() and notesCache.key == key then
         return notesCache.rows
     end
@@ -2759,7 +2839,7 @@ local function collectNotes(st: Settings): { NoteRow }
     local rows: { NoteRow } = {}
     for _, name in list do
         local info = b.page(name)
-        if info and not isLogPage(info.path) then
+        if info and not isLogPage(info.path) and not ignoredPage(st, info, st.noteTagsToIgnore) then
             local texts: { string } = {}
             for _, line in b.lines(info.path) or {} do
                 table.insert(texts, line.text)
