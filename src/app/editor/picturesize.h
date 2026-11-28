@@ -58,6 +58,9 @@ QSize localDrawingSize(const QString &file);
 /// (paths::isPicturePath). The picture view (Workspace::canDecodePicture) and the editor's embeds
 /// (EditorHost::canDecodePicture) name a format this says no to instead of failing to load it.
 bool canDecodePictureFormat(const QString &fileName);
+/// QImageReader has a decoder of `format` ("png", "jpeg", lower case) — loading only the image
+/// plugins that name it, not all of them as QImageReader::supportedImageFormats() does.
+bool canReadImageFormat(const QByteArray &format);
 
 /// The name of the picture format of `fileName`, its extension in upper case ("assets/łąka.webp"
 /// -> "WEBP"; "" without one): how those messages name it.

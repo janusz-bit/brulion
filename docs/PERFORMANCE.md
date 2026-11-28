@@ -3838,12 +3838,23 @@ system itself lets go of a cached app's pages, and neither that nor the graphics
 tried); Windows (its working set can be emptied the same way); the functions' order for Android
 (the order file is made on Linux; names with the standard library's types in them differ under
 the NDK's);
-the views let go come back at their top, not where they were scrolled; Qt loads every image
-plugin for a PNG (53 libraries with KDE's formats installed); poppler and what it brings are
-linked, not loaded with the first PDF;
+the views let go come back at their top, not where they were scrolled; poppler and what it
+brings are linked, not loaded with the first PDF;
 Qt Wayland keeps a picture of the whole window for its own title bar where the compositor draws
 none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer allocator arenas (2–8 MB less
 private memory, but the index of 10 000 notes took 15 % longer to load in one run).
+
+**One image plugin for a picture, not all of them** (2026-11-28). Whether this device decodes a
+picture's format was asked through `QImageReader::supportedImageFormats()`, which loads every image
+plugin Qt has to ask each (32 libraries of Qt's own here, 53 with KDE's formats installed), and a
+picture read from memory (`pictureSize()` of a data URL, a download) was recognised by its content,
+which also asks every plugin. `editor::canReadImageFormat()` asks a reader of that format on an
+empty buffer without guessing: QtGui's own decoders (a PNG: no plugin) and the plugins that name
+the format; `pictureSize()` reads by the name's format first and guesses only when the content is
+of another. The editor's picture checks and the attachment search's use it (`tst_editor_imageplugins`:
+the libraries mapped after a PNG's check and size — none —, after a JPEG's — one). Still guessing:
+Atrament's picture cache (`supportedImageFormats()` for its formats), a drawing's backdrop and its
+render (`backdropimage.cpp`, `drawingrender.cpp`) and Paper's import (`paperdoc.cpp`).
 
 **The translations read in place** (2026-11-28). The `.qm` catalogs were resources compressed with
 zstd, and QTranslator copies a compressed resource onto the heap to read it (it points into a

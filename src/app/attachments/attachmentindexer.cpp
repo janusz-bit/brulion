@@ -5,6 +5,7 @@
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
 #include "pdfsearch.h"
+#include "picturesize.h"
 
 #include "attachments/documenttext.h"
 #include "index/vaultindex.h"
@@ -80,9 +81,9 @@ Kind kindOfFile(const QString &path)
 /// This device decodes the picture's format (WebP needs Qt's image plugins, which some builds lack).
 bool decodable(const QString &path)
 {
-    static const QList<QByteArray> formats = QImageReader::supportedImageFormats();
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    return formats.contains(suffix.toLatin1()) || (suffix == u"jpg"_s && formats.contains("jpeg"));
+    // (Only the plugins that name the format are loaded, not every one: picturesize.h.)
+    const QByteArray suffix = QFileInfo(path).suffix().toLower().toLatin1();
+    return !suffix.isEmpty() && editor::canReadImageFormat(suffix);
 }
 
 int lettersIn(QStringView text)

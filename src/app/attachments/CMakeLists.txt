@@ -12,6 +12,7 @@ target_include_directories(brulion_attachments PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(brulion_attachments
     PUBLIC Qt6::Core Qt6::Gui brulion_core_attachments
     PRIVATE brulion_platform brulion_pdfview brulion_core_vault brulion_core_index brulion_core_util
-            brulion_core_text brulion_core_log)
+            brulion_core_text brulion_core_log
+            brulion_editorhost) # picturesize.h: which picture formats this device decodes
 qt_extract_metatypes(brulion_attachments)
 brulion_set_warnings(brulion_attachments)

@@ -139,7 +139,18 @@ QSize pictureSize(QIODevice *device, const QString &fileName)
         QImageReader reader(device, "svgz");
         return readerSize(reader);
     }
-    // No format: the reader recognises the content (with a QFile, its name's suffix as a hint).
+    // The name's format first, without guessing (guessing asks every image plugin Qt has, loading
+    // them all); a picture whose content is of another format, by its content.
+    if (const QByteArray format = pictureFormatName(fileName).toLower().toLatin1();
+        !format.isEmpty() && canReadImageFormat(format)) {
+        const qint64 start = device->pos();
+        QImageReader named(device, format);
+        named.setAutoDetectImageFormat(false);
+        if (named.canRead())
+            return shownSize(named);
+        if (device->isSequential() || !device->seek(start))
+            return {};
+    }
     QImageReader reader(device);
     return shownSize(reader);
 }
@@ -227,20 +238,31 @@ QSize localDrawingSize(const QString &file)
     return preview.size;
 }
 
+bool canReadImageFormat(const QByteArray &format)
+{
+    // A reader of that format on an empty buffer, without guessing: it looks only at QtGui's own
+    // decoders and the plugins that name the format (QImageReader::supportedImageFormats() loads
+    // every plugin Qt has to ask each). A handler found but given no bytes is "cannot read", not
+    // "unsupported format". Plugins never change while the process runs: asked once per format.
+    static QMutex mutex;
+    static QHash<QByteArray, bool> known;
+    const QMutexLocker locker(&mutex);
+    if (const auto it = known.constFind(format); it != known.cend())
+        return *it;
+    QBuffer empty;
+    empty.open(QIODevice::ReadOnly);
+    QImageReader reader(&empty, format);
+    reader.setAutoDetectImageFormat(false);
+    reader.canRead();
+    const bool readable = reader.error() != QImageReader::UnsupportedFormatError;
+    known.insert(format, readable);
+    return readable;
+}
+
 bool canDecodePictureFormat(const QString &fileName)
 {
     const QString format = pictureFormatName(fileName).toLower();
-    if (format.isEmpty())
-        return false;
-    // The image plugins are loaded once per process: their formats never change while it runs.
-    static const QSet<QString> formats = [] {
-        QSet<QString> out;
-        const QList<QByteArray> supported = QImageReader::supportedImageFormats();
-        for (const QByteArray &f : supported)
-            out.insert(QString::fromLatin1(f).toLower());
-        return out;
-    }();
-    return formats.contains(format);
+    return !format.isEmpty() && canReadImageFormat(format.toLatin1());
 }
 
 QString pictureFormatName(const QString &fileName)

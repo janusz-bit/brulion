@@ -507,8 +507,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   (`cmake/startup-order.txt` is made on Linux and read by lld only — names with the standard
   library's types in them differ under the NDK's, and GNU ld takes another kind of file); the
   order file is written by hand (`scripts/startup-order.py` before a release) — CI could say when
-  it is stale; a view that was let go of comes back at its top, not where it was scrolled; Qt
-  loads every image plugin for a PNG (53 libraries with KDE's formats installed); poppler and
+  it is stale; a view that was let go of comes back at its top, not where it was scrolled; every image plugin
+  still loaded by Atrament's picture cache, a drawing's backdrop and render, and Paper's import
+  (they guess the format or ask `supportedImageFormats()`: picturesize.h `canReadImageFormat`
+  instead, docs/PERFORMANCE.md "One image plugin for a picture"); poppler and
   what it brings are linked, not loaded with the first PDF; Qt Wayland keeps a picture of the whole window for its own title bar
   where the compositor draws none (GNOME: 4 MB at 1280 × 800, 33 MB on a 4K screen); fewer
   allocator arenas on the Raspberry Pi (the desktop, 2026-11-28: −10 to −21 MB, +5.6 % CPU while
