@@ -286,6 +286,11 @@ void TestVim::keys_data()
             << u"|a 1 9\nb 2 9"_s << u"ll<C-v>j<C-a>"_s << u"a |2 9\nb 3 9"_s;
     QTest::newRow("Ctrl+V Ctrl+A inside a number") << u"|x10\nx20"_s << u"ll<C-v>j<C-a>"_s << u"x1|1\nx21"_s;
     QTest::newRow("Ctrl+V Ctrl+A none") << u"|ab\ncd"_s << u"<C-v>j<C-a>"_s << u"|ab\ncd"_s;
+    QTest::newRow("Ctrl+V A on a short top line") << u"|a\nabc"_s << u"<C-v>jllAx<Esc>"_s << u"|a  x\nabcx"_s;
+    QTest::newRow("Ctrl+V I with nothing typed") << u"a|bc\ndef"_s << u"<C-v>jI<Esc>"_s << u"|abc\ndef"_s;
+    QTest::newRow("Ctrl+V d . lower down") << u"|ab\nab\nab\nab\nab\nab"_s << u"j<C-v>jd2j."_s << u"ab\nb\nb\n|b\nb\nab"_s;
+    QTest::newRow("vj d .") << u"|abc\ndef\nghi\njkl\nmno"_s << u"lvjd2j."_s << u"af\nghi\nj|o"_s;
+    QTest::newRow("v$j d") << u"|ab\ncd\nef"_s << u"v$jd"_s << u"|ef"_s;
     QTest::newRow("Ctrl+V >") << u"|abc\ndef\nghi"_s << u"<C-v>j>"_s << u"|\tabc\n\tdef\nghi"_s;
     QTest::newRow("Ctrl+V p of a character's register") << u"|Q\nabc\ndef"_s << u"ylj<C-v>jlp"_s << u"Q\n|Qc\nQf"_s;
     QTest::newRow("Ctrl+V p in the middle") << u"|xyz\nabc\ndef"_s << u"yllj<C-v>jlp"_s << u"xyz\na|x\ndx"_s;
@@ -622,6 +627,7 @@ void TestVim::keys_data()
     QTest::newRow(":s \\U a literal") << u"|ab"_s << u":s/ab/\\Uxy/<CR>"_s << u"|XY"_s;
     QTest::newRow(":s \\l before \\U") << u"|ab"_s << u":s/ab/\\l\\UAB/<CR>"_s << u"|aB"_s;
     QTest::newRow(":s ~") << u"|a b"_s << u":s/a/x/<CR>:s/b/~y/<CR>"_s << u"|x xy"_s;
+    QTest::newRow(":s ~ after a letter") << u"|a b"_s << u":s/a/x/<CR>:s/b/y~z/<CR>"_s << u"|x yxz"_s;
     QTest::newRow(":s \\~") << u"|a"_s << u":s/a/\\~/<CR>"_s << u"|~"_s;
     QTest::newRow("/ \\zs") << u"|foobar xbar"_s << u"/foo\\zsbar<CR>"_s << u"foo|bar xbar"_s;
     QTest::newRow("/ \\ze n") << u"|ab ab ab"_s << u"/a\\zeb<CR>n"_s << u"ab ab |ab"_s;
@@ -1163,6 +1169,7 @@ void TestVim::invalidPatterns_data()
     QTest::newRow("/") << u"/a\\(b<CR>"_s << u"\\( without \\)"_s;
     QTest::newRow("?") << u"?[b<CR>"_s << u"[ without ]"_s;
     QTest::newRow("/ ends in \\") << u"/a\\<CR>"_s << u"a pattern ends in \\"_s;
+    QTest::newRow("? ends in \\") << u"?a\\<CR>"_s << u"a pattern ends in \\"_s;
     QTest::newRow(":s") << u":s/a\\(b/x/<CR>"_s << u"\\( without \\)"_s;
     QTest::newRow(":%s with i") << u":%s/b\\@>/x/i<CR>"_s << u"not supported: \\@>"_s;
     QTest::newRow(":g") << u":g/\\+a/d<CR>"_s << u"nothing to repeat"_s;
@@ -1297,6 +1304,7 @@ void TestVim::keysLeftToTheEditor()
     QVERIFY(!f.engine.feed(Key{Qt::Key_A, Qt::ControlModifier, u"\x01"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_X, Qt::ControlModifier, u"\x18"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_V, Qt::ControlModifier, u"\x16"_s})); // (insert mode's paste)
+    QVERIFY(!f.engine.ownsControl(u'R')); // none of them in insert mode
     QVERIFY(!f.engine.feed(Key{Qt::Key_O, Qt::ControlModifier, u"\x0f"_s}));
     QVERIFY(!f.engine.feed(Key{Qt::Key_I, Qt::ControlModifier, u"\t"_s}));
     QVERIFY(f.engine.feed(Key::special(Qt::Key_Escape)));

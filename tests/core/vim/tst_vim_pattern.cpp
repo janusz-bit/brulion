@@ -76,6 +76,9 @@ private Q_SLOTS:
         QTest::newRow("\\@= at the end") << u"a\\($\\)\\@="_s << u"ab a"_s << 0 << 3 << 4;
         QTest::newRow("two lookarounds") << u"\\(a\\)\\@<=b\\(c\\)\\@="_s << u"bc abd abc"_s << 0 << 8 << 9;
         QTest::newRow("\\@<= Polish") << u"\\(ż\\)\\@<=ółw"_s << u"ółw żółw"_s << 0 << 5 << 8;
+        QTest::newRow("\\{n\\}") << u"a\\{2\\}"_s << u"aaa"_s << 0 << 0 << 2;
+        QTest::newRow("nine groups") << u"\\(a\\)\\(b\\)\\(c\\)\\(d\\)\\(e\\)\\(f\\)\\(g\\)\\(h\\)\\(i\\)"_s << u"xabcdefghi"_s << 0 << 1
+                                     << 10;
         QTest::newRow("\\zs") << u"foo\\zsbar"_s << u"foobar"_s << 0 << 3 << 6;
         QTest::newRow("\\ze") << u"foo\\zebar"_s << u"xfoobar"_s << 0 << 1 << 4;
         QTest::newRow("\\zs in a repeat: the last") << u"\\(a\\zs\\)\\+b"_s << u"aaab"_s << 0 << 3 << 4;
@@ -225,6 +228,8 @@ private Q_SLOTS:
         QTest::newRow("\\z of another letter") << u"a\\zxb"_s << u"not supported: \\zx"_s;
         QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
         QTest::newRow("unknown escape") << u"\\%d123"_s << u"not supported: \\%d"_s;
+        QTest::newRow("a repeat of a repeat") << u"a\\+\\+"_s << u"a repeat of a repeat"_s;
+        QTest::newRow("an unknown letter") << u"a\\qb"_s << u"not supported: \\q"_s;
         QTest::newRow("a line break") << u"a\\nb"_s << u"not supported: \\n"_s;
         QTest::newRow("\\_ items") << u"a\\_sb"_s << u"not supported: \\_"_s;
         QTest::newRow("\\@> atomic") << u"a\\(b\\)\\@>"_s << u"not supported: \\@>"_s;

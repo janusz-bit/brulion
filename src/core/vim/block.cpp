@@ -258,8 +258,7 @@ bool Engine::blockCase(const Block &block, const Command &, const QString &k)
 
 bool Engine::blockJoin(const Block &block, const Command &, const QString &k)
 {
-    m_buffer->setCursor(Position{block.top, 0});
-    join(std::max(2, block.bottom - block.top + 1), k == u"J");
+    join(std::max(2, block.bottom - block.top + 1), k == u"J"); // (the caret on the top line: executeBlock's)
     return false;
 }
 
@@ -422,12 +421,12 @@ void Engine::insertIntoBlock(const Block &block, const QString &how, int count)
 
 void Engine::finishBlockInsert(Position start, Position end)
 {
-    if (start.line != end.line) {
-        m_blockInsert.caret.reset(); // a line break: the first line only, the caret where typing ended
+    if (start.line != end.line || !(start < end)) {
+        // A line break: the first line only; nothing typed: nothing more — the caret as any Esc
+        // leaves it (Vim's).
+        m_blockInsert.caret.reset();
         return;
     }
-    if (!(start < end))
-        return;
     const QString text = lineText(start.line).mid(start.column, end.column - start.column);
     for (qsizetype i = m_blockInsert.lines.size() - 1; i >= 0; --i) {
         const int l = m_blockInsert.lines.at(i);
