@@ -1,0 +1,276 @@
+#include "ui/controls.h"
+
+#include "scene/vectorpath.h"
+#include "ui/text.h"
+#include "ui/window.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace brulion::atrament {
+
+namespace {
+
+// The switch's mark in its knob: a check when on, a cross when off (in the track's colour).
+void paintSwitchMark(bool on, Rect knob, Color colour, Window &window)
+{
+    VectorPath path;
+    const float s = knob.width();
+    const Point o = knob.origin;
+    if (on) {
+        path.moveTo({o.x + s * 0.28f, o.y + s * 0.52f});
+        path.lineTo({o.x + s * 0.44f, o.y + s * 0.68f});
+        path.lineTo({o.x + s * 0.72f, o.y + s * 0.34f});
+    } else {
+        path.moveTo({o.x + s * 0.34f, o.y + s * 0.34f});
+        path.lineTo({o.x + s * 0.66f, o.y + s * 0.66f});
+        path.moveTo({o.x + s * 0.66f, o.y + s * 0.34f});
+        path.lineTo({o.x + s * 0.34f, o.y + s * 0.66f});
+    }
+    StrokeStyle style;
+    style.width = 1.6f;
+    style.cap = LineCap::Round;
+    style.join = LineJoin::Round;
+    window.strokePath(path, PathTransform{}, style, colour);
+}
+
+// The slider's drag, kept across frames while it is drawn (its thumb's press to the release), and
+// the track's bounds as the last frame laid it out.
+struct SliderDrag {
+    bool active = false;
+};
+struct SliderFrame {
+    Rect track;
+    SliderDrag *drag = nullptr;
+    void press() const
+    {
+        if (drag)
+            drag->active = true;
+    }
+    void release() const
+    {
+        if (drag)
+            drag->active = false;
+    }
+    // Whether a move goes on with the drag (a move without the button ends it).
+    bool drags(const MouseMoveEvent &e) const
+    {
+        if (!drag || !drag->active)
+            return false;
+        drag->active = e.pressedButton == MouseButton::Left;
+        return drag->active;
+    }
+};
+
+// A slider's keys: by how many steps each moves the value, or to which end (−1 the minimum, +1 the
+// maximum).
+struct SliderKey {
+    std::u16string_view key;
+    float steps;
+    int end;
+};
+constexpr SliderKey kSliderKeys[] = {{u"left", -1, 0},      {u"down", -1, 0},   {u"right", 1, 0}, {u"up", 1, 0},
+                                     {u"pagedown", -10, 0}, {u"pageup", 10, 0}, {u"home", 0, -1}, {u"end", 0, 1}};
+
+} // namespace
+
+float steppedValue(float value, float min, float max, float step)
+{
+    const float clamped = std::clamp(value, min, max);
+    if (step <= 0)
+        return clamped;
+    const float steps = std::floor((max - min) / step + 1e-4f);
+    return min + std::clamp(std::round((clamped - min) / step), 0.0f, steps) * step;
+}
+
+std::optional<float> sliderAfterKey(std::u16string_view key, float value, float min, float max, float step)
+{
+    const float unit = step > 0 ? step : (max - min) / 100;
+    for (const SliderKey &k : kSliderKeys)
+        if (k.key == key)
+            return steppedValue(k.end < 0 ? min : k.end > 0 ? max : value + k.steps * unit, min, max, step);
+    return std::nullopt;
+}
+
+float sliderShare(float value, float min, float max)
+{
+    return max > min ? std::clamp((value - min) / (max - min), 0.0f, 1.0f) : 0.0f;
+}
+
+float sliderValueAt(float x, Rect track, float min, float max, float step)
+{
+    const float share = track.width() > 0 ? std::clamp((x - track.left()) / track.width(), 0.0f, 1.0f) : 0.0f;
+    return steppedValue(min + share * (max - min), min, max, step);
+}
+
+int segmentAfterKey(std::u16string_view key, int selected, int count)
+{
+    if (key == u"left")
+        return std::max(0, selected - 1);
+    if (key == u"right")
+        return std::min(count - 1, selected + 1);
+    if (key == u"home")
+        return 0;
+    if (key == u"end")
+        return count - 1;
+    return -1;
+}
+
+Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListener onChange, const ControlLook &look)
+{
+    const float width = look.touch ? 40 : 34;
+    const float height = look.touch ? 24 : 20;
+    constexpr float inset = 2;
+    const float knob = height - 2 * inset;
+    const Color track = on ? look.trackOn : look.trackOff;
+    return div()
+            .id(id)
+            .flexRow()
+            .itemsCenter()
+            .gap(10)
+            .minH(height + 8)
+            .cursorPointer()
+            .role(Role::Switch)
+            .ariaLabel(label)
+            .checked(on)
+            .onClick([onChange, on](const ClickEvent &, Window &w, App &a) { onChange(!on, w, a); })
+            .child(div().flex1().textSize(look.textSize).textColor(look.text).child(text(label)))
+            .child(div().relative().w(width).h(height).flexShrink0().roundedFull().bg(track).child(
+                    div().absolute()
+                            .top(inset)
+                            .left(on ? width - knob - inset : inset)
+                            .size(knob)
+                            .roundedFull()
+                            .bg(look.knob)
+                            .child(canvas([on, track](Rect b, Window &w, App &) { paintSwitchMark(on, b, track, w); })
+                                           .absolute()
+                                           .inset(0))));
+}
+
+Div segmented(ElementId id, std::span<const std::u16string> options, int selected, std::u16string_view label,
+              ChoiceListener onSelect, const ControlLook &look)
+{
+    const int count = int(options.size());
+    const float height = look.touch ? 44 : 30;
+    Div band = div().id(id)
+                       .flexRow()
+                       .h(height)
+                       .p(2)
+                       .gap(2)
+                       .rounded(look.radius)
+                       .bg(look.band)
+                       .border(1)
+                       .borderColor(look.bandBorder)
+                       .role(Role::TabList)
+                       .ariaLabel(label)
+                       .onKeyDown([onSelect, selected, count](const KeyDownEvent &e, Window &w, App &a) {
+                           const int to =
+                                   e.keystroke.modifiers.any() ? -1 : segmentAfterKey(e.keystroke.key, selected, count);
+                           if (to < 0)
+                               return;
+                           w.stopPropagation();
+                           if (to != selected)
+                               onSelect(to, w, a);
+                       });
+    for (int i = 0; i < count; ++i) {
+        const bool current = i == selected;
+        std::move(band).child(div().id(ElementId(u"segment", std::uint64_t(i)))
+                                      .flex1()
+                                      .flexRow()
+                                      .itemsCenter()
+                                      .justifyCenter()
+                                      .px(10)
+                                      .rounded(std::max(0.0f, look.radius - 2))
+                                      .bg(current ? look.raised : transparent())
+                                      .border(current ? 1.0f : 0.0f)
+                                      .borderColor(look.raisedBorder)
+                                      .textSize(look.textSize)
+                                      .textColor(look.text)
+                                      .cursorPointer()
+                                      .role(Role::Tab)
+                                      .ariaLabel(options[std::size_t(i)])
+                                      .selected(current)
+                                      .onClick([onSelect, i, current](const ClickEvent &, Window &w, App &a) {
+                                          if (!current)
+                                              onSelect(i, w, a);
+                                      })
+                                      .child(text(options[std::size_t(i)])));
+    }
+    return band;
+}
+
+Div slider(ElementId id, float value, float min, float max, float step, std::u16string_view label,
+           ValueListener onChange, const ControlLook &look)
+{
+    const float height = look.touch ? 44 : 28;
+    constexpr float thumb = 16;
+    const float share = sliderShare(value, min, max);
+    // (Asked only when it changes the value.)
+    auto ask = [onChange, value](float to, Window &w, App &a) {
+        if (to != value)
+            onChange(to, w, a);
+    };
+    auto frame = std::make_shared<SliderFrame>();
+    auto at = [frame, min, max, step](float x) { return sliderValueAt(x, frame->track, min, max, step); };
+    auto setValue = [ask, min, max, step](const AccessibilityActionRequest &r, Window &w, App &a) {
+        ask(steppedValue(r.number, min, max, step), w, a);
+    };
+    return div()
+            .id(id)
+            .relative()
+            .wFull()
+            .h(height)
+            .cursorPointer()
+            .role(Role::Slider)
+            .ariaLabel(label)
+            .rangeValue(value, min, max, step)
+            .active([](Style &) {}) // (the press followed outside it: its moves still come here)
+            .onMouseDown(MouseButton::Left,
+                         [frame, ask, at](const MouseDownEvent &e, Window &w, App &a) {
+                             frame->press();
+                             ask(at(e.position.x), w, a);
+                         })
+            .onMouseMove([frame, ask, at](const MouseMoveEvent &e, Window &w, App &a) {
+                if (frame->drags(e))
+                    ask(at(e.position.x), w, a);
+            })
+            .onMouseUp(MouseButton::Left, [frame](const MouseUpEvent &, Window &, App &) { frame->release(); })
+            .onKeyDown([ask, value, min, max, step](const KeyDownEvent &e, Window &w, App &a) {
+                const std::optional<float> to = e.keystroke.modifiers.any()
+                                                        ? std::nullopt
+                                                        : sliderAfterKey(e.keystroke.key, value, min, max, step);
+                if (!to)
+                    return;
+                w.stopPropagation();
+                ask(*to, w, a);
+            })
+            .onAccessibilityAction(AccessibilityAction::Increment,
+                                   [ask, value, min, max, step](const AccessibilityActionRequest &, Window &w, App &a) {
+                                       ask(*sliderAfterKey(u"right", value, min, max, step), w, a);
+                                   })
+            .onAccessibilityAction(AccessibilityAction::Decrement,
+                                   [ask, value, min, max, step](const AccessibilityActionRequest &, Window &w, App &a) {
+                                       ask(*sliderAfterKey(u"left", value, min, max, step), w, a);
+                                   })
+            .onAccessibilityAction(AccessibilityAction::SetValue, setValue)
+            // The rail, the fill up to the value, the thumb there; the track's bounds and the drag
+            // for the pointer.
+            .child(canvas([frame, share, look](Rect b, Window &w, App &) {
+                       const Rect track =
+                               Rect::fromLTRB(b.left() + thumb / 2, b.top(), b.right() - thumb / 2, b.bottom());
+                       frame->track = track;
+                       const float y = b.center().y;
+                       const float x = track.left() + share * track.width();
+                       w.paintQuad(Rect::fromLTRB(track.left(), y - 2, track.right(), y + 2),
+                                   Background::solid(look.rail), {}, transparent(), Corners::all(2));
+                       w.paintQuad(Rect::fromLTRB(track.left(), y - 2, x, y + 2), Background::solid(look.fill), {},
+                                   transparent(), Corners::all(2));
+                       w.paintQuad(Rect::fromXYWH(x - thumb / 2, y - thumb / 2, thumb, thumb),
+                                   Background::solid(look.knob), Edges::all(2), look.fill, Corners::all(thumb / 2));
+                   })
+                           .onPrepaint([frame](Rect, Window &w, App &) { frame->drag = &w.elementState<SliderDrag>(); })
+                           .absolute()
+                           .inset(0));
+}
+
+} // namespace brulion::atrament

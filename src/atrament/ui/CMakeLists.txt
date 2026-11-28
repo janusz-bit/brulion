@@ -3,6 +3,7 @@ brulion_add_atrament_module(ui
         accessibility.cpp accessibility.h
         app.cpp app.h
         atrament.h
+        controls.cpp controls.h
         div.cpp div.h
         edgescroll.cpp edgescroll.h
         element.cpp element.h

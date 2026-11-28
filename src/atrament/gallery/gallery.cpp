@@ -2,6 +2,7 @@
 
 #include "qthost.h"
 #include "text/fonts.h"
+#include "ui/controls.h"
 
 #include <QDir>
 #include <QString>
@@ -73,9 +74,14 @@ std::shared_ptr<FontCollection> loadFonts(const QStringList &folders)
 
 Gallery::Gallery(Context<Gallery> &cx)
     : m_focus(cx.newFocusHandle())
-    , m_search(cx.newEntity<TextInput>(TextInputOptions { u"Szukaj w notatkach…", false, InputHandler::Purpose::Text, {}, u"Szukaj" }))
-    , m_note(cx.newEntity<TextInput>(TextInputOptions { u"Napisz coś…", true, InputHandler::Purpose::Multiline,
-              u"Jutro o 9 zadzwonić do Łucji.\nKupić: chleb, masło, żurek.", u"Notatka" }))
+    , m_switchFocus(cx.newFocusHandle())
+    , m_choiceFocus(cx.newFocusHandle())
+    , m_sliderFocus(cx.newFocusHandle())
+    , m_search(cx.newEntity<TextInput>(
+              TextInputOptions{u"Szukaj w notatkach…", false, InputHandler::Purpose::Text, {}, u"Szukaj"}))
+    , m_note(cx.newEntity<TextInput>(TextInputOptions{u"Napisz coś…", true, InputHandler::Purpose::Multiline,
+                                                      u"Jutro o 9 zadzwonić do Łucji.\nKupić: chleb, masło, żurek.",
+                                                      u"Notatka"}))
 {
 }
 
@@ -326,6 +332,49 @@ AnyElement Gallery::typography(Window &, Context<Gallery> &cx)
                             .child(div().textSize(20).child(u"✅ ⭐ 📅 🔔 💡 🚀 · ∑ ∫ √ ≈ ≠ ∞")));
 }
 
+// The controls of settings rows (controls.h): a switch, a segmented choice, a slider, their values
+// the gallery's.
+AnyElement Gallery::settingsControls(Context<Gallery> &cx)
+{
+    const Theme &t = theme();
+    ControlLook look;
+    look.text = t.text;
+    look.trackOff = t.faint;
+    look.trackOn = t.accent;
+    look.knob = t.text;
+    look.band = t.surface;
+    look.bandBorder = t.border;
+    look.raised = t.raised;
+    look.raisedBorder = t.border;
+    look.rail = t.border;
+    look.fill = t.accent;
+    static const std::u16string themes[] = {u"Jasny", u"Ciemny", u"Systemowy"};
+    return card()
+            .child(div().textSize(12).textColor(t.faint).child(u"Ustawienia: przełącznik, wybór, suwak (controls.h)"))
+            .child(switchControl(u"sync", syncOn, u"Synchronizacja w tle",
+                                 cx.listener([](Gallery &g, bool on, Window &, Context<Gallery> &cx) {
+                                     g.syncOn = on;
+                                     cx.notify();
+                                 }),
+                                 look)
+                           .trackFocus(m_switchFocus))
+            .child(segmented(u"theme", themes, themeChoice, u"Motyw",
+                             cx.listener([](Gallery &g, int index, Window &, Context<Gallery> &cx) {
+                                 g.themeChoice = index;
+                                 cx.notify();
+                             }),
+                             look)
+                           .trackFocus(m_choiceFocus))
+            .child(div().textColor(t.muted).child(u"Rozmiar tekstu: " + number(int(textScale)) + u" %"))
+            .child(slider(u"scale", textScale, 80, 150, 10, u"Rozmiar tekstu",
+                          cx.listener([](Gallery &g, float value, Window &, Context<Gallery> &cx) {
+                              g.textScale = value;
+                              cx.notify();
+                          }),
+                          look)
+                           .trackFocus(m_sliderFocus));
+}
+
 AnyElement Gallery::controls(Window &window, Context<Gallery> &cx)
 {
     const Theme &t = theme();
@@ -369,104 +418,103 @@ AnyElement Gallery::controls(Window &window, Context<Gallery> &cx)
             .flexCol()
             .gap(20)
             .child(heading(u"Kontrolki", u"Najechanie, naciśnięcie, fokus i klawiatura — bez QML"))
-            .child(card()
-                            .child(div().flexRow().gap(10).flexWrap()
-                                            .child(button(u"primary", u"Zapisz", t.accent, t.accentText, t.accentHover)
-                                                            .onClick(cx.listener([](Gallery &g, const ClickEvent &,
-                                                                                         Window &, Context<Gallery> &cx) {
-                                                                ++g.counter;
-                                                                cx.notify();
-                                                            })))
-                                            .child(button(u"secondary", u"Anuluj", t.raised, t.text, t.hover)
-                                                            .border(1)
-                                                            .borderColor(t.border))
-                                            .child(button(u"danger", u"Usuń", rgba(0xf0716b26), t.danger,
-                                                    rgba(0xf0716b40)))
-                                            .child(button(u"like", u"❤ Lubię",
-                                                    liked ? rgba(0xf0716b33) : t.raised, liked ? t.danger : t.text,
-                                                    t.hover)
-                                                            .checked(liked) // a toggle button
-                                                            .ariaLabel(u"Lubię")
-                                                            .onClick(cx.listener([](Gallery &g, const ClickEvent &,
-                                                                                         Window &, Context<Gallery> &cx) {
-                                                                g.liked = !g.liked;
-                                                                cx.notify();
-                                                            }))))
-                            .child(div().textColor(t.muted).child(u"Zapisano " + number(counter) + u" razy")))
-            .child(card()
-                            .child(div().textSize(12).textColor(t.faint).child(u"Fokus i klawisze: kliknij pole, potem Enter lub spacja"))
-                            .child(div()
-                                            .id(u"focusable")
-                                            .trackFocus(m_focus)
-                                            .px(14)
-                                            .py(10)
-                                            .rounded(10)
-                                            .bg(t.raised)
-                                            .border(2)
-                                            .borderColor(focused ? t.accent : t.border)
-                                            .cursorPointer()
-                                            .onClick(cx.listener([](Gallery &g, const ClickEvent &e, Window &,
-                                                                         Context<Gallery> &cx) {
-                                                if (e.isKeyboard || e.fromAccessibility) {
-                                                    ++g.counter;
-                                                    cx.notify();
-                                                }
-                                            }))
-                                            .child(focused ? u"Ma fokus — Enter dodaje" : u"Bez fokusu")))
-            .child(card()
-                            .child(div().textSize(12).textColor(t.faint).child(u"Pola tekstowe (IME, schowek, cofanie)"))
-                            .child(div()
-                                            .px(12)
-                                            .py(9)
-                                            .rounded(10)
-                                            .bg(t.raised)
-                                            .border(1)
-                                            .borderColor(m_search.read(cx.app()).focusHandle().isFocused(window) ? t.accent
-                                                                                                                 : t.border)
-                                            .child(m_search))
-                            .child(div()
-                                            .px(12)
-                                            .py(9)
-                                            .rounded(10)
-                                            .bg(t.raised)
-                                            .border(1)
-                                            .borderColor(m_note.read(cx.app()).focusHandle().isFocused(window) ? t.accent
-                                                                                                               : t.border)
-                                            .leading(1.5f)
-                                            .child(m_note)))
-            .child(card()
-                            .child(div().textSize(12).textColor(t.faint).child(u"Etykiety (zawijanie flex-wrap)"))
-                            .child(div().flexRow().flexWrap().gap(8).children(chips)))
-            .child(div()
-                            .flexRow()
-                            .gap(16)
-                            .flexWrap()
-                            .child(div()
-                                            .w(260)
-                                            .h(140)
-                                            .rounded(16)
-                                            .bg(Background::linear(135, rgb(0x6d74ff), rgb(0xd27bff)))
-                                            .shadowLg()
-                                            .p(18)
-                                            .flexCol()
-                                            .justifyEnd()
-                                            .child(div().textSize(18).fontBold().textColor(white()).child(u"Gradient"))
-                                            .child(div().textSize(12).textColor(rgba(0xffffffcc)).child(u"135° · cień lg")))
-                            .child(div()
-                                            .w(260)
-                                            .h(140)
-                                            .rounded(16)
-                                            .bg(t.surface)
-                                            .border(1)
-                                            .borderColor(t.border)
-                                            .p(18)
-                                            .flexRow()
-                                            .itemsCenter()
-                                            .gap(14)
-                                            .child(div().size(56).roundedFull().bg(Background::linear(200, t.success, rgb(0x3aa0ff))))
-                                            .child(div().flexCol().gap(2)
-                                                            .child(div().fontSemibold().child(u"Janek Brulion"))
-                                                            .child(div().textSize(12).textColor(t.muted).child(u"zalogowany · 3 urządzenia")))));
+            .child(settingsControls(cx))
+            .child(card().child(div().flexRow()
+                                        .gap(10)
+                                        .flexWrap()
+                                        .child(button(u"primary", u"Zapisz", t.accent, t.accentText, t.accentHover)
+                                                       .onClick(cx.listener([](Gallery &g, const ClickEvent &, Window &,
+                                                                               Context<Gallery> &cx) {
+                                                           ++g.counter;
+                                                           cx.notify();
+                                                       })))
+                                        .child(button(u"secondary", u"Anuluj", t.raised, t.text, t.hover)
+                                                       .border(1)
+                                                       .borderColor(t.border))
+                                        .child(button(u"danger", u"Usuń", rgba(0xf0716b26), t.danger, rgba(0xf0716b40)))
+                                        .child(button(u"like", u"❤ Lubię", liked ? rgba(0xf0716b33) : t.raised,
+                                                      liked ? t.danger : t.text,
+                                                      t.hover)
+                                                       .checked(liked) // a toggle button
+                                                       .ariaLabel(u"Lubię")
+                                                       .onClick(cx.listener([](Gallery &g, const ClickEvent &, Window &,
+                                                                               Context<Gallery> &cx) {
+                                                           g.liked = !g.liked;
+                                                           cx.notify();
+                                                       }))))
+                           .child(div().textColor(t.muted).child(u"Zapisano " + number(counter) + u" razy")))
+            .child(card().child(div().textSize(12).textColor(t.faint).child(
+                                        u"Fokus i klawisze: kliknij pole, potem Enter lub spacja"))
+                           .child(div().id(u"focusable")
+                                          .trackFocus(m_focus)
+                                          .px(14)
+                                          .py(10)
+                                          .rounded(10)
+                                          .bg(t.raised)
+                                          .border(2)
+                                          .borderColor(focused ? t.accent : t.border)
+                                          .cursorPointer()
+                                          .onClick(cx.listener(
+                                                  [](Gallery &g, const ClickEvent &e, Window &, Context<Gallery> &cx) {
+                                                      if (e.isKeyboard || e.fromAccessibility) {
+                                                          ++g.counter;
+                                                          cx.notify();
+                                                      }
+                                                  }))
+                                          .child(focused ? u"Ma fokus — Enter dodaje" : u"Bez fokusu")))
+            .child(card().child(div().textSize(12).textColor(t.faint).child(u"Pola tekstowe (IME, schowek, cofanie)"))
+                           .child(div().px(12)
+                                          .py(9)
+                                          .rounded(10)
+                                          .bg(t.raised)
+                                          .border(1)
+                                          .borderColor(m_search.read(cx.app()).focusHandle().isFocused(window)
+                                                               ? t.accent
+                                                               : t.border)
+                                          .child(m_search))
+                           .child(div().px(12)
+                                          .py(9)
+                                          .rounded(10)
+                                          .bg(t.raised)
+                                          .border(1)
+                                          .borderColor(m_note.read(cx.app()).focusHandle().isFocused(window) ? t.accent
+                                                                                                             : t.border)
+                                          .leading(1.5f)
+                                          .child(m_note)))
+            .child(card().child(div().textSize(12).textColor(t.faint).child(u"Etykiety (zawijanie flex-wrap)"))
+                           .child(div().flexRow().flexWrap().gap(8).children(chips)))
+            .child(div().flexRow()
+                           .gap(16)
+                           .flexWrap()
+                           .child(div().w(260)
+                                          .h(140)
+                                          .rounded(16)
+                                          .bg(Background::linear(135, rgb(0x6d74ff), rgb(0xd27bff)))
+                                          .shadowLg()
+                                          .p(18)
+                                          .flexCol()
+                                          .justifyEnd()
+                                          .child(div().textSize(18).fontBold().textColor(white()).child(u"Gradient"))
+                                          .child(div().textSize(12)
+                                                         .textColor(rgba(0xffffffcc))
+                                                         .child(u"135° · cień lg")))
+                           .child(div().w(260)
+                                          .h(140)
+                                          .rounded(16)
+                                          .bg(t.surface)
+                                          .border(1)
+                                          .borderColor(t.border)
+                                          .p(18)
+                                          .flexRow()
+                                          .itemsCenter()
+                                          .gap(14)
+                                          .child(div().size(56).roundedFull().bg(
+                                                  Background::linear(200, t.success, rgb(0x3aa0ff))))
+                                          .child(div().flexCol()
+                                                         .gap(2)
+                                                         .child(div().fontSemibold().child(u"Janek Brulion"))
+                                                         .child(div().textSize(12).textColor(t.muted).child(
+                                                                 u"zalogowany · 3 urządzenia")))));
 }
 
 AnyElement Gallery::longList(Window &, Context<Gallery> &cx)

@@ -43,16 +43,22 @@ public:
     bool liked = false;
     std::size_t selectedRow = 3;
     float columnWidth = 360;
+    // The settings controls' values (controls.h).
+    bool syncOn = true;
+    int themeChoice = 2;
+    float textScale = 100;
 
 private:
     AnyElement sidebar(Window &window, Context<Gallery> &cx);
     AnyElement typography(Window &window, Context<Gallery> &cx);
     AnyElement controls(Window &window, Context<Gallery> &cx);
+    AnyElement settingsControls(Context<Gallery> &cx);
     AnyElement longList(Window &window, Context<Gallery> &cx);
     AnyElement drawing(Window &window, Context<Gallery> &cx);
     AnyElement footer(Window &window, Context<Gallery> &cx);
 
     FocusHandle m_focus;
+    FocusHandle m_switchFocus, m_choiceFocus, m_sliderFocus;
     Entity<TextInput> m_search;
     Entity<TextInput> m_note;
 };

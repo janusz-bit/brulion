@@ -1881,6 +1881,42 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    bar's matches are drawn (their segments) but not scrolled to by the view itself (CodeFileView's
    showLine does), the diff.
 
+8. **Controls, for Settings** (design, 2026-11-28; the third of "After the three views" starts with
+   its parts; `src/atrament/ui/controls.h`): SettingsView.qml is 103 setting rows of BSwitch,
+   BSegmented, sliders, fields and buttons — before its rows move, Atrament gets the controls they
+   hold, as free functions building a Div (the rest of the framework's style: no new element
+   type), each its own accessibility node with keys, the pointer and a look of the theme's colours
+   (`ControlLook`):
+   * `switchControl(id, on, label, onChange)`: BSwitch's track (34 × 20, a finger's 40 × 24; on:
+     the link colour, off: borderControl) and its knob at that end, with a check when on and a
+     cross when off (WCAG 1.4.1: not the colour alone); a click, Space and Enter toggle
+     (onChange(!on)); for screen readers a switch, `checked`, named by its label, its Click action.
+   * `segmented(id, options, selected, label, onSelect)`: BSegmented's row of segments on the
+     sunken band, the selected one raised; a click picks, ← / → move the choice (Home / End the
+     first / last); for screen readers, as BSegmented's, a tab list named by its label of tabs, the
+     selected one selected.
+   * `slider(id, value, min, max, step, label, onChange)`: a track and its filled part, a 16 px
+     thumb; a press on the track puts the value there and a drag moves it (steps kept, ends
+     clamped); ← / → a step, PageUp / PageDown ten, Home / End the ends; for screen readers a
+     slider with its range (`rangeValue`), Increment / Decrement / SetValue.
+   The value is the caller's (one writer: the view's state, onChange asks); the slider's drag
+   state is the element's own (`Window::elementState`, kept across frames while it is drawn),
+   its track's bounds recorded by its prepaint for the press's value. Focus by the caller's
+   `FocusHandle` (`.trackFocus`) — a row's keys go to its control. Tests:
+   `tests/atrament/ui/tst_atrament_controls` (each control's look at both values, clicks, keys,
+   the slider's press, drag, steps and clamps, the accessibility tree and its actions); the
+   Atrament gallery's "Controls" section. Then the settings rows (label, description, control)
+   and SettingsView's first section drawn by Atrament behind `viewsAtrament`.
+   **Built** (2026-11-28): the three controls as designed; a switch's mark is two strokes
+   (`strokePath`) in the track's colour; the slider's press puts the value under the pointer, its
+   moves follow while the button is held (an `active` style keeps them coming outside it), each
+   change asked only when the value changes. Tested by `tst_atrament_controls` (23 checks: the
+   track's colours and the knob's side, the marks, clicks, Space / Enter, other keys ignored, a
+   screen reader's Click; the tabs, a click, ← → Home End, nothing asked at an end or for the
+   segment shown; the slider's fill and rail, a press, a drag past the end, the release, the keys,
+   Increment / Decrement / SetValue on a step; the values under the pointer and the keys' choices
+   as data). **Not yet**: disabled controls, the settings rows.
+
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

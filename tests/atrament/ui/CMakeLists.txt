@@ -21,3 +21,7 @@ target_compile_definitions(tst_atrament_align PRIVATE BRULION_SOURCE_DIR="${PROJ
 # A scroll view's thumbs dragged with the mouse.
 brulion_add_test(tst_atrament_scrollbars SOURCES tst_atrament_scrollbars.cpp LIBS brulion_atrament_ui)
 target_compile_definitions(tst_atrament_scrollbars PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# Controls (controls.h): a switch, a segmented choice and a slider — their look, clicks, keys, the
+# slider's drag and steps, what screen readers are told and can do.
+brulion_add_test(tst_atrament_controls SOURCES tst_atrament_controls.cpp LIBS brulion_atrament_ui)
+target_compile_definitions(tst_atrament_controls PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

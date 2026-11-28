@@ -1,0 +1,76 @@
+#pragma once
+// Controls (docs/ATRAMENT.md "The views in Atrament (M3)", step 8): a switch, a segmented choice
+// and a slider, as the app's BSwitch, BSegmented and slider rows have them — free functions
+// building a Div, each its own accessibility node with its keys and the pointer, in a look of the
+// theme's colours. The value is the caller's: a control draws the value it is given and asks for a
+// change through its callback (the caller changes its state and draws again). Focus is the
+// caller's too: `.trackFocus(handle)` on the control's Div gives it the keys (a press focuses it).
+//
+//   switchControl(u"sync", s.sync, u"Sync in the background", cx.listener([](S &s, bool on, Window &,
+//                 Context<S> &cx) { s.sync = on; cx.notify(); })).trackFocus(s.syncFocus)
+#include "base/function.h"
+#include "ui/div.h"
+
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace brulion::atrament {
+
+// The theme's colours and sizes for controls (the app's Theme by name in the QML host).
+struct ControlLook {
+    Color text = rgb(0x1f2328);         // Theme.fg
+    Color trackOff = rgb(0x8c959f);     // a switch off: Theme.borderControl
+    Color trackOn = rgb(0x3b5bdb);      // on: Theme.link
+    Color knob = rgb(0xffffff);         // Theme.switchThumb
+    Color band = rgb(0xf0f2f4);         // a segmented choice's band: Theme.bgSunken
+    Color bandBorder = rgb(0xeaeef2);   // Theme.borderSubtle
+    Color raised = rgb(0xffffff);       // the selected segment: Theme.bgElevated
+    Color raisedBorder = rgb(0xd0d7de); // Theme.border
+    Color rail = rgb(0xd0d7de);         // a slider's track
+    Color fill = rgb(0x3b5bdb);         // its part up to the value, its thumb's ring
+    float textSize = 14;                // Theme.textBase
+    float radius = 8;                   // Theme.radius
+    bool touch = false;                 // a finger's sizes (Theme.touchUi)
+};
+
+using ToggleListener = Fn<void(bool on, Window &, App &)>;
+using ChoiceListener = Fn<void(int index, Window &, App &)>;
+using ValueListener = Fn<void(float value, Window &, App &)>;
+
+// A row: `label` at its start, the track at its end (34 × 20; a finger's 40 × 24), the knob at the
+// end of the state with a check (on) or a cross (off) in it. A click — Space and Enter too, once
+// focused (a focused Div's keyboard click) — asks for the other state; for screen readers a switch
+// named by its label, checked when on.
+Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListener onChange,
+                  const ControlLook &look = {});
+
+// The options as segments on a band, `selected` raised. A click on another asks for it, ← / →
+// for the one beside, Home / End the first / last; for screen readers a tab list named by `label`,
+// its tabs the options, the selected one selected.
+Div segmented(ElementId id, std::span<const std::u16string> options, int selected, std::u16string_view label,
+              ChoiceListener onSelect, const ControlLook &look = {});
+
+// A track from `min` to `max` filled up to `value`, its thumb there. A press on it asks for the
+// value under the pointer, a drag goes on asking (on steps of `step`, 0: none; clamped to the
+// ends); ← / ↓ and → / ↑ a step, PageDown / PageUp ten, Home / End the ends. For screen readers a
+// slider named by `label` with its range, Increment, Decrement and SetValue.
+Div slider(ElementId id, float value, float min, float max, float step, std::u16string_view label,
+           ValueListener onChange, const ControlLook &look = {});
+
+// The slider's value at window x `x` over a track's bounds (pure; on a step from `min`, clamped).
+float sliderValueAt(float x, Rect track, float min, float max, float step);
+// How far along the track `value` is (0–1; an empty range: 0).
+float sliderShare(float value, float min, float max);
+// The value a key asks for ("left" / "down" a step, "right" / "up" one more, "pagedown" /
+// "pageup" ten, "home" / "end" the ends; a step ≤ 0: a hundredth of the range), on a step and
+// clamped; nullopt: not one of those keys.
+std::optional<float> sliderAfterKey(std::u16string_view key, float value, float min, float max, float step);
+// `value` on the nearest step from `min` (step ≤ 0: as it is), clamped to [min, max].
+float steppedValue(float value, float min, float max, float step);
+// The segment a key picks from `selected` of `count` ("left", "right", "home", "end"); −1: not one
+// of those keys.
+int segmentAfterKey(std::u16string_view key, int selected, int count);
+
+} // namespace brulion::atrament
