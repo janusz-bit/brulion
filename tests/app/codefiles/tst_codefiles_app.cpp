@@ -307,6 +307,43 @@ private Q_SLOTS:
         QCOMPARE(CodeFileDocument::lineHtml(u"abc", {}, colours, 4, {{1, 9}}, QString()), u"a<b>bc</b>"_s);
     }
 
+    // The same line in pieces of one colour (what the view drawn by Atrament draws): the shown text
+    // (tabs to the next stop, control characters dropped), the colour, matched; "…" after a cut.
+    void lineSegments()
+    {
+        using Segment = CodeFileDocument::LineSegment;
+        const QHash<int, QString> colours{{int(CodeToken::String), u"#123456"_s}};
+        QCOMPARE(CodeFileDocument::lineSegments(u"a \"b\"", {{2, 3, CodeToken::String}}, colours, 4),
+                 (QList<Segment>{{u"a "_s, QString(), false}, {u"\"b\""_s, u"#123456"_s, false}}));
+        // A tab from column 2 to the stop at 4; the control character gone but counted (as the
+        // StyledText did), so the second tab goes from 6 to 8.
+        QCOMPARE(CodeFileDocument::lineSegments(u"ab\tc\x01\tź", {}, colours, 4),
+                 (QList<Segment>{{u"ab  c  ź"_s, QString(), false}}));
+        // Matches: in the match colour, across a span's edge.
+        QCOMPARE(CodeFileDocument::lineSegments(u"a \"żółw\"", {{2, 6, CodeToken::String}}, colours, 4, {{0, 4}}, u"#ff0000"_s),
+                 (QList<Segment>{{u"a "_s, u"#ff0000"_s, true}, {u"\"ż"_s, u"#ff0000"_s, true}, {u"ółw\""_s, u"#123456"_s, false}}));
+        // A long line: cut, then "…".
+        const QString longLine(CodeFileDocument::MaxLineLength + 10, u'x');
+        const QList<Segment> cut = CodeFileDocument::lineSegments(longLine, {}, colours, 4);
+        QCOMPARE(cut.size(), 2);
+        QCOMPARE(cut.front().text.size(), CodeFileDocument::MaxLineLength);
+        QCOMPARE(cut.back(), (Segment{u"…"_s, QString(), false}));
+        // A document's line as its role gives it.
+        QTemporaryDir dir;
+        QVERIFY(writeFile(dir.filePath(u"a.md"_s), "Żółw je.\n"));
+        CodeFileDocument doc;
+        doc.setFolder(dir.path());
+        doc.setPath(u"a.md"_s);
+        QTRY_COMPARE(doc.lineCount(), 1);
+        doc.find(u"je"_s, false, true, false);
+        const QVariantList segments = doc.data(doc.index(0), CodeFileDocument::SegmentsRole).toList();
+        QCOMPARE(segments.size(), 3);
+        QCOMPARE(segments.at(1).toMap().value(u"text"_s).toString(), u"je"_s);
+        QVERIFY(segments.at(1).toMap().value(u"matched"_s).toBool());
+        QVERIFY(!segments.at(0).toMap().value(u"matched"_s).toBool());
+        QVERIFY(doc.roleNames().values().contains("segments"));
+    }
+
     // Editing in the viewer (docs/CODE-FILES.md "Editing"): saved as it was read (CRLF, a byte order
     // mark), read again; refused when the file changed on disk meanwhile, for a file cut short, for a
     // binary one; a new break at the end kept as the file had it.

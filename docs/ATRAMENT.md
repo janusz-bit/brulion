@@ -1838,6 +1838,32 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    `tests/atrament/views/tst_atrament_daypanel` (today's and another day's panel, every click, the
    fold) and the month's self-test (the side column drawn by Atrament, the selected day's plan in
    it). **Not yet**: the phone's sheet and the stacked panel, the gate's measurements.
+7. **Code mode's file view** (design, 2026-11-28; the first of "After the three views";
+   `src/app/views/atrament/codelinesview.h`, `qml/codefiles/CodeFileAtramentLines.qml`, AtramentView
+   kind `"codefile"` over the panel's `CodeFileDocument`): CodeFileView's ListView of lines drawn
+   by Atrament, behind `viewsAtrament`. Each line a row of the monospace line's height (a uniform
+   list: 50 000 lines lay out only what is shown): its number in the gutter, which stays at the
+   view's left edge while the lines scroll sideways together (one horizontal offset; the gutter
+   painted over the scrolled text), and the line's text in the document's colours — the
+   highlighter's spans and the find's matches as **segments** (`CodeFileDocument::lineSegments`:
+   the text with its tabs expanded, a colour, matched or not — the one source `lineHtml()` writes
+   its StyledText from too, so nothing is parsed back from HTML), a line cut at `MaxLineLength`
+   ending in "…". The marked line tinted, the selected lines (and their numbers) in the selection
+   colour. Mouse and keys as CodeFileView's: a click selects a line, Shift+click extends, a drag over
+   the numbers selects a range (the view scrolled at its edges), a right-click selects the line
+   unless it is in the selection and asks for the line menu; Esc clears, Ctrl+C copies, Ctrl+F asks
+   for the find bar. The selection is the view's own (from / to lines, told as `"selection"`
+   {from, to} so CodeFileView's properties, its bar — Comment…, Copy, × — and its menu follow); what
+   it asks goes to `viewAction`: `"menu"` {line, x, y}, `"copy"`, `"find"`; `viewShowRow(line - 1)`
+   shows a line (CodeFileView.showLine), the marked one from the look. The bar, the menu and the
+   find bar stay QML over the view. For screen readers a list of lines, each named by its number
+   and text. Tests: `tests/atrament/views/tst_atrament_codefile` over a `CodeFileDocument` of a
+   temporary file (colours, the gutter fixed while scrolled sideways, a cut line, tabs, matches,
+   the selection by click / Shift+click / a drag on the numbers, the marked line, the menu's
+   point, the keys, the accessibility tree) and the self-test `tst_views_qml_atrament_codefile`
+   in the files panel (real clicks and drags, the bar's Comment… with its range, Copy read back
+   from the clipboard). Then the diff (`GitDiffView.qml`): the same rows with two gutters and the
+   added / removed tints.
 
 ### After the three views
 

@@ -62,7 +62,9 @@ class CodeFileDocument : public QAbstractListModel {
     Q_PROPERTY(QString findError READ findError NOTIFY findChanged FINAL)
 
 public:
-    enum Role { NumberRole = Qt::UserRole + 1, HtmlRole, TextRole };
+    // (SegmentsRole: the line's lineSegments() as maps {text, colour, matched} — the view drawn by
+    // Atrament reads them, docs/ATRAMENT.md "The views in Atrament (M3)", step 7.)
+    enum Role { NumberRole = Qt::UserRole + 1, HtmlRole, TextRole, SegmentsRole };
     Q_ENUM(Role)
 
     /// The longest part of a line shown.
@@ -132,11 +134,24 @@ public:
     Q_INVOKABLE int nextMatch(int index, int delta) const;
     static constexpr int MaxMatches = 10000;
 
+    /// A line as shown, in pieces of one colour: its text (tabs expanded to the next stop of
+    /// `tabWidth`, control characters dropped), its colour ("" the text's), whether a match of the
+    /// find bar covers it; a line cut at MaxLineLength ends in "…". Pure.
+    struct LineSegment {
+        QString text;
+        QString colour;
+        bool matched = false;
+        friend bool operator==(const LineSegment &, const LineSegment &) = default;
+    };
+    static QList<LineSegment> lineSegments(QStringView line, const QList<CodeSpan> &spans, const QHash<int, QString> &colours,
+                                           int tabWidth, const QList<std::pair<int, int>> &matches = {},
+                                           const QString &matchColour = {});
     /// The StyledText of `line` with `spans` in `colours` (pure; tabs to `tabWidth` spaces), the
-    /// `matches` ({from, length}) bold in `matchColour` ("" bold only).
+    /// `matches` ({from, length}) bold in `matchColour` ("" bold only): lineSegments() written out.
     static QString lineHtml(QStringView line, const QList<CodeSpan> &spans, const QHash<int, QString> &colours,
                             int tabWidth, const QList<std::pair<int, int>> &matches = {},
                             const QString &matchColour = {});
+    static QString segmentsHtml(const QList<LineSegment> &segments);
 
 Q_SIGNALS:
     void folderChanged();
@@ -189,6 +204,8 @@ private:
     /// that is no expression.
     static QList<Match> matchesIn(const QStringList &lines, const SearchOptions &options, QString *error);
     QList<std::pair<int, int>> matchesOf(int row) const;
+    // Row `row` as lineSegments() gives it with the document's colours and matches.
+    QList<LineSegment> segmentsOf(int row) const;
 };
 
 } // namespace brulion::codefiles

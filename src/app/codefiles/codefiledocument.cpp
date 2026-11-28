@@ -63,28 +63,39 @@ int columnsOf(QStringView line, int tabWidth)
     return columns;
 }
 
-void appendEscaped(QString &out, QStringView text, int tabWidth, int *column)
+/// `text` as shown from column `*column` on: tabs to the next stop of `tabWidth`, control
+/// characters as nothing (the replacement character as itself).
+QString shownText(QStringView text, int tabWidth, int *column)
+{
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (c == u'\t') {
+            const int to = (*column / tabWidth + 1) * tabWidth;
+            out += QString(to - *column, u' ');
+            *column = to;
+            continue;
+        }
+        if (c.unicode() >= 0x20 || c.unicode() == 0x1b)
+            out += c;
+        ++*column;
+    }
+    return out;
+}
+
+/// Shown text as StyledText.
+void appendEscaped(QString &out, QStringView text)
 {
     for (const QChar c : text) {
         switch (c.unicode()) {
-        case u'\t': {
-            const int to = (*column / tabWidth + 1) * tabWidth;
-            for (; *column < to; ++*column)
-                out += u"&nbsp;"_s;
-            continue;
-        }
         // (StyledText folds runs of spaces into one.)
         case u' ': out += u"&nbsp;"_s; break;
         case u'<': out += u"&lt;"_s; break;
         case u'>': out += u"&gt;"_s; break;
         case u'&': out += u"&amp;"_s; break;
         case u'"': out += u"&quot;"_s; break;
-        default:
-            // (Control characters show as nothing; the replacement character as itself.)
-            if (c.unicode() >= 0x20 || c.unicode() == 0x1b)
-                out += c;
+        default: out += c;
         }
-        ++*column;
     }
 }
 
@@ -99,7 +110,7 @@ int CodeFileDocument::rowCount(const QModelIndex &parent) const
 
 QHash<int, QByteArray> CodeFileDocument::roleNames() const
 {
-    return {{NumberRole, "number"}, {HtmlRole, "html"}, {TextRole, "text"}};
+    return {{NumberRole, "number"}, {HtmlRole, "html"}, {TextRole, "text"}, {SegmentsRole, "segments"}};
 }
 
 QVariant CodeFileDocument::data(const QModelIndex &index, int role) const
@@ -110,10 +121,13 @@ QVariant CodeFileDocument::data(const QModelIndex &index, int role) const
     switch (role) {
     case NumberRole: return row + 1;
     case TextRole: return m_lines.at(row);
-    case HtmlRole:
-        return lineHtml(m_lines.at(row), m_spans.value(row), m_colours, m_tabWidth,
-                        m_matches.isEmpty() ? QList<std::pair<int, int>>() : matchesOf(row),
-                        m_palette.value(u"match"_s).toString());
+    case HtmlRole: return segmentsHtml(segmentsOf(row));
+    case SegmentsRole: {
+        QVariantList out;
+        for (const LineSegment &s : segmentsOf(row))
+            out.append(QVariantMap{{u"text"_s, s.text}, {u"colour"_s, s.colour}, {u"matched"_s, s.matched}});
+        return out;
+    }
     default: return {};
     }
 }
@@ -150,31 +164,54 @@ QList<qsizetype> segmentEdges(qsizetype size, const QList<CodeSpan> &spans, cons
 
 } // namespace
 
-QString CodeFileDocument::lineHtml(QStringView line, const QList<CodeSpan> &spans, const QHash<int, QString> &colours,
-                                   int tabWidth, const QList<std::pair<int, int>> &matches, const QString &matchColour)
+QList<CodeFileDocument::LineSegment> CodeFileDocument::lineSegments(QStringView line, const QList<CodeSpan> &spans,
+                                                                    const QHash<int, QString> &colours, int tabWidth,
+                                                                    const QList<std::pair<int, int>> &matches,
+                                                                    const QString &matchColour)
 {
     tabWidth = std::max(1, tabWidth);
     const QStringView shown = line.first(std::min<qsizetype>(line.size(), MaxLineLength));
-    QString out;
-    out.reserve(shown.size() * 2);
+    QList<LineSegment> out;
     int column = 0;
     const QList<qsizetype> edges = segmentEdges(shown.size(), spans, matches);
     for (qsizetype i = 0; i + 1 < edges.size(); ++i) {
         const qsizetype from = edges.at(i);
         const bool matched = matchedAt(matches, from);
         const QString colour = matched && !matchColour.isEmpty() ? matchColour : colourAt(spans, colours, from);
-        if (matched)
-            out += u"<b>"_s;
-        if (!colour.isEmpty())
-            out += u"<font color=\""_s + colour + u"\">"_s;
-        appendEscaped(out, shown.sliced(from, edges.at(i + 1) - from), tabWidth, &column);
-        if (!colour.isEmpty())
-            out += u"</font>"_s;
-        if (matched)
-            out += u"</b>"_s;
+        out.append({shownText(shown.sliced(from, edges.at(i + 1) - from), tabWidth, &column), colour, matched});
     }
     if (shown.size() < line.size())
-        out += u"…"_s;
+        out.append({u"…"_s, QString(), false});
+    return out;
+}
+
+QString CodeFileDocument::lineHtml(QStringView line, const QList<CodeSpan> &spans, const QHash<int, QString> &colours,
+                                   int tabWidth, const QList<std::pair<int, int>> &matches, const QString &matchColour)
+{
+    return segmentsHtml(lineSegments(line, spans, colours, tabWidth, matches, matchColour));
+}
+
+QList<CodeFileDocument::LineSegment> CodeFileDocument::segmentsOf(int row) const
+{
+    return lineSegments(m_lines.at(row), m_spans.value(row), m_colours, m_tabWidth,
+                        m_matches.isEmpty() ? QList<std::pair<int, int>>() : matchesOf(row),
+                        m_palette.value(u"match"_s).toString());
+}
+
+QString CodeFileDocument::segmentsHtml(const QList<LineSegment> &segments)
+{
+    QString out;
+    for (const LineSegment &s : segments) {
+        if (s.matched)
+            out += u"<b>"_s;
+        if (!s.colour.isEmpty())
+            out += u"<font color=\""_s + s.colour + u"\">"_s;
+        appendEscaped(out, s.text);
+        if (!s.colour.isEmpty())
+            out += u"</font>"_s;
+        if (s.matched)
+            out += u"</b>"_s;
+    }
     return out;
 }
 
@@ -215,7 +252,7 @@ void CodeFileDocument::refind()
         rows.insert(m.row);
     for (const int row : std::as_const(rows))
         if (row < m_lines.size())
-            Q_EMIT dataChanged(index(row), index(row), {HtmlRole});
+            Q_EMIT dataChanged(index(row), index(row), {HtmlRole, SegmentsRole});
     Q_EMIT findChanged();
 }
 
@@ -279,7 +316,7 @@ void CodeFileDocument::setPalette(const QVariantMap &palette)
     }
     Q_EMIT paletteChanged();
     if (!m_lines.isEmpty())
-        Q_EMIT dataChanged(index(0), index(int(m_lines.size()) - 1), {HtmlRole});
+        Q_EMIT dataChanged(index(0), index(int(m_lines.size()) - 1), {HtmlRole, SegmentsRole});
 }
 
 void CodeFileDocument::setTabWidth(int width)
