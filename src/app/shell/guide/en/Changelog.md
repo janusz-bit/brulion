@@ -22,6 +22,12 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 - **Search in more documents** — spreadsheets, ODP presentations, PPTX speaker notes.
 - **Invitations answered** — **Your answer** in an event's dialog.
 - **Flashcards, typed** — **Type the answer**; the review algorithm in the notebook's settings.
+- **Photo and scan** — `/Photo` (the camera's photo at the caret) and `/Scan document` (photos of pages as one PDF: corners found and corrected, straightened, a scan's look).
+- **A GitHub notebook's history** — **Version history** lists the repository's commits of a page; **Commit by itself** commits a while after the last edit.
+- **Database views in Atrament** — `view:board`, `view:calendar` and `base` blocks drawn by Atrament; a click on a table's cell edits it.
+- **PDF pages in the file viewer** — Code mode's Files tab.
+- **Two computers, one project** — projects of two computers with the same id both listed on the phone.
+- **FSRS fitted to you** — **Fit to my reviews** in the flashcards' settings, `brulion-cli card fit`.
 - **The notebook's own dictionary** — `.brulion/dictionary.txt`, synced.
 - **Extensions replace views** — `b.app.replaceView`.
 - **Reminders of subscribed calendars** — an ICS subscription's **Ring the reminders of events**.
@@ -30,6 +36,7 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 **Changes**
 - **Photos the right way up** — a photo stored sideways (EXIF orientation) is shown upright everywhere, and search's boxes in it sit where you see the words.
 - **Subtasks moved in another app** — a CalDAV task moved under another task (Tasks.org, Thunderbird) moves in your notes too; a series changed "from this one on" shows its new repetition from then on.
+- **Free/busy of the people invited** — a CalDAV account asks it through its scheduling outbox (not shown in the event's dialog yet).
 - **Large files without large memory** — a device's sync folder copies large files in pieces; a Joplin JEX is read file by file.
 - **A photo for the AI chat survives** — it stays with the message's draft when Android closed the app while the camera was in front.
 

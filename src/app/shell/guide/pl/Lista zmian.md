@@ -22,6 +22,12 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 - **Szukanie w kolejnych dokumentach** — arkusze, prezentacje ODP, notatki prelegenta PPTX.
 - **Odpowiedzi na zaproszenia** — **Twoja odpowiedź** w oknie wydarzenia.
 - **Fiszki z wpisywaniem** — **Wpisuj odpowiedź**; algorytm powtórek w ustawieniach notatnika.
+- **Zdjęcie i skan** — `/Zdjęcie` (zdjęcie z aparatu w miejscu kursora) i `/Skan dokumentu` (zdjęcia kartek jako jeden PDF: rogi znalezione i poprawiane, wyprostowanie, wygląd skanu).
+- **Historia notatnika z GitHuba** — **Historia wersji** pokazuje commity repozytorium ze stroną; **Zatwierdzaj samo** zatwierdza chwilę po ostatniej edycji.
+- **Widoki bazodanowe w Atramencie** — `view:board`, `view:calendar` i bloki `base` rysowane Atramentem; kliknięcie komórki tabeli ją edytuje.
+- **Strony PDF w przeglądarce plików** — zakładka Pliki trybu Kod.
+- **Dwa komputery, jeden projekt** — projekty dwóch komputerów o tym samym id są na telefonie oba.
+- **FSRS dopasowany do Ciebie** — **Dopasuj do moich powtórek** w ustawieniach fiszek, `brulion-cli card fit`.
 - **Słownik notatnika** — `.brulion/dictionary.txt`, synchronizowany.
 - **Rozszerzenia zastępują widoki** — `b.app.replaceView`.
 - **Przypomnienia subskrybowanych kalendarzy** — **Dzwoń przypomnieniami wydarzeń** w subskrypcji ICS.
@@ -30,6 +36,7 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 **Zmiany**
 - **Zdjęcia we właściwą stronę** — zdjęcie zapisane bokiem (orientacja EXIF) stoi prosto wszędzie, a ramki wyszukiwania są tam, gdzie widać słowa.
 - **Podzadania przeniesione w innej aplikacji** — zadanie CalDAV przeniesione pod inne (Tasks.org, Thunderbird) przenosi się też w notatkach; seria zmieniona „od tego wystąpienia” od tej pory pokazuje nowe powtarzanie.
+- **Wolny i zajęty czas zaproszonych** — konto CalDAV pyta o niego przez swoją skrzynkę planowania (okno wydarzenia jeszcze tego nie pokazuje).
 - **Duże pliki bez dużej pamięci** — folder synchronizacji urządzenia kopiuje duże pliki w kawałkach; JEX z Joplina jest czytany plik po pliku.
 - **Zdjęcie do czatu z AI przetrwa** — zostaje w szkicu wiadomości, gdy Android zamknął aplikację, kiedy aparat był na wierzchu.
 
