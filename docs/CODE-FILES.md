@@ -146,8 +146,10 @@ A Markdown file (`.md`, `.markdown`; `CodeFileDocument.renderable`) is shown **r
 (`codeFileRendered`: `renderedHtml()` → `renderMarkdown()`, the notebook's HTML renderer of
 `io::clipboardHtml()` as rich text) — headings, emphasis, lists, tables, code, links; raw HTML in it is
 text and pictures are links to them, so nothing in a project's file runs or is fetched. A link opens in
-the system's browser when it is an `http(s)` address, nothing else. `codeFilesRenderedToggle` shows its
-text instead and back; a file opened at a line (an agent's link, a search result), Find (Ctrl+F) and
+the system's browser when it is an `http(s)` address, nothing else. An HTML file (`.html`, `.htm`) is rendered the same way through
+`io::htmlToMarkdown()` first (QTextDocument's parser, no resource loaded): its text, headings, lists,
+tables and links — its scripts, styles, event handlers and pictures never reach the view.
+`codeFilesRenderedToggle` shows its text instead and back; a file opened at a line (an agent's link, a search result), Find (Ctrl+F) and
 Edit show the text.
 
 ### Archives
@@ -286,7 +288,7 @@ pages of the notebook.)
 
 ## Not done (yet)
 
-* Rendered views of HTML and PDF files (here: their text; PDFs as binary files), the files of an
+* A rendered view of PDF files (here: binary files), the files of an
   archive opened (the listing only), archives other than ZIP;
   an editor with the viewer's colours (the edit is plain text).
 * T3 Code's mentions of threads and models, and `#` for pull requests.

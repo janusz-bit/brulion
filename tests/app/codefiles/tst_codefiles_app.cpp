@@ -414,6 +414,19 @@ private Q_SLOTS:
         doc.setPath(u"a.txt"_s);
         QTRY_VERIFY(!doc.renderable());
         QCOMPARE(doc.renderedHtml(), QString());
+        // An HTML file: through Markdown — its text, headings and links; its scripts, styles,
+        // pictures and handlers gone, nothing loaded.
+        QVERIFY(writeFile(dir.filePath(u"strona.html"_s),
+                          "<html><head><style>body{}</style><script>alert(1)</script></head><body>"
+                          "<h2 onclick=\"x()\">Zażółć</h2><p>Tekst <b>gruby</b> <a href=\"https://example.com\">link</a>"
+                          "<img src=\"https://example.com/t.png\"></p></body></html>"));
+        doc.setPath(u"strona.html"_s);
+        QTRY_VERIFY(doc.renderable());
+        const QString page = doc.renderedHtml();
+        QVERIFY2(page.contains(u"<h2"_s) && page.contains(u"Zażółć"_s), qPrintable(page));
+        QVERIFY2(page.contains(u"<strong>gruby</strong>"_s) && page.contains(u"href=\"https://example.com\""_s), qPrintable(page));
+        QVERIFY2(!page.contains(u"alert"_s) && !page.contains(u"onclick"_s) && !page.contains(u"<img"_s)
+                         && !page.contains(u"body{}"_s), qPrintable(page));
     }
 
     // A ZIP archive shows its files, one a line with its size (nothing unpacked), not to edit; one

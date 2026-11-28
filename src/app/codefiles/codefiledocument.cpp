@@ -5,6 +5,7 @@
 #include "codefiles/search.h"
 #include "codefiles/viewer.h"
 #include "io/clipboardhtml.h"
+#include "io/htmlmarkdown.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -433,12 +434,19 @@ QStringList CodeFileDocument::archiveLines(const io::ZipListing &listing)
 bool CodeFileDocument::renderable() const
 {
     const QString suffix = QFileInfo(m_path).suffix().toLower();
-    return m_kind == u"text" && (suffix == u"md" || suffix == u"markdown");
+    return m_kind == u"text" && !m_archive
+           && (suffix == u"md" || suffix == u"markdown" || suffix == u"html" || suffix == u"htm");
 }
 
 QString CodeFileDocument::renderedHtml() const
 {
-    return renderable() ? renderMarkdown(m_lines.join(u'\n')) : QString();
+    if (!renderable())
+        return {};
+    const QString text = m_lines.join(u'\n');
+    // (An HTML file through Markdown: its text, headings, lists, tables and links; its scripts, styles,
+    // handlers and pictures never reach the view — nothing of it runs or is loaded.)
+    const QString suffix = QFileInfo(m_path).suffix().toLower();
+    return renderMarkdown(suffix.startsWith(u"htm") ? io::htmlToMarkdown(text).markdown : text);
 }
 
 QString CodeFileDocument::renderMarkdown(const QString &markdown)

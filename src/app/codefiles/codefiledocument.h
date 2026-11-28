@@ -55,7 +55,7 @@ class CodeFileDocument : public QAbstractListModel {
     Q_PROPERTY(bool editable READ editable NOTIFY loaded FINAL)
     /// A ZIP archive read: its lines list its files (archiveLines()), nothing to edit.
     Q_PROPERTY(bool archive READ archive NOTIFY loaded FINAL)
-    /// A Markdown file read (.md, .markdown): renderedHtml() shows it rendered.
+    /// A Markdown or HTML file read (.md, .markdown, .html, .htm): renderedHtml() shows it rendered.
     Q_PROPERTY(bool renderable READ renderable NOTIFY loaded FINAL)
     Q_PROPERTY(QString findError READ findError NOTIFY findChanged FINAL)
 
@@ -106,7 +106,8 @@ public:
     /// The lines of an archive's listing (pure): "<size, right-aligned>  <path>" a file, " (encrypted)"
     /// after one that is, and a last line when there are more than listed.
     static QStringList archiveLines(const io::ZipListing &listing);
-    /// A renderable() file as rich text (renderMarkdown()); "" when it is not one.
+    /// A renderable() file as rich text (renderMarkdown(); an HTML file through io::htmlToMarkdown()
+    /// first); "" when it is not one.
     Q_INVOKABLE QString renderedHtml() const;
     /// `markdown` as rich text for the viewer (pure): the notebook's HTML renderer with everything
     /// escaped — raw HTML as text —, pictures as links to them (nothing fetched).
