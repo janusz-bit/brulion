@@ -5842,7 +5842,13 @@ Screenshots: `tests/app/drawing/screenshots.sh` (the `theme` shot: the backgroun
   edge, the one beside it (`DatabaseView.editBeside()`; the table scrolls sideways and the page up or down to
   it; Tab with no cell left ends the editing as Enter does)), a checkbox
   toggles at once, a task's status or priority comes from a menu. While a cell
-  is edited the rows wait for it (`ViewResultModel.hold`).
+  is edited the rows wait for it (`ViewResultModel.hold`). In the editor drawn by Atrament
+  (`editorAtrament`; docs/ATRAMENT.md "Database views", step (e)) the table's cells are Atrament's:
+  the same field, keys and toasts, and Escape (or Enter) leaves a **cell cursor** on the cell — the
+  arrows, Tab / Shift+Tab, Home / End and Ctrl+Home / Ctrl+End move it, Shift with them or
+  Shift+click stretch a rectangle, Ctrl+A takes every cell, Ctrl+C copies the rectangle as TSV, Enter
+  / F2 edit the cursor cell (Space toggles a checkbox), a typed character edits it from that
+  character, Escape ends it; a status or priority still opens the QML view's menu.
 * **Board**: a column per group (260 px, 232 on touch; the board scrolls sideways), its heading
   with the count, the group's first summary and "+" (a new row with the column's value); cards with
   their cover, the first column (two lines) and up to three other columns (one line each, the

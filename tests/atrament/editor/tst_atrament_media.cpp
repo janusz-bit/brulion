@@ -1253,7 +1253,7 @@ void TestAtramentMedia::cardsToldOncePerFile()
 
 // A ```query block with `view:table` drawn by Atrament once its results are in: the columns'
 // labels over the rows' cells (their text rendered: a tag a tag), a table for screen readers; a
-// click hands the row to the QML view (DatabaseView edits it).
+// click on a status hands the row to the QML view (DatabaseView's menu).
 void TestAtramentMedia::databaseTableDrawn()
 {
     Harness h(u"Zakupy\n\n```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
@@ -1338,8 +1338,22 @@ void TestAtramentMedia::databaseTableDrawn()
     h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
         v.onDatabaseCell = [&asked](int r, int vr, int c) { asked = {r, vr, c}; };
     });
+    // A task's text gets Atrament's own cursor (its edits: tst_atrament_databases), its status the
+    // QML view's menu: the view handed over with the cell.
     h.tw.simulateClick(chleb->bounds.center());
-    QCOMPARE(asked, (std::array<int, 3>{row, chlebRow, chlebColumn}));
+    QCOMPARE(asked, (std::array<int, 3>{-1, -2, -2}));
+    QCOMPARE(h.view().viewCells().cursorRow, chlebRow);
+    QCOMPARE(h.view().viewCells().cursorColumn, chlebColumn);
+    QVERIFY(h.view().drawsRow(std::size_t(row)));
+    int status = -1;
+    for (int c = 0; c < columnCount; ++c)
+        if (model->columnType(c) == u"status")
+            status = c;
+    QVERIFY(status >= 0);
+    const std::optional<at::Point> statusCell = h.view().databaseCellPoint(row, chlebRow, status);
+    QVERIFY(statusCell);
+    h.tw.simulateClick(*statusCell);
+    QCOMPARE(asked, (std::array<int, 3>{row, chlebRow, status}));
     QVERIFY(!h.view().drawsRow(std::size_t(row)));
     // A click on its header: the table the QML view's, no cell told.
     Harness header(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,

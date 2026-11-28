@@ -378,6 +378,12 @@ public:
     // The middle of the cell (`viewRow`, `column`) of the database view's table in `row` as the
     // last frame drew it, (−1, −1) when not drawn: what the self-tests click.
     Q_INVOKABLE QPointF databaseCellPoint(int row, int viewRow, int column) const;
+    // The ViewResultModel of the database view in `row` (null: none drawn there), kept by C++: what
+    // a toast's Undo (BlockEditor.viewUndoAction) acts on.
+    Q_INVOKABLE QObject *databaseModel(int row) const;
+    // The database cells' cursor (PageView::ViewCells: row, anchorRow, anchorColumn, cursorRow,
+    // cursorColumn, editing; row −1: none): the self-tests' checks.
+    Q_INVOKABLE QVariantMap databaseCells() const;
     // Where the caret before `offset` of the edited field is ((−1, −1): none), and the misspelled
     // word at a point of this item in the edited text or a drawn row ("" when none): the self-tests'
     // clicks on a word, their look at the spell marks.
@@ -573,6 +579,9 @@ Q_SIGNALS:
     // A database view's table drawn by Atrament clicked: the row is the QML delegate's now (told once
     // it is made), its cell (`viewRow`, `column`) to edit at once (−1: a click beside the cells).
     void databaseCellRequested(int row, int viewRow, int column);
+    // A cell of a database view's table edited by Atrament: the answer of the edit
+    // (ViewResultModel::editCell's { ok, error, undo, title }) for the toast.
+    void databaseEdited(int row, const QVariantMap &answer);
     // A link of an embedded block's text (TransclusionView.activate: its file, line and Markdown).
     void embeddedLinkActivated(int row, const QString &link, const QString &path, int line, const QString &raw);
     // A link of a query result's text (QueryBlockView: a date chip's dialog, else
@@ -702,6 +711,8 @@ private:
     std::shared_ptr<brulion::editor::atr::MediaSource> mediaSource();
     void applyFind();
     qreal m_contentHeight = 0;
+    void setContentHeight(qreal height);
+    static void tellContentHeight(QPointer<AtramentView> guard, qreal height);
     QString m_findQuery;
     bool m_findMatchCase = false;
     bool m_findMatchDiacritics = false;
@@ -757,6 +768,9 @@ private:
     // A point of the page as its last frame drew it, asked of its PageView ((−1, −1): none there).
     template<class Ask>
     QPointF pagePoint(const Ask &ask) const;
+    // `ask(page)` of the page drawn here; `none` without one.
+    template<class Ask, class R>
+    R fromPage(const Ask &ask, R none) const;
     // The pages the looks and the callbacks go to: the page, or every day made.
     template<class F>
     void forEachPage(F &&f);

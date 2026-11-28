@@ -254,7 +254,8 @@ at::AnyElement PageView::keyLayer()
                    bool handled = false;
                    app.updateEntity<PageView>(id, [&](PageView &v, at::Context<PageView> &c) {
                        handled = v.m_keysActive
-                                 && (v.cellRangeKey(down->keystroke, c) || v.selectionKey(down->keystroke, c));
+                                 && (v.viewCellKey(down->keystroke, c) || v.cellRangeKey(down->keystroke, c)
+                                     || v.selectionKey(down->keystroke, c));
                    });
                    if (handled)
                        w.stopPropagation();

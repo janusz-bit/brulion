@@ -209,6 +209,9 @@ private Q_SLOTS:
     void typingWritesTheFile();
     void tabAndEnterBetweenCells();
     void arrowsAcrossRowsAndOutOfTheTable();
+    void arrowsFromTableToTable();
+    void tableEditedByTheController();
+    void blocksSelectedEndTheCell();
     void farCellScrolledTo();
     void escapeCancelsTheCell();
     void undoKeepsTheCellEdited();
@@ -701,6 +704,75 @@ void TestAtramentTables::arrowsAcrossRowsAndOutOfTheTable()
     h.keys(u"up");
     QVERIFY2(h.editing(2, 1), qPrintable(u"%1 %2"_s.arg(h.view().editedCell().tableRow).arg(h.view().editedCell().column)));
     QCOMPARE(h.controller.text(), before); // moving wrote nothing
+}
+
+// ↓ in a table's last row with another table right below: that table's header, in the column under
+// the caret; ↑ from its header: the first table's last row.
+void TestAtramentTables::arrowsFromTableToTable()
+{
+    Harness h(u"| A | Bardzo szeroka kolumna |\n| --- | --- |\n| 1 | dwa |\n\n"
+              "| Ż | Ostatnia kolumna tabeli |\n| --- | --- |\n| 3 | cztery |\n| 5 | sześć |\n"_s,
+              {600, 400});
+    h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { QVERIFY(v.editCell(0, 0, 1, 0, cx)); });
+    h.tw.settle();
+    QVERIFY(h.view().editedCell().row == 0);
+    h.keys(u"down");
+    const PageView::TableCell into = h.view().editedCell();
+    QCOMPARE(into.row, 1);
+    QCOMPARE(into.tableRow, -1);
+    QCOMPARE(into.column, 1);
+    QCOMPARE(h.controller.editingRow(), -1);
+    QVERIFY2(h.inputCaret() <= 1, qPrintable(QString::number(h.inputCaret()))); // (under the caret: the text's start)
+    h.keys(u"up");
+    const PageView::TableCell back = h.view().editedCell();
+    QCOMPARE(back.row, 0);
+    QCOMPARE(back.tableRow, 0);
+    QCOMPARE(back.column, 1);
+    // (The way between the tables taken once: the controller's next edit of a table is its own.)
+    h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { v.stopEditingCell(cx); });
+    h.controller.startEditing(1, int(h.model()->editTextAt(1).size()));
+    h.tw.settle();
+    const PageView::TableCell own = h.view().editedCell();
+    QCOMPARE(own.row, 1);
+    QCOMPARE(own.tableRow, 1);
+    QCOMPARE(own.column, 0);
+}
+
+// Blocks selected around a table (Shift+click, the QML list's keys): its edited cell and its cell
+// selection end.
+void TestAtramentTables::blocksSelectedEndTheCell()
+{
+    Harness h;
+    h.clickCell(0, 1, 1);
+    QVERIFY(h.editing(0, 1));
+    h.controller.setSelectedRow(0);
+    h.tw.settle();
+    QCOMPARE(h.view().editedCell().row, -1);
+    h.page.update(h.app,
+                  [](PageView &v, at::Context<PageView> &cx) { QVERIFY(v.selectCells(TableRow, 0, 0, 1, 1, cx)); });
+    h.tw.settle();
+    QCOMPARE(h.view().cellSelection().row, TableRow);
+    h.controller.setSelectedRow(2);
+    h.tw.settle();
+    QCOMPARE(h.view().cellSelection().row, -1);
+}
+
+// The controller asked to edit a table no block was edited before (the QML list's keys, a link
+// to the block): with the caret at the block's end the last row's first cell, else the header's.
+void TestAtramentTables::tableEditedByTheController()
+{
+    Harness h;
+    const int length = int(h.model()->editTextAt(TableRow).size());
+    h.controller.startEditing(TableRow, length);
+    h.tw.settle();
+    QVERIFY2(h.editing(2, 0),
+             qPrintable(u"%1 %2"_s.arg(h.view().editedCell().tableRow).arg(h.view().editedCell().column)));
+    QCOMPARE(h.controller.editingRow(), -1);
+    Harness top;
+    top.controller.startEditing(TableRow, 0);
+    top.tw.settle();
+    QVERIFY2(top.editing(-1, 0),
+             qPrintable(u"%1 %2"_s.arg(top.view().editedCell().tableRow).arg(top.view().editedCell().column)));
 }
 
 // A cell of a table far down the page edited: the page scrolls to the table.

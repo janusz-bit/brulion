@@ -568,14 +568,22 @@ void PageView::connectTables(at::Context<PageView> &cx)
     }));
     // Blocks selected around the table (Shift+click, the QML list's keys): the cell's editing ends,
     // as does a cell selection.
-    m_tableConnections.list.push_back(QObject::connect(controller, &PageController::selectionChanged, controller, [app, self] {
-        app->updateEntity<PageView>(self, [](PageView &v, at::Context<PageView> &c) {
-            if (v.m_cellUid && v.m_controller && v.m_controller->selectionCount() > 0)
-                v.stopEditingCell(c);
-            if (v.m_cellSel.uid && !v.m_keepCellSelection && v.m_controller && v.m_controller->selectionCount() > 0)
-                v.clearCellSelection(c);
-        });
-    }));
+    m_tableConnections.list.push_back(
+            QObject::connect(controller, &PageController::selectionChanged, controller, [app, self] {
+                app->updateEntity<PageView>(self,
+                                            [](PageView &v, at::Context<PageView> &c) { v.blocksSelectedAround(c); });
+            }));
+}
+
+void PageView::blocksSelectedAround(at::Context<PageView> &cx)
+{
+    if (!m_controller || m_controller->selectionCount() == 0)
+        return;
+    if (m_cellUid)
+        stopEditingCell(cx);
+    if (m_cellSel.uid && !m_keepCellSelection)
+        clearCellSelection(cx);
+    endViewCells(cx);
 }
 
 void PageView::tableEditingRowChanged(at::Context<PageView> &cx)
@@ -584,52 +592,68 @@ void PageView::tableEditingRowChanged(at::Context<PageView> &cx)
     const int row = ctl ? ctl->editingRow() : -1;
     if (row < 0)
         return;
-    // Another block edited: the cell's editing ends, a cell selection too.
+    // Another block edited: the cell's editing ends, a cell selection too, a database view's cursor.
     if (m_cellUid)
         stopEditingCell(cx);
     clearCellSelection(cx);
+    endViewCells(cx);
     if (!isTable(row) || ctl->readOnly())
         return;
     // The controller edits a table Atrament draws (↑/↓ from the block above or below, the QML
-    // around): a cell is edited instead — the header's from above, the last row's from below, in
-    // the column under the caret.
-    at::App &app = cx.app();
-    std::optional<float> x;
-    bool fromBelow = false;
-    if (m_tableNavX) {
-        x = m_tableNavX;
-        fromBelow = m_tableNavUp;
-        m_tableNavX.reset();
-    } else {
-        const int previous = m_editUid ? m_model->rowOfUid(m_editUid) : -1;
-        if (previous >= 0) {
-            fromBelow = previous > row;
-            const at::TextInput &input = m_input->read(app);
-            if (input.layout() && input.bounds())
-                x = input.bounds()->left() + input.layout()->caretX(input.selection().focus);
-        } else {
-            // (Asked with the caret at the end: from below, as editorKey's ↑ asks.)
-            const int length = int(m_model->editTextAt(row).size());
-            fromBelow = length > 0 && ctl->cursorPosition() >= length;
-        }
-    }
-    const TableEntry *e = tableEntry(row);
-    if (!e)
-        return;
-    const std::vector<int> shown = e->grid.shownRows(-2);
-    const int r = fromBelow && !shown.empty() ? shown.back() : -1;
-    const quint64 uid = m_model->uidAt(row);
-    const int c = x ? columnAtX(uid, e->grid.columnCount(), *x) : 0;
-    int cursor = -1;
-    if (x) {
-        if (const at::TextLayoutHandle *t = cellText(row, r, c); t && !t->layout()->lines().empty()) {
-            const at::TextLine &l = fromBelow ? t->layout()->lines().back() : t->layout()->lines().front();
-            cursor = cellCursorAt(row, r, c, at::Point{*x, t->bounds().top() + l.top + l.height / 2});
-        }
-    }
+    // around): a cell is edited instead.
+    m_app = &cx.app();
+    const CellEntry entry = cellEnteredFrom(row, *tableEntry(row), tableWayInto(row, cx.app()));
     // (Nested: this connection and the view's see no row edited.)
     ctl->stopEditing();
-    editCell(row, r, c, cursor, cx);
+    editCell(row, entry.tableRow, entry.column, entry.cursor, cx);
+}
+
+// The cell a caret coming into the table in `row` the way `way` edits: the header's from above,
+// the last row's from below, in the column under the caret (none: the first), its caret there.
+PageView::CellEntry PageView::cellEnteredFrom(int row, const TableEntry &e, const TableWay &way)
+{
+    const std::vector<int> shown = e.grid.shownRows(-2);
+    CellEntry entry;
+    entry.tableRow = way.fromBelow && !shown.empty() ? shown.back() : -1;
+    if (way.x) {
+        entry.column = columnAtX(m_model->uidAt(row), e.grid.columnCount(), *way.x);
+        entry.cursor = cellCursorFrom(row, entry.tableRow, entry.column, *way.x, way.fromBelow);
+    }
+    return entry;
+}
+
+// Where the caret came into the table in `row` from: the x it had and whether from below — ↑/↓
+// out of another table, the block edited before, else the controller's caret (at the end: from
+// below, as editorKey's ↑ asks).
+PageView::TableWay PageView::tableWayInto(int row, at::App &app)
+{
+    TableWay way;
+    if (m_tableNavX) {
+        way = {m_tableNavX, m_tableNavUp};
+        m_tableNavX.reset();
+        return way;
+    }
+    const int previous = m_editUid ? m_model->rowOfUid(m_editUid) : -1;
+    if (previous < 0) {
+        const int length = int(m_model->editTextAt(row).size());
+        way.fromBelow = length > 0 && m_controller->cursorPosition() >= length;
+        return way;
+    }
+    way.fromBelow = previous > row;
+    const at::TextInput &input = m_input->read(app);
+    if (input.layout() && input.bounds())
+        way.x = input.bounds()->left() + input.layout()->caretX(input.selection().focus);
+    return way;
+}
+
+// The caret in cell (r, c) under `x` on its first line (from above) or its last (from below).
+int PageView::cellCursorFrom(int row, int r, int c, float x, bool fromBelow)
+{
+    const at::TextLayoutHandle *t = cellText(row, r, c);
+    if (!t || t->layout()->lines().empty())
+        return -1;
+    const at::TextLine &l = fromBelow ? t->layout()->lines().back() : t->layout()->lines().front();
+    return cellCursorAt(row, r, c, at::Point{x, t->bounds().top() + l.top + l.height / 2});
 }
 
 bool PageView::editCell(int row, int tableRow, int column, int cursor, at::Context<PageView> &cx)
@@ -649,6 +673,7 @@ bool PageView::editCell(int row, int tableRow, int column, int cursor, at::Conte
     const quint64 uid = m_model->uidAt(row);
     // No block is edited or selected meanwhile (TableBlockView.startCell), no cells.
     clearCellSelection(cx);
+    endViewCells(cx);
     m_cellUid = 0;
     m_controller->setSelectedRow(-1);
     m_controller->stopEditing();

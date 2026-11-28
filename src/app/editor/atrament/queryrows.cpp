@@ -57,8 +57,7 @@ QueryResultModel *PageView::queryResults(int row) const
 {
     if (!m_media || !m_model || row < 0 || row >= m_model->rowCount())
         return nullptr;
-    const auto it = m_media->queries.find(m_model->uidAt(row));
-    return it != m_media->queries.end() ? it->second.model.get() : nullptr;
+    return modelOf(m_media->queries, m_model->uidAt(row));
 }
 
 QVariantMap PageView::activateQueryLink(int row, int item, const QString &link)

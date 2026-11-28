@@ -1565,6 +1565,71 @@ scrolling, `tst_atrament_editor`) before the next:
      design: .base embeds (`![[Zakupy.base]]`: an embed's own model by its path and view name), a
      Dataview CALENDAR's dots, the click going on into the QML view,
      Atrament's own drags and cell editing (step e).
+     **Step (e), the table's cells Atrament's** (designed 2026-11-28; `databasecells.cpp`,
+     `databasecells.h`): one state for the page, `m_viewCells` — the table's block (its uid), an
+     anchor and a cursor cell (the view's row and column) and whether the cursor cell is edited (an
+     edit is of one cell: anchor and cursor the same). A click on a cell that opens a field
+     (editable, not a checkbox, a task's status or priority: DatabaseView's `opensField`) edits it in
+     place: a one-line TextInput over the cell with its `cellEditText`, all of it selected, named by
+     the column's label; Enter writes it (`editCell`; the same text: nothing written), Esc leaves it
+     unwritten, the cursor staying on the cell either way; Tab / Shift+Tab, ↑ / ↓ and ← / → at the
+     text's edge write it and edit the next cell that opens a field (`fieldBeside`, DatabaseView's,
+     a pure function over the view's columns, `neighbourRow` and opensField), Tab with none left
+     ends the edit as Enter does; the field losing the keys (a click elsewhere) writes it. A
+     checkbox's click toggles it (`editCell` with the other value); a status or priority cell (their
+     menus) and a click beside the cells (the header's menu) still hand the view to QML. The cursor
+     without an edit is a ring around its cell, the keys the page's (`viewCellKey`, in the key layer
+     before the Markdown tables' `cellRangeKey`): the arrows move it to any cell, Tab / Shift+Tab
+     along the rows, Home / End to the row's first and last cell, Shift with an arrow and Shift+click
+     stretch a rectangle from the anchor (tinted as a Markdown table's selection), Ctrl+A takes every
+     cell, Ctrl+C copies the rectangle as TSV (the cells' plain text, `cellText`, io's quoting),
+     Enter / F2 edit the cursor cell (a checkbox toggled, a status handed to QML), a typed character
+     edits it from that character, Esc ends the cursor. No Delete, cut or paste: several rows are
+     several edits, some of other files, which one toast's Undo cannot take back. An edit's answer
+     (`{ok, error, undo, title}`) goes to `onDatabaseEdited(row, answer)` — AtramentView's
+     `databaseEdited`, EditorAtramentPage's toast with DatabaseView.report's texts, another file's
+     edit with an Undo through BlockEditor.viewUndoAction on the row's model
+     (`AtramentView.databaseModel(row)`, kept by C++). The cursor ends when a block or another cell
+     is edited, blocks are selected, the view goes to QML or its row leaves the page; the model run
+     again (an edit re-sorting the rows) keeps it at its row and column, clamped. Tests:
+     `tst_atrament_databases` (a `view:table` over a notebook's pages with properties: a value typed
+     and written, Esc, Tab and the arrows, the checkbox, the status handed over, the cursor's keys,
+     the rectangle and its TSV, a typed character, Ctrl+A, the answers told), the self-test's
+     database steps typing into Atrament's field.
+     **Built** (2026-11-28) as designed: `databasecells.h` holds the pure steps (`fieldBeside`,
+     `cellBeside` over a `ViewGrid`), `databasecells.cpp` the cursor, the field (an Atrament
+     TextInput placed in the cell's box, the view's ViewResultModel held while it is open and kept
+     by the frame's pruning), the keys (`viewCellKey` in the key layer, `viewFieldKey` captured on
+     the table) and the copy (`io::recordsToTsv`, the Markdown tables' quoting); a click on a cell
+     no longer hands the table to QML, except a status or priority and a click beside the cells.
+     AtramentView tells `databaseEdited(row, answer)` (EditorAtramentPage's toast, its Undo through
+     `databaseModel(row)`, owned by C++) and `databaseCellEdited(row, viewRow, column)` for the
+     self-test. Tested by `tst_atrament_databases` (11 functions: the steps' tables, a value typed
+     and written with Enter, Esc, Tab and the arrows across rows, the checkbox by click and Space,
+     a status handed over, the cursor's keys and its selected cell for screen readers, Shift+arrows
+     and Shift+click with TSV and Ctrl+A, a typed character, the cursor ending with a block edited
+     and the open field written then), `tst_atrament_media` databaseTableDrawn and the self-test's
+     database steps (desktop and touch: a click / tap edits in Atrament's field with the keyboard,
+     the typed value written, the table still Atrament's). Not yet: the cursor brought into view
+     (a sideways-scrolled table keeps its scroll), the board's and the calendar's own drags.
+     **Step (f), the cards dragged by Atrament** (designed 2026-11-28; `databasedrag.cpp`): one
+     state, `m_viewDrag` — the view's block, the dragged row and the group it came from (a
+     calendar: −1), where the press was and where the pointer is, and whether it has moved past the
+     threshold (4 px, the block drags' own). A press on a board's card or a calendar's pill starts it,
+     a move past the threshold makes it a drag: the model held (its rows stay), the card drawn under
+     the pointer as a ghost (the card itself at 85 %, centred on the pointer, over the frame), the
+     column or day under the pointer tinted, the board scrolled sideways near its edges (the
+     edge-scroll the page's drags use). The drop asks the model — `moveRow(row, from, group)` on a
+     board, `moveRowToDay(row, day)` on a calendar, the target found in the frame's recorded bounds
+     of the columns and days (as the cells' are) — and tells its answer as a cell's edit
+     (`onDatabaseEdited`: the toast, its Undo); Esc, a drop outside the targets or on the card's own
+     column cancels it; a release without a drag is the card's click (its row opened). A finger
+     starts it with a long press (the page's 400 ms; before it, the finger scrolls the page). The
+     QML view then has the views only for their menus and for adding a row. Tests:
+     `tst_atrament_databases` (a board over `group:etap`: a card dragged to another column writes
+     the page's property, the ghost and the target drawn while it moves, Esc and a drop outside
+     cancel it, a short move is a click; a calendar's pill dragged to another day; a long press
+     with a finger), the self-test's database steps (a real drag of a card with the mouse).
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

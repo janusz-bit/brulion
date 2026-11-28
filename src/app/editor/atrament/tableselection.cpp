@@ -164,7 +164,12 @@ void PageView::copyCells(bool cut, at::Context<PageView> &)
         return;
     const QList<int> rows = selectedTableRows();
     const int count = int(rows.size()) * (s.right() - s.left() + 1);
-    const QVariantMap answer = ctl->copyTableCells(s.row, rows, s.left(), s.right(), u"tsv"_s, cut);
+    tellCopied(ctl->copyTableCells(s.row, rows, s.left(), s.right(), u"tsv"_s, cut), count, cut);
+}
+
+// A copy's toast (onNotice): how many cells were copied or cut, or that there is no clipboard.
+void PageView::tellCopied(const QVariantMap &answer, int count, bool cut)
+{
     if (!onNotice)
         return;
     if (answer.value(u"ok"_s).toBool())

@@ -269,6 +269,22 @@ renderedOnce(std::vector<std::pair<QString, std::shared_ptr<const markdown::Rend
 // The models of rows not drawn for three frames released (queries', database views'), each out of
 // its signals first and deleted later (not inside a signal of its own: the frame runs from
 // Atrament's loop).
+// The model kept for block `uid` in `models` (Media's queries and views); null: none.
+template<class Map>
+auto modelOf(const Map &models, quint64 uid) -> decltype(models.begin()->second.model.get())
+{
+    const auto it = models.find(uid);
+    return it != models.end() ? it->second.model.get() : nullptr;
+}
+
+// The model of block `uid` kept this frame, drawn or not (uid 0: none).
+template<class Map>
+void keepModel(Map &models, quint64 uid, std::uint64_t frame)
+{
+    if (const auto it = models.find(uid); it != models.end())
+        it->second.frame = frame;
+}
+
 template<class Map>
 void pruneModels(Map &models, std::uint64_t frame)
 {

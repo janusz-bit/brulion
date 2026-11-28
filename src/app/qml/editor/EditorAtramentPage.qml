@@ -114,6 +114,23 @@ AtramentView {
         if (root.editor)
             root.editor.notice(text, level, null)
     }
+    // A database view's cell edited by Atrament: DatabaseView.report's toasts, another file's edit
+    // with an Undo on the view's model.
+    onDatabaseEdited: (row, answer) => {
+        viewEdit.map = answer
+        if (!root.editor)
+            return
+        if (viewEdit.map.ok === true) {
+            if (viewEdit.map.undo === true)
+                root.editor.notice(qsTranslate("DatabaseView", "Changed “%1”").arg("" + viewEdit.map.title), "success",
+                                   root.editor.viewUndoAction(root.databaseModel(row) as ViewResultModel))
+            return
+        }
+        const error = "" + viewEdit.map.error
+        if (error !== "" && error !== "undefined")
+            root.editor.notice(error, "warning", null)
+    }
+    MapHolder { id: viewEdit }
     // A click on a cell edits it (Shift / Ctrl+click and the touch selection mode select blocks).
     onTableCellTapped: (row, tableRow, column, cursor, modifiers) => {
         if (!root.editor || root.editor.blockTappedWith(row, modifiers) || root.editor.readOnlyRefuses())

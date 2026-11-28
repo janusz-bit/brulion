@@ -32,6 +32,7 @@
 #pragma once
 
 #include "blockmove.h"
+#include "databasecells.h"
 #include "editstyles.h"
 #include "foreignrows.h"
 #include "mediasource.h"
@@ -790,6 +791,19 @@ private:
     struct TableEntry;
     const TableEntry *tableEntry(int row) const;
     void tableEditingRowChanged(atrament::Context<PageView> &cx);
+    void blocksSelectedAround(atrament::Context<PageView> &cx);
+    struct TableWay {
+        std::optional<float> x;
+        bool fromBelow = false;
+    };
+    TableWay tableWayInto(int row, atrament::App &app);
+    struct CellEntry {
+        int tableRow = -1;
+        int column = 0;
+        int cursor = -1;
+    };
+    CellEntry cellEnteredFrom(int row, const TableEntry &e, const TableWay &way);
+    int cellCursorFrom(int row, int r, int c, float x, bool fromBelow);
     void cellInputChanged(atrament::Context<PageView> &cx);
     void commitCellComposition(atrament::Context<PageView> &cx);
     bool tableKey(const atrament::Keystroke &key, atrament::Window &window, atrament::Context<PageView> &cx);
@@ -948,6 +962,23 @@ public:
     {
         return middleOf(databaseCellBounds(row, viewRow, column));
     }
+    // --- A database view's table edited by Atrament (databasecells.cpp; docs/ATRAMENT.md "Database
+    // views", step (e)): the cursor — a rectangle of one view's cells from an anchor to a cursor
+    // cell — and the cursor cell's edit, a one-line field over it. A click on a cell edits it (a
+    // checkbox toggled, a status or priority handed to QML), Esc leaves the cursor on it; the
+    // cursor's keys are the page's (viewCellKey).
+    struct ViewCells {
+        int row = -1; // the view's block (−1: none)
+        int anchorRow = -1;
+        int anchorColumn = -1;
+        int cursorRow = -1;
+        int cursorColumn = -1;
+        bool editing = false; // the cursor cell edited (anchor and cursor the same)
+    };
+    ViewCells viewCells() const;
+    const atrament::Entity<atrament::TextInput> *viewCellInput() const { return m_viewInput ? &*m_viewInput : nullptr; }
+    // An edit's answer (ViewResultModel::editCell's { ok, error, undo, title }) for the host's toast.
+    std::function<void(int row, const QVariantMap &answer)> onDatabaseEdited;
     // Where the last frame drew videos' screens: the row, the embed's index, window bounds, whether
     // the player's frames show (else the poster).
     struct MediaScreen {
@@ -1077,6 +1108,61 @@ private:
     MediaLook m_mediaLook;
     bool m_mediaInner = false; // renderRow() draws a row's text for mediaRow()
     std::shared_ptr<Media> m_media;
+    // The database cells' cursor and edit (databasecells.cpp).
+    struct ViewCellState {
+        quint64 uid = 0; // the view's block (0: none)
+        ViewCell anchor;
+        ViewCell cursor;
+        bool editing = false;
+    } m_viewCellState;
+    std::optional<atrament::Entity<atrament::TextInput>> m_viewInput;
+    std::unique_ptr<QObject> m_viewHolder = std::make_unique<QObject>(); // holds the edited view's results
+    ViewResultModel *viewModel(quint64 uid) const;
+    quint64 openViewUid() const; // the view whose cell's field is open (0: none)
+    ViewGrid viewGrid(ViewResultModel *model) const;
+    // How a cell of a view's table is drawn: in the rectangle, tinted (several cells), the cursor's,
+    // edited.
+    struct ViewCellMark {
+        bool picked = false;
+        bool tinted = false;
+        bool cursor = false;
+        bool edited = false;
+    };
+    ViewCellMark viewCellMark(quint64 uid, ViewCell cell) const;
+    atrament::AnyElement databaseCell(std::size_t row, quint64 uid, ViewCell cell, const markdown::RenderedText &text,
+                                      float columnWidth);
+    std::optional<atrament::Div> databaseSummaries(QAbstractItemModel *columns, float columnWidth);
+    bool heldElsewhere(ViewResultModel *model, quint64 uid) const;
+    QString closeViewInput(atrament::App &app);
+    void tellDatabaseEdited(const QVariantMap &answer);
+    ViewResultModel *cursorModel();
+    bool cursorCommand(const atrament::Keystroke &k, ViewResultModel *model, atrament::Context<PageView> &cx);
+    bool cursorMove(const atrament::Keystroke &k, ViewResultModel *model, atrament::Context<PageView> &cx);
+    bool cursorTyped(const atrament::Keystroke &k, ViewResultModel *model, atrament::Context<PageView> &cx);
+    void viewCellClicked(std::size_t row, quint64 uid, ViewCell cell, const atrament::ClickEvent &click,
+                         atrament::Context<PageView> &cx);
+    void activateViewCell(int row, ViewResultModel &model, ViewCell cell, const QString *typed,
+                          atrament::Context<PageView> &cx);
+    void takeViewCursor(quint64 uid, ViewCell cell, atrament::Context<PageView> &cx);
+    void startViewEdit(ViewResultModel &model, const QString *typed, atrament::Context<PageView> &cx);
+    atrament::Subscription m_viewSubmitted;
+    void tellCopied(const QVariantMap &answer, int count, bool cut);
+    void finishViewEdit(bool commit, atrament::Context<PageView> &cx);
+    void moveViewEdit(QStringView dir, atrament::Context<PageView> &cx);
+    void endViewCells(atrament::Context<PageView> &cx);
+    void copyViewCells(ViewResultModel *model);
+    void clampViewCells(quint64 uid, ViewResultModel *model);
+    bool viewCellKey(const atrament::Keystroke &key, atrament::Context<PageView> &cx);
+    bool viewFieldKey(const atrament::Keystroke &key, atrament::Context<PageView> &cx);
+    // `ask(view, cx)` of PageView `page`; true (handled): the event goes no further.
+    template<class Ask>
+    static void stopWhenHandled(atrament::Window &w, atrament::App &app, atrament::EntityId page, const Ask &ask)
+    {
+        bool handled = false;
+        app.updateEntity<PageView>(page, [&](PageView &v, atrament::Context<PageView> &c) { handled = ask(v, c); });
+        if (handled)
+            w.stopPropagation();
+    }
     std::vector<PictureFrame> m_pictureFrames;
     std::uint64_t m_pictureFrame = 0;
     std::vector<PartText> m_partTexts;

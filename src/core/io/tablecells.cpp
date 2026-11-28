@@ -93,16 +93,28 @@ QString tableCellsToTsv(const calc::TableModel &model, const calc::TableEval &ev
     int last = 0;
     if (!clamp(model, cells, rows, first, last))
         return {};
-    if (rows.size() == 1 && first == last)
-        return plainCell(shownCell(model, eval, rows.first(), first)); // one cell: its text
-    QStringList records;
+    QList<QStringList> records;
     for (const int r : std::as_const(rows)) {
         QStringList fields;
         for (int c = first; c <= last; ++c)
-            fields.append(tsvField(plainCell(shownCell(model, eval, r, c))));
-        records.append(fields.join(u'\t'));
+            fields.append(plainCell(shownCell(model, eval, r, c)));
+        records.append(fields);
     }
-    return records.join(u'\n');
+    return recordsToTsv(records);
+}
+
+QString recordsToTsv(const QList<QStringList> &records)
+{
+    if (records.size() == 1 && records.first().size() == 1)
+        return records.first().first(); // one cell: its text
+    QStringList lines;
+    for (const QStringList &record : records) {
+        QStringList fields;
+        for (const QString &field : record)
+            fields.append(tsvField(field));
+        lines.append(fields.join(u'\t'));
+    }
+    return lines.join(u'\n');
 }
 
 QString tableCellsToMarkdown(const calc::TableModel &model, const calc::TableEval &eval, const TableCells &cells)

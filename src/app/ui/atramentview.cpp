@@ -13,23 +13,24 @@
 #include <cmath>
 
 #ifdef BRULION_HAS_ATRAMENT_EDITOR
+#include "atramentmedia.h"
 #include "blocklistmodel.h"
+#include "dates/names.h"
+#include "drawingimageprovider.h"
 #include "editorhost.h"
 #include "editstyles.h"
-#include "pagecontroller.h"
 #include "foreignhost.h"
 #include "journalview.h"
-#include "atramentmedia.h"
+#include "pagecontroller.h"
 #include "pageview.h"
-#include "streamfind.h"
-#include "streamselection.h"
-#include "dates/names.h"
-#include "tablelayout.h"
+#include "picturecache.h"
 #include "queryresultmodel.h"
 #include "spellcheck.h"
+#include "streamfind.h"
+#include "streamselection.h"
+#include "tablelayout.h"
+#include "viewresultmodel.h"
 #include "vimsession.h"
-#include "picturecache.h"
-#include "drawingimageprovider.h"
 #endif
 
 #include <QDate>
@@ -46,6 +47,14 @@ using namespace Qt::StringLiterals;
 namespace at = brulion::atrament;
 
 namespace {
+
+// An object handed to QML that C++ keeps (QML's garbage collector never deletes it).
+QObject *cppOwned(QObject *object)
+{
+    if (object)
+        QQmlEngine::setObjectOwnership(object, QQmlEngine::CppOwnership);
+    return object;
+}
 
 struct Runtime {
     std::shared_ptr<at::QtPlatform> platform = std::make_shared<at::QtPlatform>();
@@ -301,16 +310,26 @@ qreal AtramentView::rowHeight(int row) const
     return -1;
 }
 
-template<class Ask>
-QPointF AtramentView::pagePoint(const Ask &ask) const
+template<class Ask, class R>
+R AtramentView::fromPage(const Ask &ask, R none) const
 {
 #ifdef BRULION_HAS_ATRAMENT_EDITOR
     if (hasPage())
-        if (const std::optional<at::Point> p = ask(m_page->entity.read(runtime().app)))
-            return {p->x, p->y};
+        return ask(m_page->entity.read(runtime().app));
 #endif
     Q_UNUSED(ask);
-    return {-1, -1};
+    return none;
+}
+
+template<class Ask>
+QPointF AtramentView::pagePoint(const Ask &ask) const
+{
+    return fromPage(
+            [&](const auto &page) {
+                const std::optional<at::Point> p = ask(page);
+                return p ? QPointF(p->x, p->y) : QPointF(-1, -1);
+            },
+            QPointF(-1, -1));
 }
 
 QPointF AtramentView::linkPoint(int row, const QString &hrefPart) const
@@ -342,6 +361,43 @@ QString AtramentView::misspelledWordAt(qreal x, qreal y) const
 QPointF AtramentView::databaseCellPoint(int row, int viewRow, int column) const
 {
     return pagePoint([&](const auto &page) { return page.databaseCellPoint(row, viewRow, column); });
+}
+
+void AtramentView::tellContentHeight(QPointer<AtramentView> guard, qreal height)
+{
+    // (Told in the frame's paint: the item changes size after it, in the next turn of the loop —
+    // not at all once the view is gone.)
+    if (guard)
+        QTimer::singleShot(0, guard.data(), [view = guard.data(), height] { view->setContentHeight(height); });
+}
+
+void AtramentView::setContentHeight(qreal height)
+{
+    if (std::abs(m_contentHeight - height) < 0.5)
+        return;
+    m_contentHeight = height;
+    Q_EMIT contentHeightChanged();
+}
+
+QObject *AtramentView::databaseModel(int row) const
+{
+    return fromPage([&](const auto &page) { return cppOwned(page.databaseModel(row)); },
+                    static_cast<QObject *>(nullptr));
+}
+
+QVariantMap AtramentView::databaseCells() const
+{
+    return fromPage(
+            [](const auto &page) {
+                const auto c = page.viewCells();
+                return QVariantMap{{u"row"_s, c.row},
+                                   {u"anchorRow"_s, c.anchorRow},
+                                   {u"anchorColumn"_s, c.anchorColumn},
+                                   {u"cursorRow"_s, c.cursorRow},
+                                   {u"cursorColumn"_s, c.cursorColumn},
+                                   {u"editing"_s, c.editing}};
+            },
+            QVariantMap());
 }
 
 QPointF AtramentView::taskBoxPoint(int row) const
@@ -945,20 +1001,7 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
             page.onTaskMenuAtCaret = relayed(guard, act, [](AtramentView &v, int row, at::Point p) {
                 Q_EMIT v.taskMenuAtCaretRequested(row, p.x, p.y);
             });
-            page.onContentHeight = [guard](float height) {
-                // (Told in the frame's paint: the item changes size after it.)
-                if (!guard)
-                    return;
-                QMetaObject::invokeMethod(
-                        guard.data(),
-                        [guard, height] {
-                            if (guard && std::abs(guard->m_contentHeight - height) >= 0.5) {
-                                guard->m_contentHeight = height;
-                                Q_EMIT guard->contentHeightChanged();
-                            }
-                        },
-                        Qt::QueuedConnection);
-            };
+            page.onContentHeight = [guard](float height) { tellContentHeight(guard, height); };
             page.onDragSelect = relayed(guard, act, [](AtramentView &v, int anchor, int focus) {
                 Q_EMIT v.dragSelectRequested(anchor, focus);
             });
@@ -988,6 +1031,9 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
                     guard, act, [](AtramentView &v, const QString &path) { Q_EMIT v.openElsewhereRequested(path); });
             page.onDatabaseCell = relayed(guard, act, [](AtramentView &v, int row, int viewRow, int column) {
                 v.m_askedCell = {row, viewRow, column, 0};
+            });
+            page.onDatabaseEdited = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &answer) {
+                Q_EMIT v.databaseEdited(row, answer);
             });
             page.onEmbeddedLink =
                     relayed(guard, act,

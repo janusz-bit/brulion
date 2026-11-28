@@ -1197,18 +1197,18 @@ QtObject {
         if (window.at()) window.waitStep(!test.linkMenuOpen(), "the link menu closes")
     }
 
-    // A database view's table drawn by Atrament (docs/ATRAMENT.md "Database views"): a click / tap on
-    // a cell makes the table its QueryBlockView's, whose cell editor opens on that cell at once with
-    // the keyboard; what is typed goes into the row's page.
+    // A database view's table drawn by Atrament (docs/ATRAMENT.md "Database views", step (e)): a
+    // click / tap on a cell edits it in Atrament's field at once, with the keyboard; what is typed
+    // goes into the row's page (Enter), the table still Atrament's.
     readonly property string viewContent: "```query\ntype:pages tag:sklep view:table\ncolumns:title,ilość\n```\n"
-    function databaseView(): DatabaseView {
+    readonly property MapHolder viewCells: MapHolder {}
+    function viewCellEdited(): bool {
         const v = test.view() as AtramentView
-        const item = v ? v.rowItem(0) : null
-        return item ? window.findItem(item, "databaseView") as DatabaseView : null
-    }
-    function cellField(): Item {
-        const view = test.databaseView()
-        return view ? window.findItem(view, "viewCellEditor") : null
+        if (v === null)
+            return false
+        test.viewCells.map = v.databaseCells()
+        return test.viewCells.map.editing === true && test.viewCells.map.row === 0 && test.viewCells.map.cursorRow === 0
+               && test.viewCells.map.cursorColumn === 1
     }
     function findViewCell(): bool {
         const v = test.view() as AtramentView
@@ -1228,16 +1228,16 @@ QtObject {
         if (window.at()) window.waitStep(page.loaded && test.findViewCell() && (test.view() as AtramentView).rowItem(0) === null,
                                          "the view's table is drawn by Atrament: its cell at " + test.spot.x + ", " + test.spot.y)
         if (window.at()) test.tapSpot()
-        if (window.at()) window.waitStep(test.databaseView() !== null && test.databaseView().editRow === 0
-                                         && test.databaseView().editColumn === 1 && test.cellField() !== null
-                                         && test.cellField().activeFocus,
+        if (window.at()) window.waitStep(test.viewCellEdited() && test.view().activeFocus,
                                          (window.touchRun ? "a tap" : "a click") + " on the drawn cell edits it at once, with the keyboard")
         if (window.at()) {
-            EditorInput.sendKey(test.cellField(), 0, 0, "7")
-            EditorInput.sendKey(test.cellField(), Qt.Key_Return, 0, "")
+            EditorInput.sendKey(test.view(), 0, 0, "7")
+            EditorInput.sendKey(test.view(), Qt.Key_Return, 0, "")
         }
-        if (window.at()) window.waitStep(Js.indexOf(host.file("Sklep/Chleb.md"), "ilość: 7") >= 0 && test.databaseView().editRow < 0,
-                                         "the typed value is written into the row's page: " + host.file("Sklep/Chleb.md"))
+        if (window.at()) window.waitStep(Js.indexOf(host.file("Sklep/Chleb.md"), "ilość: 7") >= 0 && !test.viewCellEdited()
+                                         && (test.view() as AtramentView).rowItem(0) === null,
+                                         "the typed value is written into the row's page, the table still Atrament's: "
+                                         + host.file("Sklep/Chleb.md"))
     }
 
     Component.onCompleted: window.runSteps("atramenttest")

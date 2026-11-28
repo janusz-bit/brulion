@@ -370,6 +370,8 @@ void PageView::mediaFrame()
         m_media->playback.removeIf([this](const auto &it) { return it.value().drawn + 600 < m_frame; });
     for (auto it = m_media->transclusions.begin(); it != m_media->transclusions.end();)
         it = it->second.frame + 3 < m_frame ? m_media->transclusions.erase(it) : std::next(it);
+    // (The view whose cell's field is open kept with its model, wherever the page scrolls.)
+    keepModel(m_media->views, openViewUid(), m_frame);
     pruneModels(m_media->views, m_frame);
     pruneModels(m_media->queries, m_frame);
 }

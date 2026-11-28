@@ -478,12 +478,9 @@ void PageView::listenToDrag(at::Window &window, at::EntityId page)
 {
     // The drag's moves and its release before anything under it sees them.
     window.onMouseEvent([page](const at::PlatformInput &input, at::DispatchPhase phase, at::Window &w, at::App &app) {
-        if (phase != at::DispatchPhase::Capture)
-            return;
-        bool stop = false;
-        app.updateEntity<PageView>(page, [&](PageView &v, at::Context<PageView> &c) { stop = v.followDrag(input, c); });
-        if (stop)
-            w.stopPropagation();
+        if (phase == at::DispatchPhase::Capture)
+            stopWhenHandled(w, app, page,
+                            [&input](PageView &v, at::Context<PageView> &c) { return v.followDrag(input, c); });
     });
 }
 

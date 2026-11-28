@@ -74,6 +74,18 @@ private Q_SLOTS:
         QCOMPARE(back.grid, (QList<QStringList>{{u"a\tb \"c\""_s, u"2"_s}}));
     }
 
+    void recordsAsTsv()
+    {
+        // (A database view's cells copied: their plain text.)
+        QCOMPARE(recordsToTsv({{u"Łąka"_s}}), u"Łąka"_s);
+        QCOMPARE(recordsToTsv({{u"a\tb"_s}}), u"a\tb"_s); // (one cell: as it is)
+        QCOMPARE(recordsToTsv({{u"Dom"_s, u"100"_s}, {u"Ogród"_s, u"zakupy \"tanie\""_s}}),
+                 u"Dom\t100\nOgród\t\"zakupy \"\"tanie\"\"\""_s);
+        QCOMPARE(recordsToTsv({{u"dwie\nlinie"_s, u"x"_s}}), u"\"dwie\nlinie\"\tx"_s);
+        QCOMPARE(recordsToTsv({{u"a"_s}, {u"b"_s}}), u"a\nb"_s);
+        QCOMPARE(recordsToTsv({}), QString());
+    }
+
     void markdown_data()
     {
         QTest::addColumn<QList<int>>("rows");

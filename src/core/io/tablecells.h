@@ -36,6 +36,8 @@ struct TableCells {
 
 /// The rectangle's cells as TSV (see above). Empty when the rectangle names no cell.
 QString tableCellsToTsv(const calc::TableModel &model, const calc::TableEval &eval, const TableCells &cells);
+/// Records of fields (each a cell's plain text) as TSV, quoted as above; one cell is its text.
+QString recordsToTsv(const QList<QStringList> &records);
 /// The rectangle as a Markdown table (calc::serializeTable()). Empty when it names no cell.
 QString tableCellsToMarkdown(const calc::TableModel &model, const calc::TableEval &eval, const TableCells &cells);
 
