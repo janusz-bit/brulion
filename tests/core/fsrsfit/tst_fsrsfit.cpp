@@ -16,7 +16,7 @@ constexpr qint64 Day = 1440;
 /// Easy, Hard, Again as drawn), then reviewed at the interval of 90 % recall (± a third, drawn),
 /// recalled with the probability `truth` predicts (Hard, Good or Easy as drawn), forgotten else.
 /// Its own generator (mt19937's raw numbers: the same on every platform).
-QList<Review> simulate(const Weights &truth, int cards, int reviewsEach, unsigned seed)
+QList<Review> simulate(const Weights &truth, int cards, int reviewsEach, unsigned seed, int firstGrade = 0)
 {
     std::mt19937 gen(seed);
     const auto uniform = [&gen] { return double(gen()) / 4294967296.0; };
@@ -25,7 +25,7 @@ QList<Review> simulate(const Weights &truth, int cards, int reviewsEach, unsigne
         const QString id = u"karta-%1"_s.arg(c);
         qint64 at = 1000 * Day + c * 7;
         const double first = uniform();
-        int grade = first < 0.1 ? 1 : first < 0.2 ? 2 : first < 0.9 ? 3 : 4;
+        int grade = firstGrade ? firstGrade : first < 0.1 ? 1 : first < 0.2 ? 2 : first < 0.9 ? 3 : 4;
         out.append({id, at, grade, 0});
         Memory m = next(truth, nullptr, grade, 0);
         for (int k = 1; k < reviewsEach; ++k) {
@@ -218,6 +218,25 @@ private Q_SLOTS:
         QCOMPARE(next(w, nullptr, -3, 0).stability, 0.212);
     }
 
+    // The clamps and the short-term bounds: Hard the same day never lowers the stability; Easy
+    // keeps the difficulty at its floor; a lapse soon after an Again is bounded by the short-term
+    // forgetting (s / e^(w17 w18)).
+    void bounds()
+    {
+        const Weights &w = defaultWeights();
+        const Memory good = next(w, nullptr, 3, 0);
+        QCOMPARE(next(w, &good, 2, 0).stability, good.stability);
+        const Memory easy = next(w, nullptr, 4, 0);
+        QCOMPARE(next(w, &easy, 4, 0).difficulty, 1.0);
+        QCOMPARE(next(w, &easy, 4, 8).difficulty, 1.0);
+        const Memory again = next(w, nullptr, 1, 0);
+        const double r = retrievability(w, 1, again.stability);
+        const double longTerm = 1.4835 * std::pow(again.difficulty, -0.0614)
+                                * (std::pow(again.stability + 1, 0.2629) - 1) * std::exp((1 - r) * 1.6483);
+        const double shortTerm = again.stability / std::exp(0.5425 * 0.0912);
+        QVERIFY(qFuzzyCompare(next(w, &again, 1, 1).stability, std::max(0.001, std::min(longTerm, shortTerm))));
+    }
+
     void clippedKeepsTheBounds()
     {
         Weights w;
@@ -256,6 +275,11 @@ private Q_SLOTS:
         const Weights &w = defaultWeights();
         // Reviews on the card's first day: they move its memory, nothing is predicted.
         QCOMPARE(logLoss({{u"a"_s, 0, 3, 0}, {u"a"_s, 10, 3, 1}, {u"a"_s, 600, 1, 1}}, w), 0.0);
+        // … only the reviews a day or more apart count, and each once.
+        const QList<Review> scored{{u"a"_s, 0, 3, 0}, {u"a"_s, 3 * Day, 3, 2}};
+        QList<Review> withSameDay = scored;
+        withSameDay.append({u"a"_s, 3 * Day + 30, 3, 2});
+        QCOMPARE(logLoss(withSameDay, w), logLoss(scored, w));
         // A card first seen in review (the log began after it): its state is unknown.
         QCOMPARE(logLoss({{u"b"_s, 0, 3, 2}, {u"b"_s, 5 * Day, 3, 2}}, w), 0.0);
         // The log's order does not matter, its cards' minutes do.
@@ -280,6 +304,17 @@ private Q_SLOTS:
         // The recall a week after a first Good, as predicted: much nearer the truth than the defaults'.
         QVERIFY2(nearerTheTruth(r.weights, truth, 7), qPrintable(QString::number(r.weights[2])));
         QCOMPARE(clipped(r.weights), r.weights);
+    }
+
+    // Every card first forgotten (Again), and remembered five times as long as the defaults say
+    // after it: Again's first stability (w0) moves up.
+    void fitsTheFirstAgain()
+    {
+        Weights truth = defaultWeights();
+        truth[0] *= 5;
+        const Result r = fit(simulate(truth, 250, 3, 13, 1), defaultWeights(), quick());
+        QVERIFY(r.fitted);
+        QVERIFY2(r.weights[0] > 1.5 * defaultWeights()[0], qPrintable(QString::number(r.weights[0])));
     }
 
     void fitsALearnerWhoForgetsSooner()
