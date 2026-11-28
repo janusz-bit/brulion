@@ -32,6 +32,8 @@
 #include <QTest>
 #include <QUrl>
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <tuple>
 
@@ -227,25 +229,30 @@ private:
             const QByteArray path = buffer.left(buffer.indexOf('\r')).split(' ').value(1);
             const QJsonObject body = QJsonDocument::fromJson(buffer.mid(headersEnd + 4, length)).object();
             buffer.remove(0, headersEnd + 4 + length);
-            QJsonObject reply;
-            if (path == "/tokenize") {
-                QJsonArray tokens;
-                if (body.value(u"add_special"_s).toBool() && m_bos >= 0)
-                    tokens.append(m_bos);
-                for (const char32_t letter : body.value(u"content"_s).toString().toUcs4())
-                    tokens.append(int(letter));
-                reply.insert(u"tokens"_s, tokens);
-            } else {
-                completions.append(body);
-                QJsonArray tokens;
-                for (const int t : std::as_const(answer))
-                    tokens.append(t);
-                reply = QJsonObject{{u"tokens"_s, tokens}, {u"stop_type"_s, u"eos"_s}, {u"timings"_s, QJsonObject()}};
-            }
+            const QJsonObject reply = path == "/tokenize" ? tokenized(body) : completed(body);
             const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
                           + QByteArray::number(json.size()) + "\r\n\r\n" + json);
         }
+    }
+
+    QJsonObject tokenized(const QJsonObject &body) const
+    {
+        QJsonArray tokens;
+        if (body.value(u"add_special"_s).toBool() && m_bos >= 0)
+            tokens.append(m_bos);
+        for (const char32_t letter : body.value(u"content"_s).toString().toUcs4())
+            tokens.append(int(letter));
+        return QJsonObject{{u"tokens"_s, tokens}};
+    }
+
+    QJsonObject completed(const QJsonObject &body)
+    {
+        completions.append(body);
+        QJsonArray tokens;
+        for (const int t : std::as_const(answer))
+            tokens.append(t);
+        return QJsonObject{{u"tokens"_s, tokens}, {u"stop_type"_s, u"eos"_s}, {u"timings"_s, QJsonObject()}};
     }
 
     QTcpServer m_server;
@@ -271,16 +278,16 @@ std::shared_ptr<const Vocabulary> vocabularyWith(const QStringList &controls)
 QList<int> lettersOf(const QString &text)
 {
     QList<int> out;
-    for (const char32_t letter : text.toUcs4())
-        out.append(int(letter));
+    std::ranges::copy(text.toUcs4(), std::back_inserter(out));
     return out;
 }
 
+/// The prompt's tokens a /completion asked for.
 QList<int> promptOf(const QJsonObject &completion)
 {
-    QList<int> out;
-    for (const QJsonValue v : completion.value(u"prompt"_s).toArray())
-        out.append(v.toInt());
+    const QVariantList tokens = completion.value(u"prompt"_s).toArray().toVariantList();
+    QList<int> out(tokens.size());
+    std::ranges::transform(tokens, out.begin(), [](const QVariant &v) { return v.toInt(); });
     return out;
 }
 
@@ -925,16 +932,16 @@ private Q_SLOTS:
         // SentencePiece's (Gemma's): "▁" a space, a byte token "<0x0A>" its byte.
         const QVariantList pieces{QByteArray("a"), QByteArray("\xe2\x96\x81" "b"), QByteArray("<end_of_turn>"),
                                   QByteArray("<0x0A>"), QByteArray("<0xC3>"), QByteArray("<unused0>"),
-                                  QByteArray("\xc3\xb3\xe2\x96\x81")};
-        const QVariantList pieceTypes{1, 1, 3, 6, 6, 5, 1};
+                                  QByteArray("\xc3\xb3\xe2\x96\x81"), QByteArray("[@")};
+        const QVariantList pieceTypes{1, 1, 3, 6, 6, 5, 1, 4};
         const std::optional<Vocabulary> spm = readVocabulary(
                 file(u"spm.gguf"_s, ggufWith({{"tokenizer.ggml.model", 8, QByteArray("llama")},
                                               {"tokenizer.ggml.tokens", 9, pieces},
                                               {"tokenizer.ggml.token_type", 9, pieceTypes}})),
                 &error);
         QVERIFY2(spm, qPrintable(error));
-        QCOMPARE(spm->controls, (QHash<QString, int>{{u"<end_of_turn>"_s, 2}}));
-        QCOMPARE(spm->bytes, (QList<QByteArray>{"a", " b", "<end_of_turn>", "\n", "\xc3", "", "\xc3\xb3 "}));
+        QCOMPARE(spm->controls, (QHash<QString, int>{{u"<end_of_turn>"_s, 2}, {u"[@"_s, 7}})); // (two letters: one)
+        QCOMPARE(spm->bytes, (QList<QByteArray>{"a", " b", "<end_of_turn>", "\n", "\xc3", "", "\xc3\xb3 ", "[@"}));
 
         QVERIFY(!readVocabulary(file(u"wpm.gguf"_s, ggufWith({{"tokenizer.ggml.model", 8, QByteArray("bert")},
                                                                 {"tokenizer.ggml.tokens", 9, tokens},
@@ -1009,7 +1016,78 @@ private Q_SLOTS:
             const QList<int> expected = hasTag ? QList<int>{'a', vocabulary->controls.value(u"<tool_call>"_s), 'b'}
                                                : lettersOf(u"a<tool_call>b"_s);
             QCOMPARE(promptOf(fake.completions.constFirst()), expected);
+            // (The pieces as read, with their tokens: what training data are made of.)
+            QCOMPARE(runner.lastPrompt().all(), expected);
+            const QList<ai::local::Piece> read = hasTag ? QList<ai::local::Piece>{prompt.pieces.at(0), open, prompt.pieces.at(2)}
+                                                        : QList<ai::local::Piece>{ai::local::Piece{u"a<tool_call>b"_s, false, {}}};
+            QCOMPARE(runner.lastPrompt().pieces, read);
         }
+    }
+
+    void theAnswerIsReadAsTheAppsRunnerReadsIt()
+    {
+        // Its texts and control tokens in order, up to the end of its turn (not a piece of it) or a
+        // token that starts another turn (Prompt::stops); a control token may be the vocabulary's
+        // first (0).
+        auto vocabulary = std::make_shared<Vocabulary>();
+        vocabulary->controls = {{u"<tool_call>"_s, 0}, {u"<|im_end|>"_s, 1}, {u"<|im_start|>"_s, 2}};
+        vocabulary->bytes = {"<tool_call>", "<|im_end|>", "<|im_start|>"};
+        for (int b = 3; b < 256; ++b)
+            vocabulary->bytes.append(QByteArray(1, char(b)));
+        FakeLlamaServer fake;
+        ServerRunner runner(fake.url(), vocabulary, 4096);
+        ai::local::Prompt prompt;
+        prompt.pieces = {ai::local::Piece{u"<tool_call>"_s, true, {}}, ai::local::Piece{u"q"_s, false, {}}};
+        prompt.stops = {u"<|im_start|>"_s};
+        fake.answer = {'h', 'e', 0, 'i', 1};
+        ai::LocalRunner::Result r = runner.generate(prompt, {});
+        QVERIFY2(r.error.isEmpty(), qPrintable(r.error));
+        QCOMPARE(promptOf(fake.completions.constFirst()), (QList<int>{0, 'q'}));
+        QCOMPARE(r.status, ai::LocalRunner::Ok);
+        const QList<ai::local::Piece> said{ai::local::Piece{u"he"_s, false, {}}, ai::local::Piece{u"<tool_call>"_s, true, {}},
+                                           ai::local::Piece{u"i"_s, false, {}}};
+        QCOMPARE(r.pieces, said);
+        QCOMPARE(r.outputTokens, 4);
+        QVERIFY(r.complete);
+        QCOMPARE(runner.lastAnswer().pieces, said);
+        QCOMPARE(runner.lastAnswer().all(), (QList<int>{'h', 'e', 0, 'i'}));
+        QCOMPARE(runner.lastPrompt().all(), (QList<int>{0, 'q'}));
+        // Another turn begun: its own is over there.
+        fake.answer = {'o', 'k', 2, 'x', 1};
+        r = runner.generate(prompt, {});
+        QCOMPARE(r.pieces, (QList<ai::local::Piece>{ai::local::Piece{u"ok"_s, false, {}}}));
+        QCOMPARE(r.outputTokens, 2);
+    }
+
+    void theServerRefusesWhatTheAppsRunnerRefuses()
+    {
+        // As the app's runner: a prompt longer than the context leaves for the answer, nothing to
+        // read, a picture (no projector here), a control token the vocabulary lacks — and a token
+        // the server wrote that is not of the vocabulary given (another model's file).
+        FakeLlamaServer fake;
+        const auto vocabulary = vocabularyWith({u"<|im_end|>"_s});
+        ServerRunner runner(fake.url(), vocabulary, 64);
+        ai::LocalRunner::Params params;
+        params.reserveTokens = 16;
+        ai::local::Prompt prompt;
+        prompt.pieces = {ai::local::Piece{QString(60, u'a'), false, {}}};
+        ai::LocalRunner::Result r = runner.generate(prompt, params);
+        QCOMPARE(r.status, ai::LocalRunner::TooLong);
+        QCOMPARE(r.promptTokens, 60);
+        QCOMPARE(r.promptLimit, 48);
+        prompt.pieces = {};
+        QVERIFY(runner.generate(prompt, params).error.contains(u"not a request"_s));
+        prompt.pieces = {ai::local::Piece{QString(), false, QByteArray("\x89PNG")}};
+        QVERIFY(runner.generate(prompt, params).error.contains(u"no pictures"_s));
+        prompt.pieces = {ai::local::Piece{u"<|im_start|>"_s, true, {}}};
+        QVERIFY(runner.generate(prompt, params).error.contains(u"no token \"<|im_start|>\""_s));
+        QVERIFY(fake.completions.isEmpty());
+        prompt.pieces = {ai::local::Piece{u"hi"_s, false, {}}};
+        fake.answer = {'o', 4096};
+        r = runner.generate(prompt, params);
+        QVERIFY2(r.error.contains(u"the token 4096, not of this model's vocabulary"_s), qPrintable(r.error));
+        QVERIFY(r.status != ai::LocalRunner::Ok);
+        QCOMPARE(fake.completions.size(), 1);
     }
 
     void theVocabularysFirstTokenWhereItAddsOne()
@@ -1019,7 +1097,8 @@ private Q_SLOTS:
         // runner do; LFM3's prompt writes its own (bos false).
         const auto vocabulary = vocabularyWith({u"<|eot_id|>"_s});
         for (const auto &[bos, asked, first] :
-             {std::tuple{1, true, 1}, std::tuple{1, false, int('x')}, std::tuple{-1, true, int('x')}}) {
+             {std::tuple{1, true, 1}, std::tuple{0, true, 0}, std::tuple{1, false, int('x')},
+              std::tuple{-1, true, int('x')}}) {
             FakeLlamaServer fake(bos);
             fake.answer = {vocabulary->controls.value(u"<|eot_id|>"_s)};
             ServerRunner runner(fake.url(), vocabulary, 4096);
@@ -1029,7 +1108,7 @@ private Q_SLOTS:
             QVERIFY(runner.generate(prompt, {}).error.isEmpty());
             const QList<int> tokens = promptOf(fake.completions.constFirst());
             QCOMPARE(tokens.value(0), first);
-            QCOMPARE(tokens.size(), first == 1 ? 3 : 2);
+            QCOMPARE(tokens.size(), first == bos ? 3 : 2);
         }
     }
 

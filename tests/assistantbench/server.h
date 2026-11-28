@@ -33,6 +33,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 #include <memory>
@@ -88,6 +89,16 @@ public:
 private:
     std::optional<QJsonObject> post(const QString &path, const QJsonObject &body, int timeoutMs, QString *error);
     bool tokenizeText(const QString &text, QList<int> *out, QString *error);
+    /// A piece's one token; -1 when it is read as text (a text, a loose tag this vocabulary spells
+    /// in letters); nullopt with `error` (a picture, a control token the vocabulary lacks).
+    std::optional<int> tokenOf(const ai::local::Piece &piece, QString *error) const;
+    /// The texts gathered in `words` as one piece of `out`, its tokens the server's.
+    bool flushWords(QString *words, Tokenized *out, QString *error);
+    /// The prompt's tokens: its pieces, and the vocabulary's BOS first where Prompt::bos asks for it.
+    std::optional<Tokenized> promptOf(const ai::local::Prompt &prompt, QString *error);
+    /// The server's answer as the runner's result (its pieces until an end of turn or a stop);
+    /// false with `r->error` for a token not of the vocabulary.
+    bool readAnswer(const QJsonObject &answer, const QStringList &stops, Result *r);
     /// The token the vocabulary puts first (BOS) where its tokenizer adds one, -1 none; nullopt
     /// with `error` when the server does not answer.
     std::optional<int> firstToken(QString *error);

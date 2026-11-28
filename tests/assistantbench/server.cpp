@@ -120,6 +120,111 @@ QByteArray bytesOfSpm(const QByteArray &text, bool byte)
     return QByteArray(text).replace("\xe2\x96\x81", " ");
 }
 
+/// What a GGUF file's header says of its tokenizer: its kind, its tokens' texts and types.
+struct TokenizerKeys {
+    QByteArray model;
+    QList<QByteArray> texts;
+    QList<qint32> types;
+    bool complete() const { return !model.isEmpty() && !texts.isEmpty() && !types.isEmpty(); }
+};
+
+/// `count` values of the header's array of `element`s: strings or int32 into `out`, read with `read`.
+template<typename T, typename Read>
+void readList(GgufReader &reader, quint64 count, QList<T> *out, Read read)
+{
+    out->reserve(qsizetype(count));
+    for (quint64 n = 0; n < count && reader.ok(); ++n)
+        out->append(read());
+}
+
+/// An array value of the header (`key`): the tokens' texts or types into `keys`, anything else
+/// skipped. False for a count no vocabulary has.
+bool readTokenizerArray(GgufReader &reader, const QByteArray &key, TokenizerKeys *keys, QString *why)
+{
+    quint32 element = 0;
+    quint64 count = 0;
+    reader.in() >> element >> count;
+    if (count > 10'000'000) {
+        *why = u"a vocabulary of %1 tokens"_s.arg(count);
+        return false;
+    }
+    if (key == "tokenizer.ggml.tokens" && element == String) {
+        readList(reader, count, &keys->texts, [&reader] { return reader.string(); });
+    } else if (key == "tokenizer.ggml.token_type" && element == I32) {
+        readList(reader, count, &keys->types, [&reader] {
+            qint32 t = 0;
+            reader.in() >> t;
+            return t;
+        });
+    } else {
+        for (quint64 n = 0; n < count && reader.ok(); ++n)
+            reader.skip(element);
+    }
+    return true;
+}
+
+/// Reads a GGUF file's first fields: false when it is none (or older than version 2).
+bool readGgufStart(GgufReader &reader, quint64 *pairs)
+{
+    quint32 magic = 0;
+    quint32 version = 0;
+    quint64 tensors = 0;
+    reader.in() >> magic >> version >> tensors >> *pairs;
+    return reader.ok() && magic == 0x46554747 /* "GGUF" */ && version >= 2;
+}
+
+/// One key of the header: the tokenizer's kind or tokens into `keys`, anything else skipped.
+bool readTokenizerKey(GgufReader &reader, TokenizerKeys *keys, QString *why)
+{
+    const QByteArray key = reader.string();
+    quint32 type = 0;
+    reader.in() >> type;
+    const bool tokens = key == "tokenizer.ggml.tokens" || key == "tokenizer.ggml.token_type";
+    if (key == "tokenizer.ggml.model" && type == String)
+        keys->model = reader.string();
+    else if (tokens && type == Array)
+        return readTokenizerArray(reader, key, keys, why);
+    else
+        reader.skip(type);
+    return true;
+}
+
+/// The tokenizer's keys of a GGUF file (version 2 or later); nullopt with `why`.
+std::optional<TokenizerKeys> readTokenizerKeys(QIODevice *file, QString *why)
+{
+    GgufReader reader(file);
+    quint64 pairs = 0;
+    if (!readGgufStart(reader, &pairs)) {
+        *why = u"not a GGUF file (version 2 or later)"_s;
+        return std::nullopt;
+    }
+    TokenizerKeys keys;
+    for (quint64 i = 0; i < pairs && reader.ok() && !keys.complete(); ++i) {
+        if (!readTokenizerKey(reader, &keys, why))
+            return std::nullopt;
+    }
+    if (!reader.ok()) {
+        *why = u"its header ends too early or is damaged"_s;
+        return std::nullopt;
+    }
+    if (keys.texts.isEmpty() || keys.texts.size() != keys.types.size()) {
+        *why = u"no vocabulary (tokenizer.ggml.tokens, tokenizer.ggml.token_type)"_s;
+        return std::nullopt;
+    }
+    return keys;
+}
+
+/// What a token writes, as llama.cpp's token_to_piece (llama_token_type: 1 normal, 3 control,
+/// 4 user-defined, 5 unused, 6 byte): a control token its text, a normal or byte one its bytes.
+QByteArray tokenBytes(qint32 kind, const QByteArray &text, bool spm)
+{
+    if (kind == 3 || kind == 4)
+        return text;
+    if (kind != 1 && kind != 6)
+        return {};
+    return spm ? bytesOfSpm(text, kind == 6) : bytesOfBpe(text);
+}
+
 /// The fields of a llama-server request that keep its answer to `grammar` as the app's runner
 /// keeps it (ai/llamarunner.cpp): the rules for this vocabulary, applied from a trigger on — its
 /// token (type 0) or the pattern of its letters (type 2, as llama.cpp takes a pattern: whole).
@@ -141,6 +246,82 @@ QJsonObject grammarFields(const ai::local::Grammar &grammar, const Vocabulary &v
     return QJsonObject{{u"grammar"_s, bound->rules}, {u"grammar_lazy"_s, true}, {u"grammar_triggers"_s, triggers}};
 }
 
+/// The vocabulary of the tokenizer's keys (SentencePiece's or byte-level BPE's bytes).
+Vocabulary vocabularyOf(const TokenizerKeys &keys, bool spm)
+{
+    Vocabulary vocabulary;
+    vocabulary.bytes.reserve(keys.texts.size());
+    for (qsizetype id = 0; id < keys.texts.size(); ++id) {
+        const qint32 kind = keys.types.at(id);
+        const QByteArray &text = keys.texts.at(id);
+        if ((kind == 3 || kind == 4) && text.size() >= 2)
+            vocabulary.controls.insert(QString::fromUtf8(text), int(id));
+        vocabulary.bytes.append(tokenBytes(kind, text, spm));
+    }
+    return vocabulary;
+}
+
+/// A control token that ends the answer: one that begins another turn (its own is over), or the
+/// end of its turn — the server lists it last — which is no piece of the answer.
+bool endsTheAnswer(const QString &control, const QStringList &stops, const QString &stopType, bool last)
+{
+    return stops.contains(control) || (stopType == u"eos" && last);
+}
+
+/// The text piece being written, if any, as a piece of `written`.
+void addWords(QByteArray *words, QList<int> *wordTokens, Tokenized *written)
+{
+    if (!words->isEmpty()) {
+        written->pieces.append(ai::local::Piece{QString::fromUtf8(*words), false, {}});
+        written->tokens.append(*wordTokens);
+    }
+    words->clear();
+    wordTokens->clear();
+}
+
+/// A piece read as text: a text, or a loose tag this vocabulary spells in letters (no `token`).
+bool inLetters(const ai::local::Piece &piece, int token)
+{
+    return !piece.special || (piece.loose && token < 0);
+}
+
+/// A /completion request of the app's sampling (ai/llamarunner.cpp: nothing else of the server's)
+/// and, with tools, the app's grammar.
+QJsonObject completionBody(const QJsonArray &promptTokens, int most, const ai::local::Prompt &prompt,
+                           const ai::LocalRunner::Params &params, const Vocabulary &vocabulary)
+{
+    QJsonObject body{
+            {u"prompt"_s, promptTokens},
+            {u"n_predict"_s, most},
+            {u"samplers"_s, QJsonArray{u"penalties"_s, u"top_k"_s, u"temperature"_s}},
+            {u"repeat_last_n"_s, 64},
+            {u"repeat_penalty"_s, double(params.repeatPenalty)},
+            {u"presence_penalty"_s, 0.0},
+            {u"frequency_penalty"_s, 0.0},
+            {u"top_k"_s, params.topK},
+            {u"temperature"_s, double(params.temperature)},
+            {u"top_p"_s, 1.0},
+            {u"min_p"_s, 0.0},
+            {u"typical_p"_s, 1.0},
+            {u"xtc_probability"_s, 0.0},
+            {u"dry_multiplier"_s, 0.0},
+            {u"top_n_sigma"_s, -1.0},
+            {u"seed"_s, qint64(params.seed)},
+            // The same samplers computed on the GPU, beside the model: three times as many tokens
+            // a second with 32 conversations at once (their random numbers are other than the
+            // processor's). With a grammar the server samples on the processor.
+            {u"backend_sampling"_s, true},
+            {u"stop"_s, QJsonArray::fromStringList(prompt.stops)},
+            {u"cache_prompt"_s, true},
+            {u"return_tokens"_s, true}, // (its bytes are the vocabulary's)
+            {u"stream"_s, false},
+    };
+    const QJsonObject grammar = grammarFields(prompt.grammar, vocabulary);
+    for (auto it = grammar.begin(); it != grammar.end(); ++it)
+        body.insert(it.key(), it.value());
+    return body;
+}
+
 } // namespace
 
 std::optional<Vocabulary> readVocabulary(const QString &ggufFile, QString *error)
@@ -153,75 +334,16 @@ std::optional<Vocabulary> readVocabulary(const QString &ggufFile, QString *error
     QFile file(ggufFile);
     if (!file.open(QIODevice::ReadOnly))
         return fail(file.errorString());
-    GgufReader reader(&file);
-    quint32 magic = 0;
-    quint32 version = 0;
-    quint64 tensors = 0;
-    quint64 pairs = 0;
-    reader.in() >> magic >> version >> tensors >> pairs;
-    if (!reader.ok() || magic != 0x46554747 /* "GGUF" */ || version < 2)
-        return fail(u"not a GGUF file (version 2 or later)"_s);
-
-    QByteArray model;
-    QList<QByteArray> texts;
-    QList<qint32> types;
-    for (quint64 i = 0; i < pairs && reader.ok() && (model.isEmpty() || texts.isEmpty() || types.isEmpty()); ++i) {
-        const QByteArray key = reader.string();
-        quint32 type = 0;
-        reader.in() >> type;
-        if (key == "tokenizer.ggml.model" && type == String) {
-            model = reader.string();
-        } else if ((key == "tokenizer.ggml.tokens" || key == "tokenizer.ggml.token_type") && type == Array) {
-            quint32 element = 0;
-            quint64 count = 0;
-            reader.in() >> element >> count;
-            if (count > 10'000'000)
-                return fail(u"a vocabulary of %1 tokens"_s.arg(count));
-            if (key == "tokenizer.ggml.tokens" && element == String) {
-                texts.reserve(qsizetype(count));
-                for (quint64 n = 0; n < count && reader.ok(); ++n)
-                    texts.append(reader.string());
-            } else if (key == "tokenizer.ggml.token_type" && element == I32) {
-                types.reserve(qsizetype(count));
-                for (quint64 n = 0; n < count && reader.ok(); ++n) {
-                    qint32 t = 0;
-                    reader.in() >> t;
-                    types.append(t);
-                }
-            } else {
-                for (quint64 n = 0; n < count && reader.ok(); ++n)
-                    reader.skip(element);
-            }
-        } else {
-            reader.skip(type);
-        }
-    }
-    if (!reader.ok())
-        return fail(u"its header ends too early or is damaged"_s);
-    if (texts.isEmpty() || texts.size() != types.size())
-        return fail(u"no vocabulary (tokenizer.ggml.tokens, tokenizer.ggml.token_type)"_s);
-    const bool spm = model == "llama";
-    if (model != "gpt2" && !spm)
+    QString why;
+    const std::optional<TokenizerKeys> keys = readTokenizerKeys(&file, &why);
+    if (!keys)
+        return fail(why);
+    const bool spm = keys->model == "llama";
+    if (keys->model != "gpt2" && !spm)
         return fail(u"a tokenizer of the kind \"%1\" (only byte-level BPE, \"gpt2\", and SentencePiece, \"llama\")"_s.arg(
-                QString::fromUtf8(model)));
+                QString::fromUtf8(keys->model)));
 
-    Vocabulary vocabulary;
-    vocabulary.bytes.reserve(texts.size());
-    for (qsizetype id = 0; id < texts.size(); ++id) {
-        // llama_token_type: 1 normal, 3 control, 4 user-defined, 5 unused, 6 byte.
-        const qint32 kind = types.at(id);
-        const QByteArray &text = texts.at(id);
-        if ((kind == 3 || kind == 4) && text.size() >= 2)
-            vocabulary.controls.insert(QString::fromUtf8(text), int(id));
-        if (kind == 3 || kind == 4)
-            vocabulary.bytes.append(text);
-        else if ((kind == 1 || kind == 6) && spm)
-            vocabulary.bytes.append(bytesOfSpm(text, kind == 6));
-        else if (kind == 1 || kind == 6)
-            vocabulary.bytes.append(bytesOfBpe(text));
-        else
-            vocabulary.bytes.append(QByteArray());
-    }
+    Vocabulary vocabulary = vocabularyOf(*keys, spm);
     if (vocabulary.controls.isEmpty())
         return fail(u"no control tokens in its vocabulary"_s);
     return vocabulary;
@@ -325,44 +447,56 @@ bool ServerRunner::tokenizeText(const QString &text, QList<int> *out, QString *e
     return true;
 }
 
+std::optional<int> ServerRunner::tokenOf(const ai::local::Piece &piece, QString *error) const
+{
+    if (!piece.image.isEmpty()) {
+        *error = u"the bench's llama-server reads no pictures"_s;
+        return std::nullopt;
+    }
+    const int token = piece.special ? m_vocabulary->controls.value(piece.text, -1) : -1;
+    if (inLetters(piece, token))
+        return -1;
+    if (token < 0) {
+        *error = u"the model has no token \"%1\": its file is not of the model chosen"_s.arg(piece.text);
+        return std::nullopt;
+    }
+    return token;
+}
+
+bool ServerRunner::flushWords(QString *words, Tokenized *out, QString *error)
+{
+    if (words->isEmpty())
+        return true;
+    QList<int> tokens;
+    if (!tokenizeText(*words, &tokens, error))
+        return false;
+    out->pieces.append(ai::local::Piece{*words, false, {}});
+    out->tokens.append(tokens);
+    words->clear();
+    return true;
+}
+
 std::optional<Tokenized> ServerRunner::tokenize(const QList<ai::local::Piece> &pieces, QString *error, qsizetype stable)
 {
     Tokenized out;
     QString words; // texts (and loose tags in letters) read as one, as the app's runner reads them
-    const auto flushWords = [&] {
-        if (words.isEmpty())
-            return true;
-        QList<int> tokens;
-        if (!tokenizeText(words, &tokens, error))
-            return false;
-        out.pieces.append(ai::local::Piece{words, false, {}});
-        out.tokens.append(tokens);
-        words.clear();
-        return true;
-    };
     for (qsizetype i = 0; i < pieces.size(); ++i) {
         const ai::local::Piece &piece = pieces.at(i);
-        if (i == stable && !flushWords())
+        if (i == stable && !flushWords(&words, &out, error))
             return std::nullopt;
-        if (!piece.image.isEmpty()) {
-            *error = u"the bench's llama-server reads no pictures"_s;
+        const std::optional<int> token = tokenOf(piece, error);
+        if (!token)
             return std::nullopt;
-        }
-        const int token = piece.special ? m_vocabulary->controls.value(piece.text, -1) : -1;
-        if (!piece.special || (piece.loose && token < 0)) {
-            words += piece.text; // (a loose tag this vocabulary spells in letters)
+        if (*token < 0) {
+            words += piece.text;
             continue;
         }
-        if (token < 0) {
-            *error = u"the model has no token \"%1\": its file is not of the model chosen"_s.arg(piece.text);
-            return std::nullopt;
-        }
-        if (!flushWords())
+        if (!flushWords(&words, &out, error))
             return std::nullopt;
         out.pieces.append(piece);
-        out.tokens.append(QList<int>{token});
+        out.tokens.append(QList<int>{*token});
     }
-    if (!flushWords())
+    if (!flushWords(&words, &out, error))
         return std::nullopt;
     return out;
 }
@@ -390,24 +524,30 @@ std::optional<int> ServerRunner::firstToken(QString *error)
     return m_firstToken;
 }
 
+std::optional<Tokenized> ServerRunner::promptOf(const ai::local::Prompt &prompt, QString *error)
+{
+    std::optional<Tokenized> read = tokenize(prompt.pieces, error, prompt.stable);
+    if (!read || !prompt.bos)
+        return read;
+    const std::optional<int> first = firstToken(error);
+    if (!first)
+        return std::nullopt;
+    if (*first >= 0) {
+        read->pieces.prepend(ai::local::Piece{QString::fromUtf8(m_vocabulary->bytes.value(*first)), true, {}});
+        read->tokens.prepend(QList<int>{*first});
+    }
+    return read;
+}
+
 ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, const Params &params)
 {
     Result r;
     m_lastPrompt = {};
     m_lastAnswer = {};
 
-    std::optional<Tokenized> read = tokenize(prompt.pieces, &r.error, prompt.stable);
+    const std::optional<Tokenized> read = promptOf(prompt, &r.error);
     if (!read)
         return r;
-    if (prompt.bos) {
-        const std::optional<int> first = firstToken(&r.error);
-        if (!first)
-            return r;
-        if (*first >= 0) {
-            read->pieces.prepend(ai::local::Piece{QString::fromUtf8(m_vocabulary->bytes.value(*first)), true, {}});
-            read->tokens.prepend(QList<int>{*first});
-        }
-    }
     const Tokenized &asked = *read;
     QJsonArray promptTokens;
     for (const int t : asked.all())
@@ -428,88 +568,53 @@ ai::LocalRunner::Result ServerRunner::generate(const ai::local::Prompt &prompt, 
 
     const int room = m_contextTokens - r.promptTokens;
     const int most = params.maxTokens > 0 ? std::min(params.maxTokens, room) : room;
-    QJsonObject body{
-            {u"prompt"_s, promptTokens},
-            {u"n_predict"_s, most},
-            // The app's sampling (ai/llamarunner.cpp): nothing else of the server's.
-            {u"samplers"_s, QJsonArray{u"penalties"_s, u"top_k"_s, u"temperature"_s}},
-            {u"repeat_last_n"_s, 64},
-            {u"repeat_penalty"_s, double(params.repeatPenalty)},
-            {u"presence_penalty"_s, 0.0},
-            {u"frequency_penalty"_s, 0.0},
-            {u"top_k"_s, params.topK},
-            {u"temperature"_s, double(params.temperature)},
-            {u"top_p"_s, 1.0},
-            {u"min_p"_s, 0.0},
-            {u"typical_p"_s, 1.0},
-            {u"xtc_probability"_s, 0.0},
-            {u"dry_multiplier"_s, 0.0},
-            {u"top_n_sigma"_s, -1.0},
-            {u"seed"_s, qint64(params.seed)},
-            // The same samplers computed on the GPU, beside the model: three times as many tokens
-            // a second with 32 conversations at once (their random numbers are other than the
-            // processor's).
-            {u"backend_sampling"_s, true},
-            {u"stop"_s, QJsonArray::fromStringList(prompt.stops)},
-            {u"cache_prompt"_s, true},
-            {u"return_tokens"_s, true}, // (its bytes are the vocabulary's)
-            {u"stream"_s, false},
-    };
-    const QJsonObject grammar = grammarFields(prompt.grammar, *m_vocabulary);
-    for (auto it = grammar.begin(); it != grammar.end(); ++it)
-        body.insert(it.key(), it.value());
     // (The server answers when the whole answer is written: as long as the app gives a model.)
     const std::optional<QJsonObject> answer =
-            post(u"/completion"_s, body, params.timeoutMs > 0 ? params.timeoutMs : ai::TimeoutMs, &r.error);
-    if (!answer)
+            post(u"/completion"_s, completionBody(promptTokens, most, prompt, params, *m_vocabulary),
+                 params.timeoutMs > 0 ? params.timeoutMs : ai::TimeoutMs, &r.error);
+    if (!answer || !readAnswer(*answer, prompt.stops, &r))
         return r;
+    m_lastPrompt = asked;
+    return r;
+}
 
+bool ServerRunner::readAnswer(const QJsonObject &answer, const QStringList &stops, Result *r)
+{
     Tokenized written;
     QByteArray words; // the text piece being written (a letter may span tokens)
     QList<int> wordTokens;
-    const auto flushWords = [&] {
-        if (!words.isEmpty()) {
-            written.pieces.append(ai::local::Piece{QString::fromUtf8(words), false, {}});
-            written.tokens.append(wordTokens);
-        }
-        words.clear();
-        wordTokens.clear();
-    };
-    const QString stopType = answer->value(u"stop_type"_s).toString();
-    const QJsonArray tokens = answer->value(u"tokens"_s).toArray();
+    const QString stopType = answer.value(u"stop_type"_s).toString();
+    const QJsonArray tokens = answer.value(u"tokens"_s).toArray();
     for (qsizetype i = 0; i < tokens.size(); ++i) {
         const int id = tokens.at(i).toInt();
         if (id < 0 || id >= m_vocabulary->bytes.size()) {
-            r.error = u"llama-server wrote the token %1, not of this model's vocabulary (--model)"_s.arg(id);
-            return r;
+            r->error = u"llama-server wrote the token %1, not of this model's vocabulary (--model)"_s.arg(id);
+            return false;
         }
-        if (const auto control = m_controlTexts.constFind(id); control != m_controlTexts.constEnd()) {
-            if (prompt.stops.contains(control.value()))
-                break; // it began another turn: its own is over
-            // The end of its turn (the server lists it last) is not a piece of the answer.
-            if (stopType == u"eos" && i == tokens.size() - 1)
-                break;
-            flushWords();
-            written.pieces.append(ai::local::Piece{control.value(), true, {}});
-            written.tokens.append(QList<int>{id});
-        } else {
+        const auto control = m_controlTexts.constFind(id);
+        if (control == m_controlTexts.constEnd()) {
             words += m_vocabulary->bytes.at(id);
             wordTokens.append(id);
+        } else if (endsTheAnswer(control.value(), stops, stopType, i == tokens.size() - 1)) {
+            break;
+        } else {
+            addWords(&words, &wordTokens, &written);
+            written.pieces.append(ai::local::Piece{control.value(), true, {}});
+            written.tokens.append(QList<int>{id});
         }
-        ++r.outputTokens;
+        ++r->outputTokens;
     }
-    flushWords();
+    addWords(&words, &wordTokens, &written);
 
-    r.status = Ok;
-    r.pieces = written.pieces;
-    r.complete = stopType == u"eos" || stopType == u"word";
-    const QJsonObject timings = answer->value(u"timings"_s).toObject();
-    r.reusedTokens = timings.value(u"cache_n"_s).toInt();
-    r.promptMs = qint64(timings.value(u"prompt_ms"_s).toDouble());
-    r.outputMs = qint64(timings.value(u"predicted_ms"_s).toDouble());
-    m_lastPrompt = asked;
+    r->status = Ok;
+    r->pieces = written.pieces;
+    r->complete = stopType == u"eos" || stopType == u"word";
+    const QJsonObject timings = answer.value(u"timings"_s).toObject();
+    r->reusedTokens = timings.value(u"cache_n"_s).toInt();
+    r->promptMs = qint64(timings.value(u"prompt_ms"_s).toDouble());
+    r->outputMs = qint64(timings.value(u"predicted_ms"_s).toDouble());
     m_lastAnswer = written;
-    return r;
+    return true;
 }
 
 } // namespace brulion::assistantbench
