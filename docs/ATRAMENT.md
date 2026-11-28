@@ -1604,7 +1604,7 @@ scrolling, `tst_atrament_editor`) before the next:
      no longer hands the table to QML, except a status or priority and a click beside the cells.
      AtramentView tells `databaseEdited(row, answer)` (EditorAtramentPage's toast, its Undo through
      `databaseModel(row)`, owned by C++) and `databaseCellEdited(row, viewRow, column)` for the
-     self-test. Tested by `tst_atrament_databases` (11 functions: the steps' tables, a value typed
+     self-test. Tested by `tst_atrament_databases` (16 functions after a second mutation round: the steps' tables, a value typed
      and written with Enter, Esc, Tab and the arrows across rows, the checkbox by click and Space,
      a status handed over, the cursor's keys and its selected cell for screen readers, Shift+arrows
      and Shift+click with TSV and Ctrl+A, a typed character, the cursor ending with a block edited
@@ -1630,6 +1630,23 @@ scrolling, `tst_atrament_editor`) before the next:
      the page's property, the ghost and the target drawn while it moves, Esc and a drop outside
      cancel it, a short move is a click; a calendar's pill dragged to another day; a long press
      with a finger), the self-test's database steps (a real drag of a card with the mouse).
+     **Built** (2026-11-28) as designed: `databasedrag.cpp`; the trackers record the cards (by the
+     view's row), a board's columns, a calendar's days and the frame (`boundsTracker`); a card's
+     press and a finger's long press start it (`pressedAsCard`), the page's drag layer follows it
+     (`dragging()` includes a pressed card, `followDrag` hands its events to `followCardDrag`, so a
+     journal day's card is followed by the journal around as its blocks' drags are), the model is
+     held while it moves (`heldViewUid`: kept by the pruning, still drawn by Atrament), the ghost is
+     the card's own copy (`CardIn::Ghost`, no id nor click) or the pill's at 85 % under the pointer.
+     A board or a calendar no longer goes to the QML view on a drag — only a day's click (adding a
+     row), a status's or priority's menu and a click beside a table's cells do. AtramentView's
+     probes for the self-tests: `databasePoint(row, part, index, column)` ("cell", "card", "group",
+     "day") and `databaseState()` (the cursor and the drag). Tested by `tst_atrament_databases`
+     (cardDraggedToAnotherColumn, cardDragCancelled — Esc, outside, its own column, a click —,
+     pillDraggedToAnotherDay, cardDraggedWithAFinger), `tst_atrament_media` databaseBoardDrawn and
+     AtramentSelfTest's boardDrag (Qt's mouse events through AtramentView: pressed, moved, the
+     column its target, the value written, the board still Atrament's). Not yet: the board
+     scrolled sideways at its edges while a card is dragged (EdgeScroller), a card's drag in the
+     browser build and with a finger on a real phone.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

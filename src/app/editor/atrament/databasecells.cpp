@@ -58,8 +58,9 @@ Way wayOf(QStringView dir)
     static const struct {
         QStringView dir;
         Way way;
-    } ways[] = {{u"next", {0, 1, true}},   {u"previous", {0, -1, true}}, {u"right", {0, 1, false}},
-                {u"left", {0, -1, false}}, {u"down", {1, 0, false}},     {u"up", {-1, 0, false}}};
+    } ways[] = {{u"next", {0, 1, true}}, {u"previous", {0, -1, true}},
+                {u"right", {0, 1}},      {u"left", {0, -1}},
+                {u"down", {1, 0}},       {u"up", {-1, 0}}};
     for (const auto &w : ways)
         if (dir == w.dir)
             return w.way;
@@ -196,13 +197,17 @@ QStringView fieldKeyWay(const at::Keystroke &k, at::InputHandler::Selection sele
 
 } // namespace
 
-PageView::ViewCells PageView::viewCells() const
+PageView::ViewState PageView::viewState() const
 {
     const ViewCellState &s = m_viewCellState;
-    const int row = s.uid && m_model ? m_model->rowOfUid(s.uid) : -1;
-    if (row < 0)
-        return {};
-    return {row, s.anchor.row, s.anchor.column, s.cursor.row, s.cursor.column, s.editing};
+    const ViewDragState &d = m_viewDrag;
+    ViewState state;
+    // (A block gone, or none: uid 0, row −1.)
+    if (const int row = m_model->rowOfUid(s.uid); row >= 0)
+        state.cells = {row, s.anchor.row, s.anchor.column, s.cursor.row, s.cursor.column, s.editing};
+    if (const int row = m_model->rowOfUid(d.uid); row >= 0)
+        state.drag = {row, d.viewRow, d.from, d.moving ? d.target : -1, d.moving};
+    return state;
 }
 
 quint64 PageView::openViewUid() const
@@ -357,7 +362,7 @@ void PageView::finishViewEdit(bool commit, at::Context<PageView> &cx)
 
 void PageView::tellDatabaseEdited(const QVariantMap &answer)
 {
-    if (onDatabaseEdited && m_model)
+    if (onDatabaseEdited)
         onDatabaseEdited(m_model->rowOfUid(m_viewCellState.uid), answer);
 }
 

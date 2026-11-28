@@ -375,15 +375,18 @@ public:
     // the self-tests click.
     Q_INVOKABLE QPointF linkPoint(int row, const QString &hrefPart) const;
     Q_INVOKABLE QPointF taskBoxPoint(int row) const;
-    // The middle of the cell (`viewRow`, `column`) of the database view's table in `row` as the
-    // last frame drew it, (−1, −1) when not drawn: what the self-tests click.
-    Q_INVOKABLE QPointF databaseCellPoint(int row, int viewRow, int column) const;
+    // The middle of a part of the database view in `row` as the last frame drew it, (−1, −1) when
+    // not drawn: what the self-tests click and drag — `part` "cell" (`index` the view's row, then
+    // `column`), "card" (a board's card or a calendar's pill by the view's row), "group" (a board's
+    // column), "day" (a calendar's day, 0…41).
+    Q_INVOKABLE QPointF databasePoint(int row, const QString &part, int index, int column = -1) const;
     // The ViewResultModel of the database view in `row` (null: none drawn there), kept by C++: what
     // a toast's Undo (BlockEditor.viewUndoAction) acts on.
     Q_INVOKABLE QObject *databaseModel(int row) const;
-    // The database cells' cursor (PageView::ViewCells: row, anchorRow, anchorColumn, cursorRow,
-    // cursorColumn, editing; row −1: none): the self-tests' checks.
-    Q_INVOKABLE QVariantMap databaseCells() const;
+    // The database views' cell cursor and card drag for the self-tests' checks: `cells`
+    // (PageView::ViewCells: row, anchorRow, anchorColumn, cursorRow, cursorColumn, editing) and
+    // `drag` (PageView::ViewDrag: row, viewRow, from, target, moving); a row −1: none.
+    Q_INVOKABLE QVariantMap databaseState() const;
     // Where the caret before `offset` of the edited field is ((−1, −1): none), and the misspelled
     // word at a point of this item in the edited text or a drawn row ("" when none): the self-tests'
     // clicks on a word, their look at the spell marks.

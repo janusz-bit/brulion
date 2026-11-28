@@ -53,6 +53,8 @@ QString project(const QString &title, int cost, const QString &stage, bool done)
 
 const QString Query = u"Projekty\n\n```query\ntype:pages tag:projekt view:table sort:title\n"
                       "columns:title,koszt,etap,gotowe\n```\n\nPod widokiem.\n"_s;
+const QString Board = u"Projekty\n\n```query\ntype:pages tag:projekt view:board group:etap sort:title\n"
+                      "columns:title,koszt\n```\n\nPod widokiem.\n"_s;
 constexpr int Koszt = 1;
 constexpr int Etap = 2;
 constexpr int Gotowe = 3;
@@ -117,6 +119,22 @@ struct Harness {
         }
         return view().drawsRow(std::size_t(row)) && cellAt(0, 0);
     }
+    // Waits until the view's cards are drawn (a board, a calendar: no cells).
+    bool waitCards()
+    {
+        for (int i = 0; i < 300 && !(view().drawsRow(std::size_t(row)) && view().databaseCardBounds(row, 0)); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            tw.settle();
+        }
+        return view().drawsRow(std::size_t(row)) && view().databaseCardBounds(row, 0);
+    }
+    int groupOf(const QString &label)
+    {
+        for (int g = 0; results() && g < results()->groupCount(); ++g)
+            if (results()->groupLabel(g) == label)
+                return g;
+        return -1;
+    }
     // The model run again after an edit (its refresh timer) and drawn.
     void waitRefreshed(const std::function<bool()> &done)
     {
@@ -147,7 +165,7 @@ struct Harness {
         tw.simulateKeystrokes(k);
         tw.settle();
     }
-    PageView::ViewCells cells() { return view().viewCells(); }
+    PageView::ViewCells cells() { return view().viewState().cells; }
     // The cursor on (viewRow, column), the anchor there too, edited or not.
     bool cursorOn(int viewRow, int column, bool edited)
     {
@@ -217,6 +235,11 @@ private Q_SLOTS:
     void cursorClampedWhenRowsGo();
     void otherKeysAndKinds();
     void cellsAndSummariesDrawn();
+    void cursorAndRectangleDrawn();
+    void cardDraggedToAnotherColumn();
+    void cardDragCancelled();
+    void pillDraggedToAnotherDay();
+    void cardDraggedWithAFinger();
 };
 
 void TestAtramentDatabases::fieldBesideSteps_data()
@@ -267,6 +290,8 @@ void TestAtramentDatabases::cellBesideSteps_data()
     QTest::newRow("right at the edge") << 0 << 3 << u"right"_s << 0 << 3;
     QTest::newRow("left") << 1 << 2 << u"left"_s << 1 << 1;
     QTest::newRow("left at the edge") << 1 << 0 << u"left"_s << 1 << 0;
+    QTest::newRow("left to the first column") << 0 << 1 << u"left"_s << 0 << 0;
+    QTest::newRow("shift-tab within the row") << 2 << 1 << u"shift-tab"_s << 2 << 0;
     QTest::newRow("down") << 0 << 2 << u"down"_s << 1 << 2;
     QTest::newRow("down at the last row") << 2 << 2 << u"down"_s << 2 << 2;
     QTest::newRow("up") << 1 << 3 << u"up"_s << 0 << 3;
@@ -404,6 +429,14 @@ void TestAtramentDatabases::tabAndArrowsMoveTheEdit()
     h.keys(u"tab");
     QVERIFY2(h.cursorOn(ogrod, Etap, false), qPrintable(h.state()));
     QVERIFY2(h.file(u"Ogród.md"_s).contains(u"etap: gotowy"_s), qPrintable(h.file(u"Ogród.md"_s)));
+    // Shift+Tab at the first field: written, the edit ended; ↑ at the first row stays in the field.
+    h.click(dom, Koszt);
+    h.keys(u"up");
+    QVERIFY2(h.cursorOn(dom, Koszt, true), qPrintable(h.state()));
+    h.tw.simulateTyping(u"130");
+    h.keys(u"shift-tab");
+    QVERIFY2(h.cursorOn(dom, Koszt, false), qPrintable(h.state()));
+    QVERIFY2(h.file(u"Dom.md"_s).contains(u"koszt: 130"_s), qPrintable(h.file(u"Dom.md"_s)));
 }
 
 // A checkbox's click toggles it at once (no field); Enter and Space on its cursor too.
@@ -434,10 +467,12 @@ void TestAtramentDatabases::statusHandedToQml()
     h.waitRefreshed([&h] { return h.results() && h.results()->rowCount() == 1; });
     QVERIFY(h.waitDrawn());
     QCOMPARE(h.results()->columnType(1), u"status"_s);
-    // (The view in the page's first row: its cursor there.)
+    // (The view in the page's first row: its cursor there, and its keys.)
     h.click(0, 0);
     QCOMPARE(h.cells().row, 0);
     QCOMPARE(h.row, 0);
+    h.keys(u"right");
+    QCOMPARE(h.cells().cursorColumn, 1);
     h.click(0, 1);
     QCOMPARE(h.handed, (QStringList{u"%1 0 1"_s.arg(h.row)}));
     QVERIFY(!h.view().drawsRow(std::size_t(h.row)));
@@ -530,6 +565,11 @@ void TestAtramentDatabases::typedCharacterEdits()
     h.tw.simulateTyping(u"ciany");
     h.keys(u"enter");
     QVERIFY2(h.file(u"Łazienka.md"_s).contains(u"etap: ściany"_s), qPrintable(h.file(u"Łazienka.md"_s)));
+    // A space starts the edit too.
+    h.tw.simulateTyping(u" ");
+    QVERIFY2(h.cursorOn(1, Etap, true), qPrintable(h.state()));
+    QCOMPARE(h.fieldText(), u" "_s);
+    h.keys(u"escape");
     // On a title (no field): nothing edited, nothing typed into the page.
     h.keys(u"home");
     h.tw.simulateTyping(u"x");
@@ -574,6 +614,7 @@ void TestAtramentDatabases::cursorTakesOverFromThePage()
     h.click(0, Etap);
     QCOMPARE(h.view().editedCell().row, -1);
     QVERIFY2(h.cursorOn(0, Etap, true), qPrintable(h.state()));
+    QCOMPARE(h.controller.selectionCount(), 0);
     h.keys(u"escape escape");
     h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { QVERIFY(v.selectCells(0, 0, 0, 0, 1, cx)); });
     h.tw.settle();
@@ -685,6 +726,180 @@ void TestAtramentDatabases::cellsAndSummariesDrawn()
     Harness none;
     QVERIFY(none.waitDrawn());
     QVERIFY(!str(none.window().accessibilityTree().dump()).contains(u"220"_s));
+    // (No summaries: no line under the rows.)
+    const auto under = [](Harness &k) {
+        const at::AccessibilityNode *table = nullptr;
+        for (const at::AccessibilityNode *n : k.window().accessibilityTree().nodes())
+            if (n->role == at::Role::Table)
+                table = n;
+        return table ? table->bounds.bottom() - k.cellAt(2, 0)->bottom() : -1.0f;
+    };
+    QVERIFY2(under(none) < 4, qPrintable(QString::number(under(none))));
+    QVERIFY2(under(h) > 10, qPrintable(QString::number(under(h))));
+}
+
+// What the cursor looks like: a ring around its cell (gone with it), the rectangle tinted, the
+// field shown while editing and the cell's text again after Esc.
+void TestAtramentDatabases::cursorAndRectangleDrawn()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    const auto near = [](at::Pixel p, at::Color c, int tolerance) {
+        auto ch = [](float v) { return int(std::lround(v * 255)); };
+        return std::abs(ch(c.r) - p.r) <= tolerance && std::abs(ch(c.g) - p.g) <= tolerance
+               && std::abs(ch(c.b) - p.b) <= tolerance;
+    };
+    const PageView::MediaLook look;
+    const PageView::TableLook tables;
+    // (Inside the left edge of a cell: the ring; its right side: the tint.)
+    const auto edge = [&h](int r, int c) {
+        const at::Rect b = *h.cellAt(r, c);
+        return h.tw.pixel(int(b.left()) + 1, int(b.center().y));
+    };
+    const auto side = [&h](int r, int c) {
+        const at::Rect b = *h.cellAt(r, c);
+        return h.tw.pixel(int(b.right()) - 6, int(b.top()) + 3);
+    };
+    QVERIFY(!near(edge(0, 0), look.focusRing, 40));
+    h.click(0, 0); // (a title: the cursor only)
+    QVERIFY2(near(edge(0, 0), look.focusRing, 40), "the ring on a cell that opens no field");
+    h.keys(u"escape");
+    QVERIFY2(!near(edge(0, 0), look.focusRing, 40), "and gone with the cursor");
+    h.click(0, Koszt);
+    h.keys(u"escape");
+    QVERIFY(near(edge(0, Koszt), look.focusRing, 40));
+    const at::Pixel before = side(1, Etap);
+    at::Modifiers shift;
+    shift.shift = true;
+    h.click(1, Etap, shift);
+    const at::Color p = tables.picked; // (over the white backing)
+    const at::Color tint{1 - p.a + p.r * p.a, 1 - p.a + p.g * p.a, 1 - p.a + p.b * p.a, 1};
+    QVERIFY2(near(side(1, Etap), tint, 12) && !(side(1, Etap) == before), "the rectangle tinted");
+    h.keys(u"escape");
+    QVERIFY(!near(side(1, Etap), tint, 4) || side(1, Etap) == before);
+    // The field while editing, the text again after Esc.
+    h.click(1, Etap);
+    QVERIFY(h.view().viewCellInput());
+    h.keys(u"escape");
+    bool field = false;
+    for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+        field = field || n->role == at::Role::TextInput;
+    QVERIFY2(!field, "no field once the edit ended");
+}
+
+// A card dragged to another column: the page's property written and told as an edit; while it
+// moves, the ghost follows and the column under it is the target; the model held (rows stay).
+void TestAtramentDatabases::cardDraggedToAnotherColumn()
+{
+    Harness h(Board);
+    QVERIFY(h.waitCards());
+    const int dom = h.rowOf(u"Dom"_s);
+    const int plan = h.groupOf(u"plan"_s), zakupy = h.groupOf(u"zakupy"_s);
+    QVERIFY(dom >= 0 && plan >= 0 && zakupy >= 0);
+    const std::optional<at::Rect> card = h.view().databaseCardBounds(h.row, dom);
+    const std::optional<at::Rect> target = h.view().databaseGroupBounds(h.row, zakupy);
+    QVERIFY(card && target);
+    const at::Point from = card->center();
+    h.tw.simulateMouseDown(from);
+    // (A short move: still a press.)
+    h.tw.simulateMouseMove({from.x + 2, from.y + 1}, at::MouseButton::Left);
+    QVERIFY(!h.view().viewState().drag.moving);
+    const at::Point to{target->center().x, target->top() + 40};
+    h.tw.simulateMouseMove(to, at::MouseButton::Left);
+    PageView::ViewDrag d = h.view().viewState().drag;
+    QVERIFY(d.moving);
+    QCOMPARE(d.viewRow, dom);
+    QCOMPARE(d.from, plan);
+    QCOMPARE(d.target, zakupy);
+    QVERIFY(h.results()->held());
+    QVERIFY(h.view().drawsRow(std::size_t(h.row)));
+    h.tw.simulateMouseUp(to);
+    h.tw.settle();
+    QVERIFY2(h.file(u"Dom.md"_s).contains(u"etap: zakupy"_s), qPrintable(h.file(u"Dom.md"_s)));
+    QCOMPARE(h.answers, (QStringList{u"%1: 1 1 Dom "_s.arg(h.row)}));
+    QVERIFY(!h.view().viewState().drag.moving);
+    QCOMPARE(h.view().viewState().drag.row, -1);
+    QVERIFY(!h.results()->held());
+    QVERIFY(h.opened.isEmpty()); // (no click)
+    QVERIFY(h.handed.isEmpty()); // (not the QML view's)
+}
+
+// Esc, a drop outside the columns and on the card's own column cancel it; a press without a move
+// is the card's click (its row opened).
+void TestAtramentDatabases::cardDragCancelled()
+{
+    Harness h(Board);
+    QVERIFY(h.waitCards());
+    const QString before = h.file(u"Ogród.md"_s);
+    const int ogrod = h.rowOf(u"Ogród"_s);
+    const int plan = h.groupOf(u"plan"_s), zakupy = h.groupOf(u"zakupy"_s);
+    const at::Point from = h.view().databaseCardBounds(h.row, ogrod)->center();
+    const at::Point to = h.view().databaseGroupBounds(h.row, plan)->center();
+    // Esc.
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove(to, at::MouseButton::Left);
+    QCOMPARE(h.view().viewState().drag.target, plan);
+    h.keys(u"escape");
+    QCOMPARE(h.view().viewState().drag.row, -1);
+    h.tw.simulateMouseUp(to);
+    QCOMPARE(h.file(u"Ogród.md"_s), before);
+    // Outside the columns (under the board).
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove({to.x, 690}, at::MouseButton::Left);
+    QCOMPARE(h.view().viewState().drag.target, -1);
+    h.tw.simulateMouseUp({to.x, 690});
+    QCOMPARE(h.file(u"Ogród.md"_s), before);
+    // Its own column.
+    const at::Point own = h.view().databaseGroupBounds(h.row, zakupy)->center();
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove({own.x + 30, own.y + 30}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({own.x + 30, own.y + 30});
+    QCOMPARE(h.file(u"Ogród.md"_s), before);
+    QVERIFY(h.answers.isEmpty());
+    QVERIFY(!h.results()->held());
+    // A click: the row opened.
+    h.tw.simulateClick(from);
+    QCOMPARE(h.opened.size(), 1);
+}
+
+// A calendar's pill dragged to another day: the task's date written.
+void TestAtramentDatabases::pillDraggedToAnotherDay()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s);
+    h.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy 📅 2026-11-10\n"_s);
+    h.results()->refresh();
+    QVERIFY(h.waitCards());
+    int to = -1;
+    for (int d = 0; d < 42; ++d)
+        if (h.results()->dayDate(d) == u"2026-11-12"_s)
+            to = d;
+    QVERIFY(to >= 0);
+    const at::Point from = h.view().databaseCardBounds(h.row, 0)->center();
+    const at::Point day = h.view().databaseDayBounds(h.row, to)->center();
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove(day, at::MouseButton::Left);
+    QCOMPARE(h.view().viewState().drag.target, to);
+    h.tw.simulateMouseUp(day);
+    QVERIFY2(h.file(u"Lista.md"_s).contains(u"2026-11-12"_s), qPrintable(h.file(u"Lista.md"_s)));
+}
+
+// A finger: a long press starts the drag (before it the finger scrolls the page), the finger's
+// moves carry the card.
+void TestAtramentDatabases::cardDraggedWithAFinger()
+{
+    Harness h(Board);
+    QVERIFY(h.waitCards());
+    const int dom = h.rowOf(u"Dom"_s);
+    const int zakupy = h.groupOf(u"zakupy"_s);
+    const at::Point from = h.view().databaseCardBounds(h.row, dom)->center();
+    const at::Point to = h.view().databaseGroupBounds(h.row, zakupy)->center();
+    h.tw.simulateTouchDown(from);
+    h.tw.advance(std::chrono::milliseconds(600));
+    QVERIFY(h.view().viewState().drag.moving);
+    h.tw.simulateTouchMove(to);
+    QCOMPARE(h.view().viewState().drag.target, zakupy);
+    h.tw.simulateTouchUp(to);
+    QVERIFY2(h.file(u"Dom.md"_s).contains(u"etap: zakupy"_s), qPrintable(h.file(u"Dom.md"_s)));
 }
 
 QTEST_MAIN(TestAtramentDatabases)

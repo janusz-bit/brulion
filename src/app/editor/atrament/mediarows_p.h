@@ -223,6 +223,10 @@ struct PageView::Media {
         bool qml = false; // handed to the QML view (a click on it), until it leaves the view
         // A table's rows as the last frame that drew it drew them (window px), its columns.
         std::vector<std::optional<atrament::Rect>> lines;
+        // A board's cards (by the view's row) and columns, a calendar's pills and days, the frame
+        // (databasedrag.cpp: where a card is dropped, its ghost).
+        std::vector<std::optional<atrament::Rect>> cards, groups, days;
+        std::optional<atrament::Rect> frameBounds;
         float columnWidth = 0;
         int columns = 0;
         std::optional<atrament::Rect> cellBounds(int viewRow, int column) const
@@ -283,6 +287,19 @@ void keepModel(Map &models, quint64 uid, std::uint64_t frame)
 {
     if (const auto it = models.find(uid); it != models.end())
         it->second.frame = frame;
+}
+
+// A tracker recording where the frame drew it as entry `i` of `bounds` (a card, a column, a day).
+inline atrament::AnyElement boundsTracker(std::vector<std::optional<atrament::Rect>> *bounds, int i)
+{
+    return atrament::canvas({})
+            .onPrepaint([bounds, i](atrament::Rect b, atrament::Window &, atrament::App &) {
+                if (bounds->size() <= std::size_t(i))
+                    bounds->resize(std::size_t(i) + 1);
+                (*bounds)[std::size_t(i)] = b;
+            })
+            .absolute()
+            .inset(0);
 }
 
 template<class Map>

@@ -239,9 +239,10 @@ done in the repository simply disappears from the list.
 
 ## Views and data
 
-* **Database views: what remains** — dragging cards on a board and a calendar was tested with the
-  mouse and the offscreen self-test, not yet with a finger on a real phone nor in the browser
-  build; Bases' map view (Obsidian's Maps plugin) is a table; in the QML view (without
+* **Database views: what remains** — dragging cards on a board and a calendar (the QML view's and,
+  with `editorAtrament`, Atrament's own) was tested with the mouse and the offscreen self-tests, not
+  yet with a finger on a real phone nor in the browser build, and Atrament's board does not scroll
+  sideways at its edges while a card is dragged; Bases' map view (Obsidian's Maps plugin) is a table; in the QML view (without
   `editorAtrament`, and on a base's own page) a database view's table has keys between cells only
   while one is edited (Tab, the arrows: docs/UI.md "Database views") — no cell cursor without
   editing, no multi-cell selection or copy; the editor drawn by Atrament has them (the cell cursor,

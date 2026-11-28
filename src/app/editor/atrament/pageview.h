@@ -975,10 +975,34 @@ public:
         int cursorColumn = -1;
         bool editing = false; // the cursor cell edited (anchor and cursor the same)
     };
-    ViewCells viewCells() const;
+    // The cursor and a card's drag (databasedrag.cpp) as the tests and probes see them.
+    struct ViewState;
+    ViewState viewState() const;
     const atrament::Entity<atrament::TextInput> *viewCellInput() const { return m_viewInput ? &*m_viewInput : nullptr; }
     // An edit's answer (ViewResultModel::editCell's { ok, error, undo, title }) for the host's toast.
     std::function<void(int row, const QVariantMap &answer)> onDatabaseEdited;
+    // --- Cards dragged by Atrament (databasedrag.cpp; docs/ATRAMENT.md "Database views", step
+    // (f)): a board's card to another column, a calendar's pill to another day — the drop told as
+    // an edit (onDatabaseEdited).
+    struct ViewDrag {
+        int row = -1;     // the view's block (−1: no card pressed)
+        int viewRow = -1; // the card's row of the view
+        int from = -1;    // its board column (a calendar's pill: −1)
+        int target = -1;  // the column or day under the pointer while it moves (−1: none)
+        bool moving = false;
+    };
+    struct ViewState {
+        ViewCells cells;
+        ViewDrag drag;
+    };
+    // Where the last frame drew view row `viewRow`'s card (a board) or pill (a calendar), a board's
+    // column `group` and a calendar's day `day` (0…41) in database row `row` (window px).
+    std::optional<atrament::Rect> databaseCardBounds(int row, int viewRow) const;
+    std::optional<atrament::Rect> databaseGroupBounds(int row, int group) const;
+    std::optional<atrament::Rect> databaseDayBounds(int row, int day) const;
+    // The middle of part `part` ("card", "group", "day": AtramentView::databasePoint's) of the view
+    // in `row`.
+    std::optional<atrament::Point> databasePartPoint(int row, QStringView part, int index) const;
     // Where the last frame drew videos' screens: the row, the embed's index, window bounds, whether
     // the player's frames show (else the poster).
     struct MediaScreen {
@@ -1094,8 +1118,45 @@ private:
     atrament::AnyElement databaseGallery(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseBoard(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseCalendar(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseFrame(quint64 uid, float textX, const QString &name, atrament::AnyElement inside);
-    atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, bool gallery);
+    atrament::AnyElement databaseFrame(std::size_t row, quint64 uid, float textX, const QString &name,
+                                       atrament::AnyElement inside);
+    // Where a card is drawn: a gallery, a board's column `group` (its press a drag), the drag's ghost.
+    enum class CardIn { Gallery, Board, Ghost };
+    atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, CardIn in, int group = -1);
+    atrament::AnyElement databasePill(std::size_t row, quint64 uid, int r, bool ghost);
+    atrament::AnyElement databaseDay(std::size_t row, quint64 uid, int d);
+    atrament::Div cardActions(atrament::Div &&card, std::size_t row, quint64 uid, int r, int group);
+    bool dragTargets(quint64 uid, int target) const; // a dragged card of view `uid` over column / day `target`
+    bool followCardMove(const atrament::MouseMoveEvent &move, atrament::Context<PageView> &cx);
+    bool followCardRelease(const atrament::MouseUpEvent &up, atrament::Context<PageView> &cx);
+    // The cards' drag (databasedrag.cpp).
+    struct ViewDragState {
+        quint64 uid = 0;
+        int viewRow = -1;
+        int from = -1;
+        int target = -1;
+        atrament::Point start;
+        atrament::Point at;
+        bool moving = false;
+        atrament::PointerKind pointer = atrament::PointerKind::Mouse;
+    } m_viewDrag;
+    enum class ViewPart { Card, Group, Day };
+    std::optional<atrament::Rect> viewPartBounds(int row, ViewPart part, int i) const;
+    quint64 heldViewUid() const; // the view this page holds: its field open, a card dragged (0: none)
+    void pressCard(std::size_t row, quint64 uid, int viewRow, int from, atrament::Point p,
+                   atrament::Context<PageView> &cx);
+    void longPressCard(std::size_t row, quint64 uid, int viewRow, int from, atrament::Point p, atrament::Window &w,
+                       atrament::Context<PageView> &cx);
+    void startCardDrag(atrament::Context<PageView> &cx);
+    void cardDragMoved(atrament::Point p, atrament::Context<PageView> &cx);
+    bool followCardDrag(const atrament::PlatformInput &input, atrament::Context<PageView> &cx);
+    void endCardDrag(bool drop, atrament::Context<PageView> &cx);
+    bool cardDragKey(const atrament::Keystroke &k, atrament::Context<PageView> &cx);
+    bool pageKey(const atrament::Keystroke &k, atrament::Context<PageView> &cx);
+    std::optional<atrament::AnyElement> cardGhost(std::size_t row, quint64 uid);
+    // A card's press (the mouse: a drag past the threshold) and a finger's long press (a drag at once).
+    static atrament::Div pressedAsCard(atrament::Div &&d, atrament::EntityId self, std::size_t row, quint64 uid, int r,
+                                       int from);
     void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx, int viewRow = -1, int column = -1);
     atrament::AnyElement databaseCover(const QString &picture, const QString &colour, const QString &key);
     atrament::AnyElement databaseCells(std::size_t row, int viewRow, const QStringList &cells, int columns, float columnWidth);

@@ -603,8 +603,8 @@ void PageView::tableEditingRowChanged(at::Context<PageView> &cx)
     // around): a cell is edited instead.
     m_app = &cx.app();
     const CellEntry entry = cellEnteredFrom(row, *tableEntry(row), tableWayInto(row, cx.app()));
-    // (Nested: this connection and the view's see no row edited.)
-    ctl->stopEditing();
+    // (editCell stops the block's editing first: nested, this connection and the view's see no row
+    // edited.)
     editCell(row, entry.tableRow, entry.column, entry.cursor, cx);
 }
 

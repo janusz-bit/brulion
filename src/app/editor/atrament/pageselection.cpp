@@ -235,6 +235,13 @@ bool PageView::selectionKey(const at::Keystroke &k, at::Context<PageView> &cx)
     return false;
 }
 
+// The keys the page takes when nothing else did: a dragged card's Esc, a database view's cursor,
+// a Markdown table's cell selection, the blocks' selection.
+bool PageView::pageKey(const at::Keystroke &k, at::Context<PageView> &cx)
+{
+    return cardDragKey(k, cx) || viewCellKey(k, cx) || cellRangeKey(k, cx) || selectionKey(k, cx);
+}
+
 at::AnyElement PageView::keyLayer()
 {
     // (Embedded: only the stream's active day takes the keys nothing else took — the one it is when
@@ -253,9 +260,7 @@ at::AnyElement PageView::keyLayer()
                        return;
                    bool handled = false;
                    app.updateEntity<PageView>(id, [&](PageView &v, at::Context<PageView> &c) {
-                       handled = v.m_keysActive
-                                 && (v.viewCellKey(down->keystroke, c) || v.cellRangeKey(down->keystroke, c)
-                                     || v.selectionKey(down->keystroke, c));
+                       handled = v.m_keysActive && v.pageKey(down->keystroke, c);
                    });
                    if (handled)
                        w.stopPropagation();

@@ -5848,7 +5848,10 @@ Screenshots: `tests/app/drawing/screenshots.sh` (the `theme` shot: the backgroun
   arrows, Tab / Shift+Tab, Home / End and Ctrl+Home / Ctrl+End move it, Shift with them or
   Shift+click stretch a rectangle, Ctrl+A takes every cell, Ctrl+C copies the rectangle as TSV, Enter
   / F2 edit the cursor cell (Space toggles a checkbox), a typed character edits it from that
-  character, Escape ends it; a status or priority still opens the QML view's menu.
+  character, Escape ends it; a status or priority still opens the QML view's menu. There, too, a
+  board's cards and a calendar's pills are dragged by Atrament (the mouse past 4 px, a finger after
+  a long press; a copy under the pointer, the column or day under it tinted, Escape or a drop
+  elsewhere puts it back).
 * **Board**: a column per group (260 px, 232 on touch; the board scrolls sideways), its heading
   with the count, the group's first summary and "+" (a new row with the column's value); cards with
   their cover, the first column (two lines) and up to three other columns (one line each, the

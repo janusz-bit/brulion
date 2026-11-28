@@ -358,9 +358,11 @@ QString AtramentView::misspelledWordAt(qreal x, qreal y) const
     return {};
 }
 
-QPointF AtramentView::databaseCellPoint(int row, int viewRow, int column) const
+QPointF AtramentView::databasePoint(int row, const QString &part, int index, int column) const
 {
-    return pagePoint([&](const auto &page) { return page.databaseCellPoint(row, viewRow, column); });
+    if (part == u"cell")
+        return pagePoint([&](const auto &page) { return page.databaseCellPoint(row, index, column); });
+    return pagePoint([&](const auto &page) { return page.databasePartPoint(row, part, index); });
 }
 
 void AtramentView::tellContentHeight(QPointer<AtramentView> guard, qreal height)
@@ -385,17 +387,25 @@ QObject *AtramentView::databaseModel(int row) const
                     static_cast<QObject *>(nullptr));
 }
 
-QVariantMap AtramentView::databaseCells() const
+QVariantMap AtramentView::databaseState() const
 {
     return fromPage(
             [](const auto &page) {
-                const auto c = page.viewCells();
-                return QVariantMap{{u"row"_s, c.row},
-                                   {u"anchorRow"_s, c.anchorRow},
-                                   {u"anchorColumn"_s, c.anchorColumn},
-                                   {u"cursorRow"_s, c.cursorRow},
-                                   {u"cursorColumn"_s, c.cursorColumn},
-                                   {u"editing"_s, c.editing}};
+                const auto state = page.viewState();
+                const auto &c = state.cells;
+                const auto &d = state.drag;
+                const QVariantMap cells{{u"row"_s, c.row},
+                                        {u"anchorRow"_s, c.anchorRow},
+                                        {u"anchorColumn"_s, c.anchorColumn},
+                                        {u"cursorRow"_s, c.cursorRow},
+                                        {u"cursorColumn"_s, c.cursorColumn},
+                                        {u"editing"_s, c.editing}};
+                const QVariantMap drag{{u"row"_s, d.row},
+                                       {u"viewRow"_s, d.viewRow},
+                                       {u"from"_s, d.from},
+                                       {u"target"_s, d.target},
+                                       {u"moving"_s, d.moving}};
+                return QVariantMap{{u"cells"_s, cells}, {u"drag"_s, drag}};
             },
             QVariantMap());
 }

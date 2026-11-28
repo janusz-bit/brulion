@@ -405,6 +405,8 @@ void PageView::paintDropLine(DropTarget &t, at::Window &window)
 
 bool PageView::followDrag(const at::PlatformInput &input, at::Context<PageView> &c)
 {
+    if (m_viewDrag.uid)
+        return followCardDrag(input, c);
     const auto *move = std::get_if<at::MouseMoveEvent>(&input);
     const auto *up = std::get_if<at::MouseUpEvent>(&input);
     if (!move && !up)
@@ -448,7 +450,7 @@ bool PageView::followRelease(const at::MouseUpEvent &up, at::Context<PageView> &
 
 bool PageView::dragging() const
 {
-    return m_drag.kind != DragKind::None || m_dragSelected;
+    return m_drag.kind != DragKind::None || m_dragSelected || m_viewDrag.uid; // (a database card: databasedrag.cpp)
 }
 
 at::AnyElement PageView::dragLayer()

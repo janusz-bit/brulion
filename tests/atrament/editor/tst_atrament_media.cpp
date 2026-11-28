@@ -1342,8 +1342,8 @@ void TestAtramentMedia::databaseTableDrawn()
     // QML view's menu: the view handed over with the cell.
     h.tw.simulateClick(chleb->bounds.center());
     QCOMPARE(asked, (std::array<int, 3>{-1, -2, -2}));
-    QCOMPARE(h.view().viewCells().cursorRow, chlebRow);
-    QCOMPARE(h.view().viewCells().cursorColumn, chlebColumn);
+    QCOMPARE(h.view().viewState().cells.cursorRow, chlebRow);
+    QCOMPARE(h.view().viewState().cells.cursorColumn, chlebColumn);
     QVERIFY(h.view().drawsRow(std::size_t(row)));
     int status = -1;
     for (int c = 0; c < columnCount; ++c)
@@ -1408,11 +1408,13 @@ void TestAtramentMedia::databaseBoardDrawn()
     int asked = -1;
     board.page.update(board.app, [&asked](PageView &v, at::Context<PageView> &) { v.onDatabaseCell = [&asked](int r, int, int) { asked = r; }; });
     const at::Point from = chleb->bounds.center();
+    // (A card dragged: Atrament's own drag now — tst_atrament_databases —, not the QML view's.)
     board.tw.simulateMouseDown(from);
     board.tw.simulateMouseMove({from.x + 30, from.y}, at::MouseButton::Left);
+    QVERIFY(board.view().viewState().drag.moving);
     board.tw.simulateMouseUp({from.x + 30, from.y});
-    QCOMPARE(asked, 0);
-    QVERIFY(!board.view().drawsRow(0));
+    QCOMPARE(asked, -1);
+    QVERIFY(board.view().drawsRow(0));
 }
 
 // A `view:list`: each row's line drawn by Atrament, a list for screen readers; a click on a line

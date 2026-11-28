@@ -212,6 +212,7 @@ private Q_SLOTS:
     void arrowsFromTableToTable();
     void tableEditedByTheController();
     void blocksSelectedEndTheCell();
+    void upIntoAWrappedLastRow();
     void farCellScrolledTo();
     void escapeCancelsTheCell();
     void undoKeepsTheCellEdited();
@@ -736,6 +737,21 @@ void TestAtramentTables::arrowsFromTableToTable()
     QCOMPARE(own.row, 1);
     QCOMPARE(own.tableRow, 1);
     QCOMPARE(own.column, 0);
+}
+
+// ↑ from the paragraph under a table whose last row has two lines: that cell's last line, under the
+// caret.
+void TestAtramentTables::upIntoAWrappedLastRow()
+{
+    Harness h(u"| A |\n| --- |\n| pierwsza linia<br>druga |\n\nAkapit pod tabelą.\n"_s, {600, 500});
+    h.controller.startEditing(1, 0);
+    h.tw.settle();
+    h.keys(u"up");
+    const PageView::TableCell into = h.view().editedCell();
+    QCOMPARE(into.row, 0);
+    QCOMPARE(into.tableRow, 0);
+    QVERIFY2(h.inputCaret() >= int(u"pierwsza linia"_s.size()),
+             qPrintable(QString::number(h.inputCaret()) + h.inputText()));
 }
 
 // Blocks selected around a table (Shift+click, the QML list's keys): its edited cell and its cell

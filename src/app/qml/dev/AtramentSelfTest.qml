@@ -161,6 +161,8 @@ QtObject {
             test.textMenus()
         test.embedMenus()
         test.databaseCells()
+        if (!window.touchRun)
+            test.boardDrag()
     }
     function reading(): void {
         if (window.at()) {
@@ -1201,12 +1203,14 @@ QtObject {
     // click / tap on a cell edits it in Atrament's field at once, with the keyboard; what is typed
     // goes into the row's page (Enter), the table still Atrament's.
     readonly property string viewContent: "```query\ntype:pages tag:sklep view:table\ncolumns:title,ilość\n```\n"
+    readonly property MapHolder viewState: MapHolder {}
     readonly property MapHolder viewCells: MapHolder {}
     function viewCellEdited(): bool {
         const v = test.view() as AtramentView
         if (v === null)
             return false
-        test.viewCells.map = v.databaseCells()
+        test.viewState.map = v.databaseState()
+        test.viewCells.map = test.viewState.map.cells
         return test.viewCells.map.editing === true && test.viewCells.map.row === 0 && test.viewCells.map.cursorRow === 0
                && test.viewCells.map.cursorColumn === 1
     }
@@ -1214,7 +1218,7 @@ QtObject {
         const v = test.view() as AtramentView
         if (!v)
             return false
-        test.spot = v.databaseCellPoint(0, 0, 1)
+        test.spot = v.databasePoint(0, "cell", 0, 1)
         return test.spot.x >= 0
     }
     function databaseCells(): void {
@@ -1237,6 +1241,66 @@ QtObject {
         if (window.at()) window.waitStep(Js.indexOf(host.file("Sklep/Chleb.md"), "ilość: 7") >= 0 && !test.viewCellEdited()
                                          && (test.view() as AtramentView).rowItem(0) === null,
                                          "the typed value is written into the row's page, the table still Atrament's: "
+                                         + host.file("Sklep/Chleb.md"))
+    }
+
+    // A board drawn by Atrament (docs/ATRAMENT.md "Database views", step (f)): a card dragged with
+    // the mouse to another column writes the column's value into its page, the board still
+    // Atrament's.
+    readonly property string boardContent: "```query\ntype:pages tag:sklep view:board group:stan\ncolumns:title\n```\n"
+    property point cardFrom: Qt.point(-1, -1)
+    property point cardTo: Qt.point(-1, -1)
+    property int cardGroup: -1
+    readonly property MapHolder cardDrag: MapHolder {}
+    function dragOf(): bool {
+        const v = test.view() as AtramentView
+        if (v === null)
+            return false
+        test.viewState.map = v.databaseState()
+        test.cardDrag.map = test.viewState.map.drag
+        return test.cardDrag.map.moving === true
+    }
+    function findCardAndColumn(): bool {
+        const v = test.view() as AtramentView
+        const model = v ? v.databaseModel(0) as ViewResultModel : null
+        if (model === null)
+            return false
+        let card = -1
+        for (let r = 0; r < model.rowCount(); ++r)
+            if (model.rowTitle(r) === "Chleb")
+                card = r
+        let group = -1
+        for (let g = 0; g < model.groupCount; ++g)
+            if (model.groupLabel(g) === "kupione")
+                group = g
+        if (card < 0 || group < 0)
+            return false
+        test.cardFrom = v.databasePoint(0, "card", card, -1)
+        test.cardTo = v.databasePoint(0, "group", group, -1)
+        test.cardGroup = group
+        return test.cardFrom.x >= 0 && test.cardTo.x >= 0
+    }
+    function boardDrag(): void {
+        if (window.at()) {
+            page.stopEditing()
+            page.save()
+            host.setFile("Sklep/Chleb.md", "---\ntags: [sklep]\nstan: kupić\n---\n")
+            host.setFile("Sklep/Mleko.md", "---\ntags: [sklep]\nstan: kupione\n---\n")
+            host.setFile("Tablica.md", test.boardContent)
+            page.path = "Tablica.md"
+        }
+        if (window.at()) window.waitStep(page.loaded && test.findCardAndColumn() && (test.view() as AtramentView).rowItem(0) === null,
+                                         "the board is drawn by Atrament: the card at " + test.cardFrom.x + ", " + test.cardFrom.y)
+        if (window.at()) window.taskEvents.mousePress(test.view(), test.cardFrom.x, test.cardFrom.y, Qt.LeftButton, Qt.NoModifier, -1)
+        if (window.at()) window.taskEvents.mouseMove(test.view(), test.cardFrom.x + 20, test.cardFrom.y + 4, -1, Qt.LeftButton, Qt.NoModifier)
+        if (window.at()) window.waitStep(test.dragOf(), "a card pressed and moved is dragged")
+        if (window.at()) window.taskEvents.mouseMove(test.view(), test.cardTo.x, test.cardTo.y, -1, Qt.LeftButton, Qt.NoModifier)
+        if (window.at()) window.waitStep(test.dragOf() && test.cardDrag.map.target === test.cardGroup,
+                                         "the column under the pointer is its target: " + test.cardDrag.map.target)
+        if (window.at()) window.taskEvents.mouseRelease(test.view(), test.cardTo.x, test.cardTo.y, Qt.LeftButton, Qt.NoModifier, -1)
+        if (window.at()) window.waitStep(Js.indexOf(host.file("Sklep/Chleb.md"), "stan: kupione") >= 0
+                                         && (test.view() as AtramentView).rowItem(0) === null,
+                                         "a card dragged to another column writes its value, the board still Atrament's: "
                                          + host.file("Sklep/Chleb.md"))
     }
 
