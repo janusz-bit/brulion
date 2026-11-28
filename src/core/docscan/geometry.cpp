@@ -146,15 +146,9 @@ std::optional<Homography> Homography::inverted() const
     if (std::abs(det) < 1e-15)
         return std::nullopt;
     Homography out;
-    out.m = {c0,
-             a[2] * a[7] - a[1] * a[8],
-             a[1] * a[5] - a[2] * a[4],
-             c1,
-             a[0] * a[8] - a[2] * a[6],
-             a[2] * a[3] - a[0] * a[5],
-             c2,
-             a[1] * a[6] - a[0] * a[7],
-             a[0] * a[4] - a[1] * a[3]};
+    out.m = {c0, a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
+             c1, a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
+             c2, a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3]};
     for (double &v : out.m)
         v /= det;
     return out;

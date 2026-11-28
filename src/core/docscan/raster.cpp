@@ -145,9 +145,7 @@ quint32 sample(const Rgb &image, double x, double y)
     const quint32 b = image.at(n.x1, n.y0);
     const quint32 c = image.at(n.x0, n.y1);
     const quint32 d = image.at(n.x1, n.y1);
-    const auto channel = [&](int (*of)(quint32)) {
-        return int(std::lround(mix(of(a), of(b), of(c), of(d), n)));
-    };
+    const auto channel = [&](int (*of)(quint32)) { return int(std::lround(mix(of(a), of(b), of(c), of(d), n))); };
     return rgb(channel(red), channel(green), channel(blue));
 }
 

@@ -60,16 +60,18 @@ QList<PdfPage> pagesOf(const QByteArray &pdf, int *count)
     const QStringList kids = tree.captured(1).split(u" 0 R"_s, Qt::SkipEmptyParts);
     for (const QString &kid : kids) {
         const QString n = kid.trimmed();
-        const QRegularExpression pageRe(u"\n"_s + n
-                                        + u" 0 obj\n<< /Type /Page /Parent 3 0 R /MediaBox \\[0 0 ([\\d.]+) ([\\d.]+)\\]"
-                                          " /Resources << /XObject << /Im0 (\\d+) 0 R"_s);
+        const QRegularExpression pageRe(
+                u"\n"_s + n
+                + u" 0 obj\n<< /Type /Page /Parent 3 0 R /MediaBox \\[0 0 ([\\d.]+) ([\\d.]+)\\]"
+                  " /Resources << /XObject << /Im0 (\\d+) 0 R"_s);
         const auto page = pageRe.match(text);
         if (!page.hasMatch())
             return {};
         PdfPage p{page.captured(1).toDouble(), page.captured(2).toDouble(), {}, {}};
-        const QRegularExpression imageRe(u"\n"_s + page.captured(3)
-                                         + u" 0 obj\n<< /Type /XObject /Subtype /Image /Width \\d+ /Height \\d+"
-                                           " /ColorSpace (/\\w+) /BitsPerComponent 8 /Filter /DCTDecode /Length (\\d+) >>\nstream\n"_s);
+        const QRegularExpression imageRe(
+                u"\n"_s + page.captured(3)
+                + u" 0 obj\n<< /Type /XObject /Subtype /Image /Width \\d+ /Height \\d+"
+                  " /ColorSpace (/\\w+) /BitsPerComponent 8 /Filter /DCTDecode /Length (\\d+) >>\nstream\n"_s);
         const auto image = imageRe.match(text);
         if (!image.hasMatch())
             return {};
@@ -166,7 +168,8 @@ private Q_SLOTS:
             const QByteArray entry = lines.at(2 + n);
             QVERIFY(entry.endsWith(" 00000 n "));
             const qsizetype offset = entry.left(10).toLongLong();
-            QVERIFY2(pdf.mid(offset).startsWith(QByteArray(QByteArray::number(n) + " 0 obj\n")), qPrintable(QString::number(n)));
+            QVERIFY2(pdf.mid(offset).startsWith(QByteArray(QByteArray::number(n) + " 0 obj\n")),
+                     qPrintable(QString::number(n)));
         }
         QVERIFY(pdf.contains("trailer\n<< /Size 13 /Root 1 0 R /Info 2 0 R >>"));
         // The stream lengths: the content's as written.

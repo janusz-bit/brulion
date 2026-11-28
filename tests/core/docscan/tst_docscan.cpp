@@ -330,23 +330,21 @@ private Q_SLOTS:
         QTest::addRow("turned 30°") << QSize(800, 800)
                                     << Quad{QPointF(330, 120), QPointF(590, 270), QPointF(370, 650), QPointF(110, 500)}
                                     << 50 << 240 << 30;
-        QTest::addRow("portrait photo") << QSize(1200, 1600)
-                                        << Quad{QPointF(170, 210), QPointF(1050, 160), QPointF(1100, 1400),
-                                                QPointF(120, 1450)}
+        QTest::addRow("portrait photo") << QSize(
+                1200, 1600) << Quad{QPointF(170, 210), QPointF(1050, 160), QPointF(1100, 1400), QPointF(120, 1450)}
                                         << 90 << 225 << 30;
         QTest::addRow("dark cover on a light desk")
                 << QSize(640, 480) << Quad{QPointF(150, 80), QPointF(480, 100), QPointF(470, 400), QPointF(160, 420)}
                 << 220 << 50 << 10;
-        QTest::addRow("a sixth of the photo") << QSize(640, 480)
-                                              << Quad{QPointF(220, 120), QPointF(420, 130), QPointF(410, 370),
-                                                      QPointF(215, 365)}
-                                              << 60 << 235 << 20;
+        QTest::addRow("a sixth of the photo")
+                << QSize(640, 480) << Quad{QPointF(220, 120), QPointF(420, 130), QPointF(410, 370), QPointF(215, 365)}
+                << 60 << 235 << 20;
         QTest::addRow("near the edge") << QSize(640, 480)
-                                       << Quad{QPointF(6, 8), QPointF(400, 4), QPointF(410, 470), QPointF(4, 474)}
-                                       << 60 << 235 << 20;
+                                       << Quad{QPointF(6, 8), QPointF(400, 4), QPointF(410, 470), QPointF(4, 474)} << 60
+                                       << 235 << 20;
         QTest::addRow("small photo") << QSize(120, 90)
-                                     << Quad{QPointF(30, 10), QPointF(90, 14), QPointF(86, 80), QPointF(28, 78)}
-                                     << 60 << 235 << 20;
+                                     << Quad{QPointF(30, 10), QPointF(90, 14), QPointF(86, 80), QPointF(28, 78)} << 60
+                                     << 235 << 20;
     }
 
     void findsThePage()

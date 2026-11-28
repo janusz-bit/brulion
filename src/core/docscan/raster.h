@@ -38,9 +38,18 @@ struct Gray {
 
 /// 0xFFRRGGBB of three channels (each clamped to 0 … 255).
 quint32 rgb(int r, int g, int b);
-inline int red(quint32 p) { return int((p >> 16) & 0xff); }
-inline int green(quint32 p) { return int((p >> 8) & 0xff); }
-inline int blue(quint32 p) { return int(p & 0xff); }
+inline int red(quint32 p)
+{
+    return int((p >> 16) & 0xff);
+}
+inline int green(quint32 p)
+{
+    return int((p >> 8) & 0xff);
+}
+inline int blue(quint32 p)
+{
+    return int(p & 0xff);
+}
 /// The pixel's brightness (ITU-R BT.601 weights, as QImage's grayscale), 0 … 255.
 int luma(quint32 p);
 

@@ -43,7 +43,8 @@ public:
     }
     void stream(int n, const QByteArray &dictionary, QByteArrayView data)
     {
-        QByteArray body = "<< " + (dictionary.isEmpty() ? QByteArray() : dictionary + " ") + "/Length " + QByteArray::number(data.size()) + " >>\nstream\n";
+        QByteArray body = "<< " + (dictionary.isEmpty() ? QByteArray() : dictionary + " ") + "/Length "
+                          + QByteArray::number(data.size()) + " >>\nstream\n";
         body += data;
         body += "\nendstream";
         object(n, body);
@@ -120,11 +121,13 @@ QByteArray scanPdf(const QList<QByteArray> &pages)
         const int page = 4 + 3 * i;
         w.object(page, "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 " + number(size.width()) + " "
                                + number(size.height()) + "] /Resources << /XObject << /Im0 "
-                               + QByteArray::number(page + 2) + " 0 R >> >> /Contents "
-                               + QByteArray::number(page + 1) + " 0 R >>");
+                               + QByteArray::number(page + 2) + " 0 R >> >> /Contents " + QByteArray::number(page + 1)
+                               + " 0 R >>");
         const QByteArray content = "q " + number(size.width()) + " 0 0 " + number(size.height()) + " 0 0 cm /Im0 Do Q";
         w.stream(page + 1, {}, content);
-        const QByteArray space = info.components == 1 ? "/DeviceGray" : info.components == 4 ? "/DeviceCMYK" : "/DeviceRGB";
+        const QByteArray space = info.components == 1   ? "/DeviceGray"
+                                 : info.components == 4 ? "/DeviceCMYK"
+                                                        : "/DeviceRGB";
         w.stream(page + 2,
                  "/Type /XObject /Subtype /Image /Width " + QByteArray::number(info.width) + " /Height "
                          + QByteArray::number(info.height) + " /ColorSpace " + space
