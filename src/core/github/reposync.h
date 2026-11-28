@@ -193,7 +193,7 @@ public:
     static QString repositoryKey();
 
     /// None of the pointers is owned.
-    RepoSync(Vault *vault, GitHubClient *client, LocalStore *store, QObject *parent = nullptr);
+    RepoSync(Vault *vault, RepoHost *client, LocalStore *store, QObject *parent = nullptr);
     ~RepoSync() override;
     Q_DISABLE_COPY_MOVE(RepoSync)
 
@@ -318,7 +318,7 @@ private:
     void failCommit(std::shared_ptr<Run> run, const GitHubError &error);
 
     QPointer<Vault> m_vault;
-    QPointer<GitHubClient> m_client;
+    QPointer<RepoHost> m_client;
     QPointer<LocalStore> m_store;
     RepoLink m_link;
     std::function<QDateTime()> m_clock;

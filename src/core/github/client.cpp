@@ -240,7 +240,7 @@ QString errorCodeName(GitHubError::Code code)
 }
 
 GitHubClient::GitHubClient(sync::HttpTransport *transport, QObject *parent)
-    : QObject(parent), m_transport(transport) { }
+    : RepoHost(parent), m_transport(transport) { }
 
 GitHubClient::~GitHubClient() = default;
 

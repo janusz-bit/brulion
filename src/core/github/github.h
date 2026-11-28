@@ -20,7 +20,8 @@
 //                 commitUrl, fileUrl, newTokenUrl (a classic token with the `repo` scope), encodePath
 //   gitobjects.h  blobSha(bytes) — Git's blob id (what a tree lists: a file's version known without
 //                 downloading it), isSha, shortSha, isLfsPointer; the tree entry modes
-//   client.h      GitHubClient(transport): setToken (a personal access token, masked in logs;
+//   client.h      RepoHost — what RepoSync asks of a Git host (branches, trees, blobs, commits, forks,
+//                 pull requests; virtual, so other hosts can answer it); GitHubClient(transport) is GitHub's: setToken (a personal access token, masked in logs;
 //                 none: public repositories, 60 requests an hour), setBrowser (no User-Agent);
 //                 user, repository (permissions), branch (If-None-Match), branchNames, tree,
 //                 folder (contents API), blob, rawFile, createBlob, createTree, createCommit,

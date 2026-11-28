@@ -228,7 +228,7 @@ QString RepoSync::repositoryKey()
     return kRepositoryKey;
 }
 
-RepoSync::RepoSync(Vault *vault, GitHubClient *client, LocalStore *store, QObject *parent)
+RepoSync::RepoSync(Vault *vault, RepoHost *client, LocalStore *store, QObject *parent)
     : QObject(parent), m_vault(vault), m_client(client), m_store(store)
 {
     if (vault)
@@ -1185,7 +1185,7 @@ void RepoSync::versionAt(const VaultPath &path, const QString &commit,
     const QString inRepo = m_link.repoPath(path);
     const QString folder = inRepo.contains(u'/') ? inRepo.section(u'/', 0, -2) : QString();
     const QString name = inRepo.section(u'/', -1);
-    QPointer<GitHubClient> client = m_client;
+    QPointer<RepoHost> client = m_client;
     const RepoId repo = m_link.repo;
     m_client->folder(repo, folder, commit,
                      [client, repo, name, done](const GitHubError &error, const QList<TreeEntry> &entries) {

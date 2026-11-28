@@ -161,13 +161,53 @@ struct RateLimit {
 /// Asynchronous calls of the API; every callback runs exactly once from the event loop (never
 /// inside the call), unless the client is destroyed first; cancel() answers every open call with
 /// Cancelled. Requests go to api.github.com and raw.githubusercontent.com only.
-class GitHubClient : public QObject {
+/// A Git host as RepoSync uses one (github::GitHubClient; other hosts — Forgejo, GitLab — through
+/// their own REST APIs): a repository's branches, trees, blobs, commits, forks and pull requests.
+/// Asynchronous; every callback runs exactly once from the event loop, unless the host is destroyed
+/// first; cancel() answers every open call with Cancelled.
+class RepoHost : public QObject {
     Q_OBJECT
 public:
     template<typename T>
     using Done = std::function<void(const GitHubError &, const T &)>;
     using Finished = std::function<void(const GitHubError &)>;
 
+    using QObject::QObject;
+    ~RepoHost() override = default;
+    Q_DISABLE_COPY_MOVE(RepoHost)
+
+    /// A token is set (writes need one).
+    virtual bool hasToken() const = 0;
+    virtual void cancel() = 0;
+    virtual void user(Done<User> done) = 0;
+    virtual void repository(const RepoId &repo, Done<Repository> done) = 0;
+    virtual void branch(const RepoId &repo, const QString &name, const QString &etag,
+                        std::function<void(const GitHubError &, const BranchHead &, bool notModified)> done) = 0;
+    virtual void branchNames(const RepoId &repo, const QString &prefix, Done<QStringList> done) = 0;
+    virtual void tree(const RepoId &repo, const QString &sha, bool recursive, Done<Tree> done) = 0;
+    virtual void folder(const RepoId &repo, const QString &path, const QString &ref, Done<QList<TreeEntry>> done) = 0;
+    virtual void blob(const RepoId &repo, const QString &sha, Done<QByteArray> done) = 0;
+    virtual void rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done) = 0;
+    virtual void commits(const RepoId &repo, const QString &ref, const QString &path, int limit,
+                         Done<QList<FileCommit>> done) = 0;
+    virtual void createBlob(const RepoId &repo, const QByteArray &content, Done<QString> done) = 0;
+    virtual void createTree(const RepoId &repo, const QString &baseTree, const QList<NewTreeEntry> &entries,
+                            Done<QString> done) = 0;
+    virtual void createCommit(const RepoId &repo, const QString &message, const QString &tree,
+                              const QStringList &parents, Done<QString> done) = 0;
+    virtual void updateBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) = 0;
+    virtual void createBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) = 0;
+    virtual void createFork(const RepoId &repo, Done<Repository> done) = 0;
+    virtual void createPullRequest(const RepoId &repo, const QString &title, const QString &body, const QString &head,
+                                   const QString &base, Done<PullRequest> done) = 0;
+    virtual void pullRequest(const RepoId &repo, int number, Done<PullRequest> done) = 0;
+    virtual void putFile(const RepoId &repo, const QString &path, const QString &branch, const QString &message,
+                         const QByteArray &content, Done<QString> done) = 0;
+};
+
+class GitHubClient : public RepoHost {
+    Q_OBJECT
+public:
     /// `transport` is not owned and must outlive the client.
     explicit GitHubClient(sync::HttpTransport *transport, QObject *parent = nullptr);
     ~GitHubClient() override;
@@ -176,7 +216,7 @@ public:
     /// A personal access token ("" = none: public repositories only, 60 requests an hour). Kept
     /// in memory, masked in every log line.
     void setToken(const QString &token);
-    bool hasToken() const { return !m_token.isEmpty(); }
+    bool hasToken() const override { return !m_token.isEmpty(); }
     /// In a browser: no User-Agent (the browser sends its own and refuses one set by a page).
     void setBrowser(bool browser) { m_browser = browser; }
     /// Time limit of one request (default 60 s).
@@ -185,45 +225,46 @@ public:
     int requestCount() const { return m_requests; }
     RateLimit rateLimit() const { return m_rateLimit; }
     /// Answer every open call with Cancelled (their late answers are dropped).
-    void cancel();
+    void cancel() override;
 
-    void user(Done<User> done);
-    void repository(const RepoId &repo, Done<Repository> done);
+    void user(Done<User> done) override;
+    void repository(const RepoId &repo, Done<Repository> done) override;
     /// The branch's head; with `etag` an unchanged branch answers `notModified` (free of the rate
     /// limit) — the head is then empty.
     void branch(const RepoId &repo, const QString &name, const QString &etag,
-                std::function<void(const GitHubError &, const BranchHead &, bool notModified)> done);
+                std::function<void(const GitHubError &, const BranchHead &, bool notModified)> done) override;
     /// Branch names starting with `prefix` (whole names; "" = every branch, at most 100).
-    void branchNames(const RepoId &repo, const QString &prefix, Done<QStringList> done);
-    void tree(const RepoId &repo, const QString &sha, bool recursive, Done<Tree> done);
+    void branchNames(const RepoId &repo, const QString &prefix, Done<QStringList> done) override;
+    void tree(const RepoId &repo, const QString &sha, bool recursive, Done<Tree> done) override;
     /// The entries of a folder at a commit (the contents API): its subfolders' tree shas.
-    void folder(const RepoId &repo, const QString &path, const QString &ref, Done<QList<TreeEntry>> done);
+    void folder(const RepoId &repo, const QString &path, const QString &ref, Done<QList<TreeEntry>> done) override;
     /// A blob's bytes (the API; counts against the limit).
     /// The commits of `ref` (a branch or a commit) that changed `path`, newest first, `limit` at most
     /// (100: one page; GET …/commits?sha=&path=). An empty repository: none.
-    void commits(const RepoId &repo, const QString &ref, const QString &path, int limit, Done<QList<FileCommit>> done);
-    void blob(const RepoId &repo, const QString &sha, Done<QByteArray> done);
+    void commits(const RepoId &repo, const QString &ref, const QString &path, int limit,
+                 Done<QList<FileCommit>> done) override;
+    void blob(const RepoId &repo, const QString &sha, Done<QByteArray> done) override;
     /// A file of a commit from raw.githubusercontent.com (public repositories; not rate limited
     /// like the API).
-    void rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done);
-    void createBlob(const RepoId &repo, const QByteArray &content, Done<QString> done);
+    void rawFile(const RepoId &repo, const QString &commit, const QString &path, Done<QByteArray> done) override;
+    void createBlob(const RepoId &repo, const QByteArray &content, Done<QString> done) override;
     void createTree(const RepoId &repo, const QString &baseTree, const QList<NewTreeEntry> &entries,
-                    Done<QString> done);
+                    Done<QString> done) override;
     /// A commit of `tree` with `parents`; its author is the token's user.
     void createCommit(const RepoId &repo, const QString &message, const QString &tree, const QStringList &parents,
-                      Done<QString> done);
+                      Done<QString> done) override;
     /// Move a branch to `sha` (never forced: NotFastForward when it moved meanwhile).
-    void updateBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done);
-    void createBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done);
+    void updateBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) override;
+    void createBranch(const RepoId &repo, const QString &branch, const QString &sha, Finished done) override;
     /// The user's fork of `repo` (created, or the existing one); it may take a moment to be ready.
-    void createFork(const RepoId &repo, Done<Repository> done);
+    void createFork(const RepoId &repo, Done<Repository> done) override;
     void createPullRequest(const RepoId &repo, const QString &title, const QString &body, const QString &head,
-                           const QString &base, Done<PullRequest> done);
-    void pullRequest(const RepoId &repo, int number, Done<PullRequest> done);
+                           const QString &base, Done<PullRequest> done) override;
+    void pullRequest(const RepoId &repo, int number, Done<PullRequest> done) override;
     /// The contents API's write of one file (the first commit of an empty repository); the new
     /// commit's sha.
     void putFile(const RepoId &repo, const QString &path, const QString &branch, const QString &message,
-                 const QByteArray &content, Done<QString> done);
+                 const QByteArray &content, Done<QString> done) override;
 
     /// The repository's Pages site; NotFound while Pages is off.
     void pages(const RepoId &repo, Done<PagesSite> done);
