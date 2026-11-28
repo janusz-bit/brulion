@@ -108,6 +108,8 @@ QList<QVariant> finished(const QSignalSpy &spy, const QString &action)
     return {};
 }
 
+/// The files of a row list, by path (defined below).
+QStringList pathsOf(const QVariantList &rows);
 } // namespace
 
 class TestCodeGit : public QObject {
@@ -766,12 +768,13 @@ void TestCodeGit::commitPushAndPullRequest()
     QSignalSpy toWrite(&git, &CodeGit::pullRequestToWrite);
     repo.write(u"c.txt"_s, "c\n");
     git.refresh(); // (not left to the folder's watcher, which a busy machine may let pass)
-    QTRY_VERIFY_WITH_TIMEOUT(git.changeCount() == 1, Wait);
+    QTRY_VERIFY_WITH_TIMEOUT(pathsOf(git.changes()).contains(u"c.txt"_s), Wait); // (this file's row, not a stale one)
     actions.clear();
     git.commitFiles(u"Trzeci\n\nTreść"_s, {u"c.txt"_s}, QString(), true, true, QString(), QString(), false, u"main"_s);
     // (Either the question goes out, or — no question to ask — the pull request opens at once: said.)
     QTRY_VERIFY_WITH_TIMEOUT(toWrite.count() == 1 || !finished(actions, u"commit"_s).isEmpty(), Wait);
-    QVERIFY2(toWrite.count() == 1, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError()));
+    QVERIFY2(toWrite.count() == 1, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError() + u" | commit: "_s
+                                              + finished(actions, u"commit"_s).value(2).toString()));
     QVERIFY2(toWrite.at(0).at(1).toString().contains(u"Trzeci"_s), qPrintable(toWrite.at(0).at(1).toString()));
     QVERIFY(finished(actions, u"commit"_s).isEmpty()); // (still opening its pull request)
     git.pullRequestWritten(true, u"Tytuł od AI\n\n## Summary\n- dodano c"_s);
@@ -782,11 +785,12 @@ void TestCodeGit::commitPushAndPullRequest()
     QVERIFY2(QString::fromUtf8(written.value(5)).startsWith(u"## Summary"_s), written.value(5).constData());
     repo.write(u"d.txt"_s, "d\n");
     git.refresh(); // (not left to the folder's watcher, which a busy machine may let pass)
-    QTRY_VERIFY_WITH_TIMEOUT(git.changeCount() == 1, Wait);
+    QTRY_VERIFY_WITH_TIMEOUT(pathsOf(git.changes()).contains(u"d.txt"_s), Wait); // (this file's row, not a stale one)
     actions.clear();
     git.commitFiles(u"Czwarty"_s, {u"d.txt"_s}, QString(), true, true, QString(), QString(), false, u"main"_s);
     QTRY_VERIFY_WITH_TIMEOUT(toWrite.count() == 2 || !finished(actions, u"commit"_s).isEmpty(), Wait);
-    QVERIFY2(toWrite.count() == 2, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError()));
+    QVERIFY2(toWrite.count() == 2, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError() + u" | commit: "_s
+                                              + finished(actions, u"commit"_s).value(2).toString()));
     git.pullRequestWritten(false, u"model niedostępny"_s);
     QTRY_VERIFY_WITH_TIMEOUT(!finished(actions, u"commit"_s).isEmpty(), Wait);
     QVERIFY(finished(actions, u"commit"_s).at(1).toBool());

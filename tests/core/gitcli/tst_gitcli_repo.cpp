@@ -2159,6 +2159,18 @@ void TestGitCliRepo::commitChosenFiles()
     none.message = u"x"_s;
     none.mode = u"paths"_s;
     QVERIFY(!await<Outcome>([&](auto done) { client.commit(repo.root, none, done); }).ok);
+    // A new file the caller did not know to be untracked (its list not refreshed yet): git says so
+    // at the commit, and it goes in.
+    QFile::remove(repo.path(u".git/hooks/pre-commit"_s));
+    repo.write(u"świeży.txt"_s, "s\n");
+    CommitRequest unknown;
+    unknown.message = u"Świeży"_s;
+    unknown.mode = u"paths"_s;
+    unknown.paths = {u"świeży.txt"_s};
+    const Outcome u = await<Outcome>([&](auto done) { client.commit(repo.root, unknown, done); });
+    QVERIFY2(u.ok, qPrintable(u.message));
+    QVERIFY(repo.text({u"-c"_s, u"core.quotepath=off"_s, u"show"_s, u"--name-status"_s, u"--format="_s, u"HEAD"_s})
+                    .contains(u"A\tświeży.txt"_s));
 }
 
 void TestGitCliRepo::commitStagedOnly()

@@ -571,7 +571,7 @@ void Client::commitChecked(const QString &folder, const CommitRequest &request, 
     }
     file.close();
     c.env = {{u"GIT_LITERAL_PATHSPECS"_s, u"1"_s}};
-    const auto commitOnly = [this, folder, c, specs, temp, finished, request, done](bool added) {
+    const auto commitOnly = [this, folder, c, specs, temp, finished, done](bool added, const CommitRequest &request) {
         git(folder,
             {u"commit"_s, u"--only"_s, u"--file=-"_s, u"--pathspec-from-file="_s + specs, u"--pathspec-file-nul"_s}, c,
             [this, folder, temp, finished, request, added, done](const RunResult &r) {
@@ -585,17 +585,31 @@ void Client::commitChecked(const QString &folder, const CommitRequest &request, 
                     pathspecInput(request.untracked), [finished, r, done](const RunResult &) { finished(r, done); });
             });
     };
-    if (request.untracked.isEmpty()) {
-        commitOnly(false);
-        return;
-    }
-    git(folder, QStringList{u"add"_s} + pathspecFromInput(), pathspecInput(request.untracked),
-        [commitOnly, done](const RunResult &a) {
-            if (!a.ok()) {
-                done(failedWith(a.message()));
+    // Which of the paths git does not track: its answer now, not the caller's list (one made since the
+    // list was read is new too) — added for the commit, taken out again if it fails.
+    RunOptions ro;
+    ro.readOnly = true;
+    QStringList listArgs{u"ls-files"_s, u"-z"_s, u"--others"_s, u"--exclude-standard"_s, u"--"_s};
+    for (const QString &p : request.paths)
+        listArgs << u":(literal)"_s + p;
+    git(folder, listArgs, ro,
+        [this, folder, request, commitOnly, done](const RunResult &l) {
+            CommitRequest withNew = request;
+            for (const QByteArray &p : l.out.split('\0'))
+                if (const QString path = QString::fromUtf8(p); !path.isEmpty() && !withNew.untracked.contains(path))
+                    withNew.untracked << path;
+            if (withNew.untracked.isEmpty()) {
+                commitOnly(false, withNew);
                 return;
             }
-            commitOnly(true);
+            git(folder, QStringList{u"add"_s} + pathspecFromInput(), pathspecInput(withNew.untracked),
+                [commitOnly, withNew, done](const RunResult &a) {
+                    if (!a.ok()) {
+                        done(failedWith(a.message()));
+                        return;
+                    }
+                    commitOnly(true, withNew);
+                });
         });
 }
 
