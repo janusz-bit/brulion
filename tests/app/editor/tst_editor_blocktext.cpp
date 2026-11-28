@@ -1115,13 +1115,20 @@ private Q_SLOTS:
         QTest::newRow("szablon") << u"szabl"_s << u"template"_s;
         QTest::newRow("osadz") << u"osadz"_s << u"embed"_s;
         QTest::newRow("obraz") << u"obraz"_s << u"image"_s;
-        QTest::newRow("zdjęcie") << u"zdjecie"_s << u"image"_s;
+        // (A photo from the camera is "Zdjęcie" by name, a picture file one of Image's words.)
+        QTest::newRow("zdjęcie") << u"zdjecie"_s << u"photo"_s;
+        QTest::newRow("aparat") << u"aparat"_s << u"photo"_s;
+        QTest::newRow("photo") << u"photo"_s << u"photo"_s;
+        QTest::newRow("skan") << u"skan"_s << u"scan"_s;
+        QTest::newRow("paragon") << u"paragon"_s << u"scan"_s;
+        QTest::newRow("scan") << u"scan"_s << u"scan"_s;
         QTest::newRow("image") << u"image"_s << u"image"_s;
         QTest::newRow("plik") << u"plik"_s << u"fileLink"_s;
         QTest::newRow("file") << u"file"_s << u"fileLink"_s;
         QTest::newRow("załącznik") << u"zalacznik"_s << u"fileLink"_s;
         QTest::newRow("attachment") << u"attach"_s << u"fileLink"_s;
-        QTest::newRow("dokument") << u"dokument"_s << u"fileLink"_s;
+        // (“Skan dokumentu” / “Scan document” name the word; File… has it as a keyword.)
+        QTest::newRow("dokument") << u"dokument"_s << u"scan"_s;
         QTest::newRow("rysunek") << u"rys"_s << u"drawing"_s; // before "Drawing on a picture or PDF…"
         // Task statuses: Polish and English names and aliases (the filter is one word).
         QTest::newRow("zadanie") << u"zadanie"_s << u"task"_s;

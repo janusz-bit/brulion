@@ -284,6 +284,20 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND EXISTS "${_brulion_qt_qml_root
                 ENVIRONMENT "${_playground_env}"
                 TIMEOUT ${_playground_timeout} FAIL_REGULAR_EXPRESSION "TypeError;ReferenceError;Binding loop detected;SELFTEST FAIL")
         endforeach()
+        # "/Scan document" (`--editor-script scantest`, qml/dev/ScanSelfTest.qml): typed with real
+        # keys, the sample photo's corners found, a corner dragged with the mouse / a finger, Done,
+        # Save — one PDF embedded at the caret —, a second scan asked about and thrown away.
+        foreach(_scan "tst_editor_qml_scan;1280x800;" "tst_editor_qml_scan_touch;412x915;--touch")
+            list(GET _scan 0 _scan_test)
+            list(GET _scan 1 _scan_size)
+            list(GET _scan 2 _scan_touch)
+            add_test(NAME ${_scan_test}
+                COMMAND brulion --editor --editor-script scantest --no-single-instance
+                    --size ${_scan_size} ${_scan_touch} --now "2026-10-15 10:00" --locale pl)
+            set_tests_properties(${_scan_test} PROPERTIES
+                ENVIRONMENT "${_playground_env}"
+                TIMEOUT ${_playground_timeout} FAIL_REGULAR_EXPRESSION "TypeError;ReferenceError;Binding loop detected;SELFTEST FAIL")
+        endforeach()
         # The editor's self-test against the page drawn by Atrament (`--editor-script atramenttest`,
         # qml/dev/AtramentSelfTest.qml; docs/ATRAMENT.md M2's gate): `selftest`'s outline and keys
         # parts with real keys, typed letters and composed words through the window to the

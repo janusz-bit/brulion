@@ -62,7 +62,7 @@ W edytowanym bloku zaznaczasz tekst jak zwykle. Zaznaczenie, które wychodzi poz
 **Kawałki kilku akapitów** (koniec jednego i początek następnego): zaznacz całe bloki i skopiuj je albo przełącz stronę na źródło Markdown (Ctrl+E, menu *Więcej* → *Tryb* → „Źródło”) i tam zaznacz dokładnie te znaki — przeciągnięciem myszy, a na telefonie przytrzymaniem słowa.
 
 ## Menu `/`
-Wpisz `/` na początku bloku, a pojawi się lista wszystkich poleceń — przewiń ją albo wpisz kilka liter, żeby ją zawęzić. Zaczyna się od najczęstszych: zadanie, nagłówki, tabela, przypomnienie, termin, plik i obraz; niżej są kod, cytat, ramka, linia pozioma, alarm, powtarzanie, daty, obraz z internetu, rysunek, osadzenie, odwołanie do bloku, szablon, tabela z CSV, obliczenia, zapytanie, diagram, wykres, wzór i pozostałe statusy zadań. Polskie znaki w filtrze są opcjonalne.
+Wpisz `/` na początku bloku, a pojawi się lista wszystkich poleceń — przewiń ją albo wpisz kilka liter, żeby ją zawęzić. Zaczyna się od najczęstszych: zadanie, nagłówki, tabela, przypomnienie, termin, plik i obraz; niżej są kod, cytat, ramka, linia pozioma, alarm, powtarzanie, daty, obraz z internetu, zdjęcie, skan dokumentu, rysunek, osadzenie, odwołanie do bloku, szablon, tabela z CSV, obliczenia, zapytanie, diagram, wykres, wzór i pozostałe statusy zadań. Polskie znaki w filtrze są opcjonalne.
 
 ## Podpowiedzi podczas pisania
 - `[[` — strony; gdy wpisanej nazwy nie ma jeszcze w notatniku, pierwsza pozycja, „Utwórz stronę…”, wstawia link do nowej strony o tej nazwie. Enter wybiera podświetloną pozycję: najlepiej pasującą istniejącą stronę (do nowej przejdziesz strzałką w górę), a gdy nic nie pasuje — nową stronę,
@@ -110,6 +110,13 @@ Kliknięcie osadzonego obrazu pokazuje samo zdjęcie dopasowane do widoku (mały
 „Pokaż jako tekst” w pasku albo w menu Więcej (albo Ctrl+E) pokazuje plik jako tekst — tylko do odczytu, przydatne dla plików SVG (treść binarnego obrazu to nieczytelne znaki; z dużego pliku widać pierwsze 200 KB; zmiana pliku, np. z synchronizacji, od razu się tu pokazuje); „Pokaż obraz” albo ponownie Ctrl+E wraca do zdjęcia. Jeśli urządzenie nie ma dekodera danego formatu (np. WebP albo AVIF na telefonie lub w przeglądarce), Brulion pisze o tym zamiast pokazywać błąd — także w obrazie osadzonym w notatce.
 
 Nagrania i filmy są odtwarzaczami — zobacz [[Dźwięk, wideo i notatki głosowe]]. Inne pliki, które nie są notatką, obrazem, PDF-em, nagraniem ani filmem (np. DOCX albo ZIP), otwierają się tylko do odczytu jako tekst — nic, co wpiszesz, ich nie nadpisze.
+
+### Zdjęcia i skany
+`/Zdjęcie` (albo `/aparat`) robi zdjęcie aparatem telefonu i wstawia je do notatki w miejscu kursora (`![[photo-….jpg]]`, w folderze załączników); na komputerze bez aparatu prosi zamiast tego o plik obrazu.
+
+`/Skan dokumentu` (albo `/skanuj`, `/paragon`) zamienia zdjęcia kartek w jeden PDF: zrób zdjęcie strony (na komputerze: wybierz jej obraz), a Brulion znajdzie na nim kartkę i zaznaczy jej cztery rogi. Przeciągnij róg, który leży źle — **Całe zdjęcie** ustawia je w rogach zdjęcia, **Znalezione rogi** z powrotem tam, gdzie zobaczył je Brulion. Wybierz wygląd strony: **Oryginał**, **Dokument** (szarości, cień lampy wyrównany, papier biały — domyślnie) albo **Czarno-biały**, potem **Gotowe**: strona zostaje wyprostowana, jakby leżała płasko w skanerze. **Dodaj stronę** robi kolejne zdjęcie; nieudaną stronę usuwa jej przycisk z koszem. **Zapisz PDF** składa wszystkie strony w jeden PDF, `![[Skan 2026-11-28 10.15.pdf]]` w miejscu polecenia — każda strona tak duża, jak pozwala A4 przy jej kształcie. Zamknięcie skanu ze stronami najpierw pyta.
+
+Gdy telefon zamknie Brulion, kiedy aparat jest otwarty (bo potrzebuje pamięci), nic nie przepada: zdjęcie trafia na koniec swojej notatki, a skan otwiera się znowu ze swoimi stronami, gdy wrócisz do Brulionu.
 
 ## PDF-y
 PDF osadzony w notatce (`![[wykład.pdf]]`, tak jak obraz: wklejony, upuszczony albo wybrany przez `/Obraz…`) pokazuje **miniaturę pierwszej strony** — białą kartkę w cienkiej ramce, także w ciemnym motywie — a pod nią nazwę pliku i liczbę stron. `![[wykład.pdf#page=3]]` (zapis z Obsidiana) pokazuje trzecią stronę. Miniatura rysuje się raz i zostaje w pamięci podręcznej urządzenia, więc dziennik przewija się płynnie, a po ponownym uruchomieniu widać ją od razu.

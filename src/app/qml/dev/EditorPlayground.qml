@@ -30,7 +30,8 @@ import Brulion
 // path parts of [[Folder/Page]] links with real input (LinkPartsSelfTest.qml) and exits, `linkparts`
 // / `linkparts-menu` show them (a part hovered / a folder part's menu); `propstest` checks the
 // page properties panel with real input (PropertiesSelfTest.qml) and exits; `readingtest` checks
-// reading mode with real input (ReadingSelfTest.qml) and exits; `atramenttest` runs the outline and
+// reading mode with real input (ReadingSelfTest.qml) and exits; `scantest` checks "/Scan document"
+// with real input — the corners, Done, Save, a scan thrown away (ScanSelfTest.qml) — and exits; `atramenttest` runs the outline and
 // keys parts of `selftest` against the page drawn by Atrament (AtramentSelfTest.qml) and exits; `atramenttabletest`
 // runs `tabletest`'s checks against a table drawn by Atrament (AtramentTableSelfTest.qml) and exits; `spelltest` checks spell
 // checking's marks and menu with real input on word lists (SpellingSelfTest.qml) and exits; `properties` /
@@ -396,6 +397,17 @@ ApplicationWindow {
             host: host
         }
     }
+    // ---- "/Scan document" (`--editor-script scantest`) -------------------------------------------
+    Loader {
+        id: scanTestLoader
+        active: false
+        sourceComponent: ScanSelfTest {
+            appWindow: window
+            editor: editor
+            page: page
+            host: host
+        }
+    }
     // ---- The editor's self-test against the page drawn by Atrament (`--editor-script atramenttest`)
     Loader {
         id: atramentTestLoader
@@ -556,6 +568,9 @@ ApplicationWindow {
             break
         case "readingtest":
             (readingTestLoader.item as ReadingSelfTest).steps()
+            break
+        case "scantest":
+            (scanTestLoader.item as ScanSelfTest).steps()
             break
         case "atramenttest":
             (atramentTestLoader.item as AtramentSelfTest).steps()
@@ -4416,6 +4431,9 @@ ApplicationWindow {
             break
         case "readingtest":
             readingTestLoader.active = true
+            break
+        case "scantest":
+            scanTestLoader.active = true
             break
         case "atramenttest":
             atramentTestLoader.active = true

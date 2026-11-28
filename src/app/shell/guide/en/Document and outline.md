@@ -62,7 +62,7 @@ In the block you are editing you select text as usual. A selection that goes bey
 **Parts of several paragraphs** (the end of one and the start of the next): select the whole blocks and copy them, or switch the page to Markdown source (Ctrl+E, *More* menu → *Mode* → “Source”) and select exactly those characters there — by dragging the mouse, or on a phone by long-pressing a word.
 
 ## The `/` menu
-Type `/` at the start of a block and the list of all commands appears — scroll it, or type a few letters to narrow it down. It starts with the ones used most: task, headings, table, reminder, due date, file and image; further down are code block, quote, callout, divider, alarm, repeat, dates, picture from the internet, drawing, embed, block reference, template, table from CSV, calculation, query, diagram, chart, math formula and the other task statuses. Accents are optional in the filter, and the Polish names of the commands work too.
+Type `/` at the start of a block and the list of all commands appears — scroll it, or type a few letters to narrow it down. It starts with the ones used most: task, headings, table, reminder, due date, file and image; further down are code block, quote, callout, divider, alarm, repeat, dates, picture from the internet, photo, scan document, drawing, embed, block reference, template, table from CSV, calculation, query, diagram, chart, math formula and the other task statuses. Accents are optional in the filter, and the Polish names of the commands work too.
 
 ## Suggestions while typing
 - `[[` — pages; when the typed name isn't in the notebook yet, the first item, “Create page “…””, inserts a link to a new page with that name. Enter picks the highlighted item: the best matching existing page (go up with the arrow key to get the new one), or the new page when nothing matches,
@@ -110,6 +110,13 @@ Clicking an embedded picture shows the picture alone, fitted to the view (a smal
 “Show as text” in the bar or in the More menu (or Ctrl+E) shows the file as text — read-only, useful for SVG files (the content of a binary picture is unreadable characters; of a large file you see the first 200 KB; a change of the file, e.g. from sync, shows up here right away); “Show picture” or Ctrl+E again goes back to the picture. If the device has no decoder for a format (e.g. WebP or AVIF on a phone or in the browser), Brulion says so instead of showing an error — also for a picture embedded in a note.
 
 Recordings and videos are players — see [[Audio, video and voice notes]]. Other files that aren't a note, a picture, a PDF, a recording or a video (e.g. DOCX or ZIP) open read-only as text — nothing you type overwrites them.
+
+### Photos and scans
+`/Photo` (or `/camera`) takes a photo with the phone's camera and puts it into the note where the cursor is (`![[photo-….jpg]]`, in the attachments folder); on a computer without a camera it asks for a picture file instead.
+
+`/Scan document` (or `/scan`, `/receipt`) turns photos of paper into one PDF: take a photo of the page (on a computer: pick a picture of it) and Brulion finds the sheet on it and marks its four corners. Drag a corner where it is wrong — **Whole photo** puts them at the photo's edges, **Corners found** back where Brulion saw them. Choose how the page looks: **Original**, **Document** (gray, a lamp's shadow evened out, the paper white — the default) or **Black and white**, then **Done**: the page is straightened, as if it had lain flat under a scanner. **Add page** takes the next photo; a page you don't like goes with its bin button. **Save PDF** puts all pages into one PDF, `![[Scan 2026-11-28 10.15.pdf]]` where you typed the command — each page as large as A4 allows for its shape. Closing the scan with pages asks first.
+
+If the phone closes Brulion while the camera is open (it may need the memory), nothing is lost: a photo goes to the end of its note, and a scan opens again with its pages when Brulion is back.
 
 ## PDFs
 A PDF embedded in a note (`![[lecture.pdf]]`, just like a picture: pasted, dropped or chosen with `/Image…`) shows a **thumbnail of the first page** — a white sheet in a thin frame, in the dark theme too — and below it the file name and the number of pages. `![[lecture.pdf#page=3]]` (the Obsidian notation) shows the third page. The thumbnail is drawn once and kept in the device's cache, so the journal scrolls smoothly, and after a restart it shows up right away.

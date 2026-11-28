@@ -90,6 +90,7 @@ if(BRULION_DEV_QML_ENABLED)
     qt_target_qml_sources(brulion QML_FILES qml/dev/EditorPlayground.qml qml/dev/PageScript.qml
         qml/dev/SelectionSelfTest.qml qml/dev/RefreshSelfTest.qml qml/dev/DateChipSelfTest.qml
         qml/dev/PropertiesSelfTest.qml qml/dev/LinkPartsSelfTest.qml qml/dev/ReadingSelfTest.qml qml/dev/TableSelfTest.qml
+        qml/dev/ScanSelfTest.qml
         qml/dev/SpellingSelfTest.qml qml/dev/AtramentSelfTest.qml qml/dev/AtramentTableSelfTest.qml)
     # The journal stream drawn by Atrament (JournalsView loads it with `--atrament-editor`): it names
     # AtramentView, built only where Atrament is (registered here: the editor's library exists from

@@ -1890,6 +1890,8 @@ FocusScope {
         case "drawing": insertDrawing(row, cursor); break
         case "voiceNote": recordVoiceNote(row, cursor); break
         case "drawingOn": QmlCall.call2(editor.dialogsNow(), "pickDrawingBackdrop", row, cursor); break
+        case "photo": QmlCall.call2(editor.dialogsNow(), "takePhoto", row, cursor); break
+        case "scan": QmlCall.call2(editor.dialogsNow(), "scanDocument", row, cursor); break
         case "table":
             list.forceActiveFocus()
             break

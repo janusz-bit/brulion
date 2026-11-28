@@ -1082,6 +1082,45 @@ FocusScope {
         }
     }
 
+    // The editor's photos and scans that came to a process that did not ask for them (Android ended
+    // the app while the camera app was in front; docs/UI.md "Photo and scan"): a photo went to the
+    // end of its note by itself (said here); a scan opens again with its pages, its PDF then at the
+    // end of its note.
+    Connections {
+        target: Workspace.camera
+        function onStored(page: string, path: string): void {
+            if (path !== "")
+                AppController.toast(qsTr("The photo from the camera was added to its note"), "success")
+        }
+        function onScanWaiting(scan: string, page: string): void { shell.resumeScan(scan, page) }
+    }
+    property string _scanPage: ""
+    function resumeScan(scan: string, page: string): void {
+        shell._scanPage = page
+        if (scanLoader.item === null)
+            scanLoader.source = shell._scanSource
+        QmlCall.call1(scanLoader.item, "resumeScan", scan)
+    }
+    function storeScan(file: string): void {
+        if (Workspace.camera.storeAtEnd(shell._scanPage, file) !== "")
+            AppController.toast(qsTr("The scan was added to its note"), "success")
+    }
+    // (ScanView, loaded from its file when first opened.)
+    Loader { id: scanLoader }
+    readonly property url _scanSource: Qt.resolvedUrl("../scan/ScanView.qml")
+    Connections {
+        target: scanLoader.item
+        function onFinished(file: string): void { shell.storeScan(file) }
+        function onReleased(): void { scanLater.restart() }
+    }
+    Later {
+        id: scanLater
+        onTriggered: {
+            if (shell.closedPopup(scanLoader.item as T.Popup))
+                scanLoader.source = ""
+        }
+    }
+
     readonly property ShellQuickCapture capture: captureLoader.item as ShellQuickCapture
     function captureNow(): ShellQuickCapture {
         captureLoader.asynchronous = false

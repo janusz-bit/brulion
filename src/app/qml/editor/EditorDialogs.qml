@@ -44,6 +44,12 @@ import Brulion
 //                                   picture that cannot be shown) is removed again.
 //   showQrCode(title, markdown, n)  QR code…: the page's text — or n selected blocks' — as QR codes
 //                                   to scan (QrCodeDialog, docs/UI.md "QR code")
+//   takePhoto(row, cursor)          Photo: a photo from the camera (Workspace.camera: the system's
+//                                   camera app) at the caret once it comes, stored as an attachment;
+//                                   without a camera a picture file (pickImage)
+//   scanDocument(row, cursor)       Scan document: ScanView — photos of pages, their corners, one
+//                                   PDF of them stored and embedded at the caret (docs/UI.md
+//                                   "Photo and scan")
 // The page may change while a dialog is open (sync, Syncthing): a dialog tracks its block
 // (PageController.trackBlock) and acts on wherever that block is then — never on whatever block
 // moved into its row (and on nothing when the block itself changed or is gone).
@@ -69,6 +75,7 @@ Item {
                                     || (backdropPicker !== null && backdropPicker.visible)
                                     || (backdropDialog !== null && backdropDialog.opened)
                                     || (qrDialog !== null && qrDialog.opened)
+                                    || (scanView !== null && scanView.opened)
 
     /// The dialogs, null until first used (see the file comment).
     property BReminderDialog reminderDialog: null
@@ -85,6 +92,13 @@ Item {
     property FilePicker backdropPicker: null
     property DrawingBackdropDialog backdropDialog: null
     property QrCodeDialog qrDialog: null
+    property ScanView scanView: null
+    /// The block a photo from the camera goes to (PageController.trackBlock; 0 none waits) and the
+    /// caret in it; the block a scan's PDF goes to and its caret.
+    property int photoHandle: 0
+    property int photoCursor: -1
+    property int scanHandle: 0
+    property int scanCursor: -1
     /// "Drawing on a picture or PDF…": the browser's pick and a picture being prepared (0 none).
     property int backdropPick: 0
     property int backdropJob: 0
@@ -613,6 +627,79 @@ Item {
                 root.abandonBackdropSource()
                 root.refocus()
             }
+        }
+    }
+
+    /// "/Photo": the camera's photo at the caret `c` of row `r` once it comes; a picture file where
+    /// there is no camera (or it could not be asked).
+    function takePhoto(r: int, c: int): void {
+        if (!controller)
+            return
+        if (controller.readOnly || !Workspace.camera.available() || !Workspace.camera.takePhoto("" + controller.path)) {
+            pickImage(r, c)
+            return
+        }
+        if (photoHandle > 0)
+            controller.untrack(photoHandle)
+        photoHandle = controller.trackBlock(r)
+        photoCursor = c
+    }
+    /// The photo `file` (the app's cache) at the block it was taken for — or, the block gone, a block
+    /// of its own at the page's end (PageController.insertRecording: stored, the cache's file gone).
+    function placePhoto(file: string): void {
+        const r = controller.trackedRow(photoHandle)
+        const c = r >= 0 ? photoCursor : -1
+        answer.map = controller.insertRecording(r, c, c, file)
+        controller.untrack(photoHandle)
+        photoHandle = 0
+        refocus()
+    }
+    Connections {
+        target: Workspace.camera
+        enabled: root.photoHandle > 0
+        function onPhotoTaken(page: string, file: string) {
+            if (root.controller && page === "" + root.controller.path)
+                root.placePhoto(file)
+        }
+        function onCaptureFailed(page: string, why: string) {
+            if (!root.controller || page !== "" + root.controller.path)
+                return
+            root.controller.untrack(root.photoHandle)
+            root.photoHandle = 0
+            if (why !== "")
+                AppController.toast(why, "error")
+        }
+    }
+
+    /// "/Scan document": ScanView for this page, its PDF at the caret `c` of row `r` when saved.
+    function scanDocument(r: int, c: int): void {
+        if (!controller || controller.readOnly)
+            return
+        if (scanHandle > 0)
+            controller.untrack(scanHandle)
+        scanHandle = controller.trackBlock(r)
+        scanCursor = c
+        if (!scanView)
+            scanView = scanComponent.createObject(root) as ScanView
+        scanView.begin("" + controller.path)
+    }
+    function storeScan(file: string): void {
+        if (!controller)
+            return
+        const r = scanHandle > 0 ? controller.trackedRow(scanHandle) : -1
+        answer.map = controller.insertRecording(r, r >= 0 ? scanCursor : -1, r >= 0 ? scanCursor : -1, file)
+    }
+    function scanReleased(): void {
+        if (controller && scanHandle > 0)
+            controller.untrack(scanHandle)
+        scanHandle = 0
+        refocus()
+    }
+    Component {
+        id: scanComponent
+        ScanView {
+            onFinished: (file) => root.storeScan(file)
+            onReleased: root.scanReleased()
         }
     }
 

@@ -1229,6 +1229,16 @@ const QList<SlashCommand> &slashCommands()
              u"![](adres zdjęcia)"_s, u"![](picture address)"_s,
              {u"zdjęcie"_s, u"obrazek"_s, u"internet"_s, u"sieć"_s, u"www"_s, u"adres"_s, u"url"_s, u"link"_s, u"web"_s,
               u"picture"_s, u"photo"_s, u"online"_s}},
+            // A photo and a scan from the camera (docs/UI.md "Photo and scan"; a picture file where
+            // there is no camera).
+            {u"photo"_s, u"Zdjęcie"_s, u"Photo"_s, u"camera"_s, u"![[….jpg]]"_s,
+             u"zdjęcie z aparatu w notatce"_s, u"a photo from the camera in the note"_s,
+             {u"aparat"_s, u"kamera"_s, u"fotka"_s, u"foto"_s, u"zrób zdjęcie"_s, u"camera"_s, u"picture"_s,
+              u"snap"_s, u"take a photo"_s}},
+            {u"scan"_s, u"Skan dokumentu"_s, u"Scan document"_s, u"scan-text"_s, u"![[….pdf]]"_s,
+             u"strony z aparatu wyprostowane w PDF"_s, u"pages from the camera straightened into a PDF"_s,
+             {u"skanuj"_s, u"skaner"_s, u"dokument"_s, u"kartka"_s, u"paragon"_s, u"faktura"_s, u"pdf"_s,
+              u"scanner"_s, u"document"_s, u"receipt"_s, u"invoice"_s}},
             {u"drawing"_s, u"Rysunek"_s, u"Drawing"_s, u"pen-tool"_s, u"![[….svg]]"_s,
              u"rysunek w notatce (SVG)"_s, u"drawing in the note (SVG)"_s,
              {u"rysuj"_s, u"szkic"_s, u"notatka odręczna"_s, u"pismo odręczne"_s, u"pióro"_s, u"rysik"_s,
