@@ -31,6 +31,7 @@
 #   BRULION_ANDROID_ABIS         ABIs, space separated (default "arm64-v8a"; also armeabi-v7a,
 #                                x86_64, x86 — one multi-ABI APK)
 #   BRULION_ANDROID_BUILD_DIR    build directory (default build-android)
+#   BRULION_PCH                  ON / OFF: precompiled headers (cmake/BrulionPch.cmake; default: its own)
 #   BRULION_ANDROID_BUILD_TYPE   Release (default), RelWithDebInfo or Debug
 #   BRULION_ANDROID_AAB=1        also build an Android App Bundle (.aab)
 #   BRULION_ANDROID_UNIT_TESTS=1 also run the Kotlin unit tests (android/tests)
@@ -452,6 +453,7 @@ cmake_args=(
   -DBRULION_AI_REPORT_EMAIL="${BRULION_AI_REPORT_EMAIL:-}"
 )
 [[ ${BRULION_ANDROID_SELFTEST:-0} == 1 ]] && cmake_args+=(-DBRULION_ANDROID_SELFTEST=ON)
+[[ -n ${BRULION_PCH:-} ]] && cmake_args+=(-DBRULION_PCH="$BRULION_PCH") # (cmake/BrulionPch.cmake)
 [[ -n ${BRULION_ANDROID_OPENSSL_DIR:-} ]] && cmake_args+=(-DBRULION_ANDROID_OPENSSL_DIR="$BRULION_ANDROID_OPENSSL_DIR")
 if [[ $OPENSSL_SOURCE == source ]]; then
   cmake_args+=(-DBRULION_ANDROID_OPENSSL_CHECK_SHA256=OFF)

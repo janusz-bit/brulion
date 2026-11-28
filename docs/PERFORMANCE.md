@@ -3076,6 +3076,24 @@ over the whole build), which the load does not move.
   without (`-DBRULION_PCH=OFF`), so a missing `#include` still fails there. ccache caches these
   compiles only with `sloppiness = pch_defines,time_macros` and `-fno-pch-timestamp`: both are
   set for the targets with a header (the sloppiness as `ccache sloppiness=… clang++`, ccache 4.8+).
+* **Android and the browser** (2026-11-28): precompiled headers by default there too (Clang in
+  both). The same tree built from scratch without and with them, no ccache, pinned to the P-cores,
+  under other sessions' builds (load 7–45: only the instructions and the CPU time count):
+
+  | from scratch, no ccache | without | with | |
+  |---|---:|---:|---:|
+  | Android, `scripts/android-build.sh` Release x86_64 (APK included): instructions | 20.9 T | 17.9 T | −14 % |
+  | … CPU (user) | 8 067 s | 6 450 s | −20 % |
+  | the browser, `scripts/wasm-build.sh` MinSizeRel (the site included): instructions | 21.6 T | 17.4 T | −19 % |
+  | … CPU (user) | 7 817 s | 5 408 s | −31 % |
+
+  No new warnings, `brulion.wasm` the same size to the byte, `libbrulion` 7 MB smaller unstripped
+  (the debug information of the headers once). CI's Android and Web jobs build with ccache: the
+  first run after the change compiles from scratch, the later ones from the cache as before.
+  MSVC (`/Yc` / `/Yu`, which ccache caches from 4.10 on) is not measured yet: the Windows job's
+  cold build takes 86 minutes and its new cache could push main's out of the Actions cache
+  (10 GB), which a release needs. `BRULION_PCH=ON/OFF` in the environment of either script
+  overrides the default.
 * **Links**: the Nix builds and the dev shell link with lld (flake.nix `brulionStdenv`): the app
   in 2.7 s instead of GNU ld's 7.4 s; the 276 test programs of a Debug build took 436 s of link
   steps instead of 556 s (under the load of the table's last row).

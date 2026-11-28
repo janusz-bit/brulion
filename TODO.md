@@ -472,9 +472,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   Pi (`tests/bench/app` scenario `source-typing`; docs/PERFORMANCE.md "Source mode: one edit, not
   the page": on the laptop a keystroke's handling went from 6 to 1.6 ms at 500 KB, Enter from 20
   to 1.8 ms);
-* precompiled headers in the Windows, Android and browser builds (cmake/BrulionPch.cmake: on for
-  Clang on Linux only, "Build times" in docs/PERFORMANCE.md): build and measure them in CI, with
-  the jobs' ccache (MSVC's `/Yc` / `/Yu` from ccache 4.10 on);
+* precompiled headers in the Windows build (cmake/BrulionPch.cmake: on for Clang on Linux, Android
+  and the browser since 2026-11-28, "Build times" in docs/PERFORMANCE.md): build and measure them
+  in CI with the job's ccache (MSVC's `/Yc` / `/Yu` from ccache 4.10 on) — a cold build of 86
+  minutes whose cache must not push main's out before a release;
 * measuring the QML code compiled for size (`-Oz`) on a real phone against a build with
   `-DBRULION_QML_CODE_FOR_SIZE=OFF`: journal scrolling, opening a long page, the views — on the
   desktop no slowdown was measurable (L20b);

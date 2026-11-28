@@ -17,12 +17,14 @@
 # without them (-DBRULION_PCH=OFF; CI's Linux job builds that way) catches a missing include.
 #
 # On by default where it is measured and checked: Clang on Linux (the dev shell, the Nix package,
-# the AppImages). Elsewhere (MSVC, Android, the browser, GCC) -DBRULION_PCH=ON turns it on.
+# the AppImages), Android's NDK and the browser's Emscripten (both Clang: a Release build from
+# scratch 14 % and 19 % fewer instructions, docs/PERFORMANCE.md "Build times"). Elsewhere (MSVC,
+# GCC) -DBRULION_PCH=ON turns it on.
 #
 # ccache caches a compile with a precompiled header only with `sloppiness = pch_defines,time_macros`
 # and Clang's -fno-pch-timestamp: both are set here, the former as an option of the launcher
 # (`ccache sloppiness=… clang++ …`, ccache 4.8 and newer) for the targets with a header.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android|Emscripten)$")
     set(_brulion_pch_default ON)
 else()
     set(_brulion_pch_default OFF)

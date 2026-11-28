@@ -17,6 +17,7 @@
 #   QT_HOST        desktop Qt of the same version, for moc/rcc/qmlcachegen/lrelease
 #                  [$QT_ROOT/6.12.0/gcc_64]
 #   BUILD_DIR [build-wasm]  DIST_DIR [dist-wasm]  BUILD_TYPE [MinSizeRel]  JOBS [nproc]
+#   BRULION_PCH [ON / OFF: precompiled headers, cmake/BrulionPch.cmake; default its own]
 #   SINGLE_FILE    the single-file version [dist-wasm-single/brulion.html]
 #   BRULION_ATRAMENT  OFF: without Atrament, the own UI framework (docs/ATRAMENT.md) — to measure
 #                  its size [ON]
@@ -175,7 +176,8 @@ if [[ $do_build == 1 ]]; then
   # executable and point at C:/.)
   log "configure ($BUILD_TYPE) in $BUILD_DIR"
   cmake -S "$root" -B "$BUILD_DIR" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DQT_HOST_PATH="$QT_HOST" -DBRULION_ATRAMENT="$ATRAMENT" "${launcher[@]}" >&2
+    -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DQT_HOST_PATH="$QT_HOST" -DBRULION_ATRAMENT="$ATRAMENT" "${launcher[@]}" \
+    ${BRULION_PCH:+-DBRULION_PCH="$BRULION_PCH"} >&2
   # The QML plugins linked into the app (qmlimportscanner's list, written at configure time):
   # only the Basic style, no QtQuick.Dialogs (docs/PERFORMANCE.md L9).
   imports=$BUILD_DIR/src/app/.qt/qml_imports/brulion_conf.cmake
