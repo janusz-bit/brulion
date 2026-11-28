@@ -252,6 +252,8 @@ public:
     /// The AI's answer to pullRequestToWrite() (`ok` false: it failed, `answer` why): the waiting
     /// commit's pull request opened with its title and description, else as without the AI.
     Q_INVOKABLE void pullRequestWritten(bool ok, const QString &answer);
+    /// Why the last pull request question was not asked ("" it was): a test's diagnosis.
+    QString lastPullRequestQuestionError() const { return m_prQuestionError; }
     /// Everything staged (`git add -A`) and committed with `message`; then pushed (`push` or
     /// `createPr`), then a pull request opened (`createPr`; `prTitle` "" = the message's first
     /// line): actionFinished("commit", ok, message, the pull request's url).
@@ -502,6 +504,7 @@ private:
     QTimer m_prWait;
     bool m_writesPullRequests = false;
     QString m_conversation;
+    QString m_prQuestionError;
     /// True while the folder is the one of now (no setFolder() since): for answers that come later.
     std::function<bool()> stillThisFolder() const;
 

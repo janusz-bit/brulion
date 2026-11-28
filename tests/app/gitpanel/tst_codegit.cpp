@@ -769,7 +769,9 @@ void TestCodeGit::commitPushAndPullRequest()
     QTRY_VERIFY_WITH_TIMEOUT(git.changeCount() == 1, Wait);
     actions.clear();
     git.commitFiles(u"Trzeci\n\nTreść"_s, {u"c.txt"_s}, QString(), true, true, QString(), QString(), false, u"main"_s);
-    QTRY_COMPARE_WITH_TIMEOUT(toWrite.count(), 1, Wait);
+    // (Either the question goes out, or — no question to ask — the pull request opens at once: said.)
+    QTRY_VERIFY_WITH_TIMEOUT(toWrite.count() == 1 || !finished(actions, u"commit"_s).isEmpty(), Wait);
+    QVERIFY2(toWrite.count() == 1, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError()));
     QVERIFY2(toWrite.at(0).at(1).toString().contains(u"Trzeci"_s), qPrintable(toWrite.at(0).at(1).toString()));
     QVERIFY(finished(actions, u"commit"_s).isEmpty()); // (still opening its pull request)
     git.pullRequestWritten(true, u"Tytuł od AI\n\n## Summary\n- dodano c"_s);
@@ -783,7 +785,8 @@ void TestCodeGit::commitPushAndPullRequest()
     QTRY_VERIFY_WITH_TIMEOUT(git.changeCount() == 1, Wait);
     actions.clear();
     git.commitFiles(u"Czwarty"_s, {u"d.txt"_s}, QString(), true, true, QString(), QString(), false, u"main"_s);
-    QTRY_COMPARE_WITH_TIMEOUT(toWrite.count(), 2, Wait);
+    QTRY_VERIFY_WITH_TIMEOUT(toWrite.count() == 2 || !finished(actions, u"commit"_s).isEmpty(), Wait);
+    QVERIFY2(toWrite.count() == 2, qPrintable(u"no question asked: "_s + git.lastPullRequestQuestionError()));
     git.pullRequestWritten(false, u"model niedostępny"_s);
     QTRY_VERIFY_WITH_TIMEOUT(!finished(actions, u"commit"_s).isEmpty(), Wait);
     QVERIFY(finished(actions, u"commit"_s).at(1).toBool());

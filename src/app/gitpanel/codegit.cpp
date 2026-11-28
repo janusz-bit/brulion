@@ -781,6 +781,7 @@ void CodeGit::failPullRequestQuestion(const QString &why)
 
 void CodeGit::answerPullRequestQuestion(const QString &system, const QString &prompt, const QString &error)
 {
+    m_prQuestionError = error;
     if (!m_prToWrite) {
         Q_EMIT pullRequestQuestionReady(system, prompt, error);
         return;
