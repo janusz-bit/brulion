@@ -16,7 +16,9 @@ bool isWordCharacter(char32_t c)
 
 namespace {
 
-constexpr int Slots = 20; // \0–\9, a start and an end each
+constexpr int Slots = 22; // \0–\9, a start and an end each; \zs and \ze
+constexpr int ZsSlot = 20;
+constexpr int ZeSlot = 21;
 using Saves = std::array<int, Slots>;
 
 /// The character at `i` of `s` (a surrogate pair as one) and how many code units it takes.
@@ -65,7 +67,21 @@ bool isClassEscape(QChar e)
 // --- the syntax tree ----------------------------------------------------------------------------
 
 struct Node {
-    enum Kind { Char, Any, Class, LineStart, LineEnd, WordStart, WordEnd, Group, Concat, Alt, Repeat } kind;
+    enum Kind {
+        Char,
+        Any,
+        Class,
+        LineStart,
+        LineEnd,
+        WordStart,
+        WordEnd,
+        Group,
+        Concat,
+        Alt,
+        Repeat,
+        MatchStart,
+        MatchEnd
+    } kind;
     char32_t ch = 0;
     int index = -1;        ///< Class: the set; Group: the group's number (-1 keeps nothing)
     int min = 0, max = -1; ///< Repeat (-1: no end)
@@ -90,7 +106,8 @@ constexpr Pattern::Op kLeafOps[] = {Pattern::Op::Char,      Pattern::Op::Any,   
 
 bool isAssertion(Node::Kind k)
 {
-    return k == Node::LineStart || k == Node::LineEnd || k == Node::WordStart || k == Node::WordEnd;
+    return k == Node::LineStart || k == Node::LineEnd || k == Node::WordStart || k == Node::WordEnd
+           || k == Node::MatchStart || k == Node::MatchEnd;
 }
 
 /// A repeat's bounds (-1 none above) and whether it takes the most.
@@ -297,8 +314,21 @@ private:
         case u'%': return nonCapturing();
         case u'<': return leaf(Node::WordStart);
         case u'>': return leaf(Node::WordEnd);
+        case u'z': return matchEdge();
         default: return nullptr;
         }
+    }
+
+    /// \zs \ze: where the match starts and ends (the rest of the pattern must match all the same).
+    NodePtr matchEdge()
+    {
+        const QChar c = atEnd() ? QChar() : m_text.at(m_at);
+        if (c == u's' || c == u'e') {
+            ++m_at;
+            return leaf(c == u's' ? Node::MatchStart : Node::MatchEnd);
+        }
+        fail(u"not supported: \\z%1"_s.arg(atEnd() ? QString() : QString(c)));
+        return nullptr;
     }
 
     NodePtr nonCapturing()
@@ -445,6 +475,8 @@ private:
                 emit(*c);
             break;
         case Node::Alt: emitAlt(n); break;
+        case Node::MatchStart:
+        case Node::MatchEnd: add({Pattern::Op::Save, 0, n.kind == Node::MatchStart ? ZsSlot : ZeSlot}); break;
         default: emitRepeat(n); break;
         }
     }
@@ -705,7 +737,7 @@ std::optional<Pattern::Match> Pattern::run(const QString &line, int from) const
 }
 
 void Pattern::stepThreads(Machine &m, const QList<Thread> &current, QList<Thread> &next, std::optional<char32_t> c,
-                          int after, std::optional<std::array<int, 20>> &matched) const
+                          int after, std::optional<std::array<int, 22>> &matched) const
 {
     for (const Thread &t : current) {
         const Instruction &i = m_program[t.pc];
@@ -718,13 +750,15 @@ void Pattern::stepThreads(Machine &m, const QList<Thread> &current, QList<Thread
     }
 }
 
-Pattern::Match Pattern::matchOf(const std::array<int, 20> &saves)
+Pattern::Match Pattern::matchOf(const std::array<int, 22> &saves)
 {
     Match out;
-    out.start = saves[0];
-    out.end = saves[1];
     for (int g = 0; g < 10; ++g)
         out.groups[g] = {saves[2 * g], saves[2 * g + 1]};
+    // \zs and \ze move the match's ends (\0, &), not the groups'.
+    out.start = saves[ZsSlot] >= 0 ? saves[ZsSlot] : saves[0];
+    out.end = saves[ZeSlot] >= 0 ? std::max(saves[ZeSlot], out.start) : saves[1];
+    out.groups[0] = {out.start, out.end};
     return out;
 }
 

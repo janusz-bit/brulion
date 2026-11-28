@@ -623,6 +623,13 @@ void TestVim::keys_data()
     QTest::newRow(":s \\l before \\U") << u"|ab"_s << u":s/ab/\\l\\UAB/<CR>"_s << u"|aB"_s;
     QTest::newRow(":s ~") << u"|a b"_s << u":s/a/x/<CR>:s/b/~y/<CR>"_s << u"|x xy"_s;
     QTest::newRow(":s \\~") << u"|a"_s << u":s/a/\\~/<CR>"_s << u"|~"_s;
+    QTest::newRow("/ \\zs") << u"|foobar xbar"_s << u"/foo\\zsbar<CR>"_s << u"foo|bar xbar"_s;
+    QTest::newRow("/ \\ze n") << u"|ab ab ab"_s << u"/a\\zeb<CR>n"_s << u"ab ab |ab"_s;
+    QTest::newRow(":s \\zs") << u"|foobar"_s << u":s/foo\\zsbar/X/<CR>"_s << u"|fooX"_s;
+    QTest::newRow(":s \\ze") << u"|foobar foo"_s << u":s/foo\\zebar/X/<CR>"_s << u"|Xbar foo"_s;
+    QTest::newRow(":s \\zs \\ze g") << u"|1  2 3"_s << u":s/\\d\\zs\\s\\+\\ze\\d/-/g<CR>"_s << u"|1-2-3"_s;
+    QTest::newRow(":s \\zs &") << u"|ab"_s << u":s/a\\zsb/[&]/<CR>"_s << u"|a[b]"_s;
+    QTest::newRow(":s \\zs in a group") << u"|xaby"_s << u":s/\\(a\\zsb\\)/<\\1>/<CR>"_s << u"|xa<ab>y"_s;
     QTest::newRow(":s invalid") << u"|a(b"_s << u":s/a\\(b/X/<CR>"_s << u"|a(b"_s;
     QTest::newRow(":s \\t") << u"|a,b"_s << u":s/,/\\t/<CR>"_s << u"|a\tb"_s;
     QTest::newRow(":s a trailing \\ in the new text") << u"|a"_s << u":s/a/b\\<CR>"_s << u"|b\\"_s;

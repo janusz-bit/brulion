@@ -11,6 +11,7 @@
 //   \t \e \r \n  \. \* \[ \] \~ \/ \\ \^ \$   escaped characters
 //   \c \C                        ignore case / match case (else smart case: a capital letter in the
 //                                pattern — not one after a backslash — matches case)
+//   \zs \ze                      where the match starts / ends (what is around them must match)
 //
 // The pattern is compiled into instructions run by a Pike VM: every thread advances together over
 // the line, one step per character, so the time is linear in the line's length times the pattern's
@@ -18,7 +19,7 @@
 // backtracking engine's (\(a*\)*b) can. The leftmost match wins, among its threads the first by
 // Vim's priority (greedy before lazy, the first alternative first), as Vim's own engine chooses.
 // A pattern is at most 1000 characters and 4096 instructions; what Vim has beyond this list
-// (\v \V \zs \%[ \@= …) is refused with the reason, never matched as text.
+// (\v \V \%[ \@= …) is refused with the reason, never matched as text.
 #pragma once
 
 #include <QList>
@@ -102,11 +103,11 @@ private:
     bool takes(const Instruction &i, char32_t c) const;
     bool inSet(const Set &set, char32_t c) const;
     bool sameChar(char32_t a, char32_t b) const;
-    static Match matchOf(const std::array<int, 20> &saves);
+    static Match matchOf(const std::array<int, 22> &saves);
     /// One character's step of the VM: the threads of `current` that take `c` (none: the line's end)
     /// into `next`, the first to reach the match into `matched`.
     void stepThreads(detail::Machine &m, const QList<detail::Thread> &current, QList<detail::Thread> &next,
-                     std::optional<char32_t> c, int after, std::optional<std::array<int, 20>> &matched) const;
+                     std::optional<char32_t> c, int after, std::optional<std::array<int, 22>> &matched) const;
 
     QList<Instruction> m_program;
     QList<Set> m_sets;

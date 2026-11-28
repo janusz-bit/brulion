@@ -60,6 +60,9 @@ private Q_SLOTS:
         QTest::newRow("alternation first wins") << u"a\\|ab"_s << u"ab"_s << 0 << 0 << 1;
         QTest::newRow("group repeated") << u"\\(ab\\)\\+"_s << u"xababa"_s << 0 << 1 << 5;
         QTest::newRow("non-capturing group") << u"\\%(ab\\)\\{2}"_s << u"abab"_s << 0 << 0 << 4;
+        QTest::newRow("\\zs") << u"foo\\zsbar"_s << u"foobar"_s << 0 << 3 << 6;
+        QTest::newRow("\\ze") << u"foo\\zebar"_s << u"xfoobar"_s << 0 << 1 << 4;
+        QTest::newRow("\\zs in a repeat: the last") << u"\\(a\\zs\\)\\+b"_s << u"aaab"_s << 0 << 3 << 4;
         QTest::newRow("escaped dot") << u"a\\.b"_s << u"axb a.b"_s << 0 << 4 << 7;
         QTest::newRow("escaped star") << u"a\\*"_s << u"aa*"_s << 0 << 1 << 3;
         QTest::newRow("escaped bracket") << u"\\[x\\]"_s << u"a[x]"_s << 0 << 1 << 4;
@@ -203,6 +206,8 @@ private Q_SLOTS:
         QTest::newRow("unclosed count") << u"a\\{3"_s << u"\\{ without }"_s;
         QTest::newRow("too many groups") << QString(u"\\(a\\)"_s).repeated(10) << u"more than 9 groups"_s;
         QTest::newRow("nothing to repeat") << u"\\+a"_s << u"nothing to repeat"_s;
+        QTest::newRow("\\z of another letter") << u"a\\zxb"_s << u"not supported: \\zx"_s;
+        QTest::newRow("\\zs repeated") << u"a\\zs*"_s << u"nothing to repeat"_s;
         QTest::newRow("unknown escape") << u"\\%[ab]"_s << u"not supported: \\%["_s;
         QTest::newRow("very magic") << u"\\vab+"_s << u"not supported: \\v"_s;
         QTest::newRow("too long") << QString(u"a"_s).repeated(1001) << u"longer than 1000"_s;
