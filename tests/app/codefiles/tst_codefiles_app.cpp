@@ -103,6 +103,13 @@ private Q_SLOTS:
         QVERIFY(!cache->index(folder));
         QTRY_VERIFY(cache->index(folder) && cache->index(folder)->contains(u"src/main.cpp"));
         QTRY_COMPARE(cache->watchedCount(folder), 3); // (the folder, docs, src)
+        // Nothing changed: nothing built again (a poll or a watcher that rebuilt every time would).
+        QTRY_VERIFY(!cache->building(folder));
+        {
+            QSignalSpy quiet(cache, &FileIndexCache::updated);
+            QTest::qWait(FileIndexCache::PollMs * 3);
+            QCOMPARE(quiet.count(), 0);
+        }
         QVERIFY(writeFile(dir.filePath(u"src/żółw.cpp"_s), "\n"));
         QTRY_VERIFY_WITH_TIMEOUT(cache->index(folder)->contains(u"src/żółw.cpp"), 10000);
         QVERIFY(QDir(dir.filePath(u"docs"_s)).removeRecursively());
