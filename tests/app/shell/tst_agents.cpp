@@ -4135,9 +4135,12 @@ private Q_SLOTS:
         // A file written there; the turn's changes and the file's diff from there.
         QCOMPARE(chats->send(path, u"zapisz"_s), path);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(path)->running(), 30000);
-        QFile written(repo + u"/Od agenta.md"_s);
-        QVERIFY(written.open(QIODevice::ReadOnly));
-        QCOMPARE(written.readAll(), QByteArray("- od agenta\n"));
+        {
+            // (Closed again: on Windows a file open here could not be deleted by the revert below.)
+            QFile written(repo + u"/Od agenta.md"_s);
+            QVERIFY(written.open(QIODevice::ReadOnly));
+            QCOMPARE(written.readAll(), QByteArray("- od agenta\n"));
+        }
         QTRY_COMPARE_WITH_TIMEOUT(chats->checkpoints(path).size(), 2, 20000);
         shell::RemoteProjects *remote = projects->remote();
         QSignalSpy ready(remote, &shell::RemoteProjects::changesReady);
@@ -4168,7 +4171,7 @@ private Q_SLOTS:
         QCOMPARE(git.last().at(0).toInt(), asked);
         QCOMPARE(git.last().at(1).toString(), u"revert"_s);
         QVERIFY2(git.last().at(2).toBool(), qPrintable(git.last().at(3).toString()));
-        QVERIFY(!QFile::exists(repo + u"/Od agenta.md"_s));
+        QVERIFY2(!QFile::exists(repo + u"/Od agenta.md"_s), qPrintable(git.last().at(3).toString()));
         QCOMPARE(chats->send(path, u"zapisz"_s), path);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(path)->running(), 30000);
         QVERIFY(QFile::exists(repo + u"/Od agenta.md"_s));

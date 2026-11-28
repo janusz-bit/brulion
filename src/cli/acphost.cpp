@@ -3380,6 +3380,9 @@ void AcpHost::gitRevert(const QString &top, const acp::RemoteGitRequest &request
         }
         acp::RemoteGitResult r;
         r.message = u"Put back %1 files, deleted %2"_s.arg(report.restored.size()).arg(report.removed.size());
+        // (Left as they are — a file another program holds open on Windows, an ignored one …: named.)
+        if (!report.kept.isEmpty())
+            r.message += u"; left as they are: %1"_s.arg(report.kept.mid(0, 20).join(u", "_s));
         r.restored = report.restored.mid(0, acp::MaxRemoteChanges);
         r.removed = report.removed.mid(0, acp::MaxRemoteChanges);
         r.kept = report.kept.mid(0, acp::MaxRemoteChanges);
