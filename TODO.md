@@ -277,7 +277,9 @@ done in the repository simply disappears from the list.
   other side and on a real phone (Android's background check, which also arms the events' alarms);
   invitations beyond answering them for the whole event (one occurrence's answer, inviting people
   from Brulion, servers without RFC 6638 scheduling — the reply is then never sent — and an
-  account whose principal names no e-mail address, as Radicale's) and free/busy; Google's own CalDAV (it needs an OAuth sign-in — its secret iCal
+  account whose principal names no e-mail address, as Radicale's) and free/busy beyond the client
+  (`CalDavClient::freeBusy` asks a calendar's busy periods; nothing shows them yet, nor asks an
+  invitee's through the schedule outbox); Google's own CalDAV (it needs an OAuth sign-in — its secret iCal
   address works as a subscription).
 * **Reminder chips in Markdown source mode and table cells** — in an edited block a ⏰ is a chip
   with its words, its menu and the caret over it as one unit (docs/UI.md); the source mode's

@@ -577,6 +577,19 @@ void CalDavClient::changes(const QUrl &calendar, const QString &syncToken, std::
     (*ask)(syncToken);
 }
 
+void CalDavClient::freeBusy(const QUrl &calendar, const QDateTime &from, const QDateTime &to,
+                            std::function<void(const QList<BusyPeriod> &, const sync::WebDavError &)> done)
+{
+    Private::send(d, "REPORT", calendar, freeBusyQueryBody(from, to), {{"Depth", "1"}},
+                  [calendar, done](const sync::HttpResponse &r) {
+                      if (r.status != 200) {
+                          done({}, errorFor(r, u"REPORT free-busy-query"_s, calendar));
+                          return;
+                      }
+                      done(parseFreeBusy(r.body), {});
+                  });
+}
+
 void CalDavClient::fetch(const QUrl &calendar, const QStringList &paths,
                          std::function<void(const QList<RemoteResource> &, const sync::WebDavError &)> done)
 {

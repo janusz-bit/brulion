@@ -108,6 +108,7 @@ private Q_SLOTS:
     void multigetFallback();
     void conditionalWrites();
     void malformedAnswers();
+    void freeBusy();
     void credentialsStayOnTheSite_data();
     void credentialsStayOnTheSite();
 };
@@ -300,6 +301,52 @@ void TestCalDavClient::multigetFallback()
     const QList<RemoteResource> data = fetch(client, url, {all.changed.at(0).path, all.changed.at(1).path, gone});
     QCOMPARE(paths(data), (QStringList{u"a.ics"_s, u"b.ics"_s}));
     QCOMPARE(server.count("GET"), 3);
+}
+
+// RFC 4791 free-busy-query: a REPORT of Depth 1 with the time range in UTC, the VFREEBUSY's
+// periods back; a server that gives none (403 without read-free-busy, 501): an error, no periods.
+void TestCalDavClient::freeBusy()
+{
+    FakeCalDav server;
+    server.addCalendar(u"praca"_s, calendarNamed(u"Praca"_s, {}));
+    int status = 200;
+    server.hook = [&status](const brulion::sync::HttpRequest &request, const QString &) -> std::optional<brulion::sync::HttpResponse> {
+        if (request.method != "REPORT" || !request.body.contains("free-busy-query"))
+            return std::nullopt;
+        brulion::sync::HttpResponse r;
+        r.status = status;
+        if (status == 200)
+            r.body = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VFREEBUSY\r\n"
+                     "FREEBUSY;FBTYPE=BUSY:20261130T080000Z/PT1H,20261130T120000Z/20261130T130000Z\r\n"
+                     "END:VFREEBUSY\r\nEND:VCALENDAR\r\n";
+        return r;
+    };
+    CalDavClient client(&server, QUrl(server.calendarUrl(u"praca"_s)), u"jan"_s, server.options().password);
+    const QUrl url(server.calendarUrl(u"praca"_s));
+    const QDateTime from(QDate(2026, 11, 30), QTime(0, 0), QTimeZone::UTC);
+    using Answer = std::pair<QList<BusyPeriod>, brulion::sync::WebDavError>;
+    const auto ask = [&] {
+        std::optional<Answer> result;
+        client.freeBusy(url, from, from.addDays(1),
+                        [&result](const QList<BusyPeriod> &p, const brulion::sync::WebDavError &e) { result = Answer{p, e}; });
+        for (int i = 0; i < 1000 && !result; ++i)
+            QTest::qWait(5);
+        return result.value_or(Answer{});
+    };
+    Answer a = ask();
+    QVERIFY(!a.second.isError());
+    QCOMPARE(a.first.size(), 2);
+    QCOMPARE(a.first.at(1).start, QDateTime(QDate(2026, 11, 30), QTime(12, 0), QTimeZone::UTC));
+    const FakeCalDav::LoggedRequest &sent = server.requests.last();
+    QCOMPARE(sent.method, QByteArray("REPORT"));
+    QCOMPARE(sent.depth, QByteArray("1"));
+    QVERIFY(sent.body.contains("start=\"20261130T000000Z\" end=\"20261201T000000Z\""));
+    for (int refused : {403, 501}) {
+        status = refused;
+        a = ask();
+        QVERIFY(a.second.isError());
+        QVERIFY(a.first.isEmpty());
+    }
 }
 
 void TestCalDavClient::conditionalWrites()

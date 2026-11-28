@@ -9,6 +9,7 @@
 // Part of the caldav module — see caldav/caldav.h.
 #pragma once
 
+#include "caldav/freebusy.h"
 #include "sync/errors.h"
 #include "sync/http.h"
 
@@ -117,6 +118,10 @@ public:
     /// member (If-None-Match: *). 412: changed meanwhile (Precondition).
     void put(const QString &path, const QByteArray &data, const QString &ifMatch,
              std::function<void(const WriteResult &)> done);
+    /// The busy periods of `calendar` in [`from`, `to`) as the server tells them (RFC 4791 §7.10
+    /// free-busy-query: needs the read-free-busy privilege; 403/501 when the server gives none).
+    void freeBusy(const QUrl &calendar, const QDateTime &from, const QDateTime &to,
+                  std::function<void(const QList<BusyPeriod> &, const sync::WebDavError &)> done);
     /// DELETE `path` if it still has `ifMatch` ("" = whatever it is). A member already gone is fine.
     void remove(const QString &path, const QString &ifMatch, std::function<void(const sync::WebDavError &)> done);
 
