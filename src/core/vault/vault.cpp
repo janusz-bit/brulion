@@ -1575,7 +1575,7 @@ DetachedRead Vault::readDetached(const VaultPath &path, const QString &absoluteP
     // (The checks of each path and of the text, here on the reader's thread: adoptRead() on the
     // vault's takes them — 10 000 of them while a notebook loads.)
     out.path = paths::normalize(path);
-    out.tracked = !out.path.isEmpty() && vaultutil::isTracked(out.path);
+    out.tracked = vaultutil::isTracked(out.path); // (false for an empty path)
     const QFileInfo info(absolutePath);
     if (info.isFile())
         out.statBefore = statOf(info, path);
