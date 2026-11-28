@@ -309,16 +309,22 @@ private:
             fail(u"nothing to repeat"_s);
             return nullptr;
         }
+        if (QStringView(u"@&").contains(e)) { // (a lookaround; a branch of two that both match)
+            fail(u"not supported: \\%1"_s.arg(e));
+            return nullptr;
+        }
+        return structureAtom(e);
+    }
+
+    /// \( \%( \< \> \zs \ze; nullptr for the rest.
+    NodePtr structureAtom(QChar e)
+    {
         switch (e.unicode()) {
         case u'(': return group(true);
         case u'%': return nonCapturing();
         case u'<': return leaf(Node::WordStart);
         case u'>': return leaf(Node::WordEnd);
         case u'z': return matchEdge();
-        case u'@': // (lookaround)
-        case u'&': // (a branch of two that both match)
-            fail(u"not supported: \\%1"_s.arg(e));
-            return nullptr;
         default: return nullptr;
         }
     }
@@ -474,15 +480,18 @@ private:
         }
         switch (n.kind) {
         case Node::Group: emitGroup(n); break;
-        case Node::Concat:
-            for (const NodePtr &c : n.children)
-                emit(*c);
-            break;
+        case Node::Concat: emitConcat(n); break;
         case Node::Alt: emitAlt(n); break;
-        case Node::MatchStart:
-        case Node::MatchEnd: add({Pattern::Op::Save, 0, n.kind == Node::MatchStart ? ZsSlot : ZeSlot}); break;
+        case Node::MatchStart: add({Pattern::Op::Save, 0, ZsSlot}); break;
+        case Node::MatchEnd: add({Pattern::Op::Save, 0, ZeSlot}); break;
         default: emitRepeat(n); break;
         }
+    }
+
+    void emitConcat(const Node &n)
+    {
+        for (const NodePtr &c : n.children)
+            emit(*c);
     }
 
     void emitGroup(const Node &n)
@@ -592,26 +601,40 @@ QString magicCharacter(QChar c, bool escaped, Magic mode)
     return wantSpecial == (mode == Magic::Very) ? u"\\"_s + c : QString(c);
 }
 
+/// \v \m \M \V: the mode `e` after a backslash switches to (into `mode`); false: none of them.
+bool modeSwitch(QChar e, Magic &mode)
+{
+    static const QHash<QChar, Magic> switches{
+            {u'v', Magic::Very}, {u'm', Magic::Magic}, {u'M', Magic::No}, {u'V', Magic::VeryNo}};
+    const auto it = switches.constFind(e);
+    if (it == switches.cend())
+        return false;
+    mode = *it;
+    return true;
+}
+
+/// `c` appended as magic writes it; true when it starts a [ ] class.
+bool appendMagic(QString &out, QChar c, bool escaped, Magic mode)
+{
+    // (very magic's %( is magic's \%( — the parenthesis plain after it)
+    const bool percentGroup = mode == Magic::Very && !escaped && c == u'(' && out.endsWith(u"\\%"_s);
+    const QString magic = percentGroup ? QString(c) : magicCharacter(c, escaped, mode);
+    out += magic;
+    return magic == u"["_s;
+}
+
 /// `pattern` in the magic syntax vim::Pattern reads: \v \m \M \V switch how much is special from
 /// there on (Vim's), [ ] classes stay as they are.
 QString magicOf(const QString &pattern)
 {
-    static const QHash<QChar, Magic> switches{
-            {u'v', Magic::Very}, {u'm', Magic::Magic}, {u'M', Magic::No}, {u'V', Magic::VeryNo}};
     QString out;
     Magic mode = Magic::Magic;
     for (qsizetype i = 0; i < pattern.size(); ++i) {
         const bool escaped = pattern[i] == u'\\' && i + 1 < pattern.size();
         const QChar c = escaped ? pattern[++i] : pattern[i];
-        if (escaped && switches.contains(c)) {
-            mode = switches.value(c);
+        if (escaped && modeSwitch(c, mode))
             continue;
-        }
-        // (very magic's %( is magic's \%( — the parenthesis plain after it)
-        const bool percentGroup = mode == Magic::Very && !escaped && c == u'(' && out.endsWith(u"\\%"_s);
-        const QString magic = percentGroup ? QString(c) : magicCharacter(c, escaped, mode);
-        out += magic;
-        if (magic == u"["_s)
+        if (appendMagic(out, c, escaped, mode))
             i = copyClass(pattern, i + 1, out) - 1;
     }
     return out;
