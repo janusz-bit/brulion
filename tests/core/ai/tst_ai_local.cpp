@@ -1,8 +1,9 @@
 // The model on the device (src/core/ai/local.h): the models the app knows, a request written as
 // the model's prompt — compared with what the model's own chat template gives (tests/data/ai/
-// lfm3-prompts.json, written by lfm3_goldens.py from llama.cpp) —, its answer read back (text,
-// thoughts, tool calls), a request cut to fit a small context, and a request answered through a
-// runner (ai/localrunner.h: a fake one here; the real one in tst_ai_llama).
+// lfm3-prompts.json, written by lfm3_goldens.py from llama.cpp) —, its tool calls as a grammar and
+// that grammar bound to a vocabulary, its answer read back (text, thoughts, tool calls), a request
+// cut to fit a small context, and a request answered through a runner (ai/localrunner.h: a fake one
+// here; the real one in tst_ai_llama).
 
 #include "ai/local.h"
 #include "ai/localrunner.h"
@@ -27,6 +28,9 @@ using ai::local::Piece;
 namespace {
 
 const QString kFormat = u"lfm3"_s;
+
+/// A vocabulary's tags: their texts and tokens.
+using TagTokens = QHash<QString, int>;
 
 Piece tag(const QString &token)
 {
@@ -1527,6 +1531,76 @@ private Q_SLOTS:
         QCOMPARE(ai::local::prompt(kFormat, request).grammar, ai::local::toolGrammar(kFormat, request.tools));
         QVERIFY(ai::local::toolGrammar(u"chatml"_s, {}).isEmpty());
         QVERIFY(ai::local::toolGrammar(u"gemma4"_s, {kSearch}).isEmpty());
+    }
+
+    void aGrammarIsBoundToAVocabulary_data()
+    {
+        QTest::addColumn<QString>("format");
+        QTest::addColumn<TagTokens>("tokens");
+        QTest::addColumn<QStringList>("rulesWith");
+        QTest::addColumn<QList<int>>("triggerTokens");
+        QTest::addColumn<QStringList>("triggerPatterns");
+        QTest::newRow("LFM3: every tag its token")
+                << kFormat
+                << TagTokens{{u"<tool_call>"_s, 10}, {u"<function="_s, 11}, {u"</function>"_s, 12},
+                                       {u"</tool_call>"_s, 13}, {u"<parameter="_s, 14}, {u"</parameter>"_s, 15}}
+                << QStringList{uR"(call ::= <[10]> "\n"? <[11]> ( t0 ) <[12]> "\n"? <[13]>)"_s,
+                               uR"(t0-param ::= <[14]> ( )"_s, uR"( ) <[15]> "\n"?)"_s}
+                << QList<int>{10} << QStringList();
+        QTest::newRow("Hermes: tags of the vocabulary (Qwen)")
+                << u"chatml+think"_s << TagTokens{{u"<tool_call>"_s, 151657}, {u"</tool_call>"_s, 151658}}
+                << QStringList{u"call ::= <[151657]> ws \"{\""_s, u"ws <[151658]>"_s} << QList<int>{151657}
+                << QStringList();
+        QTest::newRow("Hermes: tags in letters (Llama 3)")
+                << u"llama3"_s << TagTokens{{u"<|eot_id|>"_s, 128009}}
+                << QStringList{u"call ::= \"<tool_call>\" ws \"{\""_s, u"ws \"</tool_call>\""_s} << QList<int>()
+                << QStringList{uR"([\s\S]*?(<tool_call>)[\s\S]*)"_s};
+    }
+    void aGrammarIsBoundToAVocabulary()
+    {
+        // The grammar as llama.cpp takes it for one vocabulary — the runner on the device and the
+        // bench's llama-server alike: a tag its token where the vocabulary has it, else (a loose
+        // tag) its letters; a call begins at the trigger's token, or where its letters are written.
+        QFETCH(QString, format);
+        QFETCH(TagTokens, tokens);
+        QFETCH(QStringList, rulesWith);
+        QFETCH(QList<int>, triggerTokens);
+        QFETCH(QStringList, triggerPatterns);
+        const ai::local::Grammar grammar = ai::local::toolGrammar(format, {kSearch});
+        QString missing;
+        const std::optional<ai::local::BoundGrammar> bound = ai::local::bindGrammar(grammar, tokens, &missing);
+        QVERIFY2(bound, qPrintable(missing));
+        QVERIFY2(!bound->rules.contains(u"<[@"_s), qPrintable(bound->rules));
+        for (const QString &part : rulesWith)
+            QVERIFY2(bound->rules.contains(part), qPrintable(part + u" not in:\n"_s + bound->rules));
+        QCOMPARE(bound->triggerTokens, triggerTokens);
+        QCOMPARE(bound->triggerPatterns, triggerPatterns);
+    }
+
+    void aGrammarTheVocabularyCannotTake()
+    {
+        // A tag of the format that is no token of the vocabulary (not a loose one): a file not of
+        // the model chosen — no grammar, and the tag named.
+        const TagTokens tokens{{u"<tool_call>"_s, 10}, {u"<function="_s, 11}, {u"</function>"_s, 12},
+                               {u"</tool_call>"_s, 13}, {u"</parameter>"_s, 15}};
+        QString missing;
+        QVERIFY(!ai::local::bindGrammar(ai::local::toolGrammar(kFormat, {kSearch}), tokens, &missing));
+        QCOMPARE(missing, u"<parameter="_s);
+        // A loose tag's letters as a pattern: what a regular expression reads in them escaped.
+        ai::local::Grammar odd;
+        odd.rules = u"root ::= <[@0]> \"x\" <[@1]>\n"_s;
+        Piece open{u"[CALL|a.b]"_s, true, {}};
+        open.loose = true;
+        odd.tags = {open, Piece{u"<|end|>"_s, true, {}}};
+        odd.triggers = {0};
+        const std::optional<ai::local::BoundGrammar> bound = ai::local::bindGrammar(odd, {{u"<|end|>"_s, 7}});
+        QVERIFY(bound);
+        QCOMPARE(bound->rules, u"root ::= \"[CALL|a.b]\" \"x\" <[7]>\n"_s);
+        QCOMPARE(bound->triggerPatterns, QStringList{uR"([\s\S]*?(\[CALL\|a\.b\])[\s\S]*)"_s});
+        QVERIFY(bound->triggerTokens.isEmpty());
+        // No grammar: nothing to bind.
+        const std::optional<ai::local::BoundGrammar> none = ai::local::bindGrammar(ai::local::Grammar(), {});
+        QVERIFY(none && none->rules.isEmpty() && none->triggerTokens.isEmpty() && none->triggerPatterns.isEmpty());
     }
 
     void lfm3PromptsStayAsTheyWere()

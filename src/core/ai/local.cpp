@@ -819,6 +819,45 @@ Grammar toolGrammar(const QString &format, const QList<Tool> &tools)
     return Grammar();
 }
 
+namespace {
+
+/// `text` as a regular expression matching it (the letters that mean something there escaped).
+QString regexLiteral(const QString &text)
+{
+    QString out;
+    for (const QChar c : text) {
+        if (QStringView(u".^$|()*+?[]{}\\").contains(c))
+            out += u'\\';
+        out += c;
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<BoundGrammar> bindGrammar(const Grammar &grammar, const QHash<QString, int> &tokens, QString *missing)
+{
+    BoundGrammar bound;
+    bound.rules = grammar.rules;
+    for (qsizetype i = 0; i < grammar.tags.size(); ++i) {
+        const Piece &tag = grammar.tags.at(i);
+        const int token = tokens.value(tag.text, -1);
+        if (token < 0 && !tag.loose) {
+            if (missing)
+                *missing = tag.text;
+            return std::nullopt;
+        }
+        bound.rules.replace(u"<[@%1]>"_s.arg(i), token >= 0 ? u"<[%1]>"_s.arg(token) : gbnfLiteral(tag.text));
+        if (!grammar.triggers.contains(int(i)))
+            continue;
+        if (token >= 0)
+            bound.triggerTokens.append(token);
+        else
+            bound.triggerPatterns.append(u"[\\s\\S]*?("_s + regexLiteral(tag.text) + u")[\\s\\S]*"_s);
+    }
+    return bound;
+}
+
 Reply reply(const QString &format, const QList<Piece> &generated, const Request &request, bool complete)
 {
     if (format == kLfm3)

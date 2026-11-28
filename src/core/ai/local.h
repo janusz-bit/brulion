@@ -21,6 +21,7 @@
 #include "ai/ai.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -225,6 +226,21 @@ QString formatName(const QString &format);
 /// them, a value of its type where that is simple —, in the format's own way of writing a call
 /// (LFM3's tags and parameters, the Hermes convention's `<tool_call>{"name": …, "arguments": …}`).
 Grammar toolGrammar(const QString &format, const QList<Tool> &tools);
+
+/// A grammar as llama.cpp takes it for one vocabulary (the runner on the device, the bench's
+/// llama-server): its tags as their tokens (`<[id]>`) or — a loose tag the vocabulary has no token
+/// for — as their letters, its triggers as those tokens or as patterns of the letters
+/// (`[\s\S]*?(<tool_call>)[\s\S]*`, llama.cpp's own form of a trigger word).
+struct BoundGrammar {
+    QString rules;
+    QList<int> triggerTokens;
+    QStringList triggerPatterns;
+};
+/// `grammar` for a vocabulary whose tags are `tokens` (a tag's text → its token); nullopt when a
+/// tag that is not loose is none of them (`missing`: that tag) — the file is not of the format's
+/// model. An empty grammar binds to empty rules.
+std::optional<BoundGrammar> bindGrammar(const Grammar &grammar, const QHash<QString, int> &tokens,
+                                        QString *missing = nullptr);
 
 /// Does the model think before answering this request? Unless its effort is "low".
 bool thinks(const Request &request);

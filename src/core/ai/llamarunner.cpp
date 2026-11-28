@@ -1,7 +1,7 @@
 #include "ai/llamarunner.h"
 
 #include "ai/cpus.h"
-#include "ai/local_p.h"
+#include "ai/local.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -532,43 +532,26 @@ llama_token LlamaRunner::tagToken(const QString &text)
 
 llama_sampler *LlamaRunner::makeGrammar(const local::Grammar &grammar) const
 {
-    QString rules = grammar.rules;
-    std::vector<llama_token> triggerTokens;
-    std::vector<std::string> patterns;
     auto *self = const_cast<LlamaRunner *>(this); // (tagToken caches what it found)
-    for (qsizetype i = 0; i < grammar.tags.size(); ++i) {
-        const local::Piece &tag = grammar.tags.at(i);
-        const llama_token token = self->tagToken(tag.text);
-        QString replacement;
-        if (token != LLAMA_TOKEN_NULL)
-            replacement = u"<[%1]>"_s.arg(token);
-        else if (tag.loose)
-            replacement = local::detail::gbnfLiteral(tag.text);
-        else {
-            qCWarning(lcLlama, "the tool calls' grammar is not used: the model has no token %s",
-                      qUtf8Printable(tag.text));
-            return nullptr;
-        }
-        rules.replace(u"<[@%1]>"_s.arg(i), replacement);
-        if (!grammar.triggers.contains(int(i)))
-            continue;
-        if (token != LLAMA_TOKEN_NULL) {
-            triggerTokens.push_back(token);
-        } else {
-            // (Its letters: llama.cpp's own pattern of a trigger word.)
-            QString escaped;
-            for (const QChar c : tag.text) {
-                if (QStringView(u".^$|()*+?[]{}\\").contains(c))
-                    escaped += u'\\';
-                escaped += c;
-            }
-            patterns.push_back(QString(u"[\\s\\S]*?("_s + escaped + u")[\\s\\S]*"_s).toStdString());
-        }
+    QHash<QString, int> tokens;
+    for (const local::Piece &tag : grammar.tags) {
+        if (const llama_token token = self->tagToken(tag.text); token != LLAMA_TOKEN_NULL)
+            tokens.insert(tag.text, token);
     }
+    QString missing;
+    const std::optional<local::BoundGrammar> bound = local::bindGrammar(grammar, tokens, &missing);
+    if (!bound) {
+        qCWarning(lcLlama, "the tool calls' grammar is not used: the model has no token %s", qUtf8Printable(missing));
+        return nullptr;
+    }
+    const std::vector<llama_token> triggerTokens(bound->triggerTokens.cbegin(), bound->triggerTokens.cend());
+    std::vector<std::string> patterns;
+    for (const QString &pattern : bound->triggerPatterns)
+        patterns.push_back(pattern.toStdString());
     std::vector<const char *> patternTexts;
     for (const std::string &pattern : patterns)
         patternTexts.push_back(pattern.c_str());
-    const QByteArray utf8 = rules.toUtf8();
+    const QByteArray utf8 = bound->rules.toUtf8();
     llama_sampler *sampler = llama_sampler_init_grammar_lazy_patterns(
             m_vocab, utf8.constData(), "root", patternTexts.empty() ? nullptr : patternTexts.data(),
             patternTexts.size(), triggerTokens.empty() ? nullptr : triggerTokens.data(), triggerTokens.size());
