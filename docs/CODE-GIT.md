@@ -493,7 +493,8 @@ no "Write with AI" for it); every path is checked on both sides (`isSafeRelative
 
 ## Not done (yet)
 
-* Hunks of untracked (Uncommitted), conflicted or binary files; single lines of a file that has staged changes (their numbers would be the
+* Hunks of conflicted or binary files (an untracked file's one hunk is the whole file: Stage is `git
+  add`, Discard… sends it to the trash); single lines of a file that has staged changes (their numbers would be the
   index's: offered while nothing of it is staged).
 * Editing the message of a merge.
 * Watching the whole working tree for changes git does not see (the panel relies on

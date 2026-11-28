@@ -287,6 +287,19 @@ Item {
     }
     function onHunk(action: string, first: int, last: int): void {
         panel.discardLines = false
+        // (A new file git does not track: its one hunk is the whole file — staged with git add, thrown
+        // away to the trash.)
+        if (panel.uncommitted && panel.selectedStatus === "untracked") {
+            if (action === "stage")
+                repo.stage([panel.selectedPath])
+            else if (action === "discard") {
+                panel.menuPath = panel.selectedPath
+                panel.menuOldPath = ""
+                panel.menuStatus = panel.selectedStatus
+                discardDialog.openFor(panel.selectedPath, false)
+            }
+            return
+        }
         if (action === "stage" && !panel.uncommitted) {
             // (Another source's hunk: into the index where its lines are as the source's base has them;
             // a deleted file's has no lines of its own — git counts it at line 1.)
@@ -1072,9 +1085,11 @@ Item {
                             ignoreWhitespace: panel.hideWhitespace
                             readonly property bool hunks: panel.uncommitted && panel.selectedStatus !== "untracked"
                                                           && panel.selectedStatus !== "conflicted" && !panel.selectedBinary
-                            canStage: (diffView.hunks && panel.selectedUnstaged) || diffView.canRevert
+                            readonly property bool untracked: panel.uncommitted && panel.selectedStatus === "untracked"
+                                                              && !panel.selectedBinary
+                            canStage: (diffView.hunks && panel.selectedUnstaged) || diffView.canRevert || diffView.untracked
                             canUnstage: diffView.hunks && panel.selectedStaged
-                            canDiscard: diffView.hunks && panel.selectedUnstaged
+                            canDiscard: (diffView.hunks && panel.selectedUnstaged) || diffView.untracked
                             // (Lines by their numbers: only while nothing of the file is staged.)
                             canStageLines: diffView.hunks && panel.selectedUnstaged && !panel.selectedStaged
                             canDiscardLines: diffView.hunks && panel.selectedUnstaged && !panel.selectedStaged
