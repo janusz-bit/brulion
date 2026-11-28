@@ -1500,8 +1500,14 @@ ra_paired() { # the host lists one device
   [[ $(ra_cli acp clients --state-file "$OUT/ra-state.json" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["result"]["devices"]))') == 1 ]]
 }
 ra_settings() { adb shell run-as "$PKG" cat ./files/settings/Brulion/Brulion.ini 2>/dev/null | tr -d '\r'; }
-ra_kept() { ra_settings | grep -q -F "$RA_NAME"; } # the paired agent among the app's agents
-ra_app_access() { ra_settings | grep -q -F -e '\"app\":true' -e '"app":true'; } # the agent's row has "app": true
+# (Each reads what it looks at first: `… | grep -q` ends the pipe at the first match, and under
+# pipefail the writer's SIGPIPE fails the check — it did with dumpsys' long output.)
+ra_kept() { [[ $(ra_settings) == *"$RA_NAME"* ]]; } # the paired agent among the app's agents
+ra_app_access() { # the agent's row has "app": true
+  local ini
+  ini=$(ra_settings)
+  [[ $ini == *'\"app\":true'* || $ini == *'"app":true'* ]]
+}
 ra_chat() { # the AI chat's conversations in the phone's notebook (the AI folder's pages)
   adb shell run-as "$PKG" find files -path "'*/AI/*'" -name "'*.md'" -exec cat {} + 2>/dev/null | tr -d '\r'
 }
@@ -1529,6 +1535,11 @@ PY
 # b.d.luau: "Key 'raed' not found in table …", line 5). Single quotes: the JSON's \" and \n reach the agent.
 # shellcheck disable=SC2016 # (the backquotes are the page's code fence, not a command)
 RA_TYPES='aplikacja brulion_app_eval {"code": "local r = b.checkExtension(\"Próba typów\", [=[---\ntags: [extension]\n---\n```luau\nlocal function later() return b.raed(1) end\n```\n]=]) return r.types"}'
+ra_answer_notified() { # the answer's notification (the chat's), its text the agent's answer
+  local dump
+  dump=$(adb shell dumpsys notification --noredact | tr -d '\r')
+  [[ $dump == *'android.text=String (Aplikacja: '* ]]
+}
 ra_prompts() { grep -c '"method":"session/prompt"' "$OUT/ra-agent.log" 2>/dev/null || true; } # the agent heard
 ra_prompt() { # <prompt>: a prompt link to the paired agent, its field filled; Send, until the agent
   # on the host has the prompt (a busy emulator let a tap land while the keyboard came up)
@@ -1560,7 +1571,7 @@ if ((REMOTEAGENT)); then
   link=$(ra_cli acp pair --state-file "$OUT/ra-state.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["link"])')
   info "pairing link: $link"
   adb shell am start -a android.intent.action.VIEW -d "'$link'" >/dev/null
-  check "the pairing dialog is filled in" wait_for 30 ui_has 'Sparuj'
+  check "the pairing dialog is filled in" wait_for 60 ui_has 'Sparuj'
   app_shot ra-1-pair
   ui_tap 'Sparuj' last 4
   check "the host lists the phone" wait_for 30 ra_paired
@@ -1593,12 +1604,21 @@ if ((REMOTEAGENT)); then
   sleep 10
   adb shell dumpsys notification --noredact >"$OUT/ra-notifications.txt"
   adb shell dumpsys activity services "$PKG" >"$OUT/ra-services.txt" 2>&1 || true
+  # (A dump halfway through the agent's 20 s: Android 12+ shows a foreground service's notification
+  # up to 10 s after it starts, and takes it away 3 s after the turn.)
+  check "the agent's notification while it works behind" \
+    grep -q "pkg=$PKG .*Notification(channel=agents" "$OUT/ra-notifications.txt"
   check "the agent answered with the app behind" wait_for 90 ra_answered 3
   ra_chat >"$OUT/ra-conversation.md"
   check "… the app's state from behind" ra_states 2
   # No surface behind the home screen: refused at once, never a call that holds the app (it held
   # it, and the agent's stream, until Brulion was in front again: RemoteControl::windowPicture).
   check "… its screenshot refused: not on screen" ra_refused 1
+  # The answer as the app's notification (a timer's end a second later: AndroidNotifier::showMessage).
+  check "… and its answer is a notification of the app" wait_for 30 ra_answer_notified
+  # (Before the next start clears the log: what Android showed after the answer.)
+  adb shell dumpsys notification --noredact >"$OUT/ra-notifications-after.txt"
+  adb logcat -d -v time >"$OUT/ra-logcat-behind.txt"
   # 5. The screen off while the agent works.
   start_app '--demo --locale pl --route chat'
   check "Brulion is in front again" wait_for 20 running

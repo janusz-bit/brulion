@@ -2521,8 +2521,10 @@ loading QML (so that the tap that started the app reaches the UI); as long as no
   process ([An AI agent on another computer](#an-ai-agent-on-another-computer)): with the app in
   front the list of its tools, its state and a screenshot (written on the host, the phone's
   1080×2400) and Luau's type checker on the phone (`b.checkExtension` through `brulion_app_eval`:
-  "Key 'raed' not found…", line 5); behind the home screen and with the screen off its state, and
-  the screenshot refused at once as not on screen; no call waits for an answer that never comes.
+  "Key 'raed' not found…", line 5); behind the home screen — the agent's notification on the
+  channel `agents` while it works, its answer then the app's notification — and with the screen
+  off its state, and the screenshot refused at once as not on screen; no call waits for an answer
+  that never comes.
   The app's data is cleared first (an earlier run's conversations would count), and a prompt
   counts as sent once the agent on the host has it. Screenshots `ra-*.png`, the conversation
   `ra-conversation.md`, the server's log `ra-serve.log`.
