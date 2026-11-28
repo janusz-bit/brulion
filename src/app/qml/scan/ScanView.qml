@@ -357,6 +357,7 @@ T.Popup {
                             anchors.bottom: parent.bottom
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: qsTr("Page %1").arg(pageItem.index + 1)
+                            textFormat: Text.PlainText
                             font.family: Theme.fontUi
                             font.pixelSize: Theme.textSm
                             color: Theme.fgMuted
@@ -375,6 +376,7 @@ T.Popup {
                 }
                 Text {
                     objectName: "scanHint"
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     Layout.fillHeight: scan.pageCount === 0
                     horizontalAlignment: Text.AlignHCenter
@@ -430,6 +432,7 @@ T.Popup {
                 }
                 Text {
                     objectName: "scanConfirmClose"
+                    textFormat: Text.PlainText
                     visible: view.confirmingClose
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
