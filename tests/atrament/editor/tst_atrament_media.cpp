@@ -25,6 +25,7 @@
 #include <QImageWriter>
 #include <QTest>
 
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -1288,14 +1289,78 @@ void TestAtramentMedia::databaseTableDrawn()
         h.tw.settle();
     }
     QVERIFY2(str(h.window().accessibilityTree().dump()).contains(u"Jajka"_s), qPrintable(str(h.window().accessibilityTree().dump())));
-    // A click on the table: the QML view's.
-    int asked = -1;
-    h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) { v.onDatabaseCell = [&asked](int r, int, int) { asked = r; }; });
-    const at::AccessibilityNode *table = h.node(at::Role::Table, u"Table");
-    QVERIFY2(table, qPrintable(dump));
-    h.tw.simulateClick(table->bounds.center());
-    QCOMPARE(asked, row);
+    // A click on a cell: the table the QML view's, told the cell (its view's row and column), so
+    // the cell's editing starts at once.
+    int chlebRow = -1, chlebColumn = -1;
+    for (int r = 0; r < model->rowCount(); ++r) {
+        const QStringList cells = model->data(model->index(r), ViewResultModel::CellsRole).toStringList();
+        for (int c = 0; c < cells.size(); ++c)
+            if (cells[c].contains(u"Chleb"_s)) {
+                chlebRow = r;
+                chlebColumn = c;
+            }
+    }
+    QVERIFY(chlebRow >= 0);
+    const at::AccessibilityNode *chleb = h.node(at::Role::Cell, u"Chleb");
+    QVERIFY2(chleb, qPrintable(str(h.window().accessibilityTree().dump())));
+    // (Where the last frame drew it: the self-tests' click.)
+    const std::optional<at::Rect> cell = h.view().databaseCellBounds(row, chlebRow, chlebColumn);
+    QVERIFY(cell && cell->contains(chleb->bounds.center()));
+    // (The cell's own box, as screen readers get it.)
+    QCOMPARE(cell->left(), chleb->bounds.left());
+    QCOMPARE(cell->top(), chleb->bounds.top());
+    QCOMPARE(cell->width(), chleb->bounds.width());
+    const std::optional<at::Point> middle = h.view().databaseCellPoint(row, chlebRow, chlebColumn);
+    QVERIFY(middle && chleb->bounds.contains(*middle));
+    QVERIFY(!h.view().databaseCellPoint(row, chlebRow, 99));
+    QVERIFY(!h.view().databaseCellBounds(row, chlebRow, 99));
+    QVERIFY(!h.view().databaseCellBounds(row, chlebRow, -1));
+    QVERIFY(!h.view().databaseCellBounds(row, 99, 0));
+    QVERIFY(!h.view().databaseCellBounds(row, -1, 0));
+    // (Every row and column drawn, none beyond.)
+    const int columnCount = model->columnModel()->rowCount();
+    QVERIFY(h.view().databaseCellBounds(row, 0, 0));
+    QVERIFY(h.view().databaseCellBounds(row, model->rowCount() - 1, columnCount - 1));
+    QVERIFY(!h.view().databaseCellBounds(row, model->rowCount(), 0));
+    QVERIFY(!h.view().databaseCellBounds(row, 0, columnCount));
+    QVERIFY(!h.view().databaseCellBounds(0, 0, 0));
+    QVERIFY(!h.view().databaseCellBounds(-1, 0, 0));
+    QVERIFY(!h.view().databaseCellBounds(h.model()->rowCount(), 0, 0));
+    // (Each column beside the last, as wide.)
+    const std::optional<at::Rect> first = h.view().databaseCellBounds(row, chlebRow, 0);
+    const std::optional<at::Rect> second = h.view().databaseCellBounds(row, chlebRow, 1);
+    QVERIFY(first && second);
+    QCOMPARE(second->left(), first->right());
+    QCOMPARE(second->width(), first->width());
+    QCOMPARE(second->top(), first->top());
+    QCOMPARE(second->height(), first->height());
+    std::array<int, 3> asked{-1, -2, -2};
+    h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
+        v.onDatabaseCell = [&asked](int r, int vr, int c) { asked = {r, vr, c}; };
+    });
+    h.tw.simulateClick(chleb->bounds.center());
+    QCOMPARE(asked, (std::array<int, 3>{row, chlebRow, chlebColumn}));
     QVERIFY(!h.view().drawsRow(std::size_t(row)));
+    // A click on its header: the table the QML view's, no cell told.
+    Harness header(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
+                   [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); }, {800, 700},
+                   AllKinds | PageView::Databases);
+    header.window().setAccessibilityEnabled(true);
+    for (int i = 0; i < 300 && !header.view().drawsRow(0); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        header.tw.settle();
+    }
+    QVERIFY(header.view().drawsRow(0));
+    header.tw.settle();
+    QVERIFY(header.view().databaseCellBounds(0, 0, 0)); // (the view in the page's first row)
+    header.page.update(header.app, [&asked](PageView &v, at::Context<PageView> &) {
+        v.onDatabaseCell = [&asked](int r, int vr, int c) { asked = {r, vr, c}; };
+    });
+    const at::AccessibilityNode *label = header.node(at::Role::ColumnHeader, u"");
+    QVERIFY2(label, qPrintable(str(header.window().accessibilityTree().dump())));
+    header.tw.simulateClick(label->bounds.center());
+    QCOMPARE(asked, (std::array<int, 3>{0, -1, -1}));
+    QVERIFY(!header.view().drawsRow(0));
     // Without Databases: the QML view's from the start.
     Harness off(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
                 [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); });

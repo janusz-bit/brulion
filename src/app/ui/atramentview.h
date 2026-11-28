@@ -369,6 +369,9 @@ public:
     // the self-tests click.
     Q_INVOKABLE QPointF linkPoint(int row, const QString &hrefPart) const;
     Q_INVOKABLE QPointF taskBoxPoint(int row) const;
+    // The middle of the cell (`viewRow`, `column`) of the database view's table in `row` as the
+    // last frame drew it, (−1, −1) when not drawn: what the self-tests click.
+    Q_INVOKABLE QPointF databaseCellPoint(int row, int viewRow, int column) const;
     // Where the caret before `offset` of the edited field is ((−1, −1): none), and the misspelled
     // word at a point of this item in the edited text or a drawn row ("" when none): the self-tests'
     // clicks on a word, their look at the spell marks.
@@ -561,6 +564,9 @@ Q_SIGNALS:
     void mediaMenuRequested(int row, const QVariantMap &embed, qreal x, qreal y);
     void mediaFullscreenRequested(int row, const QVariantMap &embed);
     void openElsewhereRequested(const QString &path);
+    // A database view's table drawn by Atrament clicked: the row is the QML delegate's now (told once
+    // it is made), its cell (`viewRow`, `column`) to edit at once (−1: a click beside the cells).
+    void databaseCellRequested(int row, int viewRow, int column);
     // A link of an embedded block's text (TransclusionView.activate: its file, line and Markdown).
     void embeddedLinkActivated(int row, const QString &link, const QString &path, int line, const QString &raw);
     // A link of a query result's text (QueryBlockView: a date chip's dialog, else
@@ -733,9 +739,18 @@ private:
     qreal m_dragBottomInset = 0;
     bool m_commandTaken = false;
     QRectF m_selectionRect;
+    // The database cell clicked whose row's delegate is not made yet (databaseCellRequested), the
+    // frames waited for it.
+    struct AskedCell {
+        int row = -1, viewRow = -1, column = -1, frames = 0;
+    } m_askedCell;
+    void tellAskedCell();
 
     // A page drawn here: the "page" view's, or in "journal" the active day's (none before one is).
     bool hasPage() const;
+    // A point of the page as its last frame drew it, asked of its PageView ((−1, −1): none there).
+    template<class Ask>
+    QPointF pagePoint(const Ask &ask) const;
     // The pages the looks and the callbacks go to: the page, or every day made.
     template<class F>
     void forEachPage(F &&f);

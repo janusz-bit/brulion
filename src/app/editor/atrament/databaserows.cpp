@@ -3,7 +3,8 @@
 // one's arrow), the rows' cells as rendered text (read from the model's HTML once), the columns'
 // summaries — sideways scrolled when wider than the text column. Other layouts, a view still
 // running or failed, and a table being edited stay the QML delegate's (DatabaseView): a click on
-// the table hands its row to the QML view (onDatabaseCell) until the row leaves the view.
+// the table hands its row to the QML view (onDatabaseCell, the cell clicked) until the row leaves
+// the view.
 #include "mediarows_p.h"
 
 #include "blocklistmodel.h"
@@ -393,7 +394,7 @@ at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float
 
 // The view handed to the QML view (a click on a table, a drag on a card): its row the delegate's
 // until it leaves the view.
-void PageView::handDatabaseToQml(std::size_t row, quint64 uid, at::Context<PageView> &cx)
+void PageView::handDatabaseToQml(std::size_t row, quint64 uid, at::Context<PageView> &cx, int viewRow, int column)
 {
     if (m_media->views[uid].qml)
         return;
@@ -401,7 +402,16 @@ void PageView::handDatabaseToQml(std::size_t row, quint64 uid, at::Context<PageV
     m_extents.markAllEstimated();
     cx.notify();
     if (onDatabaseCell)
-        onDatabaseCell(int(row), -1, -1);
+        onDatabaseCell(int(row), viewRow, column);
+}
+
+std::optional<at::Rect> PageView::databaseCellBounds(int row, int viewRow, int column) const
+{
+    if (!m_media || !m_model)
+        return std::nullopt;
+    // (A row out of the model: uid 0, no view's.)
+    const auto it = m_media->views.find(m_model->uidAt(row));
+    return it != m_media->views.end() ? it->second.cellBounds(viewRow, column) : std::nullopt;
 }
 
 // A card's cover: its picture (decoded by the picture cache), else its colour, else the backing.
@@ -444,7 +454,8 @@ at::AnyElement PageView::databaseHeader(QAbstractItemModel *columns, float colum
     return std::move(header);
 }
 
-// A row's cells as rendered text (three lines at most).
+// A row's cells as rendered text (three lines at most); a click on one hands the table to the QML
+// view, which edits it.
 at::AnyElement PageView::databaseCells(std::size_t row, int viewRow, const QStringList &cells, int columns, float columnWidth)
 {
     const MediaLook &look = m_mediaLook;
@@ -452,7 +463,8 @@ at::AnyElement PageView::databaseCells(std::size_t row, int viewRow, const QStri
     Media::View &v = m_media->views[uid];
     if (v.cells.size() <= std::size_t(viewRow))
         v.cells.resize(std::size_t(viewRow) + 1);
-    at::Div line = at::div().flexRow().borderB(1).borderColor(look.frame).role(at::Role::Row);
+    const at::EntityId selfId = m_selfId;
+    at::Div line = at::div().relative().flexRow().borderB(1).borderColor(look.frame).role(at::Role::Row);
     for (int c = 0; c < columns; ++c) {
         const auto rt = renderedOnce(v.cells[std::size_t(viewRow)], std::size_t(c), cells.value(c));
         std::move(line).child(at::div()
@@ -461,9 +473,27 @@ at::AnyElement PageView::databaseCells(std::size_t row, int viewRow, const QStri
                                       .px(8)
                                       .py(5)
                                       .role(at::Role::Cell)
+                                      .ariaLabel(u16View(rt->text))
+                                      .onClick([selfId, row, uid, viewRow, c](const at::ClickEvent &, at::Window &, at::App &a) {
+                                          a.updateEntity<PageView>(selfId, [&](PageView &pv, at::Context<PageView> &cx) {
+                                              pv.handDatabaseToQml(row, uid, cx, viewRow, c);
+                                          });
+                                      })
                                       .child(at::text(u16View(rt->text)).spans(renderedSpans(*rt, m_palette)).maxLines(3)));
     }
-    return std::move(line);
+    // (Where it is drawn: databaseCellBounds.)
+    const Media *media = m_media.get();
+    return std::move(line).child(at::canvas({})
+                                         .onPrepaint([media, uid, viewRow, columns, columnWidth](at::Rect b, at::Window &, at::App &) {
+                                             Media::View &drawn = media->views[uid];
+                                             if (drawn.lines.size() <= std::size_t(viewRow))
+                                                 drawn.lines.resize(std::size_t(viewRow) + 1);
+                                             drawn.lines[std::size_t(viewRow)] = b;
+                                             drawn.columnWidth = columnWidth;
+                                             drawn.columns = columns;
+                                         })
+                                         .absolute()
+                                         .inset(0));
 }
 
 } // namespace brulion::editor::atr

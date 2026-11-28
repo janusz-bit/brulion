@@ -525,6 +525,14 @@ AtramentView {
         mediaFullscreenLoader.active = true
     }
     onOpenElsewhereRequested: (path) => Workspace.openInOtherApp(path)
+    // A cell of a database view's table drawn by Atrament clicked: the table is its QueryBlockView's
+    // now, which edits the cell at once.
+    onDatabaseCellRequested: (row, viewRow, column) => root.editViewCell(row, viewRow, column)
+    function editViewCell(row: int, viewRow: int, column: int): void {
+        const delegate = root.rowItem(row) as BlockDelegate
+        if (viewRow >= 0 && delegate !== null && delegate.contentItem !== null)
+            QmlCall.call2(delegate.contentItem, "editViewCell", viewRow, column)
+    }
     Loader {
         id: mediaMenuLoader
         active: false

@@ -1521,8 +1521,17 @@ scrolling, `tst_atrament_editor`) before the next:
      QML view (DatabaseView, which edits it) until the row leaves the view; still running, failed,
      edited, held or another layout: the QML view's. Tested by `tst_atrament_media`
      (databaseTableDrawn: drawn, its texts, the click's hand-over, off without the kind, a board
-     left to QML). Not yet: the click goes on into the QML view (today it takes a second click to
-     edit), ```base blocks and .base embeds (`base: true`), the other layouts.
+     left to QML). **A click on a cell edits it at once** (2026-11-28): each cell (named by its
+     text for screen readers) tells `onDatabaseCell(row, viewRow, column)` (a click beside the cells:
+     −1, −1); AtramentView tells QML `databaseCellRequested` once the frame after it has made the
+     row's delegate (four frames without it: given up), EditorAtramentPage passes the cell to its
+     QueryBlockView (`editViewCell`) and DatabaseView starts the edit when its table shows the cell
+     (`editWhenShown`: after its results, in the next turn) — the cell editor over the cell with the
+     keyboard, as a click in the QML table does. Where a cell is drawn: PageView.databaseCellBounds
+     (the rows' lines recorded by the frame) and AtramentView.databaseCellPoint, what the self-test
+     clicks. Tested by `tst_atrament_media` databaseTableDrawn (the cell and the header told) and
+     AtramentSelfTest's database steps (`tst_editor_qml_atrament`, also with `--touch`: a click /
+     tap on the drawn cell edits it with the keyboard, the typed value written into the row's page).
      **The list** (step b, its first half): a `view:list`'s shown rows as their lines (the model's
      `rowLine`, rendered text read once), a list for screen readers; a click on a line opens its row
      (ViewResultModel::open: this page's block scrolled to through onQueryAnswer, another page

@@ -221,6 +221,17 @@ struct PageView::Media {
         std::uint64_t frame = 0;
         std::vector<std::vector<std::pair<QString, std::shared_ptr<const markdown::RenderedText>>>> cells;
         bool qml = false; // handed to the QML view (a click on it), until it leaves the view
+        // A table's rows as the last frame that drew it drew them (window px), its columns.
+        std::vector<std::optional<atrament::Rect>> lines;
+        float columnWidth = 0;
+        int columns = 0;
+        std::optional<atrament::Rect> cellBounds(int viewRow, int column) const
+        {
+            if (viewRow < 0 || column < 0 || column >= columns || std::size_t(viewRow) >= lines.size() || !lines[std::size_t(viewRow)])
+                return std::nullopt;
+            const atrament::Rect line = *lines[std::size_t(viewRow)];
+            return atrament::Rect::fromXYWH(line.left() + float(column) * columnWidth, line.top(), columnWidth, line.height());
+        }
     };
     mutable std::unordered_map<quint64, View> views;
 

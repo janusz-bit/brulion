@@ -935,6 +935,14 @@ public:
     std::function<void(int row, int viewRow, int column)> onDatabaseCell;
     // The ViewResultModel of database row `row` (made when it is first asked for; nullptr: none).
     ViewResultModel *databaseModel(int row) const;
+    // Where the last frame that drew database row `row`'s table drew the cell of its view's row
+    // `viewRow`, column `column` (window px; none: not drawn), and its middle.
+    std::optional<atrament::Rect> databaseCellBounds(int row, int viewRow, int column) const;
+    std::optional<atrament::Point> databaseCellPoint(int row, int viewRow, int column) const
+    {
+        const std::optional<atrament::Rect> b = databaseCellBounds(row, viewRow, column);
+        return b ? std::optional(b->center()) : std::nullopt;
+    }
     // Where the last frame drew videos' screens: the row, the embed's index, window bounds, whether
     // the player's frames show (else the poster).
     struct MediaScreen {
@@ -1052,7 +1060,7 @@ private:
     atrament::AnyElement databaseCalendar(std::size_t row, const QModelIndex &index, float textX);
     atrament::AnyElement databaseFrame(quint64 uid, float textX, const QString &name, atrament::AnyElement inside);
     atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, bool gallery);
-    void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx);
+    void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx, int viewRow = -1, int column = -1);
     atrament::AnyElement databaseCover(const QString &picture, const QString &colour, const QString &key);
     atrament::AnyElement databaseCells(std::size_t row, int viewRow, const QStringList &cells, int columns, float columnWidth);
     // Whether database row `row` is drawn by Atrament (a table, its results in, not handed to QML).

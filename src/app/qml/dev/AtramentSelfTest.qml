@@ -26,7 +26,8 @@ import Brulion
 // right-click in it: Copy, Cut, Paste, Select all, Highlight…, a misspelled word's corrections; on
 // a phone what Android's selection handles and floating toolbar give it through the input method);
 // the menus of chips and links inside an embedded block and a query result; a link's preview while
-// the mouse pointer rests on it.
+// the mouse pointer rests on it; a click / tap on a cell of a database view's table editing the cell
+// at once, the value typed written into its page.
 // Steps run on the playground's step runner (EditorPlayground.runSteps).
 QtObject {
     id: test
@@ -159,6 +160,7 @@ QtObject {
         else
             test.textMenus()
         test.embedMenus()
+        test.databaseCells()
     }
     function reading(): void {
         if (window.at()) {
@@ -1193,6 +1195,49 @@ QtObject {
         if (window.at()) window.waitStep(test.linkMenuOpen() && !test.blockMenuOpen(), "a query result's [[link]] opens the link menu")
         if (window.at()) test.linkMenu().close()
         if (window.at()) window.waitStep(!test.linkMenuOpen(), "the link menu closes")
+    }
+
+    // A database view's table drawn by Atrament (docs/ATRAMENT.md "Database views"): a click / tap on
+    // a cell makes the table its QueryBlockView's, whose cell editor opens on that cell at once with
+    // the keyboard; what is typed goes into the row's page.
+    readonly property string viewContent: "```query\ntype:pages tag:sklep view:table\ncolumns:title,ilość\n```\n"
+    function databaseView(): DatabaseView {
+        const v = test.view() as AtramentView
+        const item = v ? v.rowItem(0) : null
+        return item ? window.findItem(item, "databaseView") as DatabaseView : null
+    }
+    function cellField(): Item {
+        const view = test.databaseView()
+        return view ? window.findItem(view, "viewCellEditor") : null
+    }
+    function findViewCell(): bool {
+        const v = test.view() as AtramentView
+        if (!v)
+            return false
+        test.spot = v.databaseCellPoint(0, 0, 1)
+        return test.spot.x >= 0
+    }
+    function databaseCells(): void {
+        if (window.at()) {
+            page.stopEditing()
+            page.save()
+            host.setFile("Sklep/Chleb.md", "---\ntags: [sklep]\nilość: 2\n---\n")
+            host.setFile("Widok.md", test.viewContent)
+            page.path = "Widok.md"
+        }
+        if (window.at()) window.waitStep(page.loaded && test.findViewCell() && (test.view() as AtramentView).rowItem(0) === null,
+                                         "the view's table is drawn by Atrament: its cell at " + test.spot.x + ", " + test.spot.y)
+        if (window.at()) test.tapSpot()
+        if (window.at()) window.waitStep(test.databaseView() !== null && test.databaseView().editRow === 0
+                                         && test.databaseView().editColumn === 1 && test.cellField() !== null
+                                         && test.cellField().activeFocus,
+                                         (window.touchRun ? "a tap" : "a click") + " on the drawn cell edits it at once, with the keyboard")
+        if (window.at()) {
+            EditorInput.sendKey(test.cellField(), 0, 0, "7")
+            EditorInput.sendKey(test.cellField(), Qt.Key_Return, 0, "")
+        }
+        if (window.at()) window.waitStep(Js.indexOf(host.file("Sklep/Chleb.md"), "ilość: 7") >= 0 && test.databaseView().editRow < 0,
+                                         "the typed value is written into the row's page: " + host.file("Sklep/Chleb.md"))
     }
 
     Component.onCompleted: window.runSteps("atramenttest")

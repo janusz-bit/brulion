@@ -69,6 +69,24 @@ Rectangle {
         maxItems: Theme.touchUi ? 20 : 50
     }
 
+    /// A database view's cell to edit at once (its table drawn by Atrament was clicked there:
+    /// EditorAtramentPage), passed to the view once it is made.
+    property int askedRow: -1
+    property int askedColumn: -1
+    function editViewCell(row: int, column: int): void {
+        root.askedRow = row
+        root.askedColumn = column
+        root.passAskedCell()
+    }
+    function passAskedCell(): void {
+        const view = databaseLoader.item as DatabaseView
+        if (view === null || root.askedRow < 0)
+            return
+        view.editWhenShown(root.askedRow, root.askedColumn)
+        root.askedRow = -1
+        root.askedColumn = -1
+    }
+
     /// What results.open() / activateLink() answered: { action, row, … }.
     MapHolder { id: answer }
     /// The result row whose link menu is open (its link opens there: onLinkMenuOpenRequested).
@@ -391,6 +409,7 @@ Rectangle {
             active: root.viewBlock && root.live
             visible: active
             height: databaseLoader.implicitHeight
+            onLoaded: root.passAskedCell()
             sourceComponent: DatabaseView {
                 id: databaseView
                 objectName: "databaseView" // (the editor's self-tests)

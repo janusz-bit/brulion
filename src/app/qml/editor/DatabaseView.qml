@@ -56,6 +56,7 @@ Item {
 
     ViewResultModel {
         id: results
+        onResultChanged: if (root.askedRow >= 0) askedLater.restart()
         controller: root.controller
         source: root.source
         language: root.language
@@ -141,6 +142,29 @@ Item {
         }
         results.hold(cellEditor)
         cellEditor.open(results.cellEditText(row, column))
+    }
+    /// A cell to edit once the table shows it (asked before its results or its cells were in: a click
+    /// on the table drawn by Atrament); given up when the shown table has no such cell.
+    property int askedRow: -1
+    property int askedColumn: -1
+    function editWhenShown(row: int, column: int): void {
+        root.askedRow = row
+        root.askedColumn = column
+        askedLater.restart()
+    }
+    function editAsked(): void {
+        if (root.askedRow < 0 || !results.ok)
+            return
+        const row = root.askedRow
+        const column = root.askedColumn
+        root.askedRow = -1
+        root.askedColumn = -1
+        if (root.cellItem(row, column) !== null)
+            root.startEdit(row, column)
+    }
+    Later {
+        id: askedLater
+        onTriggered: root.editAsked()
     }
     function finishEdit(commit: bool, text: string): void {
         if (root.editRow < 0)

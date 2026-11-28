@@ -300,27 +300,26 @@ qreal AtramentView::rowHeight(int row) const
     return -1;
 }
 
-QPointF AtramentView::linkPoint(int row, const QString &hrefPart) const
+template<class Ask>
+QPointF AtramentView::pagePoint(const Ask &ask) const
 {
 #ifdef BRULION_HAS_ATRAMENT_EDITOR
     if (hasPage())
-        if (const auto p = m_page->entity.read(runtime().app).linkPoint(row, hrefPart))
+        if (const std::optional<at::Point> p = ask(m_page->entity.read(runtime().app)))
             return {p->x, p->y};
 #endif
-    Q_UNUSED(row);
-    Q_UNUSED(hrefPart);
+    Q_UNUSED(ask);
     return {-1, -1};
+}
+
+QPointF AtramentView::linkPoint(int row, const QString &hrefPart) const
+{
+    return pagePoint([&](const auto &page) { return page.linkPoint(row, hrefPart); });
 }
 
 QPointF AtramentView::editPoint(int offset) const
 {
-#ifdef BRULION_HAS_ATRAMENT_EDITOR
-    if (m_page)
-        if (const auto p = m_page->entity.read(runtime().app).editPoint(offset))
-            return {p->x, p->y};
-#endif
-    Q_UNUSED(offset);
-    return {-1, -1};
+    return pagePoint([&](const auto &page) { return page.editPoint(offset); });
 }
 
 QString AtramentView::misspelledWordAt(qreal x, qreal y) const
@@ -339,15 +338,14 @@ QString AtramentView::misspelledWordAt(qreal x, qreal y) const
     return {};
 }
 
+QPointF AtramentView::databaseCellPoint(int row, int viewRow, int column) const
+{
+    return pagePoint([&](const auto &page) { return page.databaseCellPoint(row, viewRow, column); });
+}
+
 QPointF AtramentView::taskBoxPoint(int row) const
 {
-#ifdef BRULION_HAS_ATRAMENT_EDITOR
-    if (hasPage())
-        if (const auto p = m_page->entity.read(runtime().app).taskBoxPoint(row))
-            return {p->x, p->y};
-#endif
-    Q_UNUSED(row);
-    return {-1, -1};
+    return pagePoint([&](const auto &page) { return page.taskBoxPoint(row); });
 }
 
 void AtramentView::commitComposition()
@@ -891,6 +889,32 @@ void AtramentView::connectHoverSignals(const PageHandle &handle)
 #endif
 }
 
+#ifdef BRULION_HAS_ATRAMENT_EDITOR
+namespace {
+
+using Misspelling = brulion::editor::atr::PageView::Misspelling;
+
+// A page's callback for the view: the journal's day written in activated first (`act`), then `tell`
+// with the view and the callback's arguments; nothing once the view is gone.
+template<class Act, class Tell>
+auto relayed(QPointer<AtramentView> guard, Act act, Tell tell)
+{
+    return [guard, act, tell](const auto &...args) {
+        act();
+        if (guard)
+            tell(*guard, args...);
+    };
+}
+
+// A misspelled word as the spelling menus take it.
+QVariantMap spellingMap(const Misspelling &m)
+{
+    return {{u"from"_s, m.from}, {u"to"_s, m.to}, {u"word"_s, m.word}, {u"text"_s, m.text}};
+}
+
+} // namespace
+#endif
+
 void AtramentView::connectPageSignals(const PageHandle &handle)
 {
 #ifdef BRULION_HAS_ATRAMENT_EDITOR
@@ -902,163 +926,105 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
             guard->activatePage(pid);
     };
     {
-        handle.entity.update(
-                runtime().app, [guard, act](brulion::editor::atr::PageView &page, at::Context<brulion::editor::atr::PageView> &) {
-                    page.onLink = [guard, act](int row, const QString &href) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->linkActivated(row, href);
-                    };
-                    page.onLinkAt = [guard, act](int row, const QString &href, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->linkClicked(row, href, p.x, p.y);
-                    };
-                    page.onLinkMenu = [guard, act](int row, const QString &href, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->linkMenuRequested(row, href, p.x, p.y);
-                    };
-                    page.onToggleTask = [guard, act](int row) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->taskToggled(row);
-                    };
-                    page.onTaskMenu = [guard, act](int row, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->taskMenuRequested(row, p.x, p.y);
-                    };
-                    page.onTaskMenuAtCaret = [guard, act](int row, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->taskMenuAtCaretRequested(row, p.x, p.y);
-                    };
-                    page.onContentHeight = [guard](float height) {
-                        // (Told in the frame's paint: the item changes size after it.)
-                        if (!guard)
-                            return;
-                        QMetaObject::invokeMethod(
-                                guard.data(),
-                                [guard, height] {
-                                    if (guard && std::abs(guard->m_contentHeight - height) >= 0.5) {
-                                        guard->m_contentHeight = height;
-                                        Q_EMIT guard->contentHeightChanged();
-                                    }
-                                },
-                                Qt::QueuedConnection);
-                    };
-                    page.onDragSelect = [guard, act](int anchor, int focus) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->dragSelectRequested(anchor, focus);
-                    };
-                    page.onLongPressRow = [guard, act](int row) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->rowLongPressed(row);
-                    };
-                    page.onBulletClick = [guard, act](int row) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->bulletClicked(row);
-                    };
-                    page.onBlockMenu = [guard, act](int row, at::Point p) {
-                        act();
-                        if (!guard)
-                            return;
-                        const QPointF scene = guard->mapToScene(QPointF(p.x, p.y));
-                        Q_EMIT guard->blockMenuRequested(row, scene.x(), scene.y());
-                    };
-                    // Pictures, files, embedded blocks, queries (docs/ATRAMENT.md M2 step 5).
-                    page.onEmbedClick = [guard, act](int row, const QVariantMap &embed) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->embedClicked(row, embed);
-                    };
-                    page.onEmbedMenu = [guard, act](int row, const QVariantMap &embed, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->embedMenuRequested(row, embed, p.x, p.y);
-                    };
-                    page.onWebPicture = [guard, act](int row, const QVariantMap &embed, bool save) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->webPictureRequested(row, embed.value(u"target"_s).toString(), save);
-                    };
-                    page.onMediaMenu = [guard, act](int row, const QVariantMap &embed, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->mediaMenuRequested(row, embed, p.x, p.y);
-                    };
-                    page.onMediaFullscreen = [guard, act](int row, const QVariantMap &embed) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->mediaFullscreenRequested(row, embed);
-                    };
-                    page.onOpenElsewhere = [guard, act](const QString &path) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->openElsewhereRequested(path);
-                    };
-                    page.onEmbeddedLink = [guard, act](int row, const QString &link, const QString &path, int line,
-                                                  const QString &raw) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->embeddedLinkActivated(row, link, path, line, raw);
-                    };
-                    page.onQueryLink = [guard, act](int row, int item, const QString &link, const QString &path, int line,
-                                               const QString &raw) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->queryLinkActivated(row, item, link, path, line, raw);
-                    };
-                    page.onQueryAnswer = [guard, act](int row, const QVariantMap &answer) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->queryAnswered(row, answer);
-                    };
-                    page.onSpellingMenu = [guard, act](const brulion::editor::atr::PageView::Misspelling &m, at::Point p) {
-                        act();
-                        if (!guard)
-                            return;
-                        const QVariantMap spelling{{u"from"_s, m.from}, {u"to"_s, m.to}, {u"word"_s, m.word},
-                                                   {u"text"_s, m.text}};
-                        Q_EMIT guard->spellingMenuRequested(m.row, m.edited, spelling, p.x, p.y);
-                    };
-                    page.onTextMenu = [guard, act](int row, const std::optional<brulion::editor::atr::PageView::Misspelling> &m,
-                                                   at::Point p) {
-                        act();
-                        if (!guard)
-                            return;
-                        QVariantMap spelling;
-                        if (m)
-                            spelling = QVariantMap{{u"from"_s, m->from}, {u"to"_s, m->to}, {u"word"_s, m->word},
-                                                   {u"text"_s, m->text}};
-                        Q_EMIT guard->textMenuRequested(row, spelling, p.x, p.y);
-                    };
-                    page.onEmbeddedLinkMenu = [guard, act](int row, const QString &link, const QString &path, int line,
-                                                           const QString &raw, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->embeddedLinkMenuRequested(row, link, path, line, raw, p.x, p.y);
-                    };
-                    page.onQueryLinkMenu = [guard, act](int row, int item, const QString &link, const QString &path, int line,
-                                                        const QString &raw, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->queryLinkMenuRequested(row, item, link, path, line, raw, p.x, p.y);
-                    };
-                    page.onReminderChip = [guard, act](int row, int from, int to, bool menu, at::Point p) {
-                        act();
-                        if (guard)
-                            Q_EMIT guard->reminderChipActivated(row, from, to, menu, p.x, p.y);
-                    };
-                    page.onVimKey = [guard] {
-                        if (guard)
-                            Q_EMIT guard->vimKeyHandled();
-                    };
-                });
+        handle.entity.update(runtime().app, [guard, act](brulion::editor::atr::PageView &page,
+                                                         at::Context<brulion::editor::atr::PageView> &) {
+            page.onLink = relayed(guard, act, [](AtramentView &v, int row, const QString &href) {
+                Q_EMIT v.linkActivated(row, href);
+            });
+            page.onLinkAt = relayed(guard, act, [](AtramentView &v, int row, const QString &href, at::Point p) {
+                Q_EMIT v.linkClicked(row, href, p.x, p.y);
+            });
+            page.onLinkMenu = relayed(guard, act, [](AtramentView &v, int row, const QString &href, at::Point p) {
+                Q_EMIT v.linkMenuRequested(row, href, p.x, p.y);
+            });
+            page.onToggleTask = relayed(guard, act, [](AtramentView &v, int row) { Q_EMIT v.taskToggled(row); });
+            page.onTaskMenu = relayed(guard, act, [](AtramentView &v, int row, at::Point p) {
+                Q_EMIT v.taskMenuRequested(row, p.x, p.y);
+            });
+            page.onTaskMenuAtCaret = relayed(guard, act, [](AtramentView &v, int row, at::Point p) {
+                Q_EMIT v.taskMenuAtCaretRequested(row, p.x, p.y);
+            });
+            page.onContentHeight = [guard](float height) {
+                // (Told in the frame's paint: the item changes size after it.)
+                if (!guard)
+                    return;
+                QMetaObject::invokeMethod(
+                        guard.data(),
+                        [guard, height] {
+                            if (guard && std::abs(guard->m_contentHeight - height) >= 0.5) {
+                                guard->m_contentHeight = height;
+                                Q_EMIT guard->contentHeightChanged();
+                            }
+                        },
+                        Qt::QueuedConnection);
+            };
+            page.onDragSelect = relayed(guard, act, [](AtramentView &v, int anchor, int focus) {
+                Q_EMIT v.dragSelectRequested(anchor, focus);
+            });
+            page.onLongPressRow = relayed(guard, act, [](AtramentView &v, int row) { Q_EMIT v.rowLongPressed(row); });
+            page.onBulletClick = relayed(guard, act, [](AtramentView &v, int row) { Q_EMIT v.bulletClicked(row); });
+            page.onBlockMenu = relayed(guard, act, [](AtramentView &v, int row, at::Point p) {
+                const QPointF scene = v.mapToScene(QPointF(p.x, p.y));
+                Q_EMIT v.blockMenuRequested(row, scene.x(), scene.y());
+            });
+            // Pictures, files, embedded blocks, queries (docs/ATRAMENT.md M2 step 5).
+            page.onEmbedClick = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &embed) {
+                Q_EMIT v.embedClicked(row, embed);
+            });
+            page.onEmbedMenu = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &embed, at::Point p) {
+                Q_EMIT v.embedMenuRequested(row, embed, p.x, p.y);
+            });
+            page.onWebPicture = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &embed, bool save) {
+                Q_EMIT v.webPictureRequested(row, embed.value(u"target"_s).toString(), save);
+            });
+            page.onMediaMenu = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &embed, at::Point p) {
+                Q_EMIT v.mediaMenuRequested(row, embed, p.x, p.y);
+            });
+            page.onMediaFullscreen = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &embed) {
+                Q_EMIT v.mediaFullscreenRequested(row, embed);
+            });
+            page.onOpenElsewhere = relayed(
+                    guard, act, [](AtramentView &v, const QString &path) { Q_EMIT v.openElsewhereRequested(path); });
+            page.onDatabaseCell = relayed(guard, act, [](AtramentView &v, int row, int viewRow, int column) {
+                v.m_askedCell = {row, viewRow, column, 0};
+            });
+            page.onEmbeddedLink =
+                    relayed(guard, act,
+                            [](AtramentView &v, int row, const QString &link, const QString &path, int line,
+                               const QString &raw) { Q_EMIT v.embeddedLinkActivated(row, link, path, line, raw); });
+            page.onQueryLink =
+                    relayed(guard, act,
+                            [](AtramentView &v, int row, int item, const QString &link, const QString &path, int line,
+                               const QString &raw) { Q_EMIT v.queryLinkActivated(row, item, link, path, line, raw); });
+            page.onQueryAnswer = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &answer) {
+                Q_EMIT v.queryAnswered(row, answer);
+            });
+            page.onSpellingMenu = relayed(guard, act, [](AtramentView &v, const Misspelling &m, at::Point p) {
+                Q_EMIT v.spellingMenuRequested(m.row, m.edited, spellingMap(m), p.x, p.y);
+            });
+            page.onTextMenu =
+                    relayed(guard, act, [](AtramentView &v, int row, const std::optional<Misspelling> &m, at::Point p) {
+                        Q_EMIT v.textMenuRequested(row, m ? spellingMap(*m) : QVariantMap(), p.x, p.y);
+                    });
+            page.onEmbeddedLinkMenu = relayed(
+                    guard, act,
+                    [](AtramentView &v, int row, const QString &link, const QString &path, int line, const QString &raw,
+                       at::Point p) { Q_EMIT v.embeddedLinkMenuRequested(row, link, path, line, raw, p.x, p.y); });
+            page.onQueryLinkMenu =
+                    relayed(guard, act,
+                            [](AtramentView &v, int row, int item, const QString &link, const QString &path, int line,
+                               const QString &raw, at::Point p) {
+                                Q_EMIT v.queryLinkMenuRequested(row, item, link, path, line, raw, p.x, p.y);
+                            });
+            page.onReminderChip =
+                    relayed(guard, act, [](AtramentView &v, int row, int from, int to, bool menu, at::Point p) {
+                        Q_EMIT v.reminderChipActivated(row, from, to, menu, p.x, p.y);
+                    });
+            page.onVimKey = [guard] {
+                if (guard)
+                    Q_EMIT guard->vimKeyHandled();
+            };
+        });
     }
 #else
     Q_UNUSED(handle)
@@ -1244,6 +1210,7 @@ void AtramentView::placeHostedChildren()
             host->place();
         placeStreamEdges();
     }
+    tellAskedCell();
     // Where the frame put the selection's band (the selection's tools may follow it).
     if (hasPage()) {
         const std::optional<at::Rect> band = m_page->entity.read(runtime().app).selectionBounds();
@@ -1254,6 +1221,21 @@ void AtramentView::placeHostedChildren()
         }
     }
 #endif
+}
+
+// The database cell clicked, told once its row's delegate is made (the frame after the click; a row
+// still not hosted a few frames later is given up).
+void AtramentView::tellAskedCell()
+{
+    if (m_askedCell.row < 0)
+        return;
+    if (!rowItem(m_askedCell.row)) {
+        if (++m_askedCell.frames > 4)
+            m_askedCell = {};
+        return;
+    }
+    const AskedCell cell = std::exchange(m_askedCell, {});
+    Q_EMIT databaseCellRequested(cell.row, cell.viewRow, cell.column);
 }
 
 // --- "journal": the journal stream as one list (editor/atrament/journalview.h) ------------------
