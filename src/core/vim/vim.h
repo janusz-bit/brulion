@@ -331,6 +331,7 @@ private:
         Position to;
         bool linewise = false;
         bool valid = false;
+        bool reversed = false; ///< a visual selection grown backward: the caret at `from`
     };
     enum class MotionKind { Exclusive, Inclusive, Linewise };
     struct Motion {
@@ -445,6 +446,9 @@ private:
     // Sentences (sentences.cpp): ( ) is as.
     Motion sentenceMotion(bool forward, int count, bool forOperator);
     Range sentenceObject(bool inner, int count, Position cursor) const;
+    /// `is` / `as` over a visual selection of more than a character: its moving end (`cursor`) goes
+    /// on by `count` items (docs/UI.md "Sentences").
+    Range sentenceGrown(bool inner, int count, Position anchor, Position cursor) const;
 
     // Macros (macros.cpp).
     void startRecording(QChar reg);

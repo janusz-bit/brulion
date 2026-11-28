@@ -726,7 +726,6 @@ Engine::Motion Engine::motion(const QString &keys, const QString &arg, int count
 
 Engine::Range Engine::textObject(const QString &keys, int count, Position anchor, Position cursor, bool visual) const
 {
-    Q_UNUSED(anchor);
     Range r;
     const int n = std::max(1, count);
     if (keys.size() != 2)
@@ -735,7 +734,8 @@ Engine::Range Engine::textObject(const QString &keys, int count, Position anchor
     const QChar what = keys[1];
     const QString s = lineText(cursor.line);
     if (what == u's')
-        return sentenceObject(inner, count, cursor);
+        return visual && anchor != cursor ? sentenceGrown(inner, count, anchor, cursor)
+                                          : sentenceObject(inner, count, cursor);
 
     if (what == u'w' || what == u'W') {
         const bool big = what == u'W';

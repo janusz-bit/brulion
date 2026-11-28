@@ -3021,7 +3021,12 @@ previous one; both are jumps and motions of operators (`d)`, `c(`). `is` is the 
 the blanks after it (the blanks between sentences are an item of their own for `is`), `as` with the
 blanks after it — none after the last one of a paragraph: the blanks before it; the line break
 after a sentence belongs to `as` only when another sentence follows in the paragraph. A count takes
-more sentences (`2das`). `is` in visual mode does not grow an existing selection yet.
+more sentences (`2das`). In visual mode over more than a character `is` and `as` grow the
+selection as Vim's do: its moving end goes on by a sentence or the blanks after it (`is`, a count:
+that many) or by both (`as`) — the item it stands in counts first unless it is on that item's last
+character (backwards: its first); a line break alone between two sentences is no item (`v$is` takes
+the next line's first sentence). Back across windows of sentences it reads one window more at a
+time.
 
 **Numbers.** Ctrl+A / Ctrl+X (`numbers.cpp`) work on the first number that ends after the caret
 (under it or after it, on its line): decimal, hexadecimal `0x1F` / `0X1f` and binary `0b101` (Vim's

@@ -702,6 +702,43 @@ void TestVim::keys_data()
     QTest::newRow("yis $p") << u"|Ala. Ola."_s << u"yis$p"_s << u"Ala. Ola.Ala|."_s;
     QTest::newRow("vis d") << u"Ala. Ol|a. Ela."_s << u"visd"_s << u"Ala. | Ela."_s;
     QTest::newRow("vas d") << u"Ala. Ol|a. Ela."_s << u"vasd"_s << u"Ala. |Ela."_s;
+    QTest::newRow("3das from blanks at the end") << u"Ala.| Ola."_s << u"3das"_s << u"Ala|."_s;
+    QTest::newRow("5dis at the end") << u"Ala. |Ola."_s << u"5dis"_s << u"Ala.| "_s;
+    QTest::newRow("visis grows") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"visisd"_s
+                                 << u"|Dwa zdania. Trzy. Cztery."_s;
+    QTest::newRow("visisis grows") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"visisisd"_s << u"| Trzy. Cztery."_s;
+    QTest::newRow("vasas grows") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"vasasd"_s << u"|Trzy. Cztery."_s;
+    QTest::newRow("vlis ends the sentence")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"vlisd"_s << u"| Dwa zdania. Trzy. Cztery."_s;
+    QTest::newRow("v5lis takes the blank")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"v5lisd"_s << u"|Dwa zdania. Trzy. Cztery."_s;
+    QTest::newRow("v6lis takes the next")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"v6lisd"_s << u"| Trzy. Cztery."_s;
+    QTest::newRow("vasas from the second")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"wwvasasd"_s << u"Jeden. |Cztery."_s;
+    QTest::newRow("vl2as") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"wwvl2asd"_s << u"Jeden. |Cztery."_s;
+    QTest::newRow("visis at the last") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"$visisd"_s
+                                       << u"Jeden. Dwa zdania. Trzy.| "_s;
+    QTest::newRow("vasas at the last") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"$vasasd"_s
+                                       << u"Jeden. Dwa zdania. Trzy|."_s;
+    QTest::newRow("vhis back") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"$vhisd"_s
+                               << u"Jeden. Dwa zdania. Trzy.| "_s;
+    QTest::newRow("vhisis back") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"$vhisisd"_s
+                                 << u"Jeden. Dwa zdania. Trzy|."_s;
+    QTest::newRow("vhasas back") << u"|Jeden. Dwa zdania. Trzy. Cztery."_s << u"$vhasasd"_s << u"Jeden. Dwa zdania|."_s;
+    QTest::newRow("v$is over a line break")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery.\nPięć. Sześć."_s << u"v$isd"_s << u"| Sześć."_s;
+    QTest::newRow("vhis then j keeps its column")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery.\nabcdefghijklmnopqrstuvwxyzABCDEFGH"_s << u"$vhisjd"_s
+            << u"Jeden. Dwa zdania. Trzy. Cztery|ABCDEFGH"_s;
+    QTest::newRow("vhis back over a line") << u"|Jeden. Dwa zdania. Trzy. Cztery.\nPięć. Sześć."_s << u"j$vhisisisisd"_s
+                                           << u"Jeden. Dwa zdania. Trzy.| "_s;
+    QTest::newRow("vhis back over a line and a blank") << u"|Jeden. Dwa zdania. Trzy. Cztery.\nPięć. Sześć."_s
+                                                       << u"j$vhisisisisisd"_s << u"Jeden. Dwa zdania. Trzy|."_s;
+    QTest::newRow("das after a lone !") << u"! |Ola."_s << u"das"_s << u"|!"_s;
+    QTest::newRow("vjis over empty lines") << u"|\n\n"_s << u"vjisd"_s << u"|"_s;
+    QTest::newRow("v$as over a line break")
+            << u"|Jeden. Dwa zdania. Trzy. Cztery.\nPięć. Sześć."_s << u"v$asd"_s << u"|Sześć."_s;
     QTest::newRow("is with an abbreviation") << u"Kup np. mle|ko. Potem."_s << u"dis"_s << u"| Potem."_s;
     QTest::newRow("is in Polish") << u"Zażółć gęś|lą jaźń. Łódź."_s << u"dis"_s << u"| Łódź."_s;
 

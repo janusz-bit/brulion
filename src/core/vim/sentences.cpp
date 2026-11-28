@@ -263,6 +263,160 @@ private:
     const Buffer *m_b;
 };
 
+/// A sentence, or the blanks between two (a gap).
+struct SentenceItem {
+    Position from;
+    Position to; ///< exclusive
+    bool gap;
+};
+
+/// The items of sentenceItems() as they are found, and the caret's among them.
+class ItemList {
+public:
+    explicit ItemList(Position cursor) : m_cursor(cursor) { }
+
+    /// The sentence [start, end) (none when empty); `last`: no sentence after it.
+    void addSentence(Position start, Position end, bool last)
+    {
+        if (end == start)
+            return;
+        items.append(SentenceItem{start, end, false});
+        if (at < 0 && (m_cursor < end || last))
+            at = int(items.size()) - 1;
+    }
+    void addGap(Position from, Position to)
+    {
+        if (!(to > from))
+            return;
+        items.append(SentenceItem{from, to, true});
+        if (at < 0 && m_cursor < to)
+            at = int(items.size()) - 1;
+    }
+    bool hasAfterCaret(int after) const { return at >= 0 && int(items.size()) - at >= after; }
+
+    QList<SentenceItem> items;
+    int at = -1;
+
+private:
+    Position m_cursor;
+};
+
+/// Where the blanks after a sentence ending at `end` end: the next sentence's start (`next`), the
+/// line break and indentation included — not the break before an empty line.
+Position gapEnd(const Buffer *b, Position end, Position next, bool hasNext)
+{
+    if (hasNext && next.column == 0 && b->line(next.line).isEmpty())
+        return Position{end.line, int(b->line(end.line).size())};
+    return next;
+}
+
+/// The sentences and the gaps between them from the window of `firstLine` on, up to the item with
+/// `cursor` (`at`; the last one when the caret is past them) and `after` more.
+QList<SentenceItem> sentenceItems(const Buffer *b, const Sentences &sentences, int firstLine, Position cursor,
+                                  int after, int &at)
+{
+    ItemList list(cursor);
+    Position start = sentences.firstStart(sentences.windowStart(firstLine));
+    if (cursor < start)
+        list.addGap(Position{start.line, 0}, start);
+    for (;;) {
+        Position end, next;
+        bool hasNext = false;
+        sentences.at(start, end, next, hasNext);
+        list.addSentence(start, end, !hasNext);
+        if (end != start)
+            list.addGap(end, gapEnd(b, end, next, hasNext));
+        if (list.hasAfterCaret(after) || !hasNext || !(next > start))
+            break;
+        start = next;
+    }
+    at = list.at >= 0 ? list.at : int(list.items.size()) - 1;
+    return list.items;
+}
+
+/// sentenceItems() from as many windows back as give `before` items before the caret (or the
+/// buffer's start).
+QList<SentenceItem> sentenceItemsBack(const Buffer *b, const Sentences &sentences, Position cursor, int before,
+                                      int after, int &at)
+{
+    int firstLine = cursor.line;
+    QList<SentenceItem> items = sentenceItems(b, sentences, firstLine, cursor, after, at);
+    while (at < before && sentences.windowStart(firstLine) > 0) {
+        firstLine = sentences.windowStart(firstLine) - 1;
+        items = sentenceItems(b, sentences, firstLine, cursor, after, at);
+    }
+    return items;
+}
+
+/// `as` from a sentence: `n` sentences, each with the blanks after it; the last item taken.
+int sentencesWithBlanks(const QList<SentenceItem> &items, int at, int n)
+{
+    int last = at;
+    for (int pos = at, taken = 0; pos < items.size() && taken < n; ++pos) {
+        last = pos;
+        if (!items[pos].gap) {
+            ++taken;
+            if (pos + 1 < items.size() && items[pos + 1].gap)
+                last = ++pos;
+        }
+    }
+    return last;
+}
+
+/// `as` from blanks: the blanks and the sentence after them, `n` times; the last item taken.
+int blanksWithSentences(const QList<SentenceItem> &items, int at, int n)
+{
+    int last = at;
+    for (int pos = at, taken = 0; pos < items.size() && taken < n; ++pos) {
+        last = pos;
+        if (!items[pos].gap)
+            ++taken;
+    }
+    return last;
+}
+
+/// The column the blanks before `column` of `line` start at; `column` when they are its
+/// indentation (or none).
+int blanksBefore(const QString &line, int column)
+{
+    int c = column;
+    while (c > 0 && isBlank(line[c - 1]))
+        --c;
+    return c > 0 ? c : column;
+}
+
+/// A gap of nothing but a line break (a sentence ends its line, the next one starts the next):
+/// no item of its own for a growing selection, as in Vim.
+bool lineBreakOnly(const Buffer *b, const SentenceItem &item)
+{
+    return item.gap && item.from.column >= b->line(item.from.line).size();
+}
+
+/// The first item a growing selection takes: the caret's one, or the next (back: the previous)
+/// when the caret stands on its last (first) character.
+int firstTaken(const Buffer *b, const QList<SentenceItem> &items, int at, Position cursor, Position afterCursor,
+               bool forward)
+{
+    if (at < 0)
+        return at;
+    if (forward)
+        return lineBreakOnly(b, items[at]) || !(afterCursor < items[at].to) ? at + 1 : at;
+    return items[at].from < cursor ? at : at - 1;
+}
+
+/// The last of `take` items from `first` on (`step` -1: back), line breaks alone skipped; -1 none.
+int lastTaken(const Buffer *b, const QList<SentenceItem> &items, int first, int take, int step)
+{
+    int last = -1;
+    for (int i = first, taken = 0; i >= 0 && i < items.size() && taken < take; i += step) {
+        if (!lineBreakOnly(b, items[i])) {
+            last = i;
+            ++taken;
+        }
+    }
+    return last;
+}
+
 } // namespace
 
 Engine::Motion Engine::sentenceMotion(bool forward, int count, bool forOperator)
@@ -308,85 +462,42 @@ Engine::Range Engine::sentenceObject(bool inner, int count, Position cursor) con
         r.valid = true;
         return r;
     }
-    // The sentences and the blanks between them from the window's start on (Item::gap), up to the
-    // item with the caret and as many after it as the count needs.
-    struct Item {
-        Position from;
-        Position to;
-        bool gap;
-    };
-    QList<Item> items;
-    int at = -1; ///< the item with the caret
-    Position start = sentences.firstStart(sentences.windowStart(cursor.line));
-    if (cursor < start) {
-        items.append(Item{Position{start.line, 0}, start, true});
-        at = 0;
-    }
-    for (;;) {
-        Position end, next;
-        bool hasNext = false;
-        sentences.at(start, end, next, hasNext);
-        if (end != start) {
-            items.append(Item{start, end, false});
-            if (at < 0 && (cursor < end || !hasNext))
-                at = int(items.size()) - 1;
-        }
-        // The blanks after a sentence: its line's, and the line break and indentation up to the
-        // next sentence — not the break before an empty line.
-        Position gapEnd = next;
-        if (hasNext && next.column == 0 && lineText(next.line).isEmpty())
-            gapEnd = Position{end.line, lineLength(end.line)};
-        if (end != start && gapEnd > end) {
-            items.append(Item{end, gapEnd, true});
-            if (at < 0 && cursor < gapEnd)
-                at = int(items.size()) - 1;
-        }
-        if (at >= 0 && int(items.size()) - at >= 2 * n + 2)
-            break;
-        if (!hasNext || !(next > start))
-            break;
-        start = next;
-    }
+    int at = -1;
+    const QList<SentenceItem> items = sentenceItems(m_buffer, sentences, cursor.line, cursor, 2 * n + 2, at);
     if (items.isEmpty())
         return r;
-    if (at < 0)
-        at = int(items.size()) - 1;
-    int last = at;
-    if (inner) {
-        last = std::min(at + n - 1, int(items.size()) - 1);
-    } else if (!items[at].gap) {
-        // n sentences, each with the blanks after it.
-        int taken = 0;
-        for (int pos = at; pos < items.size() && taken < n;) {
-            last = pos;
-            if (!items[pos].gap) {
-                ++taken;
-                if (pos + 1 < items.size() && items[pos + 1].gap)
-                    last = ++pos;
-            }
-            ++pos;
-        }
-    } else {
-        // Blanks and the sentence after them, n times.
-        int taken = 0;
-        for (int pos = at; pos < items.size() && taken < n; ++pos) {
-            last = pos;
-            if (!items[pos].gap)
-                ++taken;
-        }
-    }
+    int last = std::min(at + n - 1, int(items.size()) - 1);
+    if (!inner)
+        last = items[at].gap ? blanksWithSentences(items, at, n) : sentencesWithBlanks(items, at, n);
     r.from = items[at].from;
     r.to = items[last].to;
-    if (!inner && !items[at].gap && !items[last].gap) {
-        // No blanks after it: those before it (not a line's indentation).
-        const QString s = lineText(r.from.line);
-        int c = r.from.column;
-        while (c > 0 && isBlank(s[c - 1]))
-            --c;
-        if (c > 0)
-            r.from.column = c;
-    }
+    // No blanks after it: those before it (not a line's indentation).
+    if (!inner && !items[at].gap && !items[last].gap)
+        r.from.column = blanksBefore(lineText(r.from.line), r.from.column);
     r.valid = true;
+    return r;
+}
+
+Engine::Range Engine::sentenceGrown(bool inner, int count, Position anchor, Position cursor) const
+{
+    const int take = std::max(1, count) * (inner ? 1 : 2); // "as" twice as many as "is" (Vim's)
+    const bool forward = !(cursor < anchor);
+    int at = -1;
+    const QList<SentenceItem> items =
+            sentenceItemsBack(m_buffer, Sentences(m_buffer), cursor, forward ? -1 : 2 * take, take + 2, at);
+    const Position afterCursor = afterChar(cursor);
+    const int last = lastTaken(m_buffer, items, firstTaken(m_buffer, items, at, cursor, afterCursor, forward), take,
+                               forward ? 1 : -1);
+    Range r;
+    r.valid = true;
+    r.reversed = !forward;
+    if (forward) {
+        r.from = anchor;
+        r.to = last >= 0 ? items[last].to : afterCursor;
+    } else {
+        r.from = last >= 0 ? items[last].from : cursor;
+        r.to = afterChar(anchor);
+    }
     return r;
 }
 

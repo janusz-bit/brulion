@@ -1818,6 +1818,9 @@ void Engine::executeVisual(const Command &cmd, bool repeating)
             m_visualAnchor = Position{r.from.line, 0};
             setMode(Mode::VisualLine);
             moveTo(Position{r.to.line, 0}, true);
+        } else if (r.reversed) {
+            m_visualAnchor = prevChar(r.to);
+            moveTo(r.from, false);
         } else {
             m_visualAnchor = r.from;
             moveTo(r.to.column > 0 ? prevChar(r.to) : r.to, false);
