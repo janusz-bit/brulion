@@ -145,7 +145,7 @@ DiffView::DiffView(at::Context<DiffView> &cx, QObject *) : m_id(cx.entityId()), 
 // their heights measured again when the rows or what their heights depend on changed.
 void DiffView::setLook(DiffLook look, at::Context<DiffView> &cx)
 {
-    const bool sameRows = m_parses > 0 && look.rows == m_look.rows;
+    const bool sameRows = look.rows == m_look.rows; // (an empty first list: nothing to parse)
     const bool sameLayout = look.layoutKey() == m_look.layoutKey();
     m_look = std::move(look);
     if (!sameRows) {

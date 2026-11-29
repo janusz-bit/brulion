@@ -187,6 +187,8 @@ private Q_SLOTS:
     void wrappedLinesAreTaller();
     void keysAsk();
     void revealRowScrollsTheLeast();
+    void numbersAndSigns();
+    void longPressExtendsAndPartsByName();
 };
 
 void TestAtramentDiff::rowsParsed()
@@ -239,6 +241,8 @@ void TestAtramentDiff::lineSpans_data()
     QTest::newRow("both") << u"mleko 2%"_s << segs({{u"mleko "_s, false}, {u"2%"_s, true}}) << u"mleko"_s
                           << u"6-8:s 0-5:m"_s;
     QTest::newRow("query not there") << u"chleb"_s << QVariantList() << u"ser"_s << QString();
+    QTest::newRow("an empty changed piece")
+            << u"chleb"_s << segs({{u"chleb"_s, false}, {QString(), true}}) << QString() << QString();
 }
 
 void TestAtramentDiff::lineSpans()
@@ -390,10 +394,14 @@ void TestAtramentDiff::keysAsk()
 {
     Harness h(look(unifiedSample()));
     h.tw.simulateClick(h.part(1, DiffView::Part::Text).center()); // (the view has the keys)
-    h.tw.simulateKeystrokes(u"escape");
+    QVERIFY(h.tw.simulateKeystrokes(u"escape"));
     QCOMPARE(h.actions.last(), u"escape"_s);
-    h.tw.simulateKeystrokes(u"ctrl-f");
+    QVERIFY(h.tw.simulateKeystrokes(u"ctrl-f"));
     QCOMPARE(h.actions.last(), u"find"_s);
+    // Other keys are not the view's.
+    const int asked = int(h.actions.size());
+    QVERIFY(!h.tw.simulateKeystrokes(u"x"));
+    QCOMPARE(int(h.actions.size()), asked);
 }
 
 // revealRow: the least scroll that shows a row (it ends at the view's bottom); a row out of range,
@@ -409,12 +417,69 @@ void TestAtramentDiff::revealRowScrollsTheLeast()
         h.tw.settle();
     };
     reveal(500);
+    reveal(200);
     reveal(-1);
     QVERIFY(h.part(0, DiffView::Part::Row).height() > 0);
     reveal(60);
     const at::Rect shown = h.part(60, DiffView::Part::Row);
     QVERIFY(shown.height() > 0);
     QVERIFY2(std::abs(shown.bottom() - 400) < 1, qPrintable(QString::number(shown.bottom())));
+    QVERIFY(!h.view.read(h.app).partBounds(0, DiffView::Part::Row));
+    // (The first row too: back at the top.)
+    reveal(0);
+    QVERIFY(std::abs(h.part(0, DiffView::Part::Row).top()) < 1);
+    h.view.update(h.app, [](DiffView &v, at::Context<DiffView> &cx) { v.showRow(150, cx); });
+    h.tw.settle();
+    h.view.update(h.app, [](DiffView &v, at::Context<DiffView> &cx) { v.showRow(0, cx); });
+    h.tw.settle();
+    QVERIFY(h.part(0, DiffView::Part::Row).height() > 0);
+}
+
+// The numbers: a side's gutter empty where the line has no number there (no "0"); the sign in the
+// delete / insert colour, none on a kept line.
+void TestAtramentDiff::numbersAndSigns()
+{
+    Harness h(look(unifiedSample(), {{u"delFg"_s, QColor(0xc0, 0, 0)}, {u"addFg"_s, QColor(0, 0x90, 0)}}));
+    const float gutter = h.view.read(h.app).gutterWidth();
+    auto glyphs = [&h](at::Rect r, std::optional<at::Color> colour = {}) {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && r.contains(g->bounds.center()) && (!colour || g->color == *colour))
+                ++n;
+        return n;
+    };
+    auto column = [](at::Rect row, float from, float to) {
+        return at::Rect::fromLTRB(row.left() + from, row.top(), row.left() + to, row.bottom());
+    };
+    const at::Rect removed = h.part(2, DiffView::Part::Row), added = h.part(3, DiffView::Part::Row),
+                   kept = h.part(1, DiffView::Part::Row);
+    QVERIFY(glyphs(column(removed, 0, gutter)) > 0);
+    QCOMPARE(glyphs(column(removed, gutter, 2 * gutter)), 0);
+    QCOMPARE(glyphs(column(added, 0, gutter)), 0);
+    QVERIFY(glyphs(column(added, gutter, 2 * gutter)) > 0);
+    QVERIFY(glyphs(column(removed, 2 * gutter, 2 * gutter + 16), rgb(0xc0, 0, 0)) > 0);
+    QVERIFY(glyphs(column(added, 2 * gutter, 2 * gutter + 16), rgb(0, 0x90, 0)) > 0);
+    QCOMPARE(glyphs(column(kept, 2 * gutter, 2 * gutter + 16)), 0);
+}
+
+// A finger held on a line extends the selection to it (touch's Shift+click); the parts' names (the
+// self-tests' and AtramentView.viewPartRect's).
+void TestAtramentDiff::longPressExtendsAndPartsByName()
+{
+    using namespace std::chrono_literals;
+    Harness h(look(unifiedSample()));
+    const at::Point line = h.part(4, DiffView::Part::Text).center();
+    h.tw.simulateTouchDown(line);
+    h.tw.advance(900ms);
+    h.tw.simulateTouchUp(line);
+    QVERIFY2(h.actions.contains(u"select extend=true row=4"_s), qPrintable(h.actions.join(u'|')));
+    QCOMPARE(DiffView::partNamed(u"text"_s), DiffView::Part::Text);
+    QCOMPARE(DiffView::partNamed(u"stage"_s), DiffView::Part::Stage);
+    QCOMPARE(DiffView::partNamed(u"unstage"_s), DiffView::Part::Unstage);
+    QCOMPARE(DiffView::partNamed(u"discard"_s), DiffView::Part::Discard);
+    QCOMPARE(DiffView::partNamed(u"revert"_s), DiffView::Part::Revert);
+    QCOMPARE(DiffView::partNamed(u"row"_s), DiffView::Part::Row);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentDiff)

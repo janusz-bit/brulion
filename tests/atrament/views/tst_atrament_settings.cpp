@@ -130,6 +130,13 @@ struct Harness {
                 out.append(q->bounds);
         return out;
     }
+    int quadsIn(at::Color c, at::Rect r)
+    {
+        int n = 0;
+        for (const at::Rect &q : quads(c))
+            n += r.contains(q.center()) ? 1 : 0;
+        return n;
+    }
     // The card's surface: a quad of `c` across the window (a button's surface is its colour too).
     bool cardDrawn(at::Color c)
     {
@@ -165,6 +172,10 @@ private Q_SLOTS:
     void tabMovesBetweenTheControls();
     void revealRowFocusesItsControl();
     void heightTold();
+    void tabSkipsHeadingsAndOtherKeysAreNotTheGroups();
+    void partsOfTheLastFrame();
+    void noteAndHeading();
+    void ghostButtonKeepsItsWidth();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -379,12 +390,15 @@ void TestAtramentSettings::revealRowFocusesItsControl()
         h.tw.settle();
     };
     reveal(7);
+    reveal(3); // (one past the last)
     reveal(-1);
     QCOMPARE(h.view.read(h.app).currentRow(), -1);
     reveal(1);
     QCOMPARE(h.view.read(h.app).currentRow(), 1);
     h.tw.simulateKeystrokes(u"space");
     QCOMPARE(h.actions, (QStringList{u"toggle key=motion on=true"_s}));
+    reveal(0);
+    QCOMPARE(h.view.read(h.app).currentRow(), 0);
 }
 
 // The group's height is told (the host's item is as tall); more rows: taller, told again; the
@@ -406,6 +420,78 @@ void TestAtramentSettings::heightTold()
     look[u"rows"_s] = rows;
     h.setLook(look);
     QVERIFY(h.heights.last() > first + 20);
+}
+
+// Tab from none past a heading row to the first control; keys other than Tab are not the group's
+// (nothing focused, asked or held).
+void TestAtramentSettings::tabSkipsHeadingsAndOtherKeysAreNotTheGroups()
+{
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    rows.prepend(QVariantMap{{u"title"_s, u"Na początek"_s}});
+    look[u"rows"_s] = rows;
+    Harness h(look);
+    for (const char16_t *key : {u"down", u"x", u"enter"})
+        QVERIFY(!h.tw.simulateKeystrokes(key));
+    QCOMPARE(h.view.read(h.app).currentRow(), -1);
+    QVERIFY(h.actions.isEmpty());
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(h.view.read(h.app).currentRow(), 1);
+    QVERIFY(!h.tw.simulateKeystrokes(u"shift-tab")); // (only a heading before it)
+    QCOMPARE(h.view.read(h.app).currentRow(), 1);
+}
+
+// The parts are the last frame's: a flat card moves the rows to the window's edge; the parts' names.
+void TestAtramentSettings::partsOfTheLastFrame()
+{
+    Harness h;
+    QVERIFY(h.part(0, SettingsView::Part::Row).left() > 10);
+    QVariantMap look = generalLook();
+    look[u"compact"_s] = true;
+    h.setLook(look);
+    QVERIFY(std::abs(h.part(0, SettingsView::Part::Row).left()) < 1);
+    QCOMPARE(SettingsView::partNamed(u"text"_s), SettingsView::Part::Text);
+    QCOMPARE(SettingsView::partNamed(u"control"_s), SettingsView::Part::Control);
+    QCOMPARE(SettingsView::partNamed(u"row"_s), SettingsView::Part::Row);
+}
+
+// The group's note under its heading (a level-2 heading); a row without a description is one line.
+void TestAtramentSettings::noteAndHeading()
+{
+    QVariantMap look = generalLook();
+    look[u"note"_s] = u"Dotyczy tylko tego urządzenia."_s;
+    QVariantList rows = generalRows();
+    rows.append(QVariantMap{{u"title"_s, u"Zaawansowane"_s}});
+    look[u"rows"_s] = rows;
+    Harness h(look);
+    const at::AccessibilityNode *heading = h.node(at::Role::Heading, u"Ogólne");
+    QVERIFY(heading);
+    QCOMPARE(heading->level, 2);
+    const at::AccessibilityNode *note = h.node(at::Role::Text, u"Dotyczy tylko");
+    QVERIFY2(note, qPrintable(h.dump()));
+    QVERIFY(note->bounds.top() >= heading->bounds.bottom());
+    const at::Rect plain = h.part(3, SettingsView::Part::Text), described = h.part(0, SettingsView::Part::Text);
+    QVERIFY2(plain.height() < described.height() - 8,
+             qPrintable(u"%1 %2"_s.arg(plain.height()).arg(described.height())));
+}
+
+// A ghost button keeps its width below the text (a framed one fills the row) and has no frame.
+void TestAtramentSettings::ghostButtonKeepsItsWidth()
+{
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    QVariantMap intro = rows[2].toMap();
+    intro[u"ghost"_s] = true;
+    rows[2] = intro;
+    look[u"rows"_s] = rows;
+    Harness h(look, {300, 600});
+    const at::Rect row = h.part(2, SettingsView::Part::Row), button = h.node(at::Role::Button, u"Uruchom")->bounds;
+    QVERIFY2(button.width() < row.width() - 20, qPrintable(u"%1 %2"_s.arg(button.width()).arg(row.width())));
+    QCOMPARE(h.quadsIn(at::rgb(0xf0f0ff), button), 0);
+    Harness framed(generalLook(), {300, 600});
+    const at::Rect framedButton = framed.node(at::Role::Button, u"Uruchom")->bounds;
+    QVERIFY(std::abs(framedButton.width() - framed.part(2, SettingsView::Part::Row).width()) < 1);
+    QVERIFY(framed.quadsIn(at::rgb(0xf0f0ff), framedButton) > 0);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)
