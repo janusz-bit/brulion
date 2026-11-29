@@ -1743,7 +1743,7 @@ local function inFolders(folders: { string }, path: string): boolean
 end
 
 -- Is the page `info` left out by the plugin's ignore settings (`tags`: the ones that count)?
-local function ignoredPage(st: Settings, info: Page?, tags: { string }): boolean
+local function ignoredPage(st: Settings, info: { path: string, tags: { string }? }?, tags: { string }): boolean
     if info == nil then
         return false
     end
