@@ -106,10 +106,24 @@ void TerminalThread::setAutoOpen(bool on)
     Q_EMIT autoOpenChanged();
 }
 
+void TerminalThread::setRemote(const std::optional<RemotePlace> &place)
+{
+    const bool was = m_remote.has_value();
+    const QString host = remoteHost();
+    m_remote = place;
+    if (was != m_remote.has_value() || host != remoteHost())
+        Q_EMIT remoteChanged();
+}
+
+bool TerminalThread::available() const
+{
+    return m_remote || TerminalSession::available();
+}
+
 TerminalSession *TerminalThread::makeSession(const QString &folder, const QString &command, const QString &label,
                                              int pending)
 {
-    if (!TerminalSession::available()) {
+    if (!available()) {
         setError(tr("There is no terminal on this device."));
         return nullptr;
     }
@@ -119,6 +133,8 @@ TerminalSession *TerminalThread::makeSession(const QString &folder, const QStrin
     }
     setError(QString());
     auto *session = new TerminalSession;
+    if (m_remote)
+        session->setRemote(*m_remote);
     session->setFolder(folder);
     session->setCommand(command);
     session->setLabel(label);

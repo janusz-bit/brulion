@@ -21,6 +21,8 @@
 #include <QList>
 #include <QString>
 
+#include <optional>
+
 namespace brulion::terminal {
 
 class TerminalRegistry;
@@ -47,6 +49,11 @@ class TerminalThread : public QAbstractListModel {
     Q_PROPERTY(bool autoOpen READ autoOpen NOTIFY autoOpenChanged FINAL)
     /// Why the last openTab() / split() made nothing ("" when it did).
     Q_PROPERTY(QString error READ error NOTIFY errorChanged FINAL)
+    /// New terminals can start: a pty here, or the thread's project is another computer's, whose
+    /// `acp serve` runs them (setRemote()).
+    Q_PROPERTY(bool available READ available NOTIFY remoteChanged FINAL)
+    /// That computer's name ("" the terminals are this device's).
+    Q_PROPERTY(QString remoteHost READ remoteHost NOTIFY remoteChanged FINAL)
 
 public:
     enum Role {
@@ -65,6 +72,10 @@ public:
     ~TerminalThread() override;
 
     QString key() const { return m_key; }
+    /// Where its new terminals run when its project is another computer's (nullopt: here).
+    void setRemote(const std::optional<RemotePlace> &place);
+    bool available() const;
+    QString remoteHost() const { return m_remote ? m_remote->host : QString(); }
     QString folder() const { return m_folder; }
     void setFolder(const QString &folder);
     int count() const { return int(m_groups.size()); }
@@ -132,6 +143,7 @@ Q_SIGNALS:
     void errorChanged();
     /// A session was made or ended (TerminalRegistry counts them).
     void sessionsChanged();
+    void remoteChanged();
 
 private:
     TerminalSession *makeSession(const QString &folder, const QString &command, const QString &label, int pending = 0);
@@ -151,6 +163,7 @@ private:
     bool m_busy = false;
     bool m_autoOpen = true;
     QString m_error;
+    std::optional<RemotePlace> m_remote;
 };
 
 } // namespace brulion::terminal

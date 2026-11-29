@@ -119,6 +119,8 @@ TerminalThread *TerminalRegistry::thread(const QString &key, const QString &fold
     }
     if (!folder.isEmpty())
         thread->setFolder(folder);
+    if (m_remoteResolver)
+        thread->setRemote(m_remoteResolver(key));
     return thread;
 }
 

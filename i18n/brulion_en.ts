@@ -611,9 +611,9 @@
     <message numerus="yes">
         <location filename="../src/app/qml/code/CodeRemoteChanges.qml" line="436"/>
         <source>The files on %1 go back to how they were before the turn: the %n file(s) it changed are put back, files it added are deleted.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>The files on %1 go back to how they were before the turn: the %n file it changed is put back, files it added are deleted.</numerusform>
+            <numerusform>The files on %1 go back to how they were before the turn: the %n files it changed are put back, files it added are deleted.</numerusform>
         </translation>
     </message>
 </context>
@@ -622,9 +622,9 @@
     <message numerus="yes">
         <location filename="../src/app/qml/code/CodeRemoteGitDialog.qml" line="99"/>
         <source>Only the %n file(s) of this turn</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Only the %n file of this turn</numerusform>
+            <numerusform>Only the %n files of this turn</numerusform>
         </translation>
     </message>
 </context>
@@ -1798,17 +1798,17 @@
     <message numerus="yes">
         <location filename="../src/app/qml/scan/ScanView.qml" line="195"/>
         <source>Scan · %n page(s)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Scan · %n page</numerusform>
+            <numerusform>Scan · %n pages</numerusform>
         </translation>
     </message>
     <message numerus="yes">
         <location filename="../src/app/qml/scan/ScanView.qml" line="440"/>
         <source>Throw away the %n scanned page(s)?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Throw away the %n scanned page?</numerusform>
+            <numerusform>Throw away the %n scanned pages?</numerusform>
         </translation>
     </message>
 </context>
@@ -3110,9 +3110,9 @@
     <message numerus="yes">
         <location filename="../src/app/shell/remoteprojects.cpp" line="502"/>
         <source>The turn was reverted: %n file(s) put back</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>The turn was reverted: %n file put back</numerusform>
+            <numerusform>The turn was reverted: %n files put back</numerusform>
         </translation>
     </message>
 </context>
@@ -3232,7 +3232,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="2796"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="2799"/>
         <source>%n message(s) taken out of the conversation</source>
         <translation>
             <numerusform>%n message taken out of the conversation</numerusform>
@@ -3635,7 +3635,7 @@
 <context>
     <name>brulion::terminal::TerminalThread</name>
     <message numerus="yes">
-        <location filename="../src/app/terminal/terminalthread.cpp" line="117"/>
+        <location filename="../src/app/terminal/terminalthread.cpp" line="131"/>
         <source>%n terminal(s) are open already: close some of them first.</source>
         <translation>
             <numerusform>%n terminal are open already: close some of them first.</numerusform>
@@ -3643,7 +3643,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/terminal/terminalthread.cpp" line="201"/>
+        <location filename="../src/app/terminal/terminalthread.cpp" line="217"/>
         <source>A tab holds %n terminal(s) at most.</source>
         <translation>
             <numerusform>A tab holds %n terminal at most.</numerusform>

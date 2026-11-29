@@ -87,6 +87,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 
 #include <functional>
@@ -251,6 +252,18 @@ public:
     /// when it is an agent of the computer that has the project (this device's for one of its own);
     /// else the same agent there, else that computer's first; "" none.
     QString threadPartnerFor(const QString &project, const QString &partner) const;
+    /// Where a terminal of the thread at `path` runs when its project is another computer's: that
+    /// computer's address, this device's token there, the project's id there, the thread's worktree
+    /// ("" its folder), the computer's name; nullopt for a thread of this device's (or no agent of
+    /// that computer paired).
+    struct RemoteTerminalTarget {
+        QUrl base;
+        QString token;
+        QString project;
+        QString worktree;
+        QString host;
+    };
+    std::optional<RemoteTerminalTarget> remoteTerminalOf(const QString &path) const;
     /// Whether the conversation at `path` answered by `partner` works on this device (false: on the
     /// computer of its project, or of the agent a thread without a project goes to).
     bool runsHere(const QString &path, const QString &partner) const;

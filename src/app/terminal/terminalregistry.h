@@ -71,6 +71,10 @@ public:
     static bool available();
     static bool atramentAvailable();
 
+    /// Where the terminals of a thread (its key) run when its project is another computer's
+    /// (terminalwiring.cpp: WorkspaceAgents::remoteTerminalOf()); asked each time thread() is.
+    using RemoteResolver = std::function<std::optional<RemotePlace>(const QString &key)>;
+    void setRemoteResolver(RemoteResolver resolver) { m_remoteResolver = std::move(resolver); }
     /// The terminals of `key` — made (without terminals) when there are none yet; `folder` where
     /// its new terminals start ("" leaves it as it is). Null for an empty key.
     Q_INVOKABLE brulion::terminal::TerminalThread *thread(const QString &key, const QString &folder);
@@ -179,6 +183,7 @@ private:
     /// The next settle script started when none runs.
     void runNextSettle();
     void settleEnded(int exitCode);
+    RemoteResolver m_remoteResolver;
 };
 
 } // namespace brulion::terminal

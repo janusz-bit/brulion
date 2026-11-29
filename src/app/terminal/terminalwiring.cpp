@@ -7,7 +7,10 @@
 #include "codeprojects.h"
 #include "codethreads.h"
 #include "workspace.h"
+#include "workspaceagents.h"
 #include "workspacechats.h"
+
+#include "sync/http.h"
 
 #include <QPointer>
 
@@ -78,6 +81,17 @@ TerminalRegistry *registryForQml()
                 if (settings)
                     settings->setValue(u"code/terminalLayouts"_s, QString::fromUtf8(json));
             });
+    // A thread of another computer's project: its terminals run there, through that computer's
+    // `acp serve` (docs/CODE-TERMINAL.md "From another device"); the token stays in C++.
+    const QPointer<shell::Workspace> watched = workspace;
+    registry->setRemoteResolver([watched](const QString &key) -> std::optional<RemotePlace> {
+        static const auto transport = std::make_shared<sync::NetworkHttpTransport>();
+        shell::WorkspaceChats *chats = watched ? watched->chats() : nullptr;
+        const auto target = chats && chats->agents() ? chats->agents()->remoteTerminalOf(key) : std::nullopt;
+        if (!target)
+            return std::nullopt;
+        return RemotePlace{transport, target->base, target->token, target->project, target->worktree, target->host};
+    });
     return registry;
 }
 

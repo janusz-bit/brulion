@@ -34,7 +34,7 @@ qt_add_library(brulion_terminal STATIC
 target_include_directories(brulion_terminal PUBLIC ${_brulion_terminal_dir})
 target_link_libraries(brulion_terminal
     PUBLIC Qt6::Core Qt6::Gui Qt6::Quick brulion_core_term
-    PRIVATE brulion_platform)
+    PRIVATE brulion_platform brulion_core_acp)
 # Drawn by Atrament where it is built (docs/CODE-TERMINAL.md "Drawn by Atrament").
 if(TARGET brulion_atrament_qt)
     target_sources(brulion_terminal PRIVATE

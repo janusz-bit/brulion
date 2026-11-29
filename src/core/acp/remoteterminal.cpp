@@ -128,7 +128,7 @@ void RemoteTerminal::start(const QString &project, const RemoteTerminalOpen &ope
                           const QString id = o.value(u"terminal"_s).toString();
                           if (e.failed() || id.isEmpty()) {
                               m_over = true;
-                              Q_EMIT failed(e.failed() ? e.detail : u"the host named no terminal"_s);
+                              Q_EMIT failed(e.failed() ? e.detail : u"the host named no terminal"_s, e.code);
                               return;
                           }
                           m_id = id;
@@ -258,7 +258,8 @@ void RemoteTerminal::retry(const RemoteError &error, void (RemoteTerminal::*agai
     // Only a host away (no answer, its server's error) is tried again; anything else ends it.
     if (error.kind != RemoteError::Kind::Network && error.kind != RemoteError::Kind::Server) {
         lost(error.kind == RemoteError::Kind::Unauthorized ? u"this device is not paired with that computer any more"_s
-                                                           : error.detail);
+                                                           : error.detail,
+             error.code);
         return;
     }
     const qint64 now = monotonicMs();
@@ -276,13 +277,13 @@ void RemoteTerminal::retry(const RemoteError &error, void (RemoteTerminal::*agai
     });
 }
 
-void RemoteTerminal::lost(const QString &why)
+void RemoteTerminal::lost(const QString &why, const QString &code)
 {
     if (m_over)
         return;
     m_over = true;
     m_input.clear();
-    Q_EMIT failed(why);
+    Q_EMIT failed(why, code);
 }
 
 } // namespace brulion::acp

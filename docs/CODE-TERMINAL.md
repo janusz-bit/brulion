@@ -294,6 +294,21 @@ kind taking a command its own way —
 Exit codes are the process's own (no 128 + signal), and a tab's `label` comes before the console's
 title — every console has one, and cmd.exe adds the command it runs to it.
 
+### From another device
+
+A thread of another computer's project (docs/CODE.md, continued on a phone through that computer's
+`acp serve --projects`) has its terminals on that computer: TerminalRegistry asks its resolver
+(terminalwiring.cpp: `WorkspaceAgents::remoteTerminalOf()` — that computer's address, this device's
+token there, the project's id there, the thread's worktree) each time it hands a thread out, and
+the thread's new sessions are remote ones (`TerminalSession::setRemote()`, acp::RemoteTerminal):
+the user's shell runs there in the thread's folder, its output read with a long poll, input and
+the size sent (docs/CLI.md "Terminals"). The token never reaches QML; the panel is `available`
+there (`TerminalThread.available`) though the device has no pty (Android). A tab is named after
+the computer; a script's command is typed into the shell; busy only with a command of its own (no
+foreground job seen from here). An older Brulion there (0.33.0 and before, no `terminal` feature)
+answers "not found": the tab says to update Brulion there. A thread without a project has no
+terminal on another computer yet.
+
 ### Threads, tabs and splits (`TerminalRegistry`, `TerminalThread`, `TerminalGroup`)
 
 A thread's terminals live outside the view, as in T3 Code: showing another thread shows its
@@ -613,6 +628,9 @@ cells on screen, not what changed.
   the shell runs (the job), unless they break away from jobs; the foreground program's directory
   (`currentDirectory()` is "" there).
 * A split's own direction inside another (a tab is all side by side or all stacked).
+* From another device: a terminal of a thread without a project on that computer; its foreground
+  job and directory (busy and links follow OSC 7 only); a terminal that outlives the app there
+  (the device's terminals end with `acp serve` and with unpairing).
 * Grapheme clusters by default (they are joined only in mode 2027, which a program asks for) and
   the rest of Unicode's cluster rules (Hangul jamo sequences, Indic conjuncts: as wcwidth() counts).
 * Drawn by Atrament: colour emoji (Atrament's colour glyphs come later, docs/ATRAMENT.md D7: Brulion

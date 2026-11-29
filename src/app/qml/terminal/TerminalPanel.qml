@@ -47,7 +47,8 @@ FocusScope {
     readonly property TerminalGroup group: root.thread !== null ? root.thread.current : null
     readonly property int count: root.thread !== null ? root.thread.count : 0
     readonly property int currentIndex: root.thread !== null ? root.thread.currentIndex : -1
-    readonly property bool available: TerminalRegistry.available
+    /// A pty here, or the thread's project is another computer's, which runs its terminals.
+    readonly property bool available: root.thread !== null ? root.thread.available : TerminalRegistry.available
     /// The focused terminal of the shown tab (null: none).
     readonly property TerminalSession currentSession: root.thread !== null ? root.thread.currentSession : null
     readonly property bool findOpen: findBar.open

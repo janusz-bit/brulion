@@ -124,15 +124,16 @@ Q_SIGNALS:
     /// The program ended there (every byte of its output received before).
     void finished(int exitCode);
     /// It did not start, or it is lost (the device unpaired, the terminal gone, the host
-    /// unreachable too long): the reason in words (English, the host's message where it gave one).
-    void failed(const QString &why);
+    /// unreachable too long): the reason in words (English, the host's message where it gave one)
+    /// and the host's error code ("not_found": a host without terminals, an older one).
+    void failed(const QString &why, const QString &code);
 
 private:
     sync::HttpRequest request(const QByteArray &method, const QString &endpoint, const QJsonObject *body) const;
     void poll();
     void flush();
     void sendSize();
-    void lost(const QString &why);
+    void lost(const QString &why, const QString &code = QString());
     /// A try that failed: again after a while, or lost() when the host was away too long.
     void retry(const RemoteError &error, void (RemoteTerminal::*again)());
 

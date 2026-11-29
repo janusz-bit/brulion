@@ -75,6 +75,9 @@
 #include "agentusage.h"
 #include "chat/chat.h"
 #include "log/redact.h"
+#include "sync/http.h"
+#include "term/screentext.h"
+#include "terminalsession.h"
 #include "webhook/webhook.h"
 
 #ifdef BRULION_TEST_IPC
@@ -4320,6 +4323,32 @@ private Q_SLOTS:
                  qPrintable(ws->read(threaded)));
         QCOMPARE(chats->threadPlace(threaded).value(u"remoteFolder"_s).toString(), tree);
         QCOMPARE(chats->threadPlace(threaded).value(u"branch"_s).toString(), u"brulion/dodaj-rabat-10"_s);
+#ifndef Q_OS_WIN // (that computer's shell there is PowerShell: tst_cli_acp_host's projectTerminal)
+        // The thread's terminal on this device (a phone has none of its own): the shell runs on that
+        // computer, in the thread's worktree (docs/CODE-TERMINAL.md "From another device").
+        QVERIFY(!chats->agents()->remoteTerminalOf(m_tmp.filePath(u"nie-ma.md"_s)));
+        const std::optional<shell::WorkspaceAgents::RemoteTerminalTarget> target =
+                chats->agents()->remoteTerminalOf(threaded);
+        QVERIFY(target);
+        QCOMPARE(target->project, u"sklep"_s);
+        QCOMPARE(target->worktree, tree);
+        {
+            terminal::TerminalSession session;
+            session.setRemote(terminal::RemotePlace{std::make_shared<sync::NetworkHttpTransport>(), target->base,
+                                                    target->token, target->project, target->worktree, target->host});
+            QVERIFY(session.isRemote());
+            QVERIFY(session.start());
+            session.write(u"cd \"$PWD\" && pwd\r"_s);
+            const QString there = QFileInfo(tree).canonicalFilePath();
+            QTRY_VERIFY_WITH_TIMEOUT(!term::findText(session.terminal().screen(), there, Qt::CaseSensitive, 1).isEmpty(),
+                                     30000);
+            QSignalSpy exited(&session, &terminal::TerminalSession::exited);
+            session.write(u"exit 4\r"_s);
+            QVERIFY(exited.wait(30000));
+            QCOMPARE(session.exitCode(), 4);
+            QVERIFY(!session.isRunning());
+        }
+#endif
         // A folder that is no worktree of the project: refused there, the turn says why.
         const QString stranger = m_tmp.filePath(u"obcy-folder"_s);
         QVERIFY(QDir().mkpath(stranger));

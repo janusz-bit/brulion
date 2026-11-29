@@ -1,5 +1,7 @@
 #include "terminalsession.h"
 
+#include "acp/remoteterminal.h"
+
 #include "pty.h"
 #include "term/keys.h"
 #ifdef Q_OS_WIN
@@ -59,8 +61,16 @@ TerminalSession::TerminalSession(QObject *parent)
 
 TerminalSession::~TerminalSession()
 {
-    // The Pty's destructor hangs up on the program and reaps it; nothing is emitted any more.
+    // The Pty's destructor hangs up on the program and reaps it; nothing is emitted any more (a
+    // remote one's: DELETE there).
     disconnect(m_pty, nullptr, this, nullptr);
+    if (m_remoteTerminal)
+        disconnect(m_remoteTerminal, nullptr, this, nullptr);
+}
+
+void TerminalSession::setRemote(const RemotePlace &place)
+{
+    m_remote = std::make_unique<RemotePlace>(place);
 }
 
 void TerminalSession::setFolder(const QString &folder)
@@ -97,6 +107,8 @@ QString TerminalSession::programName() const
             line = line.left(MaxTitleLength - 1) + QChar(0x2026);
         return line;
     }
+    if (m_remote)
+        return m_remote->host.isEmpty() ? tr("Terminal") : m_remote->host;
     const QString shell = platform::Pty::userShell();
 #ifdef Q_OS_WIN
     return shell.isEmpty() ? tr("Terminal") : QFileInfo(shell).completeBaseName(); // "pwsh"
@@ -127,6 +139,8 @@ QString TerminalSession::currentDirectory() const
         return live;
     if (const QString reported = m_terminal.workingDirectory(); !reported.isEmpty())
         return reported;
+    if (m_remote) // (a folder of that computer's: none here to look at)
+        return m_folder;
     if (!m_folder.isEmpty() && QFileInfo(m_folder).isDir())
         return m_folder;
     return QDir::homePath();
@@ -171,7 +185,7 @@ void TerminalSession::setBusy(bool busy)
 void TerminalSession::checkBusy()
 {
     // The session's own command is the program (the shell may exec it: no job of its own).
-    setBusy(m_running && (!m_command.isEmpty() || m_pty->hasForegroundJob()));
+    setBusy(m_running && (!m_command.isEmpty() || (!m_remote && m_pty->hasForegroundJob())));
 }
 
 void TerminalSession::checkBusySoon()
@@ -204,6 +218,8 @@ bool TerminalSession::start()
 {
     if (m_running)
         return true;
+    if (m_remote)
+        return startRemote();
     if (!available()) {
         setError(tr("There is no terminal on this device."));
         return false;
@@ -246,10 +262,52 @@ bool TerminalSession::start()
     return true;
 }
 
+bool TerminalSession::startRemote()
+{
+    if (m_exited) {
+        m_terminal.reset();
+        Q_EMIT contentChanged();
+    }
+    delete m_remoteTerminal;
+    m_remoteTerminal = new acp::RemoteTerminal(m_remote->transport.get(), m_remote->base, m_remote->token, this);
+    acp::RemoteTerminal *remote = m_remoteTerminal;
+    connect(remote, &acp::RemoteTerminal::dataReceived, this, &TerminalSession::onData);
+    connect(remote, &acp::RemoteTerminal::finished, this, [this](int exitCode) { onFinished(exitCode, false); });
+    connect(remote, &acp::RemoteTerminal::failed, this, [this](const QString &why, const QString &code) {
+        // (An older Brulion there, or one without terminals, answers "not found".)
+        setError(code == u"not_found"
+                         ? tr("%1 runs no terminals for this device: update Brulion there.").arg(m_remote->host)
+                         : tr("The terminal on %1 ended: %2").arg(m_remote->host, why));
+        onFinished(-1, false);
+    });
+    const term::Screen &screen = m_terminal.screen();
+    remote->start(m_remote->project, acp::RemoteTerminalOpen{m_remote->worktree, screen.columns(), screen.rows()});
+    if (!m_command.isEmpty())
+        remote->write(m_command.toUtf8() + '\r');
+    m_commandLine = QStringList{m_remote->host};
+    setError(QString());
+    m_running = true;
+    m_exited = false;
+    m_exitCode = -1;
+    m_startedAt.start();
+    Q_EMIT runningChanged();
+    Q_EMIT titleChanged();
+    Q_EMIT started();
+    checkBusy();
+    return true;
+}
+
 void TerminalSession::stop()
 {
-    if (m_running)
+    if (!m_running)
+        return;
+    if (!m_remoteTerminal) {
         m_pty->terminate();
+        return;
+    }
+    // (Hung up on there; nothing more comes from it.)
+    m_remoteTerminal->stop();
+    onFinished(-1, false);
 }
 
 void TerminalSession::write(const QString &text)
@@ -265,7 +323,10 @@ void TerminalSession::paste(const QString &text)
 void TerminalSession::writeBytes(const QByteArray &bytes)
 {
     if (m_running && !bytes.isEmpty()) {
-        m_pty->write(bytes);
+        if (m_remoteTerminal)
+            m_remoteTerminal->write(bytes);
+        else
+            m_pty->write(bytes);
         checkBusySoon();
     }
 }
@@ -278,7 +339,10 @@ void TerminalSession::resize(int columns, int rows)
     if (columns == screen.columns() && rows == screen.rows())
         return;
     m_terminal.resize(columns, rows);
-    m_pty->resize(screen.columns(), screen.rows());
+    if (m_remoteTerminal)
+        m_remoteTerminal->resize(screen.columns(), screen.rows());
+    else
+        m_pty->resize(screen.columns(), screen.rows());
     Q_EMIT sizeChanged();
     Q_EMIT contentChanged();
 }

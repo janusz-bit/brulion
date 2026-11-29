@@ -2221,6 +2221,19 @@ const AgentConfig *WorkspaceAgents::threadPartner(CodePlace &code, const QString
     return agent;
 }
 
+std::optional<WorkspaceAgents::RemoteTerminalTarget> WorkspaceAgents::remoteTerminalOf(const QString &path) const
+{
+    const CodePlace code = codePlace(path);
+    // (A thread without a project has no terminal there yet: the host runs them in projects only.)
+    if (code.project.isEmpty() || !code.remote || code.scratch)
+        return std::nullopt;
+    const AgentConfig *agent = threadAgent(code, QString());
+    if (!agent || agent->token.isEmpty())
+        return std::nullopt;
+    return RemoteTerminalTarget{acp::normalizeRemoteBase(agent->url), agent->token,
+                                m_remoteProjects->remoteIdOf(code.project), code.worktree, code.host};
+}
+
 bool WorkspaceAgents::runsHere(const QString &path, const QString &partner) const
 {
     CodePlace code = codePlace(path);

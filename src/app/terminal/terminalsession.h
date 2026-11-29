@@ -22,6 +22,10 @@
 // the program rang the bell, while no view showed the session (TerminalView says when it does:
 // setShown()); both go when one shows it again. What a program prints in its first half second
 // (a shell's prompt: a tab opened or brought back without being shown) is no activity.
+//
+// Remote (setRemote(), a thread of another computer's project: docs/CODE-TERMINAL.md "From another
+// device"): the shell runs on that computer, in the thread's folder there, through its `acp serve`
+// (acp::RemoteTerminal); a command is typed into it. Busy only with a command of its own.
 #pragma once
 
 #include "term/terminal.h"
@@ -30,12 +34,33 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <QUrl>
+
+#include <memory>
 
 namespace brulion::platform {
 class Pty;
 }
+namespace brulion::sync {
+class HttpTransport;
+}
+namespace brulion::acp {
+class RemoteTerminal;
+}
 
 namespace brulion::terminal {
+
+/// Where a remote session's shell runs: the computer's `acp serve` (its address, this device's
+/// token there), the project's id there, the thread's worktree ("" the project's folder), the
+/// computer's name for the tab.
+struct RemotePlace {
+    std::shared_ptr<sync::HttpTransport> transport;
+    QUrl base;
+    QString token;
+    QString project;
+    QString worktree;
+    QString host;
+};
 
 class TerminalSession : public QObject {
     Q_OBJECT
@@ -125,6 +150,11 @@ public:
     QString typedCommand() const { return m_typedCommand; }
     /// Raw input bytes (keys already encoded by term::encodeKey()).
     void writeBytes(const QByteArray &bytes);
+    /// The shell on another computer (before start()): RemotePlace.
+    void setRemote(const RemotePlace &place);
+    bool isRemote() const { return m_remote != nullptr; }
+    /// It can start here: a pty, or remote.
+    bool canStart() const { return isRemote() || available(); }
     term::Terminal &terminal() { return m_terminal; }
     const term::Terminal &terminal() const { return m_terminal; }
     /// The program's command line as started ("" before).
@@ -162,9 +192,12 @@ private:
     void setMarks(bool activity, bool bell);
     void checkBusySoon();
     QString programName() const;
+    bool startRemote();
 
     term::Terminal m_terminal;
     platform::Pty *m_pty = nullptr;
+    std::unique_ptr<RemotePlace> m_remote;
+    acp::RemoteTerminal *m_remoteTerminal = nullptr; // (a child, while one runs)
     QString m_folder;
     QString m_command;
     QString m_label;
