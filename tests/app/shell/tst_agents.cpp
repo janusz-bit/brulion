@@ -419,7 +419,9 @@ private Q_SLOTS:
         QVERIFY(writeRaw(bin + u"/npx.cmd"_s, "@echo off\r\n\"" + agent + "\" %*\r\n"));
         const QByteArray path = qgetenv("PATH");
         const auto restore = qScopeGuard([path] { qputenv("PATH", path); });
-        qputenv("PATH", QDir::toNativeSeparators(bin).toLocal8Bit() + ';' + path);
+        // (A QByteArray first: qputenv takes a QByteArrayView, which a QStringBuilder does not become.)
+        const QByteArray withBin = QDir::toNativeSeparators(bin).toLocal8Bit() + ';' + path;
+        qputenv("PATH", withBin);
         QCOMPARE(QFileInfo(QStandardPaths::findExecutable(u"npx"_s)).fileName().toLower(), u"npx.cmd"_s);
 
         const QString preset = u"npx -y @agentclientprotocol/claude-agent-acp"_s;
