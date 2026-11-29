@@ -293,15 +293,13 @@ done in the repository simply disappears from the list.
   no e-mail address, as Radicale's, can neither answer nor invite), free/busy checked against real servers (the event dialog's **Who is free?** asks
   the calendar's and the invitees' through the outbox: tested with the in-memory server only); Google's own CalDAV (it needs an OAuth sign-in — its secret iCal
   address works as a subscription).
-* **Reminder chips in Markdown source mode and the QML table cell** — in an edited block a ⏰ is a
-  chip with its words, its menu and the caret over it as one unit (docs/UI.md), and so in a table
+* **Reminder chips in the QML table cell** — in an edited block and in Markdown source mode a ⏰ is
+  a chip with its words, its menu and the caret over it as one unit (docs/UI.md), and so in a table
   cell edited in the editor drawn by Atrament (docs/ATRAMENT.md, "Reminder chips while editing");
-  the source mode's TextEdit and the QML editor's cell TextField (TableBlockView, without
-  `editorAtrament`) still show the token's raw text (`⏰ 2026-11-20 18:00`). Source mode would need
-  the highlighter's chips with a file position → block and range mapping for the dialog and the
-  menu; the QML cell, a TextEdit with the highlighter in place of its TextField. Also untried on a
-  real phone: the long press on an edited chip with Android's and GrapheneOS's own text selection
-  handles.
+  the QML editor's cell TextField (TableBlockView, without `editorAtrament`) still shows the token's
+  raw text (`⏰ 2026-11-20 18:00`): it would need a TextEdit with the highlighter in place of its
+  TextField. Also untried on a real phone: the long press on an edited chip (a block's and source
+  mode's) with Android's and GrapheneOS's own text selection handles.
 * **The agenda's self-test at 1000 px** — `tst_views_qml_atrament_agenda` runs at 1200 px: at 1000 px
   (the day panel beside the agenda) its steps "Enter picks the current day" and "the Journal button
   opens the daily note" time out — the agenda list drawn by Atrament at that width (the day panel's

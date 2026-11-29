@@ -39,8 +39,8 @@
 // over its lines adds in slices of a few milliseconds; those lines, a pass over every line
 // (spell checking switched on, languages or the dictionary changed) and the lines whose answers
 // came are highlighted again in such slices too — a small text (an edited block) at once.
-// reminderChips (the block editor's edited text, "inline" mode): every ⏰ / ⏰! reminder token stays
-// a chip while its block is edited — `chipShapes` gives one rounded shape per line segment of each
+// reminderChips (the block editor's edited text, "inline" mode, and source mode's whole text):
+// every ⏰ / ⏰! reminder token stays a chip while it is edited — `chipShapes` gives one rounded shape per line segment of each
 // token ({x, y, width, height, color, kind "pill", from, to}: document positions of the token), in
 // the document's coordinates, vertically centred on the text's glyphs less `chipInset`, coloured
 // with the palette's reminderBackground / alarmBackground. A chip shows words, not its token: its

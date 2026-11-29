@@ -4965,9 +4965,19 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   Right step over it, Shift+Left / Shift+Right select it whole, Backspace after it and Delete
   before it remove it whole (one step of the block's typing), a caret put inside it (Up / Down, a
   click beside it, the controller) goes to its end, where it is drawn, and a selection's moving end
-  takes it whole; Vim's command modes and a word being composed leave it alone. Its text is edited
-  by hand in source mode, which shows tokens as written (ctest `tst_editor_qml_datechips`,
-  `_touch`; `tst_editor_highlighter`). "today"/"tomorrow" and overdue colours of open pages move on at midnight
+  takes it whole; Vim's command modes and a word being composed leave it alone. Source mode
+  (`SourceEditor`, its highlighter in "source" mode) draws the page's ⏰ / ⏰! tokens as the same
+  chips — not in code or the frontmatter, which the highlighter colours as such — with the
+  same pills, words, clicks and keys (`ReminderChipPills` under the text, `ReminderChipAreas` over
+  it and over the touch UIs' tap handler, both shared with `InlineEditor`; the keyboard back in the
+  text when the menu closes): the dialog and the menu act on the token's line of the
+  source text (`BlockEditor.editReminderInSource` / `openReminderMenuInSource`: the line around
+  the chip's range, `PageController.textChip`; the choice is `PageController.textTokenAction` on
+  that line, written over it in the TextEdit as one step of the source's own undo,
+  `EditorInput.replaceRange`, and only while the line is still what it was; the menu has no
+  Priority submenu there: a line of the source is not read as a task); a read-only page's
+  chips take no clicks. To retype a token, remove it whole (Backspace) and type a new one (ctest
+  `tst_editor_qml_datechips`, `_touch`; `tst_editor_highlighter`, `tst_editor_controller`). "today"/"tomorrow" and overdue colours of open pages move on at midnight
   (`DayClock`). Links to daily notes read as dates (`[[2026-10-13]]` → "Tue, Oct 13").
 * **Token and link menus.** A right-click (mouse, touchpad, stylus) or a long press (a finger,
   outside the selection mode) on a token or a link of rendered text opens its menu instead of the

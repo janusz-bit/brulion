@@ -995,29 +995,31 @@ private Q_SLOTS:
         QCOMPARE(f.hasProperty(QTextFormat::BackgroundBrush) ? f.background().color() : QColor(), background);
     }
 
-    /// As chips (reminderChips; source mode keeps the token's text visible) reminders take the
-    /// chip's colours, else their own.
+    /// As chips (reminderChips) reminders' words take the chip's colours; without chips the
+    /// token's own text takes the reminder's.
     void chipColours()
     {
         QTextDocument doc;
+        doc.setTextWidth(2000);
         doc.setPlainText(u"Zadzwonić ⏰ 2026-10-16 09:00 i ⏰! 2026-10-16 06:00"_s);
         MarkdownHighlighter h;
         h.setMode(u"source"_s);
         h.setReminderChips(true);
         h.setPalette({{u"reminder"_s, u"#050505"_s}, {u"alarm"_s, u"#060606"_s}, {u"alarmChip"_s, u"#070707"_s}});
         h.attach(&doc);
-        const auto colourAt = [&](const QString &needle) {
-            const int pos = find(doc.firstBlock().text(), needle);
-            for (const QTextLayout::FormatRange &r : doc.firstBlock().layout()->formats()) {
-                if (pos >= r.start && pos < r.start + r.length)
-                    return r.format.foreground().color();
-            }
-            return QColor();
-        };
-        QCOMPARE(colourAt(u"09:00"_s), QColor(u"#050505"_s)); // reminderChip ← reminder
-        QCOMPARE(colourAt(u"06:00"_s), QColor(u"#070707"_s)); // alarmChip
+        QCoreApplication::processEvents();
+        const QList<RichTextPill> shapes = h.chipShapes();
+        QCOMPARE(shapes.size(), 2);
+        QCOMPARE(shapes[0].textColor, QColor(u"#050505"_s)); // reminderChip ← reminder
+        QCOMPARE(shapes[1].textColor, QColor(u"#070707"_s)); // alarmChip
         h.setReminderChips(false);
-        QCOMPARE(colourAt(u"06:00"_s), QColor(u"#060606"_s));
+        const int pos = find(doc.firstBlock().text(), u"06:00"_s);
+        QColor alarm;
+        for (const QTextLayout::FormatRange &r : doc.firstBlock().layout()->formats()) {
+            if (pos >= r.start && pos < r.start + r.length)
+                alarm = r.format.foreground().color();
+        }
+        QCOMPARE(alarm, QColor(u"#060606"_s));
     }
 
     /// Luau's colours come from their palette keys, with their fallbacks.

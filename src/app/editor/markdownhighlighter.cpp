@@ -489,7 +489,7 @@ void MarkdownHighlighter::updateStyleOptions()
                           : m_mode == u"source" ? MarkdownMode::Source
                                                 : MarkdownMode::Inline;
     m_styleOptions.luau = syntax::isLuauLanguage(m_language);
-    m_styleOptions.reminderChips = m_reminderChips && m_mode == u"inline";
+    m_styleOptions.reminderChips = m_reminderChips && (m_mode == u"inline" || m_mode == u"source");
     m_styleOptions.chipLocale = m_chipLocale == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
     m_styleOptions.chipToday = QDate::fromString(m_chipToday, Qt::ISODate);
 }

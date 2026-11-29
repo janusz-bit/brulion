@@ -23,7 +23,11 @@ import Brulion
 // edited text keep the token; Left / Right step over it, Shift+Left selects it whole, a caret put
 // inside goes to its end, Backspace / Delete remove it whole; a right-click or a finger held on it
 // opens its menu (no block or text menu, the block stays edited): An hour later, Tomorrow at this
-// time, Delete reminder, Change date and time… — each one undo step, the keyboard back in the text. An open task without a date has the "Add date" button at the end of
+// time, Delete reminder, Change date and time… — each one undo step, the keyboard back in the text.
+// Source mode draws the page's ⏰ / ⏰! as the same chips: a click or tap opens the reminder dialog
+// and the time chosen is written in the source (and the page), the menu's An hour later and Delete
+// reminder change the line, each one step of the source's own undo, the keyboard back in it; Left,
+// a caret put inside and Backspace treat it as one unit. An open task without a date has the "Add date" button at the end of
 // its first line — on hover (desktop) and while it is edited, never on a done task —: its menu
 // (QuickDateMenu) writes Today / Tomorrow / Next week as the 📅 due date at once and "Pick a
 // date…" opens the date dialog on tomorrow; the block stays edited, one undo step each. On a dated
@@ -191,6 +195,7 @@ QtObject {
         stepsPart6()
         editedChipKeySteps()
         editedChipMenuSteps()
+        sourceChipSteps()
     }
 
     // ---- The edited block's ⏰ chip: its words, the caret over it as one unit, its menu ------------
@@ -261,10 +266,13 @@ QtObject {
         if (window.at()) check(edit().plain() === "Zadzwonić do hydraulika  #telefon", "Delete before it removes it whole: " + edit().plain())
         undoBack("Delete undone too")
     }
-    /// The context gesture on the edited block's chip: a right-click, or a finger held on it.
-    function editedChipGesture(): void {
+    /// The chip the context gesture goes to: the edited block's, else (gestureLabel) source mode's.
+    property string gestureLabel: ""
+    function gestureArea(): Item { return gestureLabel === "" ? chipArea() : sourceChip(gestureLabel) }
+    /// Steps: the context gesture on gestureArea(): a right-click, or a finger held on it; its menu opens.
+    function chipAreaGesture(where: string): void {
         if (window.at()) {
-            const area = chipArea()
+            const area = gestureArea()
             check(area !== null, "the chip is there")
             if (area !== null && !window.touchRun)
                 window.taskEvents.mouseClick(area, area.width / 2, area.height / 2, Qt.RightButton, Qt.NoModifier, -1)
@@ -275,12 +283,17 @@ QtObject {
             if (window.at())
                 window.waiting(menuOpen())
             if (window.at()) {
-                const area = chipArea()
+                const area = gestureArea()
                 if (area !== null)
                     window.taskEvents.touchRelease(area, area.width / 2, area.height / 2)
             }
         }
-        if (window.at()) window.waitStep(menuOpen(), gesture + " on the edited block's chip opens its menu")
+        if (window.at()) window.waitStep(menuOpen(), gesture + " on " + where + " opens its menu")
+    }
+    /// The context gesture on the edited block's chip.
+    function editedChipGesture(): void {
+        gestureLabel = ""
+        chipAreaGesture("the edited block's chip")
         if (window.at()) {
             check(menu().kind === "reminder" && item("dateChipHourLater").visible && item("dateChipRemove").visible,
                   "the reminder's menu: snooze, change, remove")
@@ -327,6 +340,74 @@ QtObject {
         if (window.at()) reminderDialog().reject()
         if (window.at()) window.waitStep(!reminderDialog().opened && page.editingRow === row, "cancelled, the block edited again")
         if (window.at()) page.stopEditing()
+    }
+    // ---- Source mode: the page's ⏰ are chips there too; the dialog and the menu change their line ----
+    function sourceEdit(): TextEdit { return editor.sourceTextEdit }
+    /// Source mode's chip with the words `label`, or null (the chips' areas lie beside the text).
+    function sourceChip(label: string): Item {
+        const s = sourceEdit()
+        return s !== null ? DevTest.findWhere(s.parent, "label", label, true) : null
+    }
+    function sourceText(): string { return sourceEdit() !== null ? sourceEdit().text : "" }
+    function sourceChipSteps(): void {
+        if (window.at()) { page.stopEditing(); editor.toggleSourceMode() }
+        if (window.at()) window.waitStep(page.sourceMode && sourceEdit() !== null && sourceEdit().activeFocus
+                                         && sourceChip("⏰ dziś 18:00") !== null, "source mode: the reminder is a chip with its words")
+        if (window.at()) {
+            check(Js.indexOf(sourceText(), reminder) > 0, "the source keeps the token as written")
+            check(sourceChip("🔔 jutro 07:30") !== null, "the alarm is one too: " + sourceText())
+            const area = sourceChip("⏰ dziś 18:00")
+            window.tapAt(area, area.width / 2, area.height / 2)
+        }
+        if (window.at()) window.waitStep(reminderDialog() !== null && reminderDialog().opened,
+                                         (Theme.touchUi ? "a tap" : "a click") + " on source mode's chip opens the reminder dialog")
+        if (window.at()) {
+            check(reminderDialog().at === "2026-10-15 18:00", "on the reminder's date and time: " + reminderDialog().at)
+            reminderDialog().at = "2026-10-15 20:30"
+            reminderDialog().accept()
+        }
+        if (window.at()) window.waitStep(!reminderDialog().opened && Js.indexOf(sourceText(), "Zadzwonić do hydraulika ⏰ 2026-10-15 20:30 #telefon") > 0,
+                                         "the time chosen is written in the source")
+        if (window.at()) window.waitStep(Js.indexOf(line("Zadzwonić do hydraulika"), "⏰ 2026-10-15 20:30 #telefon") > 0 && sourceChip("⏰ dziś 20:30") !== null,
+                                         "in the page's text too, the chip's words follow: " + line("Zadzwonić do hydraulika"))
+        if (window.at()) window.waitStep(sourceEdit().activeFocus, "the keyboard is back in the source")
+        if (window.at()) sourceEdit().undo()
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), reminder) > 0, "one undo step of the source puts the time back")
+        gestureLabel = "⏰ dziś 18:00"
+        chipAreaGesture("source mode's chip")
+        if (window.at()) check(menu().kind === "reminder" && !blockMenuOpen() && DevTest.property(editor.textMenu, "opened") !== true,
+                               "the reminder's menu, no block or text menu")
+        choose("dateChipHourLater")
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), "Zadzwonić do hydraulika ⏰ 2026-10-15 19:00 #telefon") > 0,
+                                         "“An hour later” writes the new time in the source")
+        if (window.at()) window.waitStep(sourceEdit().activeFocus, "the keyboard is back in the source after the menu")
+        if (window.at()) sourceEdit().undo()
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), reminder) > 0, "undone")
+        gestureLabel = "⏰ dziś 18:00"
+        chipAreaGesture("the chip again")
+        choose("dateChipRemove")
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), "Zadzwonić do hydraulika #telefon") > 0 && sourceChip("⏰ dziś 18:00") === null,
+                                         "“Delete reminder” takes the token out of the source")
+        if (window.at()) sourceEdit().undo()
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), reminder) > 0, "undone again")
+        // To the keys it is one unit there too.
+        if (window.at()) {
+            chipFrom = Js.indexOf(sourceText(), reminderToken)
+            chipTo = chipFrom + reminderToken.length
+            sourceEdit().cursorPosition = chipTo
+        }
+        if (window.at()) keyClick(Qt.Key_Left, Qt.NoModifier)
+        if (window.at()) check(sourceEdit().cursorPosition === chipFrom, "Left after the chip goes before it: " + sourceEdit().cursorPosition)
+        if (window.at()) sourceEdit().cursorPosition = chipFrom + 4
+        if (window.at()) check(sourceEdit().cursorPosition === chipTo, "a caret put inside it goes to its end: " + sourceEdit().cursorPosition)
+        if (window.at()) keyClick(Qt.Key_Backspace, Qt.NoModifier)
+        if (window.at()) check(Js.indexOf(sourceText(), "⏰ 2026-10-15") < 0 && sourceEdit().cursorPosition === chipFrom,
+                               "Backspace removes it whole")
+        if (window.at()) sourceEdit().undo()
+        if (window.at()) window.waitStep(Js.indexOf(sourceText(), reminder) > 0, "and undo brings it back")
+        if (window.at()) editor.toggleSourceMode()
+        if (window.at()) window.waitStep(!page.sourceMode && Js.indexOf(line("Zadzwonić do hydraulika"), reminder) > 0,
+                                         "back from source mode, the page as it was")
     }
     function stepsPart1(): void {
         if (window.at()) show("Kupić płytki")

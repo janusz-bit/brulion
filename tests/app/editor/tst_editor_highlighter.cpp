@@ -389,6 +389,26 @@ private Q_SLOTS:
         QCOMPARE(h.chipShapes().value(0).height, 1.0);
     }
 
+    /// Source mode's text has the chips too (a line with a list's marker and task box), not in a
+    /// code fence.
+    void reminderChipsInSourceMode()
+    {
+        QTextDocument doc;
+        doc.setTextWidth(2000);
+        doc.setPlainText(u"---\ntags: [dom]\nnote: ⏰ 2026-11-12 07:00\n---\n- [ ] Zadzwonić ⏰ 2026-11-11 18:00 `⏰ 2026-11-11 10:00`\n```\n⏰ 2026-11-11 09:00\n```\n"_s);
+        MarkdownHighlighter h;
+        h.setMode(u"source"_s);
+        h.attach(&doc);
+        h.setReminderChips(true);
+        QCoreApplication::processEvents();
+        const QList<RichTextPill> shapes = h.chipShapes();
+        QCOMPARE(shapes.size(), 1);
+        const int from = doc.findBlockByNumber(4).position() + at(doc, 4, u"⏰"_s);
+        QCOMPARE(shapes[0].from, from);
+        QCOMPARE(shapes[0].to, from + int(u"⏰ 2026-11-11 18:00"_s.size()));
+        QCOMPARE(h.chipStartingAt(from), shapes[0].to);
+    }
+
     /// A chip's words: relative to chipToday in the language chipLocale, following both; the
     /// document's text stays the token's, byte for byte.
     void reminderChipLabels_data()

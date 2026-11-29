@@ -3533,6 +3533,21 @@ QVariantMap PageController::tableCellChip(int row, int tableRow, int column, con
     return chip;
 }
 
+QVariantMap PageController::textChip(const QString &text, int from, int to) const
+{
+    const VaultConfig config = vaultConfigFromMap(m_host ? m_host->vaultConfig() : QVariantMap());
+    QVariantMap chip = tokenChip(text, u"date:%1-%2"_s.arg(from).arg(to), 0, false, config);
+    if (!chip.isEmpty())
+        addReminderDialogData(chip, markdown::stripTokens(text).simplified(), config.defaultReminderTime);
+    return chip;
+}
+
+QString PageController::textTokenAction(const QString &text, int from, int to, const QString &action,
+                                        const QVariant &a, const QVariant &b) const
+{
+    return markdown::applyTokenAction(text, from, to, action, a, b, tokenEditContext());
+}
+
 bool PageController::applyTableCellToken(int row, int tableRow, int column, int from, int to, const QString &action,
                                          const QVariant &a, const QVariant &b)
 {

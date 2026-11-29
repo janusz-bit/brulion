@@ -3991,9 +3991,15 @@ FocusScope {
     /// dialog its choice opened gives it back itself).
     function tokenMenuClosed(): void {
         const edit = dateMenuEdit
+        const source = dateMenuSource
         dateMenuEdit = null
-        if (edit && edit.active && !dialogsOpen())
+        dateMenuSource = null
+        if (dialogsOpen())
+            return
+        if (edit && edit.active)
             edit.ensureFocus()
+        else if (source)
+            source.forceActiveFocus()
     }
     /// A chip just asked for (before its menu shows it).
     MapHolder { id: chipFound }
@@ -4135,7 +4141,63 @@ FocusScope {
             if (r >= 0)
                 controller.applyTableCellToken(r, dateMenuTableRow, dateMenuColumn, dateMenuChip.map.from,
                                                dateMenuChip.map.to, action, tokenA, tokenB)
+        } else if (tokenRunMode === "source") {
+            applySourceToken(action)
         }
+    }
+
+    // ---- Source mode's reminder chips (SourceEditor, ReminderChipAreas): the token on a line of the
+    // source text; its dialog and its menu change that line of the text (one step of its undo).
+    /// The source TextEdit, the line the chip was read from and where it starts.
+    property TextEdit sourceTokenInput: null
+    property string sourceTokenLine: ""
+    property int sourceTokenLineStart: -1
+    /// A reminder chip of source mode clicked: the reminder dialog on that token.
+    function editReminderInSource(input: TextEdit, from: int, to: int): void {
+        if (sourceToken(input, from, to))
+            chooseTokenWith("source", "change")
+    }
+    /// Its right-click or long press: the token's menu.
+    function openReminderMenuInSource(input: TextEdit, from: int, to: int, item: Item, x: real, y: real): void {
+        if (!sourceToken(input, from, to))
+            return
+        dateMenuEdit = null
+        dateMenuSource = input
+        popupTokenMenu(chipFound.map, "source", item, x, y)
+    }
+    /// The source text a token menu was opened from (openReminderMenuInSource()), else null.
+    property TextEdit dateMenuSource: null
+    /// The token at [from, to) of `input`'s text read from its line (chipFound, dateMenuChip); false
+    /// when there is none (or the page is read-only).
+    function sourceToken(input: TextEdit, from: int, to: int): bool {
+        if (!controller || readOnly || input === null)
+            return false
+        const text = "" + input.getText(0, input.length)
+        const start = Js.lastIndexOf(Js.substring(text, 0, from), "\n") + 1
+        const newline = Js.indexOfFrom(text, "\n", to)
+        const line = Js.substring(text, start, newline < 0 ? text.length : newline)
+        chipFound.map = controller.textChip(line, from - start, to - start)
+        if (BlockViews.textAt(chipFound.map, "kind") === "")
+            return false
+        closeSuggestions()
+        dateMenuChip.map = chipFound.map
+        sourceTokenInput = input
+        sourceTokenLine = line
+        sourceTokenLineStart = start
+        return true
+    }
+    /// A token action on the source line: written only while the line is still what it was.
+    function applySourceToken(action: string): void {
+        const input = sourceTokenInput
+        if (!controller || input === null || sourceTokenLineStart < 0)
+            return
+        const end = sourceTokenLineStart + sourceTokenLine.length
+        if (input.getText(sourceTokenLineStart, end) !== sourceTokenLine)
+            return
+        const edited = controller.textTokenAction(sourceTokenLine, dateMenuChip.map.from, dateMenuChip.map.to, action,
+                                                  tokenA, tokenB)
+        if (edited !== sourceTokenLine)
+            EditorInput.replaceRange(input.textDocument, sourceTokenLineStart, end, edited)
     }
     /// A dialog's choice for a token elsewhere (EditorDialogs.applied).
     function dialogApplied(target: string, action: string, a: var, b: var): void {

@@ -225,6 +225,9 @@ Flickable {
             palette: root.editor.highlighterPalette
             mode: "source"
             monoFamily: Theme.fontMono
+            reminderChips: true
+            chipLocale: DatesHelper.locale
+            chipToday: root.controller ? root.controller.todayDate : ""
             readonly property NoteFind find: root.editor.find
             findQuery: find ? find.appliedQuery : ""
             findMatchCase: find ? find.matchCase : false
@@ -280,6 +283,13 @@ Flickable {
                 opacity: 0.3
             }
         }
+        // The reminder chips' pills, under the text (what a click on one does: ReminderChipAreas
+        // below, over the touch UIs' tap handler too).
+        ReminderChipPills {
+            highlighter: highlighter
+        }
+        // A caret inside a chip goes to its end (Vim's caret moves by characters: left alone).
+        onCursorPositionChanged: if (!root.vimCommands) chips.chipSnap()
         // Vim's block caret (normal mode).
         Rectangle {
             objectName: "vimSourceCaret"
@@ -326,6 +336,10 @@ Flickable {
                 event.accepted = true
                 return
             }
+            if (chips.chipKey(event.key, event.modifiers)) {
+                event.accepted = true
+                return
+            }
             if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_E) {
                 root.editor.toggleSourceMode()
                 event.accepted = true
@@ -359,5 +373,19 @@ Flickable {
                 source.selectWord()
             }
         }
+    }
+    // The reminder chips: what a click, a tap, a right-click or a long press on one does (the token's
+    // dialog and menu change its line: BlockEditor.editReminderInSource), over the text and over
+    // the touch UIs' tap handler above it.
+    ReminderChipAreas {
+        id: chips
+        anchors.fill: source
+        target: source
+        highlighter: highlighter
+        textFont: source.font
+        active: root.editor !== null && !root.editor.readOnly
+        vimCommands: root.vimCommands
+        onActivated: (from, to) => root.editor.editReminderInSource(source, from, to)
+        onMenuRequested: (from, to, area, x, y) => root.editor.openReminderMenuInSource(source, from, to, area, x, y)
     }
 }

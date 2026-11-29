@@ -862,6 +862,13 @@ public:
     /// changed.
     Q_INVOKABLE bool applyTableCellToken(int row, int tableRow, int column, int from, int to, const QString &action,
                                          const QVariant &a = {}, const QVariant &b = {});
+    /// The token at [from, to) of a line of Markdown as written (source mode's chips: a line of
+    /// the file): as dateChip() with the range in that text. Empty when there is none.
+    Q_INVOKABLE QVariantMap textChip(const QString &text, int from, int to) const;
+    /// applyTokenAction() on range [from, to) of `text` (a line of source mode): the text it
+    /// becomes, `text` itself when the action changes nothing. Pure: source mode writes it.
+    Q_INVOKABLE QString textTokenAction(const QString &text, int from, int to, const QString &action,
+                                        const QVariant &a = {}, const QVariant &b = {}) const;
     /// The date token at body range [from, to) gets `spec` ("YYYY-MM-DD [HH:mm]") — only its value
     /// changes; an empty spec removes the token. One undo step.
     Q_INVOKABLE void setDateTokenAt(int row, int from, int to, const QString &spec);

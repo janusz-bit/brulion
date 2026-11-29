@@ -2529,6 +2529,30 @@ GGML_CUDA_ENABLE_UNIFIED_MEMORY=1 llama serve -m Ternary-Bonsai-2-27B-PTQ1_0.ggu
         QCOMPARE(f.text(), u"| Co | Kiedy |\n| --- | --- |\n| Przegląd | 📅 2026-10-20 |\n"_s);
     }
 
+    /// Source mode's chips: the token at a range of a line as written (with the list's marker)
+    /// and an action on it — a pure edit of that line, the rest kept byte for byte.
+    void textTokens()
+    {
+        Fixture f(u"- a\n"_s);
+        const QString line = u"- [ ] Zadzwonić do hydraulika ⏰ 2026-10-15 18:00 #telefon"_s;
+        const int from = int(line.indexOf(u"⏰"_s));
+        const int to = from + int(u"⏰ 2026-10-15 18:00"_s.size());
+        const QVariantMap chip = f.page.textChip(line, from, to);
+        QCOMPARE(chip.value(u"kind"_s).toString(), u"reminder"_s);
+        QCOMPARE(chip.value(u"from"_s).toInt(), from);
+        QCOMPARE(chip.value(u"to"_s).toInt(), to);
+        QVERIFY(chip.value(u"context"_s).toString().contains(u"Zadzwonić do hydraulika"_s));
+        // (A line of the source is not read as a task: its menu has no Priority submenu.)
+        QCOMPARE(chip.value(u"isTask"_s).toBool(), false);
+        QVERIFY(f.page.textChip(line, 0, 3).isEmpty()); // no token there
+        QCOMPARE(f.page.textTokenAction(line, from, to, u"reminder"_s, u"2026-10-15 20:30"_s, QVariantMap()),
+                 u"- [ ] Zadzwonić do hydraulika ⏰ 2026-10-15 20:30 #telefon"_s);
+        QCOMPARE(f.page.textTokenAction(line, from, to, u"remove"_s),
+                 u"- [ ] Zadzwonić do hydraulika #telefon"_s);
+        QCOMPARE(f.page.textTokenAction(line, 0, 3, u"remove"_s), line); // nothing to change
+        QCOMPARE(f.text(), u"- a\n"_s); // (the page itself untouched)
+    }
+
     void tableCellTokensKeepTheTable_data()
     {
         QTest::addColumn<QString>("table");
