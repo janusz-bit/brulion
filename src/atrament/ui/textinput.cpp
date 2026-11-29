@@ -327,7 +327,14 @@ private:
         std::optional<Rect> boundsForRange(Range r) override { return input() ? input()->boundsForRange(r) : std::nullopt; }
         std::optional<int> offsetForPoint(Point p) override { return input() ? input()->offsetForPoint(p) : std::nullopt; }
         std::optional<Rect> inputBounds() override { return input() ? input()->bounds() : std::nullopt; }
-        Purpose purpose() override { return input() && input()->multiline() ? Purpose::Multiline : Purpose::Text; }
+        Purpose purpose() override
+        {
+            if (!input())
+                return Purpose::Text;
+            return input()->isPassword()  ? Purpose::Password
+                   : input()->multiline() ? Purpose::Multiline
+                                          : Purpose::Text;
+        }
     };
 
     // `wrap`: the field's width (a one-line field does not wrap at it); aligned lines go in it.
@@ -339,7 +346,9 @@ private:
         style.align = m_align;
         if (m_align != TextAlign::Left)
             style.alignWidth = wrap;
-        const std::u16string &text = m_input->text();
+        // (A password drawn as a dot per character: the offsets stay the text's.)
+        const std::u16string &text =
+                m_input->isPassword() ? m_dots.assign(m_input->text().size(), u'\u2022') : m_input->text();
         return m_app.textSystem().layout(text, std::span<const FontRun>(m_runs.data(), m_runs.size()), style);
     }
 
@@ -438,6 +447,7 @@ private:
 
 public:
     std::u16string_view m_placeholder;
+    std::u16string m_dots; // a password's text as drawn
 
 private:
     App &m_app;
@@ -826,15 +836,16 @@ void TextInput::redo(Context<TextInput> &cx)
 
 void TextInput::copy(App &app) const
 {
+    // (A password never goes to the clipboard.)
     const Range r = m_selection.range();
-    if (!r.isEmpty())
+    if (!r.isEmpty() && !isPassword())
         app.writeToClipboard(std::u16string_view(m_text).substr(std::size_t(r.start), std::size_t(r.length())));
 }
 
 void TextInput::cut(Context<TextInput> &cx)
 {
     copy(cx.app());
-    if (!m_selection.range().isEmpty()) {
+    if (!m_selection.range().isEmpty() && !isPassword()) {
         m_coalesceTyping = false;
         replace(m_selection.range(), u"", cx);
     }

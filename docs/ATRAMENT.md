@@ -2296,7 +2296,12 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    and the multi-line field. `tst_atrament_settings` (multilineField: below the words, Enter breaks a
    line, the edit told when the focus leaves; the fields' heights), self-test
    `tst_views_qml_atrament_extension_settings` (Habits by its row with its code's row, the notes'
-   base ease typed and saved). The AI groups next.
+   base ease typed and saved). The AI groups next. **Next, the AI group** (design): its rows need a
+   **password field** (the API key) — and Atrament's TextInput drew a password in plain text (only
+   screen readers heard dots): the input itself now draws a dot per character for
+   `InputHandler::Purpose::Password`, never copies or cuts it, tells the keyboard it is a password;
+   a password field of Settings empties once its edit is told — and a row's button telling the
+   pointer's place (the default partner's menu opens there).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

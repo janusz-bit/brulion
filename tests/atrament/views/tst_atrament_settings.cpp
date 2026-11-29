@@ -212,6 +212,7 @@ private Q_SLOTS:
     void dangerWords();
     void keyCaps();
     void multilineField();
+    void passwordField();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1141,6 +1142,9 @@ void TestAtramentSettings::buttonVariants()
     QVERIFY(words > 0);
     h.tw.simulateClick(button->bounds.center());
     QCOMPARE(h.actions.last(), u"click key=connect"_s);
+    // (With the pointer's place: a menu of the host's opens there — the default partner's.)
+    QVERIFY(std::abs(h.lastArgs.value(u"x"_s).toFloat() - button->bounds.center().x) < 1);
+    QVERIFY(std::abs(h.lastArgs.value(u"y"_s).toFloat() - button->bounds.center().y) < 1);
 }
 
 // An extra with words takes a variant too: "Disconnect" ghost (no frame), "Connect" primary.
@@ -1443,4 +1447,32 @@ void TestAtramentSettings::multilineField()
     // (The focus elsewhere: the other field.)
     h.tw.simulateClick(h.node(at::Role::TextInput, u"Folder dziennika")->bounds.center());
     QCOMPARE(h.actions.last(), u"edit key=clozePatterns text=<<[123;;]answer[;;hint]>>\n{{x}}"_s);
+}
+
+// A password field (the AI's key): the framework's password input — a dot per character, never
+// copied —, its edit told as any field's.
+void TestAtramentSettings::passwordField()
+{
+    QVariantMap key = fieldRow(QString());
+    key[u"key"_s] = u"aiKey"_s;
+    key[u"title"_s] = u"Klucz API"_s;
+    key[u"password"_s] = true;
+    QVERIFY(std::get<SettingField>(SettingRow::fromMap(key).control).password);
+    Harness h({{u"rows"_s, QVariantList{key}}}, {640, 300});
+    const at::AccessibilityNode *field = h.node(at::Role::TextInput, u"Klucz API");
+    QVERIFY2(field && field->states.password, qPrintable(h.dump()));
+    h.tw.simulateClick(field->bounds.center());
+    h.tw.simulateTyping(u"sk-ant");
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.actions.last(), u"edit key=aiKey text=sk-ant"_s);
+    // (Told once, the secret does not stay in the field.)
+    QVERIFY(h.view.read(h.app).fieldText(0).empty());
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.actions.size(), 1);
+    // (Another field keeps what was typed until the host gives its text.)
+    Harness plain({{u"rows"_s, QVariantList{fieldRow(QString())}}}, {640, 300});
+    plain.tw.simulateClick(plain.node(at::Role::TextInput, u"Folder dziennika")->bounds.center());
+    plain.tw.simulateTyping(u"x");
+    plain.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(plain.view.read(plain.app).fieldText(0), std::u16string(u"x"));
 }

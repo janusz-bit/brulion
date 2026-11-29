@@ -30,8 +30,8 @@ struct Form {
     int changes = 0;
     std::vector<std::u16string> submitted;
     std::vector<Subscription> subs;
-    Form(Context<Form> &cx, bool multiline)
-        : field(cx.newEntity<TextInput>(TextInputOptions{u"Szukaj", multiline, InputHandler::Purpose::Text, {}, {}}))
+    Form(Context<Form> &cx, bool multiline, InputHandler::Purpose purpose = InputHandler::Purpose::Text)
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Szukaj", multiline, purpose, {}, {}}))
     {
         subs.push_back(cx.subscribe<TextInput::Changed>(
                 field, [](Form &f, const TextInput::Changed &, Context<Form> &) { ++f.changes; }));
@@ -49,8 +49,8 @@ struct Harness {
     App app { platform, loadFonts() };
     TestWindow &tw = platform->newWindow({ 300, 200 });
     Entity<Form> form;
-    explicit Harness(bool multiline = false)
-        : form(app.newEntity<Form>(multiline))
+    explicit Harness(bool multiline = false, InputHandler::Purpose purpose = InputHandler::Purpose::Text)
+        : form(app.newEntity<Form>(multiline, purpose))
     {
         app.openWindow(tw, form);
         tw.settle();
@@ -72,6 +72,7 @@ private Q_SLOTS:
     void wordMovementAndDeletion();
     void shiftSelectsAndTypingReplaces();
     void clipboardRoundTrip();
+    void passwordShownAsDotsNeverCopied();
     void undoCoalescesTyping();
     void composition();
     void keyWhileComposingCommitsFirst();
@@ -148,6 +149,7 @@ void TestAtramentTextInput::shiftSelectsAndTypingReplaces()
 void TestAtramentTextInput::clipboardRoundTrip()
 {
     Harness h;
+    QCOMPARE(h.tw.inputHandler()->purpose(), InputHandler::Purpose::Text);
     h.tw.simulateCommit(u"kopiuj mnie");
     h.tw.simulateKeystrokes(u"ctrl-a ctrl-c");
     QCOMPARE(h.platform->readClipboard().value_or(u""), std::u16string(u"kopiuj mnie"));
@@ -159,6 +161,32 @@ void TestAtramentTextInput::clipboardRoundTrip()
     h.platform->writeClipboard(u"a\nb");
     h.tw.simulateKeystrokes(u"ctrl-a ctrl-v");
     QCOMPARE(h.text(), std::u16string(u"a b"));
+}
+
+// A password (an API key): drawn as one dot per character, never copied or cut to the clipboard,
+// asked of the keyboard as a password; edited as any text.
+void TestAtramentTextInput::passwordShownAsDotsNeverCopied()
+{
+    Harness h(false, InputHandler::Purpose::Password);
+    h.tw.simulateCommit(u"sk-ant-tajne");
+    QCOMPARE(h.text(), std::u16string(u"sk-ant-tajne"));
+    // (Every glyph drawn the same: the dot.)
+    std::vector<std::pair<int, int>> tiles;
+    for (const Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<MonochromeSprite>(&p))
+            tiles.emplace_back(g->tile.x, g->tile.y);
+    QCOMPARE(int(tiles.size()), 12);
+    QVERIFY(std::all_of(tiles.begin(), tiles.end(), [&](const auto &t) { return t == tiles.front(); }));
+    QVERIFY(h.tw.inputHandler());
+    QCOMPARE(h.tw.inputHandler()->purpose(), InputHandler::Purpose::Password);
+    h.platform->writeClipboard(u"przedtem");
+    h.tw.simulateKeystrokes(u"ctrl-a ctrl-c");
+    QCOMPARE(h.platform->readClipboard().value_or(u""), std::u16string(u"przedtem"));
+    h.tw.simulateKeystrokes(u"ctrl-x");
+    QCOMPARE(h.platform->readClipboard().value_or(u""), std::u16string(u"przedtem"));
+    QCOMPARE(h.text(), std::u16string(u"sk-ant-tajne"));
+    h.tw.simulateKeystrokes(u"backspace");
+    QCOMPARE(h.text(), std::u16string());
 }
 
 void TestAtramentTextInput::undoCoalescesTyping()
@@ -232,6 +260,7 @@ void TestAtramentTextInput::enterSubmitsOrBreaksLines()
     }
     {
         Harness h(true);
+        QCOMPARE(h.tw.inputHandler()->purpose(), InputHandler::Purpose::Multiline);
         h.tw.simulateTyping(u"jeden");
         h.tw.simulateKeystrokes(u"enter");
         h.tw.simulateTyping(u"dwa");

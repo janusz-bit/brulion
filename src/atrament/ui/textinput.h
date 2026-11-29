@@ -94,6 +94,8 @@ public:
     std::optional<Range> markedRange() const { return m_marked; }
     const FocusHandle &focusHandle() const { return m_focus; }
     bool multiline() const { return m_options.multiline; }
+    // A password (InputHandler::Purpose::Password): drawn as a dot per character, never copied.
+    bool isPassword() const { return m_options.purpose == InputHandler::Purpose::Password; }
     const Options &options() const { return m_options; }
     void setLabel(std::u16string_view label, Context<TextInput> &cx);
     void setPlaceholder(std::u16string_view placeholder, Context<TextInput> &cx);

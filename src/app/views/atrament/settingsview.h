@@ -6,11 +6,11 @@
 //
 // The view does nothing itself: a control asks through `onAction` — `toggle` {key, on} (a check box
 // of several: {key, value, on}), `choose` {key, value, x, y} (the option's value, the pointer's
-// place), `click` {key} (an extra's: {key, row, x, y}), `move` {key, value, by} (an item of a list in order), `slot`
-// {key, index, x, y} (a button of a row of them: its menu at the pointer) — and the host gives the new rows; a control
-// reached by Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished
-// (Enter, the focus elsewhere) asks `edit` {key, text}. Tab / Shift+Tab move between the controls. Its height (the
-// rows') is told through `onContentHeight`, so the host's item is as tall.
+// place), `click` {key, x, y} (an extra's: {key, row, x, y}), `move` {key, value, by} (an item of a list in order),
+// `slot` {key, index, x, y} (a button of a row of them: its menu at the pointer) — and the host gives the new rows; a
+// control reached by Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing
+// finished (Enter, the focus elsewhere) asks `edit` {key, text}. Tab / Shift+Tab move between the controls. Its height
+// (the rows') is told through `onContentHeight`, so the host's item is as tall.
 #pragma once
 
 #include "partrecorder.h"
@@ -107,6 +107,7 @@ struct SettingField {
     QString icon;
     QString error; // "": none
     bool multiline = false; // several lines below the words, as wide as the row; Enter breaks a line
+    bool password = false;  // drawn as dots, never copied (an API key)
 };
 using SettingControl =
         std::variant<SettingHeading, SettingWords, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
@@ -140,9 +141,9 @@ struct SettingRow {
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
-    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error, multiline}, "text" (its
-    // words only, {tone: "danger"}; its extras at its end), "keys" {keys: [words], none}; any other kind a heading; any
-    // kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
+    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error, multiline, password}, "text"
+    // (its words only, {tone: "danger"}; its extras at its end), "keys" {keys: [words], none}; any other kind a
+    // heading; any kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -212,6 +213,8 @@ public:
     int currentRow() const { return m_focusedRow; }
     // The text in row `row`'s field ("" none).
     std::u16string fieldText(int row) const;
+    // A field of a password (`key`'s).
+    bool isSecret(const QString &key) const;
     void revealRow(int row, atrament::Context<SettingsView> &cx);
 
 private:

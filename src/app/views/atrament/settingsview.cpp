@@ -172,6 +172,7 @@ SettingControl fieldFrom(const QVariantMap &row)
 {
     SettingField f;
     f.multiline = row.value(u"multiline"_s).toBool();
+    f.password = row.value(u"password"_s).toBool();
     return withWordsFrom(std::move(f), row, kFieldWords);
 }
 
@@ -441,8 +442,10 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             .role(at::Role::Button)
             .ariaLabel(u16View(b.text))
             .ariaDescription(u16View(r.description))
-            .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->act(u"click"_s, {{u"key"_s, key}});
+            .onClick([self, key](const at::ClickEvent &click, at::Window &w, at::App &) {
+                // (With the pointer's place: a menu of the host's may open there.)
+                self->act(u"click"_s,
+                          {{u"key"_s, key}, {u"x"_s, click.down.position.x}, {u"y"_s, click.down.position.y}});
                 w.stopPropagation();
             });
 }
@@ -992,6 +995,8 @@ void SettingsView::keepFields(at::Context<SettingsView> &cx)
         if (!field.input) {
             at::TextInputOptions options;
             options.multiline = f->multiline;
+            if (f->password)
+                options.purpose = at::InputHandler::Purpose::Password;
             options.caretColor = m_look.focusRing;
             options.selectionColor = m_look.hover;
             field.input = cx.newEntity<at::TextInput>(std::move(options));
@@ -1022,6 +1027,19 @@ void SettingsView::finishField(const QString &key)
     const QString text = QString::fromStdU16String(field.input.read(*m_app).text());
     if (text != field.hostText)
         act(u"edit"_s, {{u"key"_s, key}, {u"text"_s, text}});
+    // (A password told once does not stay in its field.)
+    if (isSecret(key) && !text.isEmpty()) {
+        at::Entity<at::TextInput> input = field.input;
+        input.update(*m_app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.setText(u"", c); });
+    }
+}
+
+bool SettingsView::isSecret(const QString &key) const
+{
+    return std::any_of(m_look.rows.begin(), m_look.rows.end(), [&key](const SettingRow &r) {
+        const auto *f = std::get_if<SettingField>(&r.control);
+        return r.key == key && f && f->password;
+    });
 }
 
 std::u16string SettingsView::fieldText(int row) const
