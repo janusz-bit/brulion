@@ -7926,6 +7926,20 @@ why — and be able to send us the log (docs/ARCHITECTURE.md "Logging").
 * An export starts with a translated header: version, device, Qt, time and detail level, what
   it contains and what it never contains, and the last five sync runs.
 
+## Notebooks in a Git repository
+
+A desktop notebook whose folder is in a Git work tree (a clone of one's own repository, on any
+server git reaches over its own remote and sign-in) is synced through the git program
+(`Workspace.git`, `shell/workspacegit.h`, over core `gitcli::Client`; none where git does not run:
+Android, the browser). The sync center's GitHub tab shows the card "This notebook is a Git
+repository" (`gitWorkTreeCard`): the branch, the changes not committed, the commits to push and to
+pull (`statusText`), **Sync with Git** (`gitSync`) and **Check again**. Sync commits every change
+("Update n note(s) from Brulion"), fetches, pulls — a fast-forward, or this device's commits
+rebased over the remote's (no merge commits); a conflict undoes the rebase, keeps the commit and
+says to merge in a Git program — and pushes (`-u` to the only or `origin` remote without an
+upstream); a repository without a remote only commits. Tests: `tst_shell_workspace_git` (a bare
+"server" and two clones, real git).
+
 ## Notebooks from GitHub
 
 Markdown notes kept in a GitHub repository — the whole repository or one folder of a branch — are

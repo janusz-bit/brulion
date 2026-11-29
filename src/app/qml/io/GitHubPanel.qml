@@ -168,6 +168,47 @@ ColumnLayout {
         }
     }
 
+    // ---- A notebook that is a Git work tree (desktop: Workspace.git) ---------------------------------
+    IoCard {
+        objectName: "gitWorkTreeCard"
+        visible: Workspace.git !== null && Workspace.git.available
+        iconName: "git-branch"
+        title: qsTr("This notebook is a Git repository")
+        subtitle: Workspace.git !== null ? Workspace.git.statusText : ""
+        contentSpacing: Theme.space3
+
+        Hint {
+            text: qsTr("Sync commits the changes, gets the remote's commits and pushes yours, through the git program of this computer (its remote and sign-in as git has them).")
+        }
+        BText {
+            Layout.fillWidth: true
+            visible: Workspace.git !== null && Workspace.git.lastMessage !== ""
+            text: Workspace.git !== null ? Workspace.git.lastMessage : ""
+            color: Workspace.git !== null && Workspace.git.lastOk ? Theme.successText : Theme.dangerText
+            wrapMode: Text.Wrap
+        }
+        Flow {
+            Layout.fillWidth: true
+            spacing: Theme.space2
+            BButton {
+                objectName: "gitSync"
+                text: qsTr("Sync with Git")
+                iconName: "refresh-cw"
+                variant: "primary"
+                enabled: Workspace.git !== null && !Workspace.git.busy
+                busy: Workspace.git !== null && Workspace.git.busy
+                onClicked: Workspace.git.sync("")
+            }
+            BButton {
+                text: qsTr("Check again")
+                iconName: "rotate-ccw"
+                variant: "ghost"
+                enabled: Workspace.git !== null && !Workspace.git.busy
+                onClicked: Workspace.git.refresh()
+            }
+        }
+    }
+
     // ---- Linked: state and actions ---------------------------------------------------------------
     IoCard {
         visible: panel.linked

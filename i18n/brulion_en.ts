@@ -1062,7 +1062,7 @@
 <context>
     <name>GitHubPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="184"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="225"/>
         <source>%n change(s)</source>
         <translation>
             <numerusform>%n change</numerusform>
@@ -1070,7 +1070,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="322"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="363"/>
         <source>%n file(s) left out or not done</source>
         <translation>
             <numerusform>%n file left out or not done</numerusform>
@@ -3256,6 +3256,41 @@
         <translation>
             <numerusform>%1 copied to %2 (%n page).</numerusform>
             <numerusform>%1 copied to %2 (%n pages).</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>brulion::shell::WorkspaceGit</name>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="88"/>
+        <source>Update %n note(s) from Brulion</source>
+        <translation>
+            <numerusform>Update %n note from Brulion</numerusform>
+            <numerusform>Update %n notes from Brulion</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="99"/>
+        <source>%n change(s) not committed</source>
+        <translation>
+            <numerusform>%n change not committed</numerusform>
+            <numerusform>%n changes not committed</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="101"/>
+        <source>%n commit(s) to push</source>
+        <translation>
+            <numerusform>%n commit to push</numerusform>
+            <numerusform>%n commits to push</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="103"/>
+        <source>%n commit(s) to pull</source>
+        <translation>
+            <numerusform>%n commit to pull</numerusform>
+            <numerusform>%n commits to pull</numerusform>
         </translation>
     </message>
 </context>

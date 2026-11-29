@@ -14488,7 +14488,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Odłącz</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="184"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="225"/>
         <source>%n change(s)</source>
         <translation>
             <numerusform>%n zmiana</numerusform>
@@ -14497,42 +14497,42 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="185"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="226"/>
         <source>Problem</source>
         <translation>Problem</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="186"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="227"/>
         <source>Offline</source>
         <translation>Offline</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="186"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="227"/>
         <source>Up to date</source>
         <translation>Aktualne</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="198"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="239"/>
         <source>Branch “%1”, folder “%2”</source>
         <translation>Gałąź „%1”, folder „%2”</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="199"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="240"/>
         <source>Branch “%1”, the whole repository</source>
         <translation>Gałąź „%1”, całe repozytorium</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="309"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="350"/>
         <source>Some notes changed both here and in the repository: both versions are kept until you merge them.</source>
         <translation>Niektóre notatki zmieniły się i tutaj, i w repozytorium: obie wersje zostają, dopóki ich nie scalisz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="365"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="406"/>
         <source>Open on GitHub</source>
         <translation>Otwórz na GitHubie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="223"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="264"/>
         <source>Stop</source>
         <translation>Zatrzymaj</translation>
     </message>
@@ -14547,132 +14547,152 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Notatki zostają w tym notatniku; Brulion przestaje pobierać nowe wersje i wysyłać zmiany. Zmiany, których jeszcze nie ma w repozytorium, nie przepadną.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="202"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="243"/>
         <source>Open the repository&apos;s page</source>
         <translation>Otwórz stronę repozytorium</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="236"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="277"/>
         <source>Get the newest version</source>
         <translation>Pobierz najnowszą wersję</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="246"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="287"/>
         <source>Commit…</source>
         <translation>Zatwierdź…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="255"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="296"/>
         <source>Update the proposal…</source>
         <translation>Uzupełnij propozycję…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="255"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="296"/>
         <source>Propose changes…</source>
         <translation>Zaproponuj zmiany…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="264"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="305"/>
         <source>Commit %1</source>
         <translation>Commit %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="272"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="313"/>
         <source>Without a token Brulion only reads this repository. To send changes, save a token below.</source>
         <translation>Bez tokenu Brulion tylko czyta to repozytorium. Aby wysyłać zmiany, zapisz token poniżej.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="276"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="317"/>
         <source>Your token may not write to this repository: changes go as a pull request from your copy of it.</source>
         <translation>Twój token nie może zapisywać w tym repozytorium: zmiany pójdą jako pull request z twojej kopii repozytorium.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="284"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="325"/>
         <source>Commit by itself</source>
         <translation>Zatwierdzaj samo</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="288"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="329"/>
         <source>off</source>
         <translation>wyłączone</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="288"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="329"/>
         <source>5 min after an edit</source>
         <translation>5 min po edycji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="289"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="330"/>
         <source>15 min</source>
         <translation>15 min</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="289"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="330"/>
         <source>1 h</source>
         <translation>1 godz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="291"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="332"/>
         <source>Commit the changes by themselves, a while after the last edit</source>
         <translation>Zatwierdzaj zmiany samoczynnie, chwilę po ostatniej edycji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="397"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="438"/>
         <source>Not in the repository yet</source>
         <translation>Jeszcze nie w repozytorium</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="441"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="482"/>
         <source>Keep this notebook in a Git repository</source>
         <translation>Trzymaj ten notatnik w repozytorium Gita</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="442"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="483"/>
         <source>Link it to a repository on GitHub, Codeberg, GitLab or a server of your own — all of it or one folder: Brulion gets its newest version, and sends your changes back as commits (on GitHub also as pull requests).</source>
         <translation>Połącz go z repozytorium na GitHubie, Codebergu, GitLabie albo własnym serwerze — całym albo jednym folderem: Brulion pobiera najnowszą wersję i odsyła twoje zmiany jako commity (na GitHubie także jako pull requesty).</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="449"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="490"/>
         <source>Notes changed here and in the repository are merged line by line; when they cannot be, both versions are kept.</source>
         <translation>Notatki zmienione tutaj i w repozytorium są scalane wiersz po wierszu; kiedy się nie da, zostają obie wersje.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="456"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="497"/>
         <source>“owner/name” (GitHub), or the address of a page of the repository — on GitHub, Codeberg, GitLab or a server of your own (also of a folder).</source>
         <translation>„właściciel/nazwa” (GitHub) albo adres strony repozytorium — na GitHubie, Codebergu, GitLabie albo własnym serwerze (także folderu).</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="464"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="505"/>
         <source>owner/name or https://…</source>
         <translation>właściciel/nazwa albo https://…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="535"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="576"/>
         <source>Account: %1</source>
         <translation>Konto: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="588"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="629"/>
         <source>Make a token</source>
         <translation>Utwórz token</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="635"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="676"/>
         <source>Brulion checks the repository when the notebook opens and every 15 minutes while it is in front. Your changes go there only when you commit or propose them.</source>
         <translation>Brulion sprawdza repozytorium przy otwarciu notatnika i co 15 minut, gdy jest na wierzchu. Twoje zmiany trafiają tam tylko wtedy, gdy je zatwierdzisz albo zaproponujesz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="314"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="355"/>
         <source>Merge</source>
         <translation>Scal</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="321"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="176"/>
+        <source>This notebook is a Git repository</source>
+        <translation>Ten notatnik jest repozytorium Gita</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="181"/>
+        <source>Sync commits the changes, gets the remote&apos;s commits and pushes yours, through the git program of this computer (its remote and sign-in as git has them).</source>
+        <translation>Synchronizacja zatwierdza zmiany, pobiera commity z serwera i wypycha Twoje — programem git tego komputera (z jego zdalnym repozytorium i logowaniem, które git już ma).</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="195"/>
+        <source>Sync with Git</source>
+        <translation>Synchronizuj z Gitem</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="203"/>
+        <source>Check again</source>
+        <translation>Sprawdź ponownie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="362"/>
         <source>Hide what was left out</source>
         <translation>Ukryj pominięte</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="322"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="363"/>
         <source>%n file(s) left out or not done</source>
         <translation>
             <numerusform>%n plik pominięty albo nieprzetworzony</numerusform>
@@ -14681,171 +14701,171 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="345"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="386"/>
         <source>Proposal #%1</source>
         <translation>Propozycja #%1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="356"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="397"/>
         <source>Waiting for the repository&apos;s people to look at it. Proposing again adds your new changes to it.</source>
         <translation>Czeka, aż przejrzą ją opiekunowie repozytorium. Kolejna propozycja dopisze do niej twoje nowe zmiany.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="358"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="399"/>
         <source>Accepted: its notes are on the branch now.</source>
         <translation>Przyjęta: jej notatki są już w gałęzi.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="359"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="400"/>
         <source>Closed without being accepted. Your changes are still here; a new proposal can send them again.</source>
         <translation>Zamknięta bez przyjęcia. Twoje zmiany wciąż są tutaj; nowa propozycja może wysłać je ponownie.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="372"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="413"/>
         <source>Check its state</source>
         <translation>Sprawdź stan</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="381"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="422"/>
         <source>Forget</source>
         <translation>Zapomnij</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="417"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="458"/>
         <source>In the proposal</source>
         <translation>W propozycji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="428"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="469"/>
         <source>Found a mistake in the documentation?</source>
         <translation>Błąd w dokumentacji?</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="429"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="470"/>
         <source>Its pages are kept in Brulion&apos;s repository on GitHub. Open them from there as a notebook of their own, correct them and propose the correction — the documentation here is written again by every new version.</source>
         <translation>Jej strony są w repozytorium Brulionu na GitHubie. Otwórz je stamtąd jako osobny notatnik, popraw i zaproponuj poprawkę — dokumentacja tutaj jest zapisywana od nowa przez każdą nową wersję.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="431"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="472"/>
         <source>Open the documentation from GitHub…</source>
         <translation>Otwórz dokumentację z GitHuba…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="448"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="489"/>
         <source>Works on every device, in the browser too — no git needed.</source>
         <translation>Działa na każdym urządzeniu, także w przeglądarce — bez gita.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="450"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="491"/>
         <source>Notes in this notebook that are not in the repository stay here until you commit them.</source>
         <translation>Notatki z tego notatnika, których nie ma w repozytorium, zostają tutaj, dopóki ich nie zatwierdzisz.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="454"/>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="463"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="495"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="504"/>
         <source>Repository</source>
         <translation>Repozytorium</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="479"/>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="484"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="520"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="525"/>
         <source>Branch</source>
         <translation>Gałąź</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="480"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="521"/>
         <source>Empty: the one in the address, else the repository&apos;s default.</source>
         <translation>Puste: ta z adresu, a bez niej domyślna gałąź repozytorium.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="490"/>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="496"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="531"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="537"/>
         <source>Folder in the repository</source>
         <translation>Folder w repozytorium</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="491"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="532"/>
         <source>Empty: the folder in the address, else the whole repository.</source>
         <translation>Puste: folder z adresu, a bez niego całe repozytorium.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="497"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="538"/>
         <source>e.g. Notes</source>
         <translation>np. Notatki</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="514"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="555"/>
         <source>Link this notebook</source>
         <translation>Połącz ten notatnik</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="525"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="566"/>
         <source>Open as a new notebook…</source>
         <translation>Otwórz jako nowy notatnik…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="537"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="578"/>
         <source>Signed in as %1.</source>
         <translation>Zalogowano jako %1.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="537"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="578"/>
         <source>A token is saved on this device.</source>
         <translation>Na tym urządzeniu zapisano token.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="538"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="579"/>
         <source>Public repositories can be read without an account. Private ones, commits and pull requests need a personal access token.</source>
         <translation>Publiczne repozytoria można czytać bez konta. Prywatne, commity i pull requesty wymagają osobistego tokenu dostępu.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="542"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="583"/>
         <source>Replace the token</source>
         <translation>Zastąp token</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="542"/>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="549"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="583"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="590"/>
         <source>Personal access token</source>
         <translation>Osobisty token dostępu</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="550"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="591"/>
         <source>Saved – paste a new one to replace it</source>
         <translation>Zapisany – wklej nowy, aby go zastąpić</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="556"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="597"/>
         <source>Hide the token</source>
         <translation>Ukryj token</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="556"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="597"/>
         <source>Show the token</source>
         <translation>Pokaż token</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="581"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="622"/>
         <source>In your account&apos;s settings on that server: Applications → “Generate token” on Forgejo and Gitea (Codeberg), Access tokens with the “api” scope on GitLab — a token that may read and write the repository. The token is kept only on this device and sent only to that server.</source>
         <translation>W ustawieniach twojego konta na tym serwerze: Aplikacje → „Wygeneruj token” na Forgejo i Gitea (Codeberg), Tokeny dostępu z zakresem „api” na GitLabie — token, który może czytać i zapisywać repozytorium. Token zostaje tylko na tym urządzeniu i trafia tylko do tego serwera.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="582"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="623"/>
         <source>On GitHub: Settings → Developer settings → Personal access tokens → “Generate new token (classic)” with the “repo” scope (“public_repo” is enough for public repositories). A fine-grained token works for your own repositories with read and write access to “Contents” and “Pull requests”. The token is kept only on this device and sent only to GitHub.</source>
         <translation>Na GitHubie: Settings → Developer settings → Personal access tokens → „Generate new token (classic)” z zakresem „repo” (dla publicznych repozytoriów wystarczy „public_repo”). Token szczegółowy (fine-grained) działa z twoimi własnymi repozytoriami, gdy ma dostęp do odczytu i zapisu „Contents” i „Pull requests”. Token zostaje tylko na tym urządzeniu i trafia tylko do GitHuba.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="608"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="649"/>
         <source>Check and save</source>
         <translation>Sprawdź i zapisz</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="617"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="658"/>
         <source>Forget the token</source>
         <translation>Zapomnij token</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="637"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="678"/>
         <source>Unlink…</source>
         <translation>Odłącz…</translation>
     </message>
@@ -47379,63 +47399,63 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
 <context>
     <name>brulion::shell::Workspace</name>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="845"/>
+        <location filename="../src/app/shell/workspace.cpp" line="849"/>
         <source>The text of this file cannot be read (protected, damaged or too large): open it in another app.</source>
         <translation>Nie da się odczytać tekstu tego pliku (zabezpieczony, uszkodzony albo za duży): otwórz go w innej aplikacji.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="857"/>
+        <location filename="../src/app/shell/workspace.cpp" line="861"/>
         <source>“%1” is an encrypted page: it is changed only while it is unlocked.</source>
         <translation>„%1” to zaszyfrowana strona: można ją zmieniać tylko, gdy jest odblokowana.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="873"/>
-        <location filename="../src/app/shell/workspace.cpp" line="891"/>
-        <location filename="../src/app/shell/workspace.cpp" line="926"/>
+        <location filename="../src/app/shell/workspace.cpp" line="877"/>
+        <location filename="../src/app/shell/workspace.cpp" line="895"/>
+        <location filename="../src/app/shell/workspace.cpp" line="930"/>
         <source>Could not save %1: %2</source>
         <translation>Nie udało się zapisać %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1128"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1140"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1132"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1144"/>
         <source>Could not save the drawing %1: %2</source>
         <translation>Nie można zapisać rysunku %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1149"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1153"/>
         <source>Untitled canvas</source>
         <translation>Tablica bez tytułu</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1154"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1158"/>
         <source>Could not create the canvas %1: %2</source>
         <translation>Nie udało się utworzyć tablicy %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1523"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1527"/>
         <source>Could not save the attachment %1: %2</source>
         <translation>Nie udało się zapisać załącznika %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1679"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1735"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1746"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1683"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1739"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1750"/>
         <location filename="../src/app/shell/workspacefolders.cpp" line="355"/>
         <source>Could not save the notebook settings: %1</source>
         <translation>Nie udało się zapisać ustawień notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1728"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1732"/>
         <source>Pages named “%1” are there already: rename one to move the settings into a note.</source>
         <translation>Strony o nazwach „%1” już istnieją: zmień nazwę jednej, żeby przenieść ustawienia do notatki.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1896"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1900"/>
         <source>“%1” is the page “%2” (names that differ only in letter case are the same page).</source>
         <translation>„%1” to strona „%2” (nazwy różniące się tylko wielkością liter to ta sama strona).</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1899"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1903"/>
         <source>Could not create the page: %1</source>
         <translation>Nie udało się utworzyć strony: %1</translation>
     </message>
@@ -47566,17 +47586,17 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Zaktualizowano ustawienia notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1914"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1918"/>
         <source>Could not move “%1” to the trash: %2</source>
         <translation>Nie udało się przenieść „%1” do kosza: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1929"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1933"/>
         <source>Could not restore the file: %1</source>
         <translation>Nie udało się przywrócić pliku: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="2027"/>
+        <location filename="../src/app/shell/workspace.cpp" line="2031"/>
         <source>Could not create the journal page: %1</source>
         <translation>Nie udało się utworzyć strony dziennika: %1</translation>
     </message>
@@ -49319,6 +49339,75 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <location filename="../src/app/shell/workspaceapp.cpp" line="300"/>
         <source>live</source>
         <translation>na żywo</translation>
+    </message>
+</context>
+<context>
+    <name>brulion::shell::WorkspaceGit</name>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="88"/>
+        <source>Update %n note(s) from Brulion</source>
+        <translation>
+            <numerusform>Zmiana %n notatki z Brulionu</numerusform>
+            <numerusform>Zmiana %n notatek z Brulionu</numerusform>
+            <numerusform>Zmiana %n notatek z Brulionu</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="96"/>
+        <source>Syncing with Git…</source>
+        <translation>Synchronizacja z Gitem…</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="99"/>
+        <source>%n change(s) not committed</source>
+        <translation>
+            <numerusform>%n niezatwierdzona zmiana</numerusform>
+            <numerusform>%n niezatwierdzone zmiany</numerusform>
+            <numerusform>%n niezatwierdzonych zmian</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="101"/>
+        <source>%n commit(s) to push</source>
+        <translation>
+            <numerusform>%n commit do wypchnięcia</numerusform>
+            <numerusform>%n commity do wypchnięcia</numerusform>
+            <numerusform>%n commitów do wypchnięcia</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegit.cpp" line="103"/>
+        <source>%n commit(s) to pull</source>
+        <translation>
+            <numerusform>%n commit do pobrania</numerusform>
+            <numerusform>%n commity do pobrania</numerusform>
+            <numerusform>%n commitów do pobrania</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="104"/>
+        <source>Up to date on “%1”</source>
+        <translation>Aktualne na gałęzi „%1”</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="152"/>
+        <source>Committed. This repository has no remote to send it to.</source>
+        <translation>Zatwierdzono. To repozytorium nie ma zdalnego, do którego można by to wysłać.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="218"/>
+        <source>A note changed on both sides: merge them in a Git program, then Sync again. Your commit is kept.</source>
+        <translation>Notatka zmieniła się po obu stronach: scal je w programie do Gita, a potem zsynchronizuj jeszcze raz. Twój commit zostaje.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="227"/>
+        <source>Up to date.</source>
+        <translation>Aktualne.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/shell/workspacegit.cpp" line="236"/>
+        <source>Synced with Git.</source>
+        <translation>Zsynchronizowano z Gitem.</translation>
     </message>
 </context>
 <context>

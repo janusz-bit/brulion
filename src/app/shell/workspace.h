@@ -66,6 +66,7 @@
 #include "workspacechats.h"
 #include "workspaceencryption.h"
 #include "workspaceextensions.h"
+#include "workspacegit.h"
 #include "workspacegithub.h"
 #include "workspacereminders.h"
 #include "workspacesync.h"
@@ -151,6 +152,8 @@ class Workspace : public EditorHost, public QueryHost {
     Q_PROPERTY(brulion::shell::WorkspaceSync *sync READ sync CONSTANT FINAL)
     /// The notebook kept in a GitHub repository (pull, commit, propose): workspacegithub.h.
     Q_PROPERTY(brulion::shell::WorkspaceGitHub *github READ github CONSTANT FINAL)
+    /// The notebook as a Git work tree, synced through git (desktop): workspacegit.h.
+    Q_PROPERTY(brulion::shell::WorkspaceGit *git READ git CONSTANT FINAL)
     /// ICS subscriptions and CalDAV calendars of the notebook (events, synced tasks): workspacecalendars.h.
     Q_PROPERTY(brulion::shell::WorkspaceCalendars *calendars READ calendars CONSTANT FINAL)
     /// Automatic backups of the open notebook: workspacebackups.h.
@@ -267,6 +270,7 @@ public:
     bool remindersPaused() const { return m_remindersPaused; }
     WorkspaceSync *sync() const { return m_sync; }
     WorkspaceGitHub *github() const { return m_github; }
+    WorkspaceGit *git() const { return m_git; }
     WorkspaceCalendars *calendars() const { return m_calendars; }
     WorkspaceBackups *backups() const { return m_backups; }
     WorkspaceExtensions *extensions() const { return m_extensions; }
@@ -1013,6 +1017,7 @@ private:
     WorkspaceReminders *m_reminders = nullptr;
     WorkspaceSync *m_sync = nullptr;
     WorkspaceGitHub *m_github = nullptr;
+    WorkspaceGit *m_git = nullptr;
     WorkspaceCalendars *m_calendars = nullptr;
     WorkspaceBackups *m_backups = nullptr;
     WorkspaceExtensions *m_extensions = nullptr;

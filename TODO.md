@@ -410,7 +410,12 @@ done in the repository simply disappears from the list.
 * **Shared notebooks** — a notebook shared with another person: who changed what is shown for a
   Nextcloud folder (the server's versions with their authors in a page's history; checked against
   an in-memory server only — to try against a real Nextcloud 28+ and an older one, which names no
-  author); comments still to come; to be decided whether live editing is needed (Logseq RTC,
+  author); comments still to come — a design: one file per comment
+  (`.brulion/comments/<page path>/<yyyyMMdd-HHmmss>-<author>-<rand>.md`, Markdown with a frontmatter
+  `note`, `block`, `author`, `created`, `reply-to`, `resolved`), so two people commenting at once
+  never write one file; it needs the vault to track those hidden files without indexing them as
+  pages, the sync to carry them like `.brulion/config.json`, a GitHub notebook to leave them on the
+  device, renames to move them, and the page's comments panel; to be decided whether live editing is needed (Logseq RTC,
   AFFiNE, Obsidian: "Multiplayer" planned).
 * **Notebooks from GitHub — check against the real GitHub and further ideas.** The GitHub notebook
   (docs/UI.md "Notebooks from GitHub", core `github`) is tested against an in-memory GitHub
@@ -424,7 +429,8 @@ done in the repository simply disappears from the list.
   * other Git servers (Codeberg/Forgejo, GitLab, one's own; tested against in-memory servers
     only): checks by hand against codeberg.org and gitlab.com (CORS of each in the browser, a
     GitLab subgroup's project, a listing of thousands of files, an empty project's first commit);
-    plain Git (a Git library on the desktop and Android; no git in the browser);
+    plain Git on Android (the desktop syncs a Git work tree through the git program: Workspace.git;
+    a phone has no git — a Git library would be needed; none in the browser);
   * a sign-in without pasting a token (GitHub's device flow needs a registered OAuth app and is
     refused by browsers' CORS).
 
