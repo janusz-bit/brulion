@@ -44,7 +44,7 @@
 //   BENCH_IDLE_MS    idle duration (default 30000)
 //   BENCH_TIMEOUT_MS whole-run watchdog (default 240000): exit code 3
 //   BENCH_KEEP       1: do not quit at the end
-//   BENCH_WAIT_KEPT  1: typing / source-typing / open-page / journal-scroll wait until the main pane
+//   BENCH_WAIT_KEPT  1: typing / source-typing / open-page / journal-scroll / views wait until the main pane
 //                    built ahead what it meant to (ShellRouteView: the kept view the user went to
 //                    last, 1.2 s after ready; every kept view, one per 0.4 s, in builds before
 //                    MemoryPolicy and with BRULION_MEMORY_POLICY=0) before the first burst (the
@@ -2124,6 +2124,7 @@ private:
     void viewSteps()
     {
         activateSteps();
+        waitKeptSteps(); // (BENCH_WAIT_KEPT=1: the views built ahead first — a user goes later)
         const QList<QPair<QString, QVariantMap>> views = {
                 {u"tasks"_s, {{u"view"_s, u"tasks"_s}}},
                 {u"calendar"_s, {{u"view"_s, u"calendar"_s}}},
