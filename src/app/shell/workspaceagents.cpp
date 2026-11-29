@@ -373,6 +373,8 @@ bool WorkspaceAgents::remoteAvailable()
 
 QString WorkspaceAgents::deviceName()
 {
+    if (const QString named = qEnvironmentVariable("BRULION_DEVICE_NAME").trimmed(); !named.isEmpty())
+        return named;
     const QString host = QSysInfo::machineHostName().trimmed();
     if (!host.isEmpty() && host != u"localhost")
         return host;

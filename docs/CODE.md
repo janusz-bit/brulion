@@ -320,15 +320,18 @@ sub-conversations, scheduled conversations, notifications, unread marks, search.
 
 ## Projects of two computers with one id
 
-Each device lists another computer's project by its id there, unless one listed before (this
-device's own or an earlier computer's) has it: then `<id>~<computer>` (RemoteProjects). A thread's
+Each device lists another computer's project by its id there, unless this device's own project or
+an earlier computer's has it: then `<id>~<computer>` (RemoteProjects; `setTakenHere()` asks
+CodeProjects — a computer's project is never hidden behind one of this device). A thread's
 page names the project by its id on the computer it belongs to and that computer:
 `startThread()` of this device's own project writes `computer: "<WorkspaceAgents::deviceName()>"`.
 Reading a page (`WorkspaceChats::projectHere()`): no `computer:` — a page written before — or this
 device's name: the id as it is; another computer's: the id listed here for its project of that id
 (`RemoteProjects::idOn(host, id)`), else the project is unknown here (`threadPlace()`'s `known` false,
 `host` that computer) — never this device's own project that happens to have the same id.
-`threadPlace()`, `threadFolder()`, `threadsIn()` and the `#` mentions' threads go by it.
+`threadPlace()`, `threadFolder()`, `threadsIn()` and the `#` mentions' threads go by it. (This
+device's name is `WorkspaceAgents::deviceName()`, the host's, or `BRULION_DEVICE_NAME` when set: two apps
+of one machine told apart, as `tst_shell_agents remoteThread` does with a real `acp serve`.)
 
 ## Threads without a project
 

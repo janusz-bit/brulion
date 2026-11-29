@@ -85,6 +85,12 @@ private Q_SLOTS:
         QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"laptop-tylko"_s), u"laptop-tylko"_s);
         QCOMPARE(projects.idOn(u"nieznany"_s, u"brulion"_s), QString());
         QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"brak"_s), QString());
+        // This device has a project of that id itself: every computer's is listed with its name.
+        projects.setTakenHere([](const QString &id) { return id == u"brulion"; });
+        QCOMPARE(projects.idOn(u"nixos"_s, u"brulion"_s), u"brulion~nixos"_s);
+        QCOMPARE(projects.idOn(u"Laptop Ali"_s, u"brulion"_s), u"brulion~laptop-ali"_s);
+        QCOMPARE(projects.find(u"brulion~nixos"_s)->remoteId, u"brulion"_s);
+        QVERIFY(!projects.find(u"brulion"_s));
     }
 };
 

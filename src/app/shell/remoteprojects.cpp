@@ -138,13 +138,13 @@ QString RemoteProjects::unreachable() const
 QList<RemoteProjects::Project> RemoteProjects::projects() const
 {
     QList<Project> out;
-    const auto taken = [&out](const QString &id) {
-        return std::ranges::any_of(out, [&id](const Project &q) { return q.id == id; });
+    const auto taken = [this, &out](const QString &id) {
+        return (m_takenHere && m_takenHere(id)) || std::ranges::any_of(out, [&id](const Project &q) { return q.id == id; });
     };
     for (const Computer &c : m_computers) {
         const QString host = c.host.isEmpty() ? QUrl(c.url).host() : c.host;
         for (const acp::RemoteProject &p : m_lists.value(c.url)) {
-            // (Another computer's project of that id came first: this one with its computer's name.)
+            // (This device's own project, or another computer's, has that id: this one with its computer's name.)
             QString id = p.id;
             for (int n = 1; taken(id); ++n)
                 id = p.id + u'~' + acp::projectSlug(host) + (n > 1 ? u'-' + QString::number(n) : QString());

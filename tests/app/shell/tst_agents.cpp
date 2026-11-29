@@ -71,6 +71,7 @@
 #include "../fakeaiserver.h"
 
 #include "acp/appchats.h"
+#include "acp/codehost.h"
 #include "agentusage.h"
 #include "chat/chat.h"
 #include "log/redact.h"
@@ -4326,6 +4327,30 @@ private Q_SLOTS:
         QCOMPARE(chats->send(threaded, u"katalog"_s), threaded);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(threaded)->running(), 30000);
         QVERIFY2(chats->turn(threaded)->failure().contains(u"no worktree"_s), qPrintable(chats->turn(threaded)->failure()));
+
+        // A thread that computer's own app started there names its id and the computer: here it is
+        // that computer's project — also when this device has a project of that id itself, which
+        // the computer's is then besideOurs beside, with its name (docs/CODE.md "Projects of two
+        // computers with one id"). (This side named otherwise: the two run on one machine here.)
+        qputenv("BRULION_DEVICE_NAME", "telefon-testowy");
+        auto unname = qScopeGuard([] { qunsetenv("BRULION_DEVICE_NAME"); });
+        const QString theirs = u"AI/2026-11-20 Z komputera.md"_s;
+        QVERIFY(ws->write(theirs, u"---\nproject: sklep\ncomputer: \"%1\"\n---\n- 🧑 Napisane tam\n"_s.arg(agent.host)));
+        QVERIFY(chats->threadPlace(theirs).value(u"remote"_s).toBool());
+        QCOMPARE(chats->threadPlace(theirs).value(u"project"_s).toString(), u"sklep"_s);
+        const QString own = m_tmp.filePath(u"tutaj/sklep"_s);
+        QVERIFY(QDir().mkpath(own));
+        QCOMPARE(projects->add(own), u"sklep"_s);
+        const QString besideOurs = u"sklep~"_s + acp::projectSlug(agent.host);
+        QTRY_VERIFY(projects->isRemote(besideOurs));
+        QCOMPARE(chats->threadPlace(theirs).value(u"project"_s).toString(), besideOurs);
+        QVERIFY(chats->threadPlace(theirs).value(u"remote"_s).toBool());
+        QCOMPARE(chats->threadPlace(theirs).value(u"remoteFolder"_s).toString(), QDir::cleanPath(repo));
+        // This device's own page of that id: its own project.
+        const QString mine = u"AI/2026-11-20 Stąd.md"_s;
+        QVERIFY(ws->write(mine, u"---\nproject: sklep\ncomputer: \"telefon-testowy\"\n---\n- 🧑 Napisane tu\n"_s));
+        QCOMPARE(chats->threadFolder(mine), QDir::cleanPath(own));
+        projects->remove(u"sklep"_s);
 
         // The computer's agents gone from this device: its projects too.
         chats->setAgents({});

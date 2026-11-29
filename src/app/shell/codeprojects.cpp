@@ -111,6 +111,9 @@ CodeProjects::CodeProjects(QObject *parent) : QObject(parent)
 
 CodeProjects::~CodeProjects()
 {
+    // (Its ids no longer asked about: the computers' list may outlive it.)
+    if (m_remote)
+        m_remote->setTakenHere({});
     // A clone still running when the app quits: stopped (the client waits for git), and the
     // folder it made so far taken away — never one that was there before.
     bool running = false;
@@ -192,10 +195,14 @@ void CodeProjects::setRemote(RemoteProjects *remote)
 {
     if (m_remote == remote)
         return;
-    if (m_remote)
+    if (m_remote) {
         m_remote->disconnect(this);
+        m_remote->setTakenHere({});
+    }
     m_remote = remote;
     if (m_remote) {
+        m_remote->setTakenHere([this](const QString &id) { return indexOf(id) >= 0 || isScratch(id); });
+        connect(m_remote, &QObject::destroyed, this, [this] { m_remote = nullptr; });
         connect(m_remote, &RemoteProjects::changed, this, &CodeProjects::changed);
         connect(m_remote, &RemoteProjects::worktreeCreated, this, &CodeProjects::worktreeCreated);
         connect(m_remote, &RemoteProjects::branchesListed, this, &CodeProjects::branchesListed);

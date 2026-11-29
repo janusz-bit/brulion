@@ -78,6 +78,9 @@ public:
 
     /// The transport to the computers (WorkspaceAgents': its own network one, a test's).
     void setTransport(std::function<sync::HttpTransport *()> transport) { m_transport = std::move(transport); }
+    /// An id this device's own projects have (CodeProjects): a computer's project of it is listed
+    /// as "<id>~<computer>" too, never hidden behind this device's.
+    void setTakenHere(std::function<bool(const QString &id)> taken) { m_takenHere = std::move(taken); }
     /// Where the last lists are kept (the notebook's device state); unset: in memory only.
     void setStorage(std::function<QByteArray()> load, std::function<void(const QByteArray &)> save);
     /// The notebook changed: the lists kept in its device state read again (when it is open).
@@ -150,6 +153,7 @@ Q_SIGNALS:
                    bool tooLarge, const QString &error);
 
 private:
+    std::function<bool(const QString &)> m_takenHere;
     void load();
     void save();
     void ask(const Computer &computer);

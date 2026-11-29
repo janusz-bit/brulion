@@ -158,7 +158,9 @@ public:
     static bool remoteAvailable();
     /// `agent` can answer here.
     static bool runs(const AgentConfig &agent) { return agent.isRemote() ? remoteAvailable() : available(); }
-    /// This device's name as a computer lists it among its paired devices.
+    /// This device's name as a computer lists it among its paired devices — and as a thread page it
+    /// writes names it (`computer:`). BRULION_DEVICE_NAME, when set, instead of the host's (two apps
+    /// of one machine told apart, as in a test).
     static QString deviceName();
     /// Why a stream to `host` ended, as it follows "The AI agent “…” stopped: ".
     static QString remoteEndText(const QString &host, acp::RemoteStream::End why, const QString &detail);
