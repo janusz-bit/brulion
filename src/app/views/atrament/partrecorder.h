@@ -9,7 +9,9 @@
 #include <QString>
 #include <QStringList>
 
+#include <initializer_list>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace brulion::views::atr {
@@ -63,6 +65,17 @@ Part partFromName(const QString &name, const QHash<QString, typename Part::Kind>
 {
     const QStringList words = name.split(u' ');
     return {kinds.value(words.value(0), fallback), words.value(1).toInt()};
+}
+
+// The part a name stands for in `names` (a view's own table: the self-tests' and
+// AtramentView.viewPartRect's names), `fallback` for any other name.
+template<class Part>
+Part partByName(const QString &name, std::initializer_list<std::pair<QString, Part>> names, Part fallback)
+{
+    for (const auto &[n, part] : names)
+        if (n == name)
+            return part;
+    return fallback;
 }
 
 } // namespace brulion::views::atr

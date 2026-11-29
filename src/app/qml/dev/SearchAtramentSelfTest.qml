@@ -48,10 +48,20 @@ Item {
     function current(): int { return QmlCall.integer(QmlCall.get(test.searchView, "currentResult")) }
 
     function runSteps(): void {
+        // Nothing typed yet: the recent searches drawn by Atrament; a click on one searches it.
         if (test.at())
-            QmlCall.call1(test.searchView, "applyQuery", "remont")
+            QmlCall.call1(test.searchView, "remember", "remont")
+        if (test.at())
+            test.waitFor(test.partRect(0, "recent").height > 0)
+        if (test.at()) {
+            test.check(test.partRect(0, "recent").height > 0, "nothing typed: the recent searches are drawn by Atrament")
+            const r = test.partRect(0, "recent")
+            events.mouseClick(test.list, r.x + 20, r.y + r.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+        }
         if (test.at())
             test.waitFor(test.model.count > 1 && test.partRect(1, "row").height > 0)
+        if (test.at())
+            test.check(QmlCall.text(QmlCall.get(test.searchView, "query")) === "remont", "a recent search clicked is the query")
         if (test.at()) {
             const listView = QmlCall.object(test.searchView, "listView")
             test.check(listView === null || QmlCall.integer(QmlCall.get(listView, "count")) === 0,

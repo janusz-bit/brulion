@@ -59,9 +59,27 @@ constexpr SizeField<SearchLook> kSizes[] = {{"textSize", &SearchLook::textSize},
 
 } // namespace
 
+namespace {
+
+// The look's own inputs beyond its colours and sizes: the recent searches, nothing typed.
+SearchLook withRecent(SearchLook look, const QVariantMap &map)
+{
+    look.recent = map.value(u"recent"_s).toStringList();
+    look.idle = map.value(u"idle"_s).toBool();
+    return look;
+}
+
+} // namespace
+
 SearchLook SearchLook::fromMap(const QVariantMap &look)
 {
-    return lookFrom(look, kColors, kSizes);
+    return withRecent(lookFrom(look, kColors, kSizes), look);
+}
+
+SearchResultsView::Part SearchResultsView::partNamed(const QString &name)
+{
+    return partByName(name, {{u"title"_s, Part::Title}, {u"recent"_s, Part::Recent}, {u"clear"_s, Part::Clear}},
+                      Part::Row);
 }
 
 void SearchResultsView::setLook(SearchLook look, at::Context<SearchResultsView> &cx)
@@ -124,11 +142,77 @@ at::AnyElement SearchResultsView::render(at::Window &, at::Context<SearchResults
             .flexCol()
             .bg(m_look.background)
             .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
-            .child(at::list(u"results", m_rows.heights(),
-                            [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement { return self->renderRow(row); })
-                           .trackScroll(m_rows.list())
-                           .ariaLabel(u"Search results")
-                           .flex1());
+            .child(m_look.idle ? renderRecent()
+                               : at::AnyElement(at::list(u"results", m_rows.heights(),
+                                                         [self](std::size_t row, at::Window &, at::App &)
+                                                                 -> at::AnyElement { return self->renderRow(row); })
+                                                        .trackScroll(m_rows.list())
+                                                        .ariaLabel(u"Search results")
+                                                        .flex1()));
+}
+
+// Nothing typed yet: SearchView's "Recent searches" — its heading and "Clear", then each search
+// (the history icon, its text); a click asks for its query ("recent"), "Clear" for none
+// ("clearRecent").
+at::AnyElement SearchResultsView::renderRecent()
+{
+    at::Div column = at::div().flexCol().gap(2).px(m_look.sideMargin).pt(8);
+    if (m_look.recent.isEmpty())
+        return std::move(column);
+    const SearchResultsView *self = this;
+    const QString clear = QCoreApplication::translate("SearchView", "Clear");
+    const QString heading = QCoreApplication::translate("SearchView", "Recent searches");
+    std::move(column).child(at::div()
+                                    .flexRow()
+                                    .itemsCenter()
+                                    .h(32)
+                                    .child(at::div()
+                                                   .flex1()
+                                                   .role(at::Role::Heading)
+                                                   .ariaLabel(u16View(heading))
+                                                   .textSize(m_look.smallSize)
+                                                   .textColor(m_look.muted)
+                                                   .child(at::text(u16View(heading))))
+                                    .child(at::div()
+                                                   .relative()
+                                                   .px(8)
+                                                   .py(2)
+                                                   .rounded(m_look.radius)
+                                                   .cursorPointer()
+                                                   .hover([look = m_look.hover](at::Style &s) {
+                                                       s.background = at::Background::solid(look);
+                                                   })
+                                                   .role(at::Role::Button)
+                                                   .ariaLabel(u16View(clear))
+                                                   .textSize(m_look.smallSize)
+                                                   .child(at::text(u16View(clear)))
+                                                   .child(tracker(0, Part::Clear))
+                                                   .onClick([self](const at::ClickEvent &, at::Window &, at::App &) {
+                                                       self->act(u"clearRecent"_s, {});
+                                                   })));
+    for (int k = 0; k < int(m_look.recent.size()); ++k) {
+        const QString query = m_look.recent.at(k);
+        std::move(column).child(
+                at::div()
+                        .relative()
+                        .flexRow()
+                        .itemsCenter()
+                        .gap(10)
+                        .h(36)
+                        .px(8)
+                        .rounded(m_look.radius)
+                        .cursorPointer()
+                        .hover([look = m_look.hover](at::Style &s) { s.background = at::Background::solid(look); })
+                        .role(at::Role::Button)
+                        .ariaLabel(u16View(query))
+                        .child(editor::atr::iconElement(u"history"_s, 16, m_look.muted))
+                        .child(at::text(u16View(query)).maxLines(1))
+                        .child(tracker(k, Part::Recent))
+                        .onClick([self, query](const at::ClickEvent &, at::Window &, at::App &) {
+                            self->act(u"recent"_s, {{u"query"_s, query}});
+                        }));
+    }
+    return std::move(column);
 }
 
 // A result (SearchView's delegate): its heading, its excerpt, "Close in meaning", an attachment's

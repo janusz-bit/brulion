@@ -464,14 +464,10 @@ void TasksView::menuAt(const QString &action, QVariantMap args, at::Point at) co
 
 TasksView::Part TasksView::partNamed(const QString &name)
 {
-    // (The names the self-tests and AtramentView.viewPartRect use.)
-    static const QHash<QString, Part> names = partNames();
-    return names.value(name, Part::Row);
-}
-
-QHash<QString, TasksView::Part> TasksView::partNames()
-{
-    return {{u"box"_s, Part::Box}, {u"text"_s, Part::Text}, {u"chip"_s, Part::Chip}, {u"addDate"_s, Part::AddDate}};
+    return partByName(
+            name,
+            {{u"box"_s, Part::Box}, {u"text"_s, Part::Text}, {u"chip"_s, Part::Chip}, {u"addDate"_s, Part::AddDate}},
+            Part::Row);
 }
 
 namespace {

@@ -56,8 +56,20 @@ FocusScope {
         const row = 0 + AppController.routeInt(actionInfo.map, "row", -1)
         const target = "" + AppController.routeText(actionInfo.map, "target")
         const modifiers = 0 + AppController.routeInt(actionInfo.map, "modifiers", 0)
+        const query = "" + AppController.routeText(actionInfo.map, "query")
         if (action === "open" && row >= 0)
             root.openAtramentResult(row, target, modifiers)
+        else if (action === "recent")
+            root.applyRecent(query)
+        else if (action === "clearRecent")
+            root.clearRecent()
+    }
+    /// A recent search picked: it is the query, the field keeps the keyboard (on touch the results,
+    /// not the on-screen keyboard over them).
+    function applyRecent(query: string): void {
+        root.applyQuery(query)
+        if (!Theme.touchUi)
+            field.forceActiveFocus()
     }
     function openAtramentResult(row: int, target: string, modifiers: int): void {
         root.setCurrentResult(row)
@@ -421,7 +433,8 @@ FocusScope {
         Loader {
             id: atramentResults
             active: root.usesAtrament
-            visible: active && root.query !== "" && results.count > 0
+            // (Nothing typed: the recent searches are Atrament's too.)
+            visible: active && (root.query !== "" ? results.count > 0 : root.recent.length > 0)
             Layout.fillWidth: true
             Layout.fillHeight: visible
             source: active ? "../content/SearchAtramentList.qml" : ""
@@ -433,6 +446,18 @@ FocusScope {
                 target: atramentResults.item
                 property: "sideMargin"
                 value: root.sideMargin
+                when: atramentResults.item !== null
+            }
+            Binding {
+                target: atramentResults.item
+                property: "recent"
+                value: root.recent
+                when: atramentResults.item !== null
+            }
+            Binding {
+                target: atramentResults.item
+                property: "idle"
+                value: root.query === ""
                 when: atramentResults.item !== null
             }
         }
@@ -633,9 +658,9 @@ FocusScope {
             }
         }
 
-        // ---- Nothing typed yet: recent searches ----------------------------------------------------------
+        // ---- Nothing typed yet: recent searches (drawn by Atrament there: its list above) ---------------
         Flickable {
-            visible: root.query === ""
+            visible: root.query === "" && !atramentResults.visible
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -672,12 +697,7 @@ FocusScope {
                         dense: true
                         iconName: "history"
                         text: modelData
-                        onClicked: {
-                            root.applyQuery(modelData)
-                            // (On touch the results, not the on-screen keyboard over them.)
-                            if (!Theme.touchUi)
-                                field.forceActiveFocus()
-                        }
+                        onClicked: root.applyRecent(modelData)
                     }
                 }
                 BEmptyState {

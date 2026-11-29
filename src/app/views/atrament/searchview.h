@@ -18,9 +18,11 @@
 #include "renderedspans.h"
 #include "ui/atrament.h"
 
+#include <QHash>
 #include <QMetaObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -46,18 +48,23 @@ struct SearchLook {
     float sideMargin = 16;
     float radius = 10;
     std::u16string uiFamily;
+    // Nothing typed yet (`idle`): the recent searches shown instead of the results (SearchView's
+    // `recent`; none: nothing drawn, the view's empty state shows).
+    QStringList recent;
+    bool idle = false;
 
     // From AtramentView.viewLook: its fields by name (text, muted, faint, match, hover, selected,
-    // background; textSize, smallSize, lineHeight, sideMargin, radius; uiFamily).
+    // background; textSize, smallSize, lineHeight, sideMargin, radius; uiFamily; recent, idle).
     static SearchLook fromMap(const QVariantMap &look);
 };
 
 class SearchResultsView {
 public:
     using Look = SearchLook;
-    enum class Part { Row, Title };
-    // A part by its name ("title"; anything else: the row).
-    static Part partNamed(const QString &name) { return name == u"title" ? Part::Title : Part::Row; }
+    enum class Part { Row, Title, Recent, Clear };
+    // A part by its name ("title", "recent" — a recent search by its index —, "clear"; anything
+    // else: the row).
+    static Part partNamed(const QString &name);
 
     SearchResultsView(atrament::Context<SearchResultsView> &cx, QAbstractItemModel *model);
     ~SearchResultsView();
@@ -77,6 +84,8 @@ public:
     int currentRow() const { return m_current; }
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     int drawnRows() const { return m_parts.rows(); }
+    // (The recent searches while idle: renderRecent.)
+    atrament::AnyElement renderRecent();
 
     // A result as the model's roles give it.
     struct RowData {

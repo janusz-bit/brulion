@@ -104,6 +104,16 @@ struct Harness {
         tw.settle();
     }
     const SearchResultsView &results() { return view.read(app); }
+    // The smallest node of `role` whose name holds `name`.
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        const at::AccessibilityNode *best = nullptr;
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos
+                && (!best || n->bounds.width() * n->bounds.height() < best->bounds.width() * best->bounds.height()))
+                best = n;
+        return best;
+    }
     at::Window &window() { return *app.windows().front(); }
     at::Rect part(int row, SearchResultsView::Part p) { return results().partBounds(row, p).value_or(at::Rect{}); }
     QString dump() { return str(window().accessibilityTree().dump()); }
@@ -135,6 +145,7 @@ private Q_SLOTS:
     void matchesWhereTheModelSays();
     void hoverAndCaptionIcons();
     void farResultRevealedAndRestyled();
+    void recentSearchesWhileIdle();
 };
 
 // Each result a row — its title (a daily note's date in words), its folder (not a daily note's),
@@ -367,6 +378,46 @@ void TestAtramentSearch::hoverAndCaptionIcons()
     QVERIFY(faintIcons(2) > 0); // OCR's
     QVERIFY(faintIcons(3) > 0); // "Close in meaning"'s
     QCOMPARE(faintIcons(0), 0);
+}
+
+// Nothing typed yet (`idle`): the recent searches from the look's map instead of the results —
+// "Recent searches" with its "Clear", a row per search; a row's click asks for its query, "Clear"
+// for none left; with none, nothing (SearchView's empty state shows); typing: the results again.
+void TestAtramentSearch::recentSearchesWhileIdle()
+{
+    Harness h;
+    const auto lookOf = [](const QStringList &recent, bool idle) {
+        return SearchLook::fromMap({{u"recent"_s, recent}, {u"idle"_s, idle}});
+    };
+    const SearchLook look = lookOf({u"remont"_s, u"żółw"_s}, true);
+    QCOMPARE(look.recent, (QStringList{u"remont"_s, u"żółw"_s}));
+    QVERIFY(look.idle);
+    h.view.update(h.app, [&](SearchResultsView &v, at::Context<SearchResultsView> &cx) { v.setLook(look, cx); });
+    h.tw.settle();
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"heading \"Recent searches\""_s), qPrintable(dump));
+    QVERIFY2(!dump.contains(u"Remont mieszkania"_s), qPrintable(dump)); // (no results while idle)
+    const at::AccessibilityNode *zolw = h.node(at::Role::Button, u"żółw");
+    QVERIFY2(zolw, qPrintable(dump));
+    h.tw.simulateClick(zolw->bounds.center());
+    QCOMPARE(h.actions.value(0), u"recent query=żółw"_s);
+    QCOMPARE(SearchResultsView::partNamed(u"recent"_s), SearchResultsView::Part::Recent);
+    QVERIFY(h.part(0, SearchResultsView::Part::Recent).width() > 0);
+    const at::AccessibilityNode *clear = h.node(at::Role::Button, u"Clear");
+    QVERIFY(clear);
+    h.tw.simulateClick(clear->bounds.center());
+    QCOMPARE(h.actions.value(1), u"clearRecent"_s);
+    // None left: nothing drawn; typing: the results.
+    h.view.update(h.app,
+                  [&](SearchResultsView &v, at::Context<SearchResultsView> &cx) { v.setLook(lookOf({}, true), cx); });
+    h.tw.settle();
+    QVERIFY(!h.dump().contains(u"Recent searches"_s));
+    h.view.update(h.app, [&](SearchResultsView &v, at::Context<SearchResultsView> &cx) {
+        v.setLook(lookOf({u"remont"_s}, false), cx);
+    });
+    h.tw.settle();
+    QVERIFY(!h.dump().contains(u"Recent searches"_s));
+    QVERIFY(h.dump().contains(u"Remont mieszkania"_s));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSearch)

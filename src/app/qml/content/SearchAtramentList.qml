@@ -16,6 +16,9 @@ AtramentView {
     property Item searchView
     /// The rows' inset on each side (SearchView.sideMargin).
     property real sideMargin: Theme.space6
+    /// Nothing typed yet: the recent searches instead of the results (SearchView.recent).
+    property list<string> recent: []
+    property bool idle: false
 
     view: "search"
     viewLook: ({
@@ -31,7 +34,9 @@ AtramentView {
         lineHeight: Theme.lineHeightPx(Theme.textBase, 1.45),
         sideMargin: list.sideMargin,
         radius: Theme.radius,
-        uiFamily: Theme.fontUi
+        uiFamily: Theme.fontUi,
+        recent: list.recent,
+        idle: list.idle
     })
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Search results")

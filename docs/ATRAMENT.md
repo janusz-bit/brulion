@@ -1853,8 +1853,13 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    journal's heading, every place's words, clicks and middle clicks, the current row revealed, the
    model's changes followed, a restyle) and the self-test `tst_views_qml_atrament_search`
    (qml/dev/SearchAtramentSelfTest.qml: a query typed, ↓ in the field, a click opening a result).
-   **Not yet**: the field as an Atrament `TextInput` and the recent searches drawn by Atrament (they
-   stay QML), a pressed row's background (the delegate's `down`). Measured: a scroll step through
+   Nothing typed yet, the same view draws the recent searches (SearchView's `recent` and `idle`
+   through the look's map): "Recent searches" with its "Clear", a row per search with the history
+   icon; a click asks for its query (`recent`: SearchView.applyRecent, the field keeping the
+   keyboard), "Clear" for none (`clearRecent`); with none the view's QML empty state shows
+   (tst_atrament_search recentSearchesWhileIdle, the self-test's first steps: a search remembered,
+   drawn, clicked, its results). **Not yet**: the field as an Atrament `TextInput` (it stays QML),
+   a pressed row's background (the delegate's `down`). Measured: a scroll step through
    1 000 results 0.4 ms of scene, 1.3 ms with the CPU renderer (median; docs/PERFORMANCE.md
    "Atrament's views against M3").
 3. **Calendar, the agenda** (2026-11-28; `src/app/views/atrament/agendaview.h`,

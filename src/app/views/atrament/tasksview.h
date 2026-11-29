@@ -99,7 +99,6 @@ public:
 
     // A part by its name ("box", "text", "chip", "addDate"; anything else: the row).
     static Part partNamed(const QString &name);
-    static QHash<QString, Part> partNames();
     // Where the last frame drew a part of `row` (window px); nothing when it drew no such part.
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     // The rows the last frame drew.
