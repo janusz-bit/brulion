@@ -213,7 +213,7 @@ Global options:
   --allow-destructive    allow page write/rename/move/delete, file delete, folder
                          move/rename/delete, history restore (deletes go to .trash/)
   --now "YYYY-MM-DD HH:mm"   a fixed clock (local time)
-  --lang pl|en           language of written dates and templates (default: the app's)
+  --lang en|pl|de        language of written dates and templates (default: the app's)
   --profile <name>       the app's separate profile (as $BRULION_PROFILE): its settings,
                          notebook and running app
   --stdin                read the text argument from standard input

@@ -70,7 +70,7 @@ const ai::LocalModel *speechModel(const QString &id)
 
 const QStringList &speechLanguages()
 {
-    static const QStringList languages{u"auto"_s, u"pl"_s, u"en"_s};
+    static const QStringList languages{u"auto"_s, u"pl"_s, u"en"_s, u"de"_s};
     return languages;
 }
 

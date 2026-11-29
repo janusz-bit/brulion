@@ -286,7 +286,9 @@ private Q_SLOTS:
         QTest::newRow("Polish first") << "pl-PL,pl;q=0.9,en-US;q=0.8,en;q=0.7"_ba << u"pl"_s;
         QTest::newRow("English first") << "en-US,en;q=0.9,pl;q=0.8"_ba << u"en"_s;
         QTest::newRow("by q") << "en;q=0.5, pl;q=0.6"_ba << u"pl"_s;
-        QTest::newRow("German") << "de-DE,de;q=0.9"_ba << u"en"_s;
+        QTest::newRow("German") << "de-DE,de;q=0.9"_ba << u"de"_s;
+        QTest::newRow("French, then German") << "fr-FR,fr;q=0.9,de;q=0.5"_ba << u"de"_s;
+        QTest::newRow("French") << "fr-FR,fr;q=0.9"_ba << u"en"_s;
         QTest::newRow("none") << ""_ba << u"en"_s;
         QTest::newRow("Polish refused") << "pl;q=0, en"_ba << u"en"_s;
         QTest::newRow("garbage") << ";;;q=x,,"_ba << u"en"_s;

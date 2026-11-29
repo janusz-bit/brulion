@@ -26,7 +26,7 @@ const QList<ai::LocalModel> &speechModels();
 const ai::LocalModel *speechModel(const QString &id);
 
 /// What the recognizer is asked to hear: "auto" (it decides from the first 30 seconds), "pl",
-/// "en". The first is the default.
+/// "en", "de" (Whisper's codes). The first is the default.
 const QStringList &speechLanguages();
 /// `language` when it is one of speechLanguages(), else "auto".
 QString knownLanguage(const QString &language);

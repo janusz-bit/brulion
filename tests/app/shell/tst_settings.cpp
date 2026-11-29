@@ -1435,6 +1435,8 @@ private Q_SLOTS:
         s.setLanguage(u"pl"_s);
         QCOMPARE(s.language(), u"pl"_s);
         s.setLanguage(u"de"_s);
+        QCOMPARE(s.language(), u"de"_s);
+        s.setLanguage(u"fr"_s);
         QCOMPARE(s.language(), u"en"_s);
         s.setLanguage(u"polski"_s);
         QCOMPARE(s.language(), u"en"_s);

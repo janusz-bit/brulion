@@ -181,12 +181,12 @@
         var embeddedWasm = document.getElementById('brulion-wasm');
         var singleFile = !!embeddedWasm;
 
-        // English first, as the app: Polish once it was chosen there (the app remembers its
-        // language in localStorage "brulion.language": src/platform/wasm/wasmshell.h).
+        // English first, as the app: another language of the shell's once it was chosen there (the
+        // app remembers its language in localStorage "brulion.language": src/platform/wasm/wasmshell.h).
         var savedLanguage = '';
         try { savedLanguage = window.localStorage.getItem('brulion.language') || ''; } catch (e) {}
-        var english = savedLanguage !== 'pl';
-        var T = english ? {
+        var TEXTS = {
+          en: {
           title: 'Loading Brulion…',
           download: 'Downloading the app…',
           unpack: 'Unpacking the app…',
@@ -203,7 +203,8 @@
           reload: 'Restart',
           shared: 'Sent to Brulion open in another tab.',
           sharedHint: 'You can close this tab.'
-        } : {
+        },
+          pl: {
           title: 'Wczytywanie Brulionu…',
           download: 'Pobieranie aplikacji…',
           unpack: 'Rozpakowywanie aplikacji…',
@@ -220,8 +221,30 @@
           reload: 'Uruchom ponownie',
           shared: 'Przekazano do Brulionu otwartego w innej karcie.',
           sharedHint: 'Możesz zamknąć tę kartę.'
+        },
+          de: {
+          title: 'Brulion wird geladen…',
+          download: 'App wird heruntergeladen…',
+          unpack: 'App wird entpackt…',
+          start: 'Wird gestartet…',
+          storage: 'Notizen werden geladen…',
+          locked: 'Brulion ist in einem anderen Tab geöffnet. Schließe ihn, um hier fortzufahren.',
+          ui: 'Wird geöffnet…',
+          failed: 'Brulion konnte nicht starten.',
+          noWasm: 'Dieser Browser unterstützt kein WebAssembly. Verwende einen aktuellen Firefox, Chrome, Edge oder Safari.',
+          noWebgl: 'Brulion braucht WebGL 2 (Grafik im Browser). Schalte die Hardwarebeschleunigung ein oder verwende einen anderen Browser.',
+          tryAnyway: 'Trotzdem versuchen',
+          crashed: 'Brulion funktioniert nicht mehr. Bisher gespeicherte Notizen sind sicher.',
+          exited: 'Brulion wurde beendet.',
+          reload: 'Neu starten',
+          shared: 'An Brulion in einem anderen Tab gesendet.',
+          sharedHint: 'Du kannst diesen Tab schließen.'
+        }
         };
-        if (!english) document.documentElement.lang = 'pl';
+        var language = TEXTS.hasOwnProperty(savedLanguage) ? savedLanguage : 'en';
+        var english = language === 'en';
+        var T = TEXTS[language];
+        if (!english) document.documentElement.lang = language;
 
         var screen = document.getElementById('screen');
         var loader = document.getElementById('loader');

@@ -2508,22 +2508,25 @@ private Q_SLOTS:
         return env;
     }
 
-    // Messages for people in Polish when the system's language for messages is Polish (as
-    // gettext programs pick it: LANGUAGE, LC_ALL, LC_MESSAGES, LANG), else English; "C" is English.
+    // Messages for people in the system's language for messages (as gettext programs pick it:
+    // LANGUAGE, LC_ALL, LC_MESSAGES, LANG) when Brulion has it (Polish, German), else English; "C" is
+    // English.
     void messagesInTheSystemLanguage_data()
     {
         QTest::addColumn<QStringList>("variables");
-        QTest::addColumn<bool>("polish");
-        QTest::newRow("LANG pl_PL.UTF-8") << QStringList{u"LANG=pl_PL.UTF-8"_s} << true;
-        QTest::newRow("LANG pl_PL") << QStringList{u"LANG=pl_PL"_s} << true;
-        QTest::newRow("LC_ALL over LANG") << QStringList{u"LANG=en_US.UTF-8"_s, u"LC_ALL=pl_PL.UTF-8"_s} << true;
-        QTest::newRow("LC_MESSAGES over LANG") << QStringList{u"LANG=C.UTF-8"_s, u"LC_MESSAGES=pl_PL.UTF-8"_s} << true;
-        QTest::newRow("LANGUAGE list") << QStringList{u"LANG=de_DE.UTF-8"_s, u"LANGUAGE=pl:en"_s} << true;
-        QTest::newRow("LANGUAGE en") << QStringList{u"LANG=pl_PL.UTF-8"_s, u"LANGUAGE=en"_s} << false;
-        QTest::newRow("LC_ALL C") << QStringList{u"LANG=pl_PL.UTF-8"_s, u"LC_ALL=C"_s} << false;
-        QTest::newRow("C.UTF-8") << QStringList{u"LANG=C.UTF-8"_s} << false;
-        QTest::newRow("English") << QStringList{u"LANG=en_GB.UTF-8"_s} << false;
-        QTest::newRow("German") << QStringList{u"LANG=de_DE.UTF-8"_s} << false;
+        QTest::addColumn<QString>("language");
+        QTest::newRow("LANG pl_PL.UTF-8") << QStringList{u"LANG=pl_PL.UTF-8"_s} << u"pl"_s;
+        QTest::newRow("LANG pl_PL") << QStringList{u"LANG=pl_PL"_s} << u"pl"_s;
+        QTest::newRow("LC_ALL over LANG") << QStringList{u"LANG=en_US.UTF-8"_s, u"LC_ALL=pl_PL.UTF-8"_s} << u"pl"_s;
+        QTest::newRow("LC_MESSAGES over LANG")
+                << QStringList{u"LANG=C.UTF-8"_s, u"LC_MESSAGES=pl_PL.UTF-8"_s} << u"pl"_s;
+        QTest::newRow("LANGUAGE list") << QStringList{u"LANG=de_DE.UTF-8"_s, u"LANGUAGE=pl:en"_s} << u"pl"_s;
+        QTest::newRow("LANGUAGE en") << QStringList{u"LANG=pl_PL.UTF-8"_s, u"LANGUAGE=en"_s} << u"en"_s;
+        QTest::newRow("LC_ALL C") << QStringList{u"LANG=pl_PL.UTF-8"_s, u"LC_ALL=C"_s} << u"en"_s;
+        QTest::newRow("C.UTF-8") << QStringList{u"LANG=C.UTF-8"_s} << u"en"_s;
+        QTest::newRow("English") << QStringList{u"LANG=en_GB.UTF-8"_s} << u"en"_s;
+        QTest::newRow("German") << QStringList{u"LANG=de_DE.UTF-8"_s} << u"de"_s;
+        QTest::newRow("French") << QStringList{u"LANG=fr_FR.UTF-8"_s} << u"en"_s;
     }
 
     void messagesInTheSystemLanguage()
@@ -2532,17 +2535,20 @@ private Q_SLOTS:
         QSKIP("Windows takes the language from the user's settings, not from LANG");
 #endif
         QFETCH(QStringList, variables);
-        QFETCH(bool, polish);
+        QFETCH(QString, language);
+        const QHash<QString, std::pair<QString, QString>> texts{
+                {u"pl"_s, {u"Nieznane polecenie: zółw (spróbuj: help)"_s, u"Opcje globalne:"_s}},
+                {u"en"_s, {u"Unknown command: zółw (try: help)"_s, u"Global options:"_s}},
+                {u"de"_s, {u"Unbekannter Befehl: zółw (versuche: help)"_s, u"Globale Optionen:"_s}}};
         const QProcessEnvironment env = localeEnvironment(variables);
         Run r = cli({u"zółw"_s}, {}, env);
         QCOMPARE(r.code, 2);
         QCOMPARE(r.errorCode(), u"unknown_command"_s);
-        QCOMPARE(r.json.value(u"error"_s).toObject().value(u"message"_s).toString(),
-                 polish ? u"Nieznane polecenie: zółw (spróbuj: help)"_s : u"Unknown command: zółw (try: help)"_s);
+        QCOMPARE(r.json.value(u"error"_s).toObject().value(u"message"_s).toString(), texts.value(language).first);
         r = cli({u"help"_s}, {}, env);
         QCOMPARE(r.code, 0);
-        QCOMPARE(QString::fromUtf8(r.out).contains(u"Opcje globalne:"_s), polish);
-        QCOMPARE(QString::fromUtf8(r.out).contains(u"Global options:"_s), !polish);
+        for (auto it = texts.cbegin(); it != texts.cend(); ++it)
+            QCOMPARE(QString::fromUtf8(r.out).contains(it.value().second), it.key() == language);
     }
 
     // In Polish: the help, errors, warnings and --format text are Polish, also the core's messages

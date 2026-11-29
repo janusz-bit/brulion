@@ -101,7 +101,7 @@ private Q_SLOTS:
         QTest::newRow("bad format") << QStringList{u"--format"_s, u"xml"_s, u"version"_s} << QString()
                                     << u"bad_format"_s;
         QTest::newRow("bad now") << QStringList{u"--now"_s, u"2026"_s, u"version"_s} << QString() << u"bad_now"_s;
-        QTest::newRow("bad lang") << QStringList{u"--lang"_s, u"de"_s, u"version"_s} << QString() << u"bad_lang"_s;
+        QTest::newRow("bad lang") << QStringList{u"--lang"_s, u"fr"_s, u"version"_s} << QString() << u"bad_lang"_s;
         QTest::newRow("bad profile") << QStringList{u"--profile"_s, u"../Brulion"_s, u"version"_s} << QString()
                                      << u"bad_profile"_s;
         QTest::newRow("profile without a value") << QStringList{u"version"_s, u"--profile"_s} << QString()
@@ -141,6 +141,10 @@ private Q_SLOTS:
         QVERIFY(inv.globals.readOnly);
         QCOMPARE(inv.globals.now, u"2026-10-14 10:30"_s);
         QCOMPARE(inv.globals.lang, u"en"_s);
+        // Every language of the interface: German too.
+        const Invocation german = parseArguments({u"--lang"_s, u"de"_s, u"version"_s});
+        QVERIFY(!german.error);
+        QCOMPARE(german.globals.lang, u"de"_s);
         // -h with a command: its help.
         const Invocation help = parseArguments({u"task"_s, u"add"_s, u"-h"_s});
         QVERIFY(help.globals.help);

@@ -226,7 +226,7 @@ private Q_SLOTS:
         t->setLanguage(u"pl"_s);
         QCOMPARE(t->language(), u"pl"_s);
         QCOMPARE(m_settings.value(u"speech/language"_s).toString(), u"pl"_s);
-        t->setLanguage(u"de"_s);
+        t->setLanguage(u"fr"_s);
         QCOMPARE(t->language(), u"auto"_s);
         QVERIFY(t->automatic());
         t->setAutomatic(false);

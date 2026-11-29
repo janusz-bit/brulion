@@ -21,7 +21,8 @@ ColumnLayout {
     readonly property list<var> languages: [
         { value: "auto", text: qsTr("Automatic") },
         { value: "pl", text: qsTr("Polish") },
-        { value: "en", text: qsTr("English") }
+        { value: "en", text: qsTr("English") },
+        { value: "de", text: qsTr("German") }
     ]
     readonly property string modelId: AppController.speech.model
 

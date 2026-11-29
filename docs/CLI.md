@@ -94,7 +94,7 @@ clamp(cores − 1, 1, 4)).
 | `--read-only` | refuse every command that writes (exit 7); the device's index cache (device state, not the notebook) may still be updated |
 | `--allow-destructive` | allow the destructive commands (see the table) |
 | `--now "YYYY-MM-DD HH:mm"` | a fixed clock, local time (tests, reproducible runs) |
-| `--lang pl\|en` | language of written dates and templates (`{{weekday}}`, quick capture); default: the app's language (English when it was never chosen) |
+| `--lang en\|pl\|de` | language of written dates and templates (`{{weekday}}`, quick capture); default: the app's language (English when it was never chosen) |
 | `--profile <name>` | the app's separate profile (as `BRULION_PROFILE`; "Profiles" below): its settings (the current notebook), device state and the running app of that profile |
 | `--stdin` | the command's text argument from standard input |
 | `-v`, `--verbose` | diagnostics on standard error (standard output stays JSON) |
@@ -157,12 +157,13 @@ command.
 
 ### Language
 
-Messages for people are Polish when the system's language for messages is Polish, else English:
+Messages for people are in the system's language for messages when the app speaks it (Polish,
+German), else English:
 the help (`help`, `--help`), error and warning messages (`error.message`, `warnings[].message`),
 the words of `--format text` (`błąd:`, `ostrzeżenie:`, `tak`/`nie`), and the core's messages the
 CLI passes on (a query's error, a vault error). The language comes from the environment as gettext
 programs take it — `LANGUAGE`, then `LC_ALL`, `LC_MESSAGES`, `LANG` (`QLocale::system()`'s UI
-languages; on Windows the user's display language): the first Polish or English entry wins, `C` /
+languages; on Windows the user's display language): the first entry the app speaks wins, `C` /
 `POSIX` and anything else mean English. `LANGUAGE=en brulion-cli …` forces English without changing
 anything else. This is not `--lang`, which sets the language of what is written into notes (dates,
 templates).
@@ -176,12 +177,13 @@ schemas, and its replies may go into logs or other tools; plain `brulion-cli` ru
 started it, often a person at a terminal, so its `message` fields — declared as text for people
 — follow that person's language, while everything a program branches on stays English. The remote
 server (`mcp serve`) is English for its clients and in its log as well; only its sign-in and
-consent pages, read by the owner in a browser, are Polish when the browser prefers Polish to
-English (`Accept-Language`).
+consent pages, read by the owner in a browser, are in the app's language the browser prefers most
+(`Accept-Language`: Polish, German; English when none of them is asked).
 
-The translations are the app's catalogue (`i18n/brulion_pl.ts`, context `brulion::cli`; `lupdate`
-collects `src/cli` with the app, target `update_translations`): brulion-cli embeds the compiled
-`brulion_pl.qm` / `brulion_en.qm`, `brulion cli …` uses the app's own copy. A CLI-only build without
+The translations are the app's catalogues (`i18n/brulion_pl.ts`, `brulion_de.ts`, context
+`brulion::cli`; `lupdate` collects `src/cli` with the app, target `update_translations`): brulion-cli
+embeds the compiled `brulion_pl.qm` / `brulion_de.qm` / `brulion_en.qm`, `brulion cli …` uses the app's
+own copy. A CLI-only build without
 Qt's LinguistTools (`BRULION_BUILD_APP=OFF`, `find_package` finds no `lrelease`) is English only.
 
 ### Exit codes

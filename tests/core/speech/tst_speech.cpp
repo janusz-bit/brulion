@@ -54,13 +54,14 @@ private Q_SLOTS:
 
     void languages()
     {
-        QCOMPARE(speech::speechLanguages(), (QStringList{u"auto"_s, u"pl"_s, u"en"_s}));
+        QCOMPARE(speech::speechLanguages(), (QStringList{u"auto"_s, u"pl"_s, u"en"_s, u"de"_s}));
         QCOMPARE(speech::knownLanguage(u"pl"_s), u"pl"_s);
         QCOMPARE(speech::knownLanguage(u"en"_s), u"en"_s);
         QCOMPARE(speech::knownLanguage(u"auto"_s), u"auto"_s);
         QCOMPARE(speech::knownLanguage(QString()), u"auto"_s);
         QCOMPARE(speech::knownLanguage(u"PL"_s), u"auto"_s);
-        QCOMPARE(speech::knownLanguage(u"de"_s), u"auto"_s);
+        QCOMPARE(speech::knownLanguage(u"de"_s), u"de"_s);
+        QCOMPARE(speech::knownLanguage(u"fr"_s), u"auto"_s);
     }
 
     void spokenTexts_data()

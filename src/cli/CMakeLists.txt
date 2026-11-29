@@ -85,7 +85,8 @@ brulion_set_warnings(brulion-cli)
 # (BRULION_BUILD_APP=OFF) without Qt's LinguistTools stays English.
 if(COMMAND qt_add_lrelease)
     qt_add_lrelease(
-        TS_FILES ${PROJECT_SOURCE_DIR}/i18n/brulion_pl.ts ${PROJECT_SOURCE_DIR}/i18n/brulion_en.ts
+        TS_FILES ${PROJECT_SOURCE_DIR}/i18n/brulion_pl.ts ${PROJECT_SOURCE_DIR}/i18n/brulion_de.ts
+                 ${PROJECT_SOURCE_DIR}/i18n/brulion_en.ts
         LRELEASE_TARGET brulion_cli_lrelease
         QM_FILES_OUTPUT_VARIABLE brulion_cli_qm_files)
     qt_add_resources(brulion-cli brulion_cli_translations

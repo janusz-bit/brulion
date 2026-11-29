@@ -496,10 +496,17 @@ Rectangle {
                             chosen: AppSettings.language === "pl"
                             onClicked: AppSettings.language = "pl"
                         }
+                        ChoiceCard {
+                            objectName: "introLanguage_de"
+                            title: "Deutsch"
+                            subtitle: qsTr("German")
+                            chosen: AppSettings.language === "de"
+                            onClicked: AppSettings.language = "de"
+                        }
                     }
                     BText {
                         Layout.fillWidth: true
-                        text: qsTr("Dates you type are understood in both languages: “tomorrow 9:00” and “jutro 9:00”.")
+                        text: qsTr("You can type dates in your language or in English: “morgen 9:00”, “jutro 9:00”, “tomorrow 9:00”.")
                         variant: "faint"
                         font.pixelSize: Theme.textSm
                         wrapMode: Text.Wrap

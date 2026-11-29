@@ -228,16 +228,16 @@ qt_add_resources(brulion_ui_fonts brulion_ui_text_fonts
     OPTIONS --no-compress)
 brulion_set_warnings(brulion_ui_fonts)
 
-# Qt's own Polish texts (standard dialog buttons, the fallback QFileDialog of FilePicker —
-# QtTranslations):
-# qtbase_pl.qm and qtdeclarative_pl.qm from Qt's translations folder, bundled as resources
+# Qt's own texts in the app's languages (standard dialog buttons, the fallback QFileDialog of
+# FilePicker — QtTranslations):
+# qtbase_<lang>.qm and qtdeclarative_<lang>.qm (pl, de) from Qt's translations folder, bundled as resources
 # ":/i18n/qt/…" so Android and the browser have them too. The folder: BRULION_QT_TRANSLATIONS_DIR
 # (set by nix/package.nix), else "translations/" of a prefix on the CMake search path (nix: the
 # qt6.qttranslations input, also in the dev shell), else the Qt being built against, else the
 # host Qt of a cross build (Android and WebAssembly: aqt's desktop Qt has them). Without them the
 # app uses Qt's installed translations at run time, when there are any.
 set(BRULION_QT_TRANSLATIONS_DIR "" CACHE PATH
-    "Folder with Qt's translations (qtbase_pl.qm, qtdeclarative_pl.qm) to bundle")
+    "Folder with Qt's translations (qtbase_pl.qm, qtdeclarative_de.qm, …) to bundle")
 set(_brulion_qt_tr_dirs ${BRULION_QT_TRANSLATIONS_DIR})
 foreach(_prefix IN LISTS CMAKE_PREFIX_PATH)
     list(APPEND _brulion_qt_tr_dirs "${_prefix}/translations")
@@ -255,14 +255,17 @@ if(QT_HOST_PATH)
     list(APPEND _brulion_qt_tr_dirs "${QT_HOST_PATH}/translations")
 endif()
 set(_brulion_qt_tr_files "")
-foreach(_catalog qtbase qtdeclarative)
-    foreach(_dir IN LISTS _brulion_qt_tr_dirs)
-        if(_dir AND EXISTS "${_dir}/${_catalog}_pl.qm")
-            # Copied next to the build files: resources need a single base folder.
-            configure_file("${_dir}/${_catalog}_pl.qm" "${CMAKE_CURRENT_BINARY_DIR}/qt-translations/${_catalog}_pl.qm" COPYONLY)
-            list(APPEND _brulion_qt_tr_files "${CMAKE_CURRENT_BINARY_DIR}/qt-translations/${_catalog}_pl.qm")
-            break()
-        endif()
+foreach(_lang pl de)
+    foreach(_catalog qtbase qtdeclarative)
+        foreach(_dir IN LISTS _brulion_qt_tr_dirs)
+            if(_dir AND EXISTS "${_dir}/${_catalog}_${_lang}.qm")
+                # Copied next to the build files: resources need a single base folder.
+                configure_file("${_dir}/${_catalog}_${_lang}.qm"
+                               "${CMAKE_CURRENT_BINARY_DIR}/qt-translations/${_catalog}_${_lang}.qm" COPYONLY)
+                list(APPEND _brulion_qt_tr_files "${CMAKE_CURRENT_BINARY_DIR}/qt-translations/${_catalog}_${_lang}.qm")
+                break()
+            endif()
+        endforeach()
     endforeach()
 endforeach()
 if(_brulion_qt_tr_files)
@@ -272,6 +275,6 @@ if(_brulion_qt_tr_files)
         FILES ${_brulion_qt_tr_files}
         OPTIONS --no-compress) # (read in place, not unpacked: src/app/CMakeLists.txt)
 else()
-    message(WARNING "Qt's Polish translations (qtbase_pl.qm) not found: Qt's own texts (dialog buttons) "
+    message(WARNING "Qt's translations (qtbase_pl.qm, qtbase_de.qm) not found: Qt's own texts (dialog buttons) "
                     "stay English unless Qt has them installed. Set BRULION_QT_TRANSLATIONS_DIR.")
 endif()

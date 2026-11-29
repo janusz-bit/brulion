@@ -54,7 +54,7 @@ class Transcriber : public QObject {
     Q_PROPERTY(QString progressText READ progressText NOTIFY downloadChanged FINAL)
     Q_PROPERTY(bool checking READ checking NOTIFY downloadChanged FINAL)
     Q_PROPERTY(QString downloadError READ downloadError NOTIFY downloadChanged FINAL)
-    /// "auto", "pl" or "en" (speech::speechLanguages()).
+    /// "auto", "pl", "en" or "de" (speech::speechLanguages()).
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY settingsChanged FINAL)
     /// A voice note just recorded is transcribed by itself (when a model is here).
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY settingsChanged FINAL)

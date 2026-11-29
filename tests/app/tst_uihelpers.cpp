@@ -92,6 +92,10 @@ private Q_SLOTS:
             QCOMPARE(QResource(u":/i18n/qt/"_s + catalog + u"_pl.qm"_s).compressionAlgorithm(),
                      QResource::NoCompression);
         QCOMPARE(qtText("QFileDialog", "New Folder"), u"Nowy katalog"_s);
+        // German's too.
+        QCOMPARE(qt.setLanguage(u"de"_s), int(brulion::ui::QtTranslations::catalogs().size()));
+        QVERIFY2(qt.loadedFrom(u"qtbase"_s).startsWith(u":/i18n/qt/"_s), qPrintable(qt.loadedFrom(u"qtbase"_s)));
+        QCOMPARE(qtText("QPlatformTheme", "Cancel"), u"Abbrechen"_s);
         // Switching back and forth replaces the catalogs (English: Qt's own texts).
         QCOMPARE(qt.setLanguage(u"en"_s), 0);
         QCOMPARE(qtText("QPlatformTheme", "Cancel"), u"Cancel"_s);

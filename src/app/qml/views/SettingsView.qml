@@ -172,9 +172,9 @@ Item {
         { value: "tags", text: qsTr("Tags"), iconName: "tags" },
         { value: "graph", text: qsTr("Graph"), iconName: "waypoints" }
     ]
-    /// The name of a spelling language ("pl", "en") in the UI language.
+    /// The name of a spelling language ("pl", "en", "de") in the UI language.
     function languageName(code: string): string {
-        return code === "pl" ? qsTr("Polish") : code === "en" ? qsTr("English") : code
+        return code === "pl" ? qsTr("Polish") : code === "en" ? qsTr("English") : code === "de" ? qsTr("German") : code
     }
     /// The bottom navigation's view `value`: its name (the value itself when unknown) and icon.
     function viewText(value: string): string {
@@ -206,7 +206,9 @@ Item {
         let out = ""
         for (let i = 0; i < codes.length; ++i) {
             const code = codes[i]
-            out += (i > 0 ? ", " : "") + (code === "pl" ? qsTr("Polish") : code === "en" ? qsTr("English") : code)
+            // (Inline, not languageName(): a call here would leave the loop to the interpreter.)
+            out += (i > 0 ? ", " : "") + (code === "pl" ? qsTr("Polish") : code === "en" ? qsTr("English")
+                                          : code === "de" ? qsTr("German") : code)
         }
         return out
     }
@@ -785,7 +787,8 @@ Item {
                 description: qsTr("The language of menus and messages.")
                 BSegmented {
                     accessibleName: qsTr("Language")
-                    model: [{ value: "en", text: "English" }, { value: "pl", text: "Polski" }]
+                    // (Each name in its own language: the languages of dates/languages.h.)
+                    model: [{ value: "en", text: "English" }, { value: "pl", text: "Polski" }, { value: "de", text: "Deutsch" }]
                     currentValue: AppSettings.language
                     onActivated: (value) => AppSettings.language = value
                 }

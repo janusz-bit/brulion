@@ -56,7 +56,7 @@ else()
 endif()
 qt_standard_project_setup(REQUIRES 6.8
     I18N_SOURCE_LANGUAGE en
-    I18N_TRANSLATED_LANGUAGES pl)
+    I18N_TRANSLATED_LANGUAGES pl de)
 if(BRULION_BUILD_APP)
     qt_policy(SET QTP0004 NEW)
 endif()
