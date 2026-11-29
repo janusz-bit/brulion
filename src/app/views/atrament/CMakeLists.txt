@@ -17,6 +17,7 @@ qt_add_library(brulion_views_atrament STATIC
     weekview.h weekview.cpp
     calendarkeys.h calendarkeys.cpp
     codelinesview.h codelinesview.cpp
+    chatblocks.h chatblocks.cpp
     sideways.h sideways.cpp
     taskbox.h taskbox.cpp
     lookmap.h

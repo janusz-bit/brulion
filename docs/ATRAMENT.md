@@ -2387,6 +2387,34 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     `tst_atrament_align` (nowrapCutAtItsBox), `tst_atrament_diff` (a split line ends with "…" inside
     its half).
 
+11. **The AI chat's transcript** (design, 2026-11-29; "After the three views" 2): ChatView.qml's
+    `ListView chatMessages` — one delegate per ChatMessageModel row (a day's header, the "not sent"
+    rule, a flagged line, a sub-conversation's header, the work log, the bubble with its pictures,
+    its text and its drawings, the time) and its footer (the turn's changes, the live answer with
+    its thoughts, the speed, the live tool calls, the status, a question's card, a secret's card, a
+    failure, a held turn, the waiting messages) — drawn by Atrament behind `viewsAtrament`, in
+    slices, each its own self-test, the QML list staying for whatever is not drawn yet:
+    * **The data**: a message's Markdown (the model's `markdown` role, not its HTML) parsed where
+      it enters into **blocks** (`views/atrament/chatblocks.h`, pure, the tests'): a paragraph, a
+      heading, a list item (its depth and marker), a quote, a code block (its language, its
+      lines), a rule, a table (its grid: `tablelayout.h`), a drawing (a chart, a diagram, a
+      formula: the segment it is) — each text one `markdown::RenderedText` (the editor's
+      `InlineRenderer::renderBlockRuns`, drawn by `renderedSpans`, its links `renderedLinks`).
+      Parsed again only when a row's `markdown` is another one (rows are matched by `number`).
+    * **The list**: a measured list over ChatMessageModel (ModelRows), the user's bubbles right on
+      the accent, the AI's left framed, a day's header above its first, the time under, pictures as
+      thumbnails (PictureCache), a not-sent message faded; anchored at its end while it follows
+      (`following`), the anchor kept when one scrolls up.
+    * **The live answer** as the list's last row: the settled part's blocks measured once, the tail
+      re-measured per token batch (the roadmap's "one row measured again per token batch").
+    * **Asked** as actions: `link` {href} (the QML's followLink), `menu` {row, x, y} (the message's
+      BMenu at the pointer), `picture` {path}, `drawing` {row, index} (opened large), `copy` {text}
+      (a selection's); the cards (a question, a failure, a secret) are their own slice after.
+    * **Selection**: a message's text selectable by drag (the TextLayout's ranges), Ctrl+C its text.
+    First slice: the blocks (`tst_atrament_chatblocks`), then the list of messages without the
+    footer (a self-test over the demo's AI conversation: a message's text drawn, a link followed, the
+    menu at the pointer).
+
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
