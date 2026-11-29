@@ -9,3 +9,4 @@ brulion_set_warnings(brulion_github_testsupport)
 
 brulion_add_test(tst_github_address SOURCES tst_github_address.cpp LIBS brulion_github_testsupport)
 brulion_add_test(tst_github_sync SOURCES tst_github_sync.cpp LIBS brulion_github_testsupport)
+brulion_add_test(tst_github_hosts SOURCES tst_github_hosts.cpp LIBS brulion_github_testsupport)

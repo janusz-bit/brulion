@@ -32,6 +32,8 @@ void FakeForgejo::send(const HttpRequest &request, HttpCallback done)
     const QStringList parts = path.split(u'/');
     if (path == u"user"_s)
         return github("GET", u"user"_s, {}, done);
+    if (path == u"version"_s)
+        return done(jsonAnswer(200, QJsonObject{{u"version"_s, u"11.0.1+gitea-1.22.0"_s}}));
     if (parts.size() < 3 || parts.at(0) != u"repos"_s)
         return done(jsonAnswer(404, QJsonObject{{u"message"_s, u"Not Found"_s}}));
     const QString repo = parts.at(1) + u'/' + parts.at(2);

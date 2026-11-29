@@ -47,6 +47,9 @@ void FakeGitLab::send(const HttpRequest &request, HttpCallback done)
                                              {u"name"_s, objectOf(r).value(u"name"_s)}}));
         });
     }
+    if (path == u"version"_s) // (wants a token, as on most servers)
+        return done(token.isEmpty() ? jsonAnswer(401, QJsonObject{{u"message"_s, u"401 Unauthorized"_s}})
+                                    : jsonAnswer(200, QJsonObject{{u"version"_s, u"17.6.0"_s}}));
     const QStringList parts = path.split(u'/');
     if (parts.size() < 2 || parts.at(0) != u"projects"_s)
         return done(notFound());
