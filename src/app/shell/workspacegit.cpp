@@ -5,6 +5,7 @@
 #include "vault/vault.h"
 
 #include <QLoggingCategory>
+#include <QPointer>
 
 using namespace Qt::StringLiterals;
 
