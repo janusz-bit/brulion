@@ -3736,7 +3736,11 @@ used for a while —, "Spell checking", "Compiled QML"):
   start runs are not in it either, which only a new run of the script finds. The AppImage links
   with lld since 2026-11-28 (`scripts/appimage-build.sh`: Ubuntu's `lld-18` beside `clang-18`,
   `CMAKE_LINKER_TYPE=LLD` with CMake 3.29 or newer), so it is laid out by the file too and gets
-  `--icf=safe`; before, GNU ld took neither. Android's libbrulion is laid out by the same file
+  `--icf=safe`; before, GNU ld took neither. Measured with CI's AppImages (x86_64: v0.33.0 by
+  GNU ld against f261a3ed's by lld; `appimage-run`, offscreen, the sample notebook, the program's
+  own pages kept — `BRULION_PROGRAM_PAGES=0` —, 20 s after the start, three runs each, alternated):
+  the program's code resident 38.3–39.5 → 25.0–27.2 MB (−31 %), all pages of files 141–142 →
+  104–125 MB; the file 109.3 → 107.5 MB. Android's libbrulion is laid out by the same file
   (lld there too): 92 % of its 23 031 names are in an Android build, the rest name the standard
   library's types, which the NDK's libc++ calls `std::__ndk1`.
 * **QML files are loaded when first used.** `ShellRouteView` loads a view from its file when it

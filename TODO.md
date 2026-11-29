@@ -507,10 +507,10 @@ Details in docs/PERFORMANCE.md, "Next steps":
   window's graphics can be released on Android (`MemoryPolicy.setReleasesGraphics`, Linux only so
   far); the program's own pages let go of on a real phone (`platform::releaseProgramPages()`: on the
   emulator 33 MB, docs/PERFORMANCE.md "Memory: only what is in use"; the system trims cached apps
-  by itself on recent versions — what is left of ours there); how much of a start the functions' order keeps from being resident on Android and in the
-  AppImage (both laid out by `cmake/startup-order.txt` since 2026-11-28: Android takes the Linux
-  file, 92 % of whose names its libbrulion has — the others carry the NDK's `std::__ndk1` —, the
-  AppImage links with Ubuntu's lld-18 now; neither measured yet); the
+  by itself on recent versions — what is left of ours there); how much of a start the functions' order keeps from being resident on Android (laid out by
+  `cmake/startup-order.txt` since 2026-11-28 — it takes the Linux file, 92 % of whose names its
+  libbrulion has, the others carry the NDK's `std::__ndk1`; the AppImage, linked by lld since then:
+  the program's resident code −31 %, docs/PERFORMANCE.md); the
   order file is written by hand (`scripts/startup-order.py` before a release; the AppImage jobs warn
   when under 90 % of its names are left, not when the start runs new functions); every image plugin
   still loaded by Atrament's picture cache, a drawing's backdrop and render, and Paper's import
