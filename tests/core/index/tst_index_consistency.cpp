@@ -13,6 +13,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -349,6 +350,73 @@ private Q_SLOTS:
             for (const QString &p : std::as_const(sorted))
                 fresh.update(p, files.value(p));
             compareIndexes(index, fresh, u"prepared step %1: %2"_s.arg(step).arg(what));
+            if (QTest::currentTestFailed())
+                return;
+        }
+    }
+
+    // Batches that resolve links at their end (VaultIndex::Links::AtEnd, the index loader's):
+    // updates, prepared notes, removals and renames — the same path again within a batch too —
+    // leave the same index as a fresh one once each batch ends; nested in a batch that resolves
+    // at once, and around one, too.
+    void linksAtBatchEndMatchFreshIndex_data()
+    {
+        QTest::addColumn<quint32>("seed");
+        for (const quint32 seed : {3u, 77u, 4242u, 90001u})
+            QTest::newRow(qPrintable(u"seed %1"_s.arg(seed))) << seed;
+    }
+    void linksAtBatchEndMatchFreshIndex()
+    {
+        QFETCH(quint32, seed);
+        QRandomGenerator rng(seed);
+        VaultIndex index;
+        QHash<QString, QString> files;
+        auto isNote = [](const QString &p) { return p.endsWith(u".md"_s) || p.endsWith(u".markdown"_s); };
+        for (int round = 0; round < 40; ++round) {
+            const int nesting = rng.bounded(3); // 0: alone, 1: inside a Now batch, 2: around one
+            // (The lists built before the batch must follow what its end resolves.)
+            (void)index.missingPages();
+            (void)index.backlinks(u"A.md"_s);
+            std::optional<VaultIndex::Batch> outer;
+            if (nesting == 1)
+                outer.emplace(index);
+            {
+                VaultIndex::Batch batch(index, VaultIndex::Links::AtEnd);
+                std::optional<VaultIndex::Batch> inner;
+                if (nesting == 2)
+                    inner.emplace(index);
+                const int steps = 1 + rng.bounded(12);
+                for (int step = 0; step < steps; ++step) {
+                    const QString path = TrickyPaths[rng.bounded(int(TrickyPaths.size()))];
+                    const int op = rng.bounded(100);
+                    if (op < 60) {
+                        const QString content = isNote(path) ? trickyContent(rng) : QString();
+                        files.insert(path, content);
+                        if (op < 30 && isNote(path))
+                            index.updatePrepared(VaultIndex::prepare(path, content, index.config()));
+                        else
+                            index.update(path, content);
+                    } else if (op < 80) {
+                        files.remove(path);
+                        index.remove(path);
+                    } else if (files.contains(path)) {
+                        const QString to = TrickyPaths[rng.bounded(int(TrickyPaths.size()))];
+                        if (to == path || files.contains(to) || isNote(path) != isNote(to))
+                            continue;
+                        const QString content = files.take(path);
+                        files.insert(to, content);
+                        index.rename(path, to, content);
+                    }
+                }
+            }
+            if (nesting == 1)
+                outer.reset();
+            VaultIndex fresh;
+            QStringList sorted = files.keys();
+            sorted.sort();
+            for (const QString &p : std::as_const(sorted))
+                fresh.update(p, files.value(p));
+            compareIndexes(index, fresh, u"batch %1 (nesting %2)"_s.arg(round).arg(nesting));
             if (QTest::currentTestFailed())
                 return;
         }

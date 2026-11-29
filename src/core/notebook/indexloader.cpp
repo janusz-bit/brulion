@@ -418,6 +418,42 @@ struct IndexLoader::Private {
     }
 
     bool notesMerged() const { return mergedNotes >= noteCount(); }
+    /// step(): at least one note, then until the budget is used (or the workers are behind).
+    void mergeNotesWithin(const QElapsedTimer &timer, int budgetMs)
+    {
+        while (!notesMerged() && (timer.elapsed() < budgetMs || nextAttachment >= attachments.size())) {
+            if (std::optional<Result> r = pop()) {
+                merge(std::move(*r));
+            } else if (threaded()) {
+                break; // the workers are on it: resultsReady() follows
+            } else {
+                const qsizetype i = s->next.fetch_add(1);
+                if (i >= noteCount())
+                    break;
+                merge(process(*s, i, index.config()));
+                setupInlineSearch();
+            }
+            if (timer.elapsed() >= budgetMs)
+                break;
+        }
+    }
+    /// finish(): every note — a result, else an unstarted note, else wait for one a worker is on.
+    void mergeAllNotes()
+    {
+        while (!notesMerged()) {
+            if (std::optional<Result> r = pop()) {
+                merge(std::move(*r));
+                continue;
+            }
+            const qsizetype i = s->next.fetch_add(1);
+            if (i < noteCount()) {
+                merge(process(*s, i, index.config()));
+                continue;
+            }
+            std::unique_lock lock(s->mutex);
+            s->ownerCv.wait(lock, [&] { return !s->results.empty() || s->cancelled; });
+        }
+    }
 
     /// Inline mode, once the cache is open: take its full-text index (decoded in steps).
     void setupInlineSearch()
@@ -579,24 +615,9 @@ IndexLoader::Step IndexLoader::step(int budgetMs)
     QElapsedTimer timer;
     timer.start();
     {
-        VaultIndex::Batch batch(d->index);
+        VaultIndex::Batch batch(d->index, VaultIndex::Links::AtEnd); // (each link resolved once)
         d->mergeAttachments(&timer, budgetMs);
-        // At least one note per step, then until the budget is used.
-        while (!d->notesMerged() && (timer.elapsed() < budgetMs || d->nextAttachment >= d->attachments.size())) {
-            if (std::optional<Result> r = d->pop()) {
-                d->merge(std::move(*r));
-            } else if (d->threaded()) {
-                break; // the workers are on it: resultsReady() follows
-            } else {
-                const qsizetype i = d->s->next.fetch_add(1);
-                if (i >= d->noteCount())
-                    break;
-                d->merge(Private::process(*d->s, i, d->index.config()));
-                d->setupInlineSearch();
-            }
-            if (timer.elapsed() >= budgetMs)
-                break;
-        }
+        d->mergeNotesWithin(timer, budgetMs);
         if (d->notesMerged()) {
             d->setupInlineSearch();
             d->inlineSearchStep(std::max<int>(1, budgetMs - int(timer.elapsed())));
@@ -619,22 +640,9 @@ void IndexLoader::finish()
     if (!d->started || d->done)
         return;
     {
-        VaultIndex::Batch batch(d->index);
+        VaultIndex::Batch batch(d->index, VaultIndex::Links::AtEnd); // (each link resolved once)
         d->mergeAttachments(nullptr, 0);
-        while (!d->notesMerged()) {
-            if (std::optional<Result> r = d->pop()) {
-                d->merge(std::move(*r));
-                continue;
-            }
-            // Take an unstarted note; else wait for one a worker is on.
-            const qsizetype i = d->s->next.fetch_add(1);
-            if (i < d->noteCount()) {
-                d->merge(Private::process(*d->s, i, d->index.config()));
-                continue;
-            }
-            std::unique_lock lock(d->s->mutex);
-            d->s->ownerCv.wait(lock, [&] { return !d->s->results.empty() || d->s->cancelled; });
-        }
+        d->mergeAllNotes();
         d->setupInlineSearch();
         d->inlineSearchStep(std::numeric_limits<int>::max());
     }

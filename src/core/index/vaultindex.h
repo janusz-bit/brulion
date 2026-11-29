@@ -428,21 +428,33 @@ public:
     /// search() and flushSearch() still build what is missing on the spot.
     void setSearchBuiltElsewhere(bool on);
 
+    /// When a batch resolves the links of the notes it brings: `Now` (each as it comes), or
+    /// `AtEnd` — once, when the batch ends, with every name it brought known (a load: a journal
+    /// that links to a page coming later resolved its links to nothing first, then again when the
+    /// page came; notes already there are relinked once for all the names that came). Inside an
+    /// `AtEnd` batch the new notes' links are not resolved yet: nothing may read them before it
+    /// ends (the index loader's batches).
+    enum class Links { Now, AtEnd };
     /// Group changes: changed() is held back until the matching endBatch(), which emits it once
-    /// (if anything changed). Batches nest.
-    void beginBatch();
-    void endBatch();
+    /// (if anything changed). Batches nest; links are resolved at the end of the outermost `AtEnd`
+    /// batch.
+    void beginBatch(Links links = Links::Now);
+    void endBatch(Links links = Links::Now);
 
     /// RAII batch: beginBatch() in the constructor, endBatch() in the destructor.
     class Batch {
     public:
-        explicit Batch(VaultIndex &index) : m_index(index) { m_index.beginBatch(); }
-        ~Batch() { m_index.endBatch(); }
+        explicit Batch(VaultIndex &index, Links links = Links::Now) : m_index(index), m_links(links)
+        {
+            m_index.beginBatch(links);
+        }
+        ~Batch() { m_index.endBatch(m_links); }
         Batch(const Batch &) = delete;
         Batch &operator=(const Batch &) = delete;
 
     private:
         VaultIndex &m_index;
+        Links m_links;
     };
 
     /// Incremented on every change.

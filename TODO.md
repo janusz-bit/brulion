@@ -468,12 +468,7 @@ Details in docs/PERFORMANCE.md, "Next steps":
   (docs/PERFORMANCE.md "Built ahead"; the desktop's stalls while they are built in "Measured on
   the desktop", 2026-11-28): start-up time, frame times while they are built and memory on a phone
   and a Raspberry Pi;
-* faster merging of ready notes into the index on the UI thread — the relinks (`bench_index
-  mergePrepared` 10 000 notes, 2026-11-28: the merge 1.07 G instructions, of it the relinks 0.41 G
-  and the notes' own link resolution 0.40 G; walking a source's links once per arriving key is not
-  the cost — a sorted index of them changed nothing —, resolving them twice is: a link of a journal
-  resolves to nothing when it comes and again when its page does; resolving the links of a
-  loader's batch once at its end would do it once), the browser's first load without a ready index (11–16 % longer
+* the browser's first load without a ready index (11–16 % longer
   than before wave 5; 2026-11-28 on the desktop: "index ready" 2.6–2.7 s for 1 000 notes, the
   Journal's change no part of it — docs/PERFORMANCE.md "L1c, first part") and measuring indexing on a Raspberry Pi and a phone (L1c; the Journal and
   the vault's bookkeeping left the loading on 2026-11-28, docs/PERFORMANCE.md "L1c, first part");

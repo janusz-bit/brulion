@@ -885,19 +885,48 @@ void VaultIndex::Private::fileLink(const VaultPath &source, const PathLink &link
 void VaultIndex::Private::resolveLinks(Entry &e, QList<ResolvePlan> &plans)
 {
     Q_ASSERT(plans.size() == e.links.size());
-    for (qsizetype i = 0; i < e.links.size(); ++i) {
-        PathLink &l = e.links[i];
-        l.target = names.resolve(plans[i]);
-        if (l.target.isEmpty() && !l.key.isEmpty()) {
-            plans[i].complete();
-            if (!e.unresolvedPlans)
-                e.unresolvedPlans = std::make_unique<QList<std::pair<int, ResolvePlan>>>();
-            e.unresolvedPlans->append({int(i), std::move(plans[i])});
-        }
+    // The note's keys are known at once (relinks find it); in an `AtEnd` batch its targets wait.
+    for (PathLink &l : e.links) {
         if (!l.key.isEmpty())
             l.key = multiAddShared(sourcesByKey, l.key, e.path); // one string per distinct key
-        fileLink(e.path, l, true);
     }
+    if (deferDepth > 0) {
+        e.deferredPlans = std::make_unique<QList<ResolvePlan>>(std::move(plans));
+        deferredNotes.insert(e.path);
+        return;
+    }
+    for (qsizetype i = 0; i < e.links.size(); ++i)
+        resolveLink(e, i, plans[i]);
+}
+
+void VaultIndex::Private::resolveLink(Entry &e, qsizetype i, ResolvePlan &plan)
+{
+    PathLink &l = e.links[i];
+    l.target = names.resolve(plan);
+    if (l.target.isEmpty() && !l.key.isEmpty()) {
+        plan.complete();
+        if (!e.unresolvedPlans)
+            e.unresolvedPlans = std::make_unique<QList<std::pair<int, ResolvePlan>>>();
+        e.unresolvedPlans->append({int(i), std::move(plan)});
+    }
+    fileLink(e.path, l, true);
+}
+
+void VaultIndex::Private::resolveDeferred()
+{
+    const QSet<VaultPath> notes = std::exchange(deferredNotes, {});
+    const QSet<QString> keys = std::exchange(deferredKeys, {});
+    for (const VaultPath &path : notes) {
+        Entry *e = mutableEntry(path);
+        if (!e || !e->deferredPlans)
+            continue; // removed again, or replaced by a note resolved at once
+        const std::unique_ptr<QList<ResolvePlan>> plans = std::move(e->deferredPlans);
+        for (qsizetype i = 0; i < e->links.size(); ++i)
+            resolveLink(*e, i, (*plans)[i]);
+    }
+    relink(keys, {}, &notes);
+    if (!notes.isEmpty())
+        cache.missing.reset();
 }
 
 void VaultIndex::Private::unlinkOutgoing(const Entry &e)
@@ -905,71 +934,100 @@ void VaultIndex::Private::unlinkOutgoing(const Entry &e)
     for (const PathLink &l : e.links) {
         if (!l.key.isEmpty())
             multiRemove(sourcesByKey, l.key, e.path);
-        fileLink(e.path, l, false);
+        if (!e.deferredPlans) // (a link waiting for its batch's end was never filed)
+            fileLink(e.path, l, false);
     }
 }
 
-void VaultIndex::Private::relink(const QSet<QString> &keys, const VaultPath &skip)
+void VaultIndex::Private::relink(const QSet<QString> &keys, const VaultPath &skip, const QSet<VaultPath> *skipAlso)
 {
     if (keys.isEmpty())
         return;
+    if (deferDepth > 0) { // (once, at the `AtEnd` batch's end: resolveDeferred())
+        deferredKeys.unite(keys);
+        return;
+    }
     // Most changes bring one key (a new note without aliases): compared, not hashed.
     const QString *onlyKey = keys.size() == 1 ? &*keys.cbegin() : nullptr;
-    const auto relinkSource = [&](const VaultPath &s) {
-        if (s == skip)
-            return;
-        Entry *e = mutableEntry(s);
-        if (!e)
-            return;
-        for (qsizetype i = 0; i < e->links.size(); ++i) {
-            PathLink &l = e->links[i];
-            if (onlyKey ? l.key != *onlyKey : !keys.contains(l.key))
-                continue;
-            // The plan kept while it resolved to nothing, else a new one (kept if it still does).
-            QList<std::pair<int, ResolvePlan>> *kept = e->unresolvedPlans.get();
-            qsizetype at = -1;
-            for (qsizetype k = 0; kept && k < kept->size() && at < 0; ++k)
-                at = kept->at(k).first == int(i) ? k : -1;
-            std::optional<ResolvePlan> made;
-            if (at < 0)
-                made.emplace(e->note.links.at(l.link).target, s, TargetForm::Parsed);
-            const VaultPath next = names.resolve(at >= 0 ? kept->at(at).second : *made);
-            if (next.isEmpty() && at < 0) {
-                made->complete();
-                if (!kept)
-                    kept = (e->unresolvedPlans = std::make_unique<QList<std::pair<int, ResolvePlan>>>()).get();
-                kept->append({int(i), std::move(*made)});
-            } else if (!next.isEmpty() && at >= 0) {
-                if (at != kept->size() - 1) // (the order does not matter: no plans shifted)
-                    std::swap((*kept)[at], kept->last());
-                kept->removeLast();
-                if (kept->isEmpty())
-                    e->unresolvedPlans.reset();
-            }
-            if (next == l.target)
-                continue;
-            fileLink(s, l, false);
-            l.target = next;
-            fileLink(s, l, true);
-            pending.notes.insert(s);
-            cache.missing.reset();
-        }
-    };
+    const RelinkSkips skips{skip, skipAlso};
+    const auto relinkSource = [&](const VaultPath &s) { relinkLinks(s, keys, onlyKey, skips); };
     if (onlyKey) {
         // (Relinking changes no source set: iterated as it is.)
         if (const auto it = sourcesByKey.constFind(*onlyKey); it != sourcesByKey.constEnd())
             it->forEach(relinkSource);
         return;
     }
+    const QSet<VaultPath> sources = sourcesOf(keys);
+    for (const VaultPath &s : sources)
+        relinkSource(s);
+}
+
+QSet<VaultPath> VaultIndex::Private::sourcesOf(const QSet<QString> &keys) const
+{
     QSet<VaultPath> sources;
     for (const QString &k : keys) {
-        const auto it = sourcesByKey.constFind(k);
-        if (it == sourcesByKey.constEnd())
-            continue;
-        it->forEach([&](const VaultPath &s) { sources.insert(s); });
+        if (const auto it = sourcesByKey.constFind(k); it != sourcesByKey.constEnd())
+            it->forEach([&](const VaultPath &s) { sources.insert(s); });
     }
-    for (const VaultPath &s : std::as_const(sources))
-        relinkSource(s);
+    return sources;
+}
+
+void VaultIndex::Private::relinkLinks(const VaultPath &source, const QSet<QString> &keys, const QString *onlyKey,
+                                      const RelinkSkips &skips)
+{
+    if (source == skips.path || (skips.paths && skips.paths->contains(source)))
+        return;
+    Entry *e = mutableEntry(source);
+    if (!e)
+        return;
+    for (qsizetype i = 0; i < e->links.size(); ++i) {
+        const QString &key = e->links.at(i).key;
+        if (onlyKey ? key == *onlyKey : keys.contains(key))
+            relinkLink(*e, i);
+    }
+}
+
+void VaultIndex::Private::relinkLink(Entry &e, qsizetype i)
+{
+    PathLink &l = e.links[i];
+    // The plan kept while it resolved to nothing, else a new one (kept if it still does).
+    QList<std::pair<int, ResolvePlan>> *kept = e.unresolvedPlans.get();
+    qsizetype at = -1;
+    for (qsizetype k = 0; kept && k < kept->size() && at < 0; ++k)
+        at = kept->at(k).first == int(i) ? k : -1;
+    const VaultPath next = at >= 0 ? names.resolve(kept->at(at).second) : resolveNewPlan(e, i);
+    if (!next.isEmpty() && at >= 0)
+        dropKeptPlan(e, at);
+    if (next == l.target)
+        return;
+    fileLink(e.path, l, false);
+    l.target = next;
+    fileLink(e.path, l, true);
+    pending.notes.insert(e.path);
+    cache.missing.reset();
+}
+
+VaultPath VaultIndex::Private::resolveNewPlan(Entry &e, qsizetype i)
+{
+    ResolvePlan made(e.note.links.at(e.links.at(i).link).target, e.path, TargetForm::Parsed);
+    const VaultPath next = names.resolve(made);
+    if (next.isEmpty()) {
+        made.complete();
+        if (!e.unresolvedPlans)
+            e.unresolvedPlans = std::make_unique<QList<std::pair<int, ResolvePlan>>>();
+        e.unresolvedPlans->append({int(i), std::move(made)});
+    }
+    return next;
+}
+
+void VaultIndex::Private::dropKeptPlan(Entry &e, qsizetype at)
+{
+    QList<std::pair<int, ResolvePlan>> &kept = *e.unresolvedPlans;
+    if (at != kept.size() - 1) // (the order does not matter: no plans shifted)
+        std::swap(kept[at], kept.last());
+    kept.removeLast();
+    if (kept.isEmpty())
+        e.unresolvedPlans.reset();
 }
 
 void VaultIndex::Private::markSearch(const VaultPath &path)
@@ -1387,15 +1445,19 @@ void VaultIndex::setSearchBuiltElsewhere(bool on)
         d->searchTimer->start(SearchIdleMs);
 }
 
-void VaultIndex::beginBatch()
+void VaultIndex::beginBatch(Links links)
 {
     ++d->batchDepth;
+    if (links == Links::AtEnd)
+        ++d->deferDepth;
 }
 
-void VaultIndex::endBatch()
+void VaultIndex::endBatch(Links links)
 {
     if (d->batchDepth == 0)
         return;
+    if (links == Links::AtEnd && d->deferDepth > 0 && --d->deferDepth == 0)
+        d->resolveDeferred();
     if (--d->batchDepth == 0)
         d->emitIfPending();
 }

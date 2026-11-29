@@ -579,7 +579,8 @@ private Q_SLOTS:
                     idx = std::make_unique<VaultIndex>(config);
                 },
                 [&] {
-                    VaultIndex::Batch batch(*idx);
+                    // (As the loader: the links resolved once, at the batch's end.)
+                    VaultIndex::Batch batch(*idx, VaultIndex::Links::AtEnd);
                     const quint64 base = idx->reserveSequence(all.size());
                     for (const qsizetype i : std::as_const(order))
                         idx->updatePrepared(std::move(prepared[size_t(i)]), base + rank.value(i));

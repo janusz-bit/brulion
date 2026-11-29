@@ -2977,8 +2977,20 @@ ready" 2.59 s before the Journal's change and 2.71 s after (medians of 15), draw
 part of the browser's cold load (its refreshes there are throttled to four a second, L1b, and its
 days arrive first); what is left of the wave 5 regression there is not in it.
 
-Left for L1c: the relinks (a source's links walked once per arriving key: batching a loader step's
-keys walks each source once), timing it all in a quiet window, the Pi and the browser. (A profile of
+Left for L1c: timing it all in a quiet window, the Pi and the browser (the relinks: below).
+
+**The links of a loader's batch resolved once** (2026-11-29). A journal's link to a page that came
+later resolved to nothing when the journal came and again when the page did (a relink), and a page
+already in the index was relinked once per arriving name. A batch can now hold the resolution back
+to its end (`VaultIndex::Links::AtEnd`; the index loader's steps and `finish()`): a note brings its
+keys at once (relinks find it), its targets are resolved when the batch ends, with every name it
+brought known, and the notes already there are relinked once for all those names
+(`resolveDeferred()`). `bench_index:mergePrepared` 10 000 notes, callgrind's instruction count of
+`updatePrepared` and `endBatch` (exact, no noise): **1.634 → 1.162 G (−29 %)** — the relinks
+0.595 → 0.092 G, the notes' own resolution 0.624 → 0.565 G (the step's 0.15 G of keys and the
+end's 0.42 G). `tst_index_consistency linksAtBatchEndMatchFreshIndex` checks the result against a
+fresh index after every batch: updates, prepared notes, removals and renames, one path several
+times in a batch, nested in batches that resolve at once and around them. (A profile of
 the app on main after 2026-11-28's Code mode commits no longer fits the `vault_open` → `ready`
 window: the notebook opens before that mark now, so the next measurement needs the probe's marks
 looked at first.)
@@ -4227,7 +4239,7 @@ The L-items of the October 2026 performance plan, with the numbers they should m
 
 | # | change | expected |
 |---|---|---|
-| L1c | (L1b done on 2026-11-18, above; the Journal and `adoptRead` on 2026-11-28, "L1c, first part") time it in a quiet window — `startup-big` and the `bench_index` loader rows, `mergePrepared` —, the browser's cold load (`wasm-bench.mjs`: was +11–16 % to "ready", 30 %–2.5× more draws since journals come first; the 250 ms notifications should take most of that back), the Pi and the Android emulator (L1/L2/L1b not measured there yet); then the relinks batched per loader step, a name change that renders only the rows whose links it touches | laptop 10k index ready → 0.6 s; Pi ≤ 6 s cold, ≤ 3 s warm |
+| L1c | (L1b done on 2026-11-18, above; the Journal and `adoptRead` on 2026-11-28, "L1c, first part") time it in a quiet window — `startup-big` and the `bench_index` loader rows, `mergePrepared` —, the browser's cold load (`wasm-bench.mjs`: was +11–16 % to "ready", 30 %–2.5× more draws since journals come first; the 250 ms notifications should take most of that back), the Pi and the Android emulator (L1/L2/L1b not measured there yet); then a name change that renders only the rows whose links it touches (the relinks batched per loader step: done 2026-11-29, "L1c, first part") | laptop 10k index ready → 0.6 s; Pi ≤ 6 s cold, ≤ 3 s warm |
 | Z10-A2b | a drawn journal day without its `BlockEditor` until its rows are made (or the line probes shared by the stream), then the day item on by default after measuring a phone (`tests/app/perf/android-scroll.sh`, the Pixel) and the screen readers; rich blocks hosted by stage C draw the 12–40 % of days that keep their rows | GUI instructions per drawn 12-block day 56 M → ~20 M |
 | L5b | measure undo / redo on the Pi (`bench-matrix.sh` typing on the 5000-block outline, Release) and record the `blockDocOps` 5000 blocks undo+redo baseline in `pi.csv` (`perf-check.sh -u` in a quiet window; until then the Pi's check skips the row) | Pi undo 214 ms → < 50 ms |
 | L3b | measure the after-a-save fan-out on the Pi (`bench_reminders` afterEdit, small profile) and ratchet its `pi.csv` row (`perf-check.sh -m pi -u` in a quiet window; the row now measures the cached path, so the old 963 ms baseline only passes it loosely) | Pi 0.95 s → < 0.2 s |

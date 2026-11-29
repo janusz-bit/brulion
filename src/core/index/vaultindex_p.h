@@ -77,6 +77,9 @@ struct Entry {
     /// plan): when a note of that name comes (a load merges the journals before the pages they
     /// link to), relinking them only looks keys up. Null when every link resolves.
     std::unique_ptr<QList<std::pair<int, ResolvePlan>>> unresolvedPlans;
+    /// The plans of `links` while an `AtEnd` batch holds their resolution back (one per link);
+    /// null once they are resolved (VaultIndex::Private::resolveDeferred()).
+    std::unique_ptr<QList<ResolvePlan>> deferredPlans;
     quint64 contentKey = 0;     ///< VaultIndex::contentKey(content)
     QList<PathLink> links;      ///< path-based links
     QList<int> refs;            ///< indices into note.links of `((id))` / `!((id))` references
@@ -304,6 +307,11 @@ struct VaultIndex::Private {
 
     QTimer *notifyTimer = nullptr;
     int batchDepth = 0;
+    /// Open `AtEnd` batches (VaultIndex::Links): while above 0, new notes' links wait in
+    /// `deferredNotes` and the keys to relink in `deferredKeys`.
+    int deferDepth = 0;
+    QSet<VaultPath> deferredNotes;
+    QSet<QString> deferredKeys;
     bool notifyPending = false;
     int version = 0;
     quint64 seq = 0;
@@ -384,10 +392,32 @@ struct VaultIndex::Private {
     /// Resolve the note's path-based links (`plans`: their targets, NoteKeys::plans) and file them;
     /// the plans of links that resolve to nothing are kept (Entry::unresolvedPlans).
     void resolveLinks(Entry &e, QList<index_detail::ResolvePlan> &plans);
+    /// One link of `e` resolved by `plan` and filed (its key already among sourcesByKey).
+    void resolveLink(Entry &e, qsizetype i, index_detail::ResolvePlan &plan);
+    /// The end of the outermost `AtEnd` batch: the notes it brought resolve their links, the
+    /// others are relinked once for the names it brought.
+    void resolveDeferred();
     void unlinkOutgoing(const Entry &e);
     /// Re-resolve the links filed under one of `keys` in every note except `skip`; the notes
     /// whose links now resolve elsewhere are logged in `pending`.
-    void relink(const QSet<QString> &keys, const VaultPath &skip);
+    void relink(const QSet<QString> &keys, const VaultPath &skip, const QSet<VaultPath> *skipAlso = nullptr);
+    /// The sources relink() leaves alone: the note just resolved, the notes an `AtEnd` batch resolved.
+    struct RelinkSkips {
+        const VaultPath &path;
+        const QSet<VaultPath> *paths;
+    };
+    /// The notes with links of one of `keys`.
+    QSet<VaultPath> sourcesOf(const QSet<QString> &keys) const;
+    /// relink() of one source (unless `skips` names it): its links with one of `keys` (`onlyKey`
+    /// when there is one).
+    void relinkLinks(const VaultPath &source, const QSet<QString> &keys, const QString *onlyKey,
+                     const RelinkSkips &skips);
+    /// The link `i` of `e` resolved again: filed anew when its target changed.
+    void relinkLink(Entry &e, qsizetype i);
+    /// The link `i` of `e` resolved by a plan made now (kept while it resolves to nothing).
+    VaultPath resolveNewPlan(Entry &e, qsizetype i);
+    /// The kept plan `at` of `e` dropped (its link resolves now).
+    void dropKeptPlan(Entry &e, qsizetype at);
 
     // ---- search ---------------------------------------------------------------------------------
     void markSearch(const VaultPath &path);
