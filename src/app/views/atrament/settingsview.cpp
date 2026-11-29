@@ -785,11 +785,10 @@ void SettingsView::keepFields(at::Context<SettingsView> &cx)
 // A field's editing finished: what it holds told when it is not the host's text.
 void SettingsView::finishField(const QString &key)
 {
-    const auto it = m_fields.find(key);
-    if (it == m_fields.end() || !m_app)
-        return;
-    const QString text = QString::fromStdU16String(it->second.input.read(*m_app).text());
-    if (text != it->second.hostText)
+    // (Only a field's own key comes here, and fields are kept for good: at() never misses.)
+    const FieldInput &field = m_fields.at(key);
+    const QString text = QString::fromStdU16String(field.input.read(*m_app).text());
+    if (text != field.hostText)
         act(u"edit"_s, {{u"key"_s, key}, {u"text"_s, text}});
 }
 

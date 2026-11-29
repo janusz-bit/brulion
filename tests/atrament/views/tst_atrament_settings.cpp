@@ -877,6 +877,13 @@ void TestAtramentSettings::fieldEditedAndTold()
     Harness h({{u"rows"_s, rows}}, {640, 400});
     const at::AccessibilityNode *input = h.node(at::Role::TextInput, u"Folder dziennika");
     QVERIFY2(input, qPrintable(h.dump()));
+    QCOMPARE(str(input->description), u"(główny)"_s); // (the placeholder)
+    QVERIFY(h.view.read(h.app).fieldText(-1).empty() && h.view.read(h.app).fieldText(2).empty());
+    // (Esc on a row that is no field is not the group's.)
+    h.tw.simulateClick(h.node(at::Role::Switch, u"Ogranicz ruch")->bounds.center());
+    QVERIFY(!h.tw.simulateKeystrokes(u"escape"));
+    h.actions.clear();
+    input = h.node(at::Role::TextInput, u"Folder dziennika"); // (the tree of the last frame)
     h.tw.simulateClick(input->bounds.center());
     h.tw.simulateKeystrokes(u"end");
     h.tw.simulateTyping(u"/2026");
@@ -887,7 +894,7 @@ void TestAtramentSettings::fieldEditedAndTold()
     rows[0] = fieldRow(u"journals/2026"_s);
     h.setLook({{u"rows"_s, rows}});
     h.tw.simulateTyping(u"x");
-    h.tw.simulateKeystrokes(u"escape");
+    QVERIFY(h.tw.simulateKeystrokes(u"escape")); // (the field's: held)
     QCOMPARE(str(h.view.read(h.app).fieldText(0)), u"journals/2026"_s);
     h.tw.simulateTyping(u"/zażółć");
     h.tw.simulateKeystrokes(u"tab"); // (the focus elsewhere: told)
