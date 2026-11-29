@@ -100,18 +100,10 @@ float CodeLinesView::contentWidth() const
     return gutterWidth() + m_look.padding + std::ceil(float(columns + 2) * m_look.charWidth);
 }
 
-float CodeLinesView::clampX(float x) const
-{
-    return std::clamp(x, 0.0f, std::max(0.0f, contentWidth() - m_viewWidth));
-}
-
 void CodeLinesView::setScrollX(float x, at::Context<CodeLinesView> &cx)
 {
-    const float to = clampX(x);
-    if (to == m_scrollX)
-        return;
-    m_scrollX = to;
-    cx.notify();
+    if (m_sideways.setOffset(x))
+        cx.notify();
 }
 
 void CodeLinesView::showRow(int row, at::Context<CodeLinesView> &cx)
@@ -142,8 +134,7 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
     m_parts.clear();
     if (!m_focus)
         m_focus = cx.newFocusHandle();
-    m_viewWidth = window.viewportSize().width;
-    m_scrollX = clampX(m_scrollX);
+    m_sideways.setWidths(contentWidth(), window.viewportSize().width);
     const at::EntityId id = cx.entityId();
     const std::u16string family = m_look.monoFamily;
     at::Div root = at::div()
@@ -162,8 +153,10 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
                                });
                            })
                            .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
-                               a.updateEntity<CodeLinesView>(
-                                       id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) { v.wheel(e, c); });
+                               a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) {
+                                   if (v.m_sideways.wheel(e))
+                                       c.notify();
+                               });
                            })
                            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
                                a.updateEntity<CodeLinesView>(
@@ -175,8 +168,8 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
                                });
                            });
     std::move(root).child(linesArea());
-    if (contentWidth() > m_viewWidth)
-        std::move(root).child(bar());
+    if (m_sideways.overflows())
+        std::move(root).child(m_sideways.bar(m_look.barHeight));
     return std::move(root);
 }
 
@@ -212,12 +205,6 @@ void CodeLinesView::laidOut(at::Rect lines, at::Window &window)
     window.refresh();
 }
 
-// The wheel sideways (Shift turns a vertical wheel's), the vertical one the list's own.
-void CodeLinesView::wheel(const at::ScrollWheelEvent &e, at::Context<CodeLinesView> &cx)
-{
-    setScrollX(m_scrollX + (e.modifiers.shift && e.delta.x == 0 ? e.delta.y : e.delta.x), cx);
-}
-
 // A move with the button held goes on with a drag over the numbers; one without ends it.
 void CodeLinesView::mouseMoved(const at::MouseMoveEvent &e)
 {
@@ -225,43 +212,6 @@ void CodeLinesView::mouseMoved(const at::MouseMoveEvent &e)
         m_dragging = false;
     else if (m_dragging)
         dragTo(e.position.y);
-}
-
-// The sideways bar under the lines: a scroller as wide as the lines, its offset theirs.
-at::AnyElement CodeLinesView::bar()
-{
-    CodeLinesView *self = this;
-    return at::div()
-            .id(u"sideways")
-            .relative()
-            .wFull()
-            .h(m_look.barHeight)
-            .flexShrink0()
-            .overflowXScroll()
-            .trackScroll(m_barScroll)
-            .child(at::div().w(contentWidth()).h(1).flexShrink0())
-            .child(at::canvas({})
-                           .onPrepaint([self](at::Rect, at::Window &w, at::App &) { self->syncBar(w); })
-                           .absolute()
-                           .size(0));
-}
-
-// (Laid out: the bar dragged since moves the lines; the wheel's or setScrollX's offset moves the
-// bar.)
-void CodeLinesView::syncBar(at::Window &window)
-{
-    const float barX = m_barScroll.offset().x;
-    if (barX != m_barX) {
-        m_barX = barX;
-        if (clampX(barX) != m_scrollX) {
-            m_scrollX = clampX(barX);
-            window.refresh();
-        }
-    } else if (m_scrollX != barX) {
-        m_barScroll.setOffset({m_scrollX, 0});
-        m_barX = m_barScroll.offset().x;
-        window.refresh();
-    }
 }
 
 // A line: its gutter, its text, tinted when marked or selected; a click selects it (Shift: up to
@@ -358,7 +308,7 @@ at::AnyElement CodeLinesView::lineText(int row, const QVariantList &segments)
     return at::div()
             .absolute()
             .top(0)
-            .left(gutterWidth() + m_look.padding - m_scrollX)
+            .left(gutterWidth() + m_look.padding - m_sideways.offset())
             .h(m_look.lineHeight)
             .flexRow()
             .itemsCenter()

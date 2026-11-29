@@ -25,6 +25,7 @@
 
 #include "lookmap.h"
 #include "partrecorder.h"
+#include "sideways.h"
 #include "ui/atrament.h"
 
 #include <QAbstractItemModel>
@@ -89,7 +90,7 @@ public:
     // (the digits of the last number, at least two, and a padding on each side).
     float contentWidth() const;
     float gutterWidth() const;
-    float scrollX() const { return m_scrollX; }
+    float scrollX() const { return m_sideways.offset(); }
     void setScrollX(float x, atrament::Context<CodeLinesView> &cx);
 
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
@@ -99,13 +100,9 @@ private:
     atrament::AnyElement renderLine(std::size_t row);
     atrament::AnyElement gutter(int row, int line, bool strong, atrament::Color fill);
     atrament::AnyElement lineText(int row, const QVariantList &segments);
-    atrament::AnyElement bar();
     atrament::AnyElement linesArea();
     void laidOut(atrament::Rect lines, atrament::Window &window);
-    void wheel(const atrament::ScrollWheelEvent &e, atrament::Context<CodeLinesView> &cx);
     void mouseMoved(const atrament::MouseMoveEvent &e);
-    void syncBar(atrament::Window &window);
-    float clampX(float x) const;
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Line); }
     bool keyDown(const atrament::KeyDownEvent &e);
     void dragTo(float y);
@@ -119,11 +116,8 @@ private:
     std::vector<QMetaObject::Connection> m_connections;
     CodeLinesLook m_look;
     atrament::ScrollHandle m_scroll;
-    atrament::ScrollHandle m_barScroll;
     atrament::FocusHandle m_focus;
-    float m_scrollX = 0;
-    float m_barX = 0; // the bar's offset as last synced with m_scrollX (a drag moves it)
-    float m_viewWidth = 0;
+    SidewaysScroll m_sideways;
     float m_listTop = 0;
     bool m_dragging = false;
     int m_dragLine = 0; // the line a drag over the numbers last asked for
