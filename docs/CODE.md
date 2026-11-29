@@ -555,7 +555,9 @@ page panel and the drawer's content in Code mode; `CodeProjectSection`, `CodeThr
 `qml/code/CodeProjectDialog.qml` (`CodeScriptsEditor` over `shell/codescriptsmodel.h`); docs/UI.md
 "Code mode". On a phone Code mode has no bottom navigation: the shell keeps the content above the
 system's navigation bar itself (`AppShell.contentClearsNavigationBar`), and a new thread's chips —
-who answers, the approvals, the agent's options — are one row that scrolls sideways.
+who answers, the approvals, the agent's options — are one row that scrolls sideways. A thread's
+messages are the AI chat's (ChatView, docs/UI.md "AI chat"): their text is selected with the mouse
+and copied with Ctrl+C, on the phone through the message menu's "Select text".
 
 **Setup scripts** (T3 Code's `runOnWorktreeCreate`): once a new thread's worktree is made
 (`createWorktree`, before its first message is sent), the project's scripts that run then start in

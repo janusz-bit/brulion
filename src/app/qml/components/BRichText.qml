@@ -20,6 +20,12 @@ import Brulion
 // It takes no pointer input: the caller's handlers ask `linkAt(x, y)` (its own coordinates) and
 // put the link under the pointer in `hoveredLink` (underlined: TextHelper.hoveredLinkHtml). For
 // screen readers, BLinkTargets { textItem: rich.textItem; html: rich.html; lineHeight: … }.
+// `selectable` (the AI chat's messages) is the exception: the TextEdit shows the text and the mouse
+// selects in it as in a text field — a drag, a double click a word, a triple click its paragraph —,
+// Ctrl+C copying the selection; a finger only in the caller's selection mode (`touchSelecting`:
+// it drags handles at the selection's ends — a finger's drag scrolls the list otherwise). A click
+// over the text is the TextEdit's then: a click on a link emits `linkActivated` (the caller's
+// handlers still get a finger's taps, and the mouse's beside the text).
 //
 //   BRichText { width: parent.width; html: model.html; hoveredLink: row.hoveredLink
 //               font.family: Theme.fontEditor; font.pixelSize: Theme.textBase
@@ -50,6 +56,33 @@ Item {
     /// item as wide as its text (a chat's bubble). Off, a tinted text is not laid out a second time
     /// to be measured and its implicit width is 0: the callers that set the width need none.
     property bool measured: false
+    /// The text can be selected (see above): with the mouse, and with a finger while
+    /// `touchSelecting`.
+    property bool selectable: false
+    property bool touchSelecting: false
+    /// A click on a link of a `selectable` text (the TextEdit takes the mouse's presses then).
+    signal linkActivated(string link)
+    /// The selected text, plain ("" none).
+    readonly property string selectedText: root.richEdit !== null ? root.richEdit.selectedText : ""
+
+    /// Selects the whole text (`selectable`).
+    function selectAll(): void {
+        if (root.richEdit !== null)
+            root.richEdit.selectAll()
+    }
+    function deselect(): void {
+        if (root.richEdit !== null)
+            root.richEdit.deselect()
+    }
+    /// The selection to the clipboard, rich and plain (what Ctrl+C copies); false when nothing is
+    /// selected.
+    function copySelection(): bool {
+        const edit = root.richEdit
+        if (edit === null || edit.selectedText === "")
+            return false
+        edit.copy()
+        return true
+    }
 
     /// The shown rich text: the hovered link underlined.
     readonly property string shownHtml: TextHelper.hoveredLinkHtml(root.html, root.hoveredLink)
@@ -58,8 +91,10 @@ Item {
     /// A plain text longer than the line limit (measured by the Text, which shows every line).
     readonly property bool overflows: !tinted && maximumLineCount > 0 && lineHeight > 0
                                       && plain.implicitHeight > (maximumLineCount + 0.5) * lineHeight
-    /// Shown by the TextEdit (tinted or cut), not by the Text.
-    readonly property bool rich: tinted || overflows
+    /// The mouse, or a finger in the caller's selection mode, selects in the text now.
+    readonly property bool selecting: selectable && (!Theme.touchUi || touchSelecting)
+    /// Shown by the TextEdit (tinted, cut or being selected in), not by the Text.
+    readonly property bool rich: tinted || overflows || selecting
     /// The item showing the text (BLinkTargets' textItem, the anchor of a link's menu).
     readonly property Item textItem: rich && richEdit !== null ? richEdit : plain
     /// The text was cut after maximumLineCount lines.
@@ -87,9 +122,10 @@ Item {
         // gives it the rest without another.
         height: Math.max(1, implicitHeight)
         visible: !root.rich
-        // Measured while it overflows (the TextEdit shows it); empty when the TextEdit has a tint,
-        // unless the width is wanted (`measured`: its spans' square backgrounds are as wide).
-        text: root.tinted && !root.measured ? "" : root.shownHtml
+        // Measured while it overflows (the TextEdit shows it); empty when the TextEdit shows a tint
+        // or a text being selected in, unless the width is wanted (`measured`: its spans' square
+        // backgrounds are as wide).
+        text: (root.tinted || root.selecting) && !root.measured ? "" : root.shownHtml
         textFormat: Text.RichText
         wrapMode: Text.Wrap
         horizontalAlignment: root.horizontalAlignment
@@ -120,18 +156,23 @@ Item {
         RichEdit { id: richBoxEdit }
     }
 
-    /// The tinted or cut text: a read-only TextEdit, its text set by RichTextPills.
+    /// The tinted, cut or selectable text: a read-only TextEdit, its text set by RichTextPills.
     component RichEdit: TextEdit {
         id: edit
         readonly property bool cut: tints.truncated
         mutabilityGroup: root.mutability
         width: root.width
-        // No input of its own (the caller's handlers decide what a press does).
-        enabled: false
+        // No input of its own but a selection (the caller's handlers decide what a press does).
+        enabled: root.selecting
         readOnly: true
-        selectByMouse: false
+        selectByMouse: edit.enabled
         selectByKeyboard: false
-        activeFocusOnPress: false
+        // (The keys while selected: Ctrl+C. A finger's selection is kept while a button copies it.)
+        activeFocusOnPress: edit.selectByMouse
+        persistentSelection: root.touchSelecting
+        onLinkActivated: (link) => root.linkActivated(link)
+        selectionColor: Theme.selection
+        selectedTextColor: Theme.selectionFg
         activeFocusOnTab: false
         cursorVisible: false
         textMargin: 0
@@ -154,5 +195,54 @@ Item {
             width: edit.width
         }
         BTintShapes { pills: tints }
+
+        SelectionHandle { start: true; edit: edit }
+        SelectionHandle { start: false; edit: edit }
+    }
+
+    /// An end of a finger's selection (`touchSelecting`): a drop under the line, dragged to move
+    /// that end.
+    component SelectionHandle: Rectangle {
+        id: handle
+        required property bool start
+        required property TextEdit edit
+        /// The end's position in the text, and its caret's rectangle.
+        readonly property int at: handle.start ? handle.edit.selectionStart : handle.edit.selectionEnd
+        /// (Set by place(): a method's QRectF is stored only so in compiled QML, docs/UI.md "Compiled QML".)
+        property rect caret
+        objectName: handle.start ? "richTextSelectionStart" : "richTextSelectionEnd"
+        function place(): void {
+            handle.caret = handle.edit.positionToRectangle(handle.at)
+        }
+        onAtChanged: handle.place()
+        onVisibleChanged: if (handle.visible) handle.place()
+        Connections {
+            target: handle.edit
+            function onWidthChanged(): void {
+                handle.place()
+            }
+        }
+        visible: root.touchSelecting && handle.edit.selectionEnd > handle.edit.selectionStart
+        x: handle.caret.x - width / 2
+        y: handle.caret.y + handle.caret.height - 2
+        width: 20
+        height: 20
+        radius: width / 2
+        color: Theme.accent
+        DragHandler {
+            target: null
+            onCentroidChanged: {
+                const edit = handle.edit
+                if (!active)
+                    return
+                // (The point a line above the finger: the line it holds the handle under.)
+                const at = handle.mapToItem(edit, centroid.position.x, centroid.position.y - handle.height)
+                const position = edit.positionAt(at.x, at.y)
+                if (handle.start)
+                    edit.select(Math.min(position, edit.selectionEnd - 1), edit.selectionEnd)
+                else
+                    edit.select(edit.selectionStart, Math.max(position, edit.selectionStart + 1))
+            }
+        }
     }
 }

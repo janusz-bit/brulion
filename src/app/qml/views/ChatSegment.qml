@@ -19,6 +19,10 @@ Item {
     property string hoveredLink
     /// Numbers of a chart's axis in English (`12.5`).
     property bool english
+    /// A text part's text can be selected (BRichText.selectable).
+    property bool selectable
+    /// A click on a link of its selectable text (BRichText.linkActivated).
+    signal linkActivated(string link)
 
     readonly property string kind: AppController.routeText(part.modelData, "kind")
     readonly property string html: AppController.routeText(part.modelData, "html")
@@ -61,6 +65,8 @@ Item {
         measured: true // (the bubble is as wide as its text)
         width: parent.width
         visible: part.kind !== "math" && !part.drawn
+        selectable: part.selectable && part.kind !== "math" && !part.drawn
+        onLinkActivated: (link) => part.linkActivated(link)
         html: part.kind !== "math" ? part.html : ""
         hoveredLink: part.hoveredLink
         font.family: Theme.fontEditor

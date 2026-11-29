@@ -8,7 +8,11 @@
 //   3. the phone in Code mode, with a system navigation bar under the window (the shell's SafeArea
 //      margin): the message field ends above it — Code mode has no bottom navigation, which pads
 //      itself so — and a new conversation's chips (who answers, the approvals, the agent's
-//      options) are one row that scrolls sideways, not three rows above the field.
+//      options) are one row that scrolls sideways, not three rows above the field;
+//   4. selecting an answer's text: with the mouse a drag selects (a click on a link still opens
+//      it) and Ctrl+C copies the selection; on a touch screen a long press opens the message's
+//      menu, whose "Select text" selects it all, the handle at its end shortens it and the
+//      selection's bar copies it and ends it.
 // BRULION_CHAT_SHOTS=<folder> saves the window at those steps (`answer-412.png`, …).
 // Prints "selftest: PASS|FAIL <what>" lines; the exit code is the number of failures. Run by ctest
 // as tst_shell_chat_qml* (tests/app/shell/CMakeLists.txt). Desktop builds only (nested event

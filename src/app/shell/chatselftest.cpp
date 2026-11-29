@@ -9,7 +9,9 @@
 #include "workspaceagents.h"
 #include "workspacechats.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
@@ -17,8 +19,11 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QQuickItem>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 
 #include <array>
@@ -41,10 +46,18 @@ const QString kConversation =
         u"(`temporary-fixes.md`), i porównuję `drvPath`:\n\n"
         u"  | Krok | Wynik |\n  |---|---|\n"
         u"  | 1. Ewaluacja `nixos`, `raspberry-pi-4`, `wsl` | przechodzi; po edycji `drvPath` się nie zmienia |\n"
-        u"  | 2. Wpisy `/etc` skilli | wskazują na `…-obscura-skill`; `/etc` się zbudowało |\n"_s;
+        u"  | 2. Wpisy `/etc` skilli | wskazują na `…-obscura-skill`; `/etc` się zbudowało |\n\n"
+        u"  Szczegóły w [[Spis treści]].\n"_s;
 
 /// The conversation's page.
 const QString kTalk = u"AI/2026-11-29 Źródło flake'a.md"_s;
+
+/// A text as copied and as selected alike: paragraphs as new lines, no-break spaces as spaces.
+QString plain(QString text)
+{
+    text.replace(QChar(0x2029), u'\n').replace(QChar(0x2028), u'\n').replace(QChar(0x00A0), u' ');
+    return text.trimmed();
+}
 
 /// An option an agent offers (acp::ConfigOption::toJson()): a select of `choices` ({value, name,
 /// description}).
@@ -94,8 +107,12 @@ public:
         }
         boxesOnTheirText();
         agentMenu();
-        if (m_touch)
+        if (m_touch) {
             phoneCodeMode();
+            selectWithAFinger();
+        } else {
+            selectWithTheMouse();
+        }
         return m_failures;
     }
 
@@ -325,6 +342,136 @@ private:
         settings->setAppMode(mode);
         if (safe)
             evaluateIn(shellItem, u"SafeArea.additionalMargins.bottom = 0"_s);
+    }
+
+    /// The agent's answer's text (BRichText) in the conversation, steady on screen.
+    QQuickItem *answerText()
+    {
+        m_app->navigate({{u"view"_s, u"chat"_s}, {u"path"_s, kTalk}});
+        // (Steady: the same item at the same point two looks 100 ms apart. A finger's press there
+        // goes to the bubble, not to the text.)
+        QPointer<QQuickItem> item;
+        QPointF where(-1, -1);
+        const bool still = uidriver::waitFor(
+                [&] {
+                    QQuickItem *answer = named(u"chatMessageAi"_s);
+                    QQuickItem *found = answer ? uidriver::shownNamed(answer, u"chatMessageText"_s) : nullptr;
+                    const QPointF now = found ? uidriver::pointIn(found) : QPointF(-1, -1);
+                    const bool same = found && found == item && now == where;
+                    item = found;
+                    where = now;
+                    if (!same)
+                        uidriver::settle(100);
+                    return same;
+                },
+                5000);
+        return still ? item.data() : nullptr;
+    }
+
+    /// The TextEdit showing a BRichText's text.
+    static QQuickItem *editOf(QQuickItem *text)
+    {
+        return text ? uidriver::findShown(text, [](QQuickItem *item) { return item->inherits("QQuickTextEdit"); })
+                    : nullptr;
+    }
+
+    /// The scene point of a document position of `edit` (the middle of its caret's line).
+    static QPointF pointAt(QQuickItem *edit, int position)
+    {
+        QRectF caret;
+        QMetaObject::invokeMethod(edit, "positionToRectangle", Q_RETURN_ARG(QRectF, caret), Q_ARG(int, position));
+        return edit->mapToScene(QPointF(caret.x() + 1, caret.center().y()));
+    }
+
+    /// The document position of the first character of `needle` in `edit`'s text, -1 if none.
+    static int positionOf(QQuickItem *edit, const QString &needle)
+    {
+        auto *document = edit->property("textDocument").value<QQuickTextDocument *>();
+        const QTextCursor found = document ? document->textDocument()->find(needle) : QTextCursor();
+        return found.isNull() ? -1 : found.selectionStart();
+    }
+
+    // 4a. The mouse: a drag selects, Ctrl+C copies the selection, a click on a link still opens it.
+    void selectWithTheMouse()
+    {
+        QQuickItem *text = answerText();
+        QQuickItem *edit = editOf(text);
+        check(edit != nullptr, "the answer's text is shown");
+        if (!edit)
+            return;
+        const int from = positionOf(edit, u"Kopiuję"_s);
+        const int to = positionOf(edit, u"katalog"_s);
+        check(from > 0 && to > from, "the answer's words are found in its text");
+        uidriver::mouseDragNow(m_window, pointAt(edit, from), pointAt(edit, to));
+        const QString selected = plain(text->property("selectedText").toString());
+        check(selected.startsWith(u"Kopiuję do sklepu"_s) && !selected.contains(u"Źródło"_s),
+              "a drag of the mouse over the answer selects its words");
+        shot(u"mouse-selection"_s);
+        QGuiApplication::clipboard()->clear();
+        uidriver::sendKey(m_window, Qt::Key_C, Qt::ControlModifier, QString());
+        check(uidriver::waitFor([&] { return plain(QGuiApplication::clipboard()->text()) == selected; }),
+              "Ctrl+C copies the selected words");
+        // A click on a link of the answer still opens its page (the toasts away first: one over the
+        // link would take the click).
+        if (QObject *toasts = m_window->findChild<QObject *>(u"toastHost"_s))
+            QMetaObject::invokeMethod(toasts, "clear");
+        const int link = positionOf(edit, u"Spis treści"_s);
+        uidriver::mouseClickNow(m_window, pointAt(edit, link + 2));
+        const bool opened = uidriver::waitFor([&] {
+            return m_app->currentView() == u"page"
+                   && m_app->currentRoute().value(u"path"_s).toString().endsWith(u"Spis treści.md"_s);
+        });
+        if (!opened)
+            std::fprintf(stderr, "selftest: the click at %d went to %s; the view is %s %s\n", link,
+                         qPrintable(uidriver::itemsAt(m_window, pointAt(edit, link + 2))), qPrintable(m_app->currentView()),
+                         qPrintable(m_app->currentRoute().value(u"path"_s).toString()));
+        check(opened, "a click on a link in a selectable answer opens its page");
+    }
+
+    // 4b. A finger: the long press's menu, "Select text", a handle dragged, Copy.
+    void selectWithAFinger()
+    {
+        QQuickItem *text = answerText();
+        QQuickItem *edit = editOf(text);
+        check(edit != nullptr, "the answer's text is shown");
+        if (!edit)
+            return;
+        // (A drag of a finger over the text scrolls: nothing is selected.)
+        check(text->property("selectedText").toString().isEmpty(), "nothing is selected at first");
+        const QPointF at = pointAt(edit, positionOf(edit, u"Kopiuję"_s));
+        check(uidriver::touchHoldNow(m_window, at, [this] { return uidriver::openMenus(m_window) > 0; }, 3000),
+              "a long press on the answer opens its menu");
+        QQuickItem *select = steady([this] { return named(u"chatMessageSelect"_s); });
+        check(select != nullptr, "the menu has “Select text”");
+        press(select);
+        check(uidriver::waitFor([&] {
+                  return plain(text->property("selectedText").toString()).startsWith(u"Źródło całego flake'a"_s)
+                         && named(u"chatSelectionBar"_s) != nullptr;
+              }),
+              "“Select text” selects the whole answer and shows the selection's bar");
+        QQuickItem *end = named(u"richTextSelectionEnd"_s);
+        check(end != nullptr, "a handle marks the selection's end");
+        if (end) {
+            // The end dragged to the first paragraph's "katalog".
+            const QPointF target = pointAt(edit, positionOf(edit, u"katalog"_s));
+            const QPointF from = uidriver::pointIn(end);
+            uidriver::touchDragNow(m_window, from, target + QPointF(0, end->height()) - from);
+            const QString selected = plain(text->property("selectedText").toString());
+            check(selected.startsWith(u"Źródło"_s) && selected.endsWith(u"ich"_s) && !selected.contains(u"Sprawdzam"_s),
+                  "dragging the end's handle shortens the selection");
+            shot(u"finger-selection"_s);
+        }
+        const QString selected = plain(text->property("selectedText").toString());
+        QGuiApplication::clipboard()->clear();
+        QQuickItem *copy = named(u"chatSelectionCopy"_s);
+        check(copy && !selected.isEmpty(), "the selection's bar has Copy");
+        press(copy);
+        check(uidriver::waitFor([&] { return plain(QGuiApplication::clipboard()->text()) == selected; }),
+              "the bar's Copy copies the selection");
+        check(uidriver::waitFor([&] {
+                  return named(u"chatSelectionBar"_s) == nullptr && text->property("selectedText").toString().isEmpty();
+              }),
+              "and ends the selection");
     }
 };
 

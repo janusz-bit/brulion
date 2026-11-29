@@ -33,6 +33,8 @@ W wątku działa wszystko z [[AI|czatu z AI]]: pisanie, gdy agent odpowiada, mod
 
 **Klawisze** w trybie kodu: **Ctrl+Shift+O** nowy wątek, **Ctrl+Shift+N** nowy wątek lokalny, **Ctrl+1–9** wątki z panelu bocznego, **Ctrl+Shift+[** / **]** poprzedni i następny, **Ctrl+O** otwórz w edytorze, **Ctrl+D** zmiany. Zmienisz je w Ustawieniach → Skróty klawiszowe.
 
+**Kopiowanie z wątku**: przeciągnij myszą po odpowiedzi, żeby zaznaczyć jej tekst, i naciśnij **Ctrl+C**; na telefonie długie przytrzymanie wiadomości ma **Zaznacz tekst** (zobacz [[AI]]).
+
 **Bez projektu** na końcu listy projektów zaczyna wątek, który projektu nie potrzebuje: pracuje we własnym folderze w `~/.brulion/scratch`. **Zamień w projekt** z jego menu robi z tego folderu projekt.
 
 **Upuść pliki** z menedżera plików na wątek w panelu bocznym: otworzy się z nimi w wiadomości — obrazy do wysłania, inne pliki wymienione (`@src/a.cpp` dla pliku projektu).

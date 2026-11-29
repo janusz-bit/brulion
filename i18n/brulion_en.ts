@@ -4,7 +4,7 @@
 <context>
     <name>AllPagesView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/AllPagesView.qml" line="234"/>
+        <location filename="../src/app/qml/views/AllPagesView.qml" line="239"/>
         <source>%1 of %n page(s)</source>
         <translation>
             <numerusform>%1 of %n page</numerusform>
@@ -12,8 +12,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/AllPagesView.qml" line="235"/>
-        <location filename="../src/app/qml/views/AllPagesView.qml" line="338"/>
+        <location filename="../src/app/qml/views/AllPagesView.qml" line="240"/>
+        <location filename="../src/app/qml/views/AllPagesView.qml" line="343"/>
         <source>%n page(s)</source>
         <translation>
             <numerusform>%n page</numerusform>
@@ -21,7 +21,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/AllPagesView.qml" line="531"/>
+        <location filename="../src/app/qml/views/AllPagesView.qml" line="536"/>
         <source>%n link(s)</source>
         <translation>
             <numerusform>%n link</numerusform>
@@ -40,7 +40,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1328"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1335"/>
         <source>%n occurrence(s) replaced</source>
         <translation>
             <numerusform>%n occurrence replaced</numerusform>
@@ -48,7 +48,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1329"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1336"/>
         <source>%n note(s)</source>
         <translation>
             <numerusform>%n note</numerusform>
@@ -56,8 +56,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1338"/>
-        <location filename="../src/app/qml/shell/AppShell.qml" line="1340"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1345"/>
+        <location filename="../src/app/qml/shell/AppShell.qml" line="1347"/>
         <source>%n note(s) restored</source>
         <translation>
             <numerusform>%n note restored</numerusform>
@@ -218,7 +218,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2864"/>
+        <location filename="../src/app/qml/editor/BlockEditor.qml" line="2856"/>
         <source>%n picture(s) saved to the notebook</source>
         <translation>
             <numerusform>%n picture saved to the notebook</numerusform>
@@ -272,7 +272,7 @@
 <context>
     <name>CalendarDayPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="181"/>
+        <location filename="../src/app/qml/planning/CalendarDayPanel.qml" line="183"/>
         <source>All %n overdue in Tasks</source>
         <translation>
             <numerusform>%n overdue in Tasks</numerusform>
@@ -463,7 +463,7 @@
 <context>
     <name>ChatView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="741"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="756"/>
         <source>This prompt came from a link with %n hidden character(s), taken out now: they can hide instructions. Read it before you send it.</source>
         <translation>
             <numerusform>This prompt came from a link with %n hidden character, taken out now: it can hide instructions. Read it before you send it.</numerusform>
@@ -471,7 +471,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="1978"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2018"/>
         <source>The model on this device does not get the %n message(s) above: too long for it</source>
         <translation>
             <numerusform>The model on this device does not get the %n message above: too long for it</numerusform>
@@ -479,7 +479,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="1979"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2019"/>
         <source>The AI does not get the %n message(s) above: too long</source>
         <translation>
             <numerusform>The AI does not get the %n message above: too long</numerusform>
@@ -487,7 +487,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2683"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2780"/>
         <source>%n message(s) wait: the answer before them stopped.</source>
         <translation>
             <numerusform>%n message waits: the answer before it stopped.</numerusform>
@@ -495,7 +495,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2732"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2829"/>
         <source>[%n picture(s)]</source>
         <translation>
             <numerusform>[%n picture]</numerusform>
@@ -503,7 +503,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/ChatView.qml" line="2682"/>
+        <location filename="../src/app/qml/views/ChatView.qml" line="2779"/>
         <source>%n message(s) from sub-conversations wait for you.</source>
         <translation>
             <numerusform>%n message from a sub-conversation waits for you.</numerusform>
@@ -825,7 +825,7 @@
 <context>
     <name>DatabaseView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="92"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="93"/>
         <source>%n task(s)</source>
         <translation>
             <numerusform>%n task</numerusform>
@@ -833,7 +833,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="92"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="93"/>
         <source>%n row(s)</source>
         <translation>
             <numerusform>%n row</numerusform>
@@ -841,7 +841,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1424"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1448"/>
         <source>%1: %n page(s)</source>
         <translation>
             <numerusform>%1: %n page</numerusform>
@@ -1005,7 +1005,7 @@
 <context>
     <name>GitChangesPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="785"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="800"/>
         <source>%n file(s) with conflicts: take a side, or edit them and mark them resolved.</source>
         <translation>
             <numerusform>%n file with conflicts: take a side, or edit them and mark them resolved.</numerusform>
@@ -1013,7 +1013,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="957"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="972"/>
         <source>and %n more file(s)</source>
         <translation>
             <numerusform>and %n more file</numerusform>
@@ -1021,7 +1021,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1591"/>
+        <location filename="../src/app/qml/gitpanel/GitChangesPanel.qml" line="1609"/>
         <source>The files go back to how they were before the turn: the %n file(s) it changed are put back, files it added are deleted.</source>
         <translation>
             <numerusform>The files go back to how they were before the turn: the %n file it changed is put back, files it added are deleted.</numerusform>
@@ -1098,7 +1098,7 @@
     </message>
     <message numerus="yes">
         <location filename="../src/core/gitcli/client_files.cpp" line="314"/>
-        <location filename="../src/core/gitcli/client_files.cpp" line="348"/>
+        <location filename="../src/core/gitcli/client_files.cpp" line="349"/>
         <source>Staged %n hunk(s)</source>
         <translation>
             <numerusform>Staged %n hunk</numerusform>
@@ -1122,7 +1122,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/core/gitcli/client_files.cpp" line="348"/>
+        <location filename="../src/core/gitcli/client_files.cpp" line="349"/>
         <source>Reverted %n hunk(s)</source>
         <translation>
             <numerusform>Reverted %n hunk</numerusform>
@@ -1692,7 +1692,7 @@
 <context>
     <name>QueryBlockView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="125"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="143"/>
         <source>%n task(s)</source>
         <translation>
             <numerusform>%n task</numerusform>
@@ -1700,7 +1700,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="126"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="144"/>
         <source>%n page(s)</source>
         <translation>
             <numerusform>%n page</numerusform>
@@ -1708,7 +1708,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="127"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="145"/>
         <source>%n reminder(s)</source>
         <translation>
             <numerusform>%n reminder</numerusform>
@@ -1716,7 +1716,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="128"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="146"/>
         <source>%n result(s)</source>
         <translation>
             <numerusform>%n result</numerusform>
@@ -1724,7 +1724,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="129"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="147"/>
         <source>%n row(s)</source>
         <translation>
             <numerusform>%n row</numerusform>
@@ -1732,7 +1732,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="130"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="148"/>
         <source>%n block(s)</source>
         <translation>
             <numerusform>%n block</numerusform>
@@ -1740,7 +1740,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="702"/>
+        <location filename="../src/app/qml/editor/QueryBlockView.qml" line="721"/>
         <source>Show %n more</source>
         <translation>
             <numerusform>Show %n more</numerusform>
@@ -1804,7 +1804,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/scan/ScanView.qml" line="437"/>
+        <location filename="../src/app/qml/scan/ScanView.qml" line="440"/>
         <source>Throw away the %n scanned page(s)?</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -1815,7 +1815,7 @@
 <context>
     <name>SearchView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="322"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="327"/>
         <source>%1 of %n result(s)</source>
         <translation>
             <numerusform>%1 of %n result</numerusform>
@@ -1823,7 +1823,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="323"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="328"/>
         <source>%n result(s)</source>
         <translation>
             <numerusform>%n result</numerusform>
@@ -1831,7 +1831,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="481"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="486"/>
         <source>%n more slide(s) match</source>
         <translation>
             <numerusform>%n more slide matches</numerusform>
@@ -1839,7 +1839,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="482"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="487"/>
         <source>%n more part(s) match</source>
         <translation>
             <numerusform>%n more part matches</numerusform>
@@ -1847,7 +1847,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="485"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="490"/>
         <source>%n more page(s) match</source>
         <translation>
             <numerusform>%n more page matches</numerusform>
@@ -1855,7 +1855,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SearchView.qml" line="620"/>
+        <location filename="../src/app/qml/views/SearchView.qml" line="625"/>
         <source>The filters hide %n result(s).</source>
         <translation>
             <numerusform>The filters hide %n result.</numerusform>
@@ -1877,7 +1877,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3665"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3674"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1885,7 +1885,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3530"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3539"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1925,7 +1925,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2687"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2696"/>
         <source>%n device(s) paired. Another one scans a code.</source>
         <translation>
             <numerusform>%n device paired. Another one scans a code.</numerusform>
@@ -1933,7 +1933,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3354"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3363"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1941,7 +1941,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3532"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3541"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -2563,7 +2563,7 @@
 <context>
     <name>TasksView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TasksView.qml" line="372"/>
+        <location filename="../src/app/qml/views/TasksView.qml" line="377"/>
         <source>%n open</source>
         <translation>
             <numerusform>%n open</numerusform>
@@ -2571,7 +2571,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TasksView.qml" line="373"/>
+        <location filename="../src/app/qml/views/TasksView.qml" line="378"/>
         <source>%n overdue</source>
         <translation>
             <numerusform>%n overdue</numerusform>
@@ -2579,7 +2579,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TasksView.qml" line="374"/>
+        <location filename="../src/app/qml/views/TasksView.qml" line="379"/>
         <source>%n for today</source>
         <translation>
             <numerusform>%n for today</numerusform>
@@ -2587,7 +2587,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TasksView.qml" line="509"/>
+        <location filename="../src/app/qml/views/TasksView.qml" line="514"/>
         <source>%n tasks in the notebook are hidden by the filters.</source>
         <translation>
             <numerusform>%n task in the notebook is hidden by the filters.</numerusform>
@@ -2752,7 +2752,7 @@
 <context>
     <name>brulion::codefiles::CodeFileDocument</name>
     <message numerus="yes">
-        <location filename="../src/app/codefiles/codefiledocument.cpp" line="430"/>
+        <location filename="../src/app/codefiles/codefiledocument.cpp" line="467"/>
         <source>… and more files (%n listed)</source>
         <translation>
             <numerusform>… and more files (%n listed)</numerusform>
@@ -2774,7 +2774,7 @@
 <context>
     <name>brulion::editor::VimSession</name>
     <message numerus="yes">
-        <location filename="../src/app/editor/vimsession.cpp" line="226"/>
+        <location filename="../src/app/editor/vimsession.cpp" line="233"/>
         <source>%n substitution(s)</source>
         <translation>
             <numerusform>%n substitution</numerusform>
@@ -2782,7 +2782,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/editor/vimsession.cpp" line="226"/>
+        <location filename="../src/app/editor/vimsession.cpp" line="233"/>
         <source>on %n line(s)</source>
         <comment>substitutions</comment>
         <translation>
@@ -3041,8 +3041,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="546"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="579"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="547"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="580"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3059,7 +3059,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="576"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="577"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3067,7 +3067,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="578"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="579"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>
@@ -3108,7 +3108,7 @@
 <context>
     <name>brulion::shell::RemoteProjects</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/remoteprojects.cpp" line="494"/>
+        <location filename="../src/app/shell/remoteprojects.cpp" line="502"/>
         <source>The turn was reverted: %n file(s) put back</source>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -3119,7 +3119,7 @@
 <context>
     <name>brulion::shell::WorkspaceAgents</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceagents.cpp" line="1489"/>
+        <location filename="../src/app/shell/workspaceagents.cpp" line="1492"/>
         <source>%n AI agents are answering…</source>
         <translation>
             <numerusform>%n AI agent is answering…</numerusform>
@@ -3181,7 +3181,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceintegration.cpp" line="413"/>
+        <location filename="../src/app/shell/workspaceintegration.cpp" line="417"/>
         <source>%n task(s) changed both here and on the server — see the sync center</source>
         <translation>
             <numerusform>%n task changed both here and on the server — see the sync center</numerusform>
@@ -3189,7 +3189,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceintegration.cpp" line="419"/>
+        <location filename="../src/app/shell/workspaceintegration.cpp" line="423"/>
         <source>%n deletion(s) of synced tasks wait for a confirmation in the sync center</source>
         <translation>
             <numerusform>%n deletion of a synced task waits for a confirmation in the sync center</numerusform>
@@ -3232,7 +3232,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacechats.cpp" line="2780"/>
+        <location filename="../src/app/shell/workspacechats.cpp" line="2796"/>
         <source>%n message(s) taken out of the conversation</source>
         <translation>
             <numerusform>%n message taken out of the conversation</numerusform>
@@ -3369,7 +3369,7 @@
 <context>
     <name>brulion::shell::WorkspaceIntegration</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceintegration.cpp" line="374"/>
+        <location filename="../src/app/shell/workspaceintegration.cpp" line="378"/>
         <source>%n note(s) changed on two devices at once. Both versions are kept: merge them in the sync center.</source>
         <translation>
             <numerusform>%n note changed on two devices at once. Both versions are kept: merge them in the sync center.</numerusform>

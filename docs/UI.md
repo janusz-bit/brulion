@@ -1754,8 +1754,17 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   thumbnails up to 280 px wide, a tap opens the picture), the time it was written under it
   (`chatTime`, "09:12": its `czas::` line; none on a page written before times were kept), and above
   the first message of a day that day (`chatDay`: "Today", "Yesterday", "15 Nov"); a click on a link
-  follows it (page:, tag:, ext: through `PageTools.openLink`, from the conversation's page), a long
-  press or right-click has Copy (the message's Markdown), "Show in the page" (the page at its
+  follows it (page:, tag:, ext: through `PageTools.openLink`, from the conversation's page). Its text
+  can be selected (`chatMessageText`, `BRichText.selectable`): with the mouse a drag, a double click
+  (a word) or a triple click (its paragraph), an I-beam over it, Ctrl+C copying the selection — a
+  click on a link still follows it (the bubble's TapHandler takes no grab of its own: a drag that
+  selects ends the tap); on a touch screen, where a finger's drag scrolls, the menu's **Select
+  text** (`chatMessageSelect`; not on a message with a drawing, whose parts the mouse selects one by
+  one) selects all of it, handles at its ends (`richTextSelectionStart` / `richTextSelectionEnd`)
+  move them, a bar under the message (`chatSelectionBar`: Copy, Select all, Done) copies it and
+  ends it, and the list stands still meanwhile. A long
+  press or right-click has Copy (the message's Markdown; "Copy selection" while a part of it is
+  selected), "Show in the page" (the page at its
   line), on the AI's **Report response…** (below), **Quote** (`chatMessageQuote`: its text as a quote, "> …" lines, at the start of the field —
   `WorkspaceChats.quote()`, core `chat::quoted`), **Edit from here** (`chatMessageEdit`, the user's
   messages: as T3 Code's rewind — the message and every one after it come out of the page

@@ -1924,6 +1924,11 @@ FocusScope {
                         property point linkPoint
                         /// The source of the drawing the menu was opened on ("" none: Copy source hidden).
                         property string menuSource
+                        /// A finger selects its text ("Select text" of its menu on a touch screen):
+                        /// handles at the selection's ends, a bar to copy it, the list held still.
+                        property bool selecting: false
+                        /// The pointer is over its text (an I-beam: it can be selected).
+                        property bool overText: false
                         readonly property real maxWidth: Math.min(message.width * (message.mine ? 0.82 : 0.92), 720)
                         readonly property real picturesWidth: message.pictures.length > 0 ? Math.min(message.maxWidth - 2 * Theme.space3, 280) : 0
                         width: ListView.view.width - ListView.view.leftMargin - ListView.view.rightMargin
@@ -1951,10 +1956,30 @@ FocusScope {
                             messageMenu.popup()
                         }
                         function trackLink(pos: point): void {
+                            const px = pos.x
+                            const py = pos.y
                             const link = message.linkAt(pos)
                             const h = Js.startsWith(link, "task:") ? "" : link
                             if (h !== message.hoveredLink)
                                 message.hoveredLink = h
+                            const local = message.inParts ? parts.mapFromItem(bubbleRow, px, py)
+                                                          : body.mapFromItem(bubbleRow, px, py)
+                            const textWidth = message.inParts ? parts.width : body.width
+                            const textHeight = message.inParts ? parts.height : body.height
+                            message.overText = local.x >= 0 && local.y >= 0 && local.x < textWidth && local.y < textHeight
+                        }
+                        /// Opens a link of its text (a task's checkbox is no link here).
+                        function followLink(link: string): void {
+                            if (Js.startsWith(link, "task:"))
+                                return
+                            // (A thread's link to a file of its folder: the file viewer.)
+                            if (!root.openFileLink(link))
+                                tools.openLink(link, root.path, false)
+                        }
+                        /// Ends the finger's selection.
+                        function endSelecting(): void {
+                            body.deselect()
+                            message.selecting = false
                         }
 
                         Column {
@@ -2144,7 +2169,12 @@ FocusScope {
                                         }
                                         BRichText {
                                             id: body
+                                            objectName: "chatMessageText"
                                             measured: true // (the bubble is as wide as its text)
+                                            selectable: true
+                                            touchSelecting: message.selecting
+                                            // (A click on a link of the text the mouse selects in.)
+                                            onLinkActivated: (link) => message.followLink(link)
                                             width: parent.width
                                             visible: message.messageHtml !== "" && !message.inParts
                                             html: message.inParts ? "" : message.messageHtml
@@ -2162,6 +2192,8 @@ FocusScope {
                                             segments: message.segments
                                             hoveredLink: message.hoveredLink
                                             english: DatesHelper.locale === "en"
+                                            selectable: true
+                                            onLinkActivated: (link) => message.followLink(link)
                                         }
                                     }
                                 }
@@ -2169,22 +2201,25 @@ FocusScope {
                                 HoverHandler {
                                     id: hover
                                     enabled: !Theme.touchUi
-                                    cursorShape: message.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    cursorShape: message.hoveredLink !== "" ? Qt.PointingHandCursor
+                                                 : message.overText ? Qt.IBeamCursor : Qt.ArrowCursor
                                     onPointChanged: message.trackLink(hover.point.position)
                                     onHoveredChanged: if (!hovered) message.hoveredLink = ""
                                 }
                                 TapHandler {
                                     id: leftTap
                                     acceptedButtons: Qt.LeftButton
-                                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                                    // With the mouse no grab of its own on the press: the text's
+                                    // selection takes the drag, which ends the tap (its link a click
+                                    // on the text follows: followLink()). Not while a finger selects.
+                                    gesturePolicy: Theme.touchUi ? TapHandler.ReleaseWithinBounds : TapHandler.DragThreshold
+                                    enabled: !message.selecting
                                     onTapped: (eventPoint, button) => {
                                         const at = eventPoint.position
                                         const link = message.linkAt(at)
-                                        if (link !== "" && !Js.startsWith(link, "task:")) {
-                                            // (A thread's link to a file of its folder: the file viewer.)
-                                            if (!root.openFileLink(link))
-                                                tools.openLink(link, root.path, false)
-                                        } else if (message.inParts)
+                                        if (link !== "")
+                                            message.followLink(link)
+                                        else if (message.inParts)
                                             parts.openAt(message.linkPoint.x, message.linkPoint.y) // (a drawing opens large)
                                     }
                                     onLongPressed: message.openMenu(leftTap.point.position)
@@ -2221,11 +2256,24 @@ FocusScope {
                                     }
                                     BMenuItem {
                                         objectName: "chatMessageCopy"
-                                        text: qsTr("Copy")
+                                        // (Its selected text, when a part of it is selected.)
+                                        text: body.selectedText !== "" ? qsTr("Copy selection") : qsTr("Copy")
                                         iconName: "copy"
                                         onTriggered: {
-                                            if (tools.copyText(message.markdown))
+                                            if (body.copySelection() || tools.copyText(message.markdown))
                                                 AppController.toast(qsTr("Copied"), "success")
+                                        }
+                                    }
+                                    // A touch screen: a finger selects the text (the mouse always can).
+                                    BMenuItem {
+                                        objectName: "chatMessageSelect"
+                                        visible: Theme.touchUi && !message.inParts && message.messageHtml !== ""
+                                        height: visible ? implicitHeight : 0
+                                        text: qsTr("Select text")
+                                        iconName: "text-select"
+                                        onTriggered: {
+                                            message.selecting = true
+                                            body.selectAll()
                                         }
                                     }
                                     // A link that opens a new conversation with this message in
@@ -2270,6 +2318,40 @@ FocusScope {
                                         iconName: "eye"
                                         onTriggered: root.flag(message.index + 1, "")
                                     }
+                                }
+                            }
+
+                            // A finger's selection: copy it, all of it, or done.
+                            Row {
+                                objectName: "chatSelectionBar"
+                                x: message.mine ? parent.width - width : 0
+                                visible: message.selecting
+                                spacing: Theme.space1
+                                BButton {
+                                    objectName: "chatSelectionCopy"
+                                    text: qsTr("Copy")
+                                    iconName: "copy"
+                                    size: "small"
+                                    enabled: body.selectedText !== ""
+                                    onClicked: {
+                                        if (body.copySelection())
+                                            AppController.toast(qsTr("Copied"), "success")
+                                        message.endSelecting()
+                                    }
+                                }
+                                BButton {
+                                    objectName: "chatSelectionAll"
+                                    text: qsTr("Select all")
+                                    variant: "ghost"
+                                    size: "small"
+                                    onClicked: body.selectAll()
+                                }
+                                BButton {
+                                    objectName: "chatSelectionDone"
+                                    text: qsTr("Done")
+                                    variant: "ghost"
+                                    size: "small"
+                                    onClicked: message.endSelecting()
                                 }
                             }
 

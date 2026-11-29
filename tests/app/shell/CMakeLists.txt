@@ -236,7 +236,8 @@ if(TARGET brulion AND NOT ANDROID AND NOT EMSCRIPTEN AND EXISTS "${_brulion_qt_q
     # The AI chat (`brulion --demo --selftest-chat`, src/app/shell/chatselftest.h) with real clicks,
     # keys and taps: an answer's inline code boxes on their glyphs (a table's cells too), an agent's
     # model menu (the name whole, the description cut short), Code mode on a phone over a system
-    # navigation bar (the field above it, the chips one row scrolled sideways).
+    # navigation bar (the field above it, the chips one row scrolled sideways), selecting an
+    # answer's text (a mouse drag and Ctrl+C; a long press's "Select text" on a touch screen).
     # Desktop and phone, each in its own private home.
     set(_chat_homes ${CMAKE_CURRENT_BINARY_DIR}/chat-home-phone ${CMAKE_CURRENT_BINARY_DIR}/chat-home-desktop)
     foreach(_kind phone desktop)

@@ -19,6 +19,10 @@ Column {
     property list<var> segments
     property string hoveredLink
     property bool english
+    /// The text parts' text can be selected (BRichText.selectable).
+    property bool selectable
+    /// A click on a link of a text part (BRichText.linkActivated).
+    signal linkActivated(string link)
     /// The widest part's own width.
     readonly property real naturalWidth: root.widest()
 
@@ -72,6 +76,8 @@ Column {
             width: root.width
             hoveredLink: root.hoveredLink
             english: root.english
+            selectable: root.selectable
+            onLinkActivated: (link) => root.linkActivated(link)
         }
     }
 
