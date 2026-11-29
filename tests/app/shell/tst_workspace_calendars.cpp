@@ -13,6 +13,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -77,6 +78,7 @@ private Q_SLOTS:
     void noNotebook();
     void busyInTheEventDialog();
     void answerOneOccurrence();
+    void answerWithoutScheduling();
     void discoveryAndAccounts();
 
 private:
@@ -325,6 +327,7 @@ void TestWorkspaceCalendars::answerOneOccurrence()
     QCOMPARE(second.size(), 1);
     QVERIFY(cal->answerEvent(second.first().key, u"declined"_s, true));
     QCOMPARE(cal->eventDetails(second.first().key).value(u"myAnswer"_s).toString(), u"declined"_s);
+    QVERIFY(cal->eventDetails(second.first().key).value(u"answerReachesOrganizer"_s).toBool());
     const QList<planning::ExternalEvent> first = cal->eventsBetween(QDate(2026, 11, 23), QDate(2026, 11, 23));
     QCOMPARE(cal->eventDetails(first.first().key).value(u"myAnswer"_s).toString(), u"needs-action"_s);
     waitIdle();
@@ -332,6 +335,37 @@ void TestWorkspaceCalendars::answerOneOccurrence()
     const QByteArray stored = m_server.member(u"praca"_s, u"seria.ics"_s)->data;
     QCOMPARE(stored.count("PARTSTAT=DECLINED"), 1);
     QCOMPARE(stored.count("PARTSTAT=NEEDS-ACTION"), 1);
+}
+
+// A server without scheduling (no schedule-outbox-URL, RFC 6638): the answer is still kept on the
+// server, but the dialog is told the organizer will not get it.
+void TestWorkspaceCalendars::answerWithoutScheduling()
+{
+    WorkspaceCalendars *cal = m_ws->calendars();
+    m_server.options().outbox = false;
+    const auto restore = qScopeGuard([this] { m_server.options().outbox = true; });
+    FakeCalDav::Calendar praca;
+    praca.name = u"Praca"_s;
+    m_server.addCalendar(u"praca"_s, praca);
+    m_server.putMember(u"praca"_s, u"raz.ics"_s,
+                       vevent(u"raz"_s, u"DTSTART;TZID=Europe/Warsaw:20261124T100000\r\n"
+                                        u"SUMMARY:Spotkanie\r\nORGANIZER:mailto:lucja@example.pl\r\n"
+                                        u"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\n"_s));
+    QSignalSpy found(cal, &WorkspaceCalendars::discovered);
+    cal->discover(m_server.url(u"/"_s), u"jan"_s, m_server.options().password);
+    QTRY_COMPARE(found.size(), 1);
+    const QString url = found.first().at(2).toList().first().toMap().value(u"url"_s).toString();
+    QVERIFY(!cal->addAccount(m_server.url(u"/"_s), u"jan"_s, m_server.options().password, {url}, {}).isEmpty());
+    waitIdle();
+    const QList<planning::ExternalEvent> events = cal->eventsBetween(QDate(2026, 11, 24), QDate(2026, 11, 24));
+    QCOMPARE(events.size(), 1);
+    const QVariantMap details = cal->eventDetails(events.first().key);
+    QVERIFY(details.value(u"canAnswer"_s).toBool());
+    QVERIFY(details.contains(u"answerReachesOrganizer"_s));
+    QVERIFY(!details.value(u"answerReachesOrganizer"_s).toBool());
+    QVERIFY(cal->answerEvent(events.first().key, u"accepted"_s));
+    waitIdle();
+    QTRY_VERIFY(m_server.member(u"praca"_s, u"raz.ics"_s)->data.contains("PARTSTAT=ACCEPTED"));
 }
 
 void TestWorkspaceCalendars::accountTasksAndEvents()

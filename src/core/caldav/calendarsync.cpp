@@ -329,7 +329,7 @@ QString attendeesProblemOf(const Account &account, const QStringList &attendees)
 {
     if (attendees.isEmpty())
         return {};
-    if (account.outboxUrl.isEmpty())
+    if (!sendsReplies(account))
         return u"no-outbox"_s;
     return account.addresses.isEmpty() ? u"no-address"_s : QString();
 }

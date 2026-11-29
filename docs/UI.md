@@ -8146,7 +8146,9 @@ Nextcloud app password (`<app data>/secrets/caldav-<account>`). A second device 
   writable, "Your answer" — Accept / Maybe / Decline — sets that attendee's `PARTSTAT` for the whole
   event — a series asks "This event / All events": one occurrence's answer goes into its override
   (`RECURRENCE-ID`, made when there is none: `caldav::answerOccurrence`) — (`WorkspaceCalendars.answerEvent`, an `EventIntent::Kind::Answer` in the outbox;
-  the server's scheduling, RFC 6638, sends the organizer the reply). "Note in the journal" appends `- 14:00–15:30
+  the server's scheduling, RFC 6638, sends the organizer the reply; a server that named no
+  schedule-outbox-URL — `caldav::sendsReplies`, also an account added before Brulion asked — keeps the
+  answer but sends nothing, and the dialog says so under the choice: `answerReachesOrganizer`). "Note in the journal" appends `- 14:00–15:30
   Title (Calendar)` (with `location::`) to that day's journal. In a writable CalDAV calendar: "Edit"
   (title, all day, start and end — dates from an inline date picker, 24-hour times —, repeat: does
   not repeat / every day / every weekday / every week / every 2 weeks / every month / every year,

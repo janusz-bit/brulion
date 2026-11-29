@@ -695,6 +695,8 @@ private Q_SLOTS:
         QCOMPARE(r.result().value(u"instance"_s).toString(), u"20261021T080000"_s);
         QCOMPARE(r.result().value(u"event"_s).toObject().value(u"start"_s).toString(), u"2026-10-21T10:00"_s);
         QCOMPARE(r.result().value(u"event"_s).toObject().value(u"end"_s).toString(), u"2026-10-21T10:15"_s);
+        // (Only an answer carries the account's addresses.)
+        QVERIFY(!inboxOf(dir).last().contains(u"addresses"_s));
         // A reminder a week before, no recurrence, no place, a description from standard input.
         r = run(dir,
                 {u"calendar"_s, u"edit"_s, u"rada"_s, u"--reminder"_s, u"1w"_s, u"--every"_s, u"none"_s,
@@ -750,6 +752,25 @@ private Q_SLOTS:
         inbox = inboxOf(dir);
         QCOMPARE(inbox.last().value(u"kind"_s).toString(), u"answer"_s);
         QCOMPARE(inbox.last().value(u"addresses"_s).toArray(), QJsonArray{u"jan@example.pl"_s});
+        // This account's server was never seen scheduling (no schedule-outbox-URL): the organizer
+        // gets no reply, and the answer says so; with one, it does.
+        QCOMPARE(r.result().value(u"replySent"_s), QJsonValue(false));
+        r = run(dir, {u"--format"_s, u"text"_s, u"--dry-run"_s, u"calendar"_s, u"answer"_s, u"zaproszenie"_s, u"accept"_s});
+        QVERIFY2(r.out.contains("RFC 6638"), r.out.constData());
+        {
+            const QString settings = stateDirOf(dir) + u"/calendars/calendars.json"_s;
+            QFile f(settings);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QByteArray json = f.readAll();
+            f.close();
+            json.replace("\"user\":\"jan\"", "\"user\":\"jan\",\"outbox\":\"https://dav.example.pl/dav/outbox/jan/\"");
+            writeFile(settings, json);
+        }
+        r = run(dir, {u"--dry-run"_s, u"calendar"_s, u"answer"_s, u"zaproszenie"_s, u"accept"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.describe()));
+        QCOMPARE(r.result().value(u"replySent"_s), QJsonValue(true));
+        r = run(dir, {u"--format"_s, u"text"_s, u"--dry-run"_s, u"calendar"_s, u"answer"_s, u"zaproszenie"_s, u"accept"_s});
+        QVERIFY2(!r.out.contains("RFC 6638") && r.code == 0, r.out.constData());
         // One occurrence (--occurrence, as calendar delete takes it): found and answered — a series
         // that invites nobody refuses as the whole one does; a day without one is said.
         r = run(dir, {u"calendar"_s, u"answer"_s, u"stand"_s, u"tentative"_s, u"--occurrence"_s, u"2026-10-21"_s});

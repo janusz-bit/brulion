@@ -288,9 +288,9 @@ done in the repository simply disappears from the list.
   in-memory server and a real Radicale (`scripts/caldav-radicale-test.sh`). Missing: checks against
   real Nextcloud, Fastmail, iCloud and Baïkal (Digest), with Thunderbird and DAVx⁵ / Tasks.org on the
   other side and on a real phone (Android's background check, which also arms the events' alarms);
-  invitations beyond answering them (inviting people from Brulion, servers without RFC 6638
-  scheduling — the reply is then never sent — and an
-  account whose principal names no e-mail address, as Radicale's), free/busy checked against real servers (the event dialog's **Who is free?** asks
+  invitations beyond answering them (inviting people from Brulion; replies on a server without
+  RFC 6638 scheduling are kept but never sent — the dialog and brulion-cli say so —; an account
+  whose principal names no e-mail address, as Radicale's), free/busy checked against real servers (the event dialog's **Who is free?** asks
   the calendar's and the invitees' through the outbox: tested with the in-memory server only); Google's own CalDAV (it needs an OAuth sign-in — its secret iCal
   address works as a subscription).
 * **Reminder chips in Markdown source mode and the QML table cell** — in an edited block a ⏰ is a

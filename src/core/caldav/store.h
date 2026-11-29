@@ -57,6 +57,14 @@ struct Account {
     friend bool operator==(const Account &, const Account &) = default;
 };
 
+/// The account's server schedules (RFC 6638: it named a schedule-outbox-URL): an invitation's
+/// answer reaches its organizer, others' free/busy can be asked. False also for an account added
+/// before Brulion asked (added again, it is asked).
+inline bool sendsReplies(const Account &account)
+{
+    return !account.outboxUrl.isEmpty();
+}
+
 /// A calendar of an account and what Brulion does with it.
 struct CalendarEntry {
     QString id;

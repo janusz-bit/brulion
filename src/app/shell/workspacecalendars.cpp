@@ -42,10 +42,15 @@ bool holds(const caldav::CalendarEntry &c, const QString &component)
 }
 
 /// The addresses invitations name the account of calendar `id` by (none for a subscription).
-QStringList addressesOf(const caldav::CalendarSettings &s, const QString &id)
+const caldav::Account *accountOfCalendar(const caldav::CalendarSettings &s, const QString &id)
 {
     const caldav::CalendarEntry *c = s.calendar(id);
-    const caldav::Account *a = c ? s.account(c->account) : nullptr;
+    return c ? s.account(c->account) : nullptr;
+}
+
+QStringList addressesOf(const caldav::CalendarSettings &s, const QString &id)
+{
+    const caldav::Account *a = accountOfCalendar(s, id);
     return a ? a->addresses : QStringList();
 }
 
@@ -67,10 +72,12 @@ std::optional<caldav::Participation> answerOf(const QString &name)
 }
 
 /// The invitation of `e` as the event dialog shows it: organizer (its name, else its address),
-/// attendees [{name, address, answer, role, me}], myAnswer ("" when the account is not invited)
-/// and canAnswer (invited, the event writable).
-QVariantMap invitationDetails(const caldav::Event &e, const QStringList &mine, bool writable)
+/// attendees [{name, address, answer, role, me}], myAnswer ("" when the account is not invited),
+/// canAnswer (invited, the event writable) and answerReachesOrganizer (the account's server
+/// schedules: caldav::sendsReplies).
+QVariantMap invitationDetails(const caldav::Event &e, const caldav::Account *account, bool writable)
 {
+    const QStringList mine = account ? account->addresses : QStringList();
     QVariantList people;
     QString myAnswer;
     for (const caldav::Participant &a : e.attendees) {
@@ -87,7 +94,8 @@ QVariantMap invitationDetails(const caldav::Event &e, const QStringList &mine, b
     return QVariantMap{{u"organizer"_s, o.name.isEmpty() ? o.address : o.name},
                        {u"attendees"_s, people},
                        {u"myAnswer"_s, myAnswer},
-                       {u"canAnswer"_s, writable && !myAnswer.isEmpty()}};
+                       {u"canAnswer"_s, writable && !myAnswer.isEmpty()},
+                       {u"answerReachesOrganizer"_s, account && caldav::sendsReplies(*account)}};
 }
 
 /// The plain fields of `values` (QML's names) written into `sub`: name, color, refreshMinutes,
@@ -716,7 +724,8 @@ QVariantMap WorkspaceCalendars::eventDetails(const QString &key) const
             {u"reminderMinutes"_s, f.reminderMinutes},
             {u"instance"_s, parts.at(2)},
     };
-    details.insert(invitationDetails(e, addressesOf(m_store->settings(), id), details.value(u"canEdit"_s).toBool()));
+    const caldav::CalendarSettings settings = m_store->settings();
+    details.insert(invitationDetails(e, accountOfCalendar(settings, id), details.value(u"canEdit"_s).toBool()));
     return details;
 }
 

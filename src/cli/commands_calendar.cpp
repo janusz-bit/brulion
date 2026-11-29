@@ -728,9 +728,17 @@ QString answerText(const EventIntent &intent)
     return {};
 }
 
+QString noReplyText()
+{
+    return tr("The account's server was not seen sending answers to organizers (no scheduling, RFC 6638): your "
+              "answer is kept in the calendar, but tell the organizer yourself. (An account added before Brulion "
+              "asked its server sends them once added again.)");
+}
+
 /// The answer to a change left for the app (`result`: the event after it; none for a deletion).
+/// `replySent`: an invitation's answer reaches its organizer (the account's server schedules).
 Result changeAnswer(Call &call, const caldav::CalendarEntry &entry, const EventIntent &intent,
-                    const std::optional<caldav::EventEdit> &result)
+                    const std::optional<caldav::EventEdit> &result, bool replySent)
 {
     static const QString kinds[] = {u"create"_s, u"change"_s, u"delete"_s, u"answer"_s};
     const QJsonObject app = appJson(call);
@@ -746,7 +754,10 @@ Result changeAnswer(Call &call, const caldav::CalendarEntry &entry, const EventI
     QString text = entry.name + u": "_s;
     if (intent.kind == EventIntent::Kind::Answer) {
         o.insert(u"answer"_s, intent.toJson().value(u"answer"_s));
+        o.insert(u"replySent"_s, replySent);
         text += answerText(intent);
+        if (!replySent)
+            text += u'\n' + noReplyText();
     } else if (result) {
         o.insert(u"event"_s, eventJson(*result));
         text += eventLine(*result);
@@ -759,6 +770,27 @@ Result changeAnswer(Call &call, const caldav::CalendarEntry &entry, const EventI
     return call.ok(o, text);
 }
 
+/// `intent` left for the app in the calendars' `folder` (not on a dry run) and its answer.
+Result posted(Call &call, const QString &folder, const caldav::CalendarEntry &entry, const EventIntent &intent,
+              const caldav::EventEdit &result, bool replySent)
+{
+    if (!call.dryRun() && !caldav::postIntent(folder, intent))
+        return call.fail(ExitInternal, u"io_error"_s,
+                         tr("The change could not be left for the app in %1").arg(caldav::inboxFolder(folder)));
+    const bool fields = intent.kind == EventIntent::Kind::Create || intent.kind == EventIntent::Kind::Change;
+    return changeAnswer(call, entry, intent, fields ? std::optional<caldav::EventEdit>(result) : std::nullopt,
+                        replySent);
+}
+
+/// The intent `call` asks for, of `kind` (false: its arguments were refused, said on `call`).
+bool intentOf(Call &call, EventIntent::Kind kind, const QList<EventIntent> &pending, EventIntent *intent)
+{
+    intent->kind = kind;
+    intent->at = askedAt(pending);
+    intent->id = caldav::newIntentId(intent->at);
+    return kind == EventIntent::Kind::Answer ? answerArg(call, intent) : patchArgs(call, kind, &intent->patch);
+}
+
 Result change(Call &call, EventIntent::Kind kind)
 {
     const auto store = storeOf(call);
@@ -767,27 +799,20 @@ Result change(Call &call, EventIntent::Kind kind)
     const caldav::TodoContext context = contextOf(call);
     const QList<EventIntent> pending = pendingOf(*store);
     EventIntent intent;
-    intent.kind = kind;
-    intent.at = askedAt(pending);
-    intent.id = caldav::newIntentId(intent.at);
-    if (kind == EventIntent::Kind::Answer ? !answerArg(call, &intent) : !patchArgs(call, kind, &intent.patch))
+    if (!intentOf(call, kind, pending, &intent))
         return call.failed();
     const caldav::CalendarSettings settings = store->settings(); // (entry points into it)
     const caldav::CalendarEntry *entry = targetOf(call, settings, *store, pending, context, &intent);
     if (!entry)
         return call.failed();
-    if (const caldav::Account *account = settings.account(entry->account); account && kind == EventIntent::Kind::Answer)
+    const caldav::Account *account = settings.account(entry->account);
+    if (account && kind == EventIntent::Kind::Answer)
         intent.addresses = account->addresses;
     EventProblem why = EventProblem::None;
     caldav::EventEdit result;
     if (!caldav::plannedChange(*entry, viewOf(*store, *entry, pending, context), intent, context, &why, &result))
         return refusal(call, why, entry->name, intent.uid);
-    if (!call.dryRun() && !caldav::postIntent(store->folder(), intent))
-        return call.fail(
-                ExitInternal, u"io_error"_s,
-                tr("The change could not be left for the app in %1").arg(caldav::inboxFolder(store->folder())));
-    const bool fields = kind == EventIntent::Kind::Create || kind == EventIntent::Kind::Change;
-    return changeAnswer(call, *entry, intent, fields ? std::optional<caldav::EventEdit>(result) : std::nullopt);
+    return posted(call, store->folder(), *entry, intent, result, account && caldav::sendsReplies(*account));
 }
 
 Result calendarAdd(Call &call)
@@ -945,8 +970,9 @@ void addCalendarCommands(QList<Command> &out)
     c.help = cliText(QT_TRANSLATE_NOOP(
             "brulion::cli",
             "The account's answer to an event it is invited to (the whole event or series, or with --occurrence one "
-            "occurrence of it); its server sends the organizer the reply. Left for the app like calendar add: "
-            "{queued, id, kind: answer, answer, calendar, calendarId, uid, app}."));
+            "occurrence of it); its server sends the organizer the reply — replySent false: the server was not seen "
+            "scheduling (RFC 6638), the organizer gets none. Left for the app like calendar add: {queued, id, kind: "
+            "answer, answer, replySent, calendar, calendarId, uid, app}."));
     c.args = {positional(u"uid"_s, ArgType::String,
                          QT_TRANSLATE_NOOP("brulion::cli", "The event's uid (calendar events)")),
               positional(u"answer"_s, ArgType::String,

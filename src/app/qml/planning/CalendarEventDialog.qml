@@ -40,6 +40,7 @@ BDialog {
     property list<var> detailAttendees: []
     property string myAnswer
     property bool canAnswer: false
+    property bool answerReachesOrganizer: true
     property string detailDate
     // The form.
     property string calendarId
@@ -187,6 +188,7 @@ BDialog {
         detailAttendees = AppController.routeList(holder.map, "attendees")
         myAnswer = AppController.routeText(holder.map, "myAnswer")
         canAnswer = AppController.routeFlag(holder.map, "canAnswer")
+        answerReachesOrganizer = AppController.routeFlag(holder.map, "answerReachesOrganizer")
         calendarId = AppController.routeText(holder.map, "calendarId")
         startDate = AppController.routeText(holder.map, "startDate")
         endDate = AppController.routeText(holder.map, "endDate")
@@ -400,6 +402,15 @@ BDialog {
                 accessibleName: qsTr("Your answer to the invitation")
                 onActivated: (value) => control.answer("" + value)
             }
+        }
+        // (A server without scheduling keeps the answer but sends the organizer nothing.)
+        BText {
+            objectName: "calendarEventNoReply"
+            Layout.fillWidth: true
+            visible: control.canAnswer && !control.answerReachesOrganizer
+            text: qsTr("This server was not seen sending answers to organizers: yours is kept in the calendar, but tell the organizer yourself.")
+            variant: "caption"
+            wrapMode: Text.Wrap
         }
         BText {
             Layout.fillWidth: true

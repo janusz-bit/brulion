@@ -283,7 +283,7 @@
 <context>
     <name>CalendarEventDialog</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/planning/CalendarEventDialog.qml" line="97"/>
+        <location filename="../src/app/qml/planning/CalendarEventDialog.qml" line="98"/>
         <source>%n minute(s) before</source>
         <translation>
             <numerusform>%n minute before</numerusform>
@@ -3165,7 +3165,7 @@
 <context>
     <name>brulion::shell::WorkspaceCalendars</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1612"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1621"/>
         <source>Updated: %n event(s)</source>
         <translation>
             <numerusform>Updated: %n event</numerusform>
@@ -3173,7 +3173,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1629"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1638"/>
         <source>%n deletion(s) wait for a confirmation: %1</source>
         <translation>
             <numerusform>%n deletion waits for a confirmation: %1</numerusform>
