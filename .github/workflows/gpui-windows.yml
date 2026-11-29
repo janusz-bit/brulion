@@ -1,0 +1,46 @@
+# docs/GPUI-EVALUATION.md "Windows": the GPUI prototype built and run once on Windows. Only on the
+# diag/gpui-windows branch (and by hand) — never on main.
+name: GPUI on Windows (diag)
+
+on:
+  push:
+    branches: [diag/gpui-windows]
+  workflow_dispatch:
+
+jobs:
+  gpui:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/gpui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: experiments/gpui
+      - name: Build (release, LTO, strip) and the bench binary
+        run: |
+          start=$(date +%s)
+          cargo build --release --bin brulion-gpui-minimal --bin brulion-gpui-page
+          echo "build_seconds=$(( $(date +%s) - start ))" | tee -a sizes.txt
+          ls -l target/release/*.exe | tee -a sizes.txt
+          for f in target/release/brulion-gpui-minimal.exe target/release/brulion-gpui-page.exe; do
+            echo "$f gzip $(gzip -9 -c "$f" | wc -c)" | tee -a sizes.txt
+          done
+      - name: Run the page scenario (WARP without a GPU)
+        continue-on-error: true
+        run: |
+          BRULION_BENCH=bench-windows.jsonl timeout 300 target/release/brulion-gpui-page.exe data/page-1000.md || echo "exit $?"
+          cat bench-windows.jsonl || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-windows
+          path: |
+            experiments/gpui/sizes.txt
+            experiments/gpui/bench-windows.jsonl
