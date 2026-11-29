@@ -187,34 +187,25 @@ QString AgendaView::subtitle(const AgendaEntry &e) const
     return day.isEmpty() ? e.pageTitle : entryWords("Journal · %1").arg(day);
 }
 
+// The days' focus and the entry's Tab reaches, made once.
+void AgendaView::makeFocus(at::Context<AgendaView> &cx)
+{
+    if (m_focus)
+        return;
+    m_focus = cx.newFocusHandle();
+    m_entryFocus = cx.newFocusHandle();
+}
+
 at::AnyElement AgendaView::render(at::Window &window, at::Context<AgendaView> &cx)
 {
     m_parts.clear();
-    if (!m_focus)
-        m_focus = cx.newFocusHandle();
+    makeFocus(cx);
     m_ringRow = m_focus.isFocused(window) ? currentRow() : -1;
     m_width = std::min(window.viewportSize().width - 2 * m_look.sideMargin, m_look.maxWidth);
-    AgendaView *self = this;
-    const at::EntityId id = cx.entityId();
     const std::u16string family = m_look.uiFamily;
-    return at::div()
-            .id(u"agenda")
-            .sizeFull()
-            .flexCol()
+    return keyedList(this, cx.entityId(), m_focus, m_rows, u"agenda", u"Agenda")
             .bg(m_look.background)
-            .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
-            .trackFocus(m_focus)
-            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
-                a.updateEntity<AgendaView>(id, [&](AgendaView &v, at::Context<AgendaView> &c) {
-                    if (v.keyDown(e, c))
-                        w.stopPropagation();
-                });
-            })
-            .child(at::list(u"agenda", m_rows.heights(),
-                            [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement { return self->renderRow(row); })
-                           .trackScroll(m_rows.list())
-                           .ariaLabel(u"Agenda")
-                           .flex1());
+            .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); });
 }
 
 // A day: its header, its entries (or "Nothing planned."), a separator; centred, at most maxWidth.
@@ -354,10 +345,18 @@ at::AnyElement AgendaView::journalButton(int row, const RowData &d)
 at::AnyElement AgendaView::entryRow(int row, int index, const RowData &d, const AgendaEntry &e)
 {
     AgendaView *self = this;
-    const EntryRows rows{m_look, m_width,
-                         [self](const QString &action, const QVariantMap &args) { self->act(action, args); },
-                         [self, row](bool box, int k) { return self->tracker(row, {box ? Part::Box : Part::Entry, k}); },
-                         [self](const AgendaEntry &entry) { return self->subtitle(entry); }};
+    const bool current = row == currentRow();
+    const EntryRows rows{
+            m_look,
+            m_width,
+            [self](const QString &action, const QVariantMap &args) { self->act(action, args); },
+            [self, row](bool box, int k) { return self->tracker(row, {box ? Part::Box : Part::Entry, k}); },
+            [self](const AgendaEntry &entry) { return self->subtitle(entry); },
+            [self, current](int k) -> std::optional<at::FocusHandle> {
+                if (current && k == self->m_entryIndex)
+                    return self->m_entryFocus;
+                return std::nullopt;
+            }};
     return rows.row(index, e, d.pastDay());
 }
 
@@ -382,15 +381,61 @@ void AgendaView::revealRow(int row, at::Context<AgendaView> &cx)
     cx.notify();
 }
 
-// ↑ / ↓ move the current day (the first from the selected one), Enter picks it.
-bool AgendaView::keyDown(const at::KeyDownEvent &e, at::Context<AgendaView> &cx)
+// ↑ / ↓ move the current day (the first from the selected one), Enter picks it; Tab / Shift+Tab go
+// through the entries.
+bool AgendaView::keyDown(const at::KeyDownEvent &e, at::Window &window, at::Context<AgendaView> &cx)
 {
     const at::Keystroke &k = e.keystroke;
+    const std::u16string name = k.toString();
+    if (name == u"tab" || name == u"shift-tab")
+        return tabEntry(name == u"tab" ? 1 : -1, window, cx);
     if (k.modifiers.any())
         return false;
-    if (k.key == u"down" || k.key == u"up")
+    if (k.key == u"down" || k.key == u"up") {
+        // (Back to the days: no entry focused.)
+        m_entryIndex = -1;
+        m_focus.focus(window);
         return moveCurrent(k.key == u"down" ? 1 : -1, cx);
+    }
     return k.key == u"enter" && pickCurrent();
+}
+
+bool AgendaView::tabEntry(int step, at::Window &window, at::Context<AgendaView> &cx)
+{
+    // (From none: the keys day's first entry, or with Shift its last.)
+    const int day = std::max(0, keysDay());
+    const bool from = day == currentRow() && m_entryIndex >= 0;
+    const std::optional<std::pair<int, int>> next = entryAfter(day,
+                                                               from       ? m_entryIndex + step
+                                                               : step > 0 ? 0
+                                                                          : entryCount(day) - 1,
+                                                               step);
+    m_entryIndex = next ? next->second : -1;
+    if (next) {
+        m_currentDate = rowData(next->first).date;
+        m_rows.reveal(next->first);
+    }
+    (next ? m_entryFocus : m_focus).focus(window);
+    cx.notify();
+    return next.has_value();
+}
+
+int AgendaView::entryCount(int day) const
+{
+    return int(rowData(day).entries.size());
+}
+
+// The entry at (day, index), else the next one by `step` — the next day's first, the day before's
+// last —; none past the ends.
+std::optional<std::pair<int, int>> AgendaView::entryAfter(int day, int index, int step) const
+{
+    const int count = m_model ? m_model->rowCount() : 0;
+    for (; day >= 0 && day < count; day += step) {
+        if (index >= 0 && index < entryCount(day))
+            return std::pair{day, index};
+        index = step > 0 ? 0 : day + step >= 0 ? entryCount(day + step) - 1 : -1;
+    }
+    return std::nullopt;
 }
 
 // The day the keys start from: the current one, else the selected one (−1: none).

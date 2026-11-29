@@ -1915,8 +1915,12 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    too narrow for the day panel beside it and a picked day opens its sheet over the agenda, closed
    by Escape). Measured: a scroll step through 120 days
    of four entries 0.2 ms of scene, 0.6 ms with the CPU renderer (median; docs/PERFORMANCE.md
-   "Atrament's views against M3"). **Not yet**: Tab through the entries (their own focus), touch's
-   long press for the menus.
+   "Atrament's views against M3"). Tab through the entries (2026-11-29): Tab / Shift+Tab go from
+   the current (else the selected) day's first (last) entry through the next days' (the days
+   before), one focus the current entry tracks (EntryRows' `focus`: a ring outside it, Enter opens
+   it as a click), past the ends the key is not the agenda's and the days' focus is back; ↑ / ↓ go
+   back to the days (tabThroughEntries). The tasks' and the agenda's roots one `keyedList`
+   (modelrows.h). **Not yet**: touch's long press for the menus, Tab in the day panel.
 4. **Calendar, the month** (2026-11-28; `src/app/views/atrament/monthview.h`,
    `qml/planning/CalendarMonthAtramentGrid.qml`, the same `viewsAtrament`; mouse UIs — touch UIs keep
    CalendarMonthGrid, whose swipe between months Atrament's grid has not yet). The 42 days of the

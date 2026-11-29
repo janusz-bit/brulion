@@ -186,25 +186,7 @@ at::AnyElement TasksView::render(at::Window &, at::Context<TasksView> &cx)
     m_parts.clear();
     if (!m_focus)
         m_focus = cx.newFocusHandle();
-    TasksView *self = this;
-    const at::EntityId id = cx.entityId();
-    return at::div()
-            .id(u"tasks")
-            .sizeFull()
-            .flexCol()
-            .bg(m_look.background)
-            .trackFocus(m_focus)
-            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
-                a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
-                    if (v.keyDown(e, c))
-                        w.stopPropagation();
-                });
-            })
-            .child(at::list(u"tasks", m_rows.heights(),
-                            [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement { return self->renderRow(row); })
-                           .trackScroll(m_rows.list())
-                           .ariaLabel(u"Tasks")
-                           .flex1());
+    return keyedList(this, cx.entityId(), m_focus, m_rows, u"tasks", u"Tasks").bg(m_look.background);
 }
 
 at::AnyElement TasksView::renderRow(std::size_t row)
@@ -528,7 +510,7 @@ void TasksView::revealRow(int row, at::Context<TasksView> &cx)
 }
 
 // ↑ / ↓ through the tasks, Space toggles the current one, Enter opens it.
-bool TasksView::keyDown(const at::KeyDownEvent &e, at::Context<TasksView> &cx)
+bool TasksView::keyDown(const at::KeyDownEvent &e, at::Window &, at::Context<TasksView> &cx)
 {
     const at::Keystroke &k = e.keystroke;
     if (k.modifiers.any())

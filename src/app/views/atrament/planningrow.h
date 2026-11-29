@@ -13,6 +13,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 
 namespace brulion::views::atr {
 
@@ -39,6 +40,9 @@ struct EntryRows {
     Act act;
     std::function<atrament::AnyElement(bool box, int index)> track;
     std::function<QString(const AgendaEntry &e)> subtitle;
+    // The focus of the entry `index` reached by Tab (none: not it; unset: no entry is): its ring,
+    // Enter opening it.
+    std::function<std::optional<atrament::FocusHandle>(int index)> focus;
 
     atrament::AnyElement row(int index, const AgendaEntry &e, bool past) const;
 

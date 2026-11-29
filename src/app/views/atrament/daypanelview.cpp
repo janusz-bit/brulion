@@ -204,10 +204,12 @@ at::AnyElement DayPanelView::overdue(const DayData &d)
     if (!m_overdueOpen)
         return std::move(column);
     DayPanelView *self = this;
-    const EntryRows rows{m_look, m_width,
+    const EntryRows rows{m_look,
+                         m_width,
                          [self](const QString &a, const QVariantMap &args) { self->act(a, args); },
                          [self](bool box, int k) { return self->tracker({box ? Part::OverdueBox : Part::Overdue, k}); },
-                         [self](const AgendaEntry &e) { return self->subtitle(e, true); }};
+                         [self](const AgendaEntry &e) { return self->subtitle(e, true); },
+                         {}}; // (no Tab through its entries yet)
     const int shown = std::min(int(d.overdue.size()), overdueLimit);
     for (int k = 0; k < shown; ++k)
         std::move(column).child(rows.row(k, d.overdue[std::size_t(k)], false));
@@ -252,10 +254,12 @@ at::AnyElement DayPanelView::plan(const DayData &d)
                                                                        ? panelWords("This day has a journal entry, but no dates or reminders.")
                                                                        : panelWords("Tasks and reminders you add here go into this day's journal."))))));
     DayPanelView *self = this;
-    const EntryRows rows{m_look, m_width,
+    const EntryRows rows{m_look,
+                         m_width,
                          [self](const QString &a, const QVariantMap &args) { self->act(a, args); },
                          [self](bool box, int k) { return self->tracker({box ? Part::Box : Part::Entry, k}); },
-                         [self](const AgendaEntry &e) { return self->subtitle(e, false); }};
+                         [self](const AgendaEntry &e) { return self->subtitle(e, false); },
+                         {}}; // (no Tab through its entries yet)
     for (std::size_t k = 0; k < d.entries.size(); ++k)
         std::move(column).child(rows.row(int(k), d.entries[k], false));
     return std::move(column);

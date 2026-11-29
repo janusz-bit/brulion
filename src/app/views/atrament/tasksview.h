@@ -137,6 +137,9 @@ public:
     RowData rowData(int row) const;
 
 private:
+    template<class V>
+    friend atrament::Div keyedList(V *, atrament::EntityId, const atrament::FocusHandle &, ModelRows &,
+                                   std::u16string_view, std::u16string_view);
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement headerRow(int row, const RowData &d);
     atrament::AnyElement taskRow(int row, const RowData &d);
@@ -151,7 +154,7 @@ private:
     // A right-click's menu at the window point `at`.
     void menuAt(const QString &action, QVariantMap args, atrament::Point at) const;
     atrament::AnyElement addDateChip(int row, const RowData &d);
-    bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<TasksView> &cx);
+    bool keyDown(const atrament::KeyDownEvent &e, atrament::Window &window, atrament::Context<TasksView> &cx);
 
     QPointer<planning::TaskListModel> m_model;
     atrament::EntityId m_id;

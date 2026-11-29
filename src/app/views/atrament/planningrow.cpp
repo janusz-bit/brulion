@@ -44,6 +44,10 @@ at::AnyElement EntryRows::row(int index, const AgendaEntry &e, bool past) const
                                onAct(u"open"_s, {{u"entry"_s, entry}});
                            })
                            .child(marker(index, e));
+    // (Reached by Tab: its ring outside it; Enter presses it, as a click.)
+    if (const std::optional<at::FocusHandle> handle = focus ? focus(index) : std::nullopt)
+        std::move(line).trackFocus(*handle).focused(
+                [c = look.focus](at::Style &s) { s.addShadow(at::BoxShadow{c, {}, 0, 2}); });
     if (e.hasTokenMenu())
         std::move(line).onMouseDown(at::MouseButton::Right,
                                     [onAct = act, e](const at::MouseDownEvent &m, at::Window &, at::App &) {

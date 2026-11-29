@@ -19,9 +19,10 @@
 //   "menu"       {entry, x, y}        a right-click on an entry with a token (its date's menu)
 //
 // (x, y: window px.) Keys while it has the focus: ↑ / ↓ move the current day (from the selected
-// one, shown by a focus ring), Enter picks it ("day"). For screen readers the list's items are its
-// days: a header a button named by its date (", today"), its entries list items named by their
-// time, title, kind and place.
+// one, shown by a focus ring), Enter picks it ("day"); Tab / Shift+Tab go through the entries (their
+// own focus and ring: Enter opens one), past the ends the key is not the agenda's. For screen readers the list's items
+// are its days: a header a button named by its date (", today"), its entries list items named by their time, title,
+// kind and place.
 #pragma once
 
 #include "lookmap.h"
@@ -38,6 +39,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace brulion::views::atr {
@@ -163,6 +165,9 @@ public:
     QString subtitle(const AgendaEntry &e) const;
 
 private:
+    template<class V>
+    friend atrament::Div keyedList(V *, atrament::EntityId, const atrament::FocusHandle &, ModelRows &,
+                                   std::u16string_view, std::u16string_view);
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement header(int row, const RowData &d);
     atrament::AnyElement dayDisc(const RowData &d);
@@ -170,7 +175,13 @@ private:
     atrament::AnyElement entryRow(int row, int index, const RowData &d, const AgendaEntry &e);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Day); }
     void act(const QString &action, const QVariantMap &args) const;
-    bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<AgendaView> &cx);
+    bool keyDown(const atrament::KeyDownEvent &e, atrament::Window &window, atrament::Context<AgendaView> &cx);
+    // Tab / Shift+Tab: the next / previous entry (the next day's first, the day before's last), its
+    // day current and shown; false past the ends.
+    bool tabEntry(int step, atrament::Window &window, atrament::Context<AgendaView> &cx);
+    std::optional<std::pair<int, int>> entryAfter(int day, int index, int step) const;
+    int entryCount(int day) const;
+    void makeFocus(atrament::Context<AgendaView> &cx);
     int keysDay() const;
     bool moveCurrent(int step, atrament::Context<AgendaView> &cx);
     bool pickCurrent() const;
@@ -181,6 +192,8 @@ private:
     ModelRows m_rows;
     atrament::FocusHandle m_focus;
     QString m_currentDate;  // the keys' current day ("" none)
+    int m_entryIndex = -1;  // the entry of the current day Tab reached (−1: none, the days')
+    atrament::FocusHandle m_entryFocus; // that entry's
     int m_ringRow = -1;     // the current day's row as the view rendered, when it had the focus (its ring)
     float m_width = 0;      // the days' width as it rendered (a narrow one shows no chips)
     PartRecorder<Part> m_parts;

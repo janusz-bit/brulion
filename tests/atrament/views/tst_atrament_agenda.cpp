@@ -152,6 +152,7 @@ private Q_SLOTS:
     void headerAndJournalClicks();
     void entryClicksAndMenus();
     void keysMoveAndPick();
+    void tabThroughEntries();
     void kindLabels_data();
     void kindLabels();
     void subtitles();
@@ -300,6 +301,74 @@ void TestAtramentAgenda::keysMoveAndPick()
     h.tw.settle();
     QVERIFY(!h.tw.simulateKeystrokes(u"down"));
     QCOMPARE(h.agenda().currentRow(), -1);
+}
+
+// Tab goes through the entries — the current day's (the selected one's) from its first, then the
+// next days' —, Shift+Tab back; the focused entry is a screen reader's and Enter opens it; past the
+// last (the first) Tab is not the agenda's; ↑ / ↓ go back to the days.
+void TestAtramentAgenda::tabThroughEntries()
+{
+    Harness h;
+    // (Two entries the day before: Shift+Tab comes to its last.)
+    QVariantList yesterday = h.model.item(0)->data(CalendarModel::ItemsRole).toList();
+    yesterday.append(entry(u"Zapłacić rachunek"_s, {{u"kind"_s, u"due"_s},
+                                                    {u"variant"_s, u"due"_s},
+                                                    {u"isTask"_s, true},
+                                                    {u"status"_s, u"todo"_s},
+                                                    {u"spec"_s, u"2026-10-13"_s}}));
+    h.model.item(0)->setData(yesterday, CalendarModel::ItemsRole);
+    h.tw.settle();
+    h.focus();
+    const auto focusedEntry = [&h]() -> QString {
+        for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+            if (n->role == at::Role::ListItem && n->states.focused)
+                return str(n->name);
+        return {};
+    };
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY2(focusedEntry().contains(u"Zadzwonić"_s), qPrintable(focusedEntry()));
+    // (Its ring: the focus colour's 2 px outside it, not blurred.)
+    const at::Rect first = h.part(1, P::Entry, 0);
+    bool ring = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *sh = std::get_if<at::Shadow>(&p); sh && sh->color == h.agenda().look().focus)
+            ring = ring || (sh->blurRadius == 0 && std::abs(sh->bounds.width() - first.width() - 4) < 0.5f);
+    QVERIFY(ring);
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(focusedEntry().contains(u"Kupić fugę"_s));
+    QVERIFY(h.tw.simulateKeystrokes(u"enter"));
+    QCOMPARE(h.actions.last(), u"open entry=Kupić fugę"_s);
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(focusedEntry().contains(u"Spotkanie"_s));
+    // (The days after have none: past the last, the days' focus again.)
+    QVERIFY(!h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(h.agenda().focusHandle().isFocused(h.window()));
+    // Back from outside: the day's last entry, then through the day before.
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY(focusedEntry().contains(u"Spotkanie"_s));
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY(focusedEntry().contains(u"Kupić fugę"_s));
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY2(focusedEntry().contains(u"Zapłacić rachunek"_s), qPrintable(focusedEntry()));
+    QCOMPARE(h.agenda().currentRow(), 0);
+    // (Forward again: the next day's first.)
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(focusedEntry().contains(u"Zadzwonić"_s));
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY(focusedEntry().contains(u"Zapłacić rachunek"_s));
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    QVERIFY(focusedEntry().contains(u"Wymienić żarówkę"_s));
+    QVERIFY(!h.tw.simulateKeystrokes(u"shift-tab"));
+    // ↓ goes back to the days: no entry focused, Enter picks the day; Tab starts at the day's first.
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(h.tw.simulateKeystrokes(u"down"));
+    QCOMPARE(focusedEntry(), QString());
+    QCOMPARE(h.agenda().currentRow(), 1);
+    QVERIFY(h.tw.simulateKeystrokes(u"enter"));
+    QCOMPARE(h.actions.last(), u"day date=2026-10-14"_s);
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(focusedEntry().contains(u"Zadzwonić"_s));
 }
 
 void TestAtramentAgenda::kindLabels_data()

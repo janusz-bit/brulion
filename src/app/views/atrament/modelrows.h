@@ -14,6 +14,7 @@
 #include <QPointer>
 
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace brulion::views::atr {
@@ -83,5 +84,32 @@ private:
     std::function<void(bool)> m_changed;
     std::vector<QMetaObject::Connection> m_connections;
 };
+
+// A view's root over its rows' list (the tasks', the agenda's): its focus and keys — V::keyDown(e,
+// window, cx), a key it handles goes no further —, the list of `rows` by their heights and scroll,
+// each row V::renderRow's, the list named `label` for screen readers. (V befriends the function.)
+template<class V>
+atrament::Div keyedList(V *view, atrament::EntityId id, const atrament::FocusHandle &focus, ModelRows &rows,
+                        std::u16string_view name, std::u16string_view label)
+{
+    return atrament::div()
+            .id(name)
+            .sizeFull()
+            .flexCol()
+            .trackFocus(focus)
+            .onKeyDown([id](const atrament::KeyDownEvent &e, atrament::Window &w, atrament::App &a) {
+                a.updateEntity<V>(id, [&](V &v, atrament::Context<V> &c) {
+                    if (v.keyDown(e, w, c))
+                        w.stopPropagation();
+                });
+            })
+            .child(atrament::list(name, rows.heights(),
+                                  [view](std::size_t row, atrament::Window &, atrament::App &) -> atrament::AnyElement {
+                                      return view->renderRow(row);
+                                  })
+                           .trackScroll(rows.list())
+                           .ariaLabel(label)
+                           .flex1());
+}
 
 } // namespace brulion::views::atr
