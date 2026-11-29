@@ -33,11 +33,19 @@ void WorkspaceGit::attach(Vault *vault)
     git()->repository(m_folder, [self, generation](const gitcli::RepoInfo &info) {
         if (!self || generation != self->m_generation)
             return;
-        self->m_checked = true;
-        self->m_available = info.isRepo && !info.bare;
-        Q_EMIT self->changed();
-        if (self->m_available)
-            self->refresh();
+        if (!info.isRepo || info.bare) {
+            self->m_checked = true;
+            Q_EMIT self->changed();
+            return;
+        }
+        // (Available once its state is known: never a repository without a branch.)
+        self->readStatus([self] {
+            if (!self)
+                return;
+            self->m_checked = true;
+            self->m_available = true;
+            Q_EMIT self->changed();
+        });
     });
 }
 

@@ -132,9 +132,19 @@ private Q_SLOTS:
         const QString remote = server();
         const QString mine = cloneOf(remote, u"laptop"_s);
         const QString theirs = cloneOf(remote, u"komputer Ani"_s);
-        auto ws = open(mine);
+        auto ws = std::make_unique<Workspace>();
+        ws->setUiLanguage(u"en"_s);
         WorkspaceGit *g = ws->git();
+        // Never shown as a repository before its state is known (the card would have no branch).
+        bool shownEmpty = false;
+        connect(g, &WorkspaceGit::changed, this, [g, &shownEmpty] {
+            if (g->available() && g->branch().isEmpty())
+                shownEmpty = true;
+        });
+        QVERIFY(ws->open(mine, mine + u"-state"_s));
+        ws->finishIndexing();
         QTRY_VERIFY(g->available());
+        QVERIFY(!shownEmpty);
         QCOMPARE(g->branch(), u"main"_s);
         QCOMPARE(g->changeCount(), 0);
 
