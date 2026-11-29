@@ -32,7 +32,11 @@ constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
                                                 {"successBg", &SettingsLook::successBg},
                                                 {"successFg", &SettingsLook::successFg},
                                                 {"warningBg", &SettingsLook::warningBg},
-                                                {"warningFg", &SettingsLook::warningFg}};
+                                                {"warningFg", &SettingsLook::warningFg},
+                                                {"primary", &SettingsLook::primary},
+                                                {"primaryHover", &SettingsLook::primaryHover},
+                                                {"primaryPressed", &SettingsLook::primaryPressed},
+                                                {"onPrimary", &SettingsLook::onPrimary}};
 constexpr SizeField<SettingsLook> kSizes[] = {
         {"textSize", &SettingsLook::textSize},         {"smallSize", &SettingsLook::smallSize},
         {"headingSize", &SettingsLook::headingSize},   {"radius", &SettingsLook::radius},
@@ -85,10 +89,16 @@ SettingControl choiceFrom(const QVariantMap &row)
     return choice;
 }
 
+// A button's words, icon and variant (a row's, an extra's).
+SettingButton buttonOf(const QVariantMap &map)
+{
+    return {map.value(u"text"_s).toString(), map.value(u"icon"_s).toString(),
+            buttonVariantNamed(map.value(u"variant"_s).toString())};
+}
+
 SettingControl buttonFrom(const QVariantMap &row)
 {
-    return SettingButton{row.value(u"text"_s).toString(), row.value(u"icon"_s).toString(),
-                         row.value(u"ghost"_s).toBool()};
+    return buttonOf(row);
 }
 
 SettingSwatch swatchFrom(const QVariantMap &option)
@@ -182,17 +192,46 @@ void ring(at::Style &s, at::Color colour)
     s.addShadow(at::BoxShadow{colour, {}, 0, 2});
 }
 
+// A button variant's colours: its fill (a ghost's none), its frame, hover, press and words.
+struct ButtonTone {
+    std::optional<at::Color> fill;
+    bool frame = false;
+    at::Color hover, pressed, words;
+};
+
+// A row's button fills what its words leave (below them: the row's width) — not a ghost, and not
+// one alone (a title-less row: "Connect again" with its extras after it).
+bool buttonFills(const SettingRow &r, const SettingButton &b)
+{
+    return b.variant != ButtonVariant::Ghost && !r.title.isEmpty();
+}
+
+ButtonTone buttonTone(const SettingsLook &look, ButtonVariant variant)
+{
+    switch (variant) {
+    case ButtonVariant::Primary: return {look.primary, false, look.primaryHover, look.primaryPressed, look.onPrimary};
+    case ButtonVariant::Ghost: return {std::nullopt, false, look.hover, look.pressed, look.text};
+    case ButtonVariant::Secondary: break;
+    }
+    return {look.card, true, look.hover, look.pressed, look.text};
+}
+
 } // namespace
 
 // A button after a row's control: its words by their keys.
 constexpr std::pair<const char *, QString SettingExtra::*> kExtraWords[] = {{"key", &SettingExtra::key},
-                                                                            {"icon", &SettingExtra::icon},
-                                                                            {"label", &SettingExtra::label},
-                                                                            {"text", &SettingExtra::text}};
+                                                                            {"label", &SettingExtra::label}};
 
 SettingExtra SettingExtra::fromMap(const QVariantMap &extra)
 {
-    return withWordsFrom(SettingExtra{}, extra, kExtraWords);
+    return withWordsFrom(SettingExtra{QString(), QString(), buttonOf(extra)}, extra, kExtraWords);
+}
+
+ButtonVariant buttonVariantNamed(const QString &word)
+{
+    if (word == u"ghost")
+        return ButtonVariant::Ghost;
+    return word == u"primary" ? ButtonVariant::Primary : ButtonVariant::Secondary;
 }
 
 SettingItem SettingItem::fromMap(const QVariantMap &item)
@@ -314,9 +353,11 @@ void SettingsView::act(const QString &action, const QVariantMap &args) const
         onAction(action, args);
 }
 
-// BButton's small button: its frame (a ghost's none), its icon and words, hover and press.
-at::Div SettingsView::buttonLook(const QString &text, const QString &icon, bool ghost) const
+// BButton's small button in its variant's tone: its fill and frame, its icon and words, hover and
+// press.
+at::Div SettingsView::buttonLook(const QString &text, const QString &icon, ButtonVariant variant) const
 {
+    const ButtonTone tone = buttonTone(m_look, variant);
     return at::div()
             .flexRow()
             .itemsCenter()
@@ -325,18 +366,17 @@ at::Div SettingsView::buttonLook(const QString &text, const QString &icon, bool 
             .px(10)
             .h(m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight)
             .rounded(m_look.radius)
-            .when(!ghost,
-                  [this](at::Div &&d) {
-                      return std::move(d).flexGrow(1).bg(m_look.card).border(1).borderColor(m_look.buttonBorder);
-                  })
-            .hover([c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); })
-            .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
+            .when(tone.fill.has_value(), [&tone](at::Div &&d) { return std::move(d).bg(*tone.fill); })
+            .when(tone.frame, [this](at::Div &&d) { return std::move(d).border(1).borderColor(m_look.buttonBorder); })
+            .hover([c = tone.hover](at::Style &s) { s.background = at::Background::solid(c); })
+            .active([c = tone.pressed](at::Style &s) { s.background = at::Background::solid(c); })
+            .textColor(tone.words)
             .textSize(m_look.smallSize)
             .fontMedium()
             .cursorPointer()
             .when(!icon.isEmpty(),
-                  [&icon, this](at::Div &&d) {
-                      return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, m_look.text));
+                  [&icon, &tone, this](at::Div &&d) {
+                      return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, tone.words));
                   })
             .child(at::text(u16View(text)));
 }
@@ -345,7 +385,7 @@ at::Div SettingsView::button(int row, const SettingButton &b)
 {
     const SettingsView *self = this;
     const QString key = m_look.rows[std::size_t(row)].key;
-    return buttonLook(b.text, b.icon, b.ghost)
+    return buttonLook(b.text, b.icon, b.variant)
             .trackFocus(m_focus[std::size_t(row)])
             .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
             .role(at::Role::Button)
@@ -469,7 +509,7 @@ at::AnyElement SettingsView::slots(int row, const SettingSlots &s)
                 continue;
             }
             const SettingItem &item = s.items[std::size_t(i)];
-            std::move(line).child(buttonLook(item.text, item.icon, false)
+            std::move(line).child(buttonLook(item.text, item.icon, ButtonVariant::Secondary)
                                           .flex1()
                                           .minW(0)
                                           .role(at::Role::Button)
@@ -574,7 +614,8 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
     } else if (const auto *badgeRow = std::get_if<SettingBadge>(&r.control)) {
         std::move(d).itemsCenter().child(badge(*badgeRow));
     } else if (const auto *b = std::get_if<SettingButton>(&r.control)) {
-        std::move(d).flexGrow(b->ghost ? 0 : 1).child(button(row, *b));
+        const float grow = buttonFills(r, *b) ? 1 : 0;
+        std::move(d).flexGrow(grow).child(button(row, *b).flexGrow(grow));
     } else if (const auto *s = std::get_if<SettingSwatches>(&r.control)) {
         // (Compact: below the text always, as a wrapping group in ShellSettingRow.)
         std::move(d)
@@ -604,7 +645,7 @@ at::AnyElement SettingsView::extraButton(const SettingExtra &e)
     const QString key = e.key;
     const float side = m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight;
     at::Div button =
-            e.text.isEmpty()
+            e.button.text.isEmpty()
                     ? at::div()
                               .size(side)
                               .flexRow()
@@ -615,8 +656,10 @@ at::AnyElement SettingsView::extraButton(const SettingExtra &e)
                               .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
                               .cursorPointer()
                               .ariaLabel(u16View(e.label))
-                              .child(editor::atr::iconElement(e.icon, m_look.iconSize, m_look.text))
-                    : buttonLook(e.text, e.icon, false).flexGrow(0).ariaLabel(u16View(e.text));
+                              .child(editor::atr::iconElement(e.button.icon, m_look.iconSize, m_look.text))
+                    : buttonLook(e.button.text, e.button.icon, e.button.variant)
+                              .flexGrow(0)
+                              .ariaLabel(u16View(e.button.text));
     return std::move(button)
             .flexShrink0()
             .role(at::Role::Button)
@@ -775,14 +818,18 @@ at::AnyElement SettingsView::switchRow(int row, const SettingSwitch &sw, at::Con
 {
     const SettingRow &r = m_look.rows[std::size_t(row)];
     const QString key = r.key;
-    return at::switchControl(at::ElementId(u"switch", std::uint64_t(row)), sw.on, u16View(r.title),
-                             u16View(r.description),
-                             cx.listener([key](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
-                                 v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
-                             }),
-                             m_look.controls,
-                             sw.icon.isEmpty() ? at::AnyElement()
-                                               : editor::atr::iconElement(sw.icon, m_look.iconSize, m_look.muted))
+    const bool disabled = r.disabled;
+    return at::switchControl(
+                   at::ElementId(u"switch", std::uint64_t(row)), sw.on, u16View(r.title), u16View(r.description),
+                   cx.listener([key, disabled](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
+                       if (!disabled)
+                           v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
+                   }),
+                   m_look.controls,
+                   sw.icon.isEmpty() ? at::AnyElement()
+                                     : editor::atr::iconElement(sw.icon, m_look.iconSize, m_look.muted))
+            .disabled(disabled)
+            .opacity(disabled ? 0.5f : 1.0f)
             .relative()
             .rounded(m_look.radius)
             .trackFocus(m_focus[std::size_t(row)])

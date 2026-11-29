@@ -54,10 +54,14 @@ struct SettingSwatches {
     std::vector<SettingSwatch> options;
     int selected = -1;
 };
+// BButton's variants: framed on the card (the default, also for a word none has), without a frame,
+// on the accent.
+enum class ButtonVariant { Secondary, Ghost, Primary };
+ButtonVariant buttonVariantNamed(const QString &word); // "secondary", "ghost", "primary"
 struct SettingButton {
     QString text;
-    QString icon;       // a page icon's name ("": none)
-    bool ghost = false; // a text button without a frame
+    QString icon; // a page icon's name ("": none)
+    ButtonVariant variant = ButtonVariant::Secondary;
 };
 // The Layout group's rows: what each holds stands below its words.
 // Check boxes (the sidebar's entries): each its value, words and state.
@@ -102,14 +106,13 @@ using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
 int swatchesPerLine(int count, float swatchWidth, float room);
 
-// A button after a row's control: icon-only (`text` "": "Choose another font" beside the font's
-// choice) or BButton's small framed one with words ("Choose ringtone…").
+// A button after a row's control: icon-only (its button's `text` "": "Choose another font" beside
+// the font's choice) or BButton's small one with words in its variant ("Choose ringtone…").
 struct SettingExtra {
-    QString key; // what its click asks for
-    QString icon;
+    QString key;   // what its click asks for
     QString label; // an icon-only one's name for screen readers
-    QString text;
-    static SettingExtra fromMap(const QVariantMap &extra); // {key, icon, label, text}
+    SettingButton button;
+    static SettingExtra fromMap(const QVariantMap &extra); // {key, label, text, icon, variant}
 };
 
 struct SettingRow {
@@ -118,9 +121,9 @@ struct SettingRow {
     QString description;
     SettingControl control;
     std::vector<SettingExtra> extras; // after its control
-    bool disabled = false;            // drawn faded, asking nothing (a choice)
+    bool disabled = false;            // drawn faded, asking nothing (a choice, a switch)
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
-    // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, ghost} (without
+    // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, variant} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
@@ -145,6 +148,10 @@ struct SettingsLook {
     atrament::Color successFg = atrament::rgb(0x1a7f37);
     atrament::Color warningBg = atrament::rgba(0x9a670026); // Theme.warningBg / warningText
     atrament::Color warningFg = atrament::rgb(0x9a6700);
+    atrament::Color primary = atrament::rgb(0x3b5bdb); // a primary button's: Theme.buttonPrimary, its hover, its press
+    atrament::Color primaryHover = atrament::rgb(0x3451c6);
+    atrament::Color primaryPressed = atrament::rgb(0x2c46ad);
+    atrament::Color onPrimary = atrament::rgb(0xffffff);    // Theme.buttonPrimaryFg
     float textSize = 14;                                    // Theme.textBase
     float smallSize = 12;                                   // Theme.textSm
     float headingSize = 20;                                 // Theme.textXl
@@ -199,7 +206,7 @@ private:
     atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
     atrament::Div button(int row, const SettingButton &b);
-    atrament::Div buttonLook(const QString &text, const QString &icon, bool ghost) const;
+    atrament::Div buttonLook(const QString &text, const QString &icon, ButtonVariant variant) const;
     atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
     atrament::AnyElement order(int row, const SettingOrder &o);
     atrament::AnyElement orderItem(int row, int index, const SettingItem &item, int count);

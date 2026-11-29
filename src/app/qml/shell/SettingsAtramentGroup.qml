@@ -7,7 +7,7 @@ import Brulion
 // (AppSettings.viewsAtrament, Settings → Editor, or `--atrament-views`; docs/ATRAMENT.md "The
 // views in Atrament (M3)", step 9; views/atrament/settingsview.h) in a SettingsGroup's place: the
 // heading, a note and the card of `rows` ({key, kind, title, description} and the kind's own:
-// "switch" {on}, "choice" {options: [{value, text}], value}, "button" {text, icon, ghost}; another
+// "switch" {on}, "choice" {options: [{value, text}], value}, "button" {text, icon, variant}; another
 // kind titles the rows after it). As tall as its rows (the view tells its height). What a control
 // asks (viewAction — settingsview.h) goes to SettingsView: what may open something at a place in
 // this group (choose, click, slot, reveal) to its groupAction() with the group, the rest (toggle,
@@ -34,6 +34,17 @@ AtramentView {
         hover: Theme.bgHover,
         pressed: Theme.bgPressed,
         buttonBorder: Theme.borderStrong,
+        // (A primary button's: BButton's; a field's error; BBadge's tones.)
+        primary: Theme.buttonPrimary,
+        primaryHover: Theme.buttonPrimaryHover,
+        primaryPressed: Theme.buttonPrimaryPressed,
+        onPrimary: Theme.buttonPrimaryFg,
+        field: Theme.bgElevated,
+        danger: Theme.dangerText,
+        successBg: Theme.successBg,
+        successFg: Theme.successText,
+        warningBg: Theme.warningBg,
+        warningFg: Theme.warningText,
         trackOff: Theme.borderControl,
         trackOn: Theme.link,
         knob: Theme.switchThumb,

@@ -2206,6 +2206,30 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    two ReminderSoundSettings not shown (`selectModeAt`, `chooseSoundAt`: their menu of sounds opens
    at the pointer, the sample plays); self-test `tst_views_qml_atrament_reminder_settings` (the
    switch by its row, the snooze's 10 min, the sound's first mode).
+   **Next, the Application section** (design, 2026-11-29): its four groups — Performance,
+   Application, Browser extension (Web Clipper), For developers — each a SettingsAtramentGroup, the
+   last two only where they are (`WebClipperSetup.available`, `remoteControl.available`). They need:
+   * a button's **`variant`** — BButton's `"secondary"` (framed, the default), `"ghost"`,
+     `"primary"` (the accent's fill, `primary` / `onPrimary` of the look, its hover and press) — in
+     place of the `ghost` flag, for a row's button and an extra with words alike (one enum: a ghost
+     primary cannot be written);
+   * a **disabled switch** (the tray's switch without a tray, "Start when you sign in" in a separate
+     profile): faded, asking nothing, as a disabled choice;
+   * the Web Clipper's browsers as rows (their badge "Connected" / "Broken", none: words only) and
+     its buttons as a title-less button row with extras ("Connect browsers" primary until one is
+     connected, "Disconnect" and "How to install the extension" ghost). The clipper's message and
+     the remote control's status stay QML under the card, as the Notebook group's warnings.
+   **Built** (2026-11-29): the variants (`buttonTone`: fill, frame, hover, press, words; a button
+   alone or a ghost keeps its width, a framed one beside words fills what they leave), the
+   disabled switch, the look's primary, error and badge colours from Theme; SettingsView's
+   appAtramentSection with its four groups (the browsers' rows made backwards, recursively: a
+   list held across a call does not compile), switches that are no AppSettings property set where
+   they live (`toggleSetting`). Each group of every section is now hosted by one
+   SettingsAtramentSlot (the group loaded by its file while `active`, its heading, note and rows,
+   its dev self-test). `tst_atrament_settings` (buttonVariants, extraVariants,
+   disabledSwitchAsksNothing, a framed button alone keeping its width; 47 functions), self-test
+   `tst_views_qml_atrament_app_settings` (Detailed log by its row, the tray's switch asking nothing
+   without a tray, the event log's Open showing the log).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

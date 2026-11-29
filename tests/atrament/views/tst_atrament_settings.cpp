@@ -201,6 +201,9 @@ private Q_SLOTS:
     void badgeRow();
     void switchWithAnIcon();
     void disabledChoiceAsksNothing();
+    void buttonVariants();
+    void extraVariants();
+    void disabledSwitchAsksNothing();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -224,7 +227,7 @@ void TestAtramentSettings::rowsParsed()
     QVERIFY(button);
     QCOMPARE(button->text, u"Uruchom wprowadzenie ponownie"_s);
     QCOMPARE(button->icon, u"sparkles"_s);
-    QVERIFY(!button->ghost);
+    QCOMPARE(button->variant, ButtonVariant::Secondary);
 }
 
 // A value no option has: none selected (BSegmented's currentValue matching nothing). Numbers match
@@ -510,7 +513,7 @@ void TestAtramentSettings::ghostButtonKeepsItsWidth()
     QVariantMap look = generalLook();
     QVariantList rows = generalRows();
     QVariantMap intro = rows[2].toMap();
-    intro[u"ghost"_s] = true;
+    intro[u"variant"_s] = u"ghost"_s;
     rows[2] = intro;
     look[u"rows"_s] = rows;
     Harness h(look, {300, 600});
@@ -656,7 +659,7 @@ void TestAtramentSettings::buttonRowWithoutTitle()
                             {u"kind"_s, u"button"_s},
                             {u"text"_s, u"Przywróć domyślny wygląd…"_s},
                             {u"icon"_s, u"rotate-ccw"_s},
-                            {u"ghost"_s, true}});
+                            {u"variant"_s, u"ghost"_s}});
     Harness h({{u"rows"_s, rows}});
     const at::Rect row = h.part(3, SettingsView::Part::Row);
     const at::Rect button = h.node(at::Role::Button, u"Przywróć")->bounds;
@@ -664,6 +667,15 @@ void TestAtramentSettings::buttonRowWithoutTitle()
     QVERIFY(!h.view.read(h.app).partBounds(3, SettingsView::Part::Text));
     h.tw.simulateClick(button.center());
     QCOMPARE(h.actions.last(), u"click key=reset"_s);
+    // A framed one alone keeps its width too (the Web Clipper's "Connect again", its extras after
+    // it).
+    QVariantMap framed = rows.last().toMap();
+    framed.remove(u"variant"_s);
+    rows.last() = framed;
+    Harness f({{u"rows"_s, rows}});
+    const at::Rect framedButton = f.node(at::Role::Button, u"Przywróć")->bounds;
+    QVERIFY2(framedButton.width() < f.part(3, SettingsView::Part::Row).width() / 2,
+             qPrintable(QString::number(framedButton.width())));
 }
 
 // The first swatch can be the selected one, a value none has selects none; the check only on the
@@ -1084,3 +1096,110 @@ void TestAtramentSettings::disabledChoiceAsksNothing()
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)
 #include "tst_atrament_settings.moc"
+
+// A button's variant (BButton's): "secondary" framed on the card (also any other word), "ghost"
+// without a frame, "primary" on the accent with its own words' colour.
+void TestAtramentSettings::buttonVariants()
+{
+    const auto variantOf = [](const QVariant &word) {
+        QVariantMap row{{u"kind"_s, u"button"_s}, {u"text"_s, u"Połącz"_s}};
+        if (word.isValid())
+            row[u"variant"_s] = word;
+        return std::get<SettingButton>(SettingRow::fromMap(row).control).variant;
+    };
+    QCOMPARE(variantOf({}), ButtonVariant::Secondary);
+    QCOMPARE(variantOf(u"ghost"_s), ButtonVariant::Ghost);
+    QCOMPARE(variantOf(u"primary"_s), ButtonVariant::Primary);
+    QCOMPARE(variantOf(u"róż"_s), ButtonVariant::Secondary);
+    const QVariantMap row{{u"key"_s, u"connect"_s},
+                          {u"kind"_s, u"button"_s},
+                          {u"title"_s, u"Przeglądarki"_s},
+                          {u"text"_s, u"Połącz przeglądarki"_s},
+                          {u"variant"_s, u"primary"_s}};
+    Harness h({{u"rows"_s, QVariantList{row}},
+               {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
+               {u"primary"_s, QColor(0x20, 0x40, 0xc0)},
+               {u"onPrimary"_s, QColor(0xff, 0xff, 0xfe)}},
+              {640, 300});
+    const at::AccessibilityNode *button = h.node(at::Role::Button, u"Połącz");
+    QVERIFY2(button, qPrintable(h.dump()));
+    QVERIFY(h.quadsIn(at::rgb(0x2040c0), button->bounds) > 0);
+    QCOMPARE(h.quadsIn(at::rgb(0xf0f0ff), button->bounds), 0);
+    // (Its words in onPrimary.)
+    int words = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && button->bounds.contains(g->bounds.center()))
+            words += g->color == at::rgb(0xfffffe) ? 1 : 0;
+    QVERIFY(words > 0);
+    h.tw.simulateClick(button->bounds.center());
+    QCOMPARE(h.actions.last(), u"click key=connect"_s);
+}
+
+// An extra with words takes a variant too: "Disconnect" ghost (no frame), "Connect" primary.
+void TestAtramentSettings::extraVariants()
+{
+    const QVariantMap row{{u"key"_s, u"clipper"_s},
+                          {u"kind"_s, u"button"_s},
+                          {u"text"_s, u"Połącz ponownie"_s},
+                          {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"disconnect"_s},
+                                                                 {u"text"_s, u"Rozłącz"_s},
+                                                                 {u"variant"_s, u"ghost"_s}},
+                                                     QVariantMap{{u"key"_s, u"primaryOne"_s},
+                                                                 {u"text"_s, u"Zainstaluj"_s},
+                                                                 {u"variant"_s, u"primary"_s}}}}};
+    const SettingRow parsed = SettingRow::fromMap(row);
+    QCOMPARE(parsed.extras.at(0).button.variant, ButtonVariant::Ghost);
+    QCOMPARE(parsed.extras.at(1).button.variant, ButtonVariant::Primary);
+    Harness h({{u"rows"_s, QVariantList{row}},
+               {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
+               {u"primary"_s, QColor(0x20, 0x40, 0xc0)},
+               {u"buttonBorder"_s, QColor(0x99, 0x22, 0x11)}},
+              {800, 300});
+    const at::AccessibilityNode *again = h.node(at::Role::Button, u"Połącz ponownie");
+    const at::AccessibilityNode *disconnect = h.node(at::Role::Button, u"Rozłącz");
+    const at::AccessibilityNode *install = h.node(at::Role::Button, u"Zainstaluj");
+    QVERIFY2(again && disconnect && install, qPrintable(h.dump()));
+    QVERIFY(h.quadsIn(at::rgb(0xf0f0ff), again->bounds) > 0);
+    QCOMPARE(h.quadsIn(at::rgb(0xf0f0ff), disconnect->bounds), 0);
+    QVERIFY(h.quadsIn(at::rgb(0x2040c0), install->bounds) > 0);
+    // (Only the secondary one framed: a 1-px line in buttonBorder around it.)
+    const auto frames = [&h](at::Rect button) {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->borderWidths.top >= 1
+                                                           && q->borderColor == at::rgb(0x992211)
+                                                           && button.contains(q->bounds.center()))
+                ++n;
+        return n;
+    };
+    QCOMPARE(frames(again->bounds), 1);
+    QCOMPARE(frames(disconnect->bounds), 0);
+    QCOMPARE(frames(install->bounds), 0);
+    h.tw.simulateClick(disconnect->bounds.center());
+    QCOMPARE(h.actions.last(), u"click key=disconnect"_s);
+}
+
+// A disabled switch (the tray's without a tray): drawn faded, its click asking nothing.
+void TestAtramentSettings::disabledSwitchAsksNothing()
+{
+    QVariantMap row{{u"key"_s, u"closeToTray"_s},
+                    {u"kind"_s, u"switch"_s},
+                    {u"title"_s, u"Działaj w zasobniku"_s},
+                    {u"description"_s, u"Nie znaleziono zasobnika."_s},
+                    {u"on"_s, false},
+                    {u"disabled"_s, true}};
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    const at::AccessibilityNode *sw = h.node(at::Role::Switch, u"Działaj");
+    QVERIFY2(sw, qPrintable(h.dump()));
+    QVERIFY(sw->states.disabled);
+    h.tw.simulateClick(sw->bounds.center());
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateKeystrokes(u"tab");
+    h.tw.simulateKeystrokes(u"space");
+    QVERIFY(h.actions.isEmpty());
+    // (Enabled again it asks.)
+    row[u"disabled"_s] = false;
+    Harness on({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    on.tw.simulateClick(on.node(at::Role::Switch, u"Działaj")->bounds.center());
+    QCOMPARE(on.actions.last(), u"toggle key=closeToTray on=true"_s);
+}

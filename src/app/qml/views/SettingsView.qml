@@ -107,7 +107,7 @@ Item {
         case "backups": return backupsSection
         case "privacy": return privacySection
         case "automation": return automationSection
-        case "app": return appSection
+        case "app": return root.settingsAtrament ? appAtramentSection : appSection
         default: return root.settingsAtrament ? generalAtramentSection : generalSection
         }
     }
@@ -145,7 +145,7 @@ Item {
         const text = "" + AppController.routeText(settingInfo.map, "value")
         const on = AppController.routeFlag(settingInfo.map, "on")
         if (action === "toggle" && key !== "sidebarItems")
-            QmlCall.set(AppSettings, key, on)
+            root.toggleSetting(key, on)
         else if (action === "toggle")
             root.showSidebarItem(text, on)
         else if (action === "edit")
@@ -167,6 +167,20 @@ Item {
             flick.contentY = Math.max(0, from)
         else if (to > flick.contentY + flick.height)
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, to - flick.height))
+    }
+    /// A switch of a group drawn by Atrament: AppSettings' property of its key, or where the
+    /// Application section's others live.
+    function toggleSetting(key: string, on: bool): void {
+        if (key === "startAtLogin")
+            AppController.startAtLogin = on
+        else if (key === "detailedLog")
+            Logs.detailed = on
+        else if (key === "checkUpdates")
+            AppController.updates.enabled = on
+        else if (key === "remoteControl")
+            AppSettings.setValue("devtools/remoteControl", on)
+        else
+            QmlCall.set(AppSettings, key, on)
     }
     /// The Layout group's check boxes and ↑ / ↓ (their own functions: an AppSettings call after
     /// another call in one function does not compile).
@@ -367,6 +381,8 @@ Item {
     }
     /// A button of a group drawn by Atrament ("resetLook" is its section's: the confirmation there).
     function clickSetting(key: string): void {
+        if (root.clickAppSetting(key))
+            return
         if (key === "intro")
             AppController.restartIntro()
         else if (key === "uiFont")
@@ -389,6 +405,26 @@ Item {
             Workspace.saveAdoptedConfig()
         else if (key === "reminderTimeClock")
             root.reminderTimeRequested()
+    }
+    /// A button of the Application section drawn by Atrament (false: not one of its).
+    function clickAppSetting(key: string): bool {
+        if (key === "openLog")
+            AppController.navigate({ view: "logs" })
+        else if (key === "about")
+            AppController.requestUiAction("about")
+        else if (key === "licence")
+            Workspace.openUrl("https://www.gnu.org/licenses/agpl-3.0.html")
+        else if (key === "sourceCode")
+            Workspace.openUrl("https://github.com/janusz-bit/brulion")
+        else if (key === "connectBrowsers")
+            WebClipperSetup.connectBrowsers()
+        else if (key === "disconnectBrowsers")
+            WebClipperSetup.disconnectBrowsers()
+        else if (key === "clipperHelp")
+            Workspace.openUrl("https://github.com/janusz-bit/brulion/blob/main/docs/CLIPPER.md")
+        else
+            return false
+        return true
     }
     /// What a group drawn by Atrament asks about a place in it: `reveal` {top, bottom} (the page
     /// scrolled to that row), `slot` {index, x, y} (the bottom navigation's slot: its menu of views
@@ -446,6 +482,124 @@ Item {
     /// Appearance's rows as SettingsAtramentGroup takes them: what appearanceSection's first group
     /// shows, its rows shown only sometimes left out on the same conditions.
     readonly property list<var> noSettingRows: []
+    // The Application section drawn by Atrament (settingsAtrament): its four groups' rows, what
+    // appSection's rows show (the extras lists of their own: an array literal does not compile
+    // inside an object literal).
+    readonly property list<var> trayClickOptions: [{ value: "window", text: qsTr("Window"), icon: "monitor" },
+                                                   { value: "calendar", text: qsTr("Calendar"), icon: "calendar" }]
+    readonly property list<var> openLogButton: [{ key: "openLog", text: qsTr("Open"), icon: "scroll-text" }]
+    readonly property list<var> clipperHelpButton: [{ key: "clipperHelp", text: qsTr("How to install the extension"), icon: "external-link", variant: "ghost" }]
+    readonly property list<var> clipperConnectedButtons: [
+        { key: "disconnectBrowsers", text: qsTr("Disconnect"), variant: "ghost" },
+        { key: "clipperHelp", text: qsTr("How to install the extension"), icon: "external-link", variant: "ghost" }
+    ]
+    function performanceRows(): list<var> {
+        return [{ key: "saveMemory", kind: "switch", title: qsTr("Save memory"),
+                  description: AppSettings.saveMemory
+                               ? qsTr("Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.")
+                               : qsTr("Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory."),
+                  icon: "gauge", on: AppSettings.saveMemory }]
+    }
+    /// "Start when you sign in"'s description: a separate profile, with a tray, without one.
+    function startAtLoginNote(availability: string, tray: bool): string {
+        if (availability === "profile")
+            return qsTr("Not in a separate profile (BRULION_PROFILE): Windows starts the default one.")
+        return tray ? qsTr("Brulion starts hidden in the tray, so reminders ring from the moment you sign in.")
+                    : qsTr("Brulion starts after you sign in.")
+    }
+    function applicationRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const tray = AppController.trayAvailable
+        const autostart = "" + AppController.autostartAvailability
+        const loginNote = root.startAtLoginNote(autostart, tray)
+        const problems = 0 + Logs.problemCount
+        const version = qsTr("Brulion %1 · %2").arg(AppController.version).arg(AppController.platform)
+        let rows = root.noSettingRows
+        if (AppController.isDesktop) {
+            rows = Js.appended(rows, { key: "closeToTray", kind: "switch", title: qsTr("Keep running in the system tray"),
+                                       description: tray ? qsTr("Closing the window keeps Brulion in the tray, so reminders still ring.")
+                                                         : qsTr("No system tray was found on this desktop."),
+                                       icon: "monitor", on: AppSettings.closeToTray, disabled: !tray })
+            rows = Js.appended(rows, { key: "trayClick", kind: "choice", title: qsTr("Click on the tray icon"),
+                                       description: qsTr("A double click always shows the window. The calendar shows the month with its tasks and reminders; it is also in the icon's menu."),
+                                       options: root.trayClickOptions, value: AppSettings.trayClick, disabled: !tray })
+        }
+        // Windows: the Run key (src/platform/autostart.h); with a separate BRULION_PROFILE shown,
+        // but disabled.
+        if (autostart !== "unsupported")
+            rows = Js.appended(rows, { key: "startAtLogin", kind: "switch", title: qsTr("Start when you sign in"), description: loginNote,
+                                       icon: "power", on: AppController.startAtLogin, disabled: autostart !== "available" })
+        // (Its problems' count as BBadge's warning before "Open".)
+        if (problems > 0)
+            rows = Js.appended(rows, { key: "eventLog", kind: "badge", title: qsTr("Event log"),
+                                       description: qsTr("What the app and the sync did, step by step. It stays on this device; share it when something does not work."),
+                                       text: "" + problems, tone: "warning", extras: root.openLogButton })
+        else
+            rows = Js.appended(rows, { key: "openLog", kind: "button", title: qsTr("Event log"),
+                                       description: qsTr("What the app and the sync did, step by step. It stays on this device; share it when something does not work."),
+                                       text: qsTr("Open"), icon: "scroll-text" })
+        rows = Js.appended(rows, { key: "detailedLog", kind: "switch", title: qsTr("Detailed log"),
+                                   description: qsTr("Also writes every request to the server (never note contents or passwords). Turn it on when syncing gives trouble."),
+                                   icon: "scroll-text", on: Logs.detailed })
+        if (AppController.updates.supported)
+            rows = Js.appended(rows, { key: "checkUpdates", kind: "switch", title: qsTr("Check for new versions"),
+                                       description: qsTr("Once a day Brulion asks GitHub for a newer version. Nothing about your notes is sent."),
+                                       icon: "download", on: AppController.updates.enabled })
+        rows = Js.appended(rows, { key: "about", kind: "button", title: qsTr("Version"), description: version,
+                                   text: qsTr("About"), icon: "info", variant: "ghost" })
+        rows = Js.appended(rows, { key: "licence", kind: "button", title: qsTr("Licence"),
+                                   description: qsTr("Free software: GNU Affero General Public License 3.0 or later (AGPL-3.0). Icons: Lucide (ISC). Fonts: Inter, Literata, JetBrains Mono; emoji and symbols: Noto Emoji, Noto Sans Math (OFL 1.1)."),
+                                   text: qsTr("Read"), icon: "external-link", variant: "ghost" })
+        rows = Js.appended(rows, { key: "sourceCode", kind: "button", title: qsTr("Source code"), description: "github.com/janusz-bit/brulion",
+                                   text: qsTr("Open"), icon: "external-link", variant: "ghost" })
+        return rows
+    }
+    /// The Web Clipper's rows (src/app/shell/webclippersetup.h) from its browser `i` on: each
+    /// browser (a badge when connected or broken, else its words only), then its buttons — made
+    /// backwards (a list held across a call does not compile).
+    function clipperRows(i: int): list<var> {
+        if (i >= WebClipperSetup.browsers.length)
+            return root.clipperButtonRow()
+        const id = root.browserText(i, "browserId")
+        const name = root.browserText(i, "browserName")
+        const status = root.browserText(i, "statusText")
+        const isConnected = root.browserFlag(i, "connected")
+        const broken = root.browserFlag(i, "broken")
+        const rest = root.clipperRows(i + 1)
+        return Js.insertedAt(rest, 0, { key: "browser:" + id, kind: isConnected || broken ? "badge" : "text", title: name,
+                                        description: status, text: broken ? qsTr("Broken") : qsTr("Connected"),
+                                        tone: broken ? "warning" : "success" })
+    }
+    /// The Web Clipper's buttons: "Connect browsers" (primary until one is connected), "Disconnect",
+    /// "How to install the extension".
+    function clipperButtonRow(): list<var> {
+        const connected = WebClipperSetup.connectedCount > 0
+        return [{ key: "connectBrowsers", kind: "button", text: connected ? qsTr("Connect again") : qsTr("Connect browsers"), icon: "link",
+                  variant: connected ? "secondary" : "primary", extras: connected ? root.clipperConnectedButtons : root.clipperHelpButton }]
+    }
+    /// A field of the Web Clipper's browser `i` (functions of their own: a list's element read
+    /// after a call does not compile).
+    function browserText(i: int, field: string): string {
+        return "" + AppController.routeText(WebClipperSetup.browsers[i], field)
+    }
+    function browserFlag(i: int, field: string): bool {
+        return AppController.routeFlag(WebClipperSetup.browsers[i], field)
+    }
+    function developerRows(): list<var> {
+        return [{ key: "remoteControl", kind: "switch", title: qsTr("Allow agents to control the app (local socket)"),
+                  description: qsTr("AI agents and scripts can then see and use Brulion (brulion-cli app). Any program you run could read your notes too: turn it on only while you need it."),
+                  icon: "terminal", on: AppController.remoteControl.setting === true }]
+    }
+    /// The remote control's state under its group: its error, where it listens.
+    function remoteControlStatus(): string {
+        const rc = AppController.remoteControl
+        if (rc.error)
+            return qsTr("The socket could not be opened: %1").arg(rc.error)
+        if (!rc.active)
+            return ""
+        return (rc.forced ? qsTr("On for this run (started with --remote-control).") + " " : "")
+                + qsTr("Listening at %1").arg(rc.socket)
+    }
     readonly property list<var> themeOptions: [
         { value: "system", text: qsTr("System"), icon: "monitor" },
         { value: "light", text: qsTr("Light"), icon: "sun" },
@@ -748,7 +902,7 @@ Item {
         rows = Js.appended(rows, { key: "reducedMotion", kind: "switch", title: qsTr("Reduce motion"),
                                    description: qsTr("Turn off animations."), on: AppSettings.reducedMotion })
         rows = Js.appended(rows, { key: "resetLook", kind: "button", text: qsTr("Restore the default look…"),
-                                   icon: "rotate-ccw", ghost: true })
+                                   icon: "rotate-ccw", variant: "ghost" })
         return rows
     }
 
@@ -4531,6 +4685,76 @@ Item {
                 // (Its self-test: ctest tst_views_qml_atrament_reminder_settings.)
                 selfTestScript: "reminder-settings-atrament-selftest"
                 selfTestUrl: Qt.resolvedUrl("../dev/SettingsRemindersAtramentSelfTest.qml")
+            }
+        }
+    }
+
+    // Drawn by Atrament (settingsAtrament): the Application section's four groups, the clipper's
+    // message and the remote control's status (QML) under their cards.
+    Component {
+        id: appAtramentSection
+        ColumnLayout {
+            spacing: Theme.space8
+            SettingsAtramentSlot {
+                Layout.fillWidth: true
+                settingsView: root
+                heading: qsTr("Performance")
+                rows: root.performanceRows()
+            }
+            SettingsAtramentSlot {
+                Layout.fillWidth: true
+                settingsView: root
+                heading: qsTr("Application")
+                rows: root.applicationRows()
+                // (Its self-test: ctest tst_views_qml_atrament_app_settings.)
+                selfTestScript: "app-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsAppAtramentSelfTest.qml")
+            }
+            // The Web Clipper browser extension (desktop: src/app/shell/webclippersetup.h,
+            // docs/CLIPPER.md).
+            ColumnLayout {
+                visible: WebClipperSetup.available
+                Layout.fillWidth: true
+                spacing: Theme.space4
+                SettingsAtramentSlot {
+                    Layout.fillWidth: true
+                    active: WebClipperSetup.available
+                    settingsView: root
+                    heading: qsTr("Browser extension (Web Clipper)")
+                    note: qsTr("Save articles, selections, whole pages and screenshots from Chrome, Chromium, Brave, Edge and Firefox into this notebook, with their pictures. Install the extension in the browser, then connect the browsers here — once.")
+                    rows: root.clipperRows(0)
+                }
+                BText {
+                    objectName: "settingsWebClipperMessage"
+                    Layout.fillWidth: true
+                    visible: WebClipperSetup.message !== ""
+                    color: WebClipperSetup.messageIsError ? Theme.dangerText : Theme.fgMuted
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.Wrap
+                    text: WebClipperSetup.message
+                }
+            }
+            // AI agents and scripts driving the running app (docs/CLI.md "Remote control").
+            ColumnLayout {
+                visible: AppController.remoteControl.available === true
+                Layout.fillWidth: true
+                spacing: Theme.space4
+                SettingsAtramentSlot {
+                    Layout.fillWidth: true
+                    active: AppController.remoteControl.available === true
+                    settingsView: root
+                    heading: qsTr("For developers")
+                    rows: root.developerRows()
+                }
+                BText {
+                    objectName: "settingsRemoteControlStatus"
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    variant: "muted"
+                    font.pixelSize: Theme.textSm
+                    wrapMode: Text.Wrap
+                    text: root.remoteControlStatus()
+                }
             }
         }
     }
