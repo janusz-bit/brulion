@@ -49,6 +49,8 @@
 //                    last, 1.2 s after ready; every kept view, one per 0.4 s, in builds before
 //                    MemoryPolicy and with BRULION_MEMORY_POLICY=0) before the first burst (the
 //                    open, the scroll)
+//   BENCH_SAVE_MEMORY 1: "Save memory" on (MemoryPolicy.savesMemory) from the first window — the
+//                    memory-first behaviour of the same build, for an A/B of "Ready at once"
 //   BENCH_SPANS      signal spans in the typing windows: 1 (default) the watched signals and
 //                    every other signal of a brulion:: class taking >= BENCH_SPAN_MIN_US (200 us)
 //                    inclusive; "watched" only the watched ones; 0 none
@@ -1137,6 +1139,12 @@ private:
         m_engine = qmlEngine(w);
         if (!m_engine && w->contentItem() && !w->contentItem()->childItems().isEmpty())
             m_engine = qmlEngine(w->contentItem()->childItems().first());
+        // BENCH_SAVE_MEMORY=1: "Save memory" on from the first window (MemoryPolicy.savesMemory;
+        // builds without it ignore it) — the memory-first behaviour, in the same build.
+        if (qgetenv("BENCH_SAVE_MEMORY") == "1") {
+            if (QObject *policy = singleton("MemoryPolicy"))
+                policy->setProperty("savesMemory", true);
+        }
         qApp->removeEventFilter(this);
     }
 

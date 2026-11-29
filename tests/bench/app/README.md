@@ -258,7 +258,10 @@ end + 1.7 s fits unless a save takes over 300 ms) the probe records, on the GUI 
   exist during the first burst. `BENCH_WAIT_KEPT=1` waits (at most 30 s, mark `kept_ready`) until
   all of them exist — or, since MemoryPolicy builds ahead only the view the user went to last, until
   the pane says it built what it meant to (`ShellRouteView._preloaded`) — and the app has settled
-  before typing (and before `journal-scroll`'s scroll).
+  before typing (and before `journal-scroll`'s scroll). `BENCH_SAVE_MEMORY=1` turns "Save memory"
+  on from the first window (`MemoryPolicy.savesMemory`): the memory-first behaviour of the same
+  build — no views built ahead but the one gone to last, no notes kept as views — for an A/B of
+  "Ready at once" (docs/PERFORMANCE.md) without a second build.
 
 What the callbacks see (checked with Qt 6.12 on a test object): `signal_begin` / `signal_end` wrap
 every **direct** connection of an emission — string-based (`SIGNAL`/`SLOT`), pointer-to-member and
