@@ -240,9 +240,8 @@ QList<RichTextLinks::Link> RichTextLinks::linksOf(QTextDocument *document, qreal
             // No-break spaces read as spaces; the text the screen reader says.
             link.text = QString(a.text).replace(QChar(0x00A0), u' ').trimmed();
             for (const detail::LineSegment &segment : detail::lineSegments(layout, block, a.from, a.to)) {
-                const QPointF origin = block.layout()->position();
                 const qreal height = lineHeight > 0 ? lineHeight : segment.line.height();
-                link.rects.append(QRectF(origin.x() + segment.x1, origin.y() + segment.line.y(),
+                link.rects.append(QRectF(segment.origin.x() + segment.x1, segment.origin.y() + segment.line.y(),
                                          segment.x2 - segment.x1, height));
             }
             if (link.rects.isEmpty())

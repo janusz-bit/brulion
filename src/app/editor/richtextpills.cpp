@@ -428,12 +428,11 @@ void RichTextPills::refresh()
                 const QFontMetricsF metrics(span.font);
                 const QList<detail::LineSegment> segments = detail::lineSegments(layout, block, span.from, span.to);
                 for (const detail::LineSegment &segment : segments) {
-                    const QPointF origin = block.layout()->position();
                     // Centred on the span's glyphs, not on the fixed-height line box.
                     const qreal baseline = segment.line.y() + segment.line.ascent();
                     const qreal top = baseline - metrics.ascent() + m_inset;
                     const qreal bottom = baseline + metrics.descent() - m_inset;
-                    out.append({QRectF(origin.x() + segment.x1, origin.y() + top, segment.x2 - segment.x1,
+                    out.append({QRectF(segment.origin.x() + segment.x1, segment.origin.y() + top, segment.x2 - segment.x1,
                                        std::max<qreal>(1, bottom - top)),
                                 span.color, span.round, span.from, span.to, span.icon});
                 }

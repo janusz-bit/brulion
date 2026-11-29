@@ -12,11 +12,14 @@
 namespace brulion::editor::detail {
 
 /// One line's part of a range: the line and the range's horizontal extent in it (block layout
-/// coordinates: add the layout's position).
+/// coordinates: add `origin`).
 struct LineSegment {
     QTextLine line;
     qreal x1 = 0;
     qreal x2 = 0;
+    /// Where the block's layout is in the document. Not QTextLayout::position(): a block in a
+    /// table's cell is laid out relative to its cell.
+    QPointF origin;
 };
 
 /// The line segments of document positions [from, to) in `block`, laid out by `layout` with its
@@ -25,7 +28,9 @@ struct LineSegment {
 inline QList<LineSegment> lineSegments(QAbstractTextDocumentLayout *layout, const QTextBlock &block, int from, int to)
 {
     QList<LineSegment> out;
-    (void)layout->blockBoundingRect(block); // lays the block out (with the current width)
+    // (Lays the block out with the current width; its top left is the layout's position in the
+    // document, the frames around it — a table's cell — included.)
+    const QPointF origin = layout->blockBoundingRect(block).topLeft();
     const QTextLayout *text = block.layout();
     if (!text)
         return out;
@@ -45,7 +50,7 @@ inline QList<LineSegment> lineSegments(QAbstractTextDocumentLayout *layout, cons
             x2 = std::min(x2, line.naturalTextRect().right());
         if (x2 - x1 < 0.5)
             continue;
-        out.append({line, x1, x2});
+        out.append({line, x1, x2, origin});
     }
     return out;
 }

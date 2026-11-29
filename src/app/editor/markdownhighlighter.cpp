@@ -304,14 +304,13 @@ void MarkdownHighlighter::refreshChips()
                 const QList<detail::LineSegment> segments = detail::lineSegments(layout, block, from, to);
                 bool labelled = false;
                 for (const detail::LineSegment &segment : segments) {
-                    const QPointF origin = block.layout()->position();
                     // Centred on the glyphs, not on the fixed-height line box (as RichTextPills).
                     const qreal baseline = segment.line.y() + segment.line.ascent();
                     const qreal top = baseline - metrics.ascent() + m_chipInset;
                     const qreal bottom = baseline + metrics.descent() - m_chipInset;
                     RichTextPill pill;
-                    pill.x = origin.x() + segment.x1;
-                    pill.y = origin.y() + top;
+                    pill.x = segment.origin.x() + segment.x1;
+                    pill.y = segment.origin.y() + top;
                     pill.width = segment.x2 - segment.x1;
                     pill.height = std::max<qreal>(1, bottom - top);
                     pill.color = chip.alarm ? alarmBg : reminderBg;
@@ -322,7 +321,7 @@ void MarkdownHighlighter::refreshChips()
                     if (!std::exchange(labelled, true)) {
                         pill.label = chip.label;
                         pill.textColor = chip.alarm ? alarmFg : reminderFg;
-                        pill.baseline = origin.y() + baseline;
+                        pill.baseline = segment.origin.y() + baseline;
                     }
                     out.append(pill);
                 }
