@@ -12,6 +12,9 @@ namespace brulion::atrament {
 
 namespace {
 
+// A finger's target (Theme.touchTarget).
+constexpr float kTouchTarget = 44;
+
 // The switch's mark in its knob: a check when on, a cross when off (in the track's colour).
 void paintSwitchMark(bool on, Rect knob, Color colour, Window &window)
 {
@@ -239,7 +242,7 @@ Div segmented(ElementId id, std::span<const std::u16string> options, int selecte
               ChoiceListener onSelect, const ControlLook &look, const SegmentIcon &icon)
 {
     const int count = int(options.size());
-    const float height = look.touch ? 44 : 30;
+    const float height = look.touch ? std::max(kTouchTarget, look.controlHeight) : look.controlHeight;
     Div band = div().id(id)
                        .flexRow()
                        .h(height)

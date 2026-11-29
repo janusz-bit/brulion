@@ -2131,8 +2131,9 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    (`chooseSetting`, `clickSetting`; "Restore the default look…" back to its section through
    `resetLookRequested`), and its self-test `tst_views_qml_atrament_appearance` picks Dark and
    System by their segments (the light background's row gone and back), a swatch, Reduce motion by
-   its row. **Not yet**: the other groups of Appearance's page (the layout, the editor's look), the
-   segmented band's height (30 px against BSegmented's 34).
+   its row. **Not yet**: the other groups of Appearance's page (the layout — built since —, the
+   theme pages). The segmented band as tall as BSegmented (2026-11-29: ControlLook.controlHeight,
+   Theme.controlHeight — 34, dense 30, a finger's 44; bandAsTallAsTheTheme).
    **Then the Editor group** (2026-11-29): its rows are General's and Appearance's kinds but one —
    the font's choice has "Choose another font" beside it while a font of one's own is set: a row's
    `extra` {key, icon, label}, an icon-only button after its control. A switch's or a plain choice's

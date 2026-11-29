@@ -35,7 +35,8 @@ struct ControlLook {
     float textSize = 14;                // Theme.textBase
     float smallSize = 12;               // a switch's description: Theme.textSm
     float radius = 8;                   // Theme.radius
-    bool touch = false;                 // a finger's sizes (Theme.touchUi)
+    float controlHeight = 34;           // a segmented choice's band: Theme.controlHeight (dense 30)
+    bool touch = false;                 // a finger's sizes (Theme.touchUi: at least 44)
 };
 
 using ToggleListener = Fn<void(bool on, Window &, App &)>;

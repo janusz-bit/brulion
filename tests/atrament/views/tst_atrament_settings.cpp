@@ -213,6 +213,7 @@ private Q_SLOTS:
     void keyCaps();
     void multilineField();
     void passwordField();
+    void bandAsTallAsTheTheme();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1475,4 +1476,20 @@ void TestAtramentSettings::passwordField()
     plain.tw.simulateTyping(u"x");
     plain.tw.simulateKeystrokes(u"enter");
     QCOMPARE(plain.view.read(plain.app).fieldText(0), std::u16string(u"x"));
+}
+
+// A choice's band as tall as BSegmented's (Theme.controlHeight: 34, dense 30, a finger's 44).
+void TestAtramentSettings::bandAsTallAsTheTheme()
+{
+    const auto bandHeight = [](const QVariantMap &more) {
+        QVariantMap look = generalLook();
+        for (auto it = more.cbegin(); it != more.cend(); ++it)
+            look[it.key()] = it.value();
+        Harness h(look, {640, 400});
+        return h.node(at::Role::TabList, u"Język")->bounds.height();
+    };
+    QCOMPARE(bandHeight({}), 34.0f);
+    QCOMPARE(bandHeight({{u"controlHeight"_s, 30}}), 30.0f);
+    QCOMPARE(bandHeight({{u"controlHeight"_s, 44}, {u"touch"_s, true}}), 44.0f);
+    QCOMPARE(bandHeight({{u"touch"_s, true}}), 44.0f);
 }

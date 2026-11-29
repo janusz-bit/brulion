@@ -317,6 +317,7 @@ SettingsLook SettingsLook::fromMap(const QVariantMap &look)
     t.controls.smallSize = t.smallSize;
     t.controls.radius = t.radius;
     t.controls.touch = look.value(u"touch"_s).toBool();
+    t.controls.controlHeight = look.value(u"controlHeight"_s, t.controls.controlHeight).toFloat();
     t.compact = look.value(u"compact"_s).toBool();
     t.heading = look.value(u"heading"_s).toString();
     t.note = look.value(u"note"_s).toString();

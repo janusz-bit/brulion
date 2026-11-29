@@ -59,6 +59,7 @@ AtramentView {
         cardRadius: Theme.radiusLg,
         leading: Theme.lineHeight,
         buttonHeight: Theme.controlHeightSm,
+        controlHeight: Theme.controlHeight,
         iconSize: Theme.iconSizeSm,
         compact: Theme.compact,
         touch: Theme.touchUi,
