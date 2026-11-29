@@ -34,26 +34,27 @@ QString tidy(QStringView text)
     return out.trimmed();
 }
 
-/// An interval in minutes ("co 3 godziny", "every 30 minutes", "hourly"); 0 none, -1 one out of
-/// range. `key` is folded (foldKey()).
+/// An interval in minutes ("co 3 godziny", "every 30 minutes", "hourly", "alle 3 Stunden"); 0 none,
+/// -1 one out of range. `key` is folded (foldKey()).
 int intervalMinutes(const QString &key)
 {
-    static const QRegularExpression polish(
-            u"^co\\s+(?:(\\d+)\\s*)?(godzin[aey]?|godz\\.?|h|minut[aey]?|min\\.?|m)$"_s);
-    static const QRegularExpression english(
-            u"^(?:every|each)\\s+(?:(\\d+)\\s*)?(hours?|hrs?|h|minutes?|mins?|m)$"_s);
-    static const QRegularExpression halfHour(u"^(?:co\\s+pol\\s+godziny|every\\s+half\\s+(?:an\\s+)?hour)$"_s);
+    // "<every> [N] <unit>" in each language; a unit starting with g/h/s ("godziny", "hours",
+    // "Stunden") counts hours.
+    static const QRegularExpression counted(
+            u"^(?:co|every|each|alle|jede)\\s+(?:(\\d+)\\s*)?"
+            "(godzin[aey]?|godz\\.?|hours?|hrs?|h|stunden?|std\\.?|minut[aey]?|minutes?|minuten?|mins?|min\\.?|m)$"_s);
+    static const QRegularExpression hour(u"^(?:hourly|co godzine|stundlich|jede stunde)$"_s);
+    static const QRegularExpression halfHour(
+            u"^(?:co\\s+pol\\s+godziny|every\\s+half\\s+(?:an\\s+)?hour|(?:jede|alle)\\s+halbe\\s+stunde)$"_s);
     static const QRegularExpression quarter(
-            u"^(?:co\\s+kwadrans|every\\s+quarter\\s+(?:of\\s+an\\s+)?(?:an\\s+)?hour)$"_s);
-    if (key == u"hourly" || key == u"co godzine")
+            u"^(?:co\\s+kwadrans|every\\s+quarter\\s+(?:of\\s+an\\s+)?(?:an\\s+)?hour|(?:jede|alle)\\s+viertelstunden?)$"_s);
+    if (hour.match(key).hasMatch())
         return 60;
     if (halfHour.match(key).hasMatch())
         return 30;
     if (quarter.match(key).hasMatch())
         return 15;
-    QRegularExpressionMatch m = polish.match(key);
-    if (!m.hasMatch())
-        m = english.match(key);
+    const QRegularExpressionMatch m = counted.match(key);
     if (!m.hasMatch())
         return 0;
     const QString digits = m.captured(1);
@@ -61,8 +62,8 @@ int intervalMinutes(const QString &key)
     const qint64 count = digits.isEmpty() ? 1 : digits.toLongLong(&ok);
     if (!ok || count <= 0 || count > MaxIntervalMinutes)
         return -1;
-    const QString unit = m.captured(2);
-    const bool hours = unit.startsWith(u'g') || unit.startsWith(u'h');
+    const QChar unit = m.captured(2).at(0);
+    const bool hours = unit == u'g' || unit == u'h' || unit == u's';
     const qint64 minutes = hours ? count * 60 : count;
     if (minutes < MinIntervalMinutes || minutes > MaxIntervalMinutes)
         return -1;
@@ -246,29 +247,60 @@ std::optional<When> parseWhen(QStringView text, const QDateTime &now, dates::UiL
     return fail(WhenError::NotUnderstood);
 }
 
+namespace {
+
+/// How describeWhen() says a schedule in one language (%1: a number; %1 %2: a day and a time).
+struct WhenWords {
+    QString hour, hours, minutes, at, once, webhook;
+};
+
+const WhenWords &whenWords(dates::UiLocale locale)
+{
+    static const WhenWords polish{u"co godzinę"_s, u"co %1 %2"_s, u"co %1 %2"_s, u" o "_s, u"jednorazowo: %1 o %2"_s,
+                                  u"tylko przez webhook"_s};
+    static const WhenWords english{u"every hour"_s, u"every %1 hours"_s, u"every %1 minutes"_s, u" at "_s,
+                                   u"once: %1 at %2"_s, u"only by its webhook"_s};
+    static const WhenWords german{u"stündlich"_s, u"alle %1 Stunden"_s, u"alle %1 Minuten"_s, u" um "_s,
+                                  u"einmalig: %1 um %2"_s, u"nur über seinen Webhook"_s};
+    switch (locale) {
+    case dates::UiLocale::Polish:
+        return polish;
+    case dates::UiLocale::German:
+        return german;
+    case dates::UiLocale::English:
+        break;
+    }
+    return english;
+}
+
+/// "co 3 godziny", "every 90 minutes", "alle 3 Stunden" (Polish takes the plural's form).
+QString describeInterval(int minutes, dates::UiLocale locale)
+{
+    const WhenWords &w = whenWords(locale);
+    const bool polish = locale == dates::UiLocale::Polish;
+    if (minutes % 60 != 0) {
+        return polish ? w.minutes.arg(minutes).arg(dates::polishPlural(minutes, u"minutę", u"minuty", u"minut"))
+                      : w.minutes.arg(minutes);
+    }
+    const int h = minutes / 60;
+    if (h == 1)
+        return w.hour;
+    return polish ? w.hours.arg(h).arg(dates::polishPlural(h, u"godzinę", u"godziny", u"godzin")) : w.hours.arg(h);
+}
+
+} // namespace
+
 QString describeWhen(const When &when, dates::UiLocale locale, QDate today)
 {
-    const bool pl = locale == dates::UiLocale::Polish;
+    const WhenWords &w = whenWords(locale);
     switch (when.kind) {
-    case When::Kind::Interval: {
-        const int m = when.minutes;
-        if (m % 60 == 0) {
-            const int h = m / 60;
-            if (h == 1)
-                return pl ? u"co godzinę"_s : u"every hour"_s;
-            return pl ? u"co %1 %2"_s.arg(h).arg(dates::polishPlural(h, u"godzinę", u"godziny", u"godzin"))
-                      : u"every %1 hours"_s.arg(h);
-        }
-        return pl ? u"co %1 %2"_s.arg(m).arg(dates::polishPlural(m, u"minutę", u"minuty", u"minut"))
-                  : u"every %1 minutes"_s.arg(m);
-    }
-    case When::Kind::Repeat:
-        return dates::formatRecurrence(when.rule, locale) + (pl ? u" o "_s : u" at "_s) + clock(when.time);
+    case When::Kind::Interval: return describeInterval(when.minutes, locale);
+    case When::Kind::Repeat: return dates::formatRecurrence(when.rule, locale) + w.at + clock(when.time);
     case When::Kind::Once: {
         const QString day = dates::formatHuman(DateSpec{when.date, std::nullopt}, locale, today);
-        return (pl ? u"jednorazowo: %1 o %2"_s : u"once: %1 at %2"_s).arg(day, clock(when.time));
+        return w.once.arg(day, clock(when.time));
     }
-    case When::Kind::None: return pl ? u"tylko przez webhook"_s : u"only by its webhook"_s;
+    case When::Kind::None: return w.webhook;
     }
     return {};
 }

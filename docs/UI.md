@@ -2598,7 +2598,8 @@ socket than the app's. The built-in assistant's tools do not change (docs/FINETU
 **Settings → Extensions → Scheduled conversations** (`ShellChatSchedules.qml`, shown with a notebook of
 the user's open; `chatSchedulesSettings`): a message sent to a partner of the chat when a rule
 written in words says — "codziennie o 7:30", "w poniedziałki o 9:00", "w dni robocze o 8", "co 3
-godziny", "jutro o 8" (once), "every day at 7:30" (core `schedule/schedule.h`, through the dates
+godziny", "jutro o 8" (once), "every day at 7:30", with a German UI "täglich um 7:30", "montags um
+9:00", "alle 3 Stunden" (core `schedule/schedule.h`, through the dates
 module's natural dates and recurrence rules) —, each run a new conversation or the next message of
 one conversation (T3 Code's scheduled tasks).
 

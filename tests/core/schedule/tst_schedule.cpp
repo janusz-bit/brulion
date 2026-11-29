@@ -1,7 +1,7 @@
-// The rules of scheduled conversations (schedule/schedule.h): Polish and English phrases — a rule
+// The rules of scheduled conversations (schedule/schedule.h): Polish, English and German phrases — a rule
 // of days with a time before or after it, a rule alone (at 9:00), intervals, single runs relative
 // to now —, what is refused (nothing, nonsense, too often, a time passed, "when done"), the rules
-// in words in both languages; next runs (later today, tomorrow, the next weekday, a month's day,
+// in words in each language; next runs (later today, tomorrow, the next weekday, a month's day,
 // an interval in elapsed time), a run missed while the app was closed due once and then the
 // series going on from it; daylight-saving edges in Central European time (a time the spring
 // skips runs at the first minute after the gap, a time the autumn repeats runs once, an interval
@@ -10,6 +10,7 @@
 #include "schedule/schedule.h"
 
 #include "centraleuropeantime.h"
+#include "dates/languages.h"
 #include "dates/local.h"
 
 #include <QJsonArray>
@@ -56,71 +57,107 @@ private Q_SLOTS:
     void parsesRules_data()
     {
         QTest::addColumn<QString>("text");
-        QTest::addColumn<bool>("english");
+        QTest::addColumn<QString>("language");
         QTest::addColumn<QString>("described"); // describeWhen() in the text's language
         QTest::addColumn<QString>("first");     // the first run after Now
 
         // Rules of days with a time.
-        QTest::newRow("codziennie o 7:30") << u"codziennie o 7:30"_s << false << u"codziennie o 7:30"_s
+        QTest::newRow("codziennie o 7:30") << u"codziennie o 7:30"_s << u"pl"_s << u"codziennie o 7:30"_s
                                            << u"2026-11-23 07:30"_s;
-        QTest::newRow("codziennie o 18 (today)") << u"Codziennie o 18:00"_s << false << u"codziennie o 18:00"_s
+        QTest::newRow("codziennie o 18 (today)") << u"Codziennie o 18:00"_s << u"pl"_s << u"codziennie o 18:00"_s
                                                  << u"2026-11-22 18:00"_s;
-        QTest::newRow("w poniedziałki") << u"w poniedziałki o 9:00"_s << false
+        QTest::newRow("w poniedziałki") << u"w poniedziałki o 9:00"_s << u"pl"_s
                                         << u"co tydzień w poniedziałek o 9:00"_s << u"2026-11-23 09:00"_s;
-        QTest::newRow("without diacritics") << u"w poniedzialki i czwartki o 9"_s << false
+        QTest::newRow("without diacritics") << u"w poniedzialki i czwartki o 9"_s << u"pl"_s
                                             << u"co tydzień w poniedziałek, czwartek o 9:00"_s
                                             << u"2026-11-23 09:00"_s;
-        QTest::newRow("time first") << u"o 6:45 w dni robocze"_s << false << u"w dni robocze o 6:45"_s
+        QTest::newRow("time first") << u"o 6:45 w dni robocze"_s << u"pl"_s << u"w dni robocze o 6:45"_s
                                     << u"2026-11-23 06:45"_s;
-        QTest::newRow("w każdy piątek wieczorem") << u"w każdy piątek o 20"_s << false
+        QTest::newRow("w każdy piątek wieczorem") << u"w każdy piątek o 20"_s << u"pl"_s
                                                   << u"co tydzień w piątek o 20:00"_s << u"2026-11-27 20:00"_s;
-        QTest::newRow("co miesiąc 15.") << u"co miesiąc 15. o 8:00"_s << false << u"co miesiąc 15. o 8:00"_s
+        QTest::newRow("co miesiąc 15.") << u"co miesiąc 15. o 8:00"_s << u"pl"_s << u"co miesiąc 15. o 8:00"_s
                                         << u"2026-12-15 08:00"_s;
-        QTest::newRow("a rule alone: at nine") << u"codziennie"_s << false << u"codziennie o 9:00"_s
+        QTest::newRow("a rule alone: at nine") << u"codziennie"_s << u"pl"_s << u"codziennie o 9:00"_s
                                                << u"2026-11-23 09:00"_s;
-        QTest::newRow("every day at") << u"every day at 7:30"_s << true << u"every day at 7:30"_s
+        QTest::newRow("every day at") << u"every day at 7:30"_s << u"en"_s << u"every day at 7:30"_s
                                       << u"2026-11-23 07:30"_s;
-        QTest::newRow("daily 6pm") << u"daily at 6pm"_s << true << u"every day at 18:00"_s << u"2026-11-22 18:00"_s;
-        QTest::newRow("on mondays") << u"on mondays and fridays at 9am"_s << true
+        QTest::newRow("daily 6pm") << u"daily at 6pm"_s << u"en"_s << u"every day at 18:00"_s << u"2026-11-22 18:00"_s;
+        QTest::newRow("on mondays") << u"on mondays and fridays at 9am"_s << u"en"_s
                                     << u"every week on Monday, Friday at 9:00"_s << u"2026-11-23 09:00"_s;
-        QTest::newRow("weekdays at 8") << u"weekdays at 8:00"_s << true << u"every weekday at 8:00"_s
+        QTest::newRow("weekdays at 8") << u"weekdays at 8:00"_s << u"en"_s << u"every weekday at 8:00"_s
                                        << u"2026-11-23 08:00"_s;
         // Intervals.
-        QTest::newRow("co 3 godziny") << u"co 3 godziny"_s << false << u"co 3 godziny"_s << u"2026-11-22 13:00"_s;
-        QTest::newRow("co godzinę") << u"co godzinę"_s << false << u"co godzinę"_s << u"2026-11-22 11:00"_s;
-        QTest::newRow("co 5 godzin") << u"co 5 godzin"_s << false << u"co 5 godzin"_s << u"2026-11-22 15:00"_s;
-        QTest::newRow("co pół godziny") << u"co pół godziny"_s << false << u"co 30 minut"_s
+        QTest::newRow("co 3 godziny") << u"co 3 godziny"_s << u"pl"_s << u"co 3 godziny"_s << u"2026-11-22 13:00"_s;
+        QTest::newRow("co godzinę") << u"co godzinę"_s << u"pl"_s << u"co godzinę"_s << u"2026-11-22 11:00"_s;
+        QTest::newRow("co 5 godzin") << u"co 5 godzin"_s << u"pl"_s << u"co 5 godzin"_s << u"2026-11-22 15:00"_s;
+        QTest::newRow("co pół godziny") << u"co pół godziny"_s << u"pl"_s << u"co 30 minut"_s
                                         << u"2026-11-22 10:30"_s;
-        QTest::newRow("co 90 minut") << u"co 90 minut"_s << false << u"co 90 minut"_s << u"2026-11-22 11:30"_s;
-        QTest::newRow("co 2h") << u"co 2h"_s << false << u"co 2 godziny"_s << u"2026-11-22 12:00"_s;
-        QTest::newRow("every 2 hours") << u"every 2 hours"_s << true << u"every 2 hours"_s << u"2026-11-22 12:00"_s;
-        QTest::newRow("hourly") << u"hourly"_s << true << u"every hour"_s << u"2026-11-22 11:00"_s;
-        QTest::newRow("every 15 minutes") << u"every 15 minutes"_s << true << u"every 15 minutes"_s
+        QTest::newRow("co 90 minut") << u"co 90 minut"_s << u"pl"_s << u"co 90 minut"_s << u"2026-11-22 11:30"_s;
+        QTest::newRow("co 2h") << u"co 2h"_s << u"pl"_s << u"co 2 godziny"_s << u"2026-11-22 12:00"_s;
+        QTest::newRow("every 2 hours") << u"every 2 hours"_s << u"en"_s << u"every 2 hours"_s << u"2026-11-22 12:00"_s;
+        QTest::newRow("hourly") << u"hourly"_s << u"en"_s << u"every hour"_s << u"2026-11-22 11:00"_s;
+        QTest::newRow("every 15 minutes") << u"every 15 minutes"_s << u"en"_s << u"every 15 minutes"_s
                                           << u"2026-11-22 10:15"_s;
         // Once.
-        QTest::newRow("jutro o 8") << u"jutro o 8"_s << false << u"jednorazowo: jutro o 8:00"_s
+        QTest::newRow("jutro o 8") << u"jutro o 8"_s << u"pl"_s << u"jednorazowo: jutro o 8:00"_s
                                    << u"2026-11-23 08:00"_s;
-        QTest::newRow("w piątek o 18 (once)") << u"w piątek o 18"_s << false
+        QTest::newRow("w piątek o 18 (once)") << u"w piątek o 18"_s << u"pl"_s
                                               << u"jednorazowo: pt 27 lis o 18:00"_s << u"2026-11-27 18:00"_s;
-        QTest::newRow("a day alone: at nine") << u"pojutrze"_s << false << u"jednorazowo: wt 24 lis o 9:00"_s
+        QTest::newRow("a day alone: at nine") << u"pojutrze"_s << u"pl"_s << u"jednorazowo: wt 24 lis o 9:00"_s
                                               << u"2026-11-24 09:00"_s;
-        QTest::newRow("a date") << u"2026-12-01 18:00"_s << false << u"jednorazowo: wt 1 gru o 18:00"_s
+        QTest::newRow("a date") << u"2026-12-01 18:00"_s << u"pl"_s << u"jednorazowo: wt 1 gru o 18:00"_s
                                 << u"2026-12-01 18:00"_s;
-        QTest::newRow("za 3 godziny") << u"za 3 godziny"_s << false << u"jednorazowo: dziś o 13:00"_s
+        QTest::newRow("za 3 godziny") << u"za 3 godziny"_s << u"pl"_s << u"jednorazowo: dziś o 13:00"_s
                                       << u"2026-11-22 13:00"_s;
-        QTest::newRow("tomorrow 8am") << u"tomorrow at 8am"_s << true << u"once: tomorrow at 8:00"_s
+        QTest::newRow("tomorrow 8am") << u"tomorrow at 8am"_s << u"en"_s << u"once: tomorrow at 8:00"_s
                                       << u"2026-11-23 08:00"_s;
-        QTest::newRow("on monday (once)") << u"on monday at 9"_s << true << u"once: tomorrow at 9:00"_s
+        QTest::newRow("on monday (once)") << u"on monday at 9"_s << u"en"_s << u"once: tomorrow at 9:00"_s
                                           << u"2026-11-23 09:00"_s;
+        // German (a German UI): rules of days, intervals, once.
+        QTest::newRow("täglich um 7:30") << u"täglich um 7:30"_s << u"de"_s << u"täglich um 7:30"_s
+                                         << u"2026-11-23 07:30"_s;
+        QTest::newRow("montags und freitags") << u"montags und freitags um 9"_s << u"de"_s
+                                              << u"jede Woche am Montag, Freitag um 9:00"_s << u"2026-11-23 09:00"_s;
+        QTest::newRow("werktags") << u"werktags um 8:00"_s << u"de"_s << u"werktags um 8:00"_s
+                                  << u"2026-11-23 08:00"_s;
+        QTest::newRow("time first, German") << u"um 6:45 werktags"_s << u"de"_s << u"werktags um 6:45"_s
+                                            << u"2026-11-23 06:45"_s;
+        QTest::newRow("jeden Freitag") << u"jeden Freitag um 20 Uhr"_s << u"de"_s
+                                       << u"jede Woche am Freitag um 20:00"_s << u"2026-11-27 20:00"_s;
+        QTest::newRow("monatlich am 15.") << u"monatlich am 15. um 8:00"_s << u"de"_s
+                                          << u"monatlich am 15. um 8:00"_s << u"2026-12-15 08:00"_s;
+        // (The German guide's examples: "jeden Tag um 7:30", "montags um 9:00".)
+        QTest::newRow("jeden Tag um 7:30") << u"jeden Tag um 7:30"_s << u"de"_s << u"täglich um 7:30"_s
+                                           << u"2026-11-23 07:30"_s;
+        QTest::newRow("montags um 9:00") << u"montags um 9:00"_s << u"de"_s << u"jede Woche am Montag um 9:00"_s
+                                         << u"2026-11-23 09:00"_s;
+        QTest::newRow("täglich alone") << u"täglich"_s << u"de"_s << u"täglich um 9:00"_s << u"2026-11-23 09:00"_s;
+        QTest::newRow("alle 3 Stunden") << u"alle 3 Stunden"_s << u"de"_s << u"alle 3 Stunden"_s
+                                        << u"2026-11-22 13:00"_s;
+        QTest::newRow("stündlich") << u"stündlich"_s << u"de"_s << u"stündlich"_s << u"2026-11-22 11:00"_s;
+        QTest::newRow("jede Stunde") << u"jede Stunde"_s << u"de"_s << u"stündlich"_s << u"2026-11-22 11:00"_s;
+        QTest::newRow("jede halbe Stunde") << u"jede halbe Stunde"_s << u"de"_s << u"alle 30 Minuten"_s
+                                           << u"2026-11-22 10:30"_s;
+        QTest::newRow("jede Viertelstunde") << u"jede Viertelstunde"_s << u"de"_s << u"alle 15 Minuten"_s
+                                            << u"2026-11-22 10:15"_s;
+        QTest::newRow("alle 90 Minuten") << u"alle 90 Minuten"_s << u"de"_s << u"alle 90 Minuten"_s
+                                         << u"2026-11-22 11:30"_s;
+        QTest::newRow("alle 2 Std.") << u"alle 2 Std."_s << u"de"_s << u"alle 2 Stunden"_s << u"2026-11-22 12:00"_s;
+        QTest::newRow("morgen um 8") << u"morgen um 8"_s << u"de"_s << u"einmalig: morgen um 8:00"_s
+                                     << u"2026-11-23 08:00"_s;
+        QTest::newRow("Freitag um 18 Uhr (once)") << u"Freitag um 18 Uhr"_s << u"de"_s
+                                                  << u"einmalig: Fr., 27. Nov. um 18:00"_s << u"2026-11-27 18:00"_s;
+        QTest::newRow("in 3 Stunden") << u"in 3 Stunden"_s << u"de"_s << u"einmalig: heute um 13:00"_s
+                                      << u"2026-11-22 13:00"_s;
     }
 
     void parsesRules()
     {
         QFETCH(QString, text);
-        QFETCH(bool, english);
+        QFETCH(QString, language);
         QFETCH(QString, described);
         QFETCH(QString, first);
-        const dates::UiLocale locale = english ? dates::UiLocale::English : dates::UiLocale::Polish;
+        const dates::UiLocale locale = dates::uiLocaleOr(language);
         WhenError error = WhenError::Empty;
         const std::optional<When> when = parseWhen(text, Now, locale, &error);
         QVERIFY2(when, qPrintable(text));
@@ -146,6 +183,8 @@ private Q_SLOTS:
         QTest::newRow("passed") << u"dziś o 8"_s << WhenError::Past;
         QTest::newRow("yesterday") << u"wczoraj o 20"_s << WhenError::Past;
         QTest::newRow("when done") << u"codziennie po wykonaniu"_s << WhenError::WhenDone;
+        QTest::newRow("alle 5 Minuten") << u"alle 5 Minuten"_s << WhenError::TooOften;
+        QTest::newRow("nach Erledigung") << u"täglich nach Erledigung"_s << WhenError::WhenDone;
     }
 
     void refuses()

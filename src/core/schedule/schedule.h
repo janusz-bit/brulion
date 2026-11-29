@@ -1,11 +1,13 @@
 // Scheduled conversations of the AI chat (docs/UI.md "Scheduled conversations"): when one runs —
-// a rule written in words, Polish or English, through Brulion's own date parsing (dates/natural.h,
+// a rule written in words, Polish, English or German, through Brulion's own date parsing (dates/natural.h,
 // dates/recurrence.h) —, the rule shown back in words, its next run, and the schedules as the
 // device keeps them (JSON). GUI-free; the app's runner is src/app/shell/chatschedules.h.
 //
 //   "codziennie o 7:30", "w poniedziałki o 9:00", "w dni robocze o 8"   Repeat (a rule and a time)
 //   "every day at 7:30", "on mondays at 9am", "weekdays at 8"          Repeat
+//   "täglich um 7:30", "montags um 9", "werktags um 8"                  Repeat (a German UI)
 //   "co 3 godziny", "co pół godziny", "every 2 hours", "hourly"         Interval (at least 15 min)
+//   "alle 3 Stunden", "stündlich", "jede halbe Stunde"                 Interval
 //   "jutro o 8", "w piątek o 18", "2026-12-01 18:00", "tomorrow 8am"   Once (in the future)
 //   (no rule: only its webhook starts it)                               None
 //
