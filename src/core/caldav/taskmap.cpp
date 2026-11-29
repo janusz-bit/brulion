@@ -1233,6 +1233,46 @@ QByteArray answerInvitation(const QByteArray &ics, const QString &uid, const QSt
     return answered ? serialize(roots) : QByteArray();
 }
 
+/// The override of `instance` of the series `master` in `cal`: the one there, or a copy of the
+/// series without its recurrence, with that RECURRENCE-ID, added.
+io::ical::Component *occurrenceOf(io::ical::Component &cal, const io::ical::Component &master, const QString &uid,
+                                  const io::ical::DateTimeValue &instance)
+{
+    for (io::ical::Component &c : cal.children) {
+        if (c.name != u"VEVENT" || c.text(u"UID").trimmed() != uid)
+            continue;
+        if (const io::ical::Property *rid = c.property(u"RECURRENCE-ID"); rid && sameInstance(*rid, instance))
+            return &c;
+    }
+    io::ical::Component copy = master;
+    removeProperty(copy, u"RRULE");
+    removeProperty(copy, u"RDATE");
+    removeProperty(copy, u"EXDATE");
+    copy.properties.append({u"RECURRENCE-ID"_s, paramsOf(instance), formatDateTimeValue(instance)});
+    cal.children.append(copy);
+    return &cal.children.last();
+}
+
+QByteArray answerOccurrence(const QByteArray &ics, const QString &uid, const io::ical::DateTimeValue &instance,
+                            const QStringList &addresses, Participation answer, const TodoContext &context)
+{
+    const QString partstat = partstatName(answer);
+    QList<io::ical::Component> roots = io::ical::parse(ics);
+    auto [cal, master] = masterOf(roots, uid);
+    if (partstat.isEmpty() || !master)
+        return {};
+    if (!master->property(u"RRULE") && !master->property(u"RDATE")) // (no series: the event itself)
+        return answerInvitation(ics, uid, addresses, answer, context);
+    io::ical::Component *target = occurrenceOf(*cal, *master, uid, instance);
+    io::ical::Property *me = attendeeIn(*target, addresses);
+    if (!me)
+        return {};
+    me->params.insert(u"PARTSTAT"_s, partstat);
+    me->params.remove(u"RSVP"_s);
+    stamp(*target, context, false);
+    return serialize(roots);
+}
+
 QByteArray patchOccurrence(const QByteArray &ics, const QString &uid, const io::ical::DateTimeValue &instance,
                            const EventEdit &edit, const TodoContext &context)
 {
@@ -1240,22 +1280,7 @@ QByteArray patchOccurrence(const QByteArray &ics, const QString &uid, const io::
     auto [cal, master] = masterOf(roots, uid);
     if (!master)
         return {};
-    io::ical::Component *target = nullptr;
-    for (io::ical::Component &c : cal->children) {
-        if (c.name != u"VEVENT" || c.text(u"UID").trimmed() != uid)
-            continue;
-        if (const io::ical::Property *rid = c.property(u"RECURRENCE-ID"); rid && sameInstance(*rid, instance))
-            target = &c;
-    }
-    if (!target) {
-        io::ical::Component copy = *master;
-        removeProperty(copy, u"RRULE");
-        removeProperty(copy, u"RDATE");
-        removeProperty(copy, u"EXDATE");
-        copy.properties.append({u"RECURRENCE-ID"_s, paramsOf(instance), formatDateTimeValue(instance)});
-        cal->children.append(copy);
-        target = &cal->children.last();
-    }
+    io::ical::Component *target = occurrenceOf(*cal, *master, uid, instance);
     EventEdit one = edit;
     one.ruleChanged = false;
     bool usedZone = false;

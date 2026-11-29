@@ -750,6 +750,14 @@ private Q_SLOTS:
         inbox = inboxOf(dir);
         QCOMPARE(inbox.last().value(u"kind"_s).toString(), u"answer"_s);
         QCOMPARE(inbox.last().value(u"addresses"_s).toArray(), QJsonArray{u"jan@example.pl"_s});
+        // One occurrence (--occurrence, as calendar delete takes it): found and answered — a series
+        // that invites nobody refuses as the whole one does; a day without one is said.
+        r = run(dir, {u"calendar"_s, u"answer"_s, u"stand"_s, u"tentative"_s, u"--occurrence"_s, u"2026-10-21"_s});
+        QVERIFY(r.code != 0);
+        QCOMPARE(r.json.value(u"error"_s).toObject().value(u"details"_s).toObject().value(u"reason"_s).toString(),
+                 u"not_invited"_s);
+        r = run(dir, {u"calendar"_s, u"answer"_s, u"stand"_s, u"tentative"_s, u"--occurrence"_s, u"2026-10-22"_s});
+        QCOMPARE(r.errorCode(), u"occurrence_not_found"_s);
         r = run(dir, {u"calendar"_s, u"answer"_s, u"stand"_s, u"decline"_s});
         QVERIFY(r.code != 0);
         QCOMPARE(r.json.value(u"error"_s).toObject().value(u"details"_s).toObject().value(u"reason"_s).toString(),

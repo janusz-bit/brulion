@@ -944,13 +944,17 @@ void addCalendarCommands(QList<Command> &out)
     c.summary = cliText(QT_TRANSLATE_NOOP("brulion::cli", "Answer an invitation: accept, decline or tentative"));
     c.help = cliText(QT_TRANSLATE_NOOP(
             "brulion::cli",
-            "The account's answer to an event it is invited to (the whole event or series); its server sends the "
-            "organizer the reply. Left for the app like calendar add: {queued, id, kind: answer, answer, calendar, "
-            "calendarId, uid, app}."));
+            "The account's answer to an event it is invited to (the whole event or series, or with --occurrence one "
+            "occurrence of it); its server sends the organizer the reply. Left for the app like calendar add: "
+            "{queued, id, kind: answer, answer, calendar, calendarId, uid, app}."));
     c.args = {positional(u"uid"_s, ArgType::String,
                          QT_TRANSLATE_NOOP("brulion::cli", "The event's uid (calendar events)")),
               positional(u"answer"_s, ArgType::String,
                          QT_TRANSLATE_NOOP("brulion::cli", "accept, decline or tentative (tak, nie, może)")),
+              option(u"occurrence"_s, ArgType::String,
+                     QT_TRANSLATE_NOOP("brulion::cli",
+                                       "Only this occurrence of a series: its instance (calendar events) or the day "
+                                       "(and time) it starts")),
               option(u"calendar"_s, ArgType::String,
                      QT_TRANSLATE_NOOP("brulion::cli", "The calendar holding it (its name or id)"))};
     c.writes = true;

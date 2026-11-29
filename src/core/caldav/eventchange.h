@@ -70,7 +70,8 @@ struct EventIntent {
     std::optional<io::ical::DateTimeValue> instance;
     EventPatch patch;
     /// Answer: the account's answer to the invitation (Accepted, Declined, Tentative), for the
-    /// whole event (a series: every occurrence) — answerInvitation().
+    /// whole event (a series: every occurrence) — answerInvitation() —, or with `instance` for that
+    /// occurrence only — answerOccurrence().
     std::optional<Participation> answer;
     /// Answer: how invitations name the account (Account::addresses; at most 100).
     QStringList addresses;

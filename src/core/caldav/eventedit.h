@@ -64,6 +64,13 @@ QByteArray renameInstances(const QByteArray &ics, const QString &uid,
 QByteArray answerInvitation(const QByteArray &ics, const QString &uid, const QStringList &addresses,
                             Participation answer, const TodoContext &context);
 
+/// `ics` with the answer to one occurrence of the series `uid` — the one that started at
+/// `instance` —: its override (made from the series when there is none) with the attendee's
+/// PARTSTAT set, RSVP dropped, DTSTAMP now; the series and the other occurrences as they were.
+/// Empty as answerInvitation()'s.
+QByteArray answerOccurrence(const QByteArray &ics, const QString &uid, const io::ical::DateTimeValue &instance,
+                            const QStringList &addresses, Participation answer, const TodoContext &context);
+
 QString formatDateTimeValue(const io::ical::DateTimeValue &value);
 
 } // namespace brulion::caldav

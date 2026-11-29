@@ -403,13 +403,16 @@ std::optional<EventChange> newChange(const CalendarEntry &calendar, const EventI
 }
 
 /// The change of an event the calendar has: the whole event or one occurrence of its series.
-/// The invitation of `ics` answered as `intent` says (the whole event: answerInvitation()).
+/// The invitation of `ics` answered as `intent` says (the whole event: answerInvitation(); one
+/// occurrence: answerOccurrence()).
 std::optional<EventChange> answerChange(const QByteArray &ics, const EventIntent &intent, const TodoContext &context,
                                         EventChange change, EventProblem *problem)
 {
     if (!intent.answer)
         return failed(problem, EventProblem::NoAnswer);
-    change.data = answerInvitation(ics, intent.uid, intent.addresses, *intent.answer, context);
+    change.data = intent.instance
+                          ? answerOccurrence(ics, intent.uid, *intent.instance, intent.addresses, *intent.answer, context)
+                          : answerInvitation(ics, intent.uid, intent.addresses, *intent.answer, context);
     if (change.data.isEmpty())
         return failed(problem, EventProblem::NotInvited);
     return change;

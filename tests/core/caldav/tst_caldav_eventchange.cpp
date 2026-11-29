@@ -191,6 +191,7 @@ private Q_SLOTS:
     void writable();
     void invitationAnswered_data();
     void invitationAnswered();
+    void occurrenceAnswered();
     void answerIntent();
     void outbox();
     void pendingOverlay();
@@ -1138,6 +1139,63 @@ void TestCalDavEventChange::invitationAnswered()
     QVERIFY(answerInvitation(ics, u"zaproszenie"_s, me, Participation::NeedsAction, context()).isEmpty());
 }
 
+void TestCalDavEventChange::occurrenceAnswered()
+{
+    // One occurrence of a series answered (RFC 5546: the attendee's reply with its RECURRENCE-ID):
+    // an override of that occurrence made from the series, the account's PARTSTAT set there only;
+    // an override already there answered in place; the series as it was.
+    const QByteArray ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:seria\r\n"
+                           "DTSTAMP:20261101T080000Z\r\nDTSTART;TZID=Europe/Warsaw:20261123T100000\r\n"
+                           "RRULE:FREQ=WEEKLY;COUNT=3\r\nRDATE;TZID=Europe/Warsaw:20261231T100000\r\n"
+                           "EXDATE;TZID=Europe/Warsaw:20261214T100000\r\nSUMMARY:Planowanie\r\n"
+                           "ORGANIZER:mailto:lucja@example.pl\r\n"
+                           "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jan@example.pl\r\nEND:VEVENT\r\n"
+                           "BEGIN:VEVENT\r\nUID:inna\r\nRECURRENCE-ID;TZID=Europe/Warsaw:20261130T100000\r\n"
+                           "DTSTART;TZID=Europe/Warsaw:20261130T100000\r\nSUMMARY:Inna\r\n"
+                           "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\nEND:VEVENT\r\n"
+                           "BEGIN:VEVENT\r\nUID:seria\r\nRECURRENCE-ID;TZID=Europe/Warsaw:20261207T100000\r\n"
+                           "DTSTART;TZID=Europe/Warsaw:20261207T120000\r\nSUMMARY:Planowanie (później)\r\n"
+                           "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const QStringList me{u"jan@example.pl"_s};
+    io::ical::DateTimeValue second{QDate(2026, 11, 30), QTime(10, 0), false, u"Europe/Warsaw"_s};
+    const QByteArray answered = answerOccurrence(ics, u"seria"_s, second, me, Participation::Declined, context());
+    QVERIFY(!answered.isEmpty());
+    const QString text = QString::fromUtf8(answered);
+    QVERIFY2(text.contains(u"RECURRENCE-ID;TZID=Europe/Warsaw:20261130T100000"_s), qPrintable(text));
+    QCOMPARE(text.count(u"PARTSTAT=DECLINED"_s), 1);
+    // The override has no recurrence of its own and no RSVP left; stamped, its SEQUENCE as it was
+    // (an attendee's answer is no change of the event: RFC 5546 §2.1.4).
+    QCOMPARE(text.count(u"RRULE:"_s), 1);
+    QCOMPARE(text.count(u"RDATE"_s), 1);
+    QCOMPARE(text.count(u"EXDATE"_s), 1);
+    QCOMPARE(text.count(u"RSVP=TRUE"_s), 1);
+    QCOMPARE(text.count(u"LAST-MODIFIED:"_s), 1);
+    QVERIFY(!text.contains(u"SEQUENCE"_s));
+    const CalendarData data = parseCalendarData(answered);
+    QCOMPARE(data.events.size(), 4);
+    for (const Event &e : data.events) {
+        const bool thatOne = e.uid == u"seria" && e.recurrenceId && e.recurrenceId->date == QDate(2026, 11, 30);
+        QCOMPARE(e.attendees.first().status, thatOne ? Participation::Declined : Participation::NeedsAction);
+    }
+    // An override already there: answered in place, no other added.
+    io::ical::DateTimeValue third{QDate(2026, 12, 7), QTime(10, 0), false, u"Europe/Warsaw"_s};
+    const QByteArray inPlace = answerOccurrence(ics, u"seria"_s, third, me, Participation::Accepted, context());
+    QCOMPARE(parseCalendarData(inPlace).events.size(), 3);
+    QVERIFY(QString::fromUtf8(inPlace).contains(u"Planowanie (później)"_s));
+    QCOMPARE(QString::fromUtf8(inPlace).count(u"PARTSTAT=ACCEPTED"_s), 1);
+    // An event that is no series: answered itself (no override of an occurrence it has not).
+    const QByteArray single = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:raz\r\n"
+                              "DTSTART;TZID=Europe/Warsaw:20261130T100000\r\nSUMMARY:Raz\r\n"
+                              "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:jan@example.pl\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const QString once = QString::fromUtf8(answerOccurrence(single, u"raz"_s, second, me, Participation::Tentative, context()));
+    QVERIFY(once.contains(u"PARTSTAT=TENTATIVE"_s));
+    QVERIFY(!once.contains(u"RECURRENCE-ID"_s));
+    // Not invited, no such event, no answer: nothing.
+    QVERIFY(answerOccurrence(ics, u"seria"_s, second, {u"ktos@example.pl"_s}, Participation::Accepted, context()).isEmpty());
+    QVERIFY(answerOccurrence(ics, u"nie-ma"_s, second, me, Participation::Accepted, context()).isEmpty());
+    QVERIFY(answerOccurrence(ics, u"seria"_s, second, me, Participation::NeedsAction, context()).isEmpty());
+}
+
 void TestCalDavEventChange::answerIntent()
 {
     // An answer to an invitation as an intent (the app's dialog, brulion-cli): the event changed
@@ -1177,6 +1235,23 @@ void TestCalDavEventChange::answerIntent()
     i.uid = u"nie-ma"_s;
     QVERIFY(!plannedChange(pracaEntry(), state, i, context(), &problem));
     QCOMPARE(problem, EventProblem::NotFound);
+    // One occurrence of a series answered: its override, the series not.
+    state.resources.insert(Home + u"seria.ics"_s,
+                           Resource{u"\"8\""_s, u"seria"_s, u"VEVENT"_s,
+                                    ics(vevent(u"seria"_s,
+                                               u"DTSTART;TZID=Europe/Warsaw:20261123T100000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n"
+                                               u"SUMMARY:Seria\r\nORGANIZER:mailto:lucja@example.pl\r\n"
+                                               u"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jan@example.pl\r\n"_s))});
+    EventIntent one = intent(EventIntent::Kind::Answer, u"seria"_s);
+    one.answer = Participation::Declined;
+    one.addresses = {u"jan@example.pl"_s};
+    one.instance = io::ical::DateTimeValue{QDate(2026, 11, 30), QTime(10, 0), false, u"Europe/Warsaw"_s};
+    auto occurrence = plannedChange(pracaEntry(), state, one, context(), &problem);
+    QVERIFY2(occurrence, qPrintable(problemCode(problem)));
+    const QString written = QString::fromUtf8(occurrence->data);
+    QVERIFY2(written.contains(u"RECURRENCE-ID;TZID=Europe/Warsaw:20261130T100000"_s), qPrintable(written));
+    QCOMPARE(written.count(u"PARTSTAT=DECLINED"_s), 1);
+    QCOMPARE(written.count(u"PARTSTAT=NEEDS-ACTION"_s), 1);
     // JSON both ways; a broken answer is no intent.
     i.uid = u"zaproszenie"_s;
     i.answer = Participation::Tentative;
