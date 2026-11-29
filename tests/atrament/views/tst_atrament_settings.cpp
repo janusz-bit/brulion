@@ -582,8 +582,18 @@ void TestAtramentSettings::swatchesRow()
     QVERIFY(blue && blue->states.checked);
     QVERIFY(!h.node(at::Role::RadioButton, u"teal")->states.checked);
     QVERIFY(h.node(at::Role::RadioButton, u"Własny"));
-    // (Wide: beside the text.)
+    // (Wide: beside the text, on one line — even where that leaves the text under 180 px.)
     QVERIFY(h.part(0, SettingsView::Part::Control).top() < h.part(0, SettingsView::Part::Text).bottom());
+    {
+        Harness narrow({{u"rows"_s, QVariantList{accentRow(u"blue"_s)}}}, {480, 400});
+        const at::Rect control = narrow.part(0, SettingsView::Part::Control),
+                       text = narrow.part(0, SettingsView::Part::Text);
+        QVERIFY(control.top() < text.bottom());
+        QVERIFY2(text.width() < 180, qPrintable(QString::number(text.width())));
+        QVERIFY(std::abs(narrow.node(at::Role::RadioButton, u"coral")->bounds.center().y
+                         - narrow.node(at::Role::RadioButton, u"Własny")->bounds.center().y)
+                < 1);
+    }
     // The ring: a quad framed in the text colour around the selected swatch only.
     int rings = 0;
     for (const at::Primitive &p : h.tw.lastScene()->primitives())

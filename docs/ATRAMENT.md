@@ -2119,6 +2119,16 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    Tests: `tst_atrament_controls` (a segment's icon), `tst_atrament_settings` (swatches parsed,
    drawn, wrapped evenly, clicked, the keys, the radio group; the ghost row), the self-test (the
    theme picked Dark and back, an accent swatch).
+   **Built** (2026-11-29): as designed, with one correction the screenshot against the QML group
+   showed — beside the text the swatches take one line and the text keeps what they leave (as
+   ShellSettingRow gives a wrapping group its width on wide windows; 180 px for the text had
+   broken them 4 + 4); compact, below the text in even lines. SettingsView.qml builds Appearance's
+   rows on the QML rows' own conditions (`appearanceRows()`), sets what they ask
+   (`chooseSetting`, `clickSetting`; "Restore the default look…" back to its section through
+   `resetLookRequested`), and its self-test `tst_views_qml_atrament_appearance` picks Dark and
+   System by their segments (the light background's row gone and back), a swatch, Reduce motion by
+   its row. **Not yet**: the other groups of Appearance's page (the layout, the editor's look), the
+   segmented band's height (30 px against BSegmented's 34).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

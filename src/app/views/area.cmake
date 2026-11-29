@@ -18,6 +18,7 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
         qt_target_qml_sources(brulion QML_FILES qml/dev/TasksAtramentSelfTest.qml qml/dev/SearchAtramentSelfTest.qml
             qml/dev/AgendaAtramentSelfTest.qml qml/dev/MonthAtramentSelfTest.qml
             qml/dev/WeekAtramentSelfTest.qml qml/dev/CodeFileAtramentSelfTest.qml
-            qml/dev/SettingsAtramentSelfTest.qml qml/dev/GitDiffAtramentSelfTest.qml)
+            qml/dev/SettingsAtramentSelfTest.qml qml/dev/GitDiffAtramentSelfTest.qml
+            qml/dev/SettingsAppearanceAtramentSelfTest.qml)
     endif()
 endif()

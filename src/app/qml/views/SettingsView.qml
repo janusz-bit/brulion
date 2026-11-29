@@ -136,10 +136,141 @@ Item {
     function atramentSettingsAction(action: string, args: var): void {
         settingInfo.map = args
         const key = "" + AppController.routeText(settingInfo.map, "key")
-        if (action === "choose" && key === "language")
-            AppSettings.language = "" + AppController.routeText(settingInfo.map, "value")
-        else if (action === "click" && key === "intro")
+        if (action === "choose")
+            root.chooseSetting(key, "" + AppController.routeText(settingInfo.map, "value"))
+        else if (action === "toggle" && key === "reducedMotion")
+            AppSettings.reducedMotion = AppController.routeFlag(settingInfo.map, "on")
+        else if (action === "click")
+            root.clickSetting(key)
+    }
+    /// A choice or a swatch picked in a group drawn by Atrament: what the QML row's control does.
+    function chooseSetting(key: string, value: string): void {
+        switch (key) {
+        case "language": AppSettings.language = value; break
+        case "theme": AppSettings.themeMode = value; break
+        case "accent":
+            if (value === "custom")
+                accentDialog.openWith(AppSettings.customAccent)
+            else
+                AppSettings.accentColor = value
+            break
+        case "lightSurface": AppSettings.lightSurface = value; break
+        case "darkSurface": AppSettings.darkSurface = value; break
+        case "interfaceScale": AppSettings.interfaceScale = Js.toNumber(value); break
+        case "fontScale": AppSettings.fontScale = Js.toNumber(value); break
+        case "density": AppSettings.density = value; break
+        }
+    }
+    /// A button of a group drawn by Atrament ("resetLook" is its section's: the confirmation there).
+    function clickSetting(key: string): void {
+        if (key === "intro")
             AppController.restartIntro()
+        else if (key === "uiFont")
+            fontPicker.openTarget("ui")
+        else if (key === "resetLook")
+            root.resetLookRequested()
+    }
+
+    /// Appearance's rows as SettingsAtramentGroup takes them: what appearanceSection's first group
+    /// shows, its rows shown only sometimes left out on the same conditions.
+    readonly property list<var> noSettingRows: []
+    readonly property list<var> themeOptions: [
+        { value: "system", text: qsTr("System"), icon: "monitor" },
+        { value: "light", text: qsTr("Light"), icon: "sun" },
+        { value: "dark", text: qsTr("Dark"), icon: "moon" }
+    ]
+    readonly property list<var> lightSurfaceOptions: [
+        { value: "paper", text: qsTr("Paper") },
+        { value: "white", text: qsTr("White", "background") }
+    ]
+    readonly property list<var> darkSurfaceOptions: [
+        { value: "graphite", text: qsTr("Graphite", "dark background") },
+        { value: "ink", text: qsTr("Ink", "dark background") },
+        { value: "slate", text: qsTr("Blue-grey") },
+        { value: "black", text: qsTr("Black", "background") }
+    ]
+    readonly property list<var> interfaceScaleOptions: [
+        { value: 0, text: qsTr("Auto · %1 %").arg(Math.round(AppController.autoInterfaceScale * 100)) },
+        { value: 0.9, text: qsTr("%1 %").arg(90) },
+        { value: 1.0, text: qsTr("%1 %").arg(100) },
+        { value: 1.15, text: qsTr("%1 %").arg(115) },
+        { value: 1.25, text: qsTr("%1 %").arg(125) },
+        { value: 1.5, text: qsTr("%1 %").arg(150) },
+        { value: 1.75, text: qsTr("%1 %").arg(175) }
+    ]
+    readonly property list<var> fontScaleOptions: [
+        { value: 0.9, text: qsTr("Small") },
+        { value: 1.0, text: qsTr("Normal") },
+        { value: 1.15, text: qsTr("Large") },
+        { value: 1.3, text: qsTr("Larger") }
+    ]
+    readonly property list<var> densityOptions: [
+        { value: "comfortable", text: qsTr("Comfortable") },
+        { value: "compact", text: qsTr("Compact", "density") }
+    ]
+    /// The interface font's row's words (the QML row's description).
+    function uiFontDescription(): string {
+        if (AppSettings.uiFontFamily === "")
+            return qsTr("Inter, built into Brulion.")
+        if (Theme.fontUi === AppSettings.uiFontFamily)
+            return AppSettings.uiFontFamily
+        return qsTr("%1 is not installed on this device: Inter is used.").arg(AppSettings.uiFontFamily)
+    }
+    /// The accent's swatches: the presets in this theme's colours (root.accents' names), then
+    /// "Custom…" (its colour, or a plus while there is none: appearanceRows()).
+    readonly property list<var> accentSwatches: [
+        { value: "coral", label: qsTr("Coral"), colour: "" + ThemePalette.accentSwatch("coral", "", Theme.dark, root.surface) },
+        { value: "red", label: qsTr("Red"), colour: "" + ThemePalette.accentSwatch("red", "", Theme.dark, root.surface) },
+        { value: "blue", label: qsTr("Blue"), colour: "" + ThemePalette.accentSwatch("blue", "", Theme.dark, root.surface) },
+        { value: "green", label: qsTr("Green"), colour: "" + ThemePalette.accentSwatch("green", "", Theme.dark, root.surface) },
+        { value: "teal", label: qsTr("Teal"), colour: "" + ThemePalette.accentSwatch("teal", "", Theme.dark, root.surface) },
+        { value: "violet", label: qsTr("Violet"), colour: "" + ThemePalette.accentSwatch("violet", "", Theme.dark, root.surface) },
+        { value: "graphite", label: qsTr("Graphite"), colour: "" + ThemePalette.accentSwatch("graphite", "", Theme.dark, root.surface) }
+    ]
+    /// The resetLook row's click: its section asks first (appearanceSection's confirmation).
+    signal resetLookRequested()
+    function appearanceRows(): list<var> {
+        // (The calls first: a call in an object literal's fields does not compile.)
+        const custom = Theme.accentName === "custom" ? Theme.customAccent : AppSettings.customAccent
+        const customColour = custom !== "" ? "" + ThemePalette.accentSwatch("custom", custom, Theme.dark, root.surface) : ""
+        const customLabel = qsTr("Custom…")
+        const customIcon = custom !== "" ? "" : "plus"
+        const accents = Js.appended(root.accentSwatches, { value: "custom", label: customLabel, colour: customColour, icon: customIcon })
+        const fontScale = root.nearestFontScale()
+        const fontWords = root.uiFontDescription()
+        let rows = root.noSettingRows
+        rows = Js.appended(rows, { key: "theme", kind: "choice", title: qsTr("Theme"),
+                                   description: qsTr("Light like paper, dark for the evening, or following the system."),
+                                   options: root.themeOptions, value: AppSettings.themeMode })
+        rows = Js.appended(rows, { key: "accent", kind: "swatches", title: qsTr("Accent colour"),
+                                   description: qsTr("Marks today, the current tab and highlights. Warnings and deleting stay red."),
+                                   options: accents, value: Theme.accentName })
+        if (AppSettings.themeMode !== "dark")
+            rows = Js.appended(rows, { key: "lightSurface", kind: "choice", title: qsTr("Light background"),
+                                       options: root.lightSurfaceOptions, value: Theme.lightSurface })
+        if (AppSettings.themeMode !== "light")
+            rows = Js.appended(rows, { key: "darkSurface", kind: "choice", title: qsTr("Dark background"),
+                                       description: qsTr("Black saves power on OLED screens."),
+                                       options: root.darkSurfaceOptions, value: Theme.darkSurface })
+        if (AppController.interfaceScaleSupported)
+            rows = Js.appended(rows, { key: "interfaceScale", kind: "choice", title: qsTr("Interface size"),
+                                       description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-."),
+                                       options: root.interfaceScaleOptions, value: AppSettings.interfaceScale })
+        rows = Js.appended(rows, { key: "fontScale", kind: "choice", title: qsTr("Text size"),
+                                   description: qsTr("Size of all text in the app."),
+                                   options: root.fontScaleOptions, value: fontScale })
+        if (root.fontChoice)
+            rows = Js.appended(rows, { key: "uiFont", kind: "button", title: qsTr("Interface font"),
+                                       description: fontWords, text: qsTr("Choose…"), icon: "type" })
+        if (!Theme.touchUi)
+            rows = Js.appended(rows, { key: "density", kind: "choice", title: qsTr("Density"),
+                                       description: qsTr("Compact fits more on the screen: smaller buttons and rows."),
+                                       options: root.densityOptions, value: Theme.density })
+        rows = Js.appended(rows, { key: "reducedMotion", kind: "switch", title: qsTr("Reduce motion"),
+                                   description: qsTr("Turn off animations."), on: AppSettings.reducedMotion })
+        rows = Js.appended(rows, { key: "resetLook", kind: "button", text: qsTr("Restore the default look…"),
+                                   icon: "rotate-ccw", ghost: true })
+        return rows
     }
     /// The group drawn by Atrament now shown (null: none), and the self-test's values.
     property Item atramentGroup: null
@@ -886,8 +1017,45 @@ Item {
         ColumnLayout {
             spacing: Theme.space8
 
+            // Drawn by Atrament (settingsAtrament): its rows from appearanceRows(), its actions the
+            // view's ("Restore the default look…" back here: resetLookRequested, the confirmation).
+            Item {
+                id: appearanceAtrament
+                visible: root.settingsAtrament
+                Layout.fillWidth: true
+                implicitHeight: appearanceAtramentLoader.implicitHeight
+                Connections {
+                    target: root
+                    function onResetLookRequested(): void { resetLookConfirm.open() }
+                }
+                Loader {
+                    id: appearanceAtramentLoader
+                    width: parent.width
+                    active: root.settingsAtrament
+                    source: root.settingsAtrament ? "../shell/SettingsAtramentGroup.qml" : ""
+                    onLoaded: {
+                        QmlCall.set(appearanceAtramentLoader.item, "settingsView", root)
+                        root.atramentGroup = appearanceAtramentLoader.item as Item
+                    }
+                    Component.onDestruction: root.atramentGroup = null
+                }
+                Binding { target: appearanceAtramentLoader.item; property: "heading"; value: qsTr("Appearance") }
+                Binding { target: appearanceAtramentLoader.item; property: "rows"; value: root.appearanceRows() }
+                // Dev: its self-test (ctest tst_views_qml_atrament_appearance), in developer builds only.
+                Loader {
+                    id: appearanceSelfTest
+                    active: DevTools.editorScript === "appearance-atrament-selftest" && root.atramentGroup !== null
+                    onActiveChanged: {
+                        if (!appearanceSelfTest.active)
+                            return
+                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
+                        appearanceSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsAppearanceAtramentSelfTest.qml"), root.selfTestValues)
+                    }
+                }
+            }
             SettingsGroup {
                 objectName: "settingsAppearance"
+                visible: !root.settingsAtrament
                 heading: qsTr("Appearance")
 
                 ShellSettingRow {

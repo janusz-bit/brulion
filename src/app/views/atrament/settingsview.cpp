@@ -345,14 +345,15 @@ at::AnyElement SettingsView::swatch(int row, int index, const SettingSwatch &s, 
                     }));
 }
 
-// The swatches in even lines (beside the text: the room the text leaves; compact: the row's),
-// a radio group named by the title; ← / → ask for the one beside the selected.
+// The swatches: beside the text on one line (ShellSettingRow gives a wrapping group what it wants
+// there: the text keeps the rest), compact below it in even lines over the row's width; a radio
+// group named by the title; ← / → ask for the one beside the selected.
 at::AnyElement SettingsView::swatches(int row, const SettingSwatches &s, at::Context<SettingsView> &)
 {
     const SettingRow &r = m_look.rows[std::size_t(row)];
     const int count = int(s.options.size());
     const float box = m_look.controls.touch ? 44 : kSwatchBox;
-    const float room = m_look.compact ? rowWidth() : rowWidth() - kMinTextWidth - kTextBesideGap;
+    const float room = m_look.compact ? rowWidth() : float(count) * box;
     const SettingsView *self = this;
     const QString key = r.key;
     std::vector<QVariant> values;
@@ -406,7 +407,11 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
     }
     if (r.title.isEmpty() && std::holds_alternative<SettingButton>(r.control))
         return at::div().relative().flexRow().child(control(row, cx)).child(m_parts.tracker(row, Part::Row, true));
-    const at::Length basis = m_look.compact ? at::Length::percent(kCompactTextShare) : at::Length::px(kMinTextWidth);
+    // (Beside swatches the text keeps what they leave: no least width of its own.)
+    const bool swatchesBeside = !m_look.compact && std::holds_alternative<SettingSwatches>(r.control);
+    const at::Length basis = m_look.compact   ? at::Length::percent(kCompactTextShare)
+                             : swatchesBeside ? at::Length::px(0)
+                                              : at::Length::px(kMinTextWidth);
     return at::div()
             .relative()
             .flexRow()
