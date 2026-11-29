@@ -396,6 +396,9 @@ TextEdit {
     // Android keyboards compose every word as preedit: completions follow it while it is typed.
     onPreeditTextChanged: if (editor && active) editor.updateCompletion(edit)
 
+    // A row the list let go of (its context goes before the object, deleteLater): the editor keeps
+    // no activeEditor whose functions can no longer run ("invalid context").
+    Component.onDestruction: if (editor && editor.activeEditor === edit) editor.setActiveEditor(null)
     onActiveFocusChanged: {
         if (!editor)
             return
