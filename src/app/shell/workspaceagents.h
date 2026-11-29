@@ -262,6 +262,7 @@ public:
         QString project;
         QString worktree;
         QString host;
+        QString thread{}; ///< a thread without a project: its folder's name there (project "scratch")
     };
     std::optional<RemoteTerminalTarget> remoteTerminalOf(const QString &path) const;
     /// Whether the conversation at `path` answered by `partner` works on this device (false: on the
@@ -505,6 +506,8 @@ private:
         /// (acp::CodeSession::thread, the page's name).
         bool scratch = false;
         QString thread{};
+        /// The partner the page names ("acp:<id>").
+        QString partner{};
     };
     CodePlace codePlace(const QString &path) const;
     /// A thread without a project answered by `agent` of another computer: worked there (else as it is).

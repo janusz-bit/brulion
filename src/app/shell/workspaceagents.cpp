@@ -2193,6 +2193,7 @@ WorkspaceAgents::CodePlace WorkspaceAgents::codePlace(const QString &path) const
     place.name = projects->contains(c.project) ? projects->nameOf(c.project) : c.project;
     place.branch = c.worktree.isEmpty() ? QString() : c.branch;
     place.scratch = projects->isScratch(c.project);
+    place.partner = c.partner;
     place.thread = acp::projectSlug(paths::pageTitle(path)).left(60); // ("2026-11-29-hejo": its date and name)
     // A project of another computer: its folder (or the worktree) there, never looked for here.
     if (projects->isRemote(c.project)) {
@@ -2223,15 +2224,16 @@ const AgentConfig *WorkspaceAgents::threadPartner(CodePlace &code, const QString
 
 std::optional<WorkspaceAgents::RemoteTerminalTarget> WorkspaceAgents::remoteTerminalOf(const QString &path) const
 {
-    const CodePlace code = codePlace(path);
-    // (A thread without a project has no terminal there yet: the host runs them in projects only.)
-    if (code.project.isEmpty() || !code.remote || code.scratch)
+    CodePlace code = codePlace(path);
+    if (code.project.isEmpty())
         return std::nullopt;
-    const AgentConfig *agent = threadAgent(code, QString());
-    if (!agent || agent->token.isEmpty())
+    // (The thread's partner decides where one without a project works, as run() does.)
+    const AgentConfig *agent = threadPartner(code, code.partner.trimmed().mid(Prefix.size()));
+    if (!code.remote || !agent || agent->token.isEmpty())
         return std::nullopt;
-    return RemoteTerminalTarget{acp::normalizeRemoteBase(agent->url), agent->token,
-                                m_remoteProjects->remoteIdOf(code.project), code.worktree, code.host};
+    const acp::CodeSession there = codeSessionOf(code);
+    return RemoteTerminalTarget{acp::normalizeRemoteBase(agent->url), agent->token, there.project, there.worktree,
+                                code.host, there.thread};
 }
 
 bool WorkspaceAgents::runsHere(const QString &path, const QString &partner) const

@@ -1279,7 +1279,7 @@ http::Response AcpHost::info() const
     if (m_projects)
         features.append(QString(acp::CodeFeature));
     features.append(QString(acp::ScratchFeature));
-    if (m_projects && AcpTerminals::available())
+    if (AcpTerminals::available()) // (a project's with --projects, a thread without one's in any case)
         features.append(QString(acp::TerminalFeature));
     if (appLinked())
         features.append(QString(acp::ChatsFeature));
@@ -2958,6 +2958,20 @@ void AcpHost::openTerminal(const PairedDevice &device, const QString &project, c
         return;
     }
     const QString id = device.id;
+    if (project == acp::ScratchProject) {
+        // A thread without a project: its folder here, as its session's (codePlace()).
+        const std::optional<acp::CodeSession> code = acp::CodeSession::fromJson(
+                QJsonObject{{u"project"_s, project}, {u"thread"_s, open->thread}});
+        if (!code) {
+            reply.send(apiError(400, u"bad_thread"_s, u"The thread's folder is no name"_s));
+            return;
+        }
+        scratchPlace(*code, [this, id, open = *open, reply](const CodePlace &place, const QString &error) {
+            reply.send(error.isEmpty() ? m_terminals->open(id, place.folder, open)
+                                       : apiError(500, u"no_folder"_s, error));
+        });
+        return;
+    }
     requestPlace(project, open->worktree,
                  [this, id, open = *open, reply](const CodePlace &place, const http::Response &refusal) {
                      if (refusal.status != 200)

@@ -5,7 +5,9 @@
 // asked, which shows it as one of its own. The host's API (acp/remote.h's, with the feature
 // TerminalFeature in `info`):
 //
-//   POST   projects/<id>/terminals {worktree?, columns?, rows?} → {terminal} — the shell started there
+//   POST   projects/<id>/terminals {worktree?, thread?, columns?, rows?} → {terminal} — the shell
+//          started there (`projects/scratch/terminals {thread}`: in a thread without a project's
+//          folder there, acp/codehost.h ScratchProject — no --projects needed)
 //   POST   terminals/<t>/input {data}            → 204 — bytes for the program (base64)
 //   POST   terminals/<t>/resize {columns, rows}  → 204
 //   GET    terminals/<t>/output?from=N&wait=S    → {from, data, next, exited, exitCode} — its output
@@ -64,8 +66,10 @@ struct RemoteTerminalOpen {
     QString worktree; ///< the thread's worktree on the host ("" the project's folder)
     int columns = 80;
     int rows = 24;
+    QString thread{}; ///< a thread without a project: its folder's name there (CodeSession::thread)
     QJsonObject toJson() const;
-    /// nullopt: a worktree that is no string, a size given that TerminalSize refuses (none: 80 × 24).
+    /// nullopt: a worktree or thread that is no string, a size given that TerminalSize refuses (none:
+    /// 80 × 24).
     static std::optional<RemoteTerminalOpen> fromJson(const QJsonObject &o);
     friend bool operator==(const RemoteTerminalOpen &, const RemoteTerminalOpen &) = default;
 };

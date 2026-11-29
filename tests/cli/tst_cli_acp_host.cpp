@@ -1310,7 +1310,8 @@ private Q_SLOTS:
         QCOMPARE(m_host->tunnelSocket(), o.tunnelKey);
         const QString token = pair(u"Pixel 9 Pro Jana"_s);
         QCOMPARE(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray(),
-                 (QJsonArray{u"app"_s, u"scratch"_s}));
+                 (platform::Pty::available() ? QJsonArray{u"app"_s, u"scratch"_s, u"terminal"_s}
+                                             : QJsonArray{u"app"_s, u"scratch"_s}));
 
         AppDevice device;
         device.answer = [](const acp::AppCall &c) -> std::optional<acp::AppAnswer> {
@@ -2275,6 +2276,40 @@ private Q_SLOTS:
         r = http("POST", u"streams"_s, R"({"agent":"fake","features":["code","scratch"]})"_ba, bearer(other));
         QCOMPARE(r.json.value(u"features"_s).toArray(), QJsonArray{u"scratch"_s});
         QCOMPARE(http("POST", u"projects/zolw/worktrees"_s, R"({"title":"x"})"_ba, bearer(other)).status, 404);
+        // A thread without a project's terminal, in its folder here (no --projects needed); a
+        // project's none.
+        QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(other)).status, 404);
+        QCOMPARE(http("POST", u"projects/scratch/terminals"_s, R"({"thread":"../x"})"_ba, bearer(other)).status, 400);
+        QCOMPARE(http("POST", u"projects/scratch/terminals"_s, "{}"_ba, bearer(other)).status, 400);
+        QCOMPARE(http("POST", u"projects/scratch/terminals"_s, R"({"thread":5})"_ba, bearer(other)).status, 400);
+#ifndef Q_OS_WIN // (Windows' home is the user's profile, whatever HOME says; its shell PowerShell)
+        if (platform::Pty::available()) {
+            r = http("POST", u"projects/scratch/terminals"_s, R"({"thread":"2026-11-29-hejo"})"_ba, bearer(other));
+            QCOMPARE(r.status, 201);
+            const QString scratch = r.json.value(u"terminal"_s).toString();
+            const QString folder = QDir::cleanPath(m_tmp.filePath(u"HOME/.brulion/scratch/2026-11-29-hejo"_s));
+            QVERIFY(QFileInfo(folder).isDir());
+            QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(scratch),
+                          QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1("pwd\r"_ba.toBase64())}}).toJson(),
+                          bearer(other))
+                             .status,
+                     204);
+            QByteArray seen;
+            qint64 next = 0;
+            QVERIFY2(QTest::qWaitFor(
+                             [&] {
+                                 const HttpResult out = http(
+                                         "GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(scratch).arg(next), {},
+                                         bearer(other));
+                                 seen += QByteArray::fromBase64(out.json.value(u"data"_s).toString().toLatin1());
+                                 next = qint64(out.json.value(u"next"_s).toDouble());
+                                 return seen.contains(QFileInfo(folder).canonicalFilePath().toUtf8());
+                             },
+                             kTimeoutMs),
+                     seen.constData());
+            QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(scratch), {}, bearer(other)).status, 204);
+        }
+#endif
     }
 
     void codeThread()

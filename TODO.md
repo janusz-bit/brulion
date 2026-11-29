@@ -10,9 +10,7 @@ done in the repository simply disappears from the list.
   the terminal and the project's files — picker, viewer, search, @-mentions — are there
   (docs/CODE.md; tried with a real Claude Code and Codex: tst_shell_agents realAgentThread; its tests
   run on Windows too: the ConPTY terminal, git, gh). Missing: Code mode tried by hand on Windows and on
-  macOS at all; a terminal on Windows before 10 1809; a terminal from the phone for a thread
-  without a project on another computer (one of a project's thread there is done:
-  docs/CODE-TERMINAL.md "From another device"); T3 Code's in-app browser for `previewUrl` (the
+  macOS at all; a terminal on Windows before 10 1809; T3 Code's in-app browser for `previewUrl` (the
   system's opens it: it needs a web engine, docs/CODE.md "Not done"),
   multi-repository projects and custom worktree layouts (T3 Code 0.1.10 has no t3.json fields for them
   yet: docs/CODE.md "Not done").

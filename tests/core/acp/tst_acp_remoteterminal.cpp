@@ -123,6 +123,9 @@ private Q_SLOTS:
         QTest::newRow("text size") << QJsonObject{{u"columns"_s, u"80"_s}, {u"rows"_s, 24}} << false << 0 << 0
                                    << QString();
         QTest::newRow("rows only, none") << QJsonObject{{u"rows"_s, 0}} << false << 0 << 0 << QString();
+        QTest::newRow("a thread without a project") << QJsonObject{{u"thread"_s, u"2026-11-29-hejo"_s}} << true << 80
+                                                    << 24 << QString();
+        QTest::newRow("thread not a string") << QJsonObject{{u"thread"_s, 5}} << false << 0 << 0 << QString();
         QTest::newRow("worktree not a string") << QJsonObject{{u"worktree"_s, 5}} << false << 0 << 0 << QString();
     }
 
@@ -137,6 +140,7 @@ private Q_SLOTS:
         QTEST(open->columns, "columns");
         QTEST(open->rows, "rows");
         QTEST(open->worktree, "worktree");
+        QCOMPARE(open->thread, json.value(u"thread"_s).toString());
         QCOMPARE(RemoteTerminalOpen::fromJson(open->toJson()), open);
     }
 

@@ -306,8 +306,9 @@ the size sent (docs/CLI.md "Terminals"). The token never reaches QML; the panel 
 there (`TerminalThread.available`) though the device has no pty (Android). A tab is named after
 the computer; a script's command is typed into the shell; busy only with a command of its own (no
 foreground job seen from here). An older Brulion there (0.33.0 and before, no `terminal` feature)
-answers "not found": the tab says to update Brulion there. A thread without a project has no
-terminal on another computer yet.
+answers "not found": the tab says to update Brulion there. A thread without a project whose agent
+is that computer's (docs/CODE.md "On another computer") has its terminals in its folder there
+(`projects/scratch/terminals {thread}`), as its agent works.
 
 ### Threads, tabs and splits (`TerminalRegistry`, `TerminalThread`, `TerminalGroup`)
 
@@ -628,8 +629,7 @@ cells on screen, not what changed.
   the shell runs (the job), unless they break away from jobs; the foreground program's directory
   (`currentDirectory()` is "" there).
 * A split's own direction inside another (a tab is all side by side or all stacked).
-* From another device: a terminal of a thread without a project on that computer; its foreground
-  job and directory (busy and links follow OSC 7 only); a terminal that outlives the app there
+* From another device: its foreground job and directory (busy and links follow OSC 7 only); a terminal that outlives the app there
   (the device's terminals end with `acp serve` and with unpairing).
 * Grapheme clusters by default (they are joined only in mode 2027, which a program asks for) and
   the rest of Unicode's cluster rules (Hangul jamo sequences, Indic conjuncts: as wcwidth() counts).

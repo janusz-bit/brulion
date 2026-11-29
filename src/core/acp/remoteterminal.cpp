@@ -45,15 +45,19 @@ QJsonObject RemoteTerminalOpen::toJson() const
     QJsonObject o = TerminalSize{columns, rows}.toJson();
     if (!worktree.isEmpty())
         o.insert(u"worktree"_s, worktree);
+    if (!thread.isEmpty())
+        o.insert(u"thread"_s, thread);
     return o;
 }
 
 std::optional<RemoteTerminalOpen> RemoteTerminalOpen::fromJson(const QJsonObject &o)
 {
     const QJsonValue worktree = o.value(u"worktree"_s);
-    if (!worktree.isUndefined() && !worktree.isString())
+    const QJsonValue thread = o.value(u"thread"_s);
+    if ((!worktree.isUndefined() && !worktree.isString()) || (!thread.isUndefined() && !thread.isString()))
         return std::nullopt;
     RemoteTerminalOpen open{worktree.toString()};
+    open.thread = thread.toString();
     if (o.contains(u"columns"_s) || o.contains(u"rows"_s)) {
         const std::optional<TerminalSize> size = TerminalSize::fromJson(o);
         if (!size)

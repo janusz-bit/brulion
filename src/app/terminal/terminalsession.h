@@ -60,6 +60,7 @@ struct RemotePlace {
     QString project;
     QString worktree;
     QString host;
+    QString thread{}; ///< a thread without a project there: its folder's name (project "scratch")
 };
 
 class TerminalSession : public QObject {

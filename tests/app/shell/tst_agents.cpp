@@ -4409,6 +4409,27 @@ private Q_SLOTS:
         const auto removeThere = qScopeGuard([there = scratchThere + u'/' + threadName] {
             QVERIFY(QDir(there).removeRecursively());
         });
+#ifndef Q_OS_WIN // (Windows: that computer's shell is PowerShell; its home the user's profile)
+        // Its terminal on this device: the shell in that folder there (docs/CODE-TERMINAL.md "From
+        // another device").
+        {
+            const std::optional<shell::WorkspaceAgents::RemoteTerminalTarget> scratchTarget =
+                    chats->agents()->remoteTerminalOf(hejo);
+            QVERIFY(scratchTarget);
+            QCOMPARE(scratchTarget->project, u"scratch"_s);
+            QCOMPARE(scratchTarget->thread, threadName);
+            terminal::TerminalSession session;
+            session.setRemote(terminal::RemotePlace{std::make_shared<sync::NetworkHttpTransport>(), scratchTarget->base,
+                                                    scratchTarget->token, scratchTarget->project, scratchTarget->worktree, scratchTarget->host,
+                                                    scratchTarget->thread});
+            QVERIFY(session.start());
+            session.write(u"pwd\r"_s);
+            const QString inThere = QFileInfo(scratchThere + u'/' + threadName).canonicalFilePath();
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    !term::findText(session.terminal().screen(), inThere, Qt::CaseSensitive, 1).isEmpty(), 30000);
+            session.stop();
+        }
+#endif
         // A message no agent answered (none paired then) goes with the next one, not lost.
         chats->setAgents({});
         QCOMPARE(chats->send(hejo, u"Co tam"_s), hejo);
