@@ -237,7 +237,8 @@ Actions on the branch `diag/gpui-windows`, never on main — "Windows (diag run)
 
 ### Android
 
-See "Android (gpui-mobile)" at the end of this document.
+Only a community backend (gpui-mobile): it builds and draws on the emulator (APK 34.6 MB), but
+Gboard never composes in it — "Android (gpui-mobile)" at the end.
 
 ## Text
 
@@ -431,7 +432,8 @@ data tables). With (a): nothing; GPUI stays the reference Atrament was modelled 
 
 ## What needs a real phone
 
-* GPUI on Android at all (gpui-mobile; see below), with Gboard and SwiftKey: composition, gesture
+* GPUI on Android on a real GPU (gpui-mobile ran only on the emulator's CPU Vulkan), and whether
+  its missing composition is the proxy's surrounding text; with Gboard and SwiftKey: composition, gesture
   typing, autocorrect's replacements, selection handles — and the same checklist Atrament passed
   hosted on the emulator.
 * Frame times and memory on a phone's GPU (Mali/Adreno, Vulkan or GLES): the desktop's Vulkan
@@ -484,3 +486,32 @@ not a comparison. The binary is less than half Linux's: no D-Bus stack (AccessKi
 directly) and the DirectX path. (272 steps instead of 258: the runner's window has another
 height.) Atrament has no Windows platform of its own yet; hosted, it runs where Brulion's Qt
 build runs (CI's Windows job).
+
+## Android (gpui-mobile)
+
+Upstream GPUI has no Android backend. The community's `itsbalamurali/gpui-mobile` (commit
+`5f6afdb5`, 2026-11-26; on `gpui-pre` 0.3.12, a crates.io snapshot of Zed — not the commit the
+prototype uses) was built for x86_64 and run on the API 36 emulator with Gboard
+(`experiments/gpui/results/android/`: screenshots `00`–`13`, logcat, the patch used):
+
+* **Builds and runs**: `cargo ndk -t x86_64` (1 min 24 s) + Gradle `assembleDebug` (58 s), with
+  two edits (`abiFilters`, `compileSdk 36`); cold start 1.04 s; draws correctly with Vulkan —
+  on the emulator SwiftShader, i.e. the CPU (no dual-source blending: no subpixel text AA).
+  Touch scrolling works.
+* **APK 34.6 MB** (the release `.so` 20.9 MB uncompressed, a bundled emoji font 10.6 MB, dex
+  5.7 MB). Brulion's Qt APK is 43.5 MB (docs/ATRAMENT.md "Why").
+* **Frames**: `gfxinfo` sees nothing (wgpu draws past Android's renderer); SurfaceFlinger's
+  latency over 7 s of swipes: median 181 ms between frames, p90 456 ms (≈ 5 fps) — CPU Vulkan at
+  1080 × 2400 on an emulator, meaningless for a phone.
+* **Gboard, Polish, real key taps** (the example patched so its gpui-kit `Input`, which uses
+  GPUI's input handler, opens on Android, padded above the keyboard's inset — the example's own
+  screen stays under the keyboard): long-press accents give "zażółć gęślą jaźń" exactly,
+  backspace deletes one character across ą/ś/ę, glide typing commits whole words. **But Gboard
+  never composes**: `setComposingText` is never called, every letter arrives committed — no
+  underlined preedit, no suggestions, no autocorrect, while a native EditText on the same
+  emulator gets all of them. The likely cause: gpui-mobile's hidden 1 × 1 input proxy clears its
+  text after every commit, so the keyboard sees no surrounding text (not proven).
+
+Atrament, hosted by Qt on Android, passed the full Gboard checklist (composition, autocorrect,
+gesture typing) on the emulator in M1. On Android GPUI today is behind on exactly the point
+Brulion cannot give up — writing with a phone's keyboard.

@@ -1,0 +1,148 @@
+diff -ru '--exclude=target' '--exclude=jniLibs' '--exclude=build' '--exclude=.gradle' '--exclude=local.properties' /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/android/gradle/app/build.gradle.kts example/android/gradle/app/build.gradle.kts
+--- /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/android/gradle/app/build.gradle.kts	2026-11-29 22:22:59.350890540 +0100
++++ example/android/gradle/app/build.gradle.kts	2026-11-29 22:55:23.040152379 +0100
+@@ -19,7 +19,7 @@
+ 
+ android {
+     namespace = "dev.gpui.mobile.example"
+-    compileSdk = 34
++    compileSdk = 36
+ 
+     defaultConfig {
+         applicationId = "dev.gpui.mobile.example"
+@@ -31,7 +31,7 @@
+         // Tell NativeActivity which .so to load.
+         // This must match the cdylib / example output name.
+         ndk {
+-            abiFilters += listOf("arm64-v8a")
++            abiFilters += listOf("x86_64")
+         }
+ 
+         // Forward the library name to the manifest via a placeholder.
+diff -ru '--exclude=target' '--exclude=jniLibs' '--exclude=build' '--exclude=.gradle' '--exclude=local.properties' /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java
+--- /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java	2026-11-29 22:22:59.386083228 +0100
++++ example/android/gradle/app/src/main/java/dev/gpui/mobile/GpuiInputActivity.java	2026-11-29 23:05:48.355230132 +0100
+@@ -41,7 +41,7 @@
+                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
+             }
+             input.reset(session);
+-            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
++            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+             switch (keyboardType) {
+                 case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                 case 2: type = InputType.TYPE_CLASS_PHONE; break;
+@@ -151,36 +151,42 @@
+                     return result;
+                 }
+                 @Override public boolean setComposingText(CharSequence text, int cursor) {
++                    android.util.Log.d("GpuiIME", "setComposingText " + String.valueOf(text) + " " + String.valueOf(cursor) + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     depth++;
+                     try { return super.setComposingText(text, cursor); }
+                     finally { endEdit(); }
+                 }
+                 @Override public boolean setComposingRegion(int start, int end) {
++                    android.util.Log.d("GpuiIME", "setComposingRegion " + String.valueOf(start) + " " + String.valueOf(end) + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     depth++;
+                     try { return super.setComposingRegion(start, end); }
+                     finally { endEdit(); }
+                 }
+                 @Override public boolean finishComposingText() {
++                    android.util.Log.d("GpuiIME", "finishComposingText " + "" + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     depth++;
+                     try { return super.finishComposingText(); }
+                     finally { endEdit(); }
+                 }
+                 @Override public boolean commitText(CharSequence text, int cursor) {
++                    android.util.Log.d("GpuiIME", "commitText " + String.valueOf(text) + " " + String.valueOf(cursor) + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     depth++;
+                     try { return super.commitText(text, cursor); }
+                     finally { endEdit(); }
+                 }
+                 @Override public boolean setSelection(int start, int end) {
++                    android.util.Log.d("GpuiIME", "setSelection " + String.valueOf(start) + " " + String.valueOf(end) + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     depth++;
+                     try { return super.setSelection(start, end); }
+                     finally { endEdit(); }
+                 }
+                 @Override public boolean deleteSurroundingText(int before, int after) {
++                    android.util.Log.d("GpuiIME", "deleteSurroundingText " + String.valueOf(before) + " " + String.valueOf(after) + " editor=" + getText());
+                     if (connectionSession != session) return false;
+                     if (getText().length() == 0 && !marked) {
+                         nativeIme(session, 2, "", before, after);
+Tylko w example: Cargo.lock
+diff -ru '--exclude=target' '--exclude=jniLibs' '--exclude=build' '--exclude=.gradle' '--exclude=local.properties' /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/lib.rs example/src/lib.rs
+--- /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/lib.rs	2026-11-29 22:22:59.389882000 +0100
++++ example/src/lib.rs	2026-11-29 23:00:16.447509852 +0100
+@@ -270,6 +270,17 @@
+         .unwrap_or(initial_screen);
+     log::info!("Initial screen: {:?}", initial_screen);
+ 
++    // Evaluation patch: gpui://ai_chat opens the gpui-kit Input chat (PlatformInputHandler path).
++    let ai_chat = matches!(gpui_mobile::packages::deeplink::get_initial_link(), Ok(Some(ref u)) if u.contains("ai_chat"));
++    if ai_chat {
++        log::info!("Initial screen: AiChat (evaluation patch)");
++        let _ = cx.open_window(WindowOptions { window_bounds: None, ..Default::default() }, |window, cx| {
++            let content = cx.new(|cx| screens::ai_chat::AiChat::new(window, cx));
++            cx.new(|cx| gpui_kit::component::Root::new(content, window, cx))
++        });
++        cx.activate(true);
++        return;
++    }
+     match cx.open_window(
+         WindowOptions {
+             window_bounds: None,
+diff -ru '--exclude=target' '--exclude=jniLibs' '--exclude=build' '--exclude=.gradle' '--exclude=local.properties' /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/screens/ai_chat.rs example/src/screens/ai_chat.rs
+--- /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/screens/ai_chat.rs	2026-11-29 22:22:59.390042444 +0100
++++ example/src/screens/ai_chat.rs	2026-11-29 23:03:53.580767294 +0100
+@@ -233,6 +233,7 @@
+     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+         div()
+             .size_full()
++            .pt(px(eval_insets().0))
+             .flex()
+             .flex_col()
+             .bg(cx.theme().background)
+@@ -296,7 +297,7 @@
+                     ),
+             )
+             .child(
+-                div().flex_none().px_3().pt_2().pb_2().child(
++                div().flex_none().px_3().pt_2().pb(px(8.0 + eval_insets().1)).child(
+                     div()
+                         .flex()
+                         .items_center()
+@@ -328,3 +329,17 @@
+             )
+     }
+ }
++
++/// Evaluation patch: (top, bottom) insets in logical px; on Android the bottom one includes the IME.
++fn eval_insets() -> (f32, f32) {
++    #[cfg(target_os = "android")]
++    {
++        if let Some(platform) = gpui_mobile::android::jni::platform() {
++            if let Some(win) = platform.primary_window() {
++                let i = win.safe_area_insets_logical();
++                return (i.top, i.bottom);
++            }
++        }
++    }
++    (0.0, 0.0)
++}
+diff -ru '--exclude=target' '--exclude=jniLibs' '--exclude=build' '--exclude=.gradle' '--exclude=local.properties' /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/screens/mod.rs example/src/screens/mod.rs
+--- /home/dinosaur/.cache/brulion-gpui/gpui-mobile/example/src/screens/mod.rs	2026-11-29 22:22:59.390042444 +0100
++++ example/src/screens/mod.rs	2026-11-29 23:01:26.921802584 +0100
+@@ -12,7 +12,7 @@
+ //! - **Animations** — bouncing balls with physics, trails, and particle effects.
+ //! - **Shaders** — dynamic gradients, floating orbs, and ripple effects.
+ 
+-#[cfg(target_os = "ios")]
++#[cfg(any(target_os = "ios", target_os = "android"))]
+ pub mod ai_chat;
+ pub mod about;
+ pub mod audio_player;

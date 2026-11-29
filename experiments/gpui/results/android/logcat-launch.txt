@@ -1,0 +1,445 @@
+--------- beginning of system
+11-29 22:59:30.646   679  2422 W ActivityTaskManager: callingPackage for (uid=2000, pid=4958) has no WPC
+--------- beginning of main
+11-29 22:59:30.651   679  2422 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10216, packageName = null, attributionTag = null, token = android.os.Binder@321b2e, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+11-29 22:59:30.652   679  2422 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_USER_ASPECT_RATIO_OVERRIDE
+11-29 22:59:30.652   679  2422 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_USER_ASPECT_RATIO_FULLSCREEN_OVERRIDE
+11-29 22:59:30.652   679  2422 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_RESIZEABLE_ACTIVITY_OVERRIDES
+11-29 22:59:30.653   679  2422 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_MIN_ASPECT_RATIO_OVERRIDE
+11-29 22:59:30.665   679  2422 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ALLOW_ORIENTATION_OVERRIDE
+11-29 22:59:30.667   547   573 I BpBinder: onLastStrongRef automatically unlinking death recipients: 
+11-29 22:59:30.667   679  2422 V SplashScreenExceptionList: SplashScreen checking exception for package dev.gpui.mobile.example (target sdk:34) -> false
+11-29 22:59:30.669   679  2422 I ActivityTaskManager: START u0 {flg=0x10000000 xflg=0x5 cmp=dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+11-29 22:59:30.674   679   704 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10216, packageName = null, attributionTag = null, token = android.os.Binder@321b2e, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+11-29 22:59:30.674  1354  1354 W SplitSelectStateCtor: Missing session instanceIds
+11-29 22:59:30.674  1354  1354 D StatsLog: LAUNCHER_SPLIT_SELECTION_EXIT_INTERRUPTED
+11-29 22:59:30.676   679  1430 I AppsFilter: interaction: PackageSetting{6020d96 com.android.microdroid.empty_payload/10205} -> PackageSetting{66e5199 dev.gpui.mobile.example/10216} BLOCKED
+11-29 22:59:30.679   679  1029 I AppWidgetServiceImpl: Received broadcast: android.intent.action.PACKAGE_UNSTOPPED on user 0
+11-29 22:59:30.679   679  1029 I AppWidgetServiceImpl: Updating package stopped masked state for uid 10216 package dev.gpui.mobile.example isStopped false
+11-29 22:59:30.679  1084  1179 V WindowManagerShell: Transition requested (#11): android.os.BinderProxy@e9804d1 TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 effectiveUid=10216 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity } baseActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} topActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} origActivity=null realActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} numActivities=1 lastActiveTime=219377 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@2d7eb36} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{15dca37 dev.gpui.mobile.GpuiActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(284, 660 - 796, 1740) capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=-9 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false eligibleForLetterboxEducation= false isLetterboxEducationEnabled= true isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 128 - 1080, 2337) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null cameraCompatTaskInfo=CameraCompatTaskInfo { freeformCameraCompatMode=inactive}} topActivityMainWindowFrame=null}, pipChange = null, remoteTransition = null, displayChange = null, flags = 0, debugId = 11 }
+11-29 22:59:30.685   679   802 I system_server: AssetManager2(0x75b7013664d8) locale list changing from [] to [en-US]
+11-29 22:59:30.686   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:30.685  1084  1179 D ShellSplitScreen: logExit: no-op, mLoggerSessionId is null
+11-29 22:59:30.690   471   525 I netd    : tetherGetStats() -> {[]} <0.95ms>
+11-29 22:59:30.692   679   802 I system_server: AssetManager2(0x75b701362fb8) locale list changing from [] to [en-US]
+11-29 22:59:30.693   474   474 D Zygote  : Forked child process 4961
+11-29 22:59:30.695   679   711 I ActivityManager: Start proc 4961:dev.gpui.mobile.example/u0a216 for next-top-activity {dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity}
+11-29 22:59:30.700   679   711 I ActivityManager: ProcessObserver broadcast disabled
+11-29 22:59:30.700  1084  1179 D WindowManagerShell: setLauncherKeepClearAreaHeight: visible=false, height=527
+11-29 22:59:30.703   547   547 I BpBinder: onLastStrongRef automatically unlinking death recipients: 
+11-29 22:59:30.711  1084  1222 I ndroid.systemui: AssetManager2(0x75b701347d58) locale list changing from [] to [en-US]
+11-29 22:59:30.721  1084  1223 W HWUI    : Image decoding logging dropped!
+11-29 22:59:30.730  4961  4961 I .mobile.example: Late-enabling -Xcheck:jni
+11-29 22:59:30.731   614   676 W IPCThreadState: Sending oneway calls to frozen process.
+11-29 22:59:30.738  1084  1223 D SplashScreenView: Build android.window.SplashScreenView{2557d09 V.E...... ......ID 0,0-0,0}
+11-29 22:59:30.738  1084  1223 D SplashScreenView: Icon: view: android.widget.ImageView{8752b0e V.ED..... ......I. 0,0-0,0 #1020542 android:id/splashscreen_icon_view} drawable: com.android.wm.shell.startingsurface.SplashscreenIconDrawableFactory$ImmobileIconDrawable@7d5c92f size: 504
+11-29 22:59:30.738  1084  1223 D SplashScreenView: Branding: view: android.view.View{2ad2b3c G.ED..... ......I. 0,0-0,0 #1020541 android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+11-29 22:59:30.763  4961  4961 I .mobile.example: Using CollectorTypeCMC GC.
+11-29 22:59:30.763  4961  4961 W .mobile.example: Unexpected CPU variant for x86: x86_64.
+11-29 22:59:30.763  4961  4961 W .mobile.example: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, alderlake, default
+11-29 22:59:30.768   557   571 I adbd    : jdwp connection from 4961
+11-29 22:59:30.772  4961  4961 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+11-29 22:59:30.774   679  1796 D CoreBackPreview: Window{fd90f2f u0 Splash Screen dev.gpui.mobile.example}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@c396c5, mPriority=0, mIsAnimationCallback=false, mOverrideBehavior=0}
+11-29 22:59:30.785   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:30.786   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:30.794  4961  4961 D CompatChangeReporter: Compat change id reported: 242716250; UID 10216; state: ENABLED
+11-29 22:59:30.852  4961  4961 D nativeloader: Configuring clns-9 for other apk /data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk. target_sdk_version=34, uses_libraries=, library_path=/data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/lib/x86_64:/data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/dev.gpui.mobile.example
+11-29 22:59:30.854  4961  4961 I .mobile.example: AssetManager2(0x75b70131f038) locale list changing from [] to [en-US]
+11-29 22:59:30.859  1084  1950 V WindowManagerShell: onTransitionReady(transaction=2916282794363)
+11-29 22:59:30.859  1084  1179 V WindowManagerShell: onTransitionReady (#11) android.os.BinderProxy@e9804d1: {id=11 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[
+11-29 22:59:30.859  1084  1179 V WindowManagerShell:         {m=OPEN f=NONE leash=Surface(name=Task=8)/@0x1e14b40 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},
+11-29 22:59:30.859  1084  1179 V WindowManagerShell:         {m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x55aba79 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},
+11-29 22:59:30.859  1084  1179 V WindowManagerShell:         {m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{689ad07 showWhenLocked=false})/@0xf0873be sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0}
+11-29 22:59:30.859  1084  1179 V WindowManagerShell:     ]}
+11-29 22:59:30.864   679   699 V WindowManager: Sent Transition (#11) createdAt=11-29 22:59:30.654 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 effectiveUid=10216 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity } baseActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} topActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} origActivity=null realActivity=ComponentInfo{dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity} numActivities=1 lastActiveTime=219377 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{9bad97d Task{fd31761 #8 type=standard A=10216:dev.gpui.mobile.example}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{680e072 dev.gpui.mobile.GpuiActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isTopActivityNoDisplay=false isSleeping=false locusId=null displayAreaFeatureId=1 isTopActivityTransparent=false isActivityStackTransparent=false lastNonFullscreenBounds=Rect(284, 660 - 796, 1740) capturedLink=null capturedLinkTimestamp=0 requestedVisibleTypes=-9 topActivityRequestOpenInBrowserEducationTimestamp=0 appCompatTaskInfo=AppCompatTaskInfo { topActivityInSizeCompat=false eligibleForLetterboxEducation= false isLetterboxEducationEnabled= true isLetterboxDoubleTapEnabled= false eligibleForUserAspectRatioButton= false topActivityBoundsLetterboxed= false isFromLetterboxDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 topActivityAppBounds=Rect(0, 128 - 1080, 2337) isUserFullscreenOverrideEnabled=false isSystemFullscreenOverrideEnabled=false hasMinAspectRatioOverride=false topActivityLetterboxBounds=null cameraCompatTaskInfo=CameraCompatTaskInfo { freeformCameraCompatMode=inactive}} topActivityMainWindowFrame=null}, pipChange = null, remoteTransition = null, displayChange = null, flags = 0, debugId = 11 }
+11-29 22:59:30.866  1084  1179 V WindowManagerShell: Playing animation for (#11) android.os.BinderProxy@e9804d1@0
+11-29 22:59:30.866  1084  1179 V ShellRecents: RecentsTransitionHandler.startAnimation: no controller found
+11-29 22:59:30.866  4961  4961 V GraphicsEnvironment: Currently set values for:
+11-29 22:59:30.866  4961  4961 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+11-29 22:59:30.866  4961  4961 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+11-29 22:59:30.866  4961  4961 V GraphicsEnvironment: dev.gpui.mobile.example is not listed in per-application setting
+11-29 22:59:30.867  1084  1179 V WindowManagerShell: Transition doesn't have explicit remote, search filters for match for {id=11 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{m=OPEN f=NONE leash=Surface(name=Task=8)/@0x1e14b40 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},{m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x55aba79 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},{m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{689ad07 showWhenLocked=false})/@0xf0873be sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0}]}
+11-29 22:59:30.867  1084  1179 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=undefined independent=true modes=[CLOSE,TO_BACK] flags=IN_TASK_WITH_EMBEDDED_ACTIVITY mustBeTask=false order=ANY topActivity=null launchCookie=null taskFragmentToken=android.os.BinderProxy@b0c9c1 windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@504e566, appThread = android.app.IApplicationThread$Stub$Proxy@3def0a7, debugName = overlayBackTransition }}
+11-29 22:59:30.867  4961  4961 V GraphicsEnvironment: ANGLE allowlist from config: com.dreamgames.royalmatch com.dts.freefiremax com.dxx.firenow com.gramgames.mergedragons com.ludo.king com.mojang.minecraftpe com.my.defense com.nintendo.zaka com.os.airforce com.playrix.fishdomdd.gplay io.teslatech.callbreak jp.konami.prospia net.peakgames.toonblast
+11-29 22:59:30.867  4961  4961 V GraphicsEnvironment: dev.gpui.mobile.example is not listed in ANGLE allowlist or settings, returning default
+11-29 22:59:30.867  1084  1179 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=dream independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined},{atype=home independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@b698954, appThread = android.app.IApplicationThread$Stub$Proxy@ebf40fd, debugName = LauncherToDream }}
+11-29 22:59:30.867  1084  1179 V WindowManagerShell:  Checking filter Pair{{types=[] flags=0x0] notFlags=0x100 checks=[{atype=home independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=TOP topActivity=ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity} launchCookie=null windowingMode=undefined},{atype=standard independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null launchCookie=null windowingMode=undefined},{NOT atype=undefined independent=true modes=[] flags=NONE mustBeTask=true order=ANY topActivity=null launchCookie=null customAnim=true windowingMode=undefined}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@de9f1f2, appThread = android.app.IApplicationThread$Stub$Proxy@77ff043, debugName = QuickstepLaunchHome }}
+11-29 22:59:30.867  4961  4961 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+11-29 22:59:30.867  1084  1179 V WindowManagerShell:  Delegate animation for (#11) to null
+11-29 22:59:30.867  1084  1179 V WindowManagerShell: start default transition animation, info = {id=11 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{m=OPEN f=NONE leash=Surface(name=Task=8)/@0x1e14b40 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},{m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0x55aba79 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},{m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{689ad07 showWhenLocked=false})/@0xf0873be sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0}]}
+11-29 22:59:30.869   679   699 V WindowManager:     startWCT=WindowContainerTransaction { changes= {} hops= [] errorCallbackToken=null taskFragmentOrganizer=null }
+11-29 22:59:30.869   679   699 V WindowManager:     info={id=11 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[
+11-29 22:59:30.869   679   699 V WindowManager:         {WCT{RemoteToken{9bad97d Task{fd31761 #8 type=standard A=10216:dev.gpui.mobile.example}}} m=OPEN f=NONE leash=Surface(name=Task=8)/@0x8e5b527 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},
+11-29 22:59:30.869   679   699 V WindowManager:         {WCT{RemoteToken{ac1af57 Task{d36d417 #1 type=home}}} m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0xeb6d1b5 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0 taskParent=-1},
+11-29 22:59:30.869   679   699 V WindowManager:         {m=TO_BACK f=IS_WALLPAPER leash=Surface(name=WallpaperWindowToken{689ad07 showWhenLocked=false})/@0x791ebe6 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) epz=Point(1080, 2400) d=0}
+11-29 22:59:30.869   679   699 V WindowManager:     ]}
+11-29 22:59:30.870  1084  1179 V WindowManagerShell: loadAnimation: anim=android.view.animation.AnimationSet@7b99b3b animAttr=0x13 type=OPEN isEntrance=false
+11-29 22:59:30.873  1084  1179 V WindowManagerShell: loadAnimation: anim=android.view.animation.AnimationSet@b1cb017 animAttr=0x12 type=OPEN isEntrance=true
+11-29 22:59:30.873  1084  1179 V WindowManagerShell:  animated by com.android.wm.shell.transition.DefaultTransitionHandler@2ce8a59
+11-29 22:59:30.883   679  1430 W OptProp : Cannot read opt property android.window.PROPERTY_COMPAT_ENABLE_FAKE_FOCUS
+11-29 22:59:30.887   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:30.887   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:30.896  4961  4961 I .mobile.example: AssetManager2(0x75b70131f998) locale list changing from [] to [en-US]
+11-29 22:59:30.900  4961  4976 I DisplayManager: Choreographer implicitly registered for the refresh rate.
+11-29 22:59:30.902  4961  4961 E ashmem  : Pinning is deprecated since Android Q. Please use trim or other methods.
+11-29 22:59:30.916  4961  4961 D DesktopModeFlags: Toggle override initialized to: OVERRIDE_UNSET
+11-29 22:59:30.924  4961  4976 I EGL_emulation: Opening libGLESv1_CM_emulation.so
+11-29 22:59:30.924  4961  4976 I EGL_emulation: Opening libGLESv2_emulation.so
+11-29 22:59:30.928  4961  4976 W HWUI    : Failed to choose config with EGL_SWAP_BEHAVIOR_PRESERVED, retrying without...
+11-29 22:59:30.928  4961  4976 W HWUI    : Failed to initialize 101010-2 format, error = EGL_SUCCESS
+11-29 22:59:30.947  4961  4961 D nativeloader: Load /data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk!/lib/x86_64/libgpui_mobile_example.so using class loader ns clns-9 (caller=/data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk!classes3.dex): ok
+11-29 22:59:31.000  1084  1216 W Looper  : Slow delivery took 33ms wmshell.anim app=com.android.systemui main=false group=TOP_APP h=android.view.Choreographer$FrameHandler c=android.view.Choreographer$FrameDisplayEventReceiver@7e0470 m=0
+11-29 22:59:31.019  1084  1216 W Looper  : Drained
+11-29 22:59:31.102  4961  4961 D nativeloader: Load /data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk!/lib/x86_64/libgpui_mobile_example.so using class loader ns clns-9 (caller=<unknown>): ok
+11-29 22:59:31.104  4961  4961 I android-activity: Creating: Activity = 0x3006, saved state size = 0
+11-29 22:59:31.143  4961  4979 I gpui-mobile-example: gpui_mobile_example: android_main: entered
+11-29 22:59:31.143  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: init_platform: stored AndroidApp
+11-29 22:59:31.143  4961  4979 I gpui-mobile-example: gpui_mobile::android: gpui-android logger initialised
+11-29 22:59:31.163  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/Roboto-Regular.ttf (2371712 bytes)
+11-29 22:59:31.176  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/RobotoFlex-Regular.ttf (1775480 bytes)
+11-29 22:59:31.177  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/DroidSans.ttf (2371712 bytes)
+11-29 22:59:31.182  1084  1179 V WindowManagerShell: Transition animation finished (aborted=false), notifying core (#11) android.os.BinderProxy@e9804d1@0
+11-29 22:59:31.183   679   699 V WindowManager: Finish Transition (#11): created at 11-29 22:59:30.654 collect-started=0.487ms request-sent=14.349ms started=44.903ms ready=201.141ms sent=203.519ms commit=42.325ms finished=528.433ms
+11-29 22:59:31.184  1084  1179 V WindowManagerShell: Track 0 became idle
+11-29 22:59:31.184  1084  1179 V WindowManagerShell: All active transition animations finished
+11-29 22:59:31.191  1354  1354 D VRI[NexusLauncherActivity]: visibilityChanged oldVisibility=true newVisibility=false
+11-29 22:59:31.199  1354  1354 D NexusLauncherModelDelegate: notifySmartspaceEvent: SmartspaceTargetEvent{mSmartspaceTarget=null, mSmartspaceActionId='null', mEventType=7}
+11-29 22:59:31.200  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/DroidSans-Bold.ttf (2371712 bytes)
+11-29 22:59:31.201  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/DroidSansMono.ttf (108128 bytes)
+11-29 22:59:31.312  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoSansCJK-Regular.ttc (32355424 bytes)
+11-29 22:59:31.312  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoSansHebrew-Regular.ttf (17352 bytes)
+11-29 22:59:31.312  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoSansThai-Regular.ttf (21380 bytes)
+11-29 22:59:31.316  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoColorEmojiFlags.ttf (913564 bytes)
+11-29 22:59:31.316  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoSerif-Regular.ttf (246740 bytes)
+11-29 22:59:31.317  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded system font: /system/fonts/NotoSerif-Bold.ttf (247892 bytes)
+11-29 22:59:31.327  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: system emoji font is COLR v1 (no CBDT) — will try bundled fallback
+11-29 22:59:31.372  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: loaded bundled CBDT emoji font from assets (10589456 bytes)
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: AndroidPlatform::new — headless=false
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: init_platform: AndroidPlatform created
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile_example: android_main: platform initialised
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile_example: android_main: creating GPUI Application
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: AndroidPlatform::run — callback stored, entering event loop
+11-29 22:59:31.373  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: run_event_loop: entering main loop
+11-29 22:59:31.375  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: MainEvent::Start
+11-29 22:59:31.379  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: MainEvent::Resume
+11-29 22:59:31.379  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: deferred: Resume (iter=2)
+11-29 22:59:31.380   679   999 D ConnectivityService: releasing NetworkRequest [ REQUEST id=195, [ Transports: CELLULAR Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10147 RequestorUid: 10147 RequestorPkg: com.google.android.googlequicksearchbox UnderlyingNetworks: Null] ] (release request)
+11-29 22:59:31.380   679   999 I ConnectivityService: Update capabilities for net 101 : -FOREGROUND
+11-29 22:59:31.383   471   525 I netd    : networkSetPermissionForNetwork(101, 1) <2.74ms>
+11-29 22:59:31.384   679   999 W IPCThreadState: Sending oneway calls to frozen process.
+11-29 22:59:31.390  4961  4961 I GpuiPlatformView: All platform views resumed
+--------- beginning of kernel
+11-29 22:59:31.447     0     0 I servicemanager: Caller(pid=4961,uid=10216,sid=u:r:untrusted_app:s0:c216,c256,c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+11-29 22:59:31.449     0     0 I servicemanager: Caller(pid=4961,uid=10216,sid=u:r:untrusted_app:s0:c216,c256,c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+11-29 22:59:31.451     0     0 I servicemanager: Caller(pid=4961,uid=10216,sid=u:r:untrusted_app:s0:c216,c256,c512,c768) Found mapper/ranchu in device VINTF manifest.
+11-29 22:59:31.404   679  1796 D CoreBackPreview: Window{acec59c u0 dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@a42fb7a, mPriority=0, mIsAnimationCallback=false, mOverrideBehavior=0}
+11-29 22:59:31.418   547   573 W ServiceManagerCppClient: Permission failure: android.permission.ACCESS_SURFACE_FLINGER from uid=10216 pid=0
+11-29 22:59:31.418   547   573 D PermissionCache: checking android.permission.ACCESS_SURFACE_FLINGER for uid=10216 => denied (401 us)
+11-29 22:59:31.418   547   573 W ServiceManagerCppClient: Permission failure: android.permission.ROTATE_SURFACE_FLINGER from uid=10216 pid=0
+11-29 22:59:31.418   547   573 D PermissionCache: checking android.permission.ROTATE_SURFACE_FLINGER for uid=10216 => denied (79 us)
+11-29 22:59:31.418   547   734 W ServiceManagerCppClient: Permission failure: android.permission.ROTATE_SURFACE_FLINGER from uid=10216 pid=4961
+11-29 22:59:31.418   547   734 D PermissionCache: checking android.permission.ROTATE_SURFACE_FLINGER for uid=10216 => denied (82 us)
+11-29 22:59:31.418   547   573 W ServiceManagerCppClient: Permission failure: android.permission.INTERNAL_SYSTEM_WINDOW from uid=10216 pid=0
+11-29 22:59:31.418   547   573 D PermissionCache: checking android.permission.INTERNAL_SYSTEM_WINDOW for uid=10216 => denied (58 us)
+11-29 22:59:31.419   547   734 W ServiceManagerCppClient: Permission failure: android.permission.INTERNAL_SYSTEM_WINDOW from uid=10216 pid=4961
+11-29 22:59:31.419   547   734 D PermissionCache: checking android.permission.INTERNAL_SYSTEM_WINDOW for uid=10216 => denied (40 us)
+11-29 22:59:31.419  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: MainEvent::InitWindow
+11-29 22:59:31.419  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: deferred: InitWindow (iter=4)
+11-29 22:59:31.419  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: InitWindow: 1080×2400
+11-29 22:59:31.419  4961  4979 I gpui-mobile-example: gpui_mobile::android::window: AndroidWindow::new — 1080×2400 scale=2.6
+11-29 22:59:31.423  4961  4979 W libc    : Access denied finding property "vendor.mesa.log"
+11-29 22:59:31.423  4961  4979 W libc    : Access denied finding property "vendor.mesa.log.file"
+11-29 22:59:31.423  4961  4979 E MESA    : Failed to open rendernode: No such file or directory
+11-29 22:59:31.432  4961  4979 D vulkan  : searching for layers in '/data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/lib/x86_64'
+11-29 22:59:31.432  4961  4979 D vulkan  : searching for layers in '/data/app/~~t3rcAdddF7QyAdl5DYg7bw==/dev.gpui.mobile.example-HE43Cy2sUbNFeK3_BWHjNw==/base.apk!/lib/x86_64'
+11-29 22:59:31.437  4961  4979 W libc    : Access denied finding property "vendor.mesa.vk.trace.per.submit"
+11-29 22:59:31.437  4961  4979 W libc    : Access denied finding property "vendor.mesa.gallium.print.optio"
+11-29 22:59:31.438  4961  4979 W libc    : Access denied finding property "vendor.mesa.vk.trace.frame"
+11-29 22:59:31.443  4961  4979 I gpui-mobile-example: wgpu_hal::gles::egl: EGL says it can present to the window but not natively
+11-29 22:59:31.445  4961  4979 W libc    : Access denied finding property "vendor.mesa.vk.wsi.headless.swa"
+11-29 22:59:31.470  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context: Found 2 GPU adapter(s):
+11-29 22:59:31.470  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context:   - SwiftShader Device (Subzero) (vendor=0x1ae0, device=0xc0de, backend=Vulkan, type=Cpu)
+11-29 22:59:31.470  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context:   - Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0)) (vendor=0x0000, device=0x0000, backend=Gl, type=Cpu)
+11-29 22:59:31.470  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context: Testing adapter: SwiftShader Device (Subzero) (Vulkan)...
+11-29 22:59:31.470  4961  4979 W gpui-mobile-example: gpui_wgpu::wgpu_context: Dual-source blending not available on this GPU. Subpixel text antialiasing will be disabled.
+11-29 22:59:31.484  4961  4965 I .mobile.example: Compiler allocated 5042KB to compile void android.view.ViewRootImpl.performTraversals()
+11-29 22:59:31.538  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context: Selected GPU (passed configuration test): SwiftShader Device (Subzero) (Vulkan)
+11-29 22:59:31.538  4961  4979 I gpui-mobile-example: gpui_wgpu::wgpu_context: Selected GPU adapter: "SwiftShader Device (Subzero)" (Vulkan)
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile::android::platform: AndroidPlatform::open_window — id=0x75b59133e580 scale=2.6
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: window opened — id=0x75b59133e580 scale=2.6
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile::android::window: safe_area_insets updated: top=128 bottom=63 left=0 right=0 (physical px)
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: run_event_loop: active false -> true (iter=4)
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: invoking finish_launching callback (iter=4)
+11-29 22:59:31.656  4961  4979 I gpui-mobile-example: gpui_mobile_example: Application::run callback — opening window with Router
+11-29 22:59:31.658  4961  4979 I gpui-mobile-example: gpui_mobile_example: Setting up HTTP client for image loading...
+11-29 22:59:31.659  4961  4979 I gpui-mobile-example: gpui_mobile_example: HTTP client configured successfully
+11-29 22:59:31.659  4961  4979 I gpui-mobile-example: gpui_mobile_example: Deeplink: no initial link
+11-29 22:59:31.659  4961  4979 I gpui-mobile-example: gpui_mobile_example: Initial screen: Home
+11-29 22:59:31.659  4961  4979 I gpui-mobile-example: gpui_mobile_example::screens: Router: safe area insets (logical px): top=48.8 bottom=24.0 left=0.0 right=0.0
+11-29 22:59:31.659  4961  4979 I gpui-mobile-example: gpui_mobile_example::screens: Router: render() screen=Home
+11-29 22:59:31.660  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: set_system_chrome: status_bar_color=Some(1184536), nav_bar_color=Some(1974053), style=Light
+11-29 22:59:31.674  4961  4979 I gpui-mobile-example: gpui_mobile_example: cx.open_window succeeded — Router is live
+11-29 22:59:31.674  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: NATIVE_INITIALIZED = true
+11-29 22:59:31.674  4961  4979 I gpui-mobile-example: gpui_mobile_example::screens: Router: render() screen=Home
+11-29 22:59:31.684   679  1430 W ServiceManagerCppClient: Permission failure: android.permission.ACCESS_SURFACE_FLINGER from uid=10216 pid=0
+11-29 22:59:31.684   679  1430 D PermissionCache: checking android.permission.ACCESS_SURFACE_FLINGER for uid=10216 => denied (71 us)
+11-29 22:59:31.684   679  1430 W ServiceManagerCppClient: Permission failure: android.permission.ROTATE_SURFACE_FLINGER from uid=10216 pid=0
+11-29 22:59:31.684   679  1430 D PermissionCache: checking android.permission.ROTATE_SURFACE_FLINGER for uid=10216 => denied (15 us)
+11-29 22:59:31.684   679  1430 W ServiceManagerCppClient: Permission failure: android.permission.INTERNAL_SYSTEM_WINDOW from uid=10216 pid=0
+11-29 22:59:31.684   679  1430 D PermissionCache: checking android.permission.INTERNAL_SYSTEM_WINDOW for uid=10216 => denied (11 us)
+11-29 22:59:31.689   679   699 I ActivityTaskManager: Displayed dev.gpui.mobile.example/dev.gpui.mobile.GpuiActivity for user 0: +1s42ms
+11-29 22:59:31.691  1354  1354 D BaseDepthController: setSurface:
+11-29 22:59:31.691  1354  1354 D BaseDepthController: 	mWaitingOnSurfaceValidity: false
+11-29 22:59:31.691  1354  1354 D BaseDepthController: 	mBaseSurface: null
+11-29 22:59:31.692  1354  1354 D BaseDepthController: mSurface is null and mCurrentBlur is: 0
+11-29 22:59:31.697  1354  1354 D StateManager: goToState - fromState: Normal, toState: Normal, partial trace:
+11-29 22:59:31.697  1354  1354 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 43e00d9cd0eb17b3d9dd30fc1741b1c71445c4c0f7c8c9b81300265c86c5b873:4)
+11-29 22:59:31.697  1354  1354 D StateManager: 	at com.android.launcher3.statemanager.StateManager.moveToRestState(go/retraceme 43e00d9cd0eb17b3d9dd30fc1741b1c71445c4c0f7c8c9b81300265c86c5b873:1)
+11-29 22:59:31.697  1354  1354 D StateManager: 	at com.android.launcher3.statemanager.StatefulActivity.onStop(go/retraceme 43e00d9cd0eb17b3d9dd30fc1741b1c71445c4c0f7c8c9b81300265c86c5b873:34)
+11-29 22:59:31.697  1354  1354 D StatsLog: LAUNCHER_ONSTOP
+11-29 22:59:31.697   679  2422 I AppWidgetServiceImpl: setAppWidgetHidden() 0
+11-29 22:59:31.698  1354  1354 D StatsLog: LAUNCHER_GOOGLE_SEARCH_RESTORE_LIST_SIZE_AFTER_ACTIVITY_RESTART
+11-29 22:59:31.711   679  2422 D OomAdjuster: Not killing cached processes
+11-29 22:59:31.715   471   525 I netd    : tetherGetStats() -> {[]} <0.73ms>
+11-29 22:59:31.716   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:31.719  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: MainEvent::GainedFocus
+11-29 22:59:31.719  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: deferred: Resume (iter=6)
+11-29 22:59:31.723   679   801 I ImeTracker: dev.gpui.mobile.example:a49f0b3c: onRequestHide at ORIGIN_SERVER reason HIDE_UNSPECIFIED_WINDOW fromUser false
+11-29 22:59:31.723  4961  4961 I GpuiPlatformView: All platform views resumed
+11-29 22:59:31.724  4961  4961 D InsetsController: hide(ime(), fromIme=false)
+11-29 22:59:31.725  4961  4961 I ImeTracker: dev.gpui.mobile.example:a49f0b3c: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN
+11-29 22:59:31.730  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.onFinishInput():2043 
+11-29 22:59:31.732   679  2422 I ImeTracker: system_server:fc8b09da: onRequestHide at ORIGIN_SERVER reason IME_REQUESTED_CHANGED_LISTENER fromUser false
+11-29 22:59:31.733  1570  1570 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatus():100 repeatCheckTimes = 0, locked = false
+11-29 22:59:31.735  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1293 onStartInput(EditorInfo{EditorInfo{packageName=dev.gpui.mobile.example, inputType=0, inputTypeString=NULL, enableLearning=false, autoCorrection=false, autoComplete=false, imeOptions=0, privateImeOptions=null, actionName=UNSPECIFIED, actionLabel=null, initialSelStart=-1, initialSelEnd=-1, initialCapsMode=0, label=null, fieldId=0, fieldName=null, extras=null, hintText=null, hintLocales=[]}}, false)
+11-29 22:59:31.736  1570  1570 I Module  : DeviceLockedStatusModuleProvider$Module.updateDeviceLockedStatus():100 repeatCheckTimes = 1, locked = false
+11-29 22:59:31.739   679   704 I ImeTracker: system_server:fc8b09da: onCancelled at PHASE_SERVER_SHOULD_HIDE
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: EmojiCompatManager.getEmojiCompatIfLoaded():343 EmojiCompat.init() was never called.
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: java.lang.IllegalStateException: EmojiCompat is not initialized. Please call EmojiCompat.init() first
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at asx.p(PG:6)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at axb.b(PG:13)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at jnr.b(PG:2)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at jnr.c(PG:4)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at jnr.f(PG:3)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at jnx.c(PG:3)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at kif.cz(PG:47)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at lhl.run(PG:1025)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at jaf.execute(PG:12)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at nco.v(PG:13)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at lhn.m(PG:96)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at lhn.k(PG:25)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at kgn.onStartInput(PG:250)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.inputmethodservice.InputMethodService.doStartInput(InputMethodService.java:3521)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.inputmethodservice.InputMethodService$InputMethodImpl.startInput(InputMethodService.java:879)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.inputmethodservice.InputMethodService$InputMethodImpl.dispatchStartInput(InputMethodService.java:908)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.inputmethodservice.IInputMethodWrapper.executeMessage(IInputMethodWrapper.java:201)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at com.android.internal.os.HandlerCaller$MyHandler.handleMessage(HandlerCaller.java:44)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.os.Handler.dispatchMessage(Handler.java:110)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.os.Looper.loopOnce(Looper.java:248)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.os.Looper.loop(Looper.java:338)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at android.app.ActivityThread.main(ActivityThread.java:9067)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at java.lang.reflect.Method.invoke(Native Method)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+11-29 22:59:31.739  1570  1570 I EmojiCompatManager: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+11-29 22:59:31.775   679  2422 W PackageConfigPersister: App-specific configuration not found for packageName: dev.gpui.mobile.example and userId: 0
+11-29 22:59:31.777  1570  1570 W NotificationCenter: NotificationCenter$NotificationQueue.notifyPendingNotificationsOnExecutor():877 Heavy notify work detected on UI thread: [kig->jjs] takes 34ms
+11-29 22:59:31.778  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1329 Reset input view per cached request.
+11-29 22:59:31.782  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.clearInputMethodServiceData():1016 clearInputMethodServiceData for resetInputView
+11-29 22:59:31.786  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.discardAllKeyboardViewAndInputView():1181 discardAllKeyboardViewAndInputView()
+11-29 22:59:31.786  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.maybeDestroyExistingKeyboardGroupManager():537 Destroy existing keyboard group manager in eay
+11-29 22:59:31.786  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.createKeyboardGroupManagerListenableFuture():121 Create keyboard group manager listenable future in eay
+11-29 22:59:31.789  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.maybeDestroyExistingKeyboardGroupManager():537 Destroy existing keyboard group manager in fso
+11-29 22:59:31.789  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.createKeyboardGroupManagerListenableFuture():121 Create keyboard group manager listenable future in fso
+11-29 22:59:31.789  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.maybeDestroyExistingKeyboardGroupManager():537 Destroy existing keyboard group manager in fve
+11-29 22:59:31.790  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension.createKeyboardGroupManagerListenableFuture():121 Create keyboard group manager listenable future in fve
+11-29 22:59:31.790  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.initializeInputMethodServiceData():834 initializeInputMethodServiceData for kek{languageTag=en-US, variant=qwerty, hasLocalizedResources=true, conditionCacheKey=_app_first_start_timestamp=1795989387129_cache_additional_ime_defs_for_condition_change=false_cache_ime_defs_for_condition_change=false_deprecate_long_press_space_for_ime_picker=false_device=phone_device_size=default_enable_access_points_in_password_number=false_enable_flick_symbols=true_enable_more_candidates_view_for_multilingual=false_enable_number_row=false_enable_preemptive_decode=true_enable_premium_exp_tablet_layout_change=false_enable_secondary_digits=true_enable_secondary_symbols=false_expressions=normal_four_or_more_letter_rows=false_keyboard_mode=normal_language=en-US_layout_9key_split=false_orientation=portrait_physical_keyboard=qwerty_rtl_layout=false_show_secondary_digits=true_show_suggestions=true_split_with_duplicate_keys=true_variant=qwerty, imeDef.stringId=ime_english_united_states, imeDef.className=com.google.android.libraries.inputmethod.ime.experiment.ExperimentImeWrapper, imeDef.languageTag=en-US}
+11-29 22:59:31.796  1570  4993 I KeyboardGroupDefParser: KeyboardGroupDefParser.parseKeyboardGroupDef():86 parseKeyboardGroupDef() 2132214031 -> 0_resource_name_obfuscated : WaitTime = 8 ms : RunTime = 1 ms
+11-29 22:59:31.797  1570  4993 I KeyboardGroupDefParser: KeyboardGroupDefParser.parseKeyboardGroupDef():86 parseKeyboardGroupDef() 2132214032 -> 0_resource_name_obfuscated : WaitTime = 6 ms : RunTime = 2 ms
+11-29 22:59:31.798  1570  4994 I KeyboardGroupDefParser: KeyboardGroupDefParser.parseKeyboardGroupDef():86 parseKeyboardGroupDef() 2132214028 -> 0_resource_name_obfuscated : WaitTime = 7 ms : RunTime = 2 ms
+11-29 22:59:31.827   679  2422 D FileUtils: Rounded bytes from 2592600064 to 4000000000
+11-29 22:59:31.829  1570  1570 I KeyboardThemeProvider: KeyboardThemeProvider.applyKeyboardTheme():27 Apply keyboard theme: theme_!gsf_!pgsans_!pgsf_!use_system_font_BORDER=true_FLAVOR_DPI=XXHDPI_KEYBOARD_WIDTH_CATEGORY=NORMAL_LIGHT_THEME=true_PHYSICAL_DIAGONAL=5.9895906_SCREEN_SHORTEST_WIDTH=411_SCREEN_SHORTEST_WIDTH_NO_SCALE=411_bottom4dp_enable_google_fonts_icons=true_enable_popup_on_keypress=true_keyboard_redesign_google_sans=true_noshadow_overlay_builtin_dynamic_color_light_base.binarypb:gm3-light-fffaf8ff-ff475d92-6dac7c28fa7faa76f8370bbfdbc77981_silkpopup_unify_function_key_color=true
+11-29 22:59:31.831  1570  1570 I AndroidIME: InputBundleManager.loadActiveInputBundleId():483 loadActiveInputBundleId: und-Latn-x-password, password
+11-29 22:59:31.832  1570  1570 I GoogleInputMethodService: GoogleInputMethodService.onCreateInputView():1233 onCreateInputView()
+11-29 22:59:31.987  1570  1570 W StyleResolver: StyleResolver.createParsedStyleRule():233 Only one descendant combinator is supported: .keytop.pill-variant-colored  .label:pressed
+11-29 22:59:31.996  1570  1570 I AndroidIME: KeyboardViewManager.updateKeyboardBackgroundFrameVisibility():333 Set background frame visibility. old:8, new:8
+11-29 22:59:31.998  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension$3.onSuccess():555 KeyboardGroupManager destroyed in eay.
+11-29 22:59:31.998  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension$3.onSuccess():555 KeyboardGroupManager destroyed in fso.
+11-29 22:59:31.998  1570  1570 I AbstractOpenableExtension: AbstractOpenableExtension$3.onSuccess():555 KeyboardGroupManager destroyed in fve.
+11-29 22:59:32.036   679   993 D WifiClientModeImpl[32718:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=6 freq=2437 RxLinkSpeed=2
+11-29 22:59:32.038   679   993 D WifiDataStall: tx tput in kbps: 37000
+11-29 22:59:32.043   679   993 D WifiDataStall: rx tput in kbps: 37000
+11-29 22:59:32.043   679   993 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:32.043   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:32.044   679   993 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 1794409819 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:d6:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 6Mbps, Tx Link speed: 6Mbps, Max Supported Tx Link speed: 54Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 60, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+11-29 22:59:32.044   679   993 D WifiScoreCard: txRate: 4 txSpeed: 6
+11-29 22:59:32.044   679   993 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 1973081578 RSSI -50 txSpeed 6
+11-29 22:59:32.044   679   993 D WifiClientModeImpl[32718:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 1 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=60 link=6 tx=3.9, 0.0, 0.0 rx=4.1 bcn=0 [on:0 tx:0 rx:0 period:3008] from screen [on:0 period:693242316] score=60
+11-29 22:59:32.074   614   676 W IPCThreadState: Sending oneway calls to frozen process.
+11-29 22:59:32.142  1084  1222 W WindowOnBackDispatcher: sendCancelIfRunning: isInProgress=false callback=android.view.ViewRootImpl$$ExternalSyntheticLambda13@9d2c441
+11-29 22:59:32.143   679  2422 D CoreBackPreview: Window{fd90f2f u0 Splash Screen dev.gpui.mobile.example EXITING}: Setting back callback null
+11-29 22:59:33.183   679  1430 W ActivityManager: stopServiceToken startId 8 is last, but have 1 remaining args
+11-29 22:59:33.675   679  2876 E TaskPersister: File error accessing recents directory (directory doesn't exist?).
+11-29 22:59:35.048   679   993 D WifiClientModeImpl[32718:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=6 freq=2437 RxLinkSpeed=2
+11-29 22:59:35.048   679   993 D WifiDataStall: tx tput in kbps: 37000
+11-29 22:59:35.048   679   993 D WifiDataStall: rx tput in kbps: 37000
+11-29 22:59:35.049   679   993 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:35.049   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:35.049   679   993 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 1794409819 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:d6:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 6Mbps, Tx Link speed: 6Mbps, Max Supported Tx Link speed: 54Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 60, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+11-29 22:59:35.049   679   993 D WifiScoreCard: txRate: 2 txSpeed: 6
+11-29 22:59:35.050   679   993 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 1973081578 RSSI -50 txSpeed -1
+11-29 22:59:35.050   679   993 D WifiClientModeImpl[32718:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 1 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=60 link=6 tx=1.4, 0.0, 0.0 rx=1.5 bcn=0 [on:0 tx:0 rx:0 period:3006] from screen [on:0 period:693245322] score=60
+11-29 22:59:35.449   471   525 I netd    : tetherGetStats() -> {[]} <0.95ms>
+11-29 22:59:35.779   679   783 D ActivityManager: freezing 3373 com.google.android.packageinstaller
+11-29 22:59:35.781   679   999 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET, states=14
+11-29 22:59:35.782   679   999 D InetDiagMessage: Destroyed 0 sockets, proto=IPPROTO_TCP, family=AF_INET6, states=14
+11-29 22:59:35.782   679   999 D InetDiagMessage: Destroyed live tcp sockets for uids={10103} in 2ms
+11-29 22:59:36.251   257  4872 I keystore2: system/security/keystore2/watchdog/src/lib.rs:377 - Watchdog thread idle -> terminating. Have a great day.
+11-29 22:59:36.310   679   783 D ActivityManager: freezing 4746 com.google.android.googlequicksearchbox:search
+11-29 22:59:36.484   471   525 I netd    : tetherGetStats() -> {[]} <1.07ms>
+11-29 22:59:36.695   679   783 D ActivityManager: freezing 3601 com.google.android.apps.messaging
+11-29 22:59:36.739  4961  4979 I gpui-mobile-example: gpui_mobile::android::jni: run_event_loop: heartbeat — iteration=13, init_done=true, active=true
+11-29 22:59:38.052   679   993 D WifiClientModeImpl[32718:wlan0]: updateLinkLayerStatsRssiSpeedFrequencyCapabilities rssi=-50 TxLinkspeed=6 freq=2437 RxLinkSpeed=2
+11-29 22:59:38.053   679   993 D WifiDataStall: tx tput in kbps: 37000
+11-29 22:59:38.053   679   993 D WifiDataStall: rx tput in kbps: 37000
+11-29 22:59:38.053   679   993 V WifiConfigManager: Updating scan detail cache freq=2437 BSSID=02:15:b2:00:00:01 RSSI=-50 for "AndroidWifi"NONE
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  utilization (LLS) 80 isBluetoothConnected: false final utilization: 80
+11-29 22:59:38.053   679   993 D WifiThroughputPredictor:  BW: 0 RSSI: -50 Nss: 1 Mode: 1 symDur: 4000 snrDb 30 bitPerTone: 4500 rate: 54 throughput: 37
+11-29 22:59:38.054   679   993 D WifiScoreCard: BSSID update SIGNAL_POLL ID: 1794409819 SSID: "AndroidWifi", BSSID: 02:15:b2:00:00:01, MAC: 02:15:d6:00:00:00, IP: /10.0.2.16, Security type: 0, Supplicant state: COMPLETED, Wi-Fi standard: legacy, RSSI: -50, Link speed: 6Mbps, Tx Link speed: 6Mbps, Max Supported Tx Link speed: 54Mbps, Rx Link speed: 2Mbps, Max Supported Rx Link speed: 54Mbps, Frequency: 2437MHz, Net ID: 0, Metered hint: false, score: 60, isUsable: true, CarrierMerged: false, SubscriptionId: -1, IsPrimary: 1, Trusted: true, Restricted: false, Ephemeral: false, OEM paid: false, OEM private: false, OSU AP: false, FQDN: <none>, Provider friendly name: <none>, Requesting package name: <none>"AndroidWifi"openMLO Information: , Is TID-To-Link negotiation supported by the AP: false, AP MLD Address: <none>, AP MLO Link Id: <none>, AP MLO Affiliated links: <none>, Vendor Data: <none>
+11-29 22:59:38.054   679   993 D WifiScoreCard: txRate: 1 txSpeed: 6
+11-29 22:59:38.054   679   993 D WifiScoreCard: network update SIGNAL_POLL "AndroidWifi" ID: 1973081578 RSSI -50 txSpeed -1
+11-29 22:59:38.054   679   993 D WifiClientModeImpl[32718:wlan0]:  ClientModeImpl$L2ConnectedState screen=on 1 0 "AndroidWifi" 02:15:b2:00:00:01 rssi=-50 f=2437 sc=60 link=6 tx=0.5, 0.0, 0.0 rx=0.5 bcn=0 [on:0 tx:0 rx:0 period:3004] from screen [on:0 period:693248326] score=60
+11-29 22:59:39.449  1240  1504 D SatelliteController: iisInCarrierRoamingNbIotNtn: satellite is disabled
+11-29 22:59:39.463  1240  1259 W System  : A resource failed to call AbstractCursor.close. 
+11-29 22:59:39.463  1240  1259 W System  : A resource failed to call AbstractCursor.close. 
+11-29 22:59:39.833  1662  1760 D PickerSyncController: Attempting to enable cloud media queries.
+11-29 22:59:39.837  1662  1760 D PickerSyncLockManager: Trying to acquire lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@30ac487[Unlocked]. Lock Name = CLOUD_SYNC_LOCK. Threads that may be waiting to acquire this lock = [] with timeout.
+11-29 22:59:39.837  1662  1760 D CloseableReentrantLock: Successfully acquired lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@30ac487[Locked by thread com.android.providers.media.internal.modules.utils.BackgroundThread]. Lock Name = CLOUD_SYNC_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:39.837  1662  1760 D PickerSyncLockManager: Trying to acquire lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = [] with timeout.
+11-29 22:59:39.837  1662  1760 D CloseableReentrantLock: Successfully acquired lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Locked by thread com.android.providers.media.internal.modules.utils.BackgroundThread]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:39.837  1662  1760 D CloseableReentrantLock: Successfully released lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:39.837  1662  1760 D PickerSyncLockManager: Trying to acquire lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = [] with timeout.
+11-29 22:59:39.837  1662  1760 D CloseableReentrantLock: Successfully acquired lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Locked by thread com.android.providers.media.internal.modules.utils.BackgroundThread]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:39.838  1662  1760 D PickerSyncController: getSyncRequestParams() CLOUD, auth=com.google.android.apps.photos.cloudpicker
+11-29 22:59:39.841   679  1430 I AppsFilter: interaction: PackageSetting{6020d96 com.android.microdroid.empty_payload/10205} -> PackageSetting{a4902ef com.google.android.apps.photos/10159} BLOCKED
+11-29 22:59:39.841   679  1430 I AppsFilter: interaction: PackageSetting{66e5199 dev.gpui.mobile.example/10216} -> PackageSetting{a4902ef com.google.android.apps.photos/10159} BLOCKED
+11-29 22:59:39.841   679  1430 V GrammaticalInflectionUtils: AttributionSource: AttributionSource { uid = 10159, packageName = null, attributionTag = null, token = android.os.Binder@321b2e, deviceId = 0, next = null } does not have READ_SYSTEM_GRAMMATICAL_GENDER permission.
+11-29 22:59:39.841   679  1430 D CompatChangeReporter: Compat change id reported: 151861875; UID 10159; state: ENABLED
+11-29 22:59:39.841   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:39.842   679  1029 I AppWidgetServiceImpl: Received broadcast: android.intent.action.PACKAGE_UNSTOPPED on user 0
+11-29 22:59:39.842   679  1029 I AppWidgetServiceImpl: Updating package stopped masked state for uid 10159 package com.google.android.apps.photos isStopped false
+11-29 22:59:39.851   474   474 D Zygote  : Forked child process 5000
+11-29 22:59:39.851   679   711 I ActivityManager: Start proc 5000:com.google.android.apps.photos/u0a159 for content provider {com.google.android.apps.photos/com.google.android.apps.photos.cloudpicker.CloudMediaProviderWrapper}
+11-29 22:59:39.851   679   711 I ActivityManager: ProcessObserver broadcast disabled
+11-29 22:59:39.871   471   525 I netd    : tetherGetStats() -> {[]} <0.54ms>
+11-29 22:59:39.881  5000  5000 I oid.apps.photos: Using CollectorTypeCMC GC.
+11-29 22:59:39.881  5000  5000 W oid.apps.photos: Unexpected CPU variant for x86: x86_64.
+11-29 22:59:39.881  5000  5000 W oid.apps.photos: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, alderlake, default
+11-29 22:59:39.883  5000  5000 E oid.apps.photos: Not starting debugger since process cannot load the jdwp agent.
+11-29 22:59:39.884  5000  5000 D nativeloader: Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok
+11-29 22:59:39.887   679  1430 D OomAdjuster: Not killing cached processes
+11-29 22:59:39.890  5000  5000 D ApplicationLoaders: Returning zygote-cached class loader: /system/framework/org.apache.http.legacy.jar
+11-29 22:59:39.890  5000  5000 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.extensions.jar
+11-29 22:59:39.890  5000  5000 D ApplicationLoaders: Returning zygote-cached class loader: /system_ext/framework/androidx.window.sidecar.jar
+11-29 22:59:39.898  5000  5000 D nativeloader: InitLlndkLibrariesProduct: libEGL.so:libGLESv1_CM.so:libGLESv2.so:libGLESv3.so:libRS.so:libandroid_net.so:libapexsupport.so:libavf.so:libbinder_ndk.so:libc.so:libcgrouprc.so:libclang_rt.asan-x86_64-android.so:libcom.android.tethering.connectivity_native.so:libdl.so:libft2.so:liblog.so:libm.so:libmediandk.so:libnativewindow.so:libneuralnetworks.so:libselinux.so:libsync.so:libvendorsupport.so:libvndksupport.so:libvulkan.so
+11-29 22:59:39.898  5000  5000 D nativeloader: Configuring product-clns-9 for unbundled product apk /product/app/Photos/Photos.apk. target_sdk_version=35, uses_libraries=, library_path=/product/app/Photos/lib/x86_64:/product/app/Photos/Photos.apk!/lib/x86_64:/product/lib64:/system/product/lib64, permitted_path=/data:/mnt/expand:/data/user/0/com.google.android.apps.photos:/product/lib64:/system/product/lib64
+11-29 22:59:39.898  5000  5000 D nativeloader: InitVndkspLibrariesProduct: VNDK is deprecated with product
+11-29 22:59:39.906  5000  5000 D CompatChangeReporter: Compat change id reported: 202956589; UID 10159; state: ENABLED
+11-29 22:59:39.908  5000  5000 I oid.apps.photos: AssetManager2(0x75b701321f18) locale list changing from [] to [en-US]
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment: Currently set values for:
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment:   angle_gl_driver_selection_pkgs=[]
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment:   angle_gl_driver_selection_values=[]
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment: com.google.android.apps.photos is not listed in per-application setting
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment: ANGLE allowlist from config: com.dreamgames.royalmatch com.dts.freefiremax com.dxx.firenow com.gramgames.mergedragons com.ludo.king com.mojang.minecraftpe com.my.defense com.nintendo.zaka com.os.airforce com.playrix.fishdomdd.gplay io.teslatech.callbreak jp.konami.prospia net.peakgames.toonblast
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment: com.google.android.apps.photos is not listed in ANGLE allowlist or settings, returning default
+11-29 22:59:39.910  5000  5000 V GraphicsEnvironment: Neither updatable production driver nor prerelease driver is supported.
+11-29 22:59:40.008  5000  5009 W libc    : Access denied finding property "ro.debuggable"
+11-29 22:59:40.004  5000  5000 W binder:5000_2: type=1400 audit(0.0:45): avc:  denied  { read } for  name="u:object_r:userdebug_or_eng_prop:s0" dev="tmpfs" ino=375 scontext=u:r:untrusted_app:s0:c159,c256,c512,c768 tcontext=u:object_r:userdebug_or_eng_prop:s0 tclass=file permissive=0 app=com.google.android.apps.photos
+11-29 22:59:40.010  1662  1760 D PickerSyncController:    Latest ID/Gen=null/0
+11-29 22:59:40.010  1662  1760 D PickerSyncController:    Cached ID/Gen=null/-1
+11-29 22:59:40.010  1662  1760 D CloseableReentrantLock: Successfully released lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@eff93d3[Unlocked]. Lock Name = CLOUD_PROVIDER_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:40.010  1662  1760 D CloseableReentrantLock: Successfully released lock com.android.providers.media.photopicker.sync.CloseableReentrantLock@30ac487[Unlocked]. Lock Name = CLOUD_SYNC_LOCK. Threads that may be waiting to acquire this lock = []
+11-29 22:59:40.013  1662  1760 D PickerSyncController: Error occurred, remaining retry count: 2
+11-29 22:59:40.013  1662  1760 D PickerSyncController: java.lang.IllegalStateException: Unexpected Latest Media Collection Info: ID/Gen=null/0
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController.getSyncRequestParamsLocked(PickerSyncController.java:1554)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController.getSyncRequestParams(PickerSyncController.java:1514)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController.maybeEnableCloudMediaQueries(PickerSyncController.java:355)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController.lambda$tryEnablingCloudMediaQueries$0(PickerSyncController.java:286)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController.$r8$lambda$igHbLHRBgFxI5G0Bp5TN28PcQJ4(PickerSyncController.java:0)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at com.android.providers.media.photopicker.PickerSyncController$$ExternalSyntheticLambda1.run(R8$$SyntheticClass:0)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at android.os.Handler.handleCallback(Handler.java:995)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at android.os.Handler.dispatchMessage(Handler.java:103)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at android.os.Looper.loopOnce(Looper.java:248)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at android.os.Looper.loop(Looper.java:338)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: 	at android.os.HandlerThread.run(HandlerThread.java:85)
+11-29 22:59:40.013  1662  1760 D PickerSyncController: Schedule enable cloud media query task.
+11-29 22:59:40.020  4999  4999 W screencap: Thread Pool max thread count is 0. Cannot cache binder as linkToDeath cannot be implemented. serviceName: SurfaceFlingerAIDL
+11-29 22:59:40.020  4999  4999 W BpBinder: Linking to death on android.gui.ISurfaceComposer but there are no threads (yet?) listening to incoming transactions. See ProcessState::startThreadPool and ProcessState::setThreadPoolMaxThreadCount. Generally you should setup the binder threadpool before other initialization steps.
+11-29 22:59:40.020  4999  4999 W ProcessState: Extra binder thread started, but 0 threads requested. Do not use *startThreadPool when zero threads are requested.
+11-29 22:59:40.022   547  1397 E HwcComposer: getLuts failed Status(-8, EX_SERVICE_SPECIFIC): '8: '
+11-29 22:59:40.022   547  1397 E HWComposer: getLuts: getLuts failed for display 4619827259835644672: UNSUPPORTED (8)
+11-29 22:59:40.083     0     0 I servicemanager: Caller(pid=4999,uid=2000,sid=u:r:shell:s0) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+11-29 22:59:40.084     0     0 I servicemanager: Caller(pid=4999,uid=2000,sid=u:r:shell:s0) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manifest.
+11-29 22:59:40.027  5000  5016 D nativeloader: Load /product/app/Photos/Photos.apk!/lib/x86_64/libnative_crash_handler_jni.so using class loader ns product-clns-9 (caller=/product/app/Photos/Photos.apk!classes4.dex): ok
+11-29 22:59:40.085     0     0 I servicemanager: Caller(pid=4999,uid=2000,sid=u:r:shell:s0) Found mapper/ranchu in device VINTF manifest.
+11-29 22:59:40.051   679  1045 D BackgroundInstallControlService: Package event received: 0
+11-29 22:59:40.062  5000  5018 D CompatChangeReporter: Compat change id reported: 311402873; UID 10159; state: ENABLED
+11-29 22:59:40.062  5000  5018 D CompatChangeReporter: Compat change id reported: 323349338; UID 10159; state: ENABLED
+11-29 22:59:40.062  5000  5018 W JobInfo : Job 'com.google.android.apps.photos/com.google.android.libraries.social.async.BackgroundTaskJobService#1043' has a deadline with no functional constraints. The deadline won't improve job execution latency. Consider removing the deadline.
+11-29 22:59:40.066   679  1430 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+11-29 22:59:40.066   679  1430 D PackageManager: Clear ephemeral installer activity
+11-29 22:59:40.069  5000  5021 D CompatChangeReporter: Compat change id reported: 312399441; UID 10159; state: ENABLED
+11-29 22:59:40.071  5000  5021 E ashmem  : Pinning is deprecated since Android Q. Please use trim or other methods.
+11-29 22:59:40.077   679  1430 D CompatChangeReporter: Compat change id reported: 311402873; UID 10159; state: ENABLED
+11-29 22:59:40.077   679  1430 D CompatChangeReporter: Compat change id reported: 323349338; UID 10159; state: ENABLED
+11-29 22:59:40.077   679  1430 W JobInfo : Job 'com.google.android.apps.photos/com.google.android.libraries.social.async.BackgroundTaskJobService#1043' has a deadline with no functional constraints. The deadline won't improve job execution latency. Consider removing the deadline.
+11-29 22:59:40.079   679   762 D ConnectivityService: requestNetwork for uid/pid:10159/5000 activeRequest: null callbackRequest: 199 [NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: AVAIL|LOST
+11-29 22:59:40.081   679   999 D ConnectivityService: NetReassign [200 : null → 100] [c 0] [a 2] [i 0]
+11-29 22:59:40.081   679   993 D WifiNetworkFactory: got request NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.081   679   993 V WifiNetworkFactory: Accepted network request NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.082   679   993 D UntrustedWifiNetworkFactory: got request NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.082   679   993 D OemPaidWifiNetworkFactory: got request NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.082   679   993 D MultiInternetWifiNetworkFactory: got request NetworkRequest [ REQUEST id=200, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.089  5000  5018 D CompatChangeReporter: Compat change id reported: 279646685; UID 10159; state: ENABLED
+11-29 22:59:40.094  5000  5018 D CompatChangeReporter: Compat change id reported: 63938206; UID 10159; state: ENABLED
+11-29 22:59:40.095   679  1796 D ConnectivityService: requestNetwork for uid/pid:1000/679 asUid: 10159 activeRequest: null callbackRequest: 201 [NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: AVAIL|LOST|BLK
+11-29 22:59:40.096  5000  5026 W JobInfo : Requested important-while-foreground flag for job555000000 is ignored and takes no effect
+11-29 22:59:40.097   679   999 D ConnectivityService: NetReassign [202 : null → 100] [c 0] [a 0] [i 1]
+11-29 22:59:40.099   679   993 D WifiNetworkFactory: got request NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
+11-29 22:59:40.099   679   993 V WifiNetworkFactory: Accepted network request NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
+11-29 22:59:40.099   679   993 D UntrustedWifiNetworkFactory: got request NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
+11-29 22:59:40.099   679   993 D OemPaidWifiNetworkFactory: got request NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
+11-29 22:59:40.099   679   993 D MultiInternetWifiNetworkFactory: got request NetworkRequest [ REQUEST id=202, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]
+11-29 22:59:40.106   679  1796 D ConnectivityService: requestNetwork for uid/pid:10159/5000 activeRequest: null callbackRequest: 203 [NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647 isUidTracked: false declaredMethods: AVAIL|LOST|NC
+11-29 22:59:40.106   679   762 D PackageManager: Instant App installer not found with android.intent.action.INSTALL_INSTANT_APP_PACKAGE
+11-29 22:59:40.106   679   762 D PackageManager: Clear ephemeral installer activity
+11-29 22:59:40.108   679   993 D WifiNetworkFactory: got request NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.108   679   993 V WifiNetworkFactory: Accepted network request NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.108   679   993 D UntrustedWifiNetworkFactory: got request NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.108   679   999 D ConnectivityService: NetReassign [204 : null → 100] [c 0] [a 0] [i 1]
+11-29 22:59:40.108   679   993 D OemPaidWifiNetworkFactory: got request NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.108   679   993 D MultiInternetWifiNetworkFactory: got request NetworkRequest [ REQUEST id=204, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED&NOT_BANDWIDTH_CONSTRAINED Uid: 10159 RequestorUid: 10159 RequestorPkg: com.google.android.apps.photos UnderlyingNetworks: Null] ]
+11-29 22:59:40.117   679  1796 I BroadcastQueue: BOOT_COMPLETED_BROADCAST_COMPLETION_LATENCY_REPORTED action:android.intent.action.BOOT_COMPLETED dispatchLatency:1 completeLatency:230 dispatchRealLatency:1 completeRealLatency:230 receiversSize:6 userId:0 userType:android.os.usertype.full.SYSTEM
+11-29 22:59:40.138   679   762 D CompatChangeReporter: Compat change id reported: 311208629; UID 10159; state: ENABLED
+11-29 22:59:40.143  5000  5019 D CompatChangeReporter: Compat change id reported: 270674727; UID 10159; state: ENABLED
+11-29 22:59:40.148  1420  1843 I .gms.persistent: AssetManager2(0x75b70134bef8) locale list changing from [] to [en-US]
+11-29 22:59:40.157  1420  1424 W .gms.persistent: Cleared Reference was only reachable from finalizer (only reported once)
