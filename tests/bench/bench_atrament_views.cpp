@@ -7,8 +7,12 @@
 //     step the dispatch and the frame (the scene; again with the CPU renderer): median, p95, max.
 //   * searchScroll — the Search view's results, 1 000 of them with matched words: the same.
 //   * monthKeys — the month's grid, five entries a day: → moving the selected day, a frame each.
+//   * agendaScroll — the calendar's agenda over 120 days, four entries each: the wheel through it.
+//   * weekKeys — the week's grid, eight timed entries (in two lanes) and three all-day ones a day:
+//     the same.
 //
 // Release builds only (scripts/bench.sh); the numbers go to stdout as `[bench] …` lines.
+#include "agendaview.h"
 #include "calendarmodel.h"
 #include "monthview.h"
 #include "pageicons.h"
@@ -19,6 +23,7 @@
 #include "tasksview.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
+#include "weekview.h"
 
 #include <QDate>
 #include <QElapsedTimer>
@@ -157,6 +162,70 @@ void fillMonth(QStandardItemModel &model, const QDate &selected)
     }
 }
 
+// The week of Monday 12 October 2026: eight timed entries (two lanes) and three all-day ones a day.
+void fillWeek(QStandardItemModel &model, const QDate &selected)
+{
+    model.clear();
+    for (int k = 0; k < 7; ++k) {
+        const QDate d = QDate(2026, 10, 12).addDays(k);
+        auto *item = new QStandardItem;
+        item->setData(d.toString(Qt::ISODate), CalendarModel::DateRole);
+        item->setData(QLocale(QLocale::Polish).toString(d, u"dddd, d MMMM"_s), CalendarModel::LongLabelRole);
+        item->setData(d.day(), CalendarModel::DayRole);
+        item->setData(d.dayOfWeek(), CalendarModel::DayOfWeekRole);
+        item->setData(d == QDate(2026, 10, 14), CalendarModel::IsTodayRole);
+        item->setData(d == selected, CalendarModel::IsSelectedRole);
+        item->setData(d.dayOfWeek() >= 6, CalendarModel::IsWeekendRole);
+        QVariantList allDay, hours;
+        for (int n = 0; n < 3; ++n)
+            allDay.append(QVariantMap{{u"title"_s, u"Zadanie %1"_s.arg(n)}, {u"variant"_s, u"due"_s}});
+        for (int n = 0; n < 8; ++n) {
+            const int minutes = (8 + n) * 60 + (n % 2) * 15;
+            const QVariantMap e{
+                    {u"title"_s, u"Spotkanie %1"_s.arg(n)},
+                    {u"variant"_s, u"reminder"_s},
+                    {u"minutes"_s, minutes},
+                    {u"time"_s,
+                     u"%1:%2"_s.arg(minutes / 60, 2, 10, QChar(u'0')).arg(minutes % 60, 2, 10, QChar(u'0'))}};
+            hours.append(QVariantMap{{u"entry"_s, e}, {u"lane"_s, n % 2}, {u"lanes"_s, 2}});
+        }
+        item->setData(allDay, CalendarModel::AllDayRole);
+        item->setData(hours, CalendarModel::TimedRole);
+        model.appendRow(item);
+    }
+    model.setProperty("firstHour", 8);
+    model.setProperty("maxAllDay", 5);
+}
+
+// 120 days from 1 October 2026, four entries a day (a task, a reminder at a time, an event, a
+// journal entry), today the 14th.
+void fillAgenda(QStandardItemModel &model)
+{
+    for (int k = 0; k < 120; ++k) {
+        const QDate d = QDate(2026, 10, 1).addDays(k);
+        auto *item = new QStandardItem;
+        item->setData(d.toString(Qt::ISODate), CalendarModel::DateRole);
+        item->setData(QLocale(QLocale::Polish).toString(d, u"dddd, d MMMM"_s), CalendarModel::LongLabelRole);
+        item->setData(d.day(), CalendarModel::DayRole);
+        item->setData(d == QDate(2026, 10, 14), CalendarModel::IsTodayRole);
+        item->setData(d < QDate(2026, 10, 14), CalendarModel::IsPastRole);
+        item->setData(d == QDate(2026, 10, 14), CalendarModel::IsSelectedRole);
+        item->setData(k % 3 == 0, CalendarModel::HasJournalRole);
+        QVariantList entries;
+        for (int n = 0; n < 4; ++n)
+            entries.append(QVariantMap{{u"title"_s, u"Wpis %1 dnia %2 z dłuższym opisem"_s.arg(n).arg(d.day())},
+                                       {u"path"_s, u"pages/Remont.md"_s},
+                                       {u"line"_s, 3 + n},
+                                       {u"pageTitle"_s, u"Remont"_s},
+                                       {u"variant"_s, n == 0   ? u"due"_s
+                                                      : n == 1 ? u"reminder"_s
+                                                               : u"event"_s},
+                                       {u"time"_s, n == 1 ? u"10:00"_s : QString()}});
+        item->setData(entries, CalendarModel::ItemsRole);
+        model.appendRow(item);
+    }
+}
+
 constexpr at::Size WindowSize{1280, 800};
 
 } // namespace
@@ -168,6 +237,8 @@ private Q_SLOTS:
     void tasksScroll();
     void searchScroll();
     void monthKeys();
+    void weekKeys();
+    void agendaScroll();
 };
 
 void BenchAtramentViews::tasksScroll()
@@ -221,6 +292,7 @@ void BenchAtramentViews::monthKeys()
     for (const bool raster : {false, true}) {
         QStandardItemModel model;
         QDate selected(2026, 10, 1);
+        int moves = 0;
         fillMonth(model, selected);
         auto platform = std::make_shared<at::TestPlatform>();
         at::App app{platform, loadFonts()};
@@ -232,6 +304,7 @@ void BenchAtramentViews::monthKeys()
             v.onAction = [&](const QString &action, const QVariantMap &) {
                 if (action != u"move")
                     return;
+                ++moves;
                 selected = selected.addDays(1);
                 if (selected.month() != 10)
                     selected = QDate(2026, 10, 1);
@@ -250,6 +323,70 @@ void BenchAtramentViews::monthKeys()
         tw.simulateClick({640, 400}); // (the grid takes the keys)
         report(raster ? "month: → and its frame with the CPU renderer" : "month: → and its frame (the scene)",
                timed(200, [&tw] { tw.simulateKeystrokes(u"right"); }));
+        QVERIFY2(moves == 200, "every → moved the selected day");
+    }
+}
+
+void BenchAtramentViews::weekKeys()
+{
+    for (const bool raster : {false, true}) {
+        QStandardItemModel model;
+        QDate selected(2026, 10, 12);
+        int moves = 0;
+        fillWeek(model, selected);
+        auto platform = std::make_shared<at::TestPlatform>();
+        at::App app{platform, loadFonts()};
+        at::TestWindow &tw = platform->newWindow(WindowSize, 1);
+        tw.setRasterize(raster);
+        at::Entity<WeekView> view = app.newEntity<WeekView>(&model);
+        // (The host's answer to →: the next day of the week selected.)
+        view.update(app, [&](WeekView &v, at::Context<WeekView> &) {
+            v.nowMinutes = [] { return 10 * 60; };
+            v.onAction = [&](const QString &action, const QVariantMap &) {
+                if (action != u"move")
+                    return;
+                ++moves;
+                selected = selected.addDays(1);
+                if (selected > QDate(2026, 10, 18))
+                    selected = QDate(2026, 10, 12);
+                for (int r = 0; r < model.rowCount(); ++r)
+                    model.item(r)->setData(model.item(r)->data(CalendarModel::DateRole).toString()
+                                                   == selected.toString(Qt::ISODate),
+                                           CalendarModel::IsSelectedRole);
+            };
+        });
+        QElapsedTimer first;
+        first.start();
+        app.openWindow(tw, view);
+        tw.settle();
+        std::printf("[bench] week %s: the first frame %.2f ms\n", raster ? "rasterized" : "scene",
+                    double(first.nsecsElapsed()) / 1e6);
+        tw.simulateClick({640, 500}); // (a column: the grid takes the keys)
+        report(raster ? "week: → and its frame with the CPU renderer" : "week: → and its frame (the scene)",
+               timed(200, [&tw] { tw.simulateKeystrokes(u"right"); }));
+        QVERIFY2(moves == 200, qPrintable(u"every → moved the selected day: %1"_s.arg(moves)));
+    }
+}
+
+void BenchAtramentViews::agendaScroll()
+{
+    for (const bool raster : {false, true}) {
+        QStandardItemModel model;
+        fillAgenda(model);
+        auto platform = std::make_shared<at::TestPlatform>();
+        at::App app{platform, loadFonts()};
+        at::TestWindow &tw = platform->newWindow(WindowSize, 1);
+        tw.setRasterize(raster);
+        at::Entity<AgendaView> view = app.newEntity<AgendaView>(&model);
+        QElapsedTimer first;
+        first.start();
+        app.openWindow(tw, view);
+        tw.settle();
+        std::printf("[bench] agenda %s: the first frame %.2f ms\n", raster ? "rasterized" : "scene",
+                    double(first.nsecsElapsed()) / 1e6);
+        // (150 steps of 120 px: inside the 120 days, so every step scrolls.)
+        report(raster ? "agenda: a scroll step with the CPU renderer" : "agenda: a scroll step (the scene)",
+               timed(150, [&tw] { tw.simulateScroll({640, 400}, {0, 120}); }));
     }
 }
 

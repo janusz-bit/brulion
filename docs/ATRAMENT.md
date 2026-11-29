@@ -1831,7 +1831,7 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    finger's long press on a row or a token's chip opening its menu as a right-click does
    (tst_atrament_tasks dependencyChips, cancelledTextStruckThrough, ctrlClickOnATagOpensItsPage,
    longPressOpensTheMenus). Measured (docs/PERFORMANCE.md "Atrament's views against M3"): a scroll
-   step through 1 000 tasks 0.9 ms of scene, 2.0 ms with the CPU renderer at 1280 × 800 (median).
+   step through 1 000 tasks 0.6 ms of scene, 1.0 ms with the CPU renderer at 1280 × 800 (median).
    **Not yet**: the header items drawn by Atrament (they stay QML above the list).
 2. **Search** (2026-11-28; `src/app/views/atrament/searchview.h`, `qml/content/SearchAtramentList.qml`,
    the same `viewsAtrament`; docs/UI.md "The task list drawn by Atrament"). SearchView's results are
@@ -1860,7 +1860,7 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    (tst_atrament_search recentSearchesWhileIdle, the self-test's first steps: a search remembered,
    drawn, clicked, its results). **Not yet**: the field as an Atrament `TextInput` (it stays QML),
    a pressed row's background (the delegate's `down`). Measured: a scroll step through
-   1 000 results 0.4 ms of scene, 1.3 ms with the CPU renderer (median; docs/PERFORMANCE.md
+   1 000 results 0.3 ms of scene, 0.7 ms with the CPU renderer (median; docs/PERFORMANCE.md
    "Atrament's views against M3").
 3. **Calendar, the agenda** (2026-11-28; `src/app/views/atrament/agendaview.h`,
    `qml/planning/CalendarAgendaAtramentList.qml`, the same `viewsAtrament`; docs/UI.md "The task
@@ -1884,9 +1884,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    request, the keys, the chips' colours and narrow rows, a day shown at the top, the model
    followed, the look's map) and the self-test `tst_views_qml_atrament_agenda`
    (qml/dev/AgendaAtramentSelfTest.qml: tomorrow's task ticked off in its file by its box, a day
-   picked by its header, ↓ and Enter, the Journal button). **Not yet**: the week grid and the day
-   panel (they stay QML), Tab through the entries (their own focus), touch's long press for the
-   menus, the gate's measurements.
+   picked by its header, ↓ and Enter, the Journal button). Measured: a scroll step through 120 days
+   of four entries 0.2 ms of scene, 0.6 ms with the CPU renderer (median; docs/PERFORMANCE.md
+   "Atrament's views against M3"). **Not yet**: Tab through the entries (their own focus), touch's
+   long press for the menus.
 4. **Calendar, the month** (2026-11-28; `src/app/views/atrament/monthview.h`,
    `qml/planning/CalendarMonthAtramentGrid.qml`, the same `viewsAtrament`; mouse UIs — touch UIs keep
    CalendarMonthGrid, whose swipe between months Atrament's grid has not yet). The 42 days of the
@@ -1906,7 +1907,7 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    `tests/atrament/views/tst_atrament_month` (the grid's geometry, names, discs, pills and "+N more",
    narrow cells' icons, every click and key, the look's map) and the self-test
    `tst_views_qml_atrament_month` (a click, →, PageDown / PageUp, a pill opening its entry).
-   Measured: → with five entries a day and its frame 1.8 ms of scene, 3.4 ms with the CPU renderer
+   Measured: → with five entries a day and its frame 0.9 ms of scene, 1.8 ms with the CPU renderer
    (median; docs/PERFORMANCE.md "Atrament's views against M3"). **Not yet**: the swipe between
    months (touch), a pill's tooltip.
 5. **Calendar, the week** (2026-11-28; `src/app/views/atrament/weekview.h`,
@@ -1925,8 +1926,9 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    (heads, discs, tints, the scroll to the first entry kept within a week, entries' places and
    lanes, now's line, cascades, every click and the menu, the keys) and the self-test
    `tst_views_qml_atrament_week` (a head clicked, →, PageDown / PageUp, a double click opening the
-   daily note). **Not yet**: the swipe between weeks (touch), now's line following the clock between
-   redraws, the gate's measurements.
+   daily note). Measured: → with eight timed and three all-day entries a day and its frame 0.4 ms of
+   scene, 1.2 ms with the CPU renderer (median; docs/PERFORMANCE.md "Atrament's views against M3").
+   **Not yet**: the swipe between weeks (touch), now's line following the clock between redraws.
 6. **Calendar, the day panel** (2026-11-28; `src/app/views/atrament/daypanelview.h`,
    `qml/planning/CalendarDayAtramentPanel.qml`; the side column with a mouse — the stacked panel
    under a phone's month and the day's sheet stay QML). The CalendarModel's selected day
