@@ -1,0 +1,5 @@
+build_seconds=428
+-rwxr-xr-x 2 runneradmin 197121 7257088 Nov 29 21:54 target/release/brulion-gpui-minimal.exe
+-rwxr-xr-x 2 runneradmin 197121 7567872 Nov 29 21:55 target/release/brulion-gpui-page.exe
+target/release/brulion-gpui-minimal.exe gzip 3219372
+target/release/brulion-gpui-page.exe gzip 3360449
