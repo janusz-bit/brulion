@@ -9,7 +9,7 @@ import Brulion
 // '{"view":"settings","section":"editor"}' --editor-script editor-settings-atrament-selftest
 // --atrament-views`, ctest tst_views_qml_atrament_editor_settings). With real clicks through the
 // window: the font size's 18 (a number set as one), the line spacing, a switch by its row, the
-// group as tall as its rows.
+// last row focused and scrolled into view, the group as tall as its rows.
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -88,8 +88,22 @@ Item {
         }
         if (test.at())
             test.waitFor(AppSettings.editorSourceMode !== test.countBefore)
-        if (test.at())
+        if (test.at()) {
             test.check(AppSettings.editorSourceMode !== test.countBefore, "a click on its row switches the Markdown source mode")
+            // The last row, below the window's edge: focused, the page scrolls to it.
+            test.countBefore = AppSettings.codeLineNumbers
+            test.group.viewRevealRow(test.rowOf("codeLineNumbers"))
+        }
+        if (test.at())
+            test.waitFor(test.partRect(test.rowOf("codeLineNumbers"), "row").width > 0)
+        if (test.at()) {
+            test.check(test.partRect(test.rowOf("codeLineNumbers"), "row").width > 0, "the last row focused is scrolled into view")
+            test.clickAt(test.rowOf("codeLineNumbers"), "row", 0.2)
+        }
+        if (test.at())
+            test.waitFor(AppSettings.codeLineNumbers !== test.countBefore)
+        if (test.at())
+            test.check(AppSettings.codeLineNumbers !== test.countBefore, "a click on it switches line numbers in code blocks")
     }
 
     property bool inStep: false

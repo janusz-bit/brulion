@@ -78,7 +78,8 @@ struct Harness {
     at::App app{platform, loadFonts()};
     at::TestWindow &tw;
     at::Entity<SettingsView> view;
-    QStringList actions;  // "action key=value …"
+    QStringList actions;  // "action key=value …" (what a control asks)
+    QStringList reveals;  // the `reveal`s asked (a row to show)
     QList<float> heights; // told
 
     explicit Harness(const QVariantMap &look = generalLook(), at::Size size = {640, 480})
@@ -90,7 +91,7 @@ struct Harness {
                 QStringList parts{action};
                 for (auto it = args.cbegin(); it != args.cend(); ++it)
                     parts.append(it.key() + u'=' + it.value().toString());
-                actions.append(parts.join(u' '));
+                (action == u"reveal" ? reveals : actions).append(parts.join(u' '));
             };
             v.onContentHeight = [this](float h) { heights.append(h); };
         });
@@ -184,6 +185,7 @@ private Q_SLOTS:
     void buttonRowWithoutTitle();
     void swatchesSelectionAndMarks();
     void extraIconButton();
+    void tabAsksToRevealItsRow();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -722,6 +724,21 @@ void TestAtramentSettings::extraIconButton()
     QVERIFY(pick->bounds.width() < 48);
     h.tw.simulateClick(pick->bounds.center());
     QCOMPARE(h.actions, (QStringList{u"click key=editorFontPick"_s}));
+}
+
+// Tab (or the host's revealRow) to a control asks the host to show its row (`reveal` {top, bottom}
+// in the group: the page around it scrolls); a click does not (the row is where the pointer is).
+void TestAtramentSettings::tabAsksToRevealItsRow()
+{
+    Harness h;
+    h.tw.simulateKeystrokes(u"tab tab");
+    QCOMPARE(h.reveals.size(), 2);
+    const at::Rect row = h.part(1, SettingsView::Part::Row);
+    QCOMPARE(h.reveals.last(), u"reveal bottom=%1 top=%2"_s.arg(QString::number(double(row.bottom()), 'g', 12),
+                                                                QString::number(double(row.top()), 'g', 12)));
+    h.tw.simulateClick(h.node(at::Role::Tab, u"English")->bounds.center());
+    QCOMPARE(h.reveals.size(), 2); // (a click: the row is where the pointer is)
+    QVERIFY(h.actions.last().startsWith(u"choose"_s));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

@@ -5,7 +5,8 @@
 // the look's map is all it is given, the rows parsed once as they come in (SettingRow::fromMap).
 //
 // The view does nothing itself: a control asks through `onAction` — `toggle` {key, on},
-// `choose` {key, value} (the option's value), `click` {key} — and the host gives the new rows.
+// `choose` {key, value} (the option's value), `click` {key} — and the host gives the new rows; a
+// control reached by Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls).
 // Tab / Shift+Tab move between the controls. Its height (the rows') is told through
 // `onContentHeight`, so the host's item is as tall.
 #pragma once

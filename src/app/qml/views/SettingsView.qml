@@ -143,8 +143,29 @@ Item {
             QmlCall.set(AppSettings, key, on)
         else if (action === "click")
             root.clickSetting(key)
+        else if (action === "reveal")
+            root.revealGroupRow(0 + AppController.routeInt(settingInfo.map, "top", 0),
+                                0 + AppController.routeInt(settingInfo.map, "bottom", 0))
         else if (action === "choose" && !root.chooseSetting(key, text))
             root.setChosen(key)
+    }
+    property point mappedPoint: Qt.point(0, 0)
+    /// A row of the group drawn by Atrament (top and bottom in the group) shown in the page: the
+    /// least scroll that does (a control reached by Tab below the window's edge).
+    function revealGroupRow(top: int, bottom: int): void {
+        const group = root.atramentGroup
+        if (group === null)
+            return
+        // (The points kept in a typed property first: a lookup on a mapped point of a shadowable
+        // item does not compile.)
+        root.mappedPoint = flick.contentItem.mapFromItem(group, 0, top)
+        const from = root.mappedPoint.y - flick.margin
+        root.mappedPoint = flick.contentItem.mapFromItem(group, 0, bottom)
+        const to = root.mappedPoint.y + flick.margin
+        if (from < flick.contentY)
+            flick.contentY = Math.max(0, from)
+        else if (to > flick.contentY + flick.height)
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, to - flick.height))
     }
     /// A plain choice's value (as the row gave it: a number stays one) into AppSettings' `key`.
     function setChosen(key: string): void {

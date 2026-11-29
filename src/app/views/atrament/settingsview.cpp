@@ -184,10 +184,14 @@ void SettingsView::revealRow(int row, at::Context<SettingsView> &cx)
     focusRow(row, *cx.app().windows().front(), cx);
 }
 
+// The row's control focused (Tab, the host's revealRow) and the host asked to show the row: the
+// page around the group scrolls to it (the last frame's bounds: focus moves nothing).
 void SettingsView::focusRow(int row, at::Window &window, at::Context<SettingsView> &cx)
 {
     m_focus[std::size_t(row)].focus(window);
     m_focusedRow = row;
+    if (const std::optional<at::Rect> b = m_parts.bounds(row, Part::Row))
+        act(u"reveal"_s, {{u"top"_s, b->top()}, {u"bottom"_s, b->bottom()}});
     cx.notify();
 }
 

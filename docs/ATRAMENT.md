@@ -2077,8 +2077,8 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    * **Asked** as actions: `toggle` {key, on}, `choose` {key, value}, `click` {key}; the host sets
      the setting and gives the new rows (one writer: the host's state).
    * **Keys**: each control its focus (`trackFocus`; a press focuses it), Tab / Shift+Tab move to
-     the next / previous control of the section (a ring on the focused one); past the ends the key
-     is not the view's.
+     the next / previous control of the section (a ring on the focused one; the host asked to show
+     its row: `reveal`); past the ends the key is not the view's.
    * **Its height** is the rows': the view tells it (`onContentHeight`, AtramentView's
      `contentHeight`, as the page's) so the QML page places the section among its other groups.
    * **Hosted**: SettingsView's "General" section (Language, the intro again) drawn by Atrament
@@ -2135,9 +2135,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    key is now AppSettings' property itself (`toggle` and `choose` set it as given — a number stays
    one: the font size's 18), the rest named where it is more (the accent's "Custom…", the font's
    "Other…" and the font pickers, the dictionary). The preview stays QML, under the group's card.
-   Self-test `tst_views_qml_atrament_editor_settings`. **Not yet**: a control focused by Tab below
-   the window's edge is not scrolled into view (the page's Flickable does not know the group's
-   rows), and the preview inside the card.
+   Self-test `tst_views_qml_atrament_editor_settings`. A control reached by Tab (or the host's
+   revealRow) asks `reveal` {top, bottom}: SettingsView scrolls its page the least that shows that
+   row (a group 1 900 px tall has rows below the window's edge, which Atrament does not draw).
+   **Not yet**: the preview inside the card.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
