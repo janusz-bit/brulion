@@ -46,6 +46,12 @@
 # app anew for the answer; the new process takes the photo once the notebook is open, and the new
 # conversation shows the words written before and both photos. Screenshots cam-*.png; the same
 # debuggable APK.
+# With --voice instead: a voice note where Qt's Android backend takes no samples (docs/UI.md "Voice
+# notes" → Text while recording) — the app started with BRULION_TEST_MICROPHONE (a made-up voice
+# fed to the recorder), quick capture's "Voice note" ("Szybka notatka" → "Notatka głosowa"), a few seconds,
+# "Save" ("Zapisz"): the samples written as WAV here, then AudioEncoder.kt (MediaCodec, MediaMuxer)
+# makes them an .m4a in the notebook (an MPEG-4 file, "ftyp"), no WAV left there or in the cache.
+# Screenshots voice-*.png; the same debuggable APK.
 # With --folders instead: folders, links and tags with a real finger — a tap on a #tag in the
 # journal opens its page (not created by looking at it; the drawer opened on it shows the page's
 # row in the tree, within the list's view) and Back returns; the path parts of a link
@@ -250,6 +256,7 @@
 #        scripts/android-emulator-test.sh --keyboard [DEBUG_APP_APK]
 #        scripts/android-emulator-test.sh --selection [DEBUG_APP_APK]
 #        scripts/android-emulator-test.sh --camera [DEBUG_APP_APK]
+#        scripts/android-emulator-test.sh --voice [DEBUG_APP_APK]
 #        scripts/android-emulator-test.sh --folders [DEBUG_APP_APK]
 #        scripts/android-emulator-test.sh --share [DEBUG_APP_APK]
 #        scripts/android-emulator-test.sh --automation [DEBUG_APP_APK]
@@ -329,6 +336,7 @@ VERSION=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/
 KEYBOARD=0
 SELECTION=0
 CAMERA=0
+VOICE=0
 FOLDERS=0
 SHARE=0
 AUTOMATION=0
@@ -355,6 +363,9 @@ elif [[ ${1:-} == --selection ]]; then
   shift
 elif [[ ${1:-} == --camera ]]; then
   CAMERA=1
+  shift
+elif [[ ${1:-} == --voice ]]; then
+  VOICE=1
   shift
 elif [[ ${1:-} == --folders ]]; then
   FOLDERS=1
@@ -420,7 +431,7 @@ else
   ((DEVICEFOLDER)) && APP_APK=${1:-dist-android/brulion-$VERSION-x86_64-play.apk}
   SELFTEST_APK=${2:-dist-android/brulion-selftest-$VERSION-x86_64.apk}
   [[ -f $APP_APK ]] || die "$APP_APK not found (build it: BRULION_ANDROID_ABIS=x86_64 BRULION_ANDROID_SELFTEST=1 scripts/android-build.sh)"
-  ((KEYBOARD || SELECTION || CAMERA || FOLDERS || SHARE || AUTOMATION || WIDGETS || WEBPICTURES || DONE || BACKGROUND || DRAWING || STYLUS || PICKERS || DEVICEFOLDER || PDF || RELAUNCH || LOCALAI || LOCK || CHAT || REMOTEAGENT)) ||
+  ((KEYBOARD || SELECTION || CAMERA || VOICE || FOLDERS || SHARE || AUTOMATION || WIDGETS || WEBPICTURES || DONE || BACKGROUND || DRAWING || STYLUS || PICKERS || DEVICEFOLDER || PDF || RELAUNCH || LOCALAI || LOCK || CHAT || REMOTEAGENT)) ||
     [[ -f $SELFTEST_APK ]] ||
     die "$SELFTEST_APK not found"
 fi
@@ -1340,6 +1351,59 @@ if ((CAMERA)); then
   grep -E 'BrulionCapture|brulion\.|qml' "$OUT/camera-logcat.txt" | tail -n 40 >"$OUT/camera-summary.txt" || true
   info "Result"
   cat "$OUT/camera-summary.txt"
+  echo "logs and screenshots: $(cd "$OUT" && pwd)"
+  ((failures == 0)) || die "$failures check(s) failed"
+  echo "all checks passed"
+  exit 0
+fi
+
+# --- a voice note encoded by the system (--voice) -------------------------------------------------
+
+voice_files() { # <glob>: the notebook's files so named
+  adb shell run-as "$PKG" find "\"$VAULT\"" -name "\"$1\"" 2>/dev/null | tr -d '\r' | grep . || true
+}
+voice_m4a() { [[ -n $(voice_files '*.m4a') ]]; }
+voice_no_wav() { [[ -z $(voice_files '*.wav') && $(adb shell run-as "$PKG" find cache -name '*.wav' 2>/dev/null | tr -d '\r') != *.wav* ]]; }
+voice_mpeg4() { # the first .m4a is an MPEG-4 file of some size
+  local f head
+  f=$(voice_files '*.m4a' | head -n 1)
+  head=$(adb exec-out run-as "$PKG" cat "$f" 2>/dev/null | head -c 12 | tr -d '\0')
+  [[ $head == *ftyp* ]] && (($(adb shell run-as "$PKG" stat -c %s "\"$f\"" | tr -d '\r') > 1000))
+}
+voice_app_shown() { # a freshly booted emulator's "Pixel Launcher isn't responding": Wait
+  if ui_has ".* isn't responding"; then ui_tap 'Wait' first 2 || true; fi
+  ui_has 'Szybka notatka.*'
+}
+if ((VOICE)); then
+  info "Voice note: $APP_APK on ${SCREEN_W}x$SCREEN_H, density $DENSITY, API $android_api"
+  adb install -r -g "$APP_APK" >/dev/null
+  adb shell run-as "$PKG" true 2>/dev/null || die "$APP_APK is not debuggable (BRULION_ANDROID_BUILD_TYPE=Debug)"
+  adb shell pm clear "$PKG" >/dev/null
+  adb shell pm grant "$PKG" android.permission.RECORD_AUDIO 2>/dev/null || true
+  start_app '--demo --locale pl' --es extraenvvars_BRULION_TEST_MICROPHONE 1
+  check "the app is running" running
+  check "Quick note is on screen" wait_for 60 voice_app_shown
+  ui_tap 'Szybka notatka.*' first 2
+  check "Voice note in quick capture" wait_for 15 ui_has 'Notatka głosowa.*'
+  ui_tap 'Notatka głosowa.*' first 2
+  # (No UiAutomator dump while the meter moves: the recorder's log, and Save by its place — the
+  # bottom sheet's right button, 74 % across, 93 % down.)
+  check "it records into WAV here (no buffer input)" wait_for 20 log_has 'WAV instead'
+  sleep 5
+  app_shot voice-1-recording
+  adb shell input tap $((SCREEN_W * 74 / 100)) $((SCREEN_H * 93 / 100))
+  sleep 3
+  app_shot voice-2-saved
+  check "an .m4a is in the notebook" wait_for 60 voice_m4a
+  check "it is an MPEG-4 file" voice_mpeg4
+  check "no WAV is left" voice_no_wav
+  adb logcat -d >"$OUT/voice-logcat.txt"
+  check "the system encoded it (no WAV kept)" bash -c "! grep -F 'the recording stays WAV' '$OUT/voice-logcat.txt'"
+  check "no crash" bash -c "! grep -E 'FATAL EXCEPTION|Fatal signal' '$OUT/voice-logcat.txt'"
+  check "no QML errors" bash -c "! grep -E 'TypeError|ReferenceError|Binding loop detected' '$OUT/voice-logcat.txt'"
+  voice_files '*.m4a' >"$OUT/voice-files.txt"
+  info "Result"
+  cat "$OUT/voice-files.txt"
   echo "logs and screenshots: $(cd "$OUT" && pwd)"
   ((failures == 0)) || die "$failures check(s) failed"
   echo "all checks passed"
