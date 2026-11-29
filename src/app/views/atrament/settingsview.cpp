@@ -161,9 +161,9 @@ SettingControl fieldFrom(const QVariantMap &row)
     return withWordsFrom(SettingField{}, row, kFieldWords);
 }
 
-SettingControl wordsFrom(const QVariantMap &)
+SettingControl wordsFrom(const QVariantMap &row)
 {
-    return SettingWords{};
+    return SettingWords{row.value(u"tone"_s).toString() == u"danger"};
 }
 
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
@@ -176,6 +176,13 @@ template<class... Kinds>
 bool isAnyOf(const SettingControl &c)
 {
     return (std::holds_alternative<Kinds>(c) || ...);
+}
+
+// A row of words in the danger tone.
+bool dangerWords(const SettingControl &c)
+{
+    const auto *words = std::get_if<SettingWords>(&c);
+    return words && words->danger;
 }
 
 // A row without a control: a heading's or one of words.
@@ -245,7 +252,8 @@ constexpr std::pair<const char *, QString SettingExtra::*> kExtraWords[] = {{"ke
 
 SettingExtra SettingExtra::fromMap(const QVariantMap &extra)
 {
-    return withWordsFrom(SettingExtra{QString(), QString(), buttonOf(extra)}, extra, kExtraWords);
+    return withWordsFrom(SettingExtra{QString(), QString(), buttonOf(extra), extra.value(u"disabled"_s).toBool()},
+                         extra, kExtraWords);
 }
 
 ButtonVariant buttonVariantNamed(const QString &word)
@@ -575,7 +583,11 @@ at::Div SettingsView::words(int row)
             .relative()
             .flexCol()
             .gap(2)
-            .child(at::div().fontMedium().child(at::text(u16View(r.title))))
+            .child(at::div()
+                           .fontMedium()
+                           .when(dangerWords(r.control),
+                                 [this](at::Div &&d) { return std::move(d).textColor(m_look.danger); })
+                           .child(at::text(u16View(r.title))))
             .when(!r.description.isEmpty(),
                   [this, &r](at::Div &&d) {
                       return std::move(d).child(at::div()
@@ -661,13 +673,13 @@ at::Div SettingsView::withExtras(at::Div control, const SettingRow &r)
 {
     // (The builder changes the element in place: no assignment of it to itself.)
     for (const SettingExtra &e : r.extras)
-        std::move(control).gap(8).child(extraButton(e));
+        std::move(control).gap(8).child(extraButton(e, r.key));
     return control;
 }
 
 // A button after a row's control: BButton's small framed one with words, or an icon-only ghost
 // square; a click asks with the pointer's place (a menu of the host's opens there).
-at::AnyElement SettingsView::extraButton(const SettingExtra &e)
+at::AnyElement SettingsView::extraButton(const SettingExtra &e, const QString &rowKey)
 {
     const SettingsView *self = this;
     const QString key = e.key;
@@ -691,9 +703,13 @@ at::AnyElement SettingsView::extraButton(const SettingExtra &e)
     return std::move(button)
             .flexShrink0()
             .role(at::Role::Button)
-            .onClick([self, key](const at::ClickEvent &click, at::Window &w, at::App &) {
-                self->act(u"click"_s,
-                          {{u"key"_s, key}, {u"x"_s, click.down.position.x}, {u"y"_s, click.down.position.y}});
+            .disabled(e.disabled)
+            .opacity(e.disabled ? 0.5f : 1.0f)
+            .onClick([self, key, rowKey](const at::ClickEvent &click, at::Window &w, at::App &) {
+                self->act(u"click"_s, {{u"key"_s, key},
+                                       {u"row"_s, rowKey},
+                                       {u"x"_s, click.down.position.x},
+                                       {u"y"_s, click.down.position.y}});
                 w.stopPropagation();
             });
 }
@@ -885,7 +901,8 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
             .gapY(kStackedGap)
             .child(words(row).flexGrow(kTextGrow).flexShrink(1).flexBasis(textBasis(r.control)).minW(0))
             .when(r.busy, [this](at::Div &&d) { return std::move(d).child(spinner()); })
-            .when(!wordsOnly(r.control), [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
+            .when(!wordsOnly(r.control) || !r.extras.empty(),
+                  [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
             .child(m_parts.tracker(row, Part::Row, true));
 }
 

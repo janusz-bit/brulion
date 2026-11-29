@@ -6,11 +6,11 @@
 //
 // The view does nothing itself: a control asks through `onAction` — `toggle` {key, on} (a check box
 // of several: {key, value, on}), `choose` {key, value, x, y} (the option's value, the pointer's
-// place), `click` {key}, `move` {key, value, by} (an item of a list in order), `slot` {key, index,
-// x, y} (a button of a row of them: its menu at the pointer) — and the host gives the new rows; a control reached by
-// Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished (Enter, the
-// focus elsewhere) asks `edit` {key, text}. Tab / Shift+Tab move between the controls. Its height (the rows') is told
-// through `onContentHeight`, so the host's item is as tall.
+// place), `click` {key} (an extra's: {key, row, x, y}), `move` {key, value, by} (an item of a list in order), `slot`
+// {key, index, x, y} (a button of a row of them: its menu at the pointer) — and the host gives the new rows; a control
+// reached by Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished
+// (Enter, the focus elsewhere) asks `edit` {key, text}. Tab / Shift+Tab move between the controls. Its height (the
+// rows') is told through `onContentHeight`, so the host's item is as tall.
 #pragma once
 
 #include "partrecorder.h"
@@ -33,7 +33,9 @@ namespace brulion::views::atr {
 
 // A row's control (none: a heading row, titling the rows after it; or a row of words only).
 struct SettingHeading { };
-struct SettingWords { };
+struct SettingWords {
+    bool danger = false; // its words in the error's colour (a backup that failed)
+};
 struct SettingSwitch {
     bool on = false;
     QString icon; // before its words ("": none)
@@ -114,7 +116,8 @@ struct SettingExtra {
     QString key;   // what its click asks for
     QString label; // an icon-only one's name for screen readers
     SettingButton button;
-    static SettingExtra fromMap(const QVariantMap &extra); // {key, label, text, icon, variant}
+    bool disabled = false;                                 // faded, asking nothing
+    static SettingExtra fromMap(const QVariantMap &extra); // {key, label, text, icon, variant, disabled}
 };
 
 struct SettingRow {
@@ -132,8 +135,8 @@ struct SettingRow {
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
     // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}, "text" (its
-    // words only); any other kind a heading; any kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon,
-    // label}: an icon button after it.
+    // words only, {tone: "danger"}; its extras at its end); any other kind a heading; any kind's `progress` (0–1),
+    // `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -231,7 +234,7 @@ private:
     atrament::Length textBasis(const SettingControl &control) const;
     std::optional<atrament::AnyElement> heldBelow(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement switchRow(int row, const SettingSwitch &sw, atrament::Context<SettingsView> &cx);
-    atrament::AnyElement extraButton(const SettingExtra &e);
+    atrament::AnyElement extraButton(const SettingExtra &e, const QString &rowKey);
     atrament::Div withExtras(atrament::Div control, const SettingRow &r);
     atrament::Div choiceControl(int row, const SettingChoice &choice, atrament::Context<SettingsView> &cx);
     atrament::AnyElement badge(const SettingBadge &b) const;

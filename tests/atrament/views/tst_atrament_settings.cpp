@@ -89,10 +89,10 @@ struct Harness {
         view = app.newEntity<SettingsView>(nullptr);
         view.update(app, [this](SettingsView &v, at::Context<SettingsView> &) {
             v.onAction = [this](const QString &action, const QVariantMap &args) {
-                // (The pointer's place apart: lastArgs.)
+                // (The pointer's place and an extra's row apart: lastArgs.)
                 QStringList parts{action};
                 for (auto it = args.cbegin(); it != args.cend(); ++it)
-                    if (action == u"reveal" || (it.key() != u"x" && it.key() != u"y"))
+                    if (action == u"reveal" || (it.key() != u"x" && it.key() != u"y" && it.key() != u"row"))
                         parts.append(it.key() + u'=' + it.value().toString());
                 (action == u"reveal" ? reveals : actions).append(parts.join(u' '));
                 lastArgs = args;
@@ -208,6 +208,8 @@ private Q_SLOTS:
     void wordsRowsHaveHairlines();
     void progressBelowTheRow();
     void busyRowSpins();
+    void wordsRowWithExtras();
+    void dangerWords();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1309,4 +1311,59 @@ void TestAtramentSettings::busyRowSpins()
     const int idleFrames = idle.tw.framesPresented();
     idle.tw.advance(std::chrono::milliseconds(200));
     QCOMPARE(idle.tw.framesPresented(), idleFrames);
+}
+
+// A row of words with extras (a saved backup: Restore, Delete): the buttons at its end, a disabled
+// one faded and asking nothing.
+void TestAtramentSettings::wordsRowWithExtras()
+{
+    const QVariantMap row{{u"key"_s, u"backup:0"_s},
+                          {u"kind"_s, u"text"_s},
+                          {u"title"_s, u"29 listopada 2026, 14:00"_s},
+                          {u"description"_s, u"12 MB"_s},
+                          {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"restore:0"_s},
+                                                                 {u"icon"_s, u"rotate-ccw"_s},
+                                                                 {u"label"_s, u"Przywróć"_s}},
+                                                     QVariantMap{{u"key"_s, u"delete:0"_s},
+                                                                 {u"icon"_s, u"trash-2"_s},
+                                                                 {u"label"_s, u"Usuń"_s},
+                                                                 {u"disabled"_s, true}}}}};
+    QVERIFY(SettingRow::fromMap(row).extras.at(1).disabled);
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    const at::AccessibilityNode *restore = h.node(at::Role::Button, u"Przywróć");
+    const at::AccessibilityNode *remove = h.node(at::Role::Button, u"Usuń");
+    QVERIFY2(restore && remove, qPrintable(h.dump()));
+    const at::Rect r = h.part(0, SettingsView::Part::Row);
+    QVERIFY(restore->bounds.left() > r.left() + r.width() / 2 && remove->bounds.left() >= restore->bounds.right());
+    QVERIFY(remove->states.disabled);
+    h.tw.simulateClick(remove->bounds.center());
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateClick(restore->bounds.center());
+    QCOMPARE(h.actions.last(), u"click key=restore:0"_s);
+    // (With its row's key: the same extras on every row tell which one.)
+    QCOMPARE(h.lastArgs.value(u"row"_s).toString(), u"backup:0"_s);
+}
+
+// A row of words in the danger tone (a backup that failed): its words in the error's colour.
+void TestAtramentSettings::dangerWords()
+{
+    QVariantMap row{{u"key"_s, u"problem"_s},
+                    {u"kind"_s, u"text"_s},
+                    {u"title"_s, u"Kopia nie powiodła się"_s},
+                    {u"tone"_s, u"danger"_s}};
+    const SettingRow parsed = SettingRow::fromMap(row);
+    const auto *words = std::get_if<SettingWords>(&parsed.control);
+    QVERIFY(words && words->danger);
+    const auto glyphsIn = [](Harness &h, at::Color c) {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == c)
+                ++n;
+        return n;
+    };
+    Harness h({{u"rows"_s, QVariantList{row}}, {u"danger"_s, QColor(0xc0, 0x10, 0x20)}}, {640, 300});
+    QVERIFY(glyphsIn(h, at::rgb(0xc01020)) > 10);
+    row.remove(u"tone"_s);
+    Harness plain({{u"rows"_s, QVariantList{row}}, {u"danger"_s, QColor(0xc0, 0x10, 0x20)}}, {640, 300});
+    QCOMPARE(glyphsIn(plain, at::rgb(0xc01020)), 0);
 }

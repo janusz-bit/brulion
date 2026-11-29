@@ -4763,12 +4763,19 @@ Item {
         id: syncSection
         // The sync area's section (qml/io/SyncSettings.qml): status of both ways, the sync
         // center, the Nextcloud account form.
-        SyncSettings {}
+        SyncSettings {
+            atrament: root.settingsAtrament
+            settingsView: root
+        }
     }
 
     Component {
         id: backupsSection
-        ShellBackupSettings {}
+        // (Drawn by Atrament with the settings: the section hosts its own groups.)
+        ShellBackupSettings {
+            atrament: root.settingsAtrament
+            settingsView: root
+        }
     }
 
     Component {

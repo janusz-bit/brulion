@@ -7277,7 +7277,7 @@ lanes, now's line; a right-click on an entry opens its date's menu. The day pane
 (`qml/planning/CalendarDayAtramentPanel.qml` over `src/app/views/atrament/daypanelview.h`) is drawn
 by Atrament too: its actions, today's overdue tasks and the day's plan as the agenda's rows.
 
-In Settings it draws the General, Appearance, Layout, Editor, Notebook and Reminders groups, the Application and Privacy sections, Search by meaning and Automation's first card (`qml/shell/SettingsAtramentGroup.qml` over
+In Settings it draws the General, Appearance, Layout, Editor, Notebook and Reminders groups, the Application and Privacy sections, Search by meaning, Backups and the first cards of Automation and Sync (`qml/shell/SettingsAtramentGroup.qml` over
 `src/app/views/atrament/settingsview.h`, the other sections staying QML): its heading and card, a
 row's title and description with the control at its end — Language's segmented choice, the intro's
 button — or below the text when it would leave the text under 180 px (40 % of the row on compact

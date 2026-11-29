@@ -59,6 +59,193 @@ ColumnLayout {
 
     Component.onCompleted: section.backups.refresh()
 
+    /// Drawn by Atrament (SettingsView's settingsAtrament, docs/ATRAMENT.md "The views in Atrament
+    /// (M3)", step 9): the settings and the saved backups as two SettingsAtramentSlots hosted by
+    /// this section (groupAction, atramentSettingsAction below; a place to show goes on to
+    /// SettingsView); the dialogs stay QML.
+    property bool atrament: false
+    property Item settingsView
+    readonly property list<var> noRows: []
+    readonly property list<var> intervalOptions: [{ value: "daily", text: qsTr("Every day") }, { value: "weekly", text: qsTr("Every week") }]
+    readonly property list<var> keepOptions: UiModels.segmentRows(section.backups.keepChoices)
+    readonly property bool exportable: section.backups.browser || section.backups.canShare
+    readonly property string exportIcon: section.backups.browser ? "download" : "share"
+    readonly property string exportLabel: section.backups.browser ? qsTr("Download the backup") : qsTr("Share the backup")
+    // A saved backup's buttons (the same on every row: the click tells the row), Restore and
+    // Delete faded while a backup or a restore runs.
+    readonly property list<var> backupButtonsPlain: [
+        { key: "restore", icon: "rotate-ccw", label: qsTr("Restore the backup"), disabled: section.backups.running },
+        { key: "delete", icon: "trash-2", label: qsTr("Delete the backup"), disabled: section.backups.running }
+    ]
+    readonly property list<var> backupButtonsExport: [
+        { key: "restore", icon: "rotate-ccw", label: qsTr("Restore the backup"), disabled: section.backups.running },
+        { key: "export", icon: section.exportIcon, label: section.exportLabel },
+        { key: "delete", icon: "trash-2", label: qsTr("Delete the backup"), disabled: section.backups.running }
+    ]
+    readonly property list<var> folderExtrasDefault: [{ key: "openFolder", text: qsTr("Open"), variant: "ghost" }]
+    readonly property list<var> folderExtrasChosen: [
+        { key: "useDefaultFolder", text: qsTr("Use the default"), variant: "ghost", disabled: section.backups.running },
+        { key: "openFolder", text: qsTr("Open"), variant: "ghost" }
+    ]
+    readonly property list<var> folderExtrasChosenOnly: [{ key: "useDefaultFolder", text: qsTr("Use the default"), variant: "ghost", disabled: section.backups.running }]
+    readonly property list<var> folderExtras: section.backups.usingDefaultFolder
+                                              ? (section.backups.canOpenFolder ? section.folderExtrasDefault : section.noRows)
+                                              : (section.backups.canOpenFolder ? section.folderExtrasChosen : section.folderExtrasChosenOnly)
+    readonly property list<var> restoreFileRow: [{ key: "restoreFromFile", kind: "button", text: qsTr("Restore from a file…"), icon: "folder-open",
+                                                   variant: "ghost", disabled: section.backups.running }]
+    MapHolder { id: actionInfo }
+    /// The settings' rows: the last backup and "Create a backup now", a problem, what runs (its
+    /// progress under it, Stop), the schedule, how many are kept, the folder.
+    function atramentRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const running = section.backups.running
+        const last = section.backups.lastBackupText !== "" ? section.backups.lastBackupText : qsTr("None yet.")
+        const problem = "" + section.backups.statusText
+        const failed = section.backups.status === "failed"
+        const runningWords = section.runningText()
+        const shown = section.backups.progress > 0 ? section.backups.progress : 0
+        let rows = section.noRows
+        rows = Js.appended(rows, { key: "createNow", kind: "button", title: qsTr("Last backup"), description: last,
+                                   text: qsTr("Create a backup now"), icon: "hard-drive", disabled: running })
+        if (problem !== "")
+            rows = Js.appended(rows, { key: "problem", kind: "text", title: problem, tone: failed ? "danger" : "" })
+        if (section.backups.interrupted)
+            rows = Js.appended(rows, { key: "dismissInterrupted", kind: "button", text: qsTr("I have dealt with it"), variant: "ghost" })
+        if (running)
+            rows = Js.appended(rows, { key: "cancel", kind: "button", title: runningWords, text: qsTr("Stop"), variant: "ghost",
+                                       progress: shown })
+        rows = Js.appended(rows, { key: "enabled", kind: "switch", title: qsTr("Automatic backups"),
+                                   description: qsTr("Checked when the notebook opens and every hour while Brulion runs. Nothing is written when nothing changed."),
+                                   icon: "hard-drive", on: section.backups.enabled })
+        rows = Js.appended(rows, { key: "interval", kind: "choice", title: qsTr("How often"), options: section.intervalOptions,
+                                   value: section.backups.interval })
+        rows = Js.appended(rows, { key: "keep", kind: "choice", title: qsTr("How many to keep"),
+                                   description: qsTr("The oldest go after a new backup has been made."), options: section.keepOptions,
+                                   value: section.backups.keep })
+        if (!section.backups.browser)
+            rows = Js.appended(rows, { key: "chooseFolder", kind: "button",
+                                       title: section.backups.usingDefaultFolder ? qsTr("Folder: this device's own") : qsTr("Folder"),
+                                       description: section.backups.folder, text: qsTr("Choose…"), icon: "folder-open", variant: "ghost",
+                                       disabled: running, extras: section.folderExtras })
+        return rows
+    }
+    /// A field of the saved backup `i` (functions of their own: a list's element read after a call
+    /// does not compile).
+    function backupText(i: int, field: string): string {
+        return "" + AppController.routeText(section.backups.backups[i], field)
+    }
+    function backupFlag(i: int, field: string): bool {
+        return AppController.routeFlag(section.backups.backups[i], field)
+    }
+    /// The saved backups from `i` on, each its time, size and what it is, its buttons at its end;
+    /// then "Restore from a file…" — made backwards (a list held across a call does not compile).
+    function backupRows(i: int): list<var> {
+        if (i >= section.backups.backups.length)
+            return section.restoreFileRow
+        const when = section.backupText(i, "when")
+        const size = section.backupText(i, "sizeText")
+        const foreign = section.backupFlag(i, "foreign")
+        const complete = section.backupFlag(i, "complete")
+        const subtitle = size + (foreign ? (size !== "" ? " · " : "") + qsTr("not from this notebook") : "")
+                         + (!foreign && !complete ? (size !== "" ? " · " : "") + qsTr("incomplete") : "")
+        const rest = section.backupRows(i + 1)
+        return Js.insertedAt(rest, 0, { key: "backup:" + i, kind: "text", title: when, description: subtitle,
+                                        extras: section.exportable ? section.backupButtonsExport : section.backupButtonsPlain })
+    }
+    function atramentSettingsAction(action: string, args: var): void {
+        actionInfo.map = args
+        const on = AppController.routeFlag(actionInfo.map, "on")
+        if (action === "toggle")
+            section.backups.enabled = on
+    }
+    /// A choice or a button; a place to show goes on to SettingsView (its page scrolls).
+    function groupAction(action: string, args: var, group: Item): void {
+        if (action !== "choose" && action !== "click") {
+            QmlCall.call3(section.settingsView, "groupAction", action, args, group)
+            return
+        }
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const value = "" + AppController.routeText(actionInfo.map, "value")
+        const row = "" + AppController.routeText(actionInfo.map, "row")
+        if (action === "choose" && key === "interval")
+            section.backups.interval = value
+        else if (action === "choose")
+            section.backups.keep = Js.toNumber(value)
+        else if (Js.startsWith(row, "backup:"))
+            section.backupAction(key, Js.toNumber(Js.substringFrom(row, 7)))
+        else
+            section.clickSetting(key)
+    }
+    function clickSetting(key: string): void {
+        if (key === "createNow")
+            section.backups.createNow()
+        else if (key === "dismissInterrupted")
+            section.backups.dismissInterrupted()
+        else if (key === "cancel")
+            section.backups.cancel()
+        else if (key === "chooseFolder")
+            folderPicker.open()
+        else if (key === "useDefaultFolder")
+            section.backups.useDefaultFolder()
+        else if (key === "openFolder")
+            section.backups.openFolder()
+        else if (key === "restoreFromFile" && section.backups.browser)
+            section.backups.pickRestoreFile()
+        else if (key === "restoreFromFile")
+            filePicker.open()
+    }
+    /// A saved backup's button: what its QML row's does.
+    function backupAction(key: string, i: int): void {
+        const name = section.backupText(i, "name")
+        const when = section.backupText(i, "when")
+        const foreign = section.backupFlag(i, "foreign")
+        if (key === "restore" && foreign) {
+            section.foreignRestore = name
+            foreignRestoreDialog.open()
+        } else if (key === "restore") {
+            section.backups.prepareRestore(name)
+        } else if (key === "export") {
+            section.backups.exportBackup(name)
+        } else if (key === "delete") {
+            section.deleting = name
+            section.deletingForeign = foreign
+            deleteDialog.message = foreign
+                    ? qsTr("The backup from %1 was not made from this notebook: it may be the only copy of another one. It is deleted for good; it does not go to the trash.").arg(when)
+                    : qsTr("The backup from %1 is deleted for good; it does not go to the trash.").arg(when)
+            deleteDialog.open()
+        }
+    }
+    SettingsAtramentSlot {
+        id: settingsSlot
+        visible: section.atrament && section.backups.available
+        active: section.atrament && section.backups.available
+        Layout.fillWidth: true
+        settingsView: section
+        heading: qsTr("Backups")
+        note: section.backups.browser
+              ? qsTr("Copies of this notebook as ZIP archives. They live in this browser: clearing its data removes them together with the notes. Download one to keep it elsewhere.")
+              : qsTr("ZIP copies of this notebook. Sync does not carry them to your other devices.")
+        rows: section.atramentRows()
+        // (Its self-test: ctest tst_views_qml_atrament_backup_settings.)
+        selfTestScript: "backup-settings-atrament-selftest"
+        selfTestUrl: Qt.resolvedUrl("../dev/SettingsBackupsAtramentSelfTest.qml")
+    }
+    SettingsAtramentSlot {
+        id: savedSlot
+        visible: section.atrament && section.backups.available
+        active: section.atrament && section.backups.available
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space6
+        settingsView: section
+        heading: qsTr("Saved backups")
+        note: (section.backups.backups.length === 0 ? qsTr("No backups in this folder yet.") + " " : "")
+              + qsTr("A backup ZIP from another device or folder, or one downloaded earlier.")
+        rows: section.backupRows(0)
+    }
+    /// The saved backups' group drawn (the self-test's).
+    readonly property Item savedGroup: savedSlot.group
+
     Connections {
         target: section.backups
         function onRestorePlanReady(plan: var) {
@@ -73,6 +260,7 @@ ColumnLayout {
     }
 
     BText {
+        visible: !section.atrament || !section.backups.available
         Layout.fillWidth: true
         text: qsTr("Backups")
         variant: "heading"
@@ -80,6 +268,7 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament || !section.backups.available
         Layout.fillWidth: true
         objectName: "backupsNote"
         wrapMode: Text.Wrap
@@ -94,7 +283,7 @@ ColumnLayout {
     BCard {
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
-        visible: section.backups.available
+        visible: section.backups.available && !section.atrament
         flat: Theme.compact
         padding: Theme.space5
         contentWidth: rows.implicitWidth
@@ -227,7 +416,7 @@ ColumnLayout {
     BText {
         Layout.fillWidth: true
         Layout.topMargin: Theme.space4
-        visible: section.backups.available
+        visible: section.backups.available && !section.atrament
         text: qsTr("Saved backups")
         variant: "label"
         wrapMode: Text.Wrap
@@ -236,7 +425,7 @@ ColumnLayout {
     BText {
         objectName: "backupsEmpty"
         Layout.fillWidth: true
-        visible: section.backups.available && section.backups.backups.length === 0
+        visible: section.backups.available && !section.atrament && section.backups.backups.length === 0
         text: qsTr("No backups in this folder yet.")
         variant: "muted"
         wrapMode: Text.Wrap
@@ -244,7 +433,7 @@ ColumnLayout {
     ColumnLayout {
         objectName: "backupsList"
         Layout.fillWidth: true
-        visible: section.backups.available
+        visible: section.backups.available && !section.atrament
         spacing: 0
 
         Repeater {
@@ -317,7 +506,7 @@ ColumnLayout {
     BButton {
         objectName: "backupsRestoreFromFile"
         Layout.topMargin: Theme.space2
-        visible: section.backups.available
+        visible: section.backups.available && !section.atrament
         text: qsTr("Restore from a file…")
         iconName: "folder-open"
         variant: "ghost"
@@ -331,7 +520,7 @@ ColumnLayout {
     }
     BText {
         Layout.fillWidth: true
-        visible: section.backups.available
+        visible: section.backups.available && !section.atrament
         text: qsTr("A backup ZIP from another device or folder, or one downloaded earlier.")
         variant: "muted"
         wrapMode: Text.Wrap

@@ -2255,6 +2255,17 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    link builder (chips, fields without titles, the link in mono) stays QML under it — a form, not
    rows. Self-test `tst_views_qml_atrament_automation_settings` ("Only open", "Create a key",
    "Show").
+   Then Backups (ShellBackupSettings hosting two groups): the settings (the last backup and
+   "Create a backup now", a problem in the danger tone, what runs with its progress and Stop, the
+   schedule, how many are kept, the folder with "Use the default" and "Open") and the saved backups
+   (words rows, each with Restore / Download or Share / Delete as icon-only extras, the same on
+   every row: an extra's click tells its row's key, `click` {key, row, x, y}; Restore and Delete
+   faded while a backup runs — an extra can be `disabled`; "Restore from a file…" last); words rows
+   take extras and a `tone: "danger"`. The confirmations stay QML. Self-test
+   `tst_views_qml_atrament_backup_settings` (a backup made and listed, "Every week"). Then Sync's
+   first card (SyncSettings hosting it: Syncthing's badge, the phone's folder, Nextcloud with "Sync
+   now" turning while it syncs, conflicts, the event log, the sync center); the deletion guard, the
+   Nextcloud form and the encryption card stay QML. Self-test `tst_views_qml_atrament_sync_settings`.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
