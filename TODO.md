@@ -311,7 +311,10 @@ done in the repository simply disappears from the list.
   the system's MediaRecorder writing a voice note, the microphone's permission) and of the
   AppImage's and Windows' packages with Qt Multimedia (built by CI only); players inside the
   browser version (Qt Multimedia's WebAssembly backend over the notebook's files — today a new tab)
-  and recording there; text while recording on a real Android phone (the app's own WAV over
+  and recording there — Qt 6.12's WebAssembly binaries have no qtmultimedia (`aqt list-qt all_os
+  wasm --modules 6.12.0 wasm_singlethread`, 2026-11-29), so the page's own `<audio>` / `<video>`
+  and MediaRecorder in the wasm platform layer (src/platform, emscripten::val) behind the same QML
+  (decided 2026-11-29; Qt Multimedia from source would add a module to every Web run); text while recording on a real Android phone (the app's own WAV over
   QAudioSource, then `AudioEncoder.kt`'s M4A: a long note's encoding time, the file playing in
   Android's players and Obsidian; docs/UI.md "Voice notes" → Text while recording); ggml's barrier between two
   steps of a computation still spins — Whisper now computes with fewer threads on a busy processor
