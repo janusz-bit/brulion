@@ -217,9 +217,10 @@ public:
     /// Delete an event, or only this occurrence of its series.
     Q_INVOKABLE bool deleteEvent(const QString &key, bool thisOccurrenceOnly);
     /// Answer an invitation of the account: "accepted", "declined" or "tentative" (the whole
-    /// event or series; the server sends the organizer the reply). False when the event invites
-    /// no address of the account (eventDetails' canAnswer) or the answer is none of those.
-    Q_INVOKABLE bool answerEvent(const QString &key, const QString &answer);
+    /// event or series, or with `thisOccurrenceOnly` that occurrence of it; the server sends the
+    /// organizer the reply). False when the event invites no address of the account (eventDetails'
+    /// canAnswer) or the answer is none of those.
+    Q_INVOKABLE bool answerEvent(const QString &key, const QString &answer, bool thisOccurrenceOnly = false);
     /// Free/busy for the event dialog: calendar `calendarId`'s own busy times and those of
     /// `attendees` (e-mail addresses separated by commas, semicolons or spaces) between the start
     /// and the end (local wall-clock; all day: the whole days); busyChecked(text) tells them in words.

@@ -720,7 +720,7 @@ QVariantMap WorkspaceCalendars::eventDetails(const QString &key) const
     return details;
 }
 
-bool WorkspaceCalendars::answerEvent(const QString &key, const QString &answer)
+bool WorkspaceCalendars::answerEvent(const QString &key, const QString &answer, bool thisOccurrenceOnly)
 {
     const QStringList parts = key.split(KeySep);
     const std::optional<caldav::Participation> value = answerOf(answer);
@@ -732,6 +732,8 @@ bool WorkspaceCalendars::answerEvent(const QString &key, const QString &answer)
     intent.uid = parts.at(1);
     intent.answer = value;
     intent.addresses = addressesOf(m_store->settings(), intent.calendarId);
+    if (thisOccurrenceOnly)
+        intent.instance = caldav::instanceFromText(parts.at(2));
     return queueIntent(intent, false);
 }
 

@@ -113,8 +113,18 @@ BDialog {
         }
         return "neutral"
     }
+    /// The answer chosen (a series asks first: this event, or all of them).
+    property string pendingAnswer
     function answer(value: string): void {
-        if (!control.calendars.answerEvent(control.key, value)) {
+        if (control.recurring) {
+            control.pendingAnswer = value
+            seriesAnswer.open()
+            return
+        }
+        control.sendAnswer(value, false)
+    }
+    function sendAnswer(value: string, thisOnly: bool): void {
+        if (!control.calendars.answerEvent(control.key, value, thisOnly)) {
             control.message(qsTr("The answer could not be saved."), "error")
             return
         }
@@ -654,6 +664,32 @@ BDialog {
         BText {
             Layout.fillWidth: true
             text: qsTr("Delete only this event, or every event of the series?")
+            wrapMode: Text.Wrap
+        }
+    }
+    // A series' invitation answered: for this event, or for all of them.
+    BDialog {
+        id: seriesAnswer
+        objectName: "eventSeriesAnswer"
+        subtitle: control.detailTitle
+        title: qsTr("Answer a repeating event")
+        iconName: "repeat"
+        acceptText: qsTr("All events")
+        footerLeading: [
+            BButton {
+                objectName: "eventSeriesAnswerOne"
+                text: qsTr("This event")
+                variant: "secondary"
+                onClicked: {
+                    seriesAnswer.close()
+                    control.sendAnswer(control.pendingAnswer, true)
+                }
+            }
+        ]
+        onAccepted: control.sendAnswer(control.pendingAnswer, false)
+        BText {
+            Layout.fillWidth: true
+            text: qsTr("Answer only for this event, or for every event of the series?")
             wrapMode: Text.Wrap
         }
     }

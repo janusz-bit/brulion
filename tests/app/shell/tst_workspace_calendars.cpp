@@ -76,6 +76,7 @@ private Q_SLOTS:
     void inboxOfTheOpenNotebook();
     void noNotebook();
     void busyInTheEventDialog();
+    void answerOneOccurrence();
     void discoveryAndAccounts();
 
 private:
@@ -299,6 +300,38 @@ void TestWorkspaceCalendars::busyInTheEventDialog()
     QVERIFY2(checked.last().at(0).toString().contains(u"The invitees' free/busy could not be asked ("_s),
              qPrintable(checked.last().at(0).toString()));
     m_server.hook = {};
+}
+
+// An invitation to a series answered for one occurrence (the dialog's "This event"): the server
+// gets that occurrence's override with the account's answer, the series still unanswered.
+void TestWorkspaceCalendars::answerOneOccurrence()
+{
+    WorkspaceCalendars *cal = m_ws->calendars();
+    FakeCalDav::Calendar praca;
+    praca.name = u"Praca"_s;
+    m_server.addCalendar(u"praca"_s, praca);
+    m_server.putMember(u"praca"_s, u"seria.ics"_s,
+                       vevent(u"seria"_s, u"DTSTART;TZID=Europe/Warsaw:20261123T100000\r\n"
+                                          u"DTEND;TZID=Europe/Warsaw:20261123T110000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n"
+                                          u"SUMMARY:Planowanie\r\nORGANIZER:mailto:lucja@example.pl\r\n"
+                                          u"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:jan@example.pl\r\n"_s));
+    QSignalSpy found(cal, &WorkspaceCalendars::discovered);
+    cal->discover(m_server.url(u"/"_s), u"jan"_s, m_server.options().password);
+    QTRY_COMPARE(found.size(), 1);
+    const QString url = found.first().at(2).toList().first().toMap().value(u"url"_s).toString();
+    QVERIFY(!cal->addAccount(m_server.url(u"/"_s), u"jan"_s, m_server.options().password, {url}, {}).isEmpty());
+    waitIdle();
+    const QList<planning::ExternalEvent> second = cal->eventsBetween(QDate(2026, 11, 30), QDate(2026, 11, 30));
+    QCOMPARE(second.size(), 1);
+    QVERIFY(cal->answerEvent(second.first().key, u"declined"_s, true));
+    QCOMPARE(cal->eventDetails(second.first().key).value(u"myAnswer"_s).toString(), u"declined"_s);
+    const QList<planning::ExternalEvent> first = cal->eventsBetween(QDate(2026, 11, 23), QDate(2026, 11, 23));
+    QCOMPARE(cal->eventDetails(first.first().key).value(u"myAnswer"_s).toString(), u"needs-action"_s);
+    waitIdle();
+    QTRY_VERIFY(m_server.member(u"praca"_s, u"seria.ics"_s)->data.contains("RECURRENCE-ID"));
+    const QByteArray stored = m_server.member(u"praca"_s, u"seria.ics"_s)->data;
+    QCOMPARE(stored.count("PARTSTAT=DECLINED"), 1);
+    QCOMPARE(stored.count("PARTSTAT=NEEDS-ACTION"), 1);
 }
 
 void TestWorkspaceCalendars::accountTasksAndEvents()

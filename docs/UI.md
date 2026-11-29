@@ -8124,7 +8124,8 @@ Nextcloud app password (`<app data>/secrets/caldav-<account>`). A second device 
   Maybe, Delegated, No answer yet; the account's own in bold); when one of them is the account (its
   addresses: `calendar-user-address-set`, kept when the account was added) and the calendar is
   writable, "Your answer" — Accept / Maybe / Decline — sets that attendee's `PARTSTAT` for the whole
-  event or series (`WorkspaceCalendars.answerEvent`, an `EventIntent::Kind::Answer` in the outbox;
+  event — a series asks "This event / All events": one occurrence's answer goes into its override
+  (`RECURRENCE-ID`, made when there is none: `caldav::answerOccurrence`) — (`WorkspaceCalendars.answerEvent`, an `EventIntent::Kind::Answer` in the outbox;
   the server's scheduling, RFC 6638, sends the organizer the reply). "Note in the journal" appends `- 14:00–15:30
   Title (Calendar)` (with `location::`) to that day's journal. In a writable CalDAV calendar: "Edit"
   (title, all day, start and end — dates from an inline date picker, 24-hour times —, repeat: does
