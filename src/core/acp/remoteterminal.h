@@ -13,13 +13,25 @@
 //          S seconds (a long poll); `exited` once the program ended and every byte was read
 //   DELETE terminals/<t>                          → 204 — the program hung up on and the terminal gone
 //
-// A terminal is the device's that opened it (another one's: 404). Pure data here; the host is
-// src/cli/acpterminals.h, the device's side RemoteTerminal.
+// A terminal is the device's that opened it (another one's: 404). The host is
+// src/cli/acpterminals.h; the device's side RemoteTerminal, over sync::HttpTransport:
+//
+//   RemoteTerminal t(&transport, base, token);
+//   connect(&t, &RemoteTerminal::dataReceived, terminal, &term::Terminal::feed);
+//   t.start(u"zolw"_s, RemoteTerminalOpen{worktree, 80, 24});   // → started(), or failed(why)
+//   t.write("ls\r");  t.resize(100, 30);  t.stop();
+#include "acp/remote.h"
+#include "sync/http.h"
+
 #include <QByteArray>
 #include <QJsonObject>
 #include <QLatin1StringView>
+#include <QList>
+#include <QObject>
 #include <QString>
+#include <QUrl>
 
+#include <memory>
 #include <optional>
 
 namespace brulion::acp {
@@ -78,6 +90,69 @@ private:
     qsizetype m_limit;
     qint64 m_start = 0;
     QByteArray m_bytes;
+};
+
+/// A terminal on the host, from the device: its output read with a long poll from where the last
+/// read ended, input sent in order (in pieces of MaxTerminalInputBytes), the latest size sent. A
+/// host unreachable for a while is tried again (1, 2, 5, 10 s …) for `unreachableMs()`.
+class RemoteTerminal : public QObject {
+    Q_OBJECT
+
+public:
+    RemoteTerminal(sync::HttpTransport *transport, const QUrl &base, const QString &token,
+                   QObject *parent = nullptr);
+    ~RemoteTerminal() override;
+
+    /// Opens a terminal of `project` (the host's id) at `open`'s worktree and size.
+    void start(const QString &project, const RemoteTerminalOpen &open);
+    /// Bytes for the program; false when none runs (not started, ended, stopped).
+    bool write(const QByteArray &bytes);
+    void resize(int columns, int rows);
+    /// Hangs up on the program there (DELETE); nothing more is heard.
+    void stop();
+    bool isRunning() const { return !m_id.isEmpty() && !m_over; }
+    QString id() const { return m_id; }
+
+    void setUnreachableMs(qint64 ms) { m_unreachableMs = ms; }
+    qint64 unreachableMs() const { return m_unreachableMs; }
+    /// How long an output request waits on the host (seconds; default 25).
+    void setWaitSeconds(int seconds) { m_waitSeconds = seconds; }
+
+Q_SIGNALS:
+    void started();
+    void dataReceived(const QByteArray &bytes);
+    /// The program ended there (every byte of its output received before).
+    void finished(int exitCode);
+    /// It did not start, or it is lost (the device unpaired, the terminal gone, the host
+    /// unreachable too long): the reason in words (English, the host's message where it gave one).
+    void failed(const QString &why);
+
+private:
+    sync::HttpRequest request(const QByteArray &method, const QString &endpoint, const QJsonObject *body) const;
+    void poll();
+    void flush();
+    void sendSize();
+    void lost(const QString &why);
+    /// A try that failed: again after a while, or lost() when the host was away too long.
+    void retry(const RemoteError &error, void (RemoteTerminal::*again)());
+
+    sync::HttpTransport *m_transport;
+    QUrl m_base;
+    QString m_token;
+    QString m_id;
+    bool m_over = false;
+    bool m_polling = false;
+    qint64 m_next = 0;
+    int m_waitSeconds = 25;
+    QList<QByteArray> m_input;
+    bool m_sending = false;
+    std::optional<TerminalSize> m_size;
+    bool m_sizing = false;
+    qint64 m_unreachableMs = 15 * 60 * 1000;
+    qint64 m_failingSince = -1;
+    int m_failures = 0;
+    /// Living while the object does: callbacks that come after it is gone do nothing.
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 
 } // namespace brulion::acp

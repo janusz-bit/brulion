@@ -2072,6 +2072,36 @@ private Q_SLOTS:
         QCOMPARE(http("GET", u"terminals/%1/output?from=0"_s.arg(id), {}, bearer(token)).status, 404);
         QCOMPARE(http("GET", u"terminals/%1/nic"_s.arg(id), {}, bearer(token)).status, 404);
         QCOMPARE(http("PUT", u"terminals/%1"_s.arg(id), {}, bearer(token)).status, 405);
+
+        // The device's side (acp::RemoteTerminal): started, typed into, sized, its output and end.
+        acp::RemoteTerminal none(m_transport.get(), QUrl(m_base), token);
+        QSignalSpy refused(&none, &acp::RemoteTerminal::failed);
+        none.start(u"nie-ma"_s, {});
+        QVERIFY(refused.wait(kTimeoutMs));
+        QVERIFY2(refused.at(0).at(0).toString().contains(u"no project"_s), qPrintable(refused.at(0).at(0).toString()));
+        acp::RemoteTerminal remote(m_transport.get(), QUrl(m_base), token);
+        remote.setWaitSeconds(1);
+        QByteArray got;
+        connect(&remote, &acp::RemoteTerminal::dataReceived, this, [&got](const QByteArray &b) { got += b; });
+        QSignalSpy started(&remote, &acp::RemoteTerminal::started);
+        QSignalSpy finished(&remote, &acp::RemoteTerminal::finished);
+        QSignalSpy lost(&remote, &acp::RemoteTerminal::failed);
+        QVERIFY(remote.write("echo przed-startem\r")); // (queued until it runs)
+        remote.start(u"zolw"_s, acp::RemoteTerminalOpen{QString(), 90, 20});
+        QVERIFY(started.wait(kTimeoutMs));
+        QVERIFY(remote.isRunning());
+        QVERIFY2(QTest::qWaitFor([&] { return got.contains("przed-startem\r\n"); }, kTimeoutMs), got.constData());
+        remote.resize(100, 33);
+#ifndef Q_OS_WIN
+        QVERIFY(remote.write("stty size\r"));
+        QVERIFY2(QTest::qWaitFor([&] { return got.contains("33 100"); }, kTimeoutMs), got.constData());
+#endif
+        QVERIFY(remote.write("exit 5\r"));
+        QVERIFY(finished.wait(kTimeoutMs));
+        QCOMPARE(finished.at(0).at(0).toInt(), 5);
+        QVERIFY(!remote.isRunning());
+        QVERIFY(!remote.write("echo\r"));
+        QCOMPARE(lost.size(), 0);
     }
 
     void codeProjects()
