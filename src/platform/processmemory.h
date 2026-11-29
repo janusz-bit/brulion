@@ -23,6 +23,7 @@
 // browser's linear memory never shrinks.
 #pragma once
 
+#include <QByteArray>
 #include <QtGlobal>
 
 namespace brulion::platform {
@@ -72,5 +73,13 @@ bool canReleaseProgramPages();
 /// the resident bytes of the ranges let go (Windows: how much the working set shrank; 0: nothing,
 /// or not on this platform).
 qint64 releaseProgramPages();
+
+/// The system is short of memory (the desktop's counterpart of Android's onTrimMemory): Linux —
+/// under 5 % of its memory available (/proc/meminfo MemAvailable), or tasks stalled waiting for
+/// memory more than 10 % of the last ten seconds (/proc/pressure/memory, "some avg10"); Windows —
+/// a memory load of 95 % or more (GlobalMemoryStatusEx); false elsewhere. Reads two small files.
+bool systemMemoryLow();
+/// systemMemoryLow()'s rule over the texts of /proc/meminfo and /proc/pressure/memory (tests).
+bool linuxMemoryLow(const QByteArray &meminfo, const QByteArray &pressure);
 
 } // namespace brulion::platform

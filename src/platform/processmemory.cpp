@@ -337,4 +337,53 @@ qint64 residentBytes()
 #endif
 }
 
+namespace {
+
+/// The number after `key` in `text` ("MemAvailable:   123 kB", "avg10=1.50"), -1 when missing.
+double fieldOf(const QByteArray &text, const QByteArray &key)
+{
+    const qsizetype at = text.indexOf(key);
+    if (at < 0)
+        return -1;
+    qsizetype i = at + key.size();
+    while (i < text.size() && (text[i] == ' ' || text[i] == ':' || text[i] == '='))
+        ++i;
+    qsizetype end = i;
+    while (end < text.size() && (std::isdigit(static_cast<unsigned char>(text[end])) || text[end] == '.'))
+        ++end;
+    bool ok = false;
+    const double value = text.mid(i, end - i).toDouble(&ok);
+    return ok ? value : -1;
+}
+
+} // namespace
+
+bool linuxMemoryLow(const QByteArray &meminfo, const QByteArray &pressure)
+{
+    const double total = fieldOf(meminfo, "MemTotal");
+    const double available = fieldOf(meminfo, "MemAvailable");
+    if (total > 0 && available >= 0 && available < 0.05 * total)
+        return true;
+    // ("some": the share of time at least one task waited for memory.)
+    const double stalled = fieldOf(pressure, "some avg10");
+    return stalled > 10.0;
+}
+
+bool systemMemoryLow()
+{
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    const auto read = [](const char *path) {
+        QFile file(QString::fromLatin1(path));
+        return file.open(QIODevice::ReadOnly) ? file.read(4096) : QByteArray();
+    };
+    return linuxMemoryLow(read("/proc/meminfo"), read("/proc/pressure/memory"));
+#elif defined(Q_OS_WIN)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof status;
+    return GlobalMemoryStatusEx(&status) && status.dwMemoryLoad >= 95;
+#else
+    return false;
+#endif
+}
+
 } // namespace brulion::platform

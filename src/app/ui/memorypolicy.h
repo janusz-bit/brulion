@@ -54,6 +54,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <functional>
+
 class QQmlEngine;
 
 namespace brulion::ui {
@@ -121,6 +123,9 @@ public:
     bool releasesGraphics() const { return m_releasesGraphics; }
     void setReleasesGraphics(bool on);
 
+    /// The question checkSystemMemory() asks (tests; default platform::systemMemoryLow()).
+    void setSystemMemoryLow(std::function<bool()> check) { m_systemMemoryLow = std::move(check); }
+
     /// How many times the app let go (tests).
     int runs() const { return m_runs; }
 
@@ -143,6 +148,9 @@ public Q_SLOTS:
     /// The system says memory is low (Android's onTrimMemory: running low, critical, or the app
     /// about to be killed in the background): everything hidden goes now, in either mode.
     void lowOnMemory();
+    /// Asks the system whether memory is low (every 30 s while the app follows the application's
+    /// state; platform::systemMemoryLow()) and calls lowOnMemory() when it has just become so.
+    void checkSystemMemory();
 
 Q_SIGNALS:
     void inUseChanged();
@@ -159,6 +167,9 @@ protected:
 
 private:
     bool m_savesMemory = false;
+    std::function<bool()> m_systemMemoryLow;
+    bool m_wasLow = false;
+    QTimer m_lowCheck;
     void follow();
     void evaluate();
     void startAway(int ms);

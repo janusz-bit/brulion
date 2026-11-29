@@ -1,6 +1,7 @@
 #include "memorypolicy.h"
 
 #include "memorykeeper.h"
+#include "processmemory.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -121,6 +122,14 @@ void MemoryPolicy::lowOnMemory()
     letGoNow(!m_shown);
 }
 
+void MemoryPolicy::checkSystemMemory()
+{
+    const bool low = m_systemMemoryLow ? m_systemMemoryLow() : platform::systemMemoryLow();
+    if (low && !m_wasLow)
+        lowOnMemory();
+    m_wasLow = low;
+}
+
 void MemoryPolicy::setKeptViews(int count)
 {
     if (m_keptViews == count)
@@ -155,6 +164,11 @@ void MemoryPolicy::follow()
     if (!gui || switchedOff())
         return;
     connect(gui, &QGuiApplication::applicationStateChanged, this, &MemoryPolicy::evaluate);
+    // The desktop's low-memory word, asked now and then (Android tells: lowOnMemory()).
+    m_lowCheck.setInterval(30000);
+    m_lowCheck.setTimerType(Qt::VeryCoarseTimer);
+    connect(&m_lowCheck, &QTimer::timeout, this, &MemoryPolicy::checkSystemMemory);
+    m_lowCheck.start();
     // A window shown or hidden (minimised, sent to the tray, covered on a phone) tells nobody but
     // itself: its Expose events are the application's.
     gui->installEventFilter(this);

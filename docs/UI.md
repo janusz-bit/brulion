@@ -3188,7 +3188,8 @@ off, Settings → Application → Performance, `AppSettings.saveMemory`) keeps e
 good, the main pane builds all of them ahead a moment after the notebook is ready (one after
 another, `allKept`; Settings is not built ahead: built hidden, its rows came back shaped for another
 width), and nothing is let go when the app is away — only when the system says that memory is low
-(`MemoryPolicy.lowOnMemory()`: Android's `onTrimMemory`). With "Save memory" on, what follows
+(`MemoryPolicy.lowOnMemory()`: Android's `onTrimMemory`; the desktop asks the system every 30 s,
+`platform::systemMemoryLow()`). With "Save memory" on, what follows
 holds. Kept while they are in use, not for good (`ViewKeeper`,
 `src/app/shell/viewkeeper.h`; the limits are `MemoryPolicy`'s, `src/app/ui/memorypolicy.h`): a
 pane holds the three hidden views shown most recently (`MemoryPolicy.keptViews`: a rotation

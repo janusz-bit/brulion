@@ -3699,7 +3699,10 @@ mode; not Settings, see docs/UI.md "Navigation") is built ahead one after anothe
 notebook is indexed and kept for good, the popups built ahead stay, the spell checker keeps its
 dictionaries, the program's own pages are not let go when idle, and nothing goes when the app is
 away or its window hidden; `MemoryPolicy.lowOnMemory()` lets go in either mode (Android's
-`onTrimMemory` running low, critical or complete; nothing on the desktop yet). On, everything of
+`onTrimMemory` running low, critical or complete; on the desktop the policy asks every 30 s,
+`platform::systemMemoryLow()` — Linux: under 5 % of the memory available or tasks stalled on it
+more than 10 % of the last ten seconds, `/proc/pressure/memory`; Windows: a memory load of 95 % —,
+and lets go once when it has just become low). On, everything of
 before.
 
 **Measured** (the 10 000-note bench vault, Release `-O3 -g1`, Xvfb + llvmpipe, three runs each,

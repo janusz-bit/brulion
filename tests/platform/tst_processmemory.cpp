@@ -228,6 +228,32 @@ private Q_SLOTS:
         std::free(memory);
     }
 
+    /// The system's word that memory is low, from Linux's /proc/meminfo and /proc/pressure/memory:
+    /// under 5 % of the memory available, or tasks stalled on memory more than 10 % of the last 10 s.
+    void systemMemoryLow_data()
+    {
+        QTest::addColumn<QByteArray>("meminfo");
+        QTest::addColumn<QByteArray>("pressure");
+        QTest::addColumn<bool>("low");
+        const QByteArray plenty = "MemTotal:       32000000 kB\nMemFree:  1000 kB\nMemAvailable:   16000000 kB\n";
+        const QByteArray scarce = "MemTotal:       32000000 kB\nMemAvailable:    1000000 kB\n";
+        const QByteArray calm = "some avg10=0.00 avg60=0.10 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+        const QByteArray stalled = "some avg10=31.50 avg60=4.00 avg300=1.00 total=99\nfull avg10=12.00 avg60=1.00 avg300=0.10 total=9\n";
+        QTest::newRow("plenty, calm") << plenty << calm << false;
+        QTest::newRow("under 5 % available") << scarce << calm << true;
+        QTest::newRow("stalled on memory") << plenty << stalled << true;
+        QTest::newRow("no pressure file (an older kernel)") << plenty << QByteArray() << false;
+        QTest::newRow("unreadable meminfo") << QByteArray("rubbish") << calm << false;
+        QTest::newRow("empty") << QByteArray() << QByteArray() << false;
+    }
+    void systemMemoryLow()
+    {
+        QFETCH(QByteArray, meminfo);
+        QFETCH(QByteArray, pressure);
+        QFETCH(bool, low);
+        QCOMPARE(platform::linuxMemoryLow(meminfo, pressure), low);
+    }
+
     /// Other allocators: the call is there and harmless.
     void elsewhere()
     {

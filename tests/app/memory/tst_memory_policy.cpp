@@ -85,6 +85,29 @@ private Q_SLOTS:
         QCOMPARE(letGo.size(), 2);
     }
 
+    /// The desktop has no onTrimMemory: the policy asks the system now and then
+    /// (platform::systemMemoryLow()) and lets go once when memory becomes low — not again while it
+    /// stays low, again when it was fine in between.
+    void lowMemoryOnTheDesktop()
+    {
+        MemoryPolicy policy;
+        policy.setFollowsApplication(false);
+        QSignalSpy letGo(&policy, &MemoryPolicy::letGo);
+        bool low = false;
+        policy.setSystemMemoryLow([&low] { return low; });
+        policy.checkSystemMemory();
+        QCOMPARE(letGo.size(), 0);
+        low = true;
+        policy.checkSystemMemory();
+        policy.checkSystemMemory();
+        QCOMPARE(letGo.size(), 1);
+        low = false;
+        policy.checkSystemMemory();
+        low = true;
+        policy.checkSystemMemory();
+        QCOMPARE(letGo.size(), 2);
+    }
+
     void defaults()
     {
         MemoryPolicy policy;
