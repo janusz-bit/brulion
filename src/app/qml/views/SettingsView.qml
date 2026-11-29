@@ -751,11 +751,6 @@ Item {
                                    icon: "rotate-ccw", ghost: true })
         return rows
     }
-    /// The group drawn by Atrament now shown (null: none; Appearance's page: its first group, the
-    /// Layout group apart), and the self-test's values.
-    property Item atramentGroup: null
-    property Item atramentLayoutGroup: null
-    property var selfTestValues: ({})
 
     /// Font families can be chosen (not in the browser: Qt there has only its bundled fonts).
     readonly property bool fontChoice: DeviceInfo.platform !== "wasm"
@@ -1488,40 +1483,13 @@ Item {
     // built.
     Component {
         id: generalAtramentSection
-        Item {
-            implicitHeight: generalAtramentLoader.implicitHeight
-            Loader {
-                id: generalAtramentLoader
-                width: parent.width
-                source: "../shell/SettingsAtramentGroup.qml"
-                onLoaded: {
-                    QmlCall.set(generalAtramentLoader.item, "settingsView", root)
-                    root.atramentGroup = generalAtramentLoader.item as Item
-                }
-                Component.onDestruction: root.atramentGroup = null
-            }
-            Binding {
-                target: generalAtramentLoader.item
-                property: "heading"
-                value: qsTr("General")
-            }
-            Binding {
-                target: generalAtramentLoader.item
-                property: "rows"
-                value: root.generalRows()
-            }
-            // Dev: the self-test of the settings drawn by Atrament (ctest
-            // tst_views_qml_atrament_settings), loaded from its file in developer builds only.
-            Loader {
-                id: settingsSelfTest
-                active: DevTools.editorScript === "settings-atrament-selftest" && root.atramentGroup !== null
-                onActiveChanged: {
-                    if (!settingsSelfTest.active)
-                        return
-                    root.selfTestValues = { settingsView: root, group: root.atramentGroup }
-                    settingsSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsAtramentSelfTest.qml"), root.selfTestValues)
-                }
-            }
+        SettingsAtramentSlot {
+            settingsView: root
+            heading: qsTr("General")
+            rows: root.generalRows()
+            // (Its self-test: ctest tst_views_qml_atrament_settings.)
+            selfTestScript: "settings-atrament-selftest"
+            selfTestUrl: Qt.resolvedUrl("../dev/SettingsAtramentSelfTest.qml")
         }
     }
 
@@ -1532,38 +1500,20 @@ Item {
 
             // Drawn by Atrament (settingsAtrament): its rows from appearanceRows(), its actions the
             // view's ("Restore the default look…" back here: resetLookRequested, the confirmation).
-            Item {
+            SettingsAtramentSlot {
                 id: appearanceAtrament
                 visible: root.settingsAtrament
+                active: root.settingsAtrament
                 Layout.fillWidth: true
-                implicitHeight: appearanceAtramentLoader.implicitHeight
+                settingsView: root
+                heading: qsTr("Appearance")
+                rows: root.appearanceRows()
+                // (Its self-test: ctest tst_views_qml_atrament_appearance.)
+                selfTestScript: "appearance-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsAppearanceAtramentSelfTest.qml")
                 Connections {
                     target: root
                     function onResetLookRequested(): void { resetLookConfirm.open() }
-                }
-                Loader {
-                    id: appearanceAtramentLoader
-                    width: parent.width
-                    active: root.settingsAtrament
-                    source: root.settingsAtrament ? "../shell/SettingsAtramentGroup.qml" : ""
-                    onLoaded: {
-                        QmlCall.set(appearanceAtramentLoader.item, "settingsView", root)
-                        root.atramentGroup = appearanceAtramentLoader.item as Item
-                    }
-                    Component.onDestruction: root.atramentGroup = null
-                }
-                Binding { target: appearanceAtramentLoader.item; property: "heading"; value: qsTr("Appearance") }
-                Binding { target: appearanceAtramentLoader.item; property: "rows"; value: root.appearanceRows() }
-                // Dev: its self-test (ctest tst_views_qml_atrament_appearance), in developer builds only.
-                Loader {
-                    id: appearanceSelfTest
-                    active: DevTools.editorScript === "appearance-atrament-selftest" && root.atramentGroup !== null
-                    onActiveChanged: {
-                        if (!appearanceSelfTest.active)
-                            return
-                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
-                        appearanceSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsAppearanceAtramentSelfTest.qml"), root.selfTestValues)
-                    }
                 }
             }
             SettingsGroup {
@@ -1755,39 +1705,17 @@ Item {
             ShellThemePages {}
 
             // The Layout group drawn by Atrament (settingsAtrament): its rows from layoutRows().
-            Item {
+            SettingsAtramentSlot {
                 visible: root.settingsAtrament
+                active: root.settingsAtrament
                 Layout.fillWidth: true
-                implicitHeight: layoutAtramentLoader.implicitHeight
-                Loader {
-                    id: layoutAtramentLoader
-                    width: parent.width
-                    active: root.settingsAtrament
-                    source: root.settingsAtrament ? "../shell/SettingsAtramentGroup.qml" : ""
-                    onLoaded: {
-                        QmlCall.set(layoutAtramentLoader.item, "settingsView", root)
-                        root.atramentLayoutGroup = layoutAtramentLoader.item as Item
-                    }
-                    Component.onDestruction: root.atramentLayoutGroup = null
-                }
-                Binding { target: layoutAtramentLoader.item; property: "heading"; value: qsTr("Layout") }
-                Binding {
-                    target: layoutAtramentLoader.item
-                    property: "note"
-                    value: qsTr("What the sidebar and the phone's navigation show. Hidden views stay in the command palette and their shortcuts.")
-                }
-                Binding { target: layoutAtramentLoader.item; property: "rows"; value: root.layoutRows() }
-                // Dev: its self-test (ctest tst_views_qml_atrament_layout), in developer builds only.
-                Loader {
-                    id: layoutSelfTest
-                    active: DevTools.editorScript === "layout-atrament-selftest" && root.atramentLayoutGroup !== null
-                    onActiveChanged: {
-                        if (!layoutSelfTest.active)
-                            return
-                        root.selfTestValues = { settingsView: root, group: root.atramentLayoutGroup }
-                        layoutSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsLayoutAtramentSelfTest.qml"), root.selfTestValues)
-                    }
-                }
+                settingsView: root
+                heading: qsTr("Layout")
+                note: qsTr("What the sidebar and the phone's navigation show. Hidden views stay in the command palette and their shortcuts.")
+                rows: root.layoutRows()
+                // (Its self-test: ctest tst_views_qml_atrament_layout.)
+                selfTestScript: "layout-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsLayoutAtramentSelfTest.qml")
             }
             SettingsGroup {
                 objectName: "settingsLayout"
@@ -2216,32 +2144,14 @@ Item {
         id: editorAtramentSection
         ColumnLayout {
             spacing: Theme.space4
-            Item {
+            SettingsAtramentSlot {
                 Layout.fillWidth: true
-                implicitHeight: editorAtramentLoader.implicitHeight
-                Loader {
-                    id: editorAtramentLoader
-                    width: parent.width
-                    source: "../shell/SettingsAtramentGroup.qml"
-                    onLoaded: {
-                        QmlCall.set(editorAtramentLoader.item, "settingsView", root)
-                        root.atramentGroup = editorAtramentLoader.item as Item
-                    }
-                    Component.onDestruction: root.atramentGroup = null
-                }
-                Binding { target: editorAtramentLoader.item; property: "heading"; value: qsTr("Editor") }
-                Binding { target: editorAtramentLoader.item; property: "rows"; value: root.editorRows() }
-                // Dev: its self-test (ctest tst_views_qml_atrament_editor_settings), in developer builds only.
-                Loader {
-                    id: editorSettingsSelfTest
-                    active: DevTools.editorScript === "editor-settings-atrament-selftest" && root.atramentGroup !== null
-                    onActiveChanged: {
-                        if (!editorSettingsSelfTest.active)
-                            return
-                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
-                        editorSettingsSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsEditorAtramentSelfTest.qml"), root.selfTestValues)
-                    }
-                }
+                settingsView: root
+                heading: qsTr("Editor")
+                rows: root.editorRows()
+                // (Its self-test: ctest tst_views_qml_atrament_editor_settings.)
+                selfTestScript: "editor-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsEditorAtramentSelfTest.qml")
             }
             EditorPreview {}
         }
@@ -2478,33 +2388,15 @@ Item {
         id: vaultAtramentSection
         ColumnLayout {
             spacing: Theme.space4
-            Item {
+            SettingsAtramentSlot {
                 Layout.fillWidth: true
-                implicitHeight: vaultAtramentLoader.implicitHeight
-                Loader {
-                    id: vaultAtramentLoader
-                    width: parent.width
-                    source: "../shell/SettingsAtramentGroup.qml"
-                    onLoaded: {
-                        QmlCall.set(vaultAtramentLoader.item, "settingsView", root)
-                        root.atramentGroup = vaultAtramentLoader.item as Item
-                    }
-                    Component.onDestruction: root.atramentGroup = null
-                }
-                Binding { target: vaultAtramentLoader.item; property: "heading"; value: qsTr("Notebook") }
-                Binding { target: vaultAtramentLoader.item; property: "note"; value: qsTr("These settings travel with the notebook to all your devices.") }
-                Binding { target: vaultAtramentLoader.item; property: "rows"; value: root.vaultRows() }
-                // Dev: its self-test (ctest tst_views_qml_atrament_notebook_settings), in developer builds only.
-                Loader {
-                    id: vaultSelfTest
-                    active: DevTools.editorScript === "notebook-settings-atrament-selftest" && root.atramentGroup !== null
-                    onActiveChanged: {
-                        if (!vaultSelfTest.active)
-                            return
-                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
-                        vaultSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsNotebookAtramentSelfTest.qml"), root.selfTestValues)
-                    }
-                }
+                settingsView: root
+                heading: qsTr("Notebook")
+                note: qsTr("These settings travel with the notebook to all your devices.")
+                rows: root.vaultRows()
+                // (Its self-test: ctest tst_views_qml_atrament_notebook_settings.)
+                selfTestScript: "notebook-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsNotebookAtramentSelfTest.qml")
             }
             BCard {
                 Layout.fillWidth: true
@@ -4626,41 +4518,19 @@ Item {
                                            text: qsTr("Send a test notification"), icon: "bell-ring" })
                 return rows
             }
-            Item {
+            SettingsAtramentSlot {
                 Layout.fillWidth: true
-                implicitHeight: remindersAtramentLoader.implicitHeight
-                Loader {
-                    id: remindersAtramentLoader
-                    width: parent.width
-                    source: "../shell/SettingsAtramentGroup.qml"
-                    onLoaded: {
-                        QmlCall.set(remindersAtramentLoader.item, "settingsView", root)
-                        root.atramentGroup = remindersAtramentLoader.item as Item
-                    }
-                    Component.onDestruction: root.atramentGroup = null
-                }
-                Binding { target: remindersAtramentLoader.item; property: "heading"; value: qsTr("Reminders") }
-                Binding {
-                    target: remindersAtramentLoader.item
-                    property: "note"
-                    value: AppController.isWasm
-                           ? qsTr("In the browser, reminders appear only while Brulion is open in a tab or as an installed app.")
-                           : AppController.isAndroid
-                             ? qsTr("Reminders and alarms are scheduled in Android and ring even when Brulion is closed.")
-                             : qsTr("Reminders appear as system notifications while Brulion runs (also in the tray).")
-                }
-                Binding { target: remindersAtramentLoader.item; property: "rows"; value: remindersHost.remindersRows() }
-                // Dev: its self-test (ctest tst_views_qml_atrament_reminder_settings), in developer builds only.
-                Loader {
-                    id: remindersSelfTest
-                    active: DevTools.editorScript === "reminder-settings-atrament-selftest" && root.atramentGroup !== null
-                    onActiveChanged: {
-                        if (!remindersSelfTest.active)
-                            return
-                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
-                        remindersSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsRemindersAtramentSelfTest.qml"), root.selfTestValues)
-                    }
-                }
+                settingsView: root
+                heading: qsTr("Reminders")
+                note: AppController.isWasm
+                      ? qsTr("In the browser, reminders appear only while Brulion is open in a tab or as an installed app.")
+                      : AppController.isAndroid
+                        ? qsTr("Reminders and alarms are scheduled in Android and ring even when Brulion is closed.")
+                        : qsTr("Reminders appear as system notifications while Brulion runs (also in the tray).")
+                rows: remindersHost.remindersRows()
+                // (Its self-test: ctest tst_views_qml_atrament_reminder_settings.)
+                selfTestScript: "reminder-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsRemindersAtramentSelfTest.qml")
             }
         }
     }
