@@ -3178,11 +3178,18 @@ which shows the app's own. Tests: `tst_extensions_app` (`viewsReplaced`, `replac
 `tst_shell_scripting` (`builtInViewsReplaced`).
 
 A pane keeps the views of the
-phone's bottom navigation — Journal, All pages, Search, Tasks, Calendar — once it has shown them
-(`ShellRouteView.keepViews`): hidden while another view is shown, each with the route it was last
+phone's bottom navigation — Journal, All pages, Search, Tasks, Calendar — and Tags, Graph and Code
+mode once it has shown them (`ShellRouteView.keepViews`): hidden while another view is shown, each with the route it was last
 shown with, and shown again at once, where it was scrolled, instead of being built anew (on a phone
 building one took 0.5–1 s); a view hidden this way ends its editing first (`endEditing()`, the
-touch keyboard goes). Kept while they are in use, not for good (`ViewKeeper`,
+touch keyboard goes). **Ready at once** — the default since 2026-11-29 (the user's choice of speed
+over memory; docs/PERFORMANCE.md "Ready at once"): `MemoryPolicy.keepsEverything` ("Save memory"
+off, Settings → Application → Performance, `AppSettings.saveMemory`) keeps every such view for
+good, the main pane builds all of them ahead a moment after the notebook is ready (one after
+another, `allKept`; Settings is not built ahead: built hidden, its rows came back shaped for another
+width), and nothing is let go when the app is away — only when the system says that memory is low
+(`MemoryPolicy.lowOnMemory()`: Android's `onTrimMemory`). With "Save memory" on, what follows
+holds. Kept while they are in use, not for good (`ViewKeeper`,
 `src/app/shell/viewkeeper.h`; the limits are `MemoryPolicy`'s, `src/app/ui/memorypolicy.h`): a
 pane holds the three hidden views shown most recently (`MemoryPolicy.keptViews`: a rotation
 through the four views of a phone's bottom navigation never rebuilds one; with a page or another

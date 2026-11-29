@@ -90,6 +90,9 @@ Edit the page and the theme follows at once. A line Brulion cannot use — a mis
 
 On a computer a thin **status bar** runs along the bottom of the window: the sync status on the left (green “synced”; a click opens the Sync center), on the right the edited block (“Block 3 of 12”), the word count and the command palette's key.
 
+## Speed and memory
+Brulion has every view of the navigation ready at once: a moment after the notebook opens it builds the journal, Tasks, the calendar, All pages, Search, Tags, the graph and Code mode in the background and keeps them, also while you are in another app or the window is hidden, so switching to one and coming back to Brulion shows it at once, scrolled where you left it. This takes more memory. On a device with little of it, turn on **Settings → Application → Save memory**: views, menus and dialogs you are not using are then let go of and made again when you need them, and a while after you leave Brulion it gives back what it holds. Either way, when the system says it is short of memory (Android), Brulion lets go of what is hidden.
+
 ## New version
 On Android and Windows, Brulion asks GitHub once a day for the latest release. When there is a newer one, a message appears below the top bar, and **View on GitHub** opens the release page, where you can download it. The × hides the message until the next version. GitHub sees the device's address; nothing about your notes is sent. You turn this off in **Settings → Application → Check for new versions**.
 
