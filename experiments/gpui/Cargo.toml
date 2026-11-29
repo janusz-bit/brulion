@@ -1,0 +1,43 @@
+# The GPUI prototype of Brulion's page (docs/GPUI-EVALUATION.md). Its own workspace: Brulion's
+# CMake and CI never see it.
+[workspace]
+members = [".", "core-ffi"]
+default-members = ["."]
+
+[package]
+name = "brulion-gpui-proto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", features = ["profiler"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", default-features = false, features = ["wayland", "x11"] }
+unicode-segmentation = "1"
+libc = "0.2"
+brulion-core-ffi = { path = "core-ffi", optional = true }
+
+[features]
+# Blocks parsed by Brulion's C++ core (markdown::parseNote through cxx) instead of page.rs.
+brulion-core = ["dep:brulion-core-ffi"]
+
+[[bin]]
+name = "brulion-gpui-page"
+path = "src/main.rs"
+
+[[bin]]
+name = "brulion-gpui-minimal"
+path = "src/minimal.rs"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = false
+panic = "abort"
+
+[profile.bench-profile]
+inherits = "release"
+strip = false
+debug = "line-tables-only"

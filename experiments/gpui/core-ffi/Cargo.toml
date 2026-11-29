@@ -1,0 +1,15 @@
+# Path (b) of docs/GPUI-EVALUATION.md in miniature: Brulion's C++ core called from Rust through
+# `cxx` — markdown::parseNote on a page, its blocks back as plain Rust values. Links the static
+# libraries of a Brulion build (BRULION_BUILD_DIR, default ../../../build-bench) and Qt 6 Core.
+[package]
+name = "brulion-core-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"
