@@ -201,6 +201,38 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16stri
                                            .inset(0))));
 }
 
+Div checkBox(ElementId id, bool checked, std::u16string_view label, ToggleListener onChange, const ControlLook &look)
+{
+    const float box = look.touch ? 22 : 18;
+    return div()
+            .id(id)
+            .flexRow()
+            .itemsCenter()
+            .gap(10)
+            .minH(box + 10)
+            .cursorPointer()
+            .role(Role::CheckBox)
+            .ariaLabel(label)
+            .checked(checked)
+            .onClick([onChange, checked](const ClickEvent &, Window &w, App &a) { onChange(!checked, w, a); })
+            .child(div().size(box)
+                           .flexShrink0()
+                           .rounded(4)
+                           .when(checked, [&look](Div &&d) { return std::move(d).bg(look.trackOn); })
+                           .when(!checked,
+                                 [&look](Div &&d) { return std::move(d).border(1.5f).borderColor(look.trackOff); })
+                           .when(checked,
+                                 [&look](Div &&d) {
+                                     return std::move(d).child(canvas([knob = look.knob](Rect b, Window &w, App &) {
+                                                                   paintSwitchMark(true, b, knob, w);
+                                                               })
+                                                                       .absolute()
+                                                                       .inset(0));
+                                 })
+                           .relative())
+            .child(div().flex1().minW(0).textSize(look.textSize).textColor(look.text).child(text(label)));
+}
+
 Div segmented(ElementId id, std::span<const std::u16string> options, int selected, std::u16string_view label,
               ChoiceListener onSelect, const ControlLook &look, const SegmentIcon &icon)
 {

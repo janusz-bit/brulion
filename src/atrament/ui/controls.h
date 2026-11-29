@@ -52,6 +52,12 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListen
 Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
                   ToggleListener onChange, const ControlLook &look = {});
 
+// A check box: `label` beside an 18-px box (a finger's 22; BCheckBox's), filled in the switch's on colour with a
+// check when checked, framed in its off colour when not. A click — Space and Enter too, once
+// focused — asks for the other state; for screen readers a check box named by its label.
+Div checkBox(ElementId id, bool checked, std::u16string_view label, ToggleListener onChange,
+             const ControlLook &look = {});
+
 // A segment's icon, drawn before its word: `icon(index)` (an empty element: that segment has none).
 using SegmentIcon = Fn<AnyElement(int index)>;
 

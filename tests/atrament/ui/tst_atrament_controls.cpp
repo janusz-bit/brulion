@@ -154,6 +154,7 @@ private Q_SLOTS:
     void switchWithADescription();
     void segmentedPicks();
     void segmentIcons();
+    void checkBoxToggles();
     void sliderPressDragAndKeys();
     void sliderForScreenReaders();
     void sliderValues_data();
@@ -314,6 +315,63 @@ void TestAtramentControls::segmentIcons()
     QVERIFY(systemIcon.center().x < system.center().x);
     tw.simulateClick(iconIn(rgb(0xff00ff), light).center());
     QCOMPARE(view.read(app).picked, 1);
+}
+
+// A check box: its label beside a 16-px box, filled with a check when checked; a click, Space and
+// Enter ask for the other state; for screen readers a check box named by its label.
+void TestAtramentControls::checkBoxToggles()
+{
+    struct Box {
+        bool checked = false;
+        int asked = 0;
+        FocusHandle focus;
+        AnyElement render(Window &, Context<Box> &cx)
+        {
+            if (!focus)
+                focus = cx.newFocusHandle();
+            return div().w(300).h(100).p(20).bg(white()).child(
+                    checkBox(u"zadania", checked, u"Zadania",
+                             cx.listener([](Box &b, bool on, Window &, Context<Box> &c) {
+                                 b.checked = on;
+                                 ++b.asked;
+                                 c.notify();
+                             }),
+                             testLook())
+                            .trackFocus(focus));
+        }
+    };
+    auto platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({300, 100}, 1);
+    Entity<Box> view = app.newEntity<Box>();
+    app.openWindow(tw, view);
+    app.windows().front()->setAccessibilityEnabled(true);
+    tw.settle();
+    auto node = [&app]() -> const AccessibilityNode * {
+        for (const AccessibilityNode *n : app.windows().front()->accessibilityTree().nodes())
+            if (n->role == Role::CheckBox && n->name == u"Zadania")
+                return n;
+        return nullptr;
+    };
+    auto filled = [&tw](Rect r) {
+        for (const Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<Quad>(&p);
+                q && q->background.color == testLook().trackOn && r.contains(q->bounds.center()))
+                return true;
+        return false;
+    };
+    QVERIFY(node());
+    QVERIFY(node()->states.checkable && !node()->states.checked);
+    QVERIFY(!filled(node()->bounds));
+    tw.simulateClick(node()->bounds.center());
+    QCOMPARE(view.read(app).asked, 1);
+    QVERIFY(node()->states.checked);
+    QVERIFY(filled(node()->bounds));
+    tw.simulateKeystrokes(u"space");
+    QVERIFY(!view.read(app).checked);
+    tw.simulateKeystrokes(u"enter");
+    QVERIFY(view.read(app).checked);
+    QCOMPARE(view.read(app).asked, 3);
 }
 
 void TestAtramentControls::segmentedPicks()

@@ -186,6 +186,9 @@ private Q_SLOTS:
     void swatchesSelectionAndMarks();
     void extraIconButton();
     void tabAsksToRevealItsRow();
+    void checksRow();
+    void orderRow();
+    void slotsRow();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -739,6 +742,107 @@ void TestAtramentSettings::tabAsksToRevealItsRow()
     h.tw.simulateClick(h.node(at::Role::Tab, u"English")->bounds.center());
     QCOMPARE(h.reveals.size(), 2); // (a click: the row is where the pointer is)
     QVERIFY(h.actions.last().startsWith(u"choose"_s));
+}
+
+static QVariantMap item(const QString &value, const QString &text, const QString &icon = {})
+{
+    return {{u"value"_s, value}, {u"text"_s, text}, {u"icon"_s, icon}};
+}
+
+// The sidebar's entries as check boxes under the row's words, two columns (compact one); a click
+// asks to show or hide that one.
+void TestAtramentSettings::checksRow()
+{
+    const QVariantMap row{
+            {u"key"_s, u"sidebar"_s},
+            {u"kind"_s, u"checks"_s},
+            {u"title"_s, u"Pasek boczny"_s},
+            {u"description"_s, u"Wpisy i sekcje paska bocznego."_s},
+            {u"options"_s, QVariantList{item(u"journals"_s, u"Dziennik"_s), item(u"calendar"_s, u"Kalendarz"_s),
+                                        item(u"tasks"_s, u"Zadania"_s)}},
+            {u"checked"_s, QStringList{u"journals"_s, u"tasks"_s}}};
+    const auto checks = std::get<SettingChecks>(SettingRow::fromMap(row).control);
+    QCOMPARE(int(checks.options.size()), 3);
+    QVERIFY(checks.options[0].checked && !checks.options[1].checked && checks.options[2].checked);
+    // (Or the hidden ones given: all but those checked.)
+    QVariantMap byHidden = row;
+    byHidden.remove(u"checked"_s);
+    byHidden[u"unchecked"_s] = QStringList{u"calendar"_s};
+    const auto hidden = std::get<SettingChecks>(SettingRow::fromMap(byHidden).control);
+    QVERIFY(hidden.options[0].checked && !hidden.options[1].checked && hidden.options[2].checked);
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 400});
+    const at::AccessibilityNode *journals = h.node(at::Role::CheckBox, u"Dziennik");
+    const at::AccessibilityNode *calendar = h.node(at::Role::CheckBox, u"Kalendarz");
+    const at::AccessibilityNode *tasks = h.node(at::Role::CheckBox, u"Zadania");
+    QVERIFY2(journals && calendar && tasks, qPrintable(h.dump()));
+    QVERIFY(journals->states.checked && !calendar->states.checked);
+    // Under the words; two columns: the second beside the first, the third below.
+    QVERIFY(journals->bounds.top() >= h.part(0, SettingsView::Part::Text).bottom());
+    QVERIFY(std::abs(calendar->bounds.top() - journals->bounds.top()) < 1
+            && calendar->bounds.left() > journals->bounds.right() - 1);
+    QVERIFY(tasks->bounds.top() >= journals->bounds.bottom() - 1);
+    h.tw.simulateClick(calendar->bounds.center());
+    QCOMPARE(h.actions.last(), u"toggle key=sidebar on=true value=calendar"_s);
+    h.tw.simulateClick(journals->bounds.center());
+    QCOMPARE(h.actions.last(), u"toggle key=sidebar on=false value=journals"_s);
+    QVariantMap look{{u"rows"_s, QVariantList{row}}, {u"compact"_s, true}};
+    Harness compact(look, {640, 400});
+    QVERIFY(compact.node(at::Role::CheckBox, u"Kalendarz")->bounds.top()
+            >= compact.node(at::Role::CheckBox, u"Dziennik")->bounds.bottom() - 1);
+}
+
+// The sidebar's sections in their order: each its number and name, ↑ and ↓ (none at the ends);
+// a press asks to move it.
+void TestAtramentSettings::orderRow()
+{
+    const QVariantMap row{{u"key"_s, u"sections"_s},
+                          {u"kind"_s, u"order"_s},
+                          {u"title"_s, u"Kolejność sekcji"_s},
+                          {u"items"_s, QVariantList{item(u"favorites"_s, u"Ulubione"_s, u"star"_s),
+                                                    item(u"recent"_s, u"Ostatnie"_s, u"clock"_s),
+                                                    item(u"folders"_s, u"Foldery"_s, u"folder"_s)}}};
+    QCOMPARE(int(std::get<SettingOrder>(SettingRow::fromMap(row).control).items.size()), 3);
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 400});
+    QVERIFY2(h.node(at::Role::ListItem, u"1. Ulubione"), qPrintable(h.dump()));
+    QVERIFY(h.node(at::Role::ListItem, u"3. Foldery"));
+    const at::AccessibilityNode *firstUp = h.node(at::Role::Button, u"Move Ulubione up");
+    const at::AccessibilityNode *lastDown = h.node(at::Role::Button, u"Move Foldery down");
+    QVERIFY(firstUp && firstUp->states.disabled);
+    QVERIFY(lastDown && lastDown->states.disabled);
+    h.tw.simulateClick(firstUp->bounds.center());
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateClick(h.node(at::Role::Button, u"Move Ostatnie up")->bounds.center());
+    QCOMPARE(h.actions.last(), u"move by=-1 key=sections value=recent"_s);
+    h.tw.simulateClick(h.node(at::Role::Button, u"Move Ostatnie down")->bounds.center());
+    QCOMPARE(h.actions.last(), u"move by=1 key=sections value=recent"_s);
+}
+
+// The bottom navigation's five buttons in equal columns (compact three); a click asks for the slot's
+// menu at the pointer.
+void TestAtramentSettings::slotsRow()
+{
+    QVariantList items;
+    const char16_t *names[] = {u"Dziennik", u"Kalendarz", u"Zadania", u"Szukaj", u"Menu"};
+    for (int i = 0; i < 5; ++i)
+        items.append(item(QString::number(i), QString::fromUtf16(names[i]), u"calendar"_s));
+    const QVariantMap row{{u"key"_s, u"bottomNav"_s},
+                          {u"kind"_s, u"slots"_s},
+                          {u"title"_s, u"Dolna nawigacja"_s},
+                          {u"items"_s, items}};
+    Harness h({{u"rows"_s, QVariantList{row}}}, {800, 400});
+    const at::AccessibilityNode *first = h.node(at::Role::Button, u"Button 1: Dziennik");
+    const at::AccessibilityNode *fifth = h.node(at::Role::Button, u"Button 5: Menu");
+    QVERIFY2(first && fifth, qPrintable(h.dump()));
+    QVERIFY(std::abs(first->bounds.top() - fifth->bounds.top()) < 1);
+    QVERIFY(std::abs(first->bounds.width() - fifth->bounds.width()) < 1);
+    h.tw.simulateClick(fifth->bounds.center());
+    QVERIFY2(h.actions.last().startsWith(u"slot index=4 key=bottomNav x="_s), qPrintable(h.actions.last()));
+    QVariantMap look{{u"rows"_s, QVariantList{row}}, {u"compact"_s, true}};
+    Harness compact(look, {400, 400});
+    const at::Rect a = compact.node(at::Role::Button, u"Button 1: Dziennik")->bounds,
+                   d = compact.node(at::Role::Button, u"Button 4: Szukaj")->bounds;
+    QVERIFY(d.top() >= a.bottom() - 1); // (three a line)
+    QVERIFY(std::abs(d.width() - a.width()) < 1);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

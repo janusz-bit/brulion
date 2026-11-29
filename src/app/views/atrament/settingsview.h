@@ -4,9 +4,11 @@
 // button — or a heading row titling the rows after it. AtramentView's model-less kind "settings":
 // the look's map is all it is given, the rows parsed once as they come in (SettingRow::fromMap).
 //
-// The view does nothing itself: a control asks through `onAction` — `toggle` {key, on},
-// `choose` {key, value} (the option's value), `click` {key} — and the host gives the new rows; a
-// control reached by Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls).
+// The view does nothing itself: a control asks through `onAction` — `toggle` {key, on} (a check box
+// of several: {key, value, on}), `choose` {key, value} (the option's value), `click` {key}, `move`
+// {key, value, by} (an item of a list in order), `slot` {key, index, x, y} (a button of a row of
+// them: its menu at the pointer) — and the host gives the new rows; a control reached by Tab asks
+// `reveal` {top, bottom} (its row in the group: the page scrolls).
 // Tab / Shift+Tab move between the controls. Its height (the rows') is told through
 // `onContentHeight`, so the host's item is as tall.
 #pragma once
@@ -55,7 +57,32 @@ struct SettingButton {
     QString icon;       // a page icon's name ("": none)
     bool ghost = false; // a text button without a frame
 };
-using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches>;
+// The Layout group's rows: what each holds stands below its words.
+// Check boxes (the sidebar's entries): each its value, words and state.
+struct SettingCheck {
+    QVariant value;
+    QString text;
+    bool checked = false;
+};
+struct SettingChecks {
+    std::vector<SettingCheck> options;
+};
+// An item of a list in order (the sidebar's sections) or of a row of buttons (the bottom
+// navigation's slots).
+struct SettingItem {
+    QVariant value;
+    QString text;
+    QString icon;
+    static SettingItem fromMap(const QVariantMap &item); // {value, text, icon}
+};
+struct SettingOrder {
+    std::vector<SettingItem> items;
+};
+struct SettingSlots {
+    std::vector<SettingItem> items;
+};
+using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
+                                    SettingChecks, SettingOrder, SettingSlots>;
 
 // How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
@@ -76,7 +103,10 @@ struct SettingRow {
     std::optional<SettingExtra> extra;
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, ghost} (without
-    // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value}; any
+    // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
+    // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
+    // [{value, text, icon}]},
+    // "slots" {items: [{value, text, icon}]}; any
     // other kind a heading; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
@@ -141,6 +171,17 @@ private:
     atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
     atrament::Div button(int row, const SettingButton &b);
+    atrament::Div buttonLook(const QString &text, const QString &icon, bool ghost) const;
+    atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
+    atrament::AnyElement order(int row, const SettingOrder &o);
+    atrament::AnyElement orderItem(int row, int index, const SettingItem &item, int count);
+    atrament::AnyElement moveButton(const QString &key, const SettingItem &item, int by, bool enabled);
+    atrament::AnyElement slots(int row, const SettingSlots &s);
+    atrament::AnyElement below(int row, atrament::AnyElement content);
+    atrament::Div words(int row);
+    atrament::Length textBasis(const SettingControl &control) const;
+    std::optional<atrament::AnyElement> heldBelow(int row, atrament::Context<SettingsView> &cx);
+    atrament::AnyElement switchRow(int row, const SettingSwitch &sw, atrament::Context<SettingsView> &cx);
     atrament::AnyElement extraButton(const SettingExtra &e);
     atrament::AnyElement swatches(int row, const SettingSwatches &s, atrament::Context<SettingsView> &cx);
     atrament::AnyElement swatch(int row, int index, const SettingSwatch &s, bool selected);

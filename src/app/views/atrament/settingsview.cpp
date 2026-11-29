@@ -4,6 +4,8 @@
 #include "pageicons.h"
 #include "renderedspans.h"
 
+#include <QCoreApplication>
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -98,8 +100,47 @@ SettingControl swatchesFrom(const QVariantMap &row)
     return s;
 }
 
+SettingControl checksFrom(const QVariantMap &row)
+{
+    // (Checked those `checked` names or, given `unchecked` instead, all but those: the hidden
+    // entries are what the settings keep.)
+    SettingChecks c;
+    const bool byUnchecked = row.contains(u"unchecked"_s);
+    const QVariantList listed = row.value(byUnchecked ? u"unchecked"_s : u"checked"_s).toList();
+    for (const QVariant &o : row.value(u"options"_s).toList()) {
+        const QVariantMap option = o.toMap();
+        const QVariant value = option.value(u"value"_s);
+        c.options.push_back({value, option.value(u"text"_s).toString(), listed.contains(value) != byUnchecked});
+    }
+    return c;
+}
+
+SettingControl orderFrom(const QVariantMap &row)
+{
+    return SettingOrder{mapsAs(row.value(u"items"_s).toList(), &SettingItem::fromMap)};
+}
+
+SettingControl slotsFrom(const QVariantMap &row)
+{
+    return SettingSlots{mapsAs(row.value(u"items"_s).toList(), &SettingItem::fromMap)};
+}
+
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
-        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom}};
+        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom},
+        {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
+
+// A row with one control of its own, which Tab focuses (not a heading, nor a list or a grid of
+// several below its words: the Layout group's).
+bool oneControl(const SettingControl &c)
+{
+    return !std::holds_alternative<SettingHeading>(c) && !std::holds_alternative<SettingChecks>(c)
+           && !std::holds_alternative<SettingOrder>(c) && !std::holds_alternative<SettingSlots>(c);
+}
+
+QString viewWords(const char *text)
+{
+    return QCoreApplication::translate("SettingsView", text);
+}
 
 // A swatch: BColorSwatch's 26-px circle in a 34-px button (a finger's 44).
 constexpr float kSwatch = 26;
@@ -119,6 +160,11 @@ void ring(at::Style &s, at::Color colour)
 }
 
 } // namespace
+
+SettingItem SettingItem::fromMap(const QVariantMap &item)
+{
+    return {item.value(u"value"_s), item.value(u"text"_s).toString(), item.value(u"icon"_s).toString()};
+}
 
 SettingRow SettingRow::fromMap(const QVariantMap &row)
 {
@@ -206,7 +252,7 @@ bool SettingsView::tabKey(const at::Keystroke &k, at::Window &window, at::Contex
     const int count = int(m_look.rows.size());
     int row = m_focusedRow < 0 ? (by > 0 ? -1 : count) : m_focusedRow;
     for (row += by; row >= 0 && row < count; row += by)
-        if (!std::holds_alternative<SettingHeading>(m_look.rows[std::size_t(row)].control)) {
+        if (oneControl(m_look.rows[std::size_t(row)].control)) {
             focusRow(row, window, cx);
             return true;
         }
@@ -228,10 +274,9 @@ void SettingsView::act(const QString &action, const QVariantMap &args) const
         onAction(action, args);
 }
 
-at::Div SettingsView::button(int row, const SettingButton &b)
+// BButton's small button: its frame (a ghost's none), its icon and words, hover and press.
+at::Div SettingsView::buttonLook(const QString &text, const QString &icon, bool ghost) const
 {
-    const SettingsView *self = this;
-    const QString key = m_look.rows[std::size_t(row)].key;
     return at::div()
             .flexRow()
             .itemsCenter()
@@ -240,7 +285,7 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             .px(10)
             .h(m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight)
             .rounded(m_look.radius)
-            .when(!b.ghost,
+            .when(!ghost,
                   [this](at::Div &&d) {
                       return std::move(d).flexGrow(1).bg(m_look.card).border(1).borderColor(m_look.buttonBorder);
                   })
@@ -249,6 +294,18 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             .textSize(m_look.smallSize)
             .fontMedium()
             .cursorPointer()
+            .when(!icon.isEmpty(),
+                  [&icon, this](at::Div &&d) {
+                      return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, m_look.text));
+                  })
+            .child(at::text(u16View(text)));
+}
+
+at::Div SettingsView::button(int row, const SettingButton &b)
+{
+    const SettingsView *self = this;
+    const QString key = m_look.rows[std::size_t(row)].key;
+    return buttonLook(b.text, b.icon, b.ghost)
             .trackFocus(m_focus[std::size_t(row)])
             .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
             .role(at::Role::Button)
@@ -257,12 +314,189 @@ at::Div SettingsView::button(int row, const SettingButton &b)
             .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
                 self->act(u"click"_s, {{u"key"_s, key}});
                 w.stopPropagation();
-            })
-            .when(!b.icon.isEmpty(),
-                  [&b, this](at::Div &&d) {
-                      return std::move(d).child(editor::atr::iconElement(b.icon, m_look.iconSize, m_look.text));
+            });
+}
+
+// The sidebar's entries: a check box each, two columns (compact: one).
+at::AnyElement SettingsView::checks(int row, const SettingChecks &c, at::Context<SettingsView> &cx)
+{
+    const QString key = m_look.rows[std::size_t(row)].key;
+    at::Div grid = at::div().wFull().flexRow().flexWrap().gapY(8);
+    for (std::size_t i = 0; i < c.options.size(); ++i) {
+        const SettingCheck &o = c.options[i];
+        const QVariant value = o.value;
+        std::move(grid).child(
+                at::div()
+                        .w(at::Length::percent(m_look.compact ? 100 : 50))
+                        .pr(8)
+                        .child(at::checkBox(
+                                at::ElementId(u"check", std::uint64_t(row * 1000 + int(i))), o.checked, u16View(o.text),
+                                cx.listener([key, value](SettingsView &v, bool on, at::Window &,
+                                                         at::Context<SettingsView> &) {
+                                    v.act(u"toggle"_s, {{u"key"_s, key}, {u"value"_s, value}, {u"on"_s, on}});
+                                }),
+                                m_look.controls)));
+    }
+    return grid;
+}
+
+// ↑ or ↓ beside an item of a list in order (disabled at its end).
+at::AnyElement SettingsView::moveButton(const QString &key, const SettingItem &item, int by, bool enabled)
+{
+    const SettingsView *self = this;
+    const QVariant value = item.value;
+    const QString label = viewWords(by < 0 ? "Move %1 up" : "Move %1 down").arg(item.text);
+    const float side = m_look.controls.touch ? 44 : m_look.buttonHeight;
+    return at::div()
+            .size(side)
+            .flexShrink0()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .rounded(m_look.radius)
+            .role(at::Role::Button)
+            .ariaLabel(u16View(label))
+            .disabled(!enabled)
+            .when(enabled,
+                  [this](at::Div &&d) {
+                      return std::move(d).cursorPointer().hover(
+                              [c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); });
                   })
-            .child(at::text(u16View(b.text)));
+            .when(!enabled, [](at::Div &&d) { return std::move(d).opacity(0.4f); })
+            .onClick([self, key, value, by](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"move"_s, {{u"key"_s, key}, {u"value"_s, value}, {u"by"_s, by}});
+            })
+            .child(editor::atr::iconElement(by < 0 ? u"chevron-up"_s : u"chevron-down"_s, m_look.iconSize,
+                                            m_look.text));
+}
+
+// An item of a list in order: its number, icon and name, ↑ and ↓.
+at::AnyElement SettingsView::orderItem(int row, int index, const SettingItem &item, int count)
+{
+    const QString key = m_look.rows[std::size_t(row)].key;
+    return at::div()
+            .w(at::Length::percent(100))
+            .maxW(420)
+            .flexRow()
+            .itemsCenter()
+            .gap(8)
+            .pl(12)
+            .pr(4)
+            .h((m_look.controls.touch ? 44 : m_look.buttonHeight + 6) + 4)
+            .rounded(m_look.radius)
+            .bg(m_look.controls.band)
+            .border(1)
+            .borderColor(m_look.divider)
+            .role(at::Role::ListItem)
+            .ariaLabel(u16View(viewWords("%1. %2").arg(index + 1).arg(item.text)))
+            .child(at::div()
+                           .textSize(m_look.smallSize)
+                           .textColor(m_look.muted)
+                           .child(at::text(QString::number(index + 1).toStdU16String())))
+            .when(!item.icon.isEmpty(),
+                  [&item, this](at::Div &&d) {
+                      return std::move(d).child(editor::atr::iconElement(item.icon, m_look.iconSize, m_look.muted));
+                  })
+            .child(at::div().flex1().minW(0).whitespaceNowrap().overflowHidden().child(at::text(u16View(item.text))))
+            .child(moveButton(key, item, -1, index > 0))
+            .child(moveButton(key, item, 1, index + 1 < count));
+}
+
+at::AnyElement SettingsView::order(int row, const SettingOrder &o)
+{
+    at::Div list = at::div().wFull().flexCol().gap(4);
+    const int count = int(o.items.size());
+    for (int i = 0; i < count; ++i)
+        std::move(list).child(orderItem(row, i, o.items[std::size_t(i)], count));
+    return list;
+}
+
+// A row of buttons in equal columns (five; compact three): each its view's icon and name; a click
+// asks for its menu at the pointer.
+at::AnyElement SettingsView::slots(int row, const SettingSlots &s)
+{
+    const SettingsView *self = this;
+    const QString key = m_look.rows[std::size_t(row)].key;
+    const int columns = m_look.compact ? 3 : 5;
+    const int count = int(s.items.size());
+    at::Div grid = at::div().wFull().flexCol().gap(8);
+    for (int start = 0; start < count; start += columns) {
+        at::Div line = at::div().wFull().flexRow().gap(8);
+        for (int i = start; i < start + columns; ++i) {
+            if (i >= count) {
+                // (A button's room on the last line: the widths of the lines the same, its padding too.)
+                std::move(line).child(at::div().flex1().px(10));
+                continue;
+            }
+            const SettingItem &item = s.items[std::size_t(i)];
+            std::move(line).child(buttonLook(item.text, item.icon, false)
+                                          .flex1()
+                                          .minW(0)
+                                          .role(at::Role::Button)
+                                          .ariaLabel(u16View(viewWords("Button %1: %2").arg(i + 1).arg(item.text)))
+                                          .onClick([self, key, i](const at::ClickEvent &e, at::Window &, at::App &) {
+                                              self->act(u"slot"_s, {{u"key"_s, key},
+                                                                    {u"index"_s, i},
+                                                                    {u"x"_s, e.down.position.x},
+                                                                    {u"y"_s, e.down.position.y}});
+                                          }));
+        }
+        std::move(grid).child(std::move(line));
+    }
+    return grid;
+}
+
+// What a row of the Layout group's kinds holds below its words (none for another kind).
+std::optional<at::AnyElement> SettingsView::heldBelow(int row, at::Context<SettingsView> &cx)
+{
+    const SettingControl &control = m_look.rows[std::size_t(row)].control;
+    if (const auto *c = std::get_if<SettingChecks>(&control))
+        return checks(row, *c, cx);
+    if (const auto *o = std::get_if<SettingOrder>(&control))
+        return order(row, *o);
+    if (const auto *s = std::get_if<SettingSlots>(&control))
+        return slots(row, *s);
+    return std::nullopt;
+}
+
+// A row's words: its title and, under it, its description (muted, smaller).
+at::Div SettingsView::words(int row)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    return at::div()
+            .relative()
+            .flexCol()
+            .gap(2)
+            .child(at::div().fontMedium().child(at::text(u16View(r.title))))
+            .when(!r.description.isEmpty(),
+                  [this, &r](at::Div &&d) {
+                      return std::move(d).child(at::div()
+                                                        .textSize(m_look.smallSize)
+                                                        .textColor(m_look.muted)
+                                                        .child(at::text(u16View(r.description))));
+                  })
+            .child(m_parts.tracker(row, Part::Text, false));
+}
+
+// The least the words keep beside a control: 180 px, compact 40 % of the row; beside swatches
+// none (the text keeps what they leave).
+at::Length SettingsView::textBasis(const SettingControl &control) const
+{
+    if (m_look.compact)
+        return at::Length::percent(kCompactTextShare);
+    return std::holds_alternative<SettingSwatches>(control) ? at::Length::px(0) : at::Length::px(kMinTextWidth);
+}
+
+// A row whose content stands below its words (the Layout group's lists and grids).
+at::AnyElement SettingsView::below(int row, at::AnyElement content)
+{
+    return at::div()
+            .relative()
+            .flexCol()
+            .gap(20) // (the QML group's rows: the words, then what they hold, apart as rows are)
+            .child(words(row))
+            .child(at::div().relative().child(std::move(content)).child(m_parts.tracker(row, Part::Control, false)))
+            .child(m_parts.tracker(row, Part::Row, true));
 }
 
 // The row's control (a heading has none): a choice of segments, a button; a switch is its row.
@@ -416,33 +650,35 @@ at::AnyElement SettingsView::swatches(int row, const SettingSwatches &s, at::Con
     return group;
 }
 
+// A switch row: the switch is the whole row — its text and track, its parts the row's.
+at::AnyElement SettingsView::switchRow(int row, const SettingSwitch &sw, at::Context<SettingsView> &cx)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    const QString key = r.key;
+    return at::switchControl(at::ElementId(u"switch", std::uint64_t(row)), sw.on, u16View(r.title),
+                             u16View(r.description),
+                             cx.listener([key](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
+                                 v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
+                             }),
+                             m_look.controls)
+            .relative()
+            .rounded(m_look.radius)
+            .trackFocus(m_focus[std::size_t(row)])
+            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
+            .child(m_parts.tracker(row, Part::Row, true))
+            .child(m_parts.tracker(row, Part::Text, false))
+            .child(m_parts.tracker(row, Part::Control, false));
+}
+
 at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
 {
     const SettingRow &r = m_look.rows[std::size_t(row)];
-    if (const auto *sw = std::get_if<SettingSwitch>(&r.control)) {
-        // (The switch is the whole row: its text and track, its parts the row's.)
-        const QString key = r.key;
-        return at::switchControl(
-                       at::ElementId(u"switch", std::uint64_t(row)), sw->on, u16View(r.title), u16View(r.description),
-                       cx.listener([key](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
-                           v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
-                       }),
-                       m_look.controls)
-                .relative()
-                .rounded(m_look.radius)
-                .trackFocus(m_focus[std::size_t(row)])
-                .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
-                .child(m_parts.tracker(row, Part::Row, true))
-                .child(m_parts.tracker(row, Part::Text, false))
-                .child(m_parts.tracker(row, Part::Control, false));
-    }
+    if (const auto *sw = std::get_if<SettingSwitch>(&r.control))
+        return switchRow(row, *sw, cx);
+    if (std::optional<at::AnyElement> content = heldBelow(row, cx))
+        return below(row, std::move(*content));
     if (r.title.isEmpty() && std::holds_alternative<SettingButton>(r.control))
         return at::div().relative().flexRow().child(control(row, cx)).child(m_parts.tracker(row, Part::Row, true));
-    // (Beside swatches the text keeps what they leave: no least width of its own.)
-    const bool swatchesBeside = !m_look.compact && std::holds_alternative<SettingSwatches>(r.control);
-    const at::Length basis = m_look.compact   ? at::Length::percent(kCompactTextShare)
-                             : swatchesBeside ? at::Length::px(0)
-                                              : at::Length::px(kMinTextWidth);
     return at::div()
             .relative()
             .flexRow()
@@ -450,23 +686,7 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
             .itemsCenter()
             .gapX(kTextBesideGap)
             .gapY(kStackedGap)
-            .child(at::div()
-                           .relative()
-                           .flexCol()
-                           .gap(2)
-                           .flexGrow(kTextGrow)
-                           .flexShrink(1)
-                           .flexBasis(basis)
-                           .minW(0)
-                           .child(at::div().fontMedium().child(at::text(u16View(r.title))))
-                           .when(!r.description.isEmpty(),
-                                 [this, &r](at::Div &&d) {
-                                     return std::move(d).child(at::div()
-                                                                       .textSize(m_look.smallSize)
-                                                                       .textColor(m_look.muted)
-                                                                       .child(at::text(u16View(r.description))));
-                                 })
-                           .child(m_parts.tracker(row, Part::Text, false)))
+            .child(words(row).flexGrow(kTextGrow).flexShrink(1).flexBasis(textBasis(r.control)).minW(0))
             .when(!std::holds_alternative<SettingHeading>(r.control),
                   [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
             .child(m_parts.tracker(row, Part::Row, true));

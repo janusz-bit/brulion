@@ -2139,6 +2139,33 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    revealRow) asks `reveal` {top, bottom}: SettingsView scrolls its page the least that shows that
    row (a group 1 900 px tall has rows below the window's edge, which Atrament does not draw).
    **Not yet**: the preview inside the card.
+   **Next, the Layout group** (design, 2026-11-29): its switches and its "Edit as text…" button are
+   kinds there are; three are new, each a row whose title and description stand above what it
+   holds (as the QML group's title-only rows before them):
+   * **checks** (`{options: [{value, text}], checked: [values]}`): the sidebar's entries as check
+     boxes, two columns (compact: one); a click, Space or Enter asks `toggle` {key, value, on}. The
+     check box is the framework's (`checkBox(id, checked, label, onChange, look)` in controls.h,
+     beside the switch: a 16-px box, the fill colour and a check when checked, a check box for
+     screen readers);
+   * **order** (`{items: [{value, text, icon}]}`): the sidebar's sections top to bottom, each its
+     number, icon and name with ↑ and ↓ (disabled at the ends: "Move %1 up" / "down"); a press asks
+     `move` {key, value, by: −1 / +1}; for screen readers each a list item "1. Favorites";
+   * **slots** (`{items: [{value, text, icon}]}`): the bottom navigation's five buttons in equal
+     columns (5; compact 3), each its view's icon and name ("Button %1: %2" for screen readers); a
+     click asks `slot` {key, index, x, y} — the button's bottom-left in the group, where the host
+     opens its menu of views.
+   SettingsView.qml builds the rows (`layoutRows()`) and does what they ask (AppSettings'
+   setSidebarItemShown, moveSidebarSection, the slot menu at the point). Tests:
+   `tst_atrament_controls` (the check box), `tst_atrament_settings` (each kind parsed, drawn,
+   asked, the ends' disabled buttons, the columns), a self-test of the Layout group (an entry hidden
+   and shown, a section moved, a slot's menu opened).
+   **Built** (2026-11-29) as designed, but: the check boxes may be given by the ones not checked
+   (`unchecked`: the sidebar's hidden entries are what the settings keep), a slot's menu opens at
+   the pointer, and Tab passes over these rows (several controls each: not yet one at a time).
+   The actions that name a place in the group (`reveal`, `slot`) go to SettingsView.groupAction()
+   with the group itself: the Layout group lies below Appearance's on the same page, and a row to
+   show is shown in its own group's place. `tst_views_qml_atrament_layout`; the check boxes' size
+   and lines as BCheckBox's (18 px, 36 px apart) from a screenshot against the QML group.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

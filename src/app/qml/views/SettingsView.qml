@@ -134,26 +134,29 @@ Item {
     /// rows' controls do.
     MapHolder { id: settingInfo }
     function atramentSettingsAction(action: string, args: var): void {
+        // (A move apart: a fourth read of the map after the calls does not compile.)
+        if (action === "move") {
+            root.moveAction(args)
+            return
+        }
         settingInfo.map = args
         const key = "" + AppController.routeText(settingInfo.map, "key")
         // (A switch's or a plain choice's key is AppSettings' property: set as given.)
         const text = "" + AppController.routeText(settingInfo.map, "value")
         const on = AppController.routeFlag(settingInfo.map, "on")
-        if (action === "toggle")
+        if (action === "toggle" && key !== "sidebarItems")
             QmlCall.set(AppSettings, key, on)
+        else if (action === "toggle")
+            root.showSidebarItem(text, on)
         else if (action === "click")
             root.clickSetting(key)
-        else if (action === "reveal")
-            root.revealGroupRow(0 + AppController.routeInt(settingInfo.map, "top", 0),
-                                0 + AppController.routeInt(settingInfo.map, "bottom", 0))
         else if (action === "choose" && !root.chooseSetting(key, text))
             root.setChosen(key)
     }
     property point mappedPoint: Qt.point(0, 0)
     /// A row of the group drawn by Atrament (top and bottom in the group) shown in the page: the
     /// least scroll that does (a control reached by Tab below the window's edge).
-    function revealGroupRow(top: int, bottom: int): void {
-        const group = root.atramentGroup
+    function revealGroupRow(group: Item, top: int, bottom: int): void {
         if (group === null)
             return
         // (The points kept in a typed property first: a lookup on a mapped point of a shadowable
@@ -166,6 +169,18 @@ Item {
             flick.contentY = Math.max(0, from)
         else if (to > flick.contentY + flick.height)
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, to - flick.height))
+    }
+    /// The Layout group's check boxes and ↑ / ↓ (their own functions: an AppSettings call after
+    /// another call in one function does not compile).
+    function showSidebarItem(id: string, shown: bool): void {
+        AppSettings.setSidebarItemShown(id, shown)
+    }
+    MapHolder { id: moveInfo }
+    function moveAction(args: var): void {
+        moveInfo.map = args
+        const id = "" + AppController.routeText(moveInfo.map, "value")
+        const by = 0 + AppController.routeInt(moveInfo.map, "by", 0)
+        AppSettings.moveSidebarSection(id, by)
     }
     /// A plain choice's value (as the row gave it: a number stays one) into AppSettings' `key`.
     function setChosen(key: string): void {
@@ -203,6 +218,28 @@ Item {
             fontPicker.openTarget("editor")
         else if (key === "spellDictionary")
             dictionaryDialog.open()
+        else if (key === "layoutText")
+            layoutTextDialog.openWith(AppSettings.layoutText())
+    }
+    /// What a group drawn by Atrament asks about a place in it: `reveal` {top, bottom} (the page
+    /// scrolled to that row), `slot` {index, x, y} (the bottom navigation's slot: its menu of views
+    /// at the pointer).
+    MapHolder { id: placeInfo }
+    function groupAction(action: string, args: var, group: Item): void {
+        placeInfo.map = args
+        const x = 0 + AppController.routeInt(placeInfo.map, "x", 0)
+        const y = 0 + AppController.routeInt(placeInfo.map, "y", 0)
+        const top = 0 + AppController.routeInt(placeInfo.map, "top", 0)
+        const bottom = 0 + AppController.routeInt(placeInfo.map, "bottom", 0)
+        if (action === "slot") {
+            root.navSlot = 0 + AppController.routeInt(placeInfo.map, "index", 0)
+            root.popupNavSlotMenu(group, x, y)
+        } else {
+            root.revealGroupRow(group, top, bottom)
+        }
+    }
+    function popupNavSlotMenu(group: Item, x: int, y: int): void {
+        navSlotMenu.popup(group, x, y)
     }
 
     /// Appearance's rows as SettingsAtramentGroup takes them: what appearanceSection's first group
@@ -399,6 +436,77 @@ Item {
         rows = Js.concat(rows, root.laterEditorSwitches)
         return rows
     }
+    /// The sidebar's sections in their order, and the bottom navigation's five views, as the
+    /// Layout group drawn by Atrament takes them ({value, text, icon}).
+    function sectionItems(): list<var> {
+        // (The ids read before any call: a list read after one does not compile.)
+        const ids = AppSettings.sidebarSections
+        const count = ids.length
+        const v0 = count > 0 ? ids[0] : ""
+        const v1 = count > 1 ? ids[1] : ""
+        const v2 = count > 2 ? ids[2] : ""
+        const t0 = root.sidebarSectionTitle(v0), t1 = root.sidebarSectionTitle(v1), t2 = root.sidebarSectionTitle(v2)
+        const i0 = root.sidebarSectionIcon(v0), i1 = root.sidebarSectionIcon(v1), i2 = root.sidebarSectionIcon(v2)
+        let out = root.noSettingRows
+        if (count > 0)
+            out = Js.appended(out, { value: v0, text: t0, icon: i0 })
+        if (count > 1)
+            out = Js.appended(out, { value: v1, text: t1, icon: i1 })
+        if (count > 2)
+            out = Js.appended(out, { value: v2, text: t2, icon: i2 })
+        return out
+    }
+    function navSlotItems(): list<var> {
+        const tabs = AppSettings.bottomNavTabs
+        const v0 = tabs.length > 0 ? tabs[0] : ""
+        const v1 = tabs.length > 1 ? tabs[1] : ""
+        const v2 = tabs.length > 2 ? tabs[2] : ""
+        const v3 = tabs.length > 3 ? tabs[3] : ""
+        const v4 = tabs.length > 4 ? tabs[4] : ""
+        const t0 = root.viewText(v0), t1 = root.viewText(v1), t2 = root.viewText(v2), t3 = root.viewText(v3), t4 = root.viewText(v4)
+        const i0 = root.viewIcon(v0), i1 = root.viewIcon(v1), i2 = root.viewIcon(v2), i3 = root.viewIcon(v3), i4 = root.viewIcon(v4)
+        let out = root.noSettingRows
+        out = Js.appended(out, { value: v0, text: t0, icon: i0 })
+        out = Js.appended(out, { value: v1, text: t1, icon: i1 })
+        out = Js.appended(out, { value: v2, text: t2, icon: i2 })
+        out = Js.appended(out, { value: v3, text: t3, icon: i3 })
+        out = Js.appended(out, { value: v4, text: t4, icon: i4 })
+        return out
+    }
+    /// The Layout group's rows (appearanceSection's second group).
+    function layoutRows(): list<var> {
+        const sections = root.sectionItems()
+        const slots = root.navSlotItems()
+        const followWords = Workspace.notebookLayout !== ""
+                            ? qsTr("The layout written in the notebook's settings note (a brulion-layout block) is used here, also when it changes.")
+                            : qsTr("When the notebook's settings note has a layout (a brulion-layout block), it is used here, also when it changes.")
+        let rows = root.noSettingRows
+        rows = Js.appended(rows, { key: "layoutText", kind: "button", title: qsTr("Layout as text"),
+                                   description: qsTr("The order and groups of the icon bar, the sidebar's sections, the bottom bar — written in a few lines."),
+                                   text: qsTr("Edit as text…"), icon: "pencil" })
+        rows = Js.appended(rows, { key: "layoutFollowsNotebook", kind: "switch", title: qsTr("Use the notebook's layout"),
+                                   description: followWords, on: AppSettings.layoutFollowsNotebook })
+        if (!Theme.narrow)
+            rows = Js.appended(rows, { key: "tabBar", kind: "switch", title: qsTr("Show the tab bar"),
+                                       description: qsTr("While two or more tabs are open. Off: switch them with Ctrl+Tab or the top bar's tab switcher."),
+                                       on: AppSettings.tabBar })
+        rows = Js.appended(rows, { key: "sidebarItems", kind: "checks", title: qsTr("Sidebar"),
+                                   description: qsTr("Entries and sections of the sidebar (and the phone's menu)."),
+                                   options: root.sidebarItems, unchecked: AppSettings.sidebarHidden })
+        rows = Js.appended(rows, { key: "sidebarSections", kind: "order", title: qsTr("Order of the sections"),
+                                   description: qsTr("Favorites, recent pages and the folder tree beside the views' icons, top to bottom."),
+                                   items: sections })
+        rows = Js.appended(rows, { key: "bottomNav", kind: "slots", title: qsTr("Bottom navigation"),
+                                   description: qsTr("The five views at the bottom of narrow windows and phones."), items: slots })
+        if (!Theme.touchUi)
+            rows = Js.appended(rows, { key: "railExpands", kind: "switch", title: qsTr("Names beside the views' icons"),
+                                       description: qsTr("The rail of views at the window's edge widens with their names when the pointer rests on it. Off: the names show in tooltips."),
+                                       on: AppSettings.railExpands })
+        rows = Js.appended(rows, { key: "captureButtonShown", kind: "switch", title: qsTr("Quick note button"),
+                                   description: qsTr("The + button in the top bar of narrow windows and phones. Quick capture stays in the command palette and under Ctrl+Shift+N."),
+                                   on: AppSettings.captureButtonShown })
+        return rows
+    }
     function appearanceRows(): list<var> {
         // (The calls first: a call in an object literal's fields does not compile.)
         const custom = Theme.accentName === "custom" ? Theme.customAccent : AppSettings.customAccent
@@ -442,8 +550,10 @@ Item {
                                    icon: "rotate-ccw", ghost: true })
         return rows
     }
-    /// The group drawn by Atrament now shown (null: none), and the self-test's values.
+    /// The group drawn by Atrament now shown (null: none; Appearance's page: its first group, the
+    /// Layout group apart), and the self-test's values.
     property Item atramentGroup: null
+    property Item atramentLayoutGroup: null
     property var selfTestValues: ({})
 
     /// Font families can be chosen (not in the browser: Qt there has only its bundled fonts).
@@ -460,20 +570,20 @@ Item {
         { value: "violet", name: qsTr("Violet") },
         { value: "graphite", name: qsTr("Graphite") }
     ]
-    /// The sidebar's navigation entries and sections (AppSettings.sidebarItems(); { key, title }).
+    /// The sidebar's navigation entries and sections (AppSettings.sidebarItems(); { value, text }: the check boxes of the QML group and of the one drawn by Atrament).
     readonly property list<var> sidebarItems: [
-        { key: "journals", title: qsTr("Journals") },
-        { key: "calendar", title: qsTr("Calendar") },
-        { key: "tasks", title: qsTr("Tasks") },
-        { key: "habits", title: qsTr("Habits") },
-        { key: "gym", title: qsTr("Gym") },
-        { key: "flashcards", title: qsTr("Flashcards") },
-        { key: "allPages", title: qsTr("All pages") },
-        { key: "tags", title: qsTr("Tags") },
-        { key: "graph", title: qsTr("Graph") },
-        { key: "search", title: qsTr("Search") },
-        { key: "favorites", title: qsTr("Favorites section") },
-        { key: "recent", title: qsTr("Recent section") }
+        { value: "journals", text: qsTr("Journals") },
+        { value: "calendar", text: qsTr("Calendar") },
+        { value: "tasks", text: qsTr("Tasks") },
+        { value: "habits", text: qsTr("Habits") },
+        { value: "gym", text: qsTr("Gym") },
+        { value: "flashcards", text: qsTr("Flashcards") },
+        { value: "allPages", text: qsTr("All pages") },
+        { value: "tags", text: qsTr("Tags") },
+        { value: "graph", text: qsTr("Graph") },
+        { value: "search", text: qsTr("Search") },
+        { value: "favorites", text: qsTr("Favorites section") },
+        { value: "recent", text: qsTr("Recent section") }
     ]
     /// The sidebar's page sections, whose order can change (AppSettings.sidebarSectionIds()): their
     /// names and icons (an unknown one: its id, no icon).
@@ -1443,8 +1553,44 @@ Item {
             // The notebook's theme pages (qml/shell/ShellThemePages: ThemePages).
             ShellThemePages {}
 
+            // The Layout group drawn by Atrament (settingsAtrament): its rows from layoutRows().
+            Item {
+                visible: root.settingsAtrament
+                Layout.fillWidth: true
+                implicitHeight: layoutAtramentLoader.implicitHeight
+                Loader {
+                    id: layoutAtramentLoader
+                    width: parent.width
+                    active: root.settingsAtrament
+                    source: root.settingsAtrament ? "../shell/SettingsAtramentGroup.qml" : ""
+                    onLoaded: {
+                        QmlCall.set(layoutAtramentLoader.item, "settingsView", root)
+                        root.atramentLayoutGroup = layoutAtramentLoader.item as Item
+                    }
+                    Component.onDestruction: root.atramentLayoutGroup = null
+                }
+                Binding { target: layoutAtramentLoader.item; property: "heading"; value: qsTr("Layout") }
+                Binding {
+                    target: layoutAtramentLoader.item
+                    property: "note"
+                    value: qsTr("What the sidebar and the phone's navigation show. Hidden views stay in the command palette and their shortcuts.")
+                }
+                Binding { target: layoutAtramentLoader.item; property: "rows"; value: root.layoutRows() }
+                // Dev: its self-test (ctest tst_views_qml_atrament_layout), in developer builds only.
+                Loader {
+                    id: layoutSelfTest
+                    active: DevTools.editorScript === "layout-atrament-selftest" && root.atramentLayoutGroup !== null
+                    onActiveChanged: {
+                        if (!layoutSelfTest.active)
+                            return
+                        root.selfTestValues = { settingsView: root, group: root.atramentLayoutGroup }
+                        layoutSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsLayoutAtramentSelfTest.qml"), root.selfTestValues)
+                    }
+                }
+            }
             SettingsGroup {
                 objectName: "settingsLayout"
+                visible: !root.settingsAtrament
                 heading: qsTr("Layout")
                 note: qsTr("What the sidebar and the phone's navigation show. Hidden views stay in the command palette and their shortcuts.")
 
@@ -1488,13 +1634,12 @@ Item {
                         model: root.sidebarItems
                         delegate: BCheckBox {
                             id: sidebarItem
-                            required property string key
-                            required property string title
-                            objectName: "sidebarItem_" + key
+                            required property string value
+                            required text
+                            objectName: "sidebarItem_" + value
                             width: Theme.compact ? parent.width : (parent.width - Theme.space2) / 2
-                            text: title
-                            checked: AppSettings.sidebarHidden.indexOf(key) < 0
-                            onToggled: AppSettings.setSidebarItemShown(sidebarItem.key, checked)
+                            checked: AppSettings.sidebarHidden.indexOf(value) < 0
+                            onToggled: AppSettings.setSidebarItemShown(sidebarItem.value, checked)
                         }
                     }
                 }

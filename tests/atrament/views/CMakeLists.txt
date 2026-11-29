@@ -107,6 +107,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_editorsettings_home}/data;XDG_CONFIG_HOME=${_editorsettings_home}/config;XDG_CACHE_HOME=${_editorsettings_home}/cache;XDG_STATE_HOME=${_editorsettings_home}/state${_editorsettings_profile}"
         FIXTURES_REQUIRED views_editorsettings_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Settings' Layout group drawn by Atrament (qml/dev/SettingsLayoutAtramentSelfTest.qml): a sidebar
+    # entry's check box, a section's ↓, a bottom-navigation slot's menu.
+    set(_layout_home ${CMAKE_CURRENT_BINARY_DIR}/views-layout-atrament-home)
+    brulion_test_profile(_layout_profile views-layout-atrament)
+    add_test(NAME tst_views_qml_atrament_layout_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_layout_home} ${_layout_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_layout_home PROPERTIES FIXTURES_SETUP views_layout_atrament_home)
+    add_test(NAME tst_views_qml_atrament_layout
+        COMMAND brulion --demo --route "{\"view\":\"settings\",\"section\":\"appearance\"}" --editor-script layout-atrament-selftest
+            --atrament-views --no-single-instance --size 1200x900 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_layout PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_layout_home}/data;XDG_CONFIG_HOME=${_layout_home}/config;XDG_CACHE_HOME=${_layout_home}/cache;XDG_STATE_HOME=${_layout_home}/state${_layout_profile}"
+        FIXTURES_REQUIRED views_layout_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
     set(_month_home ${CMAKE_CURRENT_BINARY_DIR}/views-month-atrament-home)
