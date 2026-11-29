@@ -17,7 +17,9 @@ fi
 # A file many of whose names the build lacks is stale: under --warn-below it says so (in GitHub
 # Actions as a warning of the run, which its summary page shows), and still passes above half.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-real=$(nm --defined-only "$app" | awk '$2 ~ /[tT]/ {print $3; exit}')
+# (One with a size, as the script counts them: `nm -S`'s four fields — a sanitizer build's first
+# function symbols have none.)
+real=$(nm -S --defined-only "$app" | awk 'NF == 4 && $3 ~ /^[tT]$/ {print $4; exit}')
 [[ -n $real ]] || { echo "FAIL: no function in $app"; exit 1; }
 printf '# test\n%s\n%s\nno_such_function_1\n' "$real" "$real" >"$tmp/order.txt"
 out=$(GITHUB_ACTIONS=true python3 "$script" --check "$app" --order "$tmp/order.txt" --warn-below 90) ||
