@@ -35,7 +35,7 @@ qt_add_library(brulion_webselftest STATIC ${_brulion_diag_dir}/webselftest.h ${_
 target_include_directories(brulion_webselftest PUBLIC ${_brulion_diag_dir})
 target_link_libraries(brulion_webselftest
     PUBLIC Qt6::Core Qt6::Gui Qt6::Quick
-    PRIVATE brulion_shell brulion_ioviews brulion_drawing brulion_core_drawing brulion_core_io brulion_core_vault)
+    PRIVATE brulion_shell brulion_ioviews brulion_drawing brulion_media brulion_core_drawing brulion_core_io brulion_core_vault)
 brulion_set_warnings(brulion_webselftest)
 if(EMSCRIPTEN)
     target_link_libraries(brulion PRIVATE brulion_webselftest)

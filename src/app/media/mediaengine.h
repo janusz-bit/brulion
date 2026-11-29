@@ -101,6 +101,9 @@ std::unique_ptr<MediaProber> createMediaProber(QObject *parent = nullptr);
 std::optional<QList<float>> decodeAudio(const QString &path, const std::atomic<bool> *cancel, QString *error,
                                         const std::function<void(int percent)> &progress = {});
 
+/// decodeAudio() where only WAV files can be read (a build without Qt Multimedia, the browser).
+std::optional<QList<float>> decodeWavOnly(const QString &path, const std::atomic<bool> *cancel, QString *error);
+
 } // namespace brulion::media
 
 Q_DECLARE_METATYPE(brulion::media::MediaInfo)

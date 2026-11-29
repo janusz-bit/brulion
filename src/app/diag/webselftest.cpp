@@ -1,5 +1,9 @@
 #include "webselftest.h"
 
+#include "media/pcm.h"
+
+#include "mediaengine.h"
+
 #include "appcontroller.h"
 #include "drawingcanvas.h"
 #include "exportcontroller.h"
@@ -10,13 +14,19 @@
 #include "io/exporter.h"
 #include "vault/vault.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QPolygonF>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QStandardPaths>
+#include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -661,6 +671,86 @@ void ChatSelfTest::publish()
 
 // ---- main.cpp --------------------------------------------------------------------------------
 
+struct MediaSelfTest::Parts {
+    std::unique_ptr<media::MediaEngine> engine;
+    std::unique_ptr<media::MediaProber> prober;
+};
+
+MediaSelfTest::MediaSelfTest(PublishFn publish, QObject *parent)
+    : QObject(parent), m_publish(std::move(publish)), m_parts(std::make_unique<Parts>())
+{ }
+
+MediaSelfTest::~MediaSelfTest()
+{
+    if (!m_file.isEmpty())
+        QFile::remove(m_file);
+}
+
+void MediaSelfTest::start()
+{
+    // A second of a 440 Hz tone, 16 kHz mono.
+    media::Pcm tone{16000, 1, {}};
+    for (int i = 0; i < 16000; ++i)
+        tone.samples.append(float(0.3 * std::sin(2 * M_PI * 440 * i / 16000.0)));
+    m_file = QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                     .filePath(u"brulion-media-selftest.wav"_s);
+    QDir().mkpath(QFileInfo(m_file).path());
+    QFile out(m_file);
+    if (!out.open(QIODevice::WriteOnly) || out.write(media::wavFile(tone)) <= 0) {
+        finish(u"cannot write %1"_s.arg(m_file));
+        return;
+    }
+    out.close();
+    m_parts->prober = media::createMediaProber();
+    connect(m_parts->prober.get(), &media::MediaProber::probed, this,
+            [this](const QUrl &, const media::MediaInfo &info) {
+                m_report.insert(u"probed"_s, QJsonObject{{u"ok"_s, info.ok},
+                                                         {u"durationMs"_s, double(info.durationMs)},
+                                                         {u"hasVideo"_s, info.hasVideo},
+                                                         {u"error"_s, info.error}});
+                play();
+            });
+    m_parts->prober->probe(QUrl::fromLocalFile(m_file));
+    // (Twenty seconds at most for it all.)
+    QTimer::singleShot(20000, this, [this] { finish(u"no end in time"_s); });
+}
+
+void MediaSelfTest::play()
+{
+    m_parts->engine = media::createMediaEngine();
+    media::MediaEngine *engine = m_parts->engine.get();
+    if (!engine->available()) {
+        finish(u"no player in this build"_s);
+        return;
+    }
+    connect(engine, &media::MediaEngine::positionChanged, this,
+            [this, engine] { m_reached = std::max(m_reached, engine->position()); });
+    connect(engine, &media::MediaEngine::ended, this, [this] { finish(QString()); });
+    connect(engine, &media::MediaEngine::errorChanged, this, [this, engine] {
+        if (!engine->error().isEmpty())
+            finish(engine->error());
+    });
+    engine->setMuted(true);
+    engine->setSource(QUrl::fromLocalFile(m_file));
+    engine->play();
+}
+
+void MediaSelfTest::finish(const QString &why)
+{
+    if (m_done)
+        return;
+    m_done = true;
+    media::MediaEngine *engine = m_parts->engine.get();
+    m_report.insert(u"played"_s, QJsonObject{{u"durationMs"_s, double(engine ? engine->duration() : -1)},
+                                             {u"reachedMs"_s, double(m_reached)},
+                                             {u"ended"_s, why.isEmpty()},
+                                             {u"error"_s, why}});
+    const QJsonObject probed = m_report.value(u"probed"_s).toObject();
+    m_report.insert(u"ok"_s, why.isEmpty() && probed.value(u"ok"_s).toBool());
+    if (m_publish)
+        m_publish("brulionMediaSelfTest", m_report);
+}
+
 void startBrowserSelfTests(QQmlApplicationEngine *engine, shell::AppController *app, const QStringList &args,
                            PublishFn publish)
 {
@@ -672,6 +762,8 @@ void startBrowserSelfTests(QQmlApplicationEngine *engine, shell::AppController *
     // (At once: a start route's message goes as soon as the notebook is ready, maybe before "ready".)
     if (app && args.contains(u"--selftest-chat"_s))
         (new ChatSelfTest(app->workspace(), publish, app))->start();
+    if (app && args.contains(u"--selftest-media"_s))
+        (new MediaSelfTest(publish, app))->start();
     if (!app || (!pictures && !pen && !pdf && !linkParts))
         return;
     const auto run = [engine, app, pictures, pen, pdf, pdfAuto, linkParts, publish = std::move(publish)] {

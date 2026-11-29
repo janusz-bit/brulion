@@ -19,6 +19,9 @@
 //                         shown
 //   ChatSelfTest          the AI chat ("brulionChatSelfTest": what it sent, the notifications it
 //                         asked for, the failures it showed)
+//   MediaSelfTest         the players' engine and prober ("brulionMediaSelfTest": a second of a
+//                         tone written to the temporary folder, its length probed, then played
+//                         muted to its end — in the browser the page's own media element)
 //   startBrowserSelfTests the flows named by the app's arguments, once the app is ready
 //
 // Platform-neutral: results go through `publish` (in the browser platform::publishSelfTestResult:
@@ -38,6 +41,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <utility>
 
 class QQmlApplicationEngine;
@@ -269,6 +273,31 @@ private:
     QJsonArray m_notified;
     QStringList m_failures;
     QJsonObject m_report;
+};
+
+/// The players of this build on a WAV file it writes (`?selftest=media`): {probed: {ok, durationMs,
+/// error}, played: {durationMs, reachedMs, ended, error}, ok}. Muted (a browser plays a muted
+/// element without a user's gesture).
+class MediaSelfTest : public QObject {
+    Q_OBJECT
+public:
+    MediaSelfTest(PublishFn publish, QObject *parent = nullptr);
+    ~MediaSelfTest() override;
+
+    void start();
+    QJsonObject report() const { return m_report; }
+
+private:
+    void play();
+    void finish(const QString &why);
+
+    PublishFn m_publish;
+    QString m_file;
+    QJsonObject m_report;
+    struct Parts;
+    std::unique_ptr<Parts> m_parts;
+    qint64 m_reached = 0;
+    bool m_done = false;
 };
 
 /// main.cpp, the browser: starts the flows `args` names (--selftest-webpictures: the pictures of

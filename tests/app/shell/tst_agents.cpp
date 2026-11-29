@@ -4419,9 +4419,9 @@ private Q_SLOTS:
             QCOMPARE(scratchTarget->project, u"scratch"_s);
             QCOMPARE(scratchTarget->thread, threadName);
             terminal::TerminalSession session;
-            session.setRemote(terminal::RemotePlace{std::make_shared<sync::NetworkHttpTransport>(), scratchTarget->base,
-                                                    scratchTarget->token, scratchTarget->project, scratchTarget->worktree, scratchTarget->host,
-                                                    scratchTarget->thread});
+            session.setRemote(terminal::RemotePlace{
+                    std::make_shared<sync::NetworkHttpTransport>(), scratchTarget->base, scratchTarget->token,
+                    scratchTarget->project, scratchTarget->worktree, scratchTarget->host, scratchTarget->thread});
             QVERIFY(session.start());
             session.write(u"pwd\r"_s);
             const QString inThere = QFileInfo(scratchThere + u'/' + threadName).canonicalFilePath();

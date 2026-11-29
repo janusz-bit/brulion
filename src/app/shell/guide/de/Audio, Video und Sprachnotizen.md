@@ -52,7 +52,7 @@ Eine kurze Notiz wird zu einem Absatz. Eine längere Aufnahme — eine Vorlesung
 **Text während der Aufnahme** (standardmäßig an, in denselben Einstellungen) zeigt die Wörter unter dem Rekorder, während du sprichst, und im Feld des KI-Chats, während du diktierst. Es ist eine schnelle Vorschau: Sobald du speicherst, wird die ganze Aufnahme noch einmal angehört, sorgfältiger, und dieser Text kommt in die Notiz. Kommt das Gerät nicht mit — die Wörter kommen mehr als zehn Sekunden zu spät —, hört es für diese Aufnahme auf und bleibt mit diesem Modell aus, bis du in den Einstellungen auf **Erneut versuchen** tippst; ein kleineres Modell kommt vielleicht mit.
 
 > [!tip] Wo es funktioniert
-> Die Player funktionieren auf dem Computer (Linux, Windows) und auf Android; im Browser öffnet sich eine Aufnahme oder ein Video in einem neuen Tab, wo der Browser sie abspielt. Sprache in Text umwandeln funktioniert dort, wo das Modell auf dem Gerät läuft: im NixOS-Paket, im AppImage, unter Windows und auf Android (nicht im Browser).
+> Die Player funktionieren auf dem Computer (Linux, Windows), auf Android und im Browser — dort über den eigenen Player des Browsers, ein Video unter Brulions Menüs; Sprachnotizen werden dort auch aufgenommen (der Browser fragt nach dem Mikrofon), als MP4, WebM oder Ogg, je nachdem, was er aufnimmt. Sprache in Text umwandeln funktioniert dort, wo das Modell auf dem Gerät läuft: im NixOS-Paket, im AppImage, unter Windows und auf Android (nicht im Browser).
 
 ## In der Datei
 ```markdown

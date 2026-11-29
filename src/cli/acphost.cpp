@@ -2960,8 +2960,8 @@ void AcpHost::openTerminal(const PairedDevice &device, const QString &project, c
     const QString id = device.id;
     if (project == acp::ScratchProject) {
         // A thread without a project: its folder here, as its session's (codePlace()).
-        const std::optional<acp::CodeSession> code = acp::CodeSession::fromJson(
-                QJsonObject{{u"project"_s, project}, {u"thread"_s, open->thread}});
+        const std::optional<acp::CodeSession> code =
+                acp::CodeSession::fromJson(QJsonObject{{u"project"_s, project}, {u"thread"_s, open->thread}});
         if (!code) {
             reply.send(apiError(400, u"bad_thread"_s, u"The thread's folder is no name"_s));
             return;

@@ -303,7 +303,7 @@ Chromium: `$CHROME` or `chromium`/`google-chrome` from `PATH`; WebGL 2 through S
 checks the built site in **Chromium and Firefox** — pictures from the internet (below, "Pictures
 from the internet"), the stylus in the drawing editor ("Stylus (pressure)"), PDFs ("PDFs in the browser"), parts
 of a link to a page in a folder (`linkparts.spec.mjs`, below), the documentation notebook (`docs.spec.mjs`,
-below) and the AI chat (`chat.spec.mjs`, below). GitHub Actions runs it in
+below), the AI chat (`chat.spec.mjs`, below) and audio (`media.spec.mjs`, below). GitHub Actions runs it in
 `wasm.yml` (job `browsers`, after `build`; the release waits for it — it calls `wasm.yml`); the HTML report, screenshots and traces of failed tests are in the `web-browser-tests` artifact
 (7 days). In CI a failed test is retried once (`retries: 1`; one that passes the second time is marked
 "flaky" in the report). Locally, after `scripts/wasm-build.sh`:
@@ -340,6 +340,10 @@ message on a name that is no secure context.
   could reject a page with such a certificate; it does not touch requests to other sites anyway),
   `?now=2026-10-14 10:00` and `?route=…` in a tab marked for tests (`markTestTab` in
   `tests/web/lib/brulion.mjs`; "Running locally" above).
+* **Audio** (`media.spec.mjs`, `?selftest=media`: src/app/diag/webselftest.h MediaSelfTest): a
+  second of a tone the app writes as a WAV file, its length probed by a hidden element and played
+  muted to its end by the page's own media element (mediaengine_wasm.cpp, docs/UI.md "Audio and
+  video" → In the browser); MediaRecorder takes one of the recording types the app asks for.
 * **The AI chat** (`chat.spec.mjs`, `?selftest=chat`): the assistant switched on in the seeded
   settings, its server `ai.brulion.test`; a new conversation's route with its prompt (sent once the
   notebook is ready) reaches the server as the browser sends it — the model, the words, from the

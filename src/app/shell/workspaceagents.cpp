@@ -2232,8 +2232,8 @@ std::optional<WorkspaceAgents::RemoteTerminalTarget> WorkspaceAgents::remoteTerm
     if (!code.remote || !agent || agent->token.isEmpty())
         return std::nullopt;
     const acp::CodeSession there = codeSessionOf(code);
-    return RemoteTerminalTarget{acp::normalizeRemoteBase(agent->url), agent->token, there.project, there.worktree,
-                                code.host, there.thread};
+    return RemoteTerminalTarget{
+            acp::normalizeRemoteBase(agent->url), agent->token, there.project, there.worktree, code.host, there.thread};
 }
 
 bool WorkspaceAgents::runsHere(const QString &path, const QString &partner) const

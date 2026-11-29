@@ -14,8 +14,8 @@ import Brulion
 // "More": open it in the player view, transcribe it (AppController.speech, the transcript goes
 // under the block), copy a link to the moment it is at (`[[name#t=83]]`), open it in another app.
 // While it is transcribed a row under the bar says how far, with Stop.
-// Where nothing plays (a build without Qt Multimedia, the browser) the card names the file and
-// offers "Open in another app" (a new tab in the browser).
+// Where nothing plays (a build without Qt Multimedia; the browser plays through its own media
+// elements: mediaengine_wasm.cpp) the card names the file and offers "Open in another app".
 //
 //   MediaEmbedTile { entry: embed.modelData; columnWidth: root.width
 //                    onTranscribeRequested: (path, target) => …; onCopyRequested: (text) => … }

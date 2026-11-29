@@ -622,7 +622,7 @@
           // marked for tests: sessionStorage "brulion-selftest" = "1", which tests/web sets
           // before the page loads (by hand: in the console, then reload). A link cannot set it, so
           // a link sent to someone never runs them on their notes nor moves their clock or view.
-          var testFlows = ['webpictures', 'pen', 'pdf', 'pdfauto', 'pickfiles', 'savefile', 'linkparts', 'chat'];
+          var testFlows = ['webpictures', 'pen', 'pdf', 'pdfauto', 'pickfiles', 'savefile', 'linkparts', 'chat', 'media'];
           var testTab = false;
           try {
             testTab = window.sessionStorage.getItem('brulion-selftest') === '1';
@@ -638,7 +638,7 @@
               testing = true;
             }
           });
-          // With ?selftest=webpictures|pen|pdf|pdfauto|linkparts|chat in a test tab only, each one argument "--option=value"
+          // With ?selftest=webpictures|pen|pdf|pdfauto|linkparts|chat|media in a test tab only, each one argument "--option=value"
           // (a value is never an option of its own: ?route=--vault=… stays the route):
           //   ?route=<view> | <route JSON>  → --route (the first route after the notebook opens)
           //   ?now=yyyy-MM-dd HH:mm         → --now (a fixed clock: the journal's day is known)

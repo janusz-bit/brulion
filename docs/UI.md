@@ -6454,9 +6454,21 @@ never its bytes as text.
   second player without sound (`MediaProber`); a video's first frame is kept as a PNG in the cache
   folder (`media-posters/`, keyed by the file's path, size and time), so a page opened again shows it
   at once.
-* **Where nothing plays** (a build without Qt Multimedia — `BRULION_MULTIMEDIA` off, the browser):
-  the card names the file with "Open in another app" (a new tab in the browser, whose own player
-  plays it), the player view the same as an empty state; no "Voice note" command.
+* **In the browser** (Qt for WebAssembly ships no Qt Multimedia): the page's own media elements
+  behind the same QML (`mediaengine_wasm.cpp`, `voicerecorder_wasm.cpp` over platform's
+  `wasm/wasmmedia.h`). A file plays in an `<audio>` / `<video>` element from a blob URL of its
+  bytes; the element's state is read ten times a second and told as QMediaPlayer's signals are
+  (`htmlmedia.h`: position, length — none for a stream —, loading, the end, the error, a picture).
+  A video's element lies over the canvas in its surface's rectangle (`qml/media/wasm/`), cut to the
+  window — under the app's popups and menus, not over them. Lengths and picture sizes are probed by
+  a hidden element (no first frame as a poster). A voice note records with MediaRecorder over
+  getUserMedia's microphone (the browser asks the user) into MP4 (`.m4a`, Safari), WebM (Chrome,
+  Edge) or Ogg (Firefox), with its level from an AnalyserNode, and goes into the notebook as on the
+  desktop once it ends; no text while recording (MediaRecorder hands no samples over), and only WAV
+  recordings are transcribed there.
+* **Where nothing plays** (a build without Qt Multimedia — `BRULION_MULTIMEDIA` off — elsewhere):
+  the card names the file with "Open in another app", the player view the same as an empty state;
+  no "Voice note" command.
 
 Qt Multimedia's backend: FFmpeg on Linux (the Nix package's FFmpeg is built for exactly the formats
 above and the encoders of voice notes: nix/multimedia.nix), Windows and the AppImage (Qt's own

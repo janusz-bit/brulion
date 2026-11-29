@@ -90,8 +90,8 @@ TerminalRegistry *registryForQml()
         const auto target = chats && chats->agents() ? chats->agents()->remoteTerminalOf(key) : std::nullopt;
         if (!target)
             return std::nullopt;
-        return RemotePlace{transport,         target->base, target->token, target->project, target->worktree,
-                           target->host, target->thread};
+        return RemotePlace{transport,        target->base, target->token, target->project,
+                           target->worktree, target->host, target->thread};
     });
     return registry;
 }

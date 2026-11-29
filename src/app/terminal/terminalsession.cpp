@@ -281,7 +281,8 @@ bool TerminalSession::startRemote()
         onFinished(-1, false);
     });
     const term::Screen &screen = m_terminal.screen();
-    remote->start(m_remote->project, acp::RemoteTerminalOpen{m_remote->worktree, screen.columns(), screen.rows(), m_remote->thread});
+    remote->start(m_remote->project,
+                  acp::RemoteTerminalOpen{m_remote->worktree, screen.columns(), screen.rows(), m_remote->thread});
     if (!m_command.isEmpty())
         remote->write(m_command.toUtf8() + '\r');
     m_commandLine = QStringList{m_remote->host};

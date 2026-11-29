@@ -3,6 +3,7 @@
 // settling on the real Workspace (against a tiny HTTP server on 127.0.0.1) and the export with
 // copies after them, a picture that never answers, the pen's report of a drawing canvas.
 // Offscreen with the software scene graph.
+#include "mediaengine.h"
 #include "webselftest.h"
 
 #include "drawingcanvas.h"
@@ -26,6 +27,7 @@
 #include <QQuickWindow>
 #include <QSaveFile>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
@@ -608,6 +610,35 @@ private Q_SLOTS:
         // The text gone: not ready.
         item->setVisible(false);
         QTRY_VERIFY(!published.last("brulionLinkPartsSelfTest").value(u"ready"_s).toBool());
+    }
+
+    // The players (?selftest=media): a second of a tone written, probed, played muted — here with
+    // this build's engine (Qt Multimedia, or none), in the browser the page's own element; the
+    // report comes once, with the file's length.
+    void mediaPlaysATone()
+    {
+        Published published;
+        auto *test = new brulion::diag::MediaSelfTest(published.fn(), this);
+        test->start();
+        QTRY_VERIFY_WITH_TIMEOUT(!published.last("brulionMediaSelfTest").isEmpty(), 25000);
+        const QJsonObject report = published.last("brulionMediaSelfTest");
+        const QJsonObject probed = report.value(u"probed"_s).toObject();
+        const QJsonObject played = report.value(u"played"_s).toObject();
+        if (probed.value(u"ok"_s).toBool()) { // (a machine whose Qt Multimedia has a backend)
+            QVERIFY(std::abs(probed.value(u"durationMs"_s).toDouble() - 1000) <= 50);
+            QVERIFY(!probed.value(u"hasVideo"_s).toBool());
+        } else if (brulion::media::mediaSupported()) {
+            QVERIFY(!probed.value(u"error"_s).toString().isEmpty());
+            QVERIFY(!report.value(u"ok"_s).toBool());
+        } else {
+            QCOMPARE(played.value(u"error"_s).toString(), u"no player in this build"_s);
+            QVERIFY(!report.value(u"ok"_s).toBool());
+        }
+        QTest::qWait(300);
+        QCOMPARE(published.names().count("brulionMediaSelfTest"), 1);
+        delete test;
+        QVERIFY(!QFileInfo::exists(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                                           .filePath(u"brulion-media-selftest.wav"_s)));
     }
 
     // The AI chat (?selftest=chat): what it sent, the notifications it asked for and the failures

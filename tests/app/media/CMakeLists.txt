@@ -22,6 +22,9 @@
 #                         nothing said twice or lost at a seam, the language, off, a transcription
 #                         first, the recording's end, falling behind.
 brulion_add_test(tst_media_playback SOURCES tst_media_playback.cpp LIBS brulion_media)
+# The browser's players and recorder, their part that is no DOM (htmlmedia.h): an element's state
+# read as the engine's, what changed between two reads, a file's type, the recording's type.
+brulion_add_test(tst_media_html SOURCES tst_media_html.cpp LIBS brulion_media)
 brulion_add_test(tst_media_engine SOURCES tst_media_engine.cpp LIBS brulion_media Qt6::Gui)
 set_tests_properties(tst_media_engine PROPERTIES TIMEOUT 300)
 # Silent: no sound card is reached (the player's clock runs without one).

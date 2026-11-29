@@ -2289,8 +2289,10 @@ private Q_SLOTS:
             const QString scratch = r.json.value(u"terminal"_s).toString();
             const QString folder = QDir::cleanPath(m_tmp.filePath(u"HOME/.brulion/scratch/2026-11-29-hejo"_s));
             QVERIFY(QFileInfo(folder).isDir());
-            QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(scratch),
-                          QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1("pwd\r"_ba.toBase64())}}).toJson(),
+            QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(scratch), QJsonDocument(QJsonObject{{
+                                                                            u"data"_s,
+                                                                            QString::fromLatin1("pwd\r"_ba.toBase64())
+                                                                        }}).toJson(),
                           bearer(other))
                              .status,
                      204);
@@ -2298,9 +2300,9 @@ private Q_SLOTS:
             qint64 next = 0;
             QVERIFY2(QTest::qWaitFor(
                              [&] {
-                                 const HttpResult out = http(
-                                         "GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(scratch).arg(next), {},
-                                         bearer(other));
+                                 const HttpResult out =
+                                         http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(scratch).arg(next), {},
+                                              bearer(other));
                                  seen += QByteArray::fromBase64(out.json.value(u"data"_s).toString().toLatin1());
                                  next = qint64(out.json.value(u"next"_s).toDouble());
                                  return seen.contains(QFileInfo(folder).canonicalFilePath().toUtf8());

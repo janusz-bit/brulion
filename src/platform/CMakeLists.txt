@@ -263,6 +263,7 @@ if(EMSCRIPTEN)
         wasm/wasmfiles.h wasm/wasmfiles.cpp
         wasm/wasmselftest.h wasm/wasmselftest.cpp
         wasm/wasmopen.h wasm/wasmopen.cpp
+        wasm/wasmmedia.h wasm/wasmmedia.cpp
     )
     set(QT_NO_PRIVATE_MODULE_WARNING ON)
     find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
