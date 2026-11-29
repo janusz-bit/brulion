@@ -104,7 +104,7 @@ QtObject {
     function rightClickCell(r: int, c: int): void {
         test.window.taskEvents.mouseClick(test.view(), test.cellX(c), test.cellY(r), Qt.RightButton, Qt.NoModifier, -1)
     }
-    function cellInput(): T.TextField {
+    function cellInput(): T.TextArea {
         const t = test.view()
         return t ? t.cellInput : null
     }
@@ -261,6 +261,81 @@ QtObject {
         stepsPart7()
         stepsPart8()
         stepsPart9()
+        stepsPart10()
+    }
+    /// The chip of a reminder in the edited cell (null: none).
+    function cellChip(): Item {
+        const input = test.cellInput()
+        return input !== null ? test.findItem(input, "cellReminderChip") : null
+    }
+    function cellChipLabel(): string {
+        const chip = test.cellChip()
+        const label = chip !== null ? test.findItem(chip, "cellReminderChipLabel") as Text : null
+        return label !== null ? label.text : ""
+    }
+    /// The reminder dialog (a typed property: its members are read through it, not through the
+    /// dialogs' shadowable one).
+    property BReminderDialog reminder: null
+    /// The edited cell's caret (−1: none) and where its chip starts.
+    function caret(): int {
+        const input = test.cellInput()
+        return input !== null ? input.cursorPosition : -1
+    }
+    function chipStart(): int { return Js.indexOf(test.raw(0, 0), "⏰") }
+    function cellLength(): int {
+        const input = test.cellInput()
+        return input !== null ? input.length : -1
+    }
+    function reminderOpen(): bool {
+        const dialogs = test.editor.dialogsNow() as EditorDialogs
+        test.reminder = dialogs !== null ? dialogs.reminderDialog : null
+        return test.reminder !== null && test.reminder.opened
+    }
+    // ---- A reminder in the edited cell is a chip; its click opens the reminder's dialog ----------
+    function stepsPart10(): void {
+        if (test.window.at()) {
+            test.closeCell()
+            test.before = test.window.pageText()
+            test.page.setTableCell(test.row, 0, 0, "Płytki ⏰ 2026-11-20 18:00", false)
+        }
+        if (test.window.at()) test.tapCell(0, 0)
+        if (test.window.at()) test.window.waitStep(test.editing(0, 0) && test.cellChip() !== null,
+                                                   "a reminder in the edited cell is a chip")
+        if (test.window.at()) {
+            check(test.cellChipLabel() !== "" && Js.indexOf(test.cellChipLabel(), "2026-11-20") < 0,
+                  "the chip shows its words, not its token: " + test.cellChipLabel())
+            check(Js.indexOf(test.raw(0, 0), "⏰ 2026-11-20 18:00") > 0, "the cell keeps the token as written")
+            test.cellInput().cursorPosition = test.cellInput().length
+        }
+        // The caret goes over the chip as one unit; put inside it, to its end.
+        if (test.window.at() && !Theme.touchUi) test.keyClick(Qt.Key_Left, Qt.NoModifier)
+        if (test.window.at() && !Theme.touchUi)
+            check(test.caret() === test.chipStart(), "Left after the chip goes before it: " + test.caret())
+        if (test.window.at() && !Theme.touchUi) test.keyClick(Qt.Key_Right, Qt.NoModifier)
+        if (test.window.at() && !Theme.touchUi) {
+            check(test.caret() === test.cellLength(), "Right before it goes after it")
+            test.cellInput().cursorPosition = test.cellInput().length - 3
+        }
+        if (test.window.at() && !Theme.touchUi)
+            check(test.caret() === test.cellLength(), "a caret put inside the chip goes to its end")
+        if (test.window.at()) {
+            check(test.raw(0, 0) === "Płytki ⏰ 2026-11-20 18:00", "the keys wrote nothing")
+            const chip = test.cellChip()
+            if (chip !== null && Theme.touchUi) {
+                test.window.taskEvents.touchPress(chip, chip.width / 2, chip.height / 2)
+                test.window.taskEvents.touchRelease(chip, chip.width / 2, chip.height / 2)
+            } else if (chip !== null) {
+                test.window.taskEvents.mouseClick(chip, chip.width / 2, chip.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+            }
+        }
+        if (test.window.at()) test.window.waitStep(test.reminderOpen(), "a click on it opens the reminder's dialog")
+        if (test.window.at()) {
+            check(test.cellInput() === null, "the cell is left for it")
+            test.reminder.close()
+        }
+        if (test.window.at()) test.window.waitStep(!test.reminderOpen(), "the dialog closes")
+        if (test.window.at()) test.page.undo()
+        if (test.window.at()) test.window.waitStep(test.window.pageText() === test.before, "one undo step puts the cell back")
     }
     function stepsPart1(): void {
         if (test.window.at()) {

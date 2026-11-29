@@ -4952,7 +4952,11 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   the edited text and the file keep the token byte for byte (`MarkdownHighlighter.reminderChips` /
   `chipShapes`, `label` drawn over the pill by `InlineEditor`): the token's characters are laid out
   invisible, the first one as wide as the words and the others with no width, so the chip never
-  wraps inside (a line too short moves it whole to the next). A click or tap on it (a pointing
+  wraps inside (a line too short moves it whole to the next). So in an edited table cell
+  (TableBlockView's field, a one-line `TextArea` with the same highlighter): the chip's words, the
+  caret over it as one unit (Left / Right, a caret put inside goes to its end, Backspace / Delete
+  remove it whole), a click its dialog and a right-click or a long press its menu — the cell left
+  first, as a drawn cell's chip does (`openCellTokenDialog` / `openCellTokenMenu`). A click or tap on it (a pointing
   hand) opens the same reminder dialog on that token (`BlockEditor.editReminderInText`, the edit
   text's range plus `PageController.editOffsetAt`) without moving the caret, and the block is edited
   again when the dialog closes; a right-click or a long press (a finger) opens its `DateChipMenu`

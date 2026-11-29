@@ -67,7 +67,7 @@ Item {
     property int editRow: -2   // -2 none, -1 header
     property int editColumn: -1
     /// The text field of the cell being edited (null when none): leave(), next(), undoTable().
-    final property T.TextField cellInput: null
+    final property T.TextArea cellInput: null
     readonly property bool active: editRow > -2 || root.block.rowData.isSelected
     /// The row of buttons below the grid. Not on hover: a table that grew under the resting mouse
     /// pointer moved everything below it while the page scrolled past, and room kept for hidden
@@ -636,8 +636,8 @@ Item {
         return input.length
     }
     /// The cell field asks to be kept above the toolbar and the keyboard once they show.
-    property T.TextField ensureFor: null
-    function ensureVisibleLater(input: T.TextField): void {
+    property T.TextArea ensureFor: null
+    function ensureVisibleLater(input: T.TextArea): void {
         root.ensureFor = input
         ensureTimer.restart()
     }
@@ -953,11 +953,17 @@ Item {
                             Loader {
                                 anchors.fill: parent
                                 active: cell.editingCell
-                                sourceComponent: T.TextField {
+                                // One line of text (Enter, Tab and the arrows are the table's) that keeps a
+                                // ⏰ reminder a chip while it is edited, as a block's text does
+                                // (InlineEditor's: MarkdownHighlighter.reminderChips, the caret over a
+                                // chip as one unit, a click its dialog, a right-click its menu).
+                                sourceComponent: T.TextArea {
                                     id: input
                                     leftPadding: root.cellPadding
                                     rightPadding: root.cellPadding
-                                    verticalAlignment: TextInput.AlignVCenter
+                                    wrapMode: TextEdit.NoWrap
+                                    textFormat: TextEdit.PlainText
+                                    verticalAlignment: TextEdit.AlignVCenter
                                     font.family: cell.formula ? Theme.fontMono : Theme.fontUi
                                     font.pixelSize: Theme.textBase
                                     font.weight: cell.headerCell ? Theme.weightSemiBold : Theme.weightNormal
@@ -974,6 +980,127 @@ Item {
                                     }
                                     property bool done: false
                                     property bool ready: false
+                                    /// The text the cell last got from the field (its highlighting's changes
+                                    /// are no new text).
+                                    property string written: ""
+                                    readonly property real chipPadding: 2
+                                    FontMetrics { id: chipMetrics; font: input.font }
+                                    MarkdownHighlighter {
+                                        id: cellHighlighter
+                                        textDocument: input.textDocument
+                                        palette: root.block.editor.highlighterPalette
+                                        mode: "inline"
+                                        reminderChips: !cell.formula
+                                        chipLocale: DatesHelper.locale
+                                        chipToday: root.block.controller.todayDate
+                                    }
+                                    // The chips: their pills under the text, over it what a click does.
+                                    Repeater {
+                                        model: cellHighlighter.chipShapes
+                                        delegate: Rectangle {
+                                            required property richTextPill modelData
+                                            z: -1
+                                            x: input.leftPadding + modelData.x - input.chipPadding
+                                            y: input.topPadding + modelData.y
+                                            width: modelData.width + 2 * input.chipPadding
+                                            height: modelData.height
+                                            radius: height / 2
+                                            antialiasing: true
+                                            color: modelData.color
+                                        }
+                                    }
+                                    Repeater {
+                                        model: cellHighlighter.chipShapes
+                                        delegate: MouseArea {
+                                            id: cellChip
+                                            required property richTextPill modelData
+                                            objectName: "cellReminderChip"
+                                            x: input.leftPadding + modelData.x - input.chipPadding
+                                            y: input.topPadding + modelData.y
+                                            width: modelData.width + 2 * input.chipPadding
+                                            height: modelData.height
+                                            hoverEnabled: !Theme.touchUi
+                                            cursorShape: Qt.PointingHandCursor
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: qsTr("Change reminder")
+                                            Accessible.description: modelData.label
+                                            /// The chip's words ("⏰ jutro 18:00"; the cell keeps the token as written).
+                                            readonly property string label: modelData.label
+                                            onClicked: (mouse) => input.chipActivated(cellChip.modelData.from, cellChip.modelData.to,
+                                                                                      mouse.button === Qt.RightButton, cellChip,
+                                                                                      mouse.x, mouse.y)
+                                            // A finger held on it: its menu (no click follows).
+                                            onPressAndHold: (mouse) => {
+                                                if (Theme.touchUi)
+                                                    input.chipActivated(cellChip.modelData.from, cellChip.modelData.to, true, cellChip,
+                                                                        mouse.x, mouse.y)
+                                                else
+                                                    mouse.accepted = false
+                                            }
+                                            Text {
+                                                objectName: "cellReminderChipLabel"
+                                                x: input.chipPadding
+                                                y: cellChip.modelData.baseline - cellChip.modelData.y - chipMetrics.ascent
+                                                textFormat: Text.PlainText
+                                                text: cellChip.modelData.label
+                                                font: input.font
+                                                color: cellChip.modelData.textColor
+                                            }
+                                        }
+                                    }
+                                    /// A chip clicked: the cell's text written and the cell left, then the
+                                    /// reminder's dialog (`menu`: its menu at the chip) on its token — as a
+                                    /// drawn cell's chip does.
+                                    function chipActivated(from: int, to: int, menu: bool, item: Item, x: real, y: real): void {
+                                        const r = rowItem.r
+                                        const c = cell.c
+                                        const link = "date:" + from + "-" + to
+                                        input.leave(root.noCell, 0)
+                                        if (menu)
+                                            root.block.editor.openCellTokenMenu(root.blockIndex, r, c, link, item, x, y)
+                                        else
+                                            root.block.editor.openCellTokenDialog(root.blockIndex, r, c, link)
+                                    }
+                                    /// The keys that treat a chip as one unit: Left / Right over it (with
+                                    /// Shift its whole text selected), Backspace / Delete remove it. False: not
+                                    /// at a chip (InlineEditor.chipKey()).
+                                    function chipKey(key: int, modifiers: int): bool {
+                                        if (!cellHighlighter.reminderChips || input.preeditText !== ""
+                                                || (modifiers & (Qt.AltModifier | Qt.MetaModifier | Qt.ControlModifier)) !== 0)
+                                            return false
+                                        const shift = (modifiers & Qt.ShiftModifier) !== 0
+                                        const pos = input.cursorPosition
+                                        const selected = input.selectionStart !== input.selectionEnd
+                                        let other = -1
+                                        if (key === Qt.Key_Left)
+                                            other = cellHighlighter.chipEndingAt(pos)
+                                        else if (key === Qt.Key_Right)
+                                            other = cellHighlighter.chipStartingAt(pos)
+                                        else if (key === Qt.Key_Backspace || key === Qt.Key_Delete) {
+                                            if (!selected && !shift)
+                                                other = key === Qt.Key_Backspace ? cellHighlighter.chipEndingAt(pos) : cellHighlighter.chipStartingAt(pos)
+                                            if (other >= 0)
+                                                input.remove(Math.min(other, pos), Math.max(other, pos))
+                                            return other >= 0
+                                        }
+                                        if (other < 0 || (selected && !shift))
+                                            return false
+                                        if (shift)
+                                            input.moveCursorSelection(other, TextEdit.SelectCharacters)
+                                        else
+                                            input.cursorPosition = other
+                                        return true
+                                    }
+                                    /// A caret put inside a chip goes to its end (InlineEditor.chipSnap()).
+                                    onCursorPositionChanged: {
+                                        if (!cellHighlighter.reminderChips || input.preeditText !== ""
+                                                || input.selectionStart !== input.selectionEnd)
+                                            return
+                                        const to = cellHighlighter.chipToAround(input.cursorPosition)
+                                        if (to >= 0)
+                                            input.cursorPosition = to
+                                    }
                                     /// Commit the text and end the cell's editing; then cell (nextRow,
                                     /// nextColumn) is edited (root.noCell: none; past the last row: a new one).
                                     function leave(nextRow: int, nextColumn: int): void {
@@ -996,6 +1123,7 @@ Item {
                                         text = root.typedText !== "" ? root.typedText : root.rawText(rowItem.r, cell.c)
                                         const caret = root.caretAtStart
                                         cursorPosition = caret < 0 ? length : Math.min(caret, length)
+                                        written = text
                                         ready = true
                                         if (root.typedText !== "")
                                             root.block.controller.setTableCell(root.blockIndex, rowItem.r, cell.c, text, true)
@@ -1116,8 +1244,21 @@ Item {
                                         }
                                     }
                                     onTextChanged: {
-                                        if (!input.ready || input.done)
+                                        // (Not while it goes: a TextArea's document is emptied as its row
+                                        // or its cell is torn down.)
+                                        if (!input.ready || input.done || rowItem === null || !cell.editingCell)
                                             return
+                                        // (One line: a line break pasted becomes a space, as the field's did.)
+                                        if (Js.indexOf(input.text, "\n") >= 0) {
+                                            const caret = input.cursorPosition
+                                            input.text = Js.replaceAll(input.text, "\n", " ")
+                                            input.cursorPosition = caret
+                                            return
+                                        }
+                                        // (A TextArea tells its highlighting as a change too: only new text is.)
+                                        if (input.text === input.written)
+                                            return
+                                        input.written = input.text
                                         root.block.controller.setTableCell(root.blockIndex, rowItem.r, cell.c, input.text, true)
                                     }
                                     onActiveFocusChanged: {
@@ -1191,6 +1332,11 @@ Item {
                                                    || ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier)) === Qt.ShiftModifier
                                                        && event.key === Qt.Key_Insert)) {
                                             event.accepted = input.pasteCells()
+                                        } else if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
+                                                   && (event.key === Qt.Key_Left || event.key === Qt.Key_Right
+                                                       || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete)
+                                                   && input.chipKey(event.key, event.modifiers)) {
+                                            event.accepted = true
                                         } else if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
                                                    && (event.key === Qt.Key_Up || event.key === Qt.Key_Down
                                                        || event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {

@@ -4029,7 +4029,7 @@ ApplicationWindow {
     }
     /// A caret's rectangle (read through a typed property).
     property rect cursorRect
-    function cellInput(): T.TextField {
+    function cellInput(): T.TextArea {
         return editor.editingTable ? (editor.editingTable as TableBlockView).cellInput : null
     }
     function cellBottom(): real {

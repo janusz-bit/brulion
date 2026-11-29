@@ -247,11 +247,11 @@ QtObject {
         }
     }
     /// The table cell's field with the keyboard under `item`, or null.
-    function focusedField(item: Item): TextInput {
+    function focusedField(item: Item): TextEdit {
         if (!item)
             return null
         if (item.activeFocus && DevTest.hasMember(item, "cursorPosition"))
-            return item as TextInput
+            return item as TextEdit
         for (let i = 0; i < window.childCount(item); ++i) {
             const found = focusedField(window.childAt(item, i))
             if (found)
