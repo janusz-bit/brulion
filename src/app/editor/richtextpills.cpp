@@ -432,8 +432,8 @@ void RichTextPills::refresh()
                     const qreal baseline = segment.line.y() + segment.line.ascent();
                     const qreal top = baseline - metrics.ascent() + m_inset;
                     const qreal bottom = baseline + metrics.descent() - m_inset;
-                    out.append({QRectF(segment.origin.x() + segment.x1, segment.origin.y() + top, segment.x2 - segment.x1,
-                                       std::max<qreal>(1, bottom - top)),
+                    out.append({QRectF(segment.origin.x() + segment.x1, segment.origin.y() + top,
+                                       segment.x2 - segment.x1, std::max<qreal>(1, bottom - top)),
                                 span.color, span.round, span.from, span.to, span.icon});
                 }
             }

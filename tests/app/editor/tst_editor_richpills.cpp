@@ -381,9 +381,9 @@ private Q_SLOTS:
         pills.attach(&doc);
         doc.setHtml(u"<p>Kopiuję do sklepu sam ich katalog przez %1:</p>"
                     u"<table border=\"1\" cellpadding=\"4\"><tr><td>Krok</td><td>Wynik</td></tr>"
-                    u"<tr><td>1. Ewaluacja %2, %3</td><td>przechodzi; %4 i RPi się nie zmienia</td></tr></table>"_s
-                            .arg(render(u"`builtins.path`"_s), render(u"`nixos`"_s), render(u"`wsl`"_s),
-                                 render(u"`drvPath`"_s)));
+                    u"<tr><td>1. Ewaluacja %2, %3</td><td>przechodzi; %4 i RPi się nie zmienia</td></tr></table>"_s.arg(
+                            render(u"`builtins.path`"_s), render(u"`nixos`"_s), render(u"`wsl`"_s),
+                            render(u"`drvPath`"_s)));
         const QList<RichTextPills::Pill> list = pills.pillList();
         QCOMPARE(list.size(), 4);
         QAbstractTextDocumentLayout *layout = doc.documentLayout();
@@ -391,8 +391,11 @@ private Q_SLOTS:
         for (const RichTextPills::Pill &p : list) {
             const int at = layout->hitTest(p.rect.center(), Qt::FuzzyHit);
             QVERIFY2(at >= p.from && at <= p.to,
-                     qPrintable(u"the shape of %1–%2 at (%3, %4) is over position %5"_s.arg(p.from).arg(p.to)
-                                        .arg(p.rect.center().x()).arg(p.rect.center().y()).arg(at)));
+                     qPrintable(u"the shape of %1–%2 at (%3, %4) is over position %5"_s.arg(p.from)
+                                        .arg(p.to)
+                                        .arg(p.rect.center().x())
+                                        .arg(p.rect.center().y())
+                                        .arg(at)));
         }
         QVERIFY(list[1].rect.top() > tableTop && list[3].rect.top() > tableTop);
     }

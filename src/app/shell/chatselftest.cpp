@@ -71,8 +71,12 @@ QJsonObject selectOption(const QString &id, const QString &name, const QString &
             c.insert(u"description"_s, description);
         list.append(c);
     }
-    return {{u"id"_s, id},           {u"name"_s, name},          {u"type"_s, u"select"_s},
-            {u"category"_s, category}, {u"currentValue"_s, current}, {u"options"_s, list}};
+    return {{u"id"_s, id},
+            {u"name"_s, name},
+            {u"type"_s, u"select"_s},
+            {u"category"_s, category},
+            {u"currentValue"_s, current},
+            {u"options"_s, list}};
 }
 
 /// Claude Code's options as its session offers them: models with a long description each.
@@ -81,13 +85,17 @@ QJsonArray claudeOptions()
     return {selectOption(u"model"_s, u"Model"_s, u"model"_s, u"sonnet"_s,
                          {{u"default"_s, u"Default (recommended)"_s, u"Opus"_s},
                           {u"opus"_s, u"Opus 5.5"_s, u"Opus 5.5 · Best for everyday, complex tasks"_s},
-                          {u"fable"_s, u"Fable 5.2"_s, u"Fable 5.2 · Most capable for your hardest and longest-running tasks"_s},
+                          {u"fable"_s, u"Fable 5.2"_s,
+                           u"Fable 5.2 · Most capable for your hardest and longest-running tasks"_s},
                           {u"sonnet"_s, u"Sonnet 5.5"_s, u"Sonnet 5.5 · Efficient for routine tasks"_s},
                           {u"haiku"_s, u"Haiku 5.5"_s, u"Haiku 5.5 · Fastest for quick answers"_s}}),
             selectOption(u"effort"_s, u"Effort"_s, u"thought_level"_s, u"high"_s,
                          {{u"low"_s, u"Low"_s, {}}, {u"medium"_s, u"Medium"_s, {}}, {u"high"_s, u"High"_s, {}}}),
-            QJsonObject{{u"id"_s, u"ultracode"_s}, {u"name"_s, u"Ultracode"_s}, {u"type"_s, u"boolean"_s},
-                        {u"currentValue"_s, false}, {u"options"_s, QJsonArray()}},
+            QJsonObject{{u"id"_s, u"ultracode"_s},
+                        {u"name"_s, u"Ultracode"_s},
+                        {u"type"_s, u"boolean"_s},
+                        {u"currentValue"_s, false},
+                        {u"options"_s, QJsonArray()}},
             selectOption(u"mode"_s, u"Mode"_s, u"mode"_s, u"auto"_s,
                          {{u"default"_s, u"Default"_s, {}}, {u"auto"_s, u"Auto"_s, {}}, {u"plan"_s, u"Plan"_s, {}}})};
 }
@@ -301,12 +309,13 @@ private:
     // 3. The phone in Code mode over a system navigation bar: the field above it, the chips one row.
     void phoneCodeMode()
     {
-        QQuickItem *shellItem =
-                uidriver::findShown(m_window->contentItem(), [](QQuickItem *item) { return uidriver::isA(item, "AppShell"); });
+        QQuickItem *shellItem = uidriver::findShown(m_window->contentItem(),
+                                                    [](QQuickItem *item) { return uidriver::isA(item, "AppShell"); });
         AppSettings *settings = m_app->settings();
         const QString mode = settings->appMode();
         constexpr int navigationBar = 48;
-        const bool safe = shellItem && evaluateIn(shellItem, u"SafeArea.additionalMargins.bottom = %1"_s.arg(navigationBar));
+        const bool safe =
+                shellItem && evaluateIn(shellItem, u"SafeArea.additionalMargins.bottom = %1"_s.arg(navigationBar));
         check(safe, "the shell's SafeArea margin can be set");
         useAgent();
         // A project's new thread (Code mode's view: its route switches the mode).
@@ -333,10 +342,12 @@ private:
         });
         bool oneRow = chips.size() >= 6;
         for (QQuickItem *c : std::as_const(chips))
-            oneRow = oneRow && qAbs(c->mapToScene(QPointF(0, 0)).y() - chips.first()->mapToScene(QPointF(0, 0)).y()) < 1;
+            oneRow =
+                    oneRow && qAbs(c->mapToScene(QPointF(0, 0)).y() - chips.first()->mapToScene(QPointF(0, 0)).y()) < 1;
         check(oneRow, "a new conversation's chips are one row");
         QQuickItem *strip = chips.isEmpty() ? nullptr : uidriver::enclosingFlickable(chips.first());
-        check(strip && uidriver::canScroll(strip, QPointF(80, 0)), "the row scrolls sideways to the chips beyond the screen");
+        check(strip && uidriver::canScroll(strip, QPointF(80, 0)),
+              "the row scrolls sideways to the chips beyond the screen");
         m_app->workspace()->projects()->remove(project);
         m_app->navigate({{u"view"_s, u"journals"_s}});
         settings->setAppMode(mode);
@@ -423,7 +434,8 @@ private:
         });
         if (!opened)
             std::fprintf(stderr, "selftest: the click at %d went to %s; the view is %s %s\n", link,
-                         qPrintable(uidriver::itemsAt(m_window, pointAt(edit, link + 2))), qPrintable(m_app->currentView()),
+                         qPrintable(uidriver::itemsAt(m_window, pointAt(edit, link + 2))),
+                         qPrintable(m_app->currentView()),
                          qPrintable(m_app->currentRoute().value(u"path"_s).toString()));
         check(opened, "a click on a link in a selectable answer opens its page");
     }
@@ -439,7 +451,8 @@ private:
         // (A drag of a finger over the text scrolls: nothing is selected.)
         check(text->property("selectedText").toString().isEmpty(), "nothing is selected at first");
         const QPointF at = pointAt(edit, positionOf(edit, u"Kopiuję"_s));
-        check(uidriver::touchHoldNow(m_window, at, [this] { return uidriver::openMenus(m_window) > 0; }, 3000),
+        check(uidriver::touchHoldNow(
+                      m_window, at, [this] { return uidriver::openMenus(m_window) > 0; }, 3000),
               "a long press on the answer opens its menu");
         QQuickItem *select = steady([this] { return named(u"chatMessageSelect"_s); });
         check(select != nullptr, "the menu has “Select text”");

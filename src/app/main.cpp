@@ -58,12 +58,12 @@
 // The desktop (Linux, Windows): system tray (Qt Widgets, hence QApplication) and one instance per
 // session.
 #include "appmessage.h"
+#include "chatselftest.h"
 #include "cli.h" // `brulion cli …`: the command line (src/cli)
 #include "controlprotocol.h"
 #include "desktop/desktoptray.h"
 #include "ioselftest.h"
 #include "notifyselftest.h"
-#include "chatselftest.h"
 #include "onboardingselftest.h"
 #include "profile.h"
 #include "remotecontrol.h" // --remote-control: AI agents drive the running app (brulion-cli app …)

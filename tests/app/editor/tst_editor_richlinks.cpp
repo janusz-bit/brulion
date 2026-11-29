@@ -109,7 +109,7 @@ private Q_SLOTS:
         // Its rectangle covers both of its parts: "link" too.
         const QTextCursor last = doc->find(u"link"_s);
         const int at = doc->documentLayout()->hitTest(QPointF(links[0].rect.right() - 1, links[0].rect.center().y()),
-                                                     Qt::FuzzyHit);
+                                                      Qt::FuzzyHit);
         QVERIFY2(at >= last.selectionStart(), qPrintable(QString::number(at)));
     }
 
@@ -150,8 +150,8 @@ private Q_SLOTS:
     void aLinkInATableIsInItsCell()
     {
         const auto doc = documentOf(u"<p>Przed tabelą.</p><table border=\"1\" cellpadding=\"4\"><tr><td>Krok</td>"
-                                    u"<td>Wynik</td></tr><tr><td>Plan</td><td>Zobacz %1</td></tr></table>"_s
-                                            .arg(render(u"[[Spis treści]]"_s)),
+                                    u"<td>Wynik</td></tr><tr><td>Plan</td><td>Zobacz %1</td></tr></table>"_s.arg(
+                                            render(u"[[Spis treści]]"_s)),
                                     400);
         const auto links = RichTextLinks::linksOf(doc.get(), LineHeight);
         QCOMPARE(texts(links), QStringList{u"Spis treści"_s});
@@ -159,7 +159,8 @@ private Q_SLOTS:
         const QTextCursor found = doc->find(u"Spis treści"_s);
         QVERIFY2(at >= found.selectionStart() && at <= found.selectionEnd(),
                  qPrintable(u"the link's rectangle at (%1, %2) is over position %3"_s.arg(links[0].rect.center().x())
-                                    .arg(links[0].rect.center().y()).arg(at)));
+                                    .arg(links[0].rect.center().y())
+                                    .arg(at)));
     }
 
     void textModeMatchesTheDocument()
