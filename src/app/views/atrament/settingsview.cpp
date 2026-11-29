@@ -59,6 +59,7 @@ constexpr float kRowGap = 32;        // Theme.space8: 16 px on each side of the 
 constexpr float kCompactRowGap = 24; // Theme.space6
 constexpr float kProgressGap = 12;   // Theme.space3: a progress bar under its row (BProgressBar)
 constexpr float kProgressHeight = 4; // BProgressBar's track
+constexpr float kKeyCapHeight = 18;  // BKbd's key cap
 constexpr std::chrono::milliseconds kSpinnerFrame{33}; // a busy row drawn again as its spinner turns
 constexpr float kTextBesideGap = 16; // the text to its control (Theme.space4)
 constexpr float kStackedGap = 8;     // the text above its control (Theme.space2)
@@ -77,6 +78,15 @@ SettingControl switchFrom(const QVariantMap &row)
 SettingControl badgeFrom(const QVariantMap &row)
 {
     return SettingBadge{row.value(u"text"_s).toString(), row.value(u"tone"_s).toString()};
+}
+
+SettingControl keysFrom(const QVariantMap &row)
+{
+    SettingKeys k;
+    for (const QString &key : row.value(u"keys"_s).toStringList())
+        k.keys.push_back(key);
+    k.none = row.value(u"none"_s).toString();
+    return k;
 }
 
 SettingControl choiceFrom(const QVariantMap &row)
@@ -169,7 +179,7 @@ SettingControl wordsFrom(const QVariantMap &row)
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
         {u"field", &fieldFrom},   {u"badge", &badgeFrom},       {u"switch", &switchFrom}, {u"choice", &choiceFrom},
         {u"button", &buttonFrom}, {u"swatches", &swatchesFrom}, {u"checks", &checksFrom}, {u"order", &orderFrom},
-        {u"slots", &slotsFrom},   {u"text", &wordsFrom}};
+        {u"slots", &slotsFrom},   {u"text", &wordsFrom},        {u"keys", &keysFrom}};
 
 // The control is one of these kinds.
 template<class... Kinds>
@@ -651,8 +661,8 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
     at::Div d = at::div().relative().flexRow().flexShrink0();
     if (const auto *choice = std::get_if<SettingChoice>(&r.control)) {
         std::move(d).flexGrow(1).child(choiceControl(row, *choice, cx));
-    } else if (const auto *badgeRow = std::get_if<SettingBadge>(&r.control)) {
-        std::move(d).itemsCenter().child(badge(*badgeRow));
+    } else if (std::optional<at::AnyElement> shown = shownElement(r.control)) {
+        std::move(d).itemsCenter().child(std::move(*shown));
     } else if (const auto *b = std::get_if<SettingButton>(&r.control)) {
         const float grow = buttonFills(r, *b) ? 1 : 0;
         std::move(d).flexGrow(grow).child(button(row, *b).flexGrow(grow));
@@ -712,6 +722,45 @@ at::AnyElement SettingsView::extraButton(const SettingExtra &e, const QString &r
                                        {u"y"_s, click.down.position.y}});
                 w.stopPropagation();
             });
+}
+
+std::optional<at::AnyElement> SettingsView::shownElement(const SettingControl &control) const
+{
+    if (const auto *b = std::get_if<SettingBadge>(&control))
+        return badge(*b);
+    if (const auto *k = std::get_if<SettingKeys>(&control))
+        return keyCaps(*k);
+    return std::nullopt;
+}
+
+// BKbd: a key cap each (18 px, the card's fill, a frame, the key in the muted small words), told as
+// the sequence; none: its words, muted.
+at::AnyElement SettingsView::keyCaps(const SettingKeys &k) const
+{
+    if (k.keys.empty())
+        return at::div().textSize(m_look.smallSize).textColor(m_look.muted).child(at::text(u16View(k.none)));
+    QStringList words;
+    at::Div caps = at::div().flexRow().itemsCenter().gap(3).role(at::Role::Text);
+    for (const QString &key : k.keys) {
+        words.append(key);
+        std::move(caps).child(at::div()
+                                      .h(kKeyCapHeight)
+                                      .minW(kKeyCapHeight)
+                                      .px(5)
+                                      .flexRow()
+                                      .itemsCenter()
+                                      .justifyCenter()
+                                      .rounded(5)
+                                      .bg(m_look.card)
+                                      .border(1)
+                                      .borderColor(m_look.buttonBorder)
+                                      .textSize(m_look.smallSize - 2)
+                                      .fontMedium()
+                                      .textColor(m_look.muted)
+                                      .ariaHidden()
+                                      .child(at::text(u16View(key))));
+    }
+    return std::move(caps).ariaLabel(u16View(words.join(u'+')));
 }
 
 // A status at a row's end: BBadge's pill, its tone's colours.

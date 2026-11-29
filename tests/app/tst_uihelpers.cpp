@@ -611,6 +611,19 @@ private Q_SLOTS:
         QCOMPARE(brulion::ui::TextHelper().shortcutKeys(sequence), keys);
     }
 
+    // Each row's `field` split as shortcutKeys does (rows without it: no keys).
+    void shortcutKeysOf()
+    {
+        const QVariantList rows{QVariantMap{{u"sequence"_s, u"Ctrl+K"_s}}, QVariantMap{{u"sequence"_s, QString()}},
+                                QVariantMap{{u"other"_s, u"Alt+Up"_s}}, QVariantMap{{u"sequence"_s, u"Alt+Up"_s}}};
+        const QVariantList keys = brulion::ui::TextHelper().shortcutKeysOf(rows, u"sequence"_s);
+        QCOMPARE(keys.size(), 4);
+        QCOMPARE(keys.at(0).toStringList(), (QStringList{u"Ctrl"_s, u"K"_s}));
+        QVERIFY(keys.at(1).toStringList().isEmpty());
+        QVERIFY(keys.at(2).toStringList().isEmpty());
+        QCOMPARE(keys.at(3).toStringList(), (QStringList{u"Alt"_s, u"↑"_s}));
+    }
+
     void fuzzyRankTexts()
     {
         brulion::ui::TextHelper t;

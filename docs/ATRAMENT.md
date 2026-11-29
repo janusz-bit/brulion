@@ -2270,8 +2270,20 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    where this device cannot recognize text, saying why —, its languages as check boxes where several
    are installed and "Automatic" after them when chosen by hand, what this notebook holds with
    BSpinner while it reads and Pause / Resume at its end, the device's cache with "Clear" behind its
-   confirmation). Self-test `tst_views_qml_atrament_search_settings`. Of Settings' sections only
-   Keyboard shortcuts (a key recorder) and Extensions (the AI's groups) stay QML.
+   confirmation). Self-test `tst_views_qml_atrament_search_settings`.
+   **Next, Keyboard shortcuts** (design, 2026-11-29): its card of commands drawn by Atrament
+   (ShellShortcutSettings hosting it), the Vim switch, the search field, the recorder and "Restore
+   all" staying QML above it. One kind more, **`keys`** (`{keys: ["Ctrl", "K"], none}`): BKbd's key
+   caps at the row's end (18 px, the card's fill, a frame), `none` muted when there are none. A
+   command's row: its title, "Default: …" when changed, its keys, then Change (Cancel while
+   recording it), "No shortcut" (×) and "Restore the default" (↺) as extras — the same few lists on
+   every row, the click telling the row (`shortcut:<action>`); while recording, why the key cannot
+   be its shortcut as a words row in the danger tone (a conflict's with "Assign here").
+   **Built** (2026-11-29) as designed: the rows made backwards from ShortcutMap.entries, their keys
+   split at once by `TextHelper.shortcutKeysOf` (read by index where each row is made). Of
+   Settings' sections only Extensions (its AI groups) stays QML. `tst_atrament_settings` (keyCaps),
+   `tst_ui_helpers` (shortcutKeysOf), self-test `tst_views_qml_atrament_shortcut_settings` (a
+   command without a shortcut, Change recording, Ctrl+Alt+Shift+J becoming its shortcut).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

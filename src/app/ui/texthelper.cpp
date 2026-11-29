@@ -226,6 +226,15 @@ QStringList TextHelper::shortcutKeys(const QString &sequence) const
     return out;
 }
 
+QVariantList TextHelper::shortcutKeysOf(const QVariantList &rows, const QString &field) const
+{
+    QVariantList keys(rows.size());
+    std::transform(rows.cbegin(), rows.cend(), keys.begin(), [this, &field](const QVariant &row) {
+        return QVariant(shortcutKeys(row.toMap().value(field).toString()));
+    });
+    return keys;
+}
+
 QList<FuzzyRanked> fuzzyRankList(const QString &query, const QStringList &texts, int limit,
                                  const QStringList &secondary)
 {

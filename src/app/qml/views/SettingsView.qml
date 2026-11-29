@@ -4789,7 +4789,11 @@ Item {
 
     Component {
         id: shortcutsSection
-        ShellShortcutSettings {}
+        // (Drawn by Atrament with the settings: its card of commands a group it hosts.)
+        ShellShortcutSettings {
+            atrament: root.settingsAtrament
+            settingsView: root
+        }
     }
 
     Component {

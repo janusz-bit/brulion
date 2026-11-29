@@ -23043,7 +23043,7 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="94"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="4707"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4841"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4845"/>
         <source>Application</source>
         <translation>App</translation>
     </message>
@@ -23451,7 +23451,7 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/views/SettingsView.qml" line="489"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="926"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="959"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4866"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4870"/>
         <source>Calendar</source>
         <translation>Kalender</translation>
     </message>
@@ -25843,105 +25843,105 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="4701"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4826"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4830"/>
         <source>Performance</source>
         <translation>Leistung</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="497"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4830"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4834"/>
         <source>Save memory</source>
         <translation>Speicher sparen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="499"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4832"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4836"/>
         <source>Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.</source>
         <translation>Ansichten, Menüs und Dialoge, die nicht verwendet werden, werden freigegeben und bei Bedarf neu erstellt, und eine Weile nachdem du Brulion verlassen hast, gibt es zurück, was es belegt. Für Geräte mit wenig Arbeitsspeicher.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="500"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4833"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4837"/>
         <source>Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory.</source>
         <translation>Jede Ansicht wird im Voraus aufgebaut und behalten, auch während Brulion im Hintergrund ist, sodass der Wechsel sofort geschieht. Brulion gibt nur dann etwas frei, wenn dem System der Arbeitsspeicher knapp wird.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="519"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4846"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4850"/>
         <source>Keep running in the system tray</source>
         <translation>Im Infobereich weiterlaufen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="520"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4848"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4852"/>
         <source>Closing the window keeps Brulion in the tray, so reminders still ring.</source>
         <translation>Wenn du das Fenster schließt, bleibt Brulion im Infobereich, damit Erinnerungen weiter klingeln.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="521"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4849"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4853"/>
         <source>No system tray was found on this desktop.</source>
         <translation>Auf diesem Desktop wurde kein Infobereich gefunden.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="523"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4860"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4863"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4864"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4867"/>
         <source>Click on the tray icon</source>
         <translation>Klick auf das Symbol im Infobereich</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="524"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4861"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4865"/>
         <source>A double click always shows the window. The calendar shows the month with its tasks and reminders; it is also in the icon&apos;s menu.</source>
         <translation>Ein Doppelklick zeigt immer das Fenster. Der Kalender zeigt den Monat mit seinen Aufgaben und Erinnerungen; er ist auch im Menü des Symbols.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="488"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4865"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4869"/>
         <source>Window</source>
         <translation>Fenster</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="530"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4878"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4882"/>
         <source>Start when you sign in</source>
         <translation>Beim Anmelden starten</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="506"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4880"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4884"/>
         <source>Not in a separate profile (BRULION_PROFILE): Windows starts the default one.</source>
         <translation>Nicht in einem separaten Profil (BRULION_PROFILE): Windows würde das Standardprofil starten.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="507"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4882"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4886"/>
         <source>Brulion starts hidden in the tray, so reminders ring from the moment you sign in.</source>
         <translation>Brulion startet versteckt im Infobereich, damit Erinnerungen ab dem Moment klingeln, in dem du dich anmeldest.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="508"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4883"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4887"/>
         <source>Brulion starts after you sign in.</source>
         <translation>Brulion startet, nachdem du dich angemeldet hast.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="534"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="538"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4893"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4897"/>
         <source>Event log</source>
         <translation>Ereignisprotokoll</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="535"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="539"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4894"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4898"/>
         <source>What the app and the sync did, step by step. It stays on this device; share it when something does not work.</source>
         <translation>Was die App und die Synchronisierung getan haben, Schritt für Schritt. Es bleibt auf diesem Gerät; teile es, wenn etwas nicht funktioniert.</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4899"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4903"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n Warnung oder Fehler</numerusform>
@@ -25950,50 +25950,50 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="541"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4911"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4915"/>
         <source>Detailed log</source>
         <translation>Ausführliches Protokoll</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="542"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4912"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4916"/>
         <source>Also writes every request to the server (never note contents or passwords). Turn it on when syncing gives trouble.</source>
         <translation>Schreibt auch jede Anfrage an den Server mit (nie Notizinhalte oder Passwörter). Schalte es ein, wenn die Synchronisierung Probleme macht.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="545"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4920"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4924"/>
         <source>Check for new versions</source>
         <translation>Nach neuen Versionen suchen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="590"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5053"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5057"/>
         <source>AI agents and scripts can then see and use Brulion (brulion-cli app). Any program you run could read your notes too: turn it on only while you need it.</source>
         <translation>KI-Agenten und Skripte können Brulion dann sehen und bedienen (brulion-cli app). Jedes Programm, das du startest, könnte dann auch deine Notizen lesen: Schalte es nur ein, solange du es brauchst.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="548"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4927"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4931"/>
         <source>Version</source>
         <translation>Version</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="516"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4928"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4932"/>
         <source>Brulion %1 · %2</source>
         <translation>Brulion %1 · %2</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="549"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4930"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4934"/>
         <source>About</source>
         <translation>Über</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="550"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="3203"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4938"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4942"/>
         <source>Licence</source>
         <translation>Lizenz</translation>
     </message>
@@ -26167,104 +26167,104 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="546"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4921"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4925"/>
         <source>Once a day Brulion asks GitHub for a newer version. Nothing about your notes is sent.</source>
         <translation>Einmal am Tag fragt Brulion bei GitHub nach einer neueren Version. Nichts über deine Notizen wird gesendet.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="551"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4939"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4943"/>
         <source>Free software: GNU Affero General Public License 3.0 or later (AGPL-3.0). Icons: Lucide (ISC). Fonts: Inter, Literata, JetBrains Mono; emoji and symbols: Noto Emoji, Noto Sans Math (OFL 1.1).</source>
         <translation>Freie Software: GNU Affero General Public License 3.0 oder neuer (AGPL-3.0). Symbole: Lucide (ISC). Schriften: Inter, Literata, JetBrains Mono; Emoji und Symbole: Noto Emoji, Noto Sans Math (OFL 1.1).</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="552"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4941"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4945"/>
         <source>Read</source>
         <translation>Lesen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="553"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4949"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4953"/>
         <source>Source code</source>
         <translation>Quellcode</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="4723"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4967"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4971"/>
         <source>Browser extension (Web Clipper)</source>
         <translation>Browser-Erweiterung (Web Clipper)</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="4724"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4974"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4978"/>
         <source>Save articles, selections, whole pages and screenshots from Chrome, Chromium, Brave, Edge and Firefox into this notebook, with their pictures. Install the extension in the browser, then connect the browsers here — once.</source>
         <translation>Speichere Artikel, Auswahlen, ganze Seiten und Bildschirmfotos aus Chrome, Chromium, Brave, Edge und Firefox in diesem Notizbuch, mit ihren Bildern. Installiere die Erweiterung im Browser und verbinde die Browser dann hier — einmalig.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="570"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4997"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5001"/>
         <source>Broken</source>
         <translation>Defekt</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="570"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4997"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5001"/>
         <source>Connected</source>
         <translation>Verbunden</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="577"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5009"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5013"/>
         <source>Connect again</source>
         <translation>Erneut verbinden</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="577"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5009"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5013"/>
         <source>Connect browsers</source>
         <translation>Browser verbinden</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="493"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5018"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5022"/>
         <source>Disconnect</source>
         <translation>Trennen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="491"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="494"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5024"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5028"/>
         <source>How to install the extension</source>
         <translation>So installierst du die Erweiterung</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="4746"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5048"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5052"/>
         <source>For developers</source>
         <translation>Für Entwickler</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="589"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5052"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5056"/>
         <source>Allow agents to control the app (local socket)</source>
         <translation>Agenten die App steuern lassen (lokaler Socket)</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="597"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5068"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5072"/>
         <source>The socket could not be opened: %1</source>
         <translation>Der Socket konnte nicht geöffnet werden: %1</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="600"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5071"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5075"/>
         <source>On for this run (started with --remote-control).</source>
         <translation>Für diesen Lauf an (gestartet mit --remote-control).</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="601"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="5072"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="5076"/>
         <source>Listening at %1</source>
         <translation>Lauscht auf %1</translation>
     </message>
@@ -26273,8 +26273,8 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/views/SettingsView.qml" line="540"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="554"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1395"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4903"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4952"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4907"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4956"/>
         <source>Open</source>
         <translation>Öffnen</translation>
     </message>
@@ -29674,118 +29674,137 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
 <context>
     <name>ShellShortcutSettings</name>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="47"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="48"/>
         <source>“%1” now has %2</source>
         <translation>„%1“ hat jetzt %2</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="58"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="59"/>
         <source>“%1” now has %2; “%3” has no shortcut</source>
         <translation>„%1“ hat jetzt %2; „%3“ hat kein Tastenkürzel</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="64"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="65"/>
         <source>“%1” has no shortcut now</source>
         <translation>„%1“ hat jetzt kein Tastenkürzel</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="72"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="89"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="94"/>
+        <source>Restore the default</source>
+        <translation>Standard wiederherstellen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="166"/>
         <source>Keyboard shortcuts</source>
         <translation>Tastenkürzel</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="79"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="173"/>
         <source>The shortcuts of the commands in the command palette, kept on this device. The keys of writing and editing (Enter, Tab, Ctrl+C, Ctrl+Z…) stay as they are.</source>
         <translation>Die Tastenkürzel der Befehle in der Befehlspalette, auf diesem Gerät gespeichert. Die Tasten zum Schreiben und Bearbeiten (Enter, Tab, Ctrl+C, Ctrl+Z…) bleiben, wie sie sind.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="88"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="182"/>
         <source>Vim keys</source>
         <translation>Vim-Tasten</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="89"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="183"/>
         <source>Normal, insert and visual mode. Ctrl+R redoes, V selects the block; the shortcuts below keep working.</source>
         <translation>Normal-, Einfüge- und visueller Modus. Ctrl+R wiederholt, V wählt den Block aus; die Tastenkürzel unten funktionieren weiter.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="101"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="195"/>
         <source>Search commands and keys…</source>
         <translation>Befehle und Tasten suchen…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="106"/>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="266"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="200"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="372"/>
         <source>Restore all</source>
         <translation>Alle zurücksetzen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="120"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="214"/>
         <source>Press the new shortcut</source>
         <translation>Drücke das neue Tastenkürzel</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="155"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="111"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="261"/>
         <source>No command matches “%1”.</source>
         <translation>Kein Befehl passt zu „%1“.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="180"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="126"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="286"/>
         <source>Press the new shortcut… Esc cancels.</source>
         <translation>Drücke das neue Tastenkürzel… Esc bricht ab.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="182"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="128"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="288"/>
         <source>Default: %1</source>
         <translation>Standard: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="183"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="128"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="289"/>
         <source>Default: none</source>
         <translation>Standard: keins</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="194"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="85"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="93"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="136"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="300"/>
         <source>No shortcut</source>
         <translation>Kein Tastenkürzel</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="199"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="96"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="305"/>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="199"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="82"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="84"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="88"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="92"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="305"/>
         <source>Change</source>
         <translation>Ändern</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="215"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="321"/>
         <source>No shortcut for “%1”</source>
         <translation>Kein Tastenkürzel für „%1“</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="224"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="330"/>
         <source>Restore the default, %1</source>
         <translation>Standard wiederherstellen, %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="225"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="331"/>
         <source>Restore the default (no shortcut)</source>
         <translation>Standard wiederherstellen (kein Tastenkürzel)</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="249"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="97"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="355"/>
         <source>Assign here</source>
         <translation>Hier zuweisen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="264"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="370"/>
         <source>Restore every default shortcut?</source>
         <translation>Alle Standard-Tastenkürzel wiederherstellen?</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="265"/>
+        <location filename="../src/app/qml/shell/ShellShortcutSettings.qml" line="371"/>
         <source>%n command(s) have a shortcut of their own now.</source>
         <translation>
             <numerusform>%n Befehl hat jetzt ein eigenes Tastenkürzel.</numerusform>

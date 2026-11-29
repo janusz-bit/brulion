@@ -10,7 +10,8 @@ import Brulion
 // Ctrl, Alt or a function key; Esc cancels), what cannot be a shortcut said at once, another
 // command's shortcut offered with "Assign here" (that command is left without one), a
 // command's own default back, no shortcut at all, everything back to the defaults. A device
-// setting: every device keeps its own.
+// setting: every device keeps its own. Its card of commands drawn by Atrament with the other
+// settings (`atrament`).
 ColumnLayout {
     id: section
 
@@ -66,6 +67,99 @@ ColumnLayout {
 
     Layout.fillWidth: true
     spacing: Theme.space2
+
+    /// Drawn by Atrament (SettingsView's settingsAtrament, docs/ATRAMENT.md "The views in Atrament
+    /// (M3)", step 9): the card of commands as a SettingsAtramentSlot hosted by this section
+    /// (groupAction below; a place to show goes on to SettingsView); the Vim switch, the search, the
+    /// recorder and "Restore all" stay QML above it.
+    property bool atrament: false
+    property Item settingsView
+    readonly property list<var> noRows: []
+    readonly property list<string> noKeys: []
+    /// Each row's keys (BKbd's caps) at once: read by index where the rows are made.
+    readonly property list<var> entryKeys: TextHelper.shortcutKeysOf(section.rows, "sequence")
+    // A command's buttons (the same lists on every row: the click tells the row).
+    readonly property list<var> changeOnly: [{ key: "change", text: qsTr("Change"), variant: "ghost" }]
+    readonly property list<var> changeClear: [
+        { key: "change", text: qsTr("Change"), variant: "ghost" },
+        { key: "clear", icon: "x", label: qsTr("No shortcut") }
+    ]
+    readonly property list<var> changeReset: [
+        { key: "change", text: qsTr("Change"), variant: "ghost" },
+        { key: "reset", icon: "rotate-ccw", label: qsTr("Restore the default") }
+    ]
+    readonly property list<var> changeClearReset: [
+        { key: "change", text: qsTr("Change"), variant: "ghost" },
+        { key: "clear", icon: "x", label: qsTr("No shortcut") },
+        { key: "reset", icon: "rotate-ccw", label: qsTr("Restore the default") }
+    ]
+    readonly property list<var> cancelButton: [{ key: "cancel", text: qsTr("Cancel") }]
+    readonly property list<var> assignHereButton: [{ key: "takeOver", text: qsTr("Assign here") }]
+    MapHolder { id: actionInfo }
+    /// A field of the command `i` of `rows` (functions of their own: a list's element read after
+    /// a call does not compile).
+    function entryText(i: int, field: string): string {
+        return "" + AppController.routeText(section.rows[i], field)
+    }
+    function entryFlag(i: int, field: string): bool {
+        return AppController.routeFlag(section.rows[i], field)
+    }
+    /// The card's rows: every command, or the words that none matches.
+    function atramentRows(): list<var> {
+        if (section.rows.length > 0)
+            return section.commandRows(0)
+        const none = qsTr("No command matches “%1”.").arg(section.query)
+        return [{ key: "none", kind: "text", title: none }]
+    }
+    /// The commands from `i` on: each its title, "Default: …" when changed, its keys and buttons;
+    /// while recording it, why a key cannot be its shortcut after it — made backwards (a list held
+    /// across a call does not compile).
+    function commandRows(i: int): list<var> {
+        if (i >= section.rows.length)
+            return section.noRows
+        const action = section.entryText(i, "action")
+        const title = section.entryText(i, "title")
+        const sequence = section.entryText(i, "sequence")
+        const defaultSequence = section.entryText(i, "defaultSequence")
+        const custom = section.entryFlag(i, "custom")
+        const recording = section.recording === action
+        const description = recording ? qsTr("Press the new shortcut… Esc cancels.")
+                                      : !custom ? ""
+                                      : defaultSequence !== "" ? qsTr("Default: %1").arg(defaultSequence) : qsTr("Default: none")
+        const message = recording ? section.verdictMessage : ""
+        const conflict = section.verdictStatus === "conflict"
+        let rest = section.commandRows(i + 1)
+        if (message !== "")
+            rest = Js.insertedAt(rest, 0, { key: "verdict:" + action, kind: "text", title: message, tone: conflict ? "" : "danger",
+                                            extras: conflict ? section.assignHereButton : section.noRows })
+        return Js.insertedAt(rest, 0, { key: "shortcut:" + action, kind: "keys", title: title, description: description,
+                                        keys: recording ? section.noKeys : section.entryKeys[i], none: recording ? "" : qsTr("No shortcut"),
+                                        extras: recording ? section.cancelButton
+                                                          : sequence !== "" ? (custom ? section.changeClearReset : section.changeClear)
+                                                          : (custom ? section.changeReset : section.changeOnly) })
+    }
+    function atramentSettingsAction(action: string, args: var): void { }
+    /// A command's button; a place to show goes on to SettingsView (its page scrolls).
+    function groupAction(action: string, args: var, group: Item): void {
+        if (action !== "click") {
+            QmlCall.call3(section.settingsView, "groupAction", action, args, group)
+            return
+        }
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const row = "" + AppController.routeText(actionInfo.map, "row")
+        const command = Js.startsWith(row, "shortcut:") ? Js.substringFrom(row, 9) : ""
+        if (key === "change")
+            section.startRecording(command)
+        else if (key === "cancel")
+            section.stopRecording()
+        else if (key === "clear")
+            ShortcutMap.clear(command)
+        else if (key === "reset")
+            section.reset(command)
+        else if (key === "takeOver")
+            section.takeOver()
+    }
 
     BText {
         Layout.fillWidth: true
@@ -136,7 +230,19 @@ ColumnLayout {
         onActiveFocusChanged: if (!activeFocus && section.recording !== "") section.stopRecording()
     }
 
+    SettingsAtramentSlot {
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space1
+        settingsView: section
+        rows: section.atramentRows()
+        // (Its self-test: ctest tst_views_qml_atrament_shortcut_settings.)
+        selfTestScript: "shortcut-settings-atrament-selftest"
+        selfTestUrl: Qt.resolvedUrl("../dev/SettingsShortcutsAtramentSelfTest.qml")
+    }
     BCard {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
         flat: Theme.compact

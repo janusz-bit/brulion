@@ -210,6 +210,7 @@ private Q_SLOTS:
     void busyRowSpins();
     void wordsRowWithExtras();
     void dangerWords();
+    void keyCaps();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1366,4 +1367,42 @@ void TestAtramentSettings::dangerWords()
     row.remove(u"tone"_s);
     Harness plain({{u"rows"_s, QVariantList{row}}, {u"danger"_s, QColor(0xc0, 0x10, 0x20)}}, {640, 300});
     QCOMPARE(glyphsIn(plain, at::rgb(0xc01020)), 0);
+}
+
+// A shortcut's keys (BKbd): a cap each at the row's end, framed on the card; none: the words for it.
+void TestAtramentSettings::keyCaps()
+{
+    QVariantMap row{{u"key"_s, u"shortcut:palette"_s},
+                    {u"kind"_s, u"keys"_s},
+                    {u"title"_s, u"Paleta poleceń"_s},
+                    {u"keys"_s, QStringList{u"Ctrl"_s, u"K"_s}},
+                    {u"none"_s, u"Brak skrótu"_s}};
+    const SettingRow parsed = SettingRow::fromMap(row);
+    const auto *keys = std::get_if<SettingKeys>(&parsed.control);
+    QVERIFY(keys && keys->keys == (std::vector<QString>{u"Ctrl"_s, u"K"_s}) && keys->none == u"Brak skrótu"_s);
+    const QVariantMap colours{{u"card"_s, QColor(0xf0, 0xf0, 0xff)}, {u"buttonBorder"_s, QColor(0x99, 0x22, 0x11)}};
+    QVariantMap look = colours;
+    look[u"rows"_s] = QVariantList{row};
+    Harness h(look, {640, 300});
+    const at::Rect r = h.part(0, SettingsView::Part::Row);
+    QList<at::Rect> caps;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->background.color == at::rgb(0xf0f0ff) && q->borderColor == at::rgb(0x992211)
+            && q->bounds.height() <= 20 && q->bounds.left() > r.left() + r.width() / 2) {
+            caps.append(q->bounds);
+            QCOMPARE(q->cornerRadii.topLeft, 5.0f); // (BKbd's radiusXs + 1)
+        }
+    QCOMPARE(caps.size(), 2);
+    // (18 px tall, 3 px apart.)
+    QCOMPARE(caps.at(0).height(), 18.0f);
+    QVERIFY2(std::abs(caps.at(1).left() - caps.at(0).right() - 3) < 0.01f,
+             qPrintable(QString::number(caps.at(1).left() - caps.at(0).right())));
+    const at::AccessibilityNode *named = h.node(at::Role::Text, u"Ctrl+K");
+    QVERIFY2(named, qPrintable(h.dump()));
+    QVERIFY(!h.node(at::Role::Text, u"Brak skrótu"));
+    row[u"keys"_s] = QStringList{};
+    look[u"rows"_s] = QVariantList{row};
+    Harness none(look, {640, 300});
+    QVERIFY(none.node(at::Role::Text, u"Brak skrótu"));
 }

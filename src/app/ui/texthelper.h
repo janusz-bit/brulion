@@ -50,6 +50,9 @@ public:
     /// ["Ctrl", "+"], "Ctrl+Shift+F" -> ["Ctrl", "Shift", "F"]); empty parts dropped; the arrow
     /// keys as arrows ("Alt+Up" -> ["Alt", "↑"]; display only).
     Q_INVOKABLE QStringList shortcutKeys(const QString &sequence) const;
+    /// shortcutKeys() of each row's `field` (rows of ShortcutMap.entries(): their keys at once, for
+    /// a list built where a list held across a call does not compile).
+    Q_INVOKABLE QVariantList shortcutKeysOf(const QVariantList &rows, const QString &field) const;
     /// Search key: lower-case without diacritics ("Zażółć" -> "zazolc").
     Q_INVOKABLE QString fold(const QString &text) const;
     /// Fuzzy score of `query` against `text`; 0 when it does not match. An empty query scores 1.

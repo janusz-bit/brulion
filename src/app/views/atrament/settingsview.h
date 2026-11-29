@@ -95,6 +95,11 @@ struct SettingBadge {
     QString text;
     QString tone; // "success" | "warning" (another: neutral)
 };
+// A shortcut's keys as BKbd's caps ("Ctrl", "K"); `none` (muted) when it has none.
+struct SettingKeys {
+    std::vector<QString> keys;
+    QString none;
+};
 // A text field (a ConfigField): the host's text, its placeholder and leading icon, the host's error.
 struct SettingField {
     QString text;
@@ -104,7 +109,7 @@ struct SettingField {
 };
 using SettingControl =
         std::variant<SettingHeading, SettingWords, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
-                     SettingChecks, SettingOrder, SettingSlots, SettingField, SettingBadge>;
+                     SettingChecks, SettingOrder, SettingSlots, SettingField, SettingBadge, SettingKeys>;
 
 // How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
@@ -135,8 +140,8 @@ struct SettingRow {
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
     // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}, "text" (its
-    // words only, {tone: "danger"}; its extras at its end); any other kind a heading; any kind's `progress` (0–1),
-    // `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
+    // words only, {tone: "danger"}; its extras at its end), "keys" {keys: [words], none}; any other kind a heading; any
+    // kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -217,6 +222,9 @@ private:
     atrament::Div buttonLook(const QString &text, const QString &icon, ButtonVariant variant) const;
     atrament::AnyElement withProgress(int row, atrament::AnyElement element) const;
     atrament::AnyElement spinner() const;
+    // What a badge or a shortcut's keys show at the row's end (another kind: none).
+    std::optional<atrament::AnyElement> shownElement(const SettingControl &control) const;
+    atrament::AnyElement keyCaps(const SettingKeys &k) const;
     // While a row is busy the view is drawn again every 33 ms (its spinner turns).
     void keepTurning(atrament::Context<SettingsView> &cx);
     atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
