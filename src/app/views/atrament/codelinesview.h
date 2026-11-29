@@ -27,6 +27,7 @@
 #include "partrecorder.h"
 #include "ui/atrament.h"
 
+#include <QAbstractItemModel>
 #include <QHash>
 #include <QPointer>
 #include <QString>
