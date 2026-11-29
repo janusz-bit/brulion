@@ -2098,6 +2098,27 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    `tst_views_qml_atrament_settings`. **Not yet**: the other sections (Appearance's swatches,
    sliders and font pickers; text fields as `TextInput`s), disabled controls, Tab out of the group
    into the QML rows around it, the touch UI's sheet of sections.
+   **Next, Appearance** (design, 2026-11-29): its group needs three more things of the rows, the
+   rest being General's kinds — so the data grows, not the layout:
+   * a choice's options with an icon each (`{value, text, icon}`: Theme's System / Light / Dark
+     with monitor, sun, moon), drawn before the word in the segment (`segmented` takes the icons as
+     elements beside the words; a segment without one as now);
+   * a **swatches** row (`kind: "swatches"`: `{options: [{value, colour, label, icon}], value}`):
+     BColorSwatch's round buttons — 26 px, a 2-px ring in the text colour on the selected one and
+     a check in black or white, whichever reads on the colour; `icon` instead of a colour ("plus"
+     for "Custom…" without one) — wrapping onto even lines as ShellSettingRow's
+     `evenWrapWidth` (the row's text above them when they wrap, as a wrapping group always stacks);
+     a click asks `choose` {key, value}; ← / → move the selection; for screen readers a radio group
+     named by the title, each a radio button named by its label;
+   * a **ghost button row** at the group's end without a title ("Restore the default look…": a
+     button kind with `ghost` and no title — its own row, no text column).
+   Rows that QML shows only sometimes (the light background without the dark theme, the interface
+   size where it is supported, the interface font where fonts can be chosen, density without a
+   touch UI) are left out of `rows` by the host (its list is built from the same conditions); the
+   colours of the swatches come from the host too (ThemePalette.accentSwatch per preset and theme).
+   Tests: `tst_atrament_controls` (a segment's icon), `tst_atrament_settings` (swatches parsed,
+   drawn, wrapped evenly, clicked, the keys, the radio group; the ghost row), the self-test (the
+   theme picked Dark and back, an accent swatch).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
