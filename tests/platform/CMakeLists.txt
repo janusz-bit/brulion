@@ -73,7 +73,7 @@ set_tests_properties(tst_ocr PROPERTIES TIMEOUT 600)
 # than the pty's buffer. Windows: the same through pty_probe (a console program that prints what it
 # sees) and cmd.exe, ConPTY's output read through the emulator (term) as the screen it paints,
 # the command line's quoting, terminate() of a process tree, a flood.
-brulion_add_test(tst_pty SOURCES tst_pty.cpp LIBS brulion_platform brulion_core_term)
+brulion_add_test(tst_pty SOURCES tst_pty.cpp LIBS brulion_pty brulion_core_term)
 target_compile_definitions(tst_pty PRIVATE BRULION_TEST_PTY_BACKEND="${BRULION_PTY_BACKEND_USED}")
 if(WIN32)
     add_executable(pty_probe pty_probe.cpp)
