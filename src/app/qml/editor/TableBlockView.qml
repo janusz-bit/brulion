@@ -983,8 +983,6 @@ Item {
                                     /// The text the cell last got from the field (its highlighting's changes
                                     /// are no new text).
                                     property string written: ""
-                                    readonly property real chipPadding: 2
-                                    FontMetrics { id: chipMetrics; font: input.font }
                                     MarkdownHighlighter {
                                         id: cellHighlighter
                                         textDocument: input.textDocument
@@ -994,59 +992,31 @@ Item {
                                         chipLocale: DatesHelper.locale
                                         chipToday: root.block.controller.todayDate
                                     }
-                                    // The chips: their pills under the text, over it what a click does.
-                                    Repeater {
-                                        model: cellHighlighter.chipShapes
-                                        delegate: Rectangle {
-                                            required property richTextPill modelData
-                                            z: -1
-                                            x: input.leftPadding + modelData.x - input.chipPadding
-                                            y: input.topPadding + modelData.y
-                                            width: modelData.width + 2 * input.chipPadding
-                                            height: modelData.height
-                                            radius: height / 2
-                                            antialiasing: true
-                                            color: modelData.color
+                                    // The chips (an edited block's and source mode's components): their
+                                    // pills under the text, over it what a click does — at the text's
+                                    // origin, inside the field's padding.
+                                    Item {
+                                        x: input.leftPadding
+                                        y: input.topPadding
+                                        width: input.width - input.leftPadding - input.rightPadding
+                                        height: input.height - input.topPadding - input.bottomPadding
+                                        z: -1
+                                        ReminderChipPills {
+                                            highlighter: cellHighlighter
                                         }
                                     }
-                                    Repeater {
-                                        model: cellHighlighter.chipShapes
-                                        delegate: MouseArea {
-                                            id: cellChip
-                                            required property richTextPill modelData
-                                            objectName: "cellReminderChip"
-                                            x: input.leftPadding + modelData.x - input.chipPadding
-                                            y: input.topPadding + modelData.y
-                                            width: modelData.width + 2 * input.chipPadding
-                                            height: modelData.height
-                                            hoverEnabled: !Theme.touchUi
-                                            cursorShape: Qt.PointingHandCursor
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            Accessible.role: Accessible.Button
-                                            Accessible.name: qsTr("Change reminder")
-                                            Accessible.description: modelData.label
-                                            /// The chip's words ("⏰ jutro 18:00"; the cell keeps the token as written).
-                                            readonly property string label: modelData.label
-                                            onClicked: (mouse) => input.chipActivated(cellChip.modelData.from, cellChip.modelData.to,
-                                                                                      mouse.button === Qt.RightButton, cellChip,
-                                                                                      mouse.x, mouse.y)
-                                            // A finger held on it: its menu (no click follows).
-                                            onPressAndHold: (mouse) => {
-                                                if (Theme.touchUi)
-                                                    input.chipActivated(cellChip.modelData.from, cellChip.modelData.to, true, cellChip,
-                                                                        mouse.x, mouse.y)
-                                                else
-                                                    mouse.accepted = false
-                                            }
-                                            Text {
-                                                objectName: "cellReminderChipLabel"
-                                                x: input.chipPadding
-                                                y: cellChip.modelData.baseline - cellChip.modelData.y - chipMetrics.ascent
-                                                textFormat: Text.PlainText
-                                                text: cellChip.modelData.label
-                                                font: input.font
-                                                color: cellChip.modelData.textColor
-                                            }
+                                    Item {
+                                        x: input.leftPadding
+                                        y: input.topPadding
+                                        width: input.width - input.leftPadding - input.rightPadding
+                                        height: input.height - input.topPadding - input.bottomPadding
+                                        ReminderChipAreas {
+                                            id: cellChips
+                                            target: input
+                                            highlighter: cellHighlighter
+                                            textFont: input.font
+                                            onActivated: (from, to) => input.chipActivated(from, to, false, null, 0, 0)
+                                            onMenuRequested: (from, to, area, x, y) => input.chipActivated(from, to, true, area, x, y)
                                         }
                                     }
                                     /// A chip clicked: the cell's text written and the cell left, then the
@@ -1062,45 +1032,9 @@ Item {
                                         else
                                             root.block.editor.openCellTokenDialog(root.blockIndex, r, c, link)
                                     }
-                                    /// The keys that treat a chip as one unit: Left / Right over it (with
-                                    /// Shift its whole text selected), Backspace / Delete remove it. False: not
-                                    /// at a chip (InlineEditor.chipKey()).
-                                    function chipKey(key: int, modifiers: int): bool {
-                                        if (!cellHighlighter.reminderChips || input.preeditText !== ""
-                                                || (modifiers & (Qt.AltModifier | Qt.MetaModifier | Qt.ControlModifier)) !== 0)
-                                            return false
-                                        const shift = (modifiers & Qt.ShiftModifier) !== 0
-                                        const pos = input.cursorPosition
-                                        const selected = input.selectionStart !== input.selectionEnd
-                                        let other = -1
-                                        if (key === Qt.Key_Left)
-                                            other = cellHighlighter.chipEndingAt(pos)
-                                        else if (key === Qt.Key_Right)
-                                            other = cellHighlighter.chipStartingAt(pos)
-                                        else if (key === Qt.Key_Backspace || key === Qt.Key_Delete) {
-                                            if (!selected && !shift)
-                                                other = key === Qt.Key_Backspace ? cellHighlighter.chipEndingAt(pos) : cellHighlighter.chipStartingAt(pos)
-                                            if (other >= 0)
-                                                input.remove(Math.min(other, pos), Math.max(other, pos))
-                                            return other >= 0
-                                        }
-                                        if (other < 0 || (selected && !shift))
-                                            return false
-                                        if (shift)
-                                            input.moveCursorSelection(other, TextEdit.SelectCharacters)
-                                        else
-                                            input.cursorPosition = other
-                                        return true
-                                    }
-                                    /// A caret put inside a chip goes to its end (InlineEditor.chipSnap()).
-                                    onCursorPositionChanged: {
-                                        if (!cellHighlighter.reminderChips || input.preeditText !== ""
-                                                || input.selectionStart !== input.selectionEnd)
-                                            return
-                                        const to = cellHighlighter.chipToAround(input.cursorPosition)
-                                        if (to >= 0)
-                                            input.cursorPosition = to
-                                    }
+                                    /// A caret put inside a chip goes to its end, a selection's moving end
+                                    /// over the whole chip (ReminderChipAreas.chipSnap()).
+                                    onCursorPositionChanged: cellChips.chipSnap()
                                     /// Commit the text and end the cell's editing; then cell (nextRow,
                                     /// nextColumn) is edited (root.noCell: none; past the last row: a new one).
                                     function leave(nextRow: int, nextColumn: int): void {
@@ -1335,7 +1269,7 @@ Item {
                                         } else if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
                                                    && (event.key === Qt.Key_Left || event.key === Qt.Key_Right
                                                        || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete)
-                                                   && input.chipKey(event.key, event.modifiers)) {
+                                                   && cellChips.chipKey(event.key, event.modifiers)) {
                                             event.accepted = true
                                         } else if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
                                                    && (event.key === Qt.Key_Up || event.key === Qt.Key_Down

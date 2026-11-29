@@ -266,11 +266,11 @@ QtObject {
     /// The chip of a reminder in the edited cell (null: none).
     function cellChip(): Item {
         const input = test.cellInput()
-        return input !== null ? test.findItem(input, "cellReminderChip") : null
+        return input !== null ? test.findItem(input, "reminderChipArea") : null
     }
     function cellChipLabel(): string {
         const chip = test.cellChip()
-        const label = chip !== null ? test.findItem(chip, "cellReminderChipLabel") as Text : null
+        const label = chip !== null ? test.findItem(chip, "reminderChipLabel") as Text : null
         return label !== null ? label.text : ""
     }
     /// The reminder dialog (a typed property: its members are read through it, not through the
