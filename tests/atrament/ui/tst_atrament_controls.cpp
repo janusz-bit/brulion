@@ -360,13 +360,35 @@ void TestAtramentControls::checkBoxToggles()
                 return true;
         return false;
     };
+    // The box: framed in the off colour while unchecked, filled (no frame) with a check — wider than
+    // tall, not the switch's cross — when checked.
+    auto frame = [&tw](Rect r) {
+        for (const Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<Quad>(&p);
+                q && q->borderColor == testLook().trackOff && q->borderWidths.top > 0 && r.contains(q->bounds.center()))
+                return true;
+        return false;
+    };
+    auto mark = [&tw](Rect r) {
+        std::optional<Rect> out;
+        for (const Primitive &p : tw.lastScene()->primitives())
+            if (const auto *path = std::get_if<PathPrimitive>(&p);
+                path && path->color == testLook().knob && r.contains(path->bounds.center()))
+                out = out ? out->united(path->bounds) : path->bounds;
+        return out;
+    };
     QVERIFY(node());
     QVERIFY(node()->states.checkable && !node()->states.checked);
     QVERIFY(!filled(node()->bounds));
+    QVERIFY(frame(node()->bounds));
+    QVERIFY(!mark(node()->bounds));
     tw.simulateClick(node()->bounds.center());
     QCOMPARE(view.read(app).asked, 1);
     QVERIFY(node()->states.checked);
     QVERIFY(filled(node()->bounds));
+    QVERIFY(!frame(node()->bounds));
+    const std::optional<Rect> check = mark(node()->bounds);
+    QVERIFY(check && check->width() > check->height() + 1);
     tw.simulateKeystrokes(u"space");
     QVERIFY(!view.read(app).checked);
     tw.simulateKeystrokes(u"enter");

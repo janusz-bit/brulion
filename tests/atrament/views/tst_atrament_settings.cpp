@@ -835,6 +835,9 @@ void TestAtramentSettings::slotsRow()
     QVERIFY2(first && fifth, qPrintable(h.dump()));
     QVERIFY(std::abs(first->bounds.top() - fifth->bounds.top()) < 1);
     QVERIFY(std::abs(first->bounds.width() - fifth->bounds.width()) < 1);
+    // One line for five in five columns (no empty line after it); the buttons framed, as BButton.
+    QVERIFY(std::abs(h.part(0, SettingsView::Part::Control).height() - first->bounds.height()) < 1);
+    QVERIFY(h.quadsIn(at::rgb(0xffffff), first->bounds) > 0);
     h.tw.simulateClick(fifth->bounds.center());
     QVERIFY2(h.actions.last().startsWith(u"slot index=4 key=bottomNav x="_s), qPrintable(h.actions.last()));
     QVariantMap look{{u"rows"_s, QVariantList{row}}, {u"compact"_s, true}};
