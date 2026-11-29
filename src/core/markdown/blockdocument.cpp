@@ -8,6 +8,7 @@
 #include "markdown/tasks.h"
 
 #include <QHash>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -2197,6 +2198,17 @@ BlockIdResult BlockDocument::ensureBlockId(int i, const std::function<bool(const
     recompute();
     fixEnds();
     return {r.id, finish(before, -1, -1)};
+}
+
+QString fencedCode(const QString &body)
+{
+    QStringList lines = body.split(u'\n');
+    static const QRegularExpression fence(QStringLiteral("^\\s*(```|~~~)"));
+    if (!lines.isEmpty() && fence.match(lines.first()).hasMatch())
+        lines.removeFirst();
+    if (!lines.isEmpty() && fence.match(lines.last()).hasMatch())
+        lines.removeLast();
+    return lines.join(u'\n');
 }
 
 } // namespace brulion::markdown

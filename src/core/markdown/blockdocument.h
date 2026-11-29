@@ -122,6 +122,10 @@ struct BlankBlock {
     friend bool operator==(const BlankBlock &, const BlankBlock &) = default;
 };
 
+/// A fenced code block's lines without its fences (BlockEntry::body keeps them: "```text" … "```";
+/// an unclosed block: to its end; a body without fences as it is).
+QString fencedCode(const QString &body);
+
 /// Result of BlockDocument::ensureBlockId().
 struct BlockIdResult {
     QString id;      ///< empty when the block cannot carry an id

@@ -2525,6 +2525,26 @@ private Q_SLOTS:
                 doc.toString(),
                 u"---\r\na:   1\r\n---\r\n\r\n#   Tytuł   \r\n\r\n+ inny tekst\r\n*   odstępy\r\n\t\t*  głęboko\r\n\r\n| a |b|\r\n|-|-|\r\n\r\nKoniec  "_s);
     }
+
+    // A fenced code block's lines without its fences: an unclosed one to its end, tildes too, a
+    // body without fences as it is.
+    void fencedCode_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::addColumn<QString>("code");
+        QTest::newRow("closed") << u"```cpp\nint x;\nreturn x;\n```"_s << u"int x;\nreturn x;"_s;
+        QTest::newRow("unclosed") << u"```\nbez końca"_s << u"bez końca"_s;
+        QTest::newRow("tildes") << u"~~~\nżółw\n~~~"_s << u"żółw"_s;
+        QTest::newRow("indented fences") << u"  ```\nx\n  ```"_s << u"x"_s;
+        QTest::newRow("no fences") << u"zwykły tekst"_s << u"zwykły tekst"_s;
+        QTest::newRow("empty") << QString() << QString();
+    }
+    void fencedCode()
+    {
+        QFETCH(QString, body);
+        QFETCH(QString, code);
+        QCOMPARE(markdown::fencedCode(body), code);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestBlockDocument)

@@ -31,18 +31,6 @@ namespace {
 
 constexpr int kIndent = 16; // pixels per level of a list
 
-/// A fenced code block's lines without its fences and their common indentation.
-QString codeOf(const QString &body)
-{
-    QStringList lines = body.split(u'\n');
-    static const QRegularExpression fence(u"^\\s*(```|~~~)"_s);
-    if (!lines.isEmpty() && fence.match(lines.first()).hasMatch())
-        lines.removeFirst();
-    if (!lines.isEmpty() && fence.match(lines.last()).hasMatch())
-        lines.removeLast();
-    return lines.join(u'\n');
-}
-
 } // namespace
 
 // ---- ChatMessageModel ------------------------------------------------------------------------------
@@ -263,8 +251,9 @@ Rendered renderParts(const QString &markdown, const markdown::RenderContext &con
             // (A table.)
         } else if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
                    || b.kind == BlockKind::Frontmatter) {
-            part = u"<pre style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</pre>"_s.arg(below).arg(indent).arg(
-                    (b.kind == BlockKind::Code ? codeOf(b.body) : b.body).toHtmlEscaped());
+            part = u"<pre style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</pre>"_s.arg(below)
+                           .arg(indent)
+                           .arg((b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body).toHtmlEscaped());
         } else if (b.kind == BlockKind::Rule) {
             part = u"<hr/>"_s;
         } else {
