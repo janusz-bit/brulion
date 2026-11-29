@@ -9,7 +9,8 @@ import Brulion
 // --atrament-views`, ctest tst_views_qml_atrament; TasksView loads it when its rows are Atrament's).
 // With real clicks and keys through the window: the rows drawn by Atrament (the ListView keeping only
 // its header), a task's box ticking the task off in its file and again opening it, a right-click
-// opening the task's status menu, a section's header folding it, ↓ making the first task current,
+// opening the task's status menu, a section's header folding it, an "Add date" chip's quick date
+// menu giving a task its due date, ↓ making the first task current,
 // Space ticking it off (the task at its place current then), Enter opening its page.
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
@@ -86,6 +87,30 @@ Item {
         test.fileLines = Js.split(Workspace.readFile(test.taskPath), "\n")
         return test.taskLine >= 0 && test.taskLine < test.fileLines.length
                && Js.indexOf(test.fileLines[test.taskLine], done ? "[x]" : "[ ]") >= 0
+    }
+    /// The model's first open task without a date (−1: none).
+    function datelessTask(): int {
+        for (let r = 0; r < test.model.rowCount(); ++r) {
+            rowInfo.map = test.model.get(r)
+            const status = AppController.routeText(rowInfo.map, "status")
+            if (AppController.routeText(rowInfo.map, "rowType") === "task" && AppController.routeText(rowInfo.map, "due") === ""
+                && AppController.routeText(rowInfo.map, "scheduled") === "" && status !== "done" && status !== "cancelled")
+                return r
+        }
+        return -1
+    }
+    /// Its "Add date" chip drawn inside the list (rows a little past its bottom are drawn too).
+    function chipInSight(row: int): bool {
+        return test.partRect(row, "addDate").width > 0 && test._rect.y >= 0 && test._rect.y + test._rect.height <= test.list.height
+    }
+    function quickDateOpen(): bool {
+        const tokens = QmlCall.object(test.tasksView, "planningMenu")
+        const menu = tokens !== null ? QmlCall.object(tokens, "quickDateMenu") : null
+        return menu !== null && QmlCall.isTrue(QmlCall.get(menu, "opened"))
+    }
+    function lineHas(part: string): bool {
+        test.fileLines = Js.split(Workspace.readFile(test.taskPath), "\n")
+        return test.taskLine >= 0 && test.taskLine < test.fileLines.length && Js.indexOf(test.fileLines[test.taskLine], part) >= 0
     }
     function menuOpen(): bool {
         const menu = QmlCall.object(test.tasksView, "atramentMenu")
@@ -167,6 +192,31 @@ Item {
         }
         if (test.at())
             test.waitFor(!test.collapsed(test.section))
+        // ---- "Add date" ------------------------------------------------------------------------------
+        if (test.at()) {
+            test.taskRow = test.datelessTask()
+            test.list.viewRevealRow(test.taskRow)
+        }
+        if (test.at())
+            test.waitFor(test.chipInSight(test.taskRow))
+        if (test.at()) {
+            test.check(test.chipInSight(test.taskRow), "an open task without a date has its \"Add date\" chip: row " + test.taskRow)
+            rowInfo.map = test.model.get(test.taskRow)
+            test.taskPath = AppController.routeText(rowInfo.map, "path")
+            test.taskLine = AppController.routeInt(rowInfo.map, "line", -1)
+            test.click(test.taskRow, "addDate", Qt.LeftButton)
+        }
+        if (test.at())
+            test.waitFor(test.quickDateOpen())
+        if (test.at()) {
+            test.check(test.quickDateOpen(), "its click opens the quick date menu")
+            events.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+            events.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(test.lineHas("📅"))
+        if (test.at())
+            test.check(test.lineHas("📅"), "a date picked there is the task's due date in its file: " + test.fileLines[test.taskLine])
         // ---- Keys ---------------------------------------------------------------------------------
         if (test.at()) {
             test.list.forceActiveFocus()

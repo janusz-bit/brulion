@@ -140,6 +140,7 @@ private Q_SLOTS:
     void modelRowsFollowTheirModel();
     void headersCurrentAndLook();
     void nearestTasks();
+    void addDateChip();
 };
 
 // Every row of the model drawn by Atrament: the sections' headers with their counts (Done folded,
@@ -521,6 +522,44 @@ void TestAtramentTasks::nearestTasks()
     QCOMPARE(h.tasks().nearestTask(last), h.rowOf(u"Kupić fugę"_s));
     QCOMPARE(h.tasks().nearestTask(last + 5), h.rowOf(u"Kupić fugę"_s));
     QCOMPARE(h.tasks().nearestTask(-1), -1);
+}
+
+// An open task with no due nor scheduled date has an "Add date" chip (TasksRow's): its click asks for
+// the quick date menu (QuickDateMenu, through PlanningTokenMenu.openAddDate) under the chip; a dated
+// or a closed task has none.
+void TestAtramentTasks::addDateChip()
+{
+    Harness h;
+    QVariantMap last;
+    h.view.update(h.app, [&](TasksView &v, at::Context<TasksView> &) {
+        v.onAction = [&](const QString &action, const QVariantMap &args) {
+            last = args;
+            last.insert(u"action"_s, action);
+        };
+    });
+    const int notes = h.rowOf(u"Przejrzeć notatki"_s);
+    QVERIFY(notes >= 0);
+    const at::Rect chip = h.part(notes, TasksView::Part::AddDate);
+    QVERIFY2(chip.width() > 0, "the chip drawn");
+    QCOMPARE(TasksView::partNamed(u"addDate"_s), TasksView::Part::AddDate);
+    // (A button for screen readers.)
+    const at::AccessibilityNode *button = h.node(at::Role::Button, u"Add date");
+    QVERIFY2(button, qPrintable(h.dump()));
+    h.tw.simulateClick(chip.center());
+    QCOMPARE(last.value(u"action"_s).toString(), u"dateMenu"_s);
+    QCOMPARE(last.value(u"path"_s).toString(), u"Projekty.md"_s);
+    QCOMPARE(last.value(u"line"_s).toInt(), 2);
+    QVERIFY(last.value(u"text"_s).toString().contains(u"Przejrzeć notatki"_s));
+    QCOMPARE(last.value(u"x"_s).toReal(), qreal(chip.left()));
+    QCOMPARE(last.value(u"y"_s).toReal(), qreal(chip.bottom()));
+    // None on a task with a date, nor on a done one; one on each open task without a date (notatki,
+    // the renovation and its grout).
+    QCOMPARE(h.part(h.rowOf(u"raport"_s), TasksView::Part::AddDate).width(), 0.0f);
+    QCOMPARE(h.part(h.rowOf(u"żarówkę"_s), TasksView::Part::AddDate).width(), 0.0f);
+    int buttons = 0;
+    for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+        buttons += n->role == at::Role::Button && n->name == u"Add date";
+    QCOMPARE(buttons, 3);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentTasks)

@@ -1822,7 +1822,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    the list (ticked off into the folded Done, a filter) leaves the task now at its place current,
    as a ListView's currentIndex stays (`nearestTask`). `TasksLook::fromMap` reads
    AtramentView.viewLook; `ModelRows` (views/atrament/modelrows.h) keeps a list's heights with a
-   model's rows. **Not yet**: the "Add date" chip (QuickDateMenu), a tag's page with Ctrl+click, the
+   model's rows. An open task without a date has TasksRow's "Add date" chip (a button for screen
+   readers): its click asks for the quick date menu under it (`dateMenu`: PlanningTokenMenu.openAddDate,
+   QuickDateMenu; tst_atrament_tasks addDateChip, the self-test's "Add date" steps through the keys of
+   the menu to the task's due date in its file). **Not yet**: a tag's page with Ctrl+click, the
    dependency problem and "Blocks n tasks" chips, a done task's text struck through, the header
    items drawn by Atrament (they stay QML above the list), touch's long press for the menus, the
    gate's measurements.

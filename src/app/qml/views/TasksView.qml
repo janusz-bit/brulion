@@ -75,6 +75,8 @@ FocusScope {
             root.openAtramentTokenMenu(path, line, text, kind, value, alarm, rule, priority, x, y)
         else if (action === "statusMenu" || action === "menu")
             root.openAtramentMenu(path, line, text, status, running, x, y)
+        else if (action === "dateMenu")
+            tokenMenu.openAddDate(path, line, text, atramentList.item as Item, x, y)
     }
     /// A link's menu and a chip's token menu of a row drawn by Atrament, at (x, y) of the list.
     function openAtramentLinkMenu(url: string, path: string, x: int, y: int): void {
@@ -87,6 +89,8 @@ FocusScope {
     /// The status menu of a task drawn by Atrament (TasksRow's TaskStatusMenu), made when first
     /// opened, and the task it is for.
     property TaskStatusMenu atramentMenu: null
+    /// The tokens' menus (the self-test reaches the "Add date" chip's quick date menu through it).
+    readonly property PlanningTokenMenu planningMenu: tokenMenu
     property string menuPath
     property int menuLine: 0
     property string menuText

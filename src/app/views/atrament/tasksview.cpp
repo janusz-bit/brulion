@@ -325,6 +325,8 @@ at::AnyElement TasksView::chips(int row, const RowData &d)
         all.push_back({p, d.priorityName == u"highest" && !d.closed(), u"priority"_s});
     for (const Chip &c : all)
         std::move(flow).child(chip(row, c.text, c.danger, c.kind, d));
+    if (!d.closed() && d.due.isEmpty() && d.scheduled.isEmpty())
+        std::move(flow).child(addDateChip(row, d));
     if (d.depth == 0)
         std::move(flow).child(at::div()
                                       .h(20)
@@ -377,6 +379,33 @@ at::AnyElement TasksView::chip(int row, const QString &text, bool danger, const 
                                        });
 }
 
+// An open task without a date: TasksRow's "Add date" chip (faint), its click the quick date menu
+// under it (QuickDateMenu through PlanningTokenMenu.openAddDate).
+at::AnyElement TasksView::addDateChip(int row, const RowData &d)
+{
+    const TasksView *self = this;
+    const QString text = QCoreApplication::translate("TasksRow", "Add date");
+    return at::div()
+            .relative()
+            .h(20)
+            .flexRow()
+            .itemsCenter()
+            .px(7)
+            .roundedFull()
+            .whitespaceNowrap()
+            .bg(m_look.chip)
+            .textColor(m_look.faint)
+            .cursorPointer()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(text))
+            .child(at::text(u16View(u"+ "_s + text)))
+            .child(tracker(row, Part::AddDate))
+            .onClick([self, row, args = taskArgs(d)](const at::ClickEvent &, at::Window &, at::App &) {
+                const at::Rect b = self->partBounds(row, Part::AddDate).value_or(at::Rect{});
+                self->menuAt(u"dateMenu"_s, args, {b.left(), b.bottom()});
+            });
+}
+
 QVariantMap TasksView::taskArgs(const RowData &d) const
 {
     return {{u"path"_s, d.path}, {u"line"_s, d.line}, {u"text"_s, d.text}, {u"status"_s, d.status}};
@@ -406,8 +435,14 @@ void TasksView::menuAt(const QString &action, QVariantMap args, at::Point at) co
 
 TasksView::Part TasksView::partNamed(const QString &name)
 {
-    static const QHash<QString, Part> parts{{u"box"_s, Part::Box}, {u"text"_s, Part::Text}, {u"chip"_s, Part::Chip}};
-    return parts.value(name, Part::Row);
+    // (The names the self-tests and AtramentView.viewPartRect use.)
+    static const QHash<QString, Part> names = partNames();
+    return names.value(name, Part::Row);
+}
+
+QHash<QString, TasksView::Part> TasksView::partNames()
+{
+    return {{u"box"_s, Part::Box}, {u"text"_s, Part::Text}, {u"chip"_s, Part::Chip}, {u"addDate"_s, Part::AddDate}};
 }
 
 namespace {

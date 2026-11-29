@@ -34,6 +34,7 @@
 #include "renderedspans.h"
 #include "ui/atrament.h"
 
+#include <QHash>
 #include <QMetaObject>
 #include <QPointer>
 #include <QString>
@@ -81,7 +82,7 @@ public:
     using Look = TasksLook;
     // The parts of a row the last frame drew (partBounds(); Chip: its chips that show a token, in
     // their order).
-    enum class Part { Row, Box, Text, Chip };
+    enum class Part { Row, Box, Text, Chip, AddDate };
 
     TasksView(atrament::Context<TasksView> &cx, planning::TaskListModel *model);
     ~TasksView();
@@ -96,8 +97,9 @@ public:
     // What a row asks (above).
     std::function<void(const QString &action, const QVariantMap &args)> onAction;
 
-    // A part by its name ("box", "text", "chip"; anything else: the row).
+    // A part by its name ("box", "text", "chip", "addDate"; anything else: the row).
     static Part partNamed(const QString &name);
+    static QHash<QString, Part> partNames();
     // Where the last frame drew a part of `row` (window px); nothing when it drew no such part.
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     // The rows the last frame drew.
@@ -147,6 +149,7 @@ private:
     QVariantMap menuArgs(const RowData &d) const;
     // A right-click's menu at the window point `at`.
     void menuAt(const QString &action, QVariantMap args, atrament::Point at) const;
+    atrament::AnyElement addDateChip(int row, const RowData &d);
     bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<TasksView> &cx);
 
     QPointer<planning::TaskListModel> m_model;
