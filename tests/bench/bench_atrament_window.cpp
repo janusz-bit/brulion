@@ -73,6 +73,7 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 constexpr int Blocks = 1000;
+const Clock::time_point MainStarted = Clock::now(); // (static initialisation: main()'s start)
 constexpr float Step = 120;
 constexpr int EditedRow = 500;
 const std::u16string Typed = u"zażółć gęślą jaźń pchnąć w tę łódź jeża";
@@ -176,7 +177,9 @@ public:
     void presented(std::optional<FrameTimes> times)
     {
         const Clock::time_point now = Clock::now();
-        ++m_frames;
+        if (++m_frames == 1)
+            m_out << R"({"event":"start","main_to_first_frame_ms":)" << ms((times ? times->presentEnd : now) - MainStarted)
+                  << "}\n";
         switch (m_phase) {
         case Phase::Empty:
             if (m_frames >= 30) {
