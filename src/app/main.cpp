@@ -63,6 +63,7 @@
 #include "desktop/desktoptray.h"
 #include "ioselftest.h"
 #include "notifyselftest.h"
+#include "chatselftest.h"
 #include "onboardingselftest.h"
 #include "profile.h"
 #include "remotecontrol.h" // --remote-control: AI agents drive the running app (brulion-cli app …)
@@ -671,6 +672,10 @@ int main(int argc, char *argv[])
         // (tests/app/shell: tst_shell_onboarding_qml).
         if (mainUi && args.contains(u"--selftest-onboarding"_s))
             brulion::shell::startOnboardingSelfTest(&engine, controller.get());
+        // The AI chat: an answer's boxes, an agent's menus, Code mode on a phone, selecting an
+        // answer's text (tests/app/shell: tst_shell_chat_qml).
+        if (mainUi && args.contains(u"--selftest-chat"_s))
+            brulion::shell::startChatSelfTest(&engine, controller.get());
         // The ways to the import screen and an import (tests/app/io: tst_appio_import_qml).
         if (mainUi && args.contains(u"--selftest-import"_s))
             brulion::ioviews::startImportSelfTest(&engine, controller.get());

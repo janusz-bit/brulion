@@ -213,7 +213,7 @@ if(BRULION_DESKTOP)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
     target_sources(brulion PRIVATE shell/desktop/desktoptray.h shell/desktop/desktoptray.cpp
         shell/shellselftest.h shell/shellselftest.cpp shell/shelljourney.h shell/shelljourney.cpp
-        shell/onboardingselftest.h shell/onboardingselftest.cpp)
+        shell/onboardingselftest.h shell/onboardingselftest.cpp shell/chatselftest.h shell/chatselftest.cpp)
     # One Brulion per session, the messages of brulion-cli and the remote control's socket
     # (src/ipc); `brulion cli …` runs the command line (src/cli) inside the app's binary (the
     # AppImage's one entry point).

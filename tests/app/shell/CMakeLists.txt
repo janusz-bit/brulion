@@ -233,6 +233,35 @@ if(TARGET brulion AND NOT ANDROID AND NOT EMSCRIPTEN AND EXISTS "${_brulion_qt_q
             FAIL_REGULAR_EXPRESSION "Binding loop detected;TypeError;ReferenceError")
     endforeach()
 
+    # The AI chat (`brulion --demo --selftest-chat`, src/app/shell/chatselftest.h) with real clicks,
+    # keys and taps: an answer's inline code boxes on their glyphs (a table's cells too), an agent's
+    # model menu (the name whole, the description cut short).
+    # Desktop and phone, each in its own private home.
+    set(_chat_homes ${CMAKE_CURRENT_BINARY_DIR}/chat-home-phone ${CMAKE_CURRENT_BINARY_DIR}/chat-home-desktop)
+    foreach(_kind phone desktop)
+        brulion_test_profile(_profile chat-${_kind})
+        list(APPEND _chat_homes ${_profile_DIRS})
+    endforeach()
+    add_test(NAME tst_shell_chat_qml_homes COMMAND ${CMAKE_COMMAND} -E rm -rf ${_chat_homes})
+    set_tests_properties(tst_shell_chat_qml_homes PROPERTIES FIXTURES_SETUP shell_chat_homes)
+    add_test(NAME tst_shell_chat_qml
+        COMMAND brulion --demo --route journals --selftest-chat --no-single-instance
+            --size 412x915 --touch --now "2026-11-29 10:00" --locale pl)
+    add_test(NAME tst_shell_chat_qml_desktop
+        COMMAND brulion --demo --route journals --selftest-chat --no-single-instance
+            --size 1280x800 --now "2026-11-29 10:00" --locale en --sample-language pl)
+    math(EXPR _chat_timeout "120 + 10 * ${BRULION_TEST_SLOWDOWN}")
+    foreach(_pair "tst_shell_chat_qml;phone" "tst_shell_chat_qml_desktop;desktop")
+        list(GET _pair 0 _test)
+        list(GET _pair 1 _kind)
+        set(_home ${CMAKE_CURRENT_BINARY_DIR}/chat-home-${_kind})
+        brulion_test_profile(_profile chat-${_kind})
+        set_tests_properties(${_test} PROPERTIES
+            ENVIRONMENT "BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN};QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_home}/data;XDG_CONFIG_HOME=${_home}/config;XDG_CACHE_HOME=${_home}/cache;XDG_STATE_HOME=${_home}/state${_profile}"
+            FIXTURES_REQUIRED shell_chat_homes TIMEOUT ${_chat_timeout} PROCESSORS 2
+            FAIL_REGULAR_EXPRESSION "Binding loop detected;TypeError;ReferenceError")
+    endforeach()
+
     # Remote control of the running app (src/app/shell/remotecontrol.h), end to end: the app
     # offscreen on a small notebook in a private home, driven through `brulion-cli app …` and the
     # control socket (off by default, 0600, state, navigate, open, find and click, Polish text typed

@@ -67,14 +67,26 @@ T.MenuItem {
     }
 
     contentItem: Item {
-        implicitWidth: (menuIcon.width > 0 ? menuIcon.width + control.spacing : 0) + menuLabel.implicitWidth
-                       + (trailing.width > 0 ? trailing.width + 24 : 0)
+        id: content
+        /// The icon and the label at their own widths: the label comes first, the hint takes what
+        /// is left of the row and is cut short ("…"; a model's description beside its name).
+        readonly property real labelWidth: (menuIcon.width > 0 ? menuIcon.width + control.spacing : 0) + menuLabel.implicitWidth
+        /// The gap between the label and what is on the right.
+        readonly property real gap: 24
+        /// The hint and the key or the submenu's arrow, as wide as they are shown.
+        readonly property real rightWidth: (menuHint.visible ? menuHint.width + (trailing.width > 0 ? trailing.spacing : 0) : 0)
+                                           + trailing.width
+        implicitWidth: content.labelWidth
+                       + (menuHint.implicitWidth > 0 || trailing.width > 0
+                          ? menuHint.implicitWidth + (menuHint.implicitWidth > 0 && trailing.width > 0 ? trailing.spacing : 0)
+                            + trailing.width + content.gap
+                          : 0)
         implicitHeight: Math.max(menuIcon.height, menuLabel.implicitHeight)
 
         Row {
             y: Math.round(parent.height / 2) - Math.round(height / 2)
             spacing: control.spacing
-            width: parent.width - (trailing.width > 0 ? trailing.width + 16 : 0)
+            width: parent.width - (content.rightWidth > 0 ? content.rightWidth + 16 : 0)
 
             // Check mark column (only when the item is checkable) or the icon.
             BIcon {
@@ -102,6 +114,7 @@ T.MenuItem {
             }
             Text {
                 id: menuLabel
+                objectName: "menuItemLabel"
                 y: Math.round(parent.height / 2) - Math.round(height / 2)
                 width: Math.min(implicitWidth, Math.max(0, parent.width - x))
                 text: control.text
@@ -112,20 +125,31 @@ T.MenuItem {
             }
         }
 
+        // The hint: what the label leaves of the row, cut short; none where too little is left
+        // for more than a "…".
+        Text {
+            id: menuHint
+            objectName: "menuItemHint"
+            readonly property real room: content.width - content.labelWidth - content.gap - trailing.width
+                                         - (trailing.width > 0 ? trailing.spacing : 0)
+            anchors.right: trailing.left
+            anchors.rightMargin: trailing.width > 0 ? trailing.spacing : 0
+            anchors.verticalCenter: parent.verticalCenter
+            visible: control.hint !== "" && width > 0
+            width: control.hint === "" ? 0 : menuHint.room >= Math.min(implicitWidth, 48) ? Math.min(implicitWidth, menuHint.room) : 0
+            text: control.hint
+            textFormat: Text.PlainText
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.textSm
+            color: Theme.fgMuted
+            elide: Text.ElideRight
+        }
+
         Row {
             id: trailing
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            Text {
-                y: Math.round(parent.height / 2) - Math.round(height / 2)
-                visible: control.hint !== ""
-                text: control.hint
-                textFormat: Text.PlainText
-                font.family: Theme.fontUi
-                font.pixelSize: Theme.textSm
-                color: Theme.fgMuted
-            }
             // (Made for an item with a shortcut only: most have none. Hidden with the key caps —
             // touch UIs —, so that the Row gives it no room.)
             Loader {
