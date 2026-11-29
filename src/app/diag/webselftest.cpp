@@ -682,6 +682,8 @@ MediaSelfTest::MediaSelfTest(PublishFn publish, QObject *parent)
 
 MediaSelfTest::~MediaSelfTest()
 {
+    // (The player and the prober first: an open file cannot be deleted on Windows.)
+    m_parts.reset();
     if (!m_file.isEmpty())
         QFile::remove(m_file);
 }
