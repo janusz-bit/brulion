@@ -283,7 +283,7 @@
 <context>
     <name>CalendarEventDialog</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/planning/CalendarEventDialog.qml" line="80"/>
+        <location filename="../src/app/qml/planning/CalendarEventDialog.qml" line="97"/>
         <source>%n minute(s) before</source>
         <translation>
             <numerusform>%n minute before</numerusform>
@@ -336,7 +336,7 @@
 <context>
     <name>CanvasCard</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/canvas/CanvasCard.qml" line="348"/>
+        <location filename="../src/app/qml/canvas/CanvasCard.qml" line="356"/>
         <source>%1 · %n page(s)</source>
         <translation>
             <numerusform>%1 · %n page</numerusform>
@@ -759,7 +759,7 @@
 <context>
     <name>ContentPdfView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/content/ContentPdfView.qml" line="1531"/>
+        <location filename="../src/app/qml/content/ContentPdfView.qml" line="1702"/>
         <location filename="../src/app/shell/shellselftest.cpp" line="4284"/>
         <source>%n page(s)</source>
         <translation>
@@ -1877,7 +1877,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3689"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3763"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1885,7 +1885,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3539"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3613"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1925,7 +1925,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2696"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2770"/>
         <source>%n device(s) paired. Another one scans a code.</source>
         <translation>
             <numerusform>%n device paired. Another one scans a code.</numerusform>
@@ -1933,7 +1933,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3363"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3437"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1941,7 +1941,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3541"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -3165,7 +3165,7 @@
 <context>
     <name>brulion::shell::WorkspaceCalendars</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1465"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1612"/>
         <source>Updated: %n event(s)</source>
         <translation>
             <numerusform>Updated: %n event</numerusform>
@@ -3173,7 +3173,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1482"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1629"/>
         <source>%n deletion(s) wait for a confirmation: %1</source>
         <translation>
             <numerusform>%n deletion waits for a confirmation: %1</numerusform>
