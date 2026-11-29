@@ -189,6 +189,9 @@ private Q_SLOTS:
     void checksRow();
     void orderRow();
     void slotsRow();
+    void fieldEditedAndTold();
+    void fieldFollowsTheHostWhileNotEdited();
+    void fieldError();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -846,6 +849,80 @@ void TestAtramentSettings::slotsRow()
                    d = compact.node(at::Role::Button, u"Button 4: Szukaj")->bounds;
     QVERIFY(d.top() >= a.bottom() - 1); // (three a line)
     QVERIFY(std::abs(d.width() - a.width()) < 1);
+}
+
+static QVariantMap fieldRow(const QString &text, const QString &error = {})
+{
+    return {{u"key"_s, u"journalsFolder"_s},
+            {u"kind"_s, u"field"_s},
+            {u"title"_s, u"Folder dziennika"_s},
+            {u"text"_s, text},
+            {u"icon"_s, u"folder"_s},
+            {u"placeholder"_s, u"(główny)"_s},
+            {u"error"_s, error}};
+}
+
+// A text field: a click gives it the keys; Enter tells what was typed (`edit`), as does the focus
+// going elsewhere (Tab); a text equal to the host's tells nothing; Esc puts the host's text back.
+void TestAtramentSettings::fieldEditedAndTold()
+{
+    const QVariantMap row = fieldRow(u"journals"_s);
+    const SettingRow parsed = SettingRow::fromMap(row);
+    const auto *field = std::get_if<SettingField>(&parsed.control);
+    QVERIFY(field);
+    QCOMPARE(field->text, u"journals"_s);
+    QCOMPARE(field->placeholder, u"(główny)"_s);
+    QVariantList rows{row, generalRows()[1]};
+    Harness h({{u"rows"_s, rows}}, {640, 400});
+    const at::AccessibilityNode *input = h.node(at::Role::TextInput, u"Folder dziennika");
+    QVERIFY2(input, qPrintable(h.dump()));
+    h.tw.simulateClick(input->bounds.center());
+    h.tw.simulateKeystrokes(u"end");
+    h.tw.simulateTyping(u"/2026");
+    QVERIFY(h.actions.isEmpty()); // (nothing told while typing)
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.actions, (QStringList{u"edit key=journalsFolder text=journals/2026"_s}));
+    // (The host keeps it: the same text given back tells nothing more.)
+    rows[0] = fieldRow(u"journals/2026"_s);
+    h.setLook({{u"rows"_s, rows}});
+    h.tw.simulateTyping(u"x");
+    h.tw.simulateKeystrokes(u"escape");
+    QCOMPARE(str(h.view.read(h.app).fieldText(0)), u"journals/2026"_s);
+    h.tw.simulateTyping(u"/zażółć");
+    h.tw.simulateKeystrokes(u"tab"); // (the focus elsewhere: told)
+    QCOMPARE(h.actions.last(), u"edit key=journalsFolder text=journals/2026/zażółć"_s);
+    QCOMPARE(h.actions.size(), 2);
+}
+
+// The host's text is put into the field while it is not being edited (a change from another
+// device), never while it is.
+void TestAtramentSettings::fieldFollowsTheHostWhileNotEdited()
+{
+    Harness h({{u"rows"_s, QVariantList{fieldRow(u"journals"_s)}}}, {640, 300});
+    h.setLook({{u"rows"_s, QVariantList{fieldRow(u"dziennik"_s)}}});
+    QCOMPARE(str(h.view.read(h.app).fieldText(0)), u"dziennik"_s);
+    h.tw.simulateClick(h.node(at::Role::TextInput, u"Folder dziennika")->bounds.center());
+    h.tw.simulateTyping(u"!");
+    h.setLook({{u"rows"_s, QVariantList{fieldRow(u"inny"_s)}}});
+    QVERIFY(str(h.view.read(h.app).fieldText(0)).endsWith(u"!"_s));
+    QVERIFY(h.actions.isEmpty());
+}
+
+// The host's error: the field framed in the danger colour, its words below it.
+void TestAtramentSettings::fieldError()
+{
+    QVariantMap look{{u"rows"_s, QVariantList{fieldRow(u"../x"_s, u"Tej wartości nie można użyć."_s)}},
+                     {u"danger"_s, QColor(0xd0, 0x10, 0x10)}};
+    Harness h(look, {640, 300});
+    QVERIFY2(h.node(at::Role::Text, u"Tej wartości nie można użyć."), qPrintable(h.dump()));
+    bool framed = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->borderColor == at::rgb(0xd01010) && q->borderWidths.top > 0)
+            framed = true;
+    QVERIFY(framed);
+    const at::Rect input = h.node(at::Role::TextInput, u"Folder dziennika")->bounds;
+    QVERIFY(h.node(at::Role::Text, u"Tej wartości")->bounds.top() >= input.bottom() - 1);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

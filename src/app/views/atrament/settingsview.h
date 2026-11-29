@@ -8,7 +8,8 @@
 // of several: {key, value, on}), `choose` {key, value} (the option's value), `click` {key}, `move`
 // {key, value, by} (an item of a list in order), `slot` {key, index, x, y} (a button of a row of
 // them: its menu at the pointer) — and the host gives the new rows; a control reached by Tab asks
-// `reveal` {top, bottom} (its row in the group: the page scrolls).
+// `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished
+// (Enter, the focus elsewhere) asks `edit` {key, text}.
 // Tab / Shift+Tab move between the controls. Its height (the rows') is told through
 // `onContentHeight`, so the host's item is as tall.
 #pragma once
@@ -23,6 +24,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -81,8 +83,15 @@ struct SettingOrder {
 struct SettingSlots {
     std::vector<SettingItem> items;
 };
+// A text field (a ConfigField): the host's text, its placeholder and leading icon, the host's error.
+struct SettingField {
+    QString text;
+    QString placeholder;
+    QString icon;
+    QString error; // "": none
+};
 using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
-                                    SettingChecks, SettingOrder, SettingSlots>;
+                                    SettingChecks, SettingOrder, SettingSlots, SettingField>;
 
 // How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
@@ -106,7 +115,7 @@ struct SettingRow {
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
-    // "slots" {items: [{value, text, icon}]}; any
+    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}; any
     // other kind a heading; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
@@ -121,6 +130,8 @@ struct SettingsLook {
     atrament::Color hover = atrament::rgba(0x8c959f1f);     // a button's: Theme.bgHover
     atrament::Color pressed = atrament::rgba(0x8c959f33);   // Theme.bgPressed
     atrament::Color buttonBorder = atrament::rgb(0x8c959f); // Theme.borderStrong
+    atrament::Color field = atrament::rgb(0xffffff);        // a text field's: Theme.bgElevated
+    atrament::Color danger = atrament::rgb(0xcf222e);       // an error's: Theme.danger
     float textSize = 14;                                    // Theme.textBase
     float smallSize = 12;                                   // Theme.textSm
     float headingSize = 20;                                 // Theme.textXl
@@ -163,6 +174,8 @@ public:
     // (−1: none) and that control focused.
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     int currentRow() const { return m_focusedRow; }
+    // The text in row `row`'s field ("" none).
+    std::u16string fieldText(int row) const;
     void revealRow(int row, atrament::Context<SettingsView> &cx);
 
 private:
@@ -178,6 +191,11 @@ private:
     atrament::AnyElement moveButton(const QString &key, const SettingItem &item, int by, bool enabled);
     atrament::AnyElement slots(int row, const SettingSlots &s);
     atrament::AnyElement below(int row, atrament::AnyElement content);
+    atrament::AnyElement fieldElement(int row, const SettingField &f);
+    void keepFields(atrament::Context<SettingsView> &cx);
+    void finishField(const QString &key);
+    bool fieldKey(const atrament::Keystroke &k, atrament::Context<SettingsView> &cx);
+    const atrament::FocusHandle &rowFocus(int row) const;
     atrament::Div words(int row);
     atrament::Length textBasis(const SettingControl &control) const;
     std::optional<atrament::AnyElement> heldBelow(int row, atrament::Context<SettingsView> &cx);
@@ -195,6 +213,16 @@ private:
     SettingsLook m_look;
     std::vector<atrament::FocusHandle> m_focus; // each row's control's (a heading's unused)
     atrament::FocusHandle m_root;               // the group's own while no control has it (Tab)
+    // Each text field row's TextInput, by the row's key (kept while the rows change): the text the
+    // host gave it last, whether it had the keys in the last frame.
+    struct FieldInput {
+        atrament::Entity<atrament::TextInput> input;
+        atrament::Subscription submitted;
+        QString hostText;
+        bool focused = false;
+    };
+    std::map<QString, FieldInput> m_fields;
+    atrament::App *m_app = nullptr; // (the fields' entities read outside a context)
     int m_focusedRow = -1;
     float m_toldHeight = -1;
     float m_viewWidth = 0; // the window's, for the swatches' even lines

@@ -26,7 +26,9 @@ constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
                                                 {"focusRing", &SettingsLook::focusRing},
                                                 {"hover", &SettingsLook::hover},
                                                 {"pressed", &SettingsLook::pressed},
-                                                {"buttonBorder", &SettingsLook::buttonBorder}};
+                                                {"buttonBorder", &SettingsLook::buttonBorder},
+                                                {"field", &SettingsLook::field},
+                                                {"danger", &SettingsLook::danger}};
 constexpr SizeField<SettingsLook> kSizes[] = {
         {"textSize", &SettingsLook::textSize},         {"smallSize", &SettingsLook::smallSize},
         {"headingSize", &SettingsLook::headingSize},   {"radius", &SettingsLook::radius},
@@ -125,9 +127,20 @@ SettingControl slotsFrom(const QVariantMap &row)
     return SettingSlots{mapsAs(row.value(u"items"_s).toList(), &SettingItem::fromMap)};
 }
 
+// A text field's words by their keys.
+constexpr std::pair<const char *, QString SettingField::*> kFieldWords[] = {{"text", &SettingField::text},
+                                                                            {"placeholder", &SettingField::placeholder},
+                                                                            {"icon", &SettingField::icon},
+                                                                            {"error", &SettingField::error}};
+
+SettingControl fieldFrom(const QVariantMap &row)
+{
+    return withWordsFrom(SettingField{}, row, kFieldWords);
+}
+
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
-        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom},
-        {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
+        {u"field", &fieldFrom},       {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom},
+        {u"swatches", &swatchesFrom}, {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
 
 // A row with one control of its own, which Tab focuses (not a heading, nor a list or a grid of
 // several below its words: the Layout group's).
@@ -220,6 +233,7 @@ void SettingsView::setLook(SettingsLook look, at::Context<SettingsView> &cx)
     m_look = std::move(look);
     while (m_focus.size() < m_look.rows.size())
         m_focus.push_back(cx.newFocusHandle());
+    keepFields(cx);
     cx.notify();
 }
 
@@ -234,7 +248,7 @@ void SettingsView::revealRow(int row, at::Context<SettingsView> &cx)
 // page around the group scrolls to it (the last frame's bounds: focus moves nothing).
 void SettingsView::focusRow(int row, at::Window &window, at::Context<SettingsView> &cx)
 {
-    m_focus[std::size_t(row)].focus(window);
+    rowFocus(row).focus(window);
     m_focusedRow = row;
     if (const std::optional<at::Rect> b = m_parts.bounds(row, Part::Row))
         act(u"reveal"_s, {{u"top"_s, b->top()}, {u"bottom"_s, b->bottom()}});
@@ -526,6 +540,9 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
                 .when(m_look.compact, [](at::Div &&e) { return std::move(e).wFull(); })
                 .child(swatches(row, *s, cx));
     }
+    if (const auto *f = std::get_if<SettingField>(&r.control))
+        // (ConfigField's 260 px; compact: the row's width, below the words always.)
+        std::move(d).w(m_look.compact ? at::Length::percent(100) : at::Length::px(260)).child(fieldElement(row, *f));
     if (r.extra)
         std::move(d).gap(8).child(extraButton(*r.extra));
     return std::move(d).child(m_parts.tracker(row, Part::Control, false));
@@ -554,6 +571,35 @@ at::AnyElement SettingsView::extraButton(const SettingExtra &e)
                 w.stopPropagation();
             })
             .child(editor::atr::iconElement(e.icon, m_look.iconSize, m_look.text));
+}
+
+// A text field: BTextField's frame (the danger colour with an error), its leading icon, the row's
+// TextInput; the error's words below it.
+at::AnyElement SettingsView::fieldElement(int row, const SettingField &f)
+{
+    const auto it = m_fields.find(m_look.rows[std::size_t(row)].key);
+    const bool error = !f.error.isEmpty();
+    at::Div frame =
+            at::div()
+                    .wFull()
+                    .flexRow()
+                    .itemsCenter()
+                    .gap(8)
+                    .px(10)
+                    .h(m_look.controls.touch ? 44 : m_look.buttonHeight + 6)
+                    .rounded(m_look.radius)
+                    .bg(m_look.field)
+                    .border(1)
+                    .borderColor(error ? m_look.danger : m_look.buttonBorder)
+                    .when(!f.icon.isEmpty(), [&f, this](at::Div &&d) {
+                        return std::move(d).child(editor::atr::iconElement(f.icon, m_look.iconSize, m_look.muted));
+                    });
+    if (it != m_fields.end())
+        std::move(frame).child(at::div().flex1().minW(0).child(it->second.input));
+    return at::div().wFull().flexCol().gap(4).child(std::move(frame)).when(error, [&f, this](at::Div &&d) {
+        return std::move(d).child(
+                at::div().textSize(m_look.smallSize).textColor(m_look.danger).child(at::text(u16View(f.error))));
+    });
 }
 
 // The icons before a choice's words (none: no function).
@@ -692,13 +738,102 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
             .child(m_parts.tracker(row, Part::Row, true));
 }
 
-// Which row's control has the window's focus; none: the group's own (Tab finds the first).
+// A row's focus: its field's own (a TextInput has its handle), else the row's.
+const at::FocusHandle &SettingsView::rowFocus(int row) const
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    if (std::holds_alternative<SettingField>(r.control))
+        if (const auto it = m_fields.find(r.key); it != m_fields.end())
+            return it->second.input.read(*m_app).focusHandle();
+    return m_focus[std::size_t(row)];
+}
+
+// Each text field row's TextInput made (once, by the row's key), named by its title, the host's
+// text put into it while it is not being edited.
+void SettingsView::keepFields(at::Context<SettingsView> &cx)
+{
+    m_app = &cx.app();
+    for (const SettingRow &r : m_look.rows) {
+        const auto *f = std::get_if<SettingField>(&r.control);
+        if (!f)
+            continue;
+        FieldInput &field = m_fields[r.key];
+        if (!field.input) {
+            at::TextInputOptions options;
+            options.caretColor = m_look.focusRing;
+            options.selectionColor = m_look.hover;
+            field.input = cx.newEntity<at::TextInput>(std::move(options));
+            const QString key = r.key;
+            field.submitted = cx.subscribe<at::TextInput::Submitted>(
+                    field.input, [key](SettingsView &v, const at::TextInput::Submitted &, at::Context<SettingsView> &) {
+                        v.finishField(key);
+                    });
+        }
+        const QString title = r.title, placeholder = f->placeholder;
+        const std::u16string text(u16View(f->text));
+        const bool edited = field.focused;
+        field.input.update(cx.app(), [&](at::TextInput &t, at::Context<at::TextInput> &c) {
+            t.setLabel(u16View(title), c);
+            t.setPlaceholder(u16View(placeholder), c);
+            if (!edited && t.text() != text)
+                t.setText(text, c);
+        });
+        field.hostText = f->text;
+    }
+}
+
+// A field's editing finished: what it holds told when it is not the host's text.
+void SettingsView::finishField(const QString &key)
+{
+    const auto it = m_fields.find(key);
+    if (it == m_fields.end() || !m_app)
+        return;
+    const QString text = QString::fromStdU16String(it->second.input.read(*m_app).text());
+    if (text != it->second.hostText)
+        act(u"edit"_s, {{u"key"_s, key}, {u"text"_s, text}});
+}
+
+std::u16string SettingsView::fieldText(int row) const
+{
+    if (row < 0 || std::size_t(row) >= m_look.rows.size() || !m_app)
+        return {};
+    const auto it = m_fields.find(m_look.rows[std::size_t(row)].key);
+    return it != m_fields.end() ? it->second.input.read(*m_app).text() : std::u16string();
+}
+
+// Esc in a field: the host's text back (the editing given up).
+bool SettingsView::fieldKey(const at::Keystroke &k, at::Context<SettingsView> &cx)
+{
+    if (k.toString() != u"escape" || m_focusedRow < 0)
+        return false;
+    const SettingRow &r = m_look.rows[std::size_t(m_focusedRow)];
+    const auto it = m_fields.find(r.key);
+    if (it == m_fields.end())
+        return false;
+    const std::u16string text(u16View(it->second.hostText));
+    it->second.input.update(cx.app(), [&text](at::TextInput &t, at::Context<at::TextInput> &c) { t.setText(text, c); });
+    return true;
+}
+
+// Which row's control has the window's focus; none: the group's own (Tab finds the first). A field
+// that had the keys and has them no longer finished its editing (told after this frame).
 void SettingsView::noteFocus(at::Window &window)
 {
     m_focusedRow = -1;
     for (std::size_t i = 0; i < m_look.rows.size(); ++i)
-        if (m_focus[i].isFocused(window))
+        if (rowFocus(int(i)).isFocused(window))
             m_focusedRow = int(i);
+    for (auto &[key, field] : m_fields) {
+        const bool now = field.input.read(*m_app).focusHandle().isFocused(window);
+        if (field.focused && !now) {
+            const at::EntityId id = m_id;
+            m_app->defer([id, fieldKey = key](at::App &a) {
+                a.updateEntity<SettingsView>(
+                        id, [&fieldKey](SettingsView &v, at::Context<SettingsView> &) { v.finishField(fieldKey); });
+            });
+        }
+        field.focused = now;
+    }
     if (m_focusedRow < 0 && !m_root.isFocused(window))
         m_root.focus(window);
 }
@@ -747,7 +882,7 @@ at::AnyElement SettingsView::render(at::Window &window, at::Context<SettingsView
             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 bool handled = false;
                 a.updateEntity<SettingsView>(id, [&](SettingsView &v, at::Context<SettingsView> &c) {
-                    handled = v.tabKey(e.keystroke, w, c);
+                    handled = v.tabKey(e.keystroke, w, c) || v.fieldKey(e.keystroke, c);
                 });
                 if (handled)
                     w.stopPropagation();

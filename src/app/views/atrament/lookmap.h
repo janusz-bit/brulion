@@ -63,6 +63,15 @@ inline ChipColors chipOf(const ChipMap &chips, const QString &variant)
     return it != chips.end() ? it->second : ChipColors{};
 }
 
+// `t` with its words (QString fields) from the map by the table's keys (a field the map lacks: "").
+template<class T, std::size_t N>
+T withWordsFrom(T t, const QVariantMap &map, const std::pair<const char *, QString T::*> (&words)[N])
+{
+    for (const auto &[key, field] : words)
+        t.*field = map.value(QString::fromLatin1(key)).toString();
+    return t;
+}
+
 // Each map of `list` parsed by `parse` (a look's rows, a model's entries: their own fromMap).
 template<class T>
 std::vector<T> mapsAs(const QVariantList &list, T (*parse)(const QVariantMap &))

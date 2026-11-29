@@ -2166,6 +2166,19 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    with the group itself: the Layout group lies below Appearance's on the same page, and a row to
    show is shown in its own group's place. `tst_views_qml_atrament_layout`; the check boxes' size
    and lines as BCheckBox's (18 px, 36 px apart) from a screenshot against the QML group.
+   **Next, text fields** (design, 2026-11-29; the Notebook section's ConfigFields, a kind most
+   sections have): `kind: "field"` {text, placeholder, icon, error} — an Atrament `TextInput` in
+   BTextField's frame at the row's end (its leading icon inside; compact or squeezed: below the
+   words, as ShellSettingRow stacks a text field always on compact windows), the host's `text`
+   put into it while it is not being edited (a change made on another device shows; never told
+   back). Editing finishes — Enter, or the focus gone elsewhere — with `edit` {key, text} when the
+   text is not the host's; Esc puts the host's text back. `error` (the host's: the config refused
+   the value) frames it in the danger colour with the words below it. One `TextInput` entity per
+   field row, kept by the row's key while the rows change.
+   **Built** (2026-11-29, the view; the Notebook section not hosted yet): as designed — the field's
+   focus is the row's (Tab to it, out of it: told), the commit after the frame that saw the focus
+   go (`App::defer`: what the host does with it is no change in the middle of a frame).
+   `tst_atrament_settings` (fieldEditedAndTold, fieldFollowsTheHostWhileNotEdited, fieldError).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

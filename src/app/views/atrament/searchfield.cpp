@@ -29,13 +29,6 @@ constexpr std::pair<const char *, QString SearchFieldLook::*> kWords[] = {
         {"label", &SearchFieldLook::label},
         {"query", &SearchFieldLook::query}};
 
-SearchFieldLook withWords(SearchFieldLook look, const QVariantMap &map)
-{
-    for (const auto &[key, field] : kWords)
-        look.*field = map.value(QString::fromLatin1(key)).toString();
-    return look;
-}
-
 QString qstr(std::u16string_view s)
 {
     return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
@@ -56,7 +49,7 @@ constexpr FieldKey kKeys[] = {{u"down", u"move", 1, false},     {u"up", u"move",
 
 SearchFieldLook SearchFieldLook::fromMap(const QVariantMap &look)
 {
-    return withWords(lookFrom(look, kColors, kSizes), look);
+    return withWordsFrom(lookFrom(look, kColors, kSizes), look, kWords);
 }
 
 SearchFieldView::Part SearchFieldView::partNamed(const QString &name)
