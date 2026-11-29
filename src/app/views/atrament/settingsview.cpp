@@ -384,13 +384,17 @@ at::Div SettingsView::buttonLook(const QString &text, const QString &icon, Butto
 at::Div SettingsView::button(int row, const SettingButton &b)
 {
     const SettingsView *self = this;
-    const QString key = m_look.rows[std::size_t(row)].key;
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    const QString key = r.key;
+    // (Disabled: faded; the framework lets no click or key press it.)
     return buttonLook(b.text, b.icon, b.variant)
+            .disabled(r.disabled)
+            .opacity(r.disabled ? 0.5f : 1.0f)
             .trackFocus(m_focus[std::size_t(row)])
             .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
             .role(at::Role::Button)
             .ariaLabel(u16View(b.text))
-            .ariaDescription(u16View(m_look.rows[std::size_t(row)].description))
+            .ariaDescription(u16View(r.description))
             .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
                 self->act(u"click"_s, {{u"key"_s, key}});
                 w.stopPropagation();

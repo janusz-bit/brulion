@@ -2230,6 +2230,17 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    disabledSwitchAsksNothing, a framed button alone keeping its width; 47 functions), self-test
    `tst_views_qml_atrament_app_settings` (Detailed log by its row, the tray's switch asking nothing
    without a tray, the event log's Open showing the log).
+   **Next, the Privacy section** (design, 2026-11-29): ShellPrivacySettings' three groups — App
+   lock, Encrypted notes, Privacy policy — as slots in the section itself (`atrament`, set by
+   SettingsView), the section their host: a slot's group asks whatever its `settingsView` is, so
+   the section answers `groupAction` and `atramentSettingsAction` with its own logic (the PIN
+   dialog, AppLock, Workspace.encryption) and no row of it moves into SettingsView. One kind more:
+   a **disabled button** ("Use the phone's lock" without a screen lock, "Lock" with nothing
+   unlocked): faded, asking nothing, as a disabled choice or switch.
+   **Built** (2026-11-29) as designed; the section's settings by explicit setters (a var value
+   passed after a call does not compile). `tst_atrament_settings` (disabledButtonAsksNothing),
+   self-test `tst_views_qml_atrament_privacy_settings` ("Set a PIN…" opening the PIN dialog, the
+   encrypted notes' 5 min, "Remember passwords" by its row).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

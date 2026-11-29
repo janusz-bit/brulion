@@ -24,6 +24,20 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: Theme.space2
 
+    /// Drawn by Atrament (SettingsView's settingsAtrament, docs/ATRAMENT.md "The views in Atrament
+    /// (M3)", step 9): the three groups as SettingsAtramentSlots, this section their host — what a
+    /// row asks comes to groupAction() / atramentSettingsAction() here; a place to show (`reveal`)
+    /// goes on to SettingsView. The keys: "lock:<AppLock's>", "encryption:<Workspace.encryption's>"
+    /// for the settings, the buttons' by name (clickSetting).
+    property bool atrament: false
+    property Item settingsView
+    readonly property list<var> noRows: []
+    /// The groups drawn (null until loaded; the self-test's).
+    readonly property Item lockGroup: lockSlot.group
+    readonly property Item encryptionGroup: encryptionSlot.group
+    readonly property bool pinDialogOpen: pinDialog.opened
+    MapHolder { id: actionInfo }
+
     function openPin(purpose: string): void {
         section.pinPurpose = purpose
         currentPin.text = ""
@@ -66,7 +80,177 @@ ColumnLayout {
         return false
     }
 
+    // The rows drawn by Atrament (each list of options a property: an array literal does not
+    // compile inside an object literal).
+    readonly property list<var> backgroundOptions: [{ value: 0, text: qsTr("At once") }, { value: 1, text: qsTr("1 min") },
+                                                    { value: 5, text: qsTr("5 min") }, { value: 15, text: qsTr("15 min") },
+                                                    { value: 60, text: qsTr("1 h") }]
+    readonly property list<var> idleOptions: [{ value: 0, text: qsTr("Never") }, { value: 5, text: qsTr("5 min") },
+                                              { value: 15, text: qsTr("15 min") }, { value: 30, text: qsTr("30 min") },
+                                              { value: 60, text: qsTr("1 h") }]
+    readonly property list<var> secureOptions: [{ value: "whileLocked", text: qsTr("While locked") }, { value: "always", text: qsTr("Always") }]
+    readonly property list<var> encryptionOptions: [{ value: 1, text: qsTr("1 min") }, { value: 5, text: qsTr("5 min") },
+                                                    { value: 15, text: qsTr("15 min") }, { value: 60, text: qsTr("1 h") }]
+    readonly property list<var> turnOffButton: [{ key: "turnOff", text: qsTr("Turn off"), variant: "ghost" }]
+    readonly property list<var> policyRows: [{ key: "privacyPolicy", kind: "button", text: qsTr("Read the privacy policy"), icon: "external-link" }]
+    /// The app lock's rows: its state and PIN, the phone's lock (Android), and while it is on when it
+    /// locks and what it hides.
+    function lockRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const enabled = AppLock.enabled
+        const method = "" + AppLock.method
+        let rows = section.noRows
+        rows = Js.appended(rows, { key: "setPin", kind: "button", title: qsTr("App lock"),
+                                   description: !enabled ? qsTr("Off") : method === "device" ? qsTr("On: the phone's fingerprint, face or screen lock")
+                                                                                             : qsTr("On: a PIN"),
+                                   text: method === "pin" && enabled ? qsTr("Change PIN…") : qsTr("Set a PIN…"), icon: "lock",
+                                   extras: enabled ? section.turnOffButton : section.noRows })
+        if (section.android && method !== "device")
+            rows = Js.appended(rows, { key: "useDevice", kind: "button", title: qsTr("Unlock with the phone's lock"),
+                                       description: AppLock.deviceAvailable ? qsTr("Your fingerprint, face or the phone's own PIN, pattern or password instead of a PIN for Brulion.")
+                                                                            : qsTr("Set a screen lock in the phone's settings first (Android 10 or newer)."),
+                                       text: qsTr("Use the phone's lock"), icon: "fingerprint", disabled: !AppLock.deviceAvailable })
+        else if (section.android)
+            rows = Js.appended(rows, { key: "pinInstead", kind: "button", title: qsTr("Unlock with the phone's lock"),
+                                       description: qsTr("Your fingerprint, face or the phone's own PIN, pattern or password instead of a PIN for Brulion."),
+                                       text: qsTr("Use a PIN instead…"), variant: "ghost" })
+        if (!enabled)
+            return rows
+        rows = Js.appended(rows, { key: "lock:lockOnStart", kind: "switch", title: qsTr("Lock when Brulion starts"), on: AppLock.lockOnStart })
+        rows = Js.appended(rows, { key: "lock:backgroundMinutes", kind: "choice", title: qsTr("Lock after leaving Brulion"),
+                                   description: section.android ? qsTr("After switching to another app or turning the screen off.")
+                                                                : qsTr("After the window has been in the background, minimised or hidden in the tray."),
+                                   options: section.backgroundOptions, value: AppLock.backgroundMinutes })
+        if (!section.android)
+            rows = Js.appended(rows, { key: "lock:idleMinutes", kind: "choice", title: qsTr("Lock after no activity"),
+                                       description: qsTr("While Brulion is in front, without a key, a click or a touch."),
+                                       options: section.idleOptions, value: AppLock.idleMinutes })
+        else
+            rows = Js.appended(rows, { key: "lock:secureWindow", kind: "choice", title: qsTr("Hide Brulion's screen"),
+                                       description: AppLock.secureWindow === "always"
+                                                    ? qsTr("Always: no screenshots, screen recordings or previews in recent apps.")
+                                                    : qsTr("While locked, and in the recent apps' preview (Android 13 and newer; older Android: choose Always)."),
+                                       options: section.secureOptions, value: AppLock.secureWindow })
+        rows = Js.appended(rows, { key: "lock:hideNotificationText", kind: "switch", title: qsTr("Hide the note's text in notifications"),
+                                   description: qsTr("Reminders say only “Reminder” and the time."), on: AppLock.hideNotificationText })
+        if (section.android)
+            rows = Js.appended(rows, { key: "lock:hideWidgets", kind: "switch", title: qsTr("Hide notes in widgets"),
+                                       description: qsTr("The home screen's widgets say “Brulion is locked”; quick add still works."),
+                                       on: AppLock.hideWidgets })
+        rows = Js.appended(rows, { key: "lockNow", kind: "button", title: qsTr("Lock now"), text: qsTr("Lock now"), icon: "lock-keyhole" })
+        return rows
+    }
+    function encryptionRows(): list<var> {
+        const unlocked = Workspace.encryption.unlocked
+        return [{ key: "encryption:lockMinutes", kind: "choice", title: qsTr("Lock encrypted notes after"),
+                  description: qsTr("Without use: passwords typed are forgotten and open encrypted pages lock."),
+                  options: section.encryptionOptions, value: Workspace.encryption.lockMinutes },
+                { key: "encryption:rememberPasswords", kind: "switch", title: qsTr("Remember passwords between pages"),
+                  description: qsTr("A password typed once opens the notebook's other encrypted text with the same password until they lock."),
+                  on: Workspace.encryption.rememberPasswords },
+                { key: "lockEncrypted", kind: "button", title: qsTr("Lock encrypted notes now"),
+                  description: unlocked ? qsTr("Something is unlocked now.") : qsTr("Nothing is unlocked."),
+                  text: qsTr("Lock"), icon: "lock", disabled: !unlocked }]
+    }
+    /// A switch.
+    function atramentSettingsAction(action: string, args: var): void {
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const on = AppController.routeFlag(actionInfo.map, "on")
+        if (action === "toggle")
+            section.toggleSetting(key, on)
+    }
+    /// A choice or a button; a place to show goes on to SettingsView (its page scrolls).
+    function groupAction(action: string, args: var, group: Item): void {
+        if (action !== "choose" && action !== "click") {
+            QmlCall.call3(section.settingsView, "groupAction", action, args, group)
+            return
+        }
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const value = "" + AppController.routeText(actionInfo.map, "value")
+        if (action === "choose")
+            section.chooseSetting(key, value)
+        else
+            section.clickSetting(key)
+    }
+    function toggleSetting(key: string, on: bool): void {
+        if (key === "lock:lockOnStart")
+            AppLock.lockOnStart = on
+        else if (key === "lock:hideNotificationText")
+            AppLock.hideNotificationText = on
+        else if (key === "lock:hideWidgets")
+            AppLock.hideWidgets = on
+        else if (key === "encryption:rememberPasswords")
+            Workspace.encryption.rememberPasswords = on
+    }
+    /// A choice's value as the row gave it, as text.
+    function chooseSetting(key: string, value: string): void {
+        if (key === "lock:backgroundMinutes")
+            AppLock.backgroundMinutes = Js.toNumber(value)
+        else if (key === "lock:idleMinutes")
+            AppLock.idleMinutes = Js.toNumber(value)
+        else if (key === "lock:secureWindow")
+            AppLock.secureWindow = value
+        else if (key === "encryption:lockMinutes")
+            Workspace.encryption.lockMinutes = Js.toNumber(value)
+    }
+    function clickSetting(key: string): void {
+        if (key === "setPin" || key === "pinInstead")
+            section.openPin("set")
+        else if (key === "turnOff" && AppLock.method === "pin")
+            section.openPin("off")
+        else if (key === "turnOff")
+            section.turnOffDevice()
+        else if (key === "useDevice" && AppLock.hasPin)
+            section.openPin("device")
+        else if (key === "useDevice")
+            section.useDevice()
+        else if (key === "lockNow")
+            AppLock.lockNow()
+        else if (key === "lockEncrypted")
+            Workspace.encryption.lockAll()
+        else if (key === "privacyPolicy")
+            Workspace.openUrl("https://janusz-bit.github.io/brulion/privacy.html")
+    }
+
+    SettingsAtramentSlot {
+        id: lockSlot
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        settingsView: section
+        heading: qsTr("App lock")
+        note: qsTr("Brulion hides your notes behind a lock screen on this device. Anyone with the notebook's folder can still read them: encrypt pages for that.")
+        rows: section.lockRows()
+        // (Its self-test: ctest tst_views_qml_atrament_privacy_settings.)
+        selfTestScript: "privacy-settings-atrament-selftest"
+        selfTestUrl: Qt.resolvedUrl("../dev/SettingsPrivacyAtramentSelfTest.qml")
+    }
+    SettingsAtramentSlot {
+        id: encryptionSlot
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space6
+        settingsView: section
+        heading: qsTr("Encrypted notes")
+        note: qsTr("Pages and parts of pages locked with a password, readable in Obsidian too. Encrypt a page from its menu, or type /encrypt.")
+        rows: section.encryptionRows()
+    }
+    SettingsAtramentSlot {
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.space6
+        settingsView: section
+        heading: qsTr("Privacy policy")
+        note: qsTr("Brulion sends nothing to its makers. Your notes stay on this device and go only where you send them: your sync server, the AI provider you chose, GitHub.")
+        rows: section.policyRows
+    }
+
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         text: qsTr("App lock")
         variant: "heading"
@@ -74,6 +258,7 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         variant: "muted"
@@ -81,6 +266,7 @@ ColumnLayout {
     }
 
     BCard {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
         flat: Theme.compact
@@ -231,6 +417,7 @@ ColumnLayout {
     }
 
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space6
         text: qsTr("Encrypted notes")
@@ -239,12 +426,14 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         variant: "muted"
         text: qsTr("Pages and parts of pages locked with a password, readable in Obsidian too. Encrypt a page from its menu, or type /encrypt.")
     }
     BCard {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
         flat: Theme.compact
@@ -293,6 +482,7 @@ ColumnLayout {
     }
 
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space6
         text: qsTr("Privacy policy")
@@ -301,12 +491,14 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         variant: "muted"
         text: qsTr("Brulion sends nothing to its makers. Your notes stay on this device and go only where you send them: your sync server, the AI provider you chose, GitHub.")
     }
     BButton {
+        visible: !section.atrament
         objectName: "privacyPolicy"
         Layout.topMargin: Theme.space1
         text: qsTr("Read the privacy policy")

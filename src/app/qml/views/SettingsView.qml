@@ -4773,7 +4773,11 @@ Item {
 
     Component {
         id: privacySection
-        ShellPrivacySettings {}
+        // (Drawn by Atrament with the settings: the section hosts its own groups.)
+        ShellPrivacySettings {
+            atrament: root.settingsAtrament
+            settingsView: root
+        }
     }
 
     Component {

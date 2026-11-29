@@ -204,6 +204,7 @@ private Q_SLOTS:
     void buttonVariants();
     void extraVariants();
     void disabledSwitchAsksNothing();
+    void disabledButtonAsksNothing();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1202,4 +1203,27 @@ void TestAtramentSettings::disabledSwitchAsksNothing()
     Harness on({{u"rows"_s, QVariantList{row}}}, {640, 300});
     on.tw.simulateClick(on.node(at::Role::Switch, u"Działaj")->bounds.center());
     QCOMPARE(on.actions.last(), u"toggle key=closeToTray on=true"_s);
+}
+
+// A disabled button ("Lock" with nothing unlocked): faded, its click and Enter asking nothing.
+void TestAtramentSettings::disabledButtonAsksNothing()
+{
+    QVariantMap row{{u"key"_s, u"lockEncrypted"_s},
+                    {u"kind"_s, u"button"_s},
+                    {u"title"_s, u"Zablokuj zaszyfrowane notatki teraz"_s},
+                    {u"text"_s, u"Zablokuj"_s},
+                    {u"icon"_s, u"lock"_s},
+                    {u"disabled"_s, true}};
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    const at::AccessibilityNode *button = h.node(at::Role::Button, u"Zablokuj");
+    QVERIFY2(button, qPrintable(h.dump()));
+    QVERIFY(button->states.disabled);
+    h.tw.simulateClick(button->bounds.center());
+    h.tw.simulateKeystrokes(u"tab");
+    h.tw.simulateKeystrokes(u"enter");
+    QVERIFY(h.actions.isEmpty());
+    row[u"disabled"_s] = false;
+    Harness on({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    on.tw.simulateClick(on.node(at::Role::Button, u"Zablokuj")->bounds.center());
+    QCOMPARE(on.actions.last(), u"click key=lockEncrypted"_s);
 }

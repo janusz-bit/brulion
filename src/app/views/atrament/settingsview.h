@@ -121,7 +121,7 @@ struct SettingRow {
     QString description;
     SettingControl control;
     std::vector<SettingExtra> extras; // after its control
-    bool disabled = false;            // drawn faded, asking nothing (a choice, a switch)
+    bool disabled = false;            // drawn faded, asking nothing (a choice, a switch, a button)
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, variant} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},

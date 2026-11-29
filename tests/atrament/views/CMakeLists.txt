@@ -159,6 +159,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_appsettings_home}/data;XDG_CONFIG_HOME=${_appsettings_home}/config;XDG_CACHE_HOME=${_appsettings_home}/cache;XDG_STATE_HOME=${_appsettings_home}/state${_appsettings_profile}"
         FIXTURES_REQUIRED views_appsettings_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Settings' Privacy section drawn by Atrament (qml/dev/SettingsPrivacyAtramentSelfTest.qml): the
+    # PIN dialog, a choice, a switch of the section's own groups.
+    set(_privacy_home ${CMAKE_CURRENT_BINARY_DIR}/views-privacysettings-atrament-home)
+    brulion_test_profile(_privacy_profile views-privacysettings-atrament)
+    add_test(NAME tst_views_qml_atrament_privacy_settings_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_privacy_home} ${_privacy_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_privacy_settings_home PROPERTIES FIXTURES_SETUP views_privacysettings_atrament_home)
+    add_test(NAME tst_views_qml_atrament_privacy_settings
+        COMMAND brulion --demo --route "{\"view\":\"settings\",\"section\":\"privacy\"}" --editor-script privacy-settings-atrament-selftest
+            --atrament-views --no-single-instance --size 1200x900 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_privacy_settings PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_privacy_home}/data;XDG_CONFIG_HOME=${_privacy_home}/config;XDG_CACHE_HOME=${_privacy_home}/cache;XDG_STATE_HOME=${_privacy_home}/state${_privacy_profile}"
+        FIXTURES_REQUIRED views_privacysettings_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
     set(_month_home ${CMAKE_CURRENT_BINARY_DIR}/views-month-atrament-home)
