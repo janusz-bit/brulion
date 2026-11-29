@@ -13,6 +13,12 @@ brulion_add_test(tst_ui_helpers
 brulion_add_test(tst_jshelper
     SOURCES tst_jshelper.cpp
     LIBS brulion_ui_helpers Qt6::Qml)
+# The translation files (i18n/*.ts) of the languages Brulion is translated into: every text
+# translated, the placeholders and plural forms kept, the words apart (not joined by no-break spaces).
+brulion_add_test(tst_translations
+    SOURCES tst_translations.cpp
+    LIBS Qt6::Core)
+target_compile_definitions(tst_translations PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 # Later (QML type, brulion_ui_helpers): Qt.callLater() without a closure — one call for many
 # requests, ahead of the timers due, stop().
 brulion_add_test(tst_later

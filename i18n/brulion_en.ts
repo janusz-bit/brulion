@@ -1877,7 +1877,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3763"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3766"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1885,7 +1885,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3613"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3616"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1893,7 +1893,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="420"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="422"/>
         <source>%n command(s)</source>
         <translation>
             <numerusform>%n command</numerusform>
@@ -1901,7 +1901,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="420"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="422"/>
         <source>%n view(s)</source>
         <translation>
             <numerusform>%n view</numerusform>
@@ -1909,7 +1909,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="421"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="423"/>
         <source>%n reaction(s)</source>
         <translation>
             <numerusform>%n reaction</numerusform>
@@ -1917,7 +1917,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1341"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1344"/>
         <source>%n word(s), kept in this notebook and synced with it.</source>
         <translation>
             <numerusform>%n word, kept in this notebook and synced with it.</numerusform>
@@ -1925,7 +1925,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2770"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2773"/>
         <source>%n device(s) paired. Another one scans a code.</source>
         <translation>
             <numerusform>%n device paired. Another one scans a code.</numerusform>
@@ -1933,7 +1933,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3437"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3440"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1941,7 +1941,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3618"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -2503,7 +2503,7 @@
 <context>
     <name>TasksFilterBar</name>
     <message numerus="yes">
-        <location filename="../src/app/planning/tasklistmodel.cpp" line="449"/>
+        <location filename="../src/app/planning/tasklistmodel.cpp" line="450"/>
         <location filename="../tests/app/planning/tst_planning_tasks.cpp" line="608"/>
         <location filename="../tests/app/planning/tst_planning_tasks.cpp" line="614"/>
         <location filename="../tests/app/planning/tst_planning_tasks.cpp" line="619"/>
@@ -2837,7 +2837,7 @@
 <context>
     <name>brulion::ioviews::ExportController</name>
     <message numerus="yes">
-        <location filename="../src/app/io/exportcontroller.cpp" line="671"/>
+        <location filename="../src/app/io/exportcontroller.cpp" line="672"/>
         <source>%n picture(s) from the internet were not included – the copies are limited to %1 in all; the export keeps their addresses.</source>
         <translation>
             <numerusform>%n picture from the internet was not included – the copies are limited to %1 in all; the export keeps its address.</numerusform>
@@ -2919,8 +2919,8 @@
 <context>
     <name>brulion::ioviews::PublishController</name>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="576"/>
-        <location filename="../src/app/io/publishcontroller.cpp" line="887"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="575"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="885"/>
         <source>%n page(s)</source>
         <translation>
             <numerusform>%n page</numerusform>
@@ -2928,7 +2928,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="859"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="857"/>
         <source>%n encrypted fragment(s) are left out of the pages.</source>
         <translation>
             <numerusform>%n encrypted fragment is left out of the pages.</numerusform>
@@ -2936,7 +2936,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="866"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="864"/>
         <source>%n new</source>
         <translation>
             <numerusform>%n new</numerusform>
@@ -2944,7 +2944,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="868"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="866"/>
         <source>%n changed</source>
         <translation>
             <numerusform>%n changed</numerusform>
@@ -2952,7 +2952,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="870"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="868"/>
         <source>%n to remove</source>
         <translation>
             <numerusform>%n to remove</numerusform>
@@ -2960,7 +2960,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="872"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="870"/>
         <source>%n changed there</source>
         <translation>
             <numerusform>%n changed there</numerusform>
@@ -2968,7 +2968,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="874"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="872"/>
         <source>%n unchanged</source>
         <translation>
             <numerusform>%n unchanged</numerusform>
@@ -2976,7 +2976,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/io/publishcontroller.cpp" line="887"/>
+        <location filename="../src/app/io/publishcontroller.cpp" line="885"/>
         <source>%n attachment(s)</source>
         <translation>
             <numerusform>%n attachment</numerusform>
@@ -3041,8 +3041,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="547"/>
-        <location filename="../src/app/shell/appcontroller.cpp" line="580"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="548"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="581"/>
         <source>%n day(s)</source>
         <comment>untouched for …</comment>
         <translation>
@@ -3051,7 +3051,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="549"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="550"/>
         <source>Archived %n conversation(s) untouched for %1</source>
         <translation>
             <numerusform>Archived %n conversation untouched for %1</numerusform>
@@ -3059,7 +3059,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="577"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="578"/>
         <source>Settled %n thread(s): the pull request was merged or closed</source>
         <translation>
             <numerusform>Settled %n thread: its pull request was merged or closed</numerusform>
@@ -3067,7 +3067,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/appcontroller.cpp" line="579"/>
+        <location filename="../src/app/shell/appcontroller.cpp" line="580"/>
         <source>Settled %n thread(s) untouched for %1</source>
         <translation>
             <numerusform>Settled %n thread untouched for %1</numerusform>
@@ -3097,7 +3097,7 @@
 <context>
     <name>brulion::shell::CommandModel</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/commandmodel.cpp" line="712"/>
+        <location filename="../src/app/shell/commandmodel.cpp" line="716"/>
         <source>%n card(s) to study now</source>
         <translation>
             <numerusform>%n card to study now</numerusform>
@@ -3165,7 +3165,7 @@
 <context>
     <name>brulion::shell::WorkspaceCalendars</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1660"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1674"/>
         <source>Updated: %n event(s)</source>
         <translation>
             <numerusform>Updated: %n event</numerusform>
@@ -3173,7 +3173,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacecalendars.cpp" line="1677"/>
+        <location filename="../src/app/shell/workspacecalendars.cpp" line="1691"/>
         <source>%n deletion(s) wait for a confirmation: %1</source>
         <translation>
             <numerusform>%n deletion waits for a confirmation: %1</numerusform>
@@ -3243,7 +3243,7 @@
 <context>
     <name>brulion::shell::WorkspaceExtensions</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceextensions.cpp" line="841"/>
+        <location filename="../src/app/shell/workspaceextensions.cpp" line="842"/>
         <source>Extensions answering each other&apos;s changes stopped after %1 rounds: %n change(s) not passed on.</source>
         <translation>
             <numerusform>Extensions answering each other&apos;s changes stopped after %1 rounds: %n change not passed on.</numerusform>
@@ -3251,7 +3251,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceextensions.cpp" line="2550"/>
+        <location filename="../src/app/shell/workspaceextensions.cpp" line="2553"/>
         <source>%1 copied to %2 (%n page(s)).</source>
         <translation>
             <numerusform>%1 copied to %2 (%n page).</numerusform>
@@ -3262,7 +3262,7 @@
 <context>
     <name>brulion::shell::WorkspaceGit</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegit.cpp" line="88"/>
+        <location filename="../src/app/shell/workspacegit.cpp" line="86"/>
         <source>Update %n note(s) from Brulion</source>
         <translation>
             <numerusform>Update %n note from Brulion</numerusform>
@@ -3270,7 +3270,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegit.cpp" line="99"/>
+        <location filename="../src/app/shell/workspacegit.cpp" line="97"/>
         <source>%n change(s) not committed</source>
         <translation>
             <numerusform>%n change not committed</numerusform>
@@ -3278,7 +3278,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegit.cpp" line="101"/>
+        <location filename="../src/app/shell/workspacegit.cpp" line="99"/>
         <source>%n commit(s) to push</source>
         <translation>
             <numerusform>%n commit to push</numerusform>
@@ -3286,7 +3286,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegit.cpp" line="103"/>
+        <location filename="../src/app/shell/workspacegit.cpp" line="101"/>
         <source>%n commit(s) to pull</source>
         <translation>
             <numerusform>%n commit to pull</numerusform>
@@ -3439,7 +3439,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="298"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="292"/>
         <source>Conflict in %n note(s) — merge the versions</source>
         <translation>
             <numerusform>Conflict in %n note — merge the versions</numerusform>
@@ -3447,7 +3447,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="299"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="293"/>
         <source>Synced with errors: %n file(s)</source>
         <translation>
             <numerusform>Synced with errors: %n file</numerusform>
@@ -3455,7 +3455,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="301"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="295"/>
         <source>Waiting for your decision: %n file(s) to delete</source>
         <translation>
             <numerusform>Waiting for your decision: %n file to delete</numerusform>
@@ -3463,7 +3463,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="329"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="323"/>
         <source>%n merged</source>
         <translation>
             <numerusform>%n merged</numerusform>
@@ -3471,7 +3471,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="331"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="325"/>
         <source>%n deleted</source>
         <translation>
             <numerusform>%n deleted</numerusform>
@@ -3479,7 +3479,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="333"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="327"/>
         <source>%n folder(s) moved</source>
         <translation>
             <numerusform>%n folder moved</numerusform>
@@ -3487,7 +3487,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="335"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="329"/>
         <source>%n file(s) moved</source>
         <translation>
             <numerusform>%n file moved</numerusform>
@@ -3495,7 +3495,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="337"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="331"/>
         <source>%n new folder(s)</source>
         <translation>
             <numerusform>%n new folder</numerusform>
@@ -3503,7 +3503,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="339"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="333"/>
         <source>%n folder(s) deleted</source>
         <translation>
             <numerusform>%n folder deleted</numerusform>
@@ -3511,7 +3511,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="355"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="349"/>
         <source>%n file(s) would be deleted. Check the list and confirm in the sync center.</source>
         <translation>
             <numerusform>%n file would be deleted. Check the list and confirm in the sync center.</numerusform>
@@ -3519,7 +3519,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="396"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="390"/>
         <source>%n folder(s)</source>
         <translation>
             <numerusform>%n folder</numerusform>
@@ -3527,7 +3527,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="397"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="391"/>
         <source>%n file(s)</source>
         <translation>
             <numerusform>%n file</numerusform>
@@ -3535,7 +3535,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="398"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="392"/>
         <source>%n tracked file(s)</source>
         <translation>
             <numerusform>%n tracked file</numerusform>
@@ -3543,7 +3543,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="399"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="393"/>
         <source>%n file(s) checked</source>
         <translation>
             <numerusform>%n file checked</numerusform>
@@ -3551,7 +3551,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="492"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="486"/>
         <source>%n new</source>
         <comment>folders</comment>
         <translation>
@@ -3560,7 +3560,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="494"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="488"/>
         <source>%n deleted</source>
         <comment>folders</comment>
         <translation>
@@ -3569,7 +3569,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="496"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="490"/>
         <source>%n moved in the folder</source>
         <comment>folders</comment>
         <translation>
@@ -3578,7 +3578,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="497"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="491"/>
         <source>%n moved on the server</source>
         <comment>folders</comment>
         <translation>
@@ -3587,7 +3587,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="500"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="494"/>
         <source>%n moved here</source>
         <comment>folders</comment>
         <translation>
@@ -3596,7 +3596,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="508"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="502"/>
         <source>%n moved in the folder</source>
         <comment>files</comment>
         <translation>
@@ -3605,7 +3605,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="509"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="503"/>
         <source>%n moved on the server</source>
         <comment>files</comment>
         <translation>
@@ -3614,7 +3614,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesyncruns.cpp" line="512"/>
+        <location filename="../src/app/shell/workspacesyncruns.cpp" line="506"/>
         <source>%n moved here</source>
         <comment>files</comment>
         <translation>
