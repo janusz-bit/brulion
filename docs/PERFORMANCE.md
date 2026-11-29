@@ -14,7 +14,7 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 ### What got better
 
 * **Ready at once, at the price of memory** (2026-11-29, the user's choice). Every view — the
-  journal, Tasks, the calendar and its agenda, All pages, Search, Tags, the graph, Code mode — is
+  journal, Tasks, the calendar and its agenda, All pages, Search, Tags, the graph, Settings, Code mode — is
   built in the background a moment after the notebook opens and stays, also while another program
   is in front or the window is hidden; nothing is let go unless the system says memory is low
   (Android) or you turn on **Settings → Application → Save memory**, which brings back the
@@ -3694,8 +3694,8 @@ views for five minutes, built only the view gone to last ahead, and let go of th
 dictionaries and a hidden window's graphics a minute after the app was left (eight seconds
 without a window). Now `MemoryPolicy.savesMemory` — "Save memory", Settings → Application →
 Performance, `AppSettings.saveMemory`, default off — decides that in one place: off, every view of
-the navigation (Journal, Tasks, Calendar with its agenda, All pages, Search, Tags, Graph, Code
-mode; not Settings, see docs/UI.md "Navigation") is built ahead one after another once the
+the navigation (Journal, Tasks, Calendar with its agenda, All pages, Search, Tags, Graph,
+Settings, Code mode) is built ahead one after another once the
 notebook is indexed and kept for good, the popups built ahead stay, the spell checker keeps its
 dictionaries, the program's own pages are not let go when idle, and nothing goes when the app is
 away or its window hidden; `MemoryPolicy.lowOnMemory()` lets go in either mode (Android's

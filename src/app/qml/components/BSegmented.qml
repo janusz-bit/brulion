@@ -46,7 +46,11 @@ T.Control {
         return segment ? segment.implicitWidth : 0
     }
     /// The segments' natural widths' sum (for `fill`; repeater.count: re-evaluated once they exist).
+    /// The segments made so far (Repeater.itemAdded): what the sums below follow.
+    property int _made: 0
     readonly property real _implicitSum: {
+        if (control._made === 0)
+            return 0
         let sum = 0
         for (let i = 0; i < repeater.count; ++i)
             sum += _naturalWidth(i)
@@ -86,6 +90,8 @@ T.Control {
     }
     /// The same with every segment's icon (whether it is shown or not).
     readonly property real _withIconsSum: {
+        if (control._made === 0)
+            return 0
         let sum = 0
         for (let i = 0; i < repeater.count; ++i) {
             const segment = repeater.itemAt(i) as Segment
@@ -202,6 +208,11 @@ T.Control {
                 id: repeater
                 model: control.items
                 delegate: Segment {}
+                // (Made asynchronously — a view built ahead, hidden —, the count comes before the
+                // segments: itemAt() is null then and says nothing when they come. The sums
+                // below read `_made` to be computed again as each one is there.)
+                onItemAdded: control._made += 1
+                onItemRemoved: control._made -= 1
             }
         }
     }

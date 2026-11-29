@@ -467,8 +467,7 @@ Details in docs/PERFORMANCE.md, "Next steps":
   it asks for the password again"), the now-playing bar takes over a recording of the page left,
   the palette's page commands ("Add a page property") go to the page shown — so a page kept hidden
   needs a "left" state of its own first;
-  Settings built ahead too (built hidden, its rows came back shaped for another width in the shell
-  self-test's phone checks: not understood); the desktop's low-memory check (`platform::systemMemoryLow()`,
+  the desktop's low-memory check (`platform::systemMemoryLow()`,
   asked every 30 s) tried under real memory pressure; the start's GUI stalls timed on a quiet
   machine, and the same on a real phone;
 * measuring the bottom navigation's views built in the background after the notebook opens

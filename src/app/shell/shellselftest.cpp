@@ -11319,7 +11319,12 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                 return name + u": not shown"_s;
             const bool under = settingRow->property("stacked").toBool();
             if (stacked >= 0 && under != (stacked == 1))
-                return name + (under ? u": under its text"_s : u": beside its text"_s);
+                return name + (under ? u": under its text"_s : u": beside its text"_s)
+                       + u" (row %1 wide, controls %2, title %3, fits beside %4)"_s
+                                 .arg(settingRow->width())
+                                 .arg(settingRow->property("controlsWidth").toReal())
+                                 .arg(text->implicitWidth())
+                                 .arg(settingRow->property("fitsBeside").toBool());
             const QRectF c = sceneRect(control), r = sceneRect(settingRow), t = sceneRect(text);
             if (qAbs(c.right() - r.right()) > 1)
                 return name + u": ends at %1, its row at %2"_s.arg(c.right()).arg(r.right());
@@ -12031,8 +12036,8 @@ void checkReadyAtOnce(QQuickWindow *window, AppController *app, const Check &che
         return;
     }
     check(!policy->savesMemory() && policy->keepsEverything(), "by default nothing is let go for memory");
-    const QStringList types{u"TasksView"_s, u"CalendarView"_s, u"AllPagesView"_s, u"SearchView"_s,
-                            u"TagsView"_s,  u"GraphView"_s,    u"CodeView"_s,     u"JournalsView"_s};
+    const QStringList types{u"TasksView"_s, u"CalendarView"_s, u"AllPagesView"_s, u"SearchView"_s, u"TagsView"_s,
+                            u"GraphView"_s, u"SettingsView"_s, u"CodeView"_s,     u"JournalsView"_s};
     const auto views = [&] {
         QHash<QString, QQuickItem *> out;
         std::function<void(QQuickItem *)> visit = [&](QQuickItem *item) {

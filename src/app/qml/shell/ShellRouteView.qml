@@ -87,6 +87,7 @@ Item {
     property var calendarRoute: ({})
     property var graphRoute: ({})
     property var tagsRoute: ({})
+    property var settingsRoute: ({})
     property var codeRoute: ({})
     property var otherRoute: ({})
     readonly property Loader shownLoader: shownKey === "journals" ? journalsLoader
@@ -96,6 +97,7 @@ Item {
                                         : shownKey === "calendar" ? calendarLoader
                                         : shownKey === "graph" ? graphLoader
                                         : shownKey === "tags" ? tagsLoader
+                                        : shownKey === "settings" ? settingsLoader
                                         : shownKey === "code" ? codeLoader : loader
     readonly property Item view: shownLoader.item as Item
     // The optional view properties are looked up through the view's meta-object (views share no
@@ -159,6 +161,7 @@ Item {
         case "tasks":
         case "calendar":
         case "graph":
+        case "settings":
         case "code": return view
         case "tags":
         case "tag": return "tags"
@@ -213,6 +216,7 @@ Item {
         case "calendar": return { route: root.calendarRoute, covered: root.covered && shown }
         case "graph": return { route: root.graphRoute }
         case "tags": return { route: root.tagsRoute }
+        case "settings": return { route: root.settingsRoute }
         case "code": return { route: root.codeRoute }
         case "page": return { route: root.otherRoute, inSidePanel: root.inSidePanel, paneActive: root.paneActive }
         case "chat":
@@ -245,6 +249,7 @@ Item {
         case "calendar": root.calendarRoute = shown; break
         case "graph": root.graphRoute = shown; break
         case "tags": root.tagsRoute = shown; break
+        case "settings": root.settingsRoute = shown; break
         case "code": root.codeRoute = shown; break
         default: root.otherRoute = shown
         }
@@ -256,6 +261,7 @@ Item {
             calendarLoader.kept = false
             graphLoader.kept = false
             tagsLoader.kept = false
+            settingsLoader.kept = false
             codeLoader.kept = false
             keeper.clear()
         }
@@ -325,10 +331,8 @@ Item {
     /// The kept view the user went to last, on this device ("": none yet): the one built ahead.
     property string recentView: "" + AppSettings.value("ui/recentView", "")
     /// Every kept view, in the order they are built ahead with MemoryPolicy switched off.
-    // (Not Settings: built hidden, its rows came back shaped for another width — the shell
-    // self-test's phone checks found them beside their text where they belong under it; not
-    // understood yet, TODO.md "Performance".)
-    readonly property list<string> allKept: ["tasks", "calendar", "journals", "allPages", "search", "tags", "graph", "code"]
+    readonly property list<string> allKept: ["tasks", "calendar", "journals", "allPages", "search", "tags", "graph",
+                                              "settings", "code"]
     /// Views were built ahead for this notebook (once: what goes later is made when it is shown).
     property bool _preloaded: false
     /// The notebook is open and indexed, and the app in use: building ahead may start (and go on).
@@ -344,6 +348,7 @@ Item {
         case "calendar": return calendarLoader
         case "graph": return graphLoader
         case "tags": return tagsLoader
+        case "settings": return settingsLoader
         case "code": return codeLoader
         default: return null
         }
@@ -364,6 +369,7 @@ Item {
         case "calendar": if (!Js.hasKey(root.calendarRoute, "view")) root.calendarRoute = { view: "calendar" }; break
         case "graph": if (!Js.hasKey(root.graphRoute, "view")) root.graphRoute = { view: "graph" }; break
         case "tags": if (!Js.hasKey(root.tagsRoute, "view")) root.tagsRoute = { view: "tags" }; break
+        case "settings": if (!Js.hasKey(root.settingsRoute, "view")) root.settingsRoute = { view: "settings" }; break
         case "code": if (!Js.hasKey(root.codeRoute, "view")) root.codeRoute = { view: "code" }; break
         }
         root.prepare(key, false)
@@ -428,6 +434,7 @@ Item {
         keeper.add("calendar", calendarLoader)
         keeper.add("graph", graphLoader)
         keeper.add("tags", tagsLoader)
+        keeper.add("settings", settingsLoader)
         keeper.add("code", codeLoader)
         showRoute()
     }
@@ -578,6 +585,14 @@ Item {
         onHiddenFocused: root.focusShownView()
     }
     Binding { target: tagsLoader.item; property: "route"; value: root.tagsRoute; restoreMode: Binding.RestoreNone }
+    KeptLoader {
+        id: settingsLoader
+        shown: root.shownKey === "settings"
+        keepViews: root.keepViews
+        onLoaded: root.preloaded()
+        onHiddenFocused: root.focusShownView()
+    }
+    Binding { target: settingsLoader.item; property: "route"; value: root.settingsRoute; restoreMode: Binding.RestoreNone }
     KeptLoader {
         id: codeLoader
         shown: root.shownKey === "code"
