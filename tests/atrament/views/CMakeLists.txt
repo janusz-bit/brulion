@@ -250,6 +250,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_extset_home}/data;XDG_CONFIG_HOME=${_extset_home}/config;XDG_CACHE_HOME=${_extset_home}/cache;XDG_STATE_HOME=${_extset_home}/state${_extset_profile}"
         FIXTURES_REQUIRED views_extensionsettings_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Settings' AI group drawn by Atrament (qml/dev/SettingsAiAtramentSelfTest.qml): the provider, a
+    # model's name typed, the chat's notifications.
+    set(_aiset_home ${CMAKE_CURRENT_BINARY_DIR}/views-aisettings-atrament-home)
+    brulion_test_profile(_aiset_profile views-aisettings-atrament)
+    add_test(NAME tst_views_qml_atrament_ai_settings_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_aiset_home} ${_aiset_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_ai_settings_home PROPERTIES FIXTURES_SETUP views_aisettings_atrament_home)
+    add_test(NAME tst_views_qml_atrament_ai_settings
+        COMMAND brulion --demo --route "{\"view\":\"settings\",\"section\":\"extensions\"}" --editor-script ai-settings-atrament-selftest
+            --atrament-views --no-single-instance --size 1200x900 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_ai_settings PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_aiset_home}/data;XDG_CONFIG_HOME=${_aiset_home}/config;XDG_CACHE_HOME=${_aiset_home}/cache;XDG_STATE_HOME=${_aiset_home}/state${_aiset_profile}"
+        FIXTURES_REQUIRED views_aisettings_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
     set(_month_home ${CMAKE_CURRENT_BINARY_DIR}/views-month-atrament-home)

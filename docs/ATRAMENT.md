@@ -2302,6 +2302,14 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    `InputHandler::Purpose::Password`, never copies or cuts it, tells the keyboard it is a password;
    a password field of Settings empties once its edit is told — and a row's button telling the
    pointer's place (the default partner's menu opens there).
+   **Built** (2026-11-29): the AI group (`aiRows()`: the assistant and its code, the provider, then
+   the model on this device — its files with the download's progress, its name or licence, models
+   of one's own with "Use" or "In use" — or the API's key, model and address, then the check
+   turning while it asks and the chat's settings), made from the end (the head inserted before the
+   models of one's own and the rows after them); its words, choices, partner menu and pickers
+   moved out of the QML group into SettingsView, shared by both. Self-test
+   `tst_views_qml_atrament_ai_settings` (the OpenAI-compatible provider, a model's name typed and
+   saved, the chat's notifications never; no key typed: it would reach the device's key store).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

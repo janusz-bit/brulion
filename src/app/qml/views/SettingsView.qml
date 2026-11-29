@@ -216,6 +216,8 @@ Item {
             root.saveFlashcards(Js.substringFrom(key, 3), text)
         else if (key === "flashcardsTags")
             root.saveDeckTags(text)
+        else
+            root.editAiSetting(key, text)
     }
     /// The Extensions group drawn by Atrament: a key of the notebook's flashcard settings
     /// (config.json "flashcards"), its refusal the field's error (ConfigField's FlashcardsField).
@@ -432,6 +434,320 @@ Item {
             Workspace.saveAdoptedConfig()
         else if (key === "reminderTimeClock")
             root.reminderTimeRequested()
+    }
+    // The AI group's pickers: a model file of one's own, its vision projector.
+    FilePicker {
+        id: ownModelPicker
+        objectName: "aiOwnModelPicker"
+        title: qsTr("Choose a model file (GGUF)")
+        fileMode: FilePicker.OpenFile
+        nameFilters: AppController.isAndroid ? [] : [qsTr("Models for llama.cpp (*.gguf)"), qsTr("All files (*)")]
+        dark: Theme.dark
+        colors: Theme.colors
+        onAccepted: AppController.localAi.addModelFile(ownModelPicker.selectedFile)
+    }
+    FilePicker {
+        id: projectorPicker
+        objectName: "aiOwnProjectorPicker"
+        title: qsTr("Choose its vision projector (mmproj-….gguf)")
+        fileMode: FilePicker.OpenFile
+        nameFilters: AppController.isAndroid ? [] : [qsTr("Models for llama.cpp (*.gguf)"), qsTr("All files (*)")]
+        dark: Theme.dark
+        colors: Theme.colors
+        onAccepted: AppController.localAi.addProjector(projectorPicker.selectedFile)
+    }
+    // Who answers a new conversation: the menu of the AI group's button (QML's or Atrament's).
+    BMenu {
+        id: defaultPartnerMenu
+        objectName: "aiDefaultPartnerMenu"
+        Instantiator {
+            model: root.aiPartners
+            delegate: BMenuItem {
+                id: defaultPartnerItem
+                required property var modelData
+                readonly property string partnerId: AppController.routeText(defaultPartnerItem.modelData, "id")
+                objectName: "aiDefaultPartnerItem"
+                text: AppController.routeText(defaultPartnerItem.modelData, "label")
+                hint: AppController.routeText(defaultPartnerItem.modelData, "extension")
+                iconName: defaultPartnerItem.partnerId === Workspace.chats.defaultPartner ? "check" : ""
+                onTriggered: AppSettings.aiDefaultPartner = defaultPartnerItem.partnerId
+            }
+            onObjectAdded: (index, object) => defaultPartnerMenu.insertItem(index, object as Item)
+            onObjectRemoved: (index, object) => defaultPartnerMenu.removeItem(object as Item)
+        }
+    }
+    // The AI group's words and choices (its QML group's and the one drawn by Atrament).
+    readonly property bool aiLocal: AppSettings.aiProvider === "local"
+    readonly property list<var> aiProviders: [{ value: "anthropic", text: "Claude" }, { value: "openai", text: qsTr("OpenAI-compatible") }]
+    readonly property list<var> aiProvidersWithLocal: [{ value: "anthropic", text: "Claude" }, { value: "openai", text: qsTr("OpenAI-compatible") }, { value: "local", text: qsTr("On this device") }]
+    // Who may answer (Workspace.chats.partners()): the default's menu.
+    property list<var> aiPartners: Workspace.chats.partners()
+    Connections {
+        target: Workspace.chats
+        function onPartnersChanged(): void {
+            root.aiPartners = Workspace.chats.partners()
+        }
+    }
+    readonly property list<var> aiNotifyModes: [{ value: "always", text: qsTr("Always") }, { value: "background", text: qsTr("In the background") }, { value: "never", text: qsTr("Never") }]
+    readonly property list<var> aiAutoArchiveChoices: [{ value: "never", text: qsTr("Never") }, { value: "1", text: qsTr("1 day") }, { value: "3", text: qsTr("3 days") }, { value: "7", text: qsTr("A week") }, { value: "30", text: qsTr("30 days") }]
+
+    // The model on the device in words: the app's (adapted, seeing, reading text only)
+    // or a file of the user's own, and which model looks at pictures for it.
+    function aiLocalAbout(): string {
+        const about = AppController.localAi.modelOwn ? root.aiOwnAbout() : root.aiKnownAbout()
+        const seer = AppController.localAi.pictureModel
+        if (seer === "")
+            return about
+        return about + "\n" + (AppController.localAi.pictureModelHere
+                               ? qsTr("Pictures in notes are looked at by %1, which is on this device too: Brulion loads it for them in this one's place, which takes a few seconds more.").arg(seer)
+                               : qsTr("To have pictures in notes looked at, download %1 too (choose it above): Brulion then loads it for them in this one's place.").arg(seer))
+    }
+    function aiKnownAbout(): string {
+        if (AppController.localAi.modelAdapted)
+            return qsTr("%1 is %2 by %3, trained further for Brulion's assistant: the best at working through your notes. Answers at once and reads text only.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelBase).arg(AppController.localAi.modelBaseMaker)
+        if (AppController.localAi.modelSees)
+            return qsTr("%1 by %2 sees pictures — photos, scans, screenshots — and reads the text on them. It is the weakest of these models at working through a notebook step by step.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelMaker)
+        return qsTr("%1 by %2 reads text only. It searches the notebook and changes notes better than a model that sees pictures, not as well as the one trained for Brulion's assistant.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelMaker)
+    }
+    function aiOwnAbout(): string {
+        const about = qsTr("A model file of your own: %1. Brulion writes to it in its own chat format; the assistant gives it shorter tool results.").arg(AppController.localAi.modelDetails)
+        const memory = AppController.localAi.memoryNote
+        return memory === "" ? about : about + "\n" + memory
+    }
+    // Where the chosen model's files are, or what is left to download of them.
+    function aiFilesAbout(): string {
+        if (AppController.localAi.modelOwn)
+            return root.aiOwnFilesAbout()
+        const files = root.aiDownloadAbout()
+        const shared = AppController.localAi.modelSharesWith
+        if (shared === "")
+            return files
+        return files + "\n" + qsTr("Shares a file with %1: it is downloaded once and kept while either of them is on this device.").arg(shared)
+    }
+    function aiDownloadAbout(): string {
+        if (AppController.localAi.modelHere)
+            return qsTr("On this device (%1). The model answers without the internet.").arg(AppController.localAi.modelSize)
+        if (AppController.localAi.checking)
+            return qsTr("Checking the downloaded files…")
+        if (AppController.localAi.downloading)
+            return qsTr("Downloading: %1. You can leave this page; a download that stops goes on from where it was.").arg(AppController.localAi.progressText)
+        if (AppController.localAi.downloadError !== "")
+            return qsTr("The download stopped (%1). Download again: it goes on from where it was.").arg(AppController.localAi.downloadError)
+        if (AppController.localAi.modelLeft === "")
+            return qsTr("Its files are already on this device: nothing left to download.")
+        if (AppController.localAi.modelLeft !== AppController.localAi.modelSize)
+            return qsTr("Partly on this device: %1 of %2 left to download from Hugging Face, best over Wi-Fi.").arg(AppController.localAi.modelLeft).arg(AppController.localAi.modelSize)
+        return qsTr("Not on this device yet: %1 to download from Hugging Face, best over Wi-Fi.").arg(AppController.localAi.modelSize)
+    }
+    function aiOwnFilesAbout(): string {
+        if (!AppController.localAi.modelHere)
+            return qsTr("Its file is not there any more (%1): add it again.").arg(AppController.localAi.modelPath)
+        const file = AppController.localAi.copiesFiles
+                   ? qsTr("Copied into Brulion's models folder (%1); removed, the copy goes.").arg(AppController.localAi.modelSize)
+                   : qsTr("Used where it is: %1. Removed here, the file stays there.").arg(AppController.localAi.modelPath)
+        if (AppController.localAi.modelProjector === "")
+            return file + "\n" + qsTr("It reads text only. With its vision projector (an mmproj-….gguf file of the same model) it sees pictures too.")
+        return file + "\n" + qsTr("It sees pictures with its projector.")
+    }
+    // The user's own models: none yet, or how they are kept.
+    function aiOwnModelsAbout(): string {
+        if (AppController.localAi.ownModels.length === 0)
+            return AppController.localAi.copiesFiles
+                   ? qsTr("A GGUF file of another model (Qwen, Llama, Gemma, Phi, Mistral …), copied into Brulion. Its chat format, size and memory are read from the file; one too big for this device is refused.")
+                   : qsTr("A GGUF file of another model (Qwen, Llama, Gemma, Phi, Mistral …), used where it is. Its chat format, size and memory are read from the file; one too big for this device is refused.")
+        return qsTr("Choose one to use it; the models above stay as they are.")
+    }
+
+    // The AI group drawn by Atrament (settingsAtrament): what aiGroup's rows show.
+    readonly property list<var> aiAboutModelButton: [{ key: "aiAboutModel", text: qsTr("About the model"), variant: "ghost" }]
+    readonly property list<var> aiRemoveButton: [{ key: "aiLocalRemove", text: qsTr("Remove"), variant: "ghost" }]
+    readonly property list<var> aiForgetButton: [{ key: "aiForgetKey", text: qsTr("Forget"), variant: "ghost" }]
+    /// A field of the model of one's own `i` (functions of their own: a list's element read after
+    /// a call does not compile).
+    function aiOwnText(i: int, field: string): string {
+        return "" + AppController.routeText(AppController.localAi.ownModels[i], field)
+    }
+    function aiOwnFlag(i: int, field: string): bool {
+        return AppController.routeFlag(AppController.localAi.ownModels[i], field)
+    }
+    function aiProviderText(): string {
+        if (root.aiLocal)
+            return qsTr("A small model that runs on this device: no key, no account, and nothing you ask leaves the device. Slower and less able than Claude.")
+        return AppSettings.aiProvider === "openai"
+               ? qsTr("Any API that speaks OpenAI's chat format: OpenAI, OpenRouter, or Ollama and LM Studio on your own computer.")
+               : qsTr("Claude by Anthropic: a key from platform.claude.com (Settings → API keys).")
+    }
+    function aiLicenceText(): string {
+        return AppController.localAi.modelAdapted
+               ? qsTr("%1 made %2 (licence: %3) and does not endorse this version, which Brulion trained further for its assistant. Downloaded only when you ask.").arg(AppController.localAi.modelBaseMaker).arg(AppController.localAi.modelBase).arg(AppController.localAi.modelLicense)
+               : qsTr("%1 made it (licence: %2). Downloaded only when you ask.").arg(AppController.localAi.modelMaker).arg(AppController.localAi.modelLicense)
+    }
+    function aiPartnerText(): string {
+        return AppSettings.aiDefaultPartner !== "" && Workspace.chats.defaultPartner === ""
+               //: %1: an AI agent's or an extension's id that answers no more
+               ? qsTr("“%1” is not set up on this device: the AI assistant answers until it is.").arg(AppSettings.aiDefaultPartner)
+               : qsTr("Also for prompt links that name nobody and for new scheduled conversations. Each conversation can still be given to another.")
+    }
+    /// The AI group's rows: the assistant, the provider, then the model on this device (its files,
+    /// its name or licence, models of one's own) or the API's key, model and address, then the
+    /// check and the chat's settings — made from the end (a list held across a call does not
+    /// compile): the head inserted before the rest.
+    function aiRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const local = root.aiLocal
+        const assistantPage = root.builtinPage("asystent"), assistantSettings = root.builtinHasSettings("asystent")
+        const assistantText = root.builtinText("asystent", qsTr("The AI assistant runs from its page in this notebook (%1): change its tools and instructions there. Restore puts the page in the trash, and the built-in code runs again."))
+        const providerText = root.aiProviderText()
+        const about = local ? root.aiLocalAbout() : ""
+        const files = local ? root.aiFilesAbout() : ""
+        const licence = local ? root.aiLicenceText() : ""
+        const ownAbout = local ? root.aiOwnModelsAbout() : ""
+        const notAdded = qsTr("Not added: %1").arg(AppController.localAi.addError)
+        const ai = AppController.localAi
+        const own = ai.modelOwn, here = ai.modelHere, downloading = ai.downloading, adding = ai.adding
+        let rows = root.aiOwnModelRows(0)
+        if (local && (adding || ai.addError !== ""))
+            rows = Js.insertedAt(rows, 0, adding ? { key: "aiOwnAddingStop", kind: "button", title: ai.addText, text: qsTr("Stop"),
+                                                     progress: ai.addProgress < 0 ? 0 : ai.addProgress }
+                                                 : { key: "aiAddError", kind: "text", title: notAdded, tone: "danger" })
+        if (local)
+            rows = Js.insertedAt(rows, 0, { key: "aiAddModel", kind: "button", title: qsTr("A model of your own"), description: ownAbout,
+                                            text: qsTr("Add a model file…"), icon: "file", disabled: adding })
+        if (local && !own)
+            rows = Js.insertedAt(rows, 0, { key: "aiLicence", kind: "button", title: qsTr("Whose model"), description: licence,
+                                            text: qsTr("Licence"), variant: "ghost", extras: root.aiAboutModelButton })
+        if (local && own)
+            rows = Js.insertedAt(rows, 0, { key: "aiOwnName", kind: "field", title: qsTr("Name"),
+                                            description: qsTr("What the settings call this model. Empty: the name its file gives."),
+                                            text: ai.modelName, placeholder: "" })
+        if (local && downloading)
+            rows = Js.insertedAt(rows, 0, { key: "aiLocalCancel", kind: "button", title: qsTr("The model's files"), description: files,
+                                            text: qsTr("Stop"), progress: ai.checking ? 0 : ai.progress })
+        else if (local && own)
+            rows = Js.insertedAt(rows, 0, { key: ai.modelProjector === "" ? "aiLocalPictures" : "aiLocalNoPictures", kind: "button",
+                                            title: qsTr("The model's files"), description: files,
+                                            text: ai.modelProjector === "" ? qsTr("Pictures…") : qsTr("No pictures"), variant: "ghost",
+                                            disabled: ai.modelProjector === "" && adding, extras: root.aiRemoveButton })
+        else if (local && here)
+            rows = Js.insertedAt(rows, 0, { key: "aiLocalRemove", kind: "button", title: qsTr("The model's files"), description: files,
+                                            text: qsTr("Remove"), variant: "ghost" })
+        else if (local)
+            rows = Js.insertedAt(rows, 0, { key: "aiLocalDownload", kind: "button", title: qsTr("The model's files"), description: files,
+                                            text: qsTr("Download"), icon: "download", variant: "primary", disabled: ai.downloadingOther })
+        if (local)
+            rows = Js.insertedAt(rows, 0, { key: "aiLocalModel", kind: "choice", title: qsTr("Model"), description: about,
+                                            options: ai.choices, value: ai.model })
+        rows = Js.insertedAt(rows, 0, { key: "aiProvider", kind: "choice", title: qsTr("Provider"), description: providerText,
+                                        options: ai.available ? root.aiProvidersWithLocal : root.aiProviders, value: AppSettings.aiProvider })
+        if (AppSettings.assistantEnabled)
+            rows = Js.insertedAt(rows, 0, { key: "source:asystent", kind: "button", title: qsTr("The assistant's code"), description: assistantText,
+                                            text: assistantPage !== "" ? qsTr("Open") : qsTr("Edit the code"), icon: "code",
+                                            extras: assistantPage !== "" ? (assistantSettings ? root.sourceBoth : root.sourceRestore)
+                                                                         : (assistantSettings ? root.sourceSettings : root.noSettingRows) })
+        return Js.insertedAt(rows, 0, { key: "assistantEnabled", kind: "switch", title: qsTr("AI assistant"),
+                                        description: qsTr("The ✨ button: ask about your notes or ask for changes, each with your yes. Answers go into today's note."),
+                                        icon: "sparkles", on: AppSettings.assistantEnabled })
+    }
+    /// The models of one's own from `i` on (each "Use", or "In use"), then the rows after them.
+    function aiOwnModelRows(i: int): list<var> {
+        if (!root.aiLocal || i >= AppController.localAi.ownModels.length)
+            return root.aiTailRows()
+        const id = root.aiOwnText(i, "id"), name = root.aiOwnText(i, "name"), details = root.aiOwnText(i, "details")
+        const chosen = root.aiOwnFlag(i, "chosen"), here = root.aiOwnFlag(i, "here")
+        const gone = qsTr("%1 — its file is not there any more.").arg(details)
+        const rest = root.aiOwnModelRows(i + 1)
+        return Js.insertedAt(rest, 0, chosen ? { key: "ownModel:" + id, kind: "badge", title: name, description: here ? details : gone,
+                                                 text: qsTr("In use") }
+                                             : { key: "ownModel:" + id, kind: "button", title: name, description: here ? details : gone,
+                                                 text: qsTr("Use"), variant: "ghost" })
+    }
+    /// The API's key, model and address (not on this device), the check, the chat's settings.
+    function aiTailRows(): list<var> {
+        const local = root.aiLocal, openai = AppSettings.aiProvider === "openai", hasKey = AppSettings.hasAiKey
+        const checkText = local ? qsTr("Asks the model “Say OK.”. The first answer takes longer: the model is loaded into memory.")
+                                : qsTr("Asks the model “Say OK.” with these settings.")
+        const partner = Workspace.chats.partnerLabel(Workspace.chats.defaultPartner)
+        const partnerText = root.aiPartnerText()
+        const partners = root.aiPartners.length > 1 || AppSettings.aiDefaultPartner !== ""
+        const pending = Workspace.extensions.aiPending > 0
+        let rows = root.noSettingRows
+        if (!local)
+            rows = Js.appended(rows, { key: "aiKey", kind: "field", title: qsTr("API key"),
+                                       description: hasKey ? qsTr("Saved on this device. Type a new one to replace it.")
+                                                           : qsTr("Not set. It is kept only on this device, never in the notebook."),
+                                       text: "", placeholder: hasKey ? "••••••••" : (openai ? "sk-…" : "sk-ant-…"), password: true,
+                                       extras: hasKey ? root.aiForgetButton : root.noSettingRows })
+        if (!local)
+            rows = Js.appended(rows, { key: "aiModel", kind: "field", title: qsTr("Model"),
+                                       description: openai ? qsTr("Its name at the provider, e.g. the model you pulled into Ollama.")
+                                                           : qsTr("Empty: claude-opus-5-5. Cheaper and faster: claude-haiku-5-5."),
+                                       text: AppSettings.aiModel, placeholder: openai ? "llama3.2" : "claude-opus-5-5" })
+        if (!local)
+            rows = Js.appended(rows, { key: "aiBaseUrl", kind: "field", title: qsTr("Address"),
+                                       description: AppSettings.aiUnencrypted
+                                                    ? qsTr("Not encrypted: the notes sent to the AI and the key can be read on the network on the way to this address. Fine for a server at home; anywhere else use https.")
+                                                    : qsTr("Empty: the provider's own. A server of your own: e.g. http://192.168.1.10:11434/v1 (Ollama)."),
+                                       text: AppSettings.aiBaseUrl, placeholder: openai ? "https://api.openai.com/v1" : "https://api.anthropic.com" })
+        rows = Js.appended(rows, { key: "aiTest", kind: "button", title: qsTr("Check"), description: checkText, text: qsTr("Check"),
+                                   icon: "sparkles", busy: pending })
+        if (partners)
+            rows = Js.appended(rows, { key: "aiDefaultPartner", kind: "button", title: qsTr("New conversations answered by"),
+                                       description: partnerText, text: partner, icon: "sparkles" })
+        rows = Js.appended(rows, { key: "aiChatNotify", kind: "choice", title: qsTr("Notify when the AI answers"),
+                                   description: qsTr("A notification when a conversation is answered, fails or asks you something — never for one on screen. A click opens it."),
+                                   options: root.aiNotifyModes, value: AppSettings.aiChatNotify })
+        rows = Js.appended(rows, { key: "aiQuestionAlarm", kind: "switch", title: qsTr("Ring like an alarm when the AI asks"),
+                                   description: qsTr("A conversation's question — an AI agent on another computer asking while the phone is in your pocket — rings like an alarm for the alarms' ring time instead of one sound."),
+                                   on: AppSettings.aiQuestionAlarm })
+        rows = Js.appended(rows, { key: "aiAgentNotify", kind: "switch", title: qsTr("Let AI agents send notifications"),
+                                   description: qsTr("An agent tells you what you asked it to — “let me know when it is done” — with its name in the title: at most 10 an hour from one conversation. A click opens the conversation; each is kept under Notifications."),
+                                   on: AppSettings.aiAgentNotify })
+        rows = Js.appended(rows, { key: "aiChatAutoArchive", kind: "choice", title: qsTr("Archive conversations untouched for"),
+                                   description: qsTr("Checked every hour on this device: not the pinned ones, nor those that run, ask you something, failed, are unread or have messages waiting. A toast offers Undo."),
+                                   options: root.aiAutoArchiveChoices, value: AppSettings.aiChatAutoArchive })
+        return rows
+    }
+    /// A button of the AI group drawn by Atrament (false: not one of its).
+    function clickAiSetting(key: string): bool {
+        if (key === "aiLocalDownload")
+            AppController.localAi.download()
+        else if (key === "aiLocalCancel")
+            AppController.localAi.cancelDownload()
+        else if (key === "aiLocalPictures")
+            projectorPicker.open()
+        else if (key === "aiLocalNoPictures")
+            AppController.localAi.removeProjector()
+        else if (key === "aiLocalRemove")
+            AppController.localAi.remove()
+        else if (key === "aiLicence")
+            Workspace.openUrl(AppController.localAi.modelLicenseUrl)
+        else if (key === "aiAboutModel")
+            Workspace.openUrl(AppController.localAi.modelPageUrl)
+        else if (key === "aiAddModel")
+            ownModelPicker.open()
+        else if (key === "aiOwnAddingStop")
+            AppController.localAi.cancelAdding()
+        else if (key === "aiForgetKey")
+            AppSettings.setAiKey("")
+        else if (key === "aiTest")
+            Workspace.extensions.testAi()
+        else if (Js.startsWith(key, "ownModel:"))
+            AppSettings.aiLocalModel = Js.substringFrom(key, 9)
+        else
+            return false
+        return true
+    }
+    /// A field of the AI group: the key (saved, the field emptied), a model of one's own's name,
+    /// the API's model and address.
+    function editAiSetting(key: string, text: string): void {
+        if (key === "aiKey" && text !== "" && AppSettings.setAiKey(text))
+            AppController.toast(qsTr("The key is saved on this device."), "success")
+        else if (key === "aiOwnName")
+            AppController.localAi.renameModel(text)
+        else if (key === "aiModel")
+            AppSettings.aiModel = text
+        else if (key === "aiBaseUrl")
+            AppSettings.aiBaseUrl = text
     }
     // The Extensions group drawn by Atrament (settingsAtrament): what extensionsSection's first group
     // shows; a pair of fields of one QML row (the separators) two rows here.
@@ -652,6 +968,7 @@ Item {
         case "nawyki": return qsTr("The built-in habits run again; their page is in the trash.")
         case "silownia": return qsTr("The built-in gym runs again; its page is in the trash.")
         case "fiszki": return qsTr("The built-in flashcards run again; their page is in the trash.")
+        case "asystent": return qsTr("The built-in AI assistant runs again; its page is in the trash.")
         }
         return ""
     }
@@ -740,7 +1057,9 @@ Item {
             AppController.sendTestNotification()
         else if (Js.startsWith(key, "chooseRingtone:") || Js.startsWith(key, "playSample:"))
             root.reminderSoundRequested(key, "", group, x, y)
-        else if (!root.clickExtensionSetting(key, root.clickedRow))
+        else if (key === "aiDefaultPartner")
+            defaultPartnerMenu.popup(group, x, y)
+        else if (!root.clickExtensionSetting(key, root.clickedRow) && !root.clickAiSetting(key))
             root.clickSetting(key)
     }
     /// The sounds' rows of the Reminders group drawn by Atrament: their section does it (its
@@ -3261,92 +3580,25 @@ Item {
 
             // AI for extensions (b.ai) on this device: the provider, the key, the model — or a
             // model that runs on the device itself (AppController.localAi), in builds that have one.
+            // Drawn by Atrament (settingsAtrament): the AI group's rows from aiRows().
+            SettingsAtramentSlot {
+                visible: root.settingsAtrament
+                active: root.settingsAtrament
+                Layout.fillWidth: true
+                settingsView: root
+                heading: qsTr("AI")
+                note: aiGroup.note
+                rows: root.aiRows()
+                // (Its self-test: ctest tst_views_qml_atrament_ai_settings.)
+                selfTestScript: "ai-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsAiAtramentSelfTest.qml")
+            }
             SettingsGroup {
                 id: aiGroup
                 objectName: "aiSettings"
+                visible: !root.settingsAtrament
                 heading: qsTr("AI")
                 note: qsTr("Extensions with the “ai” permission can ask a model about your notes. An API key is billed by use; your own server or the model on this device needs none. The key stays on this device.") + (AppSettings.acpProgramsAvailable ? " " + qsTr("A subscription works with an AI agent on this computer: see “AI agents” below.") : AppSettings.acpAvailable ? " " + qsTr("A subscription works with an AI agent on a computer of yours: see “AI agents” below.") : "")
-
-                readonly property bool local: AppSettings.aiProvider === "local"
-                readonly property list<var> providers: [{ value: "anthropic", text: "Claude" }, { value: "openai", text: qsTr("OpenAI-compatible") }]
-                readonly property list<var> providersWithLocal: [{ value: "anthropic", text: "Claude" }, { value: "openai", text: qsTr("OpenAI-compatible") }, { value: "local", text: qsTr("On this device") }]
-                // Who may answer (Workspace.chats.partners()): the default's menu.
-                property list<var> partners: Workspace.chats.partners()
-                Connections {
-                    target: Workspace.chats
-                    function onPartnersChanged(): void {
-                        aiGroup.partners = Workspace.chats.partners()
-                    }
-                }
-                readonly property list<var> notifyModes: [{ value: "always", text: qsTr("Always") }, { value: "background", text: qsTr("In the background") }, { value: "never", text: qsTr("Never") }]
-                readonly property list<var> autoArchiveChoices: [{ value: "never", text: qsTr("Never") }, { value: "1", text: qsTr("1 day") }, { value: "3", text: qsTr("3 days") }, { value: "7", text: qsTr("A week") }, { value: "30", text: qsTr("30 days") }]
-
-                // The model on the device in words: the app's (adapted, seeing, reading text only)
-                // or a file of the user's own, and which model looks at pictures for it.
-                function localAbout(): string {
-                    const about = AppController.localAi.modelOwn ? aiGroup.ownAbout() : aiGroup.knownAbout()
-                    const seer = AppController.localAi.pictureModel
-                    if (seer === "")
-                        return about
-                    return about + "\n" + (AppController.localAi.pictureModelHere
-                                           ? qsTr("Pictures in notes are looked at by %1, which is on this device too: Brulion loads it for them in this one's place, which takes a few seconds more.").arg(seer)
-                                           : qsTr("To have pictures in notes looked at, download %1 too (choose it above): Brulion then loads it for them in this one's place.").arg(seer))
-                }
-                function knownAbout(): string {
-                    if (AppController.localAi.modelAdapted)
-                        return qsTr("%1 is %2 by %3, trained further for Brulion's assistant: the best at working through your notes. Answers at once and reads text only.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelBase).arg(AppController.localAi.modelBaseMaker)
-                    if (AppController.localAi.modelSees)
-                        return qsTr("%1 by %2 sees pictures — photos, scans, screenshots — and reads the text on them. It is the weakest of these models at working through a notebook step by step.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelMaker)
-                    return qsTr("%1 by %2 reads text only. It searches the notebook and changes notes better than a model that sees pictures, not as well as the one trained for Brulion's assistant.").arg(AppController.localAi.modelName).arg(AppController.localAi.modelMaker)
-                }
-                function ownAbout(): string {
-                    const about = qsTr("A model file of your own: %1. Brulion writes to it in its own chat format; the assistant gives it shorter tool results.").arg(AppController.localAi.modelDetails)
-                    const memory = AppController.localAi.memoryNote
-                    return memory === "" ? about : about + "\n" + memory
-                }
-                // Where the chosen model's files are, or what is left to download of them.
-                function filesAbout(): string {
-                    if (AppController.localAi.modelOwn)
-                        return aiGroup.ownFilesAbout()
-                    const files = aiGroup.downloadAbout()
-                    const shared = AppController.localAi.modelSharesWith
-                    if (shared === "")
-                        return files
-                    return files + "\n" + qsTr("Shares a file with %1: it is downloaded once and kept while either of them is on this device.").arg(shared)
-                }
-                function downloadAbout(): string {
-                    if (AppController.localAi.modelHere)
-                        return qsTr("On this device (%1). The model answers without the internet.").arg(AppController.localAi.modelSize)
-                    if (AppController.localAi.checking)
-                        return qsTr("Checking the downloaded files…")
-                    if (AppController.localAi.downloading)
-                        return qsTr("Downloading: %1. You can leave this page; a download that stops goes on from where it was.").arg(AppController.localAi.progressText)
-                    if (AppController.localAi.downloadError !== "")
-                        return qsTr("The download stopped (%1). Download again: it goes on from where it was.").arg(AppController.localAi.downloadError)
-                    if (AppController.localAi.modelLeft === "")
-                        return qsTr("Its files are already on this device: nothing left to download.")
-                    if (AppController.localAi.modelLeft !== AppController.localAi.modelSize)
-                        return qsTr("Partly on this device: %1 of %2 left to download from Hugging Face, best over Wi-Fi.").arg(AppController.localAi.modelLeft).arg(AppController.localAi.modelSize)
-                    return qsTr("Not on this device yet: %1 to download from Hugging Face, best over Wi-Fi.").arg(AppController.localAi.modelSize)
-                }
-                function ownFilesAbout(): string {
-                    if (!AppController.localAi.modelHere)
-                        return qsTr("Its file is not there any more (%1): add it again.").arg(AppController.localAi.modelPath)
-                    const file = AppController.localAi.copiesFiles
-                               ? qsTr("Copied into Brulion's models folder (%1); removed, the copy goes.").arg(AppController.localAi.modelSize)
-                               : qsTr("Used where it is: %1. Removed here, the file stays there.").arg(AppController.localAi.modelPath)
-                    if (AppController.localAi.modelProjector === "")
-                        return file + "\n" + qsTr("It reads text only. With its vision projector (an mmproj-….gguf file of the same model) it sees pictures too.")
-                    return file + "\n" + qsTr("It sees pictures with its projector.")
-                }
-                // The user's own models: none yet, or how they are kept.
-                function ownModelsAbout(): string {
-                    if (AppController.localAi.ownModels.length === 0)
-                        return AppController.localAi.copiesFiles
-                               ? qsTr("A GGUF file of another model (Qwen, Llama, Gemma, Phi, Mistral …), copied into Brulion. Its chat format, size and memory are read from the file; one too big for this device is refused.")
-                               : qsTr("A GGUF file of another model (Qwen, Llama, Gemma, Phi, Mistral …), used where it is. Its chat format, size and memory are read from the file; one too big for this device is refused.")
-                    return qsTr("Choose one to use it; the models above stay as they are.")
-                }
 
                 SettingSwitch {
                     objectName: "assistantSetting"
@@ -3366,7 +3618,7 @@ Item {
                 }
                 ShellSettingRow {
                     title: qsTr("Provider")
-                    description: aiGroup.local
+                    description: root.aiLocal
                                  ? qsTr("A small model that runs on this device: no key, no account, and nothing you ask leaves the device. Slower and less able than Claude.")
                                  : AppSettings.aiProvider === "openai"
                                    ? qsTr("Any API that speaks OpenAI's chat format: OpenAI, OpenRouter, or Ollama and LM Studio on your own computer.")
@@ -3374,7 +3626,7 @@ Item {
                     BSegmented {
                         objectName: "aiProviderSetting"
                         accessibleName: qsTr("Provider")
-                        model: AppController.localAi.available ? aiGroup.providersWithLocal : aiGroup.providers
+                        model: AppController.localAi.available ? root.aiProvidersWithLocal : root.aiProviders
                         currentValue: AppSettings.aiProvider
                         onActivated: (value) => AppSettings.aiProvider = "" + value
                     }
@@ -3382,12 +3634,12 @@ Item {
                 // The model on the device: which one, its files (downloaded here), its license.
                 ShellSettingRow {
                     objectName: "aiLocalModelRow"
-                    visible: aiGroup.local
+                    visible: root.aiLocal
                     title: qsTr("Model")
                     // (An adapted model: the model under it and its maker, who trained it further.
                     // A model that reads text only: which one looks at pictures in its place. A file
                     // of the user's own: what it is.)
-                    description: aiGroup.localAbout()
+                    description: root.aiLocalAbout()
                     BSegmented {
                         objectName: "aiLocalModelSetting"
                         accessibleName: qsTr("Model")
@@ -3398,7 +3650,7 @@ Item {
                 }
                 ColumnLayout {
                     objectName: "aiLocalFiles"
-                    visible: aiGroup.local
+                    visible: root.aiLocal
                     Layout.fillWidth: true
                     spacing: Theme.space3
                     ShellSettingRow {
@@ -3407,7 +3659,7 @@ Item {
                         // (What is left to download when part of it is here — a file another model
                         // shares, a download that stopped —, and with which models it shares one;
                         // of a file of the user's own, where it is and whether it sees.)
-                        description: aiGroup.filesAbout()
+                        description: root.aiFilesAbout()
                         BButton {
                             objectName: "aiLocalDownload"
                             visible: !AppController.localAi.modelHere && !AppController.localAi.downloading && !AppController.localAi.modelOwn
@@ -3462,7 +3714,7 @@ Item {
                 // A model of the user's own is called what they like ("": its file's name again).
                 ShellSettingRow {
                     objectName: "aiOwnModelName"
-                    visible: aiGroup.local && AppController.localAi.modelOwn
+                    visible: root.aiLocal && AppController.localAi.modelOwn
                     title: qsTr("Name")
                     description: qsTr("What the settings call this model. Empty: the name its file gives.")
                     BTextField {
@@ -3476,7 +3728,7 @@ Item {
                 }
                 ShellSettingRow {
                     objectName: "aiLocalLicense"
-                    visible: aiGroup.local && !AppController.localAi.modelOwn
+                    visible: root.aiLocal && !AppController.localAi.modelOwn
                     title: qsTr("Whose model")
                     // (An adapted model is its maker's model still, under its licence — not made by them.)
                     description: AppController.localAi.modelAdapted
@@ -3499,9 +3751,9 @@ Item {
                 // models folder — read and checked before it is offered (LocalAi.addModelFile).
                 ShellSettingRow {
                     objectName: "aiOwnModels"
-                    visible: aiGroup.local
+                    visible: root.aiLocal
                     title: qsTr("A model of your own")
-                    description: aiGroup.ownModelsAbout()
+                    description: root.aiOwnModelsAbout()
                     BButton {
                         objectName: "aiAddModelFile"
                         size: "small"
@@ -3514,7 +3766,7 @@ Item {
                 }
                 ColumnLayout {
                     objectName: "aiOwnAdding"
-                    visible: aiGroup.local && (AppController.localAi.adding || AppController.localAi.addError !== "")
+                    visible: root.aiLocal && (AppController.localAi.adding || AppController.localAi.addError !== "")
                     Layout.fillWidth: true
                     spacing: Theme.space2
                     RowLayout {
@@ -3549,7 +3801,7 @@ Item {
                         readonly property string ownId: AppController.routeText(ownRow.modelData, "id")
                         readonly property bool chosen: AppController.routeFlag(ownRow.modelData, "chosen")
                         objectName: "aiOwnModelRow"
-                        visible: aiGroup.local
+                        visible: root.aiLocal
                         Layout.fillWidth: true
                         title: AppController.routeText(ownRow.modelData, "name")
                         description: AppController.routeFlag(ownRow.modelData, "here")
@@ -3570,29 +3822,9 @@ Item {
                         }
                     }
                 }
-                FilePicker {
-                    id: ownModelPicker
-                    objectName: "aiOwnModelPicker"
-                    title: qsTr("Choose a model file (GGUF)")
-                    fileMode: FilePicker.OpenFile
-                    nameFilters: AppController.isAndroid ? [] : [qsTr("Models for llama.cpp (*.gguf)"), qsTr("All files (*)")]
-                    dark: Theme.dark
-                    colors: Theme.colors
-                    onAccepted: AppController.localAi.addModelFile(ownModelPicker.selectedFile)
-                }
-                FilePicker {
-                    id: projectorPicker
-                    objectName: "aiOwnProjectorPicker"
-                    title: qsTr("Choose its vision projector (mmproj-….gguf)")
-                    fileMode: FilePicker.OpenFile
-                    nameFilters: AppController.isAndroid ? [] : [qsTr("Models for llama.cpp (*.gguf)"), qsTr("All files (*)")]
-                    dark: Theme.dark
-                    colors: Theme.colors
-                    onAccepted: AppController.localAi.addProjector(projectorPicker.selectedFile)
-                }
                 ShellSettingRow {
                     id: aiKeyRow
-                    visible: !aiGroup.local
+                    visible: !root.aiLocal
                     title: qsTr("API key")
                     description: AppSettings.hasAiKey ? qsTr("Saved on this device. Type a new one to replace it.")
                                                       : qsTr("Not set. It is kept only on this device, never in the notebook.")
@@ -3622,7 +3854,7 @@ Item {
                     }
                 }
                 ShellSettingRow {
-                    visible: !aiGroup.local
+                    visible: !root.aiLocal
                     title: qsTr("Model")
                     description: AppSettings.aiProvider === "openai" ? qsTr("Its name at the provider, e.g. the model you pulled into Ollama.")
                                                                      : qsTr("Empty: claude-opus-5-5. Cheaper and faster: claude-haiku-5-5.")
@@ -3638,7 +3870,7 @@ Item {
                     }
                 }
                 ShellSettingRow {
-                    visible: !aiGroup.local
+                    visible: !root.aiLocal
                     title: qsTr("Address")
                     description: AppSettings.aiUnencrypted
                                  ? qsTr("Not encrypted: the notes sent to the AI and the key can be read on the network on the way to this address. Fine for a server at home; anywhere else use https.")
@@ -3656,7 +3888,7 @@ Item {
                 }
                 ShellSettingRow {
                     title: qsTr("Check")
-                    description: aiGroup.local ? qsTr("Asks the model “Say OK.”. The first answer takes longer: the model is loaded into memory.")
+                    description: root.aiLocal ? qsTr("Asks the model “Say OK.”. The first answer takes longer: the model is loaded into memory.")
                                                : qsTr("Asks the model “Say OK.” with these settings.")
                     BButton {
                         objectName: "aiTest"
@@ -3671,7 +3903,7 @@ Item {
                 // chat"): the assistant, an AI agent, an extension's chat command — this device's choice.
                 ShellSettingRow {
                     objectName: "aiDefaultPartnerRow"
-                    visible: aiGroup.partners.length > 1 || AppSettings.aiDefaultPartner !== ""
+                    visible: root.aiPartners.length > 1 || AppSettings.aiDefaultPartner !== ""
                     title: qsTr("New conversations answered by")
                     description: AppSettings.aiDefaultPartner !== "" && Workspace.chats.defaultPartner === ""
                                  //: %1: an AI agent's or an extension's id that answers no more
@@ -3687,25 +3919,6 @@ Item {
                         Accessible.name: qsTr("New conversations answered by %1").arg(defaultPartnerButton.text)
                         onClicked: defaultPartnerMenu.popup(defaultPartnerButton, 0, defaultPartnerButton.height)
                     }
-                    BMenu {
-                        id: defaultPartnerMenu
-                        objectName: "aiDefaultPartnerMenu"
-                        Instantiator {
-                            model: aiGroup.partners
-                            delegate: BMenuItem {
-                                id: defaultPartnerItem
-                                required property var modelData
-                                readonly property string partnerId: AppController.routeText(defaultPartnerItem.modelData, "id")
-                                objectName: "aiDefaultPartnerItem"
-                                text: AppController.routeText(defaultPartnerItem.modelData, "label")
-                                hint: AppController.routeText(defaultPartnerItem.modelData, "extension")
-                                iconName: defaultPartnerItem.partnerId === Workspace.chats.defaultPartner ? "check" : ""
-                                onTriggered: AppSettings.aiDefaultPartner = defaultPartnerItem.partnerId
-                            }
-                            onObjectAdded: (index, object) => defaultPartnerMenu.insertItem(index, object as Item)
-                            onObjectRemoved: (index, object) => defaultPartnerMenu.removeItem(object as Item)
-                        }
-                    }
                 }
                 // The AI chat's notifications (WorkspaceChats::setNotifyMode; docs/UI.md "AI chat").
                 ShellSettingRow {
@@ -3714,7 +3927,7 @@ Item {
                     BSegmented {
                         objectName: "aiChatNotifySetting"
                         accessibleName: qsTr("Notify when the AI answers")
-                        model: aiGroup.notifyModes
+                        model: root.aiNotifyModes
                         currentValue: AppSettings.aiChatNotify
                         onActivated: (value) => AppSettings.aiChatNotify = "" + value
                     }
@@ -3745,7 +3958,7 @@ Item {
                     BSegmented {
                         objectName: "aiChatAutoArchiveSetting"
                         accessibleName: qsTr("Archive conversations untouched for")
-                        model: aiGroup.autoArchiveChoices
+                        model: root.aiAutoArchiveChoices
                         currentValue: AppSettings.aiChatAutoArchive
                         onActivated: (value) => AppSettings.aiChatAutoArchive = "" + value
                     }
@@ -4378,7 +4591,7 @@ Item {
                     BSegmented {
                         objectName: "codeAutoSettleSetting"
                         accessibleName: qsTr("Settle threads untouched for")
-                        model: aiGroup.autoArchiveChoices
+                        model: root.aiAutoArchiveChoices
                         currentValue: AppSettings.codeAutoSettle
                         onActivated: (value) => AppSettings.codeAutoSettle = "" + value
                     }
