@@ -103,8 +103,9 @@ struct Body {
 /// Split "<body> when done" (folded, whitespace-collapsed) into the body and the flag.
 Body splitWhenDone(const QString &s)
 {
-    static const QStringList suffixes = {u"when done"_s, u"po wykonaniu"_s, u"po ukonczeniu"_s, u"od wykonania"_s,
-                                         u"od ukonczenia"_s};
+    static const QStringList suffixes = {u"when done"_s,      u"po wykonaniu"_s,   u"po ukonczeniu"_s,
+                                         u"od wykonania"_s,   u"od ukonczenia"_s,  u"nach erledigung"_s,
+                                         u"nach abschluss"_s, u"ab erledigung"_s};
     for (const QString &suffix : suffixes) {
         if (!s.endsWith(suffix))
             continue;
@@ -126,7 +127,11 @@ const QHash<QString, Freq> &unitWords()
         {u"months"_s, Freq::Month},   {u"miesiac"_s, Freq::Month},   {u"miesiace"_s, Freq::Month},
         {u"miesiecy"_s, Freq::Month}, {u"miesiaca"_s, Freq::Month},  {u"year"_s, Freq::Year},
         {u"years"_s, Freq::Year},     {u"rok"_s, Freq::Year},        {u"roku"_s, Freq::Year},
-        {u"lata"_s, Freq::Year},      {u"lat"_s, Freq::Year},
+        {u"lata"_s, Freq::Year},      {u"lat"_s, Freq::Year},        {u"tag"_s, Freq::Day},
+        {u"tage"_s, Freq::Day},       {u"tagen"_s, Freq::Day},       {u"woche"_s, Freq::Week},
+        {u"wochen"_s, Freq::Week},    {u"monat"_s, Freq::Month},     {u"monate"_s, Freq::Month},
+        {u"monaten"_s, Freq::Month},  {u"jahr"_s, Freq::Year},       {u"jahre"_s, Freq::Year},
+        {u"jahren"_s, Freq::Year},
     };
     return map;
 }
@@ -151,6 +156,15 @@ const QHash<QString, Adverb> &adverbs()
         {u"copolrocznie"_s, {Freq::Month, 6}}, {u"yearly"_s, {Freq::Year, 1}},
         {u"annually"_s, {Freq::Year, 1}},      {u"corocznie"_s, {Freq::Year, 1}},
         {u"rocznie"_s, {Freq::Year, 1}},
+        // German, also with "ae"/"oe" for a typed ä/ö ("taeglich").
+        {u"taglich"_s, {Freq::Day, 1}},           {u"taeglich"_s, {Freq::Day, 1}},
+        {u"wochentlich"_s, {Freq::Week, 1}},      {u"woechentlich"_s, {Freq::Week, 1}},
+        {u"zweiwochentlich"_s, {Freq::Week, 2}},  {u"zweiwoechentlich"_s, {Freq::Week, 2}},
+        {u"vierzehntagig"_s, {Freq::Week, 2}},    {u"monatlich"_s, {Freq::Month, 1}},
+        {u"vierteljahrlich"_s, {Freq::Month, 3}}, {u"vierteljaehrlich"_s, {Freq::Month, 3}},
+        {u"quartalsweise"_s, {Freq::Month, 3}},   {u"halbjahrlich"_s, {Freq::Month, 6}},
+        {u"halbjaehrlich"_s, {Freq::Month, 6}},   {u"jahrlich"_s, {Freq::Year, 1}},
+        {u"jaehrlich"_s, {Freq::Year, 1}},
     };
     return map;
 }
@@ -185,32 +199,56 @@ std::optional<int> parseCount(QStringView word, bool present)
     return n >= 0 ? std::optional<int>(n) : std::nullopt;
 }
 
-QList<int> weekdayListFolded(QStringView folded)
+/// Whether a list may be a single bare abbreviation ("pt", "do"): a weekday list of its own, yes; the
+/// tail of a rule ("co tydzień do mamy"), no — there it needs a preposition, its dot or a second day.
+enum class LoneAbbreviation { Weekday, Word };
+
+/// One item of a weekday list ("pt", "on monday", "Do."): its day, `marked` when a preposition or a
+/// dot came with it, `abbr` when it is an abbreviation.
+struct WeekdayItem {
+    int day = 0;
+    bool marked = false;
+    bool abbr = false;
+};
+
+std::optional<WeekdayItem> weekdayItem(const QString &raw)
 {
-    static const QRegularExpression leadingPrep = text::unicodeRegex(u"^(?:on|w|we) "_s);
-    static const QRegularExpression itemPrep = text::unicodeRegex(uR"(^(?:on|w|we|the)\s+)"_s);
+    static const QRegularExpression itemPrep = text::unicodeRegex(uR"(^(?:on|w|we|the|am|an)\s+)"_s);
+    QString item = raw.trimmed();
+    const qsizetype length = item.size();
+    item.remove(itemPrep);
+    if (item.endsWith(u'.'))
+        item.chop(1);
+    const auto word = detail::lookupWeekday(item);
+    if (!word)
+        return std::nullopt;
+    return WeekdayItem{word->day, item.size() != length, word->abbr};
+}
+
+QList<int> weekdayListFolded(QStringView folded, LoneAbbreviation lone = LoneAbbreviation::Weekday)
+{
+    static const QRegularExpression leadingPrep = text::unicodeRegex(u"^(?:on|w|we|am|an) "_s);
     static const QRegularExpression separators =
-        text::unicodeRegex(uR"(\s*(?:,|&|\+|/)\s*|\s+(?:i|oraz|and|lub|or)\s+)"_s);
+        text::unicodeRegex(uR"(\s*(?:,|&|\+|/)\s*|\s+(?:i|oraz|and|lub|or|und|oder)\s+)"_s);
 
     // Collapse whitespace first so the separator pattern never rescans long runs.
     QString s = collapseSpaces(folded).trimmed();
+    const qsizetype before = s.size();
     s.remove(leadingPrep);
     if (s.isEmpty())
         return {};
-    QList<int> days;
     const QStringList items = s.split(separators);
+    // One item with no preposition before the list: a bare abbreviation is a word there (lone).
+    const bool aloneAsWord = lone == LoneAbbreviation::Word && items.size() == 1 && s.size() == before;
+    QList<int> days;
     for (const QString &raw : items) {
-        QString item = raw.trimmed();
-        item.remove(itemPrep);
-        if (item.endsWith(u'.'))
-            item.chop(1);
-        const auto word = detail::lookupWeekday(item);
-        if (!word)
+        const auto item = weekdayItem(raw);
+        if (!item || (aloneAsWord && item->abbr && !item->marked))
             return {};
-        if (!days.contains(word->day))
-            days.append(word->day);
+        days.append(item->day);
     }
     std::ranges::sort(days);
+    days.erase(std::unique(days.begin(), days.end()), days.end());
     return days;
 }
 
@@ -218,9 +256,9 @@ QList<int> weekdayListFolded(QStringView folded)
 std::optional<int> parseMonthDayTail(QStringView tail)
 {
     static const QRegularExpression lastRe = anchored(
-        uR"((?:(?:on|w)\s+)?(?:the\s+)?(?:ostatni(?:ego|m)?|last)(?:\s+(?:day|dnia|dzien|dniu))?(?:\s+(?:of the month|miesiaca))?)"_s);
+        uR"((?:(?:on|w|am)\s+)?(?:the\s+)?(?:ostatni(?:ego|m)?|last|letzten)(?:\s+(?:day|dnia|dzien|dniu|tag))?(?:\s+(?:of the month|miesiaca|des monats))?)"_s);
     static const QRegularExpression dayRe = anchored(
-        uR"((?:on\s+)?(?:the\s+)?(?:(?:dnia|w dniu)\s+)?([0-9]{1,2})(?:st|nd|rd|th|\.|-go|-ego|-tego)?(?:\s+(?:dnia|day))?(?:\s+(?:of the month|miesiaca))?)"_s);
+        uR"((?:(?:on|am)\s+)?(?:the\s+)?(?:(?:dnia|w dniu)\s+)?([0-9]{1,2})(?:st|nd|rd|th|\.|-go|-ego|-tego)?(?:\s+(?:dnia|day))?(?:\s+(?:of the month|miesiaca|des monats))?)"_s);
     const QStringView t = tail.trimmed();
     if (lastRe.matchView(t).hasMatch())
         return LastDay;
@@ -245,7 +283,7 @@ std::optional<RecurrenceRule> withTail(Freq freq, int interval, QStringView rawT
     if (tail.isEmpty())
         return rule;
     if (freq == Freq::Week) {
-        rule.weekdays = weekdayListFolded(tail);
+        rule.weekdays = weekdayListFolded(tail, LoneAbbreviation::Word);
         return rule.weekdays.isEmpty() ? std::nullopt : std::optional<RecurrenceRule>(rule);
     }
     if (freq == Freq::Month) {
@@ -278,9 +316,13 @@ std::optional<RecurrenceRule> parseWorkdays(const QString &s)
         anchored(u"co dzien (?:roboczy|powszedni)"_s),
         anchored(u"(?:od )?poniedzialku do piatku"_s),
         anchored(u"(?:from )?monday (?:to|through|-) friday"_s),
+        anchored(u"(?:an )?werktag(?:s|en)"_s),
+        anchored(u"jeden werktag"_s),
+        anchored(u"(?:von )?montag bis freitag"_s),
     };
     static const QRegularExpression interval = anchored(
-        u"(?:every|co) %1 (?:weekdays|business days|working days|dni robocze|dni roboczych)"_s.arg(countPattern()));
+        u"(?:every|co|alle) %1 (?:weekdays|business days|working days|dni robocze|dni roboczych|werktage)"_s.arg(
+                countPattern()));
 
     RecurrenceRule rule;
     rule.freq = Freq::Day;
@@ -298,62 +340,95 @@ std::optional<RecurrenceRule> parseWorkdays(const QString &s)
     return std::nullopt;
 }
 
-/// The rule body (folded, whitespace-collapsed, without the "when done" suffix).
-std::optional<RecurrenceRule> parseBody(const QString &s)
+/// Units of "every N <unit>" in every language.
+const QString &unitPattern()
 {
     static const QString unit =
-        u"(days?|weeks?|months?|years?|dzien|dni|dnia|tydzien|tygodnie|tygodni|tygodnia|miesiac|miesiace|miesiecy|miesiaca|rok|roku|lata|lat)"_s;
-    // "every 2 weeks on …", "co 3 dni", "co drugi tydzien w piatek", "kazdy miesiac 15."
-    static const QRegularExpression unitRule =
-        anchored(u"(?:every|co|kazd(?:y|a|e|ego)|each)(?: %1)? %2(?![a-z])(.*)"_s.arg(countPattern(), unit));
-    // "every quarter", "co 2 kwartaly", "co kwartal 15." -> months x 3.
+        u"(days?|weeks?|months?|years?|dzien|dni|dnia|tydzien|tygodnie|tygodni|tygodnia|miesiac|miesiace|miesiecy|miesiaca|rok|roku|lata|lat|tage?n?|wochen?|monate?n?|jahre?n?)"_s;
+    return unit;
+}
+
+// The readers of a rule body, tried in order (parseBody): each reads one shape or gives nothing.
+
+/// "every 2 weeks on …", "co 3 dni", "co drugi tydzien w piatek", "kazdy miesiac 15.",
+/// "alle 2 wochen am …", "jede zweite woche", "jeden monat am 15."
+std::optional<RecurrenceRule> readUnitRule(const QString &s)
+{
+    static const QRegularExpression unitRule = anchored(
+        u"(?:every|co|kazd(?:y|a|e|ego)|each|jede[nrs]?|alle)(?: %1)? %2(?![a-z])(.*)"_s.arg(countPattern(),
+                                                                                           unitPattern()));
+    const auto m = unitRule.match(s);
+    if (!m.hasMatch())
+        return std::nullopt;
+    const auto freq = lookup(unitWords(), m.captured(2));
+    const auto n = parseCount(m.capturedView(1), m.hasCaptured(1));
+    return freq && n ? withTail(*freq, *n, m.capturedView(3)) : std::nullopt;
+}
+
+/// "every quarter", "co 2 kwartaly", "co kwartal 15.", "jedes quartal" -> months x 3.
+std::optional<RecurrenceRule> readQuarterRule(const QString &s)
+{
     static const QRegularExpression quarterRule = anchored(
-        u"(?:every|co|kazd(?:y|ego)|each)(?: %1)? (?:quarters?|kwartal(?:y|ow|u)?)(?![a-z])(.*)"_s.arg(countPattern()));
-    // "every half year", "co pol roku" (+ month-day tail) -> every 6 months.
+        u"(?:every|co|kazd(?:y|ego)|each|jede[ns]?|alle)(?: %1)? (?:quarters?|kwartal(?:y|ow|u)?|quartale?n?)(?![a-z])(.*)"_s.arg(
+                countPattern()));
+    const auto m = quarterRule.match(s);
+    if (!m.hasMatch())
+        return std::nullopt;
+    const auto n = parseCount(m.capturedView(1), m.hasCaptured(1));
+    return n && 3LL * *n <= MaxRecurrenceInterval ? withTail(Freq::Month, 3 * *n, m.capturedView(2)) : std::nullopt;
+}
+
+/// "every half year", "co pol roku", "jedes halbe jahr" (+ month-day tail) -> every 6 months.
+std::optional<RecurrenceRule> readHalfYearRule(const QString &s)
+{
     static const QRegularExpression halfYearRule =
-        anchored(u"(?:every|co|each) (?:half(?: a)?[ -]year|pol roku)(?![a-z])(.*)"_s);
+        anchored(u"(?:every|co|each|jedes|alle) (?:half(?: a)?[ -]year|pol roku|halbe jahr)(?![a-z])(.*)"_s);
+    const auto m = halfYearRule.match(s);
+    return m.hasMatch() ? withTail(Freq::Month, 6, m.capturedView(1)) : std::nullopt;
+}
+
+/// "kazdego dnia", "kazdego miesiaca 15."
+std::optional<RecurrenceRule> readEachRule(const QString &s)
+{
     static const QRegularExpression eachRule = anchored(u"kazdego (dnia|tygodnia|miesiaca|roku)(?![a-z])(.*)"_s);
+    const auto m = eachRule.match(s);
+    const auto freq = m.hasMatch() ? lookup(unitWords(), m.captured(1)) : std::nullopt;
+    return freq ? withTail(*freq, 1, m.capturedView(2)) : std::nullopt;
+}
+
+/// "weekly", "codziennie", "monatlich am 15."
+std::optional<RecurrenceRule> readAdverbRule(const QString &s)
+{
     static const QRegularExpression adverbRule = anchored(u"([a-z]+)(?![a-z])(.*)"_s);
-    // "every monday and friday", "co poniedzialek", "w kazdy piatek", "w poniedzialki i czwartki",
-    // "mondays"; after 🔁 a bare weekday list ("pn, pt") is read as weekly on those days too.
+    const auto m = adverbRule.match(s);
+    const auto adverb = m.hasMatch() ? lookup(adverbs(), m.captured(1)) : std::nullopt;
+    return adverb ? withTail(adverb->freq, adverb->interval, m.capturedView(2)) : std::nullopt;
+}
+
+/// "every monday and friday", "co poniedzialek", "w kazdy piatek", "w poniedzialki i czwartki",
+/// "mondays"; after 🔁 a bare weekday list ("pn, pt") is read as weekly on those days too.
+std::optional<RecurrenceRule> readWeekdayRule(const QString &s)
+{
     static const QRegularExpression weekdayRule =
-        anchored(uR"((?:(?:every|each|co|(?:w |we )?kazd(?:y|a|e|ego)|w|we|on)\s+)?(.+))"_s);
+        anchored(uR"((?:(?:every|each|co|(?:w |we )?kazd(?:y|a|e|ego)|w|we|on|jede[nr]?|am|an)\s+)?(.+))"_s);
+    const auto m = weekdayRule.match(s);
+    if (!m.hasMatch())
+        return std::nullopt;
+    RecurrenceRule rule;
+    rule.freq = Freq::Week;
+    rule.weekdays = weekdayListFolded(m.capturedView(1));
+    return rule.weekdays.isEmpty() ? std::nullopt : std::optional<RecurrenceRule>(rule);
+}
 
-    if (auto workdayRule = parseWorkdays(s))
-        return workdayRule;
-
-    auto m = unitRule.match(s);
-    if (m.hasMatch()) {
-        const auto freq = lookup(unitWords(), m.captured(2));
-        const auto n = parseCount(m.capturedView(1), m.hasCaptured(1));
-        if (freq && n)
-            return withTail(*freq, *n, m.capturedView(3));
-    }
-    m = quarterRule.match(s);
-    if (m.hasMatch()) {
-        const auto n = parseCount(m.capturedView(1), m.hasCaptured(1));
-        if (n && 3LL * *n <= MaxRecurrenceInterval)
-            return withTail(Freq::Month, 3 * *n, m.capturedView(2));
-    }
-    m = halfYearRule.match(s);
-    if (m.hasMatch())
-        return withTail(Freq::Month, 6, m.capturedView(1));
-    m = eachRule.match(s);
-    if (m.hasMatch()) {
-        if (const auto freq = lookup(unitWords(), m.captured(1)))
-            return withTail(*freq, 1, m.capturedView(2));
-    }
-    m = adverbRule.match(s);
-    if (m.hasMatch()) {
-        if (const auto adverb = lookup(adverbs(), m.captured(1)))
-            return withTail(adverb->freq, adverb->interval, m.capturedView(2));
-    }
-    m = weekdayRule.match(s);
-    if (m.hasMatch()) {
-        RecurrenceRule rule;
-        rule.freq = Freq::Week;
-        rule.weekdays = weekdayListFolded(m.capturedView(1));
-        if (!rule.weekdays.isEmpty())
+/// The rule body (folded, whitespace-collapsed, without the "when done" suffix): the first reader
+/// that reads it.
+std::optional<RecurrenceRule> parseBody(const QString &s)
+{
+    using Reader = std::optional<RecurrenceRule> (*)(const QString &);
+    static constexpr Reader readers[] = {parseWorkdays,    readUnitRule,  readQuarterRule, readHalfYearRule,
+                                         readEachRule,     readAdverbRule, readWeekdayRule};
+    for (const Reader read : readers) {
+        if (auto rule = read(s))
             return rule;
     }
     return std::nullopt;
@@ -370,37 +445,98 @@ QList<int> effectiveWeekdays(const RecurrenceRule &r)
     return r.weekdaysOnly ? workdays() : QList<int>();
 }
 
-QString formatEnglish(const RecurrenceRule &r)
+/// A language whose rules read "every N <unit> [on …]" word for word (English, German); %1 is the
+/// interval.
+struct RuleWords {
+    UiLocale names; ///< the language of the weekday names
+    QStringView weekday, nWeekdays, day, nDays;
+    QStringView week, weekOn, nWeeks; ///< weekOn: "every week" before its days ("jede Woche am …")
+    QStringView on;                   ///< before the weekdays
+    QStringView month, nMonths, onLastDay;
+    QString (*onMonthDay)(int day);
+    QStringView year, nYears;
+};
+
+QString englishOnMonthDay(int day)
 {
-    const int n = r.interval;
-    const QString count = QString::number(n);
+    return u" on the "_s + englishOrdinal(day);
+}
+
+QString germanOnMonthDay(int day)
+{
+    return u" am "_s + QString::number(day) + u'.';
+}
+
+constexpr RuleWords EnglishRuleWords{UiLocale::English,
+                                     u"every weekday",
+                                     u"every %1 weekdays",
+                                     u"every day",
+                                     u"every %1 days",
+                                     u"every week",
+                                     u"every week",
+                                     u"every %1 weeks",
+                                     u" on ",
+                                     u"every month",
+                                     u"every %1 months",
+                                     u" on the last",
+                                     englishOnMonthDay,
+                                     u"every year",
+                                     u"every %1 years"};
+
+constexpr RuleWords GermanRuleWords{UiLocale::German,
+                                    u"werktags",
+                                    u"alle %1 Werktage",
+                                    u"täglich",
+                                    u"alle %1 Tage",
+                                    u"wöchentlich",
+                                    u"jede Woche",
+                                    u"alle %1 Wochen",
+                                    u" am ",
+                                    u"monatlich",
+                                    u"alle %1 Monate",
+                                    u" am letzten Tag",
+                                    germanOnMonthDay,
+                                    u"jährlich",
+                                    u"alle %1 Jahre"};
+
+/// `one` for an interval of 1, else `many` with the interval.
+QString every(const RecurrenceRule &r, QStringView one, QStringView many)
+{
+    return r.interval == 1 ? one.toString() : many.toString().arg(r.interval);
+}
+
+QString weeklyWith(const RuleWords &w, const RecurrenceRule &r)
+{
+    const QList<int> days = effectiveWeekdays(r);
+    if (days.isEmpty())
+        return every(r, w.week, w.nWeeks);
+    QStringList names;
+    for (const int d : days)
+        names.append(weekdayName(d, w.names));
+    return every(r, w.weekOn, w.nWeeks) + w.on + names.join(u", "_s);
+}
+
+QString monthlyWith(const RuleWords &w, const RecurrenceRule &r)
+{
+    const QString base = every(r, w.month, w.nMonths);
+    if (r.lastDayOfMonth)
+        return base + w.onLastDay;
+    return r.monthDay ? base + w.onMonthDay(*r.monthDay) : base;
+}
+
+QString formatWith(const RuleWords &w, const RecurrenceRule &r)
+{
     switch (r.freq) {
     case Freq::Day:
-        if (r.weekdaysOnly)
-            return n == 1 ? u"every weekday"_s : u"every %1 weekdays"_s.arg(count);
-        return n == 1 ? u"every day"_s : u"every %1 days"_s.arg(count);
-    case Freq::Week: {
-        const QString base = n == 1 ? u"every week"_s : u"every %1 weeks"_s.arg(count);
-        const QList<int> days = effectiveWeekdays(r);
-        if (days.isEmpty())
-            return base;
-        QStringList names;
-        for (const int d : days)
-            names.append(weekdayName(d, UiLocale::English));
-        return base + u" on "_s + names.join(u", "_s);
-    }
-    case Freq::Month: {
-        const QString base = n == 1 ? u"every month"_s : u"every %1 months"_s.arg(count);
-        if (r.lastDayOfMonth)
-            return base + u" on the last"_s;
-        if (r.monthDay)
-            return base + u" on the "_s + englishOrdinal(*r.monthDay);
-        return base;
-    }
+        return r.weekdaysOnly ? every(r, w.weekday, w.nWeekdays) : every(r, w.day, w.nDays);
+    case Freq::Week:
+        return weeklyWith(w, r);
+    case Freq::Month:
+        return monthlyWith(w, r);
     case Freq::Year:
         break;
     }
-    return n == 1 ? u"every year"_s : u"every %1 years"_s.arg(count);
+    return every(r, w.year, w.nYears);
 }
 
 QString formatPolish(const RecurrenceRule &r)
@@ -618,10 +754,15 @@ QString formatRecurrence(const RecurrenceRule &rule, UiLocale locale)
     if (!hasKnownFreq(rule))
         return {};
     const RecurrenceRule r = normalizeRule(rule);
-    const QString base = locale == UiLocale::Polish ? formatPolish(r) : formatEnglish(r);
-    if (!r.whenDone)
-        return base;
-    return base + (locale == UiLocale::Polish ? u" po wykonaniu"_s : u" when done"_s);
+    switch (locale) {
+    case UiLocale::Polish:
+        return formatPolish(r) + (r.whenDone ? u" po wykonaniu"_s : QString());
+    case UiLocale::German:
+        return formatWith(GermanRuleWords, r) + (r.whenDone ? u" nach Erledigung"_s : QString());
+    case UiLocale::English:
+        break;
+    }
+    return formatWith(EnglishRuleWords, r) + (r.whenDone ? u" when done"_s : QString());
 }
 
 QString canonicalRecurrence(QStringView input)

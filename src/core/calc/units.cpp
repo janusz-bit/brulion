@@ -48,11 +48,13 @@ enum UnitIndex {
 constexpr double kDay = 86400;
 constexpr double kYear = 365.25 * kDay;
 
-constexpr UnitDef unit(QStringView symbol, const Dimension &dimension, double factor, QStringView symbolPl = {})
+constexpr UnitDef unit(QStringView symbol, const Dimension &dimension, double factor, QStringView symbolPl = {},
+                       QStringView symbolDe = {})
 {
     UnitDef u;
     u.symbol = symbol;
     u.symbolPl = symbolPl;
+    u.symbolDe = symbolDe;
     u.dimension = dimension;
     u.factor = factor;
     return u;
@@ -99,9 +101,9 @@ const std::array<UnitDef, UnitCount> kUnits = {{
     unit(u"min", kTime, 60),
     unit(u"h", kTime, 3600),
     unit(u"d", kTime, kDay),
-    unit(u"wk", kTime, 7 * kDay, u"tydz."),
-    unit(u"mo", kTime, kYear / 12, u"mies."),
-    unit(u"yr", kTime, kYear, u"r."),
+    unit(u"wk", kTime, 7 * kDay, u"tydz.", u"Wo."),
+    unit(u"mo", kTime, kYear / 12, u"mies.", u"Mon."),
+    unit(u"yr", kTime, kYear, u"r.", u"J."),
 
     powerUnit(u"mm²", kArea, 1e-6, Mm, 2),
     powerUnit(u"cm²", kArea, 1e-4, Cm, 2),
@@ -205,12 +207,17 @@ const Alias kAliases[] = {
     {u"miesiąc", Month}, {u"miesiące", Month}, {u"miesięcy", Month}, {u"miesiąca", Month}, {u"mies", Month},
     {u"year", Year}, {u"years", Year}, {u"yr", Year},
     {u"rok", Year}, {u"roku", Year}, {u"lata", Year}, {u"lat", Year},
+    // German (nouns are capitalised: written as they are).
+    {u"Sekunde", S}, {u"Sekunden", S}, {u"Minute", Min}, {u"Minuten", Min}, {u"Std", H},
+    {u"Stunde", H}, {u"Stunden", H}, {u"Tag", Day}, {u"Tage", Day}, {u"Tagen", Day},
+    {u"Woche", Week}, {u"Wochen", Week}, {u"Monat", Month}, {u"Monate", Month}, {u"Monaten", Month},
+    {u"Jahr", Year}, {u"Jahre", Year}, {u"Jahren", Year},
 
     {u"mm2", Mm2}, {u"cm2", Cm2}, {u"dm2", Dm2}, {u"m2", M2}, {u"km2", Km2}, {u"ha", Ha},
     {u"ar", Are}, {u"ary", Are}, {u"arów", Are},
     {u"mm3", Mm3}, {u"cm3", Cm3}, {u"dm3", Dm3}, {u"m3", M3},
     {u"ml", Ml}, {u"cl", Cl}, {u"dl", Dl}, {u"l", L}, {u"L", L},
-    {u"litr", L}, {u"litry", L}, {u"litrów", L}, {u"gal", Gal},
+    {u"litr", L}, {u"litry", L}, {u"litrów", L}, {u"gal", Gal}, {u"Liter", L},
 
     {u"mph", Mph},
 

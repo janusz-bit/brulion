@@ -2,6 +2,7 @@
 
 #include "calc/numbers.h"
 
+#include <QHash>
 #include <QLocale>
 #include <QVarLengthArray>
 
@@ -9,6 +10,8 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+
+using namespace Qt::StringLiterals;
 
 namespace brulion::calc {
 
@@ -263,6 +266,12 @@ const QHash<QString, BuiltinInfo> &builtinTable()
             {u"jesli", {Builtin::If, 2, 3}},
             {u"concat", {Builtin::Concat, 1, -1}},
             {u"factorial", {Builtin::Factorial, 1, 1}}, {u"silnia", {Builtin::Factorial, 1, 1}},
+            // German.
+            {u"summe", {Builtin::Sum, 0, -1}},          {u"durchschnitt", {Builtin::Avg, 0, -1}},
+            {u"mittelwert", {Builtin::Avg, 0, -1}},     {u"anzahl", {Builtin::Count, 0, -1}},
+            {u"runden", {Builtin::Round, 1, 2}},        {u"wurzel", {Builtin::Sqrt, 1, 1}},
+            {u"potenz", {Builtin::Pow, 2, 2}},          {u"wenn", {Builtin::If, 2, 3}},
+            {u"fakultät", {Builtin::Factorial, 1, 1}},  {u"fakultat", {Builtin::Factorial, 1, 1}},
         };
         QHash<QString, BuiltinInfo> h;
         for (const Entry &e : entries)
@@ -323,9 +332,9 @@ std::optional<double> constantValue(const QString &name)
 
 std::optional<bool> booleanConstant(const QString &name)
 {
-    if (name == u"true" || name == u"prawda")
+    if (name == u"true" || name == u"prawda" || name == u"wahr")
         return true;
-    if (name == u"false" || name == u"fałsz")
+    if (name == u"false" || name == u"fałsz" || name == u"falsch")
         return false;
     return std::nullopt;
 }
@@ -651,12 +660,17 @@ bool truthy(const Value &v)
 
 std::optional<AggregateKind> aggregateWord(QStringView word)
 {
-    const QString lower = word.toString().toLower();
-    if (lower == u"sum" || lower == u"total" || lower == u"suma" || lower == u"razem")
-        return AggregateKind::Sum;
-    if (lower == u"avg" || lower == u"average" || lower == u"mean" || lower == u"średnia" || lower == u"srednia")
-        return AggregateKind::Average;
-    return std::nullopt;
+    // Every language's words, whatever the notebook's: English, Polish, German.
+    static const QHash<QString, AggregateKind> words{
+            {u"sum"_s, AggregateKind::Sum},         {u"total"_s, AggregateKind::Sum},
+            {u"suma"_s, AggregateKind::Sum},        {u"razem"_s, AggregateKind::Sum},
+            {u"summe"_s, AggregateKind::Sum},       {u"gesamt"_s, AggregateKind::Sum},
+            {u"avg"_s, AggregateKind::Average},     {u"average"_s, AggregateKind::Average},
+            {u"mean"_s, AggregateKind::Average},    {u"średnia"_s, AggregateKind::Average},
+            {u"srednia"_s, AggregateKind::Average}, {u"durchschnitt"_s, AggregateKind::Average},
+            {u"mittelwert"_s, AggregateKind::Average}};
+    const auto it = words.constFind(word.toString().toLower());
+    return it == words.cend() ? std::nullopt : std::optional<AggregateKind>(*it);
 }
 
 // --- Evaluator -------------------------------------------------------------------------------

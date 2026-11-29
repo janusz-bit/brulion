@@ -38,6 +38,7 @@ using Dimension = std::array<int, kDimensionCount>;
 struct UnitDef {
     QStringView symbol;   ///< display symbol (English and default)
     QStringView symbolPl; ///< Polish display symbol, empty when the same
+    QStringView symbolDe; ///< German display symbol, empty when the same
     Dimension dimension{};
     double factor = 1;    ///< value of one unit in SI base units (bits for data, radians for angles)
     double offset = 0;    ///< affine offset in kelvin (°C, °F); used only by conversions
@@ -46,7 +47,15 @@ struct UnitDef {
 
     QStringView displaySymbol(CalcLocale locale) const
     {
-        return locale == CalcLocale::Polish && !symbolPl.isEmpty() ? symbolPl : symbol;
+        switch (locale) {
+        case CalcLocale::Polish:
+            return symbolPl.isEmpty() ? symbol : symbolPl;
+        case CalcLocale::German:
+            return symbolDe.isEmpty() ? symbol : symbolDe;
+        case CalcLocale::English:
+            break;
+        }
+        return symbol;
     }
     bool isTemperature() const;
 };

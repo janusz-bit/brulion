@@ -1,4 +1,4 @@
-// Recurrence rules (docs/SYNTAX.md §7): parsing (canonical English / Obsidian Tasks and Polish),
+// Recurrence rules (docs/SYNTAX.md §7): parsing (canonical English / Obsidian Tasks, Polish and German),
 // formatting, Logseq repeaters and occurrence computation. Part of the dates module — see
 // dates/dates.h for the module overview.
 #pragma once
@@ -51,16 +51,19 @@ struct RecurrenceRule {
 RecurrenceRule normalizeRule(const RecurrenceRule &rule);
 
 /// Parse a rule written in canonical English (Obsidian Tasks: "every 2 weeks on Monday, Friday",
-/// "every month on the last", "every weekday when done") or Polish ("co tydzień w poniedziałek,
-/// piątek", "co miesiąc 15.", "w dni robocze po wykonaniu"), plus common variants ("daily",
-/// "every other week", "co drugi dzień", "w każdy piątek", "co kwartał", "every mon, fri").
+/// "every month on the last", "every weekday when done"), Polish ("co tydzień w poniedziałek,
+/// piątek", "co miesiąc 15.", "w dni robocze po wykonaniu") or German ("jede Woche am Montag,
+/// Freitag", "monatlich am 15.", "werktags nach Erledigung"), plus common variants ("daily",
+/// "every other week", "co drugi dzień", "w każdy piątek", "co kwartał", "every mon, fri",
+/// "alle zwei Wochen", "jeden Montag", "montags", "vierteljährlich").
 /// Case-insensitive, diacritics optional, an optional leading 🔁 is ignored. Returns nullopt
 /// for unsupported or malformed text (e.g. "every month on the 2nd Tuesday").
 std::optional<RecurrenceRule> parseRecurrence(QStringView text);
 
 /// Format a rule. English gives the canonical Obsidian-Tasks-compatible text written into
-/// files ("every week on Monday, Friday when done"); Polish gives the UI form ("co tydzień w
-/// poniedziałek, piątek po wykonaniu"). Both round-trip through parseRecurrence(). The rule is
+/// files ("every week on Monday, Friday when done"); Polish and German give the UI forms ("co
+/// tydzień w poniedziałek, piątek po wykonaniu", "jede Woche am Montag, Freitag nach Erledigung").
+/// All round-trip through parseRecurrence(). The rule is
 /// normalised first; a rule with an invalid freq formats as an empty string.
 QString formatRecurrence(const RecurrenceRule &rule, UiLocale locale = UiLocale::English);
 

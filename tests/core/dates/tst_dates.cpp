@@ -14,6 +14,8 @@ using namespace brulion;
 using namespace brulion::dates;
 using namespace Qt::StringLiterals;
 
+Q_DECLARE_METATYPE(brulion::dates::UiLocale)
+
 namespace {
 
 /// Wednesday, 14 October 2026.
@@ -250,6 +252,11 @@ private Q_SLOTS:
         QCOMPARE(weekdayName(7, UiLocale::English, NameForm::Short), u"Sun"_s);
         QCOMPARE(weekdayName(0, UiLocale::English), QString());
         QCOMPARE(polishWeekdayName(8), QString());
+        QCOMPARE(weekdayName(3, UiLocale::German), u"Mittwoch"_s);
+        QCOMPARE(weekdayName(3, UiLocale::German, NameForm::Accusative), u"Mittwoch"_s);
+        QCOMPARE(weekdayName(4, UiLocale::German, NameForm::Short), u"Do."_s);
+        QCOMPARE(weekdayName(7, UiLocale::German), u"Sonntag"_s);
+        QCOMPARE(weekdayName(8, UiLocale::German), QString());
     }
     void monthNames()
     {
@@ -262,27 +269,36 @@ private Q_SLOTS:
         QCOMPARE(monthName(10, UiLocale::English, NameForm::Short), u"Oct"_s);
         QCOMPARE(monthName(13, UiLocale::English, NameForm::Short), QString());
         QCOMPARE(monthName(0, UiLocale::Polish), QString());
+        QCOMPARE(monthName(3, UiLocale::German), u"März"_s);
+        QCOMPARE(monthName(10, UiLocale::German, NameForm::Genitive), u"Oktober"_s);
+        QCOMPARE(monthName(10, UiLocale::German, NameForm::Short), u"Okt."_s);
+        QCOMPARE(monthName(5, UiLocale::German, NameForm::Short), u"Mai"_s);
+        QCOMPARE(monthName(13, UiLocale::German), QString());
     }
     void longDate_data()
     {
         QTest::addColumn<QDate>("date");
-        QTest::addColumn<bool>("english");
+        QTest::addColumn<UiLocale>("locale");
         QTest::addColumn<QString>("expected");
-        QTest::newRow("pl") << QDate(2026, 10, 27) << false << u"wtorek, 27 października 2026"_s;
-        QTest::newRow("pl, genitive of a soft month") << QDate(2026, 3, 1) << false << u"niedziela, 1 marca 2026"_s;
-        QTest::newRow("pl, diacritics") << QDate(2027, 9, 15) << false << u"środa, 15 września 2027"_s;
-        QTest::newRow("pl, February 29") << QDate(2028, 2, 29) << false << u"wtorek, 29 lutego 2028"_s;
-        QTest::newRow("en") << QDate(2026, 10, 27) << true << u"Tuesday, October 27, 2026"_s;
-        QTest::newRow("en, January 1") << QDate(2027, 1, 1) << true << u"Friday, January 1, 2027"_s;
-        QTest::newRow("invalid") << QDate() << false << QString();
-        QTest::newRow("invalid, en") << QDate(2026, 2, 30) << true << QString();
+        const UiLocale pl = UiLocale::Polish, en = UiLocale::English, de = UiLocale::German;
+        QTest::newRow("pl") << QDate(2026, 10, 27) << pl << u"wtorek, 27 października 2026"_s;
+        QTest::newRow("pl, genitive of a soft month") << QDate(2026, 3, 1) << pl << u"niedziela, 1 marca 2026"_s;
+        QTest::newRow("pl, diacritics") << QDate(2027, 9, 15) << pl << u"środa, 15 września 2027"_s;
+        QTest::newRow("pl, February 29") << QDate(2028, 2, 29) << pl << u"wtorek, 29 lutego 2028"_s;
+        QTest::newRow("en") << QDate(2026, 10, 27) << en << u"Tuesday, October 27, 2026"_s;
+        QTest::newRow("en, January 1") << QDate(2027, 1, 1) << en << u"Friday, January 1, 2027"_s;
+        QTest::newRow("de") << QDate(2026, 10, 27) << de << u"Dienstag, 27. Oktober 2026"_s;
+        QTest::newRow("de, Umlaut") << QDate(2026, 3, 1) << de << u"Sonntag, 1. März 2026"_s;
+        QTest::newRow("invalid") << QDate() << pl << QString();
+        QTest::newRow("invalid, en") << QDate(2026, 2, 30) << en << QString();
+        QTest::newRow("invalid, de") << QDate(2026, 2, 30) << de << QString();
     }
     void longDate()
     {
         QFETCH(QDate, date);
-        QFETCH(bool, english);
+        QFETCH(UiLocale, locale);
         QFETCH(QString, expected);
-        QCOMPARE(dates::longDate(date, english ? UiLocale::English : UiLocale::Polish), expected);
+        QCOMPARE(dates::longDate(date, locale), expected);
     }
     void englishOrdinal()
     {
@@ -326,6 +342,9 @@ private Q_SLOTS:
         QTest::newRow("PL") << u"PL"_s << u"pl"_s << true;
         QTest::newRow("pl-PL") << u"pl-PL"_s << u"pl"_s << true;
         QTest::newRow("pl_PL") << u"pl_PL"_s << u"pl"_s << true;
+        QTest::newRow("de") << u"de"_s << u"de"_s << true;
+        QTest::newRow("de-AT") << u"de-AT"_s << u"de"_s << true;
+        QTest::newRow("de_CH.UTF-8") << u"de_CH.UTF-8"_s << u"de"_s << true;
         QTest::newRow("en_GB") << u"en_GB"_s << u"en"_s << true;
         QTest::newRow(" pl ") << u" pl "_s << u"pl"_s << true;
         // Anything Brulion does not speak is English, the app's language — never Polish.
@@ -349,7 +368,7 @@ private Q_SLOTS:
     void uiLanguageIgnoresTheSystem()
     {
         const QLocale system;
-        for (const QString &name : {u"en_GB"_s, u"pl_PL"_s, u"de_DE"_s}) {
+        for (const QString &name : {u"en_GB"_s, u"pl_PL"_s, u"de_DE"_s, u"fr_FR"_s}) {
             QLocale::setDefault(QLocale(name));
             QCOMPARE(uiLanguage(QString()), u"en"_s); // never chosen
             QCOMPARE(uiLanguage(u"pl"_s), u"pl"_s);
@@ -367,12 +386,16 @@ private Q_SLOTS:
             QCOMPARE(uiLocaleFor(languageCode(locale)), std::optional<UiLocale>(locale));
             QVERIFY(!languageName(locale).isEmpty());
         }
-        QVERIFY(codes.contains(u"en"_s) && codes.contains(u"pl"_s));
+        QVERIFY(codes.contains(u"en"_s) && codes.contains(u"pl"_s) && codes.contains(u"de"_s));
         QCOMPARE(codes.size(), qsizetype(QSet<QString>(codes.cbegin(), codes.cend()).size()));
         QCOMPARE(languageName(UiLocale::Polish), u"Polski"_s);
         QCOMPARE(languageName(UiLocale::English), u"English"_s);
         QCOMPARE(qtLocaleName(UiLocale::Polish), u"pl_PL"_s);
         QCOMPARE(qtLocaleName(UiLocale::English), u"en_US"_s);
+        QCOMPARE(languageName(UiLocale::German), u"Deutsch"_s);
+        QCOMPARE(qtLocaleName(UiLocale::German), u"de_DE"_s);
+        QCOMPARE(qLocale(UiLocale::German).language(), QLocale::German);
+        QVERIFY(decimalComma(UiLocale::German));
         QVERIFY(decimalComma(UiLocale::Polish));
         QVERIFY(!decimalComma(UiLocale::English));
     }
@@ -460,6 +483,26 @@ private Q_SLOTS:
         QFETCH(QString, expected);
         QCOMPARE(formatHuman(spec(input), UiLocale::English, Today), expected);
     }
+    void formatHumanGerman_data()
+    {
+        QTest::addColumn<QString>("input");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("today") << u"2026-10-14"_s << u"heute"_s;
+        QTest::newRow("tomorrow") << u"2026-10-15"_s << u"morgen"_s;
+        QTest::newRow("yesterday") << u"2026-10-13"_s << u"gestern"_s;
+        QTest::newRow("today time") << u"2026-10-14 09:00"_s << u"heute 09:00"_s;
+        QTest::newRow("fri") << u"2026-10-16"_s << u"Fr., 16. Okt."_s;
+        QTest::newRow("sat time") << u"2026-10-17 18:30"_s << u"Sa., 17. Okt. 18:30"_s;
+        QTest::newRow("next year") << u"2027-10-17"_s << u"17. Okt. 2027"_s;
+        QTest::newRow("march") << u"2027-03-02"_s << u"2. März 2027"_s;
+        QTest::newRow("may") << u"2026-05-01"_s << u"Fr., 1. Mai"_s;
+    }
+    void formatHumanGerman()
+    {
+        QFETCH(QString, input);
+        QFETCH(QString, expected);
+        QCOMPARE(formatHuman(spec(input), UiLocale::German, Today), expected);
+    }
     void formatHumanEdges()
     {
         QCOMPARE(formatHuman(DateSpec{}, UiLocale::Polish, Today), QString());
@@ -487,15 +530,19 @@ private Q_SLOTS:
         QCOMPARE(dates::formatDateWithWeekday(d(u"2026-10-16"), UiLocale::English, 2026), u"Fri, Oct 16"_s);
         QCOMPARE(dates::formatDateWithWeekday(d(u"2027-10-15"), UiLocale::Polish, 2026), u"pt, 15 paź 2027"_s);
         QCOMPARE(dates::formatDateWithWeekday(d(u"2027-10-15"), UiLocale::English, 2026), u"Fri, Oct 15, 2027"_s);
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2026-10-16"), UiLocale::German, 2026), u"Fr., 16. Okt."_s);
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2027-10-15"), UiLocale::German, 2026), u"Fr., 15. Okt. 2027"_s);
         QCOMPARE(dates::formatDateWithWeekday(QDate(), UiLocale::English, 2026), QString());
     }
     void relativeDayWords()
     {
-        QStringList pl, en;
+        QStringList pl, en, de;
         for (const int days : {-2, -1, 0, 1, 2}) {
             pl << relativeDayWord(days, UiLocale::Polish);
             en << relativeDayWord(days, UiLocale::English);
+            de << relativeDayWord(days, UiLocale::German);
         }
+        QCOMPARE(de, QStringList({QString(), u"gestern"_s, u"heute"_s, u"morgen"_s, QString()}));
         QCOMPARE(pl, QStringList({QString(), u"wczoraj"_s, u"dziś"_s, u"jutro"_s, QString()}));
         QCOMPARE(en, QStringList({QString(), u"yesterday"_s, u"today"_s, u"tomorrow"_s, QString()}));
     }

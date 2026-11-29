@@ -11,6 +11,7 @@
 
 using namespace brulion::calc;
 using namespace Qt::StringLiterals;
+using calctest::De;
 using calctest::En;
 using calctest::nb;
 using calctest::Pl;
@@ -62,6 +63,7 @@ private Q_SLOTS:
         QFETCH(QString, en);
         QCOMPARE(brulion::calc::formatNumber(value, Pl), pl);
         QCOMPARE(brulion::calc::formatNumber(value, En), en);
+        QCOMPARE(brulion::calc::formatNumber(value, De), pl); // (a decimal comma, grouped by spaces)
     }
 
     void formatNonFinite()
@@ -170,6 +172,7 @@ private Q_SLOTS:
     void parseByLocale()
     {
         QCOMPARE(parseLocaleNumber(u"1,234", Pl)->value, 1.234);
+        QCOMPARE(parseLocaleNumber(u"1,234", De)->value, 1.234);
         QCOMPARE(parseLocaleNumber(u"1,234", En)->value, 1234.0);
         QCOMPARE(parseLocaleNumber(u"1,234.56", En)->value, 1234.56);
         QCOMPARE(parseLocaleNumber(u"1,234,567", En)->value, 1234567.0);

@@ -16,6 +16,7 @@
 
 using namespace brulion::calc;
 using namespace Qt::StringLiterals;
+using calctest::De;
 using calctest::En;
 using calctest::inl;
 using calctest::last;
@@ -487,6 +488,62 @@ private Q_SLOTS:
         QCOMPARE(inl(u"foo(1)"_s, En), u"!Unknown function: foo"_s);
         QCOMPARE(inl(u"1 km + 1 kg"_s, En), u"!Units do not match"_s);
         QCOMPARE(inl(u"\"x\" * 2"_s, En), u"!Cannot convert “x” to a number"_s);
+    }
+
+    void germanErrors()
+    {
+        QCOMPARE(inl(u"ln(0)"_s, De), u"!Argument außerhalb des Definitionsbereichs von ln"_s);
+        QCOMPARE(inl(u"foo(1)"_s, De), u"!Unbekannte Funktion: foo"_s);
+        QCOMPARE(inl(u"1 km + 1 kg"_s, De), u"!Einheiten passen nicht zusammen"_s);
+        QCOMPARE(inl(u"\"x\" * 2"_s, De), u"!„x“ lässt sich nicht in eine Zahl umwandeln"_s);
+    }
+
+    // German words: functions, booleans, "von" (percent of), sums of a block, numbers as Polish.
+    void germanWords()
+    {
+        QCOMPARE(inl(u"summe(1; 2; 3)"_s, De), u"6"_s);
+        QCOMPARE(inl(u"durchschnitt(2; 4)"_s, De), u"3"_s);
+        QCOMPARE(inl(u"mittelwert(2; 4)"_s, De), u"3"_s);
+        QCOMPARE(inl(u"anzahl(5; 6; 7)"_s, De), u"3"_s);
+        QCOMPARE(inl(u"wurzel(16)"_s, De), u"4"_s);
+        QCOMPARE(inl(u"potenz(2; 10)"_s, De), u"1024"_s);
+        QCOMPARE(inl(u"runden(2,456; 1)"_s, De), u"2,5"_s);
+        QCOMPARE(inl(u"wenn(1 > 2; 10; 20)"_s, De), u"20"_s);
+        QCOMPARE(inl(u"fakultät(5)"_s, De), u"120"_s);
+        QCOMPARE(inl(u"20% von 300"_s, De), u"60"_s);
+        QCOMPARE(inl(u"1 = 1"_s, De), u"wahr"_s);
+        QCOMPARE(inl(u"wahr and falsch"_s, De), u"falsch"_s);
+        QCOMPARE(inl(u"1234567,5"_s, De), nb(u"1_234_567,5"_s));
+        QCOMPARE(inl(u"2 Stunden + 30 Minuten"_s, De), u"2,5 h"_s);
+        QCOMPARE(inl(u"3 Wochen"_s, De), u"3 Wo."_s);
+        QCOMPARE(last(u"10\n20\nsumme"_s, De), u"30"_s);
+        QCOMPARE(last(u"10\n20\ngesamt"_s, De), u"30"_s);
+        // The words of every language work in each.
+        QCOMPARE(inl(u"summe(1; 2)"_s, Pl), u"3"_s);
+        QCOMPARE(inl(u"suma(1; 2)"_s, De), u"3"_s);
+    }
+
+    void germanNamesAreTheirFunctions_data()
+    {
+        QTest::addColumn<QString>("german");
+        QTest::addColumn<QString>("english");
+        for (const auto &[german, english] :
+             {std::pair{u"summe"_s, u"sum"_s}, {u"durchschnitt"_s, u"avg"_s}, {u"mittelwert"_s, u"avg"_s},
+              {u"anzahl"_s, u"count"_s}, {u"runden"_s, u"round"_s}, {u"wurzel"_s, u"sqrt"_s},
+              {u"potenz"_s, u"pow"_s}, {u"wenn"_s, u"if"_s}, {u"fakultät"_s, u"factorial"_s},
+              {u"fakultat"_s, u"factorial"_s}})
+            QTest::newRow(qPrintable(german)) << german << english;
+    }
+    void germanNamesAreTheirFunctions()
+    {
+        // A German name is its English function: the same result, the same error for too few or too
+        // many arguments.
+        QFETCH(QString, german);
+        QFETCH(QString, english);
+        for (const QString &arguments : {u"()"_s, u"(4)"_s, u"(4; 2)"_s, u"(4; 2; 1)"_s, u"(4; 2; 1; 3)"_s}) {
+            const QString expected = inl(english + arguments, De).replace(english, german);
+            QCOMPARE(inl(german + arguments, De), expected);
+        }
     }
 
     // --- overflow and limits ------------------------------------------------------------------------

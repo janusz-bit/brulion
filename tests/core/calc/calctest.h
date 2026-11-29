@@ -14,6 +14,7 @@ using brulion::calc::Scope;
 
 inline constexpr CalcLocale Pl = CalcLocale::Polish;
 inline constexpr CalcLocale En = CalcLocale::English;
+inline constexpr CalcLocale De = CalcLocale::German;
 
 /// "value", "!error" or "" (nothing shown) for one result.
 inline QString show(const CalcLineResult &r)

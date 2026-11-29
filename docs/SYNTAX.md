@@ -1603,14 +1603,29 @@ token menu.
 The date picker / slash commands accept Polish and English phrases and insert canonical
 tokens: `dziś`, `jutro`, `pojutrze`, `w piątek`, `w przyszły poniedziałek`, `za 2 dni`,
 `za 3 godziny`, `za tydzień`, `15 października`, `15.10`, `15.10.2026 18:30`, `o 9`,
-`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`.
+`jutro o 7:30`, `today`, `tomorrow`, `next friday`, `in 2 hours`, `Oct 15 6pm`. With the
+German UI German and English ones (not Polish: German's "Do", "am", "um" would collide with
+Polish "do 18" and English "6 am"): `heute`, `morgen`, `übermorgen`, `am Freitag`,
+`nächsten Montag` (next week's, as "next Monday"), `kommenden Freitag`, `letzten Dienstag`,
+`in 2 Tagen`, `in einer halben Stunde`, `vor 3 Tagen`, `nächste Woche`, `Ende des Monats`,
+`am Wochenende`, `15. Oktober`, `15.10.`, `am 20.`, `um 18 Uhr`, `um halb 8` (7:30),
+`morgen früh`, `heute Abend`, `8 Uhr abends`; "Guten Morgen" and "jeden Morgen" are no
+tomorrow, "so um 18 Uhr" no Sunday ("So." with its dot is). Recurrence rules (§7) are read in
+all three languages with any UI (`jede Woche am Montag`, `alle 2 Wochen`, `montags`,
+`monatlich am 15.`, `werktags`, `nach Erledigung`); a weekday abbreviation alone right after a
+rule is a word of the sentence, not a day — `🔁 co tydzień do mamy` is weekly ("do" is German
+Thursday) — unless a preposition, its dot or a second day says it is one (`am Do`, `Do.`,
+`Mo, Do`).
 Files never contain natural-language dates — only `YYYY-MM-DD[ HH:mm]`.
 
 ## 9. Calculations
 
 Brulion's own expression engine (`src/core/calc`, no script evaluation): numbers, variables,
 percentages, units, currencies and functions. Results are formatted in the UI language
-(Polish `42,5`, English `42.5`) and shown next to the input; the file keeps only the inputs.
+(Polish and German `42,5`, English `42.5`) and shown next to the input; the file keeps only the
+inputs. Words are read in every language: German `summe`, `gesamt`, `durchschnitt`, `mittelwert`,
+`anzahl`, `runden`, `wurzel`, `potenz`, `wenn`, `fakultät`, `wahr`/`falsch`, `20% von x`, units
+`Stunden`, `Minuten`, `Wochen`, `Liter`… beside the Polish and English ones below.
 
 ### Calc blocks
 ````

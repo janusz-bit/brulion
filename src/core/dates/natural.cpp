@@ -109,6 +109,9 @@ const QSet<QString> &hourFollowers()
         u"bedzie"_s,    u"bedziemy"_s, u"ide"_s,     u"idziemy"_s, u"wyjazd"_s,    u"wyjscie"_s, u"spotkanie"_s,
         u"in"_s,        u"on"_s,      u"at"_s,       u"with"_s,    u"for"_s,       u"to"_s,     u"and"_s,
         u"or"_s,        u"but"_s,     u"until"_s,    u"by"_s,      u"then"_s,      u"sharp"_s,
+        u"und"_s,       u"oder"_s,    u"am"_s,       u"im"_s,      u"mit"_s,       u"zum"_s,    u"zur"_s,
+        u"bei"_s,       u"fur"_s,     u"fuer"_s,     u"bis"_s,     u"treffen"_s,   u"termin"_s, u"anrufen"_s,
+        u"abholen"_s,   u"dann"_s,    u"aber"_s,
     };
     return set;
 }
@@ -153,30 +156,39 @@ bool anyBitSet(const QBitArray &bits, qsizetype from, qsizetype to)
     return false;
 }
 
-/// All candidate tokens; overlaps resolved longest first, then leftmost, then matcher order.
-/// Protected spans (URLs, links, code, tags, date tokens) are occupied from the start.
-QList<Token> collectTokens(const Ctx &ctx)
+/// Every match of every matcher whose value is valid, in matcher order (`prio`).
+QList<Token> candidateTokens(const Ctx &ctx)
 {
     QList<Token> all;
-    const QList<Matcher> &list = detail::naturalMatchers();
+    const QList<Matcher> &list = detail::naturalMatchers(ctx.locale);
     for (int prio = 0; prio < list.size(); ++prio) {
         auto it = list.at(prio).re.globalMatch(ctx.foldedText());
         while (it.hasNext()) {
             const Match m = it.next();
-            if (m.capturedLength() == 0)
-                continue;
-            const auto value = list.at(prio).build(m, ctx);
+            const auto value = m.capturedLength() > 0 ? list.at(prio).build(m, ctx) : std::nullopt;
             if (value && hasValidValue(*value))
                 all.append(Token{*value, m.capturedStart(), m.capturedEnd(), prio});
         }
     }
-    std::ranges::sort(all, [](const Token &a, const Token &b) {
-        const qsizetype la = a.end - a.start;
-        const qsizetype lb = b.end - b.start;
-        if (la != lb)
-            return la > lb;
-        return a.start != b.start ? a.start < b.start : a.prio < b.prio;
-    });
+    return all;
+}
+
+/// Longest first, then leftmost, then matcher order.
+bool before(const Token &a, const Token &b)
+{
+    const qsizetype la = a.end - a.start;
+    const qsizetype lb = b.end - b.start;
+    if (la != lb)
+        return la > lb;
+    return a.start != b.start ? a.start < b.start : a.prio < b.prio;
+}
+
+/// All candidate tokens; overlaps resolved longest first, then leftmost, then matcher order.
+/// Protected spans (URLs, links, code, tags, date tokens) are occupied from the start.
+QList<Token> collectTokens(const Ctx &ctx)
+{
+    QList<Token> all = candidateTokens(ctx);
+    std::ranges::sort(all, before);
     QBitArray taken = detail::protectedMask(ctx.foldedText());
     QList<Token> picked;
     for (const Token &t : std::as_const(all)) {

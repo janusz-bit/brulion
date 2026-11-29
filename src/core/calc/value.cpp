@@ -3,6 +3,7 @@
 #include "calc/ast_p.h"
 #include "calc/errors.h"
 #include "calc/util_p.h"
+#include "dates/languages.h"
 
 #include <cmath>
 
@@ -55,7 +56,7 @@ QString formatQuantity(const Value &v, CalcLocale locale, NumberFormatOptions op
 QString formatList(const std::vector<Value> &items, CalcLocale locale, NumberFormatOptions options)
 {
     // English lists use ',' between items, so numbers inside are not grouped ("1000, 2500.5").
-    const QString separator = locale == CalcLocale::Polish ? QStringLiteral("; ") : QStringLiteral(", ");
+    const QString separator = dates::decimalComma(locale) ? QStringLiteral("; ") : QStringLiteral(", ");
     NumberFormatOptions inner = options;
     inner.grouping = locale != CalcLocale::English && options.grouping;
     QString out = QStringLiteral("[");

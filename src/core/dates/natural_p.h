@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dates/names.h"
+#include "dates/vocabulary_p.h"
 #include "text/text.h"
 #include "types.h"
 
@@ -78,7 +79,8 @@ inline qsizetype skipSpaces(const QString &s, qsizetype i)
     return i;
 }
 
-/// All matchers, in priority order (a lower index wins between equally long candidates).
-const QList<Matcher> &naturalMatchers();
+/// The matchers of the languages read for `locale` (parserLangs()), in priority order (a lower
+/// index wins between equally long candidates).
+const QList<Matcher> &naturalMatchers(UiLocale locale);
 
 } // namespace brulion::dates::detail

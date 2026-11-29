@@ -33,6 +33,19 @@ QString matched(QStringView input, const QDateTime &now = Now)
     return r ? input.sliced(r->start, r->length).toString() : u"null"_s;
 }
 
+/// when() with the German UI: German and English words, not Polish.
+QString whenDe(QStringView input, const QDateTime &now = Now)
+{
+    return when(input, now, Qt::Monday, UiLocale::German);
+}
+
+/// The matched substring of the first phrase with the German UI, or "null".
+QString matchedDe(QStringView input)
+{
+    const auto r = parseNaturalDate(input, Now, Qt::Monday, UiLocale::German);
+    return r ? input.sliced(r->start, r->length).toString() : u"null"_s;
+}
+
 /// Strip the first phrase (fails the test when there is none).
 QString strip(QStringView input)
 {
@@ -120,6 +133,10 @@ private Q_SLOTS:
             {u"the day after tomorrow"_s, u"2026-10-16"_s},
             {u"day before yesterday"_s, u"2026-10-12"_s},
             {u"do jutra"_s, u"2026-10-15"_s},
+            {u"do pojutrza"_s, u"2026-10-16"_s},
+            {u"w ciągu jednego dnia"_s, u"2026-10-15"_s},
+            {u"w ciągu jednej godziny"_s, u"2026-10-14 11:00"_s},
+            {u"za jedną godzinę"_s, u"2026-10-14 11:00"_s},
             {u"od jutra"_s, u"2026-10-15"_s},
             {u"na dziś"_s, u"2026-10-14"_s},
             {u"jutra nie będzie"_s, u"null"_s}, // the genitive needs a preposition
@@ -371,6 +388,9 @@ private Q_SLOTS:
             {u"October 15th"_s, u"2026-10-15"_s},
             {u"October 15, 2027"_s, u"2027-10-15"_s},
             {u"1st of November"_s, u"2026-11-01"_s},
+            {u"November 20"_s, u"2026-11-20"_s},
+            {u"April 15"_s, u"2027-04-15"_s},
+            {u"December 24"_s, u"2026-12-24"_s},
             {u"May 3"_s, u"2027-05-03"_s},
             {u"sept 1"_s, u"2027-09-01"_s},
             {u"the 20th"_s, u"2026-10-20"_s},
@@ -409,6 +429,209 @@ private Q_SLOTS:
         QCOMPARE(matched(u"Urodziny Ani 3 maja!"), u"3 maja"_s);
     }
 
+
+    // ---- German (the German UI: German and English, Polish not) -----------------------------
+    void german_data()
+    {
+        inputExpectedColumns();
+        addRows({
+            // Day words.
+            {u"heute"_s, u"2026-10-14"_s},
+            {u"Heute"_s, u"2026-10-14"_s},
+            {u"morgen"_s, u"2026-10-15"_s},
+            {u"übermorgen"_s, u"2026-10-16"_s},
+            {u"uebermorgen"_s, u"2026-10-16"_s},
+            {u"gestern"_s, u"2026-10-13"_s},
+            {u"vorgestern"_s, u"2026-10-12"_s},
+            {u"bis morgen"_s, u"2026-10-15"_s},
+            {u"ab heute"_s, u"2026-10-14"_s},
+            {u"für heute"_s, u"2026-10-14"_s},
+            {u"tomorrow"_s, u"2026-10-15"_s}, // English too
+            {u"jutro"_s, u"null"_s},           // Polish not
+            {u"Guten Morgen"_s, u"null"_s},
+            {u"jeden Morgen"_s, u"null"_s},
+            {u"morgendlich"_s, u"null"_s},
+            {u"heutzutage"_s, u"null"_s},
+            // Weekdays: the next one strictly after today.
+            {u"Montag"_s, u"2026-10-19"_s},
+            {u"am Montag"_s, u"2026-10-19"_s},
+            {u"Dienstag"_s, u"2026-10-20"_s},
+            {u"Mittwoch"_s, u"2026-10-21"_s},
+            {u"Donnerstag"_s, u"2026-10-15"_s},
+            {u"am Freitag"_s, u"2026-10-16"_s},
+            {u"Samstag"_s, u"2026-10-17"_s},
+            {u"Sonnabend"_s, u"2026-10-17"_s},
+            {u"Sonntag"_s, u"2026-10-18"_s},
+            {u"bis Freitag"_s, u"2026-10-16"_s},
+            {u"Mo"_s, u"2026-10-19"_s},
+            {u"Fr."_s, u"2026-10-16"_s},
+            {u"am Fr"_s, u"2026-10-16"_s},
+            {u"So."_s, u"2026-10-18"_s},
+            {u"Fr 18:00"_s, u"2026-10-16 18:00"_s},
+            {u"so um 18 Uhr"_s, u"2026-10-14 18:00"_s}, // "so" = around: no Sunday
+            {u"Do it now"_s, u"null"_s},
+            // "nächsten" = that day in next week (as "next"), "kommenden"/"diesen" from today.
+            {u"nächsten Montag"_s, u"2026-10-19"_s},
+            {u"nächsten Freitag"_s, u"2026-10-23"_s},
+            {u"am nächsten Mittwoch"_s, u"2026-10-21"_s},
+            {u"naechsten Freitag"_s, u"2026-10-23"_s},
+            {u"kommenden Freitag"_s, u"2026-10-16"_s},
+            {u"diesen Mittwoch"_s, u"2026-10-14"_s},
+            {u"letzten Dienstag"_s, u"2026-10-13"_s},
+            {u"vergangenen Mittwoch"_s, u"2026-10-07"_s},
+            {u"letzten Freitag"_s, u"2026-10-09"_s},
+            // Offsets.
+            {u"in 2 Tagen"_s, u"2026-10-16"_s},
+            {u"in zwei Wochen"_s, u"2026-10-28"_s},
+            {u"in einer Woche"_s, u"2026-10-21"_s},
+            {u"in einem Monat"_s, u"2026-11-14"_s},
+            {u"in einem Jahr"_s, u"2027-10-14"_s},
+            {u"in 3 Stunden"_s, u"2026-10-14 13:00"_s},
+            {u"in 30 Minuten"_s, u"2026-10-14 10:30"_s},
+            {u"in einer halben Stunde"_s, u"2026-10-14 10:30"_s},
+            {u"in einer Viertelstunde"_s, u"2026-10-14 10:15"_s},
+            {u"in anderthalb Stunden"_s, u"2026-10-14 11:30"_s},
+            {u"in eineinhalb Stunden"_s, u"2026-10-14 11:30"_s},
+            {u"in einem halben Jahr"_s, u"2027-04-14"_s},
+            {u"in anderthalb Jahren"_s, u"2028-04-14"_s},
+            {u"in einem halben Tag"_s, u"2026-10-14 22:00"_s},
+            {u"innerhalb von 3 Tagen"_s, u"2026-10-17"_s},
+            {u"vor 3 Tagen"_s, u"2026-10-11"_s},
+            {u"vor einer Woche"_s, u"2026-10-07"_s},
+            // Periods.
+            {u"nächste Woche"_s, u"2026-10-19"_s},
+            {u"nächsten Monat"_s, u"2026-11-01"_s},
+            {u"nächstes Jahr"_s, u"2027-01-01"_s},
+            {u"Ende des Monats"_s, u"2026-10-31"_s},
+            {u"Ende der Woche"_s, u"2026-10-18"_s},
+            {u"Ende nächster Woche"_s, u"2026-10-25"_s},
+            {u"bis Ende des Jahres"_s, u"2026-12-31"_s},
+            {u"am Wochenende"_s, u"2026-10-17"_s},
+            {u"nächstes Wochenende"_s, u"2026-10-24"_s},
+            // Explicit dates.
+            {u"15. Oktober"_s, u"2026-10-15"_s},
+            {u"15. Oktober 2027"_s, u"2027-10-15"_s},
+            {u"3. März"_s, u"2027-03-03"_s},
+            {u"15. Okt."_s, u"2026-10-15"_s},
+            {u"1. Mai"_s, u"2027-05-01"_s},
+            {u"am 20. Januar"_s, u"2027-01-20"_s},
+            {u"20. Jänner"_s, u"2027-01-20"_s},
+            {u"3. August"_s, u"2027-08-03"_s},
+            {u"24. Dezember"_s, u"2026-12-24"_s},
+            {u"1. Sept."_s, u"2027-09-01"_s},
+            {u"Freitag Nachmittag"_s, u"2026-10-16 15:00"_s},
+            {u"um 18 Uhr Kaffee"_s, u"2026-10-14 18:00"_s},
+            {u"um 18:30 Kaffee"_s, u"2026-10-14 18:30"_s},
+            {u"am 20."_s, u"2026-10-20"_s},
+            {u"15.10."_s, u"2026-10-15"_s},
+            {u"am 15.10.2026"_s, u"2026-10-15"_s},
+            // Times.
+            {u"um 18 Uhr"_s, u"2026-10-14 18:00"_s},
+            {u"18 Uhr"_s, u"2026-10-14 18:00"_s},
+            {u"um 18:30"_s, u"2026-10-14 18:30"_s},
+            {u"18.30 Uhr"_s, u"2026-10-14 18:30"_s},
+            {u"um 9 Uhr"_s, u"2026-10-15 09:00"_s}, // past today: tomorrow
+            {u"um halb 8"_s, u"2026-10-15 07:30"_s},
+            {u"um halb 1"_s, u"2026-10-14 12:30"_s},
+            {u"heute um Mitternacht"_s, u"2026-10-15 00:00"_s},
+            {u"morgen um Mitternacht"_s, u"2026-10-16 00:00"_s},
+            {u"morgen um 18 Uhr"_s, u"2026-10-15 18:00"_s},
+            {u"Freitag 18:30"_s, u"2026-10-16 18:30"_s},
+            {u"nächsten Montag um 10"_s, u"2026-10-19 10:00"_s},
+            // False positives.
+            {u"kostet um die 5 Euro"_s, u"null"_s},
+            {u"um 5 Euro teurer"_s, u"null"_s}, // a bare "um 5" needs a time's context
+            {u"Version 1.2.3"_s, u"null"_s},
+            {u"der 2. Platz"_s, u"null"_s},
+            {u"So geht das"_s, u"null"_s},
+            {u"Morgenrot"_s, u"null"_s},
+        });
+    }
+    void numberWords_data()
+    {
+        // Every number word of each language counts days ("in fünf Tagen" = 5 days on).
+        QTest::addColumn<QString>("input");
+        QTest::addColumn<int>("days");
+        const QList<std::pair<QString, int>> polish{
+                {u"jeden"_s, 1},       {u"dwa"_s, 2},          {u"dwóch"_s, 2},      {u"trzy"_s, 3},
+                {u"cztery"_s, 4},      {u"pięć"_s, 5},         {u"sześć"_s, 6},      {u"siedem"_s, 7},
+                {u"osiem"_s, 8},       {u"dziewięć"_s, 9},     {u"dziesięć"_s, 10},  {u"jedenaście"_s, 11},
+                {u"dwanaście"_s, 12},  {u"piętnaście"_s, 15},  {u"dwadzieścia"_s, 20}, {u"trzydzieści"_s, 30},
+                {u"czterdzieści"_s, 40}};
+        const QList<std::pair<QString, int>> english{
+                {u"one"_s, 1},   {u"two"_s, 2},     {u"three"_s, 3},  {u"four"_s, 4},    {u"five"_s, 5},
+                {u"six"_s, 6},   {u"seven"_s, 7},   {u"eight"_s, 8},  {u"nine"_s, 9},    {u"ten"_s, 10},
+                {u"eleven"_s, 11}, {u"twelve"_s, 12}, {u"fifteen"_s, 15}, {u"twenty"_s, 20}, {u"thirty"_s, 30},
+                {u"forty"_s, 40}};
+        const QList<std::pair<QString, int>> german{
+                {u"zwei"_s, 2},    {u"drei"_s, 3},     {u"vier"_s, 4},     {u"fünf"_s, 5},    {u"fuenf"_s, 5},
+                {u"sechs"_s, 6},   {u"sieben"_s, 7},   {u"acht"_s, 8},     {u"neun"_s, 9},    {u"zehn"_s, 10},
+                {u"elf"_s, 11},    {u"zwölf"_s, 12},   {u"zwoelf"_s, 12},  {u"fünfzehn"_s, 15}, {u"fuenfzehn"_s, 15},
+                {u"zwanzig"_s, 20}, {u"dreißig"_s, 30}, {u"dreissig"_s, 30}, {u"vierzig"_s, 40}};
+        for (const auto &[word, n] : polish)
+            QTest::newRow(qPrintable(word)) << u"za %1 dni"_s.arg(word) << n;
+        for (const auto &[word, n] : english)
+            QTest::newRow(qPrintable(word)) << u"in %1 days"_s.arg(word) << n;
+        for (const auto &[word, n] : german)
+            QTest::newRow(qPrintable(word)) << u"in %1 Tagen"_s.arg(word) << n;
+        QTest::newRow("einem") << u"in einem Monat"_s << 31;
+    }
+    void numberWords()
+    {
+        QFETCH(QString, input);
+        QFETCH(int, days);
+        const UiLocale locale = input.startsWith(u"za") ? UiLocale::Polish
+                                : input.endsWith(u"Tagen") || input.endsWith(u"Monat") ? UiLocale::German
+                                                                                        : UiLocale::English;
+        QCOMPARE(when(input, Now, Qt::Monday, locale), Now.date().addDays(days).toString(Qt::ISODate));
+    }
+
+    void german()
+    {
+        QFETCH(QString, input);
+        QFETCH(QString, expected);
+        QCOMPARE(whenDe(input), expected);
+    }
+    // The German phrases mean what the Polish ones of the same meaning do (dayparts' hours, how a
+    // day and a time combine): the Polish rows above pin those.
+    void germanAsPolish_data()
+    {
+        QTest::addColumn<QString>("german");
+        QTest::addColumn<QString>("polish");
+        const auto row = [](const QString &de, const QString &pl) { QTest::newRow(de.toUtf8().constData()) << de << pl; };
+        row(u"morgen früh"_s, u"jutro rano"_s);
+        row(u"heute Abend"_s, u"dziś wieczorem"_s);
+        row(u"heute Morgen"_s, u"dziś rano"_s);
+        row(u"gestern Abend"_s, u"wczoraj wieczorem"_s);
+        row(u"morgen um 7:30"_s, u"jutro o 7:30"_s);
+        row(u"am Freitag abends"_s, u"w piątek wieczorem"_s);
+        row(u"Freitag nachmittags"_s, u"w piątek po południu"_s);
+        row(u"um Mitternacht"_s, u"o północy"_s);
+        row(u"mittags"_s, u"w południe"_s);
+        row(u"vormittags"_s, u"przed południem"_s);
+        row(u"in der Nacht"_s, u"w nocy"_s);
+        row(u"8 Uhr abends"_s, u"8 wieczorem"_s);
+        row(u"7 Uhr morgens"_s, u"7 rano"_s);
+        row(u"15.10. um 9"_s, u"15.10 o 9"_s);
+        row(u"am Wochenende"_s, u"w weekend"_s);
+    }
+    void germanAsPolish()
+    {
+        QFETCH(QString, german);
+        QFETCH(QString, polish);
+        QVERIFY(when(polish) != u"null"_s);
+        QCOMPARE(whenDe(german), when(polish));
+    }
+    void germanMatches()
+    {
+        QCOMPARE(matchedDe(u"Zahnarzt morgen um 18 Uhr anrufen"), u"morgen um 18 Uhr"_s);
+        QCOMPARE(matchedDe(u"Abgabe bis 15. Oktober!"), u"bis 15. Oktober"_s);
+        QCOMPARE(matchedDe(u"Treffen am Freitag"), u"am Freitag"_s);
+        // The Polish and English UIs read no German (as before German came).
+        QCOMPARE(when(u"morgen um 18 Uhr"), u"null"_s);
+        QCOMPARE(when(u"übermorgen", Now, Qt::Monday, UiLocale::English), u"null"_s);
+    }
+
     // ---- false positives -----------------------------------------------------------------
     void falsePositives_data()
     {
@@ -418,7 +641,9 @@ private Q_SLOTS:
                                  u"koszt $15.10"_s, u"1/2 szklanki"_s, u"ocena 8/10"_s, u"podwyżka o 5 zł"_s,
                                  u"zwiększyć o 10%"_s, u"przesunąć o 2 dni"_s, u"rozmowa o 5 rzeczach"_s,
                                  u"zapisało się 15 osób"_s, u"Dobry wieczór"_s, u"Good morning"_s, u"pokój 12"_s,
-                                 u"o 25"_s, u"13pm"_s, u"waga 15.10 kg"_s, u"€ 12.10"_s})
+                                 u"o 25"_s, u"13pm"_s, u"waga 15.10 kg"_s, u"€ 12.10"_s,
+                                 // One and a half days is no phrase anyone writes: halves of a day only.
+                                 u"za półtora dnia"_s})
             QTest::newRow(s.toUtf8().constData()) << s;
         QTest::newRow("empty") << QString();
     }
@@ -468,6 +693,9 @@ private Q_SLOTS:
             {u"w nocy"_s, u"2026-10-14 22:00"_s},
             {u"o północy"_s, u"2026-10-15 00:00"_s},
             {u"in the evening"_s, u"2026-10-14 19:00"_s},
+            {u"in the afternoon"_s, u"2026-10-14 15:00"_s},
+            {u"this afternoon"_s, u"2026-10-14 15:00"_s},
+            {u"tomorrow in the afternoon"_s, u"2026-10-15 15:00"_s},
             {u"tonight"_s, u"2026-10-14 19:00"_s},
             {u"this morning"_s, u"2026-10-14 08:00"_s},
             {u"o 7 rano"_s, u"2026-10-15 07:00"_s},

@@ -1,7 +1,10 @@
 // Internal to the dates module: folded word tables shared by the natural-language, recurrence
-// and query-expression parsers. Keys are folded (lower-case, no diacritics — text::foldKey), so
-// "środę", "Srode" and "ŚRODĘ" all hit "srode". Not part of the public API.
+// and query-expression parsers, by language. Keys are folded (lower-case, no diacritics —
+// text::foldKey), so "środę", "Srode" and "ŚRODĘ" all hit "srode" ("März" "marz"; ß stays ß).
+// Not part of the public API.
 #pragma once
+
+#include "dates/names.h"
 
 #include <QHash>
 #include <QString>
@@ -11,6 +14,16 @@
 #include <optional>
 
 namespace brulion::dates::detail {
+
+/// The languages of the word tables, a bit each.
+enum Lang : unsigned { LangPolish = 1, LangEnglish = 2, LangGerman = 4 };
+using Langs = unsigned;
+constexpr Langs AllLangs = LangPolish | LangEnglish | LangGerman;
+
+/// The languages the natural-language parser reads for a UI language: Polish and English for
+/// those two (both, always, as before German came), German and English for German. (German's
+/// "do", "am", "um" would collide with Polish "do 18" and English "6 am" in the others.)
+Langs parserLangs(UiLocale locale);
 
 /// A weekday word recognised by the parsers.
 struct WeekdayWord {
@@ -28,17 +41,17 @@ struct MonthWord {
     friend bool operator==(const MonthWord &, const MonthWord &) = default;
 };
 
-/// Folded weekday forms (all cases, plurals, abbreviations), Polish + English.
-const QHash<QString, WeekdayWord> &weekdayWords();
-/// Folded month forms, Polish + English.
-const QHash<QString, MonthWord> &monthWords();
-/// Folded cardinal number words: "dwa", "dwie", "trzy", "two", … -> value.
-const QHash<QString, int> &numberWords();
-/// Folded ordinal words used for intervals: "drugi", "other", "second", … -> value.
-const QHash<QString, int> &ordinalWords();
+/// Folded weekday forms (all cases, plurals, abbreviations) of `langs`.
+const QHash<QString, WeekdayWord> &weekdayWords(Langs langs = AllLangs);
+/// Folded month forms of `langs`.
+const QHash<QString, MonthWord> &monthWords(Langs langs = AllLangs);
+/// Folded cardinal number words: "dwa", "dwie", "trzy", "two", "zwei", … -> value.
+const QHash<QString, int> &numberWords(Langs langs = AllLangs);
+/// Folded ordinal words used for intervals: "drugi", "other", "second", "zweite", … -> value.
+const QHash<QString, int> &ordinalWords(Langs langs = AllLangs);
 
-std::optional<WeekdayWord> lookupWeekday(QStringView folded);
-std::optional<MonthWord> lookupMonth(QStringView folded);
+std::optional<WeekdayWord> lookupWeekday(QStringView folded, Langs langs = AllLangs);
+std::optional<MonthWord> lookupMonth(QStringView folded, Langs langs = AllLangs);
 
 /// The value stored under `key` in a word table, or nullopt.
 template<typename T>

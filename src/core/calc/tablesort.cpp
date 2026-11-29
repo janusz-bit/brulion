@@ -105,8 +105,7 @@ std::optional<qint64> dateOf(QStringView value, TableSortOptions options)
     // Only explicit dates: words like "jutro" or "piątek" in a table are text.
     if (!options.today.isValid() || std::ranges::none_of(v, [](QChar c) { return c.isDigit(); }))
         return std::nullopt;
-    const dates::UiLocale locale =
-            options.locale == CalcLocale::English ? dates::UiLocale::English : dates::UiLocale::Polish;
+    const dates::UiLocale locale = options.locale; // (CalcLocale is the UI language)
     const std::optional<dates::NaturalDate> found =
             dates::parseNaturalDate(v, QDateTime(options.today, QTime(12, 0)), Qt::Monday, locale);
     if (!found || found->start != 0 || found->length != v.size() || !found->spec.isValid())

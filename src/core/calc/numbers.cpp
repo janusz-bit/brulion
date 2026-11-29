@@ -1,6 +1,7 @@
 #include "calc/numbers.h"
 
 #include "calc/util_p.h"
+#include "dates/languages.h"
 
 #include <algorithm>
 #include <array>
@@ -21,16 +22,18 @@ bool allDigits(QStringView s)
 
 QChar decimalSeparator(CalcLocale locale)
 {
-    return locale == CalcLocale::Polish ? QLatin1Char(',') : QLatin1Char('.');
+    return dates::decimalComma(locale) ? QLatin1Char(',') : QLatin1Char('.');
 }
 
-/// Group the digits of a non-negative integer: Polish from 5 digits (10 000), English from 4.
+/// Group the digits of a non-negative integer: with a decimal comma (Polish, German) by no-break
+/// spaces from 5 digits (10 000), English by commas from 4.
 QString groupInteger(QStringView digits, CalcLocale locale, bool grouping)
 {
-    const qsizetype minDigits = locale == CalcLocale::Polish ? 5 : 4;
+    const bool comma = dates::decimalComma(locale);
+    const qsizetype minDigits = comma ? 5 : 4;
     if (!grouping || digits.size() < minDigits)
         return digits.toString();
-    const QChar separator = locale == CalcLocale::Polish ? kNbsp : QLatin1Char(',');
+    const QChar separator = comma ? kNbsp : QLatin1Char(',');
     QString out;
     out.reserve(digits.size() + digits.size() / 3);
     for (qsizetype i = 0; i < digits.size(); ++i) {

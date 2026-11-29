@@ -26,6 +26,12 @@ constexpr Names12 EnMonths = {u"January", u"February", u"March",     u"April",  
                               u"July",    u"August",   u"September", u"October", u"November", u"December"};
 constexpr Names12 EnMonthsShort = {u"Jan", u"Feb", u"Mar", u"Apr", u"May", u"Jun",
                                    u"Jul", u"Aug", u"Sep", u"Oct", u"Nov", u"Dec"};
+constexpr Names7 DeWeekdays = {u"Montag", u"Dienstag", u"Mittwoch", u"Donnerstag", u"Freitag", u"Samstag", u"Sonntag"};
+constexpr Names7 DeWeekdaysShort = {u"Mo.", u"Di.", u"Mi.", u"Do.", u"Fr.", u"Sa.", u"So."};
+constexpr Names12 DeMonths = {u"Januar", u"Februar", u"März",      u"April",   u"Mai",      u"Juni",
+                              u"Juli",   u"August",  u"September", u"Oktober", u"November", u"Dezember"};
+constexpr Names12 DeMonthsShort = {u"Jan.", u"Feb.", u"März", u"Apr.", u"Mai", u"Juni",
+                                   u"Juli", u"Aug.", u"Sep.", u"Okt.", u"Nov.", u"Dez."};
 
 template<std::size_t N>
 QString pick(const std::array<const char16_t *, N> &names, int oneBased)
@@ -76,18 +82,41 @@ QString polishMonthName(int month, NameForm form)
     return pick(polishMonthTable(form), month);
 }
 
+namespace {
+
+/// The names of `locale` in `form`: Polish has its grammatical forms, German and English a full
+/// and a short one (any other form reads as full).
+template <std::size_t N>
+const std::array<const char16_t *, N> &namesIn(UiLocale locale, NameForm form,
+                                               const std::array<const char16_t *, N> &(*polish)(NameForm),
+                                               const std::array<const char16_t *, N> &german,
+                                               const std::array<const char16_t *, N> &germanShort,
+                                               const std::array<const char16_t *, N> &english,
+                                               const std::array<const char16_t *, N> &englishShort)
+{
+    const bool shortForm = form == NameForm::Short;
+    switch (locale) {
+    case UiLocale::Polish:
+        return polish(form);
+    case UiLocale::German:
+        return shortForm ? germanShort : german;
+    case UiLocale::English:
+        break;
+    }
+    return shortForm ? englishShort : english;
+}
+
+} // namespace
+
 QString weekdayName(int dayOfWeek, UiLocale locale, NameForm form)
 {
-    if (locale == UiLocale::Polish)
-        return polishWeekdayName(dayOfWeek, form);
-    return pick(form == NameForm::Short ? EnWeekdaysShort : EnWeekdays, dayOfWeek);
+    return pick(namesIn(locale, form, polishWeekdayTable, DeWeekdays, DeWeekdaysShort, EnWeekdays, EnWeekdaysShort),
+                dayOfWeek);
 }
 
 QString monthName(int month, UiLocale locale, NameForm form)
 {
-    if (locale == UiLocale::Polish)
-        return polishMonthName(month, form);
-    return pick(form == NameForm::Short ? EnMonthsShort : EnMonths, month);
+    return pick(namesIn(locale, form, polishMonthTable, DeMonths, DeMonthsShort, EnMonths, EnMonthsShort), month);
 }
 
 QString longDate(QDate date, UiLocale locale)
@@ -97,8 +126,14 @@ QString longDate(QDate date, UiLocale locale)
     const QString weekday = weekdayName(date.dayOfWeek(), locale, NameForm::Nominative);
     const QString day = QString::number(date.day());
     const QString year = QString::number(date.year());
-    if (locale == UiLocale::English)
+    switch (locale) {
+    case UiLocale::English:
         return QStringLiteral("%1, %2 %3, %4").arg(weekday, monthName(date.month(), locale, NameForm::Nominative), day, year);
+    case UiLocale::German:
+        return QStringLiteral("%1, %2. %3 %4").arg(weekday, day, monthName(date.month(), locale, NameForm::Nominative), year);
+    case UiLocale::Polish:
+        break;
+    }
     return QStringLiteral("%1, %2 %3 %4").arg(weekday, day, monthName(date.month(), locale, NameForm::Genitive), year);
 }
 

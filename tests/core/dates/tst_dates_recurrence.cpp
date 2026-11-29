@@ -206,11 +206,100 @@ private Q_SLOTS:
         QCOMPARE(describe(parseRecurrence(input)), expected);
     }
 
+    void parseGerman_data()
+    {
+        parseColumns();
+        addParseRows({
+            {u"täglich"_s, R(Freq::Day)},
+            {u"taeglich"_s, R(Freq::Day)},
+            {u"jeden Tag"_s, R(Freq::Day)},
+            {u"alle 3 Tage"_s, R(Freq::Day, 3)},
+            {u"werktags"_s, R(Freq::Day).workdays()},
+            {u"an Werktagen"_s, R(Freq::Day).workdays()},
+            {u"jeden Werktag"_s, R(Freq::Day).workdays()},
+            {u"Montag bis Freitag"_s, R(Freq::Day).workdays()},
+            {u"alle 2 Werktage"_s, R(Freq::Day, 2).workdays()},
+            {u"wöchentlich"_s, R(Freq::Week)},
+            {u"jede Woche"_s, R(Freq::Week)},
+            {u"alle 2 Wochen"_s, R(Freq::Week, 2)},
+            {u"alle zwei Wochen"_s, R(Freq::Week, 2)},
+            {u"jede zweite Woche"_s, R(Freq::Week, 2)},
+            {u"zweiwöchentlich"_s, R(Freq::Week, 2)},
+            {u"vierzehntägig"_s, R(Freq::Week, 2)},
+            {u"zweiwoechentlich"_s, R(Freq::Week, 2)},
+            {u"jede Woche am Montag, Freitag"_s, R(Freq::Week).on({1, 5})},
+            {u"jede Woche am Montag und Freitag"_s, R(Freq::Week).on({1, 5})},
+            {u"alle 2 Wochen am Dienstag"_s, R(Freq::Week, 2).on({2})},
+            {u"jeden Montag"_s, R(Freq::Week).on({1})},
+            {u"jeden Montag und Donnerstag"_s, R(Freq::Week).on({1, 4})},
+            {u"montags"_s, R(Freq::Week).on({1})},
+            {u"dienstags und freitags"_s, R(Freq::Week).on({2, 5})},
+            {u"am Samstag"_s, R(Freq::Week).on({6})},
+            {u"monatlich"_s, R(Freq::Month)},
+            {u"jeden Monat"_s, R(Freq::Month)},
+            {u"monatlich am 15."_s, R(Freq::Month).day(15)},
+            {u"jeden Monat am 1."_s, R(Freq::Month).day(1)},
+            {u"alle 3 Monate"_s, R(Freq::Month, 3)},
+            {u"monatlich am letzten Tag"_s, R(Freq::Month).last()},
+            {u"jeden Monat am letzten Tag des Monats"_s, R(Freq::Month).last()},
+            {u"vierteljährlich"_s, R(Freq::Month, 3)},
+            {u"quartalsweise"_s, R(Freq::Month, 3)},
+            {u"halbjährlich"_s, R(Freq::Month, 6)},
+            {u"jährlich"_s, R(Freq::Year)},
+            {u"jaehrlich"_s, R(Freq::Year)},
+            {u"jedes Quartal am 1."_s, R(Freq::Month, 3).day(1)},
+            {u"jedes Jahr"_s, R(Freq::Year)},
+            {u"alle 2 Jahre"_s, R(Freq::Year, 2)},
+            {u"täglich nach Erledigung"_s, R(Freq::Day).done()},
+            {u"🔁 jede Woche am Freitag"_s, R(Freq::Week).on({5})},
+            // Abbreviations: after "am", with their dot, or in a list.
+            {u"jede Woche am Do"_s, R(Freq::Week).on({4})},
+            {u"jede Woche Do."_s, R(Freq::Week).on({4})},
+            {u"alle 2 Wochen Mo, Do"_s, R(Freq::Week, 2).on({1, 4})},
+            {u"co tydzień w pt"_s, R(Freq::Week).on({5})},
+            {u"every week on sat"_s, R(Freq::Week).on({6})},
+        });
+    }
+    void parseGerman()
+    {
+        QFETCH(QString, input);
+        QFETCH(QString, expected);
+        QCOMPARE(describe(parseRecurrence(input)), expected);
+    }
+
+    void ordinalsAndNumbers_data()
+    {
+        // Every ordinal and number word of a rule's interval, in each language.
+        parseColumns();
+        const QList<std::pair<QString, int>> ordinals{
+                {u"co drugi tydzień"_s, 2},   {u"co druga tydzień"_s, 2},   {u"co drugie tydzień"_s, 2},
+                {u"co drugiego tydzień"_s, 2}, {u"co trzeci tydzień"_s, 3},  {u"co trzecia tydzień"_s, 3},
+                {u"co trzecie tydzień"_s, 3}, {u"co trzeciego tydzień"_s, 3}, {u"co czwarty tydzień"_s, 4},
+                {u"co czwarta tydzień"_s, 4}, {u"co czwarte tydzień"_s, 4}, {u"co czwartego tydzień"_s, 4},
+                {u"co piąty tydzień"_s, 5},   {u"co piąta tydzień"_s, 5},   {u"co piąte tydzień"_s, 5},
+                {u"co piątego tydzień"_s, 5}, {u"co szósty tydzień"_s, 6},  {u"co szósta tydzień"_s, 6},
+                {u"co szóste tydzień"_s, 6},  {u"co szóstego tydzień"_s, 6}, {u"every other week"_s, 2},
+                {u"every second week"_s, 2},  {u"every third week"_s, 3},   {u"every fourth week"_s, 4},
+                {u"every fifth week"_s, 5},   {u"every sixth week"_s, 6},   {u"jede zweite Woche"_s, 2},
+                {u"jede dritte Woche"_s, 3},  {u"jede vierte Woche"_s, 4},  {u"jede fünfte Woche"_s, 5},
+                {u"jede sechste Woche"_s, 6}, {u"alle fuenften Woche"_s, 5}, {u"co pięć tygodni"_s, 5},
+                {u"co dwa tygodnie"_s, 2},    {u"alle drei Wochen"_s, 3},   {u"every four weeks"_s, 4}};
+        for (const auto &[text, n] : ordinals)
+            QTest::newRow(qPrintable(text)) << text << describe(R(Freq::Week, n));
+    }
+    void ordinalsAndNumbers()
+    {
+        QFETCH(QString, input);
+        QFETCH(QString, expected);
+        QCOMPARE(describe(parseRecurrence(input)), expected);
+    }
+
     void parseVariants_data()
     {
         parseColumns();
         addParseRows({
             {u"co tydzien w poniedzialek, piatek"_s, R(Freq::Week).on({1, 5})},
+            {u"co kwartał 15."_s, R(Freq::Month, 3).day(15)},
             {u"CO TYDZIEŃ"_s, R(Freq::Week)},
             {u"🔁 co tydzień"_s, R(Freq::Week)},
             {u"🔁 every week"_s, R(Freq::Week)},
@@ -286,7 +375,10 @@ private Q_SLOTS:
                                  u"every day on monday"_s, u"every week on funday"_s, u"hello world"_s,
                                  u"every blah"_s, u"constructor"_s, u"toString"_s, u"when done"_s,
                                  u"every week on"_s, u"jutro"_s, u"every 99999999999999999999 days"_s,
-                                 u"every 100000 years"_s, u"weekly on funday"_s, u"xwhen done"_s})
+                                 u"every 100000 years"_s, u"weekly on funday"_s, u"xwhen done"_s,
+                                 // A bare abbreviation alone after the rule is a word of the
+                                 // sentence ("do" is Polish "to", "so" English): "do mamy".
+                                 u"co tydzień do"_s, u"every week so"_s, u"jede Woche mi"_s})
             QTest::newRow(s.toUtf8().constData()) << s;
         QTest::newRow("empty") << QString();
     }
@@ -302,34 +394,35 @@ private Q_SLOTS:
         QTest::addColumn<RecurrenceRule>("rule");
         QTest::addColumn<QString>("english");
         QTest::addColumn<QString>("polish");
-        const auto row = [](const RecurrenceRule &r, const QString &en, const QString &pl) {
-            QTest::newRow(en.toUtf8().constData()) << r << en << pl;
+        QTest::addColumn<QString>("german");
+        const auto row = [](const RecurrenceRule &r, const QString &en, const QString &pl, const QString &de) {
+            QTest::newRow(en.toUtf8().constData()) << r << en << pl << de;
         };
-        row(R(Freq::Day), u"every day"_s, u"codziennie"_s);
-        row(R(Freq::Day, 3), u"every 3 days"_s, u"co 3 dni"_s);
-        row(R(Freq::Day).workdays(), u"every weekday"_s, u"w dni robocze"_s);
-        row(R(Freq::Day, 2).workdays(), u"every 2 weekdays"_s, u"co 2 dni robocze"_s);
-        row(R(Freq::Week), u"every week"_s, u"co tydzień"_s);
-        row(R(Freq::Week, 2), u"every 2 weeks"_s, u"co 2 tygodnie"_s);
-        row(R(Freq::Week, 5), u"every 5 weeks"_s, u"co 5 tygodni"_s);
-        row(R(Freq::Week, 12), u"every 12 weeks"_s, u"co 12 tygodni"_s);
-        row(R(Freq::Week, 22), u"every 22 weeks"_s, u"co 22 tygodnie"_s);
-        row(R(Freq::Week).on({1, 5}), u"every week on Monday, Friday"_s, u"co tydzień w poniedziałek, piątek"_s);
-        row(R(Freq::Week).on({2, 4}), u"every week on Tuesday, Thursday"_s, u"co tydzień we wtorek, czwartek"_s);
+        row(R(Freq::Day), u"every day"_s, u"codziennie"_s, u"täglich"_s);
+        row(R(Freq::Day, 3), u"every 3 days"_s, u"co 3 dni"_s, u"alle 3 Tage"_s);
+        row(R(Freq::Day).workdays(), u"every weekday"_s, u"w dni robocze"_s, u"werktags"_s);
+        row(R(Freq::Day, 2).workdays(), u"every 2 weekdays"_s, u"co 2 dni robocze"_s, u"alle 2 Werktage"_s);
+        row(R(Freq::Week), u"every week"_s, u"co tydzień"_s, u"wöchentlich"_s);
+        row(R(Freq::Week, 2), u"every 2 weeks"_s, u"co 2 tygodnie"_s, u"alle 2 Wochen"_s);
+        row(R(Freq::Week, 5), u"every 5 weeks"_s, u"co 5 tygodni"_s, u"alle 5 Wochen"_s);
+        row(R(Freq::Week, 12), u"every 12 weeks"_s, u"co 12 tygodni"_s, u"alle 12 Wochen"_s);
+        row(R(Freq::Week, 22), u"every 22 weeks"_s, u"co 22 tygodnie"_s, u"alle 22 Wochen"_s);
+        row(R(Freq::Week).on({1, 5}), u"every week on Monday, Friday"_s, u"co tydzień w poniedziałek, piątek"_s, u"jede Woche am Montag, Freitag"_s);
+        row(R(Freq::Week).on({2, 4}), u"every week on Tuesday, Thursday"_s, u"co tydzień we wtorek, czwartek"_s, u"jede Woche am Dienstag, Donnerstag"_s);
         row(R(Freq::Week, 2).on({3, 6, 7}), u"every 2 weeks on Wednesday, Saturday, Sunday"_s,
-            u"co 2 tygodnie w środę, sobotę, niedzielę"_s);
-        row(R(Freq::Month), u"every month"_s, u"co miesiąc"_s);
-        row(R(Freq::Month, 2), u"every 2 months"_s, u"co 2 miesiące"_s);
-        row(R(Freq::Month, 5), u"every 5 months"_s, u"co 5 miesięcy"_s);
-        row(R(Freq::Month).day(15), u"every month on the 15th"_s, u"co miesiąc 15."_s);
-        row(R(Freq::Month).day(1), u"every month on the 1st"_s, u"co miesiąc 1."_s);
-        row(R(Freq::Month).day(22), u"every month on the 22nd"_s, u"co miesiąc 22."_s);
-        row(R(Freq::Month).last(), u"every month on the last"_s, u"co miesiąc ostatniego"_s);
-        row(R(Freq::Year), u"every year"_s, u"co rok"_s);
-        row(R(Freq::Year, 2), u"every 2 years"_s, u"co 2 lata"_s);
-        row(R(Freq::Year, 5), u"every 5 years"_s, u"co 5 lat"_s);
-        row(R(Freq::Year, 22), u"every 22 years"_s, u"co 22 lata"_s);
-        row(R(Freq::Day).done(), u"every day when done"_s, u"codziennie po wykonaniu"_s);
+            u"co 2 tygodnie w środę, sobotę, niedzielę"_s, u"alle 2 Wochen am Mittwoch, Samstag, Sonntag"_s);
+        row(R(Freq::Month), u"every month"_s, u"co miesiąc"_s, u"monatlich"_s);
+        row(R(Freq::Month, 2), u"every 2 months"_s, u"co 2 miesiące"_s, u"alle 2 Monate"_s);
+        row(R(Freq::Month, 5), u"every 5 months"_s, u"co 5 miesięcy"_s, u"alle 5 Monate"_s);
+        row(R(Freq::Month).day(15), u"every month on the 15th"_s, u"co miesiąc 15."_s, u"monatlich am 15."_s);
+        row(R(Freq::Month).day(1), u"every month on the 1st"_s, u"co miesiąc 1."_s, u"monatlich am 1."_s);
+        row(R(Freq::Month).day(22), u"every month on the 22nd"_s, u"co miesiąc 22."_s, u"monatlich am 22."_s);
+        row(R(Freq::Month).last(), u"every month on the last"_s, u"co miesiąc ostatniego"_s, u"monatlich am letzten Tag"_s);
+        row(R(Freq::Year), u"every year"_s, u"co rok"_s, u"jährlich"_s);
+        row(R(Freq::Year, 2), u"every 2 years"_s, u"co 2 lata"_s, u"alle 2 Jahre"_s);
+        row(R(Freq::Year, 5), u"every 5 years"_s, u"co 5 lat"_s, u"alle 5 Jahre"_s);
+        row(R(Freq::Year, 22), u"every 22 years"_s, u"co 22 lata"_s, u"alle 22 Jahre"_s);
+        row(R(Freq::Day).done(), u"every day when done"_s, u"codziennie po wykonaniu"_s, u"täglich nach Erledigung"_s);
     }
     void format()
     {
@@ -338,6 +431,8 @@ private Q_SLOTS:
         QFETCH(QString, polish);
         QCOMPARE(formatRecurrence(rule, UiLocale::English), english);
         QCOMPARE(formatRecurrence(rule, UiLocale::Polish), polish);
+        QFETCH(QString, german);
+        QCOMPARE(formatRecurrence(rule, UiLocale::German), german);
     }
     void formatSanitises()
     {
@@ -389,6 +484,7 @@ private Q_SLOTS:
         QFETCH(RecurrenceRule, rule);
         QCOMPARE(describe(parseRecurrence(formatRecurrence(rule, UiLocale::English))), describe(rule));
         QCOMPARE(describe(parseRecurrence(formatRecurrence(rule, UiLocale::Polish))), describe(rule));
+        QCOMPARE(describe(parseRecurrence(formatRecurrence(rule, UiLocale::German))), describe(rule));
         QVERIFY(parseRecurrence(formatRecurrence(rule)) == std::optional<RecurrenceRule>(rule));
     }
 
@@ -442,6 +538,9 @@ private Q_SLOTS:
         QCOMPARE(dates::parseWeekdayList(u"Mondays and Fridays"), QList<int>({1, 5}));
         QCOMPARE(dates::parseWeekdayList(u"pn, pt"), QList<int>({1, 5}));
         QCOMPARE(dates::parseWeekdayList(u"niedziela/sobota"), QList<int>({6, 7}));
+        QCOMPARE(dates::parseWeekdayList(u"Mo, Mi und Fr"), QList<int>({1, 3, 5}));
+        QCOMPARE(dates::parseWeekdayList(u"montags und donnerstags"), QList<int>({1, 4}));
+        QCOMPARE(dates::parseWeekdayList(u"am Dienstag oder Samstag"), QList<int>({2, 6}));
         QCOMPARE(dates::parseWeekdayList(u"monday, "), QList<int>());
         QCOMPARE(dates::parseWeekdayList(u""), QList<int>());
         QCOMPARE(dates::parseWeekdayList(u"monday, funday"), QList<int>());

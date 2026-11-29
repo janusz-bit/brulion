@@ -16,6 +16,7 @@ struct Language {
 constexpr Language Languages[] = {
         {UiLocale::English, u"en", u"English", u"en_US", false},
         {UiLocale::Polish, u"pl", u"Polski", u"pl_PL", true},
+        {UiLocale::German, u"de", u"Deutsch", u"de_DE", true},
 };
 
 const Language &languageOf(UiLocale locale)

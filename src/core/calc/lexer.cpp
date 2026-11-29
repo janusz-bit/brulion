@@ -557,7 +557,8 @@ bool isOperatorWord(QStringView word)
 
 bool isOfWord(QStringView word)
 {
-    return word.compare(u"of", Qt::CaseInsensitive) == 0 || word == u"z" || word.compare(u"od", Qt::CaseInsensitive) == 0;
+    return word.compare(u"of", Qt::CaseInsensitive) == 0 || word == u"z" || word.compare(u"od", Qt::CaseInsensitive) == 0
+           || word.compare(u"von", Qt::CaseInsensitive) == 0;
 }
 
 } // namespace brulion::calc
