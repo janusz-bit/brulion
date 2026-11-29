@@ -12,6 +12,7 @@
 #include "calc/calc.h"
 #include "chart/chart.h"
 #include "dataview/expression.h"
+#include "dates/languages.h"
 #include "dates/natural.h"
 #include "dates/recurrence.h"
 #include "diagram/diagram.h"
@@ -61,7 +62,7 @@ QHash<QString, QString> filesByPath(const QDateTime &now, const QString &languag
 
 /// What the sample notes of one language are called and say.
 struct Sample {
-    QString folder, project, books, recipes, picture, meetingTemplate;
+    QString folder, project, books, recipes, picture, meetingTemplate, deck, canvas, projectTag;
     QString title, alias, guideTag, toReadTag, blockId, formula, pie, toCreate, toggleCommand;
     QString docsNotebook, switchButton, switchPlace, meetingDate;
     QStringList headings;
@@ -69,9 +70,23 @@ struct Sample {
 
 Sample sample(const QString &language)
 {
+    if (language == u"de")
+        return {u"Beispiel-Notizbuch"_s, u"Projekte/Wohnungsrenovierung.md"_s, u"Bücher 2026.md"_s, u"Rezepte.md"_s,
+                u"assets/grundriss.svg"_s, u"templates/Besprechung.md"_s, u"Lernen/Spanisch.md"_s,
+                u"Projekte/Renovierungsplan.canvas"_s, u"projekt/wohnung"_s, u"Willkommen bei Brulion"_s,
+                u"Einführung"_s, u"einführung"_s, u"zu lesen"_s, u"budget1"_s, u"=[Preis]*[Menge]"_s,
+                u"Omas Apfelkuchen"_s, u"Geschenkideen"_s, u"Notizmodus umschalten"_s,
+                u"„Brulion-Dokumentation“"_s, u"„Notizbuch wechseln“"_s,
+                u"der erste Buchstabe des Notizbuchnamens oben in der Symbolleiste links"_s,
+                u"Datum: 2026-10-14 10:00"_s,
+                {u"Dokumente und Gliederungen"_s, u"Outliner"_s, u"Links und Verweise"_s, u"Tags"_s, u"Aufgaben"_s,
+                 u"Erinnerungen und Alarme"_s, u"Karteikarten"_s, u"Rechnungen"_s, u"Tabellen mit Formeln"_s,
+                 u"Abfragen"_s, u"Einbettungen"_s, u"Callouts"_s, u"Vorlagen"_s, u"Kalender und Journal"_s,
+                 u"Synchronisierung"_s, u"Import und Export"_s, u"Dokumentation"_s, u"Tastenkürzel"_s}};
     if (language == u"pl")
         return {u"Przykładowy brulion"_s, u"Projekty/Remont mieszkania.md"_s, u"Książki 2026.md"_s, u"Przepisy.md"_s,
-                u"assets/plan-mieszkania.svg"_s, u"templates/Spotkanie.md"_s, u"Witaj w Brulionie"_s,
+                u"assets/plan-mieszkania.svg"_s, u"templates/Spotkanie.md"_s, u"Nauka/Hiszpański.md"_s,
+                u"Projekty/Plan remontu.canvas"_s, u"projekt/dom"_s, u"Witaj w Brulionie"_s,
                 u"Przewodnik"_s, u"przewodnik"_s, u"do przeczytania"_s, u"budzet1"_s, u"=[Cena]*[Ilość]"_s,
                 u"Szarlotka babci"_s, u"Pomysły na prezenty"_s, u"Przełącz tryb notatki"_s,
                 u"„Dokumentacja Brulionu”"_s, u"„Przełącz notatnik”"_s,
@@ -81,7 +96,8 @@ Sample sample(const QString &language)
                  u"Osadzenia"_s, u"Ramki (callouty)"_s, u"Szablony"_s, u"Kalendarz i dziennik"_s,
                  u"Synchronizacja"_s, u"Import i eksport"_s, u"Dokumentacja"_s, u"Skróty klawiszowe"_s}};
     return {u"Sample notebook"_s, u"Projects/Home renovation.md"_s, u"Books 2026.md"_s, u"Recipes.md"_s,
-            u"assets/floor-plan.svg"_s, u"templates/Meeting.md"_s, u"Welcome to Brulion"_s,
+            u"assets/floor-plan.svg"_s, u"templates/Meeting.md"_s, u"Learning/Spanish.md"_s,
+            u"Projects/Home renovation plan.canvas"_s, u"project/home"_s, u"Welcome to Brulion"_s,
             u"Guide"_s, u"guide"_s, u"to read"_s, u"budget1"_s, u"=[Price]*[Qty]"_s,
             u"Grandma's apple pie"_s, u"Gift ideas"_s, u"Toggle note mode"_s,
             u"“Brulion Documentation”"_s, u"“Switch notebook”"_s,
@@ -98,6 +114,7 @@ void addLanguages()
     QTest::addColumn<QString>("language");
     QTest::newRow("en") << u"en"_s;
     QTest::newRow("pl") << u"pl"_s;
+    QTest::newRow("de") << u"de"_s;
 }
 
 int countBlocks(const ParsedNote &note, BlockKind kind, const QString &lang = {})
@@ -135,7 +152,7 @@ private Q_SLOTS:
         QVERIFY(files.contains(names.meetingTemplate));
         QVERIFY(files.contains(names.picture));
         // A deck of flashcards (docs/SYNTAX.md §15), with cards reviewed and new.
-        const QString deck = language == u"pl" ? u"Nauka/Hiszpański.md"_s : u"Learning/Spanish.md"_s;
+        const QString deck = names.deck;
         QVERIFY(files.contains(deck));
         QVERIFY(files.value(deck).contains(u"el perro::"_s));
         QVERIFY(files.value(deck).contains(u"<!--SR:!2026-10-14,4,250-->"_s));
@@ -156,7 +173,7 @@ private Q_SLOTS:
         const Sample names = sample(language);
         const auto files = filesByPath(kNow, language);
         const QString path =
-                language == u"pl" ? u"Projekty/Plan remontu.canvas"_s : u"Projects/Home renovation plan.canvas"_s;
+                sample(language).canvas;
         QVERIFY(files.contains(path));
         const canvas::ReadResult read = canvas::readCanvas(files.value(path));
         QVERIFY(read.canvas);
@@ -179,14 +196,21 @@ private Q_SLOTS:
 
     void languages()
     {
-        // English unless Polish: any other language gets the English notes.
-        QCOMPARE(shell::sampleNotebookFolder(u"de"), u"Sample notebook"_s);
+        // A language Brulion has no notes in gets the English ones; a code reads as its language
+        // ("de-AT" is German).
+        QCOMPARE(shell::sampleNotebookFolder(u"fr"), u"Sample notebook"_s);
+        QCOMPARE(shell::sampleNotebookFolder(u"de-AT"), u"Beispiel-Notizbuch"_s);
         QCOMPARE(shell::demoWelcomePage(QString()), u"Welcome to Brulion.md"_s);
         QCOMPARE(shell::docsWelcomePage(u"en"), u"Contents.md"_s);
         QCOMPARE(shell::docsWelcomePage(u"pl"), u"Spis treści.md"_s);
+        QCOMPARE(shell::docsWelcomePage(u"de"), u"Inhalt.md"_s);
         const auto english = filesByPath(kNow, u"en"_s);
         const auto polish = filesByPath(kNow, u"pl"_s);
+        const auto german = filesByPath(kNow, u"de"_s);
         QCOMPARE(filesByPath(kNow, u"fr"_s), english);
+        QCOMPARE(shell::docsVaultFiles(u"fr").size(), shell::docsVaultFiles(u"en").size());
+        QVERIFY(!german.value(u"journals/2026-10-14.md"_s).contains(u"renovation"_s));
+        QVERIFY(german.value(u"journals/2026-10-14.md"_s).contains(u"Wohnungsrenovierung"_s));
         // The two samples are written in their own language (only the journal's template file
         // and the daily notes share their paths).
         QVERIFY(!english.value(u"journals/2026-10-14.md"_s).contains(u"Remont"_s));
@@ -209,6 +233,9 @@ private Q_SLOTS:
         QTest::newRow("pl jutro") << u"pl"_s << u"jutro o 9"_s << u"2026-10-15 09:00"_s;
         QTest::newRow("pl piątek") << u"pl"_s << u"w piątek 18:00"_s << u"2026-10-16 18:00"_s;
         QTest::newRow("pl godziny") << u"pl"_s << u"za 2 godziny"_s << u"2026-10-14 12:00"_s;
+        QTest::newRow("de morgen") << u"de"_s << u"morgen um 9"_s << u"2026-10-15 09:00"_s;
+        QTest::newRow("de Freitag") << u"de"_s << u"Freitag um 18 Uhr"_s << u"2026-10-16 18:00"_s;
+        QTest::newRow("de Stunden") << u"de"_s << u"in 2 Stunden"_s << u"2026-10-14 12:00"_s;
     }
 
     void dateExamples()
@@ -218,7 +245,7 @@ private Q_SLOTS:
         QFETCH(QString, expected);
         const QString welcome = filesByPath(kNow, language).value(shell::demoWelcomePage(language));
         QVERIFY2(welcome.contains(phrase), qPrintable(phrase));
-        const auto locale = language == u"pl" ? dates::UiLocale::Polish : dates::UiLocale::English;
+        const auto locale = dates::uiLocaleOr(language);
         const auto parsed = dates::parseNaturalDate(phrase, kNow, Qt::Monday, locale);
         QVERIFY2(parsed.has_value(), qPrintable(phrase));
         QCOMPARE(parsed->spec.toString(), expected);
@@ -238,7 +265,7 @@ private Q_SLOTS:
         QCOMPARE(note.title, names.title);
         QVERIFY(note.aliases.contains(names.alias));
         QVERIFY(note.tags.contains(names.guideTag));
-        QVERIFY(note.tags.contains(language == u"pl" ? u"projekt/dom"_s : u"project/home"_s));
+        QVERIFY(note.tags.contains(sample(language).projectTag));
         QVERIFY(note.tags.contains(names.toReadTag));
 
         // Tasks in every state, with dates, priority and recurrence.
@@ -304,7 +331,7 @@ private Q_SLOTS:
 
         const ParsedNote remont = markdown::parseNote(names.project, files.value(names.project));
         QVERIFY(remont.blockIds.contains(names.blockId));
-        QVERIFY(remont.tags.contains(language == u"pl" ? u"projekt/dom"_s : u"project/home"_s));
+        QVERIFY(remont.tags.contains(sample(language).projectTag));
         QCOMPARE(countBlocks(remont, BlockKind::Table), 1);
         QCOMPARE(countBlocks(remont, BlockKind::Code, u"calc"_s), 1);
         QVERIFY(countBlocks(remont, BlockKind::Code, u"query"_s) == 1);
@@ -534,6 +561,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("toCreate");
         QTest::newRow("en") << u"en"_s << u"Brulion Documentation"_s << u"Note to create"_s;
         QTest::newRow("pl") << u"pl"_s << u"Dokumentacja Brulionu"_s << u"Notatka do utworzenia"_s;
+        QTest::newRow("de") << u"de"_s << u"Brulion-Dokumentation"_s << u"Noch zu erstellende Notiz"_s;
     }
 
     void documentationNotebook()
@@ -562,8 +590,12 @@ private Q_SLOTS:
         QStringList paths;
         for (const DemoFile &f : docs)
             paths.append(f.path);
-        for (const DemoFile &f : shell::docsVaultFiles(language == u"pl" ? u"en" : u"pl"))
-            QVERIFY2(paths.contains(f.path) || !vault.exists(f.path), qPrintable(f.path));
+        for (const QString &other : {u"en"_s, u"pl"_s, u"de"_s}) {
+            if (other == language)
+                continue;
+            for (const DemoFile &f : shell::docsVaultFiles(other))
+                QVERIFY2(paths.contains(f.path) || !vault.exists(f.path), qPrintable(f.path));
+        }
 
         VaultIndex index(vault.config());
         for (const FileStat &f : vault.files())
@@ -671,6 +703,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("tag");
         QTest::newRow("en") << u"en"_s << u"Changelog.md"_s << u"documentation"_s;
         QTest::newRow("pl") << u"pl"_s << u"Lista zmian.md"_s << u"dokumentacja"_s;
+        QTest::newRow("de") << u"de"_s << u"Änderungsprotokoll.md"_s << u"dokumentation"_s;
     }
 
     void listOfChangesHasNoLiveSyntax()

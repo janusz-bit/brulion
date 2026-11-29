@@ -1,9 +1,9 @@
 // The documentation of extensions keeps its word: every ```luau example of docs/EXTENSIONS.md,
-// docs/SYNTAX.md and the documentation notebook's pages (src/app/shell/guide, both languages) runs
+// docs/SYNTAX.md and the documentation notebook's pages (src/app/shell/guide, every language) runs
 // on a real notebook — a vault, its index and the NotebookHost, the user and the model played by
 // the test: it loads, its commands run (a chat partner's in a turn of a conversation), its views
 // draw and their actions work, its hooks fire —
-// and the references name every function of `b` and every hook event, in both languages.
+// and the references name every function of `b` and every hook event, in every language.
 //
 // An example is code as an extension page has it (statements that register commands, views and
 // hooks) or as the Luau console takes it (an expression, statements with a question): both run.
@@ -116,14 +116,17 @@ QList<Example> examplesIn(const QString &relativePath)
     return out;
 }
 
+/// The languages the documentation notebook is written in (src/app/shell/guide/<language>/).
+const QStringList kGuideLanguages{u"en"_s, u"pl"_s, u"de"_s};
+
 /// The documentation's files with Luau in them: the developer documents and the documentation
-/// notebook's pages of `language` ("" = both).
+/// notebook's pages of `language` ("" = every language).
 QStringList documents(const QString &language = QString())
 {
     QStringList out;
     if (language.isEmpty())
         out << u"docs/EXTENSIONS.md"_s << u"docs/SYNTAX.md"_s;
-    for (const QString &lang : {u"en"_s, u"pl"_s}) {
+    for (const QString &lang : kGuideLanguages) {
         if (!language.isEmpty() && lang != language)
             continue;
         const QString folder = u"src/app/shell/guide/"_s + lang;
@@ -472,16 +475,26 @@ private Q_SLOTS:
         }
     }
 
-    void bothLanguagesHaveTheSameExamples()
+    void everyLanguageHasTheSameExamples_data()
     {
-        // The documentation notebook is written twice (docs: "change both languages together").
-        int english = 0, polish = 0;
+        QTest::addColumn<QString>("language");
+        for (const QString &language : kGuideLanguages) {
+            if (language != u"en")
+                QTest::newRow(qPrintable(language)) << language;
+        }
+    }
+    void everyLanguageHasTheSameExamples()
+    {
+        // The documentation notebook is written in each language (docs: "change the languages
+        // together").
+        QFETCH(QString, language);
+        int english = 0, other = 0;
         for (const QString &file : documents(u"en"_s))
             english += int(examplesIn(file).size());
-        for (const QString &file : documents(u"pl"_s))
-            polish += int(examplesIn(file).size());
+        for (const QString &file : documents(language))
+            other += int(examplesIn(file).size());
         QVERIFY(english >= 10);
-        QCOMPARE(polish, english);
+        QCOMPARE(other, english);
     }
 
     void everyExampleRuns_data()
@@ -499,8 +512,12 @@ private Q_SLOTS:
         QFETCH(QString, file);
         QFETCH(QString, code);
         const QString name = file.section(u'/', -1);
-        // The Polish pages' examples write Polish notes, as in a notebook of that language.
-        const QString language = file.contains(u"/guide/pl/"_s) ? u"pl"_s : u"en"_s;
+        // A language's pages write notes in that language, as in a notebook of that language.
+        QString language = u"en"_s;
+        for (const QString &lang : kGuideLanguages) {
+            if (file.contains(u"/guide/"_s + lang + u'/'))
+                language = lang;
+        }
         // As an extension page's code: it loads, and what it registered works.
         Result loaded = open(code, name, language);
         if (loaded.ok()) {
@@ -548,6 +565,7 @@ private Q_SLOTS:
         QTest::newRow("developer") << u"docs/EXTENSIONS.md"_s;
         QTest::newRow("en") << u"src/app/shell/guide/en/Extension API.md"_s;
         QTest::newRow("pl") << u"src/app/shell/guide/pl/API rozszerzeń.md"_s;
+        QTest::newRow("de") << u"src/app/shell/guide/de/Erweiterungs-API.md"_s;
     }
     void referencesNameEverything()
     {

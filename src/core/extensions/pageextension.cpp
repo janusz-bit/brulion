@@ -1,5 +1,6 @@
 #include "extensions/pageextension.h"
 
+#include "dates/languages.h"
 #include "extensions/notebookhost.h"
 #include "markdown/frontmatter.h"
 #include "sync/diff.h"
@@ -317,35 +318,70 @@ PageExtension readPageExtension(const VaultPath &path, const ParsedNote &note, Q
     return out;
 }
 
-QString extensionPageText(const QString &language, const QString &description, const QStringList &permissions,
-                          const QString &code)
+namespace {
+
+/// The words an extension page is written with: Polish keys and permission names in Polish, English
+/// in every other language (no other language's keys are read).
+struct PageKeys {
+    QString tag, description, overrides, permissions;
+    bool polishPermissions = false;
+};
+
+const PageKeys &pageKeys(const QString &language)
 {
-    const bool en = language != u"pl"; // (English for every language but Polish)
-    QVariantMap properties{{u"tags"_s, QStringList{en ? u"extension"_s : u"rozszerzenie"_s}}};
-    const QString descriptionKey = en ? u"description"_s : u"opis"_s;
-    const QString permissionsKey = en ? u"permissions"_s : u"uprawnienia"_s;
-    if (!description.trimmed().isEmpty())
-        properties.insert(descriptionKey, description.simplified());
+    static const PageKeys polish{u"rozszerzenie"_s, u"opis"_s, u"zastępuje"_s, u"uprawnienia"_s, true};
+    static const PageKeys english{u"extension"_s, u"description"_s, u"overrides"_s, u"permissions"_s, false};
+    return dates::uiLocaleOr(language) == dates::UiLocale::Polish ? polish : english;
+}
+
+/// A permission as `keys` write it: "zapis" and "aplikacja" in Polish.
+QString permissionWord(const QString &permission, const PageKeys &keys)
+{
+    if (!keys.polishPermissions)
+        return permission;
+    return permission == u"write" ? u"zapis"_s : permission == u"app" ? u"aplikacja"_s : permission;
+}
+
+QStringList permissionWords(const QStringList &permissions, const PageKeys &keys)
+{
     QStringList words;
-    for (const QString &p : permissionsFrom(permissions))
-        words << (p == u"write" && !en ? u"zapis"_s : p);
-    if (!words.isEmpty())
-        properties.insert(permissionsKey, words);
-    QStringList lines{markdown::stringifyFrontmatter(properties, {u"tags"_s, descriptionKey, permissionsKey}).chopped(1)};
-    QString body = code;
-    body.replace(u"\r\n"_s, u"\n"_s);
-    while (body.endsWith(u'\n'))
-        body.chop(1);
-    // A fence longer than every run of backticks starting a line of the code: the code stays whole.
+    for (const QString &p : permissions)
+        words << permissionWord(p, keys);
+    return words;
+}
+
+/// A fence longer than every run of backticks starting a line of `code`: the code stays whole.
+QString fenceFor(const QString &code)
+{
     qsizetype longest = 0;
-    for (const QStringView line : QStringView(body).split(u'\n')) {
+    for (const QStringView line : QStringView(code).split(u'\n')) {
         const QStringView t = line.trimmed();
         qsizetype n = 0;
         while (n < t.size() && t.at(n) == u'`')
             ++n;
         longest = std::max(longest, n);
     }
-    const QString fence(std::max<qsizetype>(3, longest + 1), u'`');
+    return QString(std::max<qsizetype>(3, longest + 1), u'`');
+}
+
+} // namespace
+
+QString extensionPageText(const QString &language, const QString &description, const QStringList &permissions,
+                          const QString &code)
+{
+    const PageKeys &keys = pageKeys(language);
+    QVariantMap properties{{u"tags"_s, QStringList{keys.tag}}};
+    if (!description.trimmed().isEmpty())
+        properties.insert(keys.description, description.simplified());
+    if (const QStringList words = permissionWords(permissionsFrom(permissions), keys); !words.isEmpty())
+        properties.insert(keys.permissions, words);
+    QStringList lines{
+            markdown::stringifyFrontmatter(properties, {u"tags"_s, keys.description, keys.permissions}).chopped(1)};
+    QString body = code;
+    body.replace(u"\r\n"_s, u"\n"_s);
+    while (body.endsWith(u'\n'))
+        body.chop(1);
+    const QString fence = fenceFor(body);
     lines << fence + u"luau"_s << body << fence;
     return lines.join(u'\n') + u'\n';
 }
@@ -367,6 +403,49 @@ int errorLine(const QString &title, const QString &error)
 
 QString newExtensionPage(const QString &language)
 {
+    if (dates::uiLocaleOr(language) == dates::UiLocale::German) {
+        // German text, English keys and tag (no German ones are read).
+        return uR"md(---
+tags: [extension]
+description: Meine erste Erweiterung — ein Befehl, eine Ansicht und ein Hook.
+---
+Diese Seite ist eine **Erweiterung**: Der Code in ihren `luau`-Blöcken läuft in Brulion. Ändere ihn
+und speichere — Brulion lädt ihn sofort neu; ein Fehler nennt die Zeile dieser Seite. Alles, was der
+Code aufrufen kann, steht auf der Seite „Erweiterungs-API“ der Brulion-Dokumentation (in der
+Palette: „Brulion-Dokumentation“), fertige Stücke zum Kopieren unter „Rezepte für Erweiterungen“.
+
+Ein Befehl in der Palette (Ctrl+K): „Hallo“.
+
+```luau
+b.command("hallo", function(ctx)
+    return "Hallo! Heute ist " .. b.today()
+end, { label = "Hallo" })
+```
+
+Eine Ansicht: die Seiten mit dem Tag #projekt (in der Palette: „Projekte“).
+
+```luau
+b.view("projekte", function(params)
+    local links = {}
+    for _, name in b.pages({ tag = "projekt" }) do
+        table.insert(links, b.ui.link(name))
+    end
+    if #links == 0 then
+        return b.ui.empty("Keine Projekte", "Gib einer Seite den Tag #projekt.")
+    end
+    return b.ui.column({ b.ui.heading("Projekte"), b.ui.column(links) })
+end, nil, { label = "Projekte" })
+```
+
+Ein Hook: jede hier gespeicherte Seite, in der Luau-Konsole (in der Palette: „Luau-Konsole“).
+
+```luau
+b.on("save", function(event)
+    print("Gespeichert: " .. event.page)
+end)
+```
+)md"_s;
+    }
     if (language != u"pl") {
         return uR"md(---
 tags: [extension]
@@ -451,34 +530,56 @@ end)
 )md"_s;
 }
 
-QString builtinSourcePage(const Extension &builtin, const QString &language)
+namespace {
+
+/// What a built-in's source page says of itself, in the UI language (English for any other).
+struct SourcePageWords {
+    QStringView description, intro, start;
+};
+
+const SourcePageWords &sourcePageWords(const QString &language)
 {
-    const bool en = language != u"pl";
-    const QString &source = builtin.source;
-    QStringList perms;
-    for (const QString &p : builtin.permissions)
-        perms << (en ? p : p == u"write" ? u"zapis"_s : p == u"app" ? u"aplikacja"_s : p);
-    QString out = u"---\n"_s;
-    out += en ? u"tags: [extension]\n"_s : u"tags: [rozszerzenie]\n"_s;
-    out += (en ? u"overrides: "_s : u"zastępuje: "_s) + builtin.id + u'\n';
-    if (!perms.isEmpty())
-        out += (en ? u"permissions: ["_s : u"uprawnienia: ["_s) + perms.join(u", "_s) + u"]\n"_s;
-    out += en ? u"description: The source of a built-in extension, run from this page.\n"_s
-              : u"opis: Kod wbudowanego rozszerzenia, uruchamiany z tej strony.\n"_s;
-    out += u"---\n"_s;
-    out += en ? u"This page is the **source of a built-in extension**. While it exists and is approved on this device, "
-                "the extension runs from this code instead of the built-in one: change it and save, and the change "
-                "works at once. Delete the page to go back to the built-in version (Settings → Extensions).\n"_s
-              : u"Ta strona to **kod wbudowanego rozszerzenia**. Dopóki istnieje i jest zatwierdzona na tym urządzeniu, "
-                "rozszerzenie działa z tego kodu zamiast z wbudowanego: zmień go i zapisz, a zmiana zadziała od razu. "
-                "Usuń stronę, żeby wrócić do wersji wbudowanej (Ustawienia → Rozszerzenia).\n"_s;
-    // Sections: "-- Parsing ------------" lines (a title, then dashes to the margin).
+    static constexpr SourcePageWords polish{
+            u"Kod wbudowanego rozszerzenia, uruchamiany z tej strony.",
+            u"Ta strona to **kod wbudowanego rozszerzenia**. Dopóki istnieje i jest zatwierdzona na tym urządzeniu, "
+            "rozszerzenie działa z tego kodu zamiast z wbudowanego: zmień go i zapisz, a zmiana zadziała od razu. "
+            "Usuń stronę, żeby wrócić do wersji wbudowanej (Ustawienia → Rozszerzenia).",
+            u"Początek"};
+    static constexpr SourcePageWords german{
+            u"Der Code einer eingebauten Erweiterung, von dieser Seite ausgeführt.",
+            u"Diese Seite ist der **Code einer eingebauten Erweiterung**. Solange es sie gibt und sie auf diesem Gerät "
+            "freigegeben ist, läuft die Erweiterung mit diesem Code statt mit dem eingebauten: Ändere ihn und "
+            "speichere, und die Änderung wirkt sofort. Lösche die Seite, um zur eingebauten Version zurückzukehren "
+            "(Einstellungen → Erweiterungen).",
+            u"Anfang"};
+    static constexpr SourcePageWords english{
+            u"The source of a built-in extension, run from this page.",
+            u"This page is the **source of a built-in extension**. While it exists and is approved on this device, "
+            "the extension runs from this code instead of the built-in one: change it and save, and the change "
+            "works at once. Delete the page to go back to the built-in version (Settings → Extensions).",
+            u"Start"};
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
+        return polish;
+    case dates::UiLocale::German:
+        return german;
+    case dates::UiLocale::English:
+        break;
+    }
+    return english;
+}
+
+/// `source` cut at its section lines ("-- Parsing ------------": a title, then dashes to the
+/// margin), each part a ```luau block under its title; the part before the first under `first`.
+QString sourceSections(const QString &source, const QString &first)
+{
     static const QRegularExpression section(u"^-- ([^-].*?) -{8,}\\s*$"_s);
     const QString fence = source.contains(u"```"_s) ? u"~~~~"_s : u"```"_s;
     QStringList lines = linesOf(source);
     while (!lines.isEmpty() && lines.last().isEmpty())
         lines.removeLast();
-    QString title = en ? u"Start"_s : u"Początek"_s;
+    QString out;
+    QString title = first;
     QStringList chunk;
     const auto flush = [&] {
         while (!chunk.isEmpty() && chunk.last().trimmed().isEmpty())
@@ -492,14 +593,30 @@ QString builtinSourcePage(const Extension &builtin, const QString &language)
         if (const QRegularExpressionMatch m = section.match(line); m.hasMatch()) {
             flush();
             title = m.captured(1).trimmed();
-            continue;
+        } else if (!chunk.isEmpty() || !line.trimmed().isEmpty()) {
+            chunk << line;
         }
-        if (chunk.isEmpty() && line.trimmed().isEmpty())
-            continue;
-        chunk << line;
     }
     flush();
     return out;
+}
+
+} // namespace
+
+QString builtinSourcePage(const Extension &builtin, const QString &language)
+{
+    const PageKeys &keys = pageKeys(language);
+    const SourcePageWords &words = sourcePageWords(language);
+    const QStringList perms = permissionWords(builtin.permissions, keys);
+    QString out = u"---\n"_s;
+    out += u"tags: ["_s + keys.tag + u"]\n"_s;
+    out += keys.overrides + u": "_s + builtin.id + u'\n';
+    if (!perms.isEmpty())
+        out += keys.permissions + u": ["_s + perms.join(u", "_s) + u"]\n"_s;
+    out += keys.description + u": "_s + words.description + u'\n';
+    out += u"---\n"_s;
+    out += words.intro + u'\n';
+    return out + sourceSections(builtin.source, words.start.toString());
 }
 
 QList<CodeDiffLine> codeDiff(const QString &approved, const QString &code, int context)

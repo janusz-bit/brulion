@@ -43,7 +43,7 @@ Brulion potrafi spisać, co zostało powiedziane — po polsku, angielsku i w wi
    - **Base** (78 MB) — szybki na każdym urządzeniu, ale po polsku niedokładny;
    - **Large Turbo** (547 MB) — najdokładniejszy, także z nazwami i liczbami; wolniejszy, w telefonie minuta mowy zajmuje chwilę.
 2. Stuknij **Pobierz** (najlepiej przez Wi-Fi; możesz wyjść ze strony, a przerwane pobieranie wznowi się od miejsca, w którym stanęło).
-3. Wybierz **język**: *Automatycznie* rozpoznaje go z pierwszych 30 sekund; *Polski* albo *Angielski* lepiej sprawdza się przy krótkich notatkach.
+3. Wybierz **język**: *Automatycznie* rozpoznaje go z pierwszych 30 sekund; *Polski*, *Angielski* albo *Niemiecki* lepiej sprawdza się przy krótkich notatkach.
 
 Gdy **Spisuj notatki głosowe** jest włączone (domyślnie), nagrana notatka głosowa spisuje się sama. Każde nagranie w notatce — także takie, które masz skądinąd — spiszesz z jego menu: **Więcej → Spisz tekst**. W trakcie odtwarzacz pokazuje postęp i **Zatrzymaj**; gdy skończy, tekst pojawia się **tuż pod nagraniem**, jako zwykłe bloki, które możesz poprawić, przenieść albo usunąć. Kilka nagrań spisuje się po kolei.
 

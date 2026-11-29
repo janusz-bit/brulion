@@ -291,6 +291,8 @@ private Q_SLOTS:
         QTest::addColumn<QString>("view");
         QTest::newRow("pl") << u"pl"_s << u"powitanie"_s << u"projekty"_s;
         QTest::newRow("en") << u"en"_s << u"hello"_s << u"projects"_s;
+        QTest::newRow("de") << u"de"_s << u"hallo"_s << u"projekte"_s;
+        QTest::newRow("another language: English") << u"fr"_s << u"hello"_s << u"projects"_s;
     }
     void newExtensionPageRuns()
     {
@@ -438,6 +440,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("line");
         QTest::newRow("pl") << u"pl"_s << u"uprawnienia: [ai, aplikacja, zapis]\n"_s;
         QTest::newRow("en") << u"en"_s << u"permissions: [ai, app, write]\n"_s;
+        QTest::newRow("de: English keys") << u"de"_s << u"permissions: [ai, app, write]\n"_s;
     }
     void assistantsSourceKeepsItsPermissions()
     {
@@ -461,6 +464,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("language");
         QTest::newRow("pl") << u"pl"_s;
         QTest::newRow("en") << u"en"_s;
+        QTest::newRow("de") << u"de"_s;
     }
     void builtinSourceAsAPage()
     {
@@ -470,6 +474,13 @@ private Q_SLOTS:
         const Extension gym = builtinExtension(u"silownia"_s);
         QVERIFY(!gym.source.isEmpty());
         const QString content = builtinSourcePage(gym, language);
+        // Its words in the page's language, the keys English but in Polish.
+        const QHash<QString, QStringList> words{
+                {u"pl"_s, {u"zastępuje: silownia\n"_s, u"**kod wbudowanego rozszerzenia**"_s, u"\n## Początek\n"_s}},
+                {u"en"_s, {u"overrides: silownia\n"_s, u"**source of a built-in extension**"_s, u"\n## Start\n"_s}},
+                {u"de"_s, {u"overrides: silownia\n"_s, u"**Code einer eingebauten Erweiterung**"_s, u"\n## Anfang\n"_s}}};
+        for (const QString &word : words.value(language))
+            QVERIFY2(content.contains(word), qPrintable(word));
         QVERIFY(content.contains(u"\n## Parsing\n"_s));
         QVERIFY(content.contains(u"\n## Views\n"_s));
         const QString title = language == u"en" ? u"Gym"_s : u"Siłownia"_s;

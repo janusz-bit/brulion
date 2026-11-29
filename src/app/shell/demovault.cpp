@@ -1,5 +1,6 @@
 #include "demovault.h"
 
+#include "dates/languages.h"
 #include "markdown/journal.h"
 #include "text/text.h"
 #include "vault/vault.h"
@@ -49,9 +50,9 @@ QString fill(QStringView text, const QHash<QString, QString> &vars)
     return out;
 }
 
-/// The documentation pages in `language` ("en" | "pl": src/app/shell/guide/<language>/*.md,
+/// The documentation pages in `language` (a dates::uiLocales() code: src/app/shell/guide/<language>/*.md,
 /// embedded as :/guide/<language>/...), written in Brulion's own Markdown: the notes of the
-/// notebook "Brulion Documentation" (in Polish "Dokumentacja Brulionu"). Paths are relative to the
+/// notebook "Brulion Documentation" (notebook::docsNotebookFolder()). Paths are relative to the
 /// language's folder.
 QList<DemoFile> guideFiles(const QString &language)
 {
@@ -942,6 +943,447 @@ const auto kCanvas = uR"json({
 )json"_s;
 } // namespace en
 
+// ---- Content: German ---------------------------------------------------------------------------
+
+namespace de {
+
+const auto kWelcome = uR"md(---
+tags: [einführung]
+aliases: [Einführung, Start]
+brulion: document
+---
+# Willkommen bei Brulion
+
+Brulion ist ein Notizbuch aus einfachen Markdown-Dateien. Es funktioniert offline — auf deinem Computer, auf deinem Handy und im Browser. Das hier ist das **Beispiel-Notizbuch**: Alles hier gehört dir — zum Bearbeiten, Anklicken und Kaputtmachen.
+
+> [!tip] Wo fange ich an?
+> Öffne [[{today}|das heutige Journal]] (Ctrl+J) und schreib deinen ersten Gedanken auf. Jeder Listenpunkt (eine Zeile, die mit einem Bindestrich beginnt) ist ein eigener Block.
+
+## Dokumente und Gliederungen
+Jede Notiz hat einen von zwei Modi. Du wechselst ihn mit dem Symbol neben dem Seitentitel, im Seitenmenü oder mit dem Befehl „Notizmodus umschalten“ (Ctrl+K).
+
+- Ein **Dokument**, wie in Obsidian — so wie diese Seite. Absätze, Überschriften und Listen liest du wie gewöhnlichen Text; klick auf einen Absatz, um ihn zu ändern.
+- Eine **Gliederung**, wie in Logseq — so wie das Journal und [[Wohnungsrenovierung]]. Jeder Punkt ist ein Block mit einem Aufzählungspunkt, den du einrücken, einklappen und heranzoomen kannst.
+
+Der Modus steht in der Notiz selbst (die Eigenschaft `brulion: document` oder `brulion: outline`), deshalb sieht die Notiz auf jedem Gerät gleich aus. Eine neue Seite kann in beiden Modi beginnen, und unter Einstellungen → Notizbuch legst du die Standardmodi fest.
+
+## Outliner
+- Jeder Listenpunkt ist ein **Block**. Klick darauf, um ihn zu bearbeiten.
+  - Tab rückt einen Block samt seinen Unterblöcken ein, Shift+Tab rückt ihn aus.
+  - Alt+↑ und Alt+↓ verschieben einen Block nach oben und nach unten.
+    - Klick in einer Gliederung auf den Aufzählungspunkt eines Blocks, um in ihn hineinzuzoomen.
+- Enter teilt den Block an der Cursorposition; in einem Dokument beendet Enter in einem leeren Punkt die Liste.
+- Ctrl+. klappt die Unterblöcke eines Blocks in einer Gliederung ein und aus.
+
+## Links und Verweise
+- Ein Link auf eine Seite: [[Wohnungsrenovierung]]. Die Seite gibt es noch nicht? Ein Klick legt sie an: [[Geschenkideen]].
+- Ein Link mit eigener Beschriftung: [[Bücher 2026|meine Leseliste]].
+- Ein Link auf eine Überschrift: [[Rezepte#Omas Apfelkuchen]].
+- Ein Verweis auf einen Block einer anderen Seite: ((budget1)) — sein Text erscheint hier, ändern kannst du ihn an der Quelle.
+- Jede Seite zeigt im Seitenbereich ihre **Rückverweise**: die Seiten, die auf sie verlinken.
+
+## Tags
+- Tags beginnen mit #: #einführung, #idee, #projekt/wohnung (ein verschachtelter Tag).
+- Ein Tag mit Leerzeichen: #[[zu lesen]].
+- Ein Tag ist ein Link auf eine Seite: Klick darauf, und seine Seite öffnet sich, darunter alle Blöcke mit diesem Tag.
+
+## Aufgaben
+- [ ] Eine einfache Aufgabe — klick auf das Kästchen oder drück Ctrl+Enter; ein Rechtsklick (auf dem Handy langes Drücken) zeigt alle Status
+- [ ] Eine Aufgabe mit Fälligkeitsdatum 📅 {in2}
+- [ ] Eine für morgen geplante Aufgabe ⏳ {tomorrow}
+- [/] Eine Aufgabe in Arbeit
+- [x] Eine erledigte Aufgabe ✅ {yesterday}
+- [ ] Eine wichtige Aufgabe ⏫ 📅 {in3}
+- [ ] Blumen gießen 🔁 every week on Saturday 📅 {nextSaturday}
+- Wenn du eine wiederkehrende Aufgabe abhakst, trägt Brulion ihr nächstes Vorkommen von selbst ein. Wiederholungsregeln kannst du auf Deutsch schreiben: „jede Woche“, „alle 2 Tage“, „werktags“.
+
+## Erinnerungen und Alarme
+- Mama anrufen ⏰ {tomorrow} 18:00
+- [ ] Das Buch in die Bücherei zurückbringen 📅 {in3} ⏰ {in2} 09:00
+- Aufstehen für den Zug ⏰! {nextMonday} 05:45
+  - Mit Ausrufezeichen ist es ein **Alarm**: laut, und er klingelt, bis du ihn ausschaltest.
+- Eine Erinnerung ohne Uhrzeit ⏰ {in5}
+  - Sie meldet sich zur Standardzeit aus den Einstellungen des Notizbuchs.
+- Daten schreibst du einfach auf Deutsch: „morgen um 9“, „Freitag um 18 Uhr“, „in 2 Stunden“ — in der Datei steht immer `JJJJ-MM-TT HH:MM`.
+- Auf dem Handy funktionieren Erinnerungen auch dann, wenn die App geschlossen ist.
+
+## Karteikarten
+Die Seite [[Spanisch]] ist ein Stapel Karteikarten: Die Zeile `el perro::der Hund` ist eine Frage mit ihrer Antwort, und eine ==Hervorhebung== in einem Absatz ist eine Lücke zum Ausfüllen. Öffne **Karteikarten** in der Seitenleiste, deck die Antwort mit der Leertaste auf und bewerte mit 1–4, wie gut du sie wusstest — Brulion fragt erneut, kurz bevor du sie vergessen würdest, und speichert die Wiederholung neben der Karte.
+
+## Rechnungen
+Ein `calc`-Block rechnet Zeile für Zeile, mit Einheiten, Prozenten, Variablen und Dezimalkomma:
+
+```calc
+preis = 12,50
+menge = 4
+preis * menge
+rabatt = 15%
+ans - rabatt
+5 km in mi
+3 h + 20 min
+20% von 150
+```
+
+Monatliche Rechnungen mit Beschriftungen und einer Summe:
+
+```calc
+Miete: 950 €
+Strom: 85 €
+Internet: 40 €
+summe
+```
+
+Eine Rechnung mitten im Satz geht auch: Ein Jahr hat in vollen Wochen `= 52 * 7` Tage.
+
+## Tabellen mit Formeln
+Eine Zelle, die mit `=` beginnt, ist eine Formel: `[Spalte]` ist die Zelle dieser Spalte in derselben Zeile, `above` — alles darüber.
+
+| Artikel | Preis | Menge | Gesamt |
+|---|---:|---:|---:|
+| Farbe | 32 | 3 | =[Preis]*[Menge] |
+| Farbroller | 9 | 2 | =[Preis]*[Menge] |
+| Klebeband | 4 | 4 | =[Preis]*[Menge] |
+| Summe | | | =sum(above) |
+
+## Abfragen
+Ein `query`-Block sammelt Aufgaben und Blöcke aus dem ganzen Notizbuch. Offene Aufgaben für die kommende Woche:
+
+```query
+type:tasks status:open due:<=+7d sort:due
+```
+
+## Einbettungen
+- Ein Abschnitt einer anderen Seite, eingebettet: ![[Rezepte#Omas Apfelkuchen]]
+- Ein Bild aus dem Anhangsordner: ![[grundriss.svg]]
+- Ein eingebetteter Block: !((budget1))
+- Ein Canvas mit Karten, einer Notiz, einem Bild und Verbindungen (Obsidian Canvas): [[Renovierungsplan.canvas]]
+
+## Callouts
+> [!note] Notiz
+> Callouts gibt es in mehreren Arten: note, tip, warning, danger, info, todo, quote.
+
+> [!warning] Speichern
+> Änderungen speichern sich von selbst — einen „Speichern“-Button gibt es nicht. Frühere Versionen einer Seite findest du in ihrem Verlauf.
+
+## Vorlagen
+- Vorlagen liegen im Ordner `templates/`. Eine neue Journalseite entsteht aus der Vorlage [[templates/journal|Journal]].
+- Variablen: `{{date}}`, `{{time}}`, `{{weekday}}`, `{{title}}`. Eine Vorlage fügst du mit dem Befehl `/template` ein.
+
+## Kalender und Journal
+- Jeder Tag hat eine eigene Seite im Ordner `journals/` — schau mal in [[{yesterday}]] und [[{weekAgo}]].
+- Der Kalender zeigt Fälligkeiten 📅, geplante Termine ⏳, Erinnerungen ⏰ und die Tage mit Journaleinträgen.
+
+## Synchronisierung
+- **Syncthing**: Ein Notizbuch ist ein gewöhnlicher Ordner. Teile ihn in Syncthing (auf Android in Syncthing-Fork) und wähle in Brulion auf jedem Gerät denselben Ordner. Beim Zusammenführen von Konfliktkopien (`*.sync-conflict-*`) hilft dir Brulion.
+- **Nextcloud**: Einstellungen → Synchronisierung — die Serveradresse, dein Benutzername und ein App-Passwort. Änderungen von mehreren Geräten werden zusammengeführt, und kein Text geht je verloren.
+- Der Verlauf jeder Seite wird auf dem Gerät gespeichert: Seitenmenü → Verlauf.
+
+## Import und Export
+- Import aus Obsidian, Logseq, Notion, Evernote, Google Keep, Joplin, Simplenote, Roam und Bear sowie aus Markdown-, TXT- und HTML-Dateien.
+- Export als ZIP-Archiv mit Markdown, als HTML-Seiten, JSON, iCalendar (Aufgaben und Erinnerungen), OPML und CSV.
+
+## Dokumentation
+{docs}
+
+## Tastenkürzel
+| Tastenkürzel | Aktion |
+|---|---|
+| Ctrl+K | Befehlspalette |
+| Ctrl+O | zu Seite springen |
+| Ctrl+J | heutiges Journal |
+| Ctrl+N | neue Seite |
+| Ctrl+Shift+F | suchen |
+| Alt+← / Alt+→ | zurück / vorwärts |
+| Ctrl+E | Markdown-Quelltextmodus |
+| Ctrl+Enter | Aufgabenstatus ändern |
+| Ctrl+Shift+Enter | Menü des Aufgabenstatus |
+| Tab / Shift+Tab | Block einrücken / ausrücken |
+
+%%Dieser Kommentar ist nur beim Bearbeiten sichtbar.%%
+==Hervorhebungen== und ~~Durchstreichen~~ funktionieren auch.
+)md"_s;
+
+/// The welcome page's "Dokumentation" section: where the documentation notebook is.
+const auto kDocsNotebook =
+        uR"md(Die vollständige Dokumentation steht in einem eigenen Notizbuch, „Brulion-Dokumentation“ (Modi, Links, Aufgaben, Erinnerungen, Rechnungen, Abfragen, Synchronisierung, Tastenkürzel). Du öffnest es mit dem Button „Notizbuch wechseln“ (der erste Buchstabe des Notizbuchnamens oben in der Symbolleiste links) oder mit Ctrl+Shift+B — und kommst auf demselben Weg zurück.)md"_s;
+
+const auto kToday = uR"md(- Mein erster Tag mit [[Willkommen bei Brulion|Brulion]] #einführung
+- [ ] [[Wohnungsrenovierung]] durchgehen und die Farbe bestellen 📅 {in2}
+- Treffen mit den Handwerkern ⏰ {tomorrow} 17:30
+- Heute gelesen: 40 Seiten „Buddenbrooks“ — [[Bücher 2026]]
+- Idee fürs Abendessen: [[Rezepte#Kartoffelpuffer|Kartoffelpuffer]] #idee
+  - oder Linsensuppe, wenn es frische Würstchen gibt
+- Schnellnotizen vom Handy (der „+“-Button) landen genau hier.
+)md"_s;
+
+const auto kYesterday = uR"md(- [x] Malerkrepp kaufen ✅ {yesterday}
+- Mit dem Nachbarn über den Lärm während der Renovierung gesprochen — [[Wohnungsrenovierung]]
+  - Wir haben uns auf Arbeitszeiten geeinigt: nur von 9:00 bis 17:00.
+- Ein Spaziergang im Park, 8 km #gesundheit
+- Ausgaben heute:
+
+```calc
+Kaffee: 3,80 €
+Busticket: 3,20 €
+Einkäufe: 42,60 €
+summe
+```
+- Training A #workout
+  plan:: [[Trainingsplan A]]
+  - [x] Kniebeuge 82,5 kg 5×5
+  - [x] Bankdrücken 62,5 kg 5×5
+  - [x] Langhantelrudern 55 kg × 5, 5, 5, 5, 4 @9
+- 81,4 kg #weight
+)md"_s;
+
+const auto kWeekAgo = uR"md(- Die Renovierung beginnt! #projekt/wohnung
+  - Plan: ![[grundriss.svg]]
+- [x] Wandfarbe fürs Wohnzimmer aussuchen ✅ {weekAgo}
+- „Die Verwandlung“ ausgelesen — [[Bücher 2026]]
+- Äpfel, Öl, Übermut, Straße — Brulion kommt mit Umlauten und ß bestens zurecht.
+- Training A #workout
+  plan:: [[Trainingsplan A]]
+  - [x] Kniebeuge 80 kg 5×5
+  - [x] Bankdrücken 60 kg 5×5
+  - [x] Langhantelrudern 52,5 kg 5×5
+- 82,1 kg 21 % #weight
+)md"_s;
+
+// The gym (Settings → Extensions → Gym): a plan, its workouts and weigh-ins on more days.
+// (Its tags and keys stay English — #workout, #weight, workout-plan, rest::, BW: the gym extension
+// reads English and Polish words only and writes the English ones in any notebook but a Polish one.)
+const auto kThreeDaysAgo = uR"md(- Laufen im Park #workout
+  - [x] Laufen 5 km 27:30
+  - [x] Klimmzüge BW × 8, 7, 6
+  - [x] Unterarmstütz 3×60 s
+- 81,8 kg morgens #weight
+)md"_s;
+
+const auto kTwoWeeksAgo = uR"md(- Training A #workout
+  plan:: [[Trainingsplan A]]
+  - [x] Kniebeuge 77,5 kg 5×5
+  - [x] Bankdrücken 57,5 kg 5×5
+  - [x] Langhantelrudern 50 kg 5×5
+- 82,6 kg 22 % #weight
+)md"_s;
+
+const auto kGymPlan = uR"md(tags:: workout-plan
+rest:: 2 min
+
+- Kniebeuge 5×5
+- Bankdrücken 5×5
+- Langhantelrudern 5×5
+)md"_s;
+
+const auto kRenovation = uR"md(---
+tags: [projekt/wohnung]
+status: in Arbeit
+brulion: outline
+---
+# Wohnungsrenovierung
+
+- Das Gesamtbudget: 12.000 Euro — kein Cent mehr! ^budget1
+- Die Handwerker fangen um 9:00 an und hören um 17:00 auf (so mit den Nachbarn am [[{yesterday}]] abgesprochen).
+
+## Kostenvoranschlag
+| Posten | Preis | Menge | Gesamt |
+|---|---:|---:|---:|
+| Wandfarbe (10 l) | 55 | 4 | =[Preis]*[Menge] |
+| Laminat (m²) | 25 | 32 | =[Preis]*[Menge] |
+| Sockelleisten (m) | 6 | 40 | =[Preis]*[Menge] |
+| Arbeitslohn | 4500 | 1 | =[Preis]*[Menge] |
+| **Gesamt** | | | =sum(above) |
+
+Was vom Budget übrig bleibt:
+
+```calc
+budget = 12000
+farbe = 55 * 4
+laminat = 25 * 32
+leisten = 6 * 40
+arbeitslohn = 4500
+budget - farbe - laminat - leisten - arbeitslohn
+```
+
+## Aufgaben
+- [x] Wandfarben aussuchen ✅ {weekAgo}
+- [ ] Farbe bestellen ⏫ 📅 {in2}
+- [ ] Alten Boden herausreißen ⏳ {in3}
+- [ ] Sockelleisten im Baumarkt abholen 📅 {in5} ⏰ {in5} 16:00
+- [ ] Monatsrate an die Handwerker zahlen 🔁 every month on the 10th 📅 {next10th}
+
+## Notizen
+- Farben: „Salbeigrün“ im Wohnzimmer, warmes Weiß in der Küche. #idee
+- Die Abfrage unten sammelt alle offenen Aufgaben des Projekts.
+
+```query
+type:tasks path:Projekte status:open sort:due
+```
+)md"_s;
+
+const auto kBooks = uR"md(---
+tags: [lesen]
+---
+# Bücher 2026
+
+| Titel | Autor | Seiten | Bewertung |
+|---|---|---:|---:|
+| Die Verwandlung | Franz Kafka | 96 | 4 |
+| Der Steppenwolf | Hermann Hesse | 288 | 4 |
+| Solaris | Stanisław Lem | 240 | 5 |
+| Effi Briest | Theodor Fontane | 336 | 5 |
+| **Summe / Durchschnitt** | | =sum(above) | =avg(above) |
+
+## Zu lesen
+- [/] Buddenbrooks — Thomas Mann #[[zu lesen]]
+  - Ich lese 40 Seiten am Tag.
+- [ ] Der Vorleser — Bernhard Schlink #[[zu lesen]]
+- [ ] Tschick — Wolfgang Herrndorf #[[zu lesen]]
+
+Dieselben Bücher als Board — zieh eine Karte in eine andere Spalte, und der Status der Aufgabe ändert sich:
+
+```query
+type:tasks page:this tag:[[zu lesen]] view:board
+```
+
+Wie viele Tage noch, bis ich „Buddenbrooks“ ausgelesen habe?
+
+```calc
+seiten = 760
+gelesen = 200
+(seiten - gelesen) / 40
+```
+
+> [!quote] Stanisław Lem, Solaris
+> Wir wollen den Kosmos gar nicht erobern, wir wollen nur die Erde bis an seine Grenzen ausdehnen.
+)md"_s;
+
+const auto kRecipes = uR"md(---
+tags: [kochen]
+---
+# Rezepte
+
+## Kartoffelpuffer
+- Zutaten (etwa 12 Stück):
+  - 1 kg mehligkochende Kartoffeln, 1 Zwiebel, 2 Eier
+  - 3 Esslöffel Mehl, 1 Teelöffel Salz, eine Prise Muskat
+- Kartoffeln und Zwiebel fein reiben und gut ausdrücken, dann mit den Eiern, dem Mehl und den Gewürzen verrühren.
+- In heißem Öl von beiden Seiten goldbraun braten — dazu Apfelmus.
+
+## Omas Apfelkuchen
+- Äpfel: säuerliche, zum Beispiel Boskoop, und reichlich Zimt.
+- Mürbeteig: 300 g Mehl, 200 g Butter, 100 g Zucker, 3 Eigelb.
+
+> [!tip] Für eine größere Backform
+> Nimm die Zutaten mal 1,5:
+
+```calc
+mehl = 300
+butter = 200
+mehl * 1,5
+butter * 1,5
+```
+
+## Linsensuppe
+- [ ] Frische Wiener Würstchen kaufen #einkaufen ⏰ {nextSaturday} 10:00
+- Tellerlinsen, Suppengrün, ein paar Kartoffeln, ein Schuss Essig.
+)md"_s;
+
+const auto kJournalTemplate = uR"md(## Tagesplan
+- [ ]
+
+## Notizen
+-
+)md"_s;
+
+const auto kMeetingTemplate = uR"md(---
+tags: [besprechung]
+---
+# {{title}}
+Datum: {{date}} {{time}}
+
+## Teilnehmende
+-
+
+## Beschlüsse
+-
+
+## Aufgaben
+- [ ]
+)md"_s;
+
+const auto kPlanSvg = uR"svg(<svg xmlns="http://www.w3.org/2000/svg" width="480" height="300" viewBox="0 0 480 300">
+  <rect x="0" y="0" width="480" height="300" fill="#fbf7ee"/>
+  <g fill="none" stroke="#1f2430" stroke-width="4">
+    <rect x="20" y="20" width="440" height="260"/>
+    <line x1="260" y1="20" x2="260" y2="180"/>
+    <line x1="20" y1="180" x2="200" y2="180"/>
+    <line x1="320" y1="180" x2="460" y2="180"/>
+  </g>
+  <g fill="#9fc3e6" opacity="0.35">
+    <rect x="22" y="22" width="236" height="156"/>
+  </g>
+  <g font-family="sans-serif" font-size="18" fill="#1f2430">
+    <text x="80" y="105">Wohnzimmer</text>
+    <text x="320" y="105">Küche</text>
+    <text x="60" y="240">Schlafzimmer</text>
+    <text x="320" y="240">Badezimmer</text>
+  </g>
+  <text x="240" y="296" font-family="sans-serif" font-size="12" fill="#e2574c" text-anchor="middle">Grundriss — Renovierung</text>
+</svg>
+)svg"_s;
+
+// A deck of flashcards (docs/SYNTAX.md §15): a few cards reviewed already (the Spaced Repetition
+// plugin's SM-2 comments: one due today, one tomorrow), the others new. (The tag keeps
+// "flashcards": the decks are found by the tags "flashcards" and "fiszki".)
+const auto kDeck = uR"md(---
+tags: [flashcards/spanisch]
+---
+# Spanisch
+
+Wörter für die erste Woche. Jede Zeile mit `::` ist eine Karteikarte — öffne **Karteikarten** in der Seitenleiste, um sie zu lernen. Eine Zeile mit `:::` funktioniert in beide Richtungen, und eine Frage mit einer Zeile `?` und der Antwort darunter ist eine Karte über mehrere Zeilen.
+
+## Tiere
+el perro::der Hund <!--SR:!{today},4,250-->
+el gato::die Katze <!--SR:!{tomorrow},6,260-->
+la tortuga:::die Schildkröte
+el caballo::das Pferd
+
+## Redewendungen
+¿Cómo estás?
+?
+Wie geht es dir? — Antwort: *Estoy bien, gracias.*
+
+Spanisch ==ser== ist „sein“ auf Dauer, und ==estar== — „sein“ für den Moment.
+
+## Zahlen
+#flashcards/spanisch/zahlen
+
+uno::eins
+dos::zwei
+tres::drei
+)md"_s;
+
+/// A canvas (docs/SYNTAX.md §2 "Canvases"): the renovation on one board, as Obsidian writes it.
+const auto kCanvas = uR"json({
+	"nodes":[
+		{"id":"5a1c0e7f3b9d2a46","type":"group","x":-480,"y":-300,"width":1000,"height":660,"label":"Wohnungsrenovierung","color":"4"},
+		{"id":"b81f4d2c6e0a9375","type":"text","text":"# Plan\n\n- [x] Wandfarbe aussuchen\n- [ ] Farbe bestellen\n- [ ] Alten Boden herausreißen\n\nBudget: 12.000 € #projekt/wohnung","x":-450,"y":-260,"width":330,"height":260,"color":"4"},
+		{"id":"c4e2a9b7d1f05863","type":"file","file":"Projekte/Wohnungsrenovierung.md","subpath":"#Kostenvoranschlag","x":-80,"y":-260,"width":570,"height":320},
+		{"id":"d9b3f6a0c2e74158","type":"file","file":"assets/grundriss.svg","x":-450,"y":40,"width":330,"height":290},
+		{"id":"e7a5c1d8b4f20396","type":"text","text":"Farben: **Salbeigrün** im Wohnzimmer, warmes Weiß in der Küche.","x":-80,"y":110,"width":360,"height":110,"color":"3"},
+		{"id":"f2d8b6e4a0c71935","type":"text","text":"Ein Doppelklick auf eine freie Stelle fügt eine Karte hinzu. Zieh vom Kreis an der Seite einer Karte auf eine andere Karte, um sie zu verbinden.","x":600,"y":-260,"width":320,"height":150,"color":"6"},
+		{"id":"a3c9e1f7b5d04682","type":"link","url":"https://jsoncanvas.org","x":600,"y":-40,"width":320,"height":140}
+	],
+	"edges":[
+		{"id":"1b2c3d4e5f607182","fromNode":"b81f4d2c6e0a9375","fromSide":"right","toNode":"c4e2a9b7d1f05863","toSide":"left","label":"Kosten"},
+		{"id":"2c3d4e5f60718293","fromNode":"d9b3f6a0c2e74158","fromSide":"right","toNode":"e7a5c1d8b4f20396","toSide":"left"},
+		{"id":"3d4e5f6071829304","fromNode":"f2d8b6e4a0c71935","fromSide":"bottom","toNode":"a3c9e1f7b5d04682","toSide":"top","toEnd":"none","color":"6"}
+	]
+}
+)json"_s;
+} // namespace de
+
 /// The sample notebook's texts and paths in one language.
 struct SampleTexts {
     QStringView welcome, docsNotebook, today, yesterday, weekAgo;
@@ -952,14 +1394,10 @@ struct SampleTexts {
     QStringView threeDaysAgo, twoWeeksAgo, gymPlanPath, gymPlan;
 };
 
-bool isPolish(QStringView language)
-{
-    return language == u"pl";
-}
-
 SampleTexts sampleTexts(QStringView language)
 {
-    if (isPolish(language))
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
         return {pl::kWelcome,
                 pl::kDocsNotebook,
                 pl::kToday,
@@ -984,6 +1422,34 @@ SampleTexts sampleTexts(QStringView language)
                 pl::kTwoWeeksAgo,
                 u"Plan treningowy A.md",
                 pl::kGymPlan};
+    case dates::UiLocale::German:
+        return {de::kWelcome,
+                de::kDocsNotebook,
+                de::kToday,
+                de::kYesterday,
+                de::kWeekAgo,
+                u"Projekte/Wohnungsrenovierung.md",
+                de::kRenovation,
+                u"Bücher 2026.md",
+                de::kBooks,
+                u"Rezepte.md",
+                de::kRecipes,
+                de::kJournalTemplate,
+                u"templates/Besprechung.md",
+                de::kMeetingTemplate,
+                u"assets/grundriss.svg",
+                de::kPlanSvg,
+                u"Lernen/Spanisch.md",
+                de::kDeck,
+                u"Projekte/Renovierungsplan.canvas",
+                de::kCanvas,
+                de::kThreeDaysAgo,
+                de::kTwoWeeksAgo,
+                u"Trainingsplan A.md",
+                de::kGymPlan};
+    case dates::UiLocale::English:
+        break;
+    }
     return {en::kWelcome,
             en::kDocsNotebook,
             en::kToday,
@@ -1014,12 +1480,28 @@ SampleTexts sampleTexts(QStringView language)
 
 QString sampleNotebookFolder(QStringView language)
 {
-    return isPolish(language) ? u"Przykładowy brulion"_s : u"Sample notebook"_s;
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
+        return u"Przykładowy brulion"_s;
+    case dates::UiLocale::German:
+        return u"Beispiel-Notizbuch"_s;
+    case dates::UiLocale::English:
+        break;
+    }
+    return u"Sample notebook"_s;
 }
 
 QString demoWelcomePage(QStringView language)
 {
-    return isPolish(language) ? u"Witaj w Brulionie.md"_s : u"Welcome to Brulion.md"_s;
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
+        return u"Witaj w Brulionie.md"_s;
+    case dates::UiLocale::German:
+        return u"Willkommen bei Brulion.md"_s;
+    case dates::UiLocale::English:
+        break;
+    }
+    return u"Welcome to Brulion.md"_s;
 }
 
 QList<DemoFile> demoVaultFiles(const QDateTime &now, QStringView language)
@@ -1062,12 +1544,20 @@ QList<DemoFile> demoVaultFiles(const QDateTime &now, QStringView language)
 
 QString docsWelcomePage(QStringView language)
 {
-    return isPolish(language) ? u"Spis treści.md"_s : u"Contents.md"_s;
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
+        return u"Spis treści.md"_s;
+    case dates::UiLocale::German:
+        return u"Inhalt.md"_s;
+    case dates::UiLocale::English:
+        break;
+    }
+    return u"Contents.md"_s;
 }
 
 QList<DemoFile> docsVaultFiles(QStringView language)
 {
-    return guideFiles(isPolish(language) ? u"pl"_s : u"en"_s);
+    return guideFiles(dates::uiLanguage(language));
 }
 
 namespace {
@@ -1220,7 +1710,8 @@ DocsUpdate updateDocs(Vault &vault, const QList<DemoFile> &pages, bool legacy)
 
 DocsUpdate updateDocsVault(Vault &vault, QStringView language)
 {
-    return updateDocs(vault, docsVaultFiles(language), isPolish(language));
+    // Only Polish pages can be 0.3.0–0.3.5's: those releases wrote no other language.
+    return updateDocs(vault, docsVaultFiles(language), dates::uiLocaleOr(language) == dates::UiLocale::Polish);
 }
 
 DocsUpdate updateDocsVault(Vault &vault, const QList<DemoFile> &pages)

@@ -1,6 +1,7 @@
-// The notebooks the app writes itself, each in the UI language ("en" English — also for any
-// language but Polish —, "pl" Polish):
-// * the sample notebook ("Sample notebook", in Polish "Przykładowy brulion"): a guide page — a
+// The notebooks the app writes itself, each in the UI language (a dates::uiLocales() code: "en"
+// English — also for any language Brulion has no notes in —, "pl" Polish, "de" German):
+// * the sample notebook ("Sample notebook", in Polish "Przykładowy brulion", in German
+//   "Beispiel-Notizbuch"): a guide page — a
 //   document (`brulion: document`) — that shows every feature with live examples (the two note
 //   modes, outliner, links, tags, block references, tasks, reminders and alarms, calc blocks,
 //   tables with formulas, queries, embeds, callouts, templates, calendar, sync, import/export,
@@ -8,7 +9,8 @@
 //   tables and formulas (the renovation one an outline: `brulion: outline`), templates and an
 //   image. Dates are relative to `now`, so tasks, reminders and the calendar look alive whenever
 //   it is created;
-// * the documentation notebook ("Brulion Documentation", in Polish "Dokumentacja Brulionu";
+// * the documentation notebook ("Brulion Documentation", in Polish "Dokumentacja Brulionu", in
+//   German "Brulion-Dokumentation";
 //   notebook::docsNotebookFolder()): the pages of src/app/shell/guide/<language>/, kept up to
 //   date with the app by updateDocsVault().
 #pragma once

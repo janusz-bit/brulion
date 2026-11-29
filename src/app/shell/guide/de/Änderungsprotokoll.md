@@ -1,0 +1,109 @@
+---
+tags: [dokumentation]
+aliases: [Änderungen, Versionsgeschichte, Versionshinweise, Changelog]
+brulion: document
+---
+# Änderungsprotokoll
+
+Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
+
+## 0.34.0 — 29. November 2026
+
+**Neu**
+- **Sofort bereit** — jede Ansicht wird im Voraus aufgebaut und behalten; **Einstellungen → App → Speicher sparen** bringt die sparsamen Regeln von früher zurück.
+- **Threads ohne Projekt mit dem Agenten eines anderen Computers** — ein Thread unter **Kein Projekt** auf dem Telefon läuft mit dem Agenten eines gekoppelten Computers, dort in einem eigenen Ordner.
+- **Text im KI-Chat auswählen** — ziehen und **Ctrl+C**; auf dem Telefon **Text auswählen** im Menü der Nachricht.
+- **Geweckt, wenn die KI fragt** — *Einstellungen → Erweiterungen → KI → Wie ein Wecker klingeln, wenn die KI fragt*.
+- **Mehr Vim** — visueller Block (**Ctrl+V**), Vims eigene Suchmuster in / ? :s :g, die Sprungliste (**Ctrl+O** / **Ctrl+I**).
+- **Datenbankansichten in Atrament bearbeiten** — Zellen bearbeiten, Karten und Pills ziehen, wo Atrament sie zeichnet; der Dateibetrachter des Code-Modus wird von Atrament gezeichnet.
+- **Bereich „Änderungen“** — Abschnitte nicht verfolgter, hinzugefügter und gelöschter Dateien lassen sich stagen, zurücknehmen oder in den Papierkorb verschieben.
+
+**Änderungen**
+- **Code-Modus auf dem Telefon** — das Nachrichtenfeld über der Navigationsleiste, die Optionen eines neuen Threads in einer Zeile.
+- **Zwei Computer, ein Projekt** — die Seite eines Threads nennt ihren Computer; keines der beiden Projekte verdeckt das andere.
+- **Wieder da, wo du warst** — eine freigegebene Ansicht kehrt an ihre alte Scrollposition zurück.
+- **Weniger Speicher, wo es zählt** — Übersetzungen werden an Ort und Stelle gelesen, ein Bild-Plugin pro Format, Speicherseiten des Programms gehen unter Windows und Android an das System zurück, ein schlankeres AppImage.
+
+**Behoben**
+- Inline-Code in einer Tabelle einer KI-Antwort bekommt seinen Rahmen um den eigenen Text (keine leeren Kästen mehr darüber).
+- Der Name eines Menüeintrags bleibt neben einer langen Beschreibung vollständig.
+- Der Tagesbereich des Kalenders gerät bei schmalen Zeilen nicht mehr in eine Endlosschleife; der Code-Modus unter Windows folgt `t3.json` ohne Dateiüberwachung.
+
+## 0.33.0 — 28. November 2026
+
+**Neu**
+- **Die Agenten deines Computers live auf dem Telefon** — was die Desktop-App selbst ausführt (ein Thread im Code-Modus, jede Unterhaltung mit einem Agenten), zeigt das Telefon unter **Auf deinen Computern**, während der Agent arbeitet: die Antwort, während sie geschrieben wird, Werkzeugaufrufe und Plan; beantworte seine Frage, halte ihn mit **Stoppen** an oder schreib die nächste Nachricht — auch mit Bildern —, die sich dort einreiht oder sofort in die laufende Runde einfließt. Die Optionen des Agenten sind die des Computers und werden dort geändert, eine Nachricht, die dort nach dem Stoppen zurückgehalten wird, erscheint mit **Fortsetzen**, und Unterhaltungen, die dort vor Kurzem endeten, stehen in der Liste, auch wenn das Teilen erst nach ihrem Ende begann. Ein Thread aus einem Projekt des Computers führt seine Runden in der App dort aus; `brulion-cli app chat live`, `answer`, `option`, `resume`, `send --steer --pictures` ([[Code-Modus#Auf dem Telefon]]).
+- **Ende-zu-Ende-verschlüsselte Synchronisierung** — die Karte **Ende-zu-Ende-Verschlüsselung** des Nextcloud-Kontos verschlüsselt Namen und Dateien, bevor sie das Gerät verlassen; ein Passwort und ein Wiederherstellungsschlüssel öffnen das Notizbuch anderswo, **Passwort ändern…** versiegelt den Schlüssel neu. Jedes Gerät braucht 0.33 oder neuer ([[Synchronisierung#Ende-zu-Ende-Verschlüsselung]]).
+- **Der Code-Modus schreibt für dich** — eine leere Commit-Nachricht schreibt die KI, dann wird committet; Titel und Beschreibung eines Pull Requests, der Branch-Name eines neuen Worktrees und **Titel neu erzeugen** kommen ebenfalls von der KI.
+- **Threads abschließen und schlummern lassen** — schließe einen fertigen Thread mit **Abschließen** ab, lass einen mit **Schlummern** bis zu einer Uhrzeit ruhen, während sein Agent arbeitet; eine neue Nachricht holt ihn zurück. Auf einen Thread gezogene Dateien beginnen eine Nachricht darin ([[Code-Modus]]).
+- **Suchen im Dateibetrachter** — **Ctrl+F** im Dateien-Tab des Code-Modus.
+- **Atrament bearbeitet Seiten** — mit **Einstellungen → Editor → Editor mit Atrament zeichnen** bearbeitest du jetzt auch Seiten und das Journal in Atrament: jede Art von Block, Chips und Menüs, Rechtschreibung, Vim-Tasten, Blockauswahl und Ziehen zum Verschieben.
+- **Git des Code-Modus vom Telefon aus** — **Committen…**, **Pushen**, **PR erstellen…** und **Diese Runde zurücknehmen…** für einen Thread aus einem Projekt eines anderen Computers, dort ausgeführt; ein neuer Worktree dort aus einem Branch, den du unter den Branches dieses Computers auswählst.
+- **Code-Modus** — einzelne Zeilen und Abschnitte werden gestagt, verworfen und zurückgenommen; die KI benennt neue Threads und ihre Branches; von der KI geschriebene Pull Requests folgen der Vorlage des Repositorys; Threads ohne Projekt (**In ein Projekt umwandeln**); im Dateibetrachter wird Markdown gerendert, und ZIP-Dateien werden aufgelistet.
+- **Mehr von Atrament gezeichnet** — das Journal, Datenbankansichten, die Ansichten des Kalenders, Suchergebnisse, die Aufgabenliste, Audio und Videos (über seine Einstellungen einzuschalten).
+- **Suche in mehr Dokumenten** — Tabellenkalkulationen, ODP-Präsentationen, Sprechernotizen in PPTX.
+- **Einladungen beantworten** — **Deine Antwort** im Dialog eines Termins.
+- **Karteikarten mit getippter Antwort** — **Antwort eintippen**; der Wiederholungsalgorithmus in den Einstellungen des Notizbuchs.
+- **Foto und Scan** — `/Photo` (das Foto der Kamera an der Cursorposition) und `/Scan document` (Fotos von Seiten als ein einziges PDF: Ecken gefunden und korrigiert, begradigt, im Aussehen eines Scans).
+- **Der Verlauf eines GitHub-Notizbuchs** — **Versionsverlauf** listet die Commits des Repositorys zu einer Seite auf; **Automatisch committen** committet eine Weile nach der letzten Bearbeitung.
+- **Datenbankansichten in Atrament** — `view:board`-, `view:calendar`- und `base`-Blöcke werden von Atrament gezeichnet; ein Klick auf eine Tabellenzelle bearbeitet sie.
+- **PDF-Seiten im Dateibetrachter** — im Dateien-Tab des Code-Modus.
+- **Zwei Computer, ein Projekt** — Projekte zweier Computer mit derselben ID stehen auf dem Telefon beide in der Liste.
+- **FSRS, an dich angepasst** — **An meine Wiederholungen anpassen** in den Einstellungen der Karteikarten, `brulion-cli card fit`.
+- **Das eigene Wörterbuch des Notizbuchs** — `.brulion/dictionary.txt`, synchronisiert.
+- **Erweiterungen ersetzen Ansichten** — `b.app.replaceView`.
+- **Erinnerungen abonnierter Kalender** — **Erinnerungen von Terminen klingeln lassen** bei einem ICS-Abo.
+- **Kalender über die Befehlszeile** — `brulion-cli calendar add`, `edit`, `delete` (und die MCP-Werkzeuge).
+
+**Änderungen**
+- **Fotos richtig herum** — ein seitlich gespeichertes Foto (EXIF-Ausrichtung) wird überall aufrecht gezeigt, und die Markierungen der Suche darin sitzen dort, wo du die Wörter siehst.
+- **In einer anderen App verschobene Unteraufgaben** — eine CalDAV-Aufgabe, die unter eine andere Aufgabe verschoben wurde (Tasks.org, Thunderbird), wandert auch in deinen Notizen dorthin; eine Serie, die „ab diesem Termin“ geändert wurde, zeigt ab dann ihre neue Wiederholung.
+- **Frei/Belegt-Zeiten der Eingeladenen** — ein CalDAV-Konto fragt sie über seinen Planungs-Postausgang (Scheduling Outbox) ab (im Dialog des Termins noch nicht angezeigt).
+- **Große Dateien ohne viel Speicher** — die Synchronisierung über einen Ordner des Geräts kopiert große Dateien stückweise; ein Joplin-JEX wird Datei für Datei gelesen.
+- **Ein Foto für den KI-Chat bleibt erhalten** — es bleibt im Entwurf der Nachricht, wenn Android die App geschlossen hat, während die Kamera im Vordergrund war.
+
+**Behoben**
+- Das Modell auf dem Gerät schreibt bei Erinnerungen wieder `⏰` (es schrieb `⭐`).
+
+## 0.32.0 — 26. November 2026
+
+**Neu**
+- **Ein Repository im Code-Modus klonen** — **Repository klonen…** (im Menü der Projekte, in den leeren Ansichten und in der Befehlspalette) macht aus einem Repository, das noch nicht auf diesem Computer liegt, ein Projekt, wie in T3 Code: eines deiner GitHub-Repositorys (über die GitHub CLI aufgelistet), `owner/name`, eine beliebige Git-Adresse oder die Seite eines Repositorys. Es klont im Hintergrund nach `~/.brulion/projects/<name>` oder in einen Ordner deiner Wahl (**Einstellungen → Erweiterungen → Code-Modus → Geklonte Repositorys** ändert den Standardordner), versucht es mit https, wenn ssh sich nicht anmelden kann (und umgekehrt), und öffnet einen neuen Thread im Projekt, wenn es fertig ist ([[Code-Modus#Projekte]]).
+- **Die Notizen zurück vom Server** — wenn alle synchronisierten Notizen aus dem Notizbuchordner verschwinden (eine verlorene Speicherkarte, ein von einem anderen Programm geleerter Ordner), hält die Synchronisierung weiterhin an, statt sie auf dem Server zu löschen, und die Synchronisierungszentrale bietet jetzt **Notizen vom Server herunterladen** an (**Notizen aus dem Ordner kopieren** bei einem Ordner auf dem Telefon): eine Synchronisierung, die wie die allererste abläuft — die Notizen kommen zurück, und auf keiner Seite wird etwas gelöscht ([[Synchronisierung]]).
+- **Atrament zum Ausprobieren** — Brulions eigene Art, seine Oberfläche zu zeichnen, die Qt Quick Ansicht für Ansicht ablösen und weniger Speicher brauchen soll: **Einstellungen → Erweiterungen → Code-Modus → Terminals mit Atrament zeichnen** zeichnet das Terminal des Code-Modus auf der Grafikkarte, und **Einstellungen → Editor → Editor mit Atrament zeichnen** zeichnet Seiten — vorerst nur zum Lesen: Text, Überschriften, Zitate, Listen und Aufgaben, mit Links, die sich öffnen, und Aufgabenkästchen, die sich abhaken lassen; andere Blöcke lassen ihren Platz leer. Beide bleiben aus, bis du sie einschaltest.
+
+**Behoben**
+- **Projekt hinzufügen…** in der Befehlspalette öffnet die Ordnerauswahl (es tat nichts).
+
+## 0.31.0 — 26. November 2026
+
+**Neu**
+- **Code-Modus — deine Coding-Agenten in deinen Projekten** — Claude Code, Codex oder OpenCode arbeitet in Threads eines deiner Projekte, wie in T3 Code: ein Thread in seinem eigenen Git-Worktree aus einem Branch deiner Wahl (auch aus einem Pull Request: `#123`), die Skripte des Projekts aus seiner `t3.json`, ein Terminal für jeden Thread mit Teilung und Suche (PowerShell oder cmd unter Windows), Ctrl+P und Suche in den Dateien des Projekts, `@`, um dem Agenten eine Datei zu geben, und eine Benachrichtigung, wenn ein Thread dich braucht. Du wechselst mit der oberen Schaltfläche der Leiste oder über die Befehlspalette ([[Code-Modus]]).
+- **Änderungen, Commits und Pull Requests** — der Bereich „Änderungen“ zeigt, was eine Runde, die noch nicht committete Arbeit, der Branch oder ein Commit geändert hat; du stagest, unstagest oder verwirfst eine Datei oder einen Abschnitt, committest die Dateien, die du ankreuzt (die Nachricht auf Wunsch von der KI geschrieben), pushst, öffnest einen Pull Request — auch gegen einen anderen Basis-Branch oder aus einem Fork — und nimmst eine Runde zurück oder kehrst zum Stand vor ihr zurück.
+- **Arbeit, der du folgen kannst** — über der Antwort eines Agenten öffnet sich ein eingeklapptes Protokoll („Arbeitszeit: 25 s · 1 Datei geändert · 1 Befehl ausgeführt“) zum Plan und zu den Werkzeugaufrufen mit ihren Ergebnissen und Diffs; Ctrl+F findet Text in einem Thread; **Ab hier bearbeiten** kann auch die Dateien des Projekts zurücksetzen.
+- **Threads vom Telefon aus** — ein Thread des Code-Modus geht auf dem Telefon weiter, über den Computer, der seine Agenten teilt: Die Runde läuft dort, im Projekt, und das Telefon zeigt ihre Änderungen.
+
+**Änderungen**
+- **Ein Drittel des Speichers** — Brulion braucht fünfzehn Sekunden nach dem Start etwa 130 MB statt etwa 400 MB und etwa 140 MB mit verborgenem Fenster; mit 10.000 Notizen etwa 280 MB statt 700 MB. Ansichten, Dialoge und Menüs werden bei der ersten Verwendung erstellt und freigegeben, wenn sie verborgen sind, und der Index ist um ein Drittel kleiner.
+- **Erweiterungen auf der Befehlszeile lesen die Einstellungen des Notizbuchs** — in `brulion-cli extension run` sehen `b.app.get` und `b.app.settings()` die eigenen Einstellungen des Notizbuchs.
+
+## 0.30.0 — 25. November 2026
+
+**Neu**
+- **Ein eigenes Modell** — **Modelldatei hinzufügen…** (unter den drei Modellen auf dem Gerät) nimmt eine GGUF-Datei eines anderen Modells — Qwen3, Llama 3.2, Gemma 3, Phi-4 mini, SmolLM… Brulion liest zuerst, was die Datei über sich selbst sagt, und sagt dir, warum, wenn es sie nicht verwenden kann; es spricht mit dem Modell in dessen Chat-Format (ChatML, Llama 3, Gemma, Phi, Mistral, DeepSeek), lässt ein Modell, das denkt, denken und hält seine Werkzeugaufrufe mit einer Grammatik bei den Werkzeugen des Assistenten. **Weniger Werkzeuge für kleine Modelle** in den Einstellungen des Assistenten gibt einem kleinen Modell 8 statt 12 Werkzeuge ([[KI#Ein eigenes Modell]]).
+- **Das Modell auf dem Gerät auf mehr Systemen** — das AppImage (x86_64, aarch64) und Windows bringen llama.cpp und whisper.cpp mit: Das Modell auf dem Gerät, die Suche nach Bedeutung und Transkriptionen funktionieren auch dort, und keines davon wird vor seiner ersten Verwendung geladen. Unter Android arbeitet ein Modell, das antwortet oder heruntergeladen wird, bei ausgeschaltetem Bildschirm und hinter einer anderen App weiter (ein Vordergrunddienst mit eigener Benachrichtigung).
+- **Text während der Aufnahme** — die Wörter erscheinen unter dem Rekorder, während du sprichst, und im Feld des KI-Chats, während du diktierst; eine längere Aufnahme wird zu Absätzen aus ganzen Sätzen, jeder beginnt mit dem Zeitpunkt, an dem er gesprochen wurde (`[[Vorlesung.m4a#t=83|1:23]]`, ein Klick spielt ab dort ab) ([[Audio, Video und Sprachnotizen]]).
+- **Eine Nebenfrage** — `/btw` und eine Frage oder die Schaltfläche mit der Sprechblase neben dem Namen der Unterhaltung fragt neben der Unterhaltung in einem **Nebenchat**, der sie kennt; **In die Unterhaltung übernehmen** holt die Antwort hinein.
+- **Agenten, die ihren übergeordneten Agenten wecken** — ein Agent kann sich von einer Sub-Unterhaltung wecken lassen, statt auf sie zu warten: Ihr Ende kommt als Nachricht zurück („↩ Sub-conversation … answered:“).
+- **Von selbst archiviert** — **Einstellungen → Erweiterungen → KI → Unberührte Unterhaltungen archivieren** legt Unterhaltungen beiseite, die älter sind als ein Tag, drei Tage, eine Woche oder 30 Tage (angeheftete, antwortende und wartende bleiben).
+- **Ein Geheimnis, um das der Agent bittet** — nach einem Token, einem Passwort, einer PIN oder einem Schlüssel wird in einer **privaten Karte** der Unterhaltung gefragt, nie im Chat; der Agent bekommt es als Datei, die nur du lesen kannst und die gelöscht wird, wenn seine Antwort endet ([[KI#Ein Geheimnis, um das der Agent bittet]]).
+- **Webhooks** — **Auch per Webhook starten** unter **Bearbeiten…** einer geplanten Unterhaltung: Ein `POST` an ihre eigene Adresse startet sie (GitHub, Home Assistant, cron, iOS-Kurzbefehle; auf diesem Computer, in deinem Tailnet oder über einen eigenen Proxy) ([[KI#Webhooks]]).
+- **Was ein Agent verbraucht hat** — die Zeile von Claude Code und Codex unter **Einstellungen → Erweiterungen → KI-Agenten** sagt, was er heute und in 30 Tagen verbraucht hat, und **Verbrauch…** zeigt es Tag für Tag für 7, 30 oder 90 Tage, nach Modell und Projekt, mit den Kosten derselben Tokens über die API; außerdem `brulion-cli acp usage`.
+- **Der Assistent ändert die App** — mit einem Modell im Netzwerk ändert der Assistent auf Wunsch auch Brulion selbst: das Design, die Schriftgröße, eine Akzentfarbe, eine Schaltfläche in der oberen Leiste, das Öffnen einer Ansicht.
+- **Ein Agent auf einem anderen Computer ändert die App auf dem Telefon** — mit **Ihm erlauben, die laufende App zu ändern** unter **Bearbeiten…** des Agenten ändern seine Werkzeuge auf dem Computer Brulion auf diesem Gerät, während er antwortet, und sehen es sich auf Bildschirmfotos an (über `brulion-cli acp serve`).
+- **Bilder im Browser** — die Büroklammer des KI-Chats wählt auch in der Browserversion Bilder aus.
+
+**Änderungen**
+- Whisper (Spracherkennung) rechnet auf einem ausgelasteten Prozessor mit weniger Threads, sodass eine Transkription den Rest des Computers nicht mehr ausbremst.
+
+Ältere Versionen findest du auf Englisch im Änderungsprotokoll der englischen Dokumentation und auf GitHub: https://github.com/janusz-bit/brulion/releases

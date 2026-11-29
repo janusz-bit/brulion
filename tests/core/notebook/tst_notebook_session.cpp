@@ -360,10 +360,12 @@ private Q_SLOTS:
         const QString data = u"/home/ala/.local/share/Brulion/Brulion"_s;
         QCOMPARE(docsNotebookFolder(u"pl"), u"Dokumentacja Brulionu"_s);
         QCOMPARE(docsNotebookFolder(u"en"), u"Brulion Documentation"_s);
-        QCOMPARE(docsNotebookFolder(u"de"), u"Brulion Documentation"_s);
+        QCOMPARE(docsNotebookFolder(u"de"), u"Brulion-Dokumentation"_s);
+        QCOMPARE(docsNotebookFolder(u"fr"), u"Brulion Documentation"_s);
         QCOMPARE(docsNotebookLanguage(data, data + u"/Dokumentacja Brulionu"_s), u"pl"_s);
         QCOMPARE(docsNotebookLanguage(data, data + u"/Brulion Documentation/"_s), u"en"_s);
         QCOMPARE(docsNotebookLanguage(data, data + u"/./Brulion Documentation"_s), u"en"_s);
+        QCOMPARE(docsNotebookLanguage(data, data + u"/Brulion-Dokumentation"_s), u"de"_s);
         QCOMPARE(docsNotebookLanguage(data, data + u"/Przykładowy brulion"_s), QString());
         QCOMPARE(docsNotebookLanguage(data, u"/home/ala/Dokumentacja Brulionu"_s), QString());
         QCOMPARE(docsNotebookLanguage(data, QString()), QString());

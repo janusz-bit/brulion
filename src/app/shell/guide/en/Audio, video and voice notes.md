@@ -43,7 +43,7 @@ Brulion can write down what was said — in Polish, English and many other langu
    - **Base** (78 MB) — fast on any device, but rough in Polish;
    - **Large Turbo** (547 MB) — the most accurate, also with names and numbers; slower, on a phone a minute of speech takes a while.
 2. Tap **Download** (best over Wi-Fi; you can leave the page, and a download that stops goes on from where it was).
-3. Choose the **language**: *Automatic* recognizes it from the first half minute; *Polish* or *English* is better for short notes.
+3. Choose the **language**: *Automatic* recognizes it from the first half minute; *Polish*, *English* or *German* is better for short notes.
 
 With **Transcribe voice notes** on (the default), a voice note you record is written down by itself. Any recording in a note — also one you got from elsewhere — is written down from its menu: **More → Transcribe**. While it works the player says how far it is, with **Stop**; when it is done, the text appears **right under the recording**, as ordinary blocks you can edit, move or delete. Several recordings are written down one after another.
 

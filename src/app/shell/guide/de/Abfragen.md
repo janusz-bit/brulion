@@ -1,0 +1,131 @@
+---
+tags: [dokumentation]
+brulion: document
+---
+# Abfragen
+
+Ein Block mit der Sprache `query` sammelt Aufgaben, Blöcke, Seiten oder Erinnerungen aus dem ganzen Notizbuch und zeigt sie live an. Aufgaben kannst du direkt in den Ergebnissen abhaken. Hier sind die Seiten mit dem Tag #dokumentation, also alle Seiten dieses Notizbuchs:
+
+```query
+type:pages tag:dokumentation sort:page
+```
+
+Füge eine Abfrage mit dem Befehl `/Query` oder mit der Schaltfläche „Als Abfrage anzeigen“ in der Ansicht [[Aufgaben|Aufgaben]] ein. Standardmäßig hat das Ergebnis höchstens 500 Einträge; füge `limit:20` hinzu, um es zu kürzen.
+
+## Syntax
+- Trenne Bedingungen durch Leerzeichen oder Zeilenumbrüche. **Alle** Bedingungen müssen erfüllt sein; durch Kommas getrennte Werte bedeuten „oder“ (`status:todo,doing`).
+- Ein Minus vor einer Bedingung kehrt sie um: `-tag:privat`, `-kaufen`.
+- `//` leitet einen Kommentar bis zum Zeilenende ein, und eine Zeile, die mit `# ` beginnt, ist ein Kommentar (zum Beispiel der Titel der Abfrage).
+- Kurzformen: Ein einfaches Wort durchsucht den Text, `#arbeit` steht für `tag:arbeit`, `[[Seite]]` für `ref:Seite`.
+- Schlüssel und Werte hängen nicht von Groß-/Kleinschreibung oder Akzenten ab, und es gibt sie auch auf Polnisch (`stan:otwarte termin:jutro` ist `status:open due:tomorrow`), daher funktionieren auch Abfragen aus polnischen Notizen.
+- Wenn du eine Seite umbenennst oder eine Seite oder einen Ordner verschiebst, ändern sich die Filter `tag:`, `ref:`, `[[…]]`, `page:` und `path:`, die sie nennen, mit (ein Name mit Leerzeichen kommt in `[[…]]`: `tag:[[Mein Haus]]`).
+
+## Die wichtigsten Schlüssel
+| Schlüssel | Was er tut |
+|---|---|
+| `type:` | `tasks`, `blocks`, `pages`, `reminders` |
+| `status:` | `todo`, `doing`, `done`, `cancelled`, `deferred`, `open` (todo + doing), `closed`, `all` |
+| `priority:` | `highest`, `high`, `medium`, `low`, `lowest`, `none` |
+| `tag:` | ein Tag; `projekt` erfasst auch `projekt/haus` |
+| `page:` | eine Seite nach Titel, Pfad oder Alias; `this` ist die Seite mit der Abfrage |
+| `path:` | der Anfang eines Pfads, z. B. `Projekte/` |
+| `ref:` | Elemente, die auf eine Seite verlinken oder ihren Tag tragen (`ref:Haus` erfasst auch `#haus`) |
+| `due:`, `scheduled:`, `start:`, `done:`, `created:` | eine Bedingung für ein Datum einer Aufgabe |
+| `remind:` | eine Bedingung für das Datum einer Erinnerung |
+| `date:` | eine Bedingung für ein Journaldatum |
+| `is:` | `blocked` — die Aufgabe wartet auf eine Aufgabe, die nicht erledigt ist (`⛔`), `blocking` — eine andere Aufgabe wartet auf sie, `running` — ihr Timer läuft, `tracked` — für sie ist Zeit erfasst; `-is:blocked` sind die Aufgaben, die nicht blockiert sind |
+| `sort:` | z. B. `sort:due,-priority`; ein Minus kehrt die Reihenfolge um; auch eine Eigenschaft: `sort:-kosten` |
+| `group:` | `page`, `due`, `tag`, `status`, `priority`… oder eine Eigenschaft: `group:phase` |
+| `limit:` | die höchste Anzahl an Ergebnissen |
+| `key::value` | eine Eigenschaft — siehe unten |
+| `view:` | `table`, `board`, `gallery`, `calendar`, `list` — siehe unten |
+| `columns:`, `summary:` | die Spalten einer Ansicht und ihre Summen, Durchschnitte… — siehe unten |
+
+## Datumsangaben in Bedingungen
+Die Operatoren `<`, `<=`, `>`, `>=` stehen vor dem Ausdruck; ohne Operator muss das Datum in den angegebenen Tag oder Zeitraum fallen.
+
+- Tage: `today`, `tomorrow`, `yesterday`, `2026-10-15`,
+- Verschiebungen: `+7d`, `-2w`, `+1m`, `+1y`,
+- Zeiträume: `this-week`, `next-week`, `this-month`, `last-month`…,
+- ein Bereich: `today..+7d`,
+- Wörter: `overdue`, `none`, `any`.
+
+Beispiel: `due:<=+7d` bedeutet „innerhalb einer Woche fällig, überfällige eingeschlossen“.
+
+## Beispiele
+- `type:tasks status:open tag:arbeit due:<=+7d sort:due` — unerledigte Aufgaben mit dem Tag #arbeit für die kommende Woche,
+- `remind:this-week` — Erinnerungen für diese Woche,
+- `type:pages tag:projekt sort:page` — Projektseiten,
+- `ref:this` — Blöcke, die auf diese Seite verlinken oder ihren Tag tragen,
+- `type:tasks ref:this status:open group:page` — unerledigte Aufgaben, die mit dieser Seite zu tun haben, gruppiert,
+- `status:open -is:blocked sort:due` — was du jetzt sofort erledigen kannst (ohne Aufgaben, die auf etwas warten).
+
+Siehe auch [[Erinnerungen und Alarme|Erinnerungen und Alarme]]. Enthält eine Abfrage einen Fehler, erscheint anstelle der Ergebnisse eine Beschreibung dessen, was zu korrigieren ist.
+
+## Eigenschaften
+Zwei Doppelpunkte filtern nach einer Eigenschaft — einer Seite (ihr Frontmatter oder `key:: value`-Zeilen am Anfang) oder eines Blocks (seine eigenen `key:: value`-Zeilen, sonst die seines übergeordneten Blocks, sonst die seiner Seite):
+
+- `status::erledigt`, `status::"in Arbeit"` — Text (Groß-/Kleinschreibung und Akzente spielen keine Rolle); eine Liste passt, wenn eines ihrer Elemente passt,
+- `kosten::>100`, `kosten::<=1200`, `kosten::100..200` — Zahlen als Zahlen,
+- `due::<today`, `due::this-week`, `due::today..+7d` — Daten, wie bei den Datumsbedingungen oben,
+- `verantwortlich::[[Max Mustermann]]` — ein Link zu dieser Seite (ein Alias funktioniert auch),
+- `dringend::true` — ein Kontrollkästchen,
+- `name::*haus*` — ein Muster,
+- `due::none` — keine solche Eigenschaft (oder eine leere), `bewertung::any` — die Eigenschaft ist vorhanden,
+- `-status::erledigt` — alles andere; Werte nach einem Komma bedeuten „oder“: `status::geplant,"in Arbeit"`.
+
+Ein Schlüssel hängt nicht von Groß-/Kleinschreibung oder Akzenten ab (`gebuhr::` findet `Gebühr`); einer mit Leerzeichen kommt in Anführungszeichen: `"Abgabe am"::2026-11-01`. Bei Seiten nehmen `sort:` und `group:` auch Namen von Eigenschaften (`type:pages sort:-kosten group:status`); `status::` mit zwei Doppelpunkten meint immer die Eigenschaft, auch bei Aufgaben.
+
+```text
+type:pages tag:projekt status::"in Arbeit",geplant kosten::>100 sort:-kosten
+type:tasks phase::einkauf status:open
+```
+
+## Ansichten: Tabellen, Boards, Galerien, Kalender
+`view:` zeigt die Ergebnisse anders an — und lässt dich sie direkt dort ändern:
+
+- `view:table` — eine Tabelle: `columns:` wählt ihre Spalten (`title`, `status`, `due`, `tags`, `path`, `mtime`… oder eine beliebige Eigenschaft), und eine Spalte `"Brutto = kosten * 1.23"` ist eine Formel (die Funktionen von Dataview: `round`, `dateformat`, `length`…). `summary:kosten=sum,bewertung=average` fügt unter den Spalten Ergebnisse hinzu (auch `min`, `max`, `median`, `count`, `unique`, `earliest`, `latest`…). Klick auf eine Zelle, um sie zu ändern: Brulion schreibt diese eine Eigenschaft in die Seite (oder in die `key::`-Zeile einer Aufgabe) und lässt alles andere, wie es ist; Ctrl+Z macht das auf dieser Seite rückgängig, und die Änderung einer anderen Seite hat **Rückgängig** in ihrer Meldung. Ein Klick auf den Kopf einer Spalte sortiert nach ihr; ihr Menü (Rechtsklick, langes Drücken) verschiebt sie oder blendet sie aus; **Spalten** fügt eine hinzu. Das ändert `sort:` und `columns:` der Abfrage selbst.
+- `view:board` — ein Board: Spalten nach `group:` (Aufgaben standardmäßig nach Status), Karten, die du mit der Maus in eine andere Spalte ziehst — auf dem Telefon, nachdem du einen Finger auf der Karte gehalten hast. Lässt du eine Karte los, wird der Wert der Spalte geschrieben: der Status der Aufgabe oder die Eigenschaft (`group:phase`). **+** in einer Spalte fügt eine Seite (oder eine Aufgabe) mit diesem Wert hinzu.
+- `view:gallery` — Karten mit dem Titelbild jeder Seite oder ihrem ersten Bild.
+- `view:calendar` — ein Monat mit den Zeilen an ihren Daten (Aufgaben nach ihrem Fälligkeitsdatum, Seiten nach einer Datumseigenschaft oder `group:date-property`); zieh einen Eintrag auf einen anderen Tag, um ihn zu verschieben; die Pfeile wechseln den Monat.
+- `view:list` — eine Zeile pro Eintrag.
+
+**+** oben legt eine neue Zeile an: eine Seite im Ordner aus dem `path:` der Abfrage, mit ihrem `tag:` und den Werten ihrer `key::value`-Filter — oder, bei Aufgaben, eine Aufgabe auf dieser Seite.
+
+Probier es aus: Das Board unten zeigt die Aufgaben dieser Seite nach Status — zieh eine Karte nach „Erledigt“:
+
+```query
+type:tasks page:this view:board
+```
+
+- [ ] Über Ansichten lesen
+- [/] Ein Board ausprobieren
+- [ ] Eine Tabelle meiner Projekte anlegen
+
+```text
+type:pages tag:projekt view:table sort:-kosten
+columns:title,status,kosten,due,"Brutto = kosten * 1.23"
+summary:kosten=sum
+```
+
+## Datenbanken aus Obsidian (Bases)
+Eine `.base`-Datei aus Obsidian öffnet sich in Brulion als Seite mit ihren Ansichten (Tabelle, Karten, Liste, Kanban-Board; eine Landkarte wird als Tabelle angezeigt). Ihre Filter (`file.hasTag("buch")`, `file.inFolder("Bücher")`, `status != "erledigt"`), Formeln (`preis.toFixed(2)`, `if(…)`), Anzeigenamen, Sortierung, Gruppen, Limits und Zusammenfassungen funktionieren wie in Obsidian. Eine Notiz zeigt die Ansicht einer Datenbank dort, wo sie sie einbettet — `![[Bücher.base]]` oder `![[Bücher.base#Aktuelle Lektüre]]` für die Ansicht mit diesem Namen —, und ein Codeblock mit der Sprache `base` zeigt das YAML einer Datenbank direkt in einer Notiz. Das Bearbeiten einer Zelle oder Ziehen einer Karte schreibt die Eigenschaft der Notiz, und eine Änderung der Sortierung oder der Spalten wird in die Datenbank zurückgeschrieben — nur diese Zeilen ändern sich. Reguläre Ausdrücke und Funktionen von Plugins melden, dass sie nicht unterstützt werden, statt zu scheitern.
+
+## Dataview-Abfragen aus Obsidian
+Ein mit Obsidian geteilter Vault enthält oft Abfragen des Plugins Dataview. Brulion zeigt auch deren Ergebnisse: Ein Codeblock mit der Sprache `dataview` listet Seiten, eine Tabelle oder Aufgaben auf, nur zum Lesen — abhaken lassen sich nur die Aufgaben.
+
+```text
+TABLE status, budget AS "Budget" FROM #projekt WHERE status != "erledigt" SORT budget DESC
+```
+
+- `LIST`, `TABLE` (Spalten mit `AS "Name"`, `WITHOUT ID` blendet die Seitenspalte aus), `TASK` und `CALENDAR` (unten),
+- `FROM #tag`, `FROM "Ordner"`, `FROM [[Seite]]` (Seiten, die darauf verlinken), kombiniert mit `AND`, `OR` und `-`,
+- `WHERE`, `SORT … DESC`, `GROUP BY`, `FLATTEN`, `LIMIT`,
+- Felder aus dem Frontmatter und aus `key:: value`-Zeilen sowie `file.name`, `file.mtime`, `file.tags`, `file.tasks`…,
+- Datumsangaben wie `date(today) + dur(7 days)` und die Funktionen von Dataview (`contains`, `length`, `round`, `dateformat`…).
+
+`CALENDAR termin` zeigt einen Monat mit einem Punkt für jede Seite am Tag ihres Datums (hier das Feld `termin`; `file.day` ist das Datum einer Tagesnotiz). Die Pfeile wechseln den Monat; tippe auf einen Tag, um seine Seite zu öffnen oder eine seiner Seiten auszuwählen.
+
+Eine **Inline-Abfrage** ist Inline-Code, der mit `=` beginnt, wie in Dataview: Diese Seite heißt `= this.file.name`, und in einer Woche ist `= date(today) + dur(1 week)`. Sie zeigt den Wert, und in der Datei bleibt die Abfrage stehen. Derselbe Code ist auch eine [[Berechnungen#Berechnungen im Text|Berechnung im Text]]: Hat der Rechner ein Ergebnis (`= 52 * 7`), wird dieses Ergebnis angezeigt; Dataview liest nur, was der Rechner nicht kann.
+
+Brulion liest diese Abfragen selbst und führt nie Skripte aus: `dataviewjs`-Blöcke und `$= …`-Abfragen bleiben Code (sie sind JavaScript), und Funktionen mit regulären Ausdrücken melden, dass sie nicht unterstützt werden.

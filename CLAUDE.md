@@ -16,7 +16,7 @@ Read before changing code:
 * `docs/SYNC-ENCRYPTION.md` — end-to-end encrypted sync: formats, keys, decisions.
 * `docs/EXTENSIONS.md` — Luau extensions (scripting): the `b` API, extension pages, the sandbox.
   A change to `b` goes into its reference there and into the documentation notebook's "Extension
-  API" page in both languages; `tst_extensions_docs` runs every ```` ```luau ```` example of the
+  API" page in every language (en, pl, de); `tst_extensions_docs` runs every ```` ```luau ```` example of the
   documentation and fails for a function no reference names.
 * `docs/NOTEBOOK-SETTINGS.md` — the notebook's settings in a note and the interface layout as text
   (design, and what is built of it).
@@ -93,4 +93,7 @@ builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub 
   see it: the UI translation (`i18n/`), README's Polish section, the Polish part of
   `.github/release-notes.md` ("Nowości w …"), `fastlane/metadata/android/pl/`, and the in-app
   notebooks (`src/app/shell/guide/pl/` next to `guide/en/`, the Polish sample in `demovault.cpp`) —
-  change both languages together. Polish stays as data: parser keywords, examples, test text.
+  change both languages together. German is the third UI language (`i18n/brulion_de.ts`,
+  `guide/de/`, the German sample; the list of languages is `src/core/dates/languages.h`): a new UI
+  text or guide change goes into it too (`i18n/README.md`). Polish stays as data: parser
+  keywords, examples, test text.

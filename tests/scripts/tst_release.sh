@@ -676,6 +676,14 @@ expect "... the Polish one has it" lacks 'Lista zmian.md has no section'
 commit "$work" 'src/app/shell/guide/en/Changelog.md' '## 0.3.6 — October 22, 2026' "List the changes of 0.3.6 in English"
 rel "$work" --dry-run patch
 expect "... both have it: no warning" lacks 'has no section'
+# The German one (guide/de/Änderungsprotokoll.md): checked as well.
+mkdir -p "$work/src/app/shell/guide/de"
+commit "$work" 'src/app/shell/guide/de/Änderungsprotokoll.md' '## 0.3.5 — 21. Oktober 2026' "The German changelog"
+rel "$work" --dry-run patch
+expect "guide/de: no section for 0.3.6, pointed out" has 'src/app/shell/guide/de/Änderungsprotokoll.md has no section "## 0.3.6"'
+commit "$work" 'src/app/shell/guide/de/Änderungsprotokoll.md' '## 0.3.6 — 22. Oktober 2026' "List the changes of 0.3.6 in German"
+rel "$work" --dry-run patch
+expect "... all three have it: no warning" lacks 'has no section'
 
 echo "--- a dirty working tree, an unreachable origin"
 fixture misc

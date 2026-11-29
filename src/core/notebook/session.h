@@ -49,9 +49,10 @@ QString deviceStatePath(const QString &appDataDir, const QString &vaultRoot);
 void keepDeviceStatePrivate(const QString &stateDir);
 
 /// The folder name (in the app's data folder) of the documentation notebook the app writes in
-/// `language`: "Dokumentacja Brulionu" for "pl", "Brulion Documentation" for anything else.
+/// `language`: "Dokumentacja Brulionu" for "pl", "Brulion-Dokumentation" for "de", "Brulion
+/// Documentation" for anything else (dates::uiLocaleOr).
 QString docsNotebookFolder(QStringView language);
-/// The language ("en" | "pl") of the documentation notebook at `path` — either language's folder
+/// The language (a dates::uiLocales() code) of the documentation notebook at `path` — any language's folder
 /// in `appDataDir`, whatever the UI language is now —, "" when `path` is not one of them. The app
 /// never starts in it, quick capture never writes to it (brulion-cli neither).
 QString docsNotebookLanguage(const QString &appDataDir, const QString &path);

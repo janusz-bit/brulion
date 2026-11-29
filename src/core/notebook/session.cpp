@@ -1,5 +1,6 @@
 #include "notebook/session.h"
 
+#include "dates/languages.h"
 #include "index/vaultindex.h"
 #include "notebook/indexcachekeeper.h"
 #include "text/text.h"
@@ -30,7 +31,15 @@ void keepDeviceStatePrivate(const QString &stateDir)
 
 QString docsNotebookFolder(QStringView language)
 {
-    return language == u"pl" ? u"Dokumentacja Brulionu"_s : u"Brulion Documentation"_s;
+    switch (dates::uiLocaleOr(language)) {
+    case dates::UiLocale::Polish:
+        return u"Dokumentacja Brulionu"_s;
+    case dates::UiLocale::German:
+        return u"Brulion-Dokumentation"_s;
+    case dates::UiLocale::English:
+        break;
+    }
+    return u"Brulion Documentation"_s;
 }
 
 QString docsNotebookLanguage(const QString &appDataDir, const QString &path)
@@ -38,7 +47,8 @@ QString docsNotebookLanguage(const QString &appDataDir, const QString &path)
     if (appDataDir.isEmpty() || path.trimmed().isEmpty())
         return {};
     const QString clean = QDir::cleanPath(path.trimmed());
-    for (const QString &language : {u"en"_s, u"pl"_s}) {
+    for (const dates::UiLocale locale : dates::uiLocales()) {
+        const QString language = dates::languageCode(locale);
         if (clean == QDir::cleanPath(appDataDir + u'/' + docsNotebookFolder(language)))
             return language;
     }

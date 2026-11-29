@@ -106,8 +106,8 @@ PageExtension readPageExtension(const VaultPath &path, const ParsedNote &note, Q
 /// The hash of an extension's permissions and code (PageExtension::hash; built-in sources too).
 QString extensionHash(const QStringList &permissions, const QString &code);
 
-/// The text of a new extension page in `language` ("pl" | "en"): the tag, a description and a
-/// small example (a command, a view, a hook), every line explained.
+/// The text of a new extension page in `language` ("pl", "de", anything else English): the tag, a
+/// description and a small example (a command, a view, a hook), every line explained.
 QString newExtensionPage(const QString &language);
 
 /// The text of an extension page holding `code` (the Luau source, one ```luau block) in `language`

@@ -128,9 +128,9 @@ qt_add_library(brulion_shell STATIC
     # The views' C++ (qml/views/*.qml)
     ${_brulion_shell_dir}/cleanupselection.h ${_brulion_shell_dir}/cleanupselection.cpp
 )
-# The documentation (guide/<language>/*.md, Brulion notes about Brulion: en English, pl Polish) as
+# The documentation (guide/<language>/*.md, Brulion notes about Brulion: en English, pl Polish, de German) as
 # :/guide/<language>/<name>.md; demovault.cpp (updateDocsVault) writes one language's pages at the
-# root of the separate notebook "Brulion Documentation" (Polish: "Dokumentacja Brulionu") and keeps
+# root of the separate notebook "Brulion Documentation" (notebook::docsNotebookFolder()) and keeps
 # them up to date.
 file(GLOB_RECURSE _brulion_guide_files CONFIGURE_DEPENDS ${_brulion_shell_dir}/guide/*.md)
 qt_add_resources(brulion_shell brulion_guide

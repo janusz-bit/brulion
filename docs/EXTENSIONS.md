@@ -2741,9 +2741,9 @@ view's nodes, `set` with its Undo, `add`'s form asked again, `tick`, the empty s
 notes × 8 habits within the time limit), the AI assistant as an agent (a turn of a conversation: its history, the page it
 is about, what it says it does), the documentation (`tst_extensions_docs`: every
 ```` ```luau ```` example of this document, of docs/SYNTAX.md and of the documentation notebook's
-pages in both languages loads and runs on a real notebook — its commands with their questions and
-the model answered, its views and their actions, its hooks —, both languages have the same
-examples, and the references name every function of `b`, of `b.ui` and every hook event), and
+pages in every language (English, Polish, German) loads and runs on a real notebook — its commands
+with their questions and the model answered, its views and their actions, its hooks —, every
+language has the same examples, and the references name every function of `b`, of `b.ui` and every hook event), and
 **ten sample extensions** (`tests/core/extensions/samples/extensions`: pages as people write them,
 Polish and English — a word count, a task review, a mood log, expenses, a project index kept by
 hooks, a pomodoro timer, an extension that writes extensions, flashcards, a link check, action
