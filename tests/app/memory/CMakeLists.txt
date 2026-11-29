@@ -20,8 +20,9 @@ if(TARGET brulion_ui_memory)
         brulion_add_test(tst_memory_policy
             SOURCES tst_memory_policy.cpp
             LIBS brulion_ui_memory brulion_platform Qt6::Qml Qt6::Quick)
+        # (Its waits are multiplied by BRULION_TEST_SLOWDOWN: under the sanitizers it takes ~120 s.)
         set_tests_properties(tst_memory_policy PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH}"
-            TIMEOUT 120)
+            TIMEOUT 600)
     endif()
 endif()
