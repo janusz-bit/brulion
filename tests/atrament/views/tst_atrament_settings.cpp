@@ -182,6 +182,7 @@ private Q_SLOTS:
     void swatchesRow();
     void swatchesWrapEvenly();
     void buttonRowWithoutTitle();
+    void swatchesSelectionAndMarks();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -536,6 +537,7 @@ void TestAtramentSettings::swatchesPerLine_data()
     QTest::newRow("3 + 3 + 2") << 8 << 120.0f << 3;
     QTest::newRow("narrower than one") << 3 << 10.0f << 1;
     QTest::newRow("none") << 0 << 300.0f << 0;
+    QTest::newRow("one") << 1 << 300.0f << 1;
 }
 
 // ShellSettingRow.evenWrapWidth's rule: one line when the room holds them, else lines of the same
@@ -638,6 +640,61 @@ void TestAtramentSettings::buttonRowWithoutTitle()
     QVERIFY(!h.view.read(h.app).partBounds(3, SettingsView::Part::Text));
     h.tw.simulateClick(button.center());
     QCOMPARE(h.actions.last(), u"click key=reset"_s);
+}
+
+// The first swatch can be the selected one, a value none has selects none; the check only on the
+// selected swatch, black on a light colour and white on a dark one; "Custom…"'s plus in the text
+// colour; ← / → from none start at the first; a key with a modifier, or another key, asks nothing.
+void TestAtramentSettings::swatchesSelectionAndMarks()
+{
+    QVariantMap row = accentRow(u"coral"_s);
+    QVariantList options = row.value(u"options"_s).toList();
+    QVariantMap light = options[1].toMap();
+    light[u"value"_s] = u"lemon"_s;
+    light[u"label"_s] = u"lemon"_s;
+    light[u"colour"_s] = QColor(0xff, 0xe0, 0x66);
+    options[1] = light;
+    row[u"options"_s] = options;
+    QCOMPARE(std::get<SettingSwatches>(SettingRow::fromMap(row).control).selected, 0);
+    auto marks = [](Harness &h, std::u16string_view name) {
+        QList<at::Color> out;
+        const at::Rect r = h.node(at::Role::RadioButton, name)->bounds;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && r.contains(path->bounds.center()))
+                out.append(path->color);
+        return out;
+    };
+    const QVariantMap colours{{u"text"_s, QColor(0x10, 0x10, 0x10)}};
+    {
+        QVariantMap look = colours;
+        look[u"rows"_s] = QVariantList{row};
+        Harness h(look, {800, 300});
+        QVERIFY(!marks(h, u"coral").isEmpty());
+        QVERIFY(marks(h, u"coral").contains(at::rgb(0xffffff))); // (on the dark coral)
+        QVERIFY(marks(h, u"green").isEmpty());
+        QVERIFY(marks(h, u"Własny").contains(at::rgb(0x101010)));
+    }
+    row[u"value"_s] = u"lemon"_s;
+    {
+        QVariantMap look = colours;
+        look[u"rows"_s] = QVariantList{row};
+        Harness h(look, {800, 300});
+        QVERIFY(marks(h, u"lemon").contains(at::rgb(0x000000)));
+        QVERIFY(marks(h, u"coral").isEmpty());
+    }
+    row[u"value"_s] = u"none of them"_s;
+    QVariantMap look = colours;
+    look[u"rows"_s] = QVariantList{row};
+    Harness h(look, {800, 300});
+    for (const char16_t *name : {u"coral", u"lemon", u"green"})
+        QVERIFY(!h.node(at::Role::RadioButton, name)->states.checked);
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    h.tw.simulateKeystrokes(u"shift-right");
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateKeystrokes(u"x");
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateKeystrokes(u"right");
+    QCOMPARE(h.actions, (QStringList{u"choose key=accent value=lemon"_s}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

@@ -134,7 +134,6 @@ private:
     atrament::Div button(int row, const SettingButton &b);
     atrament::AnyElement swatches(int row, const SettingSwatches &s, atrament::Context<SettingsView> &cx);
     atrament::AnyElement swatch(int row, int index, const SettingSwatch &s, bool selected);
-    float rowWidth() const;
     atrament::SegmentIcon choiceIcons(const SettingChoice &choice) const;
     bool tabKey(const atrament::Keystroke &k, atrament::Window &window, atrament::Context<SettingsView> &cx);
     void focusRow(int row, atrament::Window &window, atrament::Context<SettingsView> &cx);

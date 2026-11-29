@@ -296,15 +296,10 @@ at::SegmentIcon SettingsView::choiceIcons(const SettingChoice &choice) const
     const float size = m_look.iconSize;
     const at::Color colour = m_look.text;
     return [icons, size, colour](int i) -> at::AnyElement {
-        const QString name = i >= 0 && std::size_t(i) < icons.size() ? icons[std::size_t(i)] : QString();
+        // (One icon per option: `segmented` asks for the options' indexes only.)
+        const QString &name = icons[std::size_t(i)];
         return name.isEmpty() ? at::AnyElement() : editor::atr::iconElement(name, size, colour);
     };
-}
-
-// The row's width inside the card (the window's, less the card's padding and border).
-float SettingsView::rowWidth() const
-{
-    return m_viewWidth - (m_look.compact ? 0 : 2 * (kCardPadding + 1));
 }
 
 // A swatch: the circle in its colour (or the sunken surface with an icon), the selected one ringed
@@ -353,7 +348,8 @@ at::AnyElement SettingsView::swatches(int row, const SettingSwatches &s, at::Con
     const SettingRow &r = m_look.rows[std::size_t(row)];
     const int count = int(s.options.size());
     const float box = m_look.controls.touch ? 44 : kSwatchBox;
-    const float room = m_look.compact ? rowWidth() : float(count) * box;
+    // (Compact the card is flat: the row is the window's width.)
+    const float room = m_look.compact ? m_viewWidth : float(count) * box;
     const SettingsView *self = this;
     const QString key = r.key;
     std::vector<QVariant> values;
