@@ -92,13 +92,15 @@ private Q_SLOTS:
 
     void isSyncablePath()
     {
-        for (const QString &p : {u"Strona.md"_s, u"Strona.sync-conflict-20261014-101010-ABCDEFG.md"_s,
-                                 u".brulion/config.json"_s, u"Notatki/Łódź.md"_s, u"Import/Logseq/pages/Strona.md"_s,
-                                 u"Projekty/Node_Modules.md"_s, u"assets/zdjęcie.png"_s})
+        for (const QString &p :
+             {u"Strona.md"_s, u"Strona.sync-conflict-20261014-101010-ABCDEFG.md"_s, u".brulion/config.json"_s,
+              u".brulion/comments"_s, u".brulion/comments/20261129-101200-ania-k3f9.md"_s, u"Notatki/Łódź.md"_s,
+              u"Import/Logseq/pages/Strona.md"_s, u"Projekty/Node_Modules.md"_s, u"assets/zdjęcie.png"_s})
             QVERIFY2(sync::isSyncablePath(p), qPrintable(p));
         for (const QString &p :
              {u".trash/a.md"_s, u".obsidian/app.json"_s, u".git/HEAD"_s, u"logseq/config.edn"_s,
-              u".brulion/cache.json"_s, u"~syncthing~a.md.tmp"_s, u"a/.brulion-tmp-1"_s, QString(), u"x.md.part"_s,
+              u".brulion/cache.json"_s, u".brulion/comments/a.txt"_s, u".brulion/comments/x/a.md"_s,
+              u"~syncthing~a.md.tmp"_s, u"a/.brulion-tmp-1"_s, QString(), u"x.md.part"_s,
               // The leftovers of interrupted writes (vaultutil::isLeftoverTempName()).
               u"Dziennik/.brulion-tmp-0123456789abcdef"_s, u".brulion-tmp-3f2504e0-4f89-41d3-9a0c-0305e82c3301"_s,
               u".BRULION-TMP-0123456789abcdef"_s,

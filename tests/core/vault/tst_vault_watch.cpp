@@ -258,6 +258,30 @@ private Q_SLOTS:
         QCOMPARE(configSpy.count(), 1);
     }
 
+    void commentsAreTrackedTheRestOfTheSettingsFolderIsNot()
+    {
+        // A shared notebook's comments (.brulion/comments/<id>.md, docs/SYNTAX.md "Comments") are
+        // the notebook's files — found, watched, synced —, nothing else under .brulion is, and no
+        // deeper folder.
+        Fixture f;
+        QVERIFY(f.open());
+        f.write(u".brulion/comments/20261129-101200-ania-k3f9.md"_s, "---\nnote: Plan.md\n---\nCzy parter?\n");
+        f.write(u".brulion/comments/notatka.txt"_s, "x");
+        f.write(u".brulion/comments/głębiej/a.md"_s, "x");
+        f.write(u".brulion/stan.md"_s, "x");
+        QCOMPARE(sorted(shortChanges(f.vault->rescan())),
+                 (QStringList{u"create:.brulion/comments/20261129-101200-ania-k3f9.md@external"_s}));
+        QVERIFY(f.vault->exists(u".brulion/comments/20261129-101200-ania-k3f9.md"_s));
+        const QList<FileStat> listed = f.vault->files(); // never a page
+        QVERIFY(std::ranges::none_of(listed, [](const FileStat &s) { return s.path.startsWith(u".brulion"_s); }));
+        QVERIFY(isCommentPath(u".brulion/comments"_s));
+        QVERIFY(isCommentPath(u".brulion/comments/a.md"_s));
+        QVERIFY(!isCommentPath(u".brulion/comments/a.txt"_s));
+        QVERIFY(!isCommentPath(u".brulion/comments/x/a.md"_s));
+        QVERIFY(!isCommentPath(u".brulion/a.md"_s));
+        QVERIFY(!isCommentPath(u"comments/a.md"_s));
+    }
+
     void aMissingVaultFolderIsNotAMassDeletion()
     {
         Fixture f;

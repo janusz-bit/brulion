@@ -476,6 +476,20 @@ bool isNotebookSettingsFile(const VaultPath &path)
     return notebookSettingsFiles().contains(path);
 }
 
+QString commentsFolder()
+{
+    return u".brulion/comments"_s;
+}
+
+bool isCommentPath(const VaultPath &path)
+{
+    static const QString prefix = commentsFolder() + u'/';
+    if (path == commentsFolder())
+        return true;
+    return path.startsWith(prefix) && path.endsWith(u".md"_s) && path.indexOf(u'/', prefix.size()) < 0
+           && path.size() > prefix.size() + 3;
+}
+
 namespace {
 
 constexpr qsizetype kMaxDictionaryWord = 100;

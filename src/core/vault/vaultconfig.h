@@ -42,6 +42,12 @@ QStringList parseDictionary(QStringView text);
 /// `words` as a dictionary file: parseDictionary()'s rules, one word per line ending in "\n".
 QString serializeDictionary(const QStringList &words);
 bool isNotebookSettingsFile(const VaultPath &path);
+/// ".brulion/comments" — the folder of a shared notebook's comments, one file each (docs/SYNTAX.md
+/// "Comments").
+QString commentsFolder();
+/// The comments folder or a `.md` file right in it: tracked and synced as the notebook's, though
+/// hidden (never a page, never indexed: paths::isIgnored()).
+bool isCommentPath(const VaultPath &path);
 
 struct ParsedVaultConfig {
     VaultConfig config;   ///< defaults merged with the valid values of the file
