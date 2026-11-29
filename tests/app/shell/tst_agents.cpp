@@ -4124,7 +4124,6 @@ private Q_SLOTS:
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         for (const char *name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"})
             env.insert(QString::fromLatin1(name), m_tmp.filePath(u"komputer-kodu-dom/"_s + QString::fromLatin1(name)));
-        env.insert(u"USERPROFILE"_s, env.value(u"HOME"_s)); // (Windows: QDir::home() is this one)
         const QStringList common{u"--vault"_s, computer, u"--state-dir"_s, m_tmp.filePath(u"komputer-kodu-urzadzenie"_s)};
         QProcess host;
         host.setProcessEnvironment(env);
@@ -4339,7 +4338,20 @@ private Q_SLOTS:
         QCOMPARE(chats->send(hejo, u"katalog"_s), hejo);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
         QCOMPARE(chats->turn(hejo)->failure(), QString());
+#ifdef Q_OS_WIN
+        // (Windows' QDir::home() is the user's profile, whatever HOME says: the same user's here.)
+        const QString scratchThere = QDir::cleanPath(QDir::home().filePath(u".brulion/scratch"_s));
+        const auto removeThere = qScopeGuard([&] { // (only this thread's: the user's own stay)
+            const QString page = ws->read(hejo);
+            const qsizetype at = page.indexOf(u"- 🤖 Katalog: "_s + scratchThere + u'/');
+            if (at >= 0) {
+                const qsizetype from = page.indexOf(u':', at) + 2;
+                QDir(page.mid(from, page.indexOf(u'\n', from) - from).trimmed()).removeRecursively();
+            }
+        });
+#else
         const QString scratchThere = QDir::cleanPath(m_tmp.filePath(u"komputer-kodu-dom/HOME/.brulion/scratch"_s));
+#endif
         QVERIFY2(ws->read(hejo).contains(u"- 🤖 Katalog: "_s + scratchThere + u'/'), qPrintable(ws->read(hejo)));
         // A message no agent answered (none paired then) goes with the next one, not lost.
         chats->setAgents({});
