@@ -1,0 +1,15 @@
+What's new in 0.35.0:
+• Brulion in German
+• Notebooks on Codeberg, GitLab or a server of your own
+• A notebook that is a Git repository (computer)
+• Comments in a shared notebook
+• Who changed what
+• Text while recording on Android
+• PDF notes and highlights
+• Search in more documents
+• Invitations from Brulion
+• Flashcards, further
+• The terminal of another computer
+• …
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.35.0

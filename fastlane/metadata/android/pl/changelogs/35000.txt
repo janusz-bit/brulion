@@ -1,0 +1,15 @@
+Nowości w 0.35.0:
+• Brulion po niemiecku
+• Notatniki na Codebergu, GitLabie albo własnym serwerze
+• Notatnik, który jest repozytorium Gita (komputer)
+• Komentarze we wspólnym notatniku
+• Kto co zmienił
+• Tekst w trakcie nagrywania na Androidzie
+• Notatki i zakreślenia w PDF
+• Szukanie w kolejnych dokumentach
+• Zaproszenia z Brulionu
+• Fiszki, dalej
+• Terminal innego komputera
+• …
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.35.0
