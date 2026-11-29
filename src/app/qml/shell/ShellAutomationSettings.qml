@@ -9,7 +9,8 @@ import Brulion
 // off), the open notebook's automation key (create, show, copy, renew, remove — kept on this
 // device only, never in the notebook), a builder for links (quick note, task, a page's section,
 // open a page, a new page) with "Copy" and "Try it", and where the browser version can take
-// web+brulion: links (WasmShell.registerProtocolHandler).
+// web+brulion: links (WasmShell.registerProtocolHandler). Its first card drawn by Atrament with
+// the other settings (`atrament`).
 ColumnLayout {
     id: section
 
@@ -38,7 +39,100 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: Theme.space2
 
+    /// Drawn by Atrament (SettingsView's settingsAtrament, docs/ATRAMENT.md "The views in Atrament
+    /// (M3)", step 9): the first card — what links without the key may do, the key, the browser's
+    /// links — as a SettingsAtramentSlot hosted by this section (groupAction below; a place to show
+    /// goes on to SettingsView); the link builder stays QML under it.
+    property bool atrament: false
+    property Item settingsView
+    readonly property list<var> noRows: []
+    readonly property list<var> policyOptions: [{ value: "ask", text: qsTr("Ask") }, { value: "key", text: qsTr("Only open") },
+                                                { value: "off", text: qsTr("Off") }]
+    readonly property list<var> keyButtons: [
+        { key: "copyKey", text: qsTr("Copy"), icon: "copy", variant: "ghost" },
+        { key: "renewKey", text: qsTr("New key"), icon: "refresh-cw", variant: "ghost" },
+        { key: "removeKey", text: qsTr("Remove"), variant: "ghost" }
+    ]
+    MapHolder { id: actionInfo }
+    function policyText(policy: string): string {
+        if (policy === "ask")
+            return qsTr("Opening works at once. Before a link writes, Brulion shows what it would add and asks.")
+        return policy === "key" ? qsTr("Links only open pages and views. Writing needs the notebook's key.")
+                                : qsTr("brulion:// links do nothing on this device.")
+    }
+    function keyText(): string {
+        if (section.key === "")
+            return qsTr("With the key in a link (key=…), Tasker, Shortcuts, scripts and launchers write into this notebook without asking. It stays on this device.")
+        return section.keyShown ? section.key : qsTr("Keep it private like a password: whoever has it can add to this notebook.")
+    }
+    function atramentRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const policy = "" + AppController.automationPolicy
+        const policyNote = section.policyText(policy)
+        const keyNote = section.keyText()
+        let rows = section.noRows
+        rows = Js.appended(rows, { key: "policy", kind: "choice", title: qsTr("Links without the key"), description: policyNote,
+                                   options: section.policyOptions, value: policy })
+        if (!section.hasNotebook)
+            rows = Js.appended(rows, { key: "noNotebook", kind: "text", title: qsTr("Automation key"),
+                                       description: qsTr("Open your notebook to make its automation key.") })
+        else if (section.key === "")
+            rows = Js.appended(rows, { key: "createKey", kind: "button", title: qsTr("Automation key"), description: keyNote,
+                                       text: qsTr("Create a key"), icon: "lock" })
+        else
+            rows = Js.appended(rows, { key: "showKey", kind: "button", title: qsTr("Automation key"), description: keyNote,
+                                       text: section.keyShown ? qsTr("Hide") : qsTr("Show"), variant: "ghost",
+                                       extras: section.keyButtons })
+        if (DeviceInfo.platform === "wasm")
+            rows = Js.appended(rows, { key: "registerWebLinks", kind: "button", title: qsTr("Links in this browser"),
+                                       description: qsTr("web+brulion: links open this Brulion. The browser asks once."),
+                                       text: qsTr("Allow"), icon: "external-link" })
+        return rows
+    }
+    /// A choice or a button; a place to show goes on to SettingsView (its page scrolls).
+    function groupAction(action: string, args: var, group: Item): void {
+        if (action !== "choose" && action !== "click") {
+            QmlCall.call3(section.settingsView, "groupAction", action, args, group)
+            return
+        }
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const value = "" + AppController.routeText(actionInfo.map, "value")
+        if (action === "choose")
+            AppController.automationPolicy = value
+        else
+            section.clickSetting(key)
+    }
+    function atramentSettingsAction(action: string, args: var): void { }
+    function clickSetting(key: string): void {
+        if (key === "createKey")
+            AppController.createAutomationKey()
+        else if (key === "showKey")
+            section.keyShown = !section.keyShown
+        else if (key === "copyKey" && Logs.copyText(section.key))
+            AppController.toast(qsTr("Key copied"), "success")
+        else if (key === "renewKey")
+            renewDialog.open()
+        else if (key === "removeKey")
+            removeDialog.open()
+        else if (key === "registerWebLinks")
+            AppController.registerWebLinks()
+    }
+    SettingsAtramentSlot {
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        settingsView: section
+        heading: qsTr("Automation")
+        note: qsTr("brulion:// links open pages and add notes, tasks and reminders from other apps, launchers, scripts and automation tools. The documentation's page “Automation” lists every link.")
+        rows: section.atramentRows()
+        // (Its self-test: ctest tst_views_qml_atrament_automation_settings.)
+        selfTestScript: "automation-settings-atrament-selftest"
+        selfTestUrl: Qt.resolvedUrl("../dev/SettingsAutomationAtramentSelfTest.qml")
+    }
+
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         text: qsTr("Automation")
         variant: "heading"
@@ -46,6 +140,7 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         objectName: "automationNote"
         wrapMode: Text.Wrap
@@ -54,6 +149,7 @@ ColumnLayout {
     }
 
     BCard {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
         flat: Theme.compact

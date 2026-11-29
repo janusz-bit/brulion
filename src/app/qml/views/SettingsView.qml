@@ -4800,7 +4800,11 @@ Item {
 
     Component {
         id: automationSection
-        ShellAutomationSettings {}
+        // (Drawn by Atrament with the settings: its first card a group it hosts.)
+        ShellAutomationSettings {
+            atrament: root.settingsAtrament
+            settingsView: root
+        }
     }
 
     Component {

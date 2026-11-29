@@ -2250,6 +2250,11 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    notebook is read by meaning — the editor's `paintSpinner` moved into the framework
    (`ui/controls.h`, the platform's clock), the view drawn again every 33 ms while a row is busy and
    asking for nothing otherwise (busyRowSpins).
+   Then Automation's first card (ShellAutomationSettings hosting it as Privacy does: what links
+   without the key may do, the key with Show / Copy / New key / Remove, the browser's links); the
+   link builder (chips, fields without titles, the link in mono) stays QML under it — a form, not
+   rows. Self-test `tst_views_qml_atrament_automation_settings` ("Only open", "Create a key",
+   "Show").
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
