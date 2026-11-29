@@ -4124,6 +4124,7 @@ private Q_SLOTS:
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         for (const char *name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"})
             env.insert(QString::fromLatin1(name), m_tmp.filePath(u"komputer-kodu-dom/"_s + QString::fromLatin1(name)));
+        env.insert(u"USERPROFILE"_s, env.value(u"HOME"_s)); // (Windows: QDir::home() is this one)
         const QStringList common{u"--vault"_s, computer, u"--state-dir"_s, m_tmp.filePath(u"komputer-kodu-urzadzenie"_s)};
         QProcess host;
         host.setProcessEnvironment(env);
