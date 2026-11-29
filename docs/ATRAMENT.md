@@ -1911,7 +1911,9 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    request, the keys, the chips' colours and narrow rows, a day shown at the top, the model
    followed, the look's map) and the self-test `tst_views_qml_atrament_agenda`
    (qml/dev/AgendaAtramentSelfTest.qml: tomorrow's task ticked off in its file by its box, a day
-   picked by its header, ↓ and Enter, the Journal button). Measured: a scroll step through 120 days
+   picked by its header, ↓ and Enter, the Journal button; `_narrow` at 1000 px, where the view is
+   too narrow for the day panel beside it and a picked day opens its sheet over the agenda, closed
+   by Escape). Measured: a scroll step through 120 days
    of four entries 0.2 ms of scene, 0.6 ms with the CPU renderer (median; docs/PERFORMANCE.md
    "Atrament's views against M3"). **Not yet**: Tab through the entries (their own focus), touch's
    long press for the menus.

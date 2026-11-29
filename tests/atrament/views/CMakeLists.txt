@@ -47,18 +47,23 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         FIXTURES_REQUIRED views_search_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
-    # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button.
-    set(_agenda_home ${CMAKE_CURRENT_BINARY_DIR}/views-agenda-atrament-home)
-    brulion_test_profile(_agenda_profile views-agenda-atrament)
-    add_test(NAME tst_views_qml_atrament_agenda_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_agenda_home} ${_agenda_profile_DIRS})
-    set_tests_properties(tst_views_qml_atrament_agenda_home PROPERTIES FIXTURES_SETUP views_agenda_atrament_home)
-    add_test(NAME tst_views_qml_atrament_agenda
-        COMMAND brulion --demo --route "{\"view\":\"calendar\",\"mode\":\"agenda\"}" --editor-script agenda-atrament-selftest
-            --atrament-views --no-single-instance --size 1200x800 --now "2026-10-14 10:00" --locale pl)
-    set_tests_properties(tst_views_qml_atrament_agenda PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_agenda_home}/data;XDG_CONFIG_HOME=${_agenda_home}/config;XDG_CACHE_HOME=${_agenda_home}/cache;XDG_STATE_HOME=${_agenda_home}/state${_agenda_profile}"
-        FIXTURES_REQUIRED views_agenda_atrament_home TIMEOUT 300 PROCESSORS 2
-        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button — with the
+    # day panel beside the agenda (1200 px) and with the day's sheet over it (`_narrow`, 1000 px).
+    foreach(_agenda IN ITEMS "agenda;1200x800" "agenda_narrow;1000x800")
+        list(GET _agenda 0 _name)
+        list(GET _agenda 1 _size)
+        set(_agenda_home ${CMAKE_CURRENT_BINARY_DIR}/views-${_name}-atrament-home)
+        brulion_test_profile(_agenda_profile views-${_name}-atrament)
+        add_test(NAME tst_views_qml_atrament_${_name}_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_agenda_home} ${_agenda_profile_DIRS})
+        set_tests_properties(tst_views_qml_atrament_${_name}_home PROPERTIES FIXTURES_SETUP views_${_name}_atrament_home)
+        add_test(NAME tst_views_qml_atrament_${_name}
+            COMMAND brulion --demo --route "{\"view\":\"calendar\",\"mode\":\"agenda\"}" --editor-script agenda-atrament-selftest
+                --atrament-views --no-single-instance --size ${_size} --now "2026-10-14 10:00" --locale pl)
+        set_tests_properties(tst_views_qml_atrament_${_name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_agenda_home}/data;XDG_CONFIG_HOME=${_agenda_home}/config;XDG_CACHE_HOME=${_agenda_home}/cache;XDG_STATE_HOME=${_agenda_home}/state${_agenda_profile}"
+            FIXTURES_REQUIRED views_${_name}_atrament_home TIMEOUT 300 PROCESSORS 2
+            FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    endforeach()
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
     set(_month_home ${CMAKE_CURRENT_BINARY_DIR}/views-month-atrament-home)

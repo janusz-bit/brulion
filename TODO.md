@@ -297,10 +297,6 @@ done in the repository simply disappears from the list.
   over it as one unit in a block, in Markdown source mode and in a table cell (both editors;
   docs/UI.md); untried on a real phone: the long press on an edited chip with Android's and
   GrapheneOS's own text selection handles.
-* **The agenda's self-test at 1000 px** — `tst_views_qml_atrament_agenda` runs at 1200 px: at 1000 px
-  (the day panel beside the agenda) its steps "Enter picks the current day" and "the Journal button
-  opens the daily note" time out — the agenda list drawn by Atrament at that width (the day panel's
-  binding loop that was seen there is gone: PlanningItemRow.chipRoom).
 
 ## Capture
 

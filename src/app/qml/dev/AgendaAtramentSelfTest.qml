@@ -10,16 +10,20 @@ import Brulion
 // tst_views_qml_atrament_agenda; CalendarView loads it when its agenda is Atrament's). With real
 // keys and clicks through the window: tomorrow's task ticked off in its file by its box, a day
 // picked by its header (the selection follows), ↓ and Enter picking the next day, a day's
-// "Journal" button opening its daily note.
+// "Journal" button opening its daily note. Where the day panel does not fit beside the agenda
+// (CalendarView.sideBySide false: ctest tst_views_qml_atrament_agenda_narrow, 1000 px) a picked day
+// opens its sheet over the agenda, closed by Escape before the next keys and clicks.
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
     id: test
 
-    /// CalendarView's parts: the view itself, its model, the agenda drawn by Atrament.
+    /// CalendarView's parts: the view itself, its model, the agenda drawn by Atrament, the day's
+    /// sheet (narrow views).
     final property Item calendarView
     final property CalendarModel calendar
     final property AtramentView list
+    final property BDialog daySheet
 
     property int failures: 0
     property int stepIndex: 0
@@ -89,6 +93,22 @@ Item {
                && Js.indexOf(test.fileLines[test.taskLine], done ? "[x]" : "[ ]") >= 0
     }
 
+    /// The day panel does not fit beside the agenda: a picked day opens its sheet.
+    function narrow(): bool {
+        return DevTest.property(test.calendarView, "sideBySide") !== true
+    }
+    /// `date` picked: the selection on it and, in a narrow view, its sheet open.
+    function picked(date: string): bool {
+        return test.calendar.anchorDate === date && (!test.narrow() || test.daySheet.opened)
+    }
+    /// Checked that the picked day's sheet opened (narrow views), and closed by Escape.
+    function closeSheet(what: string): void {
+        if (!test.narrow())
+            return
+        test.check(test.daySheet.opened, what + " opens its sheet over the agenda")
+        events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+    }
+
     /// The first day with a daily note (−1: none).
     function journalRow(): int {
         const count = test.calendar.rowCount()
@@ -114,9 +134,14 @@ Item {
             test.click(test.taskRow, "header")
         }
         if (test.at())
-            test.waitFor(test.calendar.anchorDate === test.tomorrow)
+            test.waitFor(test.picked(test.tomorrow))
         if (test.at()) {
             test.check(test.calendar.anchorDate === test.tomorrow, "a click on a day's header picks it: " + test.calendar.anchorDate)
+            test.closeSheet("a click on a day's header")
+        }
+        if (test.at())
+            test.waitFor(!test.daySheet.visible)
+        if (test.at()) {
             test.list.forceActiveFocus()
             events.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
         }
@@ -127,11 +152,14 @@ Item {
             events.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
         }
         if (test.at())
-            test.waitFor(test.calendar.anchorDate !== test.tomorrow)
+            test.waitFor(test.calendar.anchorDate !== test.tomorrow && test.picked(test.calendar.anchorDate))
         if (test.at()) {
             test.check(test.calendar.rowForDate(test.calendar.anchorDate) === test.taskRow + 1,
                        "Enter picks the current day: " + test.calendar.anchorDate)
+            test.closeSheet("Enter")
         }
+        if (test.at())
+            test.waitFor(!test.daySheet.visible)
         if (test.at())
             test.waitFor(test.journalRow() >= 0 && test.shown(test.journalRow(), "journal"))
         if (test.at())

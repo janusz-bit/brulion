@@ -655,7 +655,7 @@ FocusScope {
                 onActiveChanged: {
                     if (!agendaSelfTest.active)
                         return
-                    root.selfTestValues = { calendarView: root, calendar: cal, list: root.atramentAgenda }
+                    root.selfTestValues = { calendarView: root, calendar: cal, list: root.atramentAgenda, daySheet: daySheet }
                     agendaSelfTest.setSource(Qt.resolvedUrl("../dev/AgendaAtramentSelfTest.qml"), root.selfTestValues)
                 }
             }
