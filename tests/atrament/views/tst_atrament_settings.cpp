@@ -183,6 +183,7 @@ private Q_SLOTS:
     void swatchesWrapEvenly();
     void buttonRowWithoutTitle();
     void swatchesSelectionAndMarks();
+    void extraIconButton();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -695,6 +696,32 @@ void TestAtramentSettings::swatchesSelectionAndMarks()
     QVERIFY(h.actions.isEmpty());
     h.tw.simulateKeystrokes(u"right");
     QCOMPARE(h.actions, (QStringList{u"choose key=accent value=lemon"_s}));
+}
+
+// A row's extra icon button after its control (the editor's font: "Choose another font" beside the
+// choice): an icon-only button named by its label, its click asks `click` {key: its own}.
+void TestAtramentSettings::extraIconButton()
+{
+    QVariantMap font{{u"key"_s, u"editorFont"_s},
+                     {u"kind"_s, u"choice"_s},
+                     {u"title"_s, u"Czcionka"_s},
+                     {u"options"_s, QVariantList{option(u"sans"_s, u"Bezszeryfowa"_s), option(u"serif"_s, u"Szeryfowa"_s),
+                                                 option(u"other"_s, u"Inna…"_s)}},
+                     {u"value"_s, u"other"_s},
+                     {u"extra"_s, QVariantMap{{u"key"_s, u"editorFontPick"_s}, {u"icon"_s, u"pencil"_s},
+                                             {u"label"_s, u"Wybierz inną czcionkę"_s}}}};
+    const SettingRow parsed = SettingRow::fromMap(font);
+    QVERIFY(parsed.extra);
+    QCOMPARE(parsed.extra->key, u"editorFontPick"_s);
+    QVERIFY(!SettingRow::fromMap(generalRows()[0].toMap()).extra);
+    Harness h({{u"rows"_s, QVariantList{font}}}, {800, 300});
+    const at::AccessibilityNode *pick = h.node(at::Role::Button, u"Wybierz inną czcionkę");
+    QVERIFY2(pick, qPrintable(h.dump()));
+    const at::Rect choice = h.node(at::Role::TabList, u"Czcionka")->bounds;
+    QVERIFY(pick->bounds.left() >= choice.right());
+    QVERIFY(pick->bounds.width() < 48);
+    h.tw.simulateClick(pick->bounds.center());
+    QCOMPARE(h.actions, (QStringList{u"click key=editorFontPick"_s}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

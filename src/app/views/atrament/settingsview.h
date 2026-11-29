@@ -60,15 +60,23 @@ using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
 int swatchesPerLine(int count, float swatchWidth, float room);
 
+// An icon-only button after a row's control ("Choose another font" beside the font's choice).
+struct SettingExtra {
+    QString key; // what its click asks for
+    QString icon;
+    QString label; // its name for screen readers
+};
+
 struct SettingRow {
     QString key;
     QString title;
     QString description;
     SettingControl control;
+    std::optional<SettingExtra> extra;
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, ghost} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value}; any
-    // other kind a heading.
+    // other kind a heading; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -132,6 +140,7 @@ private:
     atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
     atrament::Div button(int row, const SettingButton &b);
+    atrament::AnyElement extraButton(const SettingExtra &e);
     atrament::AnyElement swatches(int row, const SettingSwatches &s, atrament::Context<SettingsView> &cx);
     atrament::AnyElement swatch(int row, int index, const SettingSwatch &s, bool selected);
     atrament::SegmentIcon choiceIcons(const SettingChoice &choice) const;

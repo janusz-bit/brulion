@@ -97,7 +97,7 @@ Item {
     function sectionComponent(id: string): Component {
         switch (id) {
         case "appearance": return appearanceSection
-        case "editor": return editorSection
+        case "editor": return root.settingsAtrament ? editorAtramentSection : editorSection
         case "shortcuts": return shortcutsSection
         case "vault": return vaultSection
         case "search": return searchSection
@@ -136,30 +136,37 @@ Item {
     function atramentSettingsAction(action: string, args: var): void {
         settingInfo.map = args
         const key = "" + AppController.routeText(settingInfo.map, "key")
-        if (action === "choose")
-            root.chooseSetting(key, "" + AppController.routeText(settingInfo.map, "value"))
-        else if (action === "toggle" && key === "reducedMotion")
-            AppSettings.reducedMotion = AppController.routeFlag(settingInfo.map, "on")
+        // (A switch's or a plain choice's key is AppSettings' property: set as given.)
+        const text = "" + AppController.routeText(settingInfo.map, "value")
+        const on = AppController.routeFlag(settingInfo.map, "on")
+        if (action === "toggle")
+            QmlCall.set(AppSettings, key, on)
         else if (action === "click")
             root.clickSetting(key)
+        else if (action === "choose" && !root.chooseSetting(key, text))
+            root.setChosen(key)
     }
-    /// A choice or a swatch picked in a group drawn by Atrament: what the QML row's control does.
-    function chooseSetting(key: string, value: string): void {
-        switch (key) {
-        case "language": AppSettings.language = value; break
-        case "theme": AppSettings.themeMode = value; break
-        case "accent":
-            if (value === "custom")
-                accentDialog.openWith(AppSettings.customAccent)
-            else
-                AppSettings.accentColor = value
-            break
-        case "lightSurface": AppSettings.lightSurface = value; break
-        case "darkSurface": AppSettings.darkSurface = value; break
-        case "interfaceScale": AppSettings.interfaceScale = Js.toNumber(value); break
-        case "fontScale": AppSettings.fontScale = Js.toNumber(value); break
-        case "density": AppSettings.density = value; break
+    /// A plain choice's value (as the row gave it: a number stays one) into AppSettings' `key`.
+    function setChosen(key: string): void {
+        QmlCall.set(AppSettings, key, settingInfo.map.value)
+    }
+    /// A choice or a swatch of a group drawn by Atrament that is more than its AppSettings
+    /// property: what the QML row's control does; false: a plain one (set as given).
+    function chooseSetting(key: string, value: string): bool {
+        if (key === "accentColor" && value === "custom") {
+            accentDialog.openWith(AppSettings.customAccent)
+            return true
         }
+        if (key === "editorFont") {
+            if (value === "other") {
+                fontPicker.openTarget("editor")
+            } else {
+                AppSettings.editorFontFamily = ""
+                AppSettings.editorFont = value
+            }
+            return true
+        }
+        return false
     }
     /// A button of a group drawn by Atrament ("resetLook" is its section's: the confirmation there).
     function clickSetting(key: string): void {
@@ -169,6 +176,12 @@ Item {
             fontPicker.openTarget("ui")
         else if (key === "resetLook")
             root.resetLookRequested()
+        else if (key === "monoFont")
+            fontPicker.openTarget("mono")
+        else if (key === "editorFontPick")
+            fontPicker.openTarget("editor")
+        else if (key === "spellDictionary")
+            dictionaryDialog.open()
     }
 
     /// Appearance's rows as SettingsAtramentGroup takes them: what appearanceSection's first group
@@ -229,6 +242,142 @@ Item {
     ]
     /// The resetLook row's click: its section asks first (appearanceSection's confirmation).
     signal resetLookRequested()
+    /// The editor's font choice (sans, serif and, where fonts can be chosen, "Other…").
+    readonly property list<var> editorFontOptions: root.fontChoice
+                                                   ? [{ value: "sans", text: qsTr("Sans-serif") }, { value: "serif", text: qsTr("Serif") },
+                                                      { value: "other", text: qsTr("Other…", "font") }]
+                                                   : [{ value: "sans", text: qsTr("Sans-serif") }, { value: "serif", text: qsTr("Serif") }]
+    readonly property list<var> editorFontSizeOptions: [{ value: 14, text: "14" }, { value: 16, text: "16" }, { value: 18, text: "18" },
+                                                        { value: 20, text: "20" }, { value: 22, text: "22" }]
+    readonly property list<var> lineSpacingOptions: [
+        { value: "compact", text: qsTr("Tight", "line spacing") },
+        { value: "normal", text: qsTr("Normal", "line spacing") },
+        { value: "relaxed", text: qsTr("Relaxed", "line spacing") }
+    ]
+    readonly property list<var> editorWidthOptions: [
+        { value: 600, text: qsTr("Narrow") },
+        { value: 680, text: qsTr("Normal", "text width") },
+        { value: 960, text: qsTr("Wide") },
+        { value: 0, text: qsTr("Full") }
+    ]
+    /// The editor font's row's words (the QML row's description).
+    function editorFontDescription(): string {
+        if (AppSettings.editorFontFamily === "" || !root.fontChoice)
+            return qsTr("Font of your notes: Inter (sans-serif) or Literata (serif), built into Brulion; the interface font is set in Appearance.")
+        if (Theme.fontEditor === AppSettings.editorFontFamily)
+            return AppSettings.editorFontFamily
+        return AppSettings.editorFont === "sans"
+               ? qsTr("%1 is not installed on this device: sans-serif is used.").arg(AppSettings.editorFontFamily)
+               : qsTr("%1 is not installed on this device: serif is used.").arg(AppSettings.editorFontFamily)
+    }
+    function monoFontDescription(): string {
+        if (AppSettings.editorMonoFamily === "")
+            return qsTr("Code blocks, Markdown source, formulas and dates; now JetBrains Mono, built into Brulion.")
+        if (Theme.fontMono === AppSettings.editorMonoFamily)
+            return AppSettings.editorMonoFamily
+        return qsTr("%1 is not installed on this device: JetBrains Mono is used.").arg(AppSettings.editorMonoFamily)
+    }
+    /// The Editor group's switches, by where they go among its rows (each the switch of AppSettings'
+    /// property `key`).
+    readonly property list<var> editorModeSwitches: [
+        { key: "editorSourceMode", kind: "switch", title: qsTr("Open pages as Markdown source"),
+          description: qsTr("Show the whole file as text instead of blocks. Ctrl+E switches for one page."), on: AppSettings.editorSourceMode },
+        { key: "taskStatusHistory", kind: "switch", title: qsTr("Log task status changes"),
+          description: qsTr("Each change is written with its time, and “In progress” runs the task's timer."), on: AppSettings.taskStatusHistory }
+    ]
+    readonly property list<var> atramentSwitches: [
+        { key: "editorAtrament", kind: "switch", title: qsTr("Draw the editor with Atrament"),
+          description: qsTr("Experimental: Brulion's own renderer draws pages and the journal instead of Qt."), on: AppSettings.editorAtrament },
+        { key: "viewsAtrament", kind: "switch", title: qsTr("Draw the task list, search results and calendar with Atrament"),
+          description: qsTr("Experimental: Brulion's own renderer draws the Tasks view's list, the search results and the calendar's month and agenda instead of Qt."),
+          on: AppSettings.viewsAtrament }
+    ]
+    readonly property list<var> spellCheckSwitch: [
+        { key: "spellCheck", kind: "switch", title: qsTr("Check spelling"),
+          description: Theme.touchUi ? qsTr("Misspelled words of the block you are editing and of the Markdown source are underlined; tap one for corrections.")
+                                     : qsTr("Misspelled words of the block you are editing and of the Markdown source are underlined; right-click one for corrections."),
+          on: AppSettings.spellCheck }
+    ]
+    readonly property list<var> laterEditorSwitches: [
+        { key: "wordCountShown", kind: "switch", title: qsTr("Word count"),
+          description: qsTr("Words, characters and reading time in the corner of a page (wide windows); the page's menu always shows them."),
+          on: AppSettings.wordCountShown },
+        { key: "focusMode", kind: "switch", title: qsTr("Focus mode"),
+          description: qsTr("On a page and in the journal only the text, without side bars and toolbars. %1 or Esc leaves it.")
+                       .arg(ShortcutMap.sequences["view.focus"] || qsTr("The command palette")),
+          on: AppSettings.focusMode },
+        { key: "readingMode", kind: "switch", title: qsTr("Reading mode"),
+          description: qsTr("Pages open for reading: a tap follows links and never starts editing. %1 switches it.")
+                       .arg(ShortcutMap.sequences["view.reading"] || qsTr("The command palette")),
+          on: AppSettings.readingMode },
+        { key: "typewriterScrolling", kind: "switch", title: qsTr("Typewriter scrolling"),
+          description: qsTr("The line you are writing stays in the middle of the screen."), on: AppSettings.typewriterScrolling },
+        { key: "vimMode", kind: "switch", title: qsTr("Vim keys"),
+          description: qsTr("Vim's normal, insert and visual modes, for a hardware keyboard. On this device only."), on: AppSettings.vimMode },
+        { key: "webPicturesShown", kind: "switch", title: qsTr("Show pictures from the internet without asking"),
+          description: qsTr("Off: a picture from a web address waits for “Show”, so no site learns that you opened the note."),
+          on: AppSettings.webPicturesShown },
+        { key: "pictureFrames", kind: "switch", title: qsTr("Frame around pictures"),
+          description: qsTr("A thin line around each picture in a note. Off: pictures sit right on the page."), on: AppSettings.pictureFrames },
+        { key: "lightPictureBacking", kind: "switch", title: qsTr("Light background under pictures in a dark theme"),
+          description: qsTr("Transparent pictures with dark lines (diagrams, scans) stay readable. Photos look the same."),
+          on: AppSettings.lightPictureBacking },
+        { key: "codeLineNumbers", kind: "switch", title: qsTr("Line numbers in code blocks"),
+          description: qsTr("Each line of a code block numbered on its left. The numbers are not part of the text: copying the code leaves them out."),
+          on: AppSettings.codeLineNumbers }
+    ]
+    /// The Editor group's rows as SettingsAtramentGroup takes them: what editorSection shows, its
+    /// rows shown only sometimes left out on the same conditions (the preview stays QML, below).
+    function editorRows(): list<var> {
+        // (The calls first: a call in an object literal's fields does not compile.)
+        const customFont = root.fontChoice && AppSettings.editorFontFamily !== ""
+        const fontWords = root.editorFontDescription()
+        const monoWords = root.monoFontDescription()
+        const spellOn = SpellCheck.available && AppSettings.spellCheck
+        const spellChoices = root.spellChoices(SpellCheck.availableLanguages)
+        const spellWords = SpellCheck.languages.length === 0
+                           ? qsTr("No dictionary on this device for this choice.")
+                           : qsTr("Checked now: %1.").arg(root.languageNames(SpellCheck.languages))
+        const dictionaryWords = SpellCheck.personalWords.length === 0
+                                ? qsTr("Words you add are kept in this notebook and synced with it.")
+                                : qsTr("%n word(s), kept in this notebook and synced with it.", "", SpellCheck.personalWords.length)
+        const spellLanguages = AppSettings.spellLanguages === "en,pl" ? "pl,en" : AppSettings.spellLanguages
+        const wholePageWords = Theme.touchUi ? qsTr("Also in the blocks you are not editing.")
+                                             : qsTr("Also in the blocks you are not editing; right-click a word there for corrections.")
+        const pick = { key: "editorFontPick", icon: "pencil", label: qsTr("Choose another font") }
+        let rows = root.noSettingRows
+        if (customFont)
+            rows = Js.appended(rows, { key: "editorFont", kind: "choice", title: qsTr("Font"), description: fontWords,
+                                       options: root.editorFontOptions, value: "other", extra: pick })
+        else
+            rows = Js.appended(rows, { key: "editorFont", kind: "choice", title: qsTr("Font"), description: fontWords,
+                                       options: root.editorFontOptions, value: AppSettings.editorFont })
+        if (root.fontChoice)
+            rows = Js.appended(rows, { key: "monoFont", kind: "button", title: qsTr("Code font"), description: monoWords,
+                                       text: qsTr("Choose…"), icon: "code" })
+        rows = Js.appended(rows, { key: "editorFontSize", kind: "choice", title: qsTr("Font size"),
+                                   options: root.editorFontSizeOptions, value: AppSettings.editorFontSize })
+        rows = Js.appended(rows, { key: "editorLineSpacing", kind: "choice", title: qsTr("Line spacing"),
+                                   options: root.lineSpacingOptions, value: AppSettings.editorLineSpacing })
+        rows = Js.appended(rows, { key: "editorWidth", kind: "choice", title: qsTr("Text width"),
+                                   description: qsTr("Long lines are hard to read; the editor keeps text within this width."),
+                                   options: root.editorWidthOptions, value: AppSettings.editorWidth })
+        rows = Js.concat(rows, root.editorModeSwitches)
+        if (DeviceInfo.atrament)
+            rows = Js.concat(rows, root.atramentSwitches)
+        if (SpellCheck.available)
+            rows = Js.concat(rows, root.spellCheckSwitch)
+        if (spellOn) {
+            rows = Js.appended(rows, { key: "spellWholePage", kind: "switch", title: qsTr("Underline in the whole page"),
+                                       description: wholePageWords, on: AppSettings.spellWholePage })
+            rows = Js.appended(rows, { key: "spellLanguages", kind: "choice", title: qsTr("Spelling languages"), description: spellWords,
+                                       options: spellChoices, value: spellLanguages })
+            rows = Js.appended(rows, { key: "spellDictionary", kind: "button", title: qsTr("Personal dictionary"),
+                                       description: dictionaryWords, text: qsTr("Edit…"), icon: "book-open" })
+        }
+        rows = Js.concat(rows, root.laterEditorSwitches)
+        return rows
+    }
     function appearanceRows(): list<var> {
         // (The calls first: a call in an object literal's fields does not compile.)
         const custom = Theme.accentName === "custom" ? Theme.customAccent : AppSettings.customAccent
@@ -239,10 +388,10 @@ Item {
         const fontScale = root.nearestFontScale()
         const fontWords = root.uiFontDescription()
         let rows = root.noSettingRows
-        rows = Js.appended(rows, { key: "theme", kind: "choice", title: qsTr("Theme"),
+        rows = Js.appended(rows, { key: "themeMode", kind: "choice", title: qsTr("Theme"),
                                    description: qsTr("Light like paper, dark for the evening, or following the system."),
                                    options: root.themeOptions, value: AppSettings.themeMode })
-        rows = Js.appended(rows, { key: "accent", kind: "swatches", title: qsTr("Accent colour"),
+        rows = Js.appended(rows, { key: "accentColor", kind: "swatches", title: qsTr("Accent colour"),
                                    description: qsTr("Marks today, the current tab and highlights. Warnings and deleting stay red."),
                                    options: accents, value: Theme.accentName })
         if (AppSettings.themeMode !== "dark")
@@ -688,6 +837,38 @@ Item {
         onEditingFinished: {
             if (text !== configText)
                 errorText = Workspace.setConfig({ flashcards: Js.withKey({}, key, text) }) ? "" : qsTr("This value cannot be used.")
+        }
+    }
+
+    /// The Editor group's preview: a sample of the notes' font, size and line spacing, and of the
+    /// code font.
+    component EditorPreview: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: previewColumn.implicitHeight + 2 * Theme.space4
+        radius: Theme.radius
+        color: Theme.bgSunken
+        Column {
+            id: previewColumn
+            anchors.fill: parent
+            anchors.margins: Theme.space4
+            spacing: Theme.space2
+            BText {
+                objectName: "editorPreview"
+                width: parent.width
+                text: qsTr("Zażółć gęślą jaźń — a sample of your notes in this font and size, with a second line to show the line spacing.")
+                font.family: Theme.fontEditor
+                font.pixelSize: Theme.textEditor // exactly as in the editor
+                lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeightLoose)
+                wrapMode: Text.Wrap
+            }
+            BText {
+                width: parent.width
+                text: "print(\"Zażółć\")  # 0O 1lI {}[]"
+                font.family: Theme.fontMono
+                font.pixelSize: Theme.textSm
+                color: Theme.fgMuted
+                elide: Text.ElideRight
+            }
         }
     }
 
@@ -1658,35 +1839,44 @@ Item {
                 onToggled: AppSettings.codeLineNumbers = checked
             }
             // Preview.
-            Rectangle {
+            EditorPreview {}
+        }
+    }
+
+    // Drawn by Atrament (settingsAtrament): the Editor group's rows from editorRows(), the preview
+    // (QML) under its card.
+    Component {
+        id: editorAtramentSection
+        ColumnLayout {
+            spacing: Theme.space4
+            Item {
                 Layout.fillWidth: true
-                implicitHeight: previewColumn.implicitHeight + 2 * Theme.space4
-                radius: Theme.radius
-                color: Theme.bgSunken
-                Column {
-                    id: previewColumn
-                    anchors.fill: parent
-                    anchors.margins: Theme.space4
-                    spacing: Theme.space2
-                    BText {
-                        objectName: "editorPreview"
-                        width: parent.width
-                        text: qsTr("Zażółć gęślą jaźń — a sample of your notes in this font and size, with a second line to show the line spacing.")
-                        font.family: Theme.fontEditor
-                        font.pixelSize: Theme.textEditor // exactly as in the editor
-                        lineHeight: Theme.lineHeightPx(font.pixelSize, Theme.lineHeightLoose)
-                        wrapMode: Text.Wrap
+                implicitHeight: editorAtramentLoader.implicitHeight
+                Loader {
+                    id: editorAtramentLoader
+                    width: parent.width
+                    source: "../shell/SettingsAtramentGroup.qml"
+                    onLoaded: {
+                        QmlCall.set(editorAtramentLoader.item, "settingsView", root)
+                        root.atramentGroup = editorAtramentLoader.item as Item
                     }
-                    BText {
-                        width: parent.width
-                        text: "print(\"Zażółć\")  # 0O 1lI {}[]"
-                        font.family: Theme.fontMono
-                        font.pixelSize: Theme.textSm
-                        color: Theme.fgMuted
-                        elide: Text.ElideRight
+                    Component.onDestruction: root.atramentGroup = null
+                }
+                Binding { target: editorAtramentLoader.item; property: "heading"; value: qsTr("Editor") }
+                Binding { target: editorAtramentLoader.item; property: "rows"; value: root.editorRows() }
+                // Dev: its self-test (ctest tst_views_qml_atrament_editor_settings), in developer builds only.
+                Loader {
+                    id: editorSettingsSelfTest
+                    active: DevTools.editorScript === "editor-settings-atrament-selftest" && root.atramentGroup !== null
+                    onActiveChanged: {
+                        if (!editorSettingsSelfTest.active)
+                            return
+                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
+                        editorSettingsSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsEditorAtramentSelfTest.qml"), root.selfTestValues)
                     }
                 }
             }
+            EditorPreview {}
         }
     }
 

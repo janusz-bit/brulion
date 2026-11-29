@@ -70,7 +70,7 @@ Item {
         if (test.at()) {
             test.check(Math.abs(test.group.height - test.group.contentHeight) < 1 && test.group.height > 0,
                        "the Appearance group is as tall as its rows: " + test.group.height)
-            test.clickAt(test.rowOf("theme"), "control", 5 / 6)
+            test.clickAt(test.rowOf("themeMode"), "control", 5 / 6)
         }
         if (test.at())
             test.waitFor(AppSettings.themeMode === "dark")
@@ -79,9 +79,9 @@ Item {
             test.check(test.rowOf("lightSurface") < 0, "dark: no light background row")
         }
         if (test.at())
-            test.waitFor(test.partRect(test.rowOf("theme"), "control").width > 0)
+            test.waitFor(test.partRect(test.rowOf("themeMode"), "control").width > 0)
         if (test.at())
-            test.clickAt(test.rowOf("theme"), "control", 1 / 6)
+            test.clickAt(test.rowOf("themeMode"), "control", 1 / 6)
         if (test.at())
             test.waitFor(AppSettings.themeMode === "system")
         if (test.at()) {
@@ -89,7 +89,7 @@ Item {
             test.check(test.rowOf("lightSurface") >= 0 && test.rowOf("darkSurface") >= 0,
                        "following the system: both backgrounds' rows")
             // (The second swatch: the presets' blue.)
-            const r = test.partRect(test.rowOf("accent"), "control")
+            const r = test.partRect(test.rowOf("accentColor"), "control")
             events.mouseClick(test.group, r.x + 34 + 17, r.y + 17, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())

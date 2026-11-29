@@ -19,6 +19,6 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
             qml/dev/AgendaAtramentSelfTest.qml qml/dev/MonthAtramentSelfTest.qml
             qml/dev/WeekAtramentSelfTest.qml qml/dev/CodeFileAtramentSelfTest.qml
             qml/dev/SettingsAtramentSelfTest.qml qml/dev/GitDiffAtramentSelfTest.qml
-            qml/dev/SettingsAppearanceAtramentSelfTest.qml)
+            qml/dev/SettingsAppearanceAtramentSelfTest.qml qml/dev/SettingsEditorAtramentSelfTest.qml)
     endif()
 endif()

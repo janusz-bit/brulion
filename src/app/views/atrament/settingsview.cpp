@@ -123,11 +123,15 @@ void ring(at::Style &s, at::Color colour)
 SettingRow SettingRow::fromMap(const QVariantMap &row)
 {
     SettingRow r{row.value(u"key"_s).toString(), row.value(u"title"_s).toString(),
-                 row.value(u"description"_s).toString(), SettingHeading{}};
+                 row.value(u"description"_s).toString(), SettingHeading{}, std::nullopt};
     const QString kind = row.value(u"kind"_s).toString();
     for (const auto &[name, parse] : kKinds)
         if (name == kind)
             r.control = parse(row);
+    const QVariantMap extra = row.value(u"extra"_s).toMap();
+    if (!extra.isEmpty())
+        r.extra = SettingExtra{extra.value(u"key"_s).toString(), extra.value(u"icon"_s).toString(),
+                               extra.value(u"label"_s).toString()};
     return r;
 }
 
@@ -284,7 +288,34 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
                 .when(m_look.compact, [](at::Div &&e) { return std::move(e).wFull(); })
                 .child(swatches(row, *s, cx));
     }
+    if (r.extra)
+        std::move(d).gap(8).child(extraButton(*r.extra));
     return std::move(d).child(m_parts.tracker(row, Part::Control, false));
+}
+
+// An icon-only button after a row's control: a ghost square of the button's height.
+at::AnyElement SettingsView::extraButton(const SettingExtra &e)
+{
+    const SettingsView *self = this;
+    const QString key = e.key;
+    const float side = m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight;
+    return at::div()
+            .size(side)
+            .flexShrink0()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .rounded(m_look.radius)
+            .hover([c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); })
+            .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
+            .cursorPointer()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(e.label))
+            .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
+                self->act(u"click"_s, {{u"key"_s, key}});
+                w.stopPropagation();
+            })
+            .child(editor::atr::iconElement(e.icon, m_look.iconSize, m_look.text));
 }
 
 // The icons before a choice's words (none: no function).

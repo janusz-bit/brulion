@@ -2129,6 +2129,15 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    System by their segments (the light background's row gone and back), a swatch, Reduce motion by
    its row. **Not yet**: the other groups of Appearance's page (the layout, the editor's look), the
    segmented band's height (30 px against BSegmented's 34).
+   **Then the Editor group** (2026-11-29): its rows are General's and Appearance's kinds but one —
+   the font's choice has "Choose another font" beside it while a font of one's own is set: a row's
+   `extra` {key, icon, label}, an icon-only button after its control. A switch's or a plain choice's
+   key is now AppSettings' property itself (`toggle` and `choose` set it as given — a number stays
+   one: the font size's 18), the rest named where it is more (the accent's "Custom…", the font's
+   "Other…" and the font pickers, the dictionary). The preview stays QML, under the group's card.
+   Self-test `tst_views_qml_atrament_editor_settings`. **Not yet**: a control focused by Tab below
+   the window's edge is not scrolled into view (the page's Flickable does not know the group's
+   rows), and the preview inside the card.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
