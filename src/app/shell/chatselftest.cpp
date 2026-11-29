@@ -234,13 +234,25 @@ private:
         QQuickItem *answer = nullptr;
         check(uidriver::waitFor([&] { return (answer = named(u"chatMessageAi"_s)) != nullptr; }, 10000),
               "the conversation shows the agent's answer");
-        // The answer's text: a TextEdit (it has inline code) with the boxes of its RichTextPills.
-        QQuickItem *edit =
-                answer ? uidriver::findShown(answer, [](QQuickItem *item) { return item->inherits("QQuickTextEdit"); })
-                       : nullptr;
-        auto *pills = edit ? edit->findChild<editor::RichTextPills *>() : nullptr;
+        // The answer's text: a TextEdit (it has inline code) with the boxes of its RichTextPills —
+        // looked for again until there (made by a Loader once the text is laid out: on a slow
+        // runner after the bubble shows).
+        QQuickItem *edit = nullptr;
+        editor::RichTextPills *pills = nullptr;
         // obscura, claude-usage, builtins.path, temporary-fixes.md, drvPath and the cells' seven.
-        check(pills && uidriver::waitFor([&] { return pills->pillList().size() >= 12; }),
+        check(answer
+                      && uidriver::waitFor(
+                              [&] {
+                                  answer = named(u"chatMessageAi"_s);
+                                  edit = answer ? uidriver::findShown(answer,
+                                                                      [](QQuickItem *item) {
+                                                                          return item->inherits("QQuickTextEdit");
+                                                                      })
+                                                : nullptr;
+                                  pills = edit ? edit->findChild<editor::RichTextPills *>() : nullptr;
+                                  return pills && pills->pillList().size() >= 12;
+                              },
+                              10000),
               "the answer's inline code has its boxes, the table's cells' too");
         if (!pills)
             return;
