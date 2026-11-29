@@ -356,6 +356,8 @@ without a project, this device's first where they run): its session goes with `b
 `features`, a stream's answer when asked); an older one — v0.33.0 and before — does not, and the
 thread says so: update Brulion there, or start the thread in one of its projects. **Turn into project**
 needs the folder on this device: for one on another computer it says to add it as a project there.
+No checkpoint of a folder of this device's is taken for such a turn (`WorkspaceAgents::runsHere()`):
+the agent changes nothing here.
 
 ## Mentions with #
 

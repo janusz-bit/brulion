@@ -4331,13 +4331,26 @@ private Q_SLOTS:
         // A thread without a project on a device with no agents of its own (a phone): that computer's
         // agent answers it, in a folder of its own there (~/.brulion/scratch/<its name>); the messages
         // written before an answer go with the next turn.
+        ws->projects()->setScratchRoot(m_tmp.filePath(u"brudnopis-tutaj"_s));
         const QString hejo = chats->startThread(shell::CodeProjects::ScratchId.toString(), u"Hejo"_s);
         QVERIFY2(!hejo.isEmpty(), qPrintable(chats->turn(QString())->failure()));
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
         QCOMPARE(chats->turn(hejo)->failure(), QString());
+        // (Nor a checkpoint of a folder of this device's for it, even one git keeps: the work is there.)
+        const QString here = m_tmp.filePath(u"brudnopis-tutaj"_s);
+        QVERIFY(writeRaw(here + u"/tu.md"_s, "# Tutaj\n"));
+        const auto gitHere = [](const QString &in, const QStringList &args) {
+            return QProcess::execute(u"git"_s, QStringList{u"-C"_s, in, u"-c"_s, u"user.name=Ala"_s, u"-c"_s,
+                                                           u"user.email=a@b.c"_s, u"-c"_s, u"commit.gpgsign=false"_s}
+                                                       + args);
+        };
+        QCOMPARE(gitHere(here, {u"init"_s, u"-q"_s, u"-b"_s, u"main"_s}), 0);
+        QCOMPARE(gitHere(here, {u"add"_s, u"-A"_s}), 0);
+        QCOMPARE(gitHere(here, {u"commit"_s, u"-qm"_s, u"start"_s}), 0);
         QCOMPARE(chats->send(hejo, u"katalog"_s), hejo);
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
         QCOMPARE(chats->turn(hejo)->failure(), QString());
+        QCOMPARE(chats->checkpoints(hejo), QVariantList());
 #ifdef Q_OS_WIN
         // (Windows' QDir::home() is the user's profile, whatever HOME says: the same user's here.)
         const QString scratchThere = QDir::cleanPath(QDir::home().filePath(u".brulion/scratch"_s));

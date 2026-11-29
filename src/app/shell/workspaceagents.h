@@ -251,6 +251,9 @@ public:
     /// when it is an agent of the computer that has the project (this device's for one of its own);
     /// else the same agent there, else that computer's first; "" none.
     QString threadPartnerFor(const QString &project, const QString &partner) const;
+    /// Whether the conversation at `path` answered by `partner` works on this device (false: on the
+    /// computer of its project, or of the agent a thread without a project goes to).
+    bool runsHere(const QString &path, const QString &partner) const;
     /// Who may answer: {id "acp:<id>", label, extension ("AI agent")} of each agent set up.
     QVariantList partners() const;
     /// An agent's name ("" for no agent set up here).
@@ -499,6 +502,9 @@ private:
     static QString hostRefusal(const CodePlace &code, const QStringList &hostFeatures);
     /// What the session of a thread on another computer names there.
     acp::CodeSession codeSessionOf(const CodePlace &code) const;
+    /// The agent that answers the conversation at `code` when `asked` is (threadAgent() for a thread),
+    /// and where a thread without a project then works (placeScratchOn()).
+    const AgentConfig *threadPartner(CodePlace &code, const QString &asked) const;
     /// The agent that answers a thread at `code` when `id` is asked for (threadPartnerFor()).
     const AgentConfig *threadAgent(const CodePlace &code, const QString &id) const;
     /// `file` (absolute, or relative to `folder`) as a clean absolute path ("" none).

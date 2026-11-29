@@ -1224,8 +1224,7 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
     // agent there, else its first).
     CodePlace code = codePlace(path);
     const QString asked = partner.trimmed().mid(Prefix.size());
-    const AgentConfig *agent = code.project.isEmpty() ? config(asked) : threadAgent(code, asked);
-    placeScratchOn(code, agent);
+    const AgentConfig *agent = threadPartner(code, asked);
     const QString id = agent ? agent->id : asked;
     if (!code.project.isEmpty() && code.remote && !agent) {
         Q_EMIT failed(path, tr("The project “%1” is on %2: pair this device with an AI agent shared there (Settings → "
@@ -2213,6 +2212,20 @@ WorkspaceAgents::CodePlace WorkspaceAgents::codePlace(const QString &path) const
     else
         place.folder = QDir::cleanPath(QFileInfo(place.folder).absoluteFilePath());
     return place;
+}
+
+const AgentConfig *WorkspaceAgents::threadPartner(CodePlace &code, const QString &asked) const
+{
+    const AgentConfig *agent = code.project.isEmpty() ? config(asked) : threadAgent(code, asked);
+    placeScratchOn(code, agent);
+    return agent;
+}
+
+bool WorkspaceAgents::runsHere(const QString &path, const QString &partner) const
+{
+    CodePlace code = codePlace(path);
+    threadPartner(code, partner.trimmed().mid(Prefix.size()));
+    return !code.remote;
 }
 
 void WorkspaceAgents::placeScratchOn(CodePlace &code, const AgentConfig *agent)

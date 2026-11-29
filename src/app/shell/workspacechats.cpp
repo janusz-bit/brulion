@@ -1609,7 +1609,10 @@ bool WorkspaceChats::startTurn(ChatTurn *t)
     Q_EMIT stateChanged();
     // (A missing partner fails at once, through failed().) A thread of Code mode: a git snapshot
     // of its folder first, so its changes can be seen and reverted (docs/CODE.md "Checkpoints").
-    const QString folder = agent && !conversation.project.isEmpty() ? threadFolder(t->m_path) : QString();
+    // (Not one of this device's folder for a thread whose agent works on another computer.)
+    const QString folder = agent && !conversation.project.isEmpty() && m_agents->runsHere(t->m_path, conversation.partner)
+                                   ? threadFolder(t->m_path)
+                                   : QString();
     if (!folder.isEmpty() && gitcli::Client::processesAvailable())
         checkpointThenRun(t, folder,
                           int(std::ranges::count_if(conversation.messages,
