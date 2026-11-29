@@ -329,15 +329,31 @@ QVariantList SuggestionModel::tagItems() const
     return out;
 }
 
+namespace {
+
+/// "View: " of an extension's view in the slash menu, in the UI language.
+QString viewItemPrefix(dates::UiLocale locale)
+{
+    switch (locale) {
+    case dates::UiLocale::Polish:
+        return u"Widok: "_s;
+    case dates::UiLocale::German:
+        return u"Ansicht: "_s;
+    case dates::UiLocale::English:
+        break;
+    }
+    return u"View: "_s;
+}
+
+} // namespace
+
 QVariantList SuggestionModel::slashItems() const
 {
     QVariantList out;
     QList<int> ranks; // of the commands in `out`
-    const bool polish = m_locale == dates::UiLocale::Polish;
     for (const auto commands = filterSlashCommands(m_filter); const SlashCommand *c : commands) {
-        // Subtitle: what the command writes ("⏰ data godzina"), not the name in the other language.
-        QVariantMap it = item(u"command"_s, polish ? c->namePl : c->nameEn, polish ? c->syntaxPl : c->syntaxEn, c->icon,
-                              QString());
+        // Subtitle: what the command writes ("⏰ data godzina"), not the name in another language.
+        QVariantMap it = item(u"command"_s, c->name(m_locale), c->syntax(m_locale), c->icon, QString());
         it[u"hint"_s] = c->hint;
         it[u"command"_s] = c->id;
         out.append(it);
@@ -376,18 +392,19 @@ QVariantList SuggestionModel::slashItems() const
         ++at;
     }
     // The views of extensions, each a ```view block (docs/SYNTAX.md §13 "View blocks"): offered by
-    // their titles, and all of them for "view" / "widok".
+    // their titles, and all of them for "view" / "widok" / "ansicht".
     if (m_host) {
         const QString typed = text::foldKey(m_filter).simplified();
         const bool all = !typed.isEmpty()
-                         && (QStringLiteral("view").startsWith(typed) || QStringLiteral("widok").startsWith(typed));
+                         && (QStringLiteral("view").startsWith(typed) || QStringLiteral("widok").startsWith(typed)
+                             || QStringLiteral("ansicht").startsWith(typed));
         for (const QVariant &v : m_host->embeddableViews()) {
             const QVariantMap view = v.toMap();
             const QString title = view.value(u"title"_s).toString();
             if (!typed.isEmpty() && !all && !text::foldKey(title).contains(typed))
                 continue;
             QVariantMap it = item(
-                    u"command"_s, (m_locale == dates::UiLocale::Polish ? u"Widok: "_s : u"View: "_s) + title,
+                    u"command"_s, viewItemPrefix(m_locale) + title,
                     u"```view "_s + view.value(u"source"_s).toString(), view.value(u"icon"_s).toString(), QString());
             it[u"command"_s] = QString(u"view:"_s + view.value(u"source"_s).toString());
             out.append(it);

@@ -47,10 +47,10 @@ Mit der Tastatur funktioniert eine Tabelle wie eine Tabellenkalkulation:
 
 ## CSV: Tabellenkalkulationen
 - **Als CSV kopieren** im Tabellenmenü kopiert die Tabelle in die Zwischenablage, und **Als CSV speichern…** speichert sie in eine Datei, die du in Excel, LibreOffice oder Google Sheets öffnest. Formeln kommen als ihre Ergebnisse in die Datei.
-- `/Table from CSV…` fügt eine Tabelle aus einer CSV-Datei ein. Brulion erkennt selbst, ob die Werte durch Kommas, Semikolons oder Tabulatoren getrennt sind, und kommt mit Anführungszeichen, Buchstaben mit Akzenten und Umlauten (auch in Dateien aus älteren Excel-Versionen) und Zeilenumbrüchen in Zellen zurecht. Werte kommen als Text an — auch solche, die in der Tabellenkalkulation Formeln waren.
+- `/Tabelle aus CSV…` fügt eine Tabelle aus einer CSV-Datei ein. Brulion erkennt selbst, ob die Werte durch Kommas, Semikolons oder Tabulatoren getrennt sind, und kommt mit Anführungszeichen, Buchstaben mit Akzenten und Umlauten (auch in Dateien aus älteren Excel-Versionen) und Zeilenumbrüchen in Zellen zurecht. Werte kommen als Text an — auch solche, die in der Tabellenkalkulation Formeln waren.
 
 ## Diagramme
-Ein `chart`-Block zeichnet ein Diagramm aus den Zahlen auf der Seite. Am einfachsten tippst du `/Chart` unter einer Tabelle:
+Ein `chart`-Block zeichnet ein Diagramm aus den Zahlen auf der Seite. Am einfachsten tippst du `/Tabellendiagramm` unter einer Tabelle:
 
 | Monat | Umsatz | Kosten |
 |---|--:|--:|

@@ -11,7 +11,7 @@ Brulion hat zwei Arten von Schutz, für zwei verschiedene Sorgen:
 - **App-Sperre** — eine PIN (oder Fingerabdruck, Gesicht oder Displaysperre des Telefons) vor der ganzen App auf diesem Gerät. Sie hält jemanden, der dein entsperrtes Telefon oder deinen Computer in der Hand hat, aus Brulion heraus; die Notizen selbst bleiben gewöhnliche Dateien.
 
 ## Verschlüsselter Text auf einer Seite
-Markiere den Text und wähle dann **Auswahl verschlüsseln…** im Menü des Textes (Rechtsklick oder langes Drücken), oder tippe `/encrypt` für neuen verschlüsselten Text an der Cursorposition. Wähle ein Passwort, gib es zweimal ein und, wenn du magst, einen **Hinweis** — der Hinweis wird nicht verschlüsselt, alle können ihn lesen.
+Markiere den Text und wähle dann **Auswahl verschlüsseln…** im Menü des Textes (Rechtsklick oder langes Drücken), oder tippe `/verschlüsseln` für neuen verschlüsselten Text an der Cursorposition. Wähle ein Passwort, gib es zweimal ein und, wenn du magst, einen **Hinweis** — der Hinweis wird nicht verschlüsselt, alle können ihn lesen.
 
 Der Text wird zu einem gesperrten Chip: 🔒 mit dem Hinweis oder „Verschlüsselt“. Klick darauf und gib das Passwort ein, um ihn zu lesen. Im Fenster, das sich dann öffnet, kannst du:
 - den Text ändern und **Speichern** — er wird mit demselben Passwort erneut verschlüsselt;

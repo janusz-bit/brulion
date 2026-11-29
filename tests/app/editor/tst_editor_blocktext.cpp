@@ -1152,6 +1152,45 @@ private Q_SLOTS:
         // The current time keeps its words (no task status takes them).
         QTest::newRow("teraz") << u"teraz"_s << u"time"_s;
         QTest::newRow("now") << u"now"_s << u"time"_s;
+        // German names (and words).
+        QTest::newRow("aufgabe") << u"aufgabe"_s << u"task"_s;
+        QTest::newRow("überschrift") << u"überschrift"_s << u"h1"_s;
+        QTest::newRow("ueberschrift 2") << u"uberschrift 2"_s << u"h2"_s;
+        QTest::newRow("erinnerung") << u"erinn"_s << u"reminder"_s;
+        QTest::newRow("fällig") << u"fällig"_s << u"due"_s;
+        QTest::newRow("geplant") << u"geplant"_s << u"scheduled"_s;
+        QTest::newRow("wiederholen") << u"wiederh"_s << u"recurrence"_s;
+        QTest::newRow("datei") << u"datei"_s << u"fileLink"_s;
+        QTest::newRow("bild") << u"bild"_s << u"image"_s;
+        QTest::newRow("tabelle") << u"tabelle"_s << u"table"_s;
+        QTest::newRow("zeichnung") << u"zeichn"_s << u"drawing"_s;
+        QTest::newRow("sprachnotiz") << u"sprachn"_s << u"voiceNote"_s;
+        QTest::newRow("vorlage") << u"vorlage"_s << u"template"_s;
+        QTest::newRow("berechnung") << u"berechn"_s << u"calc"_s;
+        QTest::newRow("abfrage") << u"abfrage"_s << u"query"_s;
+        QTest::newRow("verschlüsselt") << u"verschl"_s << u"encrypt"_s;
+        QTest::newRow("einbetten") << u"einbett"_s << u"embed"_s;
+        QTest::newRow("blockverweis") << u"blockv"_s << u"blockRef"_s;
+        QTest::newRow("in arbeit") << u"arbeit"_s << u"taskDoing"_s;
+        QTest::newRow("erledigt") << u"erledigt"_s << u"taskDone"_s;
+        QTest::newRow("wartend") << u"wartend"_s << u"taskWaiting"_s;
+        QTest::newRow("abgebrochen") << u"abgebr"_s << u"taskCancelled"_s;
+        QTest::newRow("ohne status") << u"ohne"_s << u"taskNone"_s;
+        QTest::newRow("uhrzeit") << u"aktuelle"_s << u"time"_s;
+        QTest::newRow("trennlinie") << u"trennl"_s << u"rule"_s;
+        // German words the German guide names.
+        QTest::newRow("kamera") << u"kamera"_s << u"photo"_s;
+        QTest::newRow("beleg") << u"beleg"_s << u"scan"_s;
+        QTest::newRow("skizze") << u"skizze"_s << u"drawing"_s;
+        QTest::newRow("zeichnen") << u"zeichnen"_s << u"drawing"_s;
+        QTest::newRow("diktieren") << u"diktieren"_s << u"voiceNote"_s;
+        QTest::newRow("aufnahme") << u"aufnahme"_s << u"voiceNote"_s;
+        QTest::newRow("folie") << u"folie"_s << u"drawingOn"_s;
+        QTest::newRow("vorlesung") << u"vorlesung"_s << u"drawingOn"_s;
+        QTest::newRow("fertig") << u"fertig"_s << u"taskDone"_s;
+        QTest::newRow("zurückgestellt") << u"zuruckgestellt"_s << u"taskWaiting"_s;
+        QTest::newRow("abgesagt") << u"abgesagt"_s << u"taskCancelled"_s;
+        QTest::newRow("verschlüsseln") << u"verschlusseln"_s << u"encrypt"_s;
     }
 
     void slashTaskStatuses()
@@ -1165,6 +1204,16 @@ private Q_SLOTS:
         QCOMPARE(slashCommand(u"task"_s)->namePl, u"Zadanie: do zrobienia"_s);
         QCOMPARE(slashCommand(u"taskNone"_s)->nameEn, u"Task: no status"_s);
         QCOMPARE(slashCommand(u"taskDone"_s)->syntaxPl, u"- [x] zadanie ✅ data"_s);
+        // In German "/aufg" too.
+        ids.clear();
+        for (const SlashCommand *c : filterSlashCommands(u"aufg"_s))
+            ids.append(c->id);
+        QCOMPARE(ids.mid(0, 6), QStringList({u"task"_s, u"taskDoing"_s, u"taskDone"_s, u"taskWaiting"_s,
+                                             u"taskCancelled"_s, u"taskNone"_s}));
+        QCOMPARE(slashCommand(u"task"_s)->name(dates::UiLocale::German), u"Aufgabe: offen"_s);
+        QCOMPARE(slashCommand(u"taskDone"_s)->syntax(dates::UiLocale::German), u"- [x] Aufgabe ✅ Datum"_s);
+        QCOMPARE(slashCommand(u"task"_s)->name(dates::UiLocale::Polish), u"Zadanie: do zrobienia"_s);
+        QCOMPARE(slashCommand(u"task"_s)->syntax(dates::UiLocale::English), u"- [ ] task"_s);
     }
 
     void slash()

@@ -1157,6 +1157,32 @@ VaultConfig vaultConfigFromMap(const QVariantMap &m)
 
 // ---------------------------------------------------------------------------------------------
 
+const QString &SlashCommand::name(dates::UiLocale locale) const
+{
+    switch (locale) {
+    case dates::UiLocale::Polish:
+        return namePl;
+    case dates::UiLocale::German:
+        return nameDe;
+    case dates::UiLocale::English:
+        break;
+    }
+    return nameEn;
+}
+
+const QString &SlashCommand::syntax(dates::UiLocale locale) const
+{
+    switch (locale) {
+    case dates::UiLocale::Polish:
+        return syntaxPl;
+    case dates::UiLocale::German:
+        return syntaxDe;
+    case dates::UiLocale::English:
+        break;
+    }
+    return syntaxEn;
+}
+
 const QList<SlashCommand> &slashCommands()
 {
     // A table: one command per entry (clang-format would put every field on its own line).
@@ -1170,144 +1196,144 @@ const QList<SlashCommand> &slashCommands()
             // order ("/zad"), Heading 1–3, Table before Table from CSV…, File… before Image…
             // ("/załącznik" is a file first) before the picture from the internet, Drawing before
             // Drawing on…. "task" is the plain "make it a task" of old.
-            {u"task"_s, u"Zadanie: do zrobienia"_s, u"Task: to do"_s, u"square-check-big"_s, u"[ ]"_s,
-             u"- [ ] zadanie"_s, u"- [ ] task"_s,
-             {u"zadanie"_s, u"todo"_s, u"do zrobienia"_s, u"checkbox"_s, u"zrobić"_s, u"status"_s}},
-            {u"h1"_s, u"Nagłówek 1"_s, u"Heading 1"_s, u"heading"_s, u"#"_s, u"# Nagłówek"_s, u"# Heading"_s,
-             {u"tytuł"_s, u"title"_s, u"h1"_s}},
-            {u"h2"_s, u"Nagłówek 2"_s, u"Heading 2"_s, u"heading"_s, u"##"_s, u"## Nagłówek"_s, u"## Heading"_s,
+            {u"task"_s, u"Zadanie: do zrobienia"_s, u"Task: to do"_s, u"Aufgabe: offen"_s, u"square-check-big"_s, u"[ ]"_s,
+             u"- [ ] zadanie"_s, u"- [ ] task"_s, u"- [ ] Aufgabe"_s,
+             {u"zadanie"_s, u"todo"_s, u"do zrobienia"_s, u"checkbox"_s, u"zrobić"_s, u"status"_s, u"aufgabe"_s}},
+            {u"h1"_s, u"Nagłówek 1"_s, u"Heading 1"_s, u"Überschrift 1"_s, u"heading"_s, u"#"_s, u"# Nagłówek"_s, u"# Heading"_s, u"# Überschrift"_s,
+             {u"tytuł"_s, u"title"_s, u"h1"_s, u"titel"_s}},
+            {u"h2"_s, u"Nagłówek 2"_s, u"Heading 2"_s, u"Überschrift 2"_s, u"heading"_s, u"##"_s, u"## Nagłówek"_s, u"## Heading"_s, u"## Überschrift"_s,
              {u"h2"_s}},
-            {u"table"_s, u"Tabela"_s, u"Table"_s, u"table"_s, u"| |"_s,
-             u"| kolumna | kolumna |"_s, u"| column | column |"_s,
-             {u"tabelka"_s, u"grid"_s, u"arkusz"_s, u"spreadsheet"_s}},
-            {u"reminder"_s, u"Przypomnienie…"_s, u"Reminder…"_s, u"bell"_s, u"⏰"_s,
-             u"⏰ data godzina"_s, u"⏰ date time"_s,
-             {u"przypomnij"_s, u"powiadomienie"_s, u"remind"_s, u"notification"_s}},
-            {u"due"_s, u"Termin…"_s, u"Due date…"_s, u"calendar"_s, u"📅"_s, u"📅 data"_s, u"📅 date"_s,
-             {u"deadline"_s, u"termin"_s, u"due"_s}},
-            {u"fileLink"_s, u"Plik…"_s, u"File…"_s, u"file"_s, u"[[…]]"_s, u"[[plik.docx]]"_s, u"[[file.docx]]"_s,
-             {u"załącznik"_s, u"dokument"_s, u"link do pliku"_s, u"attachment"_s, u"document"_s, u"link to a file"_s}},
-            {u"image"_s, u"Obraz…"_s, u"Image…"_s, u"image"_s, u"![[…]]"_s, u"![[obraz.png]]"_s, u"![[image.png]]"_s,
+            {u"table"_s, u"Tabela"_s, u"Table"_s, u"Tabelle"_s, u"table"_s, u"| |"_s,
+             u"| kolumna | kolumna |"_s, u"| column | column |"_s, u"| Spalte | Spalte |"_s,
+             {u"tabelka"_s, u"grid"_s, u"arkusz"_s, u"spreadsheet"_s, u"tabellenkalkulation"_s}},
+            {u"reminder"_s, u"Przypomnienie…"_s, u"Reminder…"_s, u"Erinnerung…"_s, u"bell"_s, u"⏰"_s,
+             u"⏰ data godzina"_s, u"⏰ date time"_s, u"⏰ Datum Uhrzeit"_s,
+             {u"przypomnij"_s, u"powiadomienie"_s, u"remind"_s, u"notification"_s, u"erinnern"_s, u"benachrichtigung"_s}},
+            {u"due"_s, u"Termin…"_s, u"Due date…"_s, u"Fälligkeitsdatum…"_s, u"calendar"_s, u"📅"_s, u"📅 data"_s, u"📅 date"_s, u"📅 Datum"_s,
+             {u"deadline"_s, u"termin"_s, u"due"_s, u"frist"_s, u"fällig"_s}},
+            {u"fileLink"_s, u"Plik…"_s, u"File…"_s, u"Datei…"_s, u"file"_s, u"[[…]]"_s, u"[[plik.docx]]"_s, u"[[file.docx]]"_s, u"[[datei.docx]]"_s,
+             {u"załącznik"_s, u"dokument"_s, u"link do pliku"_s, u"attachment"_s, u"document"_s, u"link to a file"_s, u"anhang"_s, u"dokument"_s, u"link zu einer datei"_s}},
+            {u"image"_s, u"Obraz…"_s, u"Image…"_s, u"Bild…"_s, u"image"_s, u"![[…]]"_s, u"![[obraz.png]]"_s, u"![[image.png]]"_s, u"![[bild.png]]"_s,
              {u"zdjęcie"_s, u"obrazek"_s, u"foto"_s, u"grafika"_s, u"załącznik"_s, u"plik"_s, u"picture"_s,
-              u"photo"_s, u"attachment"_s, u"file"_s}},
+              u"photo"_s, u"attachment"_s, u"file"_s, u"foto"_s, u"grafik"_s, u"anhang"_s, u"datei"_s}},
             // Text blocks.
-            {u"code"_s, u"Kod"_s, u"Code block"_s, u"code"_s, u"```"_s, u"```język"_s, u"```language"_s,
-             {u"snippet"_s, u"fence"_s, u"program"_s}},
-            {u"quote"_s, u"Cytat"_s, u"Quote"_s, u"quote"_s, u">"_s, u"> cytat"_s, u"> quote"_s, {u"blockquote"_s}},
-            {u"callout"_s, u"Callout"_s, u"Callout"_s, u"info"_s, u"> [!note]"_s,
-             u"> [!note] tytuł"_s, u"> [!note] title"_s,
-             {u"ramka"_s, u"notatka"_s, u"admonition"_s, u"note"_s, u"wskazówka"_s, u"tip"_s}},
-            {u"h3"_s, u"Nagłówek 3"_s, u"Heading 3"_s, u"heading"_s, u"###"_s, u"### Nagłówek"_s, u"### Heading"_s,
+            {u"code"_s, u"Kod"_s, u"Code block"_s, u"Codeblock"_s, u"code"_s, u"```"_s, u"```język"_s, u"```language"_s, u"```sprache"_s,
+             {u"snippet"_s, u"fence"_s, u"program"_s, u"quelltext"_s}},
+            {u"quote"_s, u"Cytat"_s, u"Quote"_s, u"Zitat"_s, u"quote"_s, u">"_s, u"> cytat"_s, u"> quote"_s, u"> Zitat"_s, {u"blockquote"_s}},
+            {u"callout"_s, u"Callout"_s, u"Callout"_s, u"Callout"_s, u"info"_s, u"> [!note]"_s,
+             u"> [!note] tytuł"_s, u"> [!note] title"_s, u"> [!note] Titel"_s,
+             {u"ramka"_s, u"notatka"_s, u"admonition"_s, u"note"_s, u"wskazówka"_s, u"tip"_s, u"hinweis"_s, u"kasten"_s, u"tipp"_s}},
+            {u"h3"_s, u"Nagłówek 3"_s, u"Heading 3"_s, u"Überschrift 3"_s, u"heading"_s, u"###"_s, u"### Nagłówek"_s, u"### Heading"_s, u"### Überschrift"_s,
              {u"h3"_s}},
-            {u"rule"_s, u"Linia pozioma"_s, u"Divider"_s, u"minus"_s, u"---"_s, u"---"_s, u"---"_s,
-             {u"separator"_s, u"linia"_s, u"hr"_s, u"rule"_s}},
+            {u"rule"_s, u"Linia pozioma"_s, u"Divider"_s, u"Trennlinie"_s, u"minus"_s, u"---"_s, u"---"_s, u"---"_s, u"---"_s,
+             {u"separator"_s, u"linia"_s, u"hr"_s, u"rule"_s, u"linie"_s}},
             // Dates and priorities.
-            {u"alarm"_s, u"Alarm…"_s, u"Alarm…"_s, u"alarm-clock"_s, u"⏰!"_s, u"⏰! data godzina"_s, u"⏰! date time"_s,
-             {u"budzik"_s, u"głośny"_s, u"wake"_s}},
-            {u"scheduled"_s, u"Zaplanuj…"_s, u"Scheduled…"_s, u"hourglass"_s, u"⏳"_s, u"⏳ data"_s, u"⏳ date"_s,
-             {u"zaplanowane"_s, u"schedule"_s, u"plan"_s}},
-            {u"recurrence"_s, u"Powtarzaj…"_s, u"Repeat…"_s, u"repeat"_s, u"🔁"_s, u"🔁 co tydzień"_s, u"🔁 every week"_s,
-             {u"powtarzanie"_s, u"cykliczne"_s, u"co tydzień"_s, u"recurring"_s, u"every"_s}},
-            {u"today"_s, u"Dziś"_s, u"Today"_s, u"calendar-check"_s, u"[[…]]"_s,
-             u"[[dzisiejsza data]]"_s, u"[[today's date]]"_s,
+            {u"alarm"_s, u"Alarm…"_s, u"Alarm…"_s, u"Alarm…"_s, u"alarm-clock"_s, u"⏰!"_s, u"⏰! data godzina"_s, u"⏰! date time"_s, u"⏰! Datum Uhrzeit"_s,
+             {u"budzik"_s, u"głośny"_s, u"wake"_s, u"wecker"_s}},
+            {u"scheduled"_s, u"Zaplanuj…"_s, u"Scheduled…"_s, u"Geplant…"_s, u"hourglass"_s, u"⏳"_s, u"⏳ data"_s, u"⏳ date"_s, u"⏳ Datum"_s,
+             {u"zaplanowane"_s, u"schedule"_s, u"plan"_s, u"planen"_s}},
+            {u"recurrence"_s, u"Powtarzaj…"_s, u"Repeat…"_s, u"Wiederholen…"_s, u"repeat"_s, u"🔁"_s, u"🔁 co tydzień"_s, u"🔁 every week"_s, u"🔁 jede Woche"_s,
+             {u"powtarzanie"_s, u"cykliczne"_s, u"co tydzień"_s, u"recurring"_s, u"every"_s, u"wiederholung"_s}},
+            {u"today"_s, u"Dziś"_s, u"Today"_s, u"Heute"_s, u"calendar-check"_s, u"[[…]]"_s,
+             u"[[dzisiejsza data]]"_s, u"[[today's date]]"_s, u"[[heutiges Datum]]"_s,
              {u"dzisiaj"_s, u"dziennik"_s, u"journal"_s}},
-            {u"tomorrow"_s, u"Jutro"_s, u"Tomorrow"_s, u"calendar-plus"_s, u"[[…]]"_s,
-             u"[[jutrzejsza data]]"_s, u"[[tomorrow's date]]"_s,
+            {u"tomorrow"_s, u"Jutro"_s, u"Tomorrow"_s, u"Morgen"_s, u"calendar-plus"_s, u"[[…]]"_s,
+             u"[[jutrzejsza data]]"_s, u"[[tomorrow's date]]"_s, u"[[morgiges Datum]]"_s,
              {u"jutro"_s}},
-            {u"date"_s, u"Data…"_s, u"Date…"_s, u"calendar-days"_s, u"[[…]]"_s, u"[[data]]"_s, u"[[date]]"_s,
+            {u"date"_s, u"Data…"_s, u"Date…"_s, u"Datum…"_s, u"calendar-days"_s, u"[[…]]"_s, u"[[data]]"_s, u"[[date]]"_s, u"[[Datum]]"_s,
              {u"kalendarz"_s, u"dzień"_s, u"calendar"_s, u"day"_s}},
-            {u"time"_s, u"Aktualna godzina"_s, u"Current time"_s, u"clock"_s, u"HH:mm"_s, u"GG:MM"_s, u"HH:MM"_s,
-             {u"godzina"_s, u"teraz"_s, u"now"_s}},
-            {u"priorityHigh"_s, u"Priorytet wysoki"_s, u"High priority"_s, u"arrow-up"_s, u"⏫"_s,
-             u"⏫ przy zadaniu"_s, u"⏫ on a task"_s,
-             {u"pilne"_s, u"ważne"_s, u"urgent"_s, u"priority"_s}},
-            {u"priorityLow"_s, u"Priorytet niski"_s, u"Low priority"_s, u"arrow-down"_s, u"🔽"_s,
-             u"🔽 przy zadaniu"_s, u"🔽 on a task"_s,
+            {u"time"_s, u"Aktualna godzina"_s, u"Current time"_s, u"Aktuelle Uhrzeit"_s, u"clock"_s, u"HH:mm"_s, u"GG:MM"_s, u"HH:MM"_s, u"HH:MM"_s,
+             {u"godzina"_s, u"teraz"_s, u"now"_s, u"jetzt"_s, u"uhrzeit"_s}},
+            {u"priorityHigh"_s, u"Priorytet wysoki"_s, u"High priority"_s, u"Hohe Priorität"_s, u"arrow-up"_s, u"⏫"_s,
+             u"⏫ przy zadaniu"_s, u"⏫ on a task"_s, u"⏫ an einer Aufgabe"_s,
+             {u"pilne"_s, u"ważne"_s, u"urgent"_s, u"priority"_s, u"wichtig"_s}},
+            {u"priorityLow"_s, u"Priorytet niski"_s, u"Low priority"_s, u"Niedrige Priorität"_s, u"arrow-down"_s, u"🔽"_s,
+             u"🔽 przy zadaniu"_s, u"🔽 on a task"_s, u"🔽 an einer Aufgabe"_s,
              {u"priority"_s}},
             // Inserts.
-            {u"webImage"_s, u"Obraz z internetu…"_s, u"Picture from the internet…"_s, u"image"_s, u"![](https://…)"_s,
-             u"![](adres zdjęcia)"_s, u"![](picture address)"_s,
+            {u"webImage"_s, u"Obraz z internetu…"_s, u"Picture from the internet…"_s, u"Bild aus dem Internet…"_s, u"image"_s, u"![](https://…)"_s,
+             u"![](adres zdjęcia)"_s, u"![](picture address)"_s, u"![](Bildadresse)"_s,
              {u"zdjęcie"_s, u"obrazek"_s, u"internet"_s, u"sieć"_s, u"www"_s, u"adres"_s, u"url"_s, u"link"_s, u"web"_s,
               u"picture"_s, u"photo"_s, u"online"_s}},
             // A photo and a scan from the camera (docs/UI.md "Photo and scan"; a picture file where
             // there is no camera).
-            {u"photo"_s, u"Zdjęcie"_s, u"Photo"_s, u"camera"_s, u"![[….jpg]]"_s,
-             u"zdjęcie z aparatu w notatce"_s, u"a photo from the camera in the note"_s,
+            {u"photo"_s, u"Zdjęcie"_s, u"Photo"_s, u"Foto"_s, u"camera"_s, u"![[….jpg]]"_s,
+             u"zdjęcie z aparatu w notatce"_s, u"a photo from the camera in the note"_s, u"ein Foto der Kamera in der Notiz"_s,
              {u"aparat"_s, u"kamera"_s, u"fotka"_s, u"foto"_s, u"zrób zdjęcie"_s, u"camera"_s, u"picture"_s,
-              u"snap"_s, u"take a photo"_s}},
-            {u"scan"_s, u"Skan dokumentu"_s, u"Scan document"_s, u"scan-text"_s, u"![[….pdf]]"_s,
-             u"strony z aparatu wyprostowane w PDF"_s, u"pages from the camera straightened into a PDF"_s,
+              u"snap"_s, u"take a photo"_s, u"kamera"_s}},
+            {u"scan"_s, u"Skan dokumentu"_s, u"Scan document"_s, u"Dokument scannen"_s, u"scan-text"_s, u"![[….pdf]]"_s,
+             u"strony z aparatu wyprostowane w PDF"_s, u"pages from the camera straightened into a PDF"_s, u"Seiten von der Kamera, gerade gerückt, als PDF"_s,
              {u"skanuj"_s, u"skaner"_s, u"dokument"_s, u"kartka"_s, u"paragon"_s, u"faktura"_s, u"pdf"_s,
-              u"scanner"_s, u"document"_s, u"receipt"_s, u"invoice"_s}},
-            {u"drawing"_s, u"Rysunek"_s, u"Drawing"_s, u"pen-tool"_s, u"![[….svg]]"_s,
-             u"rysunek w notatce (SVG)"_s, u"drawing in the note (SVG)"_s,
+              u"scanner"_s, u"document"_s, u"receipt"_s, u"invoice"_s, u"beleg"_s, u"quittung"_s}},
+            {u"drawing"_s, u"Rysunek"_s, u"Drawing"_s, u"Zeichnung"_s, u"pen-tool"_s, u"![[….svg]]"_s,
+             u"rysunek w notatce (SVG)"_s, u"drawing in the note (SVG)"_s, u"eine Zeichnung in der Notiz (SVG)"_s,
              {u"rysuj"_s, u"szkic"_s, u"notatka odręczna"_s, u"pismo odręczne"_s, u"pióro"_s, u"rysik"_s,
-              u"draw"_s, u"sketch"_s, u"ink"_s, u"handwriting"_s, u"excalidraw"_s, u"pen"_s}},
-            {u"voiceNote"_s, u"Notatka głosowa"_s, u"Voice note"_s, u"mic"_s, u"![[….m4a]]"_s,
-             u"nagranie z mikrofonu, spisane na urządzeniu"_s, u"a recording from the microphone, transcribed on the device"_s,
+              u"draw"_s, u"sketch"_s, u"ink"_s, u"handwriting"_s, u"excalidraw"_s, u"pen"_s, u"zeichnen"_s, u"skizze"_s}},
+            {u"voiceNote"_s, u"Notatka głosowa"_s, u"Voice note"_s, u"Sprachnotiz"_s, u"mic"_s, u"![[….m4a]]"_s,
+             u"nagranie z mikrofonu, spisane na urządzeniu"_s, u"a recording from the microphone, transcribed on the device"_s, u"eine Aufnahme vom Mikrofon, auf dem Gerät transkribiert"_s,
              {u"nagranie"_s, u"nagraj"_s, u"mikrofon"_s, u"dyktuj"_s, u"dyktowanie"_s, u"głos"_s, u"dźwięk"_s,
               u"audio"_s, u"transkrypcja"_s, u"record"_s, u"recording"_s, u"microphone"_s, u"dictate"_s,
-              u"voice"_s, u"sound"_s, u"transcribe"_s, u"memo"_s}},
-            {u"drawingOn"_s, u"Rysunek na obrazie lub PDF…"_s, u"Drawing on a picture or PDF…"_s, u"pen-tool"_s,
+              u"voice"_s, u"sound"_s, u"transcribe"_s, u"memo"_s, u"aufnahme"_s, u"diktieren"_s, u"mikrofon"_s}},
+            {u"drawingOn"_s, u"Rysunek na obrazie lub PDF…"_s, u"Drawing on a picture or PDF…"_s, u"Zeichnung auf einem Bild oder PDF…"_s, u"pen-tool"_s,
              u"![[… s. 1.svg]]"_s, u"notatki na slajdzie, stronie PDF, zdjęciu"_s,
-             u"notes on a slide, a PDF page, a photo"_s,
+             u"notes on a slide, a PDF page, a photo"_s, u"Notizen auf einer Folie, einer PDF-Seite, einem Foto"_s,
              {u"slajd"_s, u"slajdy"_s, u"pdf"_s, u"podkład"_s, u"wykład"_s, u"tło"_s, u"prezentacja"_s, u"slide"_s,
-              u"annotate"_s, u"backdrop"_s, u"lecture"_s}},
-            {u"embed"_s, u"Osadź"_s, u"Embed"_s, u"copy"_s, u"![[ ]]"_s, u"![[Strona]]"_s, u"![[Page]]"_s,
+              u"annotate"_s, u"backdrop"_s, u"lecture"_s, u"folie"_s, u"vorlesung"_s}},
+            {u"embed"_s, u"Osadź"_s, u"Embed"_s, u"Einbetten"_s, u"copy"_s, u"![[ ]]"_s, u"![[Strona]]"_s, u"![[Page]]"_s, u"![[Seite]]"_s,
              {u"osadź stronę"_s, u"sekcja"_s, u"transkluzja"_s, u"transclude"_s, u"section"_s, u"page"_s}},
-            {u"blockRef"_s, u"Odwołanie do bloku"_s, u"Block reference"_s, u"link"_s, u"(( ))"_s,
-             u"((id bloku))"_s, u"((block id))"_s,
+            {u"blockRef"_s, u"Odwołanie do bloku"_s, u"Block reference"_s, u"Blockverweis"_s, u"link"_s, u"(( ))"_s,
+             u"((id bloku))"_s, u"((block id))"_s, u"((Block-ID))"_s,
              {u"blok"_s, u"odwołanie"_s, u"reference"_s, u"ref"_s}},
-            {u"template"_s, u"Szablon…"_s, u"Template…"_s, u"sparkles"_s, u"{{ }}"_s,
-             u"z folderu szablonów"_s, u"from the templates folder"_s,
+            {u"template"_s, u"Szablon…"_s, u"Template…"_s, u"Vorlage…"_s, u"sparkles"_s, u"{{ }}"_s,
+             u"z folderu szablonów"_s, u"from the templates folder"_s, u"aus dem Vorlagenordner"_s,
              {u"wzór"_s, u"szablony"_s}},
-            {u"csvTable"_s, u"Tabela z CSV…"_s, u"Table from CSV…"_s, u"table"_s, u"CSV"_s,
-             u"tabela z pliku CSV (Excel, arkusz)"_s, u"table from a CSV file (Excel, spreadsheet)"_s,
+            {u"csvTable"_s, u"Tabela z CSV…"_s, u"Table from CSV…"_s, u"Tabelle aus CSV…"_s, u"table"_s, u"CSV"_s,
+             u"tabela z pliku CSV (Excel, arkusz)"_s, u"table from a CSV file (Excel, spreadsheet)"_s, u"Tabelle aus einer CSV-Datei (Excel, Tabellenkalkulation)"_s,
              {u"csv"_s, u"import"_s, u"excel"_s, u"arkusz"_s, u"tabela"_s, u"spreadsheet"_s, u"table"_s}},
             // Encrypted text (docs/UI.md "Encrypted notes"): the dialog asks for it and a password.
-            {u"encrypt"_s, u"Tekst zaszyfrowany…"_s, u"Encrypted text…"_s, u"lock"_s, u"%%\U0001F510γ … \U0001F510%%"_s,
-             u"pod hasłem, widoczny dopiero po odblokowaniu"_s, u"under a password, shown only once unlocked"_s,
+            {u"encrypt"_s, u"Tekst zaszyfrowany…"_s, u"Encrypted text…"_s, u"Verschlüsselter Text…"_s, u"lock"_s, u"%%\U0001F510γ … \U0001F510%%"_s,
+             u"pod hasłem, widoczny dopiero po odblokowaniu"_s, u"under a password, shown only once unlocked"_s, u"mit Passwort, erst nach dem Entsperren sichtbar"_s,
              {u"szyfr"_s, u"zaszyfruj"_s, u"hasło"_s, u"sekret"_s, u"tajne"_s, u"prywatne"_s, u"encrypt"_s, u"password"_s,
-              u"secret"_s, u"private"_s, u"meld"_s}},
+              u"secret"_s, u"private"_s, u"meld"_s, u"verschlüsseln"_s, u"passwort"_s, u"geheim"_s}},
             // Data.
-            {u"calc"_s, u"Obliczenia"_s, u"Calculation"_s, u"calculator"_s, u"```calc"_s,
-             u"blok ```calc"_s, u"```calc block"_s,
-             {u"kalkulator"_s, u"liczenie"_s, u"oblicz"_s}},
-            {u"query"_s, u"Zapytanie"_s, u"Query"_s, u"filter"_s, u"```query"_s,
-             u"blok ```query"_s, u"```query block"_s,
+            {u"calc"_s, u"Obliczenia"_s, u"Calculation"_s, u"Berechnung"_s, u"calculator"_s, u"```calc"_s,
+             u"blok ```calc"_s, u"```calc block"_s, u"```calc-Block"_s,
+             {u"kalkulator"_s, u"liczenie"_s, u"oblicz"_s, u"rechnen"_s}},
+            {u"query"_s, u"Zapytanie"_s, u"Query"_s, u"Abfrage"_s, u"filter"_s, u"```query"_s,
+             u"blok ```query"_s, u"```query block"_s, u"```query-Block"_s,
              {u"kwerenda"_s, u"wyszukaj"_s, u"lista zadań"_s, u"filtr"_s, u"search"_s}},
-            {u"mermaid"_s, u"Diagram"_s, u"Diagram"_s, u"network"_s, u"```mermaid"_s,
+            {u"mermaid"_s, u"Diagram"_s, u"Diagram"_s, u"Diagramm"_s, u"network"_s, u"```mermaid"_s,
              u"blok ```mermaid: schemat, sekwencja, wykres kołowy"_s,
-             u"```mermaid block: flowchart, sequence, pie chart"_s,
+             u"```mermaid block: flowchart, sequence, pie chart"_s, u"```mermaid-Block: Ablaufdiagramm, Sequenz, Kreisdiagramm"_s,
              {u"mermaid"_s, u"schemat"_s, u"schemat blokowy"_s, u"graf"_s, u"wykres"_s, u"sekwencja"_s,
-              u"flowchart"_s, u"graph"_s, u"chart"_s, u"sequence"_s, u"pie"_s}},
-            {u"chart"_s, u"Wykres"_s, u"Chart"_s, u"chart-column"_s, u"```chart"_s,
+              u"flowchart"_s, u"graph"_s, u"chart"_s, u"sequence"_s, u"pie"_s, u"ablaufdiagramm"_s}},
+            {u"chart"_s, u"Wykres"_s, u"Chart"_s, u"Tabellendiagramm"_s, u"chart-column"_s, u"```chart"_s,
              u"wykres z tabeli powyżej: słupkowy, liniowy, kołowy"_s,
-             u"chart of the table above: bar, line, pie"_s,
+             u"chart of the table above: bar, line, pie"_s, u"Diagramm der Tabelle darüber: Balken, Linie, Kreis"_s,
              {u"wykres"_s, u"diagram"_s, u"słupki"_s, u"słupkowy"_s, u"liniowy"_s, u"kołowy"_s, u"graph"_s,
-              u"chart"_s, u"plot"_s, u"bar"_s, u"line"_s, u"pie"_s}},
-            {u"math"_s, u"Wzór matematyczny"_s, u"Math formula"_s, u"sigma"_s, u"```math"_s,
-             u"blok ```math (LaTeX)"_s, u"```math block (LaTeX)"_s,
+              u"chart"_s, u"plot"_s, u"bar"_s, u"line"_s, u"pie"_s, u"balken"_s, u"kreisdiagramm"_s}},
+            {u"math"_s, u"Wzór matematyczny"_s, u"Math formula"_s, u"Mathematische Formel"_s, u"sigma"_s, u"```math"_s,
+             u"blok ```math (LaTeX)"_s, u"```math block (LaTeX)"_s, u"```math-Block (LaTeX)"_s,
              {u"wzór"_s, u"równanie"_s, u"latex"_s, u"formuła"_s, u"math"_s, u"matematyka"_s,
-              u"formula"_s, u"equation"_s, u"tex"_s}},
+              u"formula"_s, u"equation"_s, u"tex"_s, u"formel"_s, u"gleichung"_s}},
             // The other task statuses (docs/SYNTAX.md §5), in the status menu's order. No "teraz" / "now"
             // (the current time's) and no "later" (Logseq's LATER is to do).
-            {u"taskDoing"_s, u"Zadanie: w toku"_s, u"Task: in progress"_s, u"clock"_s, u"[/]"_s,
-             u"- [/] zadanie"_s, u"- [/] task"_s,
+            {u"taskDoing"_s, u"Zadanie: w toku"_s, u"Task: in progress"_s, u"Aufgabe: in Arbeit"_s, u"clock"_s, u"[/]"_s,
+             u"- [/] zadanie"_s, u"- [/] task"_s, u"- [/] Aufgabe"_s,
              {u"zadanie"_s, u"w toku"_s, u"doing"_s, u"status"_s}},
-            {u"taskDone"_s, u"Zadanie: zrobione"_s, u"Task: done"_s, u"circle-check"_s, u"[x]"_s,
-             u"- [x] zadanie ✅ data"_s, u"- [x] task ✅ date"_s,
-             {u"zadanie"_s, u"zrobione"_s, u"gotowe"_s, u"ukończone"_s, u"done"_s, u"finished"_s, u"status"_s}},
-            {u"taskWaiting"_s, u"Zadanie: oczekujące"_s, u"Task: waiting"_s, u"hourglass"_s, u"[>]"_s,
-             u"- [>] zadanie"_s, u"- [>] task"_s,
-             {u"zadanie"_s, u"czeka"_s, u"odłożone"_s, u"waiting"_s, u"deferred"_s, u"status"_s}},
-            {u"taskCancelled"_s, u"Zadanie: anulowane"_s, u"Task: cancelled"_s, u"circle-x"_s, u"[-]"_s,
-             u"- [-] zadanie ❌ data"_s, u"- [-] task ❌ date"_s,
-             {u"zadanie"_s, u"anulowane"_s, u"porzucone"_s, u"cancel"_s, u"canceled"_s, u"status"_s}},
-            {u"taskNone"_s, u"Zadanie: bez statusu"_s, u"Task: no status"_s, u"list"_s, u"-"_s,
-             u"- zadanie (bez pola wyboru)"_s, u"- task (no checkbox)"_s,
+            {u"taskDone"_s, u"Zadanie: zrobione"_s, u"Task: done"_s, u"Aufgabe: erledigt"_s, u"circle-check"_s, u"[x]"_s,
+             u"- [x] zadanie ✅ data"_s, u"- [x] task ✅ date"_s, u"- [x] Aufgabe ✅ Datum"_s,
+             {u"zadanie"_s, u"zrobione"_s, u"gotowe"_s, u"ukończone"_s, u"done"_s, u"finished"_s, u"status"_s, u"fertig"_s}},
+            {u"taskWaiting"_s, u"Zadanie: oczekujące"_s, u"Task: waiting"_s, u"Aufgabe: wartend"_s, u"hourglass"_s, u"[>]"_s,
+             u"- [>] zadanie"_s, u"- [>] task"_s, u"- [>] Aufgabe"_s,
+             {u"zadanie"_s, u"czeka"_s, u"odłożone"_s, u"waiting"_s, u"deferred"_s, u"status"_s, u"zurückgestellt"_s}},
+            {u"taskCancelled"_s, u"Zadanie: anulowane"_s, u"Task: cancelled"_s, u"Aufgabe: abgebrochen"_s, u"circle-x"_s, u"[-]"_s,
+             u"- [-] zadanie ❌ data"_s, u"- [-] task ❌ date"_s, u"- [-] Aufgabe ❌ Datum"_s,
+             {u"zadanie"_s, u"anulowane"_s, u"porzucone"_s, u"cancel"_s, u"canceled"_s, u"status"_s, u"abgesagt"_s}},
+            {u"taskNone"_s, u"Zadanie: bez statusu"_s, u"Task: no status"_s, u"Aufgabe: ohne Status"_s, u"list"_s, u"-"_s,
+             u"- zadanie (bez pola wyboru)"_s, u"- task (no checkbox)"_s, u"- Aufgabe (ohne Kästchen)"_s,
              {u"zadanie"_s, u"bez statusu"_s, u"usuń status"_s, u"zwykły punkt"_s, u"remove status"_s,
-              u"none"_s, u"status"_s}},
+              u"none"_s, u"status"_s, u"status entfernen"_s}},
     };
     // clang-format on
     return commands;
@@ -1350,7 +1376,8 @@ int foldedRank(const QString &q, QStringView name)
 }
 int commandRank(const SlashCommand &c, const QString &q)
 {
-    int best = std::min({foldedRank(q, c.namePl), foldedRank(q, c.nameEn), foldedRank(q, c.id)});
+    int best = std::min({foldedRank(q, c.namePl), foldedRank(q, c.nameEn), foldedRank(q, c.nameDe),
+                         foldedRank(q, c.id)});
     for (const QString &k : c.keywords)
         best = std::min(best, foldedRank(q, k) + 3);
     return best;

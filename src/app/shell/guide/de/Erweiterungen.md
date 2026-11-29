@@ -118,7 +118,7 @@ Eine Erweiterung ist eine Seite ihres Notizbuchs. Um sie in einem anderen zu ver
 
 ## In deinen Notizen: Makros, Ansichten und Bereiche
 - Ein **Makro** zeigt, was eine Erweiterung berechnet, direkt im Text einer beliebigen Notiz, immer aktuell: `{{ext:silownia/rekord Squat}}` zeigt deine beste Kniebeuge, `{{ext:nawyki/seria Lesen}}` die Serie einer Gewohnheit. Tippe `{{`, um eines auszuwählen. Ein Makro einer Erweiterung, die auf diesem Gerät noch nicht gelaufen ist, zeigt ein Schloss; ein Klick fragt, ob sie laufen soll.
-- Eine **Ansicht in einer Seite**: Ein `view`-Codeblock, dessen erste Zeile eine Ansicht nennt — `nawyki/month`, `silownia/today` —, zeichnet sie in die Seite und funktioniert dort so wie für sich allein. **View: …** im Slash-Menü schreibt einen solchen Block.
+- Eine **Ansicht in einer Seite**: Ein `view`-Codeblock, dessen erste Zeile eine Ansicht nennt — `nawyki/month`, `silownia/today` —, zeichnet sie in die Seite und funktioniert dort so wie für sich allein. **Ansicht: …** im Slash-Menü schreibt einen solchen Block.
 - Ein **Bereich**: Eine Ansicht kann ein Abschnitt des Seitenbereichs neben Seiten oder Tagen des Journals sein — die [[Gewohnheiten]] zeigen dort die Häkchen des Tages.
 - Eine **Vorlagenvariable** füllt eine Vorlage, wenn sie verwendet wird: `{{silownia/plan Beine}}` schreibt das Training eines Plans hinein.
 [[Erweiterungs-API]] zeigt, wie du sie schreibst.

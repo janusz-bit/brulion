@@ -353,6 +353,35 @@ private Q_SLOTS:
         QVERIFY(titles(m).contains(u"#Notatki"_s));
     }
 
+    void slashViewsInEachLanguage_data()
+    {
+        QTest::addColumn<QString>("locale");
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<QString>("title");
+        QTest::newRow("pl") << u"pl"_s << u"widok"_s << u"Widok: Nawyki dnia"_s;
+        QTest::newRow("en") << u"en"_s << u"view"_s << u"View: Nawyki dnia"_s;
+        QTest::newRow("de") << u"de"_s << u"ansicht"_s << u"Ansicht: Nawyki dnia"_s;
+    }
+    void slashViewsInEachLanguage()
+    {
+        // An extension's view offered in the slash menu: named in the UI language, every view
+        // listed for that language's word ("/ansicht").
+        QFETCH(QString, locale);
+        QFETCH(QString, word);
+        QFETCH(QString, title);
+        FakeEditorHost host;
+        host.setEmbeddableViews({QVariantMap{
+                {u"source"_s, u"nawyki/dzien"_s}, {u"title"_s, u"Nawyki dnia"_s}, {u"icon"_s, u"flame"_s}}});
+        SuggestionModel m;
+        m.setHost(&host);
+        m.setLocale(locale);
+        m.setTrigger({{u"mode"_s, u"slash"_s}, {u"filter"_s, word}, {u"token"_s, u"/"_s}});
+        QStringList titles;
+        for (int i = 0; i < m.count(); ++i)
+            titles << m.get(i).value(u"title"_s).toString();
+        QVERIFY2(titles.contains(title), qPrintable(titles.join(u", "_s)));
+    }
+
     void slash()
     {
         SuggestionModel m;
@@ -367,6 +396,9 @@ private Q_SLOTS:
         m.setLocale(u"en"_s);
         QCOMPARE(m.get(0).value(u"title"_s).toString(), u"Reminder…"_s);
         QCOMPARE(m.get(0).value(u"subtitle"_s).toString(), u"⏰ date time"_s);
+        m.setLocale(u"de"_s);
+        QCOMPARE(m.get(0).value(u"title"_s).toString(), u"Erinnerung…"_s);
+        QCOMPARE(m.get(0).value(u"subtitle"_s).toString(), u"⏰ Datum Uhrzeit"_s);
         m.setLocale(u"pl"_s);
         m.setFilter(u"zadanie"_s);
         QCOMPARE(m.get(0).value(u"command"_s).toString(), u"task"_s);
@@ -375,8 +407,10 @@ private Q_SLOTS:
         QCOMPARE(m.get(0).value(u"subtitle"_s).toString(), u"blok ```calc"_s);
         // Every command has a syntax line in both languages, never the other language's name.
         for (const SlashCommand &c : slashCommands()) {
-            QVERIFY2(!c.syntaxPl.isEmpty() && !c.syntaxEn.isEmpty(), qPrintable(c.id));
+            QVERIFY2(!c.syntaxPl.isEmpty() && !c.syntaxEn.isEmpty() && !c.syntaxDe.isEmpty(), qPrintable(c.id));
+            QVERIFY2(!c.nameDe.isEmpty(), qPrintable(c.id));
             QVERIFY2(c.syntaxPl != c.nameEn && c.syntaxEn != c.namePl, qPrintable(c.id));
+            QVERIFY2(c.syntaxDe != c.nameEn && c.syntaxDe != c.namePl, qPrintable(c.id));
         }
         m.setFilter(u"naglowek"_s);
         QCOMPARE(values(m, u"command"_s).mid(0, 3), QStringList({u"h1"_s, u"h2"_s, u"h3"_s}));

@@ -442,8 +442,8 @@ done in the repository simply disappears from the list.
   (i18n/README.md "A new language": the list in `src/core/dates/languages.h`, the catalogue, dates
   and calculator words, the documentation and sample notebooks).
 * **German: what is still English** — the Android widgets, alarm screen and notification channels
-  (`android/res/values-de`, `WidgetDates.kt`, `WidgetSnapshot.localeOf`); slash commands' German
-  names (the German guide quotes the English ones); German words in the query language, in
+  (`android/res/values-de`, `WidgetDates.kt`, `WidgetSnapshot.localeOf`); German words in the
+  query language, in
   automation's priority words and in the schedules of chats (`core/schedule`) and habits ("every
   day", "3 times a week"); a German spelling dictionary and OCR data in the builds; the store texts
   (`fastlane/metadata/android/de/`); built-in folder names (Extensions, Flashcards, AI) and

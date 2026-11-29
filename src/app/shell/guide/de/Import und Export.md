@@ -98,7 +98,7 @@ Es gibt keinen Server: Der Browser übergibt den Ausschnitt an `brulion-cli` auf
 - **OPML** — eine Gliederung,
 - **CSV** — eine Aufgabenliste.
 
-Eine einzelne Tabelle aus einer Notiz kopierst du oder speicherst sie über ihr Menü als CSV, und eine CSV-Datei fügst du mit dem Befehl `/Table from CSV…` als Tabelle ein — siehe [[Tabellen und Diagramme#CSV: Tabellenkalkulationen|Tabellen und Diagramme]].
+Eine einzelne Tabelle aus einer Notiz kopierst du oder speicherst sie über ihr Menü als CSV, und eine CSV-Datei fügst du mit dem Befehl `/Tabelle aus CSV…` als Tabelle ein — siehe [[Tabellen und Diagramme#CSV: Tabellenkalkulationen|Tabellen und Diagramme]].
 
 Die fertige Datei speicherst du mit dem Knopf **Speichern…** im Speicherdialog des Systems; im Browser wird die Datei heruntergeladen (Chrome und Edge auf einem Computer fragen zuerst, wo sie gespeichert werden soll).
 

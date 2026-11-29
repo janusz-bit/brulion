@@ -10,7 +10,7 @@ Ein Block mit der Sprache `query` sammelt Aufgaben, Blöcke, Seiten oder Erinner
 type:pages tag:dokumentation sort:page
 ```
 
-Füge eine Abfrage mit dem Befehl `/Query` oder mit der Schaltfläche „Als Abfrage anzeigen“ in der Ansicht [[Aufgaben|Aufgaben]] ein. Standardmäßig hat das Ergebnis höchstens 500 Einträge; füge `limit:20` hinzu, um es zu kürzen.
+Füge eine Abfrage mit dem Befehl `/Abfrage` oder mit der Schaltfläche „Als Abfrage anzeigen“ in der Ansicht [[Aufgaben|Aufgaben]] ein. Standardmäßig hat das Ergebnis höchstens 500 Einträge; füge `limit:20` hinzu, um es zu kürzen.
 
 ## Syntax
 - Trenne Bedingungen durch Leerzeichen oder Zeilenumbrüche. **Alle** Bedingungen müssen erfüllt sein; durch Kommas getrennte Werte bedeuten „oder“ (`status:todo,doing`).

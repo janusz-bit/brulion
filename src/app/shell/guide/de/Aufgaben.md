@@ -22,7 +22,7 @@ Du kannst jeden Status direkt auswählen, auf drei Wegen:
 
 - **Statusmenü** — Rechtsklick auf das Kontrollkästchen oder langes Drücken darauf. Das Menü enthält Offen, In Arbeit, Erledigt, Wartend, Abgebrochen und Kein Status; der aktuelle Status ist markiert. Es funktioniert überall, wo du ein Kontrollkästchen einer Aufgabe siehst: in einer Notiz und im Journal, in den Ergebnissen von [[Abfragen|Abfragen]], in eingebetteten Blöcken, in den Rückverweisen, auf Tag-Seiten, im Kalender und in der Aufgabenansicht.
 - **Tastatur** — **Ctrl+Shift+Enter** im bearbeiteten (oder ausgewählten) Block öffnet dasselbe Menü; die Pfeiltasten wählen den Status, Enter bestätigt, Escape schließt.
-- **`/`-Befehl** — tippe in einem Block `/` und den Anfang des Namens: „Task: to do“, „Task: in progress“, „Task: done“, „Task: waiting“, „Task: cancelled“, „Task: no status“. Auch Wörter wie `/waiting`, `/deferred`, `/cancel`, `/none`, `/todo`, `/doing`, `/done` funktionieren. Der Text des Befehls verschwindet; der Rest des Blocks und der Cursor bleiben.
+- **`/`-Befehl** — tippe in einem Block `/` und den Anfang des Namens: „Aufgabe: offen“, „Aufgabe: in Arbeit“, „Aufgabe: erledigt“, „Aufgabe: wartend“, „Aufgabe: abgebrochen“, „Aufgabe: ohne Status“. Auch Wörter wie `/fertig`, `/zurückgestellt`, `/abgesagt`, `/todo`, `/doing`, `/done` funktionieren. Der Text des Befehls verschwindet; der Rest des Blocks und der Cursor bleiben.
 
 Auf dem Telefon drückst du lange auf die Schaltfläche **Aufgabe** in der Leiste über der Tastatur — das Statusmenü öffnet sich (ein kurzes Tippen schaltet den Status der Reihe nach weiter).
 

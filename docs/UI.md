@@ -4652,7 +4652,7 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   Such a space the editor adds after a completed date or tag or a reminder at the end of the
   block is not saved while nothing follows it, and goes when the caret leaves the block (part
   of the undo step that wrote it; `PageController::rememberEditorSpace`).
-* Slash commands (`/`, Polish and English names, diacritic-insensitive filter), every one of them
+* Slash commands (`/`, Polish, English and German names, shown in the UI language, diacritic-insensitive filter), every one of them
   listed (the other lists stop at `SuggestionModel.limit`), in this order (`slashCommands()`,
   blocktext.cpp): a first screen (5 rows on touch, 8 on desktop) of the kinds used most —
   Task: to do, Heading 1, Heading 2, Table, Reminder…, Due date…, File… (any files as links),

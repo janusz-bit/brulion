@@ -44,7 +44,7 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 - **Suche in mehr Dokumenten** — Tabellenkalkulationen, ODP-Präsentationen, Sprechernotizen in PPTX.
 - **Einladungen beantworten** — **Deine Antwort** im Dialog eines Termins.
 - **Karteikarten mit getippter Antwort** — **Antwort eintippen**; der Wiederholungsalgorithmus in den Einstellungen des Notizbuchs.
-- **Foto und Scan** — `/Photo` (das Foto der Kamera an der Cursorposition) und `/Scan document` (Fotos von Seiten als ein einziges PDF: Ecken gefunden und korrigiert, begradigt, im Aussehen eines Scans).
+- **Foto und Scan** — `/Foto` (das Foto der Kamera an der Cursorposition) und `/Dokument scannen` (Fotos von Seiten als ein einziges PDF: Ecken gefunden und korrigiert, begradigt, im Aussehen eines Scans).
 - **Der Verlauf eines GitHub-Notizbuchs** — **Versionsverlauf** listet die Commits des Repositorys zu einer Seite auf; **Automatisch committen** committet eine Weile nach der letzten Bearbeitung.
 - **Datenbankansichten in Atrament** — `view:board`-, `view:calendar`- und `base`-Blöcke werden von Atrament gezeichnet; ein Klick auf eine Tabellenzelle bearbeitet sie.
 - **PDF-Seiten im Dateibetrachter** — im Dateien-Tab des Code-Modus.

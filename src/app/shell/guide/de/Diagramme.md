@@ -10,7 +10,7 @@ Ein Flussdiagramm, den Ablauf eines Gesprächs zwischen Menschen oder Programmen
 Brulion zeichnet Diagramme selbst, ohne Internet und ohne irgendetwas aus der Notiz auszuführen. Deshalb ist ein Diagramm aus einer Notiz, die über die Synchronisierung oder einen Import gekommen ist, sicher: Links und `click`-Befehle werden übergangen, und Stile akzeptieren nur Farben, Linienstärken und gestrichelte Linien.
 
 ## Ein Diagramm einfügen
-Tippe `/Diagram` am Anfang eines Blocks — es erscheint ein kleines Diagramm, das du umarbeiten kannst. Du kannst den Block auch selbst schreiben:
+Tippe `/Diagramm` am Anfang eines Blocks — es erscheint ein kleines Diagramm, das du umarbeiten kannst. Du kannst den Block auch selbst schreiben:
 
 ```mermaid
 flowchart LR

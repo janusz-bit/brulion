@@ -8,7 +8,7 @@ brulion: document
 Eine Aufnahme oder ein Video in einer Notiz spielt genau dort ab, wo es steht, und eine Sprachnotiz, die du in Brulion aufnimmst, kann zu Text werden — auf dem Gerät, ohne dass irgendein Ton irgendwohin gesendet wird.
 
 ## Player in Notizen
-Bette einen Ton oder ein Video wie ein Bild ein — füge es ein, zieh es auf die Seite oder wähle es mit `/Image…` / `/File…`: `![[Vorlesung.mp3]]`, `![[Ausflug.mp4]]`. Brulion spielt Aufnahmen in MP3, M4A, WAV, Ogg, Opus, FLAC und 3GP sowie Videos in MP4, WebM, OGV, MOV und MKV ab — die Formate, die Obsidian abspielt, sodass dieselben Notizen in beiden funktionieren.
+Bette einen Ton oder ein Video wie ein Bild ein — füge es ein, zieh es auf die Seite oder wähle es mit `/Bild…` / `/Datei…`: `![[Vorlesung.mp3]]`, `![[Ausflug.mp4]]`. Brulion spielt Aufnahmen in MP3, M4A, WAV, Ogg, Opus, FLAC und 3GP sowie Videos in MP4, WebM, OGV, MOV und MKV ab — die Formate, die Obsidian abspielt, sodass dieselben Notizen in beiden funktionieren.
 
 Der Player hat:
 - **Abspielen / Pause** und die Zeit — wo er gerade ist und wie lang die Aufnahme ist (bekannt, bevor du irgendetwas drückst);
@@ -26,7 +26,7 @@ Ein Klick auf die Datei im Baum, auf einen Link `[[Vorlesung.mp3]]` oder auf *Im
 Häng `#t=` und die Zeit an den Namen: `![[Vorlesung.mp3#t=1:23]]` startet den Player bei 1:23, `[[Vorlesung.mp3#t=83]]` öffnet die Player-Ansicht bei 83 Sekunden, und `![[Vorlesung.mp3#t=10,20]]` spielt ab 0:10 und pausiert bei 0:20. Sekunden (`#t=83`), Minuten und Sekunden (`#t=1:23`), Stunden (`#t=1:02:03`) und `#t=1m23s` funktionieren alle — dieselbe Schreibweise wie in Webbrowsern und in den Medien-Plugins von Obsidian. *Mehr → Link zu 1:23 kopieren* kopiert einen solchen Link zu dem Moment, an dem die Aufnahme gerade ist, bereit zum Einfügen in deine Notizen.
 
 ## Eine Sprachnotiz aufnehmen
-Tippe **/Voice note** (oder `/record`, `/dictate`) in einen Block, tippe auf dem Telefon auf das **Mikrofon** in der Leiste über der Tastatur, verwende *Sprachnotiz aufnehmen* in der Befehlspalette (`Ctrl+K`) oder **Sprachnotiz** in der Schnellnotiz. Beim ersten Mal bittet Brulion um das Mikrofon (auf dem Telefon fragt das System). Die Aufnahme beginnt sofort:
+Tippe **/Sprachnotiz** (oder `/aufnahme`, `/diktieren`) in einen Block, tippe auf dem Telefon auf das **Mikrofon** in der Leiste über der Tastatur, verwende *Sprachnotiz aufnehmen* in der Befehlspalette (`Ctrl+K`) oder **Sprachnotiz** in der Schnellnotiz. Beim ersten Mal bittet Brulion um das Mikrofon (auf dem Telefon fragt das System). Die Aufnahme beginnt sofort:
 - die aufgenommene Zeit und eine Anzeige, wie laut du sprichst (auf Android nimmt das System selbst auf, daher atmet statt der Anzeige ein Mikrofon, während es aufnimmt);
 - mit einem heruntergeladenen Sprachmodell (siehe unten) **die Wörter, während du sie sprichst** — eine Vorschau, die alle paar Sekunden wächst;
 - **Pausieren** und **Fortsetzen**;

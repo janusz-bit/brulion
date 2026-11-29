@@ -68,6 +68,6 @@ Formeln zeigen weiterhin auf dieselben Zellen: Fügst du über der Zelle `B2` ei
 
 Eine Tabelle sortierst und filterst du über das Spaltenmenü, tauschst sie per CSV mit einer Tabellenkalkulation aus und zeigst ihre Zahlen in einem Diagramm — siehe [[Tabellen und Diagramme|Tabellen und Diagramme]].
 
-Eine Tabelle oder einen Rechenblock fügst du mit den Befehlen `/Table` und `/Calculation` ein. Siehe auch [[Tags und Eigenschaften|Eigenschaften]], mit deren Werten du rechnen kannst.
+Eine Tabelle oder einen Rechenblock fügst du mit den Befehlen `/Tabelle` und `/Berechnung` ein. Siehe auch [[Tags und Eigenschaften|Eigenschaften]], mit deren Werten du rechnen kannst.
 
 Mathematische Formeln sind etwas anderes als Berechnungen: Brulion setzt sie in deinen Notizen, berechnet aber nicht ihren Wert — siehe [[Mathematische Formeln|Mathematische Formeln]].

@@ -305,18 +305,24 @@ struct SlashCommand {
     QString id;          ///< "task", "reminder", "alarm", "due", "scheduled", "recurrence", …
     QString namePl;      ///< Polish name ("Przypomnienie…")
     QString nameEn;      ///< English name ("Reminder…")
+    QString nameDe;      ///< German name ("Erinnerung…")
     QString icon;        ///< Lucide icon name
     QString hint;        ///< syntax preview ("⏰", "```calc")
     QString syntaxPl;    ///< the menu's subtitle: what the command writes, in words ("⏰ data godzina")
     QString syntaxEn;    ///< the same in English ("⏰ date time")
+    QString syntaxDe;    ///< and in German ("⏰ Datum Uhrzeit")
     QStringList keywords; ///< extra search words (any language, folded when matching)
+
+    /// The name and the syntax line in the UI language `locale`.
+    const QString &name(dates::UiLocale locale) const;
+    const QString &syntax(dates::UiLocale locale) const;
 };
 
 /// All slash commands in menu order.
 const QList<SlashCommand> &slashCommands();
 /// The command with `id`, or nullptr.
 const SlashCommand *slashCommand(QStringView id);
-/// Commands matching `filter` (diacritic- and case-insensitive; names in both languages and
+/// Commands matching `filter` (diacritic- and case-insensitive; names in every language and
 /// keywords), best first: name prefix, then word prefix, then substring; menu order otherwise.
 QList<const SlashCommand *> filterSlashCommands(QStringView filter);
 /// How `name` matches `filter` as filterSlashCommands() ranks it (both folded): 0 at its start
