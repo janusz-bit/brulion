@@ -711,7 +711,8 @@ private Q_SLOTS:
                                                         {u"word/_rels/document.xml.rels"_s, rels.toUtf8()},
                                                         {u"word/media/tablica.png"_s, bytesOf(data(u"attachments/tablica.png"_s))}})));
         QVERIFY(waitFor([&] { return hitFor(m_indexer->search(u"powoli"_s, 10), doc) != nullptr; }, 300000));
-        const AttachmentSearch::Hit *hit = hitFor(m_indexer->search(u"powoli"_s, 10), doc);
+        const QList<AttachmentSearch::Hit> hits = m_indexer->search(u"powoli"_s, 10);
+        const AttachmentSearch::Hit *hit = hitFor(hits, doc); // (a pointer into `hits`)
         QCOMPARE(hit->kind, Kind::Docx);
         QCOMPARE(hit->page, 1);
         QVERIFY(!hit->ocr);
