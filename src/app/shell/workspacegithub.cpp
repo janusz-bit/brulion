@@ -129,9 +129,9 @@ QString WorkspaceGitHub::tokenFileFor(const QUrl &server) const
     return m_tokenFile + u'-' + paths::sanitizeFileName(server.host() + port);
 }
 
-QString WorkspaceGitHub::loginKey() const
+QString WorkspaceGitHub::loginKeyFor(const QUrl &server)
 {
-    return m_server.host() == github::WebHost ? kLoginKey : kLoginKey + u'/' + m_server.host();
+    return server.host() == github::WebHost ? kLoginKey : kLoginKey + u'/' + server.authority();
 }
 
 std::pair<github::HostKind, QUrl> WorkspaceGitHub::storedServer(const QString &notebookPath) const
@@ -295,8 +295,8 @@ void WorkspaceGitHub::detach()
 void WorkspaceGitHub::rebuild()
 {
     const std::optional<RepoLink> link = m_vault ? storedLink(m_vault->rootPath()) : std::nullopt;
-    const auto [kind, server] = link ? storedServer(m_vault->rootPath())
-                                     : std::pair(github::HostKind::GitHub, QUrl(u"https://github.com"_s));
+    // (No link: GitHub's server, as storedServer() of a notebook without one.)
+    const auto [kind, server] = storedServer(link ? m_vault->rootPath() : QString());
     if (m_repo && link && m_repo->link() == *link && kind == m_kind && server == m_server)
         return;
     useServer(kind, server);
@@ -382,7 +382,7 @@ QString WorkspaceGitHub::linkText() const
 
 QString WorkspaceGitHub::login() const
 {
-    return signedIn() ? setting(loginKey(), QString()).toString() : QString();
+    return signedIn() ? setting(loginKeyFor(m_server), QString()).toString() : QString();
 }
 
 QString WorkspaceGitHub::hostName() const
@@ -435,7 +435,7 @@ QString WorkspaceGitHub::progressText() const
         return tr("Opening the pull request…");
     if (m_phase == u"commit")
         return m_operation == u"propose" ? tr("Writing the proposal…") : tr("Committing…");
-    return m_operation == u"pull"     ? tr("Getting the newest version from GitHub…")
+    return m_operation == u"pull"     ? tr("Getting the newest version from the repository…")
            : m_operation == u"commit" ? tr("Committing…")
                                       : tr("Proposing the changes…");
 }
@@ -495,18 +495,19 @@ QString WorkspaceGitHub::statusText() const
     if (busy())
         return progressText();
     if (m_offline)
-        return tr("Offline — Brulion checks GitHub again later");
+        return tr("Offline — Brulion checks the repository again later");
     if (!m_lastErrorCode.isEmpty())
         return m_lastError;
     if (!m_repo->hasPulled() && m_repo->lastPullMs() <= 0)
-        return tr("Not downloaded from GitHub yet");
+        return tr("Not downloaded from the repository yet");
     const QString when = lastPullText();
     const int changes = changeCount();
     if (changes > 0) {
-        return when.isEmpty() ? tr("%n change(s) not on GitHub yet", "", changes)
-                              : tr("%n change(s) not on GitHub yet · checked %1", "", changes).arg(when);
+        return when.isEmpty() ? tr("%n change(s) not in the repository yet", "", changes)
+                              : tr("%n change(s) not in the repository yet · checked %1", "", changes).arg(when);
     }
-    return when.isEmpty() ? tr("The same as on GitHub") : tr("The same as on GitHub · checked %1").arg(when);
+    return when.isEmpty() ? tr("The same as in the repository")
+                          : tr("The same as in the repository · checked %1").arg(when);
 }
 
 QVariantMap WorkspaceGitHub::appStatus() const
@@ -627,82 +628,87 @@ QString WorkspaceGitHub::defaultProposalTitle(int count) const
 QString WorkspaceGitHub::errorText(const QString &code, const QString &message, qint64 resetAt, int retryAfter) const
 {
     if (code == u"auth")
-        return tr("GitHub did not accept the token. Make a new one and save it again.");
+        return tr("%1 did not accept the token. Make a new one and save it again.").arg(hostName());
     if (code == u"forbidden")
         return tr("The token may not do this here. A classic token needs the “repo” scope (“public_repo” for public "
                   "repositories); a fine-grained one, access to this repository's contents and pull requests.");
     if (code == u"rate-limited") {
         if (resetAt > 0) {
-            return tr("GitHub's limit of requests is used up until %1. With a token the limit is much higher.")
-                    .arg(human(QDateTime::fromMSecsSinceEpoch(resetAt)));
+            return tr("The limit of requests of %1 is used up until %2. With a token the limit is much higher.")
+                    .arg(hostName(), human(QDateTime::fromMSecsSinceEpoch(resetAt)));
         }
         if (retryAfter > 0)
-            return tr("GitHub asks to wait a moment: try again in %n minute(s).", "",
-                      std::max(1, (retryAfter + 59) / 60));
-        return tr("GitHub's limit of requests is used up for now. With a token the limit is much higher.");
+            return tr("%1 asks to wait a moment: try again in %n minute(s).", "", std::max(1, (retryAfter + 59) / 60))
+                    .arg(hostName());
+        return tr("The limit of requests of %1 is used up for now. With a token the limit is much higher.")
+                .arg(hostName());
     }
     if (code == u"not-found")
-        return signedIn() ? tr("The repository, branch or folder was not found on GitHub — or the token cannot see it.")
-                          : tr("The repository, branch or folder was not found on GitHub. A private repository needs a "
-                               "token.");
+        return signedIn() ? tr("The repository, branch or folder was not found on %1 — or the token cannot see it.")
+                                    .arg(hostName())
+                          : tr("The repository, branch or folder was not found on %1. A private repository needs a "
+                               "token.")
+                                    .arg(hostName());
     if (code == u"not-fast-forward")
-        return tr("The branch changed on GitHub meanwhile. Try again.");
+        return tr("The branch changed in the repository meanwhile. Try again.");
     if (code == u"validation" || code == u"conflict")
-        return message.isEmpty() ? tr("GitHub refused the request.")
-                                 : tr("GitHub refused the request: %1").arg(message);
+        return message.isEmpty() ? tr("%1 refused the request.").arg(hostName())
+                                 : tr("%1 refused the request: %2").arg(hostName(), message);
     if (code == u"server")
-        return tr("GitHub reported an error. Try again later.");
+        return tr("%1 reported an error. Try again later.").arg(hostName());
     if (code == u"network")
-        return tr("Cannot reach GitHub. Check the connection.");
+        return tr("Cannot reach %1. Check the connection.").arg(hostName());
     if (code == u"timeout")
-        return tr("GitHub did not answer in time.");
+        return tr("%1 did not answer in time.").arg(hostName());
     if (code == u"parse")
-        return tr("GitHub sent an answer Brulion does not understand.");
+        return tr("%1 sent an answer Brulion does not understand.").arg(hostName());
     if (code == u"integrity")
         return tr("A file was damaged on the way and was not saved. Try again.");
     if (code == u"too-large")
-        return tr("This folder has more files than GitHub lists at once. Choose a smaller folder.");
+        return tr("This folder has more files than %1 lists at once. Choose a smaller folder.").arg(hostName());
     if (code == u"cancelled")
         return tr("Stopped.");
     if (code == u"busy")
-        return tr("Another GitHub operation is running.");
+        return tr("Another operation with the repository is running.");
     if (code == u"not-linked")
-        return tr("This notebook is not linked to GitHub.");
+        return tr("This notebook is not linked to a repository.");
     if (code == u"vault-unavailable")
         return tr("The notebook folder is not available (an unmounted card or drive?).");
     if (code == u"remote-empty")
-        return tr("The folder on GitHub has no files any more, although it had notes: nothing was removed here. Check "
+        return tr("The folder in the repository has no files any more, although it had notes: nothing was removed "
+                  "here. Check "
                   "the branch and the folder, or link the notebook again.");
     if (code == u"conflicts")
         return tr("Merge the conflicting notes first (the sync center's Conflicts tab), then commit.");
     if (code == u"pull-incomplete")
         return tr("Some files could not be brought up to date. Get the newest version again first.");
     if (code == u"local-empty")
-        return tr("The notes downloaded from GitHub are all gone from this device, so nothing was committed (is the "
+        return tr("The notes downloaded from the repository are all gone from this device, so nothing was committed "
+                  "(is the "
                   "notebook's storage missing?).");
     if (code == u"no-token")
-        return tr("Committing and proposing changes need a token: save one in the GitHub settings below.");
+        return tr("Committing and proposing changes need a token: save one in the settings below.");
     if (code == u"read-only")
         return tr("Your token may not write to this repository: propose the changes instead.");
     if (code == u"proposal-moved")
         return tr("Someone else changed the proposal on GitHub. Open it there, or start a new one.");
-    return message.isEmpty() ? tr("Something went wrong with GitHub.") : message;
+    return message.isEmpty() ? tr("Something went wrong with %1.").arg(hostName()) : message;
 }
 
 QString WorkspaceGitHub::problemText(const QString &code) const
 {
     if (code == u"too-large")
-        return tr("Too large (over 50 MB): left on GitHub.");
+        return tr("Too large (over 50 MB): left in the repository.");
     if (code == u"lfs")
         return tr("Kept in Git LFS: Brulion does not download it.");
     if (code == u"symlink")
-        return tr("A symbolic link: left on GitHub.");
+        return tr("A symbolic link: left in the repository.");
     if (code == u"submodule")
-        return tr("Another repository (a submodule): left on GitHub.");
+        return tr("Another repository (a submodule): left in the repository.");
     if (code == u"case-clash")
-        return tr("Another file has the same name in other letter case: left on GitHub.");
+        return tr("Another file has the same name in other letter case: left in the repository.");
     if (code == u"name")
-        return tr("Two files whose names differ only in how their letters are encoded: one is left on GitHub.");
+        return tr("Two files whose names differ only in how their letters are encoded: one is left in the repository.");
     if (code == u"download-failed")
         return tr("Could not be downloaded; tried again next time.");
     if (code == u"integrity")
@@ -714,7 +720,7 @@ QString WorkspaceGitHub::problemText(const QString &code) const
     if (code == u"changed-meanwhile")
         return tr("Changed here meanwhile; merged next time.");
     if (code == u"conflict-copy-failed")
-        return tr("GitHub's version could not be saved beside it.");
+        return tr("The repository's version could not be saved beside it.");
     return code;
 }
 
@@ -788,7 +794,7 @@ void WorkspaceGitHub::onPulled(const github::PullReport &report, bool automatic)
             parts.append(tr("%n with conflicts", "", int(report.conflicts.size())));
         if (!errors.isEmpty())
             parts.append(tr("%n failed", "", int(errors.size())));
-        text = parts.isEmpty() ? tr("No changes on GitHub") : parts.join(u", "_s);
+        text = parts.isEmpty() ? tr("No changes in the repository") : parts.join(u", "_s);
     }
     m_lastReport = {{u"operation"_s, u"pull"_s},
                     {u"text"_s, code.isEmpty() ? text : m_lastError},
@@ -813,16 +819,18 @@ void WorkspaceGitHub::onPulled(const github::PullReport &report, bool automatic)
         return;
     }
     if (!report.conflicts.isEmpty()) {
-        Q_EMIT operationFinished(u"pull"_s, true,
-                                 tr("%n note(s) changed both here and on GitHub. Both versions are kept: merge them in "
-                                    "the sync center.",
-                                    "", int(report.conflicts.size())),
-                                 u"warning"_s);
+        Q_EMIT operationFinished(
+                u"pull"_s, true,
+                tr("%n note(s) changed both here and in the repository. Both versions are kept: merge them in "
+                   "the sync center.",
+                   "", int(report.conflicts.size())),
+                u"warning"_s);
         return;
     }
     const int changed = report.downloaded + report.deletedLocal + report.renamed + report.merged;
     if (changed > 0 || !automatic)
-        Q_EMIT operationFinished(u"pull"_s, true, changed > 0 ? tr("From GitHub: %1").arg(text) : text, u"success"_s);
+        Q_EMIT operationFinished(u"pull"_s, true, changed > 0 ? tr("From the repository: %1").arg(text) : text,
+                                 u"success"_s);
 }
 
 std::optional<QStringList> WorkspaceGitHub::beginSend(const QString &operation, const QStringList &leaveOut)
@@ -895,7 +903,7 @@ void WorkspaceGitHub::onCommitted(const github::CommitReport &report, bool propo
     const RepoLink link = m_repo ? m_repo->link() : RepoLink();
     QString commitUrl;
     if (code.isEmpty() && report.nothingToCommit) {
-        text = tr("Nothing to commit: the notes are the same as on GitHub.");
+        text = tr("Nothing to commit: the notes are the same as in the repository.");
     } else if (code.isEmpty() && proposal && report.proposal) {
         text = report.forked ? tr("Proposed as pull request #%1 from your copy of the repository.")
                                        .arg(report.proposal->number)
@@ -1031,74 +1039,79 @@ void WorkspaceGitHub::resolveLink(const QString &address, const QString &branchT
 }
 
 void WorkspaceGitHub::resolveOn(const github::HostedRepo &address, github::HostKind kind, const QString &typedBranch,
-                                const QString &typedFolderText, Resolved finish)
+                                const QString &typedFolder, Resolved finish)
 {
     useServer(kind, address.server);
-    const std::optional<github::HostedRepo> parsed = address;
-    const std::optional<QString> typedFolder(typedFolderText);
-    const github::RepoId id = parsed->repo;
     QPointer<WorkspaceGitHub> self(this);
-    client()->repository(id, [self, parsed, typedBranch, typedFolder, finish](const GitHubError &error,
-                                                                              const github::Repository &repo) {
+    client()->repository(address.repo, [self, address, typedBranch, typedFolder,
+                                        finish](const GitHubError &error, const github::Repository &repo) {
         if (!self)
             return;
         if (error.isError()) {
             finish(false, {}, self->linkErrorText(error), false);
             return;
         }
-        // The branch: as typed, else the address's (GitHub tells which segments name it), else the default.
-        const auto withBranch = [self, repo, typedFolder, finish](const QString &branch, const QString &addressFolder) {
-            RepoLink link;
-            link.repo = repo.id; // as GitHub spells it (a renamed repository answers with its new name)
-            link.branch = branch.isEmpty() ? repo.defaultBranch : branch;
-            link.folder = typedFolder->isEmpty() ? addressFolder : *typedFolder;
-            if (link.branch.isEmpty())
-                link.branch = u"main"_s;
-            self->client()->branch(
-                    link.repo, link.branch, {},
-                    [self, link, finish](const GitHubError &branchError, const github::BranchHead &, bool) {
-                        if (!self)
-                            return;
-                        if (!branchError.isError()) {
-                            finish(true, link, {}, false);
-                            return;
-                        }
-                        if (branchError.code != GitHubError::Code::NotFound
-                            && branchError.code != GitHubError::Code::EmptyRepository) {
-                            finish(false, {}, self->linkErrorText(branchError), false);
-                            return;
-                        }
-                        // No such branch — or an empty repository, which has none yet.
-                        self->client()->branchNames(
-                                link.repo, {},
-                                [self, link, finish](const GitHubError &listError, const QStringList &names) {
-                                    if (!self)
-                                        return;
-                                    if (!listError.isError() && names.isEmpty()) {
-                                        finish(true, link, {}, true);
-                                        return;
-                                    }
-                                    finish(false, {}, tr("The repository has no branch “%1”.").arg(link.branch), false);
-                                });
-                    });
-        };
-        if (!typedBranch.isEmpty() || parsed->refPath.isEmpty()) {
-            const QString addressFolder = github::splitRefPath(parsed->refPath, {typedBranch}, parsed->file).second;
-            withBranch(typedBranch, typedBranch.isEmpty() ? QString() : addressFolder);
+        // The branch: as typed, else the address's (the server tells which segments name it), else the default.
+        if (!typedBranch.isEmpty() || address.refPath.isEmpty()) {
+            const QString addressFolder = github::splitRefPath(address.refPath, {typedBranch}, address.file).second;
+            self->checkLink(repo, typedBranch,
+                            typedFolder.isEmpty() && !typedBranch.isEmpty() ? addressFolder : typedFolder, finish);
             return;
         }
         self->client()->branchNames(
-                repo.id, parsed->refPath.first(),
-                [self, parsed, withBranch, finish](const GitHubError &listError, const QStringList &names) {
+                repo.id, address.refPath.first(),
+                [self, address, repo, typedFolder, finish](const GitHubError &listError, const QStringList &names) {
                     if (!self)
                         return;
                     if (listError.isError() && listError.isFatal()) {
                         finish(false, {}, self->linkErrorText(listError), false);
                         return;
                     }
-                    const auto [branch, addressFolder] = github::splitRefPath(parsed->refPath, names, parsed->file);
-                    withBranch(branch, addressFolder);
+                    const auto [branch, addressFolder] = github::splitRefPath(address.refPath, names, address.file);
+                    self->checkLink(repo, branch, typedFolder.isEmpty() ? addressFolder : typedFolder, finish);
                 });
+    });
+}
+
+void WorkspaceGitHub::checkLink(const github::Repository &repo, const QString &branch, const QString &folder,
+                                Resolved finish)
+{
+    RepoLink link;
+    link.repo = repo.id; // as the server spells it (a renamed repository answers with its new name)
+    link.branch = branch.isEmpty() ? repo.defaultBranch : branch;
+    link.folder = folder;
+    if (link.branch.isEmpty())
+        link.branch = u"main"_s;
+    QPointer<WorkspaceGitHub> self(this);
+    client()->branch(link.repo, link.branch, {},
+                     [self, link, finish](const GitHubError &branchError, const github::BranchHead &, bool) {
+                         if (!self)
+                             return;
+                         if (!branchError.isError()) {
+                             finish(true, link, {}, false);
+                             return;
+                         }
+                         if (branchError.code != GitHubError::Code::NotFound
+                             && branchError.code != GitHubError::Code::EmptyRepository) {
+                             finish(false, {}, self->linkErrorText(branchError), false);
+                             return;
+                         }
+                         self->checkEmpty(link, finish);
+                     });
+}
+
+void WorkspaceGitHub::checkEmpty(const RepoLink &link, Resolved finish)
+{
+    // No such branch — or an empty repository, which has none yet.
+    QPointer<WorkspaceGitHub> self(this);
+    client()->branchNames(link.repo, {}, [self, link, finish](const GitHubError &listError, const QStringList &names) {
+        if (!self)
+            return;
+        if (!listError.isError() && names.isEmpty()) {
+            finish(true, link, {}, true);
+            return;
+        }
+        finish(false, {}, tr("The repository has no branch “%1”.").arg(link.branch), false);
     });
 }
 
@@ -1207,63 +1220,132 @@ void WorkspaceGitHub::openRepository(const QString &address, const QString &bran
 
 // ---- the token -----------------------------------------------------------------------------------------
 
-void WorkspaceGitHub::saveToken(const QString &rawToken)
+void WorkspaceGitHub::saveToken(const QString &rawToken, const QString &address)
 {
     const QString token = rawToken.trimmed();
-    if (token.isEmpty()) {
-        Q_EMIT tokenChecked(false, tr("Paste the token first."));
+    if (const QString problem = tokenProblem(token); !problem.isEmpty()) {
+        Q_EMIT tokenChecked(false, problem);
         return;
     }
-    if (token.contains(u' ') || token.size() > 255) {
-        Q_EMIT tokenChecked(false, tr("This does not look like an access token."));
+    // The server of `address` (the Open dialog's), else the one in use.
+    const std::optional<github::HostedRepo> parsed =
+            address.trimmed().isEmpty() ? std::nullopt : github::parseHostedAddress(address);
+    if (!parsed || (parsed->server == m_server && (!parsed->kind || *parsed->kind == m_kind))) {
+        checkToken(m_kind, m_server, token);
         return;
     }
+    if (parsed->kind) {
+        checkToken(*parsed->kind, parsed->server, token);
+        return;
+    }
+    detectAndCheck(parsed->server, token);
+}
+
+QString WorkspaceGitHub::tokenProblem(const QString &token)
+{
+    if (token.isEmpty())
+        return tr("Paste the token first.");
+    if (token.contains(u' ') || token.size() > 255)
+        return tr("This does not look like an access token.");
+    return {};
+}
+
+void WorkspaceGitHub::detectAndCheck(const QUrl &server, const QString &token)
+{
+    m_checkingToken = true;
+    Q_EMIT checkingChanged();
+    const int check = ++m_tokenCheck;
+    QPointer<WorkspaceGitHub> self(this);
+    github::detectHost(transport(), server, [self, check, server, token](std::optional<github::HostKind> kind) {
+        if (!self || self->m_tokenCheck != check)
+            return;
+        if (kind) {
+            self->checkToken(*kind, server, token);
+            return;
+        }
+        self->m_checkingToken = false;
+        Q_EMIT self->checkingChanged();
+        Q_EMIT self->tokenChecked(
+                false,
+                tr("No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab).").arg(server.authority()));
+    });
+}
+
+void WorkspaceGitHub::checkToken(github::HostKind kind, const QUrl &server, const QString &token)
+{
     m_checkingToken = true;
     Q_EMIT checkingChanged();
     // A client of its own: the saved token stays in use until this one is known to work. Only the
     // newest check counts: after a later saveToken() or forgetToken() its answer saves nothing.
     const int check = ++m_tokenCheck;
-    github::RepoHost *probe = github::makeHost(m_kind, transport(), m_server).release();
+    github::RepoHost *probe = github::makeHost(kind, transport(), server).release();
     probe->setParent(this);
     if (auto *hub = qobject_cast<github::GitHubClient *>(probe))
         hub->setBrowser(m_browser);
     probe->setToken(token);
-    const QString tokenFile = m_tokenFile.isEmpty() ? QString() : tokenFileFor(m_server);
     QPointer<WorkspaceGitHub> self(this);
-    probe->user([self, probe, check, token, tokenFile](const GitHubError &error, const github::User &user) {
+    probe->user([self, probe, check, token, kind, server](const GitHubError &error, const github::User &user) {
         probe->deleteLater(); // (runs only while the probe, a child of `self`, is alive)
         if (!self || self->m_tokenCheck != check)
             return;
         self->m_checkingToken = false;
         Q_EMIT self->checkingChanged();
+        const QString host = kind == github::HostKind::GitHub ? u"GitHub"_s : server.authority();
         if (error.isError()) {
-            Q_EMIT self->tokenChecked(
-                    false, error.code == GitHubError::Code::Auth
-                                   ? WorkspaceGitHub::tr("%1 did not accept this token.").arg(self->hostName())
-                                   : self->linkErrorText(error));
+            Q_EMIT self->tokenChecked(false, error.code == GitHubError::Code::Auth
+                                                     ? WorkspaceGitHub::tr("%1 did not accept this token.").arg(host)
+                                                     : self->linkErrorText(error));
             return;
         }
-        if (!tokenFile.isEmpty() && !writeSecretFile(tokenFile, token)) {
-            Q_EMIT self->tokenChecked(false, WorkspaceGitHub::tr("The token could not be saved on this device."));
-            return;
-        }
-        self->m_token = token;
-        self->client()->setToken(token);
-        self->setSetting(self->loginKey(), user.login);
-        Q_EMIT self->accountChanged();
-        Q_EMIT self->statusChanged();
-        QString message =
-                self->m_kind == github::HostKind::GitHub
-                        ? WorkspaceGitHub::tr("Signed in to GitHub as %1.").arg(u'@' + user.login)
-                        : WorkspaceGitHub::tr("Signed in as %1 (%2).").arg(u'@' + user.login, self->hostName());
-        if (user.scopesKnown && !user.scopes.contains(u"repo"_s) && !user.scopes.contains(u"public_repo"_s))
-            message += u' '
-                       + WorkspaceGitHub::tr(
-                               "This token has neither the “repo” nor the “public_repo” scope: it can only read.");
-        Q_EMIT self->tokenChecked(true, message);
-        if (self->m_repo && !self->m_repo->busy())
-            self->pull();
+        self->tokenWorks(kind, server, token, user);
     });
+}
+
+QString WorkspaceGitHub::signedInText(github::HostKind kind, const QUrl &server, const github::User &user)
+{
+    QString message = kind == github::HostKind::GitHub
+                              ? tr("Signed in to GitHub as %1.").arg(u'@' + user.login)
+                              : tr("Signed in as %1 (%2).").arg(u'@' + user.login, server.authority());
+    if (user.scopesKnown && !user.scopes.contains(u"repo"_s) && !user.scopes.contains(u"public_repo"_s))
+        message += u' ' + tr("This token has neither the “repo” nor the “public_repo” scope: it can only read.");
+    return message;
+}
+
+void WorkspaceGitHub::tokenWorks(github::HostKind kind, const QUrl &server, const QString &token,
+                                 const github::User &user)
+{
+    const QString file = m_tokenFile.isEmpty() ? QString() : tokenFileFor(server);
+    if (!file.isEmpty() && !writeSecretFile(file, token)) {
+        Q_EMIT tokenChecked(false, tr("The token could not be saved on this device."));
+        return;
+    }
+    setSetting(loginKeyFor(server), user.login);
+    const bool inUse = server == m_server;
+    if (inUse) {
+        m_token = token;
+        client()->setToken(token);
+    }
+    Q_EMIT accountChanged();
+    Q_EMIT statusChanged();
+    Q_EMIT tokenChecked(true, signedInText(kind, server, user));
+    if (inUse && m_repo && !m_repo->busy())
+        pull();
+}
+
+QVariantMap WorkspaceGitHub::accountFor(const QString &address) const
+{
+    const std::optional<github::HostedRepo> parsed = github::parseHostedAddress(address);
+    if (!parsed)
+        return {};
+    const bool hub = parsed->kind == github::HostKind::GitHub;
+    const bool signedIn = !m_tokenFile.isEmpty() && !readSecretFile(tokenFileFor(parsed->server)).isEmpty();
+    return {{u"hostName"_s, hub ? u"GitHub"_s : parsed->server.authority()},
+            {u"signedIn"_s, signedIn},
+            {u"login"_s, signedIn ? setting(loginKeyFor(parsed->server), QString()).toString() : QString()},
+            // (A server the address does not tell: no page known before its API says what it is.)
+            {u"tokenUrl"_s, parsed->kind
+                                    ? github::hostTokenUrl(*parsed->kind, parsed->server).toString(QUrl::FullyEncoded)
+                                    : QString()}};
 }
 
 void WorkspaceGitHub::forgetToken()
@@ -1279,7 +1361,7 @@ void WorkspaceGitHub::forgetToken()
     m_token.clear();
     if (m_client)
         m_client->setToken({});
-    setSetting(loginKey(), QString());
+    setSetting(loginKeyFor(m_server), QString());
     Q_EMIT accountChanged();
     Q_EMIT statusChanged();
 }

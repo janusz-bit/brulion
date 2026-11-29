@@ -318,7 +318,7 @@ FocusScope {
                     title: "GitHub"
                     subtitle: root.githubLinked
                               ? root.githubLinkText
-                              : qsTr("Notes kept in a GitHub repository, as a notebook — also in the browser.")
+                              : qsTr("Notes kept in a Git repository (GitHub, Codeberg, GitLab), as a notebook — also in the browser.")
                     trailing: [
                         BBadge {
                             visible: root.githubLinked

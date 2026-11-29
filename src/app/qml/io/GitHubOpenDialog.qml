@@ -26,6 +26,9 @@ BDialog {
     /// Waiting for GitHub (the token, then the repository).
     property bool waiting: false
     property bool showToken: false
+    // The account kept for the address's server (WorkspaceGitHub.accountFor): its token, its page.
+    property var account: ({})
+    readonly property bool accountSignedIn: AppController.routeFlag(account, "signedIn")
     readonly property string suggested: addressValid ? github.suggestedFolder(addressField.typedText, folderField.typedText) : ""
 
     function openWith(address: string, folder: string): void {
@@ -37,6 +40,7 @@ BDialog {
         dialog.error = ""
         dialog.waiting = false
         dialog.parsed = dialog.github.parseAddress(address)
+        dialog.account = dialog.github.accountFor(address)
         dialog.open()
     }
     function startOpening(): void {
@@ -47,11 +51,12 @@ BDialog {
     function edited(): void {
         dialog.error = ""
         dialog.parsed = dialog.github.parseAddress(addressField.typedText)
+        dialog.account = dialog.github.accountFor(addressField.typedText)
     }
 
     iconName: "git-branch"
-    title: qsTr("Open a notebook from GitHub")
-    subtitle: qsTr("Markdown notes kept in a GitHub repository — all of it or one folder — as a notebook. Brulion downloads them, keeps them up to date and sends your changes back as commits or pull requests.")
+    title: qsTr("Open a notebook from a Git repository")
+    subtitle: qsTr("Markdown notes kept in a repository on GitHub, Codeberg, GitLab or a server of your own — all of it or one folder — as a notebook. Brulion downloads them, keeps them up to date and sends your changes back as commits (on GitHub also as pull requests).")
     acceptText: qsTr("Open")
     busy: waiting || github.checkingLink || github.checkingToken
     acceptEnabled: addressValid && error === ""
@@ -60,8 +65,8 @@ BDialog {
         dialog.error = ""
         dialog.waiting = true
         const token = Js.trim(tokenField.text)
-        if (token !== "" && !dialog.github.signedIn)
-            dialog.github.saveToken(token) // then onTokenChecked
+        if (token !== "" && !dialog.accountSignedIn)
+            dialog.github.saveToken(token, addressField.text) // then onTokenChecked
         else
             dialog.startOpening()
     }
@@ -164,7 +169,7 @@ BDialog {
     ColumnLayout {
         Layout.fillWidth: true
         spacing: Theme.space1
-        visible: !dialog.github.signedIn
+        visible: !dialog.accountSignedIn
         BText {
             Layout.fillWidth: true
             text: qsTr("Token (optional)")
@@ -187,20 +192,23 @@ BDialog {
             }
         }
         Hint {
-            text: qsTr("Public repositories open without one (to read). A private repository, and sending your changes, need a personal access token of your GitHub account.")
+            text: qsTr("Public repositories open without one (to read). A private repository, and sending your changes, need a personal access token of your account on that server.")
         }
         BButton {
-            text: qsTr("Make a token on GitHub")
+            visible: AppController.routeText(dialog.account, "tokenUrl") !== ""
+            text: qsTr("Make a token")
             iconName: "external-link"
             size: "small"
             variant: "ghost"
-            onClicked: Workspace.openUrl(dialog.github.tokenUrl)
+            onClicked: Workspace.openUrl(AppController.routeText(dialog.account, "tokenUrl"))
         }
     }
     Hint {
-        visible: dialog.github.signedIn
-        text: dialog.github.login !== "" ? qsTr("Signed in to GitHub as %1.").arg("@" + dialog.github.login)
-                                         : qsTr("A GitHub token is saved on this device.")
+        visible: dialog.accountSignedIn
+        text: AppController.routeText(dialog.account, "login") !== ""
+              ? qsTr("Signed in as %1 (%2).").arg("@" + AppController.routeText(dialog.account, "login"))
+                                             .arg(AppController.routeText(dialog.account, "hostName"))
+              : qsTr("A token for this server is saved on this device.")
     }
 
     // Desktop: where the notes go on this device.

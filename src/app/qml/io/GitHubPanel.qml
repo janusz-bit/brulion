@@ -36,6 +36,25 @@ ColumnLayout {
     property string tokenMessage
     property bool tokenFailed: false
     property bool showToken: false
+    // The account card's server: the linked notebook's; unlinked, the one of the address typed
+    // (WorkspaceGitHub.accountFor), else GitHub.
+    property var draftAccount: ({})
+    readonly property bool draft: !panel.linked && AppController.routeText(panel.draftAccount, "hostName") !== ""
+    readonly property string accountHost: draft ? AppController.routeText(draftAccount, "hostName")
+                                                : github !== null ? github.hostName : "GitHub"
+    readonly property bool accountSignedIn: draft ? AppController.routeFlag(draftAccount, "signedIn")
+                                                  : github !== null && github.signedIn
+    readonly property string accountLogin: draft ? AppController.routeText(draftAccount, "login")
+                                                 : github !== null ? github.login : ""
+    readonly property string accountTokenUrl: draft ? AppController.routeText(draftAccount, "tokenUrl")
+                                                    : github !== null ? github.tokenUrl : ""
+
+    function refreshAccount(): void {
+        panel.draftAccount = panel.github.accountFor(addressField.typedText)
+    }
+    function saveToken(): void {
+        panel.github.saveToken(tokenField.text, panel.linked ? "" : addressField.typedText)
+    }
     property bool showProblems: false
     /// The Brulion repository's folder of the documentation in the UI language.
     readonly property string docsAddress: "https://github.com/janusz-bit/brulion/tree/main/src/app/shell/guide/"
@@ -67,14 +86,17 @@ ColumnLayout {
             if (ok)
                 tokenField.text = ""
         }
+        function onAccountChanged(): void {
+            panel.refreshAccount()
+        }
     }
 
     GitHubCommitDialog { id: commitDialog }
     GitHubOpenDialog { id: openDialog }
     BConfirmDialog {
         id: unlinkDialog
-        title: qsTr("Unlink from GitHub?")
-        message: qsTr("The notes stay in this notebook; Brulion stops getting new versions and sending changes. Changes not on GitHub yet are not lost.")
+        title: qsTr("Unlink from the repository?")
+        message: qsTr("The notes stay in this notebook; Brulion stops getting new versions and sending changes. Changes not in the repository yet are not lost.")
         confirmText: qsTr("Unlink")
         onAccepted: panel.github.unlink()
     }
@@ -177,7 +199,7 @@ ColumnLayout {
                                                  : qsTr("Branch “%1”, the whole repository").arg(panel.github.branch)
             }
             BButton {
-                text: qsTr("Open on GitHub")
+                text: qsTr("Open the repository's page")
                 iconName: "external-link"
                 size: "small"
                 variant: "ghost"
@@ -284,7 +306,7 @@ ColumnLayout {
             BIcon { Layout.alignment: Qt.AlignVCenter; name: "git-merge"; size: Theme.iconSize; color: Theme.warningText }
             BText {
                 Layout.fillWidth: true
-                text: qsTr("Some notes changed both here and on GitHub: both versions are kept until you merge them.")
+                text: qsTr("Some notes changed both here and in the repository: both versions are kept until you merge them.")
                 variant: "small"
                 wrapMode: Text.Wrap
             }
@@ -372,7 +394,7 @@ ColumnLayout {
         spacing: 2
         BSectionHeader {
             Layout.fillWidth: true
-            text: qsTr("Not on GitHub yet")
+            text: qsTr("Not in the repository yet")
             count: panel.github.changeCount
         }
         Repeater {
@@ -416,22 +438,22 @@ ColumnLayout {
     IoCard {
         visible: !panel.linked && !AppController.inDocsVault
         iconName: "git-branch"
-        title: qsTr("Keep this notebook on GitHub")
-        subtitle: qsTr("Link it to a GitHub repository — all of it or one folder: Brulion gets its newest version, and sends your changes back as commits or as pull requests.")
+        title: qsTr("Keep this notebook in a Git repository")
+        subtitle: qsTr("Link it to a repository on GitHub, Codeberg, GitLab or a server of your own — all of it or one folder: Brulion gets its newest version, and sends your changes back as commits (on GitHub also as pull requests).")
         contentSpacing: Theme.space4
 
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Theme.space1
             Check { text: qsTr("Works on every device, in the browser too — no git needed.") }
-            Check { text: qsTr("Notes changed here and on GitHub are merged line by line; when they cannot be, both versions are kept.") }
+            Check { text: qsTr("Notes changed here and in the repository are merged line by line; when they cannot be, both versions are kept.") }
             Check { text: qsTr("Notes in this notebook that are not in the repository stay here until you commit them.") }
         }
 
         Field {
             label: qsTr("Repository")
             help: panel.addressError === ""
-                  ? qsTr("“owner/name” or the address of a page of the repository on github.com (also of a folder).")
+                  ? qsTr("“owner/name” (GitHub), or the address of a page of the repository — on GitHub, Codeberg, GitLab or a server of your own (also of a folder).")
                   : ""
             BTextField {
                 id: addressField
@@ -439,10 +461,13 @@ ColumnLayout {
                 Layout.fillWidth: true
                 leadingIcon: "git-branch"
                 accessibleName: qsTr("Repository")
-                placeholderText: qsTr("owner/name or https://github.com/…")
+                placeholderText: qsTr("owner/name or https://…")
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 errorText: panel.addressError
-                onTextEdited: panel.linkMessage = ""
+                onTextEdited: {
+                    panel.linkMessage = ""
+                    panel.refreshAccount()
+                }
             }
         }
         GridLayout {
@@ -507,14 +532,14 @@ ColumnLayout {
     // ---- The account --------------------------------------------------------------------------
     IoCard {
         iconName: "lock"
-        title: qsTr("GitHub account")
-        subtitle: panel.github.signedIn
-                  ? (panel.github.login !== "" ? qsTr("Signed in as %1.").arg("@" + panel.github.login) : qsTr("A token is saved on this device."))
+        title: qsTr("Account: %1").arg(panel.accountHost)
+        subtitle: panel.accountSignedIn
+                  ? (panel.accountLogin !== "" ? qsTr("Signed in as %1.").arg("@" + panel.accountLogin) : qsTr("A token is saved on this device."))
                   : qsTr("Public repositories can be read without an account. Private ones, commits and pull requests need a personal access token.")
         contentSpacing: Theme.space3
 
         Field {
-            label: panel.github.signedIn ? qsTr("Replace the token") : qsTr("Personal access token")
+            label: panel.accountSignedIn ? qsTr("Replace the token") : qsTr("Personal access token")
             BTextField {
                 id: tokenField
                 objectName: "githubToken"
@@ -522,10 +547,10 @@ ColumnLayout {
                 leadingIcon: "lock"
                 echoMode: panel.showToken ? TextInput.Normal : TextInput.Password
                 accessibleName: qsTr("Personal access token")
-                placeholderText: panel.github.signedIn ? qsTr("Saved – paste a new one to replace it") : "ghp_…"
+                placeholderText: panel.accountSignedIn ? qsTr("Saved – paste a new one to replace it") : "ghp_…"
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
                 onTextEdited: panel.tokenMessage = ""
-                onAccepted: panel.github.saveToken(tokenField.text)
+                onAccepted: panel.saveToken()
                 trailingItem: BIconButton {
                     iconName: panel.showToken ? "eye-off" : "eye"
                     label: panel.showToken ? qsTr("Hide the token") : qsTr("Show the token")
@@ -552,16 +577,19 @@ ColumnLayout {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         variant: "small"
-                        text: qsTr("On GitHub: Settings → Developer settings → Personal access tokens → “Generate new token (classic)” with the “repo” scope (“public_repo” is enough for public repositories). A fine-grained token works for your own repositories with read and write access to “Contents” and “Pull requests”. The token is kept only on this device and sent only to GitHub.")
+                        text: panel.accountHost !== "GitHub"
+                              ? qsTr("In your account's settings on that server: Applications → “Generate token” on Forgejo and Gitea (Codeberg), Access tokens with the “api” scope on GitLab — a token that may read and write the repository. The token is kept only on this device and sent only to that server.")
+                              : qsTr("On GitHub: Settings → Developer settings → Personal access tokens → “Generate new token (classic)” with the “repo” scope (“public_repo” is enough for public repositories). A fine-grained token works for your own repositories with read and write access to “Contents” and “Pull requests”. The token is kept only on this device and sent only to GitHub.")
                     }
                 }
                 BButton {
                     Layout.leftMargin: Theme.iconSize + Theme.space2
-                    text: qsTr("Make a token on GitHub")
+                    visible: panel.accountTokenUrl !== ""
+                    text: qsTr("Make a token")
                     iconName: "external-link"
                     size: "small"
                     variant: "ghost"
-                    onClicked: Workspace.openUrl(panel.github.tokenUrl)
+                    onClicked: Workspace.openUrl(panel.accountTokenUrl)
                 }
             }
         }
@@ -582,10 +610,10 @@ ColumnLayout {
                 variant: "primary"
                 enabled: Js.trim(tokenField.typedText) !== "" && !panel.github.checkingToken
                 busy: panel.github.checkingToken
-                onClicked: panel.github.saveToken(tokenField.text)
+                onClicked: panel.saveToken()
             }
             BButton {
-                visible: panel.github.signedIn
+                visible: panel.accountSignedIn && !panel.draft
                 text: qsTr("Forget the token")
                 iconName: "trash-2"
                 variant: "ghost"
@@ -604,7 +632,7 @@ ColumnLayout {
         visible: panel.linked
         spacing: Theme.space2
         BIcon { Layout.alignment: Qt.AlignTop; name: "info"; size: Theme.iconSize; color: Theme.fgFaint }
-        Hint { text: qsTr("Brulion checks GitHub when the notebook opens and every 15 minutes while it is in front. Your changes go to GitHub only when you commit or propose them.") }
+        Hint { text: qsTr("Brulion checks the repository when the notebook opens and every 15 minutes while it is in front. Your changes go there only when you commit or propose them.") }
         BButton {
             text: qsTr("Unlink…")
             size: "small"

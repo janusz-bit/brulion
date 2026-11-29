@@ -259,7 +259,7 @@ FocusScope {
                     visible: root.versionFetching
                     Layout.fillWidth: true
                     Layout.leftMargin: Theme.compact ? Theme.space3 : Theme.space5
-                    text: qsTr("Fetching this version from GitHub…")
+                    text: qsTr("Fetching this version from the repository…")
                     variant: "small"
                     color: Theme.fgMuted
                 }

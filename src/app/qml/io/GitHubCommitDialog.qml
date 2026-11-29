@@ -35,7 +35,7 @@ BDialog {
     }
 
     iconName: proposing ? "git-pull-request" : "git-commit-horizontal"
-    title: !proposing ? qsTr("Commit to GitHub")
+    title: !proposing ? qsTr("Commit to the repository")
          : updating ? qsTr("Update the proposal") : qsTr("Propose changes")
     subtitle: !proposing ? qsTr("One commit on the branch “%1” of %2.").arg(github.branch).arg(github.repository)
             : updating ? qsTr("Pull request #%1 gets one more commit with these notes; the notes it already has stay in it.")
@@ -90,7 +90,7 @@ BDialog {
     BText {
         Layout.fillWidth: true
         visible: dialog.github.changeCount === 0
-        text: qsTr("Nothing to send: the notes are the same as on GitHub.")
+        text: qsTr("Nothing to send: the notes are the same as in the repository.")
         variant: "muted"
         wrapMode: Text.Wrap
     }

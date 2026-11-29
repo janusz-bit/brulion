@@ -77,6 +77,26 @@ bool readPath(const QStringList &segments, HostedRepo &repo)
     return takeRepo(segments, segments.size(), repo);
 }
 
+/// An http(s) address of a server with no one's name or password in it.
+bool isWebAddress(const QUrl &url)
+{
+    return url.isValid() && (url.scheme() == u"https"_s || url.scheme() == u"http"_s) && !url.host().isEmpty()
+           && url.password().isEmpty() && url.userName().isEmpty();
+}
+
+/// The path's decoded segments; std::nullopt for a "." or ".." among them.
+std::optional<QStringList> segmentsOf(const QUrl &url)
+{
+    QStringList segments;
+    for (const QString &s : url.path(QUrl::FullyEncoded).split(u'/', Qt::SkipEmptyParts)) {
+        const QString decoded = QUrl::fromPercentEncoding(s.toUtf8());
+        if (decoded == u"."_s || decoded == u".."_s)
+            return std::nullopt;
+        segments.append(decoded);
+    }
+    return segments;
+}
+
 } // namespace
 
 std::optional<HostedRepo> parseHostedAddress(const QString &text)
@@ -89,16 +109,11 @@ std::optional<HostedRepo> parseHostedAddress(const QString &text)
                           hub->file};
     }
     const QUrl url = webAddress(typed);
-    if (!url.isValid() || (url.scheme() != u"https"_s && url.scheme() != u"http"_s) || url.host().isEmpty()
-        || !url.password().isEmpty() || !url.userName().isEmpty())
+    if (!isWebAddress(url))
         return std::nullopt;
-    QStringList segments;
-    for (const QString &s : url.path(QUrl::FullyEncoded).split(u'/', Qt::SkipEmptyParts)) {
-        const QString decoded = QUrl::fromPercentEncoding(s.toUtf8());
-        if (decoded == u"."_s || decoded == u".."_s)
-            return std::nullopt;
-        segments.append(decoded);
-    }
+    const std::optional<QStringList> segments = segmentsOf(url);
+    if (!segments)
+        return std::nullopt;
     HostedRepo repo;
     QUrl server;
     server.setScheme(url.scheme());
@@ -106,7 +121,7 @@ std::optional<HostedRepo> parseHostedAddress(const QString &text)
     server.setPort(url.port());
     repo.server = server;
     repo.kind = knownKind(url.host());
-    if (!readPath(segments, repo))
+    if (!readPath(*segments, repo))
         return std::nullopt;
     return repo;
 }

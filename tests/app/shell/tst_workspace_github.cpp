@@ -49,7 +49,11 @@ public:
     void send(const brulion::sync::HttpRequest &request, brulion::sync::HttpCallback done) override
     {
         const QString host = request.url.host();
-        if (host == u"codeberg.org"_s)
+        if (host == u"nothing.example.org"_s) { // no Git server there
+            brulion::sync::HttpResponse r;
+            r.status = 404;
+            done(r);
+        } else if (host == u"codeberg.org"_s || host == u"git.example.org"_s)
             codeberg.send(request, std::move(done));
         else if (host == u"gitlab.com"_s)
             gitlab.send(request, std::move(done));
@@ -98,10 +102,11 @@ class TestWorkspaceGitHub : public QObject {
         return ws;
     }
 
-    static bool saveToken(WorkspaceGitHub *gh, const QString &token, QString *message = nullptr)
+    static bool saveToken(WorkspaceGitHub *gh, const QString &token, QString *message = nullptr,
+                          const QString &address = {})
     {
         QSignalSpy checked(gh, &WorkspaceGitHub::tokenChecked);
-        gh->saveToken(token);
+        gh->saveToken(token, address);
         if (!waitFor([&] { return checked.size() == 1; }))
             return false;
         // A linked notebook gets its newest version with the new token: waited for.
@@ -234,6 +239,10 @@ private Q_SLOTS:
         QCOMPARE(gh->hostName(), u"GitHub"_s);
         QVERIFY(gh->parseAddress(address).value(u"valid"_s).toBool());
         QCOMPARE(gh->parseAddress(address).value(u"server"_s).toString(), server);
+        QVariantMap account = gh->accountFor(address);
+        QCOMPARE(account.value(u"hostName"_s).toString(), hostName);
+        QVERIFY(!account.value(u"signedIn"_s).toBool()); // GitHub's token is not this server's
+        QVERIFY(account.value(u"tokenUrl"_s).toString().startsWith(server));
 
         QString message;
         QVERIFY2(link(gh, address, &message), qPrintable(message));
@@ -249,11 +258,15 @@ private Q_SLOTS:
         QVariantList result = operation(gh, [gh] { gh->pull(); });
         QVERIFY2(!result.isEmpty() && result.at(0).toBool(), qPrintable(result.value(1).toString()));
         QCOMPARE(ws->vault()->readBinary(u"Plan.md"_s), QByteArray("- plan\n"));
+        QCOMPARE(gh->headUrl(), webUrl.section(u'/', 0, 4) + (host == u"gitlab"_s ? u"/-/commit/"_s : u"/commit/"_s)
+                                        + github.head(u"jan/notatki"_s, u"main"_s));
 
         QVERIFY(saveToken(gh, u"token-of-the-server"_s, &message));
         QVERIFY2(message.contains(u"@jan"_s), qPrintable(message));
         QVERIFY(gh->signedIn());
         QVERIFY(QFile::exists(m_tmp.filePath(u"appdata/secrets/"_s + tokenFile)));
+        QVERIFY(gh->accountFor(address).value(u"signedIn"_s).toBool());
+        QCOMPARE(gh->accountFor(address).value(u"login"_s).toString(), u"jan"_s);
         {
             QFile hubToken(m_tmp.filePath(u"appdata/secrets/github-token"_s));
             QVERIFY(hubToken.open(QIODevice::ReadOnly));
@@ -276,6 +289,46 @@ private Q_SLOTS:
         again->github()->unlink();
         QCOMPARE(again->github()->hostName(), u"GitHub"_s);
         QVERIFY(again->github()->signedIn()); // GitHub's token again
+
+        // A server's token saved from its address while another one is in use (the start
+        // screen's Open dialog): that server's only.
+        WorkspaceGitHub *gh2 = again->github();
+        gh2->forgetToken(); // GitHub's
+        QFile::remove(m_tmp.filePath(u"appdata/secrets/"_s + tokenFile));
+        QVERIFY(!gh2->accountFor(address).value(u"signedIn"_s).toBool());
+        QVERIFY(saveToken(gh2, u"another-token"_s, &message, address));
+        QVERIFY2(message.contains(hostName), qPrintable(message));
+        QVERIFY(gh2->accountFor(address).value(u"signedIn"_s).toBool());
+        QVERIFY(!gh2->signedIn()); // GitHub's is still gone
+    }
+
+    void serverToldByItsApi()
+    {
+        // A server the address does not name: its API says Forgejo (linked, its token kept from
+        // the address while GitHub is in use); one with no Git API is refused, saying so.
+        FakeGitHub github;
+        github.createRepo(u"jan"_s, u"notatki"_s, repoFiles());
+        Servers servers(&github);
+        auto ws = open(&servers);
+        WorkspaceGitHub *gh = ws->github();
+        const QString address = u"https://git.example.org/jan/notatki"_s;
+        QVERIFY(gh->accountFor(address).value(u"tokenUrl"_s).toString().isEmpty()); // not known yet
+        QString message;
+        QVERIFY(saveToken(gh, u"own-token"_s, &message, address));
+        QCOMPARE(message, u"Signed in as @jan (git.example.org)."_s);
+        QVERIFY(gh->accountFor(address).value(u"signedIn"_s).toBool());
+        QVERIFY(!gh->signedIn()); // GitHub's: none
+        QVERIFY2(link(gh, address, &message, {}, u"Notatki"_s), qPrintable(message));
+        QCOMPARE(gh->hostName(), u"git.example.org"_s);
+        QVERIFY(gh->signedIn());
+        QCOMPARE(m_settings.value(WorkspaceGitHub::notebookKey(ws->vault()->rootPath(), u"host"_s)).toString(),
+                 u"forgejo"_s);
+
+        QVERIFY(!link(gh, u"https://nothing.example.org/jan/notatki"_s, &message));
+        QCOMPARE(message, u"No Git server Brulion knows answers at nothing.example.org (Forgejo, Gitea or GitLab)."_s);
+        QCOMPARE(gh->hostName(), u"git.example.org"_s); // the notebook's server again
+        QVERIFY(!saveToken(gh, u"x"_s, &message, u"https://nothing.example.org/jan/notatki"_s));
+        QCOMPARE(message, u"No Git server Brulion knows answers at nothing.example.org (Forgejo, Gitea or GitLab)."_s);
     }
 
     void linkPullCommit()
@@ -306,12 +359,12 @@ private Q_SLOTS:
         QVariantList result = operation(gh, [gh] { gh->pull(); });
         QVERIFY(!result.isEmpty());
         QVERIFY(result.at(0).toBool());
-        QCOMPARE(result.at(1).toString(), u"From GitHub: 2 file(s) downloaded"_s);
+        QCOMPARE(result.at(1).toString(), u"From the repository: 2 file(s) downloaded"_s);
         QCOMPARE(ws->vault()->readBinary(u"Plan.md"_s), QByteArray("- plan (gałąź)\n"));
         QVERIFY(ws->vault()->exists(u"Zażółć.md"_s));
         QCOMPARE(gh->state(), u"idle"_s);
         QCOMPARE(gh->changeCount(), 0);
-        QCOMPARE(gh->statusText(), u"The same as on GitHub · checked today 10:00"_s);
+        QCOMPARE(gh->statusText(), u"The same as in the repository · checked today 10:00"_s);
         QCOMPARE(gh->headText().size(), 7);
         QVERIFY(gh->canPush());
         const QVariantMap footer = gh->appStatus();
@@ -328,7 +381,7 @@ private Q_SLOTS:
         QCOMPARE(first.value(u"title"_s).toString(), u"Nowa"_s);
         QCOMPARE(first.value(u"kind"_s).toString(), u"added"_s);
         QCOMPARE(first.value(u"kindText"_s).toString(), u"New"_s);
-        QCOMPARE(gh->statusText(), u"2 change(s) not on GitHub yet · checked today 10:00"_s);
+        QCOMPARE(gh->statusText(), u"2 change(s) not in the repository yet · checked today 10:00"_s);
         QCOMPARE(gh->defaultCommitMessage(2), u"Update 2 note(s) from Brulion"_s);
 
         // Everything left out: nothing is sent.
@@ -359,7 +412,7 @@ private Q_SLOTS:
         };
         QTRY_COMPARE(githubRows().size(), 3); // (the repository made with it, the branch's, this commit)
         const QList<int> rows = githubRows();
-        QCOMPARE(history.get(rows.at(0)).value(u"reasonLabel"_s).toString(), u"On GitHub: Więcej planu"_s);
+        QCOMPARE(history.get(rows.at(0)).value(u"reasonLabel"_s).toString(), u"In the repository: Więcej planu"_s);
         QCOMPARE(history.get(rows.at(0)).value(u"reasonIcon"_s).toString(), u"git-commit"_s);
         QVERIFY(history.get(rows.at(0)).value(u"sizeLabel"_s).toString().contains(u"Ala Żółwińska"_s));
         QVERIFY(history.get(rows.at(0)).value(u"time"_s).toString()
@@ -461,7 +514,7 @@ private Q_SLOTS:
         QVariantList result = operation(gh, [gh] { gh->commit(u"x"_s); });
         QCOMPARE(result.at(0).toBool(), false);
         QCOMPARE(result.at(1).toString(),
-                 u"Committing and proposing changes need a token: save one in the GitHub settings below."_s);
+                 u"Committing and proposing changes need a token: save one in the settings below."_s);
         QCOMPARE(result.at(2).toString(), u"warning"_s);
         QCOMPARE(gh->state(), u"idle"_s); // a refusal is not the notebook's state
 
@@ -479,7 +532,7 @@ private Q_SLOTS:
         QCOMPARE(result.at(2).toString(), u"warning"_s);
         QCOMPARE(
                 result.at(1).toString(),
-                u"1 note(s) changed both here and on GitHub. Both versions are kept: merge them in the sync center."_s);
+                u"1 note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center."_s);
         QCOMPARE(gh->lastReport().value(u"conflicts"_s).toInt(), 1);
         result = operation(gh, [gh] { gh->propose(u"Plan"_s, {}); });
         QCOMPARE(result.at(1).toString(),
@@ -580,7 +633,7 @@ private Q_SLOTS:
         const QVariantList result = operation(gh, [gh] { gh->pull(); });
         QCOMPARE(result.at(0).toBool(), false);
         QCOMPARE(gh->state(), u"offline"_s);
-        QCOMPARE(gh->statusText(), u"Offline — Brulion checks GitHub again later"_s);
+        QCOMPARE(gh->statusText(), u"Offline — Brulion checks the repository again later"_s);
         QCOMPARE(gh->appStatus().value(u"state"_s).toString(), u"offline"_s);
         QVERIFY(gh->lastError().isEmpty());
     }

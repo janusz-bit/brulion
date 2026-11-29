@@ -197,7 +197,8 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
         return v.commit.isEmpty() ? humanSize(v.size, uiLocale(m_locale))
                                   : (v.author.isEmpty() ? QString() : v.author + u" · "_s) + v.commit.left(7);
     case ReasonRole: return v.reason;
-    case ReasonLabelRole: return v.commit.isEmpty() ? reasonLabel(v.reason) : tr("On GitHub: %1").arg(v.message);
+    case ReasonLabelRole:
+        return v.commit.isEmpty() ? reasonLabel(v.reason) : tr("In the repository: %1").arg(v.message);
     case ReasonIconRole: return v.commit.isEmpty() ? reasonIcon(v.reason) : u"git-commit"_s;
     case NewestRole: return index.row() == 0;
     }

@@ -7888,11 +7888,21 @@ Markdown notes kept in a GitHub repository — the whole repository or one folde
 a notebook (`Workspace.github`, `shell/workspacegithub.h`, over the core module `github`:
 docs/ARCHITECTURE.md). One implementation everywhere, the browser included: Brulion talks to
 GitHub's REST API (api.github.com answers the browser's CORS requests), not to Git — no git
-program or library, and only the folder's files travel, never the history. Other Git hosts are
-not offered yet: the core speaks Forgejo/Gitea (Codeberg) and GitLab (`github::ForgejoClient`,
-`github::GitLabClient` — pulls, commits of files, a note's history, no proposals; tested against
-in-memory servers), the app links only GitHub repositories so far (until then a Git client beside
-a Syncthing or plain folder does that on the desktop).
+program or library, and only the folder's files travel, never the history.
+
+* **Other Git servers** — a repository on Forgejo or Gitea (Codeberg), on GitLab (subgroups too) or
+  on such a server of one's own links the same way (`github::ForgejoClient`, `github::GitLabClient`
+  over `RestHost`: pulls, commits of files, a note's history; no proposals there). The address is
+  read by `github::parseHostedAddress` (`/src/branch/…`, `/-/tree|blob/…`, `git@`/`ssh://`
+  remotes); a server it does not name is asked what it is (`detectHost`: `api/v1/version`, then
+  `api/v4/version`). A notebook keeps its server in `github/notebooks/<id>/server` and `…/host`
+  (`forgejo` | `gitlab`; none: GitHub, as before) and each server its own token beside GitHub's
+  (`secrets/github-token-<host>`, login `github/login/<host>`). `hostName`, `webUrl`, `tokenUrl`
+  and the commit pages follow the linked notebook's server; `accountFor(address)` and
+  `saveToken(token, address)` let the Open dialog and the unlinked panel keep a token for the
+  server of the address typed. The texts say "the repository" rather than a server's name where
+  Polish would need its declension. Tests: `tst_github_hosts`, `tst_github_sync`
+  (`otherHostNotebook`), `tst_shell_workspace_github` (`otherServers`).
 
 * **Committed by itself** — `WorkspaceGitHub.autoCommitMinutes` (the notebook's setting
   `github/notebooks/<id>/autoCommit`; GitHubPanel's "Commit by itself": off, 5, 15, 60): each change

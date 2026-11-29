@@ -60,6 +60,8 @@ class NetworkHttpTransport;
 namespace brulion::github {
 class RepoHost;
 struct HostedRepo;
+struct User;
+struct Repository;
 enum class HostKind;
 class RepoSync;
 struct CommitReport;
@@ -205,7 +207,12 @@ public:
     /// The open notebook is no notebook from GitHub any more (its files stay).
     Q_INVOKABLE void unlink();
     /// Check `token` with GitHub, then keep it: tokenChecked().
-    Q_INVOKABLE void saveToken(const QString &token);
+    /// Checks `token` with the server of `address` ("" the server in use) and keeps it for that
+    /// server: tokenChecked(ok, message).
+    Q_INVOKABLE void saveToken(const QString &token, const QString &address = {});
+    /// The account kept for the server of `address`: { hostName, signedIn, login, tokenUrl ("" for a
+    /// server whose kind is not known yet) } ({} for no address).
+    Q_INVOKABLE QVariantMap accountFor(const QString &address) const;
     Q_INVOKABLE void forgetToken();
     /// A repository as a new notebook (checked with GitHub first): its folder is linked, then
     /// notebookPrepared(path) — the caller opens it (AppController.openVaultAt). `localFolder`: ""
@@ -247,7 +254,15 @@ private:
     void useServer(github::HostKind kind, const QUrl &server);
     /// Where a server's token is kept (GitHub's: the token file; others' beside it, by host).
     QString tokenFileFor(const QUrl &server) const;
-    QString loginKey() const;
+    static QString loginKeyFor(const QUrl &server);
+    void checkToken(github::HostKind kind, const QUrl &server, const QString &token);
+    /// Why `token` cannot be one ("" none).
+    static QString tokenProblem(const QString &token);
+    /// checkToken() at a server whose kind its API tells first.
+    void detectAndCheck(const QUrl &server, const QString &token);
+    /// The server accepted `token` as `user`'s: kept for that server, in use when it is the current one.
+    static QString signedInText(github::HostKind kind, const QUrl &server, const github::User &user);
+    void tokenWorks(github::HostKind kind, const QUrl &server, const QString &token, const github::User &user);
     /// The server a notebook's link names (none: GitHub).
     std::pair<github::HostKind, QUrl> storedServer(const QString &notebookPath) const;
     QVariant setting(const QString &key, const QVariant &fallback = {}) const;
@@ -259,6 +274,10 @@ private:
     /// resolveLink() once the server's kind is known: the repository, its branch, the link.
     void resolveOn(const github::HostedRepo &address, github::HostKind kind, const QString &typedBranch,
                    const QString &typedFolder, Resolved finish);
+    /// The link of `repo` at `branch` ("" its default) and `folder`, once its branch is there.
+    void checkLink(const github::Repository &repo, const QString &branch, const QString &folder, Resolved finish);
+    /// A branch that is not there: fine in an empty repository.
+    void checkEmpty(const github::RepoLink &link, Resolved finish);
     QString linkErrorText(const github::GitHubError &error) const;
     void startPull(bool automatic);
     /// Start `operation` ("commit" | "propose") with every change but `leaveOut`: the paths to send
