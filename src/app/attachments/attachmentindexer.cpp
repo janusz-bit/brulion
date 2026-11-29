@@ -14,6 +14,7 @@
 #include "util/paths.h"
 #include "vault/vault.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -196,15 +197,15 @@ QRectF orientedBox(const QRectF &box, int transformation)
 
 attachments::Record upgradedRecord(attachments::Record record, int transformation)
 {
-    if (record.extractor != 1)
-        return record;
-    record.extractor = 2;
-    if (record.kind != Kind::Picture)
-        return record;
-    for (Page &page : record.pages) {
-        for (attachments::Word &word : page.words)
-            word.box = orientedBox(word.box, transformation);
+    if (record.extractor == 1) {
+        record.extractor = 2;
+        for (Page &page : record.pages) {
+            for (attachments::Word &word : page.words)
+                word.box = record.kind == Kind::Picture ? orientedBox(word.box, transformation) : word.box;
+        }
     }
+    if (record.extractor == 2 && !attachments::isDocumentKind(record.kind))
+        record.extractor = 3;
     return record;
 }
 
@@ -312,7 +313,7 @@ private:
     void writeOcrRecord(const OcrJob &job, const Record &record, quint64 generation);
     /// Page `page` OCR read, handed to the indexer's search at once (unless the notebook of
     /// `generation` has gone since).
-    void publishPage(const QString &path, int page, const Page &read, quint64 generation);
+    void publishPage(const QString &path, Kind kind, int page, const Page &read, quint64 generation);
     /// The pages of `job` from the `from`-th back in the queue (`first`: at its front), unless stopping.
     void requeueRest(const OcrJob &job, qsizetype from, bool first);
     /// `job` in the OCR queue: at its front (`first`) or at its back.
@@ -325,6 +326,11 @@ private:
     bool textWaiting();
     /// Page `page` of `job` read by OCR, with its own words (`before`); nullopt: cancelled.
     std::optional<Page> recognizePage(const OcrJob &job, int page, const Page &before, const QString &languages);
+    /// A document's page: its pictures (attachments::DocumentText::pictures) one by one.
+    std::optional<Page> recognizeDocumentPage(const OcrJob &job, int page, const QString &languages);
+    /// One picture of a document by OCR: nullopt cancelled; an empty page none (unreadable).
+    std::optional<std::optional<Page>> recognizeDocumentPicture(QIODevice &file, const QString &entry,
+                                                                const QString &languages);
     void post(std::function<void(AttachmentIndexer *)> apply);
     void postPrepared(const QString &path, const ManifestEntry &entry, AttachmentSearch::Prepared prepared);
     void progress(const QString &state, bool force = false);
@@ -611,11 +617,11 @@ Page withOwnWords(Page read, const Page &before)
     return read;
 }
 
-/// The picture `file` for OCR: the way up it was taken (its EXIF orientation), at most 4200 px and
-/// MaxOcrPixels, a small one (a screenshot) twice the size — small text reads better so.
-QImage ocrPictureOf(const QString &file)
+/// The picture of `device` for OCR: the way up it was taken (its EXIF orientation), at most 4200 px
+/// and MaxOcrPixels, a small one (a screenshot) twice the size — small text reads better so.
+QImage ocrPictureOf(QIODevice *device)
 {
-    QImageReader reader(file);
+    QImageReader reader(device);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
     const QSize raw = reader.size();
@@ -632,7 +638,35 @@ QImage ocrPictureOf(const QString &file)
     return image;
 }
 
+QImage ocrPictureOf(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) ? ocrPictureOf(&f) : QImage();
+}
+
 } // namespace
+
+QStringList picturesOn(const attachments::DocumentText &text, int page)
+{
+    QStringList entries;
+    for (const attachments::DocumentPicture &picture : text.pictures) {
+        if (picture.page == page && entries.size() < AttachmentIndexer::MaxPicturesPerPage)
+            entries.append(picture.entry);
+    }
+    return entries;
+}
+
+Page documentPageFromOcr(const QString &own, const QStringList &pictures, bool anyRead, const QString &languages)
+{
+    Page page;
+    page.ocrLanguages = languages;
+    page.source = anyRead ? PageSource::Ocr : PageSource::OcrFailed;
+    QStringList parts{own.trimmed()};
+    parts += pictures;
+    parts.removeAll(QString());
+    page.text = parts.join(u"\n\n"_s).left(attachments::MaxPageText);
+    return page;
+}
 
 std::optional<ManifestEntry> IndexerWorker::knownEntry(const AttachmentIndexer::FileJob &job) const
 {
@@ -653,9 +687,11 @@ std::optional<Record> IndexerWorker::cachedRecord(const AttachmentIndexer::FileJ
                                                   const QByteArray &hash)
 {
     std::optional<Record> record = readRecordFile(recordPath(hash));
-    if (record && record->extractor == 1) {
-        record = upgradedRecord(*record, kind == Kind::Picture ? exifTransformation(job.file) : 0);
-        writeRecord(hash, *record);
+    if (record) {
+        const quint32 was = record->extractor;
+        record = upgradedRecord(*record, kind == Kind::Picture && was == 1 ? exifTransformation(job.file) : 0);
+        if (record->extractor != was)
+            writeRecord(hash, *record);
     }
     return record;
 }
@@ -765,9 +801,54 @@ bool IndexerWorker::textWaiting()
     return m_textQueued;
 }
 
+std::optional<Page> IndexerWorker::recognizeDocumentPage(const OcrJob &job, int page, const QString &languages)
+{
+    QFile file(job.job.file);
+    const attachments::DocumentFormat format = *attachments::documentFormatOf(job.kind); // (a document's job)
+    if (!file.open(QIODevice::ReadOnly))
+        return documentPageFromOcr({}, {}, false, languages);
+    // (Read again: the record keeps no list of pictures, and its text may be OCR's of other languages.)
+    const std::optional<attachments::DocumentText> text =
+            attachments::extractDocumentText(file, format, {}, [this] { return cancelled(); });
+    if (!text)
+        return std::nullopt;
+    QStringList read;
+    bool anyRead = false;
+    for (const QString &entry : picturesOn(*text, page)) {
+        const std::optional<std::optional<Page>> one = recognizeDocumentPicture(file, entry, languages);
+        if (!one)
+            return std::nullopt; // (cancelled)
+        if (*one && (*one)->source == PageSource::Ocr) {
+            anyRead = true;
+            read.append((*one)->text.trimmed());
+        }
+    }
+    if (!anyRead)
+        qCInfo(logging::lcIndex).noquote() << u"OCR: no picture of page %1 of %2 read"_s.arg(page).arg(job.job.path);
+    return documentPageFromOcr(text->pages.value(page - 1), read, anyRead, languages);
+}
+
+std::optional<std::optional<Page>> IndexerWorker::recognizeDocumentPicture(QIODevice &file, const QString &entry,
+                                                                           const QString &languages)
+{
+    std::optional<QByteArray> bytes = attachments::readDocumentPicture(file, entry);
+    if (!bytes || bytes->size() > AttachmentIndexer::MaxPictureBytes)
+        return std::optional<Page>();
+    QBuffer buffer(&*bytes); // (QImageReader opens it)
+    const QImage image = ocrPictureOf(&buffer);
+    if (image.isNull())
+        return std::optional<Page>();
+    const platform::OcrResult result = m_engine->recognize(image, 0, [this] { return cancelled(); });
+    if (result.cancelled)
+        return std::nullopt;
+    return std::optional(pageFromOcr(result, image.size(), languages));
+}
+
 std::optional<Page> IndexerWorker::recognizePage(const OcrJob &job, int page, const Page &before,
                                                  const QString &languages)
 {
+    if (attachments::isDocumentKind(job.kind))
+        return recognizeDocumentPage(job, page, languages);
     int dpi = 0;
     const QImage image = ocrPicture(job, page, &dpi);
     platform::OcrResult result;
@@ -791,9 +872,9 @@ void IndexerWorker::writeOcrRecord(const OcrJob &job, const Record &record, quin
     post([generation, path = job.job.path](AttachmentIndexer *owner) { owner->recordSaved(generation, path); });
 }
 
-void IndexerWorker::publishPage(const QString &path, int page, const Page &read, quint64 generation)
+void IndexerWorker::publishPage(const QString &path, Kind kind, int page, const Page &read, quint64 generation)
 {
-    AttachmentSearch::PreparedPage prepared = AttachmentSearch::preparePage(page, read);
+    AttachmentSearch::PreparedPage prepared = AttachmentSearch::preparePage(page, read, kind);
     // The page itself too: until the record is written, excerpts and highlights take it.
     post([generation, path, page, prepared = std::move(prepared), read](AttachmentIndexer *owner) mutable {
         owner->applyPages(generation, path, {std::move(prepared)});
@@ -828,7 +909,7 @@ IndexerWorker::OcrStep IndexerWorker::ocrStep(const OcrJob &job, qsizetype i, Re
         return OcrStep::Again;
     record.pages[page - 1] = *read;
     ++m_ocrDone;
-    publishPage(job.job.path, page, *read, generation);
+    publishPage(job.job.path, job.kind, page, *read, generation);
     return OcrStep::Done;
 }
 

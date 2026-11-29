@@ -195,6 +195,25 @@ private Q_SLOTS:
         QCOMPARE(std::max(ocrPagePixels(QSizeF(5000, 3000)).width(), ocrPagePixels(QSizeF(5000, 3000)).height()), 4200);
         QCOMPARE(std::max(ocrPagePixels(QSizeF(50, 30)).width(), ocrPagePixels(QSizeF(50, 30)).height()), 1000);
         QVERIFY(ocrPagePixels(QSizeF()).isEmpty());
+
+        // A document page's pictures: that page's, at most MaxPicturesPerPage of them.
+        attachments::DocumentText text;
+        text.pictures = {{1, u"a.png"_s}, {2, u"b.png"_s}, {1, u"c.png"_s}};
+        QCOMPARE(picturesOn(text, 1), (QStringList{u"a.png"_s, u"c.png"_s}));
+        QCOMPARE(picturesOn(text, 3), QStringList());
+        for (int i = 0; i < AttachmentIndexer::MaxPicturesPerPage + 5; ++i)
+            text.pictures.append({3, u"p%1.png"_s.arg(i)});
+        QCOMPARE(picturesOn(text, 3).size(), AttachmentIndexer::MaxPicturesPerPage);
+        QCOMPARE(picturesOn(text, 3).last(), u"p%1.png"_s.arg(AttachmentIndexer::MaxPicturesPerPage - 1));
+        // Its page: its own text, then the pictures', a blank line apart; nothing read: failed.
+        const attachments::Page page = documentPageFromOcr(u" Wstęp \n"_s, {u"tablica"_s, u"żółw"_s}, true, u"pol"_s);
+        QCOMPARE(page.text, u"Wstęp\n\ntablica\n\nżółw"_s);
+        QCOMPARE(page.source, attachments::PageSource::Ocr);
+        QCOMPARE(page.ocrLanguages, u"pol"_s);
+        QVERIFY(page.words.isEmpty());
+        QCOMPARE(documentPageFromOcr(QString(), {u"tylko obraz"_s}, true, u"pol"_s).text, u"tylko obraz"_s);
+        QCOMPARE(documentPageFromOcr(u"Wstęp"_s, {}, false, u"pol"_s).source, attachments::PageSource::OcrFailed);
+        QCOMPARE(documentPageFromOcr(u"Wstęp"_s, {}, false, u"pol"_s).text, u"Wstęp"_s);
     }
 
     /// DOCX, PPTX, ODT and EPUB files of a notebook of their own: read without any PDF renderer or OCR,
@@ -410,6 +429,17 @@ private Q_SLOTS:
         QCOMPARE(pdfUpgraded.extractor, AttachmentIndexer::ExtractorVersion);
         QCOMPARE(pdfUpgraded.pages, pdf.pages);
         QCOMPARE(upgradedRecord(upgraded, quarter), upgraded);
+        // Version 2 read no pictures in documents: a document's record stays as old (read again),
+        // a PDF's and a picture's come up as they are.
+        attachments::Record document = pdf;
+        document.kind = attachments::Kind::Docx;
+        document.extractor = 2;
+        QCOMPARE(upgradedRecord(document, 0).extractor, 2u);
+        document.extractor = 1;
+        QCOMPARE(upgradedRecord(document, 0).extractor, 2u);
+        pdf.extractor = 2;
+        QCOMPARE(upgradedRecord(pdf, quarter).extractor, AttachmentIndexer::ExtractorVersion);
+        QCOMPARE(upgradedRecord(pdf, quarter).pages, pdf.pages);
     }
 
     void textLayer()
@@ -636,6 +666,67 @@ private Q_SLOTS:
                                     .arg(r.value(u"y"_s).toReal())
                                     .arg(r.value(u"width"_s).toReal())
                                     .arg(r.value(u"height"_s).toReal())));
+    }
+
+    // A picture inside a document (a whiteboard's photo pasted into Word, a slide that is one
+    // picture): OCR reads it and its words find the document at that page, with the page's own
+    // text kept; the hit is the document's, not "recognized text". A new OCR language reads it
+    // again, its own text still there.
+    void documentPictures()
+    {
+        if (!m_indexer)
+            openIndexer();
+        QVERIFY(waitProbed());
+        if (!ocrHere())
+            QSKIP("Tesseract with Polish and English models is not available here");
+        m_indexer->setOcrEnabled(true);
+        const QString wns = u"xmlns:w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'"_s;
+        const QString rns = u"xmlns='http://schemas.openxmlformats.org/package/2006/relationships'"_s;
+        const QString body = u"<w:document "_s + wns + u"><w:body><w:p><w:r><w:t>Notatki z zebrania zarządu</w:t></w:r></w:p>"
+                             "<w:p><w:r><w:drawing><a:blip xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' "
+                             "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:embed='rTablica'/>"
+                             "</w:drawing></w:r></w:p></w:body></w:document>"_s;
+        const QString rels = u"<Relationships "_s + rns
+                             + u"><Relationship Id='rTablica' Type='x/image' Target='media/tablica.png'/></Relationships>"_s;
+        const QString doc = u"Dokumenty/Zebranie.docx"_s;
+        QVERIFY(m_vault->writeBinary(doc, io::writeZip({{u"word/document.xml"_s, body.toUtf8()},
+                                                        {u"word/_rels/document.xml.rels"_s, rels.toUtf8()},
+                                                        {u"word/media/tablica.png"_s, bytesOf(data(u"attachments/tablica.png"_s))}})));
+        QVERIFY(waitFor([&] { return hitFor(m_indexer->search(u"powoli"_s, 10), doc) != nullptr; }, 300000));
+        const AttachmentSearch::Hit *hit = hitFor(m_indexer->search(u"powoli"_s, 10), doc);
+        QCOMPARE(hit->kind, Kind::Docx);
+        QCOMPARE(hit->page, 1);
+        QVERIFY(!hit->ocr);
+        QVERIFY(hitFor(m_indexer->search(u"zebrania zarzadu"_s, 10), doc));
+        std::optional<attachments::Page> page = m_indexer->page(doc, 1);
+        QVERIFY(page && page->source == attachments::PageSource::Ocr);
+        QVERIFY2(page->text.startsWith(u"Notatki z zebrania zarządu\n\n"_s), qPrintable(page->text));
+        m_indexer->setOcrLanguagesSetting(u"pol"_s);
+        QVERIFY(waitIdle(300000));
+        page = m_indexer->page(doc, 1);
+        QVERIFY(page && page->ocrLanguages == u"pol"_s);
+        QVERIFY(page->text.startsWith(u"Notatki z zebrania zarządu"_s));
+        QVERIFY(text::foldKey(page->text).contains(u"powoli"_s));
+        // Pictures that cannot be read (not a picture's bytes, an entry missing): the page fails,
+        // its own text kept.
+        const QString broken = u"Dokumenty/Zepsuty obraz.docx"_s;
+        const QString badRels = u"<Relationships "_s + rns
+                                + u"><Relationship Id='rTablica' Type='x/image' Target='media/zly.png'/>"
+                                  "<Relationship Id='rBrak' Type='x/image' Target='media/brak.png'/></Relationships>"_s;
+        QString badBody = body;
+        badBody.replace(u"</w:body>"_s, u"<w:p><w:r><w:drawing><a:blip xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' "
+                                         "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:embed='rBrak'/>"
+                                         "</w:drawing></w:r></w:p></w:body>"_s);
+        QVERIFY(m_vault->writeBinary(broken, io::writeZip({{u"word/document.xml"_s, badBody.toUtf8()},
+                                                           {u"word/_rels/document.xml.rels"_s, badRels.toUtf8()},
+                                                           {u"word/media/zly.png"_s, QByteArray(5000, 'x')}})));
+        QVERIFY(waitFor([&] {
+            const std::optional<attachments::Page> p = m_indexer->page(broken, 1);
+            return p && p->source == attachments::PageSource::OcrFailed;
+        }, 300000));
+        QCOMPARE(m_indexer->page(broken, 1)->text, u"Notatki z zebrania zarządu"_s);
+        m_indexer->setOcrLanguagesSetting(u"auto"_s);
+        QVERIFY(waitIdle(300000));
     }
 
     void olderRecordOfSidewaysPhotoTurned()

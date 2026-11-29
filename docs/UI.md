@@ -4102,7 +4102,7 @@ offline. User guide: the documentation's page
   without Qt's image plugins), or over 64 MB — only its file name is searched (nothing read, nothing
   hashed). A password-protected PDF is found by its name only; a file that is a link is never read.
 * **Documents** (core `attachments/documenttext.h`, `extractDocumentText`) are ZIP files of XML, read
-  on the same worker with no renderer and no OCR — so on every platform that has threads (the desktop,
+  on the same worker with no renderer — so on every platform that has threads (the desktop,
   Android; not the browser) —, the whole file never in memory: miniz reads the archive through the
   file, only the parts needed are unpacked. **DOCX**: `word/document.xml` (the part `_rels/.rels` names
   as the office document) — `w:p` paragraphs with `w:t`, tabs, line breaks, text boxes —, then the
@@ -4128,6 +4128,15 @@ offline. User guide: the documentation's page
   `QXmlStreamReader` — no external entity or DTD is ever read, and a part whose DOCTYPE declares
   entities is dropped (no "billion laughs", no XXE); a damaged or cut part keeps the paragraphs read
   before the damage. A file that is none of these is found by its name only, like a locked PDF.
+  **Pictures in documents** (`DocumentText::pictures`): the DOCX main part's (DrawingML `a:blip`, VML
+  `v:imagedata` — not the headers' logos), PPTX slides', OpenDocument's `draw:image` and EPUB's `img` —
+  PNG, JPEG, BMP, WebP, TIFF inside the archive, at most 1000 —, each at the page of its paragraph
+  (a document of pictures only gets a page without text). Such a page is `NeedsOcr` with its own text
+  (searched meanwhile); with OCR on (below) `recognizeDocumentPage` reads the document again, takes
+  up to 16 of the page's pictures (`readDocumentPicture`: the same limits as a part, at most 64 MB)
+  and keeps the page's own text, then OCR's of each picture a blank line apart (no word boxes; the
+  hit is the document's, not "Recognized text"; the document's read-only page shows its own text
+  only). `ExtractorVersion` 3 reads documents again (other records keep theirs).
 * **In the background, never in the way:** one worker thread at the lowest priority there is
   (`QThread::IdlePriority`: SCHED_IDLE on Linux), started 3 s after the notebook's index is ready,
   one file at a time: the text of new and changed files first (newest change first), then OCR page

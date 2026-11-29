@@ -35,6 +35,7 @@
 #pragma once
 
 #include "attachments/attachmentsearch.h"
+#include "attachments/documenttext.h"
 #include "attachments/manifest.h"
 #include "attachments/record.h"
 
@@ -79,8 +80,15 @@ QRectF orientedBox(const QRectF &box, int transformation);
 /// A record an older extractor wrote, brought up to ExtractorVersion without reading the file
 /// again: version 1 kept an OCR picture's word boxes on the file's own pixels, which turn by the
 /// picture's EXIF orientation `transformation` (QImageIOHandler::Transformations as int) onto the
-/// picture as shown. A record of any other version comes back unchanged.
+/// picture as shown; version 2 read no pictures in documents — a document's record stays at 2
+/// (read again), the others' are the same in 3. A record of any other version comes back unchanged.
 attachments::Record upgradedRecord(attachments::Record record, int transformation);
+/// The pictures of a document's page `page` OCR reads (at most AttachmentIndexer::MaxPicturesPerPage).
+QStringList picturesOn(const attachments::DocumentText &text, int page);
+/// A document's page read by OCR: its own text, then (a blank line apart) what its pictures say —
+/// no word boxes (they are on the pictures, not the page); OcrFailed when no picture could be read.
+attachments::Page documentPageFromOcr(const QString &own, const QStringList &pictures, bool anyRead,
+                                      const QString &languages);
 /// The pixel size a PDF page of `points` is drawn at for OCR: about 300 dpi, the long side 1000…4200
 /// px (a small slide gets enough pixels, a poster no more than that).
 QSize ocrPagePixels(QSizeF points);
@@ -126,8 +134,11 @@ public:
     /// Bump when what is read from a file changes (the text rules, OCR's input): every record of
     /// an older one is read again.
     /// (2: an OCR picture's word boxes on the picture as its EXIF orientation shows it —
-    /// upgradedRecord() turns version 1's.)
-    static constexpr quint32 ExtractorVersion = 2;
+    /// upgradedRecord() turns version 1's. 3: the pictures in documents wait for OCR — documents
+    /// are read again, the others' records come up as they are.)
+    static constexpr quint32 ExtractorVersion = 3;
+    /// The pictures of one document page OCR reads (a page of a hundred icons: its first ones).
+    static constexpr int MaxPicturesPerPage = 16;
     /// A PDF page with fewer letters and digits of its own is read by OCR: a scan (none, or a page
     /// number), a slide that is one picture. Its own few words stay searchable with OCR's.
     static constexpr int MinTextLayerLetters = 8;
