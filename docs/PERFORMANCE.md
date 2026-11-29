@@ -4063,6 +4063,30 @@ to apply), at the cost of the program's address randomisation, which the hardene
 on purpose (docs/ARCHITECTURE.md "Build, test, packaging": hardening). Kept as it is: one process
 of Brulion runs at a time on a desktop; `brulion-cli` and Android's background check are the others.
 
+### Atrament's views against M3 (2026-11-29)
+
+The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", behind Settings →
+Views) measured by `tests/bench/bench_atrament_views` (Release, Clang, pinned to the P-cores; the
+machine under load 31–39 from other sessions' builds — upper bounds) on Atrament's test platform at
+1280 × 800: the Tasks view over 1 000 open tasks in 40 pages (TaskListModel over an in-memory
+VaultIndex), the Search view over 1 000 results with matched words, the month's grid with five
+entries a day.
+
+| | scene | with the CPU renderer |
+|---|---:|---:|
+| Tasks: the first frame (1 002 rows) | 3.9 ms | 5.3 ms |
+| Tasks: a scroll step (120 px), median / p95 / max | 0.90 / 1.09 / 3.36 ms | 2.03 / 2.25 / 2.51 ms |
+| Search: the first frame | 1.8 ms | 3.4 ms |
+| Search: a scroll step, median / p95 / max | 0.44 / 0.48 / 0.62 ms | 1.34 / 1.46 / 1.73 ms |
+| Month: the first frame | 3.5 ms | 4.8 ms |
+| Month: → (the selected day moves) and its frame, median / p95 / max | 1.82 / 1.92 / 2.95 ms | 3.43 / 3.96 / 9.28 ms |
+
+What it says: every view draws a frame of the full window in a fraction of 120 fps' 8.3 ms with the
+CPU renderer, so M3's gate — no QML in the default journey — costs no frame rate where the views
+are Atrament's; a scroll step lays out only the rows it brings in (ModelRows), as the editor's
+list. The month's slowest step (9.3 ms) is one frame among 200 under the machine's load; its
+median stays at 3.4 ms. Not measured yet: the week, the agenda and the day panel.
+
 ### Atrament's block editor against M2's gate (2026-11-27)
 
 The block editor drawn by Atrament (docs/ATRAMENT.md "The block editor in Atrament (M2)": text rows

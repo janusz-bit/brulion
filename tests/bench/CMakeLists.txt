@@ -66,3 +66,9 @@ if(TARGET brulion_editor_atrament)
     # frame lays out of it.
     brulion_add_bench(bench_atrament_journal SOURCES bench_atrament_journal.cpp LIBS brulion_editor_atrament)
 endif()
+# The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)"): a scroll through
+# 1 000 tasks and 1 000 search results, the month's grid moving its selected day.
+if(TARGET brulion_views_atrament)
+    brulion_add_bench(bench_atrament_views SOURCES bench_atrament_views.cpp LIBS brulion_views_atrament Qt6::Gui)
+    target_include_directories(bench_atrament_views PRIVATE ${PROJECT_SOURCE_DIR}/tests/app/planning)
+endif()
