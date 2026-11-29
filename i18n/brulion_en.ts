@@ -1062,7 +1062,7 @@
 <context>
     <name>GitHubPanel</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="162"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="184"/>
         <source>%n change(s)</source>
         <translation>
             <numerusform>%n change</numerusform>
@@ -1070,7 +1070,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/GitHubPanel.qml" line="300"/>
+        <location filename="../src/app/qml/io/GitHubPanel.qml" line="322"/>
         <source>%n file(s) left out or not done</source>
         <translation>
             <numerusform>%n file left out or not done</numerusform>
@@ -1179,7 +1179,7 @@
 <context>
     <name>HistoryView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="104"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="106"/>
         <source>%n saved version(s) on this device</source>
         <translation>
             <numerusform>%n saved version on this device</numerusform>
@@ -1187,7 +1187,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="244"/>
         <source>Since then: %n line(s) added</source>
         <translation>
             <numerusform>Since then: %n line added</numerusform>
@@ -1195,7 +1195,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/HistoryView.qml" line="242"/>
+        <location filename="../src/app/qml/views/HistoryView.qml" line="244"/>
         <source>%n removed</source>
         <translation>
             <numerusform>%n removed</numerusform>
@@ -1877,7 +1877,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3674"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3689"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1947,26 +1947,6 @@
             <numerusform>Last check %1: %n reminder.</numerusform>
             <numerusform>Last check %1: %n reminders.</numerusform>
         </translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
-        <source>Performance</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
-        <source>Save memory</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
-        <source>Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
-        <source>Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory.</source>
-        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3139,7 +3119,7 @@
 <context>
     <name>brulion::shell::WorkspaceAgents</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceagents.cpp" line="1512"/>
+        <location filename="../src/app/shell/workspaceagents.cpp" line="1493"/>
         <source>%n AI agents are answering…</source>
         <translation>
             <numerusform>%n AI agent is answering…</numerusform>
@@ -3282,23 +3262,7 @@
 <context>
     <name>brulion::shell::WorkspaceGitHub</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="448"/>
-        <source>%n change(s) not on GitHub yet</source>
-        <translation>
-            <numerusform>%n change not on GitHub yet</numerusform>
-            <numerusform>%n changes not on GitHub yet</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="449"/>
-        <source>%n change(s) not on GitHub yet · checked %1</source>
-        <translation>
-            <numerusform>%n change not on GitHub yet · checked %1</numerusform>
-            <numerusform>%n changes not on GitHub yet · checked %1</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="559"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="618"/>
         <source>Update %n note(s) from Brulion</source>
         <translation>
             <numerusform>Update %n note from Brulion</numerusform>
@@ -3306,7 +3270,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="564"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="623"/>
         <source>Changes to %n note(s)</source>
         <translation>
             <numerusform>Changes to %n note</numerusform>
@@ -3314,15 +3278,31 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="582"/>
-        <source>GitHub asks to wait a moment: try again in %n minute(s).</source>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="506"/>
+        <source>%n change(s) not in the repository yet</source>
         <translation>
-            <numerusform>GitHub asks to wait a moment: try again in %n minute.</numerusform>
-            <numerusform>GitHub asks to wait a moment: try again in %n minutes.</numerusform>
+            <numerusform>%n change not in the repository yet</numerusform>
+            <numerusform>%n changes not in the repository yet</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="722"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="507"/>
+        <source>%n change(s) not in the repository yet · checked %1</source>
+        <translation>
+            <numerusform>%n change not in the repository yet · checked %1</numerusform>
+            <numerusform>%n changes not in the repository yet · checked %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegithub.cpp" line="641"/>
+        <source>%1 asks to wait a moment: try again in %n minute(s).</source>
+        <translation>
+            <numerusform>%1 asks to wait a moment: try again in %n minute.</numerusform>
+            <numerusform>%1 asks to wait a moment: try again in %n minutes.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/shell/workspacegithub.cpp" line="786"/>
         <source>%n file(s) downloaded</source>
         <translation>
             <numerusform>%n file downloaded</numerusform>
@@ -3330,7 +3310,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="724"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="788"/>
         <source>%n removed</source>
         <translation>
             <numerusform>%n removed</numerusform>
@@ -3338,7 +3318,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="726"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="790"/>
         <source>%n renamed</source>
         <translation>
             <numerusform>%n renamed</numerusform>
@@ -3346,7 +3326,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="728"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="792"/>
         <source>%n merged</source>
         <translation>
             <numerusform>%n merged</numerusform>
@@ -3354,7 +3334,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="730"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="794"/>
         <source>%n with conflicts</source>
         <translation>
             <numerusform>%n with a conflict</numerusform>
@@ -3362,7 +3342,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="732"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="796"/>
         <source>%n failed</source>
         <translation>
             <numerusform>%n failed</numerusform>
@@ -3370,15 +3350,15 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="759"/>
-        <source>%n note(s) changed both here and on GitHub. Both versions are kept: merge them in the sync center.</source>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="824"/>
+        <source>%n note(s) changed both here and in the repository. Both versions are kept: merge them in the sync center.</source>
         <translation>
-            <numerusform>%n note changed both here and on GitHub. Both versions are kept: merge them in the sync center.</numerusform>
-            <numerusform>%n notes changed both here and on GitHub. Both versions are kept: merge them in the sync center.</numerusform>
+            <numerusform>%n note changed both here and in the repository. Both versions are kept: merge them in the sync center.</numerusform>
+            <numerusform>%n notes changed both here and in the repository. Both versions are kept: merge them in the sync center.</numerusform>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacegithub.cpp" line="846"/>
+        <location filename="../src/app/shell/workspacegithub.cpp" line="912"/>
         <source>%n file(s) committed to “%1”.</source>
         <translation>
             <numerusform>%n file committed to “%1”.</numerusform>
@@ -3400,7 +3380,7 @@
 <context>
     <name>brulion::shell::WorkspaceSync</name>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesync.cpp" line="653"/>
+        <location filename="../src/app/shell/workspacesync.cpp" line="682"/>
         <source>%n file(s) would be deleted. Confirm in the sync center.</source>
         <translation>
             <numerusform>%n file would be deleted. Confirm in the sync center.</numerusform>
@@ -3408,7 +3388,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesync.cpp" line="651"/>
+        <location filename="../src/app/shell/workspacesync.cpp" line="680"/>
         <source>%n file(s) could not be synced.</source>
         <translation>
             <numerusform>%n file could not be synced.</numerusform>
@@ -3416,7 +3396,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspacesync.cpp" line="1055"/>
+        <location filename="../src/app/shell/workspacesync.cpp" line="1084"/>
         <source>Up to date with %n device(s).</source>
         <translation>
             <numerusform>Up to date with %n device.</numerusform>
