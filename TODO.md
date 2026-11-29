@@ -456,7 +456,8 @@ done in the repository simply disappears from the list.
   reason, which the Windows job prints as a "test note" in its log). Likely the cause of the mass
   move that "changed nothing", found 2026-11-28: a settling sync of 1 500 files outlasted the test
   helper's 20 s wait on a stalled runner and was still renaming when the test went on (synctest.h
-  `runSync` now waits for it); confirm from a refusal's note, then drop the retry.
+  `runSync` now waits for it); a refusal that went away is noted too now ("a rename refused N
+  time(s), then done"): once Windows runs show none, drop the retry.
 
 ## Performance
 

@@ -1924,13 +1924,20 @@ private Q_SLOTS:
     {
         // (A rename that Windows runners refuse — a page renamed into a folder failed there once, its
         // reason not kept: it is asked again a few times, and a lasting refusal skips the test with
-        // the vault's reason, TODO.md "Windows". Elsewhere a refusal fails.)
+        // the vault's reason, TODO.md "Windows". A refusal that went away is noted too, with its
+        // reason: the run's notes say whether the retry is still needed. Elsewhere a refusal fails.)
 #ifdef Q_OS_WIN
 #define RENAMED_OR_SKIP(side, from, to)                                                                                \
     do {                                                                                                               \
         bool done = false;                                                                                             \
-        for (int attempt = 0; attempt < 10 && !(done = (side).vault->rename((from), (to))); ++attempt)                 \
+        QString refused;                                                                                               \
+        int attempt = 0;                                                                                               \
+        for (; attempt < 10 && !(done = (side).vault->rename((from), (to))); ++attempt) {                              \
+            refused = (side).vault->errorString();                                                                     \
             QTest::qWait(200);                                                                                         \
+        }                                                                                                              \
+        if (done && attempt > 0)                                                                                       \
+            noteInRunSummary(u"a rename refused %1 time(s), then done: "_s.arg(attempt) + refused);                    \
         if (!done) {                                                                                                   \
             noteInRunSummary(u"a rename refused: "_s + (side).vault->errorString());                                  \
             QSKIP(qPrintable(u"a rename refused on Windows (TODO.md): "_s + (side).vault->errorString()));             \
