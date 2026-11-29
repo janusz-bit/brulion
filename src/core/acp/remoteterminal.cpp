@@ -236,19 +236,25 @@ void RemoteTerminal::poll()
         }
         m_failures = 0;
         m_failingSince = -1;
-        const QByteArray data = QByteArray::fromBase64(o.value(u"data"_s).toString().toLatin1());
-        m_next = std::max<qint64>(m_next, qint64(o.value(u"next"_s).toDouble()));
-        if (!data.isEmpty())
-            Q_EMIT dataReceived(data);
-        if (alive.expired() || m_over)
-            return;
-        if (o.value(u"exited"_s).toBool()) {
-            m_over = true;
-            Q_EMIT finished(o.value(u"exitCode"_s).toInt(-1));
-            return;
-        }
-        poll();
+        received(o);
     });
+}
+
+void RemoteTerminal::received(const QJsonObject &output)
+{
+    const std::weak_ptr<bool> alive = m_alive;
+    const QByteArray data = QByteArray::fromBase64(output.value(u"data"_s).toString().toLatin1());
+    m_next = std::max<qint64>(m_next, qint64(output.value(u"next"_s).toDouble()));
+    if (!data.isEmpty())
+        Q_EMIT dataReceived(data);
+    if (alive.expired() || m_over) // (gone or stopped by whoever took the bytes)
+        return;
+    if (!output.value(u"exited"_s).toBool()) {
+        poll();
+        return;
+    }
+    m_over = true;
+    Q_EMIT finished(output.value(u"exitCode"_s).toInt(-1));
 }
 
 void RemoteTerminal::retry(const RemoteError &error, void (RemoteTerminal::*again)())

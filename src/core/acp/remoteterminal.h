@@ -134,6 +134,8 @@ private:
     /// A POST of `endpoint`; `done` with the host's error (none: fine) unless it ended meanwhile.
     void post(const QString &endpoint, const QJsonObject &body, std::function<void(const RemoteError &error)> done);
     void poll();
+    /// An answer of the output's poll: its bytes, then the end or the next poll.
+    void received(const QJsonObject &output);
     void flush();
     void sendSize();
     void lost(const QString &why, const QString &code = QString());
