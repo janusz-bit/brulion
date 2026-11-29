@@ -5,13 +5,12 @@
 // the look's map is all it is given, the rows parsed once as they come in (SettingRow::fromMap).
 //
 // The view does nothing itself: a control asks through `onAction` — `toggle` {key, on} (a check box
-// of several: {key, value, on}), `choose` {key, value} (the option's value), `click` {key}, `move`
-// {key, value, by} (an item of a list in order), `slot` {key, index, x, y} (a button of a row of
-// them: its menu at the pointer) — and the host gives the new rows; a control reached by Tab asks
-// `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished
-// (Enter, the focus elsewhere) asks `edit` {key, text}.
-// Tab / Shift+Tab move between the controls. Its height (the rows') is told through
-// `onContentHeight`, so the host's item is as tall.
+// of several: {key, value, on}), `choose` {key, value, x, y} (the option's value, the pointer's
+// place), `click` {key}, `move` {key, value, by} (an item of a list in order), `slot` {key, index,
+// x, y} (a button of a row of them: its menu at the pointer) — and the host gives the new rows; a control reached by
+// Tab asks `reveal` {top, bottom} (its row in the group: the page scrolls); a text field's editing finished (Enter, the
+// focus elsewhere) asks `edit` {key, text}. Tab / Shift+Tab move between the controls. Its height (the rows') is told
+// through `onContentHeight`, so the host's item is as tall.
 #pragma once
 
 #include "partrecorder.h"
@@ -187,6 +186,8 @@ public:
     // AtramentView's views: where a row's parts were drawn; the row whose control has the focus
     // (−1: none) and that control focused.
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
+    // The rows drawn in the last frame (each once).
+    int drawnRows() const { return m_parts.rows(); }
     int currentRow() const { return m_focusedRow; }
     // The text in row `row`'s field ("" none).
     std::u16string fieldText(int row) const;

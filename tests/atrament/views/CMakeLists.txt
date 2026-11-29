@@ -133,6 +133,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_notebook_home}/data;XDG_CONFIG_HOME=${_notebook_home}/config;XDG_CACHE_HOME=${_notebook_home}/cache;XDG_STATE_HOME=${_notebook_home}/state${_notebook_profile}"
         FIXTURES_REQUIRED views_notebooksettings_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Settings' Reminders group drawn by Atrament (qml/dev/SettingsRemindersAtramentSelfTest.qml): a
+    # switch with its icon, the snooze, a sound's mode.
+    set(_reminders_home ${CMAKE_CURRENT_BINARY_DIR}/views-remindersettings-atrament-home)
+    brulion_test_profile(_reminders_profile views-remindersettings-atrament)
+    add_test(NAME tst_views_qml_atrament_reminder_settings_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_reminders_home} ${_reminders_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_reminder_settings_home PROPERTIES FIXTURES_SETUP views_remindersettings_atrament_home)
+    add_test(NAME tst_views_qml_atrament_reminder_settings
+        COMMAND brulion --demo --route "{\"view\":\"settings\",\"section\":\"reminders\"}" --editor-script reminder-settings-atrament-selftest
+            --atrament-views --no-single-instance --size 1200x900 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_reminder_settings PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_reminders_home}/data;XDG_CONFIG_HOME=${_reminders_home}/config;XDG_CACHE_HOME=${_reminders_home}/cache;XDG_STATE_HOME=${_reminders_home}/state${_reminders_profile}"
+        FIXTURES_REQUIRED views_remindersettings_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
     set(_month_home ${CMAKE_CURRENT_BINARY_DIR}/views-month-atrament-home)

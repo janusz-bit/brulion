@@ -80,6 +80,7 @@ struct Harness {
     at::Entity<SettingsView> view;
     QStringList actions;  // "action key=value …" (what a control asks)
     QStringList reveals;  // the `reveal`s asked (a row to show)
+    QVariantMap lastArgs; // the last action's, its pointer's place (x, y) too
     QList<float> heights; // told
 
     explicit Harness(const QVariantMap &look = generalLook(), at::Size size = {640, 480})
@@ -88,10 +89,13 @@ struct Harness {
         view = app.newEntity<SettingsView>(nullptr);
         view.update(app, [this](SettingsView &v, at::Context<SettingsView> &) {
             v.onAction = [this](const QString &action, const QVariantMap &args) {
+                // (The pointer's place apart: lastArgs.)
                 QStringList parts{action};
                 for (auto it = args.cbegin(); it != args.cend(); ++it)
-                    parts.append(it.key() + u'=' + it.value().toString());
+                    if (action == u"reveal" || (it.key() != u"x" && it.key() != u"y"))
+                        parts.append(it.key() + u'=' + it.value().toString());
                 (action == u"reveal" ? reveals : actions).append(parts.join(u' '));
+                lastArgs = args;
             };
             v.onContentHeight = [this](float h) { heights.append(h); };
         });
@@ -270,8 +274,12 @@ void TestAtramentSettings::choiceAsksTheOptionsValue()
     Harness h;
     h.tw.simulateClick(h.node(at::Role::Tab, u"Polski")->bounds.center());
     QVERIFY(h.actions.isEmpty());
-    h.tw.simulateClick(h.node(at::Role::Tab, u"English")->bounds.center());
+    const at::Rect english = h.node(at::Role::Tab, u"English")->bounds;
+    h.tw.simulateClick(english.center());
     QCOMPARE(h.actions, (QStringList{u"choose key=language value=en"_s}));
+    // (With the pointer's place: a menu of the host's — the sounds' — may open there.)
+    QVERIFY(std::abs(h.lastArgs.value(u"x"_s).toFloat() - english.center().x) < 1);
+    QVERIFY(std::abs(h.lastArgs.value(u"y"_s).toFloat() - english.center().y) < 1);
     // (The host gives the new value; the view draws it.)
     QVariantMap look = generalLook();
     QVariantList rows = generalRows();
@@ -508,6 +516,8 @@ void TestAtramentSettings::ghostButtonKeepsItsWidth()
     Harness h(look, {300, 600});
     const at::Rect row = h.part(2, SettingsView::Part::Row), button = h.node(at::Role::Button, u"Uruchom")->bounds;
     QVERIFY2(button.width() < row.width() - 20, qPrintable(u"%1 %2"_s.arg(button.width()).arg(row.width())));
+    // (Its control's place too: the button's, not the line's.)
+    QVERIFY(h.part(2, SettingsView::Part::Control).width() < row.width() - 20);
     QCOMPARE(h.quadsIn(at::rgb(0xf0f0ff), button), 0);
     Harness framed(generalLook(), {300, 600});
     const at::Rect framedButton = framed.node(at::Role::Button, u"Uruchom")->bounds;
@@ -734,7 +744,8 @@ void TestAtramentSettings::extraIconButton()
     QVERIFY(pick->bounds.left() >= choice.right());
     QVERIFY(pick->bounds.width() < 48);
     h.tw.simulateClick(pick->bounds.center());
-    QVERIFY2(h.actions.size() == 1 && h.actions.last().startsWith(u"click key=editorFontPick x="_s),
+    QVERIFY(h.lastArgs.contains(u"x"_s) && h.lastArgs.contains(u"y"_s));
+    QVERIFY2(h.actions.size() == 1 && h.actions.last() == u"click key=editorFontPick"_s,
              qPrintable(h.actions.join(u'|')));
 }
 
@@ -848,7 +859,8 @@ void TestAtramentSettings::slotsRow()
     QVERIFY(std::abs(h.part(0, SettingsView::Part::Control).height() - first->bounds.height()) < 1);
     QVERIFY(h.quadsIn(at::rgb(0xffffff), first->bounds) > 0);
     h.tw.simulateClick(fifth->bounds.center());
-    QVERIFY2(h.actions.last().startsWith(u"slot index=4 key=bottomNav x="_s), qPrintable(h.actions.last()));
+    QVERIFY2(h.actions.last() == u"slot index=4 key=bottomNav"_s, qPrintable(h.actions.last()));
+    QVERIFY(std::abs(h.lastArgs.value(u"x"_s).toFloat() - fifth->bounds.center().x) < 1);
     QVariantMap look{{u"rows"_s, QVariantList{row}}, {u"compact"_s, true}};
     Harness compact(look, {400, 400});
     const at::Rect a = compact.node(at::Role::Button, u"Button 1: Dziennik")->bounds,
@@ -972,17 +984,31 @@ void TestAtramentSettings::extrasAfterTheControl()
                                                    {u"icon"_s, u"play"_s},
                                                    {u"label"_s, u"Odtwórz próbkę"_s}}}}};
     QCOMPARE(int(SettingRow::fromMap(sound).extras.size()), 2);
-    Harness h({{u"rows"_s, QVariantList{sound}}}, {900, 300});
+    const QVariantMap look{{u"rows"_s, QVariantList{sound}}, {u"card"_s, QColor(0xf0, 0xf0, 0xff)}};
+    Harness h(look, {900, 300});
     const at::AccessibilityNode *choose = h.node(at::Role::Button, u"Wybierz dzwonek");
     const at::AccessibilityNode *play = h.node(at::Role::Button, u"Odtwórz próbkę");
     QVERIFY2(choose && play, qPrintable(h.dump()));
     QVERIFY(choose->bounds.left() >= h.node(at::Role::TabList, u"Dźwięk")->bounds.right());
-    QVERIFY(play->bounds.left() >= choose->bounds.right());
     QVERIFY(play->bounds.width() < 48 && choose->bounds.width() > 60);
+    // (8 px apart, as the QML row's buttons; the one with words framed on the card's colour.)
+    QVERIFY2(std::abs(play->bounds.left() - choose->bounds.right() - 8) < 0.5,
+             qPrintable(QString::number(play->bounds.left() - choose->bounds.right())));
+    QVERIFY(h.quadsIn(at::rgb(0xf0f0ff), choose->bounds) > 0);
+    QCOMPARE(h.view.read(h.app).drawnRows(), 1);
+    // Below the words (a group too narrow for both, yet wider than the control) the buttons keep
+    // their widths; the choice takes the rest.
+    const float natural = play->bounds.right() - h.node(at::Role::TabList, u"Dźwięk")->bounds.left();
+    Harness narrow(look, {natural + 120, 300});
+    const at::AccessibilityNode *stacked = narrow.node(at::Role::Button, u"Wybierz dzwonek");
+    QVERIFY(stacked && stacked->bounds.top() > narrow.node(at::Role::Text, u"Dźwięk")->bounds.bottom());
+    QVERIFY2(std::abs(stacked->bounds.width() - choose->bounds.width()) < 1,
+             qPrintable(u"%1 %2"_s.arg(stacked->bounds.width()).arg(choose->bounds.width())));
     h.tw.simulateClick(choose->bounds.center());
-    QVERIFY2(h.actions.last().startsWith(u"click key=chooseRingtone x="_s), qPrintable(h.actions.last()));
+    QVERIFY2(h.actions.last() == u"click key=chooseRingtone"_s, qPrintable(h.actions.last()));
+    QVERIFY(std::abs(h.lastArgs.value(u"y"_s).toFloat() - choose->bounds.center().y) < 1);
     h.tw.simulateClick(play->bounds.center());
-    QVERIFY(h.actions.last().startsWith(u"click key=playSample x="_s));
+    QCOMPARE(h.actions.last(), u"click key=playSample"_s);
 }
 
 // A badge (a permission's state): BBadge's pill in its tone at the row's end, the extras after it.
@@ -1004,6 +1030,12 @@ void TestAtramentSettings::badgeRow()
     const at::Rect around = at::Rect::fromLTRB(words->bounds.left() - 12, words->bounds.top() - 6,
                                                words->bounds.right() + 12, words->bounds.bottom() + 6);
     QVERIFY(h.quadsIn(at::rgb(0xffeeaa), around) > 0);
+    // (BBadge's pill: 22 px tall, 8 px on each side of its words.)
+    const QList<at::Rect> pills = h.quads(at::rgb(0xffeeaa));
+    QCOMPARE(pills.size(), 1);
+    QCOMPARE(pills.first().height(), 22.0f);
+    QVERIFY2(std::abs(pills.first().width() - words->bounds.width() - 16) < 1,
+             qPrintable(u"%1 %2"_s.arg(pills.first().width()).arg(words->bounds.width())));
     const at::AccessibilityNode *allow = h.node(at::Role::Button, u"Zezwól");
     QVERIFY(allow && allow->bounds.left() >= words->bounds.right());
     h.tw.simulateClick(allow->bounds.center());

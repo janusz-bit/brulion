@@ -2198,7 +2198,14 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    **Built** (2026-11-29, the view; the section not hosted yet): `extras` (with `extra` still read
    as one), the badge, a switch's icon (the framework's switchControl takes a leading element), a
    disabled choice. `tst_atrament_settings` (extrasAfterTheControl, badgeRow, switchWithAnIcon,
-   disabledChoiceAsksNothing; 44 checks).
+   disabledChoiceAsksNothing; 44 checks). Then the Reminders group hosted: its rows from
+   SettingsView's Reminders section (a permission's badge with "Allow", the sounds' modes with
+   "Choose ringtone…" and "Play sample" after them, the system settings' "Reminders" and "Alarms",
+   Android's background check faded while reminders are off); a choice tells `choose` {key, value,
+   x, y} and a button `click` {key, x, y} with the pointer, so the sounds' modes and ringtones go to
+   two ReminderSoundSettings not shown (`selectModeAt`, `chooseSoundAt`: their menu of sounds opens
+   at the pointer, the sample plays); self-test `tst_views_qml_atrament_reminder_settings` (the
+   switch by its row, the snooze's 10 min, the sound's first mode).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

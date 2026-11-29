@@ -202,12 +202,10 @@ SettingItem SettingItem::fromMap(const QVariantMap &item)
 
 SettingRow SettingRow::fromMap(const QVariantMap &row)
 {
-    SettingRow r{row.value(u"key"_s).toString(),
-                 row.value(u"title"_s).toString(),
-                 row.value(u"description"_s).toString(),
-                 SettingHeading{},
-                 {},
-                 false};
+    SettingRow r;
+    r.key = row.value(u"key"_s).toString();
+    r.title = row.value(u"title"_s).toString();
+    r.description = row.value(u"description"_s).toString();
     const QString kind = row.value(u"kind"_s).toString();
     for (const auto &[name, parse] : kKinds)
         if (name == kind)
@@ -548,14 +546,17 @@ at::Div SettingsView::choiceControl(int row, const SettingChoice &choice, at::Co
     const QString key = r.key;
     const QVariantList values = choice.values;
     const bool disabled = r.disabled;
-    return at::segmented(at::ElementId(u"choice", std::uint64_t(row)), choice.options, choice.selected,
-                         u16View(r.title),
-                         cx.listener([key, values, disabled](SettingsView &v, int index, at::Window &,
-                                                             at::Context<SettingsView> &) {
-                             if (!disabled)
-                                 v.act(u"choose"_s, {{u"key"_s, key}, {u"value"_s, values.value(index)}});
-                         }),
-                         m_look.controls, choiceIcons(choice))
+    return at::segmented(
+                   at::ElementId(u"choice", std::uint64_t(row)), choice.options, choice.selected, u16View(r.title),
+                   cx.listener([key, values, disabled](SettingsView &v, int index, at::Window &w,
+                                                       at::Context<SettingsView> &) {
+                       // (The pointer's place too: a menu of the host's may open there.)
+                       const at::Point at = w.mousePosition();
+                       if (!disabled)
+                           v.act(u"choose"_s,
+                                 {{u"key"_s, key}, {u"value"_s, values.value(index)}, {u"x"_s, at.x}, {u"y"_s, at.y}});
+                   }),
+                   m_look.controls, choiceIcons(choice))
             .disabled(disabled)
             .opacity(disabled ? 0.5f : 1.0f)
             .flexGrow(1)

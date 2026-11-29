@@ -100,8 +100,8 @@ Item {
         case "editor": return root.settingsAtrament ? editorAtramentSection : editorSection
         case "shortcuts": return shortcutsSection
         case "vault": return root.settingsAtrament ? vaultAtramentSection : vaultSection
+        case "reminders": return root.settingsAtrament ? remindersAtramentSection : remindersSection
         case "search": return searchSection
-        case "reminders": return remindersSection
         case "extensions": return extensionsSection
         case "sync": return syncSection
         case "backups": return backupsSection
@@ -148,12 +148,8 @@ Item {
             QmlCall.set(AppSettings, key, on)
         else if (action === "toggle")
             root.showSidebarItem(text, on)
-        else if (action === "click")
-            root.clickSetting(key)
         else if (action === "edit")
             root.editConfig(key)
-        else if (action === "choose" && !root.chooseSetting(key, text))
-            root.setChosen(key)
     }
     property point mappedPoint: Qt.point(0, 0)
     /// A row of the group drawn by Atrament (top and bottom in the group) shown in the page: the
@@ -313,6 +309,30 @@ Item {
         return rows
     }
     readonly property list<string> noStrings: []
+    readonly property list<var> snoozeOptions: [{ value: 5, text: qsTr("%1 min").arg(5) }, { value: 10, text: qsTr("%1 min").arg(10) },
+                                                { value: 15, text: qsTr("%1 min").arg(15) }, { value: 30, text: qsTr("%1 min").arg(30) }]
+    readonly property list<var> alarmRingOptions: [{ value: 1, text: qsTr("%1 min").arg(1) }, { value: 5, text: qsTr("%1 min").arg(5) },
+                                                   { value: 10, text: qsTr("%1 min").arg(10) }, { value: 15, text: qsTr("%1 min").arg(15) }]
+    readonly property list<var> backgroundCheckOptions: [{ value: 0, text: qsTr("Off") }, { value: 15, text: qsTr("%1 min").arg(15) },
+                                                         { value: 30, text: qsTr("%1 min").arg(30) }, { value: 60, text: qsTr("1 h") }]
+    /// Android's background check of the notes: its interval (0: off) as the Reminders group drawn
+    /// by Atrament chose it last (AppSettings' value is no property to follow).
+    property int backgroundCheckMinutes: AppSettings.value("reminders/backgroundCheckMinutes", 30)
+    /// The background check's description: what it does, its last check (when, how many reminders,
+    /// whether the notebook could be read and the sync went through) while it is on.
+    function backgroundCheckNote(minutes: int, when: string, count: int, ok: bool, syncFailed: bool): string {
+        const what = qsTr("While Brulion is closed, Android checks the notebook now and then, so reminders added on your other devices ring too.")
+        if (minutes <= 0 || when === "")
+            return what
+        let done = ""
+        if (!ok)
+            done = qsTr("Last check %1: the notebook could not be read.").arg(when)
+        else if (syncFailed)
+            done = qsTr("Last check %1: %n reminder(s), the sync failed.", "", count).arg(when)
+        else
+            done = qsTr("Last check %1: %n reminder(s).", "", count).arg(when)
+        return what + "\n" + done
+    }
     /// A plain choice's value (as the row gave it: a number stays one) into AppSettings' `key`.
     function setChosen(key: string): void {
         QmlCall.set(AppSettings, key, settingInfo.map.value)
@@ -326,6 +346,12 @@ Item {
         }
         if (Js.startsWith(key, "config:")) {
             root.saveConfig(Js.substringFrom(key, 7), value)
+            return true
+        }
+        if (key === "backgroundCheckMinutes") {
+            const minutes = Js.toNumber(value)
+            AppSettings.setValue("reminders/backgroundCheckMinutes", minutes)
+            root.backgroundCheckMinutes = minutes
             return true
         }
         if (key === "editorFont") {
@@ -367,20 +393,52 @@ Item {
     /// What a group drawn by Atrament asks about a place in it: `reveal` {top, bottom} (the page
     /// scrolled to that row), `slot` {index, x, y} (the bottom navigation's slot: its menu of views
     /// at the pointer).
-    MapHolder { id: placeInfo }
     function groupAction(action: string, args: var, group: Item): void {
-        placeInfo.map = args
-        const x = 0 + AppController.routeInt(placeInfo.map, "x", 0)
-        const y = 0 + AppController.routeInt(placeInfo.map, "y", 0)
-        const top = 0 + AppController.routeInt(placeInfo.map, "top", 0)
-        const bottom = 0 + AppController.routeInt(placeInfo.map, "bottom", 0)
+        settingInfo.map = args
+        const key = "" + AppController.routeText(settingInfo.map, "key")
+        const text = "" + AppController.routeText(settingInfo.map, "value")
+        const x = 0 + AppController.routeInt(settingInfo.map, "x", 0)
+        const y = 0 + AppController.routeInt(settingInfo.map, "y", 0)
+        const top = 0 + AppController.routeInt(settingInfo.map, "top", 0)
+        const bottom = 0 + AppController.routeInt(settingInfo.map, "bottom", 0)
+        const index = 0 + AppController.routeInt(settingInfo.map, "index", 0)
         if (action === "slot") {
-            root.navSlot = 0 + AppController.routeInt(placeInfo.map, "index", 0)
+            root.navSlot = index
             root.popupNavSlotMenu(group, x, y)
-        } else {
+        } else if (action === "reveal") {
             root.revealGroupRow(group, top, bottom)
+        } else if (action === "click") {
+            root.clickSettingAt(key, group, x, y)
+        } else if (action === "choose") {
+            root.chooseSettingAt(key, text, group, x, y)
         }
     }
+    /// A choice at the pointer: the sounds' modes to their section (a menu of sounds may open
+    /// there), the rest as chooseSetting / setChosen.
+    function chooseSettingAt(key: string, value: string, group: Item, x: int, y: int): void {
+        if (key === "reminderSound" || key === "alarmSound")
+            root.reminderSoundRequested(key, value, group, x, y)
+        else if (!root.chooseSetting(key, value))
+            root.setChosen(key)
+    }
+    /// A button at the pointer: the Reminders group's (a permission asked for, the system's
+    /// notification settings, a test notification, the sounds' ringtone and sample), the rest as
+    /// clickSetting.
+    function clickSettingAt(key: string, group: Item, x: int, y: int): void {
+        if (Js.startsWith(key, "allow:"))
+            AppController.requestPermission(Js.substringFrom(key, 6))
+        else if (Js.startsWith(key, "systemSettings:"))
+            ReminderSounds.openSystemSettings(Js.substringFrom(key, 15))
+        else if (key === "testNotification")
+            AppController.sendTestNotification()
+        else if (Js.startsWith(key, "chooseRingtone:") || Js.startsWith(key, "playSample:"))
+            root.reminderSoundRequested(key, "", group, x, y)
+        else
+            root.clickSetting(key)
+    }
+    /// The sounds' rows of the Reminders group drawn by Atrament: their section does it (its
+    /// ReminderSoundSettings: modes, the menu of sounds, the sample).
+    signal reminderSoundRequested(string key, string value, Item group, int x, int y)
     function popupNavSlotMenu(group: Item, x: int, y: int): void {
         navSlotMenu.popup(group, x, y)
     }
@@ -4404,30 +4462,16 @@ Item {
                 onVisibleChanged: if (visible) last = Workspace.reminders.backgroundCheckStatus()
                 Component.onCompleted: if (visible) last = Workspace.reminders.backgroundCheckStatus()
                 title: qsTr("Check notes in the background")
-                description: {
-                    const what = qsTr("While Brulion is closed, Android checks the notebook now and then, so reminders added on your other devices ring too.")
-                    const when = AppController.routeText(last, "when")
-                    if (minutes <= 0 || when === "")
-                        return what
-                    const count = AppController.routeInt(last, "reminders", 0)
-                    let done = ""
-                    if (!AppController.routeFlag(last, "ok"))
-                        done = qsTr("Last check %1: the notebook could not be read.").arg(when)
-                    else if (AppController.routeText(last, "sync") === "failed")
-                        done = qsTr("Last check %1: %n reminder(s), the sync failed.", "", count).arg(when)
-                    else
-                        done = qsTr("Last check %1: %n reminder(s).", "", count).arg(when)
-                    return what + "\n" + done
-                }
+                readonly property string lastWhen: AppController.routeText(last, "when")
+                readonly property int lastCount: AppController.routeInt(last, "reminders", 0)
+                readonly property bool lastOk: AppController.routeFlag(last, "ok")
+                readonly property bool lastSyncFailed: AppController.routeText(last, "sync") === "failed"
+                description: root.backgroundCheckNote(backgroundCheckRow.minutes, backgroundCheckRow.lastWhen, backgroundCheckRow.lastCount,
+                                                      backgroundCheckRow.lastOk, backgroundCheckRow.lastSyncFailed)
                 BSegmented {
                     objectName: "backgroundCheckInterval"
                     accessibleName: qsTr("Check notes in the background")
-                    model: [
-                        { value: 0, text: qsTr("Off") },
-                        { value: 15, text: qsTr("%1 min").arg(15) },
-                        { value: 30, text: qsTr("%1 min").arg(30) },
-                        { value: 60, text: qsTr("1 h") }
-                    ]
+                    model: root.backgroundCheckOptions
                     currentValue: backgroundCheckRow.minutes
                     enabled: AppSettings.remindersEnabled
                     onActivated: (value) => {
@@ -4443,6 +4487,179 @@ Item {
                     text: qsTr("Send a test notification")
                     iconName: "bell-ring"
                     onClicked: AppController.sendTestNotification()
+                }
+            }
+        }
+    }
+
+    // Drawn by Atrament (settingsAtrament): the Reminders group's rows, its sounds' logic from two
+    // ReminderSoundSettings not shown (their modes, summaries, the menu of sounds, the sample).
+    Component {
+        id: remindersAtramentSection
+        ColumnLayout {
+            id: remindersHost
+            spacing: 0
+            ReminderSoundSetting {
+                id: reminderSoundLogic
+                visible: false
+                kind: "reminder"
+                title: qsTr("Reminder sound")
+            }
+            ReminderSoundSetting {
+                id: alarmSoundLogic
+                visible: false
+                kind: "alarm"
+                title: qsTr("Alarm sound")
+            }
+            Connections {
+                target: root
+                function onReminderSoundRequested(key: string, value: string, group: Item, x: int, y: int): void {
+                    remindersHost.soundAction(key, value, group, x, y)
+                }
+            }
+            /// A sound's mode, its ringtone or its sample asked for.
+            function soundAction(key: string, value: string, group: Item, x: int, y: int): void {
+                if (key === "reminderSound")
+                    reminderSoundLogic.selectModeAt(value, group, x, y)
+                else if (key === "alarmSound")
+                    alarmSoundLogic.selectModeAt(value, group, x, y)
+                else if (key === "chooseRingtone:reminder")
+                    reminderSoundLogic.chooseSoundAt(group, x, y)
+                else if (key === "chooseRingtone:alarm")
+                    alarmSoundLogic.chooseSoundAt(group, x, y)
+                else if (key === "playSample:reminder")
+                    ReminderSounds.preview("reminder")
+                else if (key === "playSample:alarm")
+                    ReminderSounds.preview("alarm")
+            }
+            // The extras of the rows (lists made by bindings: a list made by a call and passed to
+            // another call later does not compile).
+            readonly property list<var> allowNotifications: [{ key: "allow:notifications", text: qsTr("Allow") }]
+            readonly property list<var> allowExactAlarms: [{ key: "allow:exactAlarms", text: qsTr("Allow") }]
+            readonly property list<var> allowFullScreen: [{ key: "allow:fullScreenAlarms", text: qsTr("Allow") }]
+            readonly property list<var> reminderSoundButtons: [
+                { key: "chooseRingtone:reminder", icon: "music", text: qsTr("Choose ringtone…") },
+                { key: "playSample:reminder", icon: "play", label: qsTr("Play sample") }
+            ]
+            readonly property list<var> reminderSampleOnly: [{ key: "playSample:reminder", icon: "play", label: qsTr("Play sample") }]
+            readonly property list<var> alarmSoundButtons: [
+                { key: "chooseRingtone:alarm", icon: "music", text: qsTr("Choose ringtone…") },
+                { key: "playSample:alarm", icon: "play", label: qsTr("Play sample") }
+            ]
+            readonly property list<var> alarmSampleOnly: [{ key: "playSample:alarm", icon: "play", label: qsTr("Play sample") }]
+            readonly property list<var> alarmsSystemButton: [{ key: "systemSettings:alarm", text: qsTr("Alarms") }]
+            /// The background check's last run (read when the group is made).
+            property string lastCheckWhen
+            property int lastCheckCount: 0
+            property bool lastCheckOk: false
+            property bool lastCheckSyncFailed: false
+            MapHolder { id: lastCheck }
+            Component.onCompleted: {
+                if (!AppController.isAndroid)
+                    return
+                lastCheck.map = Workspace.reminders.backgroundCheckStatus()
+                remindersHost.lastCheckWhen = AppController.routeText(lastCheck.map, "when")
+                remindersHost.lastCheckCount = AppController.routeInt(lastCheck.map, "reminders", 0)
+                remindersHost.lastCheckOk = AppController.routeFlag(lastCheck.map, "ok")
+                remindersHost.lastCheckSyncFailed = AppController.routeText(lastCheck.map, "sync") === "failed"
+            }
+            function remindersRows(): list<var> {
+                // (Plain values first; each row's object made at its call.)
+                const checkNote = root.backgroundCheckNote(root.backgroundCheckMinutes, remindersHost.lastCheckWhen, remindersHost.lastCheckCount,
+                                                           remindersHost.lastCheckOk, remindersHost.lastCheckSyncFailed)
+                const notifications = AppController.routeFlag(AppController.permissions, "notifications")
+                const exact = AppController.routeFlag(AppController.permissions, "exactAlarms")
+                const fullScreen = AppController.routeFlag(AppController.permissions, "fullScreenAlarms")
+                const reminderMode = "" + reminderSoundLogic.mode
+                const reminderSummary = "" + reminderSoundLogic.summary
+                const reminderCustom = reminderSoundLogic.offersCustom === true
+                const alarmMode = "" + alarmSoundLogic.mode
+                const alarmSummary = "" + alarmSoundLogic.summary
+                const alarmCustom = alarmSoundLogic.offersCustom === true
+                let rows = root.noSettingRows
+                rows = Js.appended(rows, { key: "remindersEnabled", kind: "switch", title: qsTr("Reminders and alarms"),
+                                           description: qsTr("Notify me about ⏰ reminders and ring ⏰! alarms."), icon: "bell",
+                                           on: AppSettings.remindersEnabled })
+                if (AppController.isAndroid || (AppController.isWasm && AppController.permissions.notificationsSupported))
+                    rows = Js.appended(rows, { key: "permission:notifications", kind: "badge", title: qsTr("Notifications"),
+                                               description: qsTr("Needed to show reminders."),
+                                               text: notifications ? qsTr("Allowed") : qsTr("Not allowed"),
+                                               tone: notifications ? "success" : "warning",
+                                               extras: notifications ? root.noSettingRows : remindersHost.allowNotifications })
+                if (AppController.permissions.exactAlarmsNeeded === true)
+                    rows = Js.appended(rows, { key: "permission:exactAlarms", kind: "badge", title: qsTr("Exact alarms"),
+                                               description: qsTr("Without it Android may deliver reminders a few minutes late."),
+                                               text: exact ? qsTr("Allowed") : qsTr("Not allowed"), tone: exact ? "success" : "warning",
+                                               extras: exact ? root.noSettingRows : remindersHost.allowExactAlarms })
+                if (AppController.permissions.fullScreenNeeded === true)
+                    rows = Js.appended(rows, { key: "permission:fullScreenAlarms", kind: "badge", title: qsTr("Alarms over the lock screen"),
+                                               description: qsTr("Lets an alarm show its full screen like a clock app."),
+                                               text: fullScreen ? qsTr("Allowed") : qsTr("Not allowed"), tone: fullScreen ? "success" : "warning",
+                                               extras: fullScreen ? root.noSettingRows : remindersHost.allowFullScreen })
+                rows = Js.appended(rows, { key: "reminderSound", kind: "choice", title: qsTr("Reminder sound"), description: reminderSummary,
+                                           options: reminderSoundLogic.modeRows, value: reminderMode,
+                                           extras: reminderCustom ? remindersHost.reminderSoundButtons : remindersHost.reminderSampleOnly })
+                rows = Js.appended(rows, { key: "alarmSound", kind: "choice", title: qsTr("Alarm sound"), description: alarmSummary,
+                                           options: alarmSoundLogic.modeRows, value: alarmMode,
+                                           extras: alarmCustom ? remindersHost.alarmSoundButtons : remindersHost.alarmSampleOnly })
+                if (ReminderSounds.systemSettings)
+                    rows = Js.appended(rows, { key: "systemSettings:reminder", kind: "button", title: qsTr("System notification settings"),
+                                               description: qsTr("Sound, vibration and Do Not Disturb of Brulion's notifications in Android — when a sound does not play as chosen here."),
+                                               text: qsTr("Reminders"), extras: remindersHost.alarmsSystemButton })
+                rows = Js.appended(rows, { key: "snoozeMinutes", kind: "choice", title: qsTr("Snooze"),
+                                           description: qsTr("How long “Snooze” postpones a reminder."),
+                                           options: root.snoozeOptions, value: AppSettings.snoozeMinutes })
+                rows = Js.appended(rows, { key: "alarmRingMinutes", kind: "choice", title: qsTr("Alarms ring for"),
+                                           description: qsTr("An alarm stops by itself after this time."),
+                                           options: root.alarmRingOptions, value: AppSettings.alarmRingMinutes })
+                rows = Js.appended(rows, { key: "notifyMissed", kind: "switch", title: qsTr("Show missed reminders"),
+                                           description: qsTr("Reminders that were due while the device was off appear when Brulion starts."),
+                                           on: AppSettings.notifyMissed })
+                // Android: the periodic background check of the notes (docs/ANDROID.md "Checking
+                // notes in the background"), faded while reminders are off.
+                if (AppController.isAndroid)
+                    rows = Js.appended(rows, { key: "backgroundCheckMinutes", kind: "choice", title: qsTr("Check notes in the background"),
+                                               description: checkNote, options: root.backgroundCheckOptions,
+                                               value: root.backgroundCheckMinutes, disabled: !AppSettings.remindersEnabled })
+                rows = Js.appended(rows, { key: "testNotification", kind: "button", title: qsTr("Test"),
+                                           description: qsTr("Check that notifications get through."),
+                                           text: qsTr("Send a test notification"), icon: "bell-ring" })
+                return rows
+            }
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: remindersAtramentLoader.implicitHeight
+                Loader {
+                    id: remindersAtramentLoader
+                    width: parent.width
+                    source: "../shell/SettingsAtramentGroup.qml"
+                    onLoaded: {
+                        QmlCall.set(remindersAtramentLoader.item, "settingsView", root)
+                        root.atramentGroup = remindersAtramentLoader.item as Item
+                    }
+                    Component.onDestruction: root.atramentGroup = null
+                }
+                Binding { target: remindersAtramentLoader.item; property: "heading"; value: qsTr("Reminders") }
+                Binding {
+                    target: remindersAtramentLoader.item
+                    property: "note"
+                    value: AppController.isWasm
+                           ? qsTr("In the browser, reminders appear only while Brulion is open in a tab or as an installed app.")
+                           : AppController.isAndroid
+                             ? qsTr("Reminders and alarms are scheduled in Android and ring even when Brulion is closed.")
+                             : qsTr("Reminders appear as system notifications while Brulion runs (also in the tray).")
+                }
+                Binding { target: remindersAtramentLoader.item; property: "rows"; value: remindersHost.remindersRows() }
+                // Dev: its self-test (ctest tst_views_qml_atrament_reminder_settings), in developer builds only.
+                Loader {
+                    id: remindersSelfTest
+                    active: DevTools.editorScript === "reminder-settings-atrament-selftest" && root.atramentGroup !== null
+                    onActiveChanged: {
+                        if (!remindersSelfTest.active)
+                            return
+                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
+                        remindersSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsRemindersAtramentSelfTest.qml"), root.selfTestValues)
+                    }
                 }
             }
         }

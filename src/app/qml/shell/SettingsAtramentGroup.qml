@@ -9,9 +9,9 @@ import Brulion
 // heading, a note and the card of `rows` ({key, kind, title, description} and the kind's own:
 // "switch" {on}, "choice" {options: [{value, text}], value}, "button" {text, icon, ghost}; another
 // kind titles the rows after it). As tall as its rows (the view tells its height). What a control
-// asks (viewAction: toggle, choose, click, move — settingsview.h) goes to SettingsView's
-// atramentSettingsAction(), which sets the setting, a place in it (reveal, slot) to its
-// groupAction() with this group; the new rows come back through `rows`.
+// asks (viewAction — settingsview.h) goes to SettingsView: what may open something at a place in
+// this group (choose, click, slot, reveal) to its groupAction() with the group, the rest (toggle,
+// edit, move) to atramentSettingsAction(); the new rows come back through `rows`.
 AtramentView {
     id: group
 
@@ -60,7 +60,7 @@ AtramentView {
     Accessible.name: group.heading
     // (A place in this group — a row to show, a slot's menu — goes with the group itself.)
     onViewAction: (action, args) => {
-        if (action === "reveal" || action === "slot")
+        if (action === "reveal" || action === "slot" || action === "click" || action === "choose")
             QmlCall.call3(group.settingsView, "groupAction", action, args, group)
         else
             QmlCall.call2(group.settingsView, "atramentSettingsAction", action, args)

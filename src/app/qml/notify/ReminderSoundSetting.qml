@@ -114,10 +114,22 @@ GridLayout {
             ReminderSounds.setMode(kind, m)
     }
     function chooseSound(): void {
+        setting.chooseSoundAt(pickButton, 0, pickButton.height)
+    }
+    /// The ringtone chosen: the system's picker, or the menu of sounds at `x`, `y` in `item` (the
+    /// row drawn by Atrament asks with its own place: SettingsView's Reminders group).
+    function chooseSoundAt(item: Item, x: real, y: real): void {
         if (ReminderSounds.systemPicker)
             ReminderSounds.pick(kind)
         else
-            soundMenu.popup(pickButton, 0, pickButton.height)
+            soundMenu.popup(item, x, y)
+    }
+    /// The mode `m` picked where the menu of sounds, if it opens, opens at `x`, `y` in `item`.
+    function selectModeAt(m: string, item: Item, x: real, y: real): void {
+        if (m === "custom" && !hasCustom)
+            setting.chooseSoundAt(item, x, y)
+        else
+            ReminderSounds.setMode(kind, m)
     }
 
     objectName: kind + "SoundSetting"
