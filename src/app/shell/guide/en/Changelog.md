@@ -7,6 +7,28 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.34.0 — November 29, 2026
+
+**New**
+- **Ready at once** — every view built ahead and kept; **Settings → Application → Save memory** for the frugal rules of before.
+- **Threads without a project with another computer's agent** — a **No project** thread on the phone runs with a paired computer's agent, in a folder of its own there.
+- **Select text in the AI chat** — drag and **Ctrl+C**; on a phone **Select text** in the message's menu.
+- **Woken when the AI asks** — *Settings → Extensions → AI → Ring like an alarm when the AI asks*.
+- **Vim, further** — visual block (**Ctrl+V**), Vim's own patterns in / ? :s :g, the jump list (**Ctrl+O** / **Ctrl+I**).
+- **Database views edited in Atrament** — cells edited, cards and pills dragged where Atrament draws them; Code mode's file viewer drawn by Atrament.
+- **Changes panel** — hunks of untracked, added and deleted files staged, reverted or sent to the trash.
+
+**Changes**
+- **Code mode on a phone** — the message field above the navigation bar, a new thread's options in one row.
+- **Two computers, one project** — a thread page names its computer; neither project hides the other.
+- **Back where you were** — a view let go comes back scrolled where it was.
+- **Less memory where it counts** — translations read in place, one image plugin a format, program pages given back on Windows and Android, a leaner AppImage.
+
+**Fixes**
+- Inline code in a table of an AI answer is boxed on its own text (no empty boxes above it).
+- A menu item's name stays whole beside a long description.
+- The calendar's day panel no longer loops on narrow rows; Code mode on Windows follows `t3.json` without a watcher.
+
 ## 0.33.0 — November 28, 2026
 
 **New**

@@ -7,6 +7,28 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.34.0 — 29 listopada 2026
+
+**Nowe**
+- **Od razu gotowe** — każdy widok budowany zawczasu i trzymany; **Ustawienia → Aplikacja → Oszczędzaj pamięć** przywraca dawne oszczędne zasady.
+- **Wątki bez projektu z agentem innego komputera** — wątek w **Bez projektu** na telefonie działa z agentem sparowanego komputera, we własnym folderze tam.
+- **Zaznaczanie tekstu w czacie z AI** — przeciągnięcie i **Ctrl+C**; na telefonie **Zaznacz tekst** w menu wiadomości.
+- **Pobudka, gdy AI pyta** — *Ustawienia → Rozszerzenia → AI → Dzwoń jak budzik, gdy AI o coś pyta*.
+- **Vim, dalej** — blok wizualny (**Ctrl+V**), wzorce Vima w / ? :s :g, lista skoków (**Ctrl+O** / **Ctrl+I**).
+- **Widoki bazodanowe edytowane w Atramencie** — komórki edytowane, karty i pigułki przeciągane tam, gdzie rysuje je Atrament; przeglądarka plików trybu Kod rysowana Atramentem.
+- **Panel Zmiany** — fragmenty nieśledzonych, dodanych i usuniętych plików dodawane do indeksu, cofane albo wyrzucane do kosza.
+
+**Zmiany**
+- **Tryb Kod na telefonie** — pole wiadomości nad paskiem nawigacji, opcje nowego wątku w jednym rzędzie.
+- **Dwa komputery, jeden projekt** — strona wątku podaje swój komputer; żaden projekt nie chowa drugiego.
+- **Tam, gdzie byłeś** — zwolniony widok wraca przewinięty tam, gdzie był.
+- **Mniej pamięci tam, gdzie się liczy** — tłumaczenia czytane w miejscu, jedna wtyczka obrazów na format, strony programu oddawane na Windows i Androidzie, lżejszy AppImage.
+
+**Poprawki**
+- Kod w tabeli odpowiedzi AI ma ramkę na swoim tekście (bez pustych prostokątów nad nim).
+- Nazwa pozycji menu zostaje cała obok długiego opisu.
+- Panel dnia w kalendarzu nie zapętla się przy wąskich wierszach; tryb Kod na Windows śledzi `t3.json` bez obserwatora.
+
 ## 0.33.0 — 28 listopada 2026
 
 **Nowe**
