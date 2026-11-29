@@ -1,0 +1,87 @@
+{
+ "name": "page-scroll",
+ "label": "qml",
+ "scenario": "page-scroll",
+ "start": "warm",
+ "platform": "wayland",
+ "size": "1280x800",
+ "route": "{\"view\":\"page\",\"path\":\"Strona.md\"}",
+ "env": [
+  "BENCH_PAGE=Strona.md"
+ ],
+ "bin": "/home/dinosaur/.t3/worktrees/brulion/t3-gpui-evaluation-adbf6e4bcac83335/build-bench/src/app/brulion",
+ "runs": [
+  {
+   "run": "warmup",
+   "file": "page-scroll-qml-warmup.jsonl",
+   "exit": 0,
+   "wall_ms": 13581.220541,
+   "warmup": true
+  },
+  {
+   "run": "00",
+   "file": "page-scroll-qml-00.jsonl",
+   "exit": 0,
+   "wall_ms": 13531.096147,
+   "warmup": false
+  },
+  {
+   "run": "warmup1",
+   "file": "page-scroll-qml-warmup1.jsonl",
+   "exit": 0,
+   "wall_ms": 13886.457394,
+   "warmup": true
+  },
+  {
+   "run": "01",
+   "file": "page-scroll-qml-01.jsonl",
+   "exit": 0,
+   "wall_ms": 14484.54654,
+   "warmup": false
+  },
+  {
+   "run": "warmup2",
+   "file": "page-scroll-qml-warmup2.jsonl",
+   "exit": 0,
+   "wall_ms": 17791.044934,
+   "warmup": true
+  },
+  {
+   "run": "02",
+   "file": "page-scroll-qml-02.jsonl",
+   "exit": 0,
+   "wall_ms": 13881.14749,
+   "warmup": false
+  },
+  {
+   "run": "warmup3",
+   "file": "page-scroll-qml-warmup3.jsonl",
+   "exit": 0,
+   "wall_ms": 13935.064058,
+   "warmup": true
+  },
+  {
+   "run": "03",
+   "file": "page-scroll-qml-03.jsonl",
+   "exit": 0,
+   "wall_ms": 13582.72015,
+   "warmup": false
+  },
+  {
+   "run": "warmup4",
+   "file": "page-scroll-qml-warmup4.jsonl",
+   "exit": 0,
+   "wall_ms": 13984.302349,
+   "warmup": true
+  },
+  {
+   "run": "04",
+   "file": "page-scroll-qml-04.jsonl",
+   "exit": 0,
+   "wall_ms": 13833.518681,
+   "warmup": false
+  }
+ ],
+ "host": "nixos",
+ "machine": "x86_64"
+}

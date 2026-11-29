@@ -7,7 +7,9 @@
 //! Each action is taken in `Window::on_next_frame` — at the frame's signal, before its draw —
 //! and the frame's times come from GPUI's own profiler (`FrameTimingCollector`).
 
-use std::{cell::Cell, fmt::Write as _, rc::Rc, time::Instant};
+use std::{cell::Cell, fmt::Write as _, rc::Rc};
+
+use web_time::Instant;
 
 use gpui::{
     AnyElement, App, Context, Entity, FrameEvent, FrameTimingCollector, IntoElement, Keystroke, ListOffset, ListState, Render,
@@ -72,6 +74,8 @@ struct Driver {
     prepaint: Vec<f64>,
     paint: Vec<f64>,
     typed: usize,
+    insns: ThreadInstructions,
+    insns_start: f64,
     first_frame_seen: bool,
     key_injected: Rc<Cell<Option<Instant>>>,
 }
@@ -100,6 +104,8 @@ impl Driver {
             prepaint: vec![],
             paint: vec![],
             typed: 0,
+            insns: ThreadInstructions::new(),
+            insns_start: 0.,
             first_frame_seen: false,
             key_injected: Rc::default(),
         }
@@ -205,6 +211,7 @@ impl Driver {
             v.clear();
         }
         self.cpu_start = cpu_ms();
+        self.insns_start = self.insns.now();
         self.step(cx);
     }
 
@@ -231,13 +238,14 @@ impl Driver {
         let cpu = cpu_ms() - self.cpu_start;
         let _ = writeln!(
             self.out,
-            r#"{{"event":"pass","name":"pass{n}","steps":{},"input_to_present_ms":{},"work_ms":{},"scene_ms":{},"present_ms":{},"cpu_ms_per_step":{:.3},"request_layout_ms":{},"prepaint_ms":{},"paint_ms":{}}}"#,
+            r#"{{"event":"pass","name":"pass{n}","steps":{},"input_to_present_ms":{},"work_ms":{},"scene_ms":{},"present_ms":{},"cpu_ms_per_step":{:.3},"ui_thread_minsns_per_step":{:.4},"request_layout_ms":{},"prepaint_ms":{},"paint_ms":{}}}"#,
             self.steps,
             stats(&self.latency),
             stats(&self.latency),
             stats(&self.scene),
             stats(&self.present),
             if self.steps > 0 { cpu / self.steps as f64 } else { 0. },
+            if self.steps > 0 { (self.insns.now() - self.insns_start) / 1e6 / self.steps as f64 } else { 0. },
             stats(&self.layout),
             stats(&self.prepaint),
             stats(&self.paint),
@@ -286,8 +294,7 @@ impl Driver {
             stats(&self.latency)
         );
         let _ = writeln!(self.out, r#"{{"event":"done","framework":"gpui","platform":"{}","frames":{}}}"#, platform_name(), self.frames);
-        print!("{}", self.out);
-        std::fs::write(&self.out_path, &self.out).expect("the bench's output");
+        emit(&self.out, &self.out_path);
         cx.quit();
     }
 
@@ -362,12 +369,81 @@ fn stats(v: &[f64]) -> String {
     format!(r#"{{"n":{},"p50":{:.3},"p95":{:.3},"max":{:.3}}}"#, s.len(), q(0.5), q(0.95), s[s.len() - 1])
 }
 
+/// The run's JSON lines: stdout and the file (native), the console (the browser).
+fn emit(out: &str, path: &str) {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        print!("{out}");
+        std::fs::write(path, out).expect("the bench's output");
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = path;
+        for line in out.lines() {
+            web_sys::console::log_1(&format!("BENCH {line}").into());
+        }
+    }
+}
+
+/// The calling (UI) thread's user-space instructions (perf_event_open; perf_event_paranoid 2
+/// allows counting one's own threads): work independent of the CPU's clock.
+struct ThreadInstructions(i32);
+
+#[cfg(not(target_os = "linux"))]
+impl ThreadInstructions {
+    fn new() -> Self {
+        Self(-1)
+    }
+    fn now(&self) -> f64 {
+        0.
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ThreadInstructions {
+    fn new() -> Self {
+        // perf_event_attr, its first (VER0, 64-byte) layout: type, size, config, …, flags.
+        let mut attr = [0u8; 64];
+        attr[0..4].copy_from_slice(&0u32.to_ne_bytes()); // PERF_TYPE_HARDWARE
+        attr[4..8].copy_from_slice(&64u32.to_ne_bytes());
+        attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
+        attr[40..48].copy_from_slice(&((1u64 << 5) | (1u64 << 6)).to_ne_bytes()); // exclude_kernel, exclude_hv
+        let fd = unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) };
+        Self(fd as i32)
+    }
+
+    fn now(&self) -> f64 {
+        let mut v = 0u64;
+        let n = unsafe { libc::read(self.0, (&mut v as *mut u64).cast(), 8) };
+        if n == 8 { v as f64 } else { 0. }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cpu_ms() -> f64 {
+    0.
+}
+
+#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+fn memory_now() -> (u64, u64, u64, f64) {
+    (0, 0, 0, 0.)
+}
+
+#[cfg(target_family = "wasm")]
+fn memory_now() -> (u64, u64, u64, f64) {
+    // The wasm linear memory (what the page's module holds), as "rss"; the rest unknown.
+    let bytes = core::arch::wasm32::memory_size(0) as u64 * 65536;
+    (bytes / 1024, 0, 0, 0.)
+}
+
+#[cfg(target_os = "linux")]
 fn cpu_ms() -> f64 {
     let mut u: libc::rusage = unsafe { std::mem::zeroed() };
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
     (u.ru_utime.tv_sec + u.ru_stime.tv_sec) as f64 * 1e3 + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) as f64 / 1e3
 }
 
+#[cfg(target_os = "linux")]
 /// Rss, Pss, Private (kB) from /proc/self/smaps_rollup and glibc's heap in use (kB).
 fn memory_now() -> (u64, u64, u64, f64) {
     let text = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
@@ -383,5 +459,11 @@ fn memory_now() -> (u64, u64, u64, f64) {
 }
 
 fn platform_name() -> &'static str {
+    if cfg!(target_family = "wasm") {
+        return "web";
+    }
+    if cfg!(windows) {
+        return "windows";
+    }
     if std::env::var_os("WAYLAND_DISPLAY").is_some() { "wayland-wgpu" } else { "x11-wgpu" }
 }

@@ -43,7 +43,10 @@
 #include <QQuickWindow>
 #include <QTimer>
 
+#include <linux/perf_event.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -121,6 +124,35 @@ double cpuMsNow()
     return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e3 + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e3;
 }
 
+// The calling (GUI) thread's user-space instructions: work independent of the CPU's clock
+// (perf_event_paranoid 2 allows counting one's own threads).
+class ThreadInstructions {
+public:
+    ThreadInstructions()
+    {
+        perf_event_attr a {};
+        a.type = PERF_TYPE_HARDWARE;
+        a.size = sizeof a;
+        a.config = PERF_COUNT_HW_INSTRUCTIONS;
+        a.exclude_kernel = 1;
+        a.exclude_hv = 1;
+        m_fd = int(syscall(SYS_perf_event_open, &a, 0, -1, -1, 0));
+    }
+    ~ThreadInstructions()
+    {
+        if (m_fd >= 0)
+            close(m_fd);
+    }
+    double now() const
+    {
+        long long v = 0;
+        return m_fd >= 0 && read(m_fd, &v, sizeof v) == sizeof v ? double(v) : 0;
+    }
+
+private:
+    int m_fd = -1;
+};
+
 std::string stats(std::vector<double> v)
 {
     if (v.empty())
@@ -138,6 +170,7 @@ std::string stats(std::vector<double> v)
 struct FrameTimes {
     std::optional<Clock::time_point> frameStart;
     Clock::time_point presentStart, presentEnd;
+    double sceneInsns = 0, presentInsns = 0; // the GUI thread's (wayland)
 };
 
 // --- the views
@@ -255,7 +288,10 @@ private:
         m_work.clear();
         m_scene.clear();
         m_present.clear();
+        m_sceneInsns.clear();
+        m_presentInsns.clear();
         m_cpuAtStart = cpuMsNow();
+        m_insnsAtStart = m_insns.now();
         m_steps = 0;
         if (!step())
             endPass();
@@ -283,6 +319,8 @@ private:
             if (t->frameStart) {
                 m_work.push_back(ms(t->presentEnd - std::max(*t->frameStart, m_injected)));
                 m_scene.push_back(ms(t->presentStart - *t->frameStart));
+                m_sceneInsns.push_back(t->sceneInsns / 1e6);
+                m_presentInsns.push_back(t->presentInsns / 1e6);
             }
             m_present.push_back(ms(t->presentEnd - t->presentStart));
         }
@@ -292,8 +330,10 @@ private:
         const double cpu = cpuMsNow() - m_cpuAtStart;
         m_out << R"({"event":"pass","name":")" << m_pass << R"(","steps":)" << m_steps << R"(,"input_to_present_ms":)"
               << stats(m_latency) << R"(,"work_ms":)" << stats(m_work) << R"(,"scene_ms":)" << stats(m_scene)
-              << R"(,"present_ms":)" << stats(m_present) << R"(,"cpu_ms_per_step":)"
-              << (m_steps ? cpu / m_steps : 0) << "}\n";
+              << R"(,"present_ms":)" << stats(m_present) << R"(,"scene_minsns":)" << stats(m_sceneInsns)
+              << R"(,"present_minsns":)" << stats(m_presentInsns) << R"(,"cpu_ms_per_step":)"
+              << (m_steps ? cpu / m_steps : 0) << R"(,"ui_thread_minsns_per_step":)"
+              << (m_steps ? (m_insns.now() - m_insnsAtStart) / 1e6 / m_steps : 0) << "}\n";
         memory(m_pass.c_str());
         if (m_pass == "pass1") {
             m_root.read(m_app).page->update(m_app, [](PageView &v, at::Context<PageView> &cx) {
@@ -365,8 +405,10 @@ private:
     Clock::time_point m_openedAt, m_injected;
     std::string m_pass;
     std::function<void()> m_afterSettle;
-    std::vector<double> m_latency, m_work, m_scene, m_present;
+    std::vector<double> m_latency, m_work, m_scene, m_present, m_sceneInsns, m_presentInsns;
     double m_cpuAtStart = 0;
+    ThreadInstructions m_insns;
+    double m_insnsAtStart = 0;
     int m_steps = 0;
     std::size_t m_typed = 0;
 };
@@ -386,7 +428,10 @@ public:
     void present(const at::Scene &scene, at::Atlas &atlas) override
     {
         m_times.presentStart = Clock::now();
+        const double i1 = m_insns.now();
+        m_times.sceneInsns = i1 - m_frameInsns;
         m_inner->present(scene, atlas);
+        m_times.presentInsns = m_insns.now() - i1;
         m_times.presentEnd = Clock::now();
         m_presented = true;
     }
@@ -407,6 +452,7 @@ public:
             }
             m_presented = false;
             m_times.frameStart = Clock::now();
+            m_frameInsns = m_insns.now();
             frame();
             if (m_presented) {
                 m_pending = true;
@@ -421,6 +467,8 @@ private:
     FrameTimes m_times;
     bool m_presented = false;
     bool m_pending = false;
+    ThreadInstructions m_insns;
+    double m_frameInsns = 0;
 };
 
 int runWayland(const char *jsonPath)
@@ -467,19 +515,20 @@ int runQt(int argc, char **argv, const char *jsonPath)
         return std::string(item->usesGpuRenderer() ? "qt-gpu-api" : "qt-cpu-api")
                + std::to_string(int(quick.rendererInterface()->graphicsApi()));
     });
-    // The render thread's part of a frame: its render pass to the swap (read on the GUI thread
-    // after the swap: the next frame's rendering waits for the GUI thread's sync).
-    std::atomic<Clock::rep> renderStart { 0 }, swapped { 0 };
+    // The render thread's part of a frame: its render pass to the swap, measured there (the
+    // next frame's beforeRendering may come before the GUI thread reads it).
+    std::atomic<Clock::rep> renderStart { 0 }, renderTook { 0 };
     QObject::connect(&quick, &QQuickWindow::beforeRendering, &quick,
                      [&] { renderStart = Clock::now().time_since_epoch().count(); }, Qt::DirectConnection);
     QObject::connect(&quick, &QQuickWindow::frameSwapped, &quick,
-                     [&] { swapped = Clock::now().time_since_epoch().count(); }, Qt::DirectConnection);
+                     [&] { renderTook = Clock::now().time_since_epoch().count() - renderStart.load(); },
+                     Qt::DirectConnection);
     QObject::connect(&quick, &QQuickWindow::frameSwapped, item, [&] {
         if (done)
             return;
-        FrameTimes t;
-        t.presentStart = Clock::time_point(Clock::duration(renderStart.load()));
-        t.presentEnd = Clock::time_point(Clock::duration(swapped.load()));
+        FrameTimes t; // (the swap's time is this slot's: queued right after it)
+        t.presentEnd = Clock::now();
+        t.presentStart = t.presentEnd - Clock::duration(renderTook.load());
         d.presented(t);
         if (done)
             QTimer::singleShot(0, &qapp, [&] { qapp.quit(); });

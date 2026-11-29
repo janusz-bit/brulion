@@ -1,0 +1,11 @@
+{"event":"start","main_to_first_frame_ms":93.8883}
+{"event":"memory","at":"empty","rss_kb":129548,"pss_kb":59710,"private_kb":34508,"heap_kb":14110.3}
+{"event":"open","page_to_first_frame_ms":17.2763}
+{"event":"memory","at":"opened","rss_kb":131864,"pss_kb":62026,"private_kb":36824,"heap_kb":17045.4}
+{"event":"pass","name":"pass1","steps":258,"input_to_present_ms":{"n":258,"p50":16.062,"p95":16.278,"max":16.538},"work_ms":null,"scene_ms":null,"present_ms":{"n":258,"p50":15.329,"p95":15.515,"max":15.714},"scene_minsns":null,"present_minsns":null,"cpu_ms_per_step":1.1448,"ui_thread_minsns_per_step":5.7346}
+{"event":"memory","at":"pass1","rss_kb":137360,"pss_kb":67522,"private_kb":42320,"heap_kb":22462.1}
+{"event":"pass","name":"pass2","steps":258,"input_to_present_ms":{"n":258,"p50":16.124,"p95":16.303,"max":16.544},"work_ms":null,"scene_ms":null,"present_ms":{"n":258,"p50":15.512,"p95":15.684,"max":15.809},"scene_minsns":null,"present_minsns":null,"cpu_ms_per_step":1.02418,"ui_thread_minsns_per_step":4.9494}
+{"event":"memory","at":"pass2","rss_kb":137596,"pss_kb":67758,"private_kb":42556,"heap_kb":22468.2}
+{"event":"typing","row":500,"keys":39,"input_to_present_ms":{"n":39,"p50":16.074,"p95":16.316,"max":16.346},"typed_ok":true}
+{"event":"done","framework":"atrament","platform":"qt-gpu-api3","frames":615}
+{"event": "load", "loadavg": [0.50341796875, 1.681640625, 2.0205078125]}

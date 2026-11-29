@@ -15,8 +15,15 @@ license = "GPL-3.0-or-later"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", features = ["profiler"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a36d4850f3c087bfef8a3552e2e15d72d97efdf4", default-features = false, features = ["wayland", "x11"] }
 unicode-segmentation = "1"
-libc = "0.2"
+web-time = "1"
 brulion-core-ffi = { path = "core-ffi", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["console", "Window", "Location"] }
 
 [features]
 # Blocks parsed by Brulion's C++ core (markdown::parseNote through cxx) instead of page.rs.

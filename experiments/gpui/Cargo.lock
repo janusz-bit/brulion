@@ -617,6 +617,9 @@ dependencies = [
  "gpui_platform",
  "libc",
  "unicode-segmentation",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]

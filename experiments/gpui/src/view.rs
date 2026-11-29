@@ -5,7 +5,7 @@
 use std::{borrow::Cow, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, FontStyle, FontWeight, IntoElement, ListAlignment, ListState, Render,
+    AnyElement, App, Context, Entity, Focusable, FontStyle, FontWeight, IntoElement, ListAlignment, ListState, Render, Role,
     SharedString, StrikethroughStyle, StyledText, TextRun, Window, div, font, list, prelude::*, px, rgb,
 };
 
@@ -33,8 +33,10 @@ const TAG_BG: u32 = 0xf0f5fb;
 const HIGHLIGHT_BG: u32 = 0xfae2b5;
 const CODE_BG: u32 = 0xf3eee2;
 
-/// Brulion's bundled fonts, the ones Atrament lays the page out in.
-pub fn load_fonts(cx: &App) {
+/// Brulion's bundled fonts, the ones Atrament lays the page out in (`sample`: also the weights
+/// and Literata of the typography sample). In the browser they are compiled in.
+#[cfg(not(target_family = "wasm"))]
+pub fn load_fonts(cx: &App, sample: bool) {
     let dir = std::env::var("BRULION_FONTS")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts").to_string());
     let files = [
@@ -44,14 +46,36 @@ pub fn load_fonts(cx: &App) {
         "ui/BrulionJetBrainsMono-Regular.ttf",
         "BrulionEmoji.ttf",
     ];
+    let extra = ["ui/BrulionInter-Medium.ttf", "ui/BrulionInter-SemiBold.ttf", "ui/BrulionLiterata-Regular.ttf"];
     let fonts: Vec<Cow<'static, [u8]>> = files
         .iter()
+        .chain(if sample { &extra[..] } else { &[] })
         .map(|f| Cow::Owned(std::fs::read(format!("{dir}/{f}")).unwrap_or_else(|e| panic!("{dir}/{f}: {e}"))))
         .collect();
     cx.text_system().add_fonts(fonts).expect("Brulion's fonts");
 }
 
+#[cfg(target_family = "wasm")]
+pub fn load_fonts(cx: &App, _sample: bool) {
+    macro_rules! font {
+        ($f:literal) => {
+            Cow::Borrowed(&include_bytes!(concat!("../../../assets/fonts/", $f))[..])
+        };
+    }
+    let fonts = vec![
+        font!("ui/BrulionInter-Regular.ttf"),
+        font!("ui/BrulionInter-Bold.ttf"),
+        font!("ui/BrulionInter-Italic.ttf"),
+        font!("ui/BrulionJetBrainsMono-Regular.ttf"),
+        font!("BrulionEmoji.ttf"),
+    ];
+    cx.text_system().add_fonts(fonts).expect("Brulion's fonts");
+}
+
 pub struct PageView {
+    /// BRULION_A11Y=1: each row an AccessKit node (an id, ListItem, its text as the label) —
+    /// GPUI exposes only elements given an id and a role.
+    a11y: bool,
     blocks: Rc<Vec<Block>>,
     pub list: ListState,
     editing: Option<(usize, Entity<TextInput>)>,
@@ -60,7 +84,8 @@ pub struct PageView {
 impl PageView {
     pub fn new(blocks: Vec<Block>, _cx: &mut Context<Self>) -> Self {
         let list = ListState::new(blocks.len(), ListAlignment::Top, px(200.));
-        Self { blocks: Rc::new(blocks), list, editing: None }
+        let a11y = std::env::var_os("BRULION_A11Y").is_some();
+        Self { a11y, blocks: Rc::new(blocks), list, editing: None }
     }
 
     pub fn start_editing(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -89,7 +114,7 @@ impl PageView {
                 .with_runs(runs(block, weight))
                 .into_any_element(),
         };
-        div()
+        let row = div()
             .w_full()
             .pl(px(left))
             .pr(px(1280. - CONTENT_X - CONTENT_WIDTH))
@@ -98,8 +123,12 @@ impl PageView {
             .text_size(px(size))
             .line_height(px(line))
             .child(marker(block, left))
-            .child(content)
-            .into_any_element()
+            .child(content);
+        if self.a11y {
+            let role = if matches!(block.kind, Kind::Heading(_)) { Role::Heading } else { Role::ListItem };
+            return row.id(("block", ix)).role(role).aria_label(block.text.clone()).into_any_element();
+        }
+        row.into_any_element()
     }
 }
 
