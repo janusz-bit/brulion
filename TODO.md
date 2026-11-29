@@ -445,9 +445,16 @@ done in the repository simply disappears from the list.
   developer account, the closed test (12 testers, 14 days), the declarations (the foreground
   service's video), the first upload — and registering the GitHub/F-Droid app for Android's
   developer verification.
-* **More interface languages** — translations beyond Polish and English, and with them natural
-  language dates, the calculator and the introduction (Obsidian: many languages, also at the
-  start).
+* **More interface languages** — beyond English, Polish and German, each the same way
+  (i18n/README.md "A new language": the list in `src/core/dates/languages.h`, the catalogue, dates
+  and calculator words, the documentation and sample notebooks).
+* **German: what is still English** — the Android widgets, alarm screen and notification channels
+  (`android/res/values-de`, `WidgetDates.kt`, `WidgetSnapshot.localeOf`); slash commands' German
+  names (the German guide quotes the English ones); German words in the query language, in
+  automation's priority words and in the schedules of chats (`core/schedule`) and habits ("every
+  day", "3 times a week"); a German spelling dictionary and OCR data in the builds; the store texts
+  (`fastlane/metadata/android/de/`); built-in folder names (Extensions, Flashcards, AI) and
+  properties' keys stay English under a German interface.
 
 ## Windows
 

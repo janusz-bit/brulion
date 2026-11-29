@@ -1033,6 +1033,25 @@ private Q_SLOTS:
         QCOMPARE(control(row, u"button"_s).value(u"label"_s).toString(), u"+ set"_s);
     }
 
+    /// A German interface over a German notebook: the interface's words German, the words
+    /// written into notes (tags, properties) English.
+    void germanInterface()
+    {
+        QVERIFY(open({{u"Workout A.md"_s, u"tags:: workout-plan\n\n- [[Squat]] 3×5\n"_s},
+                      {u"journals/2026-11-09.md"_s, u"- Workout A #workout\n  - [x] [[Squat]] 100 kg 3×5\n"_s}},
+                     u"de"_s));
+        command(u"start"_s);
+        const Result r = m_engine->resume(u"Workout A"_s);
+        QCOMPARE(r.value.toString(), u"Training „Workout A“ zur heutigen Notiz hinzugefügt"_s);
+        const QString today = file(u"journals/2026-11-11.md"_s);
+        QVERIFY2(today.startsWith(u"- Workout A #workout\n  plan:: [[Workout A]]\n  - [ ] [[Squat]] "_s), qPrintable(today));
+        const QVariantMap row = cardOf(render(u"today"_s), u"Squat"_s);
+        QCOMPARE(control(row, u"button"_s).value(u"label"_s).toString(), u"+ Satz"_s);
+        QVERIFY(command(u"tidy"_s, ctxAt(u"journals/2026-11-11.md"_s, 9)).value.toString().startsWith(u"Setz den Cursor"_s));
+        const QString volume = QString::fromUtf8(QJsonDocument::fromVariant(render(u"volume"_s)).toJson());
+        QVERIFY2(volume.contains(u"Wochenvolumen"_s), qPrintable(volume.left(400)));
+    }
+
     void hostileLines()
     {
         QString big = u"- Trening #trening\n"_s;

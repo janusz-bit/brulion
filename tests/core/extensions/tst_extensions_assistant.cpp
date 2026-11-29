@@ -480,6 +480,8 @@ private Q_SLOTS:
         // a small model took those dates for what the user said.
         QTest::newRow("pl") << u"pl"_s << QDate(2026, 11, 11) << todayPl;
         QTest::newRow("en, the year's last days") << u"en"_s << QDate(2026, 12, 30) << u"Today is Wednesday, 2026-12-30.\n\n"_s;
+        // A German notebook: the model's words have no German, English goes.
+        QTest::newRow("de") << u"de"_s << QDate(2026, 12, 30) << u"Today is Wednesday, 2026-12-30.\n\n"_s;
         QTest::newRow("pl, a leap day") << u"pl"_s << QDate(2028, 2, 29) << u"Dziś jest wtorek, 2028-02-29.\n\n"_s;
         // (The clocks go back that night: the day stays a Sunday.)
         QTest::newRow("pl, the end of summer time") << u"pl"_s << QDate(2026, 10, 25)
@@ -1072,6 +1074,8 @@ private Q_SLOTS:
         // A change made, then two turns that only repeat: the change again, the same read again.
         QTest::newRow("the same change twice more") << u"pl"_s << QVariantList{add, add, add} << 3;
         QTest::newRow("in English") << u"en"_s << QVariantList{add, add, add} << 3;
+        // A German interface over a German notebook: German questions, the answer's words English.
+        QTest::newRow("in German") << u"de"_s << QVariantList{add, add, add} << 3;
         QTest::newRow("a read, then it again twice") << u"pl"_s << QVariantList{add, read, read, read} << 4;
         QTest::newRow("both again") << u"pl"_s << QVariantList{both, both, both} << 3;
         // One such turn, then something new: it goes on.
@@ -1092,8 +1096,14 @@ private Q_SLOTS:
         for (int turn = 1; turn <= rounds.size(); ++turn) {
             QCOMPARE(r.value.toMap().value(u"kind"_s).toString(), u"ai"_s);
             r = m_engine->resume(r.call, calling(rounds[turn - 1].toList()));
-            while (r.status == Status::Suspended && r.value.toMap().value(u"kind"_s).toString() == u"choose")
+            while (r.status == Status::Suspended && r.value.toMap().value(u"kind"_s).toString() == u"choose") {
+                if (language == u"de") {
+                    QCOMPARE(r.value.toMap().value(u"options"_s).toStringList(),
+                             (QStringList{u"Erlauben"_s, u"Alle Änderungen dieser Frage erlauben"_s, u"Nein"_s}));
+                    QVERIFY(r.value.toMap().value(u"prompt"_s).toString().startsWith(u"Die KI möchte etwas zur Seite „Zakupy“ hinzufügen:"_s));
+                }
                 r = m_engine->resume(r.call, r.value.toMap().value(u"options"_s).toStringList().value(0));
+            }
             if (turn == ends) {
                 QVERIFY2(r.ok(), qPrintable(r.error));
                 QCOMPARE(r.value.toString(), language == u"pl" ? u"Gotowe.\n\n✏️ Zmienione: [[Zakupy]]"_s

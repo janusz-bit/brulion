@@ -190,14 +190,86 @@ local INTERFACE = {
         macroUnknown = "no habit “%s”",
         panelToday = "The day's habits",
     },
+    de = {
+        title = "Gewohnheiten",
+        addLabel = "Gewohnheiten: Gewohnheit hinzufügen",
+        tickLabel = "Gewohnheiten: Gewohnheit abhaken",
+        doneOf = "%d von %d heute erledigt",
+        withProblem = { "%d mit einem Problem", "%d mit Problemen" },
+        noHabits = "Noch keine Gewohnheiten",
+        noHabitsText = "Füge hier eine hinzu oder gib einem beliebigen Punkt die Eigenschaft „habit:: täglich“ (oder „Mo, Mi, Fr“, „3-mal pro Woche“). Hake sie hier oder im Journal ab: „- [x] Name #habit“.",
+        addHabit = "Gewohnheit hinzufügen",
+        streak = "Serie: %s",
+        longest = "längste: %s",
+        completed = "erfüllt: %s",
+        units = {
+            days = { "%d Tag", "%d Tage" },
+            times = { "%d-mal", "%d-mal" },
+            weeks = { "%d Woche", "%d Wochen" },
+            months = { "%d Monat", "%d Monate" },
+            years = { "%d Jahr", "%d Jahre" },
+        },
+        periods = {
+            week = "%d von %d diese Woche",
+            month = "%d von %d diesen Monat",
+            year = "%d von %d dieses Jahr",
+            any = "%d von %d in diesem Zeitraum",
+        },
+        duplicate = "Zweimal eingetragen — diese Definition wird nicht verwendet",
+        notUnderstood = "Zeitplan nicht verstanden: „%s“",
+        more = "Mehr",
+        doneToday = "Heute erledigt",
+        skipToday = "Heute überspringen",
+        noCheckToday = "Heute kein Häkchen",
+        openDefinition = "Definition öffnen",
+        openTodaysJournal = "Heutiges Journal öffnen",
+        done = "Erledigt",
+        skipped = "Übersprungen (die Serie bleibt)",
+        noCheck = "Kein Häkchen",
+        openDaysJournal = "Journal dieses Tages öffnen",
+        markedToday = "Für heute erledigt: %s",
+        marked = "Abgehakt: %s",
+        daySkipped = "Tag übersprungen: %s",
+        removed = "Häkchen entfernt: %s",
+        undo = "Rückgängig",
+        notSaved = "Das Journal konnte nicht gespeichert werden.",
+        newHabit = "Neue Gewohnheit",
+        name = "Name",
+        namePlaceholder = "z. B. Meditation",
+        howOften = "Wie oft",
+        schedulePlaceholder = "täglich, Mo Mi Fr, 3-mal pro Woche…",
+        noName = "Gib der Gewohnheit einen Namen",
+        taken = "Eine Gewohnheit mit diesem Namen gibt es schon",
+        scheduleNotUnderstood = "Nicht verstanden — versuch „täglich“, „Mo, Mi, Fr“ oder „3-mal pro Woche“",
+        added = "Gewohnheit zu „%s“ hinzugefügt",
+        open = "Öffnen",
+        whichHabit = "Welche Gewohnheit ist heute erledigt?",
+        allDone = "Alle Gewohnheiten sind für heute erledigt",
+        stateWords = "Der Stand ist done, skipped oder open (auch: zrobione, pominięte, brak)",
+        noSuchHabit = "Keine Gewohnheit namens %s",
+        badName = "Der Name der Gewohnheit lässt sich nicht als Häkchen schreiben",
+        badDate = "Kein Datum: %s",
+        macroStreak = "Die Serie einer Gewohnheit, ihre längste und wie oft sie erledigt wurde",
+        macroHabit = "Gewohnheit",
+        macroExample = "Lesen",
+        macroUnknown = "keine Gewohnheit „%s“",
+        panelToday = "Gewohnheiten des Tages",
+    },
 }
 
 local function written()
     return if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
 end
 
+-- The interface's language: "pl", "de" or "en" (any other).
+local function uiLanguage(): string
+    local lang = b.uiLang()
+    return if lang == "pl" or lang == "de" then lang else "en"
+end
+
 local function ui()
-    return if b.uiLang() == "pl" then INTERFACE.pl else INTERFACE.en
+    local lang = uiLanguage()
+    return if lang == "pl" then INTERFACE.pl elseif lang == "de" then INTERFACE.de else INTERFACE.en
 end
 
 -- Polish plural forms: 1, 2–4 (not 12–14), the rest; English: 1, the rest.
@@ -311,6 +383,9 @@ end
 local COUNT_WORDS: { [string]: number } = {
     raz = 1, jeden = 1, jednego = 1, dwa = 2, trzy = 3, cztery = 4, piec = 5, szesc = 6, siedem = 7,
     once = 1, one = 1, twice = 2, two = 2, thrice = 3, three = 3, four = 4, five = 5, six = 6, seven = 7,
+    -- German ("einmal" whole: the longest word is tried first, "ein" + "mal" after it)
+    ein = 1, eins = 1, einmal = 1, zwei = 2, zweimal = 2, drei = 3, dreimal = 3, vier = 4, viermal = 4,
+    funf = 5, funfmal = 5, sechs = 6, sechsmal = 6, sieben = 7, siebenmal = 7,
 }
 
 local PERIOD_WORDS: { [string]: string } = {
@@ -319,6 +394,8 @@ local PERIOD_WORDS: { [string]: string } = {
     miesiac = "month", miesiacu = "month", miesiace = "month", miesiecy = "month", mies = "month",
     month = "month", months = "month", mo = "month",
     rok = "year", roku = "year", lata = "year", lat = "year", year = "year", years = "year", yr = "year",
+    woche = "week", wochen = "week", monat = "month", monate = "month", monaten = "month",
+    jahr = "year", jahre = "year", jahren = "year",
 }
 
 local PERIOD_DAYS: { [string]: number } = { week = 7, month = 31, year = 366 }
@@ -332,8 +409,8 @@ local function countOf(word: string): number
 end
 
 -- The units and separators of "N razy w tygodniu", in the order they are tried.
-local UNITS = { "x", "×", "razy", "raz", "times", "time", "dni", "dzien", "days", "day" }
-local SEPARATORS = { "w", "na", "a", "an", "per", "every", "each", "in", "in a", "in an" }
+local UNITS = { "x", "×", "razy", "raz", "times", "time", "dni", "dzien", "days", "day", "-mal", "mal", "tage", "tag" }
+local SEPARATORS = { "w", "na", "a", "an", "per", "every", "each", "in", "in a", "in an", "pro", "im", "in der", "je", "alle" }
 
 -- The rest of a "times" schedule from `at` (after the count): unit? sep (count)? period — the
 -- first way it reads, tried in the order a regular expression would ("3 razy w tygodniu",
@@ -394,7 +471,8 @@ local function timesRest(s: string, at: number): (string?, string?)
     return nil, nil
 end
 
--- "3 razy w tygodniu", "3x/tydz", "raz na 2 tygodnie", "twice a month", "3 days a week".
+-- "3 razy w tygodniu", "3x/tydz", "raz na 2 tygodnie", "twice a month", "3 days a week",
+-- "3-mal pro Woche", "einmal im Monat", "3-mal in 2 Wochen".
 local function parseTimes(folded: string): Schedule?
     -- the count: \d+ or [a-z]+ (longest first; a shorter word leaves letters for the unit)
     local candidates: { string } = {}
@@ -501,7 +579,7 @@ local function sameList(a: { number }, b2: { number }): boolean
     return true
 end
 
--- "3 razy w tygodniu", "twice a month", "5 razy na 2 tygodnie".
+-- "3 razy w tygodniu", "twice a month", "5 razy na 2 tygodnie", "3-mal pro Woche".
 local function formatTimes(s: Schedule, lang: string): string
     if lang == "pl" then
         local count = if s.times == 1 then "raz" else `{s.times} razy`
@@ -515,6 +593,14 @@ local function formatTimes(s: Schedule, lang: string): string
             year = { "rok", "lata", "lat" },
         }
         return `{count} na {plural(s.interval, { "%d " .. units[s.period][1], "%d " .. units[s.period][2], "%d " .. units[s.period][3] })}`
+    elseif lang == "de" then
+        local count = if s.times == 1 then "einmal" elseif s.times == 2 then "zweimal" else `{s.times}-mal`
+        if s.interval == 1 then
+            local where = { week = " pro Woche", month = " pro Monat", year = " pro Jahr" }
+            return count .. where[s.period]
+        end
+        local units = { week = "Wochen", month = "Monaten", year = "Jahren" }
+        return `{count} in {s.interval} {units[s.period]}`
     end
     local count = if s.times == 1 then "once" elseif s.times == 2 then "twice" else `{s.times} times`
     if s.interval == 1 then
@@ -525,12 +611,12 @@ end
 
 -- The schedule as words in the interface's language; parseSchedule reads them back.
 local function formatSchedule(s: Schedule): string
-    local lang = if b.uiLang() == "pl" then "pl" else "en"
+    local lang = uiLanguage()
     if s.kind == "days" then
         return b.formatRecurrence({ every = "day", interval = s.interval }, lang)
     elseif s.kind == "weekdays" then
         if s.interval == 1 and sameList(s.weekdays, { 1, 2, 3, 4, 5 }) then
-            return if lang == "pl" then "w dni robocze" else "every weekday"
+            return if lang == "pl" then "w dni robocze" elseif lang == "de" then "werktags" else "every weekday"
         end
         if s.interval == 1 then
             local names = {}
@@ -1469,7 +1555,7 @@ b.command("tick", function(ctx)
         return nil
     end
     return checkMessage(h.name, h.isPage, date, "done", result.before)
-end, { label = INTERFACE[if b.uiLang() == "pl" then "pl" else "en"].tickLabel })
+end, { label = ui().tickLabel })
 
 b.command("add", function(ctx)
     local T = ui()
@@ -1523,4 +1609,4 @@ b.command("add", function(ctx)
             return { message = string.format(T.added, title2), tone = "success", button = { label = T.open, page = page } }
         end
     end
-end, { label = INTERFACE[if b.uiLang() == "pl" then "pl" else "en"].addLabel })
+end, { label = ui().addLabel })

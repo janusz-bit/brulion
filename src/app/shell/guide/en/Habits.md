@@ -41,7 +41,7 @@ The name is the item's text (tags and link brackets don't count, and neither doe
 | `every month on the 15th`, `every month on the last` | on that day of the month |
 | `3 times a week`, `once a week`, `twice a month`, `every week` | any days, as long as it's that many times a week (month) |
 
-Polish notations are understood too: `codziennie`, `pn, śr, pt`, `3 razy w tygodniu`. A schedule Brulion doesn't understand (e.g. “every other tuesday”) isn't counted by the card — it shows a warning so you can fix it.
+Polish and German notations are understood too: `codziennie`, `pn, śr, pt`, `3 razy w tygodniu`; `täglich`, `Mo, Mi, Fr`, `3-mal pro Woche`. A schedule Brulion doesn't understand (e.g. “every other tuesday”) isn't counted by the card — it shows a warning so you can fix it.
 
 ## Checking off in the journal
 A check-off is a task in the journal with the `#habit` tag (or `#nawyk`) and the habit's name:

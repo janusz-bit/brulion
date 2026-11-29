@@ -41,7 +41,7 @@ Nazwą jest tekst punktu (tagi i nawiasy linków się nie liczą, wielkość lit
 | `co miesiąc 15.`, `co miesiąc ostatniego` | w ten dzień miesiąca |
 | `3 razy w tygodniu`, `raz w tygodniu`, `dwa razy w miesiącu`, `co tydzień` | dowolne dni, byle tyle razy w tygodniu (miesiącu) |
 
-Rozumiane są też zapisy angielskie: `every day`, `mon, fri`, `3 times a week`. Harmonogramu, którego Brulion nie rozumie (np. „co drugi wtorek”), karta nie liczy — pokazuje ostrzeżenie, żeby go poprawić.
+Rozumiane są też zapisy angielskie i niemieckie: `every day`, `mon, fri`, `3 times a week`; `täglich`, `Mo, Mi, Fr`, `3-mal pro Woche`. Harmonogramu, którego Brulion nie rozumie (np. „co drugi wtorek”), karta nie liczy — pokazuje ostrzeżenie, żeby go poprawić.
 
 ## Odhaczanie w dzienniku
 Odhaczenie to zadanie w dzienniku z tagiem `#nawyk` (albo `#habit`) i nazwą nawyku:

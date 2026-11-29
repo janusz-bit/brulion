@@ -333,6 +333,20 @@ private Q_SLOTS:
         QTest::newRow("7 a week") << u"7 razy w tygodniu"_s << times(7, Week);
         QTest::newRow("31 a month") << u"31 razy w miesiącu"_s << times(31, Month);
         QTest::newRow("14 every 2 weeks") << u"14 razy na 2 tygodnie"_s << times(14, Week, 2);
+        // German (the words a German interface shows and suggests)
+        QTest::newRow("täglich") << u"täglich"_s << days();
+        QTest::newRow("alle 2 Tage") << u"alle 2 Tage"_s << days(2);
+        QTest::newRow("werktags") << u"werktags"_s << weekdays({1, 2, 3, 4, 5});
+        QTest::newRow("Mo, Mi, Fr") << u"Mo, Mi, Fr"_s << weekdays({1, 3, 5});
+        QTest::newRow("3-mal pro Woche") << u"3-mal pro Woche"_s << times(3, Week);
+        QTest::newRow("3 mal pro Woche") << u"3 mal pro Woche"_s << times(3, Week);
+        QTest::newRow("3x pro Woche") << u"3x pro Woche"_s << times(3, Week);
+        QTest::newRow("einmal im Monat") << u"einmal im Monat"_s << times(1, Month);
+        QTest::newRow("Zweimal pro Woche") << u"Zweimal pro Woche"_s << times(2, Week);
+        QTest::newRow("fünfmal im Jahr") << u"fünfmal im Jahr"_s << times(5, Year);
+        QTest::newRow("3 Tage pro Woche") << u"3 Tage pro Woche"_s << times(3, Week);
+        QTest::newRow("5-mal in 2 Wochen") << u"5-mal in 2 Wochen"_s << times(5, Week, 2);
+        QTest::newRow("3-mal in 2 Monaten") << u"3-mal in 2 Monaten"_s << times(3, Month, 2);
     }
 
     void parse()
@@ -369,6 +383,8 @@ private Q_SLOTS:
         QTest::newRow("only punctuation") << u"!!!"_s;
         QTest::newRow("negative") << u"-3 razy w tygodniu"_s;
         QTest::newRow("huge count") << u"99999999999 razy w roku"_s;
+        QTest::newRow("8 mal pro Woche") << u"8-mal pro Woche"_s;
+        QTest::newRow("German, no period") << u"3-mal"_s;
         QTest::newRow("lone surrogate") << QString(QChar(0xD800)) + u" razy w tygodniu"_s;
     }
 
@@ -409,7 +425,7 @@ private Q_SLOTS:
         QFETCH(Sched, expected);
         if (!m_engine)
             QVERIFY(open({}));
-        for (const QString &lang : {u"pl"_s, u"en"_s}) {
+        for (const QString &lang : {u"pl"_s, u"en"_s, u"de"_s}) {
             m_host->setLanguages(u"pl"_s, lang);
             const QVariantMap first = schedule(text);
             QCOMPARE(first.value(u"kind"_s).toString(), expected.kind);
@@ -443,6 +459,15 @@ private Q_SLOTS:
         QTest::newRow("w dni robocze") << u"every weekday"_s << u"pl"_s << u"w dni robocze"_s;
         QTest::newRow("Mon, Wed, Fri") << u"pn, śr, pt"_s << u"en"_s << u"Mon, Wed, Fri"_s;
         QTest::newRow("pn, śr, pt") << u"mon, wed, fri"_s << u"pl"_s << u"pn, śr, pt"_s;
+        QTest::newRow("täglich") << u"every day"_s << u"de"_s << u"täglich"_s;
+        QTest::newRow("alle 2 Tage") << u"co 2 dni"_s << u"de"_s << u"alle 2 Tage"_s;
+        QTest::newRow("werktags") << u"every weekday"_s << u"de"_s << u"werktags"_s;
+        QTest::newRow("Mo., Mi., Fr.") << u"mon, wed, fri"_s << u"de"_s << u"Mo., Mi., Fr."_s;
+        QTest::newRow("3-mal pro Woche") << u"3x/week"_s << u"de"_s << u"3-mal pro Woche"_s;
+        QTest::newRow("einmal pro Monat") << u"once a month"_s << u"de"_s << u"einmal pro Monat"_s;
+        QTest::newRow("zweimal pro Jahr") << u"2 razy w roku"_s << u"de"_s << u"zweimal pro Jahr"_s;
+        QTest::newRow("5-mal in 2 Wochen") << u"5 times every 2 weeks"_s << u"de"_s << u"5-mal in 2 Wochen"_s;
+        QTest::newRow("alle 2 Wochen") << u"every 2 weeks"_s << u"de"_s << u"alle 2 Wochen"_s;
     }
 
     void formatWords()
@@ -1257,6 +1282,33 @@ private Q_SLOTS:
         QCOMPARE(r.value.toMap().value(u"button"_s).toMap().value(u"label"_s).toString(), u"Undo"_s);
         QCOMPARE(onDisk(u"journals/2026-11-03.md"_s).contains("- [x] Reading #habit ✅ 2026-11-03"), true);
         QCOMPARE(children(render()).value(0).toMap().value(u"text"_s).toString(), u"1 of 2 done today"_s);
+    }
+
+    /// A German interface over a German notebook: the interface's words German, what is written
+    /// into the journal English (the notes' words have no German).
+    void monthViewInGerman()
+    {
+        Options o;
+        o.language = u"de"_s;
+        o.uiLanguage = u"de"_s;
+        QVERIFY(open({{u"Habits.md"_s, u"- Lesen\n  habit:: Mo, Mi, Fr\n  start:: 2026-10-26\n- Yoga\n  habit:: zweimal pro Woche\n"_s},
+                      {u"journals/2026-10-28.md"_s, u"- [x] Lesen #habit\n"_s},
+                      {u"journals/2026-10-30.md"_s, u"- [x] Lesen #habit\n"_s},
+                      {u"journals/2026-11-02.md"_s, u"- [x] Lesen #habit\n"_s}}, o));
+        const QVariantMap view = render();
+        QCOMPARE(children(view).value(0).toMap().value(u"text"_s).toString(), u"0 von 1 heute erledigt"_s);
+        const QVariantMap reading = cardOf(view, u"Lesen"_s);
+        QCOMPARE(children(children(reading).value(0).toMap()).value(2).toMap().value(u"text"_s).toString(), u"Mo., Mi., Fr."_s);
+        QCOMPARE(children(reading).value(1).toMap().value(u"text"_s).toString(),
+                 u"Serie: 3-mal · längste: 3-mal · erfüllt: 75%"_s);
+        QCOMPARE(children(children(cardOf(view, u"Yoga"_s)).value(0).toMap()).value(2).toMap().value(u"text"_s).toString(),
+                 u"zweimal pro Woche"_s);
+        QCOMPARE(children(cardOf(view, u"Yoga"_s)).value(1).toMap().value(u"text"_s).toString(),
+                 u"Serie: 0 Wochen · längste: 0 Wochen · 0 von 2 diese Woche"_s);
+        Result r = act({{u"name"_s, u"Lesen"_s}, {u"page"_s, false}, {u"date"_s, u"2026-11-03"_s}, {u"state"_s, u"done"_s}});
+        QCOMPARE(r.value.toMap().value(u"message"_s).toString(), u"Für heute erledigt: Lesen"_s);
+        QCOMPARE(r.value.toMap().value(u"button"_s).toMap().value(u"label"_s).toString(), u"Rückgängig"_s);
+        QCOMPARE(onDisk(u"journals/2026-11-03.md"_s).contains("- [x] Lesen #habit ✅ 2026-11-03"), true);
     }
 
     void setActionAndUndo()

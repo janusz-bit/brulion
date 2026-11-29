@@ -1037,6 +1037,17 @@ private Q_SLOTS:
         // English.
         QVERIFY(open({{u"Words.md"_s, u"#flashcards\n\ndog::pies\n"_s}}, u"en"_s));
         QCOMPARE(firstOfType(render(u"review"_s), u"button"_s, u"reveal"_s).value(u"label"_s).toString(), u"Show answer"_s);
+        // German: the interface's words German; a German notebook's written words (the review log) English.
+        QVERIFY(open({{u"Wörter.md"_s, u"#flashcards\n\nHund::pies\n"_s}}, u"de"_s));
+        QCOMPARE(firstOfType(render(u"review"_s), u"button"_s, u"reveal"_s).value(u"label"_s).toString(), u"Antwort zeigen"_s);
+        QStringList studied;
+        for (const QVariantMap &n : nodes(render(u"decks"_s)))
+            if (n.value(u"type"_s) == u"open"_s && n.value(u"view"_s) == u"review"_s)
+                studied << n.value(u"label"_s).toString().trimmed();
+        QVERIFY2(studied.value(0) == u"Alle lernen"_s, qPrintable(studied.join(u'|')));
+        QVERIFY(!command(u"grade"_s, {{u"id"_s, cardWhere(u"Hund"_s).value(u"id"_s)}, {u"grade"_s, 3}}).contains(u"error"_s));
+        const QString log = onDisk(u"Flashcards/Reviews "_s + m_now.date().toString(u"yyyy-MM"_s) + u".md"_s);
+        QVERIFY2(log.contains(u"- 2026-11-20 18:30 good · new · Hund <!--"_s), qPrintable(log));
     }
 
     // ---- whole-note reviews (the plugin's #review notes, docs/SYNTAX.md §15 "Notes to review") ----

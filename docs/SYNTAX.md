@@ -1232,15 +1232,15 @@ as an extension page ("Edit the code", §13).
   the target's last part); compared case-insensitively (NFC, case folded, spaces collapsed — not
   diacritic-insensitive). A name defined twice: the first definition (by path, then document
   order) counts, the other is shown as a problem. A block without a name defines nothing.
-* **Schedule** (the property's value; Polish or English, diacritics optional; the recurrence parser
+* **Schedule** (the property's value; Polish, English or German, diacritics optional; the recurrence parser
   of §7 where it fits):
 
   | Written | Due |
   |---|---|
-  | empty, `codziennie`, `daily`, `every day`, `co 2 dni`, `every 3 days` | every (n-th) day from the start |
-  | `pn, śr, pt`, `poniedziałek i czwartek`, `mon, fri`, `w dni robocze`, `every weekday`, `co tydzień w poniedziałek, piątek`, `every 2 weeks on Monday` | those weekdays (of every n-th week, counted from the start's week) |
+  | empty, `codziennie`, `daily`, `every day`, `co 2 dni`, `every 3 days`, `täglich`, `alle 3 Tage` | every (n-th) day from the start |
+  | `pn, śr, pt`, `poniedziałek i czwartek`, `mon, fri`, `w dni robocze`, `every weekday`, `co tydzień w poniedziałek, piątek`, `every 2 weeks on Monday`, `Mo, Mi, Fr`, `werktags` | those weekdays (of every n-th week, counted from the start's week) |
   | `co miesiąc 15.`, `every month on the 15th`, `co miesiąc ostatniego` | that day of the month (31 → the month's last day) |
-  | `3 razy w tygodniu`, `3x w tygodniu`, `3/tydz`, `3 dni w tygodniu`, `raz w miesiącu`, `dwa razy w miesiącu`, `5 razy na 2 tygodnie`, `3 times a week`, `twice a month`, `3x/week`; also `co tydzień` / `every week` / `co miesiąc` / `every year` (= once per period, any day) | at least N days in every week (by `weekStartsOn`), month or year — or block of n periods counted from the start's |
+  | `3 razy w tygodniu`, `3x w tygodniu`, `3/tydz`, `3 dni w tygodniu`, `raz w miesiącu`, `dwa razy w miesiącu`, `5 razy na 2 tygodnie`, `3 times a week`, `twice a month`, `3x/week`, `3-mal pro Woche`, `einmal im Monat`, `5-mal in 2 Wochen`; also `co tydzień` / `every week` / `co miesiąc` / `every year` (= once per period, any day) | at least N days in every week (by `weekStartsOn`), month or year — or block of n periods counted from the start's |
 
   Not understood (`co drugi wtorek`, `8 razy w tygodniu`, `every month on the 2nd Tuesday`): the
   habit is listed with a problem and has no statistics. `when done` / `po wykonaniu` is ignored.

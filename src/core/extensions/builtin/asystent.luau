@@ -124,10 +124,34 @@ local INTERFACE = {
         fewerTools = "Fewer tools for small models",
         fewerToolsAbout = "A small model on this device (not the one trained for the assistant) gets 8 tools instead of 12 and shorter instructions: less to read at its first question, but LFM3 1.7B did fewer tasks so.",
     },
+    de = {
+        chat = "KI: eine Runde einer Unterhaltung",
+        chatOnly = "Mit der KI sprichst du im Chat: ✨ → Neue Unterhaltung.",
+        partial = "(Unten der Anfang: %d von %d Zeichen. Der Rest wird hier nicht gezeigt.)",
+        yes = "Erlauben",
+        yesAll = "Alle Änderungen dieser Frage erlauben",
+        no = "Nein",
+        appendPage = "Die KI möchte etwas zur Seite „%s“ hinzufügen:\n\n%s",
+        appendDay = "Die KI möchte etwas zum Journal vom %s hinzufügen:\n\n%s",
+        createPage = "Die KI möchte die Seite „%s“ erstellen:\n\n%s",
+        replacePage = "Die KI möchte den ganzen Inhalt der Seite „%s“ (jetzt %d Zeichen) ersetzen durch:\n\n%s",
+        changeBlock = "Die KI möchte eine Zeile der Seite „%s“ ändern in:\n\n%s",
+        createExtension = "Die KI möchte die Erweiterung „%s“ erstellen (sie läuft, sobald du auf ihrer Seite „Lesen und ausführen“ drückst):\n\n%s",
+        replaceExtension = "Die KI möchte die Erweiterung „%s“ durch neuen Code ersetzen (sie wartet wieder auf „Lesen und ausführen“):\n\n%s",
+        searching = "Durchsuche die Notizen: „%s“…",
+        querying = "Gehe die Notizen durch: %s…",
+        listing = "Gehe die Seiten durch…",
+        reading = "Lese „%s“…",
+        looking = "Sehe mir das Bild „%s“ an…",
+        referencing = "Lese nach, wie man Erweiterungen schreibt…",
+        checking = "Prüfe die Erweiterung „%s“…",
+        fewerTools = "Weniger Werkzeuge für kleine Modelle",
+        fewerToolsAbout = "Ein kleines Modell auf diesem Gerät (nicht das für den Assistenten trainierte) bekommt 8 Werkzeuge statt 12 und kürzere Anweisungen: weniger zu lesen bei seiner ersten Frage, aber LFM3 1.7B schaffte so weniger Aufgaben.",
+    },
 }
 
 local W = if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
-local T = if b.uiLang() == "pl" then INTERFACE.pl else INTERFACE.en
+local T = if b.uiLang() == "pl" then INTERFACE.pl elseif b.uiLang() == "de" then INTERFACE.de else INTERFACE.en
 
 -- The app's own tools (ctx.appTools: the app runs the assistant and its model is on the network —
 -- never the model on the device, whose tools are what it was trained on: docs/FINETUNE.md).
@@ -174,9 +198,19 @@ local APP_INTERFACE = {
         createButton = "The AI wants to add the button “%s” as the extension “%s” (it shows once you press Run on its page):\n\n%s",
         notifying = "Sending a notification…",
     },
+    de = {
+        settings = "Gehe die Einstellungen der App durch…",
+        commands = "Gehe die Befehle der App durch…",
+        changeSetting = "Die KI möchte die Einstellung „%s“ von %s auf %s ändern",
+        runCommand = "Die KI möchte den App-Befehl „%s“ ausführen",
+        createTheme = "Die KI möchte das Design „%s“ erstellen und in diesem Notizbuch verwenden:\n\n%s",
+        replaceTheme = "Die KI möchte das Design „%s“ durch ein neues ersetzen und in diesem Notizbuch verwenden:\n\n%s",
+        createButton = "Die KI möchte die Schaltfläche „%s“ als Erweiterung „%s“ hinzufügen (sie erscheint, sobald du auf ihrer Seite „Lesen und ausführen“ drückst):\n\n%s",
+        notifying = "Sende eine Benachrichtigung…",
+    },
 }
 local WA = if b.lang() == "pl" then APP_WRITTEN.pl else APP_WRITTEN.en
-local TA = if b.uiLang() == "pl" then APP_INTERFACE.pl else APP_INTERFACE.en
+local TA = if b.uiLang() == "pl" then APP_INTERFACE.pl elseif b.uiLang() == "de" then APP_INTERFACE.de else APP_INTERFACE.en
 
 b.settings({
     { key = "fewerTools", label = T.fewerTools, value = false, description = T.fewerToolsAbout },
