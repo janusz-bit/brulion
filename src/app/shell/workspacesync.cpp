@@ -462,6 +462,35 @@ void WorkspaceSync::rebuild()
         checkNotEncrypted();
 }
 
+bool WorkspaceSync::keepsServerVersions() const
+{
+    // (Only a plain Nextcloud folder: an encrypted one's versions are ciphertext, a device folder has none.)
+    return m_client && !m_encrypting && !m_folderTransport;
+}
+
+void WorkspaceSync::serverVersions(const QString &path, std::function<void(const QList<sync::FileVersion> &)> done)
+{
+    if (!keepsServerVersions()) {
+        done({});
+        return;
+    }
+    m_client->versions(path, [done = std::move(done)](const sync::VersionsResult &result) {
+        done(result.error.isError() ? QList<sync::FileVersion>{} : result.versions);
+    });
+}
+
+void WorkspaceSync::serverVersionText(const QString &path, const QString &id,
+                                      std::function<void(bool, const QByteArray &)> done)
+{
+    if (!keepsServerVersions()) {
+        done(false, {});
+        return;
+    }
+    m_client->getVersion(path, id, [done = std::move(done)](const sync::GetResult &result) {
+        done(!result.error.isError(), result.data);
+    });
+}
+
 void WorkspaceSync::startEngine(qint64 intervalMs, qint64 debounceMs, bool needsNetwork)
 {
     m_engine = std::make_unique<sync::SyncEngine>(m_vault.data(), m_client.get(), m_vault->store(), deviceName());

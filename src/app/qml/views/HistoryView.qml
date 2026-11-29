@@ -35,9 +35,11 @@ FocusScope {
     // (textSerial: a GitHub version's text fetched meanwhile.)
     readonly property string versionText: selected >= 0 && history.count > selected && history.textSerial >= 0
                                           ? history.textAt(selected) : ""
-    /// The version shown is one on GitHub whose text is still being fetched.
-    readonly property bool versionFetching: selected >= 0 && history.count > selected && root.versionText === ""
-                                            && AppController.routeText(history.get(selected), "reason") === "github"
+    /// The version shown is one on GitHub or the server whose text is still being fetched.
+    readonly property string selectedReason: selected >= 0 && history.count > selected
+                                             ? AppController.routeText(history.get(selected), "reason") : ""
+    readonly property bool versionFetching: root.versionText === ""
+                                            && (root.selectedReason === "github" || root.selectedReason === "server")
 
     function select(row: int): void {
         selected = row
@@ -259,7 +261,8 @@ FocusScope {
                     visible: root.versionFetching
                     Layout.fillWidth: true
                     Layout.leftMargin: Theme.compact ? Theme.space3 : Theme.space5
-                    text: qsTr("Fetching this version from the repository…")
+                    text: root.selectedReason === "server" ? qsTr("Fetching this version from the server…")
+                                                            : qsTr("Fetching this version from the repository…")
                     variant: "small"
                     color: Theme.fgMuted
                 }

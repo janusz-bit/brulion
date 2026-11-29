@@ -7,13 +7,16 @@
 #include "vault/vault.h"
 #include "workspace.h"
 #include "workspacegithub.h"
+#include "workspacesync.h"
 
 #include "github/reposync.h"
+#include "sync/webdavclient.h"
 
 #include <algorithm>
 #include <functional>
 
 #include <QPointer>
+#include <QTimeZone>
 
 namespace brulion::content {
 
@@ -70,23 +73,23 @@ QString HistoryModel::reasonLabel(const QString &reason)
     return tr("Replaced by Brulion");
 }
 
+QString HistoryModel::labelOf(const Version &v)
+{
+    if (v.reason == u"github")
+        return tr("In the repository: %1").arg(v.message);
+    if (v.reason == u"server")
+        return v.author.isEmpty() ? tr("On the server") : tr("On the server, by %1").arg(v.author);
+    return reasonLabel(v.reason);
+}
+
 QString HistoryModel::reasonIcon(const QString &reason)
 {
-    if (reason == u"user")
-        return u"pencil"_s;
-    if (reason == u"external")
-        return u"file-text"_s;
-    if (reason == u"sync")
-        return u"refresh-cw"_s;
-    if (reason == u"import")
-        return u"import"_s;
-    if (reason == u"restore")
-        return u"history"_s;
-    if (reason == u"cli")
-        return u"terminal"_s;
-    if (reason == u"replace")
-        return u"search"_s;
-    return u"settings"_s;
+    static const QHash<QString, QString> icons{
+            {u"user"_s, u"pencil"_s},    {u"external"_s, u"file-text"_s}, {u"sync"_s, u"refresh-cw"_s},
+            {u"import"_s, u"import"_s},  {u"restore"_s, u"history"_s},    {u"cli"_s, u"terminal"_s},
+            {u"replace"_s, u"search"_s}, {u"github"_s, u"git-commit"_s},  {u"server"_s, u"cloud"_s},
+    };
+    return icons.value(reason, u"settings"_s);
 }
 
 void HistoryModel::refresh()
@@ -106,10 +109,11 @@ void HistoryModel::refresh()
                 next.append(Version{e.id, e.time, e.size, e.reason, {}, {}, {}});
         }
     }
-    // The page's versions on GitHub, in time order among this device's.
-    if (m_githubPath != m_path)
-        fetchGitHub();
+    // The page's versions on GitHub and the server, in time order among this device's.
+    if (m_remotePath != m_path)
+        fetchRemote();
     next += m_github;
+    next += m_server;
     std::ranges::stable_sort(next, std::greater<>(), &Version::time);
     applyRows(m_rows, next, [](const Version &v) { return v.id; }, std::equal_to<>{});
     // "newest" moves with new versions.
@@ -122,20 +126,29 @@ void HistoryModel::refresh()
     }
 }
 
-void HistoryModel::fetchGitHub()
+void HistoryModel::fetchRemote()
 {
-    m_githubPath = m_path;
+    m_remotePath = m_path;
     m_github.clear();
-    const int ask = ++m_githubAsk;
+    m_server.clear();
+    const int ask = ++m_remoteAsk;
+    if (m_path.isEmpty())
+        return;
+    fetchGitHub(ask);
+    fetchServer(ask);
+}
+
+void HistoryModel::fetchGitHub(int ask)
+{
     shell::Workspace *ws = workspace();
     shell::WorkspaceGitHub *gh = ws ? ws->github() : nullptr;
     github::RepoSync *sync = gh && gh->linked() ? gh->repoSync() : nullptr;
-    if (!sync || m_path.isEmpty())
+    if (!sync)
         return;
     const QPointer<HistoryModel> self(this);
     sync->history(m_path, MaxGitHubVersions,
                   [self, ask](const github::GitHubError &error, const QList<github::FileCommit> &commits) {
-                      if (!self || ask != self->m_githubAsk || error.isError())
+                      if (!self || ask != self->m_remoteAsk || error.isError())
                           return;
                       QList<Version> versions;
                       for (const github::FileCommit &c : commits)
@@ -146,25 +159,67 @@ void HistoryModel::fetchGitHub()
                   });
 }
 
-void HistoryModel::fetchText(const QString &commit)
+void HistoryModel::fetchServer(int ask)
 {
     shell::Workspace *ws = workspace();
-    shell::WorkspaceGitHub *gh = ws ? ws->github() : nullptr;
-    github::RepoSync *sync = gh && gh->linked() ? gh->repoSync() : nullptr;
-    if (!sync || m_fetching.contains(commit))
+    shell::WorkspaceSync *sync = ws ? ws->sync() : nullptr;
+    if (!sync)
         return;
-    m_fetching.insert(commit);
     const QPointer<HistoryModel> self(this);
-    sync->versionAt(m_path, commit, [self, commit](const github::GitHubError &error, const QByteArray &bytes) {
+    sync->serverVersions(m_path, [self, ask](const QList<sync::FileVersion> &list) {
+        if (!self || ask != self->m_remoteAsk || list.isEmpty())
+            return;
+        QList<Version> versions;
+        for (const sync::FileVersion &v : list)
+            versions.append(Version{u"server:"_s + v.id,
+                                    QDateTime::fromMSecsSinceEpoch(v.mtime, QTimeZone::UTC),
+                                    v.size,
+                                    u"server"_s,
+                                    v.id,
+                                    {},
+                                    v.author});
+        self->m_server = versions;
+        self->refreshNow();
+    });
+}
+
+void HistoryModel::fetchText(const Version &version)
+{
+    shell::Workspace *ws = workspace();
+    if (!ws || m_fetching.contains(version.id))
+        return;
+    const QPointer<HistoryModel> self(this);
+    const auto take = [self, id = version.id](bool ok, const QByteArray &bytes) {
         if (!self)
             return;
-        self->m_fetching.remove(commit);
-        if (error.isError())
+        self->m_fetching.remove(id);
+        if (!ok)
             return;
-        self->m_texts.insert(commit, QString::fromUtf8(bytes));
+        self->m_texts.insert(id, QString::fromUtf8(bytes));
         ++self->m_textSerial;
         Q_EMIT self->textsChanged();
-    });
+    };
+    m_fetching.insert(version.id);
+    if (!fetchFrom(ws, version, take))
+        m_fetching.remove(version.id);
+}
+
+bool HistoryModel::fetchFrom(shell::Workspace *ws, const Version &version,
+                             const std::function<void(bool, const QByteArray &)> &take) const
+{
+    if (version.reason == u"server") {
+        if (ws->sync())
+            ws->sync()->serverVersionText(m_path, version.remote, take);
+        return ws->sync() != nullptr;
+    }
+    shell::WorkspaceGitHub *gh = ws->github();
+    github::RepoSync *sync = gh && gh->linked() ? gh->repoSync() : nullptr;
+    if (sync) {
+        sync->versionAt(m_path, version.remote, [take](const github::GitHubError &error, const QByteArray &bytes) {
+            take(!error.isError(), bytes);
+        });
+    }
+    return sync != nullptr;
 }
 
 QVariant HistoryModel::data(const QModelIndex &index, int role) const
@@ -194,12 +249,12 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
     }
     case SizeRole: return v.size;
     case SizeLabelRole:
-        return v.commit.isEmpty() ? humanSize(v.size, uiLocale(m_locale))
-                                  : (v.author.isEmpty() ? QString() : v.author + u" · "_s) + v.commit.left(7);
+        if (v.reason == u"github")
+            return QString((v.author.isEmpty() ? QString() : v.author + u" · "_s) + v.remote.left(7));
+        return humanSize(v.size, uiLocale(m_locale));
     case ReasonRole: return v.reason;
-    case ReasonLabelRole:
-        return v.commit.isEmpty() ? reasonLabel(v.reason) : tr("In the repository: %1").arg(v.message);
-    case ReasonIconRole: return v.commit.isEmpty() ? reasonIcon(v.reason) : u"git-commit"_s;
+    case ReasonLabelRole: return labelOf(v);
+    case ReasonIconRole: return reasonIcon(v.reason);
     case NewestRole: return index.row() == 0;
     }
     return {};
@@ -237,12 +292,12 @@ QString HistoryModel::textAt(int row) const
     if (row < 0 || row >= m_rows.size() || !workspace())
         return {};
     const Version &v = m_rows.at(row);
-    if (v.commit.isEmpty())
+    if (v.remote.isEmpty())
         return workspace()->historyText(v.id);
     // (Asked for once; textSerial says when it came.)
-    if (!m_texts.contains(v.commit))
-        const_cast<HistoryModel *>(this)->fetchText(v.commit);
-    return m_texts.value(v.commit);
+    if (!m_texts.contains(v.id))
+        const_cast<HistoryModel *>(this)->fetchText(v);
+    return m_texts.value(v.id);
 }
 
 bool HistoryModel::restore(int row)
@@ -250,11 +305,11 @@ bool HistoryModel::restore(int row)
     if (row < 0 || row >= m_rows.size() || !workspace())
         return false;
     const Version &v = m_rows.at(row);
-    // (A GitHub version: its text, once fetched, written as the page — this text kept as a version.)
-    if (!v.commit.isEmpty() && !m_texts.contains(v.commit))
+    // (A version elsewhere: its text, once fetched, written as the page — this text kept as a version.)
+    if (!v.remote.isEmpty() && !m_texts.contains(v.id))
         return false;
-    const bool ok = v.commit.isEmpty() ? workspace()->restoreVersion(m_path, v.id)
-                                       : workspace()->writeFile(m_path, m_texts.value(v.commit));
+    const bool ok = v.remote.isEmpty() ? workspace()->restoreVersion(m_path, v.id)
+                                       : workspace()->writeFile(m_path, m_texts.value(v.id));
     refreshNow();
     return ok;
 }

@@ -7,6 +7,7 @@
 // anything shown; the Syncthing status through a fake REST API, and reading Syncthing's
 // config.xml.
 #include "devicefolderfirstsync.h"
+#include "historymodel.h"
 #include "workspace.h"
 #include "workspacesync.h"
 
@@ -238,6 +239,62 @@ private Q_SLOTS:
         QVERIFY(!sync->active());
         QCOMPARE(sync->state(), u"disabled"_s);
         QCOMPARE(ws->readFile(u"Notatka.md"_s), merged);
+    }
+
+    void serverVersionsInTheHistory()
+    {
+        // A note of a shared Nextcloud folder: who wrote its earlier versions there (files_versions)
+        // shows in its history beside this device's versions, each one's text fetched when asked
+        // for, and restorable. An encrypted folder or a server without versions adds none.
+        FakeWebDavServer::Options options = synctest::serverOptions(m_clock);
+        options.fileIds = true;
+        options.versions = true;
+        FakeWebDavServer server(options);
+        server.putFile(u"Brulion/Plan.md"_s, "- pierwsza wersja Ani\n", u"ania"_s);
+        auto ws = open(&server, {});
+        WorkspaceSync *sync = ws->sync();
+        sync->setNextcloud(account(server));
+        QVERIFY(syncAndWait(sync));
+        m_clock.advance(60'000);
+        server.putFile(u"Brulion/Plan.md"_s, "- druga, od Jana\n", u"jan"_s);
+        m_clock.advance(60'000);
+        QVERIFY(syncAndWait(sync));
+        QCOMPARE(ws->readFile(u"Plan.md"_s), u"- druga, od Jana\n"_s);
+
+        brulion::content::HistoryModel history;
+        history.setLocale(u"en"_s);
+        history.setWorkspace(ws.get());
+        history.setPath(u"Plan.md"_s);
+        history.refreshNow();
+        const auto serverRows = [&history] {
+            QList<int> rows;
+            for (int i = 0; i < history.rowCount(); ++i)
+                if (history.get(i).value(u"reason"_s).toString() == u"server"_s)
+                    rows << i;
+            return rows;
+        };
+        QTRY_COMPARE(serverRows().size(), 1);
+        const int row = serverRows().first();
+        QCOMPARE(history.get(row).value(u"reasonLabel"_s).toString(), u"On the server, by ania"_s);
+        QCOMPARE(history.get(row).value(u"reasonIcon"_s).toString(), u"cloud"_s);
+        QCOMPARE(history.textAt(row), QString());
+        QTRY_COMPARE(history.textAt(row), u"- pierwsza wersja Ani\n"_s);
+        QVERIFY(history.restore(row));
+        QCOMPARE(ws->readFile(u"Plan.md"_s), u"- pierwsza wersja Ani\n"_s);
+
+        // No versions on a server that keeps none.
+        FakeWebDavServer plain(synctest::serverOptions(m_clock));
+        plain.putText(u"Brulion/Plan.md"_s, u"x\n"_s);
+        auto other = open(&plain, {});
+        other->sync()->setNextcloud(account(plain));
+        QVERIFY(syncAndWait(other->sync()));
+        brulion::content::HistoryModel none;
+        none.setWorkspace(other.get());
+        none.setPath(u"Plan.md"_s);
+        none.refreshNow();
+        QTest::qWait(200);
+        for (int i = 0; i < none.rowCount(); ++i)
+            QVERIFY(none.get(i).value(u"reason"_s).toString() != u"server"_s);
     }
 
     /// A notebook in the app's storage kept in sync with a folder of this device (Android: one

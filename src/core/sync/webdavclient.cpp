@@ -591,6 +591,24 @@ void WebDavClient::versions(const VaultPath &path, VersionsCallback done)
     });
 }
 
+namespace {
+
+/// The versions a listing of a file's versions folder names, newest first (the folder left out).
+QList<FileVersion> versionsOf(const QList<DavResource> &resources)
+{
+    QList<FileVersion> versions;
+    for (const DavResource &r : resources) {
+        const QString name =
+                QUrl::fromPercentEncoding(r.href.section(u'/', -1, -1, QString::SectionSkipEmpty).toUtf8());
+        if (!r.isCollection && !name.isEmpty())
+            versions.append(FileVersion{name, r.mtime, r.size, r.versionAuthor});
+    }
+    std::ranges::sort(versions, std::greater<>(), &FileVersion::mtime);
+    return versions;
+}
+
+} // namespace
+
 void WebDavClient::listVersions(const QString &url, VersionsCallback done)
 {
     const Headers headers = {{"Depth", "1"}, {"Content-Type", "application/xml; charset=utf-8"}};
@@ -611,16 +629,7 @@ void WebDavClient::listVersions(const QString &url, VersionsCallback done)
                             {}, true, WebDavError{WebDavErrorCode::Parse, response.status, parsed.error, url}});
                     return;
                 }
-                VersionsResult result;
-                for (const DavResource &r : parsed.resources) {
-                    const QString name =
-                            QUrl::fromPercentEncoding(r.href.section(u'/', -1, -1, QString::SectionSkipEmpty).toUtf8());
-                    if (r.isCollection || name.isEmpty())
-                        continue;
-                    result.versions.append(FileVersion{name, r.mtime, r.size, r.versionAuthor});
-                }
-                std::ranges::sort(result.versions, std::greater<>(), &FileVersion::mtime);
-                done(result);
+                done(VersionsResult{versionsOf(parsed.resources), true, {}});
             });
 }
 

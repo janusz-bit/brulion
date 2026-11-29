@@ -319,7 +319,7 @@ if(TARGET brulion_github_testsupport)
 endif()
 if(TARGET brulion_sync_testsupport)
     brulion_add_test(tst_shell_workspace_sync SOURCES tst_workspace_sync.cpp
-        LIBS brulion_shell brulion_sync_testsupport brulion_pdfview)
+        LIBS brulion_shell brulion_content brulion_sync_testsupport brulion_pdfview)
     # End-to-end encrypted Nextcloud folders through Workspace.sync and the in-memory server: a
     # new encrypted notebook, a second device by its password or recovery key, refusals, a
     # device without the key locked, the connection test.

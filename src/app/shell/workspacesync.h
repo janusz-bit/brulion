@@ -88,6 +88,7 @@ class SyncScheduler;
 class SyncHistory;
 class SyncthingClient;
 class WebDavClient;
+struct FileVersion;
 class FolderDavTransport;
 class EncryptingTransport;
 struct WebDavError;
@@ -364,6 +365,15 @@ public:
     Q_INVOKABLE void changeEncryptionPassword(const QString &newPassword);
     /// Ask the Syncthing daemon now.
     Q_INVOKABLE void refreshSyncthing();
+    /// The earlier versions Nextcloud keeps of the notebook's page `path` (a plain Nextcloud
+    /// folder; none in an encrypted one, a device folder or without Nextcloud's versions):
+    /// `done(versions)`, newest first, later.
+    /// A plain Nextcloud folder is synced: its server may keep versions.
+    bool keepsServerVersions() const;
+    void serverVersions(const QString &path, std::function<void(const QList<sync::FileVersion> &)> done);
+    /// The text of one of them (`ok` false when it could not be fetched).
+    void serverVersionText(const QString &path, const QString &id,
+                           std::function<void(bool ok, const QByteArray &bytes)> done);
     /// Texts of a conflict for BMergeView: { original, copy, title, ours (the original's text),
     /// theirs (the copy's), device, when, text (both are text files) }; {} when unknown.
     Q_INVOKABLE QVariantMap conflictDetails(const QString &copy);

@@ -7911,11 +7911,18 @@ program or library, and only the folder's files travel, never the history.
   changes is read (else a minute later).
 * **A note's history there** — HistoryView's model (`content::HistoryModel`) adds the page's
   versions on GitHub when the notebook is linked: `RepoSync::history()` (the linked branch's commits
-  that changed it, `GitHubClient::commits()`, 30 at most) as rows of reason `github` ("On GitHub:
-  <message>", the author and short id, icon `git-commit`) in time order among this device's; a
-  row's text is fetched when it is first shown (`RepoSync::versionAt()`: the folder listed at that
-  commit, then the blob the tree names; `textSerial` tells the view, "Fetching this version from
-  GitHub…" meanwhile), and Restore writes it as the page (the current text kept as a version).
+  that changed it, `GitHubClient::commits()`, 30 at most) as rows of reason `github` ("In the
+  repository: <message>", the author and short id, icon `git-commit`) in time order among this
+  device's; a row's text is fetched when it is first shown (`RepoSync::versionAt()`: the folder
+  listed at that commit, then the blob the tree names; `textSerial` tells the view, "Fetching this
+  version from the repository…" meanwhile), and Restore writes it as the page (the current text
+  kept as a version). A notebook in a plain Nextcloud folder adds the earlier versions the server
+  keeps the same way — who changed what in a folder shared with others: `WorkspaceSync::
+  serverVersions()` (`WebDavClient::versions()`: the file's `oc:fileid`, then PROPFIND of
+  `…/dav/versions/<user>/versions/<fileid>`, `nc:version-author` since Nextcloud 28) as rows of
+  reason `server` ("On the server, by <who>", their size, icon `cloud`; "Fetching this version
+  from the server…"); none in an end-to-end encrypted folder (their versions are ciphertext), a
+  device folder or without Nextcloud's versions app.
 * **Opening one** — the start screen's card "Notes on GitHub?" → "Open from GitHub…"
   (`qml/io/GitHubOpenDialog.qml`), also "Open as a new notebook…" in the sync center's GitHub tab:
   the address as pasted — `owner/name`, a github.com page of the repository, of a folder

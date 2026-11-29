@@ -408,9 +408,11 @@ done in the repository simply disappears from the list.
   older servers' OCS answers) and WebDAV servers (Apache, nginx; a protected site's lock pages and
   sealed files served from them), on the desktop, Android and in the browser (CORS); protected
   pages in Safari and on phones' browsers (only Chromium and Firefox are tested).
-* **Shared notebooks** — a notebook shared with another person: who changed what, comments; to be
-  decided whether Nextcloud is enough or live editing is needed (Logseq RTC, AFFiNE, Obsidian:
-  "Multiplayer" planned).
+* **Shared notebooks** — a notebook shared with another person: who changed what is shown for a
+  Nextcloud folder (the server's versions with their authors in a page's history; checked against
+  an in-memory server only — to try against a real Nextcloud 28+ and an older one, which names no
+  author); comments still to come; to be decided whether live editing is needed (Logseq RTC,
+  AFFiNE, Obsidian: "Multiplayer" planned).
 * **Notebooks from GitHub — check against the real GitHub and further ideas.** The GitHub notebook
   (docs/UI.md "Notebooks from GitHub", core `github`) is tested against an in-memory GitHub
   (`tests/core/github/fakegithub.h`). What remains:

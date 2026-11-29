@@ -10,6 +10,9 @@
 // reason ("user" | "external" | "sync" | "import" | "system" | "cli" | other), reasonLabel
 // (translated), reasonIcon (Lucide name), newest (the first row).
 // currentText / exists: the page as it is now (a deleted page has versions but no file).
+// A notebook kept in a plain Nextcloud folder (Workspace.sync) adds the earlier versions the server
+// keeps (reason "server", reasonLabel "On the server, by <who>", icon cloud; their text fetched
+// when asked for, as GitHub's).
 // A notebook linked to a GitHub repository (Workspace.github) adds the page's versions there: the
 // commits of the linked branch that changed it (reason "github", reasonLabel "On GitHub: <its
 // message>", sizeLabel its author and short id), in time order among this device's; their text is
@@ -99,20 +102,31 @@ private:
         QDateTime time;
         qint64 size = 0;
         QString reason;
-        QString commit; ///< a GitHub version: its commit, message (first line) and author
+        /// A version elsewhere: its id there (a GitHub commit, a Nextcloud version), the commit's
+        /// message (first line) and who wrote it.
+        QString remote;
         QString message;
         QString author;
 
         friend bool operator==(const Version &, const Version &) = default;
     };
-    /// The page's versions on GitHub asked for again (a new page, or none asked for yet).
-    void fetchGitHub();
-    void fetchText(const QString &commit);
+    /// A row's label: a remote version's (GitHub's commit message, the server's author), else its reason's.
+    static QString labelOf(const Version &v);
+    /// The page's versions on GitHub and on the Nextcloud server asked for again (a new page,
+    /// or none asked for yet).
+    void fetchRemote();
+    void fetchGitHub(int ask);
+    void fetchServer(int ask);
+    void fetchText(const Version &version);
+    /// Asks the version's place for its text (`take` later); false when it is not reachable.
+    bool fetchFrom(shell::Workspace *ws, const Version &version,
+                   const std::function<void(bool, const QByteArray &)> &take) const;
     QList<Version> m_rows;
-    QList<Version> m_github;         ///< the page's versions on GitHub (m_githubPath's)
-    QString m_githubPath;            ///< the page they were asked for ("" none)
-    int m_githubAsk = 0;             ///< the newest request (an older answer is dropped)
-    QHash<QString, QString> m_texts; ///< commit → its text of the page
+    QList<Version> m_github;         ///< the page's versions on GitHub (m_remotePath's)
+    QList<Version> m_server;         ///< … on the Nextcloud server
+    QString m_remotePath;            ///< the page they were asked for ("" none)
+    int m_remoteAsk = 0;             ///< the newest request (an older answer is dropped)
+    QHash<QString, QString> m_texts; ///< a remote version's id → its text of the page
     QSet<QString> m_fetching;
     int m_textSerial = 0;
     QString m_path;
