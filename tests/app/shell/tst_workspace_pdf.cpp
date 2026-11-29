@@ -133,6 +133,7 @@ private Q_SLOTS:
         QFile f(o.root + u"/"_s + path);
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray after = f.readAll();
+        f.close(); // (Windows replaces no file that is open: the next change could not be saved)
         QVERIFY(after.startsWith(before));
         const QList<brulion::pdfoutline::Annotation> got = brulion::pdfoutline::readAnnotations(after);
         QCOMPARE(got.size(), 2);
@@ -168,7 +169,6 @@ private Q_SLOTS:
         QVERIFY(!o.ws->annotatePdf(path, 1, {}, u"highlight"_s, QString()).isEmpty());
         QVERIFY(!o.ws->annotatePdf(path, 1, line, u"strzałka"_s, QString()).isEmpty());
         QVERIFY(!o.ws->annotatePdf(u"assets/brak.pdf"_s, 1, line, u"highlight"_s, QString()).isEmpty());
-        f.close();
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(brulion::pdfoutline::readAnnotations(f.readAll()).size(), 1);
     }
