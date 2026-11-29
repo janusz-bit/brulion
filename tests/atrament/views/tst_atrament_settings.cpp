@@ -176,6 +176,12 @@ private Q_SLOTS:
     void partsOfTheLastFrame();
     void noteAndHeading();
     void ghostButtonKeepsItsWidth();
+    void choiceIcons();
+    void swatchesPerLine_data();
+    void swatchesPerLine();
+    void swatchesRow();
+    void swatchesWrapEvenly();
+    void buttonRowWithoutTitle();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -492,6 +498,136 @@ void TestAtramentSettings::ghostButtonKeepsItsWidth()
     const at::Rect framedButton = framed.node(at::Role::Button, u"Uruchom")->bounds;
     QVERIFY(std::abs(framedButton.width() - framed.part(2, SettingsView::Part::Row).width()) < 1);
     QVERIFY(framed.quadsIn(at::rgb(0xf0f0ff), framedButton) > 0);
+}
+
+// A choice's options with icons (Theme's System / Light / Dark): parsed, drawn before the words.
+void TestAtramentSettings::choiceIcons()
+{
+    QVariantMap theme{
+            {u"key"_s, u"theme"_s},
+            {u"kind"_s, u"choice"_s},
+            {u"title"_s, u"Motyw"_s},
+            {u"options"_s,
+             QVariantList{QVariantMap{{u"value"_s, u"light"_s}, {u"text"_s, u"Jasny"_s}, {u"icon"_s, u"sun"_s}},
+                          QVariantMap{{u"value"_s, u"dark"_s}, {u"text"_s, u"Ciemny"_s}, {u"icon"_s, u"moon"_s}},
+                          option(u"system"_s, u"System"_s)}},
+            {u"value"_s, u"dark"_s}};
+    const SettingChoice choice = std::get<SettingChoice>(SettingRow::fromMap(theme).control);
+    QCOMPARE(choice.icons, (std::vector<QString>{u"sun"_s, u"moon"_s, QString()}));
+    Harness withIcons({{u"rows"_s, QVariantList{theme}}});
+    theme[u"options"_s] = QVariantList{option(u"light"_s, u"Jasny"_s), option(u"dark"_s, u"Ciemny"_s),
+                                       option(u"system"_s, u"System"_s)};
+    Harness plain({{u"rows"_s, QVariantList{theme}}});
+    const float iconWidth = withIcons.node(at::Role::Tab, u"Jasny")->bounds.width()
+                            - plain.node(at::Role::Tab, u"Jasny")->bounds.width();
+    QVERIFY2(iconWidth > 10, qPrintable(QString::number(iconWidth)));
+    QVERIFY(std::abs(withIcons.node(at::Role::Tab, u"System")->bounds.width()
+                     - plain.node(at::Role::Tab, u"System")->bounds.width())
+            < 1);
+}
+
+void TestAtramentSettings::swatchesPerLine_data()
+{
+    QTest::addColumn<int>("count");
+    QTest::addColumn<float>("room");
+    QTest::addColumn<int>("perLine");
+    QTest::newRow("all on one line") << 8 << 400.0f << 8;
+    QTest::newRow("4 + 4, not 7 + 1") << 8 << 250.0f << 4;
+    QTest::newRow("3 + 3 + 2") << 8 << 120.0f << 3;
+    QTest::newRow("narrower than one") << 3 << 10.0f << 1;
+    QTest::newRow("none") << 0 << 300.0f << 0;
+}
+
+// ShellSettingRow.evenWrapWidth's rule: one line when the room holds them, else lines of the same
+// count (the last one shorter by the rest).
+void TestAtramentSettings::swatchesPerLine()
+{
+    QFETCH(int, count);
+    QFETCH(float, room);
+    QFETCH(int, perLine);
+    QCOMPARE(views::atr::swatchesPerLine(count, 34, room), perLine);
+}
+
+static QVariantMap accentRow(const QString &value)
+{
+    QVariantList options;
+    const std::pair<const char *, int> presets[] = {{"coral", 0xe8590c},   {"blue", 0x1c7ed6}, {"green", 0x2f9e44},
+                                                    {"violet", 0x7048e8},  {"teal", 0x0c8599}, {"red", 0xe03131},
+                                                    {"graphite", 0x495057}};
+    for (const auto &[name, colour] : presets)
+        options.append(QVariantMap{{u"value"_s, QString::fromLatin1(name)},
+                                   {u"colour"_s, QColor::fromRgb(QRgb(colour))},
+                                   {u"label"_s, QString::fromLatin1(name)}});
+    options.append(QVariantMap{{u"value"_s, u"custom"_s}, {u"label"_s, u"Własny…"_s}, {u"icon"_s, u"plus"_s}});
+    return {{u"key"_s, u"accent"_s},          {u"kind"_s, u"swatches"_s},
+            {u"title"_s, u"Kolor akcentu"_s}, {u"description"_s, u"Zaznacza dziś i bieżącą kartę."_s},
+            {u"options"_s, options},          {u"value"_s, value}};
+}
+
+// The accent's swatches: a radio group named by the title, each a radio button named by its label,
+// the selected one checked and ringed; a click asks for its value, ← / → for the one beside.
+void TestAtramentSettings::swatchesRow()
+{
+    const SettingRow parsed = SettingRow::fromMap(accentRow(u"blue"_s));
+    const auto *swatches = std::get_if<SettingSwatches>(&parsed.control);
+    QVERIFY(swatches);
+    QCOMPARE(int(swatches->options.size()), 8);
+    QCOMPARE(swatches->selected, 1);
+    QVERIFY(swatches->options[1].colour && *swatches->options[1].colour == at::rgb(0x1c7ed6));
+    QVERIFY(!swatches->options[7].colour);
+    QCOMPARE(swatches->options[7].icon, u"plus"_s);
+    Harness h({{u"rows"_s, QVariantList{accentRow(u"blue"_s)}}, {u"text"_s, QColor(0x10, 0x10, 0x10)}}, {800, 400});
+    QVERIFY2(h.node(at::Role::Group, u"Kolor akcentu"), qPrintable(h.dump()));
+    const at::AccessibilityNode *blue = h.node(at::Role::RadioButton, u"blue");
+    QVERIFY(blue && blue->states.checked);
+    QVERIFY(!h.node(at::Role::RadioButton, u"teal")->states.checked);
+    QVERIFY(h.node(at::Role::RadioButton, u"Własny"));
+    // (Wide: beside the text.)
+    QVERIFY(h.part(0, SettingsView::Part::Control).top() < h.part(0, SettingsView::Part::Text).bottom());
+    // The ring: a quad framed in the text colour around the selected swatch only.
+    int rings = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->borderColor == at::rgb(0x101010) && q->borderWidths.top >= 2)
+            rings += blue->bounds.contains(q->bounds.center()) ? 1 : 100;
+    QCOMPARE(rings, 1);
+    h.tw.simulateClick(h.node(at::Role::RadioButton, u"teal")->bounds.center());
+    QCOMPARE(h.actions.last(), u"choose key=accent value=teal"_s);
+    h.tw.simulateKeystrokes(u"right");
+    QCOMPARE(h.actions.last(), u"choose key=accent value=green"_s);
+    h.tw.simulateKeystrokes(u"left");
+    QCOMPARE(h.actions.last(), u"choose key=accent value=coral"_s);
+}
+
+// Narrow and compact: the swatches below the text, in even lines (4 + 4).
+void TestAtramentSettings::swatchesWrapEvenly()
+{
+    Harness h({{u"rows"_s, QVariantList{accentRow(u"coral"_s)}}, {u"compact"_s, true}}, {250, 400});
+    QVERIFY(h.part(0, SettingsView::Part::Control).top() >= h.part(0, SettingsView::Part::Text).bottom());
+    const float firstLine = h.node(at::Role::RadioButton, u"coral")->bounds.center().y;
+    int onFirst = 0;
+    for (const char16_t *name : {u"coral", u"blue", u"green", u"violet", u"teal", u"red", u"graphite", u"Własny"})
+        onFirst += std::abs(h.node(at::Role::RadioButton, name)->bounds.center().y - firstLine) < 1 ? 1 : 0;
+    QCOMPARE(onFirst, 4);
+}
+
+// A ghost button without a title at the group's end ("Restore the default look…"): no text column,
+// the button at the row's start.
+void TestAtramentSettings::buttonRowWithoutTitle()
+{
+    QVariantList rows = generalRows();
+    rows.append(QVariantMap{{u"key"_s, u"reset"_s},
+                            {u"kind"_s, u"button"_s},
+                            {u"text"_s, u"Przywróć domyślny wygląd…"_s},
+                            {u"icon"_s, u"rotate-ccw"_s},
+                            {u"ghost"_s, true}});
+    Harness h({{u"rows"_s, rows}});
+    const at::Rect row = h.part(3, SettingsView::Part::Row);
+    const at::Rect button = h.node(at::Role::Button, u"Przywróć")->bounds;
+    QVERIFY2(std::abs(button.left() - row.left()) < 1, qPrintable(u"%1 %2"_s.arg(button.left()).arg(row.left())));
+    QVERIFY(!h.view.read(h.app).partBounds(3, SettingsView::Part::Text));
+    h.tw.simulateClick(button.center());
+    QCOMPARE(h.actions.last(), u"click key=reset"_s);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

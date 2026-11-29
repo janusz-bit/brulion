@@ -34,15 +34,31 @@ struct SettingSwitch {
 };
 struct SettingChoice {
     std::vector<std::u16string> options; // the segments' words
+    std::vector<QString> icons;          // each one's icon before its word ("": none)
     QVariantList values;                 // what each one sets
     int selected = -1;                   // the row's value among them (−1: none)
+};
+// Round colour buttons (the accent's presets, "Custom…"): BColorSwatch's.
+struct SettingSwatch {
+    QVariant value;
+    std::optional<atrament::Color> colour; // none: `icon` on the sunken surface ("Custom…" without one)
+    QString label;                         // the radio button's name
+    QString icon;
+};
+struct SettingSwatches {
+    std::vector<SettingSwatch> options;
+    int selected = -1;
 };
 struct SettingButton {
     QString text;
     QString icon;       // a page icon's name ("": none)
     bool ghost = false; // a text button without a frame
 };
-using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton>;
+using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches>;
+
+// How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
+// same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
+int swatchesPerLine(int count, float swatchWidth, float room);
 
 struct SettingRow {
     QString key;
@@ -50,8 +66,9 @@ struct SettingRow {
     QString description;
     SettingControl control;
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
-    // {on}, "choice" {options: [{value, text}], value}, "button" {text, icon, ghost}; any other
-    // kind a heading.
+    // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, ghost} (without
+    // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value}; any
+    // other kind a heading.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -115,6 +132,10 @@ private:
     atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
     atrament::Div button(int row, const SettingButton &b);
+    atrament::AnyElement swatches(int row, const SettingSwatches &s, atrament::Context<SettingsView> &cx);
+    atrament::AnyElement swatch(int row, int index, const SettingSwatch &s, bool selected);
+    float rowWidth() const;
+    atrament::SegmentIcon choiceIcons(const SettingChoice &choice) const;
     bool tabKey(const atrament::Keystroke &k, atrament::Window &window, atrament::Context<SettingsView> &cx);
     void focusRow(int row, atrament::Window &window, atrament::Context<SettingsView> &cx);
     void tellHeight(float height);
@@ -126,6 +147,7 @@ private:
     atrament::FocusHandle m_root;               // the group's own while no control has it (Tab)
     int m_focusedRow = -1;
     float m_toldHeight = -1;
+    float m_viewWidth = 0; // the window's, for the swatches' even lines
     PartRecorder<Part> m_parts;
 };
 

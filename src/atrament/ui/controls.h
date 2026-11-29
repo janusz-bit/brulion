@@ -52,11 +52,14 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListen
 Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
                   ToggleListener onChange, const ControlLook &look = {});
 
+// A segment's icon, drawn before its word: `icon(index)` (an empty element: that segment has none).
+using SegmentIcon = Fn<AnyElement(int index)>;
+
 // The options as segments on a band, `selected` raised. A click on another asks for it, ← / →
 // for the one beside, Home / End the first / last; for screen readers a tab list named by `label`,
-// its tabs the options, the selected one selected.
+// its tabs the options, the selected one selected. `icon` (optional) puts an icon before a word.
 Div segmented(ElementId id, std::span<const std::u16string> options, int selected, std::u16string_view label,
-              ChoiceListener onSelect, const ControlLook &look = {});
+              ChoiceListener onSelect, const ControlLook &look = {}, const SegmentIcon &icon = {});
 
 // A track from `min` to `max` filled up to `value`, its thumb there. A press on it asks for the
 // value under the pointer, a drag goes on asking (on steps of `step`, 0: none; clamped to the

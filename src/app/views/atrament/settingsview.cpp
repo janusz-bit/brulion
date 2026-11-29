@@ -4,6 +4,8 @@
 #include "pageicons.h"
 #include "renderedspans.h"
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace brulion::views::atr {
@@ -63,6 +65,7 @@ SettingControl choiceFrom(const QVariantMap &row)
     for (const QVariant &o : row.value(u"options"_s).toList()) {
         const QVariantMap option = o.toMap();
         choice.options.push_back(option.value(u"text"_s).toString().toStdU16String());
+        choice.icons.push_back(option.value(u"icon"_s).toString());
         choice.values.append(option.value(u"value"_s));
     }
     choice.selected = int(choice.values.indexOf(value));
@@ -75,8 +78,39 @@ SettingControl buttonFrom(const QVariantMap &row)
                          row.value(u"ghost"_s).toBool()};
 }
 
+SettingSwatch swatchFrom(const QVariantMap &option)
+{
+    const QColor c = option.value(u"colour"_s).value<QColor>();
+    return {option.value(u"value"_s),
+            c.isValid()
+                    ? std::optional(at::Color{float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())})
+                    : std::nullopt,
+            option.value(u"label"_s).toString(), option.value(u"icon"_s).toString()};
+}
+
+SettingControl swatchesFrom(const QVariantMap &row)
+{
+    SettingSwatches s{mapsAs(row.value(u"options"_s).toList(), &swatchFrom), -1};
+    const QVariant value = row.value(u"value"_s);
+    for (std::size_t i = 0; i < s.options.size(); ++i)
+        if (s.options[i].value == value)
+            s.selected = int(i);
+    return s;
+}
+
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
-        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}};
+        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom}};
+
+// A swatch: BColorSwatch's 26-px circle in a 34-px button (a finger's 44).
+constexpr float kSwatch = 26;
+constexpr float kSwatchBox = 34;
+
+// Black or white, whichever reads on `c` (BColorSwatch's check).
+at::Color readableOn(at::Color c)
+{
+    const float luminance = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+    return luminance > 0.55f ? at::rgb(0x000000) : at::rgb(0xffffff);
+}
 
 // A focused control's ring (outside it: its layout stays).
 void ring(at::Style &s, at::Color colour)
@@ -113,6 +147,14 @@ SettingsLook SettingsLook::fromMap(const QVariantMap &look)
     t.note = look.value(u"note"_s).toString();
     t.rows = mapsAs(look.value(u"rows"_s).toList(), &SettingRow::fromMap);
     return t;
+}
+
+int swatchesPerLine(int count, float swatchWidth, float room)
+{
+    if (count <= 0)
+        return 0;
+    const int lines = std::max(1, int(std::ceil(count * swatchWidth / std::max(swatchWidth, room))));
+    return int(std::ceil(double(count) / lines));
 }
 
 SettingsView::Part SettingsView::partNamed(const QString &name)
@@ -230,14 +272,116 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
                                                          v.act(u"choose"_s,
                                                                {{u"key"_s, key}, {u"value"_s, values.value(index)}});
                                                      }),
-                                                     m_look.controls)
+                                                     m_look.controls, choiceIcons(*choice))
                                                .flexGrow(1)
                                                .trackFocus(m_focus[std::size_t(row)])
                                                .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); }));
     } else if (const auto *b = std::get_if<SettingButton>(&r.control)) {
         std::move(d).when(!b->ghost, [](at::Div &&e) { return std::move(e).flexGrow(1); }).child(button(row, *b));
+    } else if (const auto *s = std::get_if<SettingSwatches>(&r.control)) {
+        // (Compact: below the text always, as a wrapping group in ShellSettingRow.)
+        std::move(d)
+                .when(m_look.compact, [](at::Div &&e) { return std::move(e).wFull(); })
+                .child(swatches(row, *s, cx));
     }
     return std::move(d).child(m_parts.tracker(row, Part::Control, false));
+}
+
+// The icons before a choice's words (none: no function).
+at::SegmentIcon SettingsView::choiceIcons(const SettingChoice &choice) const
+{
+    if (std::all_of(choice.icons.begin(), choice.icons.end(), [](const QString &i) { return i.isEmpty(); }))
+        return {};
+    const std::vector<QString> icons = choice.icons;
+    const float size = m_look.iconSize;
+    const at::Color colour = m_look.text;
+    return [icons, size, colour](int i) -> at::AnyElement {
+        const QString name = i >= 0 && std::size_t(i) < icons.size() ? icons[std::size_t(i)] : QString();
+        return name.isEmpty() ? at::AnyElement() : editor::atr::iconElement(name, size, colour);
+    };
+}
+
+// The row's width inside the card (the window's, less the card's padding and border).
+float SettingsView::rowWidth() const
+{
+    return m_viewWidth - (m_look.compact ? 0 : 2 * (kCardPadding + 1));
+}
+
+// A swatch: the circle in its colour (or the sunken surface with an icon), the selected one ringed
+// in the text colour with a check that reads on it; a click asks for its value.
+at::AnyElement SettingsView::swatch(int row, int index, const SettingSwatch &s, bool selected)
+{
+    const SettingsView *self = this;
+    const QString key = m_look.rows[std::size_t(row)].key;
+    const QVariant value = s.value;
+    const at::Color fill = s.colour.value_or(m_look.controls.band);
+    const QString icon = selected && s.colour ? u"check"_s : s.icon;
+    const float box = m_look.controls.touch ? 44 : kSwatchBox;
+    return at::div()
+            .id(at::ElementId(u"swatch", std::uint64_t(index)))
+            .size(box)
+            .flexShrink0()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .roundedFull()
+            .border(2)
+            .borderColor(selected ? m_look.text : at::transparent())
+            .hover([c = m_look.buttonBorder, selected](at::Style &st) {
+                if (!selected)
+                    st.borderColor = c;
+            })
+            .cursorPointer()
+            .role(at::Role::RadioButton)
+            .ariaLabel(u16View(s.label))
+            .checked(selected)
+            .onClick([self, key, value](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"choose"_s, {{u"key"_s, key}, {u"value"_s, value}});
+            })
+            .child(at::div().size(kSwatch).flexRow().itemsCenter().justifyCenter().roundedFull().bg(fill).when(
+                    !icon.isEmpty(), [&icon, fill, this](at::Div &&d) {
+                        return std::move(d).child(editor::atr::iconElement(
+                                icon, m_look.iconSize, fill == m_look.controls.band ? m_look.text : readableOn(fill)));
+                    }));
+}
+
+// The swatches in even lines (beside the text: the room the text leaves; compact: the row's),
+// a radio group named by the title; ← / → ask for the one beside the selected.
+at::AnyElement SettingsView::swatches(int row, const SettingSwatches &s, at::Context<SettingsView> &)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    const int count = int(s.options.size());
+    const float box = m_look.controls.touch ? 44 : kSwatchBox;
+    const float room = m_look.compact ? rowWidth() : rowWidth() - kMinTextWidth - kTextBesideGap;
+    const SettingsView *self = this;
+    const QString key = r.key;
+    std::vector<QVariant> values;
+    for (const SettingSwatch &o : s.options)
+        values.push_back(o.value);
+    const int selected = s.selected;
+    at::Div group =
+            at::div()
+                    .w(swatchesPerLine(count, box, room) * box)
+                    .flexRow()
+                    .flexWrap()
+                    .role(at::Role::Group)
+                    .ariaLabel(u16View(r.title))
+                    .trackFocus(m_focus[std::size_t(row)])
+                    .focused([c = m_look.focusRing](at::Style &st) { ring(st, c); })
+                    .onKeyDown([self, key, values, selected](const at::KeyDownEvent &e, at::Window &w, at::App &) {
+                        const int to = e.keystroke.modifiers.any()
+                                               ? -1
+                                               : at::segmentAfterKey(e.keystroke.key, std::max(0, selected),
+                                                                     int(values.size()));
+                        if (to < 0)
+                            return;
+                        w.stopPropagation();
+                        if (to != selected)
+                            self->act(u"choose"_s, {{u"key"_s, key}, {u"value"_s, values[std::size_t(to)]}});
+                    });
+    for (int i = 0; i < count; ++i)
+        std::move(group).child(swatch(row, i, s.options[std::size_t(i)], i == s.selected));
+    return group;
 }
 
 at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
@@ -260,6 +404,8 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
                 .child(m_parts.tracker(row, Part::Text, false))
                 .child(m_parts.tracker(row, Part::Control, false));
     }
+    if (r.title.isEmpty() && std::holds_alternative<SettingButton>(r.control))
+        return at::div().relative().flexRow().child(control(row, cx)).child(m_parts.tracker(row, Part::Row, true));
     const at::Length basis = m_look.compact ? at::Length::percent(kCompactTextShare) : at::Length::px(kMinTextWidth);
     return at::div()
             .relative()
@@ -329,6 +475,7 @@ at::Div SettingsView::card(at::Context<SettingsView> &cx)
 at::AnyElement SettingsView::render(at::Window &window, at::Context<SettingsView> &cx)
 {
     m_parts.clear();
+    m_viewWidth = window.viewportSize().width;
     noteFocus(window);
     const at::EntityId id = m_id;
     SettingsView *self = this;

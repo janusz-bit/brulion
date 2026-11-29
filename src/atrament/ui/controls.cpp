@@ -72,9 +72,11 @@ struct SliderKey {
 constexpr SliderKey kSliderKeys[] = {{u"left", -1, 0},      {u"down", -1, 0},   {u"right", 1, 0}, {u"up", 1, 0},
                                      {u"pagedown", -10, 0}, {u"pageup", 10, 0}, {u"home", 0, -1}, {u"end", 0, 1}};
 
-// A segmented choice's option `i`: as wide as its word — never broken — and a share of what the
-// band has beyond them; raised when `current`, a click asks for it otherwise.
-Div segment(int i, std::u16string_view option, bool current, const ChoiceListener &onSelect, const ControlLook &look)
+// A segmented choice's option `i`: its icon (if any) and its word — never broken —, as wide as
+// they are and a share of what the band has beyond them; raised when `current`, a click asks for it
+// otherwise.
+Div segment(int i, std::u16string_view option, bool current, const ChoiceListener &onSelect, const ControlLook &look,
+            AnyElement icon)
 {
     return div()
             .id(ElementId(u"segment", std::uint64_t(i)))
@@ -85,6 +87,7 @@ Div segment(int i, std::u16string_view option, bool current, const ChoiceListene
             .itemsCenter()
             .justifyCenter()
             .px(10)
+            .gap(6)
             .rounded(std::max(0.0f, look.radius - 2))
             .bg(current ? look.raised : transparent())
             .border(current ? 1.0f : 0.0f)
@@ -101,6 +104,7 @@ Div segment(int i, std::u16string_view option, bool current, const ChoiceListene
                 if (!current)
                     onSelect(i, w, a);
             })
+            .when(!icon.isEmpty(), [&icon](Div &&d) { return std::move(d).child(std::move(icon)); })
             .child(text(option));
 }
 
@@ -198,7 +202,7 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16stri
 }
 
 Div segmented(ElementId id, std::span<const std::u16string> options, int selected, std::u16string_view label,
-              ChoiceListener onSelect, const ControlLook &look)
+              ChoiceListener onSelect, const ControlLook &look, const SegmentIcon &icon)
 {
     const int count = int(options.size());
     const float height = look.touch ? 44 : 30;
@@ -223,7 +227,8 @@ Div segmented(ElementId id, std::span<const std::u16string> options, int selecte
                                onSelect(to, w, a);
                        });
     for (int i = 0; i < count; ++i)
-        std::move(band).child(segment(i, options[std::size_t(i)], i == selected, onSelect, look));
+        std::move(band).child(
+                segment(i, options[std::size_t(i)], i == selected, onSelect, look, icon ? icon(i) : AnyElement()));
     return band;
 }
 

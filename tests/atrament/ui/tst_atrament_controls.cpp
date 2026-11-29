@@ -153,6 +153,7 @@ private Q_SLOTS:
     void switchShowsItsStateBeyondColour();
     void switchWithADescription();
     void segmentedPicks();
+    void segmentIcons();
     void sliderPressDragAndKeys();
     void sliderForScreenReaders();
     void sliderValues_data();
@@ -265,6 +266,54 @@ void TestAtramentControls::switchWithADescription()
                     Rect::fromLTRB(row.right() - 34, row.center().y - 2, row.right(), row.center().y + 2)));
     h.tw.simulateClick({text.left() + 10, text.bottom() - 6});
     QVERIFY(h.state().motion);
+}
+
+// A segment's icon before its word (System / Light / Dark with theirs); a segment the icon function
+// gives nothing for has none; a click on the icon picks its segment.
+void TestAtramentControls::segmentIcons()
+{
+    struct Icons {
+        int picked = -1;
+        AnyElement render(Window &, Context<Icons> &cx)
+        {
+            const std::u16string options[] = {u"System", u"Jasny", u"Ciemny"};
+            return div().w(400).h(100).p(20).bg(white()).child(segmented(
+                    u"theme", options, 0, u"Motyw",
+                    cx.listener([](Icons &v, int to, Window &, Context<Icons> &) { v.picked = to; }), testLook(),
+                    [](int i) -> AnyElement {
+                        return i == 2 ? AnyElement() : AnyElement(div().size(14).bg(rgb(i == 0 ? 0x00ff00 : 0xff00ff)));
+                    }));
+        }
+    };
+    auto platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({400, 100}, 1);
+    Entity<Icons> view = app.newEntity<Icons>();
+    app.openWindow(tw, view);
+    app.windows().front()->setAccessibilityEnabled(true);
+    tw.settle();
+    auto tab = [&app](std::u16string_view name) -> Rect {
+        for (const AccessibilityNode *n : app.windows().front()->accessibilityTree().nodes())
+            if (n->role == Role::Tab && n->name == name)
+                return n->bounds;
+        return {};
+    };
+    auto iconIn = [&tw](Color c, Rect r) {
+        for (const Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<Quad>(&p); q && q->background.color == c && r.contains(q->bounds.center()))
+                return q->bounds;
+        return Rect{};
+    };
+    const Rect system = tab(u"System"), light = tab(u"Jasny");
+    const Rect systemIcon = iconIn(rgb(0x00ff00), system);
+    QVERIFY(systemIcon.width() > 13);
+    QVERIFY(iconIn(rgb(0xff00ff), light).width() > 13);
+    QCOMPARE(iconIn(rgb(0x00ff00), tab(u"Ciemny")).width(), 0.0f);
+    QCOMPARE(iconIn(rgb(0xff00ff), tab(u"Ciemny")).width(), 0.0f);
+    // (Before the word: the icon in the segment's left half.)
+    QVERIFY(systemIcon.center().x < system.center().x);
+    tw.simulateClick(iconIn(rgb(0xff00ff), light).center());
+    QCOMPARE(view.read(app).picked, 1);
 }
 
 void TestAtramentControls::segmentedPicks()
