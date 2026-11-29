@@ -31,8 +31,9 @@
 
 namespace brulion::views::atr {
 
-// A row's control (none: a heading row).
+// A row's control (none: a heading row, titling the rows after it; or a row of words only).
 struct SettingHeading { };
+struct SettingWords { };
 struct SettingSwitch {
     bool on = false;
     QString icon; // before its words ("": none)
@@ -99,8 +100,9 @@ struct SettingField {
     QString icon;
     QString error; // "": none
 };
-using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
-                                    SettingChecks, SettingOrder, SettingSlots, SettingField, SettingBadge>;
+using SettingControl =
+        std::variant<SettingHeading, SettingWords, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
+                     SettingChecks, SettingOrder, SettingSlots, SettingField, SettingBadge>;
 
 // How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
@@ -122,13 +124,15 @@ struct SettingRow {
     SettingControl control;
     std::vector<SettingExtra> extras; // after its control
     bool disabled = false;            // drawn faded, asking nothing (a choice, a switch, a button)
+    std::optional<float> progress;    // a bar under the row, its share (0–1) filled
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, variant} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
-    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}; any
-    // other kind a heading; any kind's `extra` {key, icon, label}: an icon button after it.
+    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}, "text" (its
+    // words only); any other kind a heading; any kind's `progress` (0–1); any kind's `extra` {key, icon, label}: an
+    // icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -207,6 +211,7 @@ private:
     atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
     atrament::Div button(int row, const SettingButton &b);
     atrament::Div buttonLook(const QString &text, const QString &icon, ButtonVariant variant) const;
+    atrament::AnyElement withProgress(int row, atrament::AnyElement element) const;
     atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
     atrament::AnyElement order(int row, const SettingOrder &o);
     atrament::AnyElement orderItem(int row, int index, const SettingItem &item, int count);

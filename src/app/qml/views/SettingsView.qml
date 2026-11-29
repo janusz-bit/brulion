@@ -4791,7 +4791,10 @@ Item {
             spacing: Theme.space8
             AttachmentSettings {}
             // Search by meaning (qml/shell/ShellSemanticSettings: the model on this device).
-            ShellSemanticSettings {}
+            ShellSemanticSettings {
+                atrament: root.settingsAtrament
+                settingsView: root
+            }
         }
     }
 

@@ -56,6 +56,8 @@ constexpr std::pair<const char *, at::Color at::ControlLook::*> kControlColors[]
 constexpr float kCardPadding = 20;   // Theme.space5
 constexpr float kRowGap = 32;        // Theme.space8: 16 px on each side of the hairline
 constexpr float kCompactRowGap = 24; // Theme.space6
+constexpr float kProgressGap = 12;   // Theme.space3: a progress bar under its row (BProgressBar)
+constexpr float kProgressHeight = 4; // BProgressBar's track
 constexpr float kTextBesideGap = 16; // the text to its control (Theme.space4)
 constexpr float kStackedGap = 8;     // the text above its control (Theme.space2)
 // The least the text keeps beside its control: ShellSettingRow's minTextWidth, compact 40 %.
@@ -157,17 +159,34 @@ SettingControl fieldFrom(const QVariantMap &row)
     return withWordsFrom(SettingField{}, row, kFieldWords);
 }
 
-constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
-        {u"field", &fieldFrom},   {u"badge", &badgeFrom},   {u"switch", &switchFrom},
-        {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom},
-        {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
+SettingControl wordsFrom(const QVariantMap &)
+{
+    return SettingWords{};
+}
 
-// A row with one control of its own, which Tab focuses (not a heading, nor a list or a grid of
+constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
+        {u"field", &fieldFrom},   {u"badge", &badgeFrom},       {u"switch", &switchFrom}, {u"choice", &choiceFrom},
+        {u"button", &buttonFrom}, {u"swatches", &swatchesFrom}, {u"checks", &checksFrom}, {u"order", &orderFrom},
+        {u"slots", &slotsFrom},   {u"text", &wordsFrom}};
+
+// The control is one of these kinds.
+template<class... Kinds>
+bool isAnyOf(const SettingControl &c)
+{
+    return (std::holds_alternative<Kinds>(c) || ...);
+}
+
+// A row without a control: a heading's or one of words.
+bool wordsOnly(const SettingControl &c)
+{
+    return isAnyOf<SettingHeading, SettingWords>(c);
+}
+
+// A row with one control of its own, which Tab focuses (not one of words, nor a list or a grid of
 // several below its words: the Layout group's).
 bool oneControl(const SettingControl &c)
 {
-    return !std::holds_alternative<SettingHeading>(c) && !std::holds_alternative<SettingChecks>(c)
-           && !std::holds_alternative<SettingOrder>(c) && !std::holds_alternative<SettingSlots>(c);
+    return !isAnyOf<SettingHeading, SettingWords, SettingChecks, SettingOrder, SettingSlots>(c);
 }
 
 QString viewWords(const char *text)
@@ -256,6 +275,8 @@ SettingRow SettingRow::fromMap(const QVariantMap &row)
     for (const SettingExtra &e : mapsAs(row.value(u"extras"_s).toList(), &SettingExtra::fromMap))
         r.extras.push_back(e);
     r.disabled = row.value(u"disabled"_s).toBool();
+    if (const QVariant progress = row.value(u"progress"_s); progress.isValid())
+        r.progress = std::clamp(progress.toFloat(), 0.0f, 1.0f);
     return r;
 }
 
@@ -860,8 +881,7 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
             .gapX(kTextBesideGap)
             .gapY(kStackedGap)
             .child(words(row).flexGrow(kTextGrow).flexShrink(1).flexBasis(textBasis(r.control)).minW(0))
-            .when(!std::holds_alternative<SettingHeading>(r.control),
-                  [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
+            .when(!wordsOnly(r.control), [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
             .child(m_parts.tracker(row, Part::Row, true));
 }
 
@@ -964,6 +984,28 @@ void SettingsView::noteFocus(at::Window &window)
         m_root.focus(window);
 }
 
+// A row with its progress under it: the band as wide as the row, its share in the accent.
+at::AnyElement SettingsView::withProgress(int row, at::AnyElement element) const
+{
+    const std::optional<float> progress = m_look.rows[std::size_t(row)].progress;
+    if (!progress)
+        return element;
+    return at::div()
+            .flexCol()
+            .gap(kProgressGap)
+            .child(std::move(element))
+            .child(at::div()
+                           .wFull()
+                           .h(kProgressHeight)
+                           .roundedFull()
+                           .bg(m_look.controls.band)
+                           .child(at::div()
+                                          .w(at::Length::percent(*progress * 100))
+                                          .hFull()
+                                          .roundedFull()
+                                          .bg(m_look.controls.trackOn)));
+}
+
 // The card of the rows, a hairline halfway between two (none below a heading row: it titles the
 // rows after it); compact: flat.
 at::Div SettingsView::card(at::Context<SettingsView> &cx)
@@ -979,7 +1021,7 @@ at::Div SettingsView::card(at::Context<SettingsView> &cx)
     });
     const int count = int(m_look.rows.size());
     for (int row = 0; row < count; ++row) {
-        std::move(card).child(rowElement(row, cx));
+        std::move(card).child(withProgress(row, rowElement(row, cx)));
         if (row + 1 == count)
             break;
         const bool line = !std::holds_alternative<SettingHeading>(m_look.rows[std::size_t(row)].control);

@@ -205,6 +205,8 @@ private Q_SLOTS:
     void extraVariants();
     void disabledSwitchAsksNothing();
     void disabledButtonAsksNothing();
+    void wordsRowsHaveHairlines();
+    void progressBelowTheRow();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1226,4 +1228,51 @@ void TestAtramentSettings::disabledButtonAsksNothing()
     Harness on({{u"rows"_s, QVariantList{row}}}, {640, 300});
     on.tw.simulateClick(on.node(at::Role::Button, u"Zablokuj")->bounds.center());
     QCOMPARE(on.actions.last(), u"click key=lockEncrypted"_s);
+}
+
+// A row of words only ("text": the Web Clipper's browser not installed) has its hairline after it,
+// as any row; a heading's (another kind) titles the rows after it, none.
+void TestAtramentSettings::wordsRowsHaveHairlines()
+{
+    const auto words = [](const QString &kind, const QString &title) {
+        return QVariantMap{
+                {u"key"_s, title}, {u"kind"_s, kind}, {u"title"_s, title}, {u"description"_s, u"Nie zainstalowano"_s}};
+    };
+    QVERIFY(std::holds_alternative<SettingWords>(SettingRow::fromMap(words(u"text"_s, u"Firefox"_s)).control));
+    Harness h({{u"rows"_s,
+                QVariantList{words(u"text"_s, u"Firefox"_s), words(u"text"_s, u"Chromium"_s), generalRows().at(2)}},
+               {u"divider"_s, QColor(0x00, 0xa0, 0x00)}},
+              {640, 400});
+    QCOMPARE(h.quads(at::Color(0, 0xa0 / 255.0f, 0, 1)).size(), 2);
+    Harness heading({{u"rows"_s, QVariantList{words(u"other"_s, u"Nagłówek"_s), generalRows().at(2)}},
+                     {u"divider"_s, QColor(0x00, 0xa0, 0x00)}},
+                    {640, 400});
+    QCOMPARE(heading.quads(at::Color(0, 0xa0 / 255.0f, 0, 1)).size(), 0);
+}
+
+// A row's progress (the model's download): a bar under the row as wide as it, its share filled in
+// the accent; none without it.
+void TestAtramentSettings::progressBelowTheRow()
+{
+    QVariantMap row{{u"key"_s, u"model"_s},         {u"kind"_s, u"button"_s},
+                    {u"title"_s, u"Plik modelu"_s}, {u"description"_s, u"Pobieranie: 25 %"_s},
+                    {u"text"_s, u"Zatrzymaj"_s},    {u"progress"_s, 0.25}};
+    QCOMPARE(SettingRow::fromMap(row).progress, std::optional<float>(0.25f));
+    const QVariantMap colours{{u"trackOn"_s, QColor(0x20, 0x40, 0xc0)}, {u"band"_s, QColor(0xe1, 0xe2, 0xe3)}};
+    QVariantMap look = colours;
+    look[u"rows"_s] = QVariantList{row};
+    Harness h(look, {640, 300});
+    const at::Rect r = h.part(0, SettingsView::Part::Row);
+    const at::Rect stop = h.node(at::Role::Button, u"Zatrzymaj")->bounds;
+    const QList<at::Rect> track = h.quads(at::rgb(0xe1e2e3)), fill = h.quads(at::rgb(0x2040c0));
+    QCOMPARE(track.size(), 1);
+    QCOMPARE(fill.size(), 1);
+    QVERIFY(std::abs(track.first().width() - r.width()) < 1);
+    QVERIFY(track.first().top() >= stop.bottom());
+    QVERIFY2(std::abs(fill.first().width() - r.width() * 0.25f) < 1, qPrintable(QString::number(fill.first().width())));
+    QCOMPARE(fill.first().left(), track.first().left());
+    row.remove(u"progress"_s);
+    look[u"rows"_s] = QVariantList{row};
+    Harness none(look, {640, 300});
+    QCOMPARE(none.quads(at::rgb(0xe1e2e3)).size(), 0);
 }

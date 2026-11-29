@@ -2241,6 +2241,13 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    passed after a call does not compile). `tst_atrament_settings` (disabledButtonAsksNothing),
    self-test `tst_views_qml_atrament_privacy_settings` ("Set a PIN…" opening the PIN dialog, the
    encrypted notes' 5 min, "Remember passwords" by its row).
+   Then Search by meaning (ShellSemanticSettings, hosting its own slot as Privacy does): one kind
+   more, a row's **`progress`** (0–1: a bar under the row, BProgressBar's 4-px track on the band, its
+   share in the accent — the model's download), and words-only rows (`"text"`) told from headings
+   (a hairline after them; a heading titles the rows after it). `tst_atrament_settings`
+   (wordsRowsHaveHairlines, progressBelowTheRow; 50 functions); no self-test (each action downloads
+   or opens a page): a screenshot checked. Not drawn: the spinner beside "Reading notes by
+   meaning" (Atrament has no animation frames for elements yet; the words say it).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
