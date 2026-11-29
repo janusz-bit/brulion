@@ -10,7 +10,7 @@ import Brulion
 // where this device has no Tesseract it says why and what to install), OCR's languages ("auto":
 // the UI language and English, or the models installed, one switch each), what the notebook's
 // attachments hold now and what is being read (with Pause / Resume), and the device's cache with
-// "Clear" (read again from the files).
+// "Clear" (read again from the files). Drawn by Atrament with the other settings (`atrament`).
 ColumnLayout {
     id: section
 
@@ -86,7 +86,135 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: Theme.space2
 
+    /// Drawn by Atrament (SettingsView's settingsAtrament, docs/ATRAMENT.md "The views in Atrament
+    /// (M3)", step 9): the card as a SettingsAtramentSlot hosted by this section (groupAction,
+    /// atramentSettingsAction below; a place to show goes on to SettingsView); the confirmation
+    /// stays QML. OCR's languages are check boxes there (BChips here).
+    property bool atrament: false
+    property Item settingsView
+    readonly property list<var> noRows: []
+    /// The languages ticked: chosen by hand, or the automatic ones in use.
+    readonly property list<string> tickedLanguages: AppSettings.attachmentOcrLanguages === "auto"
+                                                    ? section.codesOf(section.attachments.ocrLanguages) : section.chosenLanguages
+    readonly property list<var> automaticButton: [{ key: "automatic", kind: "button", text: qsTr("Automatic"), variant: "ghost" }]
+    readonly property list<var> pauseButton: [{ key: "pause", text: qsTr("Pause"), icon: "pause" }]
+    readonly property list<var> resumeButton: [{ key: "pause", text: qsTr("Resume"), icon: "play" }]
+    MapHolder { id: actionInfo }
+    /// OCR's installed languages from `i` on as check boxes' options (made backwards: a list held
+    /// across a call does not compile).
+    function languageOptions(i: int): list<var> {
+        if (i >= section.attachments.ocrInstalledLanguages.length)
+            return section.noRows
+        const code = "" + section.attachments.ocrInstalledLanguages[i]
+        const name = section.attachments.languageNames(code)
+        const rest = section.languageOptions(i + 1)
+        return Js.insertedAt(rest, 0, { value: code, text: name })
+    }
+    function searchText(): string {
+        if (section.attachments.pdfTextAvailable)
+            return qsTr("The text of PDFs, page by page, and of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP); a result opens the PDF at its page with the words highlighted.")
+        return section.attachments.documentTextAvailable
+               ? qsTr("The text of documents (DOCX, PPTX, ODT, EPUB, XLSX, ODS, ODP). PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words).")
+               : qsTr("PDFs are not read in this version of Brulion; pictures are found by their names (and with text recognition by their words).")
+    }
+    function languagesText(): string {
+        if (section.attachments.ocrLanguages === "")
+            return qsTr("None of the chosen languages is installed.")
+        const names = section.attachments.languageNames(section.attachments.ocrLanguages)
+        return AppSettings.attachmentOcrLanguages === "auto" ? qsTr("Automatic — now %1 (the language of Brulion and English).").arg(names)
+                                                             : qsTr("Now %1. Changing them reads the recognized pages again.").arg(names)
+    }
+    function notebookText(): string {
+        const read = section.attachments.indexedFiles === 0
+                     ? qsTr("No PDFs or pictures read yet.")
+                     : qsTr("%n file(s) read", "", section.attachments.indexedFiles) + ", "
+                       + qsTr("%n page(s) with text", "", section.attachments.indexedPages) + "."
+        return read + (section.statusText !== "" ? " " + section.statusText : "")
+    }
+    /// The card's rows: the search, OCR, its languages, what this notebook holds (Pause / Resume,
+    /// BSpinner while it reads), the device's cache.
+    function atramentRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const search = AppSettings.attachmentSearch
+        const ocr = AppSettings.attachmentOcr && section.attachments.ocrAvailable
+        const ocrShown = search && AppSettings.attachmentOcr && section.attachments.ocrAvailable
+        const searchWords = section.searchText()
+        const ocrWords = section.attachments.ocrAvailable ? qsTr("Photos, screenshots and scanned pages become searchable. Read in the background, at low priority.")
+                                                          : section.unavailableText
+        const languages = section.languagesText()
+        const several = section.attachments.ocrInstalledLanguages.length > 1
+        const options = section.languageOptions(0)
+        const notebook = section.notebookText()
+        const cache = qsTr("%1 for all notebooks. Clearing it reads the files again.").arg(section.attachments.cacheSizeText)
+        const pausable = section.working || section.attachments.paused
+        let rows = section.noRows
+        rows = Js.appended(rows, { key: "search", kind: "switch", title: qsTr("Search in attachments"), description: searchWords,
+                                   on: search })
+        if (search)
+            rows = Js.appended(rows, { key: "ocr", kind: "switch", title: qsTr("Recognize text in pictures and scans (OCR)"),
+                                       description: ocrWords, on: ocr, disabled: !section.attachments.ocrAvailable })
+        if (ocrShown && several)
+            rows = Js.appended(rows, { key: "languages", kind: "checks", title: qsTr("Recognition languages"), description: languages,
+                                       options: options, checked: section.tickedLanguages })
+        else if (ocrShown)
+            rows = Js.appended(rows, { key: "languages", kind: "text", title: qsTr("Recognition languages"), description: languages })
+        if (ocrShown && AppSettings.attachmentOcrLanguages !== "auto")
+            rows = Js.concat(rows, section.automaticButton)
+        if (search && Workspace.isOpen)
+            rows = Js.appended(rows, { key: "notebook", kind: "text", title: qsTr("In this notebook"), description: notebook,
+                                       busy: section.working,
+                                       extras: !pausable ? section.noRows : section.attachments.paused ? section.resumeButton : section.pauseButton })
+        if (search && Workspace.isOpen)
+            rows = Js.appended(rows, { key: "clearCache", kind: "button", title: qsTr("Text kept on this device"), description: cache,
+                                       text: qsTr("Clear"), icon: "trash-2", variant: "ghost" })
+        return rows
+    }
+    /// A switch, or a language's check box.
+    function atramentSettingsAction(action: string, args: var): void {
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        const value = "" + AppController.routeText(actionInfo.map, "value")
+        const on = AppController.routeFlag(actionInfo.map, "on")
+        if (action !== "toggle")
+            return
+        if (key === "search")
+            AppSettings.attachmentSearch = on
+        else if (key === "ocr")
+            AppSettings.attachmentOcr = on
+        else if (key === "languages")
+            section.toggleLanguage(value, on)
+    }
+    /// A button; a place to show goes on to SettingsView (its page scrolls).
+    function groupAction(action: string, args: var, group: Item): void {
+        if (action !== "click") {
+            QmlCall.call3(section.settingsView, "groupAction", action, args, group)
+            return
+        }
+        actionInfo.map = args
+        const key = "" + AppController.routeText(actionInfo.map, "key")
+        if (key === "automatic")
+            AppSettings.attachmentOcrLanguages = "auto"
+        else if (key === "pause")
+            section.attachments.paused = !section.attachments.paused
+        else if (key === "clearCache")
+            clearConfirm.open()
+    }
+    readonly property bool clearConfirmOpen: clearConfirm.opened
+    SettingsAtramentSlot {
+        visible: section.atrament
+        active: section.atrament
+        Layout.fillWidth: true
+        settingsView: section
+        heading: qsTr("Search")
+        note: qsTr("Search also finds words in the notebook's PDFs, documents and pictures. Their text is read offline and kept on this device.")
+        rows: section.atramentRows()
+        // (Its self-test: ctest tst_views_qml_atrament_search_settings.)
+        selfTestScript: "search-settings-atrament-selftest"
+        selfTestUrl: Qt.resolvedUrl("../dev/SettingsSearchAtramentSelfTest.qml")
+    }
+
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         text: qsTr("Search")
         variant: "heading"
@@ -94,6 +222,7 @@ ColumnLayout {
         Accessible.role: Accessible.Heading
     }
     BText {
+        visible: !section.atrament
         Layout.fillWidth: true
         objectName: "attachmentSearchNote"
         wrapMode: Text.Wrap
@@ -102,6 +231,7 @@ ColumnLayout {
     }
 
     BCard {
+        visible: !section.atrament
         Layout.fillWidth: true
         Layout.topMargin: Theme.space1
         flat: Theme.compact

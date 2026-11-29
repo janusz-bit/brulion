@@ -2266,6 +2266,12 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    first card (SyncSettings hosting it: Syncthing's badge, the phone's folder, Nextcloud with "Sync
    now" turning while it syncs, conflicts, the event log, the sync center); the deletion guard, the
    Nextcloud form and the encryption card stay QML. Self-test `tst_views_qml_atrament_sync_settings`.
+   Then the search in attachments (AttachmentSettings hosting its card: the search, OCR — faded
+   where this device cannot recognize text, saying why —, its languages as check boxes where several
+   are installed and "Automatic" after them when chosen by hand, what this notebook holds with
+   BSpinner while it reads and Pause / Resume at its end, the device's cache with "Clear" behind its
+   confirmation). Self-test `tst_views_qml_atrament_search_settings`. Of Settings' sections only
+   Keyboard shortcuts (a key recorder) and Extensions (the AI's groups) stay QML.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

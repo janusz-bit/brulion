@@ -23,6 +23,7 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
             qml/dev/SettingsLayoutAtramentSelfTest.qml qml/dev/SettingsNotebookAtramentSelfTest.qml
             qml/dev/SettingsRemindersAtramentSelfTest.qml qml/dev/SettingsAppAtramentSelfTest.qml
             qml/dev/SettingsPrivacyAtramentSelfTest.qml qml/dev/SettingsAutomationAtramentSelfTest.qml
-            qml/dev/SettingsBackupsAtramentSelfTest.qml qml/dev/SettingsSyncAtramentSelfTest.qml)
+            qml/dev/SettingsBackupsAtramentSelfTest.qml qml/dev/SettingsSyncAtramentSelfTest.qml
+            qml/dev/SettingsSearchAtramentSelfTest.qml)
     endif()
 endif()

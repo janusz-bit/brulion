@@ -4796,7 +4796,10 @@ Item {
         id: searchSection
         ColumnLayout {
             spacing: Theme.space8
-            AttachmentSettings {}
+            AttachmentSettings {
+                atrament: root.settingsAtrament
+                settingsView: root
+            }
             // Search by meaning (qml/shell/ShellSemanticSettings: the model on this device).
             ShellSemanticSettings {
                 atrament: root.settingsAtrament
