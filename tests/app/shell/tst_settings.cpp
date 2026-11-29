@@ -69,6 +69,22 @@ class TestSettings : public QObject {
 private Q_SLOTS:
     void initTestCase() { QVERIFY(m_tmp.isValid()); }
 
+    /// "Save memory" (Settings → Performance): off by default — speed over memory —, kept.
+    void saveMemory()
+    {
+        const QString file = nextFile();
+        {
+            AppSettings s(file, m_tmp.path());
+            QVERIFY(!s.saveMemory());
+            QSignalSpy changed(&s, &AppSettings::saveMemoryChanged);
+            s.setSaveMemory(true);
+            s.setSaveMemory(true);
+            QCOMPARE(changed.size(), 1);
+        }
+        AppSettings again(file, m_tmp.path());
+        QVERIFY(again.saveMemory());
+    }
+
     void defaults()
     {
         AppSettings s(nextFile(), m_tmp.path());

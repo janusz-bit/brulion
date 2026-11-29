@@ -256,6 +256,11 @@ void JNICALL nativePermissionsChanged(JNIEnv *, jclass)
     postToBridge([](AndroidBridge *bridge) { Q_EMIT bridge->permissionsChanged(); });
 }
 
+void JNICALL nativeLowOnMemory(JNIEnv *, jclass)
+{
+    postToBridge([](AndroidBridge *bridge) { Q_EMIT bridge->lowOnMemory(); });
+}
+
 /// "Done" was tapped (DoneQueue.kt queued it): C++ takes it with takeDoneRequests().
 void JNICALL nativeDoneQueued(JNIEnv *, jclass)
 {
@@ -347,6 +352,7 @@ AndroidBridge::AndroidBridge(QObject *parent)
             {"nativeShared", "(Ljava/lang/String;)V", reinterpret_cast<void *>(&nativeShared)},
             {"nativeUri", "(Ljava/lang/String;)V", reinterpret_cast<void *>(&nativeUri)},
             {"nativePermissionsChanged", "()V", reinterpret_cast<void *>(&nativePermissionsChanged)},
+            {"nativeLowOnMemory", "()V", reinterpret_cast<void *>(&nativeLowOnMemory)},
             {"nativeSoundPicked", "(ILjava/lang/String;)V", reinterpret_cast<void *>(&nativeSoundPicked)},
             {"nativeCaptured", "(ILjava/lang/String;)V", reinterpret_cast<void *>(&nativeCaptured)},
             {"nativeDoneQueued", "()V", reinterpret_cast<void *>(&nativeDoneQueued)},

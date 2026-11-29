@@ -1948,6 +1948,26 @@
             <numerusform>Last check %1: %n reminders.</numerusform>
         </translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Performance</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Save memory</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ShellBackupSettings</name>

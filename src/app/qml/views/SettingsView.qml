@@ -3613,6 +3613,21 @@ Item {
             spacing: Theme.space8
 
             SettingsGroup {
+                heading: qsTr("Performance")
+
+                SettingSwitch {
+                    objectName: "settingsSaveMemory"
+                    text: qsTr("Save memory")
+                    description: AppSettings.saveMemory
+                                 ? qsTr("Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.")
+                                 : qsTr("Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory.")
+                    iconName: "gauge"
+                    checked: AppSettings.saveMemory
+                    onToggled: AppSettings.saveMemory = checked
+                }
+            }
+
+            SettingsGroup {
                 heading: qsTr("Application")
 
                 SettingSwitch {

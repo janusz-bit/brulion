@@ -2,6 +2,7 @@
 
 package io.github.januszbit.brulion.android
 
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -87,6 +88,19 @@ class BrulionActivity : QtActivity() {
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     BrulionAndroid.onPermissionsResult(requestCode)
+  }
+
+  // The system is short of memory (docs/PERFORMANCE.md "Ready at once"): the app keeps every view
+  // and popup by default, and lets go of what is hidden only when told so — memory running low or
+  // critical while it runs, or the app about to be killed in the background (COMPLETE).
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+      level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+    ) {
+      BrulionAndroid.nativeLowOnMemory()
+    }
   }
 
   override fun onDestroy() {

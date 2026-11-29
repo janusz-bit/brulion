@@ -23,6 +23,8 @@ struct Policy {
     Policy()
     {
         policy.setFollowsApplication(false);
+        // (What these checks are about: the policy that lets go, "Save memory" in Settings.)
+        policy.setSavesMemory(true);
         policy.setUnfocusedMs(120 * Slowdown);
         policy.setHiddenMs(40 * Slowdown);
         policy.setStartMs(40 * Slowdown);
@@ -46,9 +48,47 @@ private Q_SLOTS:
             qunsetenv(name);
     }
 
+    /// By default everything is ready at once (the user's choice of speed over memory, 2026-11-29):
+    /// every view kept and built ahead, nothing let go when the app is away or its window hidden —
+    /// only when the system says memory is low.
+    void readyAtOnceByDefault()
+    {
+        MemoryPolicy policy;
+        policy.setFollowsApplication(false);
+        policy.setHiddenMs(40 * Slowdown);
+        QSignalSpy letGo(&policy, &MemoryPolicy::letGo);
+        QSignalSpy idle(&policy, &MemoryPolicy::idle);
+        QVERIFY(!policy.savesMemory());
+        QVERIFY(policy.keepsEverything());
+        QCOMPARE(policy.keptViews(), -1);
+        QCOMPARE(policy.hiddenViewMs(), 0);
+        policy.setIdleMs(20 * Slowdown);
+        policy.used();
+        policy.setState(false, false); // the window hidden: away a moment later…
+        QTest::qWait(200 * Slowdown);
+        QCOMPARE(letGo.size(), 0); // …but nothing goes
+        QCOMPARE(idle.size(), 0);
+        QVERIFY(policy.buildAhead()); // and building ahead goes on
+        policy.setAway(true, true);
+        QCOMPARE(letGo.size(), 0);
+        // The system's word: memory is low — then everything hidden goes, also in this mode.
+        policy.lowOnMemory();
+        QCOMPARE(letGo.size(), 1);
+        // "Save memory" on: the limits and the letting go of before.
+        QSignalSpy limits(&policy, &MemoryPolicy::limitsChanged);
+        policy.setSavesMemory(true);
+        QCOMPARE(limits.size(), 1);
+        QVERIFY(!policy.keepsEverything());
+        QCOMPARE(policy.keptViews(), 3);
+        QCOMPARE(policy.hiddenViewMs(), 5 * 60 * 1000);
+        policy.setAway(true, true);
+        QCOMPARE(letGo.size(), 2);
+    }
+
     void defaults()
     {
         MemoryPolicy policy;
+        policy.setSavesMemory(true);
         QVERIFY(!MemoryPolicy::switchedOff());
         QVERIFY(policy.inUse());
         QVERIFY(policy.buildAhead());

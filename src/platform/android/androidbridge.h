@@ -318,6 +318,8 @@ Q_SIGNALS:
     void uriReceived(const QString &uri);
     /// A permission may have changed (dialog answered, or the app returned to the front).
     void permissionsChanged();
+    /// The system is low on memory (onTrimMemory: running low, critical, or complete).
+    void lowOnMemory();
     /// "Done" was tapped (or the app returned to the front): takeDoneRequests() may have
     /// some. Also emitted once after start-up, from the event loop.
     void doneRequestsQueued();

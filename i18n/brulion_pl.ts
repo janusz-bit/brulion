@@ -26165,6 +26165,26 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>Where “Clone a repository…” puts a repository unless you choose another folder: a folder of its name in it. Empty: %1.</source>
         <translation>Gdzie „Sklonuj repozytorium…” zapisuje repozytorium, jeśli nie wybierzesz innego folderu: folder o jego nazwie w tym folderze. Puste: %1.</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Performance</source>
+        <translation>Wydajność</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Save memory</source>
+        <translation>Oszczędzaj pamięć</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Views, menus and dialogs not in use are let go of and made again when needed, and a while after you leave Brulion it gives back what it holds. For devices with little memory.</source>
+        <translation>Nieużywane widoki, menu i okna dialogowe są zwalniane i tworzone od nowa, gdy są potrzebne, a chwilę po wyjściu z Brulionu oddaje on to, co trzyma. Dla urządzeń z małą ilością pamięci.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3615"/>
+        <source>Every view is built ahead and kept, also while Brulion is in the background, so switching is instant. Brulion lets go only when the system runs low on memory.</source>
+        <translation>Każdy widok jest budowany z góry i trzymany, także gdy Brulion działa w tle, więc przełączanie jest natychmiastowe. Brulion zwalnia pamięć tylko wtedy, gdy systemowi jej brakuje.</translation>
+    </message>
 </context>
 <context>
     <name>ShellAboutDialog</name>

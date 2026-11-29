@@ -1,6 +1,10 @@
 // MemoryPolicy — what the app holds on to for speed, and when it lets go of it
 // (docs/PERFORMANCE.md "Memory: only what is in use"; QML singleton `MemoryPolicy`, qmlforeign.h).
 //
+// By default speed wins (2026-11-29, the user's choice): "Save memory" (Settings, `savesMemory`)
+// is off, every view is kept and built ahead and nothing is let go when the app is away — the
+// rules below apply only with it on, and lowOnMemory() (the system's word) lets go in either mode.
+//
 // Speed is bought with memory in three places: views kept hidden once shown (ShellRouteView),
 // views and popups built ahead in the background, and what backs a window nobody looks at — its
 // scene graph and graphics context, the spell checker's dictionaries, decoded icons and pictures,
@@ -66,6 +70,12 @@ class MemoryPolicy : public QObject {
     Q_PROPERTY(bool inUse READ inUse NOTIFY inUseChanged FINAL)
     /// BRULION_MEMORY_POLICY=0: everything is kept and built ahead as before the policy.
     Q_PROPERTY(bool switchedOff READ switchedOff CONSTANT FINAL)
+    /// "Save memory" (Settings): the limits and the letting go below. Off, the default: every view
+    /// kept and built ahead, nothing let go when the app is away — only when the system says that
+    /// memory is low (lowOnMemory()).
+    Q_PROPERTY(bool savesMemory READ savesMemory WRITE setSavesMemory NOTIFY limitsChanged FINAL)
+    /// Every view kept and built ahead: "Save memory" off, or the policy switched off.
+    Q_PROPERTY(bool keepsEverything READ keepsEverything NOTIFY limitsChanged FINAL)
 
 public:
     /// The application's policy (made on first use, a child of the application object; null
@@ -77,11 +87,14 @@ public:
 
     static bool switchedOff();
 
-    bool buildAhead() const { return m_inUse; }
+    bool buildAhead() const { return m_inUse || keepsEverything(); }
     bool inUse() const { return m_inUse; }
-    int keptViews() const { return switchedOff() ? -1 : m_keptViews; }
+    bool savesMemory() const { return m_savesMemory; }
+    void setSavesMemory(bool on);
+    bool keepsEverything() const { return !m_savesMemory || switchedOff(); }
+    int keptViews() const { return keepsEverything() ? -1 : m_keptViews; }
     void setKeptViews(int count);
-    int hiddenViewMs() const { return switchedOff() ? 0 : m_hiddenViewMs; }
+    int hiddenViewMs() const { return keepsEverything() ? 0 : m_hiddenViewMs; }
     void setHiddenViewMs(int ms);
 
     /// Another program in front this long: the app is away (default 60 s).
@@ -127,6 +140,9 @@ public Q_SLOTS:
     /// use, everything hidden let go —, or (`away` false) in use again. The application's own
     /// state is not followed any more (setFollowsApplication(true) to follow it again).
     void setAway(bool away, bool hidden = false);
+    /// The system says memory is low (Android's onTrimMemory: running low, critical, or the app
+    /// about to be killed in the background): everything hidden goes now, in either mode.
+    void lowOnMemory();
 
 Q_SIGNALS:
     void inUseChanged();
@@ -142,6 +158,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    bool m_savesMemory = false;
     void follow();
     void evaluate();
     void startAway(int ms);

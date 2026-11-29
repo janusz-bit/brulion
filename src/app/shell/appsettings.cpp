@@ -118,6 +118,7 @@ constexpr auto kViewsAtrament = "views/atrament"_L1;
 constexpr auto kTaskStatusHistory = "tasks/statusHistory"_L1;
 constexpr auto kSpellLanguages = "spelling/languages"_L1;
 constexpr auto kSpellWholePage = "spelling/wholePage"_L1;
+constexpr auto kSaveMemory = "performance/saveMemory"_L1;
 constexpr auto kSpellingWords = "spelling/words"_L1;
 constexpr auto kAttachmentSearch = "search/attachments"_L1;
 constexpr auto kAttachmentOcr = "search/ocr"_L1;
@@ -1872,6 +1873,17 @@ void AppSettings::setSpellLanguages(const QString &languages)
 {
     if (store(kSpellLanguages, oneOf(languages, kSpellLanguageChoices), spellLanguages()))
         Q_EMIT spellLanguagesChanged();
+}
+
+bool AppSettings::saveMemory() const
+{
+    return m_settings->value(kSaveMemory, false).toBool();
+}
+
+void AppSettings::setSaveMemory(bool on)
+{
+    if (store(kSaveMemory, on, saveMemory()))
+        Q_EMIT saveMemoryChanged();
 }
 
 bool AppSettings::spellWholePage() const

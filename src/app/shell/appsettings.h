@@ -274,6 +274,9 @@ class AppSettings : public QObject {
     /// Misspelled words are underlined in the blocks not being edited too (SpellCheck.wholePage).
     /// Default on, except on phones (Android: the system's checker over IPC for every word shown).
     Q_PROPERTY(bool spellWholePage READ spellWholePage WRITE setSpellWholePage NOTIFY spellWholePageChanged FINAL)
+    /// "Save memory" (Settings → Performance, a device setting; default off): MemoryPolicy lets go of
+    /// hidden views, popups and what backs a hidden window as before 2026-11-29 (memorypolicy.h).
+    Q_PROPERTY(bool saveMemory READ saveMemory WRITE setSaveMemory NOTIFY saveMemoryChanged FINAL)
     /// The personal dictionary: words spell checking takes as right, sorted (a device setting:
     /// every notebook of this device; docs/UI.md "Spell checking" says why not in the notebook).
     Q_PROPERTY(QStringList spellingWords READ spellingWords WRITE setSpellingWords NOTIFY spellingWordsChanged FINAL)
@@ -623,6 +626,8 @@ public:
     QString spellLanguages() const;
     void setSpellLanguages(const QString &languages);
     bool spellWholePage() const;
+    bool saveMemory() const;
+    void setSaveMemory(bool on);
     void setSpellWholePage(bool on);
     QStringList spellingWords() const;
     void setSpellingWords(const QStringList &words);
@@ -864,6 +869,7 @@ Q_SIGNALS:
     void taskStatusHistoryChanged();
     void spellLanguagesChanged();
     void spellWholePageChanged();
+    void saveMemoryChanged();
     void spellingWordsChanged();
     void attachmentSearchChanged();
     void wordCountShownChanged();

@@ -112,6 +112,9 @@ object BrulionAndroid {
   /** A permission dialog was answered: the app should re-check its permissions. */
   @JvmStatic external fun nativePermissionsChanged()
 
+  /** The system is low on memory (BrulionActivity.onTrimMemory): what is hidden goes. */
+  @JvmStatic external fun nativeLowOnMemory()
+
   /** "Done" was tapped ([DoneQueue] holds it): C++ takes the queue with [takeDoneRequests]. */
   @JvmStatic external fun nativeDoneQueued()
 

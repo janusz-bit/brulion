@@ -12018,6 +12018,73 @@ void checkLanguageFollows(QQuickWindow *window, AppController *app, const Check 
     app->goHome();
 }
 
+/// 0a. Ready at once — the default ("Save memory" off; docs/PERFORMANCE.md "Ready at once"): after
+///     the start every view of the navigation is built in the background, hidden, and away — another
+///     program in front, then the window hidden — and back, they are all still there, the same
+///     objects; only the system's word that memory is low lets them go.
+void checkReadyAtOnce(QQuickWindow *window, AppController *app, const Check &check)
+{
+    auto *mainPane = window->findChild<QQuickItem *>(u"shellMainPane"_s);
+    ui::MemoryPolicy *policy = ui::MemoryPolicy::instance();
+    if (!mainPane || !policy) {
+        check(false, "the main pane and the memory policy exist");
+        return;
+    }
+    check(!policy->savesMemory() && policy->keepsEverything(), "by default nothing is let go for memory");
+    const QStringList types{u"TasksView"_s, u"CalendarView"_s, u"AllPagesView"_s, u"SearchView"_s,
+                            u"TagsView"_s,  u"GraphView"_s,    u"CodeView"_s,     u"JournalsView"_s};
+    const auto views = [&] {
+        QHash<QString, QQuickItem *> out;
+        std::function<void(QQuickItem *)> visit = [&](QQuickItem *item) {
+            for (const QString &type : types) {
+                if (!out.contains(type) && isA(item, type.toLatin1().constData()))
+                    out.insert(type, item);
+            }
+            const QList<QQuickItem *> children = item->childItems();
+            for (QQuickItem *child : children)
+                visit(child);
+        };
+        visit(mainPane);
+        return out;
+    };
+    QHash<QString, QQuickItem *> built;
+    const bool all = waitFor(
+            [&] {
+                built = views();
+                return built.size() == types.size();
+            },
+            60000);
+    if (!all) {
+        QStringList missing;
+        for (const QString &type : types) {
+            if (!built.contains(type))
+                missing.append(type);
+        }
+        std::fprintf(stderr, "selftest: not built ahead: %s\n", qPrintable(missing.join(u", "_s)));
+    }
+    check(all && app->currentView() == u"journals", "every view of the navigation is built ahead after the start");
+    // (And the build-ahead is done: nothing more to build.)
+    QQuickItem *routeView = nullptr;
+    std::function<void(QQuickItem *)> findRoute = [&](QQuickItem *item) {
+        if (!routeView && isA(item, "ShellRouteView"))
+            routeView = item;
+        const QList<QQuickItem *> children = item->childItems();
+        for (QQuickItem *child : children)
+            findRoute(child);
+    };
+    findRoute(mainPane);
+    check(routeView && waitFor([&] { return routeView->property("_preloaded").toBool(); }, 15000),
+          "and building ahead has finished");
+    policy->setAway(true, false);
+    policy->setAway(true, true);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    policy->setAway(false, false);
+    policy->setFollowsApplication(true);
+    settle(50);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    check(all && views() == built, "away and back, every view is still there, the same");
+}
+
 /// 0b. Views are kept, not hoarded (ShellRouteView, ViewKeeper, MemoryPolicy; docs/PERFORMANCE.md
 ///     "Memory: only what is in use"). Nothing but the view the user went to last is built ahead —
 ///     on a first start none. A view of the bottom navigation stays, hidden, once shown, and is
@@ -13167,6 +13234,16 @@ int runChecks(QQmlApplicationEngine *engine, AppController *app)
         check(capture && waitFor([&] { return !isOpen(capture); }), "Escape closes quick capture");
     }
 
+    // 0a. Ready at once (the default): every view built ahead, kept while away.
+    checkReadyAtOnce(window, app, check);
+    // 0b–0d check what "Save memory" does: on from here to 0d, starting from no hidden view.
+    if (ui::MemoryPolicy *policy = ui::MemoryPolicy::instance()) {
+        policy->setSavesMemory(true);
+        policy->letGoNow();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        settle(50);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
     // 0b. The bottom navigation's views: kept once shown, three hidden ones a pane, the one gone
     //     to last built ahead.
     checkViewsKept(window, app, check);
@@ -13199,6 +13276,7 @@ int runChecks(QQmlApplicationEngine *engine, AppController *app)
     // while the event loop's deletions are held (see "5n"), a view let go and made again would be
     // there twice. What the policy does to the views is 0b's and 0d's to check.
     if (ui::MemoryPolicy *policy = ui::MemoryPolicy::instance()) {
+        policy->setSavesMemory(false); // (ready at once again, as by default)
         policy->setKeptViews(-1);
         policy->setHiddenViewMs(0);
     }

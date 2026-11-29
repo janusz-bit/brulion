@@ -426,13 +426,17 @@ int main(int argc, char *argv[])
     // Memory the app frees — a page left, pictures out of reach of the view, the index built —
     // goes back to the system once it is quiet (memorykeeper.h).
     brulion::ui::MemoryKeeper *memoryKeeper = brulion::ui::MemoryKeeper::instance();
-    // What the app keeps for speed — hidden views, popups built ahead, the spell checker's
-    // dictionaries, a hidden window's graphics — goes while it is away (memorypolicy.h).
+    // What the app keeps for speed — every view, popups built ahead, the spell checker's
+    // dictionaries, a hidden window's graphics —: kept, unless "Save memory" is on or the system
+    // says that memory is low (memorypolicy.h).
     brulion::ui::MemoryPolicy *memoryPolicy = brulion::ui::MemoryPolicy::instance();
 #ifdef Q_OS_ANDROID
-    // The home screen: the system counts what a background app holds against it, and stops the
-    // app's timers a few seconds later (a glance at another app and back stays under it).
+    // The home screen ("Save memory" on): the system counts what a background app holds against
+    // it, and stops the app's timers a few seconds later (a glance at another app and back stays
+    // under it).
     memoryPolicy->setHiddenMs(5000);
+    QObject::connect(androidBridge, &brulion::platform::AndroidBridge::lowOnMemory, memoryPolicy,
+                     &brulion::ui::MemoryPolicy::lowOnMemory);
 #endif
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     // A hidden window (the tray, minimised) gives up its scene graph and its graphics context too:
@@ -544,6 +548,16 @@ int main(int argc, char *argv[])
         spell->setPersonalWords(dictionary->words());
         spell->setEnabled(settings->spellCheck());
         spell->setWholePage(settings->spellWholePage());
+        // Ready at once by default (memorypolicy.h): the dictionaries stay loaded unless "Save
+        // memory" is on.
+        memoryPolicy->setSavesMemory(settings->saveMemory());
+        const auto spellIdle = [spell, memoryPolicy] {
+            spell->setIdleMs(memoryPolicy->keepsEverything() ? 0 : brulion::editor::SpellCheck::DefaultIdleMs);
+        };
+        spellIdle();
+        QObject::connect(settings, &brulion::shell::AppSettings::saveMemoryChanged, memoryPolicy,
+                         [memoryPolicy, settings] { memoryPolicy->setSavesMemory(settings->saveMemory()); });
+        QObject::connect(memoryPolicy, &brulion::ui::MemoryPolicy::limitsChanged, spell, spellIdle);
         QObject::connect(&devTools, &brulion::ui::DevTools::languageChanged, settings,
                          [spell, &devTools] { spell->setUiLanguage(devTools.language()); });
         // OCR's "auto" languages too (docs/UI.md "Searching attachments").

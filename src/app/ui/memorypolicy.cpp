@@ -101,6 +101,26 @@ bool MemoryPolicy::switchedOff()
     return off;
 }
 
+void MemoryPolicy::setSavesMemory(bool on)
+{
+    if (m_savesMemory == on)
+        return;
+    const bool built = buildAhead();
+    m_savesMemory = on;
+    m_idleTimer.stop();
+    if (on && m_everShown)
+        used(); // (the program's pages go again once nothing is done)
+    Q_EMIT limitsChanged();
+    if (built != buildAhead())
+        Q_EMIT inUseChanged(); // (buildAhead's signal)
+}
+
+void MemoryPolicy::lowOnMemory()
+{
+    qCInfo(lcMemory) << "The system is low on memory: what is hidden goes";
+    letGoNow(!m_shown);
+}
+
 void MemoryPolicy::setKeptViews(int count)
 {
     if (m_keptViews == count)
@@ -183,7 +203,7 @@ void MemoryPolicy::setIdleMs(int ms)
 void MemoryPolicy::used()
 {
     m_lastUse.start();
-    if (m_idleMs > 0 && !m_idleTimer.isActive() && !switchedOff())
+    if (m_idleMs > 0 && !m_idleTimer.isActive() && !keepsEverything())
         startIdle(m_idleMs);
 }
 
@@ -202,7 +222,7 @@ void MemoryPolicy::idleCheck()
         return;
     }
     // (Away: release() did this, and more.)
-    if (!m_inUse || switchedOff())
+    if (!m_inUse || keepsEverything())
         return;
     qCDebug(lcMemory) << "Not used for a while: the program's own pages go";
     Q_EMIT idle();
@@ -301,7 +321,8 @@ void MemoryPolicy::away()
         Q_EMIT inUseChanged();
     }
     qCDebug(lcMemory) << "Away" << (hidden ? "(no window shown)" : "(another program in front)");
-    letGoNow(hidden);
+    if (!keepsEverything())
+        letGoNow(hidden);
     // Unfocused first, hidden later: setState() starts the second round when the window goes.
 }
 
@@ -326,7 +347,8 @@ void MemoryPolicy::setAway(bool away, bool hidden)
         m_inUse = false;
         Q_EMIT inUseChanged();
     }
-    letGoNow(hidden);
+    if (!keepsEverything())
+        letGoNow(hidden);
 }
 
 void MemoryPolicy::letGoNow(bool hidden)
