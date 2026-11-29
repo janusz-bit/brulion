@@ -36,6 +36,7 @@
 // requests, tokens refused, and chats/page's limits (outside AI/, "..", an encrypted page, a missing
 // one, a page too big).
 #include "acphost.h"
+#include "acpterminals.h"
 #include "pty.h"
 #include "cli_p.h"
 #include "hostsync.h"
@@ -2037,7 +2038,98 @@ private Q_SLOTS:
                                  kTimeoutMs),
                  seen.constData());
         QVERIFY2(seen.contains(QDir(repo).canonicalPath().toUtf8()), seen.constData());
+        {
+            // The long poll: from the first byte; at once with `wait=0`; held while nothing comes;
+            // answered as soon as output comes, or the program ends without any.
+            r = http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token));
+            const QString poller = r.json.value(u"terminal"_s).toString();
+            HttpResult first = http("GET", u"terminals/%1/output?from=0&wait=10"_s.arg(poller), {}, bearer(token));
+            QCOMPARE(first.json.value(u"from"_s).toDouble(), 0.0);
+            qint64 end = qint64(first.json.value(u"next"_s).toDouble());
+            const auto quiet = [&] { // (read until a read of a second brings nothing)
+                for (;;) {
+                    const HttpResult out =
+                            http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(poller).arg(end), {}, bearer(token));
+                    end = qint64(out.json.value(u"next"_s).toDouble());
+                    if (out.json.value(u"data"_s).toString().isEmpty())
+                        return;
+                }
+            };
+            quiet();
+            QElapsedTimer clock;
+            clock.start();
+            HttpResult idle = http("GET", u"terminals/%1/output?from=%2&wait=0"_s.arg(poller).arg(end), {}, bearer(token));
+            QVERIFY(idle.json.value(u"data"_s).toString().isEmpty());
+            QVERIFY2(clock.elapsed() < 900, qPrintable(QString::number(clock.elapsed())));
+            clock.restart();
+            idle = http("GET", u"terminals/%1/output?from=%2&wait=2"_s.arg(poller).arg(end), {}, bearer(token));
+            QCOMPARE(idle.status, 200);
+            QVERIFY(idle.json.value(u"data"_s).toString().isEmpty());
+            QVERIFY2(clock.elapsed() >= 1500, qPrintable(QString::number(clock.elapsed())));
+            const auto longPoll = [&] {
+                QNetworkRequest request(
+                        QUrl(m_base + u"/acp/v1/terminals/%1/output?from=%2&wait=20"_s.arg(poller).arg(end)));
+                request.setRawHeader("Authorization"_ba, "Bearer "_ba + token.toUtf8());
+                return m_nam->get(request);
+            };
+            QNetworkReply *waiting = longPoll();
+            QTest::qWait(500);
+            clock.restart();
+            QCOMPARE(type(poller, "echo nowe\r"), 204);
+            QVERIFY(QTest::qWaitFor([waiting] { return waiting->isFinished(); }, 12000));
+            QVERIFY2(clock.elapsed() < 12000, qPrintable(QString::number(clock.elapsed())));
+            QVERIFY(QJsonDocument::fromJson(waiting->readAll()).object().value(u"data"_s).toString().size() > 0);
+            waiting->deleteLater();
+            // A wait's end for an older read (4 s, ending while the newer one waits) does not answer
+            // a newer one early.
+            quiet();
+            QNetworkRequest shortWait(
+                    QUrl(m_base + u"/acp/v1/terminals/%1/output?from=%2&wait=4"_s.arg(poller).arg(end)));
+            shortWait.setRawHeader("Authorization"_ba, "Bearer "_ba + token.toUtf8());
+            QNetworkReply *older = m_nam->get(shortWait);
+            QTest::qWait(300);
+            QCOMPARE(type(poller, "echo jeszcze\r"), 204); // (answers the older one)
+            QVERIFY(QTest::qWaitFor([older] { return older->isFinished(); }, 12000));
+            older->deleteLater();
+            quiet();
+            clock.restart();
+            idle = http("GET", u"terminals/%1/output?from=%2&wait=5"_s.arg(poller).arg(end), {}, bearer(token));
+            QVERIFY(idle.json.value(u"data"_s).toString().isEmpty());
+            QVERIFY2(clock.elapsed() >= 4000, qPrintable(QString::number(clock.elapsed())));
+            // (The program ends quietly: no byte, only its end.)
+            QCOMPARE(type(poller, "exec sleep 2\r"), 204);
+            quiet();
+            waiting = longPoll();
+            QVERIFY(QTest::qWaitFor([waiting] { return waiting->isFinished(); }, 15000));
+            const QJsonObject over = QJsonDocument::fromJson(waiting->readAll()).object();
+            QVERIFY2(over.value(u"exited"_s).toBool(), QJsonDocument(over).toJson().constData());
+            QCOMPARE(over.value(u"exitCode"_s).toInt(-2), 0);
+            waiting->deleteLater();
+            QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(poller), {}, bearer(token)).status, 204);
+        }
 #endif
+        // The bodies' limits: input of MaxTerminalInputBytes as base64 fits, a byte more of body is
+        // refused before it is read; a size's body likewise.
+        const QByteArray most = QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(
+                                        QByteArray(acp::MaxTerminalInputBytes, ' ').toBase64())}})
+                                        .toJson(QJsonDocument::Compact);
+        QVERIFY(most.size() <= AcpTerminals::MaxInputBodyBytes);
+        const auto padded = [](QByteArray json, qint64 size) { return json.append(QByteArray(size - json.size(), ' ')); };
+        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), padded(most, AcpTerminals::MaxInputBodyBytes), bearer(token))
+                         .status,
+                 204);
+        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), padded(most, AcpTerminals::MaxInputBodyBytes + 1),
+                      bearer(token))
+                         .status,
+                 413);
+        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id),
+                      padded(R"({"columns":80,"rows":24})"_ba, AcpTerminals::MaxResizeBodyBytes), bearer(token))
+                         .status,
+                 204);
+        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id),
+                      padded(R"({"columns":80,"rows":24})"_ba, AcpTerminals::MaxResizeBodyBytes + 1), bearer(token))
+                         .status,
+                 413);
         QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), R"({"data":"!!nie base64"})"_ba, bearer(token)).status, 400);
         // Another device's: none.
         const QString other = pair(u"Tablet"_s);

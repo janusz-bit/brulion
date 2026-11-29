@@ -21,10 +21,11 @@ struct AcpTerminals::Terminal {
     acp::TerminalBacklog backlog;
     bool exited = false;
     int exitCode = -1;
-    /// The device's output request waiting for bytes, and its time.
+    /// The device's output request waiting for bytes, where it reads from, and its number (a
+    /// wait's end that comes for an older one does nothing).
     http::Reply waiter;
     qint64 waiterFrom = 0;
-    QTimer waitTimer;
+    quint64 waiterSerial = 0;
 };
 
 namespace {
@@ -58,7 +59,6 @@ bool AcpTerminals::available()
 
 std::optional<http::Response> AcpTerminals::headers(const QStringList &parts, const QByteArray &method, qint64 *maxBody)
 {
-    *maxBody = 0;
     if (parts.size() == 2)
         return only(method, "DELETE"_ba);
     const QString action = parts.size() == 3 ? parts.at(2) : QString();
@@ -66,8 +66,7 @@ std::optional<http::Response> AcpTerminals::headers(const QStringList &parts, co
         return only(method, "GET"_ba);
     if (action != u"input" && action != u"resize")
         return apiError(404, u"not_found"_s, u"Not found"_s);
-    // (base64 and its JSON around it.)
-    *maxBody = action == u"input" ? acp::MaxTerminalInputBytes * 4 / 3 + 1024 : 1024;
+    *maxBody = action == u"input" ? MaxInputBodyBytes : MaxResizeBodyBytes;
     return only(method, "POST"_ba);
 }
 
@@ -89,11 +88,6 @@ http::Response AcpTerminals::open(const QString &device, const QString &folder, 
     Terminal *raw = t.release();
     m_terminals.insert(raw->id, raw);
     const QString id = raw->id;
-    raw->waitTimer.setSingleShot(true);
-    connect(&raw->waitTimer, &QTimer::timeout, this, [this, id] {
-        if (Terminal *found = m_terminals.value(id))
-            answer(found);
-    });
     connect(&raw->pty, &platform::Pty::dataReceived, this, [this, id](const QByteArray &bytes) {
         if (Terminal *found = m_terminals.value(id)) {
             found->backlog.append(bytes);
@@ -160,16 +154,21 @@ void AcpTerminals::output(Terminal *t, const http::Request &request, const http:
         answer(t); // (one read at a time: an older one is answered at once)
     t->waiter = reply;
     t->waiterFrom = from;
+    const quint64 serial = ++t->waiterSerial;
     if (t->backlog.end() > from || t->exited || wait == 0) {
         answer(t);
         return;
     }
-    t->waitTimer.start(wait * 1000);
+    const QString id = t->id;
+    QTimer::singleShot(wait * 1000, this, [this, id, serial] {
+        Terminal *found = m_terminals.value(id);
+        if (found && found->waiterSerial == serial)
+            answer(found);
+    });
 }
 
 void AcpTerminals::answer(Terminal *t)
 {
-    t->waitTimer.stop();
     const http::Reply reply = std::exchange(t->waiter, http::Reply());
     if (!reply.alive())
         return;

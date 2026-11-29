@@ -37,7 +37,11 @@ public:
     /// The longest an output request waits, in seconds (tests make it short).
     void setMaxWaitSeconds(int seconds) { m_maxWaitSeconds = seconds; }
 
-    /// The headers' part of a request of terminals/…: 404, 405 or nullopt (fine) with its body's limit.
+    /// The bodies of input (MaxTerminalInputBytes as base64, its JSON around it) and of a size.
+    static constexpr qint64 MaxInputBodyBytes = acp::MaxTerminalInputBytes * 4 / 3 + 1024;
+    static constexpr qint64 MaxResizeBodyBytes = 1024;
+    /// The headers' part of a request of terminals/…: 404, 405 or nullopt (fine) with its body's limit
+    /// (`maxBody` left as it is for a request without one).
     static std::optional<http::Response> headers(const QStringList &parts, const QByteArray &method,
                                                  qint64 *maxBody);
 
