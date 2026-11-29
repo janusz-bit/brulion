@@ -11,6 +11,7 @@
 #include "base/function.h"
 #include "ui/div.h"
 
+#include <chrono>
 #include <optional>
 #include <span>
 #include <string>
@@ -88,5 +89,10 @@ float steppedValue(float value, float min, float max, float step);
 // The segment a key picks from `selected` of `count` ("left", "right", "home", "end"); −1: not one
 // of those keys.
 int segmentAfterKey(std::u16string_view key, int selected, int count);
+
+// BSpinner: a faint ring and an arc of 100° on it turning once in 850 ms, `size` across, centred
+// at `c`, as it stands at `now` (the platform's clock: App::platform().now()). Whoever draws it asks
+// for a frame again soon (every 33 ms) while it is shown.
+void paintSpinner(Window &w, Point c, float size, Color color, std::chrono::steady_clock::time_point now);
 
 } // namespace brulion::atrament

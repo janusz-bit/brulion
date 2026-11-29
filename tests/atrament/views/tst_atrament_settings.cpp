@@ -207,6 +207,7 @@ private Q_SLOTS:
     void disabledButtonAsksNothing();
     void wordsRowsHaveHairlines();
     void progressBelowTheRow();
+    void busyRowSpins();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1275,4 +1276,37 @@ void TestAtramentSettings::progressBelowTheRow()
     look[u"rows"_s] = QVariantList{row};
     Harness none(look, {640, 300});
     QCOMPARE(none.quads(at::rgb(0xe1e2e3)).size(), 0);
+}
+
+// A busy row ("Reading notes by meaning"): BSpinner at its end, drawn again as it turns; not busy,
+// none and no frames asked for.
+void TestAtramentSettings::busyRowSpins()
+{
+    QVariantMap row{{u"key"_s, u"status"_s},
+                    {u"kind"_s, u"text"_s},
+                    {u"title"_s, u"W tym notatniku"_s},
+                    {u"description"_s, u"Czytanie notatek: 3 z 10"_s},
+                    {u"busy"_s, true}};
+    QVERIFY(SettingRow::fromMap(row).busy);
+    const auto spinnerPaths = [](Harness &h) {
+        const at::Rect r = h.part(0, SettingsView::Part::Row);
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *path = std::get_if<at::PathPrimitive>(&p);
+                path && path->bounds.left() > r.left() + r.width() / 2 && path->bounds.top() >= r.top()
+                && path->bounds.bottom() <= r.bottom())
+                ++n;
+        return n;
+    };
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    QCOMPARE(spinnerPaths(h), 2); // (the ring, the arc)
+    const int frames = h.tw.framesPresented();
+    h.tw.advance(std::chrono::milliseconds(200));
+    QVERIFY2(h.tw.framesPresented() >= frames + 4, qPrintable(u"%1 → %2"_s.arg(frames).arg(h.tw.framesPresented())));
+    row.remove(u"busy"_s);
+    Harness idle({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    QCOMPARE(spinnerPaths(idle), 0);
+    const int idleFrames = idle.tw.framesPresented();
+    idle.tw.advance(std::chrono::milliseconds(200));
+    QCOMPARE(idle.tw.framesPresented(), idleFrames);
 }

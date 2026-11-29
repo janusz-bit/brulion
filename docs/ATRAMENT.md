@@ -2246,8 +2246,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    share in the accent — the model's download), and words-only rows (`"text"`) told from headings
    (a hairline after them; a heading titles the rows after it). `tst_atrament_settings`
    (wordsRowsHaveHairlines, progressBelowTheRow; 50 functions); no self-test (each action downloads
-   or opens a page): a screenshot checked. Not drawn: the spinner beside "Reading notes by
-   meaning" (Atrament has no animation frames for elements yet; the words say it).
+   or opens a page): a screenshot checked. Then a row's **`busy`**: BSpinner at its end while the
+   notebook is read by meaning — the editor's `paintSpinner` moved into the framework
+   (`ui/controls.h`, the platform's clock), the view drawn again every 33 ms while a row is busy and
+   asking for nothing otherwise (busyRowSpins).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

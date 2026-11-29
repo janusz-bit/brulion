@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 
@@ -58,6 +59,7 @@ constexpr float kRowGap = 32;        // Theme.space8: 16 px on each side of the 
 constexpr float kCompactRowGap = 24; // Theme.space6
 constexpr float kProgressGap = 12;   // Theme.space3: a progress bar under its row (BProgressBar)
 constexpr float kProgressHeight = 4; // BProgressBar's track
+constexpr std::chrono::milliseconds kSpinnerFrame{33}; // a busy row drawn again as its spinner turns
 constexpr float kTextBesideGap = 16; // the text to its control (Theme.space4)
 constexpr float kStackedGap = 8;     // the text above its control (Theme.space2)
 // The least the text keeps beside its control: ShellSettingRow's minTextWidth, compact 40 %.
@@ -275,6 +277,7 @@ SettingRow SettingRow::fromMap(const QVariantMap &row)
     for (const SettingExtra &e : mapsAs(row.value(u"extras"_s).toList(), &SettingExtra::fromMap))
         r.extras.push_back(e);
     r.disabled = row.value(u"disabled"_s).toBool();
+    r.busy = row.value(u"busy"_s).toBool();
     if (const QVariant progress = row.value(u"progress"_s); progress.isValid())
         r.progress = std::clamp(progress.toFloat(), 0.0f, 1.0f);
     return r;
@@ -881,6 +884,7 @@ at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
             .gapX(kTextBesideGap)
             .gapY(kStackedGap)
             .child(words(row).flexGrow(kTextGrow).flexShrink(1).flexBasis(textBasis(r.control)).minW(0))
+            .when(r.busy, [this](at::Div &&d) { return std::move(d).child(spinner()); })
             .when(!wordsOnly(r.control), [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
             .child(m_parts.tracker(row, Part::Row, true));
 }
@@ -984,6 +988,24 @@ void SettingsView::noteFocus(at::Window &window)
         m_root.focus(window);
 }
 
+// BSpinner (a busy row's), as large as an icon, in the muted colour, as it stands at the platform's
+// time.
+at::AnyElement SettingsView::spinner() const
+{
+    return at::canvas([size = m_look.iconSize, colour = m_look.muted](at::Rect b, at::Window &w, at::App &a) {
+               at::paintSpinner(w, b.center(), size, colour, a.platform().now());
+           })
+            .size(m_look.iconSize)
+            .flexShrink0();
+}
+
+void SettingsView::keepTurning(at::Context<SettingsView> &cx)
+{
+    const bool busy = std::any_of(m_look.rows.begin(), m_look.rows.end(), [](const SettingRow &r) { return r.busy; });
+    m_turn = busy ? cx.setTimeout(kSpinnerFrame, [](SettingsView &, at::Context<SettingsView> &c) { c.notify(); })
+                  : at::Subscription();
+}
+
 // A row with its progress under it: the band as wide as the row, its share in the accent.
 at::AnyElement SettingsView::withProgress(int row, at::AnyElement element) const
 {
@@ -1036,6 +1058,7 @@ at::AnyElement SettingsView::render(at::Window &window, at::Context<SettingsView
     m_parts.clear();
     m_viewWidth = window.viewportSize().width;
     noteFocus(window);
+    keepTurning(cx);
     const at::EntityId id = m_id;
     SettingsView *self = this;
     return at::div()

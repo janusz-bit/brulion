@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace brulion::atrament {
 
@@ -337,6 +338,25 @@ Div slider(ElementId id, float value, float min, float max, float step, std::u16
                            .onPrepaint([frame](Rect, Window &w, App &) { frame->drag = &w.elementState<SliderDrag>(); })
                            .absolute()
                            .inset(0));
+}
+
+void paintSpinner(Window &w, Point c, float size, Color color, std::chrono::steady_clock::time_point now)
+{
+    const float stroke = std::max(1.5f, size / 9);
+    const float r = (size - stroke) / 2;
+    StrokeStyle line;
+    line.width = stroke;
+    VectorPath ring;
+    ring.addEllipse(c, r, r);
+    w.strokePath(ring, {}, line, color.fadedBy(0.22f));
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 850;
+    const double from = -std::numbers::pi / 2 + double(ms) / 850.0 * 2 * std::numbers::pi;
+    const double to = from + 100.0 / 180.0 * std::numbers::pi;
+    VectorPath arc;
+    arc.moveTo({c.x + r * float(std::cos(from)), c.y + r * float(std::sin(from))});
+    arc.arcTo(r, r, 0, false, true, {c.x + r * float(std::cos(to)), c.y + r * float(std::sin(to))});
+    line.cap = LineCap::Round;
+    w.strokePath(arc, {}, line, color);
 }
 
 } // namespace brulion::atrament

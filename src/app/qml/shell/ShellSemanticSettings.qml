@@ -41,7 +41,7 @@ ColumnLayout {
         return qsTr("Not on this device yet: %1 to download from Hugging Face, best over Wi-Fi.").arg(section.semantic.modelSize)
     }
     /// The rows drawn by Atrament: the switch, the model's file (its download's progress under it),
-    /// how far this notebook is, whose model it is.
+    /// how far this notebook is (BSpinner while it reads), whose model it is.
     function atramentRows(): list<var> {
         // (Plain values first; each row's object made at its call.)
         const here = section.semantic.modelHere
@@ -53,6 +53,7 @@ ColumnLayout {
         const whose = qsTr("%1 by %2 (licence: %3), prepared for llama.cpp by Brulion. Downloaded only when you ask.")
                       .arg(section.semantic.modelName).arg(section.semantic.modelMaker).arg(section.semantic.modelLicense)
         const status = section.statusText
+        const reading = section.semantic.state === "indexing" || section.semantic.state === "loading"
         let rows = section.noRows
         rows = Js.appended(rows, { key: "enabled", kind: "switch", title: qsTr("Search by meaning"), description: switchText,
                                    icon: "sparkles", on: section.semantic.enabled })
@@ -66,7 +67,7 @@ ColumnLayout {
             rows = Js.appended(rows, { key: "download", kind: "button", title: qsTr("The model's file"), description: file,
                                        text: qsTr("Download"), icon: "download", variant: "primary" })
         if (section.semantic.enabled && here && status !== "")
-            rows = Js.appended(rows, { key: "status", kind: "text", title: qsTr("In this notebook"), description: status })
+            rows = Js.appended(rows, { key: "status", kind: "text", title: qsTr("In this notebook"), description: status, busy: reading })
         rows = Js.appended(rows, { key: "licence", kind: "button", title: qsTr("Whose model"), description: whose,
                                    text: qsTr("Licence"), variant: "ghost", extras: section.aboutModelButton })
         return rows

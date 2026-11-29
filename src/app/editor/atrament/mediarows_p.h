@@ -11,6 +11,7 @@
 
 #include "markdown/renderedtext.h"
 #include "scene/vectorpath.h"
+#include "ui/controls.h"
 
 #include <QCoreApplication>
 #include <QHash>
@@ -116,26 +117,8 @@ inline void paintGlyph(at::Window &w, at::Rect b, at::Color color, Glyph glyph)
     }
 }
 
-// BSpinner: a faint ring and an arc of 100° on it turning once in 850 ms, `size` across, centred
-// at `c`, as it stands at `now`.
-inline void paintSpinner(at::Window &w, at::Point c, float size, at::Color color, std::chrono::steady_clock::time_point now)
-{
-    const float stroke = std::max(1.5f, size / 9);
-    const float r = (size - stroke) / 2;
-    at::StrokeStyle line;
-    line.width = stroke;
-    at::VectorPath ring;
-    ring.addEllipse(c, r, r);
-    w.strokePath(ring, {}, line, color.fadedBy(0.22f));
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 850;
-    const double from = -std::numbers::pi / 2 + double(ms) / 850.0 * 2 * std::numbers::pi;
-    const double to = from + 100.0 / 180.0 * std::numbers::pi;
-    at::VectorPath arc;
-    arc.moveTo({c.x + r * float(std::cos(from)), c.y + r * float(std::sin(from))});
-    arc.arcTo(r, r, 0, false, true, {c.x + r * float(std::cos(to)), c.y + r * float(std::sin(to))});
-    line.cap = at::LineCap::Round;
-    w.strokePath(arc, {}, line, color);
-}
+// BSpinner (the framework's: ui/controls.h).
+using at::paintSpinner;
 
 inline at::AnyElement glyphElement(float size, at::Color color, Glyph glyph)
 {

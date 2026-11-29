@@ -125,14 +125,15 @@ struct SettingRow {
     std::vector<SettingExtra> extras; // after its control
     bool disabled = false;            // drawn faded, asking nothing (a choice, a switch, a button)
     std::optional<float> progress;    // a bar under the row, its share (0–1) filled
+    bool busy = false;                // BSpinner at its end, turning
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, variant} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
     // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}, "text" (its
-    // words only); any other kind a heading; any kind's `progress` (0–1); any kind's `extra` {key, icon, label}: an
-    // icon button after it.
+    // words only); any other kind a heading; any kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon,
+    // label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
 };
 
@@ -212,6 +213,9 @@ private:
     atrament::Div button(int row, const SettingButton &b);
     atrament::Div buttonLook(const QString &text, const QString &icon, ButtonVariant variant) const;
     atrament::AnyElement withProgress(int row, atrament::AnyElement element) const;
+    atrament::AnyElement spinner() const;
+    // While a row is busy the view is drawn again every 33 ms (its spinner turns).
+    void keepTurning(atrament::Context<SettingsView> &cx);
     atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
     atrament::AnyElement order(int row, const SettingOrder &o);
     atrament::AnyElement orderItem(int row, int index, const SettingItem &item, int count);
@@ -242,7 +246,9 @@ private:
     atrament::EntityId m_id;
     SettingsLook m_look;
     std::vector<atrament::FocusHandle> m_focus; // each row's control's (a heading's unused)
-    atrament::FocusHandle m_root;               // the group's own while no control has it (Tab)
+    atrament::FocusHandle m_root;
+    atrament::Subscription m_turn; // the next frame of a busy row's spinner               // the group's own while no
+                                   // control has it (Tab)
     // Each text field row's TextInput, by the row's key (kept while the rows change): the text the
     // host gave it last, whether it had the keys in the last frame.
     struct FieldInput {
