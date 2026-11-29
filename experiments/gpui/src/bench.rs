@@ -118,6 +118,9 @@ impl Driver {
         if let (false, Some(f), Some(start)) = (self.first_frame_seen, &frame, MAIN_STARTED.get()) {
             self.first_frame_seen = true;
             let _ = writeln!(self.out, r#"{{"event":"start","main_to_first_frame_ms":{:.3}}}"#, ms(f.present_end - *start));
+            // (The browser's harness times the page's load to this line: logged at once.)
+            #[cfg(target_family = "wasm")]
+            web_sys::console::log_1(&"BENCH-FIRST-FRAME".into());
         }
         match self.phase {
             Phase::Empty => {

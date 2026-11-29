@@ -1,0 +1,10 @@
+{"event":"start","main_to_first_frame_ms":595.800}
+{"event":"memory","at":"empty","rss_kb":10944,"pss_kb":0,"private_kb":0,"heap_kb":0.0}
+{"event":"open","page_to_first_frame_ms":185.500}
+{"event":"memory","at":"opened","rss_kb":13696,"pss_kb":0,"private_kb":0,"heap_kb":0.0}
+{"event":"pass","name":"pass1","steps":259,"input_to_present_ms":{"n":259,"p50":7.100,"p95":11.200,"max":17.100},"work_ms":{"n":259,"p50":7.100,"p95":11.200,"max":17.100},"scene_ms":{"n":259,"p50":5.100,"p95":8.500,"max":15.300},"present_ms":{"n":259,"p50":1.800,"p95":3.700,"max":7.700},"cpu_ms_per_step":0.000,"ui_thread_minsns_per_step":0.0000,"request_layout_ms":{"n":259,"p50":0.000,"p95":0.700,"max":0.900},"prepaint_ms":{"n":259,"p50":3.300,"p95":5.800,"max":13.600},"paint_ms":{"n":259,"p50":1.300,"p95":2.100,"max":11.000}}
+{"event":"memory","at":"pass1","rss_kb":14464,"pss_kb":0,"private_kb":0,"heap_kb":0.0}
+{"event":"pass","name":"pass2","steps":259,"input_to_present_ms":{"n":259,"p50":6.000,"p95":7.200,"max":13.200},"work_ms":{"n":259,"p50":6.000,"p95":7.200,"max":13.200},"scene_ms":{"n":259,"p50":4.100,"p95":4.800,"max":7.200},"present_ms":{"n":259,"p50":1.700,"p95":2.700,"max":8.300},"cpu_ms_per_step":0.000,"ui_thread_minsns_per_step":0.0000,"request_layout_ms":{"n":259,"p50":0.000,"p95":0.700,"max":0.800},"prepaint_ms":{"n":259,"p50":2.300,"p95":3.200,"max":5.300},"paint_ms":{"n":259,"p50":1.300,"p95":1.900,"max":2.800}}
+{"event":"memory","at":"pass2","rss_kb":14720,"pss_kb":0,"private_kb":0,"heap_kb":0.0}
+{"event":"typing","row":500,"keys":39,"input_to_present_ms":{"n":39,"p50":4.900,"p95":8.300,"max":12.400},"typed_ok":true}
+{"event":"done","framework":"gpui","platform":"web","frames":619}

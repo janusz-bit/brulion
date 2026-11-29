@@ -1,0 +1,47 @@
+[
+ {
+  "load": 1,
+  "cpuThrottle": 4,
+  "navToFirstFrameMs": 775.406982421875,
+  "bytes": 9837760,
+  "done": true,
+  "gpuApi": "webgpu-api",
+  "problems": []
+ },
+ {
+  "load": 2,
+  "cpuThrottle": 4,
+  "navToFirstFrameMs": 755.47998046875,
+  "bytes": 9837760,
+  "done": true,
+  "gpuApi": "webgpu-api",
+  "problems": []
+ },
+ {
+  "load": 3,
+  "cpuThrottle": 4,
+  "navToFirstFrameMs": 758.98388671875,
+  "bytes": 9837760,
+  "done": true,
+  "gpuApi": "webgpu-api",
+  "problems": []
+ },
+ {
+  "load": 4,
+  "cpuThrottle": 4,
+  "navToFirstFrameMs": 743.48095703125,
+  "bytes": 9837760,
+  "done": true,
+  "gpuApi": "webgpu-api",
+  "problems": []
+ },
+ {
+  "load": 5,
+  "cpuThrottle": 4,
+  "navToFirstFrameMs": 769.194091796875,
+  "bytes": 9837760,
+  "done": true,
+  "gpuApi": "webgpu-api",
+  "problems": []
+ }
+]
