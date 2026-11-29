@@ -1,0 +1,45 @@
+ File  .text     Size Crate
+ 1.5%  11.0%   1.6MiB std
+ 1.2%   9.3%   1.4MiB zbus
+ 1.2%   9.0%   1.3MiB zvariant
+ 1.1%   8.1%   1.2MiB naga
+ 0.7%   5.2% 778.5KiB harfrust
+ 0.7%   5.0% 749.0KiB gpui
+ 0.6%   4.7% 708.7KiB gpui_linux
+ 0.5%   4.1% 611.4KiB wgpu_core
+ 0.4%   2.9% 429.1KiB accesskit_unix
+ 0.4%   2.7% 412.3KiB skrifa
+ 0.4%   2.7% 398.2KiB usvg
+ 0.3%   2.6% 392.8KiB wgpu_hal
+ 0.3%   2.1% 312.4KiB regex_automata
+ 0.2%   1.9% 279.6KiB taffy
+ 0.2%   1.8% 276.1KiB wayland_client
+ 0.2%   1.8% 275.4KiB oo7
+ 0.2%   1.7% 262.5KiB read_fonts
+ 0.2%   1.7% 257.2KiB serde_core
+ 0.2%   1.4% 209.5KiB zeno
+ 0.1%   1.0% 151.3KiB regex_syntax
+ 0.1%   1.0% 148.9KiB gpui_wgpu
+ 0.1%   0.9% 132.1KiB aho_corasick
+ 0.1%   0.8% 115.1KiB accesskit_consumer
+ 0.1%   0.8% 113.4KiB cosmic_text
+ 0.1%   0.6%  89.9KiB async_task
+ 0.1%   0.5%  79.8KiB roxmltree
+ 0.1%   0.5%  79.2KiB fontdb
+ 0.1%   0.5%  77.3KiB wgpu
+ 0.1%   0.5%  73.7KiB zruntime
+ 0.1%   0.5%  68.8KiB x11rb
+ 0.1%   0.4%  66.8KiB ashpd
+ 0.1%   0.4%  65.8KiB x11rb_protocol
+ 0.1%   0.4%  64.5KiB smallvec
+ 0.1%   0.4%  62.4KiB fontconfig_parser
+ 0.1%   0.4%  59.9KiB hashbrown
+ 0.0%   0.4%  54.1KiB calloop
+ 0.0%   0.3%  48.7KiB url
+ 0.0%   0.3%  48.2KiB swash
+ 0.0%   0.3%  48.0KiB accesskit_atspi_common
+ 0.0%   0.3%  44.2KiB xim_parser
+ 1.1%   8.1%   1.2MiB And 162 more crates. Use -n N to show more.
+13.3% 100.0%  14.6MiB .text section size, the file size is 110.4MiB
+
+Note: numbers above are a result of guesswork. They are not 100% correct and never will be.
