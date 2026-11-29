@@ -4341,18 +4341,20 @@ private Q_SLOTS:
 #ifdef Q_OS_WIN
         // (Windows' QDir::home() is the user's profile, whatever HOME says: the same user's here.)
         const QString scratchThere = QDir::cleanPath(QDir::home().filePath(u".brulion/scratch"_s));
-        const auto removeThere = qScopeGuard([&] { // (only this thread's: the user's own stay)
-            const QString page = ws->read(hejo);
-            const qsizetype at = page.indexOf(u"- 🤖 Katalog: "_s + scratchThere + u'/');
-            if (at >= 0) {
-                const qsizetype from = page.indexOf(u':', at) + 2;
-                QDir(page.mid(from, page.indexOf(u'\n', from) - from).trimmed()).removeRecursively();
-            }
-        });
 #else
         const QString scratchThere = QDir::cleanPath(m_tmp.filePath(u"komputer-kodu-dom/HOME/.brulion/scratch"_s));
 #endif
-        QVERIFY2(ws->read(hejo).contains(u"- 🤖 Katalog: "_s + scratchThere + u'/'), qPrintable(ws->read(hejo)));
+        const QString katalog = u"- 🤖 Katalog: "_s + scratchThere + u'/';
+        const QString page = ws->read(hejo);
+        QVERIFY2(page.contains(katalog), qPrintable(page));
+        // (Only this thread's folder goes after — the user's own stay, on Windows —; its path kept:
+        // `ws` is gone by then.)
+        const qsizetype from = page.indexOf(katalog) + katalog.size();
+        const QString threadName = page.mid(from, page.indexOf(u'\n', from) - from).trimmed();
+        QCOMPARE(threadName, u"2026-11-20-hejo"_s);
+        const auto removeThere = qScopeGuard([there = scratchThere + u'/' + threadName] {
+            QVERIFY(QDir(there).removeRecursively());
+        });
         // A message no agent answered (none paired then) goes with the next one, not lost.
         chats->setAgents({});
         QCOMPARE(chats->send(hejo, u"Co tam"_s), hejo);
