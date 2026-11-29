@@ -163,8 +163,12 @@ if(TARGET brulion AND NOT ANDROID AND NOT EMSCRIPTEN AND EXISTS "${_brulion_qt_q
         list(GET _pair 1 _kind)
         set(_home ${CMAKE_CURRENT_BINARY_DIR}/selftest-home-${_kind})
         brulion_test_profile(_profile shell-${_kind})
+        # A sanitizer build (CI's Linux job) keeps freed memory away longer for the shell's own
+        # self-tests, so a use after free there names where it was freed (a SEGV in
+        # QQmlIncubatorPrivate on 2026-11-29 came from memory already given out again). The
+        # other ASAN_OPTIONS as the job's (.github/workflows/ci.yml); no effect without ASan.
         set_tests_properties(${_test} PROPERTIES
-            ENVIRONMENT "BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN};QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_home}/data;XDG_CONFIG_HOME=${_home}/config;XDG_CACHE_HOME=${_home}/cache;XDG_STATE_HOME=${_home}/state;BRULION_SELFTEST_PDF_DIR=${PROJECT_SOURCE_DIR}/tests/data/pdf${_profile}"
+            ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:strict_string_checks=1:detect_stack_use_after_return=1:quarantine_size_mb=1024:malloc_context_size=40;BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN};QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_home}/data;XDG_CONFIG_HOME=${_home}/config;XDG_CACHE_HOME=${_home}/cache;XDG_STATE_HOME=${_home}/state;BRULION_SELFTEST_PDF_DIR=${PROJECT_SOURCE_DIR}/tests/data/pdf${_profile}"
             FIXTURES_REQUIRED shell_qml_homes TIMEOUT ${_shell_qml_timeout} PROCESSORS 2
             # QML that ran on something already gone fails too, as in tst_editor_qml (a side
             # panel created from the context of the view the shell had just left did).
