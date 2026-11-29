@@ -1,4 +1,5 @@
 #include "attachments/documenttext.h"
+#include "attachments/officebinary_p.h"
 #include "attachments/rtftext.h"
 
 #include <QHash>
@@ -1272,6 +1273,8 @@ constexpr FormatInfo Formats[] = {
         {DocumentFormat::Ods, Kind::Ods, u".ods", readOpenDocumentSheets},
         {DocumentFormat::Odp, Kind::Odp, u".odp", readOpenDocumentSheets},
         {DocumentFormat::Rtf, Kind::Rtf, u".rtf", nullptr}, // (no archive: readRtf)
+        {DocumentFormat::Doc, Kind::Doc, u".doc", nullptr}, // (compound files: officebinary_p.h)
+        {DocumentFormat::Ppt, Kind::Ppt, u".ppt", nullptr},
 };
 
 /// `result` as its reading ended: locked when a part was (an ODT's encrypted parts) and nothing was
@@ -1327,7 +1330,7 @@ QString kindName(Kind kind)
         return u"pdf"_s;
     if (kind == Kind::Picture)
         return u"picture"_s;
-    return kind == Kind::Pptx ? u"presentation"_s : u"document"_s;
+    return kind == Kind::Pptx || kind == Kind::Ppt ? u"presentation"_s : u"document"_s;
 }
 
 namespace {
@@ -1349,6 +1352,22 @@ std::optional<DocumentText> readRtf(QIODevice &device, const DocumentLimits &lim
     return result;
 }
 
+/// A DOC's paragraphs paginated as a DOCX's, a PPT's slides a page each.
+std::optional<DocumentText> readBinary(QIODevice &device, DocumentFormat format, const DocumentLimits &limits,
+                                       const std::function<bool()> &cancelled)
+{
+    const bool word = format == DocumentFormat::Doc;
+    const std::optional<BinaryText> read = word ? readWordBinary(device, limits, cancelled)
+                                                : readPowerPointBinary(device, limits, cancelled);
+    if (!read)
+        return std::nullopt;
+    DocumentText result;
+    result.status = read->status;
+    result.pages = word ? paginate(read->parts, limits.partChars) : read->parts;
+    result.truncated = read->truncated;
+    return result;
+}
+
 } // namespace
 
 std::optional<DocumentText> extractDocumentText(QIODevice &device, DocumentFormat format, const DocumentLimits &limits,
@@ -1363,6 +1382,8 @@ std::optional<DocumentText> extractDocumentText(QIODevice &device, DocumentForma
     }
     if (format == DocumentFormat::Rtf)
         return readRtf(device, limits, cancelled);
+    if (format == DocumentFormat::Doc || format == DocumentFormat::Ppt)
+        return readBinary(device, format, limits, cancelled);
     Archive archive(device, limits);
     if (!archive.open())
         return result;

@@ -8,6 +8,7 @@
 #include "io/zip.h"
 
 #include <QBuffer>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QRandomGenerator>
 #include <QTest>
@@ -32,6 +33,205 @@ const QString Odf = u"xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office
 io::FileEntry entry(const QString &path, const QString &xml)
 {
     return {path, xml.toUtf8()};
+}
+
+QString office(const QString &name)
+{
+    return QStringLiteral(BRULION_TEST_DATA) + u"/office/"_s + name;
+}
+
+QByteArray bytesOf(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+
+void putLe(QByteArray &bytes, qsizetype at, quint32 value, int size = 4)
+{
+    for (int i = 0; i < size; ++i)
+        bytes[at + i] = char((value >> (8 * i)) & 0xFF);
+}
+
+/// A compound file of 512-byte sectors with `streams` in its root storage, every one in regular
+/// sectors (the mini stream's cutoff 0): the FAT first (with DIFAT sectors past 109 of them), the
+/// directory, then the streams' chains in order. `fatAt` gets each stream's first sector.
+QByteArray compoundFile(const QList<std::pair<QString, QByteArray>> &streams, QList<quint32> *firstSectors = nullptr)
+{
+    constexpr quint32 End = 0xFFFFFFFE;
+    QList<QByteArray> data;
+    QList<quint32> starts;
+    QList<quint32> lengths;
+    for (const auto &[name, bytes] : streams) {
+        starts.append(quint32(data.size()));
+        for (qsizetype at = 0; at < bytes.size(); at += 512)
+            data.append(bytes.mid(at, 512).leftJustified(512, '\0'));
+        lengths.append(quint32((bytes.size() + 511) / 512));
+    }
+    const quint32 dirSectors = quint32((streams.size() + 1 + 3) / 4);
+    quint32 fat = 1;
+    quint32 difat = 0;
+    for (;;) {
+        const quint32 total = fat + difat + dirSectors + quint32(data.size());
+        const quint32 neededFat = (total + 127) / 128;
+        const quint32 neededDifat = neededFat > 109 ? (neededFat - 109 + 126) / 127 : 0;
+        if (neededFat == fat && neededDifat == difat)
+            break;
+        fat = neededFat;
+        difat = neededDifat;
+    }
+    const quint32 dirStart = fat + difat;
+    const quint32 dataStart = dirStart + dirSectors;
+    QList<quint32> table(fat * 128, 0xFFFFFFFF);
+    for (quint32 i = 0; i < fat; ++i)
+        table[i] = 0xFFFFFFFD;
+    for (quint32 i = 0; i < difat; ++i)
+        table[fat + i] = 0xFFFFFFFC;
+    for (quint32 i = 0; i < dirSectors; ++i)
+        table[dirStart + i] = i + 1 < dirSectors ? dirStart + i + 1 : End;
+    for (qsizetype k = 0; k < starts.size(); ++k) {
+        for (quint32 i = 0; i < lengths.at(k); ++i)
+            table[dataStart + starts.at(k) + i] = i + 1 < lengths.at(k) ? dataStart + starts.at(k) + i + 1 : End;
+        if (firstSectors)
+            firstSectors->append(lengths.at(k) ? dataStart + starts.at(k) : End);
+    }
+    QByteArray header(512, '\0');
+    header.replace(0, 8, QByteArray("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8));
+    putLe(header, 24, 0x3E, 2);
+    putLe(header, 26, 3, 2);
+    putLe(header, 28, 0xFFFE, 2);
+    putLe(header, 30, 9, 2);
+    putLe(header, 32, 6, 2);
+    putLe(header, 44, fat);
+    putLe(header, 48, dirStart);
+    putLe(header, 56, 0); // (no mini stream)
+    putLe(header, 60, End);
+    putLe(header, 68, difat ? fat : End);
+    putLe(header, 72, difat);
+    for (quint32 i = 0; i < 109; ++i)
+        putLe(header, 76 + qsizetype(i) * 4, i < fat ? i : 0xFFFFFFFF);
+    QByteArray out = header;
+    for (quint32 i = 0; i < fat; ++i) {
+        QByteArray sector(512, '\0');
+        for (int k = 0; k < 128; ++k)
+            putLe(sector, k * 4, table.at(i * 128 + k));
+        out += sector;
+    }
+    for (quint32 d = 0; d < difat; ++d) {
+        QByteArray sector(512, '\xFF');
+        for (quint32 k = 0; k < 127; ++k) {
+            const quint32 index = 109 + d * 127 + k;
+            putLe(sector, qsizetype(k) * 4, index < fat ? index : 0xFFFFFFFF);
+        }
+        putLe(sector, 127 * 4, d + 1 < difat ? fat + d + 1 : End);
+        out += sector;
+    }
+    QByteArray dir(qsizetype(dirSectors) * 512, '\0');
+    const auto entry = [&dir](int index, const QString &name, quint8 type, quint32 start, quint32 size) {
+        const qsizetype at = qsizetype(index) * 128;
+        for (qsizetype i = 0; i < name.size(); ++i)
+            putLe(dir, at + i * 2, name.at(i).unicode(), 2);
+        putLe(dir, at + 64, quint32((name.size() + 1) * 2), 2);
+        dir[at + 66] = char(type);
+        putLe(dir, at + 68, 0xFFFFFFFF);
+        putLe(dir, at + 72, 0xFFFFFFFF);
+        putLe(dir, at + 76, 0xFFFFFFFF);
+        putLe(dir, at + 116, start);
+        putLe(dir, at + 120, size);
+        putLe(dir, at + 124, 0xDEADBEEF); // (a version 3 file's high size bits: anything)
+    };
+    entry(0, u"Root Entry"_s, 5, End, 0);
+    for (qsizetype k = 0; k < streams.size(); ++k)
+        entry(int(k + 1), streams.at(k).first, 2, lengths.at(k) ? dataStart + starts.at(k) : End,
+              quint32(streams.at(k).second.size()));
+    out += dir;
+    for (const QByteArray &sector : std::as_const(data))
+        out += sector;
+    return out;
+}
+
+/// The FAT entry of `sector` in a compoundFile()'s bytes set to `next`.
+void setFat(QByteArray &file, quint32 sector, quint32 next)
+{
+    putLe(file, 512 + qsizetype(sector) * 4, next);
+}
+
+/// A Word 97 file's two streams: a FIB naming `text`'s stories (main `main` characters, then
+/// footnotes `footnotes`), its pieces — the first `split` characters 8-bit (windows-1252), the rest
+/// UTF-16 — in the table stream `table` ("0Table" / "1Table"), the FIB's flags `flags`.
+QList<std::pair<QString, QByteArray>> wordStreams(const QString &text, qint32 main, qint32 footnotes, qsizetype split,
+                                                  const QString &table = u"1Table"_s, quint16 flags = 0,
+                                                  qsizetype footnotesAt = 16)
+{
+    QByteArray word(1024, '\0');
+    putLe(word, 0, 0xA5EC, 2);
+    putLe(word, 2, 0xC1, 2);
+    putLe(word, 10, flags | (table == u"1Table" ? 0x0200 : 0), 2);
+    putLe(word, 32, 14, 2); // csw: FibRgW 28 bytes
+    const qsizetype rgLw = 34 + 28 + 2;
+    putLe(word, rgLw - 2, 22, 2); // cslw: FibRgLw 88 bytes
+    putLe(word, rgLw + 12, quint32(main));
+    putLe(word, rgLw + footnotesAt, quint32(footnotes)); // (16 ccpFtn … 40 ccpHdrTxbx: every story counts)
+    const qsizetype rgFcLcb = rgLw + 88 + 2;
+    putLe(word, rgFcLcb - 2, 93, 2);
+    // The text: the UTF-16 piece from 1024 on, then the 8-bit one (each piece's fc; its length
+    // from the CPs — never past it).
+    const quint32 utf16At = quint32(word.size());
+    const QString rest = text.mid(split);
+    word += QByteArray(reinterpret_cast<const char *>(rest.utf16()), rest.size() * 2);
+    const quint32 eightBitAt = quint32(word.size());
+    word += text.left(split).toLatin1();
+    QByteArray clx;
+    clx += char(1); // a Prc (formatting): skipped
+    clx += QByteArray("\x03\x00\xAA\xBB\xCC", 5);
+    QByteArray plc;
+    const auto u32 = [](QByteArray &b, quint32 v) {
+        QByteArray four(4, '\0');
+        putLe(four, 0, v);
+        b += four;
+    };
+    u32(plc, 0);
+    u32(plc, quint32(split));
+    u32(plc, quint32(text.size()));
+    for (const auto &[fc, compressed] : {std::pair{eightBitAt, true}, std::pair{utf16At, false}}) {
+        plc += QByteArray(2, '\0');
+        u32(plc, compressed ? (fc * 2) | 0x40000000u : fc);
+        plc += QByteArray(2, '\0');
+    }
+    clx += char(2);
+    u32(clx, quint32(plc.size()));
+    clx += plc;
+    QByteArray tableStream(64, '\0');
+    putLe(word, rgFcLcb + 33 * 8, quint32(tableStream.size()));
+    putLe(word, rgFcLcb + 33 * 8 + 4, quint32(clx.size()));
+    tableStream += clx;
+    return {{u"WordDocument"_s, word}, {table, tableStream}};
+}
+
+/// A PowerPoint record: its header (version, instance, type, length) and `body`.
+QByteArray pptRecord(quint16 type, const QByteArray &body, bool container = false, quint16 instance = 0)
+{
+    QByteArray header(8, '\0');
+    putLe(header, 0, quint32((instance << 4) | (container ? 0xF : 0)), 2);
+    putLe(header, 2, type, 2);
+    putLe(header, 4, quint32(body.size()));
+    return header + body;
+}
+
+QByteArray le32s(std::initializer_list<quint32> values)
+{
+    QByteArray out;
+    for (const quint32 v : values) {
+        QByteArray four(4, '\0');
+        putLe(four, 0, v);
+        out += four;
+    }
+    return out;
+}
+
+QByteArray utf16(const QString &text)
+{
+    return QByteArray(reinterpret_cast<const char *>(text.utf16()), text.size() * 2);
 }
 
 QByteArray zip(const QList<io::FileEntry> &entries)
@@ -194,7 +394,9 @@ private Q_SLOTS:
         QTest::newRow("odt") << u"a/b.odt"_s << int(DocumentFormat::Odt);
         QTest::newRow("epub") << u"książka.epub"_s << int(DocumentFormat::Epub);
         QTest::newRow("only a suffix") << u".docx"_s << -1;
-        QTest::newRow("doc") << u"stare.doc"_s << -1;
+        QTest::newRow("doc") << u"stare.doc"_s << int(DocumentFormat::Doc);
+        QTest::newRow("ppt") << u"Wykład.PPT"_s << int(DocumentFormat::Ppt);
+        QTest::newRow("dot") << u"szablon.dot"_s << -1;
         QTest::newRow("macro docm") << u"makro.docm"_s << -1;
         QTest::newRow("xlsx") << u"arkusz.xlsx"_s << int(DocumentFormat::Xlsx);
         QTest::newRow("ods") << u"Budżet.ODS"_s << int(DocumentFormat::Ods);
@@ -908,7 +1110,7 @@ private Q_SLOTS:
     }
     void recordKindsRoundTrip()
     {
-        for (const Kind kind : {Kind::Docx, Kind::Pptx, Kind::Odt, Kind::Epub}) {
+        for (const Kind kind : {Kind::Docx, Kind::Pptx, Kind::Odt, Kind::Epub, Kind::Doc, Kind::Ppt}) {
             Record r;
             r.kind = kind;
             r.pageCount = 1;
@@ -1134,6 +1336,227 @@ private Q_SLOTS:
                 DocumentFormat::Docx, limits);
         QCOMPARE(text.pictures.size(), 12);
         QCOMPARE(text.pictures.last().entry, u"word/media/image11.png"_s);
+    }
+    // ---- Word 97–2003 and PowerPoint 97–2003 (compound files, officebinary_p.h) ------------------
+    // Files LibreOffice wrote (tests/data/office/make-fixtures.sh).
+    void docText()
+    {
+        const DocumentText text = mustRead(bytesOf(office(u"stary.doc"_s)), DocumentFormat::Doc);
+        QCOMPARE(text.status, Status::Ok);
+        // The main text (a line break, a footnote's mark dropped, a table's cells by tabs, a
+        // page-number field's result without its code), then the footnote, then the header.
+        QCOMPARE(text.pages, QStringList{u"Sprawozdanie roczne\nZażółć gęślą jaźń — żółw przechodzi przez łąkę.\n"
+                                          "Druga linia akapitu.\nPrzypis tutaj i dalej.\nKomórka jeden\tKomórka dwa\n"
+                                          "Strona: 1 koniec.\nTreść przypisu o wężu\nNagłówek urzędu"_s});
+        QCOMPARE(mustRead(bytesOf(office(u"ascii.doc"_s)), DocumentFormat::Doc).pages,
+                 QStringList{u"Plain report about turtles.\nSecond paragraph, cafe and naive."_s});
+        QCOMPARE(kindName(Kind::Doc), u"document"_s);
+        // Its record and pages as a DOCX's.
+        DocumentLimits limits;
+        limits.partChars = 40;
+        QCOMPARE(mustRead(bytesOf(office(u"stary.doc"_s)), DocumentFormat::Doc, limits).pages.size(), 3);
+        limits.maxTextChars = 30;
+        const DocumentText cut = mustRead(bytesOf(office(u"stary.doc"_s)), DocumentFormat::Doc, limits);
+        QVERIFY(cut.truncated);
+        QCOMPARE(cut.pages.join(u'\n'), u"Sprawozdanie roczne\nZażółć gęś"_s);
+    }
+    void pptText()
+    {
+        const DocumentText text = mustRead(bytesOf(office(u"slajdy.ppt"_s)), DocumentFormat::Ppt);
+        QCOMPARE(text.status, Status::Ok);
+        // The slides in the presentation's order, the first one's speaker notes after its text.
+        QCOMPARE(text.pages, (QStringList{u"Wstęp do algebry\nZażółć gęślą jaźń\n\nNotatka prelegenta o łące"_s,
+                                          u"Macierze i wyznaczniki"_s, u"Plain ASCII slide three"_s}));
+        QCOMPARE(kindName(Kind::Ppt), u"presentation"_s);
+        DocumentLimits limits;
+        limits.maxTextChars = 20;
+        const DocumentText cut = mustRead(bytesOf(office(u"slajdy.ppt"_s)), DocumentFormat::Ppt, limits);
+        QVERIFY(cut.truncated);
+        QCOMPARE(cut.pages.constFirst(), u"Wstęp do algebry\nZaż"_s);
+    }
+    // Protected (Word's encryption flag, PowerPoint's encrypted user token): locked; a file that is
+    // no compound file, or one cut or damaged anywhere: unreadable or what could be read — never a
+    // crash, a hang or a huge allocation.
+    void binaryOfficeDamaged()
+    {
+        QByteArray word = bytesOf(office(u"stary.doc"_s));
+        const qsizetype fib = word.indexOf(QByteArray("\xEC\xA5", 2));
+        QVERIFY(fib > 0);
+        QByteArray locked = word;
+        locked[fib + 11] = char(locked.at(fib + 11) | 0x01); // (fEncrypted: 0x0100 of the flags at 10)
+        QCOMPARE(mustRead(locked, DocumentFormat::Doc).status, Status::Locked);
+        QByteArray slides = bytesOf(office(u"slajdy.ppt"_s));
+        const qsizetype token = slides.indexOf(QByteArray("\x5F\xC0\x91\xE3", 4));
+        QVERIFY(token > 0);
+        slides.replace(token, 4, QByteArray("\xDF\xC4\xD1\xF3", 4));
+        QCOMPARE(mustRead(slides, DocumentFormat::Ppt).status, Status::Locked);
+        QCOMPARE(mustRead("to nie jest dokument Worda", DocumentFormat::Doc).status, Status::Unreadable);
+        QCOMPARE(mustRead(bytesOf(office(u"stary.doc"_s)), DocumentFormat::Ppt).status, Status::Unreadable);
+        QCOMPARE(mustRead(bytesOf(office(u"slajdy.ppt"_s)), DocumentFormat::Doc).status, Status::Unreadable);
+        // (A DOCX is no compound file.)
+        QCOMPARE(mustRead(docx(para(u"x"_s)), DocumentFormat::Doc).status, Status::Unreadable);
+        QElapsedTimer timer;
+        timer.start();
+        QRandomGenerator random(20261129);
+        for (const auto &[name, format] : {std::pair{u"stary.doc"_s, DocumentFormat::Doc}, std::pair{u"slajdy.ppt"_s, DocumentFormat::Ppt}}) {
+            const QByteArray bytes = bytesOf(office(name));
+            for (qsizetype size = 0; size < bytes.size(); size += 509)
+                QVERIFY(read(bytes.left(size), format));
+            for (int round = 0; round < 300; ++round) {
+                QByteArray damaged = bytes;
+                for (int n = 0; n < 8; ++n)
+                    damaged[random.bounded(int(damaged.size()))] = char(random.bounded(256));
+                QVERIFY(read(damaged, format));
+            }
+        }
+        QVERIFY2(timer.elapsed() < 30'000 * BRULION_TEST_SLOWDOWN, qPrintable(QString::number(timer.elapsed())));
+    }
+    // Compound files built here: chains, the DIFAT, loops and sectors outside the file.
+    void compoundFiles()
+    {
+        const QString text = u"Plain cafe\r"_s + u"Żółw drugi\r"_s;
+        QList<quint32> first;
+        QByteArray file = compoundFile(wordStreams(text, int(text.size()), 0, 11), &first);
+        const QStringList expected{u"Plain cafe\nŻółw drugi"_s};
+        QCOMPARE(mustRead(file, DocumentFormat::Doc).pages, expected);
+        // More than 109 FAT sectors: the rest named by the DIFAT's chain.
+        QList<std::pair<QString, QByteArray>> big = wordStreams(text, int(text.size()), 0, 11);
+        big.prepend({u"Wypełnienie"_s, QByteArray(240 * 128 * 512, 'x')}); // (two DIFAT sectors)
+        QCOMPARE(mustRead(compoundFile(big), DocumentFormat::Doc).pages, expected);
+        // A chain that loops, one that leaves the FAT: no stream.
+        QByteArray loop = file;
+        setFat(loop, first.at(0) + 1, first.at(0));
+        QCOMPARE(mustRead(loop, DocumentFormat::Doc).status, Status::Unreadable);
+        QByteArray outside = file;
+        setFat(outside, first.at(0), 0x00FFFFFF);
+        QCOMPARE(mustRead(outside, DocumentFormat::Doc).status, Status::Unreadable);
+        // A sector size that is neither 512 nor 4096 bytes; a FAT naming more sectors than the file.
+        QByteArray shift = file;
+        putLe(shift, 30, 10, 2);
+        QCOMPARE(mustRead(shift, DocumentFormat::Doc).status, Status::Unreadable);
+        QByteArray fat = file;
+        putLe(fat, 44, 100000);
+        QCOMPARE(mustRead(fat, DocumentFormat::Doc).status, Status::Unreadable);
+        // A stream over the part limit is none.
+        DocumentLimits limits;
+        limits.maxPartBytes = 600;
+        QCOMPARE(mustRead(file, DocumentFormat::Doc, limits).status, Status::Unreadable);
+        limits.maxPartBytes = wordStreams(text, int(text.size()), 0, 11).constFirst().second.size(); // (exactly)
+        QCOMPARE(mustRead(file, DocumentFormat::Doc, limits).pages, expected);
+    }
+    // Word's marks: a field's code left out (a nested one's whole), its result kept; a table's cells
+    // by tabs and its row's end a paragraph's; a line break, a non-breaking and an optional hyphen,
+    // an anchor; the footnotes after the text, nothing past the stories' characters.
+    void wordMarks()
+    {
+        const QString main = u"Plain cafe\r"_s
+                             + u"Żółw \x13 PAGE \x13 wewnątrz \x14x\x15 \x14 3\x15 dalej\x07"
+                               "komórka\x07\x07\x0bkoniec\x1epo\x1f"
+                               "łam\x01\r"_s;
+        const QString footnote = u"Przypis\r"_s;
+        const QString text = main + footnote + u"Ukryte poza historiami\r"_s;
+        const DocumentText read = mustRead(
+                compoundFile(wordStreams(text, int(main.size()), int(footnote.size()), 11, u"0Table"_s, 0, 40)),
+                DocumentFormat::Doc);
+        QCOMPARE(read.status, Status::Ok);
+        QCOMPARE(read.pages, QStringList{u"Plain cafe\nŻółw  3 dalej\tkomórka\nkoniec-połam\nPrzypis"_s});
+        // An older FIB (Word 6 / 95), the obfuscation flag, a piece table outside its stream, one
+        // without its pieces.
+        QList<std::pair<QString, QByteArray>> old = wordStreams(text, int(main.size()), 0, 11);
+        putLe(old[0].second, 2, 0x65, 2);
+        QCOMPARE(mustRead(compoundFile(old), DocumentFormat::Doc).status, Status::Unreadable);
+        QCOMPARE(mustRead(compoundFile(wordStreams(text, int(main.size()), 0, 11, u"1Table"_s, 0x8000)), DocumentFormat::Doc).status,
+                 Status::Locked);
+        QList<std::pair<QString, QByteArray>> outside = wordStreams(text, int(main.size()), 0, 11);
+        putLe(outside[0].second, 64 + 88 + 2 + 33 * 8 + 4, 100000);
+        QCOMPARE(mustRead(compoundFile(outside), DocumentFormat::Doc).status, Status::Unreadable);
+        QList<std::pair<QString, QByteArray>> noPieces = wordStreams(text, int(main.size()), 0, 11);
+        noPieces[1].second[64 + 6] = 3; // (after the Prc: no Pcdt)
+        const DocumentText none = mustRead(compoundFile(noPieces), DocumentFormat::Doc);
+        QCOMPARE(none.status, Status::Ok);
+        QVERIFY(none.pages.isEmpty());
+        // The table stream the flags do not name: unreadable.
+        QList<std::pair<QString, QByteArray>> wrongTable = wordStreams(text, int(main.size()), 0, 11, u"0Table"_s);
+        wrongTable[1].first = u"1Table"_s;
+        QCOMPARE(mustRead(compoundFile(wrongTable), DocumentFormat::Doc).status, Status::Unreadable);
+    }
+    // PowerPoint: the slides in the slide list's order (not the stream's), the newest edit's
+    // persist entries over older ones, text atoms of both kinds at any depth, a slide's notes after
+    // it, a slide the directory does not know an empty page; an edit chain that loops ends.
+    void powerPointRecords()
+    {
+        const auto slide = [](const QByteArray &text, quint32 notesId) {
+            QByteArray atom(24, '\0');
+            putLe(atom, 16, notesId);
+            const QByteArray textbox = pptRecord(0xF00D, text, true);
+            return pptRecord(0x03EE, pptRecord(0x03EF, atom) + pptRecord(0x040C, pptRecord(0xF002, textbox, true), true), true);
+        };
+        QByteArray s;
+        QHash<quint32, quint32> at;
+        const auto add = [&s, &at](quint32 persist, const QByteArray &record) {
+            at.insert(persist, quint32(s.size()));
+            s += record;
+        };
+        add(3, slide(pptRecord(0x0FA8, "Plain slide A"), 600));
+        add(4, slide(pptRecord(0x0FA0, utf16(u"STARY"_s)), 0));
+        add(5, pptRecord(0x03F0, pptRecord(0xF00D, pptRecord(0x0FA0, utf16(u"Notatka o łące"_s)), true), true));
+        const QByteArray slides = pptRecord(0x03F3, le32s({4, 0, 0, 256, 0})) + pptRecord(0x03F3, le32s({3, 0, 0, 257, 0}))
+                                  + pptRecord(0x03F3, le32s({9, 0, 0, 258, 0}));
+        const QByteArray notes = pptRecord(0x03F3, le32s({5, 0, 0, 600, 0}));
+        add(1, pptRecord(0x03E8, pptRecord(0x0FF0, slides, true, 0) + pptRecord(0x0FF0, notes, true, 2), true));
+        const auto edit = [&s](const QList<std::pair<quint32, quint32>> &entries, quint32 last) {
+            QByteArray dir;
+            for (const auto &[persist, offset] : entries)
+                dir += le32s({persist | (1u << 20), offset});
+            const quint32 dirAt = quint32(s.size());
+            s += pptRecord(0x1772, dir);
+            const quint32 editAt = quint32(s.size());
+            s += pptRecord(0x0FF5, le32s({0, 0, last, dirAt, 1, 0, 0}));
+            return editAt;
+        };
+        const quint32 older = edit({{1, at[1]}, {3, at[3]}, {4, at[4]}, {5, at[5]}}, 0);
+        add(4, slide(pptRecord(0x0FA0, utf16(u"Slajd Bę\rDruga\x0bLinia"_s)), 0));
+        const quint32 newer = edit({{4, at[4]}}, older);
+        const auto file = [&](quint32 current, const QByteArray &stream) {
+            QByteArray user = pptRecord(0x0FF6, le32s({20, 0xE391C05F, current, 0, 0}));
+            return compoundFile({{u"Current User"_s, user}, {u"PowerPoint Document"_s, stream}});
+        };
+        const DocumentText read = mustRead(file(newer, s), DocumentFormat::Ppt);
+        QCOMPARE(read.status, Status::Ok);
+        QCOMPARE(read.pages, (QStringList{u"Slajd Bę\nDruga\nLinia"_s, u"Plain slide A\n\nNotatka o łące"_s, QString()}));
+        // Text atoms at most 32 records deep (the slide the first): a deeper one is left out.
+        const auto nested = [](int depth) {
+            QByteArray record = pptRecord(0x0FA8, "gleboko");
+            for (int i = 1; i < depth; ++i)
+                record = pptRecord(0xF003, record, true);
+            return pptRecord(0x03EE, record, true);
+        };
+        for (const int depth : {32, 33}) {
+            QByteArray deep = s;
+            const quint32 slideAt = quint32(deep.size());
+            deep += nested(depth);
+            const quint32 dirAt = quint32(deep.size());
+            deep += pptRecord(0x1772, le32s({4 | (1u << 20), slideAt}));
+            const quint32 editAt = quint32(deep.size());
+            deep += pptRecord(0x0FF5, le32s({0, 0, newer, dirAt, 1, 0, 0}));
+            QCOMPARE(mustRead(file(editAt, deep), DocumentFormat::Ppt).pages.constFirst(), depth == 32 ? u"gleboko"_s : QString());
+        }
+        // The older edit alone: its slide.
+        QCOMPARE(mustRead(file(older, s), DocumentFormat::Ppt).pages.constFirst(), u"STARY"_s);
+        // The older edit naming the newer as the one before it (a loop): each read once.
+        QByteArray looped = s;
+        putLe(looped, older + 8 + 8, newer);
+        QCOMPARE(mustRead(file(newer, looped), DocumentFormat::Ppt).pages.size(), 3);
+        // The current edit is no UserEditAtom, the document no container: unreadable.
+        QCOMPARE(mustRead(file(at[3], s), DocumentFormat::Ppt).status, Status::Unreadable);
+        QByteArray noDocument = s;
+        putLe(noDocument, at[1] + 2, 0x03E9, 2);
+        QCOMPARE(mustRead(file(newer, noDocument), DocumentFormat::Ppt).status, Status::Unreadable);
+    }
+    void binaryOfficeCancelled()
+    {
+        QCOMPARE(read(bytesOf(office(u"stary.doc"_s)), DocumentFormat::Doc, {}, [] { return true; }), std::nullopt);
+        QCOMPARE(read(bytesOf(office(u"slajdy.ppt"_s)), DocumentFormat::Ppt, {}, [] { return true; }), std::nullopt);
     }
     void rtfText_data()
     {

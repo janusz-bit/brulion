@@ -179,7 +179,9 @@ private Q_SLOTS:
         QVERIFY(isSearchableAttachment(u"opis.odt"_s));
         QVERIFY(isSearchableAttachment(u"książka.epub"_s));
         QVERIFY(!isSearchableAttachment(u"makro.docm"_s));
-        QVERIFY(!isSearchableAttachment(u"stare.doc"_s));
+        QVERIFY(isSearchableAttachment(u"stare.doc"_s));
+        QVERIFY(isSearchableAttachment(u"Wykład.PPT"_s));
+        QVERIFY(!isSearchableAttachment(u"szablon.dot"_s));
         QVERIFY(!isSearchableAttachment(u".trash/Umowa.docx"_s));
         QVERIFY(!isSearchableAttachment(u"Umowa.sync-conflict-20260101-120000-ABCDEFG.docx"_s));
         QVERIFY(!isSearchableAttachment(u"rysunek.svg"_s));
@@ -267,6 +269,11 @@ private Q_SLOTS:
             io::writeZip({{u"mimetype"_s, "application/epub+zip"},
                           entry(u"a.xhtml"_s, u"<html><body><p>Pewien wąż spotkał jeża</p></body></html>"_s)}));
         put(Broken, QByteArray("to nie jest archiwum ZIP, tylko tekst z ąęś"));
+        // Word's and PowerPoint's own old formats (tests/data/office).
+        const QString OldWord = u"Dokumenty/Sprawozdanie 2003.doc"_s;
+        const QString OldSlides = u"Wykłady/Stare slajdy.ppt"_s;
+        put(OldWord, bytesOf(data(u"office/stary.doc"_s)));
+        put(OldSlides, bytesOf(data(u"office/slajdy.ppt"_s)));
         put(Locked, QByteArray("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") + QByteArray(2000, '\0'));
         QString bomb = u"<w:document "_s + wns + u"><w:body><w:p><w:r><w:t>"_s + QString(64 << 20, u'a')
                        + u"</w:t></w:r></w:p></w:body></w:document>"_s;
@@ -292,7 +299,7 @@ private Q_SLOTS:
         std::unique_ptr<AttachmentIndexer> indexer = open();
         QVERIFY(waitFor([&] { return indexer->idle(); }));
         QCOMPARE(indexer->state(), u"idle"_s);
-        QCOMPARE(indexer->indexedFiles(), 8);
+        QCOMPARE(indexer->indexedFiles(), 10);
         // A text and a slide, by Polish words, diacritics optional.
         QList<AttachmentSearch::Hit> hits = indexer->search(u"zolw lake"_s, 10);
         const AttachmentSearch::Hit *contract = hitFor(hits, Contract);
@@ -312,6 +319,15 @@ private Q_SLOTS:
         QVERIFY(slides->excerpt.contains(u"Macierze"_s));
         QCOMPARE(hitFor(indexer->search(u"lodki"_s, 10), Text)->kind, Kind::Odt);
         QCOMPARE(hitFor(indexer->search(u"jeza waz"_s, 10), Book)->kind, Kind::Epub);
+        const AttachmentSearch::Hit *oldWord = hitFor(indexer->search(u"sprawozdanie roczne"_s, 10), OldWord);
+        QVERIFY(oldWord);
+        QCOMPARE(oldWord->kind, Kind::Doc);
+        QVERIFY(hitFor(indexer->search(u"przypisu o wezu"_s, 10), OldWord));
+        const AttachmentSearch::Hit *oldSlides = hitFor(indexer->search(u"wyznaczniki"_s, 10), OldSlides);
+        QVERIFY(oldSlides);
+        QCOMPARE(oldSlides->kind, Kind::Ppt);
+        QCOMPARE(oldSlides->page, 2);
+        QCOMPARE(oldSlides->pageCount, 3);
         // Kinds: documents are not PDFs; the filter's words.
         QVERIFY(hitFor(indexer->search(u"zolw"_s, 10, attachments::Scope::Documents), Contract));
         QVERIFY(!hitFor(indexer->search(u"zolw"_s, 10, attachments::Scope::Pdf), Contract));

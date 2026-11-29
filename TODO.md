@@ -361,7 +361,6 @@ done in the repository simply disappears from the list.
     laptop — time, memory, the cache's size;
   * OCR on the phone (decided against for now: +25 MB per ABI, docs/ANDROID.md) — reconsider with an
     on-demand download of the engine and models;
-  * the text of other attachments: DOC and PPT (binary formats);
   * by hand: **Make searchable** on real scans (the invisible words' places over the picture,
     selecting and searching them in other PDF apps — checked with pdftotext and qpdf only);
     handwriting in drawings;

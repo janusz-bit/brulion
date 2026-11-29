@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+<office:master-styles><style:master-page style:name="Standard"><style:header><text:p>Nagłówek urzędu</text:p></style:header></style:master-page></office:master-styles>
+<office:body><office:text>
+<text:h text:outline-level="1">Sprawozdanie roczne</text:h>
+<text:p>Zażółć gęślą jaźń — żółw przechodzi przez łąkę.<text:line-break/>Druga linia akapitu.</text:p>
+<text:p>Przypis tutaj<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Treść przypisu o wężu</text:p></text:note-body></text:note> i dalej.</text:p>
+<table:table table:name="T"><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell><text:p>Komórka jeden</text:p></table:table-cell><table:table-cell><text:p>Komórka dwa</text:p></table:table-cell></table:table-row></table:table>
+<text:p>Strona: <text:page-number>1</text:page-number> koniec.</text:p>
+</office:text></office:body></office:document>

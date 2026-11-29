@@ -124,7 +124,7 @@ struct Header {
 /// A kind this version knows, at most MaxPages pages stored, no more than the file has.
 bool plausibleHeader(quint8 kind, quint32 pageCount, quint32 stored)
 {
-    const bool known = kind >= quint8(Kind::Pdf) && kind <= quint8(Kind::Rtf);
+    const bool known = kind >= quint8(Kind::Pdf) && kind <= quint8(Kind::Ppt);
     return known && stored <= quint32(MaxPages) && pageCount <= 100'000'000u && stored <= pageCount;
 }
 

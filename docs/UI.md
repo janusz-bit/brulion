@@ -4093,7 +4093,8 @@ offline. User guide: the documentation's page
 
 * **What is read** (`attachsearch::AttachmentIndexer`, owned by `Workspace`, QML
   `Workspace.attachments`): every PDF (`paths::isPdfPath`), document (`attachments::documentFormatOf`:
-  `.docx`, `.pptx`, `.odt`, `.epub`; not `.docm`, the old `.doc`, spreadsheets) and picture (png, jpg,
+  `.docx`, `.pptx`, `.odt`, `.epub`, `.xlsx`, `.ods`, `.odp`, `.rtf`, the old binary `.doc` and `.ppt`;
+  not `.docm`) and picture (png, jpg,
   jpeg, webp, bmp — not SVG, GIF or icons) the vault lists, ignored paths and conflict copies left out. A PDF's own text
   (its text layer: `PdfReader::pageText`, poppler, Qt PDF, Android 15+) page by page; a page with fewer
   than 8 letters of its own (`MinTextLayerLetters`: a scan, a page number, a slide that is one
@@ -4128,6 +4129,16 @@ offline. User guide: the documentation's page
   `QXmlStreamReader` — no external entity or DTD is ever read, and a part whose DOCTYPE declares
   entities is dropped (no "billion laughs", no XXE); a damaged or cut part keeps the paragraphs read
   before the damage. A file that is none of these is found by its name only, like a locked PDF.
+  **Word 97–2003 and PowerPoint 97–2003** (`.doc`, `.ppt`: compound files, core
+  `attachments/compoundfile_p.h` and `officebinary_p.h`): the compound file's FAT, directory and
+  mini stream read through the file, every chain bounded (a loop or a sector outside the file ends
+  the stream unread), a stream at most 32 MiB. DOC: the `WordDocument` stream's FIB (Word 97 or
+  later; Word 6 / 95 is unreadable) → the table stream's piece table — 8-bit windows-1252 and UTF-16
+  pieces —, the main text then the footnotes, headers, comments, endnotes and text boxes; paragraphs
+  at their marks, a table's cells by tabs, a field's code left out (its result kept), objects'
+  anchors dropped; parts as DOCX. PPT: `Current User` → the last edit → the persist directory
+  (older edits' entries under newer ones) → the document's slide list in its order, a slide a page:
+  its text atoms, then its notes'. Encrypted (Word's flag, PowerPoint's user token): locked.
   **Pictures in documents** (`DocumentText::pictures`): the DOCX main part's (DrawingML `a:blip`, VML
   `v:imagedata` — not the headers' logos), PPTX slides', OpenDocument's `draw:image` and EPUB's `img` —
   PNG, JPEG, BMP, WebP, TIFF inside the archive, at most 1000 —, each at the page of its paragraph
