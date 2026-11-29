@@ -371,6 +371,21 @@ FocusScope {
     function approvalsLabel(mode: string): string {
         return mode === "all" ? qsTr("Allow everything") : mode === "edits" ? qsTr("Allow note edits") : qsTr("Ask first")
     }
+    /// The width of a Flow's items (its children) shown side by side, `spacing` apart: as wide as
+    /// it is laid out in one row (a positioner leaves out the hidden and the empty).
+    function rowWidth(items: list<Item>, spacing: real): real {
+        let width = 0
+        let shown = 0
+        for (let i = 0; i < items.length; ++i) {
+            const item = items[i]
+            if (item.visible && item.width > 0 && item.height > 0) {
+                width += item.width
+                ++shown
+            }
+        }
+        // (A pixel more: the Flow adds the same widths in another order.)
+        return shown > 0 ? width + (shown - 1) * spacing + 1 : 0
+    }
     /// A partner's name as the chat shows it (one not running: its id).
     function partnerName(id: string): string {
         const label = root.chats.partnerLabel(id)
@@ -2952,55 +2967,83 @@ FocusScope {
                     }
                 }
 
-                // A new conversation: the page that goes along, who answers.
-                Flow {
+                // A new conversation: the page that goes along, who answers, the agent's options.
+                // On a phone one row that scrolls sideways (wrapped, they took three rows above the
+                // field), else wrapped.
+                Flickable {
+                    id: newChipStrip
+                    objectName: "chatNewChips"
+                    readonly property bool oneRow: Theme.narrow
+                    readonly property bool chipsShown: root.path === "" && (root.page !== "" || root.choosesPartner || root.chats.isAgent(root.newPartner))
+                    readonly property bool optionsShown: root.path === "" && root.chats.isAgent(root.newPartner)
                     Layout.fillWidth: true
-                    visible: root.path === "" && (root.page !== "" || root.choosesPartner || root.chats.isAgent(root.newPartner))
-                    spacing: Theme.space2
-                    BChip {
-                        objectName: "chatPage"
-                        visible: root.page !== ""
-                        width: Math.min(implicitWidth, 260)
-                        iconName: "file-text"
-                        text: root.page
-                        removable: true
-                        Accessible.name: qsTr("The page %1 goes along").arg(root.page)
-                        onRemoveClicked: root.page = ""
+                    visible: newChipStrip.chipsShown || newChipStrip.optionsShown
+                    implicitHeight: newChipGrid.height
+                    contentWidth: newChipGrid.width
+                    contentHeight: newChipGrid.height
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: contentWidth > width + 0.5
+                    clip: interactive
+                    Grid {
+                        id: newChipGrid
+                        columns: newChipStrip.oneRow ? 2 : 1
+                        columnSpacing: Theme.space2
+                        rowSpacing: Theme.space2
+                        Flow {
+                            id: newChips
+                            readonly property list<Item> items: newChips.children
+                            width: newChipStrip.oneRow ? root.rowWidth(newChips.items, newChips.spacing) : newChipStrip.width
+                            visible: newChipStrip.chipsShown
+                            spacing: Theme.space2
+                            BChip {
+                                objectName: "chatPage"
+                                visible: root.page !== ""
+                                width: Math.min(implicitWidth, 260)
+                                iconName: "file-text"
+                                text: root.page
+                                removable: true
+                                Accessible.name: qsTr("The page %1 goes along").arg(root.page)
+                                onRemoveClicked: root.page = ""
+                            }
+                            BText {
+                                visible: root.page !== ""
+                                topPadding: Theme.space1
+                                text: qsTr("goes along with the question")
+                                variant: "caption"
+                                color: Theme.fgFaint
+                            }
+                            BChip {
+                                id: newApprovalsChip
+                                objectName: "chatNewApprovals"
+                                visible: root.chats.isAgent(root.newPartner)
+                                iconName: "shield-check"
+                                text: root.approvalsLabel(root.approvalsHere)
+                                interactive: true
+                                Accessible.name: qsTr("Approvals: %1").arg(newApprovalsChip.text)
+                                onClicked: approvalsMenu.popup(newApprovalsChip, 0, newApprovalsChip.height)
+                            }
+                            BChip {
+                                id: newPartnerChip
+                                objectName: "chatNewPartner"
+                                visible: root.choosesPartner || (root.codeThread && root.partners.length > 0)
+                                iconName: "sparkles"
+                                text: qsTr("Answers: %1").arg(root.partnerName(root.newPartner))
+                                interactive: true
+                                Accessible.name: qsTr("Who answers: %1").arg(root.partnerName(root.newPartner))
+                                onClicked: partnerMenu.popup(newPartnerChip, 0, newPartnerChip.height)
+                            }
+                        }
+                        ChatAgentOptions {
+                            id: newOptions
+                            readonly property list<Item> items: newOptions.children
+                            objectName: "chatNewAgentOptions"
+                            width: newChipStrip.oneRow ? root.rowWidth(newOptions.items, newOptions.spacing) : newChipStrip.width
+                            visible: newChipStrip.optionsShown
+                            path: ""
+                            partner: root.newPartner
+                        }
                     }
-                    BText {
-                        visible: root.page !== ""
-                        topPadding: Theme.space1
-                        text: qsTr("goes along with the question")
-                        variant: "caption"
-                        color: Theme.fgFaint
-                    }
-                    BChip {
-                        id: newApprovalsChip
-                        objectName: "chatNewApprovals"
-                        visible: root.chats.isAgent(root.newPartner)
-                        iconName: "shield-check"
-                        text: root.approvalsLabel(root.approvalsHere)
-                        interactive: true
-                        Accessible.name: qsTr("Approvals: %1").arg(newApprovalsChip.text)
-                        onClicked: approvalsMenu.popup(newApprovalsChip, 0, newApprovalsChip.height)
-                    }
-                    BChip {
-                        id: newPartnerChip
-                        objectName: "chatNewPartner"
-                        visible: root.choosesPartner || (root.codeThread && root.partners.length > 0)
-                        iconName: "sparkles"
-                        text: qsTr("Answers: %1").arg(root.partnerName(root.newPartner))
-                        interactive: true
-                        Accessible.name: qsTr("Who answers: %1").arg(root.partnerName(root.newPartner))
-                        onClicked: partnerMenu.popup(newPartnerChip, 0, newPartnerChip.height)
-                    }
-                }
-                ChatAgentOptions {
-                    objectName: "chatNewAgentOptions"
-                    Layout.fillWidth: true
-                    visible: root.path === "" && root.chats.isAgent(root.newPartner)
-                    path: ""
-                    partner: root.newPartner
                 }
 
                 // An AI agent's slash commands: those that match what is typed ("/", "/rev").

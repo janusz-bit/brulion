@@ -113,6 +113,12 @@ FocusScope {
     /// the keyboard went (a menu above it took the keys) docks right above it.
     readonly property bool bottomNavShown: Theme.narrow && !keyboardUp && !shell.routeView.viewReplacesBottomNav && !focusMode
                                            && AppSettings.appMode !== "code"
+    /// The content ends above the system's navigation bar itself: a phone without the bottom
+    /// navigation, which pads itself over the bar — Code mode, focus mode — and no bar of the
+    /// view's own there (the drawing's tools pad themselves); not while typing (the keyboard's room
+    /// clears the bar then).
+    readonly property bool contentClearsNavigationBar: !typing && !bottomNavShown && !shell.routeView.viewReplacesBottomNav
+                                                       && (Theme.narrow || focusMode)
     /// Room under the content: the keyboard (minus the bottom navigation, while that is shown:
     /// sliding, the keyboard covers or uncovers it first); while typing without the navigation
     /// at least the system's navigation bar, which the docked toolbar must clear, and the
@@ -646,10 +652,11 @@ FocusScope {
 
             // The palette's block commands follow the main view's source mode (CommandModel).
             Binding { target: AppController; property: "sourceModeShown"; value: shell.routeView.viewSourceMode }
-            // Focus mode on a phone: no bottom navigation; the content clears the system's
-            // navigation bar (while typing the keyboard's room does).
+            // No bottom navigation (Code mode, focus mode): the content clears the system's
+            // navigation bar itself (while typing the keyboard's room does).
             Item {
-                visible: shell.focusMode && !shell.typing
+                objectName: "shellNavigationBarRoom"
+                visible: shell.contentClearsNavigationBar
                 Layout.preferredHeight: shell.navigationBar
             }
             ShellBottomNav {

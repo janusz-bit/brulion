@@ -2,6 +2,7 @@
 
 #include "appcontroller.h"
 #include "appsettings.h"
+#include "codeprojects.h"
 #include "richtextpills.h"
 #include "uidriver.h"
 #include "workspace.h"
@@ -13,8 +14,11 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <array>
@@ -90,6 +94,8 @@ public:
         }
         boxesOnTheirText();
         agentMenu();
+        if (m_touch)
+            phoneCodeMode();
         return m_failures;
     }
 
@@ -160,6 +166,16 @@ private:
         if (!m_touch)
             uidriver::mouseMoveNow(m_window, QPointF(2, 2));
         uidriver::tapOrClickNow(m_window, uidriver::pointIn(item), m_touch);
+    }
+
+    /// Evaluate `js` in the context of `item`; false (the error on stderr) when it failed.
+    static bool evaluateIn(QQuickItem *item, const QString &js)
+    {
+        QQmlExpression expression(qmlContext(item), item, js);
+        expression.evaluate();
+        if (expression.hasError())
+            std::fprintf(stderr, "selftest: %s\n", qPrintable(expression.error().toString()));
+        return !expression.hasError();
     }
 
     /// Claude Code set up as an AI agent (never started: nothing is sent), answering new
@@ -263,6 +279,52 @@ private:
               "a description too long for the row is cut short (…)");
         shot(u"model-menu"_s);
         uidriver::closeMenus(m_window);
+    }
+
+    // 3. The phone in Code mode over a system navigation bar: the field above it, the chips one row.
+    void phoneCodeMode()
+    {
+        QQuickItem *shellItem =
+                uidriver::findShown(m_window->contentItem(), [](QQuickItem *item) { return uidriver::isA(item, "AppShell"); });
+        AppSettings *settings = m_app->settings();
+        const QString mode = settings->appMode();
+        constexpr int navigationBar = 48;
+        const bool safe = shellItem && evaluateIn(shellItem, u"SafeArea.additionalMargins.bottom = %1"_s.arg(navigationBar));
+        check(safe, "the shell's SafeArea margin can be set");
+        useAgent();
+        // A project's new thread (Code mode's view: its route switches the mode).
+        QTemporaryDir dir;
+        const QString project = m_app->workspace()->projects()->add(dir.path());
+        check(!project.isEmpty(), "a folder becomes a project of Code mode");
+        m_app->navigate({{u"view"_s, u"code"_s}, {u"project"_s, project}});
+        uidriver::waitFor([&] { return settings->appMode() == u"code" && named(u"codeChat"_s) != nullptr; }, 10000);
+        QQuickItem *input = steady([this]() -> QQuickItem * {
+            QQuickItem *chat = named(u"codeChat"_s);
+            QQuickItem *field = chat ? uidriver::shownNamed(chat, u"chatInput"_s) : nullptr;
+            return field && uidriver::onScreen(m_window, field) ? field : nullptr;
+        });
+        check(input && uidriver::waitFor([&] {
+                  const QRectF box = input->mapRectToScene(QRectF(0, 0, input->width(), input->height()));
+                  return box.bottom() <= m_window->height() - navigationBar;
+              }),
+              "Code mode on a phone: the message field ends above the system's navigation bar");
+        shot(u"code-mode"_s);
+        QList<QQuickItem *> chips;
+        uidriver::waitFor([&] {
+            chips = allNamed(u"chatAgentOption"_s) + allNamed(u"chatNewApprovals"_s) + allNamed(u"chatNewPartner"_s);
+            return chips.size() >= 6;
+        });
+        bool oneRow = chips.size() >= 6;
+        for (QQuickItem *c : std::as_const(chips))
+            oneRow = oneRow && qAbs(c->mapToScene(QPointF(0, 0)).y() - chips.first()->mapToScene(QPointF(0, 0)).y()) < 1;
+        check(oneRow, "a new conversation's chips are one row");
+        QQuickItem *strip = chips.isEmpty() ? nullptr : uidriver::enclosingFlickable(chips.first());
+        check(strip && uidriver::canScroll(strip, QPointF(80, 0)), "the row scrolls sideways to the chips beyond the screen");
+        m_app->workspace()->projects()->remove(project);
+        m_app->navigate({{u"view"_s, u"journals"_s}});
+        settings->setAppMode(mode);
+        if (safe)
+            evaluateIn(shellItem, u"SafeArea.additionalMargins.bottom = 0"_s);
     }
 };
 

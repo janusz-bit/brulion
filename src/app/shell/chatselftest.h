@@ -4,7 +4,11 @@
 //      the span's own glyphs (Qt's hit test at its middle), none at the text's top — where boxes
 //      of the table's cells stood, laid out relative to their cell (RichTextPills, 2026-11-29);
 //   2. an AI agent's option menu (its models, each with a long description beside its name): the
-//      name is shown whole, the description takes what is left of the row, cut short (BMenuItem).
+//      name is shown whole, the description takes what is left of the row, cut short (BMenuItem);
+//   3. the phone in Code mode, with a system navigation bar under the window (the shell's SafeArea
+//      margin): the message field ends above it — Code mode has no bottom navigation, which pads
+//      itself so — and a new conversation's chips (who answers, the approvals, the agent's
+//      options) are one row that scrolls sideways, not three rows above the field.
 // BRULION_CHAT_SHOTS=<folder> saves the window at those steps (`answer-412.png`, …).
 // Prints "selftest: PASS|FAIL <what>" lines; the exit code is the number of failures. Run by ctest
 // as tst_shell_chat_qml* (tests/app/shell/CMakeLists.txt). Desktop builds only (nested event
