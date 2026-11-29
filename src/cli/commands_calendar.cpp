@@ -354,9 +354,16 @@ constexpr Refusal Refusals[] = {
                            "The event does not invite this account (or “%1” does not know the account's addresses: "
                            "add the account again in the app)")},
         {ExitUsage, u"no_answer", QT_TRANSLATE_NOOP("brulion::cli", "An answer is accept, decline or tentative")},
+        {ExitRefused, u"not_organizer",
+         QT_TRANSLATE_NOOP("brulion::cli",
+                           "Someone else organizes this event: only they can change whom it invites")},
+        {ExitRefused, u"no_address",
+         QT_TRANSLATE_NOOP("brulion::cli",
+                           "The account of “%1” names no address to invite people with (its server gives none, or "
+                           "the account was added before Brulion asked: add it again in the app)")},
 };
 
-static_assert(std::size(Refusals) == std::size_t(EventProblem::NoAnswer), "one row per EventProblem but None");
+static_assert(std::size(Refusals) == std::size_t(EventProblem::NoAddress), "one row per EventProblem but None");
 
 /// The error of a change that cannot be made (`problem` is never None).
 Result refusal(Call &call, EventProblem problem, const QString &calendar, const QString &uid)
@@ -468,6 +475,8 @@ bool patchArgs(Call &call, EventIntent::Kind kind, caldav::EventPatch *patch)
     if (call.flag(u"allDay"_s) || call.flag(u"timed"_s))
         patch->times.allDay = call.flag(u"allDay"_s);
     textArgs(call, kind, patch);
+    if (call.args.contains(u"invite"_s))
+        patch->invitees = caldav::addressesIn(call.str(u"invite"_s));
     const bool creating = kind == EventIntent::Kind::Create;
     return momentArg(call, u"start"_s, creating, &patch->times.start)
            && momentArg(call, u"end"_s, false, &patch->times.end) && ruleArgs(call, patch);
@@ -627,6 +636,8 @@ QJsonObject eventJson(const caldav::EventEdit &e)
         o.insert(u"rule"_s, e.rule);
     if (e.reminderMinutes >= 0)
         o.insert(u"reminderMinutes"_s, e.reminderMinutes);
+    if (!e.invitees.isEmpty())
+        o.insert(u"invitees"_s, QJsonArray::fromStringList(e.invitees));
     return o;
 }
 
@@ -806,7 +817,7 @@ Result change(Call &call, EventIntent::Kind kind)
     if (!entry)
         return call.failed();
     const caldav::Account *account = settings.account(entry->account);
-    if (account && kind == EventIntent::Kind::Answer)
+    if (account && (kind == EventIntent::Kind::Answer || intent.patch.invitees))
         intent.addresses = account->addresses;
     EventProblem why = EventProblem::None;
     caldav::EventEdit result;
@@ -882,6 +893,10 @@ QList<Arg> eventArgs(bool creating)
     args.append(option(
             u"reminder"_s, ArgType::String,
             QT_TRANSLATE_NOOP("brulion::cli", "A reminder this long before the start (15, 1h, 1d; none removes it)")));
+    args.append(option(u"invite"_s, ArgType::String,
+                       QT_TRANSLATE_NOOP("brulion::cli",
+                                         "The people invited: e-mail addresses (\"a@x, b@y\"; \"\" nobody), the account "
+                                         "their organizer; its server sends the invitations")));
     return args;
 }
 

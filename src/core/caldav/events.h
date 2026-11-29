@@ -52,6 +52,11 @@ inline constexpr int MaxAddressLength = 320;
 /// A calendar address as Brulion compares it: "mailto:" dropped and in lower case for an e-mail,
 /// else as written (trimmed).
 QString participantAddress(const QString &value);
+/// An address typed by a person ("Ala@Example.pl", "mailto:ala@example.pl") as participantAddress()
+/// gives it (a bare address taken as an e-mail).
+QString typedAddress(const QString &value);
+/// The addresses of a typed list ("a@x, b@y; c@z"), each once, as typedAddress() gives them.
+QStringList addressesIn(const QString &text);
 /// PARTSTAT's value (any case; unknown and "" are NeedsAction).
 Participation participationOf(const QString &partstat);
 

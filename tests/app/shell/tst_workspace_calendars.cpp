@@ -79,6 +79,7 @@ private Q_SLOTS:
     void busyInTheEventDialog();
     void answerOneOccurrence();
     void answerWithoutScheduling();
+    void invitePeople();
     void discoveryAndAccounts();
 
 private:
@@ -366,6 +367,53 @@ void TestWorkspaceCalendars::answerWithoutScheduling()
     QVERIFY(cal->answerEvent(events.first().key, u"accepted"_s));
     waitIdle();
     QTRY_VERIFY(m_server.member(u"praca"_s, u"raz.ics"_s)->data.contains("PARTSTAT=ACCEPTED"));
+}
+
+// People invited from the event dialog ("Invite them"): the account its organizer, the people
+// on the server asked for an answer; the dialog shows whom it invites; switched off, nobody is.
+void TestWorkspaceCalendars::invitePeople()
+{
+    WorkspaceCalendars *cal = m_ws->calendars();
+    FakeCalDav::Calendar praca;
+    praca.name = u"Praca"_s;
+    m_server.addCalendar(u"praca"_s, praca);
+    QSignalSpy found(cal, &WorkspaceCalendars::discovered);
+    cal->discover(m_server.url(u"/"_s), u"jan"_s, m_server.options().password);
+    QTRY_COMPARE(found.size(), 1);
+    const QString url = found.first().at(2).toList().first().toMap().value(u"url"_s).toString();
+    QVERIFY(!cal->addAccount(m_server.url(u"/"_s), u"jan"_s, m_server.options().password, {url}, {}).isEmpty());
+    waitIdle();
+    const QString calendarId = cal->writableCalendars().first().toMap().value(u"id"_s).toString();
+    QVERIFY(cal->canInvite(calendarId));
+    QVERIFY(!cal->canInvite(u"brak"_s));
+    const QVariantMap values{{u"calendarId"_s, calendarId},  {u"title"_s, u"Przegląd"_s},
+                             {u"startDate"_s, u"2026-11-30"_s}, {u"startTime"_s, u"10:00"_s},
+                             {u"endDate"_s, u"2026-11-30"_s},   {u"endTime"_s, u"11:00"_s},
+                             {u"invite"_s, true},               {u"invitees"_s, u"Ala@example.pl; ola@example.pl"_s}};
+    QVERIFY(cal->saveEvent(values));
+    const QList<planning::ExternalEvent> monday = cal->eventsBetween(QDate(2026, 11, 30), QDate(2026, 11, 30));
+    QCOMPARE(monday.size(), 1);
+    QVariantMap details = cal->eventDetails(monday.first().key);
+    QCOMPARE(details.value(u"invitees"_s).toString(), u"ala@example.pl, ola@example.pl"_s);
+    QVERIFY(details.value(u"canInvite"_s).toBool());
+    QCOMPARE(details.value(u"organizer"_s).toString(), u"jan.kowalski@example.pl"_s);
+    waitIdle();
+    const auto stored = [this] {
+        for (const QString &name : m_server.memberNames(u"praca"_s))
+            return m_server.member(u"praca"_s, name)->data;
+        return QByteArray();
+    };
+    QTRY_VERIFY(stored().contains("ATTENDEE"));
+    QVERIFY(stored().contains("ORGANIZER:mailto:jan.kowalski@example.pl"));
+    QCOMPARE(stored().count("ATTENDEE"), 2);
+    // Switched off: nobody invited any more.
+    QVariantMap off = details;
+    off.insert(u"invite"_s, false);
+    QVERIFY(cal->saveEvent(off));
+    waitIdle();
+    QTRY_VERIFY(!stored().contains("ATTENDEE"));
+    QVERIFY(!stored().contains("ORGANIZER"));
+    QCOMPARE(cal->eventDetails(monday.first().key).value(u"invitees"_s).toString(), QString());
 }
 
 void TestWorkspaceCalendars::accountTasksAndEvents()

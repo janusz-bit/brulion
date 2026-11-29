@@ -12,6 +12,7 @@
 #include <QByteArray>
 #include <QDate>
 #include <QString>
+#include <QStringList>
 #include <QTime>
 
 #include <functional>
@@ -32,6 +33,12 @@ struct EventEdit {
     bool ruleChanged = true;  ///< false: the RRULE stays as the server has it
     int reminderMinutes = -1; ///< a DISPLAY alarm this long before the start; -1 none
     bool reminderChanged = true;
+    /// The people invited (addresses, "mailto:" optional), the account's address their organizer
+    /// (written only with one); the server's scheduling (RFC 6638) sends them the invitation.
+    /// Written when `inviteesChanged`: those still invited keep their answers.
+    QStringList invitees;
+    QString organizer;
+    bool inviteesChanged = false;
 
     bool allDay() const { return !startTime.has_value(); }
 };
@@ -55,7 +62,6 @@ QByteArray excludeOccurrence(const QByteArray &ics, const QString &uid, const io
 QByteArray renameInstances(const QByteArray &ics, const QString &uid,
                            const std::function<DateSpec(const io::ical::DateTimeValue &)> &rename,
                            const TodoContext &context);
-/// A DATE / DATE-TIME value as RECURRENCE-ID and EXDATE write it ("20261120T090000" with its TZID).
 /// `ics` with the answer `answer` (Accepted, Declined or Tentative) of the attendee whose address
 /// is one of `addresses` (participantAddress() form) to the event `uid`: its ATTENDEE's PARTSTAT
 /// set in the series and in each override naming it, RSVP dropped, DTSTAMP now, SEQUENCE kept (an
@@ -71,6 +77,7 @@ QByteArray answerInvitation(const QByteArray &ics, const QString &uid, const QSt
 QByteArray answerOccurrence(const QByteArray &ics, const QString &uid, const io::ical::DateTimeValue &instance,
                             const QStringList &addresses, Participation answer, const TodoContext &context);
 
+/// A DATE / DATE-TIME value as RECURRENCE-ID and EXDATE write it ("20261120T090000" with its TZID).
 QString formatDateTimeValue(const io::ical::DateTimeValue &value);
 
 } // namespace brulion::caldav

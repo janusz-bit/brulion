@@ -1019,6 +1019,16 @@ std::optional<io::ical::Component> vtimezoneFor(const QTimeZone &zone, int year)
 
 namespace {
 
+/// The ATTENDEE of `event` whose address is one of `addresses`, or nullptr.
+io::ical::Property *attendeeIn(io::ical::Component &event, const QStringList &addresses)
+{
+    for (io::ical::Property &p : event.properties) {
+        if (p.name == u"ATTENDEE" && addresses.contains(participantAddress(p.value)))
+            return &p;
+    }
+    return nullptr;
+}
+
 void writeEventFields(io::ical::Component &e, const EventEdit &edit, const TodoContext &ctx, bool *usedZone)
 {
     setProperty(e, u"SUMMARY"_s, io::ical::escapeText(edit.title.simplified()));
@@ -1061,6 +1071,49 @@ void writeEventFields(io::ical::Component &e, const EventEdit &edit, const TodoC
                                      edit.reminderMinutes == 0 ? u"PT0S"_s : u"-PT%1M"_s.arg(edit.reminderMinutes)});
             e.children.append(alarm);
         }
+    }
+}
+
+/// The addresses `edit` invites: each once, in participantAddress() form, not the organizer's own,
+/// at most MaxAttendees; none without an organizer (an account naming no address invites nobody).
+QStringList inviteesOf(const EventEdit &edit)
+{
+    const QString organizer = participantAddress(edit.organizer);
+    QStringList out;
+    for (const QString &a : edit.invitees) {
+        const QString address = a.trimmed().isEmpty() ? QString() : typedAddress(a).left(MaxAddressLength);
+        if (!organizer.isEmpty() && !address.isEmpty() && address != organizer && !out.contains(address)
+            && out.size() < MaxAttendees)
+            out.append(address);
+    }
+    return out;
+}
+
+/// `e`'s invitation as `edit` says (when it changed them): the ATTENDEEs still invited kept as they
+/// are (their answers), the others removed, the new ones added asked for an answer; ORGANIZER the
+/// account while anyone is invited, gone with the last one.
+void writeInvitees(io::ical::Component &e, const EventEdit &edit)
+{
+    if (!edit.inviteesChanged)
+        return;
+    const QStringList wanted = inviteesOf(edit);
+    const QString organizer = participantAddress(edit.organizer);
+    // (The organizer's own ATTENDEE, as some programs write it, stays while anyone is invited.)
+    e.properties.removeIf([&wanted, &organizer](const io::ical::Property &p) {
+        const QString address = participantAddress(p.value);
+        return p.name == u"ATTENDEE" && !wanted.contains(address) && (wanted.isEmpty() || address != organizer);
+    });
+    if (wanted.isEmpty()) {
+        removeProperty(e, u"ORGANIZER");
+        return;
+    }
+    if (!e.property(u"ORGANIZER"))
+        e.properties.append({u"ORGANIZER"_s, {}, u"mailto:"_s + participantAddress(edit.organizer)});
+    for (const QString &address : wanted) {
+        if (!attendeeIn(e, {address}))
+            e.properties.append({u"ATTENDEE"_s,
+                                 {{u"ROLE"_s, u"REQ-PARTICIPANT"_s}, {u"PARTSTAT"_s, u"NEEDS-ACTION"_s}, {u"RSVP"_s, u"TRUE"_s}},
+                                 u"mailto:"_s + address});
     }
 }
 
@@ -1150,6 +1203,7 @@ QByteArray newEvent(const QString &uid, const EventEdit &edit, const TodoContext
     bool usedZone = false;
     writeEventFields(e, edit, context, &usedZone);
     writeRule(e, edit);
+    writeInvitees(e, edit);
     stamp(e, context, false);
     cal.children.append(e);
     if (usedZone)
@@ -1177,6 +1231,7 @@ QByteArray patchEvent(const QByteArray &ics, const QString &uid, const EventEdit
     bool usedZone = false;
     writeEventFields(*e, edit, context, &usedZone);
     writeRule(*e, edit);
+    writeInvitees(*e, edit);
     stamp(*e, context, true);
     if (usedZone)
         ensureTimezone(*cal, context);
@@ -1185,15 +1240,6 @@ QByteArray patchEvent(const QByteArray &ics, const QString &uid, const EventEdit
 
 namespace {
 
-/// The ATTENDEE of `event` whose address is one of `addresses`, or nullptr.
-io::ical::Property *attendeeIn(io::ical::Component &event, const QStringList &addresses)
-{
-    for (io::ical::Property &p : event.properties) {
-        if (p.name == u"ATTENDEE" && addresses.contains(participantAddress(p.value)))
-            return &p;
-    }
-    return nullptr;
-}
 
 QString partstatName(Participation answer)
 {

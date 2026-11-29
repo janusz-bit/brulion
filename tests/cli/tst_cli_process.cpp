@@ -632,6 +632,28 @@ private Q_SLOTS:
         QVERIFY(r.result().value(u"events"_s).toArray().isEmpty());
     }
 
+    void calendarInvites()
+    {
+        const QString dir = calendarNotebook();
+        Run r;
+        // People invited (--invite): the account's addresses go along (the first organizes), the
+        // event names them; "" invites nobody; someone else's event refuses.
+        r = run(dir, {u"calendar"_s, u"add"_s, u"Przegląd"_s, u"--start"_s, u"2026-12-01 10:00"_s,
+                      u"--calendar"_s, u"Praca"_s, u"--invite"_s, u"Ala@example.pl; ola@example.pl, ala@example.pl"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.describe()));
+        QCOMPARE(r.result().value(u"event"_s).toObject().value(u"invitees"_s).toArray(),
+                 (QJsonArray{u"ala@example.pl"_s, u"ola@example.pl"_s}));
+        const QString review = r.result().value(u"uid"_s).toString();
+        r = run(dir, {u"calendar"_s, u"edit"_s, review, u"--invite"_s, u"ala@example.pl"_s});
+        QVERIFY2(r.code == 0, qPrintable(r.describe()));
+        QCOMPARE(inboxOf(dir).last().value(u"invitees"_s).toArray(), QJsonArray{u"ala@example.pl"_s});
+        QCOMPARE(inboxOf(dir).last().value(u"addresses"_s).toArray(), QJsonArray{u"jan@example.pl"_s});
+        r = run(dir, {u"--dry-run"_s, u"calendar"_s, u"edit"_s, review, u"--invite"_s, u""_s});
+        QVERIFY2(r.code == 0, qPrintable(r.describe()));
+        QVERIFY(!r.result().value(u"event"_s).toObject().contains(u"invitees"_s));
+        r = run(dir, {u"calendar"_s, u"edit"_s, u"zaproszenie"_s, u"--invite"_s, u"ala@example.pl"_s});
+        QCOMPARE(r.errorCode(), u"not_organizer"_s);
+    }
     void calendarChanges()
     {
         // CalDAV events created, changed and deleted: left for the app in the inbox (it is the one

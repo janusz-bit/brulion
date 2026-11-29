@@ -51,6 +51,8 @@ struct EventPatch {
     EventTimes times;
     std::optional<QString> rule;        ///< Brulion's rule ("every week", "co tydzień"); "" none
     std::optional<int> reminderMinutes; ///< a reminder this long before the start; -1 none
+    /// The people invited (e-mail addresses; [] nobody); the account its organizer.
+    std::optional<QStringList> invitees;
     friend bool operator==(const EventPatch &, const EventPatch &) = default;
 };
 
@@ -73,7 +75,8 @@ struct EventIntent {
     /// whole event (a series: every occurrence) — answerInvitation() —, or with `instance` for that
     /// occurrence only — answerOccurrence().
     std::optional<Participation> answer;
-    /// Answer: how invitations name the account (Account::addresses; at most 100).
+    /// Answer: how invitations name the account (Account::addresses; at most 100). With
+    /// patch.invitees: the same, its first one the organizer of an event that has none.
     QStringList addresses;
     QDateTime at; ///< when it was asked: the newer change wins a conflict
 
@@ -101,6 +104,8 @@ enum class EventProblem {
     OccurrenceRule, ///< one occurrence has no recurrence of its own
     NotInvited,     ///< an answer, yet the event does not invite the account
     NoAnswer,       ///< an answer without one
+    NotOrganizer,   ///< invitees given, yet someone else organizes the event
+    NoAddress,      ///< invitees given, yet the account names no address to organize it with
 };
 
 /// "no_calendar", "subscription", "read_only", "end_before_start" …: stable (the `reason` of

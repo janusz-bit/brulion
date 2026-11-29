@@ -192,6 +192,8 @@ private Q_SLOTS:
     void invitationAnswered_data();
     void invitationAnswered();
     void occurrenceAnswered();
+    void inviteesWritten();
+    void inviteIntent();
     void answerIntent();
     void outbox();
     void pendingOverlay();
@@ -1194,6 +1196,126 @@ void TestCalDavEventChange::occurrenceAnswered()
     QVERIFY(answerOccurrence(ics, u"seria"_s, second, {u"ktos@example.pl"_s}, Participation::Accepted, context()).isEmpty());
     QVERIFY(answerOccurrence(ics, u"nie-ma"_s, second, me, Participation::Accepted, context()).isEmpty());
     QVERIFY(answerOccurrence(ics, u"seria"_s, second, me, Participation::NeedsAction, context()).isEmpty());
+}
+
+// People invited from Brulion (RFC 5545 ORGANIZER / ATTENDEE; the server's scheduling sends them
+// the invitation): a new event gets the account as its organizer and the invitees asked for an
+// answer; a change keeps the answers of those still invited, drops the others, adds the new ones;
+// the last one removed takes the organizer with it. Untouched when the dialog did not change them.
+void TestCalDavEventChange::inviteesWritten()
+{
+    EventEdit edit;
+    edit.title = u"Przegląd"_s;
+    edit.startDate = QDate(2026, 11, 30);
+    edit.startTime = QTime(10, 0);
+    edit.endDate = edit.startDate;
+    edit.endTime = QTime(11, 0);
+    edit.organizer = u"jan@example.pl"_s;
+    edit.invitees = {u"Ala@Example.pl"_s, u"mailto:ola@example.pl"_s, u"ala@example.pl"_s, u"jan@example.pl"_s, u" "_s};
+    edit.inviteesChanged = true;
+    const QByteArray created = newEvent(u"przeglad"_s, edit, context());
+    CalendarData data = parseCalendarData(created);
+    QCOMPARE(data.events.size(), 1);
+    QCOMPARE(data.events.first().organizer.address, u"jan@example.pl"_s);
+    QCOMPARE(data.events.first().attendees.size(), 2); // (each once; the organizer is not invited)
+    QCOMPARE(data.events.first().attendees.at(0).address, u"ala@example.pl"_s);
+    QCOMPARE(data.events.first().attendees.at(1).status, Participation::NeedsAction);
+    QVERIFY(QString::fromUtf8(created).contains(u"ATTENDEE;"_s));
+    QVERIFY(QString::fromUtf8(created).contains(u"RSVP=TRUE"_s));
+    // Ala has accepted; Ola is no longer invited, Ewa is.
+    const QByteArray answered = answerInvitation(created, u"przeglad"_s, {u"ala@example.pl"_s}, Participation::Accepted, context());
+    QVERIFY(!answered.isEmpty());
+    edit.invitees = {u"ala@example.pl"_s, u"ewa@example.pl"_s};
+    data = parseCalendarData(patchEvent(answered, u"przeglad"_s, edit, context()));
+    QCOMPARE(data.events.first().attendees.size(), 2);
+    QCOMPARE(data.events.first().attendees.at(0).address, u"ala@example.pl"_s);
+    QCOMPARE(data.events.first().attendees.at(0).status, Participation::Accepted);
+    QCOMPARE(data.events.first().attendees.at(1).address, u"ewa@example.pl"_s);
+    // Nobody: no invitation left.
+    edit.invitees = {};
+    const QByteArray alone = patchEvent(answered, u"przeglad"_s, edit, context());
+    QVERIFY(!alone.contains("ATTENDEE") && !alone.contains("ORGANIZER"));
+    // Not changed by the dialog: as the server has them.
+    edit.inviteesChanged = false;
+    QCOMPARE(parseCalendarData(patchEvent(answered, u"przeglad"_s, edit, context())).events.first().attendees.size(), 2);
+    // No organizer address (the account names none): nobody can be invited.
+    edit.inviteesChanged = true;
+    edit.organizer.clear();
+    edit.invitees = {u"ala@example.pl"_s};
+    QVERIFY(!newEvent(u"x"_s, edit, context()).contains("ATTENDEE"));
+}
+
+// Invitations as intents (the dialog's and brulion-cli's --invite): kept as JSON with the
+// account's addresses (its first one the organizer); a new event invites; an event someone else
+// organizes cannot be given invitees; an account naming no address invites nobody. The fields of
+// an event name whom it invites.
+void TestCalDavEventChange::inviteIntent()
+{
+    CalendarState state = praca();
+    EventIntent create = intent(EventIntent::Kind::Create, u"przeglad"_s);
+    create.patch.title = u"Przegląd"_s;
+    create.patch.times.start = EventMoment(DateSpec{QDate(2026, 11, 30), QTime(10, 0)});
+    create.patch.invitees = QStringList{u"ala@example.pl"_s, u"ola@example.pl"_s};
+    create.addresses = {u"jan@example.pl"_s, u"jan.kowalski@example.pl"_s};
+    const QJsonObject json = create.toJson();
+    QCOMPARE(json.value(u"invitees"_s).toArray().size(), 2);
+    const auto back = EventIntent::fromJson(json);
+    QVERIFY(back);
+    QCOMPARE(back->patch, create.patch);
+    QCOMPARE(back->addresses, create.addresses);
+    EventProblem problem = EventProblem::None;
+    EventEdit result;
+    auto change = plannedChange(pracaEntry(), state, create, context(), &problem, &result);
+    QVERIFY2(change, qPrintable(problemCode(problem)));
+    QVERIFY(change->data.contains("ORGANIZER:mailto:jan@example.pl"));
+    QCOMPARE(change->data.count("ATTENDEE"), 2);
+    QCOMPARE(result.invitees, (QStringList{u"ala@example.pl"_s, u"ola@example.pl"_s}));
+    addToOutbox(state, *change);
+    // Its fields name them; changed again, one stays.
+    const auto fields = eventFields(eventsOf(state), u"przeglad"_s, std::nullopt, Warsaw);
+    QVERIFY(fields);
+    QCOMPARE(fields->edit.invitees, (QStringList{u"ala@example.pl"_s, u"ola@example.pl"_s}));
+    QCOMPARE(fields->edit.organizer, u"jan@example.pl"_s);
+    QVERIFY(!fields->edit.inviteesChanged);
+    EventIntent fewer = intent(EventIntent::Kind::Change, u"przeglad"_s);
+    fewer.patch.invitees = QStringList{u"ola@example.pl"_s};
+    fewer.addresses = create.addresses;
+    change = plannedChange(pracaEntry(), state, fewer, context(), &problem);
+    QVERIFY2(change, qPrintable(problemCode(problem)));
+    QCOMPARE(change->data.count("ATTENDEE"), 1);
+    // Someone else's invitation: its invitees are the organizer's to change.
+    state.resources.insert(Home + u"cudze.ics"_s,
+                           Resource{u"\"3\""_s, u"cudze"_s, u"VEVENT"_s,
+                                    ics(vevent(u"cudze"_s, u"DTSTART;TZID=Europe/Warsaw:20261125T100000\r\nSUMMARY:Cudze\r\n"
+                                                           u"ORGANIZER:mailto:lucja@example.pl\r\n"
+                                                           u"ATTENDEE;PARTSTAT=ACCEPTED:mailto:jan@example.pl\r\n"_s))});
+    EventIntent theirs = intent(EventIntent::Kind::Change, u"cudze"_s);
+    theirs.patch.invitees = QStringList{u"ala@example.pl"_s};
+    theirs.addresses = create.addresses;
+    QVERIFY(!plannedChange(pracaEntry(), state, theirs, context(), &problem));
+    QCOMPARE(problem, EventProblem::NotOrganizer);
+    QCOMPARE(problemCode(problem), u"not_organizer"_s);
+    // Its title still can be changed (only the invitees are refused).
+    theirs.patch.invitees.reset();
+    theirs.patch.title = u"Cudze (moje notatki)"_s;
+    QVERIFY(plannedChange(pracaEntry(), state, theirs, context(), &problem));
+    // No address of the account: nobody can be invited.
+    EventIntent nameless = create;
+    nameless.uid = u"bez-adresu"_s;
+    nameless.addresses.clear();
+    QVERIFY(!plannedChange(pracaEntry(), state, nameless, context(), &problem));
+    QCOMPARE(problem, EventProblem::NoAddress);
+    // Malformed: invitees no list, too many, one too long.
+    QJsonObject bad = json;
+    bad.insert(u"invitees"_s, u"ala@example.pl"_s);
+    QVERIFY(!EventIntent::fromJson(bad));
+    QJsonArray many;
+    for (int i = 0; i <= MaxAttendees; ++i)
+        many.append(u"o%1@example.pl"_s.arg(i));
+    bad.insert(u"invitees"_s, many);
+    QVERIFY(!EventIntent::fromJson(bad));
+    bad.insert(u"invitees"_s, QJsonArray{QString(MaxAddressLength + 1, u'a')});
+    QVERIFY(!EventIntent::fromJson(bad));
 }
 
 void TestCalDavEventChange::answerIntent()

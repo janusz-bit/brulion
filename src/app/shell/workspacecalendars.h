@@ -72,6 +72,7 @@ struct Discovery;
 struct CalendarInfo;
 struct EventEdit;
 struct EventIntent;
+enum class EventProblem;
 struct BusyCheck;
 struct BusyPeriod;
 struct AttendeeBusy;
@@ -207,13 +208,19 @@ public:
     /// One occurrence (an entry's eventKey): { key, calendarId, calendarName, color, title,
     /// location, description, url, startDate, startTime, endDate, endTime ("" all-day), allDay,
     /// recurring, rule (Brulion's form, "" none or not representable), ruleText (as written),
-    /// readOnly, canEdit, whenText ("Fri, Nov 20, 10:00–11:00"), reminderMinutes (-1 none) };
+    /// readOnly, canEdit, whenText ("Fri, Nov 20, 10:00–11:00"), reminderMinutes (-1 none), and
+    /// the invitation's (invitationDetails: organizer, attendees, myAnswer, canAnswer,
+    /// answerReachesOrganizer, invitees, canInvite) };
     /// {} when unknown.
     Q_INVOKABLE QVariantMap eventDetails(const QString &key) const;
     /// Create (`key` "") or change an event: { key, calendarId, title, location, description,
     /// startDate, startTime, endDate, endTime, allDay, rule, reminderMinutes, scope: "all" |
     /// "this" (one occurrence of a series) }. Shown at once, sent with a run that starts now.
     Q_INVOKABLE bool saveEvent(const QVariantMap &values);
+    /// Whether a new event of `calendarId` can invite people (writable; its account names an
+    /// address to organize with). saveEvent's "invite" (on: the people of "invitees", a text of
+    /// addresses; off: nobody) changes whom an event invites.
+    Q_INVOKABLE bool canInvite(const QString &calendarId) const;
     /// Delete an event, or only this occurrence of its series.
     Q_INVOKABLE bool deleteEvent(const QString &key, bool thisOccurrenceOnly);
     /// Answer an invitation of the account: "accepted", "declined" or "tentative" (the whole
@@ -285,6 +292,7 @@ private:
     QString savedPassword(const QString &server, const QString &user) const;
     void discoveryDone(const caldav::Discovery &d, const QString &server, const QString &user);
     QSet<QString> usedColors() const;
+    QString savingProblemText(caldav::EventProblem why) const;
     /// discovered()'s rows of the calendars found (a colour for each, its suggested task page).
     QVariantList discoveredRows(const QList<caldav::CalendarInfo> &found) const;
     /// The calendars of m_lastFound chosen for their events or tasks, marked so.

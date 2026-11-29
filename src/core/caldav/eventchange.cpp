@@ -126,6 +126,9 @@ EventFields fieldsFrom(const CalendarData &data, qsizetype index, const Occurren
     f.edit.ruleChanged = false;
     f.edit.reminderMinutes = reminderOf(e);
     f.edit.reminderChanged = false;
+    for (const Participant &a : e.attendees)
+        f.edit.invitees.append(a.address);
+    f.edit.organizer = e.organizer.address;
     return f;
 }
 
@@ -328,6 +331,24 @@ void applyTexts(const EventPatch &patch, EventEdit &e)
         e.description = *patch.description;
 }
 
+/// The organizer `e` invites with (when its invitees changed): the event's own, which must be one
+/// of the account's `addresses` (else NotOrganizer), or for one without the account's first
+/// address (NoAddress when it names none and anyone is invited).
+EventProblem applyOrganizer(EventEdit &e, const QStringList &addresses)
+{
+    if (!e.inviteesChanged)
+        return EventProblem::None;
+    QStringList mine;
+    for (const QString &a : addresses)
+        mine.append(participantAddress(a));
+    if (!e.organizer.isEmpty())
+        return mine.contains(participantAddress(e.organizer)) ? EventProblem::None : EventProblem::NotOrganizer;
+    if (mine.isEmpty())
+        return e.invitees.isEmpty() ? EventProblem::None : EventProblem::NoAddress;
+    e.organizer = mine.first();
+    return EventProblem::None;
+}
+
 /// The rule (in its canonical form) and the reminder given; UnknownRule when the rule is none.
 EventProblem applyRuleAndReminder(const EventPatch &patch, EventEdit &e)
 {
@@ -391,8 +412,8 @@ std::optional<EventChange> newChange(const CalendarEntry &calendar, const EventI
                                      EventEdit *result)
 {
     EventProblem why = EventProblem::None;
-    const auto edit = editedFields(std::nullopt, intent.patch, &why);
-    if (!edit)
+    auto edit = editedFields(std::nullopt, intent.patch, &why);
+    if (!edit || (why = applyOrganizer(*edit, intent.addresses)) != EventProblem::None)
         return failed(problem, why);
     change.kind = EventChange::Kind::Create;
     change.path = newEventPath(calendar, intent.uid);
@@ -418,6 +439,23 @@ std::optional<EventChange> answerChange(const QByteArray &ics, const EventIntent
     return change;
 }
 
+/// The event (`one`: the occurrence) `current` of `ics` changed as `intent` says.
+std::optional<EventChange> editChange(const CalendarData &data, const QByteArray &ics, const EventFields &current,
+                                      bool one, const EventIntent &intent, const TodoContext &context,
+                                      EventChange change, EventProblem *problem, EventEdit *result)
+{
+    EventProblem why = EventProblem::None;
+    auto edit = editedFields(current, intent.patch, &why);
+    if (!edit || (why = applyOrganizer(*edit, intent.addresses)) != EventProblem::None)
+        return failed(problem, why);
+    change.data = one ? patchOccurrence(ics, intent.uid, *intent.instance, *edit, context)
+                      : movedAlong(patchEvent(ics, intent.uid, *edit, context), intent.uid, data, current.edit, *edit,
+                                   context);
+    if (result)
+        *result = *edit;
+    return change;
+}
+
 std::optional<EventChange> existingChange(const CalendarData &data, const CalendarState &state,
                                           const EventIntent &intent, const TodoContext &context, EventChange change,
                                           EventProblem *problem, EventEdit *result)
@@ -438,15 +476,7 @@ std::optional<EventChange> existingChange(const CalendarData &data, const Calend
     }
     if (intent.kind == EventIntent::Kind::Answer)
         return answerChange(ics, intent, context, std::move(change), problem);
-    const auto edit = editedFields(current, intent.patch, &why);
-    if (!edit)
-        return failed(problem, why);
-    change.data = one ? patchOccurrence(ics, intent.uid, *intent.instance, *edit, context)
-                      : movedAlong(patchEvent(ics, intent.uid, *edit, context), intent.uid, data, current->edit, *edit,
-                                   context);
-    if (result)
-        *result = *edit;
-    return change;
+    return editChange(data, ics, *current, one, intent, context, std::move(change), problem, result);
 }
 
 /// The change waiting for the same member taken out of `state`'s outbox, its kind (still new to
@@ -528,8 +558,25 @@ QString answerName(Participation answer)
     return {};
 }
 
-/// An answer intent's answer and addresses from `json`; false when the answer is none of
-/// AnswerNames or the addresses are no list of at most MaxAnswerAddresses strings.
+/// A list of addresses `key` of `json` into `out` (absent: nothing); false when it is no list of
+/// at most `max` strings of at most MaxAddressLength.
+bool readAddresses(const QJsonObject &json, const QString &key, qsizetype max, QStringList *out)
+{
+    const QJsonValue v = json.value(key);
+    if (v.isUndefined())
+        return true;
+    const QJsonArray list = v.toArray();
+    if (!v.isArray() || list.size() > max)
+        return false;
+    for (const QJsonValue &a : list) {
+        if (!a.isString() || a.toString().size() > MaxAddressLength)
+            return false;
+        out->append(a.toString());
+    }
+    return true;
+}
+
+/// An answer intent's answer from `json`; false when it is none of AnswerNames.
 bool readAnswer(const QJsonObject &json, EventIntent *i)
 {
     const QString answer = json.value(u"answer"_s).toString();
@@ -537,14 +584,20 @@ bool readAnswer(const QJsonObject &json, EventIntent *i)
         if (answer == QStringView(name))
             i->answer = value;
     }
-    const QJsonArray addresses = json.value(u"addresses"_s).toArray();
-    if (!i->answer || addresses.size() > MaxAnswerAddresses)
+    return i->answer.has_value();
+}
+
+/// The invitees and the account's addresses of `json`; false when malformed.
+bool readInvitation(const QJsonObject &json, EventIntent *i)
+{
+    if (!readAddresses(json, u"addresses"_s, MaxAnswerAddresses, &i->addresses))
         return false;
-    for (const QJsonValue &a : addresses) {
-        if (!a.isString() || a.toString().size() > MaxAddressLength)
-            return false;
-        i->addresses.append(a.toString());
-    }
+    if (!json.contains(u"invitees"_s))
+        return true;
+    QStringList invitees;
+    if (!json.value(u"invitees"_s).isArray() || !readAddresses(json, u"invitees"_s, MaxAttendees, &invitees))
+        return false;
+    i->patch.invitees = invitees;
     return true;
 }
 
@@ -647,20 +700,15 @@ bool readHeader(const QJsonObject &json, EventIntent *i)
 
 // ---- EventIntent -------------------------------------------------------------------------------------
 
-QJsonObject EventIntent::toJson() const
+namespace {
+
+/// The fields `patch` gives into `o` (those not given left out: kept).
+void insertPatch(QJsonObject &o, const EventPatch &patch)
 {
-    QJsonObject o{{u"version"_s, IntentVersion}, {u"id"_s, id},   {u"kind"_s, kindName(kind)},
-                  {u"calendar"_s, calendarId},   {u"uid"_s, uid}, {u"at"_s, at.toUTC().toString(Qt::ISODateWithMs)}};
-    if (instance)
-        o.insert(u"instance"_s, instanceText(*instance));
-    const auto text = [&o](const QString &key, const std::optional<QString> &value) {
-        if (value)
-            o.insert(key, *value);
-    };
-    text(u"title"_s, patch.title);
-    text(u"location"_s, patch.location);
-    text(u"description"_s, patch.description);
-    text(u"rule"_s, patch.rule);
+    for (const TextField &f : TextFields) {
+        if (const std::optional<QString> &value = patch.*f.member)
+            o.insert(QString::fromUtf16(f.key), *value);
+    }
     if (patch.times.start)
         o.insert(u"start"_s, momentText(*patch.times.start));
     if (patch.times.end)
@@ -669,10 +717,23 @@ QJsonObject EventIntent::toJson() const
         o.insert(u"allDay"_s, *patch.times.allDay);
     if (patch.reminderMinutes)
         o.insert(u"reminderMinutes"_s, *patch.reminderMinutes);
-    if (kind == Kind::Answer) {
+    if (patch.invitees)
+        o.insert(u"invitees"_s, QJsonArray::fromStringList(*patch.invitees));
+}
+
+} // namespace
+
+QJsonObject EventIntent::toJson() const
+{
+    QJsonObject o{{u"version"_s, IntentVersion}, {u"id"_s, id},   {u"kind"_s, kindName(kind)},
+                  {u"calendar"_s, calendarId},   {u"uid"_s, uid}, {u"at"_s, at.toUTC().toString(Qt::ISODateWithMs)}};
+    if (instance)
+        o.insert(u"instance"_s, instanceText(*instance));
+    insertPatch(o, patch);
+    if (kind == Kind::Answer)
         o.insert(u"answer"_s, answer ? answerName(*answer) : QString());
+    if (kind == Kind::Answer || patch.invitees)
         o.insert(u"addresses"_s, QJsonArray::fromStringList(addresses));
-    }
     return o;
 }
 
@@ -686,7 +747,7 @@ std::optional<EventIntent> EventIntent::fromJson(const QJsonObject &json)
         if (!i.instance)
             return std::nullopt;
     }
-    if (!readPatch(json, &i.patch) || (i.kind == Kind::Answer && !readAnswer(json, &i)))
+    if (!readPatch(json, &i.patch) || !readInvitation(json, &i) || (i.kind == Kind::Answer && !readAnswer(json, &i)))
         return std::nullopt;
     return i;
 }
@@ -718,9 +779,11 @@ constexpr ProblemWords Problems[] = {
         {u"occurrence_rule", u"One occurrence has no recurrence of its own"},
         {u"not_invited", u"The event does not invite this account"},
         {u"no_answer", u"An answer needs accept, decline or tentative"},
+        {u"not_organizer", u"Someone else organizes the event: its invitees are theirs to change"},
+        {u"no_address", u"The account names no address to invite people with"},
 };
 
-static_assert(std::size(Problems) == std::size_t(EventProblem::NoAnswer) + 1, "one row per EventProblem");
+static_assert(std::size(Problems) == std::size_t(EventProblem::NoAddress) + 1, "one row per EventProblem");
 
 const ProblemWords &wordsOf(EventProblem problem)
 {
@@ -771,6 +834,10 @@ std::optional<EventEdit> editedFields(const std::optional<EventFields> &current,
 {
     EventEdit e = baseOf(current);
     applyTexts(patch, e);
+    if (patch.invitees) {
+        e.invitees = *patch.invitees;
+        e.inviteesChanged = true;
+    }
     EventProblem why = applyRuleAndReminder(patch, e);
     if (why == EventProblem::None && e.title.trimmed().isEmpty())
         why = EventProblem::NoTitle;

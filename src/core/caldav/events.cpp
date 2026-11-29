@@ -381,6 +381,23 @@ QString participantAddress(const QString &value)
     return v;
 }
 
+QString typedAddress(const QString &value)
+{
+    const QString v = value.trimmed();
+    return participantAddress(v.contains(u':') ? v : u"mailto:"_s + v);
+}
+
+QStringList addressesIn(const QString &text)
+{
+    static const QRegularExpression separators(u"[,;\\s]+"_s);
+    QStringList out;
+    for (const QString &part : text.split(separators, Qt::SkipEmptyParts)) {
+        if (const QString address = typedAddress(part); !out.contains(address))
+            out.append(address);
+    }
+    return out;
+}
+
 Participation participationOf(const QString &partstat)
 {
     static const QHash<QString, Participation> names = {{u"ACCEPTED"_s, Participation::Accepted},

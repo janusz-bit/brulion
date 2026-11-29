@@ -8161,7 +8161,13 @@ Nextcloud app password (`<app data>/secrets/caldav-<account>`). A second device 
   each person's as their server tells it through the account's schedule outbox (RFC 6638 §5;
   `Account::outboxUrl`, kept from the discovery when the account was added — an account added
   before is told to be added again); a server without scheduling, an unknown address ("unknown
-  (3.7;…)") or a failure is said in words. Nobody is invited by it. "New
+  (3.7;…)") or a failure is said in words. Nobody is invited by it — **Invite them** (a switch under
+  it, on an event the account organizes or a new one, its account naming an address:
+  `WorkspaceCalendars.canInvite`, `eventDetails`' `canInvite` / `invitees`) makes those people the
+  event's attendees (`saveEvent`'s `invite` / `invitees` → `EventPatch::invitees`; core
+  `writeInvitees`: the account's first address its ORGANIZER, each new one `PARTSTAT=NEEDS-ACTION;RSVP=TRUE`,
+  those still invited keep their answers, switched off nobody is) and the server's scheduling sends
+  them the invitation; someone else's event refuses (`EventProblem::NotOrganizer`). "New
   event" picks the calendar among the writable ones. Changes show at once (the calendar's cache) and
   are sent by a run that starts then; when the server changed the event meanwhile, the account's
   policy decides (keep the newer by `LAST-MODIFIED`, or keep both — the edit as a new event). What

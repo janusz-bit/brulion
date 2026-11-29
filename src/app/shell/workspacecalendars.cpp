@@ -71,31 +71,56 @@ std::optional<caldav::Participation> answerOf(const QString &name)
     return std::nullopt;
 }
 
+/// Whether the account may invite people to `e`: it names an address and the event is its own
+/// (no organizer yet, or one of its addresses).
+bool mayInvite(const caldav::Event &e, const QStringList &mine)
+{
+    return !mine.isEmpty() && (e.organizer.address.isEmpty() || mine.contains(e.organizer.address));
+}
+
 /// The invitation of `e` as the event dialog shows it: organizer (its name, else its address),
 /// attendees [{name, address, answer, role, me}], myAnswer ("" when the account is not invited),
-/// canAnswer (invited, the event writable) and answerReachesOrganizer (the account's server
-/// schedules: caldav::sendsReplies).
+/// canAnswer (invited, the event writable), answerReachesOrganizer (the account's server
+/// schedules: caldav::sendsReplies), invitees (the attendees' addresses but the organizer's,
+/// ", "-joined: the people field) and canInvite (writable, the account's own event).
+/// The attendees of `e` as the dialog lists them (`mine`: the account's addresses), the account's
+/// own answer ("" not invited) and the people invited but the organizer.
+struct Invited {
+    QVariantList people;
+    QString myAnswer;
+    QStringList invitees;
+};
+
+Invited invitedOf(const caldav::Event &e, const QStringList &mine)
+{
+    Invited out;
+    for (const caldav::Participant &a : e.attendees) {
+        if (a.address != e.organizer.address)
+            out.invitees.append(a.address);
+        const bool me = mine.contains(a.address);
+        if (me)
+            out.myAnswer = answerName(a.status);
+        out.people.append(QVariantMap{{u"name"_s, a.name.isEmpty() ? a.address : a.name},
+                                      {u"address"_s, a.address},
+                                      {u"answer"_s, answerName(a.status)},
+                                      {u"role"_s, a.role},
+                                      {u"me"_s, me}});
+    }
+    return out;
+}
+
 QVariantMap invitationDetails(const caldav::Event &e, const caldav::Account *account, bool writable)
 {
     const QStringList mine = account ? account->addresses : QStringList();
-    QVariantList people;
-    QString myAnswer;
-    for (const caldav::Participant &a : e.attendees) {
-        const bool me = mine.contains(a.address);
-        if (me)
-            myAnswer = answerName(a.status);
-        people.append(QVariantMap{{u"name"_s, a.name.isEmpty() ? a.address : a.name},
-                                  {u"address"_s, a.address},
-                                  {u"answer"_s, answerName(a.status)},
-                                  {u"role"_s, a.role},
-                                  {u"me"_s, me}});
-    }
+    const auto [people, myAnswer, invitees] = invitedOf(e, mine);
     const caldav::Participant &o = e.organizer;
     return QVariantMap{{u"organizer"_s, o.name.isEmpty() ? o.address : o.name},
                        {u"attendees"_s, people},
                        {u"myAnswer"_s, myAnswer},
                        {u"canAnswer"_s, writable && !myAnswer.isEmpty()},
-                       {u"answerReachesOrganizer"_s, account && caldav::sendsReplies(*account)}};
+                       {u"answerReachesOrganizer"_s, account && caldav::sendsReplies(*account)},
+                       {u"invitees"_s, invitees.join(u", "_s)},
+                       {u"canInvite"_s, writable && mayInvite(e, mine)}};
 }
 
 /// The plain fields of `values` (QML's names) written into `sub`: name, color, refreshMinutes,
@@ -196,6 +221,19 @@ bool fieldChanged(const QVariantMap &values, const QVariantMap &before, const QS
     return before.isEmpty() || values.value(key).toString() != before.value(key).toString();
 }
 
+/// The people the dialog invites ("invite" on: the people field's; off: nobody) when that changes
+/// them — a new event's, or one the account organizes; nullopt: unchanged.
+std::optional<QStringList> dialogInvitees(const QVariantMap &values, const QVariantMap &before)
+{
+    if (!values.contains(u"invite"_s) || !(before.isEmpty() || before.value(u"canInvite"_s).toBool()))
+        return std::nullopt;
+    const QStringList wanted =
+            values.value(u"invite"_s).toBool() ? caldav::addressesIn(values.value(u"invitees"_s).toString()) : QStringList();
+    if (wanted == caldav::addressesIn(before.value(u"invitees"_s).toString()))
+        return std::nullopt;
+    return wanted;
+}
+
 caldav::EventPatch dialogPatch(const QVariantMap &values, const QVariantMap &before, bool oneOccurrence)
 {
     caldav::EventPatch p;
@@ -213,6 +251,7 @@ caldav::EventPatch dialogPatch(const QVariantMap &values, const QVariantMap &bef
         p.rule = dates::canonicalRecurrence(values.value(u"rule"_s).toString());
     if (changed(u"reminderMinutes"_s))
         p.reminderMinutes = values.value(u"reminderMinutes"_s, -1).toInt();
+    p.invitees = dialogInvitees(values, before);
     return p;
 }
 
@@ -773,6 +812,7 @@ bool WorkspaceCalendars::saveEvent(const QVariantMap &values)
         intent.calendarId = values.value(u"calendarId"_s).toString();
         intent.uid = caldav::newEventUid();
         intent.patch = dialogPatch(values, {}, false);
+        intent.addresses = addressesOf(m_store->settings(), intent.calendarId);
         return queueIntent(intent, true);
     }
     const QStringList parts = key.split(KeySep);
@@ -785,6 +825,7 @@ bool WorkspaceCalendars::saveEvent(const QVariantMap &values)
     if (values.value(u"scope"_s).toString() == u"this")
         intent.instance = caldav::instanceFromText(parts.at(2));
     intent.patch = dialogPatch(values, before, intent.instance.has_value());
+    intent.addresses = addressesOf(m_store->settings(), intent.calendarId);
     return queueIntent(intent, true);
 }
 
@@ -819,14 +860,30 @@ bool WorkspaceCalendars::queueIntent(caldav::EventIntent intent, bool sayWhy)
         change = caldav::plannedChange(*entry, m_store->state(entry->id), intent, context, &why);
     if (!change || !m_sync->queueEvent(entry->id, *change)) {
         if (sayWhy)
-            Q_EMIT errorOccurred(why == caldav::EventProblem::NoTitle || why == caldav::EventProblem::NoStart
-                                         ? tr("An event needs a title and a date.")
-                                         : tr("The event could not be saved."));
+            Q_EMIT errorOccurred(savingProblemText(why));
         return false;
     }
     if (m_scheduler)
         m_scheduler->syncNow();
     return true;
+}
+
+QString WorkspaceCalendars::savingProblemText(caldav::EventProblem why) const
+{
+    switch (why) {
+    case caldav::EventProblem::NoTitle:
+    case caldav::EventProblem::NoStart: return tr("An event needs a title and a date.");
+    case caldav::EventProblem::NotOrganizer: return tr("Someone else organizes this event: only they can change whom it invites.");
+    case caldav::EventProblem::NoAddress:
+        return tr("The account names no address to invite people with: add it again in the sync center.");
+    default: return tr("The event could not be saved.");
+    }
+}
+
+bool WorkspaceCalendars::canInvite(const QString &calendarId) const
+{
+    return m_store && caldav::writableProblem(m_store->settings(), calendarId) == caldav::EventProblem::None
+           && !addressesOf(m_store->settings(), calendarId).isEmpty();
 }
 
 QString WorkspaceCalendars::journalLine(const QString &key) const

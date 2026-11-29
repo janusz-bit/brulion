@@ -41,6 +41,11 @@ BDialog {
     property string myAnswer
     property bool canAnswer: false
     property bool answerReachesOrganizer: true
+    /// Whom the event invites (the people field's text when editing) and whether the account may
+    /// change that (its own event, an address to organize with).
+    property string detailInvitees
+    property bool canInvite: false
+    property bool invite: false
     property string detailDate
     // The form.
     property string calendarId
@@ -167,6 +172,10 @@ BDialog {
         rule = ""
         reminderMinutes = 15
         scope = "all"
+        detailInvitees = ""
+        canInvite = control.calendars.canInvite(calendarId)
+        invite = false
+        peopleField.text = ""
         pickerFor = ""
         editing = true
         open()
@@ -189,6 +198,8 @@ BDialog {
         myAnswer = AppController.routeText(holder.map, "myAnswer")
         canAnswer = AppController.routeFlag(holder.map, "canAnswer")
         answerReachesOrganizer = AppController.routeFlag(holder.map, "answerReachesOrganizer")
+        detailInvitees = AppController.routeText(holder.map, "invitees")
+        canInvite = AppController.routeFlag(holder.map, "canInvite")
         calendarId = AppController.routeText(holder.map, "calendarId")
         startDate = AppController.routeText(holder.map, "startDate")
         endDate = AppController.routeText(holder.map, "endDate")
@@ -203,6 +214,8 @@ BDialog {
         titleField.text = detailTitle
         locationField.text = detailLocation
         descriptionField.text = detailDescription
+        peopleField.text = detailInvitees
+        invite = detailInvitees !== ""
         scope = recurring ? "this" : "all"
         editing = true
     }
@@ -213,7 +226,7 @@ BDialog {
             startDate: control.startDate, startTime: DatesHelper.normalizeTime(control.startTime),
             endDate: control.endDate, endTime: DatesHelper.normalizeTime(control.endTime),
             allDay: control.allDay, rule: control.rule, reminderMinutes: control.reminderMinutes,
-            scope: control.scope
+            scope: control.scope, invite: control.canInvite && control.invite, invitees: peopleField.text
         })
         if (ok)
             control.message(control.key === "" ? qsTr("Event added") : qsTr("Event saved"), "success")
@@ -450,7 +463,11 @@ BDialog {
                     iconName: "circle"
                     interactive: true
                     selected: control.calendarId === chipId
-                    onClicked: control.calendarId = calendarChip.chipId
+                    onClicked: {
+                        control.calendarId = calendarChip.chipId
+                        if (control.key === "")
+                            control.canInvite = control.calendars.canInvite(calendarChip.chipId)
+                    }
                 }
             }
         }
@@ -593,7 +610,8 @@ BDialog {
                 id: peopleField
                 objectName: "eventBusyPeople"
                 Layout.fillWidth: true
-                placeholderText: qsTr("E-mail addresses of people to check")
+                placeholderText: control.canInvite ? qsTr("E-mail addresses of people to check or invite")
+                                                   : qsTr("E-mail addresses of people to check")
                 leadingIcon: "user"
                 inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase
             }
@@ -605,6 +623,16 @@ BDialog {
                          && !control.endBeforeStart && !control.busyAsking
                 onClicked: control.askBusy()
             }
+        }
+        // Invited from Brulion: the account organizes, its server (RFC 6638) sends the invitations.
+        BSwitch {
+            objectName: "eventInvite"
+            Layout.fillWidth: true
+            visible: control.canInvite
+            text: qsTr("Invite them")
+            iconName: "user"
+            checked: control.invite
+            onToggled: control.invite = checked
         }
         BText {
             objectName: "eventBusyText"
