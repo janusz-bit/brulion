@@ -1,0 +1,15 @@
+Nowości w 0.34.0:
+• Od razu gotowe
+• Wątki bez projektu z agentem innego komputera
+• Zaznaczanie tekstu w czacie z AI
+• Tryb Kod na telefonie
+• Pobudka, gdy AI pyta
+• Vim, dalej
+• Widoki bazodanowe edytowane w Atramencie
+• Panel Zmiany
+• Dwa komputery, jeden projekt
+• Tam, gdzie byłeś
+• Mniej pamięci tam, gdzie się liczy
+• Poprawki
+
+Pełny opis: https://github.com/janusz-bit/brulion/releases/tag/v0.34.0

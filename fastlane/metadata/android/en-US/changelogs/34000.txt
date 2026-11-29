@@ -1,0 +1,15 @@
+What's new in 0.34.0:
+• Ready at once
+• Threads without a project with another computer's agent
+• Select text in the AI chat
+• Code mode on a phone
+• Woken when the AI asks
+• Vim, further
+• Database views edited in Atrament
+• Changes panel
+• Two computers, one project
+• Back where you were
+• Less memory where it counts
+• Fixes
+
+Full release notes: https://github.com/janusz-bit/brulion/releases/tag/v0.34.0
