@@ -361,6 +361,34 @@ private Q_SLOTS:
         QVERIFY(h.chipShapes().isEmpty());
     }
 
+    // Where a chip is: on its token's glyphs — from the font's ascent above the baseline to its
+    // descent below, less `chipInset` on each side, never less than a pixel high —, its words on
+    // the baseline; the default colours without a palette.
+    void reminderChipGeometry()
+    {
+        QTextDocument doc;
+        doc.setDocumentMargin(0);
+        doc.setTextWidth(2000);
+        doc.setPlainText(u"Lekarz ⏰ 2026-11-11 18:00"_s);
+        MarkdownHighlighter h;
+        h.attach(&doc);
+        h.setChipInset(2);
+        h.setReminderChips(true);
+        const QList<RichTextPill> shapes = h.chipShapes();
+        QCOMPARE(shapes.size(), 1);
+        const QTextLine line = doc.begin().layout()->lineAt(0);
+        const QFontMetricsF metrics(doc.defaultFont());
+        const qreal baseline = line.y() + line.ascent();
+        QCOMPARE(shapes[0].x, line.cursorToX(at(doc, 0, u"⏰"_s)));
+        QCOMPARE(shapes[0].y, baseline - metrics.ascent() + 2);
+        QCOMPARE(shapes[0].height, metrics.ascent() + metrics.descent() - 4);
+        QCOMPARE(shapes[0].baseline, baseline);
+        QCOMPARE(shapes[0].color, QColor(242, 179, 61, 56));
+        // An inset larger than the glyphs: still a pixel high.
+        h.setChipInset(100);
+        QCOMPARE(h.chipShapes().value(0).height, 1.0);
+    }
+
     /// A chip's words: relative to chipToday in the language chipLocale, following both; the
     /// document's text stays the token's, byte for byte.
     void reminderChipLabels_data()

@@ -397,6 +397,25 @@ private Q_SLOTS:
         QVERIFY(list[1].rect.top() > tableTop && list[3].rect.top() > tableTop);
     }
 
+    // A span that ends where its line ends keeps the space the line broke at (it does not go on
+    // in the next line); one that goes on ends at the line's text.
+    void aSpanEndingWithItsLine()
+    {
+        QTextDocument doc;
+        setUp(doc);
+        // (As wide as the span's words: the next word goes to the next line.)
+        doc.setTextWidth(QFontMetricsF(doc.defaultFont()).horizontalAdvance(u"Zażółć gęślą"_s) + 4);
+        RichTextPills pills;
+        pills.attach(&doc);
+        doc.setHtml(u"<span style=\"background-color:#80ffff00\">Zażółć gęślą </span>jaźń i dalej tekst"_s);
+        const QTextLayout *layout = doc.begin().layout();
+        QVERIFY(layout->lineCount() >= 2);
+        const QTextLine first = layout->lineAt(0);
+        QCOMPARE(first.textLength(), int(u"Zażółć gęślą "_s.size())); // the span is the first line
+        QCOMPARE(pills.pillList().size(), 1);
+        QCOMPARE(pills.pillList().first().rect.right(), first.cursorToX(first.textLength()));
+    }
+
     void emptyAndDetached()
     {
         QTextDocument doc;

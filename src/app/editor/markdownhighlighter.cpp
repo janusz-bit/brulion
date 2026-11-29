@@ -51,6 +51,46 @@ QColor toColor(const QVariant &v)
     return QColor::fromString(v.toString());
 }
 
+/// The colours of reminder chips: their backgrounds and their words, a reminder's and an alarm's.
+struct ChipColors {
+    QColor reminderBg;
+    QColor alarmBg;
+    QColor reminderFg;
+    QColor alarmFg;
+};
+
+/// The shapes of one reminder chip of `block`: a pill per line it is on, centred on the glyphs,
+/// not on the fixed-height line box (as RichTextPills), its words on the first.
+QList<RichTextPill> chipPills(QAbstractTextDocumentLayout *layout, const QTextBlock &block, const LineChip &chip,
+                              const QFontMetricsF &metrics, qreal inset, const ChipColors &colors)
+{
+    QList<RichTextPill> out;
+    const int from = block.position() + chip.from;
+    const int to = block.position() + chip.to;
+    for (const detail::LineSegment &segment : detail::lineSegments(layout, block, from, to)) {
+        const qreal baseline = segment.line.y() + segment.line.ascent();
+        const qreal top = baseline - metrics.ascent() + inset;
+        const qreal bottom = baseline + metrics.descent() - inset;
+        RichTextPill pill;
+        pill.x = segment.origin.x() + segment.x1;
+        pill.y = segment.origin.y() + top;
+        pill.width = segment.x2 - segment.x1;
+        pill.height = std::max<qreal>(1, bottom - top);
+        pill.color = chip.alarm ? colors.alarmBg : colors.reminderBg;
+        pill.kind = u"pill"_s;
+        pill.from = from;
+        pill.to = to;
+        // The words on the chip's first part (it has one: the token never wraps).
+        if (out.isEmpty()) {
+            pill.label = chip.label;
+            pill.textColor = chip.alarm ? colors.alarmFg : colors.reminderFg;
+            pill.baseline = segment.origin.y() + baseline;
+        }
+        out.append(pill);
+    }
+    return out;
+}
+
 } // namespace
 
 MarkdownHighlighter::MarkdownHighlighter(QObject *parent) : QSyntaxHighlighter(parent)
@@ -285,10 +325,10 @@ void MarkdownHighlighter::refreshChips()
         const QScopedValueRollback computing(m_computingChips, true);
         QAbstractTextDocumentLayout *layout = doc->documentLayout();
         const QFontMetricsF metrics(doc->defaultFont());
-        const QColor reminderBg = color("reminderBackground", QColor(242, 179, 61, 56));
-        const QColor alarmBg = color("alarmBackground", QColor(u"#f2b33d"_s));
-        const QColor reminderFg = color("reminderChip", color("reminder", QColor(u"#7a4f00"_s)));
-        const QColor alarmFg = color("alarmChip", color("alarm", QColor(u"#7a4f00"_s)));
+        const ChipColors colors{color("reminderBackground", QColor(242, 179, 61, 56)),
+                                color("alarmBackground", QColor(u"#f2b33d"_s)),
+                                color("reminderChip", color("reminder", QColor(u"#7a4f00"_s))),
+                                color("alarmChip", color("alarm", QColor(u"#7a4f00"_s)))};
         // A new font (size, family): the chips are laid out again for their labels' new width.
         if (doc->defaultFont() != m_chipFont) {
             m_chipFont = doc->defaultFont();
@@ -298,34 +338,8 @@ void MarkdownHighlighter::refreshChips()
             const auto *data = static_cast<const LineData *>(block.userData());
             if (!data)
                 continue;
-            for (const LineChip &chip : data->chips) {
-                const int from = block.position() + chip.from;
-                const int to = block.position() + chip.to;
-                const QList<detail::LineSegment> segments = detail::lineSegments(layout, block, from, to);
-                bool labelled = false;
-                for (const detail::LineSegment &segment : segments) {
-                    // Centred on the glyphs, not on the fixed-height line box (as RichTextPills).
-                    const qreal baseline = segment.line.y() + segment.line.ascent();
-                    const qreal top = baseline - metrics.ascent() + m_chipInset;
-                    const qreal bottom = baseline + metrics.descent() - m_chipInset;
-                    RichTextPill pill;
-                    pill.x = segment.origin.x() + segment.x1;
-                    pill.y = segment.origin.y() + top;
-                    pill.width = segment.x2 - segment.x1;
-                    pill.height = std::max<qreal>(1, bottom - top);
-                    pill.color = chip.alarm ? alarmBg : reminderBg;
-                    pill.kind = u"pill"_s;
-                    pill.from = from;
-                    pill.to = to;
-                    // The words on the chip's first part (it has one: the token never wraps).
-                    if (!std::exchange(labelled, true)) {
-                        pill.label = chip.label;
-                        pill.textColor = chip.alarm ? alarmFg : reminderFg;
-                        pill.baseline = segment.origin.y() + baseline;
-                    }
-                    out.append(pill);
-                }
-            }
+            for (const LineChip &chip : data->chips)
+                out += chipPills(layout, block, chip, metrics, m_chipInset, colors);
         }
     }
     if (out == m_chipShapes)

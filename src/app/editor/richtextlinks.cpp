@@ -13,6 +13,57 @@ using namespace Qt::StringLiterals;
 
 namespace brulion::editor {
 
+namespace {
+
+/// A link of a block: its href, text and document positions.
+struct Anchor {
+    QString href;
+    QString text;
+    int from = 0;
+    int to = 0;
+};
+
+/// The block's anchors (no task checkbox): adjacent fragments with one href are one link.
+QList<Anchor> anchorsOf(const QTextBlock &block)
+{
+    QList<Anchor> anchors;
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        const QTextCharFormat f = fragment.charFormat();
+        const QString href = f.isAnchor() ? f.anchorHref() : QString();
+        if (href.isEmpty() || href.startsWith(u"task:"))
+            continue;
+        if (!anchors.isEmpty() && anchors.last().to == fragment.position() && anchors.last().href == href) {
+            anchors.last().to += fragment.length();
+            anchors.last().text += fragment.text();
+        } else {
+            anchors.append({href, fragment.text(), fragment.position(), fragment.position() + fragment.length()});
+        }
+    }
+    return anchors;
+}
+
+/// The link of an anchor: a rectangle per line it is on (`lineHeight` high, else the line's),
+/// the first as `rect`; none when it has no width.
+RichTextLinks::Link linkOf(QAbstractTextDocumentLayout *layout, const QTextBlock &block, const Anchor &a,
+                           qreal lineHeight)
+{
+    RichTextLinks::Link link;
+    link.href = a.href;
+    // No-break spaces read as spaces; the text the screen reader says.
+    link.text = QString(a.text).replace(QChar(0x00A0), u' ').trimmed();
+    for (const detail::LineSegment &segment : detail::lineSegments(layout, block, a.from, a.to)) {
+        const qreal height = lineHeight > 0 ? lineHeight : segment.line.height();
+        link.rects.append(QRectF(segment.origin.x() + segment.x1, segment.origin.y() + segment.line.y(),
+                                 segment.x2 - segment.x1, height));
+    }
+    if (!link.rects.isEmpty())
+        link.rect = link.rects.constFirst();
+    return link;
+}
+
+} // namespace
+
 RichTextLinks::RichTextLinks(QObject *parent) : QObject(parent) { }
 
 RichTextLinks::~RichTextLinks() = default; // (QObject drops the document's connections to this)
@@ -210,44 +261,11 @@ QList<RichTextLinks::Link> RichTextLinks::linksOf(QTextDocument *document, qreal
     if (!document)
         return out;
     QAbstractTextDocumentLayout *layout = document->documentLayout();
-    struct Anchor {
-        QString href;
-        QString text;
-        int from = 0;
-        int to = 0;
-    };
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
-        // The block's anchors: adjacent fragments with one href are one link.
-        QList<Anchor> anchors;
-        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (!fragment.isValid())
-                continue;
-            const QTextCharFormat f = fragment.charFormat();
-            const QString href = f.isAnchor() ? f.anchorHref() : QString();
-            if (href.isEmpty() || href.startsWith(u"task:"))
-                continue;
-            if (!anchors.isEmpty() && anchors.last().to == fragment.position() && anchors.last().href == href) {
-                anchors.last().to += fragment.length();
-                anchors.last().text += fragment.text();
-            } else {
-                anchors.append({href, fragment.text(), fragment.position(), fragment.position() + fragment.length()});
-            }
-        }
-        for (const Anchor &a : std::as_const(anchors)) {
-            Link link;
-            link.href = a.href;
-            // No-break spaces read as spaces; the text the screen reader says.
-            link.text = QString(a.text).replace(QChar(0x00A0), u' ').trimmed();
-            for (const detail::LineSegment &segment : detail::lineSegments(layout, block, a.from, a.to)) {
-                const qreal height = lineHeight > 0 ? lineHeight : segment.line.height();
-                link.rects.append(QRectF(segment.origin.x() + segment.x1, segment.origin.y() + segment.line.y(),
-                                         segment.x2 - segment.x1, height));
-            }
-            if (link.rects.isEmpty())
-                continue;
-            link.rect = link.rects.constFirst();
-            out.append(std::move(link));
+        for (const Anchor &a : anchorsOf(block)) {
+            Link link = linkOf(layout, block, a, lineHeight);
+            if (!link.rects.isEmpty())
+                out.append(std::move(link));
         }
     }
     return out;

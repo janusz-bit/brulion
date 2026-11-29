@@ -55,10 +55,7 @@ inline QList<LineSegment> lineSegments(QAbstractTextDocumentLayout *layout, cons
     // (Lays the block out with the current width; its top left is the layout's position in the
     // document, the frames around it — a table's cell — included.)
     const QPointF origin = layout->blockBoundingRect(block).topLeft();
-    const QTextLayout *text = block.layout();
-    if (!text)
-        return {};
-    return layoutSegments(*text, from - block.position(), to - block.position(), origin);
+    return layoutSegments(*block.layout(), from - block.position(), to - block.position(), origin);
 }
 
 } // namespace brulion::editor::detail

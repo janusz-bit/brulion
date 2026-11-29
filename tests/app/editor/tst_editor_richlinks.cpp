@@ -15,6 +15,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextLayout>
 
 using namespace brulion::editor;
 using namespace brulion::markdown;
@@ -105,6 +106,20 @@ private Q_SLOTS:
         const auto links = RichTextLinks::linksOf(doc.get(), LineHeight);
         QCOMPARE(texts(links), QStringList{u"pogrubiony link"_s});
         QCOMPARE(hrefs(links), QStringList{u"ext:https://e.pl"_s});
+        // Its rectangle covers both of its parts: "link" too.
+        const QTextCursor last = doc->find(u"link"_s);
+        const int at = doc->documentLayout()->hitTest(QPointF(links[0].rect.right() - 1, links[0].rect.center().y()),
+                                                     Qt::FuzzyHit);
+        QVERIFY2(at >= last.selectionStart(), qPrintable(QString::number(at)));
+    }
+
+    // Without a fixed line height (0) a link's rectangle is its line's own height.
+    void withoutALineHeightTheLineDecides()
+    {
+        const auto doc = documentOf(render(u"Zobacz [[Spis treści]]"_s), 800);
+        const auto links = RichTextLinks::linksOf(doc.get(), 0);
+        QCOMPARE(links.size(), 1);
+        QCOMPARE(links[0].rect.height(), doc->begin().layout()->lineAt(0).height());
     }
 
     void theSameLinkTwiceIsTwoLinks()
