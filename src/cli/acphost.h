@@ -459,6 +459,9 @@ private:
     /// The place of `code` (done at once when it can be told, else once git listed the project's
     /// worktrees): `error` ("" fine) for the device.
     void codePlace(const acp::CodeSession &code, std::function<void(const CodePlace &place, const QString &error)> done);
+    /// codePlace() of a thread without a project: its folder under acp::defaultScratchRoot().
+    static void scratchPlace(const acp::CodeSession &code,
+                             const std::function<void(const CodePlace &place, const QString &error)> &done);
     /// The place of a thread's request (`project`, query `worktree`), as codePlace().
     void requestPlace(const QString &project, const QString &worktree,
                       std::function<void(const CodePlace &place, const http::Response &refusal)> done);

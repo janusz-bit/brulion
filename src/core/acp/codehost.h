@@ -56,6 +56,11 @@ namespace brulion::acp {
 /// The feature a host names (GET info's `features`, a stream's answer) when it runs Code mode's
 /// threads (acp serve --projects).
 inline constexpr QLatin1StringView CodeFeature{"code"};
+/// The feature a host names when it runs threads without a project too (docs/CLI.md): a session of
+/// ScratchProject works in a folder of its own there, `~/.brulion/scratch/<CodeSession::thread>`.
+/// (A host without it would refuse ScratchProject as a project it does not have.)
+inline constexpr QLatin1StringView ScratchFeature{"scratch"};
+inline constexpr QLatin1StringView ScratchProject{"scratch"};
 /// The key of a session's CodeSession in its request's params' `_meta`.
 inline constexpr QLatin1StringView CodeMetaKey{"brulion/code"};
 /// The notification of a turn's checkpoint (an extension method of the protocol).
@@ -96,6 +101,9 @@ std::optional<QList<HostProject>> parseHostProjects(const QByteArray &json, QStr
 QByteArray hostProjectsJson(const QList<HostProject> &projects);
 /// ~/.brulion/worktrees (the app's default too).
 QString defaultWorktreesRoot();
+/// Where threads without a project work, each in a folder of its own (~/.brulion/scratch — the app's
+/// own default too, CodeProjects::scratchRoot()).
+QString defaultScratchRoot();
 
 /// The folder and the branch of a new worktree for a thread `title` of project `id`:
 /// <root>/<id>/<slug of title> (-2, -3 … while `taken` says a folder is there) and
@@ -112,7 +120,10 @@ struct CodeSession {
     QString project;  ///< the host's project id
     QString worktree; ///< an absolute folder on the host ("" the project's own)
     QString branch;   ///< the worktree's branch, as the thread's page says ("" none)
+    QString thread{}; ///< a thread without a project (ScratchProject): its folder's name there
     bool isEmpty() const { return project.isEmpty(); }
+    bool isScratch() const { return project == ScratchProject; }
+    bool threadFits() const;
     QJsonObject toJson() const;
     /// nullopt: no object, or a project id that is none, a worktree that is not an absolute path
     /// (or too long, or holds a NUL), a branch of a line break or too long.

@@ -1260,6 +1260,7 @@ http::Response AcpHost::info() const
         features.append(QString(acp::AppFeature));
     if (m_projects)
         features.append(QString(acp::CodeFeature));
+    features.append(QString(acp::ScratchFeature));
     if (appLinked())
         features.append(QString(acp::ChatsFeature));
     QJsonArray agents;
@@ -1311,6 +1312,8 @@ http::Response AcpHost::openStream(const PairedDevice &device, const http::Reque
     QJsonArray features = s->app ? QJsonArray{QString(acp::AppFeature)} : QJsonArray();
     if (m_projects && asked.contains(QString(acp::CodeFeature)))
         features.append(QString(acp::CodeFeature));
+    if (asked.contains(QString(acp::ScratchFeature)))
+        features.append(QString(acp::ScratchFeature));
     m_streams.insert(s->id, s);
     say(u"%1 starts %2 for %3 (%4)%5"_s.arg(s->id, agent->name, device.name, device.id,
                                             s->app ? u", its app reached by the agent's tools"_s : QString()));
@@ -2736,8 +2739,23 @@ gitcli::Client *AcpHost::git()
     return m_git.get();
 }
 
+void AcpHost::scratchPlace(const acp::CodeSession &code,
+                           const std::function<void(const CodePlace &, const QString &)> &done)
+{
+    // A thread without a project: a folder of its own here, made when it is first asked for.
+    const QString folder = QDir(acp::defaultScratchRoot()).filePath(code.thread);
+    if (!QDir().mkpath(folder))
+        done({}, u"No folder %1 for the thread on this computer"_s.arg(folder));
+    else
+        done(CodePlace{QString(acp::ScratchProject), QFileInfo(folder).canonicalFilePath(), QString()}, {});
+}
+
 void AcpHost::codePlace(const acp::CodeSession &code, std::function<void(const CodePlace &, const QString &)> done)
 {
+    if (code.isScratch()) {
+        scratchPlace(code, done);
+        return;
+    }
     const std::optional<acp::HostProject> project = m_projects ? m_projects->find(code.project) : std::nullopt;
     if (!project) {
         done({}, u"This computer has no project %1"_s.arg(code.project));
@@ -2805,7 +2823,7 @@ void AcpHost::codeSessionRequest(Stream *s, const QJsonObject &message, const st
         refuse(u"The request's project is none (brulion/code)"_s);
         return;
     }
-    if (!m_projects) {
+    if (!m_projects && !code->isScratch()) {
         refuse(u"This computer runs no threads of Code mode (acp serve without --projects)"_s);
         return;
     }

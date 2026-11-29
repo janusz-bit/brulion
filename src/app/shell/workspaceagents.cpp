@@ -15,6 +15,7 @@
 #include "markdown/encrypted.h"
 #include "markdown/frontmatter.h"
 #include "sync/http.h"
+#include "util/paths.h"
 #include "vault/localstore.h"
 #include "vault/vault.h"
 
@@ -792,8 +793,10 @@ WorkspaceAgents::Process *WorkspaceAgents::processFor(const AgentConfig &config)
         // Its tools there reach this app (acp/apptunnel.h): the stream says this app answers them,
         // and with "Let it change the app" a grant of its own, answered in process. Its threads of
         // Code mode work in that computer's projects (acp/codehost.h).
-        p->remote->setFeatures(m_appControl.isSet() ? QStringList{QString(acp::AppFeature), QString(acp::CodeFeature)}
-                                                    : QStringList{QString(acp::CodeFeature)});
+        p->remote->setFeatures(
+                m_appControl.isSet()
+                        ? QStringList{QString(acp::AppFeature), QString(acp::CodeFeature), QString(acp::ScratchFeature)}
+                        : QStringList{QString(acp::CodeFeature), QString(acp::ScratchFeature)});
         if (m_appControl.isSet()) {
             p->client->setExtensionHandler([this, p](const QJsonValue &id, const QString &method,
                                                      const QJsonObject &params) { appCall(p, id, method, params); });
@@ -1219,9 +1222,10 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
     // A thread of Code mode runs where its project is: this device's agents for one of its own, the
     // agents of the computer whose project it is for one of another (the partner's, else the same
     // agent there, else its first).
-    const CodePlace code = codePlace(path);
+    CodePlace code = codePlace(path);
     const QString asked = partner.trimmed().mid(Prefix.size());
     const AgentConfig *agent = code.project.isEmpty() ? config(asked) : threadAgent(code, asked);
+    placeScratchOn(code, agent);
     const QString id = agent ? agent->id : asked;
     if (!code.project.isEmpty() && code.remote && !agent) {
         Q_EMIT failed(path, tr("The project “%1” is on %2: pair this device with an AI agent shared there (Settings → "
@@ -1230,7 +1234,7 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
         return;
     }
     if (!code.project.isEmpty() && !code.remote && !agent && config(asked)) {
-        Q_EMIT failed(path, tr("A thread of a project runs with an AI agent of this computer: choose one of them."));
+        Q_EMIT failed(path, noLocalAgentMessage());
         return;
     }
     if (!agent && !available() && !remoteAvailable()) {
@@ -1274,13 +1278,11 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
         Q_EMIT failed(path, tr("AI agents run only in the desktop app: choose another partner for this conversation."));
         return;
     }
-    // (A computer whose server runs no threads — an older one — would let the agent work in its
-    // notebook instead: refused. Before its stream started, its projects' list said it does.)
-    if (code.remote && p->remote && p->remote->isStarted()
-        && !p->remote->hostFeatures().contains(QString(acp::CodeFeature))) {
-        Q_EMIT failed(path, tr("%1 runs no threads of Code mode: update Brulion there, and share its agents again.")
-                                    .arg(code.host));
-        return;
+    if (code.remote && p->remote && p->remote->isStarted()) {
+        if (const QString refused = hostRefusal(code, p->remote->hostFeatures()); !refused.isEmpty()) {
+            Q_EMIT failed(path, refused);
+            return;
+        }
     }
     // A sub-conversation (an agent's task for this one) gets no live tools; the chat's grant goes
     // with the conversation (none from ChatLineage::MaxDepth levels down).
@@ -1297,10 +1299,7 @@ void WorkspaceAgents::run(const QString &path, const QString &partner, const QVa
     // A thread of that computer's project: the session works there (its folder or the worktree).
     if (code.remote) {
         input.cwd = code.folder;
-        // (The project's id there: another computer's of the same id is "<id>~<computer>" here.)
-        input.sessionMeta.insert(
-                acp::CodeMetaKey,
-                acp::CodeSession{m_remoteProjects->remoteIdOf(code.project), code.worktree, code.branch}.toJson());
+        input.sessionMeta.insert(acp::CodeMetaKey, codeSessionOf(code).toJson());
     }
 
     // The user's newest message, its pictures as pictures (a link to the file where the agent
@@ -2194,6 +2193,8 @@ WorkspaceAgents::CodePlace WorkspaceAgents::codePlace(const QString &path) const
     place.pullRequest = markdown::parseFrontmatter(content).data.value(u"pr"_s).toString().simplified().left(200);
     place.name = projects->contains(c.project) ? projects->nameOf(c.project) : c.project;
     place.branch = c.worktree.isEmpty() ? QString() : c.branch;
+    place.scratch = projects->isScratch(c.project);
+    place.thread = acp::projectSlug(paths::pageTitle(path)).left(60); // ("2026-11-29-hejo": its date and name)
     // A project of another computer: its folder (or the worktree) there, never looked for here.
     if (projects->isRemote(c.project)) {
         const std::optional<RemoteProjects::Project> r = m_remoteProjects->find(c.project);
@@ -2214,12 +2215,60 @@ WorkspaceAgents::CodePlace WorkspaceAgents::codePlace(const QString &path) const
     return place;
 }
 
+void WorkspaceAgents::placeScratchOn(CodePlace &code, const AgentConfig *agent)
+{
+    if (!code.scratch || !agent || !agent->isRemote())
+        return;
+    code.remote = true;
+    code.url = acp::normalizeRemoteBase(agent->url).toString();
+    code.host = agent->host.isEmpty() ? QUrl(agent->url).host() : agent->host;
+    code.folder.clear();
+    code.worktree.clear();
+    code.branch.clear();
+    code.error.clear();
+}
+
+QString WorkspaceAgents::noLocalAgentMessage() const
+{
+    // (Said as this device is: a phone runs no agents of its own.)
+    return available() ? tr("A thread of a project runs with an AI agent of this computer: choose one of them.")
+                       : tr("This project's folder is on this device, where AI agents do not run: open "
+                            "it on a computer, or add its folder there and share that computer's agents.");
+}
+
+QString WorkspaceAgents::hostRefusal(const CodePlace &code, const QStringList &hostFeatures)
+{
+    // A computer whose server runs no threads — an older one — would let the agent work in its
+    // notebook instead: refused. Before its stream started, its projects' list said it does. Nor
+    // does an older one make a thread without a project its folder.
+    if (code.scratch)
+        return hostFeatures.contains(QString(acp::ScratchFeature))
+                       ? QString()
+                       : tr("%1 runs no threads without a project yet: update Brulion there, and share its agents "
+                            "again — or start the thread in a project of %1.")
+                                 .arg(code.host);
+    return hostFeatures.contains(QString(acp::CodeFeature))
+                   ? QString()
+                   : tr("%1 runs no threads of Code mode: update Brulion there, and share its agents again.")
+                             .arg(code.host);
+}
+
+acp::CodeSession WorkspaceAgents::codeSessionOf(const CodePlace &code) const
+{
+    // The project's id there: another computer's of the same id is "<id>~<computer>" here.
+    if (code.scratch)
+        return acp::CodeSession{QString(acp::ScratchProject), {}, {}, code.thread};
+    return acp::CodeSession{m_remoteProjects->remoteIdOf(code.project), code.worktree, code.branch};
+}
+
 const AgentConfig *WorkspaceAgents::threadAgent(const CodePlace &code, const QString &id) const
 {
     // Where the project is decides: this device's agents for one of its own, that computer's for one
-    // of another computer.
+    // of another computer; a thread without a project, any (this device's first, where they run).
     const auto fits = [&code](const AgentConfig &a) {
-        return code.remote ? a.isRemote() && acp::normalizeRemoteBase(a.url).toString() == code.url : !a.isRemote();
+        return code.scratch
+               || (code.remote ? a.isRemote() && acp::normalizeRemoteBase(a.url).toString() == code.url
+                               : !a.isRemote());
     };
     const AgentConfig *named = config(id);
     if (named && fits(*named) && runs(*named))

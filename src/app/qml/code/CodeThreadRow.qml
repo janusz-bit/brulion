@@ -306,7 +306,7 @@ Item {
             onTriggered: {
                 const id = Workspace.codeThreads.turnIntoProject(thread.path)
                 if (id === "")
-                    AppController.toast(qsTr("Its folder is gone: the thread stays without a project."), "error")
+                    AppController.toast(qsTr("Its folder is not on this device — gone, or on the computer whose agent worked in it: the thread stays without a project. There, add that folder as a project."), "error")
                 else
                     AppController.toast(qsTr("Now a project: %1").arg(Workspace.projects.nameOf(id)), "success")
             }

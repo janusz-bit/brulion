@@ -176,6 +176,11 @@ QString defaultWorktreesRoot()
     return QDir::home().filePath(u".brulion/worktrees"_s);
 }
 
+QString defaultScratchRoot()
+{
+    return QDir::home().filePath(u".brulion/scratch"_s);
+}
+
 WorktreePlace worktreePlace(const QString &root, const QString &id, QStringView title,
                             const std::function<bool(const QString &)> &taken)
 {
@@ -187,6 +192,12 @@ WorktreePlace worktreePlace(const QString &root, const QString &id, QStringView 
     return {QDir::cleanPath(dir.filePath(name)), u"brulion/"_s + name};
 }
 
+bool CodeSession::threadFits() const
+{
+    // A thread without a project names its folder there (a project id's characters); a project's none.
+    return isScratch() ? isProjectId(thread) : thread.isEmpty();
+}
+
 QJsonObject CodeSession::toJson() const
 {
     QJsonObject o{{u"project"_s, project}};
@@ -194,6 +205,8 @@ QJsonObject CodeSession::toJson() const
         o.insert(u"worktree"_s, worktree);
     if (!branch.isEmpty())
         o.insert(u"branch"_s, branch);
+    if (!thread.isEmpty())
+        o.insert(u"thread"_s, thread);
     return o;
 }
 
@@ -206,6 +219,9 @@ std::optional<CodeSession> CodeSession::fromJson(const QJsonValue &value)
     s.project = o.value(u"project"_s).toString();
     s.worktree = o.value(u"worktree"_s).toString();
     s.branch = o.value(u"branch"_s).toString();
+    s.thread = o.value(u"thread"_s).toString();
+    if (!s.threadFits())
+        return std::nullopt;
     if (!isProjectId(s.project) || (!s.worktree.isEmpty() && !absolutePath(s.worktree)) || s.branch.size() > 250
         || s.branch.contains(u'\n') || s.branch.contains(u'\r') || s.branch.contains(QChar(u'\0')))
         return std::nullopt;

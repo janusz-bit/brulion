@@ -74,6 +74,7 @@
 
 #include "acp/acp.h"
 #include "acp/apptunnel.h"
+#include "acp/codehost.h"
 #include "acp/remote.h"
 #include "types.h"
 
@@ -483,8 +484,21 @@ private:
         QString host{};
         QString worktree{};
         QString pullRequest{};
+        /// A thread without a project (CodeProjects::ScratchId): any agent answers it — this
+        /// device's in the page's own folder, another computer's in a folder of its own there
+        /// (acp::CodeSession::thread, the page's name).
+        bool scratch = false;
+        QString thread{};
     };
     CodePlace codePlace(const QString &path) const;
+    /// A thread without a project answered by `agent` of another computer: worked there (else as it is).
+    static void placeScratchOn(CodePlace &code, const AgentConfig *agent);
+    /// Why a project's thread of this device gets no agent, said as this device is.
+    QString noLocalAgentMessage() const;
+    /// Why the computer of `code` (its stream's `hostFeatures`) cannot run the thread ("" it can).
+    static QString hostRefusal(const CodePlace &code, const QStringList &hostFeatures);
+    /// What the session of a thread on another computer names there.
+    acp::CodeSession codeSessionOf(const CodePlace &code) const;
     /// The agent that answers a thread at `code` when `id` is asked for (threadPartnerFor()).
     const AgentConfig *threadAgent(const CodePlace &code, const QString &id) const;
     /// `file` (absolute, or relative to `folder`) as a clean absolute path ("" none).

@@ -35,7 +35,7 @@ W wątku działa wszystko z [[AI|czatu z AI]]: pisanie, gdy agent odpowiada, mod
 
 **Kopiowanie z wątku**: przeciągnij myszą po odpowiedzi, żeby zaznaczyć jej tekst, i naciśnij **Ctrl+C**; na telefonie długie przytrzymanie wiadomości ma **Zaznacz tekst** (zobacz [[AI]]).
 
-**Bez projektu** na końcu listy projektów zaczyna wątek, który projektu nie potrzebuje: pracuje we własnym folderze w `~/.brulion/scratch`. **Zamień w projekt** z jego menu robi z tego folderu projekt.
+**Bez projektu** na końcu listy projektów zaczyna wątek, który projektu nie potrzebuje: pracuje we własnym folderze w `~/.brulion/scratch`. **Zamień w projekt** z jego menu robi z tego folderu projekt. Na telefonie — albo z agentem innego komputera — odpowiada agent tamtego komputera, w takim folderze na tamtej maszynie (Brulion musi tam być nowszy niż 0.33.0).
 
 **Upuść pliki** z menedżera plików na wątek w panelu bocznym: otworzy się z nimi w wiadomości — obrazy do wysłania, inne pliki wymienione (`@src/a.cpp` dla pliku projektu).
 

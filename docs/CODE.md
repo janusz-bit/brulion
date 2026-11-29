@@ -347,6 +347,16 @@ worktree to take away). **Turn into project** (its menu; `CodeThreads::turnIntoP
 folder as a project and makes the page name it (`project:` the new id, no `worktree:`); "Initialize
 git" in its Changes panel then makes it a repository.
 
+**On another computer.** A device whose own agents do not run (a phone), or a thread whose agent is
+another computer's, has that computer's agent answer it (`threadAgent()`: any agent for a thread
+without a project, this device's first where they run): its session goes with `brulion/code`
+`{project: "scratch", thread: "<the page's date and name as a slug>"}` (acp::CodeSession,
+`ScratchProject`), and `acp serve` makes and uses `~/.brulion/scratch/<thread>` there
+(`acp::defaultScratchRoot()`), with or without `--projects`. A host says it can (`scratch` among its
+`features`, a stream's answer when asked); an older one — v0.33.0 and before — does not, and the
+thread says so: update Brulion there, or start the thread in one of its projects. **Turn into project**
+needs the folder on this device: for one on another computer it says to add it as a project there.
+
 ## Mentions with #
 
 In a thread's composer "#" (at the start or after a space or "(", `codefiles::hashAt()`) offers, as

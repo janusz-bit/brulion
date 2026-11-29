@@ -126,6 +126,18 @@ private Q_SLOTS:
         QVERIFY(!CodeSession::fromJson(QJsonObject{{u"project"_s, u"zolw"_s}, {u"branch"_s, u"a\nb"_s}}));
         QVERIFY(!CodeSession::fromJson(
                 QJsonObject{{u"project"_s, u"zolw"_s}, {u"worktree"_s, QString(u"/"_s + QString(MaxRemotePathChars, u'a'))}}));
+        // A thread without a project: ScratchProject and the thread's folder name there (a project id's
+        // characters); without one, or one that is no such name: none.
+        CodeSession scratch{ScratchProject.toString(), {}, {}};
+        scratch.thread = u"2026-11-29-hejo"_s;
+        QCOMPARE(CodeSession::fromJson(scratch.toJson()).value_or(CodeSession{}), scratch);
+        QVERIFY(scratch.isScratch());
+        QVERIFY(!CodeSession{}.isScratch());
+        QVERIFY(!CodeSession::fromJson(QJsonObject{{u"project"_s, ScratchProject.toString()}}));
+        QVERIFY(!CodeSession::fromJson(
+                QJsonObject{{u"project"_s, ScratchProject.toString()}, {u"thread"_s, u"../x"_s}}));
+        QVERIFY(!CodeSession::fromJson(
+                QJsonObject{{u"project"_s, u"zolw"_s}, {u"thread"_s, u"a"_s}})); // (a project's: no thread)
     }
 
     void takenOut()

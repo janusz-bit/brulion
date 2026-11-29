@@ -1305,7 +1305,8 @@ private Q_SLOTS:
         startHost(*m_ctx, o);
         QCOMPARE(m_host->tunnelSocket(), o.tunnelKey);
         const QString token = pair(u"Pixel 9 Pro Jana"_s);
-        QCOMPARE(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray(), QJsonArray{u"app"_s});
+        QCOMPARE(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray(),
+                 (QJsonArray{u"app"_s, u"scratch"_s}));
 
         AppDevice device;
         device.answer = [](const acp::AppCall &c) -> std::optional<acp::AppAnswer> {
@@ -1533,7 +1534,7 @@ private Q_SLOTS:
         startHost(*m_ctx, o);
         QVERIFY(m_host->tunnelSocket().isEmpty());
         const QString token = pair();
-        QVERIFY(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray().isEmpty());
+        QVERIFY(!http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray().contains(u"app"_s));
         AppDevice device;
         t = talk(token, u"fake"_s, &device);
         QTRY_VERIFY_WITH_TIMEOUT(!t->root.isEmpty(), kTimeoutMs);
@@ -2035,6 +2036,10 @@ private Q_SLOTS:
         QVERIFY(!http("GET", u"info"_s, {}, bearer(other)).json.value(u"features"_s).toArray().contains(u"code"_s));
         r = http("POST", u"streams"_s, R"({"agent":"fake","features":["code"]})"_ba, bearer(other));
         QVERIFY(r.json.value(u"features"_s).toArray().isEmpty());
+        // …but threads without a project, each in its own folder there (older hosts lack the feature).
+        QVERIFY(http("GET", u"info"_s, {}, bearer(other)).json.value(u"features"_s).toArray().contains(u"scratch"_s));
+        r = http("POST", u"streams"_s, R"({"agent":"fake","features":["code","scratch"]})"_ba, bearer(other));
+        QCOMPARE(r.json.value(u"features"_s).toArray(), QJsonArray{u"scratch"_s});
         QCOMPARE(http("POST", u"projects/zolw/worktrees"_s, R"({"title":"x"})"_ba, bearer(other)).status, 404);
     }
 

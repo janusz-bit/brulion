@@ -4328,6 +4328,31 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(threaded)->running(), 30000);
         QVERIFY2(chats->turn(threaded)->failure().contains(u"no worktree"_s), qPrintable(chats->turn(threaded)->failure()));
 
+        // A thread without a project on a device with no agents of its own (a phone): that computer's
+        // agent answers it, in a folder of its own there (~/.brulion/scratch/<its name>); the messages
+        // written before an answer go with the next turn.
+        const QString hejo = chats->startThread(shell::CodeProjects::ScratchId.toString(), u"Hejo"_s);
+        QVERIFY2(!hejo.isEmpty(), qPrintable(chats->turn(QString())->failure()));
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
+        QCOMPARE(chats->turn(hejo)->failure(), QString());
+        QCOMPARE(chats->send(hejo, u"katalog"_s), hejo);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
+        QCOMPARE(chats->turn(hejo)->failure(), QString());
+        const QString scratchThere = QDir::cleanPath(m_tmp.filePath(u"komputer-kodu-dom/HOME/.brulion/scratch"_s));
+        QVERIFY2(ws->read(hejo).contains(u"- 🤖 Katalog: "_s + scratchThere + u'/'), qPrintable(ws->read(hejo)));
+        // A message no agent answered (none paired then) goes with the next one, not lost.
+        chats->setAgents({});
+        QCOMPARE(chats->send(hejo, u"Co tam"_s), hejo);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
+        QVERIFY(!chats->turn(hejo)->failure().isEmpty());
+        chats->setAgents({agent});
+        QCOMPARE(chats->send(hejo, u"I jeszcze to"_s), hejo);
+        QTRY_VERIFY_WITH_TIMEOUT(!chats->turn(hejo)->running(), 30000);
+        QCOMPARE(chats->turn(hejo)->failure(), QString());
+        const QString prompted =
+                promptOf(logged(u"session/prompt"_s).last()).last().toObject().value(u"text"_s).toString();
+        QVERIFY2(prompted.contains(u"Co tam"_s) && prompted.contains(u"I jeszcze to"_s), qPrintable(prompted));
+
         // A thread that computer's own app started there names its id and the computer: here it is
         // that computer's project — also when this device has a project of that id itself, which
         // the computer's is then besideOurs beside, with its name (docs/CODE.md "Projects of two

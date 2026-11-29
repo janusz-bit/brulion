@@ -1160,7 +1160,7 @@ The API (`<public URL>/acp/v1/`, JSON; `src/core/acp/remote.h` is the app's side
 | Request | Body / query | Answer |
 |---|---|---|
 | `POST pair` | `{code, device}` (no token; without `code`: by the device's tailnet identity) | `{token, device: {id, name}}`; 403 `no_code`, `bad_code`, `code_needed`, `too_many_devices`; 429 `too_many_tries` |
-| `GET info` | | `{protocol: 1, version, host, root, tools, features, agents [{id, name, command}], sync {enabled, running, last, ok, error, uploaded, downloaded}}` — `features: ["app"]` when the app's live tools are tunnelled, `"code"` when it runs Code mode's threads (`--projects`; an older server names none) |
+| `GET info` | | `{protocol: 1, version, host, root, tools, features, agents [{id, name, command}], sync {enabled, running, last, ok, error, uploaded, downloaded}}` — `features: ["app"]` when the app's live tools are tunnelled, `"code"` when it runs Code mode's threads (`--projects`; an older server names none), `"scratch"` when it runs threads without a project (always; v0.33.0 and before name none) |
 | `POST streams` | `{agent, features}` | 201 `{stream, root, features}`; 404 `unknown_agent`, 429 `too_many_streams` — `features` what the device does besides the protocol (`["app"]`: it answers the app's calls of the agent's tools) and, in the answer, what of it this stream gets |
 | `POST streams/<id>/send` | `{from, messages [...]}` | `{received}` — `from` is the number of the first message among all this stream was sent, so a batch sent again after a lost answer is not delivered twice; 409 `gap` |
 | `GET streams/<id>/receive` | `?after=N&wait=S` (S ≤ 30) | `{messages [{seq, message}], closed, why}` — the messages after `N` (those up to `N` are dropped here), at once or within S seconds; at most 4 MiB at a time |
@@ -1236,6 +1236,11 @@ phone continues while the agent works here, in the project, as on the desktop.
   request's title of 256 and description of 65 536). The terminal stays this computer's.
 * A stream that asks for the feature (`POST streams {features: ["code"]}`) is told the server has
   it (`features` of the answer).
+* **Threads without a project** (`features: ["scratch"]`, with or without `--projects`): a session
+  whose `brulion/code` is `{project: "scratch", thread: "<a name>"}` works in a folder of its own,
+  `~/.brulion/scratch/<name>` here, made when first asked for (the name a project id's characters).
+  A server before it (v0.33.0) names no `scratch` and refuses such a session as a project it does not
+  have; the app then asks to update it.
 
 ### The app's live tools
 

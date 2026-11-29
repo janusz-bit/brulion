@@ -33,7 +33,7 @@ Everything of the [[AI|AI chat]] works in a thread: writing on while it answers,
 
 **Keys** in Code mode: **Ctrl+Shift+O** a new thread, **Ctrl+Shift+N** a new local thread, **Ctrl+1–9** the threads of the sidebar, **Ctrl+Shift+[** / **]** the previous and next one, **Ctrl+O** open in your editor, **Ctrl+D** the changes. Change them in Settings → Keyboard shortcuts.
 
-**No project** at the end of the projects starts a thread that needs none: it works in a folder of its own under `~/.brulion/scratch`. Its menu's **Turn into project** makes that folder a project.
+**No project** at the end of the projects starts a thread that needs none: it works in a folder of its own under `~/.brulion/scratch`. Its menu's **Turn into project** makes that folder a project. On a phone — or with an agent of another computer — the computer's agent answers it, in such a folder on that computer (Brulion there must be newer than 0.33.0).
 
 **Copy from a thread**: drag the mouse over an answer to select its text and press **Ctrl+C**; on the phone a long press on a message has **Select text** (see [[AI]]).
 
