@@ -3,7 +3,8 @@
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
-// the model-less `"searchfield"` and `"settings"` (a group of setting rows, its height told);
+// the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
+// (Code mode's diff rows);
 // their look from `viewLook` and
 // the item's colours, their rows' requests as `viewAction` (x, y in this item: the Atrament window's
 // coordinates are the item's).
@@ -16,6 +17,7 @@
 #include "codelinesview.h"
 #include "dateshelper.h"
 #include "daypanelview.h"
+#include "diffview.h"
 #include "monthview.h"
 #include "searchfield.h"
 #include "searchmodel.h"
@@ -132,6 +134,7 @@ void configure(views::SearchResultsView &v, QQmlEngine *engine)
 void configure(views::MonthView &, QQmlEngine *) { }
 void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::SettingsView &, QQmlEngine *) { }
+void configure(views::DiffView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
@@ -185,6 +188,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
+                       {u"diff", &makeAlone<views::DiffView>},
                        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},

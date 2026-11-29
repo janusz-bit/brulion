@@ -1,0 +1,421 @@
+// Code mode's diff drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", step 10;
+// views/atrament/diffview.h): CodeGit.diffRows' rows from the look's map — parsed where they enter
+// and only when the list is another one —, each kind's look in both layouts, changed words and found
+// text marked, wrapped lines' heights, what a click, a hunk's buttons, "N unchanged lines" and the
+// keys ask, the current match shown, what screen readers are told.
+#include "diffview.h"
+#include "pageicons.h"
+#include "text/fonts.h"
+#include "ui/testplatform.h"
+
+#include <QTest>
+
+#include <memory>
+
+using namespace brulion;
+using namespace brulion::views::atr;
+using namespace Qt::StringLiterals;
+namespace at = brulion::atrament;
+
+namespace {
+
+std::shared_ptr<at::FontCollection> loadFonts()
+{
+    static std::shared_ptr<at::FontCollection> fonts = [] {
+        auto f = std::make_shared<at::FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
+
+QVariantList segs(std::initializer_list<std::pair<QString, bool>> pieces)
+{
+    QVariantList out;
+    for (const auto &[text, changed] : pieces)
+        out.append(QVariantMap{{u"text"_s, text}, {u"changed"_s, changed}});
+    return out;
+}
+
+// A row as gitdiffrows.h gives it: every key.
+QVariantMap row(const QString &kind, int oldNo, int newNo, const QString &line, const QVariantMap &more = {})
+{
+    QVariantMap m{{u"kind"_s, kind},
+                  {u"hunk"_s, 0},
+                  {u"oldNo"_s, oldNo},
+                  {u"newNo"_s, newNo},
+                  {u"line"_s, line},
+                  {u"leftLine"_s, QString()},
+                  {u"rightLine"_s, QString()},
+                  {u"segs"_s, QVariantList()},
+                  {u"leftSegs"_s, QVariantList()},
+                  {u"rightSegs"_s, QVariantList()},
+                  {u"hiddenLines"_s, 0},
+                  {u"oldFirst"_s, 0},
+                  {u"oldLast"_s, 0},
+                  {u"newFirst"_s, 0},
+                  {u"newLast"_s, 0}};
+    for (auto it = more.cbegin(); it != more.cend(); ++it)
+        m[it.key()] = it.value();
+    return m;
+}
+
+// A unified diff of a shopping list: a hunk, a line kept, one changed (removed, added), one added, then
+// eight unchanged lines folded.
+QVariantList unifiedSample()
+{
+    return {row(u"hunk"_s, 0, 0, u"@@ -1,2 +1,3 @@"_s,
+                {{u"oldFirst"_s, 1}, {u"oldLast"_s, 2}, {u"newFirst"_s, 1}, {u"newLast"_s, 3}}),
+            row(u"equal"_s, 1, 1, u"- [ ] chleb"_s),
+            row(u"delete"_s, 2, 0, u"- [ ] mleko 2%"_s,
+                {{u"segs"_s, segs({{u"- [ ] mleko "_s, false}, {u"2%"_s, true}})}}),
+            row(u"insert"_s, 0, 2, u"- [ ] mleko 3,2%"_s,
+                {{u"segs"_s, segs({{u"- [ ] mleko "_s, false}, {u"3,2%"_s, true}})}}),
+            row(u"insert"_s, 0, 3, u"- [ ] żółty ser"_s),
+            row(u"skip"_s, 0, 0, QString(), {{u"hunk"_s, -1}, {u"hiddenLines"_s, 8}})};
+}
+
+QVariantList splitSample()
+{
+    return {row(u"hunk"_s, 0, 0, u"@@ -1,2 +1,3 @@"_s),
+            row(u"equal"_s, 1, 1, QString(), {{u"leftLine"_s, u"- [ ] chleb"_s}, {u"rightLine"_s, u"- [ ] chleb"_s}}),
+            row(u"change"_s, 2, 2, QString(),
+                {{u"leftLine"_s, u"- [ ] mleko 2%"_s},
+                 {u"rightLine"_s, u"- [ ] mleko 3,2%"_s},
+                 {u"leftSegs"_s, segs({{u"- [ ] mleko "_s, false}, {u"2%"_s, true}})},
+                 {u"rightSegs"_s, segs({{u"- [ ] mleko "_s, false}, {u"3,2%"_s, true}})}}),
+            row(u"insert"_s, 0, 3, QString(), {{u"rightLine"_s, u"- [ ] żółty ser"_s}})};
+}
+
+// Colours a test tells apart.
+QVariantMap look(const QVariantList &rows, const QVariantMap &more = {})
+{
+    QVariantMap m{{u"rows"_s, rows},
+                  {u"delBg"_s, QColor(0xff, 0xd0, 0xd0)},
+                  {u"addBg"_s, QColor(0xd0, 0xff, 0xd0)},
+                  {u"sunken"_s, QColor(0xe0, 0xe0, 0xe0)},
+                  {u"mark"_s, QColor(0xff, 0xff, 0x00)},
+                  {u"selection"_s, QColor(0x00, 0x00, 0xff, 0x40)},
+                  {u"delStrong"_s, QColor(0xff, 0x80, 0x80)},
+                  {u"addStrong"_s, QColor(0x80, 0xff, 0x80)}};
+    for (auto it = more.cbegin(); it != more.cend(); ++it)
+        m[it.key()] = it.value();
+    return m;
+}
+
+struct Harness {
+    std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
+    at::App app{platform, loadFonts()};
+    at::TestWindow &tw;
+    at::Entity<DiffView> view;
+    QStringList actions; // "action key=value …"
+
+    explicit Harness(const QVariantMap &map, at::Size size = {640, 400}) : tw(platform->newWindow(size, 1))
+    {
+        view = app.newEntity<DiffView>(nullptr);
+        view.update(app, [this](DiffView &v, at::Context<DiffView> &) {
+            v.onAction = [this](const QString &action, const QVariantMap &args) {
+                QStringList parts{action};
+                for (auto it = args.cbegin(); it != args.cend(); ++it)
+                    parts.append(it.key() + u'=' + it.value().toString());
+                actions.append(parts.join(u' '));
+            };
+        });
+        setLook(map);
+        app.openWindow(tw, view);
+        window().setAccessibilityEnabled(true);
+        tw.settle();
+    }
+    at::Window &window() { return *app.windows().front(); }
+    void setLook(const QVariantMap &map)
+    {
+        view.update(app, [&map](DiffView &v, at::Context<DiffView> &cx) { v.setLook(DiffLook::fromMap(map), cx); });
+        if (!app.windows().empty())
+            tw.settle();
+    }
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos)
+                return n;
+        return nullptr;
+    }
+    QString dump() { return str(window().accessibilityTree().dump()); }
+    at::Rect part(int row, DiffView::Part part) { return view.read(app).partBounds(row, part).value_or(at::Rect{}); }
+    // The quads of `c` within `r`.
+    int quadsIn(at::Color c, at::Rect r)
+    {
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p);
+                q && q->background.color == c && r.contains(q->bounds.center()))
+                ++n;
+        return n;
+    }
+};
+
+at::Color rgb(int r, int g, int b, int a = 255)
+{
+    return at::Color{r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f};
+}
+
+} // namespace
+
+class TestAtramentDiff : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void rowsParsed();
+    void rowsParsedOnlyWhenAnotherList();
+    void lineSpans_data();
+    void lineSpans();
+    void unifiedRows();
+    void splitRows();
+    void hunkButtonsAsk();
+    void skipRowExpands();
+    void clickSelects();
+    void selectedRowsTinted();
+    void currentMatchMarkedAndShown();
+    void wrappedLinesAreTaller();
+    void keysAsk();
+    void revealRowScrollsTheLeast();
+};
+
+void TestAtramentDiff::rowsParsed()
+{
+    const DiffLook l = DiffLook::fromMap(look(unifiedSample()));
+    QCOMPARE(l.rows.size(), 6);
+    Harness h(look(unifiedSample()));
+    const std::vector<DiffRow> &rows = h.view.read(h.app).rows();
+    QCOMPARE(int(rows.size()), 6);
+    QVERIFY(rows[0].kind == DiffKind::Hunk);
+    QCOMPARE(rows[0].line, u"@@ -1,2 +1,3 @@"_s);
+    QCOMPARE(rows[0].newLast, 3);
+    QVERIFY(rows[2].kind == DiffKind::Delete);
+    QCOMPARE(rows[2].oldNo, 2);
+    QCOMPARE(rows[2].newNo, 0);
+    QCOMPARE(int(rows[2].segs.size()), 2);
+    QCOMPARE(rows[2].segs[1].text, u"2%"_s);
+    QVERIFY(rows[2].segs[1].changed && !rows[2].segs[0].changed);
+    QVERIFY(rows[5].kind == DiffKind::Skip);
+    QCOMPARE(rows[5].hiddenLines, 8);
+    // A kind not among gitdiffrows.h's: an equal line.
+    QVERIFY(DiffRow::fromMap(row(u"conflict"_s, 1, 1, u"x"_s)).kind == DiffKind::Equal);
+}
+
+// A new selection, match or query keeps the rows parsed; another list parses them again.
+void TestAtramentDiff::rowsParsedOnlyWhenAnotherList()
+{
+    const QVariantList rows = unifiedSample();
+    Harness h(look(rows));
+    QCOMPARE(h.view.read(h.app).parses(), 1);
+    h.setLook(look(rows, {{u"selFirst"_s, 1}, {u"selLast"_s, 2}, {u"query"_s, u"mleko"_s}}));
+    QCOMPARE(h.view.read(h.app).parses(), 1);
+    QVariantList other = rows;
+    other.removeLast();
+    h.setLook(look(other));
+    QCOMPARE(h.view.read(h.app).parses(), 2);
+    QCOMPARE(int(h.view.read(h.app).rows().size()), 5);
+}
+
+void TestAtramentDiff::lineSpans_data()
+{
+    QTest::addColumn<QString>("line");
+    QTest::addColumn<QVariantList>("segs");
+    QTest::addColumn<QString>("query");
+    QTest::addColumn<QString>("expected"); // "from-to:s|m …" (s strong, m mark)
+    QTest::newRow("nothing marked") << u"- [ ] chleb"_s << QVariantList() << QString() << QString();
+    QTest::newRow("changed words") << u"- [ ] mleko 2%"_s << segs({{u"- [ ] mleko "_s, false}, {u"2%"_s, true}})
+                                   << QString() << u"12-14:s"_s;
+    QTest::newRow("found, ignoring case") << u"Żółw i żółw"_s << QVariantList() << u"ŻÓŁW"_s << u"0-4:m 7-11:m"_s;
+    QTest::newRow("both") << u"mleko 2%"_s << segs({{u"mleko "_s, false}, {u"2%"_s, true}}) << u"mleko"_s
+                          << u"6-8:s 0-5:m"_s;
+    QTest::newRow("query not there") << u"chleb"_s << QVariantList() << u"ser"_s << QString();
+}
+
+void TestAtramentDiff::lineSpans()
+{
+    QFETCH(QString, line);
+    QFETCH(QVariantList, segs);
+    QFETCH(QString, query);
+    QFETCH(QString, expected);
+    const at::Color strong = rgb(255, 0, 0), mark = rgb(255, 255, 0);
+    std::vector<DiffSeg> pieces;
+    for (const QVariant &s : segs)
+        pieces.push_back({s.toMap().value(u"text"_s).toString(), s.toMap().value(u"changed"_s).toBool()});
+    QStringList got;
+    for (const at::TextSpan &span : diffLineSpans(line, pieces, query, strong, mark)) {
+        QVERIFY(span.style.background && *span.style.background);
+        const at::Color c = (*span.style.background)->color;
+        got.append(u"%1-%2:%3"_s.arg(span.range.start).arg(span.range.end).arg(c == strong ? u"s"_s : u"m"_s));
+    }
+    QCOMPARE(got.join(u' '), expected);
+}
+
+// One below the other: the removed line on the delete tint, the added ones on the add tint, the kept
+// one on none; for screen readers "Removed: …", "Added: …", the line.
+void TestAtramentDiff::unifiedRows()
+{
+    Harness h(look(unifiedSample()));
+    QVERIFY(h.quadsIn(rgb(0xff, 0xd0, 0xd0), h.part(2, DiffView::Part::Row)) > 0);
+    QVERIFY(h.quadsIn(rgb(0xd0, 0xff, 0xd0), h.part(3, DiffView::Part::Row)) > 0);
+    QCOMPARE(h.quadsIn(rgb(0xff, 0xd0, 0xd0), h.part(1, DiffView::Part::Row)), 0);
+    QCOMPARE(h.quadsIn(rgb(0xd0, 0xff, 0xd0), h.part(1, DiffView::Part::Row)), 0);
+    QVERIFY2(h.node(at::Role::ListItem, u"Removed: - [ ] mleko 2%"), qPrintable(h.dump()));
+    QVERIFY(h.node(at::Role::ListItem, u"Added: - [ ] żółty ser"));
+    QVERIFY(h.node(at::Role::ListItem, u"- [ ] chleb"));
+    // The line's text after both gutters and the sign.
+    QVERIFY(h.part(2, DiffView::Part::Text).left() >= 2 * h.view.read(h.app).gutterWidth() + 16 - 0.5f);
+    // The hunk's header and the fold on the sunken band.
+    QVERIFY(h.quadsIn(rgb(0xe0, 0xe0, 0xe0), h.part(0, DiffView::Part::Row)) > 0);
+    QVERIFY(h.quadsIn(rgb(0xe0, 0xe0, 0xe0), h.part(5, DiffView::Part::Row)) > 0);
+}
+
+// Side by side: a changed line's left half on the delete tint and its right half on the add tint, an
+// added line's left half sunken; "Before: … After: …".
+void TestAtramentDiff::splitRows()
+{
+    Harness h(look(splitSample(), {{u"split"_s, true}}));
+    const at::Rect change = h.part(2, DiffView::Part::Row);
+    const float half = change.left() + change.width() / 2;
+    const at::Rect left = at::Rect::fromLTRB(change.left(), change.top(), half, change.bottom());
+    const at::Rect right = at::Rect::fromLTRB(half, change.top(), change.right(), change.bottom());
+    QVERIFY(h.quadsIn(rgb(0xff, 0xd0, 0xd0), left) > 0);
+    QVERIFY(h.quadsIn(rgb(0xd0, 0xff, 0xd0), right) > 0);
+    QCOMPARE(h.quadsIn(rgb(0xd0, 0xff, 0xd0), left), 0);
+    const at::Rect insert = h.part(3, DiffView::Part::Row);
+    QVERIFY(h.quadsIn(rgb(0xe0, 0xe0, 0xe0), at::Rect::fromLTRB(insert.left(), insert.top(), half, insert.bottom()))
+            > 0);
+    QVERIFY2(h.node(at::Role::ListItem, u"Before: - [ ] mleko 2%. After: - [ ] mleko 3,2%"), qPrintable(h.dump()));
+    QVERIFY(h.node(at::Role::ListItem, u"- [ ] chleb"));
+}
+
+// A hunk's buttons, those the file allows: Stage, Discard and Revert the new side's lines, Unstage the
+// old side's.
+void TestAtramentDiff::hunkButtonsAsk()
+{
+    Harness h(look(unifiedSample(), {{u"canStage"_s, true}, {u"canDiscard"_s, true}}));
+    QVERIFY(!h.node(at::Role::Button, u"Unstage"));
+    QVERIFY(!h.node(at::Role::Button, u"Revert"));
+    const at::AccessibilityNode *stage = h.node(at::Role::Button, u"Stage");
+    QVERIFY2(stage, qPrintable(h.dump()));
+    h.tw.simulateClick(stage->bounds.center());
+    QCOMPARE(h.actions.last(), u"hunk action=stage first=1 last=3"_s);
+    h.tw.simulateClick(h.part(0, DiffView::Part::Discard).center());
+    QCOMPARE(h.actions.last(), u"hunk action=discard first=1 last=3"_s);
+    h.setLook(look(unifiedSample(), {{u"canUnstage"_s, true}, {u"canRevert"_s, true}}));
+    QVERIFY(!h.view.read(h.app).partBounds(0, DiffView::Part::Stage));
+    h.tw.simulateClick(h.part(0, DiffView::Part::Unstage).center());
+    QCOMPARE(h.actions.last(), u"hunk action=unstage first=1 last=2"_s);
+    h.tw.simulateClick(h.part(0, DiffView::Part::Revert).center());
+    QCOMPARE(h.actions.last(), u"hunk action=revert first=1 last=3"_s);
+    QCOMPARE(h.actions.size(), 4); // (a button's click is not the row's too)
+}
+
+void TestAtramentDiff::skipRowExpands()
+{
+    Harness h(look(unifiedSample()));
+    // (Its words in the plural the translation gives: none in a test, "line(s)".)
+    const at::AccessibilityNode *skip = h.node(at::Role::Button, u"8 unchanged line");
+    QVERIFY2(skip, qPrintable(h.dump()));
+    h.tw.simulateClick(skip->bounds.center());
+    QCOMPARE(h.actions, (QStringList{u"expand"_s}));
+}
+
+// A click on a line selects it, Shift+click extends; a hunk's header and the fold select nothing.
+void TestAtramentDiff::clickSelects()
+{
+    Harness h(look(unifiedSample()));
+    h.tw.simulateClick(h.part(2, DiffView::Part::Text).center());
+    QCOMPARE(h.actions.last(), u"select extend=false row=2"_s);
+    at::Modifiers shift;
+    shift.shift = true;
+    h.tw.simulateClick(h.part(4, DiffView::Part::Text).center(), at::MouseButton::Left, shift);
+    QCOMPARE(h.actions.last(), u"select extend=true row=4"_s);
+    const int asked = int(h.actions.size());
+    const at::Rect hunk = h.part(0, DiffView::Part::Row);
+    h.tw.simulateClick({hunk.left() + 20, hunk.center().y});
+    QCOMPARE(int(h.actions.size()), asked);
+}
+
+void TestAtramentDiff::selectedRowsTinted()
+{
+    Harness h(look(unifiedSample(), {{u"selFirst"_s, 2}, {u"selLast"_s, 3}}));
+    const at::Color selection = rgb(0, 0, 0xff, 0x40);
+    QVERIFY(h.quadsIn(selection, h.part(2, DiffView::Part::Row)) > 0);
+    QVERIFY(h.quadsIn(selection, h.part(3, DiffView::Part::Row)) > 0);
+    QCOMPARE(h.quadsIn(selection, h.part(1, DiffView::Part::Row)), 0);
+    QCOMPARE(h.quadsIn(selection, h.part(4, DiffView::Part::Row)), 0);
+}
+
+// The current match's row on the mark colour; showRow puts a far one in the middle of the view.
+void TestAtramentDiff::currentMatchMarkedAndShown()
+{
+    QVariantList rows;
+    for (int i = 1; i <= 200; ++i)
+        rows.append(row(u"equal"_s, i, i, u"wiersz %1"_s.arg(i)));
+    Harness h(look(rows, {{u"currentMatch"_s, 150}, {u"query"_s, u"wiersz 150"_s}}));
+    QVERIFY(!h.view.read(h.app).partBounds(150, DiffView::Part::Row));
+    h.view.update(h.app, [](DiffView &v, at::Context<DiffView> &cx) { v.showRow(150, cx); });
+    h.tw.settle();
+    const at::Rect shown = h.part(150, DiffView::Part::Row);
+    QVERIFY(shown.height() > 0);
+    QVERIFY2(std::abs(shown.center().y - 200) < shown.height(), qPrintable(QString::number(shown.center().y)));
+    QVERIFY(h.quadsIn(rgb(0xff, 0xff, 0x00), shown) > 0);
+    QCOMPARE(h.view.read(h.app).currentRow(), 150);
+}
+
+// Wrapped (the default), a long line is as tall as its lines; not wrapped, one line.
+void TestAtramentDiff::wrappedLinesAreTaller()
+{
+    const QString longLine = u"- [ ] "_s + u"zażółć gęślą jaźń "_s.repeated(12);
+    const QVariantList rows{row(u"equal"_s, 1, 1, u"krótki"_s), row(u"insert"_s, 0, 2, longLine)};
+    Harness h(look(rows));
+    const float shortRow = h.part(0, DiffView::Part::Row).height();
+    QVERIFY2(h.part(1, DiffView::Part::Row).height() > 2 * shortRow - 4,
+             qPrintable(u"%1 %2"_s.arg(shortRow).arg(h.part(1, DiffView::Part::Row).height())));
+    h.setLook(look(rows, {{u"wrap"_s, false}}));
+    QVERIFY(std::abs(h.part(1, DiffView::Part::Row).height() - shortRow) < 1);
+}
+
+void TestAtramentDiff::keysAsk()
+{
+    Harness h(look(unifiedSample()));
+    h.tw.simulateClick(h.part(1, DiffView::Part::Text).center()); // (the view has the keys)
+    h.tw.simulateKeystrokes(u"escape");
+    QCOMPARE(h.actions.last(), u"escape"_s);
+    h.tw.simulateKeystrokes(u"ctrl-f");
+    QCOMPARE(h.actions.last(), u"find"_s);
+}
+
+// revealRow: the least scroll that shows a row (it ends at the view's bottom); a row out of range,
+// nothing.
+void TestAtramentDiff::revealRowScrollsTheLeast()
+{
+    QVariantList rows;
+    for (int i = 1; i <= 200; ++i)
+        rows.append(row(u"equal"_s, i, i, u"wiersz %1"_s.arg(i)));
+    Harness h(look(rows));
+    auto reveal = [&h](int r) {
+        h.view.update(h.app, [r](DiffView &v, at::Context<DiffView> &cx) { v.revealRow(r, cx); });
+        h.tw.settle();
+    };
+    reveal(500);
+    reveal(-1);
+    QVERIFY(h.part(0, DiffView::Part::Row).height() > 0);
+    reveal(60);
+    const at::Rect shown = h.part(60, DiffView::Part::Row);
+    QVERIFY(shown.height() > 0);
+    QVERIFY2(std::abs(shown.bottom() - 400) < 1, qPrintable(QString::number(shown.bottom())));
+}
+
+QTEST_GUILESS_MAIN(TestAtramentDiff)
+#include "tst_atrament_diff.moc"

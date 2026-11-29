@@ -41,6 +41,7 @@ ApplicationWindow {
         { key: "reminder", title: "Przypomnienie", glyph: "alarm-clock" },
         { key: "diff", title: "Porównanie wersji", glyph: "file-diff" },
         { key: "codefile", title: "Plik projektu", glyph: "code" },
+        { key: "gitdiff", title: "Zmiany w pliku", glyph: "file-diff" },
         { key: "merge", title: "Scalanie konfliktów", glyph: "git-merge" },
         { key: "palette", title: "Paleta poleceń", glyph: "command" },
         { key: "switcher", title: "Szybkie przejście", glyph: "file-text" },
@@ -265,6 +266,7 @@ ApplicationWindow {
                     case "reminder": return reminderSection
                     case "diff": return diffSection
                     case "codefile": return codeFileSection
+                    case "gitdiff": return gitDiffSection
                     case "merge": return mergeSection
                     case "palette": return paletteSection
                     case "switcher": return switcherSection
@@ -1614,6 +1616,48 @@ ApplicationWindow {
                 active: DevTools.editorScript === "codefile-atrament-selftest"
                 source: "CodeFileAtramentSelfTest.qml"
                 onLoaded: QmlCall.set(item, "fileView", codeFileView)
+            }
+        }
+    }
+
+    /// Code mode's diff (GitDiffView) of two versions of a list: with `--atrament-views` its rows
+    /// drawn by Atrament, and `--editor-script gitdiff-atrament-selftest` runs their self-test. A hunk
+    /// near the top, the unchanged lines after it folded; a hunk's button tells `diffHunk`.
+    property string diffHunk: ""
+    readonly property string diffOld: window.numbered("wiersz %1", 60, 2, "- [ ] mleko 2%")
+    readonly property string diffNew: window.numbered("wiersz %1", 60, 2, "- [ ] mleko 3,2%\n- [ ] żółty ser")
+    /// `count` lines of `pattern` (its %1 the line's number), line `at` replaced by `replacement`.
+    function numbered(pattern: string, count: int, at: int, replacement: string): string {
+        let text = ""
+        for (let i = 1; i <= count; ++i)
+            text += (i === at ? replacement : pattern.arg(i)) + "\n"
+        return text
+    }
+    Component {
+        id: gitDiffSection
+        GallerySection {
+            title: "Zmiany w pliku"
+            description: "Zmiany pliku w panelu zmian: fragmenty z przyciskami, zwinięte niezmienione wiersze, zaznaczanie wierszy do komentarza."
+
+            GitDiffView {
+                id: gitDiffView
+                objectName: "galleryGitDiffView"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 420
+                git: CodeGit {}
+                path: "zakupy.md"
+                oldText: window.diffOld
+                newText: window.diffNew
+                canStage: true
+                onHunkRequested: (action, first, last) => window.diffHunk = action + " " + first + "-" + last
+            }
+            Loader {
+                active: DevTools.editorScript === "gitdiff-atrament-selftest"
+                source: "GitDiffAtramentSelfTest.qml"
+                onLoaded: {
+                    QmlCall.set(item, "gallery", window)
+                    QmlCall.set(item, "diffView", gitDiffView)
+                }
             }
         }
     }

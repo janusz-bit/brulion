@@ -8,6 +8,8 @@ target_compile_definitions(tst_atrament_search PRIVATE BRULION_SOURCE_DIR="${PRO
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
+brulion_add_test(tst_atrament_diff SOURCES tst_atrament_diff.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_diff PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_settings PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_agenda SOURCES tst_atrament_agenda.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_agenda PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -118,5 +120,18 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     set_tests_properties(tst_views_qml_atrament_codefile PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};BRULION_SELFTEST_DATA_DIR=${PROJECT_SOURCE_DIR}/tests/data;XDG_DATA_HOME=${_codefile_home}/data;XDG_CONFIG_HOME=${_codefile_home}/config;XDG_CACHE_HOME=${_codefile_home}/cache;XDG_STATE_HOME=${_codefile_home}/state${_codefile_profile}"
         FIXTURES_REQUIRED views_codefile_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # Code mode's diff drawn by Atrament (qml/dev/GitDiffAtramentSelfTest.qml, the gallery's "gitdiff"):
+    # a hunk's Stage, lines selected by a click and Shift+click, Esc, the unchanged lines shown, a match.
+    set(_diff_home ${CMAKE_CURRENT_BINARY_DIR}/views-diff-atrament-home)
+    brulion_test_profile(_diff_profile views-diff-atrament)
+    add_test(NAME tst_views_qml_atrament_diff_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_diff_home} ${_diff_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_diff_home PROPERTIES FIXTURES_SETUP views_diff_atrament_home)
+    add_test(NAME tst_views_qml_atrament_diff
+        COMMAND brulion --gallery --section gitdiff --editor-script gitdiff-atrament-selftest --atrament-views
+            --no-single-instance --size 1200x800 --locale pl)
+    set_tests_properties(tst_views_qml_atrament_diff PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_diff_home}/data;XDG_CONFIG_HOME=${_diff_home}/config;XDG_CACHE_HOME=${_diff_home}/cache;XDG_STATE_HOME=${_diff_home}/state${_diff_profile}"
+        FIXTURES_REQUIRED views_diff_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
 endif()

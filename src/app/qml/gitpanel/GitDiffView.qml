@@ -96,14 +96,49 @@ FocusScope {
         view.finding = false
         view.query = ""
         findField.text = ""
-        list.forceActiveFocus()
+        if (view.atramentRows !== null)
+            view.atramentRows.forceActiveFocus()
+        else
+            list.forceActiveFocus()
     }
     function nextMatch(step: int): void {
         const count = view.matches.length
         if (count === 0)
             return
         view.matchIndex = (view.matchIndex + step + count) % count
-        list.positionViewAtIndex(view.currentMatch, ListView.Center)
+        if (view.atramentRows !== null)
+            QmlCall.call1(view.atramentRows, "viewShowRow", view.currentMatch)
+        else
+            list.positionViewAtIndex(view.currentMatch, ListView.Center)
+    }
+    /// The rows drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): GitDiffAtramentRows in the ListView's place
+    /// (docs/ATRAMENT.md "The views in Atrament (M3)", step 10), loaded by file name.
+    readonly property bool rowsAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    property Item atramentRows: null
+    /// What the rows drawn by Atrament ask (views/atrament/diffview.h's actions): what the
+    /// delegates' clicks and the list's keys do.
+    MapHolder { id: diffInfo }
+    function atramentDiffAction(action: string, args: var): void {
+        diffInfo.map = args
+        const row = 0 + AppController.routeInt(diffInfo.map, "row", -1)
+        if (action === "select") {
+            view.atramentRows.forceActiveFocus()
+            view.selectRow(row, AppController.routeFlag(diffInfo.map, "extend"))
+        } else if (action === "hunk") {
+            view.hunkRequested("" + AppController.routeText(diffInfo.map, "action"),
+                               0 + AppController.routeInt(diffInfo.map, "first", 0),
+                               0 + AppController.routeInt(diffInfo.map, "last", 0))
+        } else if (action === "expand") {
+            view.expanded = true
+        } else if (action === "escape") {
+            if (view.finding)
+                view.closeFind()
+            else
+                view.clearSelection()
+        } else if (action === "find") {
+            view.openFind()
+        }
     }
     function selectRow(row: int, extend: bool): void {
         const kind = view.rowKinds[row]
@@ -163,7 +198,8 @@ FocusScope {
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: view.visible && (list.activeFocus || findField.activeFocus || commentField.activeFocus)
+        enabled: view.visible && (list.activeFocus || findField.activeFocus || commentField.activeFocus
+                                  || (view.atramentRows !== null && view.atramentRows.activeFocus))
         onActivated: view.openFind()
     }
 
@@ -253,14 +289,43 @@ FocusScope {
                              : qsTr("Both versions have the same text.")
             }
 
+            // Drawn by Atrament (rowsAtrament): its file loaded by name — it exists only where
+            // Atrament is built —, GitDiffView's state given through Bindings.
+            Loader {
+                id: atramentRowsLoader
+                anchors.fill: parent
+                anchors.margins: 1
+                active: view.rowsAtrament
+                visible: view.rows.length > 0
+                source: view.rowsAtrament ? "GitDiffAtramentRows.qml" : ""
+                onLoaded: {
+                    QmlCall.set(atramentRowsLoader.item, "diffView", view)
+                    view.atramentRows = atramentRowsLoader.item as Item
+                }
+                Component.onDestruction: view.atramentRows = null
+            }
+            Binding { target: atramentRowsLoader.item; property: "diffRows"; value: view.rows }
+            Binding { target: atramentRowsLoader.item; property: "split"; value: view.split }
+            Binding { target: atramentRowsLoader.item; property: "wrap"; value: view.wrap }
+            Binding { target: atramentRowsLoader.item; property: "selFirst"; value: view.hasSelection ? view.selectedFirst : -1 }
+            Binding { target: atramentRowsLoader.item; property: "selLast"; value: view.hasSelection ? view.selectedLast : -1 }
+            Binding { target: atramentRowsLoader.item; property: "currentMatch"; value: view.currentMatch }
+            Binding { target: atramentRowsLoader.item; property: "query"; value: view.finding ? view.query : "" }
+            Binding { target: atramentRowsLoader.item; property: "canStage"; value: view.canStage }
+            Binding { target: atramentRowsLoader.item; property: "canUnstage"; value: view.canUnstage }
+            Binding { target: atramentRowsLoader.item; property: "canDiscard"; value: view.canDiscard }
+            Binding { target: atramentRowsLoader.item; property: "canRevert"; value: view.canRevert }
+            Binding { target: atramentRowsLoader.item; property: "charWidth"; value: view.charWidth }
+            Binding { target: atramentRowsLoader.item; property: "diffLineHeight"; value: Math.ceil(mono.height * 1.15) }
+
             ListView {
                 id: list
                 objectName: "gitDiffRows"
-                visible: view.rows.length > 0
+                visible: view.rows.length > 0 && !view.rowsAtrament
                 anchors.fill: parent
                 anchors.margins: 1
                 clip: true
-                model: view.rows
+                model: view.rowsAtrament ? view.noRows : view.rows
                 contentWidth: view.contentWidth
                 flickableDirection: view.sideways ? Flickable.HorizontalAndVerticalFlick : Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds

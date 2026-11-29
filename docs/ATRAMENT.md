@@ -2099,6 +2099,49 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    sliders and font pickers; text fields as `TextInput`s), disabled controls, Tab out of the group
    into the QML rows around it, the touch UI's sheet of sections.
 
+10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
+    `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a
+    hunk's header with its Stage / Unstage / Discard / Revert, "N unchanged lines", a unified or a
+    split line) drawn by Atrament behind `viewsAtrament`; the find bar, the comment bar and the
+    empty state stay QML around it, as Search's field did first.
+    * **The data**: `CodeGit.diffRows` as the look's `rows`, parsed where they enter into
+      `DiffRow {kind, hunk, oldNo, newNo, line, leftLine, rightLine, segs, leftSegs, rightSegs,
+      hiddenLines, oldFirst, oldLast, newFirst, newLast}` — `kind` an enum (hunk, equal, delete,
+      insert, change, skip; another word: equal), the segments `{text, changed}` — and parsed
+      again only when the list is another one (QList's shared data compared first: a new
+      selection or match does not parse 5 000 rows again). The view's state comes with the look
+      too (one writer, GitDiffView): `split`, `wrap`, the selection's first and last rows, the
+      current match's row, the query, which hunk actions the file allows.
+    * **The rows** as a measured list (`MeasuredList`: a wrapped line is as tall as its lines, a
+      row measured only when shown, the list's heights kept while the rows stay): a hunk row on
+      the sunken band (its header muted and mono, its actions as ghost buttons at its end), a skip
+      row (the fold icon and "%n unchanged line(s)", hover tint), a unified row (two gutters of
+      numbers, − / + in the delete / insert colour, the line on the delete / add tint) and a split
+      row (each half its gutter and line; an inserted line's left half and a deleted one's right
+      sunken; a hairline between). Changed words on the strong tint, the query's occurrences on
+      Theme.mark — from the segments and the query directly, no HTML; the current match's row on
+      Theme.mark; selected rows under the selection tint. Not wrapped and unified: the lines scroll
+      sideways together (the code view's `scrollX`), split ones elide.
+    * **Asked** as actions: `select` {row, extend} (a click, Shift+click; a touch's long press
+      extends), `hunk` {action, first, last} (the header's buttons: the lines as the QML's —
+      stage, discard, revert the new side's, unstage the old side's), `expand` {} (a skip row),
+      `escape` {} (Esc), `find` {} (Ctrl+F). GitDiffView keeps doing what its delegates' signals
+      did; `viewShowRow(row)` puts a match in the middle.
+    * **For screen readers**: a list of rows; a unified line "Removed: …" / "Added: …" / the line,
+      a split one "Before: %1. After: %2", a hunk its header with its buttons, a skip row a button.
+    Tests: `tests/atrament/views/tst_atrament_diff` (the rows parsed and kept while the list is the
+    same, each kind's look in both layouts, the words and the query marked, wrapped heights, the
+    sideways scroll, every action, the accessibility tree); the self-test
+    `tst_views_qml_atrament_diff` over a repository with a change (a hunk staged by its button, a
+    skip row expanding, lines selected and the comment bar shown, a match shown).
+    **Built** (2026-11-29) as designed, in the gallery's "gitdiff" section for its self-test (a
+    hunk's Stage asking for lines 2–3, a click and a Shift+click selecting, Esc, the unchanged lines
+    shown, Ctrl+F and a match shown in the rows; `tst_views_qml_atrament_diff`); a line is as tall as
+    GitDiffView's (the mono font's height × 1.15, given in px: a factor of the pixel size made the
+    rows 22 px against the QML's 25), a hunk's buttons in BButton's small text. Tested by
+    `tst_atrament_diff` (19 functions). **Not yet**: the stacked, not wrapped lines' sideways scroll
+    (cut at the row's end), Tab through a hunk's buttons, the split rows' elision mark.
+
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

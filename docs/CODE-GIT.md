@@ -390,6 +390,11 @@ screens) extends the selection; `gitDiffCommentBar` (`gitDiffSelection`, `gitDif
 "old line 3" for deleted ones), the lines in a fenced block (the file's language; `diff` with + / −
 when deleted lines are among them; the fence longer than any run of backticks) and the comment go to
 the composer, where several comments collect as chips before sending (docs/CODE-FILES.md "Review comments").
+With Settings → Editor's "Draw … with Atrament" (`AppSettings.viewsAtrament`, `--atrament-views`) the
+rows are drawn by Atrament (`GitDiffAtramentRows.qml` over `src/app/views/atrament/diffview.h`,
+docs/ATRAMENT.md "The views in Atrament (M3)" step 10) in the ListView's place — the same rows, tints,
+marks, buttons and clicks; the find bar, the comment bar and the empty state stay QML. Not yet there:
+the stacked lines' sideways scroll (they are cut at the row's end).
 
 **`GitCommitDialog`** (`gitCommitDialog`; property `git`, `openFor()`, signal `commitRequested(…)`,
 which the panel checks against the default branch): the files (`gitCommitFiles`:
