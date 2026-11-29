@@ -461,7 +461,12 @@ done in the repository simply disappears from the list.
 
 Details in docs/PERFORMANCE.md, "Next steps":
 * **Ready at once: what is left** (docs/PERFORMANCE.md "Ready at once") — the recently opened pages
-  kept as views (a few, with where they were scrolled), so that going back to one builds nothing;
+  kept as views (a few, with where they were scrolled), so that going back to one builds nothing:
+  tried 2026-11-29 for the page shown last (kept hidden while a kept view is shown), and the shell
+  self-test showed what a page left must still do — an encrypted page locks again ("opened again,
+  it asks for the password again"), the now-playing bar takes over a recording of the page left,
+  the palette's page commands ("Add a page property") go to the page shown — so a page kept hidden
+  needs a "left" state of its own first;
   Settings built ahead too (built hidden, its rows came back shaped for another width in the shell
   self-test's phone checks: not understood); the desktop's low-memory check (`platform::systemMemoryLow()`,
   asked every 30 s) tried under real memory pressure; the start's GUI stalls timed on a quiet
