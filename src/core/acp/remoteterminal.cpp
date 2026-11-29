@@ -1,10 +1,10 @@
 #include "acp/remoteterminal.h"
 
-#include <QElapsedTimer>
 #include <QJsonValue>
 #include <QTimer>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
@@ -84,16 +84,9 @@ namespace {
 
 qint64 monotonicMs()
 {
-    static QElapsedTimer clock = [] {
-        QElapsedTimer t;
-        t.start();
-        return t;
-    }();
-    return clock.elapsed();
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count();
 }
-
-/// Waits between the tries after a failure (the last one repeats).
-constexpr int RetryDelaysMs[] = {1000, 2000, 5000, 10000, 30000};
 
 } // namespace
 
@@ -115,8 +108,9 @@ sync::HttpRequest RemoteTerminal::request(const QByteArray &method, const QStrin
 
 void RemoteTerminal::start(const QString &project, const RemoteTerminalOpen &open)
 {
-    if (!m_id.isEmpty() || m_over)
+    if (m_asked || m_over)
         return;
+    m_asked = true; // (once: a second start() while the first waits would open another one there)
     const QJsonObject body = open.toJson();
     const std::weak_ptr<bool> alive = m_alive;
     m_transport->send(request("POST", u"projects/%1/terminals"_s.arg(project), &body),
@@ -165,7 +159,6 @@ void RemoteTerminal::stop()
     m_over = true;
     if (!m_id.isEmpty())
         m_transport->send(request("DELETE", u"terminals/%1"_s.arg(m_id), nullptr), [](const sync::HttpResponse &) { });
-    m_input.clear();
 }
 
 void RemoteTerminal::post(const QString &endpoint, const QJsonObject &body,
@@ -173,8 +166,9 @@ void RemoteTerminal::post(const QString &endpoint, const QJsonObject &body,
 {
     const std::weak_ptr<bool> alive = m_alive;
     m_transport->send(request("POST", endpoint, &body),
-                      [this, alive, done = std::move(done)](const sync::HttpResponse &response) {
-                          if (!alive.expired() && !m_over)
+                      [alive, done = std::move(done)](const sync::HttpResponse &response) {
+                          // (Stopped meanwhile: what `done` starts asks m_over itself.)
+                          if (!alive.expired())
                               done(remoteErrorOf(response));
                       });
 }
@@ -215,11 +209,9 @@ void RemoteTerminal::sendSize()
     });
 }
 
+// (Asked only while it runs: after the start, an answer, a wait after a failure.)
 void RemoteTerminal::poll()
 {
-    if (m_over || m_id.isEmpty() || m_polling)
-        return;
-    m_polling = true;
     sync::HttpRequest r = request("GET", u"terminals/%1/output?from=%2&wait=%3"_s.arg(m_id).arg(m_next).arg(m_waitSeconds),
                                   nullptr);
     r.timeoutMs += m_waitSeconds * 1000;
@@ -227,7 +219,6 @@ void RemoteTerminal::poll()
     m_transport->send(r, [this, alive](const sync::HttpResponse &response) {
         if (alive.expired() || m_over)
             return;
-        m_polling = false;
         QJsonObject o;
         const RemoteError e = remoteErrorOf(response, &o);
         if (e.failed()) {
@@ -235,7 +226,7 @@ void RemoteTerminal::poll()
             return;
         }
         m_failures = 0;
-        m_failingSince = -1;
+        m_failingSince.reset();
         received(o);
     });
 }
@@ -267,13 +258,13 @@ void RemoteTerminal::retry(const RemoteError &error, void (RemoteTerminal::*agai
         return;
     }
     const qint64 now = monotonicMs();
-    if (m_failingSince < 0)
+    if (!m_failingSince)
         m_failingSince = now;
-    if (now - m_failingSince > m_unreachableMs) {
+    if (now - *m_failingSince > m_unreachableMs) {
         lost(error.detail);
         return;
     }
-    const int delay = RetryDelaysMs[std::min<int>(m_failures++, int(std::size(RetryDelaysMs)) - 1)];
+    const int delay = m_retryDelays.at(std::min<int>(m_failures++, int(m_retryDelays.size()) - 1));
     const std::weak_ptr<bool> alive = m_alive;
     QTimer::singleShot(delay, this, [this, alive, again] {
         if (!alive.expired() && !m_over)
@@ -286,7 +277,6 @@ void RemoteTerminal::lost(const QString &why, const QString &code)
     if (m_over)
         return;
     m_over = true;
-    m_input.clear();
     Q_EMIT failed(why, code);
 }
 

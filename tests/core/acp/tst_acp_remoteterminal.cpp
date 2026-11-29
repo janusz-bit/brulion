@@ -3,6 +3,7 @@
 // it starts again), the request that opens one and the size it asks for (malformed ones refused).
 #include "acp/remoteterminal.h"
 
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -97,6 +98,11 @@ private Q_SLOTS:
         QCOMPARE(log.start(), 4);
         log.append({});
         QCOMPARE(log.end(), 12);
+        // One byte over the window: that one goes.
+        TerminalBacklog edge(4);
+        edge.append("abcde"_ba);
+        QCOMPARE(edge.start(), 1);
+        QCOMPARE(edge.since(0, 100).data, "bcde"_ba);
     }
 
     void openRequest_data()
@@ -113,6 +119,7 @@ private Q_SLOTS:
         QTest::newRow("too wide") << QJsonObject{{u"columns"_s, 5000}, {u"rows"_s, 30}} << false << 0 << 0 << QString();
         QTest::newRow("no rows") << QJsonObject{{u"columns"_s, 80}, {u"rows"_s, 0}} << false << 0 << 0 << QString();
         QTest::newRow("text size") << QJsonObject{{u"columns"_s, u"80"_s}, {u"rows"_s, 24}} << false << 0 << 0 << QString();
+        QTest::newRow("rows only, none") << QJsonObject{{u"rows"_s, 0}} << false << 0 << 0 << QString();
         QTest::newRow("worktree not a string") << QJsonObject{{u"worktree"_s, 5}} << false << 0 << 0 << QString();
     }
 
@@ -240,6 +247,111 @@ private Q_SLOTS:
         QCOMPARE(oddFailed.size(), 1);
     }
 
+    void clientEdges()
+    {
+        const QUrl base(u"https://pi.example.ts.net:8790"_s);
+        ScriptedHost host;
+        // Started once; stopped before the host answered: nothing more, not even its start.
+        RemoteTerminal early(&host, base, u"bat_x"_s);
+        QSignalSpy earlyStarted(&early, &RemoteTerminal::started);
+        early.start(u"zolw"_s, {});
+        early.start(u"zolw"_s, {});
+        QCOMPARE(host.pending.size(), 1);
+        early.stop();
+        host.answer(0, 201, QJsonObject{{u"terminal"_s, u"t_9"_s}});
+        QCOMPARE(earlyStarted.size(), 0);
+        QVERIFY(host.pending.isEmpty());
+        early.start(u"zolw"_s, {}); // (stopped: never again)
+        QVERIFY(host.pending.isEmpty());
+        // Refused: no input taken.
+        RemoteTerminal refused(&host, base, u"bat_x"_s);
+        refused.start(u"zolw"_s, {});
+        host.answer(0, 404, apiError(u"unknown_project"_s, u"No project zolw"_s));
+        QVERIFY(!refused.write("x"_ba));
+
+        // Running: input and a size sent at once; exactly a piece's bytes are one request; nothing
+        // for nothing; input after a 409 starts afresh.
+        RemoteTerminal t(&host, base, u"bat_x"_s);
+        t.setRetryDelays({50, 80});
+        t.start(u"zolw"_s, {});
+        host.answer(0, 201, QJsonObject{{u"terminal"_s, u"t_5"_s}});
+        int i = host.find("GET", u"/output"_s);
+        QCOMPARE(host.pending.at(i).request.timeoutMs, // (beyond the host's wait)
+                 remoteRequest("GET", base, u"x"_s, QString(), nullptr).timeoutMs + 25 * 1000);
+        QVERIFY(t.write(QByteArray(MaxTerminalInputBytes, 'z')));
+        i = host.find("POST", u"/input"_s);
+        QVERIFY(i >= 0);
+        host.answer(i, 204);
+        QCOMPARE(host.find("POST", u"/input"_s), -1);
+        QVERIFY(t.write({}));
+        QCOMPARE(host.find("POST", u"/input"_s), -1);
+        t.resize(81, 25);
+        QVERIFY(host.find("POST", u"/resize"_s) >= 0);
+        host.answer(host.find("POST", u"/resize"_s), 204);
+        QVERIFY(t.write("stare"_ba));
+        QVERIFY(t.write("starsze"_ba));
+        host.answer(host.find("POST", u"/input"_s), 409, apiError(u"terminal_ended"_s, u"Ended"_s));
+        QVERIFY(t.write("nowe"_ba));
+        i = host.find("POST", u"/input"_s);
+        QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()), "nowe"_ba);
+        host.answer(i, 204);
+        // Failures counted again after an answer: the first wait again (not the long last one), the
+        // time away too (not lost for the failures before it).
+        t.setRetryDelays({50, 60, 10000});
+        t.setUnreachableMs(300);
+        for (int k = 0; k < 2; ++k) {
+            host.answer(host.find("GET", u"/output"_s), 0);
+            QTRY_VERIFY_WITH_TIMEOUT(host.find("GET", u"/output"_s) >= 0, 2000);
+        }
+        QTest::qWait(400);
+        host.answer(host.find("GET", u"/output"_s), 200, output("a"_ba, 1));
+        QSignalSpy lostAway(&t, &RemoteTerminal::failed);
+        host.answer(host.find("GET", u"/output"_s), 0);
+        QCOMPARE(lostAway.size(), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(host.find("GET", u"/output"_s) >= 0, 3000);
+        t.setUnreachableMs(15 * 60 * 1000);
+        // Stopped by whoever took the bytes: no next poll, no end told; an end without its code: −1.
+        QSignalSpy stoppedEnd(&t, &RemoteTerminal::finished);
+        connect(&t, &RemoteTerminal::dataReceived, &t, &RemoteTerminal::stop);
+        host.answer(host.find("GET", u"/output"_s), 200, output("b"_ba, 2, true, 0));
+        QCOMPARE(host.find("GET", u"/output"_s), -1);
+        QCOMPARE(stoppedEnd.size(), 0);
+        // More failures than waits: the last one repeats.
+        RemoteTerminal stubborn(&host, base, u"bat_x"_s);
+        stubborn.setRetryDelays({20, 30});
+        stubborn.start(u"zolw"_s, {});
+        host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_10"_s}});
+        for (int k = 0; k < 4; ++k) {
+            host.answer(host.find("GET", u"/terminals/t_10/output"_s), 0);
+            QTRY_VERIFY_WITH_TIMEOUT(host.find("GET", u"/terminals/t_10/output"_s) >= 0, 2000);
+        }
+        stubborn.stop();
+        // Stopped while a failed poll waits: not asked again.
+        RemoteTerminal waiting(&host, base, u"bat_x"_s);
+        waiting.setRetryDelays({30});
+        waiting.start(u"zolw"_s, {});
+        host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_7"_s}});
+        host.answer(host.find("GET", u"/terminals/t_7/output"_s), 0);
+        waiting.stop();
+        QTest::qWait(150);
+        QCOMPARE(host.find("GET", u"/terminals/t_7/output"_s), -1);
+        // Gone while it runs: hung up on there.
+        {
+            RemoteTerminal gone(&host, base, u"bat_x"_s);
+            gone.start(u"zolw"_s, {});
+            host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_8"_s}});
+        }
+        QVERIFY(host.find("DELETE", u"/terminals/t_8"_s) >= 0);
+        host.pending.clear();
+        RemoteTerminal ended(&host, base, u"bat_x"_s);
+        QSignalSpy finished(&ended, &RemoteTerminal::finished);
+        ended.start(u"zolw"_s, {});
+        host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_6"_s}});
+        host.answer(host.find("GET", u"/terminals/t_6/output"_s), 200, QJsonObject{{u"next"_s, 0}, {u"exited"_s, true}});
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(finished.at(0).at(0).toInt(), -1);
+    }
+
     void clientInputAndSize()
     {
         // Input in order and in pieces, again after a failure, dropped after the program's end;
@@ -279,12 +391,18 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT((i = host.find("POST", u"/resize"_s)) >= 0, 3000);
         QCOMPARE(TerminalSize::fromJson(host.body(i)), (TerminalSize{MaxTerminalColumns, 1}));
         host.answer(i, 204);
+        t.resize(0, 10);
+        i = host.find("POST", u"/resize"_s);
+        QCOMPARE(TerminalSize::fromJson(host.body(i)), (TerminalSize{1, 10}));
+        host.answer(i, 204);
         QCOMPARE(failed.size(), 0);
         // Stopped: DELETE there, and nothing more is heard.
         t.stop();
         QVERIFY(host.find("DELETE", u"/terminals/t_4"_s) >= 0);
         QVERIFY(!t.write("c"_ba));
+        QSignalSpy afterStop(&t, &RemoteTerminal::dataReceived);
         host.answer(host.find("GET", u"/output"_s), 200, output("po"_ba, 2));
+        QCOMPARE(afterStop.size(), 0);
         QCOMPARE(failed.size(), 0);
     }
 };

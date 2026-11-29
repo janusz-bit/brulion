@@ -116,6 +116,9 @@ public:
 
     void setUnreachableMs(qint64 ms) { m_unreachableMs = ms; }
     qint64 unreachableMs() const { return m_unreachableMs; }
+    /// The waits between tries after a failure (default 1, 2, 5, 10, 30 s; the last one repeats;
+    /// none: 1 s).
+    void setRetryDelays(const QList<int> &ms) { m_retryDelays = ms.isEmpty() ? QList<int>{1000} : ms; }
     /// How long an output request waits on the host (seconds; default 25).
     void setWaitSeconds(int seconds) { m_waitSeconds = seconds; }
 
@@ -146,8 +149,8 @@ private:
     QUrl m_base;
     QString m_token;
     QString m_id;
+    bool m_asked = false; ///< start() was called
     bool m_over = false;
-    bool m_polling = false;
     qint64 m_next = 0;
     int m_waitSeconds = 25;
     QList<QByteArray> m_input;
@@ -155,8 +158,9 @@ private:
     std::optional<TerminalSize> m_size;
     bool m_sizing = false;
     qint64 m_unreachableMs = 15 * 60 * 1000;
-    qint64 m_failingSince = -1;
+    std::optional<qint64> m_failingSince; ///< since when tries fail (none: the last one did not)
     int m_failures = 0;
+    QList<int> m_retryDelays{1000, 2000, 5000, 10000, 30000};
     /// Living while the object does: callbacks that come after it is gone do nothing.
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
