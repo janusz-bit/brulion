@@ -1,0 +1,75 @@
+#pragma once
+// Win32's input and pixels as Atrament takes them (docs/ATRAMENT.md "M4, Win32"): the pure parts of
+// the Win32 platform — virtual keys as Keystrokes, mouse messages as buttons, wheel deltas, double
+// clicks, the modifiers, a frame's pixels in a DIB — tested without a window.
+#include "base/geometry.h"
+#include "raster/raster.h"
+#include "ui/events.h"
+#include "ui/platform.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace brulion::atrament::win32 {
+
+// A key as Windows tells it: its virtual key (WM_KEYDOWN's wParam), the character it types
+// without modifiers (MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR), lower-case; 0 for none), the
+// modifiers held and the text its WM_CHAR messages typed (`lowerText`: that text lower-case).
+struct KeyPress {
+    std::uint32_t vk = 0;
+    char16_t base = 0;
+    Modifiers modifiers;
+    std::u16string text;
+    std::u16string lowerText;
+};
+
+// As the Qt host's Keystroke: the key's name (`enter`, `left`, `pageup`, `f5`, a letter
+// lower-case, any other character itself), the typed text only when printable and without Ctrl or
+// the Windows key. AltGr is Ctrl+Alt on Windows: a key that types printable text with both held
+// is AltGr's character (ą on a Polish keyboard: the key named by it, no Ctrl, no Alt).
+Keystroke keystrokeOf(const KeyPress &key);
+
+// The modifiers held, asked of `down(vk)` (GetKeyState's high bit).
+Modifiers modifiersOf(const std::function<bool(std::uint32_t vk)> &down);
+
+// A mouse message (WM_LBUTTONDOWN … WM_XBUTTONUP; `xbutton`: GET_XBUTTON_WPARAM) as a button and
+// whether it went down; nullopt: no button message.
+struct ButtonMessage {
+    MouseButton button;
+    bool down;
+};
+std::optional<ButtonMessage> buttonOf(std::uint32_t message, std::uint32_t xbutton);
+
+// A wheel's delta (WM_MOUSEWHEEL / WM_MOUSEHWHEEL, WHEEL_DELTA = 120 a notch) in logical px:
+// `lines` (SPI_GETWHEELSCROLLLINES, or …CHARS sideways) of 40 px a notch; positive y scrolls
+// towards the end (the wheel turned towards the user), positive x to the right. A page a notch
+// (WHEEL_PAGESCROLL) is `page` px.
+Point wheelDelta(int delta, bool horizontal, std::uint32_t lines, float page);
+
+// Presses of a button counted as a double or triple click: the same button within the system's
+// double-click time and rectangle (GetDoubleClickTime, SM_CXDOUBLECLK × SM_CYDOUBLECLK, device px)
+// of the last.
+struct ClickCounter {
+    std::chrono::steady_clock::time_point last;
+    Point lastPosition;
+    std::optional<MouseButton> lastButton;
+    int count = 0;
+    int press(Point p, MouseButton button, std::chrono::steady_clock::time_point now,
+              std::chrono::milliseconds interval, Size slop);
+};
+
+// A frame's premultiplied RGBA pixels into a top-down 32-bit DIB (BGRA words, premultiplied: what
+// SetDIBitsToDevice and UpdateLayeredWindow take), rows `strideBytes` apart.
+void copyToDib(const RasterTarget &frame, std::uint32_t *dib, int strideBytes);
+
+// The system cursor (IDC_ARROW, IDC_IBEAM… as its resource number) shown for a style; 0: none.
+std::uint32_t cursorIdOf(CursorStyle style);
+
+// A point of the window's client area (device px) in logical px at `scale`.
+Point logicalPoint(int x, int y, float scale);
+
+} // namespace brulion::atrament::win32

@@ -3,7 +3,7 @@
 
 # The gallery's views, Qt-free: the developer apps below and the Brulion app's `--atrament` page
 # (src/app/ui/atramentview.h) show them.
-add_library(brulion_atrament_galleryview STATIC gallery.cpp gallery.h)
+add_library(brulion_atrament_galleryview STATIC gallery.cpp gallery.h standalone.h)
 target_include_directories(brulion_atrament_galleryview PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_atrament_galleryview PUBLIC brulion_atrament_ui)
 set_target_properties(brulion_atrament_galleryview PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
@@ -16,6 +16,15 @@ if(TARGET brulion_atrament_wayland)
     target_compile_definitions(atrament-gallery-wayland PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
     set_target_properties(atrament-gallery-wayland PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     brulion_set_warning_flags(atrament-gallery-wayland)
+endif()
+
+# On Windows with no Qt loaded (docs/ATRAMENT.md "M4, Win32").
+if(TARGET brulion_atrament_win32)
+    add_executable(atrament-gallery-win32 win32main.cpp)
+    target_link_libraries(atrament-gallery-win32 PRIVATE brulion_atrament_galleryview brulion_atrament_win32)
+    target_compile_definitions(atrament-gallery-win32 PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
+    set_target_properties(atrament-gallery-win32 PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    brulion_set_warning_flags(atrament-gallery-win32)
 endif()
 
 if(NOT TARGET brulion_atrament_qt)

@@ -1,0 +1,684 @@
+// Atrament on Win32 without Qt (src/atrament/win32; docs/ATRAMENT.md "M4, Win32"): the pure parts
+// without a window — virtual keys as the Qt host's Keystrokes (AltGr's Polish letters, Ctrl, the
+// function keys), mouse messages, wheel notches, double and triple clicks, a frame's pixels in a
+// DIB — and, with a desktop (Windows in CI, Wine on Linux), a window: the frame the CPU renderer
+// drew on the screen and against its golden image, clicks and typed text through the window's
+// messages, posted tasks and timers, the clipboard, the gallery's program with no Qt.
+#include "check.h"
+
+#include "ui/atrament.h"
+#include "ui/testplatform.h"
+#include "win32/win32input.h"
+#include "win32/win32platform.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <thread>
+#include <vector>
+
+using namespace brulion::atrament;
+using namespace brulion::atrament::win32;
+using namespace std::chrono_literals;
+
+namespace {
+
+Modifiers mods(bool control, bool alt, bool shift)
+{
+    Modifiers m;
+    m.control = control;
+    m.alt = alt;
+    m.shift = shift;
+    return m;
+}
+
+Keystroke key(std::uint32_t vk, char16_t base, Modifiers m, std::u16string text, std::u16string lower = {})
+{
+    return keystrokeOf(KeyPress{vk, base, m, text, lower.empty() ? text : lower});
+}
+
+} // namespace
+
+// --- the pure parts ------------------------------------------------------------------------------
+
+TEST(namedKeys)
+{
+    const struct {
+        std::uint32_t vk;
+        const char16_t *name;
+    } named[] = {{VK_RETURN, u"enter"},  {VK_ESCAPE, u"escape"}, {VK_TAB, u"tab"},   {VK_BACK, u"backspace"},
+                 {VK_DELETE, u"delete"}, {VK_INSERT, u"insert"}, {VK_HOME, u"home"}, {VK_END, u"end"},
+                 {VK_PRIOR, u"pageup"},  {VK_NEXT, u"pagedown"}, {VK_LEFT, u"left"}, {VK_RIGHT, u"right"},
+                 {VK_UP, u"up"},         {VK_DOWN, u"down"},     {VK_APPS, u"menu"}, {VK_F1, u"f1"},
+                 {VK_F5, u"f5"},         {VK_F12, u"f12"},       {VK_F24, u"f24"}};
+    for (const auto &n : named) {
+        const Keystroke k = key(n.vk, 0, {}, {});
+        CHECK_EQ(k.key, std::u16string(n.name));
+        CHECK(k.keyChar.empty());
+    }
+    // Enter, Tab, Backspace and Escape type control characters: never text.
+    CHECK(key(VK_RETURN, u'\r', {}, u"\r").keyChar.empty());
+    CHECK(key(VK_BACK, u'\b', {}, u"\b").keyChar.empty());
+    CHECK(key(VK_ESCAPE, 0x1b, {}, u"\x1b").keyChar.empty());
+}
+
+TEST(spaceAndLetters)
+{
+    Keystroke k = key(VK_SPACE, u' ', {}, u" ");
+    CHECK_EQ(k.key, std::u16string(u"space"));
+    CHECK_EQ(k.keyChar, std::u16string(u" "));
+    CHECK(key(VK_SPACE, u' ', mods(true, false, false), u" ").keyChar.empty());
+
+    k = key('A', u'a', {}, u"a");
+    CHECK_EQ(k.key, std::u16string(u"a"));
+    CHECK_EQ(k.keyChar, std::u16string(u"a"));
+    k = key('A', u'a', mods(false, false, true), u"A", u"a");
+    CHECK_EQ(k.key, std::u16string(u"a")); // (the key lower-case, its text as typed)
+    CHECK_EQ(k.keyChar, std::u16string(u"A"));
+    CHECK(k.modifiers.shift);
+    k = key('C', u'c', mods(true, false, false), u"\x03");
+    CHECK_EQ(k.key, std::u16string(u"c"));
+    CHECK(k.keyChar.empty());
+    CHECK(k.modifiers.control);
+    k = key('7', u'7', {}, u"7");
+    CHECK_EQ(k.key, std::u16string(u"7"));
+    k = key(VK_OEM_MINUS, u'-', {}, u"-");
+    CHECK_EQ(k.key, std::u16string(u"-"));
+    CHECK_EQ(k.keyChar, std::u16string(u"-"));
+    // Ctrl and minus: the key's own character names it, though Ctrl types nothing.
+    k = key(VK_OEM_MINUS, u'-', mods(true, false, false), {});
+    CHECK_EQ(k.toString(), std::u16string(u"ctrl--"));
+}
+
+TEST(altGrPolishLetters)
+{
+    // Polish (programmer's): AltGr+A types ą, AltGr+Shift+Z Ż; Windows reports Ctrl+Alt held.
+    Keystroke k = key('A', u'a', mods(true, true, false), u"ą");
+    CHECK_EQ(k.key, std::u16string(u"ą"));
+    CHECK_EQ(k.keyChar, std::u16string(u"ą"));
+    CHECK(!k.modifiers.control);
+    CHECK(!k.modifiers.alt);
+    k = key('Z', u'z', mods(true, true, true), u"Ż", u"ż");
+    CHECK_EQ(k.key, std::u16string(u"ż"));
+    CHECK_EQ(k.keyChar, std::u16string(u"Ż"));
+    CHECK(k.modifiers.shift);
+    // Ctrl+Alt+a typing nothing is a shortcut.
+    k = key('A', u'a', mods(true, true, false), {});
+    CHECK_EQ(k.toString(), std::u16string(u"ctrl-alt-a"));
+    CHECK(k.keyChar.empty());
+    // Alt alone (a menu's accelerator, WM_SYSCHAR) types nothing either.
+    k = key('F', u'f', mods(false, true, false), u"f");
+    CHECK(k.modifiers.alt);
+    CHECK(k.keyChar.empty());
+}
+
+TEST(packetAndDeadKeys)
+{
+    // VK_PACKET: a character sent with SendInput's KEYEVENTF_UNICODE (an on-screen keyboard).
+    Keystroke k = key(VK_PACKET, 0, {}, u"ż");
+    CHECK_EQ(k.key, std::u16string(u"ż"));
+    CHECK_EQ(k.keyChar, std::u16string(u"ż"));
+    // An emoji: two UTF-16 units, one key.
+    k = key(VK_PACKET, 0, {}, u"\U0001F600");
+    CHECK_EQ(k.keyChar, std::u16string(u"\U0001F600"));
+    // A dead key's press types nothing yet: named by its own character.
+    k = key(VK_OEM_7, u'\'', {}, {});
+    CHECK_EQ(k.key, std::u16string(u"'"));
+    CHECK(k.keyChar.empty());
+    // A key Atrament has no name for.
+    CHECK(key(VK_VOLUME_UP, 0, {}, {}).key.empty());
+}
+
+TEST(modifiersFromKeyState)
+{
+    CHECK(modifiersOf([](std::uint32_t) { return false; }) == Modifiers{});
+    const Modifiers m = modifiersOf([](std::uint32_t vk) { return vk == VK_CONTROL || vk == VK_SHIFT; });
+    CHECK(m.control && m.shift && !m.alt && !m.platform);
+    CHECK(modifiersOf([](std::uint32_t vk) { return vk == VK_MENU; }).alt);
+    CHECK(modifiersOf([](std::uint32_t vk) { return vk == VK_LWIN; }).platform);
+    CHECK(modifiersOf([](std::uint32_t vk) { return vk == VK_RWIN; }).platform);
+}
+
+TEST(buttons)
+{
+    const struct {
+        std::uint32_t message;
+        std::uint32_t xbutton;
+        MouseButton button;
+        bool down;
+    } rows[] = {{WM_LBUTTONDOWN, 0, MouseButton::Left, true},
+                {WM_LBUTTONUP, 0, MouseButton::Left, false},
+                {WM_RBUTTONDOWN, 0, MouseButton::Right, true},
+                {WM_RBUTTONUP, 0, MouseButton::Right, false},
+                {WM_MBUTTONDOWN, 0, MouseButton::Middle, true},
+                {WM_MBUTTONUP, 0, MouseButton::Middle, false},
+                {WM_XBUTTONDOWN, XBUTTON1, MouseButton::Back, true},
+                {WM_XBUTTONUP, XBUTTON1, MouseButton::Back, false},
+                {WM_XBUTTONDOWN, XBUTTON2, MouseButton::Forward, true},
+                {WM_XBUTTONUP, XBUTTON2, MouseButton::Forward, false}};
+    for (const auto &r : rows) {
+        const auto b = buttonOf(r.message, r.xbutton);
+        CHECK(b.has_value());
+        if (b) {
+            CHECK_EQ(b->button, r.button);
+            CHECK_EQ(b->down, r.down);
+        }
+    }
+    CHECK(!buttonOf(WM_MOUSEMOVE, 0));
+    CHECK(!buttonOf(WM_XBUTTONDOWN, 7));
+    CHECK(!buttonOf(WM_LBUTTONDBLCLK, 0)); // (the class has no CS_DBLCLKS: never sent)
+}
+
+TEST(wheel)
+{
+    // A notch towards the user scrolls down: 3 lines of 40 px.
+    Point d = wheelDelta(-WHEEL_DELTA, false, 3, 600);
+    CHECK_EQ(d.x, 0.0f);
+    CHECK_EQ(d.y, 120.0f);
+    CHECK_EQ(wheelDelta(WHEEL_DELTA, false, 3, 600).y, -120.0f);
+    // A precise wheel's part of a notch.
+    CHECK_EQ(wheelDelta(-30, false, 3, 600).y, 30.0f);
+    // Sideways: tilted right scrolls right.
+    d = wheelDelta(WHEEL_DELTA, true, 3, 600);
+    CHECK_EQ(d.x, 120.0f);
+    CHECK_EQ(d.y, 0.0f);
+    // A page a notch.
+    CHECK_EQ(wheelDelta(-WHEEL_DELTA, false, WHEEL_PAGESCROLL, 600).y, 600.0f);
+    CHECK_EQ(wheelDelta(-WHEEL_DELTA, false, 0, 600).y, 0.0f);
+}
+
+TEST(clickCounts)
+{
+    ClickCounter c;
+    const auto t = std::chrono::steady_clock::time_point{} + 10s;
+    const Size slop{4, 4};
+    CHECK_EQ(c.press({10, 10}, MouseButton::Left, t, 500ms, slop), 1);
+    CHECK_EQ(c.press({11, 12}, MouseButton::Left, t + 200ms, 500ms, slop), 2);
+    CHECK_EQ(c.press({11, 12}, MouseButton::Left, t + 400ms, 500ms, slop), 3);
+    // Too late, too far, another button: one again.
+    CHECK_EQ(c.press({11, 12}, MouseButton::Left, t + 901ms, 500ms, slop), 1);
+    CHECK_EQ(c.press({11, 12}, MouseButton::Left, t + 1401ms, 500ms, slop), 2);
+    CHECK_EQ(c.press({14, 12}, MouseButton::Left, t + 1500ms, 500ms, slop), 1);
+    CHECK_EQ(c.press({14, 12}, MouseButton::Right, t + 1600ms, 500ms, slop), 1);
+    // The rectangle is centred on the last press: half its size each way.
+    CHECK_EQ(c.press({16, 14}, MouseButton::Right, t + 1700ms, 500ms, slop), 2);
+    CHECK_EQ(c.press({16, 11}, MouseButton::Right, t + 1800ms, 500ms, slop), 1);
+    // Exactly the double-click time still counts.
+    CHECK_EQ(c.press({16, 11}, MouseButton::Right, t + 2300ms, 500ms, slop), 2);
+}
+
+TEST(pixelsIntoDib)
+{
+    RasterTarget frame;
+    frame.resize(2, 2);
+    frame.at(0, 0) = Pixel{0xff, 0x80, 0x00, 0xff};
+    frame.at(1, 0) = Pixel{0x10, 0x20, 0x30, 0x40};
+    frame.at(0, 1) = Pixel{0, 0, 0xff, 0xff};
+    frame.at(1, 1) = Pixel{1, 2, 3, 4};
+    std::uint32_t dib[6] = {0, 0, 0xdeadbeef, 0, 0, 0xdeadbeef}; // (rows of three words: padding)
+    copyToDib(frame, dib, 12);
+    CHECK_EQ(dib[0], 0xffff8000u);
+    CHECK_EQ(dib[1], 0x40102030u);
+    CHECK_EQ(dib[2], 0xdeadbeefu);
+    CHECK_EQ(dib[3], 0xff0000ffu);
+    CHECK_EQ(dib[4], 0x04010203u);
+    CHECK_EQ(dib[5], 0xdeadbeefu);
+}
+
+TEST(cursors)
+{
+    CHECK_EQ(cursorIdOf(CursorStyle::Arrow), 32512u);
+    CHECK_EQ(cursorIdOf(CursorStyle::IBeam), 32513u);
+    CHECK_EQ(cursorIdOf(CursorStyle::PointingHand), 32649u);
+    CHECK_EQ(cursorIdOf(CursorStyle::Crosshair), 32515u);
+    CHECK_EQ(cursorIdOf(CursorStyle::OpenHand), 32649u);
+    CHECK_EQ(cursorIdOf(CursorStyle::ClosedHand), 32646u);
+    CHECK_EQ(cursorIdOf(CursorStyle::ResizeLeftRight), 32644u);
+    CHECK_EQ(cursorIdOf(CursorStyle::ResizeColumn), 32644u);
+    CHECK_EQ(cursorIdOf(CursorStyle::ResizeUpDown), 32645u);
+    CHECK_EQ(cursorIdOf(CursorStyle::ResizeRow), 32645u);
+    CHECK_EQ(cursorIdOf(CursorStyle::NotAllowed), 32648u);
+    CHECK_EQ(cursorIdOf(CursorStyle::Wait), 32514u);
+    CHECK_EQ(cursorIdOf(CursorStyle::None), 0u);
+}
+
+TEST(logicalPoints)
+{
+    const Point p = logicalPoint(150, 75, 1.5f);
+    CHECK_EQ(p.x, 100.0f);
+    CHECK_EQ(p.y, 50.0f);
+    CHECK_EQ(logicalPoint(-3, 9, 1).x, -3.0f);
+}
+
+// --- a window -----------------------------------------------------------------------------------
+
+namespace {
+
+std::shared_ptr<FontCollection> loadFonts()
+{
+    static std::shared_ptr<FontCollection> fonts = [] {
+        auto f = std::make_shared<FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+// A still picture: a band and a line of Polish text (no caret, nothing that moves).
+struct Sample {
+    AnyElement render(Window &, Context<Sample> &)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .gap(6)
+                .p(8)
+                .bg(rgb(0xf4efe6))
+                .textSize(16)
+                .textColor(rgb(0x202020))
+                .child(div().w(120).h(24).rounded(6).bg(rgb(0xff8000)))
+                .child(text(u"Zażółć gęślą jaźń"));
+    }
+};
+
+// A band that counts its clicks above a text field.
+struct Probe {
+    int clicks = 0;
+    int lastCount = 0;
+    Entity<TextInput> field;
+    explicit Probe(Context<Probe> &cx)
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Pole", false, InputHandler::Purpose::Text, {}, {}}))
+    { }
+    AnyElement render(Window &, Context<Probe> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .gap(10)
+                .p(10)
+                .bg(rgb(0x2060c0))
+                .textSize(16)
+                .child(div().id(u"band")
+                               .w(100)
+                               .h(40)
+                               .bg(rgb(0xff8000))
+                               .onClick(cx.listener([](Probe &p, const ClickEvent &e, Window &, Context<Probe> &pcx) {
+                                   ++p.clicks;
+                                   p.lastCount = e.clickCount();
+                                   pcx.notify();
+                               })))
+                .child(div().w(200).bg(rgb(0xffffff)).child(field));
+    }
+};
+
+// A Win32 window showing a view (`View`), with its App; skipped where no window can be made.
+template<typename View>
+struct Live {
+    std::shared_ptr<Win32Platform> platform{Win32Platform::create()};
+    std::unique_ptr<PlatformWindow> host;
+    std::unique_ptr<App> app;
+    Entity<View> view;
+    HWND hwnd = nullptr;
+
+    explicit Live(Size size)
+    {
+        if (!platform)
+            SKIP("no window class");
+        host = platform->openWindow({u"tst_atrament_win32", size});
+        hwnd = static_cast<HWND>(Win32Platform::handleOf(*host));
+        if (!hwnd)
+            SKIP("no window (no desktop)");
+        app = std::make_unique<App>(platform, loadFonts());
+        view = app->newEntity<View>();
+        app->openWindow(*host, view);
+        CHECK(waitFor([this] { return platform->framesPresented() >= 1; }));
+    }
+    ~Live() { app.reset(); }
+    bool waitFor(const std::function<bool()> &done, std::chrono::milliseconds most = 10s)
+    {
+        return platform->runUntil(done, most);
+    }
+    // The window's client area in device px.
+    Size client() const
+    {
+        RECT r;
+        GetClientRect(hwnd, &r);
+        return {float(r.right), float(r.bottom)};
+    }
+    // Posts a press and a release of the left button at a logical point.
+    void click(Point p)
+    {
+        const float s = host->scaleFactor();
+        const LPARAM at = MAKELPARAM(int(std::lround(p.x * s)), int(std::lround(p.y * s)));
+        PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, at);
+    }
+};
+
+struct Shot {
+    int width = 0;
+    int height = 0;
+    std::vector<Pixel> pixels; // opaque RGBA, row by row
+    Pixel at(int x, int y) const { return pixels[std::size_t(y) * std::size_t(width) + std::size_t(x)]; }
+};
+
+// What the window shows, as PrintWindow paints it (its client area).
+Shot grab(HWND hwnd)
+{
+    RECT r;
+    GetClientRect(hwnd, &r);
+    Shot p{int(r.right), int(r.bottom), {}};
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = p.width;
+    info.bmiHeader.biHeight = -p.height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    PrintWindow(hwnd, dc, PW_CLIENTONLY);
+    GdiFlush();
+    const auto *words = static_cast<const std::uint32_t *>(bits);
+    for (int i = 0; i < p.width * p.height; ++i) {
+        const std::uint32_t w = words[i];
+        p.pixels.push_back(Pixel{std::uint8_t(w >> 16), std::uint8_t(w >> 8), std::uint8_t(w), 0xff});
+    }
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr, screen);
+    return p;
+}
+
+Shot pictureOf(const RasterTarget &t)
+{
+    Shot p{t.width, t.height, {}};
+    for (const Pixel &px : t.pixels)
+        p.pixels.push_back(Pixel{px.r, px.g, px.b, 0xff}); // (opaque: drawn over white)
+    return p;
+}
+
+// Binary PPM (P6): the golden images of this test, readable without a library.
+std::optional<Shot> readPpm(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::string magic;
+    int w = 0, h = 0, most = 0;
+    if (!(in >> magic >> w >> h >> most) || magic != "P6" || most != 255)
+        return std::nullopt;
+    in.get();
+    Shot p{w, h, {}};
+    std::vector<char> bytes(std::size_t(w) * std::size_t(h) * 3);
+    if (!in.read(bytes.data(), std::streamsize(bytes.size())))
+        return std::nullopt;
+    for (std::size_t i = 0; i < bytes.size(); i += 3)
+        p.pixels.push_back(Pixel{std::uint8_t(bytes[i]), std::uint8_t(bytes[i + 1]), std::uint8_t(bytes[i + 2]), 0xff});
+    return p;
+}
+
+void writePpm(const std::string &path, const Shot &p)
+{
+    std::ofstream out(path, std::ios::binary);
+    out << "P6\n" << p.width << ' ' << p.height << "\n255\n";
+    for (const Pixel &px : p.pixels)
+        out << char(px.r) << char(px.g) << char(px.b);
+}
+
+// The largest difference of a channel (and the pictures' sizes equal).
+int difference(const Shot &a, const Shot &b)
+{
+    if (a.width != b.width || a.height != b.height)
+        return 256;
+    int most = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); ++i) {
+        const Pixel p = a.pixels[i], q = b.pixels[i];
+        most = std::max({most, std::abs(p.r - q.r), std::abs(p.g - q.g), std::abs(p.b - q.b)});
+    }
+    return most;
+}
+
+// The same view on the test platform, at the same size and scale: the CPU renderer's own frame.
+template<typename View>
+Shot drawnByCpu(Size size, float scale)
+{
+    auto test = std::make_shared<TestPlatform>();
+    App app(test, loadFonts());
+    TestWindow &tw = test->newWindow(size, scale);
+    app.openWindow(tw, app.newEntity<View>());
+    tw.settle();
+    return pictureOf(tw.image());
+}
+
+// The DLLs a program imports (its PE import table), lower-case.
+std::vector<std::string> importsOf(const std::string &bytes)
+{
+    std::vector<std::string> dlls;
+    const auto at = [&bytes](std::size_t offset) { return bytes.data() + offset; };
+    if (bytes.size() < sizeof(IMAGE_DOS_HEADER))
+        return dlls;
+    IMAGE_DOS_HEADER dos;
+    std::memcpy(&dos, at(0), sizeof dos);
+    IMAGE_NT_HEADERS64 nt;
+    if (std::size_t(dos.e_lfanew) + sizeof nt > bytes.size())
+        return dlls;
+    std::memcpy(&nt, at(std::size_t(dos.e_lfanew)), sizeof nt);
+    const std::size_t sections = std::size_t(dos.e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader)
+                                 + nt.FileHeader.SizeOfOptionalHeader;
+    const auto fileOffset = [&](DWORD rva) -> std::size_t {
+        for (int i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+            IMAGE_SECTION_HEADER h;
+            std::memcpy(&h, at(sections + std::size_t(i) * sizeof h), sizeof h);
+            if (rva >= h.VirtualAddress && rva < h.VirtualAddress + h.SizeOfRawData)
+                return rva - h.VirtualAddress + h.PointerToRawData;
+        }
+        return 0;
+    };
+    std::size_t d = fileOffset(nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; d && d + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= bytes.size(); d += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+        IMAGE_IMPORT_DESCRIPTOR import;
+        std::memcpy(&import, at(d), sizeof import);
+        if (!import.Name)
+            break;
+        std::string name(at(fileOffset(import.Name)));
+        for (char &c : name)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+        dlls.push_back(name);
+    }
+    return dlls;
+}
+
+void keepPicture(const char *name, const Shot &p)
+{
+    if (const char *dir = std::getenv("BRULION_ATRAMENT_WIN32_OUT"); dir && *dir)
+        writePpm(std::string(dir) + "/" + name + ".ppm", p);
+}
+
+} // namespace
+
+TEST(frameOnTheScreen)
+{
+    Live<Sample> live({240, 80});
+    const float scale = live.host->scaleFactor();
+    CHECK_EQ(scale, float(GetDpiForWindow(live.hwnd)) / 96);
+    const Size client = live.client();
+    CHECK_EQ(live.host->contentSize().width, client.width / scale);
+    CHECK_EQ(live.host->contentSize().height, client.height / scale);
+    const Shot shown = grab(live.hwnd);
+    const Shot cpu = drawnByCpu<Sample>(live.host->contentSize(), scale);
+    keepPicture("frameOnTheScreen", shown);
+    // What is on the screen is the frame the CPU renderer drew.
+    CHECK_EQ(difference(shown, cpu), 0);
+    CHECK_EQ(shown.at(20, 20).r, 0xff); // (the band)
+    // And that frame is the golden image (at 96 dpi: the CI runner's, Wine's).
+    if (scale != 1)
+        return;
+    const std::string golden = BRULION_SOURCE_DIR "/tests/atrament/win32/goldens/sample.ppm";
+    if (const char *update = std::getenv("BRULION_ATRAMENT_UPDATE_GOLDENS"); update && *update == '1')
+        writePpm(golden, cpu);
+    const auto expected = readPpm(golden);
+    CHECK(expected.has_value());
+    if (expected)
+        CHECK(difference(cpu, *expected) <= 2);
+}
+
+TEST(resized)
+{
+    Live<Sample> live({240, 80});
+    const float scale = live.host->scaleFactor();
+    const UINT dpi = GetDpiForWindow(live.hwnd);
+    RECT r{0, 0, LONG(std::lround(300 * scale)), LONG(std::lround(100 * scale))};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    const int before = live.platform->framesPresented();
+    SetWindowPos(live.hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    CHECK(live.waitFor([&] { return live.platform->framesPresented() > before; }));
+    CHECK_EQ(live.host->contentSize().width, 300.0f);
+    CHECK_EQ(live.host->contentSize().height, 100.0f);
+    const Shot shown = grab(live.hwnd);
+    CHECK_EQ(shown.width, int(std::lround(300 * scale)));
+    CHECK_EQ(difference(shown, drawnByCpu<Sample>({300, 100}, scale)), 0);
+}
+
+TEST(clicksThroughMessages)
+{
+    Live<Probe> live({300, 160});
+    const auto probe = [&] { return live.view.read(*live.app); };
+    live.click({50, 30});
+    CHECK(live.waitFor([&] { return probe().clicks == 1; }));
+    CHECK_EQ(probe().lastCount, 1);
+    // Again at once: a double click.
+    live.click({51, 31});
+    CHECK(live.waitFor([&] { return probe().clicks == 2; }));
+    CHECK_EQ(probe().lastCount, 2);
+    // Outside the band: not its click.
+    live.click({250, 30});
+    live.waitFor([] { return false; }, 200ms);
+    CHECK_EQ(probe().clicks, 2);
+}
+
+TEST(typingThroughMessages)
+{
+    Live<Probe> live({300, 160});
+    const auto text = [&] { return live.view.read(*live.app).field.read(*live.app).text(); };
+    live.click({30, 70}); // (the field: under the band)
+    live.waitFor([] { return false; }, 100ms);
+    // Characters as an input method or another program sends them (WM_CHAR alone), an emoji as
+    // its two UTF-16 units.
+    for (const char16_t c : std::u16string(u"ąż\U0001F600"))
+        PostMessageW(live.hwnd, WM_CHAR, WPARAM(c), 1);
+    CHECK(live.waitFor([&] { return text() == u"ąż\U0001F600"; }));
+    CHECK_EQ(text(), std::u16string(u"ąż\U0001F600"));
+    // A key press: Backspace (its WM_CHAR, made by TranslateMessage, is the key's: not typed).
+    PostMessageW(live.hwnd, WM_KEYDOWN, VK_BACK, 1);
+    PostMessageW(live.hwnd, WM_KEYUP, VK_BACK, LPARAM(0xC0000001));
+    CHECK(live.waitFor([&] { return text() == u"ąż"; }));
+    CHECK_EQ(text(), std::u16string(u"ąż"));
+}
+
+TEST(tasksAndTimers)
+{
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    std::vector<int> ran;
+    platform->post([&] { ran.push_back(1); });
+    CHECK(ran.empty()); // (never inside post())
+    const auto start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point fired;
+    platform->postDelayed(40ms, [&] {
+        ran.push_back(3);
+        fired = std::chrono::steady_clock::now();
+    });
+    const TimerId cancelled = platform->postDelayed(20ms, [&] { ran.push_back(99); });
+    platform->cancel(cancelled);
+    std::atomic<bool> posted{false};
+    std::thread other([&] {
+        platform->post([&] {
+            ran.push_back(2);
+            posted = true;
+        });
+    });
+    other.join();
+    CHECK(platform->runUntil([&] { return ran.size() >= 3; }, 5s));
+    CHECK(ran == (std::vector<int>{1, 2, 3}));
+    CHECK(fired - start >= 40ms);
+    platform->runUntil([] { return false; }, 50ms);
+    CHECK_EQ(ran.size(), 3u);
+}
+
+TEST(clipboard)
+{
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    platform->writeClipboard(u"Zażółć gęślą jaźń 😀");
+    CHECK(platform->readClipboard() == std::optional<std::u16string>(u"Zażółć gęślą jaźń 😀"));
+    platform->writeClipboard(u"");
+    CHECK(platform->readClipboard() == std::optional<std::u16string>(u""));
+}
+
+TEST(closeEndsTheLoop)
+{
+    Live<Sample> live({240, 80});
+    bool closed = false;
+    PostMessageW(live.hwnd, WM_CLOSE, 0, 0);
+    live.platform->post([&] { closed = true; });
+    CHECK_EQ(live.platform->run(), 0);
+    CHECK(closed);
+    CHECK(IsWindow(live.hwnd)); // (destroyed with its PlatformWindow, not by the close)
+}
+
+TEST(galleryWithoutQt)
+{
+#ifndef ATRAMENT_GALLERY_WIN32
+    SKIP("atrament-gallery-win32 not built");
+#else
+    const std::string path = ATRAMENT_GALLERY_WIN32;
+    // No Qt library: the program imports none (its PE import table), the system's user32 and gdi32.
+    std::ifstream in(path, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::vector<std::string> dlls = importsOf(bytes);
+    std::string listed;
+    for (const std::string &dll : dlls)
+        listed += dll + ' ';
+    std::printf("      atrament-gallery-win32 imports: %s\n", listed.c_str());
+    CHECK(std::find(dlls.begin(), dlls.end(), "user32.dll") != dlls.end());
+    CHECK(std::find(dlls.begin(), dlls.end(), "gdi32.dll") != dlls.end());
+    CHECK(std::none_of(dlls.begin(), dlls.end(), [](const std::string &dll) { return dll.rfind("qt", 0) == 0; }));
+    for (const char *section : {"0", "1", "2", "3"}) {
+        std::wstring command = L"\"" + std::wstring(path.begin(), path.end()) + L"\" --section "
+                               + std::wstring(1, wchar_t(section[0])) + L" --quit-after-frames 1";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof startup;
+        PROCESS_INFORMATION process{};
+        CHECK(CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
+                             &process));
+        if (!process.hProcess)
+            continue;
+        CHECK_EQ(WaitForSingleObject(process.hProcess, 60000), DWORD(WAIT_OBJECT_0));
+        DWORD code = 1;
+        GetExitCodeProcess(process.hProcess, &code);
+        CHECK_EQ(code, DWORD(0));
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+#endif
+}
+
+int main(int argc, char **argv)
+{
+    return check::runAll(argc, argv);
+}
