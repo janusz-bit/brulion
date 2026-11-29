@@ -652,8 +652,11 @@ struct AcpHost::Stream {
 };
 
 AcpHost::AcpHost(Context &context, notebook::Notebook *notebook, AcpHostOptions options, QObject *parent)
-    : QObject(parent), m_ctx(context), m_notebook(notebook), m_options(std::move(options)),
-      m_terminals(new AcpTerminals(this))
+    : QObject(parent)
+    , m_ctx(context)
+    , m_notebook(notebook)
+    , m_options(std::move(options))
+    , m_terminals(new AcpTerminals(this))
 {
     m_terminals->setMaxWaitSeconds(m_options.maxWaitSeconds);
 }

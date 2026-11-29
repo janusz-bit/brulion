@@ -74,15 +74,15 @@ struct RemoteTerminalOpen {
 /// first byte (a reader asks from where it is; one behind the window gets it from its start).
 class TerminalBacklog {
 public:
-    explicit TerminalBacklog(qsizetype limit = TerminalBacklogBytes) : m_limit(limit) {}
+    explicit TerminalBacklog(qsizetype limit = TerminalBacklogBytes) : m_limit(limit) { }
     void append(const QByteArray &bytes);
     /// The offset of the oldest byte kept, and of the next one to come.
     qint64 start() const { return m_start; }
     qint64 end() const { return m_start + m_bytes.size(); }
     struct Slice {
-        qint64 from = 0;  ///< where `data` starts (later than asked: the bytes between are gone)
+        qint64 from = 0; ///< where `data` starts (later than asked: the bytes between are gone)
         QByteArray data;
-        qint64 next = 0;  ///< where the next read starts
+        qint64 next = 0; ///< where the next read starts
     };
     /// At most `max` bytes from `from` (clamped to what is kept).
     Slice since(qint64 from, qsizetype max) const;
@@ -100,8 +100,7 @@ class RemoteTerminal : public QObject {
     Q_OBJECT
 
 public:
-    RemoteTerminal(sync::HttpTransport *transport, const QUrl &base, const QString &token,
-                   QObject *parent = nullptr);
+    RemoteTerminal(sync::HttpTransport *transport, const QUrl &base, const QString &token, QObject *parent = nullptr);
     ~RemoteTerminal() override;
 
     /// Opens a terminal of `project` (the host's id) at `open`'s worktree and size.

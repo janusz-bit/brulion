@@ -37,9 +37,9 @@
 // one, a page too big).
 #include "acphost.h"
 #include "acpterminals.h"
-#include "pty.h"
 #include "cli_p.h"
 #include "hostsync.h"
+#include "pty.h"
 
 #include "acp/acp.h"
 #include "acp/remote.h"
@@ -68,10 +68,10 @@
 #include <QNetworkReply>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
-#include <QScopeGuard>
 #include <QTest>
 
 #include <memory>
@@ -1990,14 +1990,18 @@ private Q_SLOTS:
         const QString repo = m_tmp.filePath(u"Projekt terminala"_s);
         QVERIFY(gitRepo(repo));
         const QString file = m_tmp.filePath(u"projekty-terminal.json"_s);
-        writeFile(file, acp::hostProjectsJson({{u"zolw"_s, u"Projekt terminala"_s, repo, m_tmp.filePath(u"drzewa-t"_s)}}));
+        writeFile(file,
+                  acp::hostProjectsJson({{u"zolw"_s, u"Projekt terminala"_s, repo, m_tmp.filePath(u"drzewa-t"_s)}}));
         const QByteArray shell = qgetenv("SHELL");
         qputenv("SHELL", "/bin/sh"); // (no rc files of the user's shell in its output)
         const auto restore = qScopeGuard([shell] { qputenv("SHELL", shell); });
         startHost(*m_ctx, projectOptions(file));
         const QString token = pair();
         if (!platform::Pty::available()) {
-            QVERIFY(!http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray().contains(u"terminal"_s));
+            QVERIFY(!http("GET", u"info"_s, {}, bearer(token))
+                             .json.value(u"features"_s)
+                             .toArray()
+                             .contains(u"terminal"_s));
             QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token)).status, 404);
             QSKIP("no pseudo-terminal in this build");
         }
@@ -2016,7 +2020,8 @@ private Q_SLOTS:
         bool exited = false;
         int exitCode = -2;
         const auto read = [&](const QString &terminal) {
-            const HttpResult out = http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(terminal).arg(next), {}, bearer(token));
+            const HttpResult out =
+                    http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(terminal).arg(next), {}, bearer(token));
             if (out.status != 200)
                 return out.status;
             seen += QByteArray::fromBase64(out.json.value(u"data"_s).toString().toLatin1());
@@ -2027,15 +2032,20 @@ private Q_SLOTS:
         };
         const auto type = [&](const QString &terminal, const QByteArray &bytes) {
             return http("POST", u"terminals/%1/input"_s.arg(terminal),
-                        QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(bytes.toBase64())}}).toJson(), bearer(token))
+                        QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(bytes.toBase64())}}).toJson(),
+                        bearer(token))
                     .status;
         };
-        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":120,"rows":40})"_ba, bearer(token)).status, 204);
-        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":0,"rows":40})"_ba, bearer(token)).status, 400);
+        QCOMPARE(
+                http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":120,"rows":40})"_ba, bearer(token)).status,
+                204);
+        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":0,"rows":40})"_ba, bearer(token)).status,
+                 400);
 #ifndef Q_OS_WIN // (Windows' shell there is PowerShell: no POSIX commands; its pty is tst_pty's)
         QCOMPARE(type(id, "cd \"$PWD\" && pwd; echo \"zażółć-$((6*7))\"; stty size\r"), 204);
-        QVERIFY2(QTest::qWaitFor([&] { return read(id) == 200 && seen.contains("zażółć-42") && seen.contains("40 120"); },
-                                 kTimeoutMs),
+        QVERIFY2(QTest::qWaitFor(
+                         [&] { return read(id) == 200 && seen.contains("zażółć-42") && seen.contains("40 120"); },
+                         kTimeoutMs),
                  seen.constData());
         QVERIFY2(seen.contains(QDir(repo).canonicalPath().toUtf8()), seen.constData());
         {
@@ -2048,8 +2058,8 @@ private Q_SLOTS:
             qint64 end = qint64(first.json.value(u"next"_s).toDouble());
             const auto quiet = [&] { // (read until a read of a second brings nothing)
                 for (;;) {
-                    const HttpResult out =
-                            http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(poller).arg(end), {}, bearer(token));
+                    const HttpResult out = http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(poller).arg(end), {},
+                                                bearer(token));
                     end = qint64(out.json.value(u"next"_s).toDouble());
                     if (out.json.value(u"data"_s).toString().isEmpty())
                         return;
@@ -2058,7 +2068,8 @@ private Q_SLOTS:
             quiet();
             QElapsedTimer clock;
             clock.start();
-            HttpResult idle = http("GET", u"terminals/%1/output?from=%2&wait=0"_s.arg(poller).arg(end), {}, bearer(token));
+            HttpResult idle =
+                    http("GET", u"terminals/%1/output?from=%2&wait=0"_s.arg(poller).arg(end), {}, bearer(token));
             QVERIFY(idle.json.value(u"data"_s).toString().isEmpty());
             QVERIFY2(clock.elapsed() < 900, qPrintable(QString::number(clock.elapsed())));
             clock.restart();
@@ -2110,12 +2121,16 @@ private Q_SLOTS:
 #endif
         // The bodies' limits: input of MaxTerminalInputBytes as base64 fits, a byte more of body is
         // refused before it is read; a size's body likewise.
-        const QByteArray most = QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(
-                                        QByteArray(acp::MaxTerminalInputBytes, ' ').toBase64())}})
-                                        .toJson(QJsonDocument::Compact);
+        const QByteArray most =
+                QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(
+                                                              QByteArray(acp::MaxTerminalInputBytes, ' ').toBase64())}})
+                        .toJson(QJsonDocument::Compact);
         QVERIFY(most.size() <= AcpTerminals::MaxInputBodyBytes);
-        const auto padded = [](QByteArray json, qint64 size) { return json.append(QByteArray(size - json.size(), ' ')); };
-        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), padded(most, AcpTerminals::MaxInputBodyBytes), bearer(token))
+        const auto padded = [](QByteArray json, qint64 size) {
+            return json.append(QByteArray(size - json.size(), ' '));
+        };
+        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), padded(most, AcpTerminals::MaxInputBodyBytes),
+                      bearer(token))
                          .status,
                  204);
         QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), padded(most, AcpTerminals::MaxInputBodyBytes + 1),
@@ -2130,7 +2145,8 @@ private Q_SLOTS:
                       padded(R"({"columns":80,"rows":24})"_ba, AcpTerminals::MaxResizeBodyBytes + 1), bearer(token))
                          .status,
                  413);
-        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), R"({"data":"!!nie base64"})"_ba, bearer(token)).status, 400);
+        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), R"({"data":"!!nie base64"})"_ba, bearer(token)).status,
+                 400);
         // Another device's: none.
         const QString other = pair(u"Tablet"_s);
         QCOMPARE(http("GET", u"terminals/%1/output?from=0"_s.arg(id), {}, bearer(other)).status, 404);

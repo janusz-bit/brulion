@@ -113,12 +113,15 @@ private Q_SLOTS:
         QTest::addColumn<int>("rows");
         QTest::addColumn<QString>("worktree");
         QTest::newRow("size") << QJsonObject{{u"columns"_s, 100}, {u"rows"_s, 30}} << true << 100 << 30 << QString();
-        QTest::newRow("worktree") << QJsonObject{{u"columns"_s, 80}, {u"rows"_s, 24}, {u"worktree"_s, u"/home/ala/drzewa/żółw"_s}}
+        QTest::newRow("worktree") << QJsonObject{{u"columns"_s, 80},
+                                                 {u"rows"_s, 24},
+                                                 {u"worktree"_s, u"/home/ala/drzewa/żółw"_s}}
                                   << true << 80 << 24 << u"/home/ala/drzewa/żółw"_s;
         QTest::newRow("no size: 80×24") << QJsonObject{} << true << 80 << 24 << QString();
         QTest::newRow("too wide") << QJsonObject{{u"columns"_s, 5000}, {u"rows"_s, 30}} << false << 0 << 0 << QString();
         QTest::newRow("no rows") << QJsonObject{{u"columns"_s, 80}, {u"rows"_s, 0}} << false << 0 << 0 << QString();
-        QTest::newRow("text size") << QJsonObject{{u"columns"_s, u"80"_s}, {u"rows"_s, 24}} << false << 0 << 0 << QString();
+        QTest::newRow("text size") << QJsonObject{{u"columns"_s, u"80"_s}, {u"rows"_s, 24}} << false << 0 << 0
+                                   << QString();
         QTest::newRow("rows only, none") << QJsonObject{{u"rows"_s, 0}} << false << 0 << 0 << QString();
         QTest::newRow("worktree not a string") << QJsonObject{{u"worktree"_s, 5}} << false << 0 << 0 << QString();
     }
@@ -143,7 +146,8 @@ private Q_SLOTS:
         QTest::addColumn<bool>("valid");
         QTest::newRow("fine") << QJsonObject{{u"columns"_s, 120}, {u"rows"_s, 40}} << true;
         QTest::newRow("smallest") << QJsonObject{{u"columns"_s, 1}, {u"rows"_s, 1}} << true;
-        QTest::newRow("largest") << QJsonObject{{u"columns"_s, MaxTerminalColumns}, {u"rows"_s, MaxTerminalRows}} << true;
+        QTest::newRow("largest") << QJsonObject{{u"columns"_s, MaxTerminalColumns}, {u"rows"_s, MaxTerminalRows}}
+                                 << true;
         QTest::newRow("too tall") << QJsonObject{{u"columns"_s, 80}, {u"rows"_s, MaxTerminalRows + 1}} << false;
         QTest::newRow("negative") << QJsonObject{{u"columns"_s, -1}, {u"rows"_s, 24}} << false;
         QTest::newRow("missing") << QJsonObject{{u"rows"_s, 24}} << false;
@@ -347,7 +351,8 @@ private Q_SLOTS:
         QSignalSpy finished(&ended, &RemoteTerminal::finished);
         ended.start(u"zolw"_s, {});
         host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_6"_s}});
-        host.answer(host.find("GET", u"/terminals/t_6/output"_s), 200, QJsonObject{{u"next"_s, 0}, {u"exited"_s, true}});
+        host.answer(host.find("GET", u"/terminals/t_6/output"_s), 200,
+                    QJsonObject{{u"next"_s, 0}, {u"exited"_s, true}});
         QCOMPARE(finished.size(), 1);
         QCOMPARE(finished.at(0).at(0).toInt(), -1);
     }
@@ -365,11 +370,13 @@ private Q_SLOTS:
         t.start(u"zolw"_s, {});
         host.answer(host.find("POST", u"/terminals"_s), 201, QJsonObject{{u"terminal"_s, u"t_4"_s}});
         int i = host.find("POST", u"/input"_s);
-        QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()).size(), MaxTerminalInputBytes);
+        QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()).size(),
+                 MaxTerminalInputBytes);
         QCOMPARE(host.find("POST", u"/input"_s), i); // (one at a time)
         host.answer(i, 500, apiError(u"x"_s, u"x"_s));
         QTRY_VERIFY_WITH_TIMEOUT((i = host.find("POST", u"/input"_s)) >= 0, 3000);
-        QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()).size(), MaxTerminalInputBytes);
+        QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()).size(),
+                 MaxTerminalInputBytes);
         host.answer(i, 204);
         i = host.find("POST", u"/input"_s);
         QCOMPARE(QByteArray::fromBase64(host.body(i).value(u"data"_s).toString().toLatin1()), QByteArray(10, 'a'));

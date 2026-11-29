@@ -90,8 +90,7 @@ qint64 monotonicMs()
 
 } // namespace
 
-RemoteTerminal::RemoteTerminal(sync::HttpTransport *transport, const QUrl &base, const QString &token,
-                               QObject *parent)
+RemoteTerminal::RemoteTerminal(sync::HttpTransport *transport, const QUrl &base, const QString &token, QObject *parent)
     : QObject(parent), m_transport(transport), m_base(base), m_token(token)
 { }
 
@@ -212,8 +211,8 @@ void RemoteTerminal::sendSize()
 // (Asked only while it runs: after the start, an answer, a wait after a failure.)
 void RemoteTerminal::poll()
 {
-    sync::HttpRequest r = request("GET", u"terminals/%1/output?from=%2&wait=%3"_s.arg(m_id).arg(m_next).arg(m_waitSeconds),
-                                  nullptr);
+    sync::HttpRequest r =
+            request("GET", u"terminals/%1/output?from=%2&wait=%3"_s.arg(m_id).arg(m_next).arg(m_waitSeconds), nullptr);
     r.timeoutMs += m_waitSeconds * 1000;
     const std::weak_ptr<bool> alive = m_alive;
     m_transport->send(r, [this, alive](const sync::HttpResponse &response) {

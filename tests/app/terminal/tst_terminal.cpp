@@ -559,8 +559,12 @@ void TestTerminal::remoteThreads()
     registry.setRemoteResolver([&](const QString &key) -> std::optional<brulion::terminal::RemotePlace> {
         if (!remote || key != u"AI/zdalny.md")
             return std::nullopt;
-        return brulion::terminal::RemotePlace{transport, QUrl(u"https://malinka.example.ts.net:8790"_s), u"bat_x"_s, u"zolw"_s,
-                           u"/home/pi/drzewa/zolw"_s, u"malinka"_s};
+        return brulion::terminal::RemotePlace{transport,
+                                              QUrl(u"https://malinka.example.ts.net:8790"_s),
+                                              u"bat_x"_s,
+                                              u"zolw"_s,
+                                              u"/home/pi/drzewa/zolw"_s,
+                                              u"malinka"_s};
     });
     TerminalThread *here = registry.thread(u"AI/tutaj.md"_s, QString());
     QCOMPARE(here->available(), TerminalSession::available());

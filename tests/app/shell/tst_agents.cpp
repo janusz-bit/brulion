@@ -4340,8 +4340,8 @@ private Q_SLOTS:
             QVERIFY(session.start());
             session.write(u"cd \"$PWD\" && pwd\r"_s);
             const QString there = QFileInfo(tree).canonicalFilePath();
-            QTRY_VERIFY_WITH_TIMEOUT(!term::findText(session.terminal().screen(), there, Qt::CaseSensitive, 1).isEmpty(),
-                                     30000);
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    !term::findText(session.terminal().screen(), there, Qt::CaseSensitive, 1).isEmpty(), 30000);
             QSignalSpy exited(&session, &terminal::TerminalSession::exited);
             session.write(u"exit 4\r"_s);
             QVERIFY(exited.wait(30000));

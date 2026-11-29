@@ -137,7 +137,8 @@ http::Response AcpTerminals::resize(Terminal *t, const QJsonObject &body)
 http::Response AcpTerminals::input(Terminal *t, const QJsonObject &body)
 {
     const QJsonValue data = body.value(u"data"_s);
-    const auto bytes = QByteArray::fromBase64Encoding(data.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    const auto bytes =
+            QByteArray::fromBase64Encoding(data.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
     if (!data.isString() || !bytes || bytes.decoded.size() > acp::MaxTerminalInputBytes)
         return apiError(400, u"bad_input"_s, u"The input does not read"_s);
     if (t->exited || !t->pty.write(bytes.decoded))

@@ -42,8 +42,7 @@ public:
     static constexpr qint64 MaxResizeBodyBytes = 1024;
     /// The headers' part of a request of terminals/…: 404, 405 or nullopt (fine) with its body's limit
     /// (`maxBody` left as it is for a request without one).
-    static std::optional<http::Response> headers(const QStringList &parts, const QByteArray &method,
-                                                 qint64 *maxBody);
+    static std::optional<http::Response> headers(const QStringList &parts, const QByteArray &method, qint64 *maxBody);
 
 private:
     struct Terminal;

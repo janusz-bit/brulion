@@ -1939,7 +1939,7 @@ private Q_SLOTS:
         if (done && attempt > 0)                                                                                       \
             noteInRunSummary(u"a rename refused %1 time(s), then done: "_s.arg(attempt) + refused);                    \
         if (!done) {                                                                                                   \
-            noteInRunSummary(u"a rename refused: "_s + (side).vault->errorString());                                  \
+            noteInRunSummary(u"a rename refused: "_s + (side).vault->errorString());                                   \
             QSKIP(qPrintable(u"a rename refused on Windows (TODO.md): "_s + (side).vault->errorString()));             \
         }                                                                                                              \
     } while (false)
