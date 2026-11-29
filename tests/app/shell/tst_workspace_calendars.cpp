@@ -367,6 +367,16 @@ void TestWorkspaceCalendars::answerWithoutScheduling()
     QVERIFY(cal->answerEvent(events.first().key, u"accepted"_s));
     waitIdle();
     QTRY_VERIFY(m_server.member(u"praca"_s, u"raz.ics"_s)->data.contains("PARTSTAT=ACCEPTED"));
+    // Someone else's event: nobody to invite from here, and saving it (the dialog's switch off)
+    // leaves its invitation alone.
+    QVERIFY(!details.value(u"canInvite"_s).toBool());
+    QVariantMap edited = cal->eventDetails(events.first().key);
+    edited.insert(u"title"_s, u"Spotkanie (moje)"_s);
+    edited.insert(u"invite"_s, false);
+    QVERIFY(cal->saveEvent(edited));
+    waitIdle();
+    QTRY_VERIFY(m_server.member(u"praca"_s, u"raz.ics"_s)->data.contains("Spotkanie (moje)"));
+    QVERIFY(m_server.member(u"praca"_s, u"raz.ics"_s)->data.contains("ORGANIZER"));
 }
 
 // People invited from the event dialog ("Invite them"): the account its organizer, the people
