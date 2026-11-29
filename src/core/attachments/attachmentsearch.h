@@ -81,8 +81,9 @@ public:
 
     /// Tokenise the file `path`'s record (pure: any thread).
     static Prepared prepare(const QString &path, const Record &record);
-    /// One page (an OCR result coming in).
-    static PreparedPage preparePage(int page, const Page &text);
+    /// One page (an OCR result coming in) of a file of `kind`: its text is "recognized" (Hit::ocr)
+    /// when OCR read it — not a document's, whose pictures' text follows the page's own.
+    static PreparedPage preparePage(int page, const Page &text, Kind kind = Kind::Pdf);
 
     /// Add or replace a file's documents.
     void set(Prepared prepared);

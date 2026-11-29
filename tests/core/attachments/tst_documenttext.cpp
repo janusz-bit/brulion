@@ -147,6 +147,9 @@ QByteArray epub(const QList<io::FileEntry> &more = {}, const QString &spine = {}
             entry(u"OEBPS/toc.ncx"_s, u"<ncx><navMap><navLabel><text>Spis</text></navLabel></navMap></ncx>"_s),
             entry(u"OEBPS/style.css"_s, u"p { color: blue }"_s),
     };
+    // (`more` replaces a file of the same name.)
+    for (const io::FileEntry &e : more)
+        entries.removeIf([&e](const io::FileEntry &old) { return old.path == e.path; });
     entries += more;
     return zip(entries);
 }
@@ -629,10 +632,23 @@ private Q_SLOTS:
     void truncatedXmlKeepsWhatWasRead()
     {
         const DocumentText text = mustRead(
-                docx(para(u"Pierwszy akapit"_s) + para(u"Drugi akapit"_s) + u"<w:p><w:r><w:t>Trzeci ak"_s), DocumentFormat::Docx);
+                docx(para(u"Pierwszy akapit"_s) + u"<w:r><w:t>Luźny tekst</w:t></w:r>"_s + para(u"Drugi akapit"_s)
+                             + u"<w:p><w:r><w:t>Trzeci akapit</w:t></w:r><w:r><w:t>urw"_s),
+                DocumentFormat::Docx);
         QCOMPARE(text.status, Status::Ok);
         QVERIFY2(!text.pages.isEmpty(), "nothing read");
-        QVERIFY(text.pages.first().startsWith(u"Pierwszy akapit\nDrugi akapit"_s));
+        // (Text outside a paragraph is one of its own; the paragraph still open keeps what it had.)
+        QCOMPARE(text.pages.first(), u"Pierwszy akapit\nLuźny tekst\nDrugi akapit\nTrzeci akapiturw"_s);
+        // An e-book's text after its body (kept, at the end), and a container naming no package (its
+        // files by name).
+        const DocumentText book = mustRead(
+                epub({entry(u"OEBPS/text/ch2.xhtml"_s, u"<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>Rozdział</h1></body>Ogon</html>"_s)}),
+                DocumentFormat::Epub);
+        QVERIFY2(book.pages.size() == 2 && book.pages.at(1) == u"Rozdział\nOgon"_s, qPrintable(book.pages.join(u" | "_s)));
+        const DocumentText byName = mustRead(epub({entry(u"META-INF/container.xml"_s, u"<container><rootfiles/></container>"_s)}),
+                                             DocumentFormat::Epub);
+        QCOMPARE(byName.status, Status::Ok);
+        QCOMPARE(byName.pages.size(), 2);
     }
     void notXml()
     {
@@ -977,6 +993,148 @@ private Q_SLOTS:
     }
 
     // ---- RTF ----
+    // ---- Pictures in documents (for OCR: docs/UI.md "Searching attachments") ----------------
+    // DOCX: the main part's pictures (DrawingML a:blip r:embed, VML v:imagedata r:id) by its
+    // relationships, at the page (part) of their paragraph; an external link, a format OCR cannot
+    // read (EMF) and the headers' pictures (a logo on every page) are left out; one picture once.
+    void docxPictures()
+    {
+        const QString drawing = u"<w:p><w:r><w:drawing><wp:inline xmlns:wp='http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing'>"
+                                "<a:graphic xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'><a:graphicData>"
+                                "<pic:pic xmlns:pic='http://schemas.openxmlformats.org/drawingml/2006/picture'><pic:blipFill>"
+                                "<a:blip xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:embed='%1'/>"
+                                "</pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+                                "<w:r><w:t>Rysunek %2</w:t></w:r></w:p>"_s;
+        const QString vml = u"<w:p><w:r><w:pict><v:shape xmlns:v='urn:schemas-microsoft-com:vml'>"
+                            "<v:imagedata xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:id='rOld'/>"
+                            "<v:fill xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:id='rFill'/>"
+                            "</v:shape></w:pict></w:r></w:p>"_s;
+        QString body = para(u"Wstęp o żółwiach, który zajmuje całą pierwszą część."_s);
+        body += drawing.arg(u"rImg", u"1") + drawing.arg(u"rImg", u"1 jeszcze raz") + vml + drawing.arg(u"rLink", u"2")
+                + drawing.arg(u"rEmf", u"3") + drawing.arg(u"rBrak", u"4");
+        const QString rels = u"<Relationships "_s + Rels
+                             + u"><Relationship Id='rImg' Type='x/image' Target='media/image1.png'/>"
+                               "<Relationship Id='rOld' Type='x/image' Target='media/stary.JPEG'/>"
+                               "<Relationship Id='rFill' Type='x/image' Target='media/wypelnienie.png'/>"
+                               "<Relationship Id='rLink' Type='x/image' Target='https://example.pl/a.png' TargetMode='External'/>"
+                               "<Relationship Id='rEmf' Type='x/image' Target='media/image3.emf'/>"
+                               "<Relationship Id='rHead' Type='x/header' Target='header1.xml'/></Relationships>"_s;
+        const QString header = u"<w:hdr "_s + W + u">"_s + drawing.arg(u"rLogo", u"logo") + u"</w:hdr>"_s;
+        const QString headerRels = u"<Relationships "_s + Rels
+                                   + u"><Relationship Id='rLogo' Type='x/image' Target='media/logo.png'/></Relationships>"_s;
+        DocumentLimits limits;
+        limits.partChars = 20;
+        const DocumentText text = mustRead(docx(body, {entry(u"word/_rels/document.xml.rels"_s, rels),
+                                                       entry(u"word/header1.xml"_s, header),
+                                                       entry(u"word/_rels/header1.xml.rels"_s, headerRels),
+                                                       {u"word/media/stary.JPEG"_s, QByteArray(10, 'j')},
+                                                       {u"word/media/logo.png"_s, QByteArray(10, 'l')}}),
+                                           DocumentFormat::Docx, limits);
+        QCOMPARE(text.status, Status::Ok);
+        // The pictures' paragraph ("Rysunek 1") starts the second part.
+        QVERIFY(text.pages.at(1).startsWith(u"Rysunek 1"_s));
+        // (The fourth page: the header's text, after the document's; its logo is no picture of it.)
+        QCOMPARE(text.pages.size(), 4);
+        QCOMPARE(text.pages.at(3), u"Rysunek logo"_s);
+        QCOMPARE(text.pictures, (QList<DocumentPicture>{{2, u"word/media/image1.png"_s}, {3, u"word/media/stary.JPEG"_s}}));
+    }
+    // A document of pictures only (pages scanned into Word): a page for them, without text.
+    void docxPicturesOnly()
+    {
+        const QString drawing = u"<w:p><w:r><w:drawing><a:blip xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' "
+                                "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:embed='rImg'/>"
+                                "</w:drawing></w:r></w:p>"_s;
+        const QString rels = u"<Relationships "_s + Rels
+                             + u"><Relationship Id='rImg' Type='x/image' Target='media/image1.png'/></Relationships>"_s;
+        const DocumentText text =
+                mustRead(docx(drawing, {entry(u"word/_rels/document.xml.rels"_s, rels)}), DocumentFormat::Docx);
+        QCOMPARE(text.pages, QStringList{QString()});
+        QCOMPARE(text.pictures, (QList<DocumentPicture>{{1, u"word/media/image1.png"_s}}));
+        // Its record: the page waits for OCR; a page without pictures is the file's own text.
+        const Record record = documentRecord(DocumentFormat::Docx, text, 3);
+        QCOMPARE(record.pageCount, 1);
+        QCOMPARE(record.pages.at(0).source, PageSource::NeedsOcr);
+        QCOMPARE(documentRecord(DocumentFormat::Docx, mustRead(docx(para(u"Tekst"_s)), DocumentFormat::Docx), 3)
+                         .pages.at(0).source,
+                 PageSource::TextLayer);
+        // The picture itself: its bytes from the archive; another entry, a missing one, one over
+        // the limit — none.
+        QBuffer device;
+        device.setData(docx(drawing, {entry(u"word/_rels/document.xml.rels"_s, rels)}));
+        device.open(QIODevice::ReadOnly);
+        QCOMPARE(readDocumentPicture(device, u"word/media/image1.png"_s), std::optional(QByteArray(2000, '\x7f')));
+        QCOMPARE(readDocumentPicture(device, u"word/document.xml"_s), std::nullopt);
+        QCOMPARE(readDocumentPicture(device, u"word/media/brak.png"_s), std::nullopt);
+        DocumentLimits exact;
+        exact.maxFileBytes = device.size();
+        QVERIFY(readDocumentPicture(device, u"word/media/image1.png"_s, exact));
+        exact.maxFileBytes = device.size() - 1;
+        QCOMPARE(readDocumentPicture(device, u"word/media/image1.png"_s, exact), std::nullopt);
+        DocumentLimits small;
+        small.maxPartBytes = 1000;
+        QCOMPARE(readDocumentPicture(device, u"word/media/image1.png"_s, small), std::nullopt);
+        QBuffer notZip;
+        notZip.setData("nie zip");
+        notZip.open(QIODevice::ReadOnly);
+        QCOMPARE(readDocumentPicture(notZip, u"word/media/image1.png"_s), std::nullopt);
+    }
+    // PPTX: a slide's pictures on that slide's page (its own relationships).
+    void pptxPictures()
+    {
+        QList<io::FileEntry> entries = slideEntries();
+        const QString pic = u"<p:pic><p:blipFill><a:blip r:embed='rP'/></p:blipFill></p:pic>"_s;
+        entries[3] = entry(u"ppt/slides/slide2.xml"_s,
+                           u"<p:sld "_s + A + u"><p:cSld><p:spTree>"_s + pic + u"</p:spTree></p:cSld></p:sld>"_s);
+        entries.append(entry(u"ppt/slides/_rels/slide2.xml.rels"_s,
+                             u"<Relationships "_s + Rels
+                                     + u"><Relationship Id='rP' Type='x/image' Target='../media/image7.jpg'/></Relationships>"_s));
+        entries.append(entry(u"ppt/slides/_rels/slide1.xml.rels"_s,
+                             u"<Relationships "_s + Rels
+                                     + u"><Relationship Id='rP' Type='x/image' Target='../media/image9.png'/></Relationships>"_s));
+        const DocumentText text = mustRead(zip(entries), DocumentFormat::Pptx);
+        // Slide 2 is the first in the list; slide 1 (third) names rP but shows no picture.
+        QCOMPARE(text.pages.size(), 3);
+        QCOMPARE(text.pictures, (QList<DocumentPicture>{{1, u"ppt/media/image7.jpg"_s}}));
+    }
+    // ODT / ODP: draw:image's xlink:href inside the archive (not a link outside it), at its page.
+    void odtPictures()
+    {
+        const QString draw = u" xmlns:draw='urn:oasis:names:tc:opendocument:xmlns:drawing:1.0' xmlns:xlink='http://www.w3.org/1999/xlink'"_s;
+        QString body = u"<text:p"_s + draw + u">Zdjęcie tablicy<draw:frame><draw:image xlink:href='Pictures/tablica.png'/></draw:frame></text:p>"
+                       "<text:p"_s + draw + u"><draw:frame><draw:image xlink:href='https://example.pl/x.png'/></draw:frame>Dalej</text:p>"_s;
+        const DocumentText text = mustRead(odt(body), DocumentFormat::Odt);
+        QCOMPARE(text.pages, QStringList{u"Zdjęcie tablicy\nDalej"_s});
+        QCOMPARE(text.pictures, (QList<DocumentPicture>{{1, u"Pictures/tablica.png"_s}}));
+    }
+    // EPUB: an XHTML file's img src, relative to the file, on its page.
+    void epubPictures()
+    {
+        QList<io::FileEntry> more = {entry(u"OEBPS/text/ch2.xhtml"_s,
+                                           u"<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>Rozdział drugi</h1>"
+                                           "<p>Wykres:<img src='../images/wykres%201.png' alt=''/></p><img src='okładka.gif'/></body></html>"_s)};
+        const DocumentText text = mustRead(epub(more), DocumentFormat::Epub);
+        QCOMPARE(text.pages.size(), 2);
+        QVERIFY(text.pages.at(1).startsWith(u"Rozdział drugi"_s));
+        QCOMPARE(text.pictures, (QList<DocumentPicture>{{2, u"OEBPS/images/wykres 1.png"_s}}));
+    }
+    // At most limits.maxPictures of them.
+    void picturesLimit()
+    {
+        QString body;
+        QString rels;
+        for (int i = 0; i < 30; ++i) {
+            body += u"<w:p><w:r><w:t>Strona %1</w:t></w:r><w:r><w:drawing><a:blip xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' "
+                    "xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' r:embed='r%1'/></w:drawing></w:r></w:p>"_s.arg(i);
+            rels += u"<Relationship Id='r%1' Type='x/image' Target='media/image%1.png'/>"_s.arg(i);
+        }
+        DocumentLimits limits;
+        limits.maxPictures = 12;
+        const DocumentText text = mustRead(
+                docx(body, {entry(u"word/_rels/document.xml.rels"_s, u"<Relationships "_s + Rels + u">"_s + rels + u"</Relationships>"_s)}),
+                DocumentFormat::Docx, limits);
+        QCOMPARE(text.pictures.size(), 12);
+        QCOMPARE(text.pictures.last().entry, u"word/media/image11.png"_s);
+    }
     void rtfText_data()
     {
         QTest::addColumn<QByteArray>("rtf");

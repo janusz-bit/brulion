@@ -33,6 +33,8 @@ constexpr qint64 EndRecordSearch = 65'557;
 constexpr int MaxOdfSpaces = 1000;
 /// Tokens between two asks of `cancelled`.
 constexpr int CancelEvery = 4096;
+/// The pictures one part may name (each a few bytes of XML: a hostile part naming millions).
+constexpr qsizetype MaxPictureRefs = 10'000;
 
 // ---- Where the text goes ------------------------------------------------------------------------
 
@@ -61,6 +63,11 @@ struct Paragraphs {
     /// are the indexes of `list` where one ended.
     bool pagePerPart = false;
     QList<qsizetype> breaks;
+    /// Pictures are noted (the document's own text; not its headers, footers or notes).
+    bool collectPictures = false;
+    /// The pictures seen: the index in `list` of the paragraph each is in, and its entry (while a
+    /// part is read: the part's own reference — a relationship id, a path —, resolved by readPart).
+    QList<std::pair<qsizetype, QString>> pictures;
     bool full() const { return budget->exhausted(); }
     void add(const QString &text)
     {
@@ -72,25 +79,64 @@ struct Paragraphs {
     }
 };
 
+/// Pages and the index of the paragraph each starts with.
+struct Pages {
+    QStringList pages;
+    QList<qsizetype> starts;
+};
+
 /// Pages of about `target` characters: paragraphs are joined by "\n" and a page ends at the first
 /// paragraph end past `target` (a paragraph longer than that stays whole: `MaxPageText` cuts it
-/// when the record is made).
-QStringList paginate(const QStringList &paragraphs, qsizetype target)
+/// when the record is made). `first`: the index of `paragraphs`' first one (Pages::starts).
+Pages paginated(const QStringList &paragraphs, qsizetype target, qsizetype first = 0)
 {
-    QStringList pages;
+    Pages out;
     QString page;
-    for (const QString &paragraph : paragraphs) {
-        if (!page.isEmpty())
+    for (qsizetype i = 0; i < paragraphs.size(); ++i) {
+        if (page.isEmpty())
+            out.starts.append(first + i);
+        else
             page += u'\n';
-        page += paragraph;
+        page += paragraphs.at(i);
         if (page.size() >= target) {
-            pages.append(std::move(page));
+            out.pages.append(std::move(page));
             page.clear();
         }
     }
     if (!page.isEmpty())
-        pages.append(std::move(page));
-    return pages;
+        out.pages.append(std::move(page));
+    return out;
+}
+
+QStringList paginate(const QStringList &paragraphs, qsizetype target)
+{
+    return paginated(paragraphs, target).pages;
+}
+
+/// Picture files OCR can read (not EMF / WMF / SVG, not GIF: an animation, an icon).
+bool isPictureName(QStringView entry)
+{
+    static constexpr QStringView suffixes[] = {u".png", u".jpg", u".jpeg", u".bmp", u".webp", u".tif", u".tiff"};
+    return std::ranges::any_of(suffixes, [entry](QStringView s) { return entry.endsWith(s, Qt::CaseInsensitive); });
+}
+
+/// `paragraphs`' pictures onto `result`'s pages: `starts` (Pages::starts) of the pages from
+/// `firstPage` (0-based) on; a picture before any text goes on the first of them, one past the
+/// pages gets a page "" (a document of pictures only). Each picture once a page, at most `max`.
+void placePictures(DocumentText &result, const Paragraphs &paragraphs, const QList<qsizetype> &starts, int firstPage,
+                   int max)
+{
+    for (const auto &[paragraph, entry] : paragraphs.pictures) {
+        if (result.pictures.size() >= max)
+            return;
+        const auto after = std::ranges::upper_bound(starts, paragraph);
+        const int page = firstPage + int(std::max<qsizetype>(1, after - starts.begin()));
+        while (result.pages.size() < page)
+            result.pages.append(QString());
+        const DocumentPicture picture{page, entry};
+        if (!result.pictures.contains(picture))
+            result.pictures.append(picture);
+    }
 }
 
 // ---- The archive --------------------------------------------------------------------------------
@@ -207,7 +253,6 @@ public:
         return Part::Ok;
     }
 
-private:
     /// "\" → "/", no leading "/", "." and ".." resolved inside the archive.
     static QString normalized(QString name)
     {
@@ -225,6 +270,8 @@ private:
         }
         return kept.join(u'/') + (name.endsWith(u'/') ? u"/"_s : QString());
     }
+
+private:
 
     /// The end-of-central-directory record is read first: miniz reads the whole directory into
     /// memory, so a file naming millions of entries is refused before that.
@@ -350,111 +397,204 @@ bool endsPart(const QXmlStreamReader &xml, const Paragraphs &out)
                || (name == u"page" && inNamespace(xml, "opendocument:xmlns:drawing"_L1)));
 }
 
-/// The paragraphs of an Office Open XML or OpenDocument part: a stack of open paragraphs (a text
-/// box or a footnote inside one nests), the text pieces by dialect. False: stopped by `cancelled`.
-bool readParagraphs(QByteArrayView data, Dialect dialect, Paragraphs &out, const std::function<bool()> &cancelled)
+/// The reference of a picture starting at `xml`: a relationship id (DrawingML's a:blip r:embed,
+/// VML's v:imagedata r:id) or OpenDocument's draw:image xlink:href; "" for any other element.
+QString pictureRef(const QXmlStreamReader &xml, Dialect dialect)
 {
-    QXmlStreamReader xml(data.toByteArray());
-    configure(xml);
-    QStringList open;
+    const QStringView name = xml.name();
+    if (dialect == Dialect::OpenDocument)
+        return name == u"image" && inNamespace(xml, "opendocument:xmlns:drawing"_L1)
+                       ? attributeIn(xml, u"href", "xlink"_L1)
+                       : QString();
+    if (name == u"blip" && inNamespace(xml, "drawingml"_L1))
+        return attributeIn(xml, u"embed", "relationships"_L1);
+    if (name == u"imagedata" && inNamespace(xml, "vml"_L1))
+        return attributeIn(xml, u"id", "relationships"_L1);
+    return {};
+}
+
+/// An element whose text is one character (a tab, a line break) in a dialect.
+struct TextElement {
+    QStringView name;
+    QStringView text;
+};
+constexpr TextElement WordTexts[] = {{u"tab", u"\t"}, {u"br", u"\n"}, {u"cr", u"\n"}, {u"noBreakHyphen", u"-"}};
+constexpr TextElement SlideTexts[] = {{u"br", u"\n"}};
+constexpr TextElement OdfTexts[] = {{u"tab", u"\t"}, {u"line-break", u"\n"}};
+
+/// The text of the element `name` among `elements` (nullopt: none of them).
+template<size_t N>
+std::optional<QStringView> textOf(const TextElement (&elements)[N], QStringView name)
+{
+    const auto it = std::ranges::find(elements, name, &TextElement::name);
+    return it == std::end(elements) ? std::nullopt : std::optional(it->text);
+}
+
+enum class ReadEnd : quint8 { Done, Stopped, Cancelled };
+
+/// `xml` read token by token into `reader` (its start(), end(), characters(), entity()) until its
+/// end or `out` full: Stopped at a DOCTYPE declaring entities (what was read stays), Cancelled when
+/// `cancelled` says so.
+template<typename Reader>
+ReadEnd readTokens(QXmlStreamReader &xml, const Paragraphs &out, const std::function<bool()> &cancelled, Reader &reader)
+{
     int tokens = 0;
-    const auto append = [&open, &out](const QString &text) {
-        if (open.isEmpty())
-            out.add(text); // (text outside any paragraph: its own)
-        else
-            open.last() += text;
-    };
     while (!xml.atEnd() && !out.full()) {
         if (++tokens % CancelEvery == 0 && cancelled && cancelled())
-            return false;
+            return ReadEnd::Cancelled;
         switch (xml.readNext()) {
         case QXmlStreamReader::DTD:
             if (declaresEntities(xml))
-                return true; // (what was read stays)
+                return ReadEnd::Stopped;
             break;
-        case QXmlStreamReader::StartElement: {
-            const QStringView name = xml.name();
-            if (inNamespace(xml, "markup-compatibility"_L1) && name == u"Fallback") {
-                xml.skipCurrentElement(); // (the same text again, for programs that lack the first)
-                break;
-            }
-            switch (dialect) {
-            case Dialect::Word:
-                if (!inNamespace(xml, "wordprocessingml"_L1))
-                    break;
-                if (name == u"p")
-                    open.append(QString());
-                else if (name == u"t")
-                    append(xml.readElementText(QXmlStreamReader::SkipChildElements));
-                else if (name == u"tab")
-                    append(u"\t"_s);
-                else if (name == u"br" || name == u"cr")
-                    append(u"\n"_s);
-                else if (name == u"noBreakHyphen")
-                    append(u"-"_s);
-                break;
-            case Dialect::Slide:
-                if (!inNamespace(xml, "drawingml"_L1))
-                    break;
-                if (name == u"p")
-                    open.append(QString());
-                else if (name == u"t")
-                    append(xml.readElementText(QXmlStreamReader::SkipChildElements));
-                else if (name == u"br")
-                    append(u"\n"_s);
-                break;
-            case Dialect::OpenDocument:
-                if (inNamespace(xml, "opendocument:xmlns:text"_L1)) {
-                    if (name == u"p" || name == u"h") {
-                        open.append(QString());
-                    } else if (name == u"s") {
-                        bool ok = false;
-                        const int count = attribute(xml, u"c").toInt(&ok);
-                        append(QString(ok ? std::clamp(count, 1, MaxOdfSpaces) : 1, u' '));
-                    } else if (name == u"tab") {
-                        append(u"\t"_s);
-                    } else if (name == u"line-break") {
-                        append(u"\n"_s);
-                    } else if (name == u"tracked-changes") {
-                        xml.skipCurrentElement(); // (text deleted by a tracked change)
-                    } else if (name == u"note-citation") {
-                        xml.skipCurrentElement(); // (a footnote's number)
-                    }
-                } else if (name == u"creator" || name == u"date" || name == u"date-string") {
-                    xml.skipCurrentElement(); // (the author and the date of a comment)
-                }
-                break;
-            }
-            break;
-        }
-        case QXmlStreamReader::Characters:
-            // Only the OpenDocument text is loose in its paragraphs; the others' is in w:t / a:t.
-            if (dialect == Dialect::OpenDocument && !open.isEmpty())
-                open.last() += xml.text();
-            break;
-        case QXmlStreamReader::EndElement: {
-            const QStringView name = xml.name();
-            const bool paragraph = dialect == Dialect::OpenDocument
-                                           ? (inNamespace(xml, "opendocument:xmlns:text"_L1)
-                                              && (name == u"p" || name == u"h"))
-                                           : (name == u"p"
-                                              && inNamespace(xml, dialect == Dialect::Word ? "wordprocessingml"_L1
-                                                                                           : "drawingml"_L1));
-            if (paragraph && !open.isEmpty()) {
-                const QString text = open.takeLast();
-                out.add(text);
-            }
-            if (dialect == Dialect::OpenDocument && endsPart(xml, out))
-                out.breaks.append(out.list.size());
-            break;
-        }
+        case QXmlStreamReader::StartElement: reader.start(); break;
+        case QXmlStreamReader::EndElement: reader.end(); break;
+        case QXmlStreamReader::Characters: reader.characters(); break;
+        case QXmlStreamReader::EntityReference: reader.entity(); break;
         default: break;
         }
     }
-    // A cut part: the paragraphs still open keep the text they have.
-    while (!open.isEmpty() && !out.full())
-        out.add(open.takeLast());
-    return true;
+    return ReadEnd::Done;
+}
+
+/// The paragraphs of an Office Open XML or OpenDocument part: a stack of open paragraphs (a text
+/// box or a footnote inside one nests), the text pieces by dialect.
+class ParagraphReader {
+public:
+    ParagraphReader(QByteArrayView data, Dialect dialect, Paragraphs &out)
+        : m_xml(data.toByteArray()), m_dialect(dialect), m_out(out)
+    {
+        configure(m_xml);
+    }
+
+    /// False: stopped by `cancelled`.
+    bool run(const std::function<bool()> &cancelled)
+    {
+        const ReadEnd ended = readTokens(m_xml, m_out, cancelled, *this);
+        // A cut part: the paragraphs still open keep the text they have.
+        while (ended == ReadEnd::Done && !m_open.isEmpty() && !m_out.full())
+            m_out.add(m_open.takeLast());
+        return ended != ReadEnd::Cancelled;
+    }
+
+    void characters()
+    {
+        // Only the OpenDocument text is loose in its paragraphs; the others' is in w:t / a:t.
+        if (m_dialect == Dialect::OpenDocument && !m_open.isEmpty())
+            m_open.last() += m_xml.text();
+    }
+    void entity() { }
+
+    void start()
+    {
+        if (inNamespace(m_xml, "markup-compatibility"_L1) && m_xml.name() == u"Fallback") {
+            m_xml.skipCurrentElement(); // (the same text again, for programs that lack the first)
+            return;
+        }
+        notePicture();
+        switch (m_dialect) {
+        case Dialect::Word: officeStart("wordprocessingml"_L1, WordTexts); break;
+        case Dialect::Slide: officeStart("drawingml"_L1, SlideTexts); break;
+        case Dialect::OpenDocument: openDocumentStart(); break;
+        }
+    }
+
+private:
+    void notePicture()
+    {
+        if (!m_out.collectPictures || m_out.pictures.size() >= MaxPictureRefs)
+            return;
+        if (const QString ref = pictureRef(m_xml, m_dialect); !ref.isEmpty())
+            m_out.pictures.append({m_out.list.size(), ref});
+    }
+
+    /// Office Open XML: w:p / a:p open a paragraph, w:t / a:t are its text, the others one
+    /// character.
+    template<size_t N>
+    void officeStart(QLatin1StringView space, const TextElement (&texts)[N])
+    {
+        if (!inNamespace(m_xml, space))
+            return;
+        const QStringView name = m_xml.name();
+        if (name == u"p")
+            m_open.append(QString());
+        else if (name == u"t")
+            append(m_xml.readElementText(QXmlStreamReader::SkipChildElements));
+        else if (const std::optional<QStringView> text = textOf(texts, name))
+            append(text->toString());
+    }
+
+    static bool isOdfParagraph(QStringView name) { return name == u"p" || name == u"h"; }
+    /// Elements whose text is no part of the document's: a comment's author and date (outside the
+    /// text namespace), a tracked change's deleted text and a footnote's number (inside it).
+    bool skipsOdf(QStringView name, bool textSpace) const
+    {
+        static constexpr QStringView outside[] = {u"creator", u"date", u"date-string"};
+        static constexpr QStringView inside[] = {u"tracked-changes", u"note-citation"};
+        return textSpace ? std::ranges::find(inside, name) != std::end(inside)
+                         : std::ranges::find(outside, name) != std::end(outside);
+    }
+
+    void openDocumentStart()
+    {
+        const QStringView name = m_xml.name();
+        const bool textSpace = inNamespace(m_xml, "opendocument:xmlns:text"_L1);
+        if (skipsOdf(name, textSpace))
+            m_xml.skipCurrentElement();
+        else if (!textSpace)
+            return;
+        else if (isOdfParagraph(name))
+            m_open.append(QString());
+        else if (name == u"s")
+            append(QString(spaces(), u' '));
+        else if (const std::optional<QStringView> text = textOf(OdfTexts, name))
+            append(text->toString());
+    }
+
+    /// text:s's count of spaces (1 without one).
+    int spaces() const
+    {
+        bool ok = false;
+        const int count = attribute(m_xml, u"c").toInt(&ok);
+        return ok ? std::clamp(count, 1, MaxOdfSpaces) : 1;
+    }
+
+    bool endsParagraph() const
+    {
+        const QStringView name = m_xml.name();
+        if (m_dialect == Dialect::OpenDocument)
+            return inNamespace(m_xml, "opendocument:xmlns:text"_L1) && isOdfParagraph(name);
+        return name == u"p" && inNamespace(m_xml, m_dialect == Dialect::Word ? "wordprocessingml"_L1 : "drawingml"_L1);
+    }
+
+public:
+    void end()
+    {
+        if (endsParagraph() && !m_open.isEmpty())
+            m_out.add(m_open.takeLast());
+        if (m_dialect == Dialect::OpenDocument && endsPart(m_xml, m_out))
+            m_out.breaks.append(m_out.list.size());
+    }
+
+private:
+    void append(const QString &text)
+    {
+        if (m_open.isEmpty())
+            m_out.add(text); // (text outside any paragraph: its own)
+        else
+            m_open.last() += text;
+    }
+
+    QXmlStreamReader m_xml;
+    Dialect m_dialect;
+    Paragraphs &m_out;
+    QStringList m_open;
+};
+
+/// The paragraphs of an Office Open XML or OpenDocument part. False: stopped by `cancelled`.
+bool readParagraphs(QByteArrayView data, Dialect dialect, Paragraphs &out, const std::function<bool()> &cancelled)
+{
+    return ParagraphReader(data, dialect, out).run(cancelled);
 }
 
 // ---- Relationships and the EPUB package --------------------------------------------------------
@@ -478,6 +618,8 @@ struct Relationship {
     QString id;
     QString type;
     QString target;
+    /// TargetMode="External": a link outside the archive.
+    bool external = false;
 };
 
 QList<Relationship> readRelationships(QByteArrayView data)
@@ -489,7 +631,8 @@ QList<Relationship> readRelationships(QByteArrayView data)
         if (xml.readNext() == QXmlStreamReader::DTD && declaresEntities(xml))
             break;
         if (xml.isStartElement() && xml.name() == u"Relationship")
-            out.append({attribute(xml, u"Id"), attribute(xml, u"Type"), attribute(xml, u"Target")});
+            out.append({attribute(xml, u"Id"), attribute(xml, u"Type"), attribute(xml, u"Target"),
+                        attribute(xml, u"TargetMode").compare(u"External", Qt::CaseInsensitive) == 0});
     }
     return out;
 }
@@ -513,15 +656,49 @@ struct Context {
     bool locked = false;
 };
 
-/// A part's paragraphs (an unreadable part: none; Part::Locked / Missing in `status`).
+/// The entry a picture reference of the part `part` names ("" none: outside the archive, no picture
+/// OCR reads, an unknown id): OpenDocument's a path from the part, the others' a relationship id.
+QString pictureEntry(const QString &part, const QString &ref, Dialect dialect, const QList<Relationship> &rels)
+{
+    QString target;
+    if (dialect == Dialect::OpenDocument) {
+        if (!ref.contains(u':')) // (no scheme: inside the archive)
+            target = resolveTarget(part, ref);
+    } else if (const auto it = std::ranges::find(rels, ref, &Relationship::id); it != rels.end() && !it->external) {
+        target = resolveTarget(part, it->target);
+    }
+    target = Archive::normalized(target);
+    return isPictureName(target) ? target : QString();
+}
+
+/// The pictures `out` noted from `from` on in the part `part`: their entries, the others dropped.
+void resolvePictures(Context &c, const QString &part, Dialect dialect, Paragraphs &out, qsizetype from)
+{
+    if (out.pictures.size() <= from)
+        return;
+    QList<Relationship> rels;
+    if (QByteArray data; dialect != Dialect::OpenDocument && c.archive.read(relationshipsOf(part), data) == Part::Ok)
+        rels = readRelationships(data);
+    QList<std::pair<qsizetype, QString>> kept = out.pictures.first(from);
+    for (qsizetype i = from; i < out.pictures.size(); ++i) {
+        if (const QString entry = pictureEntry(part, out.pictures.at(i).second, dialect, rels); !entry.isEmpty())
+            kept.append({out.pictures.at(i).first, entry});
+    }
+    out.pictures = std::move(kept);
+}
+
+/// A part's paragraphs (an unreadable part: none; Part::Locked / Missing in `status`) and, when
+/// `out` collects them, its pictures.
 Part readPart(Context &c, const QString &name, Dialect dialect, Paragraphs &out)
 {
     QByteArray data;
     const Part status = c.archive.read(name, data);
     if (status != Part::Ok)
         return status;
+    const qsizetype pictures = out.pictures.size();
     if (!readParagraphs(data, dialect, out, c.cancelled))
         c.cancelledNow = true;
+    resolvePictures(c, name, dialect, out, pictures);
     return Part::Ok;
 }
 
@@ -569,7 +746,9 @@ DocumentText readWord(Context &c)
     }
     Paragraphs paragraphs;
     paragraphs.budget = &c.budget;
+    paragraphs.collectPictures = true;
     const Part status = readPart(c, main, Dialect::Word, paragraphs);
+    paragraphs.collectPictures = false;
     if (status == Part::Locked)
         c.locked = true;
     if (status != Part::Ok)
@@ -580,7 +759,9 @@ DocumentText readWord(Context &c)
     const QString folder = main.left(main.lastIndexOf(u'/') + 1);
     readParts(c, QStringList{folder + u"footnotes.xml"_s, folder + u"endnotes.xml"_s} + wordSideParts(c, main),
               paragraphs);
-    result.pages = paginate(paragraphs.list, c.limits.partChars);
+    Pages pages = paginated(paragraphs.list, c.limits.partChars);
+    result.pages = std::move(pages.pages);
+    placePictures(result, paragraphs, pages.starts, 0, c.limits.maxPictures);
     return result;
 }
 
@@ -665,17 +846,20 @@ QString officeDocument(Context &c, const QString &fallback)
     return fallback;
 }
 
-/// A slide's page: its paragraphs, then (after a blank line) its speaker notes.
-QString slidePage(Context &c, const QString &slide)
+/// A slide's page onto `result`: its paragraphs, then (after a blank line) its speaker notes; its
+/// pictures.
+void addSlidePage(Context &c, const QString &slide, DocumentText &result)
 {
     Paragraphs paragraphs;
     paragraphs.budget = &c.budget;
+    paragraphs.collectPictures = true;
     if (readPart(c, slide, Dialect::Slide, paragraphs) == Part::Locked)
         c.locked = true;
     QString page = paragraphs.list.join(u'\n');
     if (const QString notes = speakerNotes(c, slide); !notes.isEmpty())
         page += u"\n\n"_s + notes;
-    return page;
+    result.pages.append(page);
+    placePictures(result, paragraphs, {}, int(result.pages.size()) - 1, c.limits.maxPictures);
 }
 
 DocumentText readSlides(Context &c)
@@ -693,7 +877,7 @@ DocumentText readSlides(Context &c)
     for (const QString &part : std::as_const(slides)) {
         if (c.cancelledNow || result.pages.size() >= MaxPages)
             break;
-        result.pages.append(slidePage(c, part));
+        addSlidePage(c, part, result);
     }
     return result;
 }
@@ -823,15 +1007,17 @@ DocumentText readWorkbook(Context &c)
 }
 
 /// `paragraphs` cut at `breaks` (each part's own pages, an empty part none), else as one text.
-QStringList paginateParts(const QStringList &paragraphs, const QList<qsizetype> &breaks, qsizetype target)
+Pages paginateParts(const QStringList &paragraphs, const QList<qsizetype> &breaks, qsizetype target)
 {
-    QStringList pages;
+    Pages out;
     qsizetype from = 0;
-    for (const qsizetype end : breaks) {
-        pages += paginate(paragraphs.mid(from, end - from), target);
+    for (const qsizetype end : breaks + QList<qsizetype>{paragraphs.size()}) {
+        const Pages part = paginated(paragraphs.mid(from, end - from), target, from);
+        out.pages += part.pages;
+        out.starts += part.starts;
         from = end;
     }
-    return pages + paginate(paragraphs.mid(from), target);
+    return out;
 }
 
 DocumentText readOpenDocumentParts(Context &c, bool pagePerPart)
@@ -845,7 +1031,9 @@ DocumentText readOpenDocumentParts(Context &c, bool pagePerPart)
     Paragraphs paragraphs;
     paragraphs.budget = &c.budget;
     paragraphs.pagePerPart = pagePerPart;
+    paragraphs.collectPictures = true;
     const Part status = readPart(c, u"content.xml"_s, Dialect::OpenDocument, paragraphs);
+    paragraphs.collectPictures = false;
     if (status == Part::Locked)
         c.locked = true;
     if (status != Part::Ok)
@@ -854,7 +1042,9 @@ DocumentText readOpenDocumentParts(Context &c, bool pagePerPart)
     // The master pages' headers and footers (their only paragraphs in styles.xml), after the text.
     if (!c.cancelledNow && !paragraphs.full())
         readPart(c, u"styles.xml"_s, Dialect::OpenDocument, paragraphs);
-    result.pages = paginateParts(paragraphs.list, paragraphs.breaks, c.limits.partChars);
+    Pages pages = paginateParts(paragraphs.list, paragraphs.breaks, c.limits.partChars);
+    result.pages = std::move(pages.pages);
+    placePictures(result, paragraphs, pages.starts, 0, c.limits.maxPictures);
     return result;
 }
 
@@ -884,132 +1074,179 @@ bool isBlock(QStringView name)
     return blocks.contains(name.toString());
 }
 
-/// The body's text of an XHTML part, a paragraph at every block element.
+/// XHTML elements whose text is no part of the book's (and SVG's: a picture's).
+bool isSkippedXhtml(QStringView name)
+{
+    static constexpr QStringView skipped[] = {u"script", u"style", u"head", u"svg", u"rp", u"noscript", u"template"};
+    return std::ranges::find(skipped, name) != std::end(skipped);
+}
+
+/// The body's text of an XHTML part, a paragraph at every block element; its pictures (img src).
+class XhtmlReader {
+public:
+    XhtmlReader(QByteArrayView data, Paragraphs &out) : m_xml(data.toByteArray()), m_out(out) { configure(m_xml); }
+
+    /// False: stopped by `cancelled`. (An XHTML DOCTYPE only names its DTD: nothing is fetched.
+    /// Own entities: refused.)
+    bool run(const std::function<bool()> &cancelled)
+    {
+        const ReadEnd ended = readTokens(m_xml, m_out, cancelled, *this);
+        if (ended == ReadEnd::Done)
+            flush();
+        return ended != ReadEnd::Cancelled;
+    }
+
+    void end()
+    {
+        if (isBlock(m_xml.name()))
+            flush();
+    }
+    void characters() { m_current += m_xml.text(); }
+    void entity() { m_current += htmlEntity(m_xml.name()); }
+
+    void start()
+    {
+        const QStringView name = m_xml.name();
+        if (isSkippedXhtml(name)) {
+            m_xml.skipCurrentElement();
+            return;
+        }
+        if (isBlock(name))
+            flush();
+        if (name == u"img" && m_out.collectPictures && m_out.pictures.size() < MaxPictureRefs)
+            m_out.pictures.append({m_out.list.size(), attribute(m_xml, u"src")});
+    }
+
+private:
+    void flush()
+    {
+        if (m_current.isEmpty())
+            return;
+        m_out.add(m_current.simplified());
+        m_current.clear();
+    }
+
+    QXmlStreamReader m_xml;
+    Paragraphs &m_out;
+    QString m_current;
+};
+
 bool readXhtml(QByteArrayView data, Paragraphs &out, const std::function<bool()> &cancelled)
 {
-    QXmlStreamReader xml(data.toByteArray());
+    return XhtmlReader(data, out).run(cancelled);
+}
+
+/// The package (OPF) META-INF/container.xml names ("" none).
+QString epubPackage(Context &c)
+{
+    QByteArray bytes;
+    if (c.archive.read(u"META-INF/container.xml"_s, bytes) != Part::Ok)
+        return {};
+    QXmlStreamReader xml(bytes);
     configure(xml);
-    QString current;
-    int tokens = 0;
-    const auto flush = [&] {
-        if (!current.isEmpty()) {
-            out.add(current.simplified());
-            current.clear();
-        }
-    };
-    while (!xml.atEnd() && !out.full()) {
-        if (++tokens % CancelEvery == 0 && cancelled && cancelled())
-            return false;
-        switch (xml.readNext()) {
-        case QXmlStreamReader::DTD:
-            // (An XHTML DOCTYPE only names its DTD: nothing is fetched. Own entities: refused.)
-            if (declaresEntities(xml))
-                return true;
-            break;
-        case QXmlStreamReader::StartElement: {
-            const QStringView name = xml.name();
-            if (name == u"script" || name == u"style" || name == u"head" || name == u"svg" || name == u"rp"
-                || name == u"noscript" || name == u"template") {
-                xml.skipCurrentElement();
-                break;
-            }
-            if (isBlock(name))
-                flush();
-            break;
-        }
-        case QXmlStreamReader::EndElement:
-            if (isBlock(xml.name()))
-                flush();
-            break;
-        case QXmlStreamReader::Characters:
-            current += xml.text();
-            break;
-        case QXmlStreamReader::EntityReference:
-            current += htmlEntity(xml.name());
-            break;
-        default: break;
-        }
+    while (const auto token = nextToken(xml)) {
+        if (*token == Token::Start && xml.name() == u"rootfile")
+            return resolveTarget(QString(), attribute(xml, u"full-path"));
     }
-    flush();
-    return true;
+    return {};
+}
+
+/// An item of an EPUB package's manifest.
+struct EpubItem {
+    QString href;
+    QString type;
+    bool isText() const { return type.isEmpty() || type.contains(u"html"_s) || type.contains(u"dtbook"_s); }
+};
+
+/// The text files of `spine` (item ids) by `manifest`, from the package `package`, each once.
+QStringList spineFiles(const QString &package, const QHash<QString, EpubItem> &manifest, const QStringList &spine)
+{
+    QStringList files;
+    for (const QString &id : spine) {
+        const EpubItem item = manifest.value(id);
+        const QString file = item.href.isEmpty() ? QString() : resolveTarget(package, item.href);
+        if (item.isText() && !file.isEmpty() && !files.contains(file))
+            files.append(file);
+    }
+    return files;
+}
+
+/// The package's text files in its spine's order (empty: unreadable).
+QStringList epubSpine(Context &c, const QString &package)
+{
+    QByteArray bytes;
+    if (package.isEmpty() || c.archive.read(package, bytes) != Part::Ok)
+        return {};
+    QHash<QString, EpubItem> manifest;
+    QStringList spine;
+    QXmlStreamReader xml(bytes);
+    configure(xml);
+    while (manifest.size() < 100'000 && spine.size() < 100'000) {
+        const auto token = nextToken(xml);
+        if (!token)
+            break;
+        if (*token != Token::Start)
+            continue;
+        if (xml.name() == u"item")
+            manifest.insert(attribute(xml, u"id"), {attribute(xml, u"href"), attribute(xml, u"media-type")});
+        else if (xml.name() == u"itemref")
+            spine.append(attribute(xml, u"idref"));
+    }
+    return spineFiles(package, manifest, spine);
+}
+
+/// Without a readable package: every XHTML file by its name.
+QStringList epubFilesByName(Context &c)
+{
+    QStringList files;
+    for (const QString &name : c.archive.names()) {
+        const QString lower = name.toLower();
+        if (lower.endsWith(u".xhtml"_s) || lower.endsWith(u".html"_s) || lower.endsWith(u".htm"_s))
+            files.append(name);
+    }
+    std::ranges::sort(files);
+    return files;
+}
+
+/// One XHTML file's pages (one over epubUnitChars is cut) and pictures onto `result`.
+void readEpubFile(Context &c, const QString &file, DocumentText &result)
+{
+    QByteArray data;
+    const Part status = c.archive.read(file, data);
+    if (status == Part::Locked)
+        c.locked = true;
+    if (status != Part::Ok)
+        return; // (a part missing or refused: the rest is read)
+    Paragraphs paragraphs;
+    paragraphs.budget = &c.budget;
+    paragraphs.collectPictures = true;
+    if (!readXhtml(data, paragraphs, c.cancelled))
+        c.cancelledNow = true;
+    if (paragraphs.list.isEmpty())
+        return; // (a cover, a title page of pictures: no page for it)
+    // (img's src: a path from the file, as OpenDocument's references are.)
+    resolvePictures(c, file, Dialect::OpenDocument, paragraphs, 0);
+    const int first = int(result.pages.size());
+    const Pages pages = paginated(paragraphs.list, c.limits.epubUnitChars);
+    result.pages.append(pages.pages);
+    placePictures(result, paragraphs, pages.starts, first, c.limits.maxPictures);
 }
 
 DocumentText readEpub(Context &c)
 {
     DocumentText result;
-    QByteArray bytes;
-    QString package;
-    if (c.archive.read(u"META-INF/container.xml"_s, bytes) == Part::Ok) {
-        QXmlStreamReader xml(bytes);
-        configure(xml);
-        while (!xml.atEnd()) {
-            if (xml.readNext() == QXmlStreamReader::DTD && declaresEntities(xml))
-                break;
-            if (xml.isStartElement() && xml.name() == u"rootfile") {
-                package = resolveTarget(QString(), attribute(xml, u"full-path"));
-                break;
-            }
-        }
-    }
-    // The spine: the package's items in reading order. Without a readable package: every XHTML
-    // file by its name.
-    QStringList files;
-    if (!package.isEmpty() && c.archive.read(package, bytes) == Part::Ok) {
-        struct Item {
-            QString href;
-            QString type;
-        };
-        QHash<QString, Item> manifest;
-        QStringList spine;
-        QXmlStreamReader xml(bytes);
-        configure(xml);
-        while (!xml.atEnd() && manifest.size() < 100'000 && spine.size() < 100'000) {
-            if (xml.readNext() == QXmlStreamReader::DTD && declaresEntities(xml))
-                break;
-            if (!xml.isStartElement())
-                continue;
-            if (xml.name() == u"item")
-                manifest.insert(attribute(xml, u"id"), {attribute(xml, u"href"), attribute(xml, u"media-type")});
-            else if (xml.name() == u"itemref")
-                spine.append(attribute(xml, u"idref"));
-        }
-        for (const QString &id : std::as_const(spine)) {
-            const auto it = manifest.constFind(id);
-            if (it == manifest.constEnd() || it->href.isEmpty())
-                continue;
-            const bool text = it->type.isEmpty() || it->type.contains(u"html"_s) || it->type.contains(u"dtbook"_s);
-            const QString file = resolveTarget(package, it->href);
-            if (text && !files.contains(file))
-                files.append(file);
-        }
-    }
+    const QString package = epubPackage(c);
+    QStringList files = epubSpine(c, package);
     if (files.isEmpty()) {
         if (package.isEmpty() && !c.archive.contains(u"mimetype"_s))
             return result; // (no EPUB at all)
-        for (const QString &name : c.archive.names()) {
-            const QString lower = name.toLower();
-            if (lower.endsWith(u".xhtml"_s) || lower.endsWith(u".html"_s) || lower.endsWith(u".htm"_s))
-                files.append(name);
-        }
-        std::ranges::sort(files);
+        files = epubFilesByName(c);
     }
     result.status = DocumentText::Status::Ok;
     for (const QString &file : std::as_const(files)) {
         if (c.cancelledNow || c.budget.exhausted() || result.pages.size() >= MaxPages)
             break;
-        QByteArray data;
-        const Part status = c.archive.read(file, data);
-        if (status == Part::Locked)
-            c.locked = true;
-        if (status != Part::Ok)
-            continue; // (a part missing or refused: the rest is read)
-        Paragraphs paragraphs;
-        paragraphs.budget = &c.budget;
-        if (!readXhtml(data, paragraphs, c.cancelled))
-            c.cancelledNow = true;
-        if (paragraphs.list.isEmpty())
-            continue; // (a cover, a title page of pictures: no page for it)
-        result.pages.append(paginate(paragraphs.list, c.limits.epubUnitChars));
+        readEpubFile(c, file, result);
     }
     return result;
 }
@@ -1151,11 +1388,23 @@ Record documentRecord(DocumentFormat format, const DocumentText &text, quint32 e
     record.pages.reserve(pages);
     for (int i = 0; i < pages; ++i) {
         Page page;
-        page.source = PageSource::TextLayer;
+        const bool pictures = std::ranges::any_of(text.pictures, [i](const DocumentPicture &p) { return p.page == i + 1; });
+        page.source = pictures ? PageSource::NeedsOcr : PageSource::TextLayer;
         page.text = text.pages.at(i).left(MaxPageText);
         record.pages.append(std::move(page));
     }
     return record;
+}
+
+std::optional<QByteArray> readDocumentPicture(QIODevice &device, const QString &entry, const DocumentLimits &limits)
+{
+    if (!readableDevice(device) || device.size() > limits.maxFileBytes || !isPictureName(entry))
+        return std::nullopt;
+    Archive archive(device, limits);
+    QByteArray bytes;
+    if (!archive.open() || archive.read(entry, bytes) != Part::Ok)
+        return std::nullopt;
+    return bytes;
 }
 
 } // namespace brulion::attachments

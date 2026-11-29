@@ -1,7 +1,8 @@
 // The text of documents for the whole-notebook search (docs/UI.md "Searching attachments"): DOCX
 // and PPTX (Office Open XML), ODT (OpenDocument) and EPUB are ZIP files of XML / XHTML; this reads
 // their paragraphs in reading order, never anything else — no macros, no embedded objects, no
-// styles, no pictures. Part of the attachments module — see attachments/attachments.h.
+// styles; the pictures in the text are listed (for OCR), each read alone when asked for. Part of
+// the attachments module — see attachments/attachments.h.
 //
 //   DOCX  word/document.xml (the part `_rels/.rels` names as the office document) — the paragraphs
 //         w:p with w:t, tabs and line breaks, text boxes, then the footnotes and endnotes; deleted
@@ -81,6 +82,17 @@ struct DocumentLimits {
     qsizetype partChars = 4000;
     /// EPUB: a file's page is cut at the first paragraph end past this many characters.
     qsizetype epubUnitChars = 30'000;
+    /// The pictures listed (DocumentText::pictures).
+    int maxPictures = 1000;
+};
+
+/// A picture of a document that OCR can read: the archive's entry holding it and the page it is on.
+struct DocumentPicture {
+    /// 1-based, as DocumentText::pages.
+    int page = 0;
+    /// The archive's entry ("word/media/image1.png"), as readDocumentPicture() takes it.
+    QString entry;
+    friend bool operator==(const DocumentPicture &, const DocumentPicture &) = default;
 };
 
 struct DocumentText {
@@ -100,6 +112,13 @@ struct DocumentText {
     QStringList pages;
     /// Part of the text was cut: a limit was reached.
     bool truncated = false;
+    /// The pictures in the document's own text, in reading order, each once a page: DOCX's main
+    /// part (DrawingML a:blip, VML v:imagedata — not the headers' and footers' logos), PPTX's
+    /// slides, ODT's / ODP's / ODS's draw:image, EPUB's img; only PNG, JPEG, BMP, WebP and TIFF in
+    /// the archive (no link outside it, no EMF / WMF / SVG / GIF); at most maxPictures. A page of
+    /// pictures only (a scan pasted into Word) is a page "" (EPUB: a file without text, a cover, is
+    /// none, nor are its pictures).
+    QList<DocumentPicture> pictures;
 };
 
 /// The text of the file read from `device` (random access, open for reading). `cancelled` is asked
@@ -108,9 +127,14 @@ std::optional<DocumentText> extractDocumentText(QIODevice &device, DocumentForma
                                                 const DocumentLimits &limits = {},
                                                 const std::function<bool()> &cancelled = {});
 
+/// The bytes of the picture `entry` (DocumentText::pictures) of the document read from `device`,
+/// within `limits` as the text (maxPartBytes, the "zip bomb" checks); nullopt for an entry that is
+/// missing, refused or no picture's name, or a file that is no such archive.
+std::optional<QByteArray> readDocumentPicture(QIODevice &device, const QString &entry, const DocumentLimits &limits = {});
+
 /// What a record keeps of `text`: the kind of `format`, `extractor`, a page per page (their text
-/// "the file's own": PageSource::TextLayer, at most MaxPageText and MaxPages of them); locked /
-/// unreadable from the status.
+/// "the file's own": PageSource::TextLayer — a page with pictures PageSource::NeedsOcr, its text
+/// kept —, at most MaxPageText and MaxPages of them); locked / unreadable from the status.
 Record documentRecord(DocumentFormat format, const DocumentText &text, quint32 extractor);
 
 } // namespace brulion::attachments

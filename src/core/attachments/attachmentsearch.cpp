@@ -1,4 +1,5 @@
 #include "attachments/attachmentsearch.h"
+#include "attachments/documenttext.h"
 
 #include "text/text.h"
 #include "util/paths.h"
@@ -100,11 +101,11 @@ std::pair<int, int> AttachmentSearch::fromDocId(const QString &id)
     return {QStringView(id).first(colon).toInt(), QStringView(id).sliced(colon + 1).toInt()};
 }
 
-AttachmentSearch::PreparedPage AttachmentSearch::preparePage(int page, const Page &text)
+AttachmentSearch::PreparedPage AttachmentSearch::preparePage(int page, const Page &text, Kind kind)
 {
     PreparedPage out;
     out.page = page;
-    out.ocr = text.source == PageSource::Ocr;
+    out.ocr = text.source == PageSource::Ocr && !isDocumentKind(kind);
     out.document = SearchIndex::prepare({}, {}, text.text);
     return out;
 }
@@ -120,7 +121,7 @@ AttachmentSearch::Prepared AttachmentSearch::prepare(const QString &path, const 
         const Page &page = record.pages.at(i);
         if (page.text.trimmed().isEmpty())
             continue;
-        out.pages.append(preparePage(int(i + 1), page));
+        out.pages.append(preparePage(int(i + 1), page, record.kind));
     }
     return out;
 }
