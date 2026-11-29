@@ -5,6 +5,8 @@ target_include_directories(tst_atrament_tasks PRIVATE ${PROJECT_SOURCE_DIR}/test
 target_compile_definitions(tst_atrament_tasks PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_search SOURCES tst_atrament_search.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_search PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_agenda SOURCES tst_atrament_agenda.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_agenda PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_month SOURCES tst_atrament_month.cpp LIBS brulion_views_atrament Qt6::Gui)

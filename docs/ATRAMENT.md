@@ -1858,25 +1858,34 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    icon; a click asks for its query (`recent`: SearchView.applyRecent, the field keeping the
    keyboard), "Clear" for none (`clearRecent`); with none the view's QML empty state shows
    (tst_atrament_search recentSearchesWhileIdle, the self-test's first steps: a search remembered,
-   drawn, clicked, its results). **Not yet**: the field as an Atrament `TextInput` (it stays QML),
-   a pressed row's background (the delegate's `down`).
+   drawn, clicked, its results). **Not yet**: a pressed row's background (the delegate's `down`).
    **The field** (designed 2026-11-29; `views/atrament/searchfield.h`, AtramentView kind
    `searchfield`, the same `viewsAtrament`): BSearchField's place in SearchView's column taken by a
    small Atrament view of one TextInput — the search icon, the placeholder ("Search in all notes…",
    "Search in %1…") and the field's name for screen readers from the look's map, the clear button
    (×) while it has text — kept focused in its own window, so the AtramentView's Qt focus is the
    field's (IME, the touch keyboard through the host as for the editor). Its inputs come in the look's
-   map (`text`: the query SearchView shows — a recent search picked, a route's query, set into the
+   map (`query`: the text SearchView shows — a recent search picked, a route's query, set into the
    field only when it differs and no word is being composed); its outputs are actions: `text` on
    each change (SearchView debounces it into results.query, as BSearchField's 180 ms), `move`
    {by: ±1, ±8} for ↓ ↑ PageDown PageUp, `accept` {newTab} for Enter / Ctrl+Enter, `escape`
-   (empty field: SearchView's own Escape) after Escape cleared the text. SearchView keeps one
-   `queryText` read from whichever field shows, so its other code (the route, remember(), the
-   filters' visibility) stays the same. A model-less kind: `make` gets a view with no model
+   (empty field: SearchView's own Escape) after Escape cleared the text. BSearchField stays,
+   hidden, holding the text and its debounced search (the field's `text` goes into it), so the rest
+   of SearchView (the route, remember(), the filters) reads `field.text` as before;
+   `focusField()` gives the keyboard to whichever field shows. A model-less kind: `make` gets a view with no model
    (`makeAlone`). Tests: `tst_atrament_searchfield` (typing and its `text`, a composed word's
    text only once committed, the look's `text` set into it and not echoed back, the keys' actions,
    Escape clearing then asking, the clear button, the placeholder and the name for screen readers),
-   the search self-test typing its query through the Atrament field. Measured: a scroll step through
+   the search self-test typing its query through the Atrament field.
+   **Built** (2026-11-29) as designed: `searchfield.h` (SearchFieldView, its words from a table),
+   `qml/content/SearchAtramentField.qml`, SearchView's `fieldAction()` and `focusField()`; the
+   model-less kind is `makeAlone` beside `make` (both through `made`). A word being composed keeps
+   its keys (↓ is the input method's then, not a move) and is not replaced by the host's query.
+   Tested by `tst_atrament_searchfield` (8 functions: the focus and the name and placeholder for
+   screen readers, a new look's words, typing told, a composed word once committed, the host's
+   query not told back, the keys' actions as data and the caret they leave alone, Escape, the clear
+   button) and `tst_views_qml_atrament_search` (a key typed through Qt into the Atrament field is
+   the query, Escape clears it, ↓ there moves the current result). Measured: a scroll step through
    1 000 results 0.3 ms of scene, 0.7 ms with the CPU renderer (median; docs/PERFORMANCE.md
    "Atrament's views against M3").
 3. **Calendar, the agenda** (2026-11-28; `src/app/views/atrament/agendaview.h`,

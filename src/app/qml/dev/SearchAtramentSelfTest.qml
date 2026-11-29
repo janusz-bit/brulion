@@ -47,7 +47,23 @@ Item {
     }
     function current(): int { return QmlCall.integer(QmlCall.get(test.searchView, "currentResult")) }
 
+    function query(): string { return QmlCall.text(QmlCall.get(test.searchView, "query")) }
     function runSteps(): void {
+        // The field drawn by Atrament has the keyboard: a key typed is the query, Escape clears it.
+        if (test.at()) {
+            QmlCall.call(test.searchView, "focusField")
+            events.keyClick(Qt.Key_K, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(test.query() === "k")
+        if (test.at()) {
+            test.check(test.query() === "k", "a key typed into the field drawn by Atrament is the query: \"" + test.query() + "\"")
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(test.query() === "")
+        if (test.at())
+            test.check(test.query() === "", "Escape clears it")
         // Nothing typed yet: the recent searches drawn by Atrament; a click on one searches it.
         if (test.at())
             QmlCall.call1(test.searchView, "remember", "remont")

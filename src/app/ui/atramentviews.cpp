@@ -16,6 +16,7 @@
 #include "dateshelper.h"
 #include "daypanelview.h"
 #include "monthview.h"
+#include "searchfield.h"
 #include "searchmodel.h"
 #include "searchview.h"
 #include "tasklistmodel.h"
@@ -125,6 +126,7 @@ void configure(views::SearchResultsView &v, QQmlEngine *engine)
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
 }
 void configure(views::MonthView &, QQmlEngine *) { }
+void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
@@ -150,15 +152,25 @@ void configure(views::AgendaView &v, QQmlEngine *engine)
 // A view's kind: its name (AtramentView.view) and how it is made over `viewModel` (null: the model
 // is not its kind's).
 using Maker = std::shared_ptr<AtramentView::Views> (*)(at::App &, QObject *, QPointer<AtramentView>, QQmlEngine *);
+// The view over `model` (null for a model-less kind) with the app's hooks.
+template<class View, class Model>
+std::shared_ptr<AtramentView::Views> made(at::App &app, Model *model, QPointer<AtramentView> item, QQmlEngine *engine)
+{
+    auto views = std::make_shared<EntityViews<View>>(app, model, item);
+    views->entity.update(app, [engine](View &v, at::Context<View> &) { configure(v, engine); });
+    return views;
+}
 template<class View, class Model>
 std::shared_ptr<AtramentView::Views> make(at::App &app, QObject *model, QPointer<AtramentView> item, QQmlEngine *engine)
 {
     auto *m = qobject_cast<Model *>(model);
-    if (!m)
-        return nullptr;
-    auto made = std::make_shared<EntityViews<View>>(app, m, item);
-    made->entity.update(app, [engine](View &v, at::Context<View> &) { configure(v, engine); });
-    return made;
+    return m ? made<View>(app, m, item, engine) : nullptr;
+}
+// A view with no model of its own (the search field: its look's map is all it is given).
+template<class View>
+std::shared_ptr<AtramentView::Views> makeAlone(at::App &app, QObject *, QPointer<AtramentView> item, QQmlEngine *engine)
+{
+    return made<View>(app, static_cast<QObject *>(nullptr), item, engine);
 }
 struct Kind {
     QStringView name;
@@ -166,6 +178,7 @@ struct Kind {
 };
 const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::TaskListModel>},
                        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
+                       {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},

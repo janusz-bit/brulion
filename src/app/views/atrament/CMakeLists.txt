@@ -7,6 +7,7 @@ qt_add_library(brulion_views_atrament STATIC
     modelrows.h modelrows.cpp
     tasksview.h tasksview.cpp
     searchview.h searchview.cpp
+    searchfield.h searchfield.cpp
     agendaview.h agendaview.cpp
     planningrow.h planningrow.cpp
     daypanelview.h daypanelview.cpp

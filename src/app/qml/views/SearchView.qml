@@ -69,7 +69,30 @@ FocusScope {
     function applyRecent(query: string): void {
         root.applyQuery(query)
         if (!Theme.touchUi)
+            root.focusField()
+    }
+    /// The field the keyboard goes to: drawn by Atrament (usesAtrament) or BSearchField, which keeps
+    /// the text either way (`field.text`, its debounced search).
+    function focusField(): void {
+        const drawn = atramentField.item as Item
+        if (drawn !== null)
+            drawn.forceActiveFocus()
+        else
             field.forceActiveFocus()
+    }
+    /// What the field drawn by Atrament asks (views/atrament/searchfield.h): its text into
+    /// BSearchField's, ↓ ↑ PageDown PageUp, Enter / Ctrl+Enter.
+    function fieldAction(action: string, args: var): void {
+        actionInfo.map = args
+        const text = "" + AppController.routeText(actionInfo.map, "text")
+        const by = 0 + AppController.routeInt(actionInfo.map, "by", 0)
+        const newTab = AppController.routeFlag(actionInfo.map, "newTab") === true
+        if (action === "text")
+            field.text = text
+        else if (action === "move")
+            root.move(by)
+        else if (action === "accept")
+            root.openCurrent(newTab)
     }
     function openAtramentResult(row: int, target: string, modifiers: int): void {
         root.setCurrentResult(row)
@@ -217,8 +240,9 @@ FocusScope {
             field.focus = false
             return
         }
-        field.forceActiveFocus()
-        field.selectAll()
+        root.focusField()
+        if (atramentField.item === null)
+            field.selectAll()
     }
     onVisibleChanged: if (visible) takeFocus()
     onRouteChanged: followRoute()
@@ -252,9 +276,35 @@ FocusScope {
         anchors.topMargin: Theme.compact ? Theme.space3 : Theme.space6
         spacing: Theme.space3
 
+        // Drawn by Atrament (usesAtrament; loaded by file name, as the results): BSearchField stays,
+        // hidden, holding the text and its debounced search.
+        Loader {
+            id: atramentField
+            active: root.usesAtrament
+            visible: active
+            Layout.fillWidth: true
+            Layout.leftMargin: root.sideMargin
+            Layout.rightMargin: root.sideMargin
+            Layout.preferredHeight: Theme.controlHeight
+            source: active ? "../content/SearchAtramentField.qml" : ""
+            onLoaded: QmlCall.set(atramentField.item, "searchView", root)
+            Binding {
+                target: atramentField.item
+                property: "text"
+                value: field.text
+                when: atramentField.item !== null
+            }
+            Binding {
+                target: atramentField.item
+                property: "placeholder"
+                value: field.placeholderText
+                when: atramentField.item !== null
+            }
+        }
         BSearchField {
             id: field
             objectName: "searchField"
+            visible: !atramentField.visible
             Layout.fillWidth: true
             Layout.leftMargin: root.sideMargin
             Layout.rightMargin: root.sideMargin
