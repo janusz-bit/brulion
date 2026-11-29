@@ -17,13 +17,14 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
   journal, Tasks, the calendar and its agenda, All pages, Search, Tags, the graph, Settings, Code mode — is
   built in the background a moment after the notebook opens and stays, also while another program
   is in front or the window is hidden; nothing is let go unless the system says memory is low
-  (Android) or you turn on **Settings → Application → Save memory**, which brings back the
+  (Android; on a computer when very little is left) or you turn on **Settings → Application → Save memory**, which brings back the
   memory-first behaviour below. With 10,000 notes, going to a view the first time takes 12–29 ms
   instead of 0.1–0.6 s (Tasks, the calendar, All pages, Tags; the graph still lays out a moment),
   and the work behind it is a tenth or less of what it was (instructions: Tasks 906 → 69 M, the
   calendar 1 835 → 243 M, All pages 560 → 85 M); coming back to Brulion after it was in the
-  background shows it at once, where it was (on the Android emulator a "hot" start of 0.27 s). It
-  costs memory: about 510 MB a quarter of a minute after the start instead of 280 MB, 540–550 MB
+  background shows it at once, where it was (on the Android emulator a "hot" start of 0.27 s). The
+  four notes opened last stay too: going back to one takes 14 ms instead of 40 ms, scrolled where
+  you left it. It costs memory: about 510 MB a quarter of a minute after the start instead of 280 MB, 540–550 MB
   while you move between views or with the window hidden instead of 260–400 MB ("Ready at once"
   below).
 
@@ -3742,8 +3743,30 @@ built after it), the GUI stalls while indexing longer on the loaded machine (the
 1.8 s, the longest 46 → 84 ms; not timed quietly). On the Android emulator (API 36, Debug x86_64,
 the sample notebook): a cold start 1.77 s, the app back from the home screen after 15 s a "hot"
 start of 0.27 s with every view still there; `am send-trim-memory … RUNNING_LOW` let go of what was
-hidden and of the program's own pages, 121 MB (317 → 195 MB). The recently opened pages are not
-kept as views yet (a page is made again when it is opened again: TODO.md "Performance").
+hidden and of the program's own pages, 121 MB (317 → 195 MB).
+
+**The notes opened last** (2026-11-29, later): four page slots (`ShellRouteView.keepsPages`,
+docs/UI.md "Navigation") keep the notes shown last as views of their own, hidden, where they were
+scrolled; a PDF and an encrypted page are not kept. Measured with `switch-pages` (200 page
+openings one after another, the 10 000-note vault, Release, Xvfb; three runs of each, interleaved,
+medians; the machine at load 2–10) against the same build with "Save memory" on
+(`BENCH_SAVE_MEMORY=1`, the probe), which keeps no page:
+
+| switch-pages | Save memory (pages made again) | kept (default) |
+|---|---:|---:|
+| three notes in turn: opening to its frame, median / p95 | 39.7 / 51.7 ms | 14.1 / 29.1 ms |
+| the same, the run's CPU time | 45.8 s | 27.6 s |
+| 50 notes in turn (more than the slots): median / p95 | 36.0 / 53.6 ms | 35.5 / 60.8 ms |
+| RSS after 200 openings (three / 50 notes) | 509 / 528 MB | 690 / 737 MB |
+
+Going back to one of the notes kept takes a third of the time; with more notes than slots each
+opening reuses the slot shown longest ago, as fast as before (its p95 a little higher: that slot's
+view loads another page). The memory (most of it the views built ahead, above) stops growing once
+those are built — the items and the heap are level from the 80th opening on (12 700 items,
+434 MB heap with three notes; 14 300 / 457 MB with 50), so four slots are a bound, not a leak.
+Two bugs the long-lived page views showed in the shell self-test were fixed with it: a properties
+panel or an inline editor of a row the list had let go of (waiting for its deletion) took the
+focus request or stayed the editor's `activeEditor`.
 
 ### Memory: only what is in use (2026-11-25)
 
