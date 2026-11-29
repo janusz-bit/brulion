@@ -190,6 +190,23 @@ class TestRemoteControl : public QObject {
         r.json = QJsonDocument::fromJson(r.out).object();
         return r;
     }
+    /// The click answered `clicked` took the app to `view`: its route is that view now (navigation
+    /// is synchronous, so a click that reached its button has set it by the time it is answered).
+    /// The wait's budget is roomy all the same (a slow runner's frames); a failure says where the
+    /// click went, the window's state and the route then.
+    void clickedTo(const Run &clicked, const QString &view)
+    {
+        const Run w = app({u"wait"_s, u"--route"_s, view, u"--timeout"_s, QString::number(20000 * kSlowdown)});
+        if (w.code == 0)
+            return;
+        const Run state = app({u"state"_s});
+        // The rail's face and button now: a click outside its clipped face reaches nothing.
+        const Run rail = app({u"find"_s, u"--objectName"_s, u"railSurface"_s});
+        const Run button = app({u"find"_s, u"--type"_s, u"RailButton"_s, u"--limit"_s, u"20"_s});
+        QFAIL(qPrintable(u"no route %1 after the click\nclick: %2\nwait: %3\nstate: %4\nrail: %5\nbuttons: %6"_s.arg(
+                view, QString::fromUtf8(clicked.out), w.describe(), state.describe(), rail.describe(),
+                button.describe())));
+    }
     /// Repeat `app <args>` until `done` holds (true) or the time is up.
     bool until(const QStringList &args, const std::function<bool(const Run &)> &done, int timeoutMs,
                Run *last = nullptr)
@@ -408,6 +425,9 @@ private Q_SLOTS:
         const QJsonArray items = r.result().value(u"items"_s).toArray();
         QVERIFY2(!items.isEmpty(), qPrintable(r.describe()));
         const QJsonObject item = items.first().toObject();
+        // The rail's button (what a person clicks), not another item that says "Zadania".
+        QVERIFY2(item.value(u"objectName"_s).toString() == u"sidebarNav_tasks"_s,
+                 QJsonDocument(items).toJson(QJsonDocument::Compact).constData());
         QVERIFY(item.value(u"handle"_s).toString().startsWith(u'h'));
         QVERIFY(item.value(u"visible"_s).toBool());
         QVERIFY(item.value(u"geometry"_s).toObject().value(u"width"_s).toDouble() > 0);
@@ -417,10 +437,14 @@ private Q_SLOTS:
                  item.value(u"handle"_s));
         r = app({u"click"_s, item.value(u"handle"_s).toString()});
         QVERIFY2(r.code == 0, qPrintable(r.describe()));
-        QCOMPARE(app({u"wait"_s, u"--route"_s, u"tasks"_s}).code, 0);
+        clickedTo(r, u"tasks"_s);
+        if (QTest::currentTestFailed())
+            return;
         r = app({u"click"_s, u"--text"_s, u"Kalendarz"_s, u"--exact"_s});
         QCOMPARE(r.code, 0);
-        QCOMPARE(app({u"wait"_s, u"--route"_s, u"calendar"_s}).code, 0);
+        clickedTo(r, u"calendar"_s);
+        if (QTest::currentTestFailed())
+            return;
         r = app({u"click"_s, u"Nie ma takiego przycisku"_s});
         QCOMPARE(r.code, 3);
         r = app({u"click"_s});

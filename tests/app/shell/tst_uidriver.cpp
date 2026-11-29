@@ -152,6 +152,7 @@ class TestUiDriver : public QObject {
     int prop(const char *name) const { return m_window->property(name).toInt(); }
 
 private Q_SLOTS:
+
     void init()
     {
         m_engine = new QQmlEngine(this);
@@ -493,6 +494,48 @@ private Q_SLOTS:
         m_window = nullptr;
         QTRY_COMPARE(calls, 2);
         QVERIFY(!completed);
+    }
+
+    void aClickThroughAStallIsAClick()
+    {
+        // A button that also answers a long press (as the design system's icon buttons do: their
+        // tooltip on a finger's hold): Qt's AbstractButton then emits no clicked() once its
+        // press-and-hold timer fired. A stall of the thread right after the press (a view built
+        // ahead, a slow runner) must not make the played click a long press.
+        QQmlComponent component(m_engine);
+        component.setData(R"QML(
+import QtQuick
+import QtQuick.Controls.Basic
+Button {
+    objectName: "heldButton"
+    x: 10; y: 200; width: 120; height: 40
+    text: "Zadania"
+    property int clicks: 0
+    property int holds: 0
+    onClicked: clicks++
+    onPressAndHold: holds++
+}
+)QML", QUrl(u"qrc:/held.qml"_s));
+        auto *button = qobject_cast<QQuickItem *>(component.create());
+        QVERIFY2(button, qPrintable(component.errorString()));
+        button->setParentItem(m_window->contentItem());
+        const int holdMs = QGuiApplication::styleHints()->mousePressAndHoldInterval();
+        // The stall: once the press is in, the thread blocks for longer than the hold.
+        QTimer watch;
+        watch.setInterval(1);
+        QObject::connect(&watch, &QTimer::timeout, this, [&watch, button, holdMs] {
+            if (!button->property("pressed").toBool())
+                return;
+            watch.stop();
+            QThread::msleep(ulong(holdMs + 400));
+        });
+        watch.start();
+        int calls = 0;
+        ud::play(this, m_window, ud::mouseClick(m_window, ud::pointIn(button)), [&](bool) { ++calls; });
+        QTRY_COMPARE(calls, 1);
+        QCOMPARE(button->property("holds").toInt(), 0);
+        QCOMPARE(button->property("clicks").toInt(), 1);
+        delete button;
     }
 
     void findingItems()
