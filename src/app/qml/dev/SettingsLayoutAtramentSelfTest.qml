@@ -77,7 +77,8 @@ Item {
             const top = test._top.y
             test._bottom = test.group.mapToItem(null, 0, y + height)
             const bottom = test._bottom.y
-            if (top >= 0 && bottom <= test.Window.height)
+            // (Clear of the window's edges: the status bar lies over its bottom.)
+            if (top >= 40 && bottom <= test.Window.height - 40)
                 return true
         }
         test.group.viewRevealRow(test.rowOf(key))

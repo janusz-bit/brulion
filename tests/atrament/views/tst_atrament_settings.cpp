@@ -192,6 +192,7 @@ private Q_SLOTS:
     void fieldEditedAndTold();
     void fieldFollowsTheHostWhileNotEdited();
     void fieldError();
+    void clickMovesBetweenFields();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -923,6 +924,25 @@ void TestAtramentSettings::fieldError()
     QVERIFY(framed);
     const at::Rect input = h.node(at::Role::TextInput, u"Folder dziennika")->bounds;
     QVERIFY(h.node(at::Role::Text, u"Tej wartości")->bounds.top() >= input.bottom() - 1);
+}
+
+// A click into a second field after Enter in the first: the second has the keys.
+void TestAtramentSettings::clickMovesBetweenFields()
+{
+    QVariantMap second = fieldRow(u"yyyy-MM-dd"_s);
+    second[u"key"_s] = u"journalFileFormat"_s;
+    second[u"title"_s] = u"Nazwy plików"_s;
+    Harness h({{u"rows"_s, QVariantList{fieldRow(u"journals"_s), second}}}, {640, 400});
+    h.tw.simulateClick(h.node(at::Role::TextInput, u"Folder dziennika")->bounds.center());
+    h.tw.simulateTyping(u"x");
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.view.read(h.app).currentRow(), 0);
+    h.tw.simulateClick(h.node(at::Role::TextInput, u"Nazwy plików")->bounds.center());
+    QCOMPARE(h.view.read(h.app).currentRow(), 1);
+    h.tw.simulateKeystrokes(u"ctrl-a");
+    h.tw.simulateTyping(u"x");
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.actions.last(), u"edit key=journalFileFormat text=x"_s);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

@@ -2178,7 +2178,13 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    **Built** (2026-11-29, the view; the Notebook section not hosted yet): as designed — the field's
    focus is the row's (Tab to it, out of it: told), the commit after the frame that saw the focus
    go (`App::defer`: what the host does with it is no change in the middle of a frame).
-   `tst_atrament_settings` (fieldEditedAndTold, fieldFollowsTheHostWhileNotEdited, fieldError).
+   `tst_atrament_settings` (fieldEditedAndTold, fieldFollowsTheHostWhileNotEdited, fieldError,
+   clickMovesBetweenFields). Then the Notebook group hosted: SettingsView's vaultRows() (the
+   notebook's config as "config:<name>" keys: a field's edit or a choice saved through
+   Workspace.setConfig, a refused value the field's error from `configErrors`), the reminder time's
+   clock as the field's extra button (its dialog the section's), the warnings QML under the card;
+   self-test `tst_views_qml_atrament_notebook_settings` (a folder typed and saved, a refused file
+   name format's error, the new pages' mode).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

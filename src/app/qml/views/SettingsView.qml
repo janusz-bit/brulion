@@ -99,7 +99,7 @@ Item {
         case "appearance": return appearanceSection
         case "editor": return root.settingsAtrament ? editorAtramentSection : editorSection
         case "shortcuts": return shortcutsSection
-        case "vault": return vaultSection
+        case "vault": return root.settingsAtrament ? vaultAtramentSection : vaultSection
         case "search": return searchSection
         case "reminders": return remindersSection
         case "extensions": return extensionsSection
@@ -150,6 +150,8 @@ Item {
             root.showSidebarItem(text, on)
         else if (action === "click")
             root.clickSetting(key)
+        else if (action === "edit")
+            root.editConfig(key)
         else if (action === "choose" && !root.chooseSetting(key, text))
             root.setChosen(key)
     }
@@ -182,6 +184,135 @@ Item {
         const by = 0 + AppController.routeInt(moveInfo.map, "by", 0)
         AppSettings.moveSidebarSection(id, by)
     }
+    /// The notebook's settings drawn by Atrament: a value saved to its config (a number given as
+    /// text, from a choice: the config parses it), the field's error when the config refuses it.
+    property var configErrors: ({})
+    function saveConfig(name: string, value: string): void {
+        // (Every argument made right before its call: one made before another call does not compile.)
+        const refused = root.invalidConfigText(name)
+        const typed = name === "weekStartsOn" ? 0 + Js.toNumber(value) : value
+        const ok = Workspace.setConfig(Js.withKey({}, name, typed))
+        const errorText = ok ? "" : refused
+        root.configErrors = Js.withKey(root.configErrors, name, errorText)
+    }
+    /// A field's text edited (its key "config:<name>").
+    function editConfig(key: string): void {
+        const text = "" + AppController.routeText(settingInfo.map, "text")
+        if (Js.startsWith(key, "config:"))
+            root.saveConfig(Js.substringFrom(key, 7), text)
+    }
+    function invalidConfigText(name: string): string {
+        switch (name) {
+        case "journalFileFormat": return qsTr("The format needs a day, a month and a year.")
+        case "weeklyFileFormat": return qsTr("The format needs a year (yyyy) and a week (ww), other letters in 'quotes'.")
+        case "monthlyFileFormat": return qsTr("The format needs a month and a year, and no day.")
+        case "defaultReminderTime": return qsTr("Use HH:mm, e.g. 09:00.")
+        }
+        return qsTr("This value cannot be used.")
+    }
+    function openSettingsNote(): void {
+        const path = Workspace.settingsNote !== "" ? Workspace.settingsNote : Workspace.moveSettingsToNote()
+        if (path !== "")
+            AppController.navigate({ view: "page", path: path })
+    }
+    /// The default reminder time's clock (its dialog is the section's).
+    signal reminderTimeRequested()
+    /// A text field of the notebook's config `name`: its value, its error.
+    function configText(name: string): string {
+        return "" + AppController.routeText(Workspace.config, name)
+    }
+    function configError(name: string): string {
+        return "" + AppController.routeText(root.configErrors, name)
+    }
+    readonly property list<var> pageModeOptions: [
+        { value: "document", text: qsTr("Document"), icon: "file-text" },
+        { value: "outline", text: qsTr("Outline"), icon: "list" }
+    ]
+    readonly property list<var> weekStartOptions: [
+        { value: 1, text: qsTr("Monday") },
+        { value: 7, text: qsTr("Sunday") },
+        { value: 6, text: qsTr("Saturday") }
+    ]
+    /// The Notebook group's rows as SettingsAtramentGroup takes them: what vaultSection shows (its
+    /// warnings stay QML, under the card).
+    function vaultRows(): list<var> {
+        // (The calls first: a call in an object literal's fields does not compile.)
+        const noteWords = Workspace.settingsNote !== ""
+                          ? qsTr("These settings are kept in the note “%1” too: edit them there, with your own comments, or here.").arg(Workspace.settingsNote)
+                          : qsTr("Keep these settings in a note of the notebook — edited like any page, in its history, synced with it. Older versions of Brulion keep reading them.")
+        const noteButton = Workspace.settingsNote !== "" ? qsTr("Open the note") : qsTr("Move into a note")
+        const noteIcon = Workspace.settingsNote !== "" ? "file-text" : "file-input"
+        const adopted = Workspace.config && Workspace.revision >= 0 && Workspace.isOpen ? root.adoptedSettings() : root.noStrings
+        const obsidianWords = qsTr("Taken from the Obsidian vault's settings (.obsidian): %1. They are saved to .brulion/config.json when you change a setting here.")
+                              .arg(root.obsidianLabels(adopted))
+        const pageMode = "" + AppController.routeText(Workspace.config, "pageMode")
+        const journalMode = "" + AppController.routeText(Workspace.config, "journalMode")
+        const weekStart = 0 + AppController.routeInt(Workspace.config, "weekStartsOn", 1)
+        const today = Workspace.journalPath(AppController.today())
+        const thisWeek = Workspace.revision >= 0 ? root.periodicPath("week") : ""
+        const thisMonth = Workspace.revision >= 0 ? root.periodicPath("month") : ""
+        const journalsText = root.configText("journalsFolder")
+        const journalsError = root.configError("journalsFolder")
+        const journalNamesText = root.configText("journalFileFormat")
+        const journalNamesError = root.configError("journalFileFormat")
+        const journalTemplateText = root.configText("journalTemplate")
+        const journalTemplateError = root.configError("journalTemplate")
+        const weeklyText = root.configText("weeklyFolder")
+        const weeklyError = root.configError("weeklyFolder")
+        const weeklyNamesText = root.configText("weeklyFileFormat")
+        const weeklyNamesError = root.configError("weeklyFileFormat")
+        const weeklyTemplateText = root.configText("weeklyTemplate")
+        const weeklyTemplateError = root.configError("weeklyTemplate")
+        const monthlyText = root.configText("monthlyFolder")
+        const monthlyError = root.configError("monthlyFolder")
+        const monthlyNamesText = root.configText("monthlyFileFormat")
+        const monthlyNamesError = root.configError("monthlyFileFormat")
+        const monthlyTemplateText = root.configText("monthlyTemplate")
+        const monthlyTemplateError = root.configError("monthlyTemplate")
+        const templatesText = root.configText("templatesFolder")
+        const templatesError = root.configError("templatesFolder")
+        const attachmentsText = root.configText("attachmentsFolder")
+        const attachmentsError = root.configError("attachmentsFolder")
+        const newPagesText = root.configText("newPagesFolder")
+        const newPagesError = root.configError("newPagesFolder")
+        const reminderTimeText = root.configText("defaultReminderTime")
+        const reminderTimeError = root.configError("defaultReminderTime")
+        const clock = { key: "reminderTimeClock", icon: "clock", label: qsTr("Pick a time on a clock") }
+        let rows = root.noSettingRows
+        rows = Js.appended(rows, { key: "openAnotherNotebook", kind: "button", title: Workspace.name, description: Workspace.rootPath,
+                                   text: qsTr("Open another…"), icon: "folder-open" })
+        rows = Js.appended(rows, { key: "followsOutsideLinks", kind: "switch", title: qsTr("Follow links to folders outside the notebook"),
+                                   description: qsTr("On this device only. The files of a linked folder are listed, synced and editable here."),
+                                   on: AppSettings.followsOutsideLinks })
+        rows = Js.appended(rows, { key: "config:pageMode", kind: "choice", title: qsTr("Default mode of new pages"),
+                                   description: qsTr("For pages that do not choose a mode themselves. The new-page dialog starts with it."),
+                                   options: root.pageModeOptions, value: pageMode })
+        rows = Js.appended(rows, { key: "config:journalMode", kind: "choice", title: qsTr("Journal mode"),
+                                   description: qsTr("Daily notes as an outline (like Logseq) or as documents. A day switched on its own keeps its mode."),
+                                   options: root.pageModeOptions, value: journalMode })
+        rows = Js.appended(rows, { key: "settingsNote", kind: "button", title: qsTr("Settings in a note"), description: noteWords,
+                                   text: noteButton, icon: noteIcon })
+        if (adopted.length > 0)
+            rows = Js.appended(rows, { key: "saveObsidianSettings", kind: "button", title: qsTr("Settings from Obsidian"),
+                                       description: obsidianWords, text: qsTr("Save to the notebook"), icon: "check" })
+        rows = Js.appended(rows, { key: "config:journalsFolder", kind: "field", title: qsTr("Journal folder"), description: qsTr("Where the daily pages are kept. Empty: the top of the notebook."), text: journalsText, error: journalsError, icon: "folder", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:journalFileFormat", kind: "field", title: qsTr("Journal file names"), description: qsTr("Date format, e.g. yyyy-MM-dd or dd.MM.yyyy. Today: %1").arg(today), text: journalNamesText, error: journalNamesError, icon: "", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:journalTemplate", kind: "field", title: qsTr("Journal template"), description: qsTr("New daily pages start with this page."), text: journalTemplateText, error: journalTemplateError, icon: "file-text", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:weeklyFolder", kind: "field", title: qsTr("Weekly notes folder"), description: qsTr("Empty: the top of the notebook. Open this week's note with Ctrl+Alt+W or a week number in the calendar."), text: weeklyText, error: weeklyError, icon: "folder", placeholder: qsTr("(top level)") })
+        rows = Js.appended(rows, { key: "config:weeklyFileFormat", kind: "field", title: qsTr("Weekly note file names"), description: qsTr("yyyy is the week's year, ww its number (w without a leading zero), text in 'quotes'. This week: %1").arg(thisWeek), text: weeklyNamesText, error: weeklyNamesError, icon: "", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:weeklyTemplate", kind: "field", title: qsTr("Weekly note template"), description: qsTr("New weekly notes start with this page: {{date}} is the Monday, {{end}} the Sunday, {{week}} the week's number."), text: weeklyTemplateText, error: weeklyTemplateError, icon: "file-text", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:monthlyFolder", kind: "field", title: qsTr("Monthly notes folder"), description: qsTr("Empty: the top of the notebook. Open this month's note with Ctrl+Alt+M or the month's title in the calendar."), text: monthlyText, error: monthlyError, icon: "folder", placeholder: qsTr("(top level)") })
+        rows = Js.appended(rows, { key: "config:monthlyFileFormat", kind: "field", title: qsTr("Monthly note file names"), description: qsTr("Date format of the month, e.g. yyyy-MM or MMMM yyyy. This month: %1").arg(thisMonth), text: monthlyNamesText, error: monthlyNamesError, icon: "", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:monthlyTemplate", kind: "field", title: qsTr("Monthly note template"), description: qsTr("New monthly notes start with this page: {{date}} is the 1st, {{end}} the last day, {{month}} the month's name."), text: monthlyTemplateText, error: monthlyTemplateError, icon: "file-text", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:templatesFolder", kind: "field", title: qsTr("Templates folder"), description: "", text: templatesText, error: templatesError, icon: "folder", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:attachmentsFolder", kind: "field", title: qsTr("Attachments folder"), description: qsTr("Pasted images and dropped files go here."), text: attachmentsText, error: attachmentsError, icon: "folder", placeholder: "" })
+        rows = Js.appended(rows, { key: "config:newPagesFolder", kind: "field", title: qsTr("Folder for new pages"), description: qsTr("Empty: the top of the notebook."), text: newPagesText, error: newPagesError, icon: "folder", placeholder: qsTr("(top level)") })
+        rows = Js.appended(rows, { key: "config:defaultReminderTime", kind: "field", title: qsTr("Default reminder time"), description: qsTr("For reminders written without a time (⏰ 2026-10-15)."), text: reminderTimeText, error: reminderTimeError, icon: "clock", placeholder: "", extra: clock })
+        rows = Js.appended(rows, { key: "config:weekStartsOn", kind: "choice", title: qsTr("First day of the week"),
+                                   options: root.weekStartOptions, value: weekStart })
+        return rows
+    }
+    readonly property list<string> noStrings: []
     /// A plain choice's value (as the row gave it: a number stays one) into AppSettings' `key`.
     function setChosen(key: string): void {
         QmlCall.set(AppSettings, key, settingInfo.map.value)
@@ -191,6 +322,10 @@ Item {
     function chooseSetting(key: string, value: string): bool {
         if (key === "accentColor" && value === "custom") {
             accentDialog.openWith(AppSettings.customAccent)
+            return true
+        }
+        if (Js.startsWith(key, "config:")) {
+            root.saveConfig(Js.substringFrom(key, 7), value)
             return true
         }
         if (key === "editorFont") {
@@ -220,6 +355,14 @@ Item {
             dictionaryDialog.open()
         else if (key === "layoutText")
             layoutTextDialog.openWith(AppSettings.layoutText())
+        else if (key === "openAnotherNotebook")
+            AppController.closeVault()
+        else if (key === "settingsNote")
+            root.openSettingsNote()
+        else if (key === "saveObsidianSettings")
+            Workspace.saveAdoptedConfig()
+        else if (key === "reminderTimeClock")
+            root.reminderTimeRequested()
     }
     /// What a group drawn by Atrament asks about a place in it: `reveal` {top, bottom} (the page
     /// scrolled to that row), `slot` {index, x, y} (the bottom navigation's slot: its menu of views
@@ -2266,6 +2409,66 @@ Item {
                     // (config: also Obsidian's settings, which no file revision follows)
                     text: Workspace.config && Workspace.revision >= 0 ? root.configWarnings().join("\n") : ""
                     wrapMode: Text.Wrap
+                }
+            }
+        }
+    }
+
+    // Drawn by Atrament (settingsAtrament): the Notebook group's rows from vaultRows(), its warnings
+    // (QML) under its card, the reminder time's clock dialog its own.
+    Component {
+        id: vaultAtramentSection
+        ColumnLayout {
+            spacing: Theme.space4
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: vaultAtramentLoader.implicitHeight
+                Loader {
+                    id: vaultAtramentLoader
+                    width: parent.width
+                    source: "../shell/SettingsAtramentGroup.qml"
+                    onLoaded: {
+                        QmlCall.set(vaultAtramentLoader.item, "settingsView", root)
+                        root.atramentGroup = vaultAtramentLoader.item as Item
+                    }
+                    Component.onDestruction: root.atramentGroup = null
+                }
+                Binding { target: vaultAtramentLoader.item; property: "heading"; value: qsTr("Notebook") }
+                Binding { target: vaultAtramentLoader.item; property: "note"; value: qsTr("These settings travel with the notebook to all your devices.") }
+                Binding { target: vaultAtramentLoader.item; property: "rows"; value: root.vaultRows() }
+                // Dev: its self-test (ctest tst_views_qml_atrament_notebook_settings), in developer builds only.
+                Loader {
+                    id: vaultSelfTest
+                    active: DevTools.editorScript === "notebook-settings-atrament-selftest" && root.atramentGroup !== null
+                    onActiveChanged: {
+                        if (!vaultSelfTest.active)
+                            return
+                        root.selfTestValues = { settingsView: root, group: root.atramentGroup }
+                        vaultSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsNotebookAtramentSelfTest.qml"), root.selfTestValues)
+                    }
+                }
+            }
+            BCard {
+                Layout.fillWidth: true
+                visible: vaultWarnings.text !== ""
+                tone: "warning"
+                padding: Theme.space3
+                BText {
+                    id: vaultWarnings
+                    width: parent.width
+                    text: Workspace.config && Workspace.revision >= 0 ? root.configWarnings().join("\n") : ""
+                    wrapMode: Text.Wrap
+                }
+            }
+            BTimePickerDialog {
+                id: atramentReminderTimeDialog
+                onPicked: (value) => root.saveConfig("defaultReminderTime", value)
+            }
+            Connections {
+                target: root
+                function onReminderTimeRequested(): void {
+                    const now = "" + AppController.routeText(Workspace.config, "defaultReminderTime")
+                    atramentReminderTimeDialog.openFor(now !== "" ? now : "09:00")
                 }
             }
         }
