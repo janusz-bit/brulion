@@ -1890,7 +1890,10 @@ with `write_extension` (76 pages refused) and gives "search_notes" as a block's 
 50 of Llama's 1 332 attempts ended at a look at a picture, which the bench's server cannot take —
 the app answers the tool with an error and the model goes on —, and 2 where llama-server's grammar
 had nowhere left to go — the app's runner then writes on without it —; Gemma's 4 and 1: counted as
-failed, they are at most 4 % of the attempts.) None of them is to be recommended for the assistant over the models the app
+failed, they are at most 4 % of the attempts. Since 2026-11-29 the bench does as the app with a
+picture: it finds the picture in the notebook, the server's refusal — "this model does not see
+pictures", the app's runner's words — is the tool's error and the attempt goes on; only a failed
+request of the assistant's loop fails it.) None of them is to be recommended for the assistant over the models the app
 offers; the guide (src/app/shell/guide, "A model of your own") says so in numbers.
 
 **In the AppImages and on Windows** (2026-11-25, `appimage.yml` and `windows.yml` on the branch

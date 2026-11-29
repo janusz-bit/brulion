@@ -105,6 +105,23 @@ QStringList played(Task task, const QList<Step> &steps, Outcome *outcome = nullp
     return check(task, o);
 }
 
+/// A task's solution, but a request with a picture fails as on the bench's llama-server — and in
+/// the app with a model that has no picture part.
+class BlindResponder : public SolutionResponder {
+public:
+    ai::Reply answer(const ai::Request &request, Round *round) override
+    {
+        for (const ai::Message &m : request.messages) {
+            if (!m.images.isEmpty()) {
+                ai::Reply blind;
+                blind.error = u"this model does not see pictures"_s;
+                return blind;
+            }
+        }
+        return SolutionResponder::answer(request, round);
+    }
+};
+
 /// A task file of dom-pl with `tasks`.
 QByteArray fileWith(const QJsonArray &tasks)
 {
@@ -382,6 +399,39 @@ private Q_SLOTS:
         QVERIFY2(check(task, outcome).isEmpty(), qPrintable(check(task, outcome).join(u'\n')));
         QCOMPARE(outcome.changed(), QStringList{u"Zakupy.md"_s});
         QVERIFY(outcome.before.contains(u"Przepisy/Pierogi ruskie.md"_s));
+    }
+
+    void aLookAtAPictureTheModelCannotTakeIsTheToolsError()
+    {
+        // The assistant asks for a look at a picture on its own (look_at_picture's b.ai, in a pcall):
+        // a model that cannot see it answers the tool with an error and the model goes on — the
+        // attempt is not failed by that request, as in the app.
+        QTemporaryDir books;
+        QVERIFY(QDir(books.path()).mkpath(u"obrazki-pl"_s));
+        QFile cat(books.filePath(u"obrazki-pl/kot.png"_s)); // (a 1×1 PNG)
+        QVERIFY(cat.open(QIODevice::WriteOnly));
+        cat.write(QByteArray::fromBase64(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        cat.close();
+        QFile page(books.filePath(u"obrazki-pl/Kot.md"_s));
+        QVERIFY(page.open(QIODevice::WriteOnly));
+        page.write("# Kot\n\n![[kot.png]]\n");
+        page.close();
+        Task task = taskNamed(u"dom-pl/mleko"_s);
+        task.notebook = u"obrazki-pl"_s;
+        task.solution = {calling(u"look_at_picture"_s, {{u"name"_s, u"kot.png"_s}}),
+                         answering(u"Nie widzę obrazka."_s)};
+        QTemporaryDir work;
+        BlindResponder blind;
+        const Outcome outcome = run(task, books.path(), work.path(), blind);
+        QVERIFY2(outcome.error.isEmpty(), qPrintable(outcome.error));
+        QCOMPARE(outcome.toolErrors, 1);
+        QVERIFY2(outcome.toolFailures.value(0).contains(u"does not see pictures"_s),
+                 qPrintable(outcome.toolFailures.join(u" | "_s)));
+        QCOMPARE(outcome.said, u"Nie widzę obrazka."_s);
+        // (Its round is kept, with its error: the bench counts what each request did.)
+        QVERIFY(std::any_of(outcome.rounds.cbegin(), outcome.rounds.cend(),
+                            [](const Round &r) { return r.error.contains(u"does not see pictures"_s); }));
     }
 
     void wrongAnswersFail()
@@ -1107,7 +1157,7 @@ private Q_SLOTS:
         prompt.pieces = {};
         QVERIFY(runner.generate(prompt, params).error.contains(u"not a request"_s));
         prompt.pieces = {ai::local::Piece{QString(), false, QByteArray("\x89PNG")}};
-        QVERIFY(runner.generate(prompt, params).error.contains(u"no pictures"_s));
+        QVERIFY(runner.generate(prompt, params).error.contains(u"does not see pictures"_s));
         prompt.pieces = {ai::local::Piece{u"<|im_start|>"_s, true, {}}};
         QVERIFY(runner.generate(prompt, params).error.contains(u"no token \"<|im_start|>\""_s));
         QVERIFY(fake.completions.isEmpty());

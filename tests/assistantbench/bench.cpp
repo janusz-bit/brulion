@@ -5,6 +5,7 @@
 #include "extensions/notebookhost.h"
 #include "index/vaultindex.h"
 #include "text/text.h"
+#include "util/paths.h"
 #include "vault/vault.h"
 
 #include <QDir>
@@ -512,6 +513,38 @@ QStringList Outcome::changed() const
     return paths;
 }
 
+/// The pictures of a run's notebook for b.ai (ai::requestFrom), found as the app finds them — a path
+/// in the notebook, else a file of that name anywhere in it (![[kot.png]]) — and sent as they are:
+/// the bench's model on llama-server reads none (server.cpp), as a model without its picture part
+/// in the app, and a look at one is then the tool's error, not the run's.
+ai::ImageLoader picturesOf(const Vault &vault)
+{
+    return [&vault](const QString &name, QString *why) -> std::optional<ai::Image> {
+        VaultPath path = paths::normalize(name.trimmed());
+        if (!vault.exists(path)) {
+            const QString file = paths::basename(path);
+            path.clear();
+            for (const FileStat &f : vault.files()) {
+                if (!f.isDir && paths::basename(f.path).compare(file, Qt::CaseInsensitive) == 0) {
+                    path = f.path;
+                    break;
+                }
+            }
+        }
+        QFile file(path.isEmpty() ? QString() : vault.absolutePath(path));
+        if (path.isEmpty() || !paths::isPicturePath(path) || !file.open(QIODevice::ReadOnly)) {
+            if (why)
+                *why = u"no such picture in the notebook"_s;
+            return std::nullopt;
+        }
+        ai::Image image;
+        image.data = file.readAll();
+        if (paths::extension(path) == u".png")
+            image.mediaType = u"image/png"_s;
+        return image;
+    };
+}
+
 Outcome run(const Task &task, const QString &notebooksDir, const QString &workDir, Responder &responder,
             const QString &assistant)
 {
@@ -571,13 +604,14 @@ Outcome run(const Task &task, const QString &notebooksDir, const QString &workDi
             const QVariantMap table = question.value(u"request"_s).toMap();
             countResults(table, &outcome);
             Round round;
+            // (Only the assistant's requests with tools are its loop; a look at a picture is one of
+            // its own, whose answer — or failure — is a tool's result.)
+            round.loop = !table.value(u"tools"_s).toList().isEmpty();
             ai::Reply reply;
             QString why;
-            if (const std::optional<ai::Request> request = ai::requestFrom(table, &why)) {
+            if (const std::optional<ai::Request> request = ai::requestFrom(table, &why, picturesOf(vault))) {
                 reply = responder.answer(*request, &round);
-                // (Only the assistant's requests with tools are its loop; a look at a picture is one of
-                // its own, whose answer is a tool's result.)
-                if (!request->tools.isEmpty()) {
+                if (round.loop) {
                     // A request with no more messages than the one before: the assistant asked again
                     // for an answer it did not take (one that said a change was made, none made).
                     if (request->messages.size() <= lastMessages)
@@ -619,9 +653,11 @@ Outcome run(const Task &task, const QString &notebooksDir, const QString &workDi
             break;
         }
     }
-    // The model's failure first: the script then fails with it (b.ai raises the error).
+    // The model's failure in its loop first: the script then fails with it (b.ai raises the error).
+    // A request of the assistant's own that failed (a look at a picture) is a tool's error the model
+    // went on from, as in the app.
     for (const Round &round : std::as_const(outcome.rounds)) {
-        if (!round.error.isEmpty() && outcome.error.isEmpty())
+        if (round.loop && !round.error.isEmpty() && outcome.error.isEmpty())
             outcome.error = u"the model failed: "_s + round.error;
     }
     if (r.status != extensions::Status::Suspended && !r.ok() && outcome.error.isEmpty())

@@ -450,7 +450,7 @@ bool ServerRunner::tokenizeText(const QString &text, QList<int> *out, QString *e
 std::optional<int> ServerRunner::tokenOf(const ai::local::Piece &piece, QString *error) const
 {
     if (!piece.image.isEmpty()) {
-        *error = u"the bench's llama-server reads no pictures"_s;
+        *error = u"this model does not see pictures"_s; // (the app's runner's words: llamarunner.cpp)
         return std::nullopt;
     }
     const int token = piece.special ? m_vocabulary->controls.value(piece.text, -1) : -1;

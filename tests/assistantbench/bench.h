@@ -104,6 +104,9 @@ struct Round {
     QStringList calls;  ///< the tools the reply called, by name
     QString stopReason; ///< the reply's
     QString error;      ///< the reply was an error
+    /// A request of the assistant's loop (with its tools): its error fails the run. Without: one of
+    /// the assistant's own (a look at a picture), whose failure is a tool's error.
+    bool loop = false;
     int promptTokens = 0;
     int reusedTokens = 0; ///< of the prompt: in the model's memory from the requests before
     int outputTokens = 0;
