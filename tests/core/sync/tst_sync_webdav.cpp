@@ -623,6 +623,52 @@ private Q_SLOTS:
     }
 
     // --- file operations -------------------------------------------------------------------------
+    void versionsOfAFile()
+    {
+        // Nextcloud keeps a file's earlier contents (files_versions): listed newest first with who
+        // wrote each, and each fetched by its id. A server without them says so.
+        FakeWebDavServer::Options options;
+        options.fileIds = true;
+        options.versions = true;
+        qint64 now = 1'790'000'000'000;
+        options.now = [&now] { return now; };
+        Setup s(options);
+        s.server.putFile(u"Notatki/Łódź/żółw.md"_s, "pierwsza\n", u"ania"_s);
+        now += 60'000;
+        s.server.putFile(u"Notatki/Łódź/żółw.md"_s, "druga\n", u"jan"_s);
+        now += 60'000;
+        s.server.putFile(u"Notatki/Łódź/żółw.md"_s, "trzecia\n", u"ania"_s);
+        const VersionsResult r = await<VersionsResult>([&](auto cb) { s.client.versions(u"Łódź/żółw.md"_s, cb); });
+        QVERIFY2(!r.error.isError(), qPrintable(r.error.message));
+        QVERIFY(r.supported);
+        QCOMPARE(r.versions.size(), 2);
+        QCOMPARE(r.versions.at(0).author, u"jan"_s);
+        QCOMPARE(r.versions.at(0).mtime, now - 60'000);
+        QCOMPARE(r.versions.at(0).size, 6);
+        QCOMPARE(r.versions.at(1).author, u"ania"_s);
+        const GetResult older =
+                await<GetResult>([&](auto cb) { s.client.getVersion(u"Łódź/żółw.md"_s, r.versions.at(1).id, cb); });
+        QVERIFY2(!older.error.isError(), qPrintable(older.error.message));
+        QCOMPARE(older.data, QByteArray("pierwsza\n"));
+        // A file never overwritten has none; a missing one is NotFound.
+        s.server.putText(u"Notatki/nowa.md"_s, u"x"_s);
+        const VersionsResult none = await<VersionsResult>([&](auto cb) { s.client.versions(u"nowa.md"_s, cb); });
+        QVERIFY(!none.error.isError());
+        QVERIFY(none.versions.isEmpty());
+        const VersionsResult missing = await<VersionsResult>([&](auto cb) { s.client.versions(u"brak.md"_s, cb); });
+        QVERIFY(missing.error.is(WebDavErrorCode::NotFound));
+    }
+
+    void versionsOfAServerWithoutThem()
+    {
+        Setup s; // no oc:fileid: not Nextcloud
+        s.server.putText(u"Notatki/a.md"_s, u"1"_s);
+        const VersionsResult r = await<VersionsResult>([&](auto cb) { s.client.versions(u"a.md"_s, cb); });
+        QVERIFY(!r.error.isError());
+        QVERIFY(!r.supported);
+        QVERIFY(r.versions.isEmpty());
+    }
+
     void getReturnsBytesAndEtag()
     {
         Setup s;

@@ -554,6 +554,102 @@ QString WebDavClient::urlFor(const VaultPath &path, bool dir) const
     return joinUrl(m_baseUrl, serverName(paths::normalize(path)), dir);
 }
 
+std::optional<QString> WebDavClient::versionsUrl(const QString &fileId) const
+{
+    QUrl url(m_baseUrl);
+    const QString path = url.path(QUrl::FullyEncoded);
+    const qsizetype at = path.indexOf(u"/dav/files/"_s);
+    const QString user = at < 0 ? QString() : path.mid(at + 11).section(u'/', 0, 0);
+    if (user.isEmpty() || fileId.isEmpty())
+        return std::nullopt;
+    url.setPath(path.left(at) + u"/dav/versions/"_s + user + u"/versions/"_s
+                        + QString::fromLatin1(QUrl::toPercentEncoding(fileId)),
+                QUrl::TolerantMode);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+void WebDavClient::versions(const VaultPath &path, VersionsCallback done)
+{
+    QPointer<WebDavClient> self(this);
+    stat(path, [self, done = std::move(done)](const StatResult &file) {
+        if (!self)
+            return;
+        if (file.error.isError() || !file.entry) {
+            done(VersionsResult{{},
+                                true,
+                                file.error.isError()
+                                        ? file.error
+                                        : WebDavError{WebDavErrorCode::NotFound, 404, u"No such file"_s, {}}});
+            return;
+        }
+        const std::optional<QString> url = self->versionsUrl(file.entry->fileId);
+        if (!url) {
+            done(VersionsResult{{}, false, {}});
+            return;
+        }
+        self->listVersions(*url, done);
+    });
+}
+
+void WebDavClient::listVersions(const QString &url, VersionsCallback done)
+{
+    const Headers headers = {{"Depth", "1"}, {"Content-Type", "application/xml; charset=utf-8"}};
+    request("PROPFIND", url + u'/', headers, versionsPropfindBody(), m_timeoutMs, kMaxListingBytes,
+            [this, url, done = std::move(done)](const HttpResponse &response) {
+                // (No versions app there: the folder is not found — none kept, not an error.)
+                if (response.status == 404 || response.status == 405) {
+                    done(VersionsResult{{}, false, {}});
+                    return;
+                }
+                if (const WebDavError error = check(response, "PROPFIND", url, {207}); error.isError()) {
+                    done(VersionsResult{{}, true, error});
+                    return;
+                }
+                const MultistatusResult parsed = parseMultistatus(response.body);
+                if (!parsed.ok()) {
+                    done(VersionsResult{
+                            {}, true, WebDavError{WebDavErrorCode::Parse, response.status, parsed.error, url}});
+                    return;
+                }
+                VersionsResult result;
+                for (const DavResource &r : parsed.resources) {
+                    const QString name =
+                            QUrl::fromPercentEncoding(r.href.section(u'/', -1, -1, QString::SectionSkipEmpty).toUtf8());
+                    if (r.isCollection || name.isEmpty())
+                        continue;
+                    result.versions.append(FileVersion{name, r.mtime, r.size, r.versionAuthor});
+                }
+                std::ranges::sort(result.versions, std::greater<>(), &FileVersion::mtime);
+                done(result);
+            });
+}
+
+void WebDavClient::getVersion(const VaultPath &path, const QString &id, GetCallback done)
+{
+    QPointer<WebDavClient> self(this);
+    stat(path, [self, id, done = std::move(done)](const StatResult &file) {
+        if (!self)
+            return;
+        const std::optional<QString> url = file.entry ? self->versionsUrl(file.entry->fileId) : std::nullopt;
+        if (!url) {
+            done(GetResult{{},
+                           {},
+                           file.error.isError()
+                                   ? file.error
+                                   : WebDavError{WebDavErrorCode::NotFound, 404, u"No such version"_s, {}}});
+            return;
+        }
+        const QString versionUrl = *url + u'/' + QString::fromLatin1(QUrl::toPercentEncoding(id));
+        self->request("GET", versionUrl, {}, {}, self->unknownSizeTimeout(), maxDownloadBytes(std::nullopt),
+                      [self, versionUrl, done](const HttpResponse &response) {
+                          if (!self)
+                              return;
+                          const WebDavError error = self->check(response, "GET", versionUrl, {200});
+                          done(GetResult{error.isError() ? QByteArray() : response.body, {}, error});
+                      });
+    });
+}
+
 std::optional<QString> WebDavClient::relativeRaw(const QString &href, const QString &requestUrl) const
 {
     return relativeTo(hrefPathname(href, requestUrl), m_basePathname);

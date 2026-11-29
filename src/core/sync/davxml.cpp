@@ -36,7 +36,7 @@ bool isSuccess(const QString &status)
 
 /// Properties of one <prop>; a property element present but empty counts as present.
 struct Props {
-    std::optional<QString> etag, lastModified, contentLength, fileId;
+    std::optional<QString> etag, lastModified, contentLength, fileId, versionAuthor;
     std::optional<bool> collection;
 
     void mergeFrom(const Props &other)
@@ -50,6 +50,7 @@ struct Props {
         take(contentLength, other.contentLength);
         take(collection, other.collection);
         take(fileId, other.fileId);
+        take(versionAuthor, other.versionAuthor);
     }
 };
 
@@ -84,6 +85,8 @@ Props readProp(QXmlStreamReader &reader)
             props.collection = readResourceType(reader);
         else if (name == u"fileid"_s)
             props.fileId = elementText(reader);
+        else if (name == u"version-author"_s)
+            props.versionAuthor = elementText(reader);
         else
             reader.skipCurrentElement();
     }
@@ -153,6 +156,7 @@ std::optional<DavResource> readResponse(QXmlStreamReader &reader)
     res.mtime = props.lastModified ? parseHttpDate(*props.lastModified) : 0;
     res.size = parseSize(props.contentLength);
     res.fileId = props.fileId.value_or(QString()).trimmed();
+    res.versionAuthor = props.versionAuthor.value_or(QString()).trimmed();
     return res;
 }
 
@@ -209,6 +213,19 @@ QByteArray propfindBody()
                              "    <d:getcontentlength/>\n"
                              "    <d:resourcetype/>\n"
                              "    <oc:fileid/>\n"
+                             "  </d:prop>\n"
+                             "</d:propfind>\n");
+}
+
+QByteArray versionsPropfindBody()
+{
+    return QByteArrayLiteral("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                             "<d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\">\n"
+                             "  <d:prop>\n"
+                             "    <d:getlastmodified/>\n"
+                             "    <d:getcontentlength/>\n"
+                             "    <d:resourcetype/>\n"
+                             "    <nc:version-author/>\n"
                              "  </d:prop>\n"
                              "</d:propfind>\n");
 }

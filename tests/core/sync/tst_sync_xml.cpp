@@ -20,7 +20,7 @@ qint64 utc(int y, int m, int d, int h = 0, int min = 0, int s = 0)
 
 DavResource resource(const QString &href, bool collection, const QString &etag, qint64 mtime, qint64 size)
 {
-    return DavResource{href, collection, etag, mtime, size, {}};
+    return DavResource{href, collection, etag, mtime, size, {}, {}};
 }
 
 const QByteArray kNextcloud = "<?xml version=\"1.0\"?>\n"

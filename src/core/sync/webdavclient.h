@@ -75,6 +75,21 @@ struct GetResult {
     WebDavError error;
 };
 
+/// An earlier content of a file that Nextcloud keeps (files_versions).
+struct FileVersion {
+    QString id;       ///< its name under the file's versions (getVersion())
+    qint64 mtime = 0; ///< when it was written (ms since epoch)
+    qint64 size = 0;
+    QString author; ///< who wrote it (nc:version-author: a user id; "" before Nextcloud 28)
+};
+
+struct VersionsResult {
+    QList<FileVersion> versions; ///< newest first
+    /// false: the server keeps none (no oc:fileid, or no Nextcloud versions there).
+    bool supported = true;
+    WebDavError error;
+};
+
 struct PutOptions {
     QString ifMatch;          ///< replace only this version (412 Precondition otherwise)
     bool ifNoneMatch = false; ///< create only, never replace ("If-None-Match: *")
@@ -117,6 +132,7 @@ public:
     using GetCallback = std::function<void(const GetResult &)>;
     using PutCallback = std::function<void(const PutResult &)>;
     using DoneCallback = std::function<void(const WebDavError &)>;
+    using VersionsCallback = std::function<void(const VersionsResult &)>;
 
     /// `baseUrl`: the folder all paths are relative to (e.g. from nextcloudDavUrl()).
     /// `transport` is not owned and must outlive the client.
@@ -195,6 +211,12 @@ public:
     /// folder does not exist. An entry that cannot be named as a child of the folder fails the
     /// listing (Parse) instead of being left out: an empty answer means an empty folder.
     void listFolder(const VaultPath &path, ListCallback done);
+    /// The earlier contents Nextcloud keeps of a file (its versions folder under
+    /// remote.php/dav/versions/<user>/versions/<fileid>); NotFound for a missing file;
+    /// `supported` false (no error) where the server keeps none.
+    void versions(const VaultPath &path, VersionsCallback done);
+    /// One of them (versions()'s id).
+    void getVersion(const VaultPath &path, const QString &id, GetCallback done);
     /// Create a folder ("" = the base folder); an existing one (405) is fine.
     void mkcol(const VaultPath &path, DoneCallback done);
     /// Create a folder and its missing parent folders; existing ones are fine.
@@ -216,6 +238,11 @@ private:
     /// folder that folder's spelling plus the rest (NFD folders created by macOS clients).
     QString serverName(const VaultPath &normalizedPath) const;
     QString urlFor(const VaultPath &path, bool dir = false) const;
+    /// The versions folder of the file `fileId` beside the base folder's files folder (Nextcloud:
+    /// …/dav/files/<user>/… -> …/dav/versions/<user>/versions/<fileId>); std::nullopt elsewhere.
+    std::optional<QString> versionsUrl(const QString &fileId) const;
+    /// versions() once the file's id is known.
+    void listVersions(const QString &url, VersionsCallback done);
     std::optional<QString> relativeRaw(const QString &href, const QString &requestUrl) const;
     int timeoutFor(qint64 bytes) const;
     int unknownSizeTimeout() const;

@@ -21,6 +21,7 @@ struct DavResource {
     qint64 mtime = 0;          ///< ms since epoch; 0 if missing or unparsable
     qint64 size = 0;           ///< bytes; 0 if missing or invalid
     QString fileId;            ///< oc:fileid (Nextcloud, ownCloud), trimmed; empty if missing
+    QString versionAuthor;     ///< nc:version-author of a file's version (Nextcloud), trimmed
 
     friend bool operator==(const DavResource &, const DavResource &) = default;
 };
@@ -35,6 +36,9 @@ struct MultistatusResult {
 /// PROPFIND body asking for getetag, getlastmodified, getcontentlength, resourcetype and
 /// oc:fileid (a server that does not know it answers it in a 404 propstat, which is dropped).
 QByteArray propfindBody();
+/// PROPFIND body for a Nextcloud file's versions: getlastmodified, getcontentlength,
+/// resourcetype and nc:version-author.
+QByteArray versionsPropfindBody();
 
 /// Parse a 207 Multi-Status body. Responses with a non-2xx status or without <href> are
 /// skipped; only properties of successful <propstat> blocks count. Element names are matched

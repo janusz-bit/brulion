@@ -42,6 +42,9 @@ public:
         bool moveKeepsEtags = true;           ///< false: moved files get new ETags
         bool fileIds = false;                 ///< list oc:fileid (Nextcloud, ownCloud)
         bool fileIdsUnknown = false;          ///< !fileIds: answer oc:fileid with 404 (a generic server)
+        /// Keep a file's earlier contents as Nextcloud's files_versions does (with fileIds):
+        /// <origin>/remote.php/dav/versions/<user>/versions/<fileid>[/<version>], PROPFIND and GET.
+        bool versions = false;
         std::function<qint64()> now;          ///< clock (ms); default 2026-10-14 08:00:00 UTC
         /// streams(): uploads come as HttpRequest::bodyDevice (read here in pieces; hooks see the
         /// whole body as usual), a 2xx answer goes to HttpRequest::bodySink in pieces.
@@ -56,6 +59,14 @@ public:
         qint64 mtime = 0;
         QString etag;
         QString fileId; ///< oc:fileid: new for a new path, kept on overwrite and move
+        QString author; ///< who wrote it (the user, or putFile()'s)
+    };
+    /// An earlier content of a file (Options::versions).
+    struct Version {
+        QString id; ///< its name under the file's versions folder (Nextcloud: the time in seconds)
+        QByteArray data;
+        qint64 mtime = 0;
+        QString author;
     };
 
     struct LoggedRequest {
@@ -98,6 +109,8 @@ public:
 
     /// Create a file directly on the server (as another client would), parents included.
     void putFile(const QString &rel, const QByteArray &content);
+    /// … written by `author` (the earlier content becomes a version, Options::versions).
+    void putFile(const QString &rel, const QByteArray &content, const QString &author);
     void putText(const QString &rel, const QString &text) { putFile(rel, text.toUtf8()); }
     void mkdir(const QString &rel);
     /// Remove a file or folder directly on the server.
@@ -144,6 +157,10 @@ private:
 
     Options m_options;
     QMap<QString, Node> m_nodes;
+    QHash<QString, QList<Version>> m_versions; ///< by file id, oldest first
+    /// `node`, about to be replaced, kept as a version of its file.
+    void keepVersion(const Node &node);
+    HttpResponse versions(const HttpRequest &request, const QString &path) const;
     QList<LoggedRequest> m_log;
     QHash<QByteArray, int> m_latency;
     QHash<QByteArray, int> m_inFlight;

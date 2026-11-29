@@ -1,5 +1,6 @@
 #include "fakewebdavserver.h"
 
+#include "sync/davxml.h"
 #include "sync/url.h"
 
 #include <QDateTime>
@@ -196,6 +197,8 @@ HttpResponse FakeWebDavServer::handle(const HttpRequest &request, const QString 
 {
     if (request.header("authorization") != brulion::sync::basicAuth(m_options.username, m_options.password))
         return response(401, "Unauthorized");
+    if (m_options.versions && path.startsWith(u"/remote.php/dav/versions/"_s))
+        return versions(request, path);
     if (!path.startsWith(m_options.root))
         return response(404);
     if (request.method == "PROPFIND")
@@ -294,7 +297,9 @@ HttpResponse FakeWebDavServer::put(const HttpRequest &request, const QString &pa
     const QString etag = nextEtag();
     const int status = exists ? 204 : 201;
     const QString id = exists ? node->fileId : nextFileId(); // Nextcloud keeps it on overwrite
-    m_nodes.insert(path, Node{false, request.body, now(), etag, id});
+    if (exists)
+        keepVersion(*node);
+    m_nodes.insert(path, Node{false, request.body, now(), etag, id, m_options.username});
     QHash<QByteArray, QByteArray> headers;
     if (m_options.putEtag && !m_options.noEtags) {
         headers.insert("etag", quoted(etag));
@@ -322,7 +327,7 @@ HttpResponse FakeWebDavServer::mkcol(const QString &path)
     const auto parent = m_nodes.constFind(parentOf(path));
     if (parent == m_nodes.cend() || !parent->isDir)
         return response(409, "Parent missing");
-    m_nodes.insert(path, Node{true, {}, now(), nextEtag(), nextFileId()});
+    m_nodes.insert(path, Node{true, {}, now(), nextEtag(), nextFileId(), {}});
     return response(201);
 }
 
@@ -404,7 +409,7 @@ void FakeWebDavServer::mkdirs(const QString &absPath)
     for (const QString &segment : absPath.split(u'/', Qt::SkipEmptyParts)) {
         current += u'/' + segment;
         if (!m_nodes.contains(current))
-            m_nodes.insert(current, Node{true, {}, now(), nextEtag(), nextFileId()});
+            m_nodes.insert(current, Node{true, {}, now(), nextEtag(), nextFileId(), {}});
     }
 }
 
@@ -414,7 +419,56 @@ void FakeWebDavServer::putFile(const QString &rel, const QByteArray &content)
     mkdirs(parentOf(p));
     const auto existing = m_nodes.constFind(p);
     const QString id = existing != m_nodes.cend() && !existing->isDir ? existing->fileId : nextFileId();
-    m_nodes.insert(p, Node{false, content, now(), nextEtag(), id});
+    m_nodes.insert(p, Node{false, content, now(), nextEtag(), id, m_options.username});
+}
+
+void FakeWebDavServer::putFile(const QString &rel, const QByteArray &content, const QString &author)
+{
+    const QString p = abs(rel);
+    const auto existing = m_nodes.constFind(p);
+    if (existing != m_nodes.cend() && !existing->isDir)
+        keepVersion(*existing);
+    putFile(rel, content);
+    m_nodes[p].author = author;
+}
+
+void FakeWebDavServer::keepVersion(const Node &node)
+{
+    if (m_options.versions)
+        m_versions[node.fileId].append(Version{QString::number(node.mtime / 1000), node.data, node.mtime, node.author});
+}
+
+HttpResponse FakeWebDavServer::versions(const HttpRequest &request, const QString &path) const
+{
+    // /remote.php/dav/versions/<user>/versions/<fileid>[/<version>]
+    const QStringList parts = path.split(u'/', Qt::SkipEmptyParts);
+    if (parts.size() < 6 || parts.at(3) != m_options.username || parts.at(4) != u"versions"_s)
+        return response(404);
+    const QList<Version> list = m_versions.value(parts.at(5));
+    const bool known = std::ranges::any_of(m_nodes, [&](const Node &n) { return n.fileId == parts.at(5); });
+    if (!known)
+        return response(404);
+    if (request.method == "GET" && parts.size() == 7) {
+        for (const Version &v : list) {
+            if (v.id == parts.at(6))
+                return response(200, v.data);
+        }
+        return response(404);
+    }
+    if (request.method != "PROPFIND")
+        return response(405);
+    QString body = u"<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\">"_s;
+    body += u"<d:response><d:href>%1/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype>"
+            "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"_s.arg(path);
+    for (const Version &v : list) {
+        body += u"<d:response><d:href>%1/%2</d:href><d:propstat><d:prop><d:resourcetype/>"
+                "<d:getlastmodified>%3</d:getlastmodified><d:getcontentlength>%4</d:getcontentlength>"
+                "<nc:version-author>%5</nc:version-author></d:prop><d:status>HTTP/1.1 200 OK</d:status>"
+                "</d:propstat></d:response>"_s.arg(path, v.id, brulion::sync::httpDate(v.mtime),
+                                                   QString::number(v.data.size()), v.author);
+    }
+    body += u"</d:multistatus>"_s;
+    return response(207, body.toUtf8());
 }
 
 void FakeWebDavServer::mkdir(const QString &rel)
