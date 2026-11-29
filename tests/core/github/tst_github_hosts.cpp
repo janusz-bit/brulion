@@ -4,6 +4,7 @@
 #include "fakeforgejo.h"
 #include "fakegithub.h"
 #include "fakegitlab.h"
+#include "github/address.h"
 #include "github/forgejo.h"
 #include "github/gitlab.h"
 #include "github/hostaddress.h"
@@ -139,6 +140,35 @@ private Q_SLOTS:
         QCOMPARE(detected(&nothing, QUrl(u"https://example.org/git"_s)), std::nullopt);
         QCOMPARE(nothing.asked, (QStringList{u"https://example.org/git/api/v1/version"_s,
                                              u"https://example.org/git/api/v4/version"_s}));
+    }
+
+    void urls()
+    {
+        const RepoId repo{u"grupa/podgrupa"_s, u"notatki"_s};
+        const QUrl lab(u"https://gitlab.example.org"_s);
+        QCOMPARE(
+                hostWebUrl(HostKind::GitLab, lab, repo, u"main"_s, u"Zażółć gęślą"_s).toString(QUrl::FullyEncoded),
+                u"https://gitlab.example.org/grupa/podgrupa/notatki/-/tree/main/Za%C5%BC%C3%B3%C5%82%C4%87%20g%C4%99%C5%9Bl%C4%85"_s);
+        QCOMPARE(hostWebUrl(HostKind::GitLab, lab, repo).toString(),
+                 u"https://gitlab.example.org/grupa/podgrupa/notatki"_s);
+        QCOMPARE(hostCommitUrl(HostKind::GitLab, lab, repo, u"abc"_s).toString(),
+                 u"https://gitlab.example.org/grupa/podgrupa/notatki/-/commit/abc"_s);
+        const QUrl berg(u"https://codeberg.org"_s);
+        const RepoId jan{u"jan"_s, u"notatki"_s};
+        QCOMPARE(hostWebUrl(HostKind::Forgejo, berg, jan, u"main"_s, u"Notatki"_s).toString(),
+                 u"https://codeberg.org/jan/notatki/src/branch/main/Notatki"_s);
+        QCOMPARE(hostCommitUrl(HostKind::Forgejo, berg, jan, u"abc"_s).toString(),
+                 u"https://codeberg.org/jan/notatki/commit/abc"_s);
+        QCOMPARE(hostWebUrl(HostKind::GitHub, QUrl(u"https://github.com"_s), jan, u"main"_s).toString(),
+                 u"https://github.com/jan/notatki/tree/main"_s);
+        QCOMPARE(hostTokenUrl(HostKind::Forgejo, berg).toString(),
+                 u"https://codeberg.org/user/settings/applications"_s);
+        QCOMPARE(hostTokenUrl(HostKind::GitLab, lab).toString(),
+                 u"https://gitlab.example.org/-/user_settings/personal_access_tokens?name=Brulion&scopes=api"_s);
+        QCOMPARE(hostTokenUrl(HostKind::GitHub, QUrl(u"https://github.com"_s)), newTokenUrl());
+        // A server under a path keeps it.
+        QCOMPARE(hostWebUrl(HostKind::Forgejo, QUrl(u"https://example.org/git"_s), jan).toString(),
+                 u"https://example.org/git/jan/notatki"_s);
     }
 
     void makesTheHost()

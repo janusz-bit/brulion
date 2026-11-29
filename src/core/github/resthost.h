@@ -25,7 +25,7 @@ public:
     Q_DISABLE_COPY_MOVE(RestHost)
 
     /// An access token ("" none: public repositories, read only). Masked in every log line.
-    void setToken(const QString &token);
+    void setToken(const QString &token) override;
     QUrl base() const { return m_base; }
 
     bool hasToken() const override { return !m_token.isEmpty(); }

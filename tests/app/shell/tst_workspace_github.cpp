@@ -8,7 +8,9 @@
 #include "workspace.h"
 #include "workspacegithub.h"
 
+#include "fakeforgejo.h"
 #include "fakegithub.h"
+#include "fakegitlab.h"
 
 #include "github/github.h"
 #include "vault/vault.h"
@@ -40,6 +42,25 @@ bool waitFor(const std::function<bool()> &done, int timeoutMs = 20000)
     return done();
 }
 
+/// codeberg.org's requests to a FakeForgejo, gitlab.com's to a FakeGitLab, the rest to GitHub.
+class Servers : public brulion::sync::HttpTransport {
+public:
+    explicit Servers(FakeGitHub *github) : github(github), codeberg(github), gitlab(github) { }
+    void send(const brulion::sync::HttpRequest &request, brulion::sync::HttpCallback done) override
+    {
+        const QString host = request.url.host();
+        if (host == u"codeberg.org"_s)
+            codeberg.send(request, std::move(done));
+        else if (host == u"gitlab.com"_s)
+            gitlab.send(request, std::move(done));
+        else
+            github->send(request, std::move(done));
+    }
+    FakeGitHub *github;
+    githubtest::FakeForgejo codeberg;
+    githubtest::FakeGitLab gitlab;
+};
+
 QString pathOf(const QVariant &row)
 {
     return row.toMap().value(u"path"_s).toString();
@@ -55,7 +76,8 @@ class TestWorkspaceGitHub : public QObject {
     QVariantMap m_settings; ///< what AppSettings would keep
     QDateTime m_now{QDate(2026, 11, 8), QTime(10, 0)};
 
-    std::unique_ptr<Workspace> open(FakeGitHub *github, const QString &root = {}, const QString &language = u"en"_s)
+    std::unique_ptr<Workspace> open(brulion::sync::HttpTransport *github, const QString &root = {},
+                                    const QString &language = u"en"_s)
     {
         const QString folder = root.isEmpty() ? m_tmp.filePath(u"notebook-%1"_s.arg(++m_n)) : root;
         QDir().mkpath(folder);
@@ -124,7 +146,8 @@ private Q_SLOTS:
     void init()
     {
         m_settings.clear();
-        QFile::remove(m_tmp.filePath(u"appdata/secrets/github-token"_s));
+        for (const QString &name : QDir(m_tmp.filePath(u"appdata/secrets"_s)).entryList(QDir::Files))
+            QFile::remove(m_tmp.filePath(u"appdata/secrets/"_s + name));
     }
 
     void token()
@@ -172,6 +195,87 @@ private Q_SLOTS:
         QVERIFY(!gh->signedIn());
         QVERIFY(gh->login().isEmpty());
         QVERIFY(!QFile::exists(file));
+    }
+
+    void otherServers_data()
+    {
+        QTest::addColumn<QString>("address");
+        QTest::addColumn<QString>("server");
+        QTest::addColumn<QString>("host");
+        QTest::addColumn<QString>("hostName");
+        QTest::addColumn<QString>("webUrl");
+        QTest::addColumn<QString>("tokenFile");
+        QTest::newRow("Codeberg") << u"https://codeberg.org/jan/notatki/src/branch/main/Notatki"_s
+                                  << u"https://codeberg.org"_s << u"forgejo"_s << u"codeberg.org"_s
+                                  << u"https://codeberg.org/jan/notatki/src/branch/main/Notatki"_s
+                                  << u"github-token-codeberg.org"_s;
+        QTest::newRow("GitLab") << u"gitlab.com/jan/notatki/-/tree/main/Notatki"_s << u"https://gitlab.com"_s
+                                << u"gitlab"_s << u"gitlab.com"_s
+                                << u"https://gitlab.com/jan/notatki/-/tree/main/Notatki"_s
+                                << u"github-token-gitlab.com"_s;
+    }
+    void otherServers()
+    {
+        // A notebook in a repository on another server: linked from its address (the server's API
+        // told), pulled without a token (public), its own token per server — GitHub's stays —,
+        // committed there; all of it again after a restart.
+        QFETCH(QString, address);
+        QFETCH(QString, server);
+        QFETCH(QString, host);
+        QFETCH(QString, hostName);
+        QFETCH(QString, webUrl);
+        QFETCH(QString, tokenFile);
+        FakeGitHub github;
+        github.createRepo(u"jan"_s, u"notatki"_s, repoFiles());
+        Servers servers(&github);
+        auto ws = open(&servers);
+        WorkspaceGitHub *gh = ws->github();
+        QVERIFY(saveToken(gh, github.token)); // GitHub's, before any link
+        QCOMPARE(gh->hostName(), u"GitHub"_s);
+        QVERIFY(gh->parseAddress(address).value(u"valid"_s).toBool());
+        QCOMPARE(gh->parseAddress(address).value(u"server"_s).toString(), server);
+
+        QString message;
+        QVERIFY2(link(gh, address, &message), qPrintable(message));
+        QCOMPARE(gh->repository(), u"jan/notatki"_s);
+        QCOMPARE(gh->folder(), u"Notatki"_s);
+        QCOMPARE(gh->hostName(), hostName);
+        QCOMPARE(gh->webUrl(), webUrl);
+        const QString root = ws->vault()->rootPath();
+        QCOMPARE(m_settings.value(WorkspaceGitHub::notebookKey(root, u"server"_s)).toString(), server);
+        QCOMPARE(m_settings.value(WorkspaceGitHub::notebookKey(root, u"host"_s)).toString(), host);
+        QVERIFY(!gh->signedIn()); // GitHub's token is not this server's
+
+        QVariantList result = operation(gh, [gh] { gh->pull(); });
+        QVERIFY2(!result.isEmpty() && result.at(0).toBool(), qPrintable(result.value(1).toString()));
+        QCOMPARE(ws->vault()->readBinary(u"Plan.md"_s), QByteArray("- plan\n"));
+
+        QVERIFY(saveToken(gh, u"token-of-the-server"_s, &message));
+        QVERIFY2(message.contains(u"@jan"_s), qPrintable(message));
+        QVERIFY(gh->signedIn());
+        QVERIFY(QFile::exists(m_tmp.filePath(u"appdata/secrets/"_s + tokenFile)));
+        {
+            QFile hubToken(m_tmp.filePath(u"appdata/secrets/github-token"_s));
+            QVERIFY(hubToken.open(QIODevice::ReadOnly));
+            QCOMPARE(QString::fromUtf8(hubToken.readAll()), github.token);
+        }
+
+        QVERIFY(ws->vault()->writeText(u"Plan.md"_s, u"- plan\n- stamtąd\n"_s));
+        gh->refreshChanges();
+        result = operation(gh, [gh] { gh->commit(u"Ze serwera"_s); });
+        QVERIFY2(result.at(0).toBool(), qPrintable(result.at(1).toString()));
+        QCOMPARE(github.file(u"jan/notatki"_s, u"main"_s, u"Notatki/Plan.md"_s).value(),
+                 QByteArray("- plan\n- stamtąd\n"));
+
+        // The next start: the same server, its token.
+        ws.reset();
+        auto again = open(&servers, root);
+        QVERIFY(again->github()->linked());
+        QCOMPARE(again->github()->hostName(), hostName);
+        QVERIFY(again->github()->signedIn());
+        again->github()->unlink();
+        QCOMPARE(again->github()->hostName(), u"GitHub"_s);
+        QVERIFY(again->github()->signedIn()); // GitHub's token again
     }
 
     void linkPullCommit()
@@ -398,8 +502,8 @@ private Q_SLOTS:
         QVERIFY(!link(gh, u"jan/brak"_s, &message));
         QCOMPARE(message,
                  u"The repository, branch or folder was not found on GitHub. A private repository needs a token."_s);
-        QVERIFY(!link(gh, u"https://gitlab.com/jan/notatki"_s, &message));
-        QCOMPARE(message, u"This is not the address of a GitHub repository."_s);
+        QVERIFY(!link(gh, u"https://example.org/"_s, &message)); // a server without a repository
+        QCOMPARE(message, u"This is not the address of a repository."_s);
         QVERIFY(!link(gh, u"jan/tajne"_s, &message)); // private: not without a token
         QVERIFY(!link(gh, u"jan/pusty"_s, &message, u"a b"_s));
         QCOMPARE(message, u"“a b” cannot be the name of a branch."_s);

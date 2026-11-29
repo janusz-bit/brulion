@@ -136,6 +136,58 @@ void detectHost(sync::HttpTransport *transport, const QUrl &server, std::functio
     });
 }
 
+namespace {
+
+/// `server` with `path` (segments already encoded) after its own path.
+QUrl under(const QUrl &server, const QString &path)
+{
+    QUrl url = server;
+    const QString root = server.path().endsWith(u'/') ? server.path().chopped(1) : server.path();
+    url.setPath(root + u'/' + path, QUrl::TolerantMode);
+    return url;
+}
+
+QString repoPath(const RepoId &repo)
+{
+    return encodePath(repo.owner) + u'/' + encodePath(repo.name);
+}
+
+} // namespace
+
+QUrl hostWebUrl(HostKind kind, const QUrl &server, const RepoId &repo, const QString &branch, const QString &folder)
+{
+    if (kind == HostKind::GitHub)
+        return webUrl(repo.owner, repo.name, branch, folder);
+    QString path = repoPath(repo);
+    if (!branch.isEmpty()) {
+        path += (kind == HostKind::GitLab ? u"/-/tree/"_s : u"/src/branch/"_s) + encodePath(branch);
+        if (!folder.isEmpty())
+            path += u'/' + encodePath(folder);
+    }
+    return under(server, path);
+}
+
+QUrl hostCommitUrl(HostKind kind, const QUrl &server, const RepoId &repo, const QString &sha)
+{
+    if (kind == HostKind::GitHub)
+        return commitUrl(repo.owner, repo.name, sha);
+    return under(server, repoPath(repo) + (kind == HostKind::GitLab ? u"/-/commit/"_s : u"/commit/"_s) + sha);
+}
+
+QUrl hostTokenUrl(HostKind kind, const QUrl &server)
+{
+    switch (kind) {
+    case HostKind::Forgejo: return under(server, u"user/settings/applications"_s);
+    case HostKind::GitLab: {
+        QUrl url = under(server, u"-/user_settings/personal_access_tokens"_s);
+        url.setQuery(u"name=Brulion&scopes=api"_s);
+        return url;
+    }
+    case HostKind::GitHub: break;
+    }
+    return newTokenUrl();
+}
+
 std::unique_ptr<RepoHost> makeHost(HostKind kind, sync::HttpTransport *transport, const QUrl &server)
 {
     switch (kind) {

@@ -42,6 +42,15 @@ std::optional<HostedRepo> parseHostedAddress(const QString &text);
 /// <server>/api/v4/version (GitLab: a 401 there says GitLab too); `done(std::nullopt)` when neither.
 void detectHost(sync::HttpTransport *transport, const QUrl &server, std::function<void(std::optional<HostKind>)> done);
 
+/// The repository's page on its server, at `branch` and `folder` when given (GitHub: webUrl()).
+QUrl hostWebUrl(HostKind kind, const QUrl &server, const RepoId &repo, const QString &branch = {},
+                const QString &folder = {});
+/// A commit's page there.
+QUrl hostCommitUrl(HostKind kind, const QUrl &server, const RepoId &repo, const QString &sha);
+/// The page that makes an access token there (GitHub: newTokenUrl(); GitLab: one named Brulion with
+/// the `api` scope; Forgejo: the account's applications).
+QUrl hostTokenUrl(HostKind kind, const QUrl &server);
+
 /// The client of a kind at `server` (GitHub's ignores it); `transport` must outlive it.
 std::unique_ptr<RepoHost> makeHost(HostKind kind, sync::HttpTransport *transport, const QUrl &server);
 

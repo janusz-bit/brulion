@@ -210,6 +210,8 @@ public:
 
     /// A token is set (writes need one).
     virtual bool hasToken() const = 0;
+    /// The access token ("" none: public repositories, read only), masked in every log line.
+    virtual void setToken(const QString &token) = 0;
     virtual void cancel() = 0;
     virtual void user(Done<User> done) = 0;
     virtual void repository(const RepoId &repo, Done<Repository> done) = 0;
@@ -256,7 +258,7 @@ public:
 
     /// A personal access token ("" = none: public repositories only, 60 requests an hour). Kept
     /// in memory, masked in every log line.
-    void setToken(const QString &token);
+    void setToken(const QString &token) override;
     bool hasToken() const override { return !m_token.isEmpty(); }
     /// In a browser: no User-Agent (the browser sends its own and refuses one set by a page).
     void setBrowser(bool browser) { m_browser = browser; }

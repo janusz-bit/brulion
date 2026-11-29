@@ -2,6 +2,7 @@
 
 #include "dates/dates.h"
 #include "github/github.h"
+#include "github/hostaddress.h"
 #include "log/categories.h"
 #include "sync/http.h"
 #include "util/paths.h"
@@ -59,7 +60,8 @@ QString titleOf(const VaultPath &path)
 
 } // namespace
 
-WorkspaceGitHub::WorkspaceGitHub(QObject *parent) : QObject(parent)
+WorkspaceGitHub::WorkspaceGitHub(QObject *parent)
+    : QObject(parent), m_kind(github::HostKind::GitHub), m_server(u"https://github.com"_s)
 {
     m_pullTimer.setInterval(PullIntervalMs);
     connect(&m_pullTimer, &QTimer::timeout, this, [this] {
@@ -95,14 +97,50 @@ sync::HttpTransport *WorkspaceGitHub::transport()
     return m_transport;
 }
 
-github::GitHubClient *WorkspaceGitHub::client()
+github::RepoHost *WorkspaceGitHub::client()
 {
     if (!m_client) {
-        m_client = std::make_unique<github::GitHubClient>(transport());
-        m_client->setBrowser(m_browser);
+        m_client = github::makeHost(m_kind, transport(), m_server);
+        if (auto *hub = qobject_cast<github::GitHubClient *>(m_client.get()))
+            hub->setBrowser(m_browser);
         m_client->setToken(m_token);
     }
     return m_client.get();
+}
+
+void WorkspaceGitHub::useServer(github::HostKind kind, const QUrl &server)
+{
+    if (kind == m_kind && server == m_server)
+        return;
+    m_repo.reset(); // (before the client it uses)
+    m_client.reset();
+    m_kind = kind;
+    m_server = server;
+    m_token = m_tokenFile.isEmpty() ? QString() : readSecretFile(tokenFileFor(server));
+    Q_EMIT accountChanged();
+}
+
+QString WorkspaceGitHub::tokenFileFor(const QUrl &server) const
+{
+    if (server.host() == github::WebHost)
+        return m_tokenFile;
+    // (Beside GitHub's: "github-token-codeberg.org", "github-token-git.example.org-3000".)
+    const QString port = server.port() > 0 ? u'-' + QString::number(server.port()) : QString();
+    return m_tokenFile + u'-' + paths::sanitizeFileName(server.host() + port);
+}
+
+QString WorkspaceGitHub::loginKey() const
+{
+    return m_server.host() == github::WebHost ? kLoginKey : kLoginKey + u'/' + m_server.host();
+}
+
+std::pair<github::HostKind, QUrl> WorkspaceGitHub::storedServer(const QString &notebookPath) const
+{
+    const QUrl server(setting(notebookKey(notebookPath, u"server"_s), QString()).toString().trimmed());
+    const QString host = setting(notebookKey(notebookPath, u"host"_s), QString()).toString();
+    if (!server.isValid() || server.host().isEmpty() || host.isEmpty())
+        return {github::HostKind::GitHub, QUrl(u"https://github.com"_s)};
+    return {host == u"gitlab"_s ? github::HostKind::GitLab : github::HostKind::Forgejo, server};
 }
 
 void WorkspaceGitHub::setTransport(sync::HttpTransport *transport)
@@ -125,7 +163,7 @@ void WorkspaceGitHub::setSettingsAccess(std::function<QVariant(const QString &, 
 void WorkspaceGitHub::setTokenFile(const QString &path)
 {
     m_tokenFile = path;
-    m_token = path.isEmpty() ? QString() : readSecretFile(path);
+    m_token = path.isEmpty() ? QString() : readSecretFile(tokenFileFor(m_server));
     if (m_client)
         m_client->setToken(m_token);
     Q_EMIT accountChanged();
@@ -139,8 +177,8 @@ void WorkspaceGitHub::setNotebooksRoot(const QString &path)
 void WorkspaceGitHub::setBrowser(bool browser)
 {
     m_browser = browser;
-    if (m_client)
-        m_client->setBrowser(browser);
+    if (auto *hub = qobject_cast<github::GitHubClient *>(m_client.get()))
+        hub->setBrowser(browser);
 }
 
 void WorkspaceGitHub::setLanguage(const QString &language)
@@ -199,7 +237,12 @@ std::optional<RepoLink> WorkspaceGitHub::storedLink(const QString &notebookPath)
     link.repo = github::RepoId{repository.left(slash), repository.mid(slash + 1)};
     link.branch = setting(notebookKey(notebookPath, u"branch"_s), QString()).toString().trimmed();
     link.folder = setting(notebookKey(notebookPath, u"folder"_s), QString()).toString().trimmed();
-    if (!link.isValid() || !github::isValidOwner(link.repo.owner) || !github::isValidRepoName(link.repo.name))
+    if (!link.isValid())
+        return std::nullopt;
+    // (GitHub's rules for its names; another server's names as it gave them, never "." or "..".)
+    if (storedServer(notebookPath).first == github::HostKind::GitHub
+                ? !github::isValidOwner(link.repo.owner) || !github::isValidRepoName(link.repo.name)
+                : !github::normalizeFolder(link.repo.fullName()))
         return std::nullopt;
     return link;
 }
@@ -210,6 +253,11 @@ void WorkspaceGitHub::storeLink(const QString &notebookPath, const std::optional
     setSetting(notebookKey(notebookPath, u"branch"_s), link ? link->branch : QString());
     setSetting(notebookKey(notebookPath, u"folder"_s), link ? link->folder : QString());
     setSetting(notebookKey(notebookPath, u"path"_s), link ? QDir::cleanPath(notebookPath) : QString());
+    // The server: GitHub's is none (as links made before other servers were).
+    const bool other = link && m_kind != github::HostKind::GitHub;
+    setSetting(notebookKey(notebookPath, u"server"_s), other ? m_server.toString() : QString());
+    setSetting(notebookKey(notebookPath, u"host"_s),
+               other ? (m_kind == github::HostKind::GitLab ? u"gitlab"_s : u"forgejo"_s) : QString());
 }
 
 void WorkspaceGitHub::attach(Vault *vault)
@@ -247,8 +295,11 @@ void WorkspaceGitHub::detach()
 void WorkspaceGitHub::rebuild()
 {
     const std::optional<RepoLink> link = m_vault ? storedLink(m_vault->rootPath()) : std::nullopt;
-    if (m_repo && link && m_repo->link() == *link)
+    const auto [kind, server] = link ? storedServer(m_vault->rootPath())
+                                     : std::pair(github::HostKind::GitHub, QUrl(u"https://github.com"_s));
+    if (m_repo && link && m_repo->link() == *link && kind == m_kind && server == m_server)
         return;
+    useServer(kind, server);
     m_repo.reset();
     m_operation.clear();
     m_pullTimer.stop();
@@ -315,7 +366,7 @@ QString WorkspaceGitHub::webUrl() const
     if (!m_repo)
         return {};
     const RepoLink link = m_repo->link();
-    return github::webUrl(link.repo.owner, link.repo.name, link.branch, link.folder).toString(QUrl::FullyEncoded);
+    return github::hostWebUrl(m_kind, m_server, link.repo, link.branch, link.folder).toString(QUrl::FullyEncoded);
 }
 
 QString WorkspaceGitHub::linkText() const
@@ -331,12 +382,19 @@ QString WorkspaceGitHub::linkText() const
 
 QString WorkspaceGitHub::login() const
 {
-    return signedIn() ? setting(kLoginKey, QString()).toString() : QString();
+    return signedIn() ? setting(loginKey(), QString()).toString() : QString();
+}
+
+QString WorkspaceGitHub::hostName() const
+{
+    if (m_kind == github::HostKind::GitHub)
+        return u"GitHub"_s;
+    return m_server.port() > 0 ? m_server.host() + u':' + QString::number(m_server.port()) : m_server.host();
 }
 
 QString WorkspaceGitHub::tokenUrl() const
 {
-    return github::newTokenUrl().toString(QUrl::FullyEncoded);
+    return github::hostTokenUrl(m_kind, m_server).toString(QUrl::FullyEncoded);
 }
 
 bool WorkspaceGitHub::busy() const
@@ -414,7 +472,7 @@ QString WorkspaceGitHub::headUrl() const
     if (!m_repo || m_repo->headCommit().isEmpty())
         return {};
     const RepoLink link = m_repo->link();
-    return github::commitUrl(link.repo.owner, link.repo.name, m_repo->headCommit()).toString(QUrl::FullyEncoded);
+    return github::hostCommitUrl(m_kind, m_server, link.repo, m_repo->headCommit()).toString(QUrl::FullyEncoded);
 }
 
 bool WorkspaceGitHub::pushKnown() const
@@ -844,7 +902,7 @@ void WorkspaceGitHub::onCommitted(const github::CommitReport &report, bool propo
                              : tr("Proposed as pull request #%1.").arg(report.proposal->number);
     } else if (code.isEmpty()) {
         text = tr("%n file(s) committed to “%1”.", "", int(report.committed.size())).arg(link.branch);
-        commitUrl = github::commitUrl(link.repo.owner, link.repo.name, report.commit).toString(QUrl::FullyEncoded);
+        commitUrl = github::hostCommitUrl(m_kind, m_server, link.repo, report.commit).toString(QUrl::FullyEncoded);
     }
     m_lastReport = {{u"operation"_s, operation},
                     {u"text"_s, code.isEmpty() ? text : failure},
@@ -897,17 +955,23 @@ void WorkspaceGitHub::forgetProposal()
 
 QVariantMap WorkspaceGitHub::parseAddress(const QString &address) const
 {
-    const std::optional<github::RepoAddress> parsed = github::parseRepoAddress(address);
+    const std::optional<github::HostedRepo> parsed = github::parseHostedAddress(address);
     if (!parsed) {
         return {{u"valid"_s, false},
-                {u"error"_s,
-                 address.trimmed().isEmpty() ? QString() : tr("This is not the address of a GitHub repository.")}};
+                {u"error"_s, address.trimmed().isEmpty() ? QString() : tr("This is not the address of a repository.")}};
     }
     const auto [branch, folder] = github::splitRefPath(parsed->refPath, {}, parsed->file);
-    return {{u"valid"_s, true},        {u"owner"_s, parsed->owner},
-            {u"name"_s, parsed->name}, {u"fullName"_s, github::fullName(parsed->owner, parsed->name)},
-            {u"branch"_s, branch},     {u"folder"_s, folder},
-            {u"file"_s, parsed->file}, {u"error"_s, QString()}};
+    const bool hub = parsed->kind == github::HostKind::GitHub;
+    return {{u"valid"_s, true},
+            {u"owner"_s, parsed->repo.owner},
+            {u"name"_s, parsed->repo.name},
+            {u"fullName"_s, parsed->repo.fullName()},
+            {u"branch"_s, branch},
+            {u"folder"_s, folder},
+            {u"file"_s, parsed->file},
+            {u"server"_s, parsed->server.toString()},
+            {u"hostName"_s, hub ? u"GitHub"_s : parsed->server.authority()},
+            {u"error"_s, QString()}};
 }
 
 QString WorkspaceGitHub::linkErrorText(const GitHubError &error) const
@@ -918,9 +982,9 @@ QString WorkspaceGitHub::linkErrorText(const GitHubError &error) const
 void WorkspaceGitHub::resolveLink(const QString &address, const QString &branchText, const QString &folderText,
                                   Resolved done)
 {
-    const std::optional<github::RepoAddress> parsed = github::parseRepoAddress(address);
+    const std::optional<github::HostedRepo> parsed = github::parseHostedAddress(address);
     if (!parsed) {
-        done(false, {}, tr("This is not the address of a GitHub repository."), false);
+        done(false, {}, tr("This is not the address of a repository."), false);
         return;
     }
     const std::optional<QString> typedFolder = github::normalizeFolder(folderText);
@@ -935,7 +999,6 @@ void WorkspaceGitHub::resolveLink(const QString &address, const QString &branchT
     }
     m_checkingLink = true;
     Q_EMIT checkingChanged();
-    const github::RepoId id{parsed->owner, parsed->name};
     QPointer<WorkspaceGitHub> self(this);
     const auto finish = [self, done = std::move(done)](bool ok, const RepoLink &link, const QString &message,
                                                        bool empty) {
@@ -943,8 +1006,38 @@ void WorkspaceGitHub::resolveLink(const QString &address, const QString &branchT
             return;
         self->m_checkingLink = false;
         Q_EMIT self->checkingChanged();
+        if (!ok)
+            self->rebuild(); // (the linked notebook's server again)
         done(ok, link, message, empty);
     };
+    if (parsed->kind) {
+        resolveOn(*parsed, *parsed->kind, typedBranch, *typedFolder, finish);
+        return;
+    }
+    // A server the address does not tell: its API does.
+    github::detectHost(transport(), parsed->server,
+                       [self, parsed, typedBranch, typedFolder, finish](std::optional<github::HostKind> kind) {
+                           if (!self)
+                               return;
+                           if (!kind) {
+                               finish(false, {},
+                                      tr("No Git server Brulion knows answers at %1 (Forgejo, Gitea or GitLab).")
+                                              .arg(parsed->server.authority()),
+                                      false);
+                               return;
+                           }
+                           self->resolveOn(*parsed, *kind, typedBranch, *typedFolder, finish);
+                       });
+}
+
+void WorkspaceGitHub::resolveOn(const github::HostedRepo &address, github::HostKind kind, const QString &typedBranch,
+                                const QString &typedFolderText, Resolved finish)
+{
+    useServer(kind, address.server);
+    const std::optional<github::HostedRepo> parsed = address;
+    const std::optional<QString> typedFolder(typedFolderText);
+    const github::RepoId id = parsed->repo;
+    QPointer<WorkspaceGitHub> self(this);
     client()->repository(id, [self, parsed, typedBranch, typedFolder, finish](const GitHubError &error,
                                                                               const github::Repository &repo) {
         if (!self)
@@ -1055,19 +1148,19 @@ void WorkspaceGitHub::unlink()
 
 QString WorkspaceGitHub::suggestedFolder(const QString &address, const QString &folder) const
 {
-    const std::optional<github::RepoAddress> parsed = github::parseRepoAddress(address);
+    const std::optional<github::HostedRepo> parsed = github::parseHostedAddress(address);
     if (!parsed || m_notebooksRoot.isEmpty())
         return {};
     QString inner = github::normalizeFolder(folder).value_or(QString());
     if (inner.isEmpty() && !parsed->refPath.isEmpty())
         inner = github::splitRefPath(parsed->refPath, {}, parsed->file).second;
-    QString name = parsed->name;
+    QString name = parsed->repo.name;
     if (!inner.isEmpty())
         name += u" – "_s + paths::basename(inner);
     name = paths::sanitizeFileName(name);
     if (name.isEmpty())
-        name = parsed->name;
-    return QDir::cleanPath(m_notebooksRoot + u'/' + parsed->owner + u'/' + name);
+        name = parsed->repo.name;
+    return QDir::cleanPath(m_notebooksRoot + u'/' + parsed->repo.owner + u'/' + name);
 }
 
 void WorkspaceGitHub::openRepository(const QString &address, const QString &branch, const QString &folder,
@@ -1122,7 +1215,7 @@ void WorkspaceGitHub::saveToken(const QString &rawToken)
         return;
     }
     if (token.contains(u' ') || token.size() > 255) {
-        Q_EMIT tokenChecked(false, tr("This does not look like a GitHub token."));
+        Q_EMIT tokenChecked(false, tr("This does not look like an access token."));
         return;
     }
     m_checkingToken = true;
@@ -1130,32 +1223,39 @@ void WorkspaceGitHub::saveToken(const QString &rawToken)
     // A client of its own: the saved token stays in use until this one is known to work. Only the
     // newest check counts: after a later saveToken() or forgetToken() its answer saves nothing.
     const int check = ++m_tokenCheck;
-    auto *probe = new github::GitHubClient(transport(), this);
-    probe->setBrowser(m_browser);
+    github::RepoHost *probe = github::makeHost(m_kind, transport(), m_server).release();
+    probe->setParent(this);
+    if (auto *hub = qobject_cast<github::GitHubClient *>(probe))
+        hub->setBrowser(m_browser);
     probe->setToken(token);
+    const QString tokenFile = m_tokenFile.isEmpty() ? QString() : tokenFileFor(m_server);
     QPointer<WorkspaceGitHub> self(this);
-    probe->user([self, probe, check, token](const GitHubError &error, const github::User &user) {
+    probe->user([self, probe, check, token, tokenFile](const GitHubError &error, const github::User &user) {
         probe->deleteLater(); // (runs only while the probe, a child of `self`, is alive)
         if (!self || self->m_tokenCheck != check)
             return;
         self->m_checkingToken = false;
         Q_EMIT self->checkingChanged();
         if (error.isError()) {
-            Q_EMIT self->tokenChecked(false, error.code == GitHubError::Code::Auth
-                                                     ? WorkspaceGitHub::tr("GitHub did not accept this token.")
-                                                     : self->linkErrorText(error));
+            Q_EMIT self->tokenChecked(
+                    false, error.code == GitHubError::Code::Auth
+                                   ? WorkspaceGitHub::tr("%1 did not accept this token.").arg(self->hostName())
+                                   : self->linkErrorText(error));
             return;
         }
-        if (!self->m_tokenFile.isEmpty() && !writeSecretFile(self->m_tokenFile, token)) {
+        if (!tokenFile.isEmpty() && !writeSecretFile(tokenFile, token)) {
             Q_EMIT self->tokenChecked(false, WorkspaceGitHub::tr("The token could not be saved on this device."));
             return;
         }
         self->m_token = token;
         self->client()->setToken(token);
-        self->setSetting(kLoginKey, user.login);
+        self->setSetting(self->loginKey(), user.login);
         Q_EMIT self->accountChanged();
         Q_EMIT self->statusChanged();
-        QString message = WorkspaceGitHub::tr("Signed in to GitHub as %1.").arg(u'@' + user.login);
+        QString message =
+                self->m_kind == github::HostKind::GitHub
+                        ? WorkspaceGitHub::tr("Signed in to GitHub as %1.").arg(u'@' + user.login)
+                        : WorkspaceGitHub::tr("Signed in as %1 (%2).").arg(u'@' + user.login, self->hostName());
         if (user.scopesKnown && !user.scopes.contains(u"repo"_s) && !user.scopes.contains(u"public_repo"_s))
             message += u' '
                        + WorkspaceGitHub::tr(
@@ -1171,14 +1271,15 @@ void WorkspaceGitHub::forgetToken()
     ++m_tokenCheck; // a token still being checked is not saved either
     if (std::exchange(m_checkingToken, false))
         Q_EMIT checkingChanged();
-    if (!m_tokenFile.isEmpty() && !writeSecretFile(m_tokenFile, {})) {
+    const QString file = m_tokenFile.isEmpty() ? QString() : tokenFileFor(m_server);
+    if (!file.isEmpty() && !writeSecretFile(file, {})) {
         qCWarning(logging::lcSync).noquote()
-                << u"GitHub: the token could not be removed from %1"_s.arg(QDir::toNativeSeparators(m_tokenFile));
+                << u"GitHub: the token could not be removed from %1"_s.arg(QDir::toNativeSeparators(file));
     }
     m_token.clear();
     if (m_client)
         m_client->setToken({});
-    setSetting(kLoginKey, QString());
+    setSetting(loginKey(), QString());
     Q_EMIT accountChanged();
     Q_EMIT statusChanged();
 }

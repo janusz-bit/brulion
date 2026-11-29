@@ -40,6 +40,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -57,7 +58,9 @@ class NetworkHttpTransport;
 } // namespace brulion::sync
 
 namespace brulion::github {
-class GitHubClient;
+class RepoHost;
+struct HostedRepo;
+enum class HostKind;
 class RepoSync;
 struct CommitReport;
 struct FileProblem;
@@ -77,10 +80,13 @@ class WorkspaceGitHub : public QObject {
     Q_PROPERTY(QString folder READ folder NOTIFY linkChanged FINAL)
     Q_PROPERTY(QString webUrl READ webUrl NOTIFY linkChanged FINAL)
     Q_PROPERTY(QString linkText READ linkText NOTIFY linkChanged FINAL)
+    /// The server the linked notebook is on ("GitHub", else its host: "codeberg.org"); GitHub when
+    /// none is linked. `signedIn`, `login` and `tokenUrl` are that server's.
+    Q_PROPERTY(QString hostName READ hostName NOTIFY linkChanged FINAL)
 
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY accountChanged FINAL)
     Q_PROPERTY(QString login READ login NOTIFY accountChanged FINAL)
-    Q_PROPERTY(QString tokenUrl READ tokenUrl CONSTANT FINAL)
+    Q_PROPERTY(QString tokenUrl READ tokenUrl NOTIFY linkChanged FINAL)
     Q_PROPERTY(bool checkingToken READ checkingToken NOTIFY checkingChanged FINAL)
     /// linkNotebook() / openRepository() asks GitHub.
     Q_PROPERTY(bool checkingLink READ checkingLink NOTIFY checkingChanged FINAL)
@@ -150,6 +156,7 @@ public:
     QString linkText() const;
     bool signedIn() const { return !m_token.isEmpty(); }
     QString login() const;
+    QString hostName() const;
     QString tokenUrl() const;
     bool checkingToken() const { return m_checkingToken; }
     bool checkingLink() const { return m_checkingLink; }
@@ -235,13 +242,23 @@ Q_SIGNALS:
 private:
     using Resolved = std::function<void(bool ok, const github::RepoLink &link, const QString &message, bool empty)>;
     sync::HttpTransport *transport();
-    github::GitHubClient *client();
+    github::RepoHost *client();
+    /// The server whose client and token are in use (rebuild(): the linked notebook's, else GitHub).
+    void useServer(github::HostKind kind, const QUrl &server);
+    /// Where a server's token is kept (GitHub's: the token file; others' beside it, by host).
+    QString tokenFileFor(const QUrl &server) const;
+    QString loginKey() const;
+    /// The server a notebook's link names (none: GitHub).
+    std::pair<github::HostKind, QUrl> storedServer(const QString &notebookPath) const;
     QVariant setting(const QString &key, const QVariant &fallback = {}) const;
     void setSetting(const QString &key, const QVariant &value);
     std::optional<github::RepoLink> storedLink(const QString &notebookPath) const;
     void storeLink(const QString &notebookPath, const std::optional<github::RepoLink> &link);
     void rebuild();
     void resolveLink(const QString &address, const QString &branch, const QString &folder, Resolved done);
+    /// resolveLink() once the server's kind is known: the repository, its branch, the link.
+    void resolveOn(const github::HostedRepo &address, github::HostKind kind, const QString &typedBranch,
+                   const QString &typedFolder, Resolved finish);
     QString linkErrorText(const github::GitHubError &error) const;
     void startPull(bool automatic);
     /// Start `operation` ("commit" | "propose") with every change but `leaveOut`: the paths to send
@@ -260,7 +277,9 @@ private:
     QMetaObject::Connection m_vaultConnection;
     sync::HttpTransport *m_transport = nullptr;
     std::unique_ptr<sync::NetworkHttpTransport> m_ownTransport;
-    std::unique_ptr<github::GitHubClient> m_client;
+    std::unique_ptr<github::RepoHost> m_client;
+    github::HostKind m_kind;
+    QUrl m_server;
     std::unique_ptr<github::RepoSync> m_repo;
     std::function<QVariant(const QString &, const QVariant &)> m_get;
     std::function<void(const QString &, const QVariant &)> m_set;
