@@ -156,12 +156,13 @@ Read with care: Atrament's 5 kB per block after the first pass are **Brulion's m
 Atrament — `BlockListModel` keeps each shown block's rendered HTML and runs (docs/PERFORMANCE.md
 measured Atrament's own share as 0 B per block). The GPUI prototype has no such model; with
 Brulion's model under it, it would pay the same 5 kB. What is the framework's own: GPUI keeps
-≈ 300 B of heap per block after one pass and another ≈ 160 B after a second (its line-layout and
-element-state caches; not a leak by itself, it was not run a third time), Atrament ≈ 0. The empty
-window is where the frameworks themselves show: GPUI's 87 MB RSS are wgpu, Vulkan's driver,
-cosmic-text's font database and D-Bus (AccessKit, portals); Atrament on its own Wayland platform
-needs 64.5 MB, of which most is Qt Core and the core libraries the editor links (the window path
-has no Qt); hosted in Qt Quick it needs 130 MB.
+≈ 300 B of heap per block after one pass and another ≈ 160 B after a second (caches, which ones
+was not traced; a third pass was not run, so whether it levels off is open), Atrament ≈ 0. The empty
+window is where the frameworks themselves show (not broken down further here): GPUI's 87 MB RSS
+include what its path loads and Atrament's Wayland path does not — the Vulkan driver, wgpu,
+cosmic-text's font database, D-Bus (AccessKit, portals); Atrament on its own Wayland platform
+needs 64.5 MB, Qt Core and Brulion's core libraries included (the editor links them; the window
+path has no Qt); hosted in Qt Quick it needs 130 MB.
 
 ### Start-up, size
 
