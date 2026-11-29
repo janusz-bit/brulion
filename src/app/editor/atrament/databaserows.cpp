@@ -291,6 +291,9 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
     ViewResultModel *model = databaseModel(int(row));
     const MediaLook &look = m_mediaLook;
     const at::EntityId selfId = m_selfId;
+    const QList<int> rows = model->dayRows(d);
+    // (The rows past the three pills: "+N", also in the day's name for screen readers.)
+    const QString more = rows.size() > 3 ? u"+"_s + QString::number(rows.size() - 3) : QString();
     at::Div day =
             at::div()
                     .id(at::ElementId(u"day", quint64(d)))
@@ -306,7 +309,7 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
                     .borderT(1)
                     .borderColor(look.frame)
                     .role(at::Role::Cell)
-                    .ariaLabel(u16View(model->dayDate(d)))
+                    .ariaLabel(u16View(more.isEmpty() ? model->dayDate(d) : model->dayDate(d) + u", "_s + more))
                     .onClick([selfId, row, uid](const at::ClickEvent &, at::Window &, at::App &a) {
                         a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &c) {
                             v.handDatabaseToQml(row, uid, c);
@@ -317,14 +320,10 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
                                    .when(model->dayIsToday(d), [](at::Div &&n) { return std::move(n).fontBold(); })
                                    .textColor(model->dayInMonth(d) ? m_palette.text : look.faint)
                                    .child(at::text(u16View(QString::number(model->dayNumber(d))))));
-    const QList<int> rows = model->dayRows(d);
     for (qsizetype k = 0; k < std::min<qsizetype>(rows.size(), 3); ++k)
         std::move(day).child(databasePill(row, uid, rows.at(k), false));
-    if (rows.size() > 3)
-        std::move(day).child(at::div()
-                                     .textSize(look.tinySize)
-                                     .textColor(look.faint)
-                                     .child(at::text(u16View(u"+"_s + QString::number(rows.size() - 3)))));
+    if (!more.isEmpty())
+        std::move(day).child(at::div().textSize(look.tinySize).textColor(look.faint).child(at::text(u16View(more))));
     return std::move(day);
 }
 

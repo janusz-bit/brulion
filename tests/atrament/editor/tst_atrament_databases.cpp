@@ -241,6 +241,9 @@ private Q_SLOTS:
     void pillDraggedToAnotherDay();
     void cardDraggedWithAFinger();
     void boardScrolledAtItsEdge();
+    void cardDragTakesItsEvents();
+    void cardDragEndsAnEdit();
+    void calendarDayShowsThreePills();
 };
 
 void TestAtramentDatabases::fieldBesideSteps_data()
@@ -938,6 +941,100 @@ void TestAtramentDatabases::boardScrolledAtItsEdge()
     h.tw.settle();
     QCOMPARE(h.view().databaseGroupBounds(h.row, 0)->left(), stopped);
     h.keys(u"escape");
+}
+
+// A drag follows only its own pointer past the threshold: a short move is still a press, another
+// pointer's move changes nothing, a release the window did not see ends it; Esc is taken while it
+// moves. The probes find the parts where they are drawn.
+void TestAtramentDatabases::cardDragTakesItsEvents()
+{
+    Harness h(Board);
+    QVERIFY(h.waitCards());
+    const int dom = h.rowOf(u"Dom"_s);
+    const int zakupy = h.groupOf(u"zakupy"_s);
+    const at::Point from = h.view().databaseCardBounds(h.row, dom)->center();
+    const at::Point to = h.view().databaseGroupBounds(h.row, zakupy)->center();
+    QCOMPARE(h.view().databasePartPoint(h.row, u"card", dom), std::optional<at::Point>(from));
+    QCOMPARE(h.view().databasePartPoint(h.row, u"group", zakupy), std::optional<at::Point>(to));
+    QVERIFY(!h.view().databasePartPoint(h.row, u"day", 0)); // (a board has no days)
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove({from.x + 1, from.y + 1}, at::MouseButton::Left);
+    QVERIFY(!h.view().viewState().drag.moving);
+    h.tw.simulateMouseMove(to, at::MouseButton::Left);
+    // (Another pointer's move: not the drag's.)
+    at::MouseMoveEvent finger;
+    finger.position = {from.x, from.y};
+    finger.pointer = at::PointerKind::Touch;
+    h.tw.simulateInput(finger);
+    QVERIFY(h.view().viewState().drag.moving);
+    QCOMPARE(h.view().viewState().drag.target, zakupy);
+    QVERIFY(h.tw.simulateKeystrokes(u"escape"));
+    QCOMPARE(h.view().viewState().drag.row, -1);
+    h.tw.simulateMouseUp(to);
+    // A release the window did not see: the next move without the button ends the drag.
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove(to, at::MouseButton::Left);
+    QVERIFY(h.view().viewState().drag.moving);
+    h.tw.simulateMouseMove({to.x, to.y + 2});
+    QCOMPARE(h.view().viewState().drag.row, -1);
+    QVERIFY(!h.results()->held());
+    QVERIFY(h.answers.isEmpty());
+}
+
+// A card dragged while a cell of another view is edited: the edit is written first.
+void TestAtramentDatabases::cardDragEndsAnEdit()
+{
+    Harness h(Query + u"\n```query\ntype:pages tag:projekt view:board group:etap sort:title\ncolumns:title\n```\n"_s);
+    QList<int> views; // (the table's block, then the board's)
+    for (int r = 0; r < h.model()->rowCount(); ++r)
+        if (h.model()->index(r).data(BlockListModel::ViewRole).toString() == u"query")
+            views.append(r);
+    QCOMPARE(views.size(), 2);
+    const int board = views.at(1);
+    h.row = views.at(0);
+    QVERIFY(h.waitDrawn());
+    h.click(0, Etap);
+    h.tw.simulateTyping(u"przed");
+    h.row = board;
+    QVERIFY(h.waitCards());
+    const at::Point from = h.view().databaseCardBounds(board, 1)->center();
+    h.tw.simulateMouseDown(from);
+    h.tw.simulateMouseMove({from.x + 30, from.y + 10}, at::MouseButton::Left);
+    QVERIFY(h.view().viewState().drag.moving);
+    QVERIFY2(h.file(u"Dom.md"_s).contains(u"etap: przed"_s), qPrintable(h.file(u"Dom.md"_s)));
+    QCOMPARE(h.view().viewState().cells.row, -1);
+    h.keys(u"escape");
+    h.tw.simulateMouseUp({from.x + 30, from.y + 10});
+}
+
+// A calendar's day shows its first three rows as pills and "+N" for the rest — none for three.
+void TestAtramentDatabases::calendarDayShowsThreePills()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s);
+    h.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy 📅 2026-11-10\n- [ ] Chleb #zakupy 📅 2026-11-10\n"
+                                  "- [ ] Masło #zakupy 📅 2026-11-10\n- [ ] Jajka #zakupy 📅 2026-11-10\n"
+                                  "- [ ] Sól #zakupy 📅 2026-11-18\n- [ ] Pieprz #zakupy 📅 2026-11-18\n"
+                                  "- [ ] Cukier #zakupy 📅 2026-11-18\n"_s);
+    h.results()->refresh();
+    QVERIFY(h.waitCards());
+    const QString tree = str(h.window().accessibilityTree().dump());
+    // (The day's name says how many more: "+1"; three are all shown.)
+    QVERIFY2(tree.contains(u"cell \"2026-11-10, +1\""_s), qPrintable(tree));
+    QVERIFY2(tree.contains(u"cell \"2026-11-18\""_s), qPrintable(tree));
+    QVERIFY(!tree.contains(u"+0"_s));
+    // (Its "+1" drawn under the pills: that week a line taller than the one whose day shows three.)
+    int tenth = -1, eighteenth = -1;
+    for (int d = 0; d < 42; ++d) {
+        tenth = h.results()->dayDate(d) == u"2026-11-10"_s ? d : tenth;
+        eighteenth = h.results()->dayDate(d) == u"2026-11-18"_s ? d : eighteenth;
+    }
+    QVERIFY(tenth >= 0 && eighteenth >= 0);
+    const float taller = h.view().databaseDayBounds(h.row, tenth)->height();
+    const float three = h.view().databaseDayBounds(h.row, eighteenth)->height();
+    QVERIFY2(taller > three + 6, qPrintable(u"%1 vs %2"_s.arg(taller).arg(three)));
+    for (const QString &title : {u"Mleko"_s, u"Chleb"_s, u"Masło"_s, u"Sól"_s, u"Pieprz"_s, u"Cukier"_s})
+        QVERIFY2(h.window().accessibilityTree().dump().find(title.toStdU16String()) != std::u16string::npos,
+                 qPrintable(title));
 }
 
 QTEST_MAIN(TestAtramentDatabases)
