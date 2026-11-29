@@ -460,6 +460,12 @@ done in the repository simply disappears from the list.
 ## Performance
 
 Details in docs/PERFORMANCE.md, "Next steps":
+* **Ready at once: what is left** (docs/PERFORMANCE.md "Ready at once") — the recently opened pages
+  kept as views (a few, with where they were scrolled), so that going back to one builds nothing;
+  Settings built ahead too (built hidden, its rows came back shaped for another width in the shell
+  self-test's phone checks: not understood); a low-memory signal on the desktop (Linux: the kernel's
+  pressure stall information, `/proc/pressure/memory`); the start's GUI stalls timed on a quiet
+  machine, and the same on a real phone;
 * measuring the bottom navigation's views built in the background after the notebook opens
   (docs/PERFORMANCE.md "Built ahead"; the desktop's stalls while they are built in "Measured on
   the desktop", 2026-11-28): start-up time, frame times while they are built and memory on a phone

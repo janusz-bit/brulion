@@ -13,6 +13,20 @@ compared with `ef90077`) and a smooth graph (L16, compared with `64d0380` on a G
 
 ### What got better
 
+* **Ready at once, at the price of memory** (2026-11-29, the user's choice). Every view — the
+  journal, Tasks, the calendar and its agenda, All pages, Search, Tags, the graph, Code mode — is
+  built in the background a moment after the notebook opens and stays, also while another program
+  is in front or the window is hidden; nothing is let go unless the system says memory is low
+  (Android) or you turn on **Settings → Application → Save memory**, which brings back the
+  memory-first behaviour below. With 10,000 notes, going to a view the first time takes 12–29 ms
+  instead of 0.1–0.6 s (Tasks, the calendar, All pages, Tags; the graph still lays out a moment),
+  and the work behind it is a tenth or less of what it was (instructions: Tasks 906 → 69 M, the
+  calendar 1 835 → 243 M, All pages 560 → 85 M); coming back to Brulion after it was in the
+  background shows it at once, where it was (on the Android emulator a "hot" start of 0.27 s). It
+  costs memory: about 510 MB a quarter of a minute after the start instead of 280 MB, 540–550 MB
+  while you move between views or with the window hidden instead of 260–400 MB ("Ready at once"
+  below).
+
 * **Memory** (2026-11-25). Brulion with a small notebook open took about 400 MB of memory on a
   computer, and kept it whether you used it or not. Now it takes about 130 MB a quarter of a
   minute after it started, 180–270 MB while you move between its views, and about 140 MB when its
@@ -3671,6 +3685,59 @@ Reproduce: tests/bench/app/README.md, scenario `pictures`. Guards: `tests/app/me
 (`tst_near_view`, `tst_memory_keeper`), `tests/platform/tst_processmemory`, the shell self-test's
 step "5r" (a page of thirty photos: which are loaded, at what size, the page as tall after
 scrolling to its end).
+
+### Ready at once: speed over memory (2026-11-29)
+
+The user felt Brulion lag "because the windows load only when I enter them" and asked for speed
+even at the price of memory. The policy of "Memory: only what is in use" (below) kept three hidden
+views for five minutes, built only the view gone to last ahead, and let go of the views, popups,
+dictionaries and a hidden window's graphics a minute after the app was left (eight seconds
+without a window). Now `MemoryPolicy.savesMemory` — "Save memory", Settings → Application →
+Performance, `AppSettings.saveMemory`, default off — decides that in one place: off, every view of
+the navigation (Journal, Tasks, Calendar with its agenda, All pages, Search, Tags, Graph, Code
+mode; not Settings, see docs/UI.md "Navigation") is built ahead one after another once the
+notebook is indexed and kept for good, the popups built ahead stay, the spell checker keeps its
+dictionaries, the program's own pages are not let go when idle, and nothing goes when the app is
+away or its window hidden; `MemoryPolicy.lowOnMemory()` lets go in either mode (Android's
+`onTrimMemory` running low, critical or complete; nothing on the desktop yet). On, everything of
+before.
+
+**Measured** (the 10 000-note bench vault, Release `-O3 -g1`, Xvfb + llvmpipe, three runs each,
+medians; the desktop at load 45–100 from other sessions' builds, so the GUI thread's instructions
+are the numbers to compare, the milliseconds only roughly; `views` with `BENCH_WAIT_KEPT=1`: the
+tour starts once the pane has built what it builds ahead, as a user goes to a view later):
+
+| going to a view: GUI instructions (ms) | before, 1st | before, 2nd | now, 1st | now, 2nd |
+|---|---:|---:|---:|---:|
+| Tasks | 906 M (419) | 514 M (194) | 69 M (12) | 60 M (15) |
+| Calendar | 1 835 M (619) | 78 M (24) | 243 M (29) | 78 M (16) |
+| its agenda | 782 M (287) | 78 M (26) | 649 M (107) | 78 M (13) |
+| All pages | 560 M (183) | 524 M (158) | 85 M (21) | 57 M (24) |
+| Graph (to its layout's end) | 555 M (1 644) | 440 M (1 343) | 95 M (1 352) | 70 M (425) |
+| Tags | 210 M (88) | 138 M (33) | 62 M (15) | 58 M (11) |
+
+(Before, the second visit built most of them again: the tour passes six views, three stayed. The
+agenda is the calendar's other mode, its list made when it is first switched to.) Away as with
+another program in front, the window hidden, then shown and in use again (`memory`): back and
+settled in 141 ms before, 121 ms now — before, the window's graphics and views were made again on
+the way back; now they are there.
+
+| memory (PSS, MB) | before | now |
+|---|---:|---:|
+| 15 s after the start (`mem:start`) | 276 | 511 |
+| after the tour of the views (`mem:home`) | 394 | 542 |
+| away, another program in front | 321 | 548 |
+| away, window hidden | 263 | 549 |
+| back | 321 | 550 |
+| the process's peak RSS | 523 | 690 |
+
+The start itself: the GUI thread's instructions to "index ready" 4.80 → 5.00 G (+4 %: the views are
+built after it), the GUI stalls while indexing longer on the loaded machine (their sum 0.66 →
+1.8 s, the longest 46 → 84 ms; not timed quietly). On the Android emulator (API 36, Debug x86_64,
+the sample notebook): a cold start 1.77 s, the app back from the home screen after 15 s a "hot"
+start of 0.27 s with every view still there; `am send-trim-memory … RUNNING_LOW` let go of what was
+hidden and of the program's own pages, 121 MB (317 → 195 MB). The recently opened pages are not
+kept as views yet (a page is made again when it is opened again: TODO.md "Performance").
 
 ### Memory: only what is in use (2026-11-25)
 
