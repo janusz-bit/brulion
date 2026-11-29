@@ -36,6 +36,7 @@
 // requests, tokens refused, and chats/page's limits (outside AI/, "..", an encrypted page, a missing
 // one, a page too big).
 #include "acphost.h"
+#include "pty.h"
 #include "cli_p.h"
 #include "hostsync.h"
 
@@ -53,6 +54,7 @@
 #include "acp/appchats.h"
 #include "acp/apptunnel.h"
 #include "acp/codehost.h"
+#include "acp/remoteterminal.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -68,6 +70,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QTest>
 
 #include <memory>
@@ -1976,6 +1979,99 @@ private Q_SLOTS:
         QFile::link(m_tmp.filePath(u"obcy"_s), folder + u"/wyjscie"_s);
         const QString got = codeFilePath(folder, file.contains(u"%1"_s) ? file.arg(folder) : file, write);
         QCOMPARE(got, expected == u"-" ? QString() : folder + u'/' + expected);
+    }
+
+    void projectTerminal()
+    {
+        // A terminal of a project's thread for the device (acp/remoteterminal.h): the user's shell in
+        // the project's folder there, its input, size and output over the long poll, its end; the
+        // device's own only, a few at most, gone with DELETE.
+        const QString repo = m_tmp.filePath(u"Projekt terminala"_s);
+        QVERIFY(gitRepo(repo));
+        const QString file = m_tmp.filePath(u"projekty-terminal.json"_s);
+        writeFile(file, acp::hostProjectsJson({{u"zolw"_s, u"Projekt terminala"_s, repo, m_tmp.filePath(u"drzewa-t"_s)}}));
+        const QByteArray shell = qgetenv("SHELL");
+        qputenv("SHELL", "/bin/sh"); // (no rc files of the user's shell in its output)
+        const auto restore = qScopeGuard([shell] { qputenv("SHELL", shell); });
+        startHost(*m_ctx, projectOptions(file));
+        const QString token = pair();
+        if (!platform::Pty::available()) {
+            QVERIFY(!http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray().contains(u"terminal"_s));
+            QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token)).status, 404);
+            QSKIP("no pseudo-terminal in this build");
+        }
+        QVERIFY(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray().contains(u"terminal"_s));
+        QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba).status, 401);
+        QCOMPARE(http("POST", u"projects/nie-ma/terminals"_s, "{}"_ba, bearer(token)).status, 404);
+        QCOMPARE(http("POST", u"projects/zolw/terminals"_s, R"({"columns":5000})"_ba, bearer(token)).status, 400);
+        HttpResult r = http("POST", u"projects/zolw/terminals"_s, R"({"worktree":"/nie/drzewo"})"_ba, bearer(token));
+        QCOMPARE(r.status, 403);
+        r = http("POST", u"projects/zolw/terminals"_s, R"({"columns":80,"rows":24})"_ba, bearer(token));
+        QCOMPARE(r.status, 201);
+        const QString id = r.json.value(u"terminal"_s).toString();
+        QVERIFY(!id.isEmpty());
+        QByteArray seen;
+        qint64 next = 0;
+        bool exited = false;
+        int exitCode = -2;
+        const auto read = [&](const QString &terminal) {
+            const HttpResult out = http("GET", u"terminals/%1/output?from=%2&wait=1"_s.arg(terminal).arg(next), {}, bearer(token));
+            if (out.status != 200)
+                return out.status;
+            seen += QByteArray::fromBase64(out.json.value(u"data"_s).toString().toLatin1());
+            next = qint64(out.json.value(u"next"_s).toDouble());
+            exited = out.json.value(u"exited"_s).toBool();
+            exitCode = out.json.value(u"exitCode"_s).toInt(-2);
+            return 200;
+        };
+        const auto type = [&](const QString &terminal, const QByteArray &bytes) {
+            return http("POST", u"terminals/%1/input"_s.arg(terminal),
+                        QJsonDocument(QJsonObject{{u"data"_s, QString::fromLatin1(bytes.toBase64())}}).toJson(), bearer(token))
+                    .status;
+        };
+        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":120,"rows":40})"_ba, bearer(token)).status, 204);
+        QCOMPARE(http("POST", u"terminals/%1/resize"_s.arg(id), R"({"columns":0,"rows":40})"_ba, bearer(token)).status, 400);
+#ifndef Q_OS_WIN // (Windows' shell there is PowerShell: no POSIX commands; its pty is tst_pty's)
+        QCOMPARE(type(id, "cd \"$PWD\" && pwd; echo \"zażółć-$((6*7))\"; stty size\r"), 204);
+        QVERIFY2(QTest::qWaitFor([&] { return read(id) == 200 && seen.contains("zażółć-42") && seen.contains("40 120"); },
+                                 kTimeoutMs),
+                 seen.constData());
+        QVERIFY2(seen.contains(QDir(repo).canonicalPath().toUtf8()), seen.constData());
+#endif
+        QCOMPARE(http("POST", u"terminals/%1/input"_s.arg(id), R"({"data":"!!nie base64"})"_ba, bearer(token)).status, 400);
+        // Another device's: none.
+        const QString other = pair(u"Tablet"_s);
+        QCOMPARE(http("GET", u"terminals/%1/output?from=0"_s.arg(id), {}, bearer(other)).status, 404);
+        QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(id), {}, bearer(other)).status, 404);
+        // A program's end: told once its last bytes were read, with its code.
+        r = http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token));
+        QCOMPARE(r.status, 201);
+        const QString ending = r.json.value(u"terminal"_s).toString();
+        const qint64 before = next;
+        next = 0;
+        seen.clear();
+        QCOMPARE(type(ending, "echo koniec; exit 3\r"), 204);
+        QVERIFY2(QTest::qWaitFor([&] { return read(ending) == 200 && exited; }, kTimeoutMs), seen.constData());
+        QCOMPARE(exitCode, 3);
+        QVERIFY(seen.contains("koniec"));
+        QCOMPARE(type(ending, "echo\r"), 409);
+        next = before;
+        // A few at most for a device (the ended one counts until deleted).
+        QStringList more;
+        for (int i = 2; i < acp::MaxTerminalsPerDevice; ++i) {
+            r = http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token));
+            QCOMPARE(r.status, 201);
+            more.append(r.json.value(u"terminal"_s).toString());
+        }
+        QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(token)).status, 429);
+        QCOMPARE(http("POST", u"projects/zolw/terminals"_s, "{}"_ba, bearer(other)).status, 201);
+        for (const QString &t : std::as_const(more))
+            QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(t), {}, bearer(token)).status, 204);
+        QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(ending), {}, bearer(token)).status, 204);
+        QCOMPARE(http("DELETE", u"terminals/%1"_s.arg(id), {}, bearer(token)).status, 204);
+        QCOMPARE(http("GET", u"terminals/%1/output?from=0"_s.arg(id), {}, bearer(token)).status, 404);
+        QCOMPARE(http("GET", u"terminals/%1/nic"_s.arg(id), {}, bearer(token)).status, 404);
+        QCOMPARE(http("PUT", u"terminals/%1"_s.arg(id), {}, bearer(token)).status, 405);
     }
 
     void codeProjects()

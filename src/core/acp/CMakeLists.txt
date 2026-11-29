@@ -12,6 +12,7 @@
 # or worktree there, the checkpoint of each turn, the changes since one. appchats.h: the
 # conversations the desktop app runs, followed and steered from another device through the app's
 # own `acp serve` (their live state, the question answered, Stop, the next message).
+# remoteterminal.h: a terminal of a project's thread on another computer, run there for the device.
 brulion_add_core_module(acp
     SOURCES
         acp.h acp.cpp
@@ -20,4 +21,5 @@ brulion_add_core_module(acp
         apptunnel.h apptunnel.cpp
         codehost.h codehost.cpp
         appchats.h appchats.cpp
+        remoteterminal.h remoteterminal.cpp
     DEPS sync tailscale chat)

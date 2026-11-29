@@ -2,6 +2,8 @@
 // docs/CLI.md "AI agents for other devices").
 #include "acphost.h"
 
+#include "acpterminals.h"
+
 #include "acptrust.h"
 #include "asynccontrolclient.h"
 #include "controlclient.h"
@@ -137,6 +139,12 @@ QJsonObject HostTurn::toJson() const
     return o;
 }
 
+http::Response apiError(int status, const QString &code, const QString &message)
+{
+    return http::Response::json(status,
+                                QJsonObject{{u"error"_s, QJsonObject{{u"code"_s, code}, {u"message"_s, message}}}});
+}
+
 namespace {
 
 bool sameSecret(const QString &a, const QString &b)
@@ -158,12 +166,6 @@ QString deviceName(const QString &given)
             out += c;
     }
     return out.simplified().left(80);
-}
-
-http::Response apiError(int status, const QString &code, const QString &message)
-{
-    return http::Response::json(status,
-                                QJsonObject{{u"error"_s, QJsonObject{{u"code"_s, code}, {u"message"_s, message}}}});
 }
 
 QString normalizedHost(const QString &host, bool https)
@@ -650,8 +652,11 @@ struct AcpHost::Stream {
 };
 
 AcpHost::AcpHost(Context &context, notebook::Notebook *notebook, AcpHostOptions options, QObject *parent)
-    : QObject(parent), m_ctx(context), m_notebook(notebook), m_options(std::move(options))
-{ }
+    : QObject(parent), m_ctx(context), m_notebook(notebook), m_options(std::move(options)),
+      m_terminals(new AcpTerminals(this))
+{
+    m_terminals->setMaxWaitSeconds(m_options.maxWaitSeconds);
+}
 
 AcpHost::~AcpHost()
 {
@@ -945,7 +950,7 @@ std::optional<http::Response> projectsHeaders(const QStringList &parts, const QB
         return onlyMethod(method, "GET"_ba);
     const QString action = parts.size() == 3 ? parts.at(2) : QString();
     const bool git = acp::RemoteGitRequest::kindOf(action).has_value();
-    const bool post = git || action == u"worktrees";
+    const bool post = git || action == u"worktrees" || action == u"terminals";
     if (!post && action != u"changes" && action != u"diff" && action != u"branches")
         return apiError(404, u"not_found"_s, u"Not found"_s);
     *maxBody = git ? acp::MaxRemoteGitBodyBytes : post ? 4096 : 0;
@@ -1044,6 +1049,8 @@ std::optional<http::Response> AcpHost::onHeaders(const http::Request &head, qint
     // Code mode's projects (acp/codehost.h).
     if (parts.at(0) == u"projects")
         return projectsHeaders(parts, head.method, maxBody);
+    if (parts.at(0) == u"terminals")
+        return AcpTerminals::headers(parts, head.method, maxBody);
     return apiError(404, u"not_found"_s, u"Not found"_s);
 }
 
@@ -1100,8 +1107,16 @@ void AcpHost::onRequest(const http::Request &request, const http::Reply &rawRepl
         sessionTurn(who, parts.at(1), request, reply); // (route() decoded it)
         return;
     }
+    if (parts.at(0) == u"projects" && parts.size() == 3 && parts.at(2) == u"terminals") {
+        openTerminal(who, parts.at(1), request, reply);
+        return;
+    }
     if (parts.at(0) == u"projects") {
         projectsRequest(parts, request, reply);
+        return;
+    }
+    if (parts.at(0) == u"terminals") {
+        m_terminals->request(who.id, parts, request, reply);
         return;
     }
     if (parts.at(0) == u"chats") {
@@ -1261,6 +1276,8 @@ http::Response AcpHost::info() const
     if (m_projects)
         features.append(QString(acp::CodeFeature));
     features.append(QString(acp::ScratchFeature));
+    if (m_projects && AcpTerminals::available())
+        features.append(QString(acp::TerminalFeature));
     if (appLinked())
         features.append(QString(acp::ChatsFeature));
     QJsonArray agents;
@@ -1828,9 +1845,12 @@ void AcpHost::maintain()
                 },
                 &error);
     }
+    QStringList pairedIds;
+    for (const PairedDevice &d : m_store->state().devices)
+        pairedIds.append(d.id);
+    m_terminals->keepDevices(pairedIds);
     for (Stream *s : m_streams.values()) {
-        const bool paired =
-                std::ranges::any_of(m_store->state().devices, [s](const PairedDevice &d) { return d.id == s->device; });
+        const bool paired = pairedIds.contains(s->device);
         if (!paired) {
             // Its receive waiting hears that the device is not paired (any more), not of an agent's end.
             const http::Reply waiting = std::exchange(s->waiter, http::Reply());
@@ -2923,6 +2943,25 @@ void AcpHost::checkpointThenPrompt(Stream *s, const QJsonObject &message, const 
 AcpHost::CodePlace AcpHost::codeSessionOf(const Stream *s, const QJsonObject &params) const
 {
     return s->codeSessions.value(params.value(u"sessionId"_s).toString());
+}
+
+void AcpHost::openTerminal(const PairedDevice &device, const QString &project, const http::Request &request,
+                           const http::Reply &reply)
+{
+    const std::optional<acp::RemoteTerminalOpen> open =
+            acp::RemoteTerminalOpen::fromJson(QJsonDocument::fromJson(request.body).object());
+    if (!open) {
+        reply.send(apiError(400, u"bad_terminal"_s, u"The terminal's request does not read"_s));
+        return;
+    }
+    const QString id = device.id;
+    requestPlace(project, open->worktree,
+                 [this, id, open = *open, reply](const CodePlace &place, const http::Response &refusal) {
+                     if (refusal.status != 200)
+                         reply.send(refusal);
+                     else
+                         reply.send(m_terminals->open(id, place.folder, open));
+                 });
 }
 
 void AcpHost::requestPlace(const QString &project, const QString &worktree,

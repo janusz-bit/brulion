@@ -30,6 +30,7 @@
 //   DELETE sessions/<id>/turn                 → the agent stops that turn
 //   GET    projects, POST projects/<id>/worktrees, GET projects/<id>/changes | diff — Code mode's
 //          projects of the host and its threads' worktrees and changes (acp/codehost.h)
+//   POST   projects/<id>/terminals, terminals/<t>/… — a terminal of a thread there (acp/remoteterminal.h)
 //
 // Every request but pair carries "Authorization: Bearer <token>". A stream survives a phone that
 // sleeps or loses the network for a while: the host keeps what the agent says until it is fetched.

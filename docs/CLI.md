@@ -1240,7 +1240,16 @@ phone continues while the agent works here, in the project, as on the desktop.
   project's folder or its worktree — the same project and worktree rules, git's own: the repository's
   hooks run, a file with conflict markers is refused, files are paths inside the work tree (never of
   `.git`), a base a branch's name, a body of 1 MiB at most (a message of 20 000 characters, a pull
-  request's title of 256 and description of 65 536). The terminal stays this computer's.
+  request's title of 256 and description of 65 536).
+* **Terminals** (`terminal` among `info`'s `features` where this computer has a pseudo-terminal):
+  `POST projects/<id>/terminals {worktree?, columns?, rows?}` starts the user's shell (`$SHELL`,
+  Windows' PowerShell) in the project's folder or the thread's worktree — the same rules — for the
+  device, which types into it (`POST terminals/<t>/input {data}`, base64, 64 KiB a request), sizes it
+  (`…/resize {columns, rows}`) and reads its output with a long poll (`GET …/output?from=N&wait=S`
+  → `{from, data, next, exited, exitCode}`: the last 1 MiB is kept, a reader behind it gets it from
+  where it starts). A terminal is the device's that opened it (another's: 404), eight a device at
+  most; `DELETE terminals/<t>` hangs up on its program, as unpairing the device and the server's
+  end do (acp/remoteterminal.h, acpterminals.h).
 * A stream that asks for the feature (`POST streams {features: ["code"]}`) is told the server has
   it (`features` of the answer).
 * **Threads without a project** (`features: ["scratch"]`, with or without `--projects`): a session

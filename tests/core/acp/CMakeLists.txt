@@ -23,3 +23,6 @@ brulion_add_test(tst_acp_codehost SOURCES tst_acp_codehost.cpp LIBS brulion_core
 # ways (odd entries dropped, texts bounded, paths only of the AI folder), the device's requests (the
 # long poll, the page, sending now / queued / steered, start, stop, answer) and the host's errors.
 brulion_add_test(tst_acp_appchats SOURCES tst_acp_appchats.cpp LIBS brulion_core_acp)
+# A terminal of a project's thread on another computer (remoteterminal.h): the output the host keeps
+# as a window of offsets (a reader behind it told where it starts), the open request and the sizes.
+brulion_add_test(tst_acp_remoteterminal SOURCES tst_acp_remoteterminal.cpp LIBS brulion_core_acp)

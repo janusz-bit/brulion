@@ -118,6 +118,10 @@ struct ControlRequest;
 
 namespace brulion::cli {
 
+class AcpTerminals;
+/// An error of the API: {error: {code, message}} with `status`.
+http::Response apiError(int status, const QString &code, const QString &message);
+
 class Context;
 class HostSync;
 
@@ -466,6 +470,9 @@ private:
     void requestPlace(const QString &project, const QString &worktree,
                       std::function<void(const CodePlace &place, const http::Response &refusal)> done);
     void projectsRequest(const QStringList &parts, const http::Request &request, const http::Reply &reply);
+    /// POST projects/<id>/terminals: the user's shell for `device` in the thread's place (acpterminals.h).
+    void openTerminal(const PairedDevice &device, const QString &project, const http::Request &request,
+                      const http::Reply &reply);
     http::Response projectList();
     void createWorktree(const QString &project, const http::Request &request, const http::Reply &reply);
     void changes(const QString &project, const http::Request &request, const http::Reply &reply);
@@ -546,6 +553,7 @@ private:
     std::unique_ptr<http::Server> m_http;
     std::unique_ptr<HostStateStore> m_store;
     std::unique_ptr<HostProjectsStore> m_projects; ///< Code mode's projects (--projects; null none)
+    AcpTerminals *m_terminals = nullptr;           ///< their threads' terminals for devices (a child)
     std::unique_ptr<gitcli::Client> m_git;
     int m_nextTicket = 1; ///< of held messages that wait for a check or a checkpoint
     QString m_root;
