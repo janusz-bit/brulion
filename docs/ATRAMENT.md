@@ -2283,8 +2283,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     **Built** (2026-11-29) as designed; a split half not wrapped cuts its line at its end.
     `tst_atrament_diff` (sidewaysScroll: glyph by glyph 120 px left, the numbers where they were,
     Shift's wheel up to the widest line's end, the bar's thumb; noSidewaysScrollWrappedOrSplit),
-    `tst_atrament_codefile` (sidewaysScrollAlone; the bar's drag drawn at once). **Not yet**: Tab
-    through a hunk's buttons, the split rows' elision mark.
+    `tst_atrament_codefile` (sidewaysScrollAlone; the bar's drag drawn at once). Then Tab and
+    Shift+Tab through the hunks' buttons (each its focus, made with the rows; a hunk out of view
+    shown; Enter or Space presses the focused one, a ring outside it; past the ends the key is
+    not the view's): tabThroughHunkButtons. **Not yet**: the split rows' elision mark.
 
 ### After the three views
 

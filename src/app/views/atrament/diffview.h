@@ -14,6 +14,9 @@
 //   "escape" {}                     Esc
 //   "find"   {}                     Ctrl+F
 //
+// Tab and Shift+Tab go through the hunks' buttons (a hunk out of view shown), Enter or Space presses
+// the focused one; past the last (the first) the key is not the view's.
+//
 // Unified and not wrapped, the lines scroll sideways together (the wheel's x, Shift's vertical
 // wheel, a bar under them; SidewaysScroll), their numbers staying.
 // showRow(row) puts a row in the middle of the view (a match), revealRow(row) scrolls the least
@@ -32,7 +35,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <array>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -87,6 +92,7 @@ struct DiffLook {
     atrament::Color addFg = atrament::rgb(0x1a7f37);        // Theme.diffAddFg: the + sign
     atrament::Color mark = atrament::rgba(0xf2b33d66);      // Theme.mark: found text, the current match
     atrament::Color selection = atrament::rgba(0x3b5bdb59); // Theme.selection at the QML's 0.35
+    atrament::Color focusRing = atrament::rgb(0x3b5bdb);    // Theme.focusRing: a hunk's button reached by Tab
     float textSize = 13;                                    // Theme.textSm: the lines
     float numberSize = 12;                                  // Theme.textXs + 1: numbers, a hunk's header
     float smallSize = 11;                                   // Theme.textXs: "N unchanged lines", buttons
@@ -151,6 +157,19 @@ public:
     float scrollX() const { return m_sideways.offset(); }
 
 private:
+    // A hunk's button: its part, words, the action it asks and the side whose lines it gives.
+    struct HunkButton {
+        Part part;
+        const char *label;
+        const char16_t *action;
+        bool oldSide;
+    };
+    // The buttons the file allows, in their order.
+    std::vector<HunkButton> hunkButtons() const;
+    std::vector<std::pair<int, Part>> buttonOrder() const;
+    // Tab / Shift+Tab: the next / previous hunk button (the row shown); false past the ends.
+    bool tabKey(const atrament::KeyDownEvent &e, atrament::Window &window, atrament::Context<DiffView> &cx);
+    const atrament::FocusHandle &buttonFocus(int row, Part part) const;
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement hunkRow(int row, const DiffRow &d);
     atrament::AnyElement hunkButton(int row, Part part, const QString &label, const QString &action, int first,
@@ -177,6 +196,9 @@ private:
     int m_parses = 0;
     int m_columns = 0; // the widest unified line's
     SidewaysScroll m_sideways;
+    // Each hunk row's buttons' focus (by row, then the part's place among Stage … Revert), made
+    // with the rows.
+    std::map<int, std::array<atrament::FocusHandle, 4>> m_buttonFocus;
     PartRecorder<Part> m_parts;
 };
 

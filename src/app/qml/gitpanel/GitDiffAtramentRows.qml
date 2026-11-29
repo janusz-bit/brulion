@@ -52,6 +52,7 @@ AtramentView {
         mark: Theme.mark,
         // (GitDiffView's selection: Theme.selection at 0.35 over the row.)
         selection: Qt.rgba(Theme.selection.r, Theme.selection.g, Theme.selection.b, Theme.selection.a * 0.35),
+        focusRing: Theme.focusRing,
         textSize: Theme.textSm,
         numberSize: Theme.textXs + 1,
         smallSize: Theme.textXs,

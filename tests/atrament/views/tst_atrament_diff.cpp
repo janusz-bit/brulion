@@ -193,6 +193,7 @@ private Q_SLOTS:
     void longPressExtendsAndPartsByName();
     void sidewaysScroll();
     void noSidewaysScrollWrappedOrSplit();
+    void tabThroughHunkButtons();
 };
 
 void TestAtramentDiff::rowsParsed()
@@ -396,7 +397,8 @@ void TestAtramentDiff::wrappedLinesAreTaller()
 
 void TestAtramentDiff::keysAsk()
 {
-    Harness h(look(unifiedSample()));
+    // (With a hunk's button: the keys that are not Tab still not the buttons'.)
+    Harness h(look(unifiedSample(), {{u"canStage"_s, true}}));
     h.tw.simulateClick(h.part(1, DiffView::Part::Text).center()); // (the view has the keys)
     QVERIFY(h.tw.simulateKeystrokes(u"escape"));
     QCOMPARE(h.actions.last(), u"escape"_s);
@@ -590,6 +592,65 @@ void TestAtramentDiff::noSidewaysScrollWrappedOrSplit()
         for (const at::Primitive &p : h->tw.lastScene()->primitives())
             if (const auto *q = std::get_if<at::Quad>(&p))
                 QVERIFY(q->background.color != at::rgba(0x8080808c));
+}
+
+// Tab goes through the hunks' buttons in order (a hunk below the view shown first), Shift+Tab back;
+// Enter presses the focused one; past the last the key is not the view's.
+void TestAtramentDiff::tabThroughHunkButtons()
+{
+    QVariantList rows = unifiedSample();
+    for (int i = 0; i < 60; ++i)
+        rows.append(row(u"equal"_s, 20 + i, 20 + i, u"wiersz %1"_s.arg(i)));
+    rows.append(
+            row(u"hunk"_s, 0, 0, u"@@ -90,2 +90,2 @@"_s,
+                {{u"hunk"_s, 1}, {u"oldFirst"_s, 90}, {u"oldLast"_s, 91}, {u"newFirst"_s, 90}, {u"newLast"_s, 91}}));
+    const int second = int(rows.size()) - 1;
+    Harness h(look(rows, {{u"canStage"_s, true}, {u"canDiscard"_s, true}, {u"focusRing"_s, QColor(0x10, 0x20, 0x30)}}),
+              {640, 300});
+    h.tw.simulateClick(h.part(1, DiffView::Part::Text).center()); // (the view has the keys)
+    const auto focusedButton = [&h]() -> QString {
+        for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+            if (n->role == at::Role::Button && n->states.focused)
+                return str(n->name);
+        return {};
+    };
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(focusedButton(), u"Stage"_s);
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(focusedButton(), u"Discard…"_s);
+    // The next hunk's, scrolled into view.
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    h.tw.settle();
+    QCOMPARE(focusedButton(), u"Stage"_s);
+    const at::Rect stage = h.part(second, DiffView::Part::Stage);
+    QVERIFY2(stage.height() > 0 && stage.bottom() <= 300, qPrintable(QString::number(stage.bottom())));
+    QVERIFY(h.tw.simulateKeystrokes(u"enter"));
+    QCOMPARE(h.actions.last(), u"hunk action=stage first=90 last=91"_s);
+    QVERIFY(h.tw.simulateKeystrokes(u"shift-tab"));
+    h.tw.settle();
+    QCOMPARE(focusedButton(), u"Discard…"_s);
+    QVERIFY(h.part(0, DiffView::Part::Discard).height() > 0); // (its hunk shown again)
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(focusedButton(), u"Discard…"_s);
+    // (A ring outside the focused one: Theme.focusRing's 2 px, not blurred.)
+    const at::Rect discard = h.part(second, DiffView::Part::Discard);
+    std::optional<at::Shadow> ring;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *sh = std::get_if<at::Shadow>(&p); sh && sh->color == at::rgb(0x102030))
+            ring = *sh;
+    QVERIFY(ring);
+    QCOMPARE(ring->blurRadius, 0.0f);
+    QCOMPARE(ring->bounds.width(), discard.width() + 4);
+    // Past the last: not the view's.
+    QVERIFY(!h.tw.simulateKeystrokes(u"tab"));
+    // Other rows: the buttons are the new hunks' (the one at the old hunk's row is a line now).
+    QVariantList moved = unifiedSample();
+    moved.move(0, 2);
+    h.setLook(look(moved, {{u"canStage"_s, true}, {u"focusRing"_s, QColor(0x10, 0x20, 0x30)}}));
+    h.tw.simulateClick(h.part(0, DiffView::Part::Text).center());
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(focusedButton(), u"Stage"_s);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentDiff)

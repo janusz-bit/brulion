@@ -31,7 +31,8 @@ constexpr ColorField<DiffLook> kColors[] = {{"background", &DiffLook::background
                                             {"delFg", &DiffLook::delFg},
                                             {"addFg", &DiffLook::addFg},
                                             {"mark", &DiffLook::mark},
-                                            {"selection", &DiffLook::selection}};
+                                            {"selection", &DiffLook::selection},
+                                            {"focusRing", &DiffLook::focusRing}};
 constexpr SizeField<DiffLook> kSizes[] = {{"textSize", &DiffLook::textSize},   {"numberSize", &DiffLook::numberSize},
                                           {"smallSize", &DiffLook::smallSize}, {"lineHeight", &DiffLook::lineHeight},
                                           {"charWidth", &DiffLook::charWidth}, {"iconSize", &DiffLook::iconSize},
@@ -59,6 +60,13 @@ constexpr std::pair<const char *, int DiffRow::*> kRowInts[] = {
 QString diffWords(const char *text, int n = -1)
 {
     return QCoreApplication::translate("GitDiffView", text, nullptr, n);
+}
+
+// Tab's step: 1, Shift+Tab's −1, another key's 0.
+int tabStep(const at::Keystroke &k)
+{
+    const std::u16string name = k.toString();
+    return name == u"tab" ? 1 : name == u"shift-tab" ? -1 : 0;
 }
 
 // A unified row's sign column and its text's padding after the line.
@@ -165,6 +173,11 @@ void DiffView::setLook(DiffLook look, at::Context<DiffView> &cx)
     if (!sameRows) {
         m_rows = mapsAs(m_look.rows, &DiffRow::fromMap);
         m_columns = widestLine(m_rows);
+        m_buttonFocus.clear();
+        for (std::size_t r = 0; r < m_rows.size(); ++r)
+            if (m_rows[r].kind == DiffKind::Hunk)
+                m_buttonFocus.emplace(int(r), std::array{cx.newFocusHandle(), cx.newFocusHandle(), cx.newFocusHandle(),
+                                                         cx.newFocusHandle()});
         m_heights.reset(m_rows.size(), m_look.lineHeight + 6);
         ++m_parses;
     } else if (!sameLayout) {
@@ -365,6 +378,9 @@ at::AnyElement DiffView::hunkButton(int row, Part part, const QString &label, co
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(label))
+            .trackFocus(buttonFocus(row, part))
+            // (A ring outside it: its layout stays.)
+            .focused([c = m_look.focusRing](at::Style &s) { s.addShadow(at::BoxShadow{c, {}, 0, 2}); })
             .onClick([self, action, first, last](const at::ClickEvent &, at::Window &w, at::App &) {
                 self->act(u"hunk"_s, {{u"action"_s, action}, {u"first"_s, first}, {u"last"_s, last}});
                 w.stopPropagation();
@@ -373,20 +389,59 @@ at::AnyElement DiffView::hunkButton(int row, Part part, const QString &label, co
             .child(m_parts.tracker(row, part, false));
 }
 
+std::vector<DiffView::HunkButton> DiffView::hunkButtons() const
+{
+    std::vector<HunkButton> out;
+    const std::pair<bool, HunkButton> all[] = {{m_look.canStage, {Part::Stage, "Stage", u"stage", false}},
+                                               {m_look.canUnstage, {Part::Unstage, "Unstage", u"unstage", true}},
+                                               {m_look.canDiscard, {Part::Discard, "Discard…", u"discard", false}},
+                                               {m_look.canRevert, {Part::Revert, "Revert…", u"revert", false}}};
+    for (const auto &[shown, button] : all)
+        if (shown)
+            out.push_back(button);
+    return out;
+}
+
+// A hunk button's focus: Stage … Revert are the parts after Text.
+const at::FocusHandle &DiffView::buttonFocus(int row, Part part) const
+{
+    return m_buttonFocus.at(row)[std::size_t(int(part) - int(Part::Stage))];
+}
+
+// The hunks' buttons in Tab's order: by row, each hunk's as drawn.
+std::vector<std::pair<int, DiffView::Part>> DiffView::buttonOrder() const
+{
+    std::vector<std::pair<int, Part>> order;
+    const std::vector<HunkButton> buttons = hunkButtons();
+    for (const auto &[row, handles] : m_buttonFocus)
+        for (const HunkButton &b : buttons)
+            order.emplace_back(row, b.part);
+    return order;
+}
+
+bool DiffView::tabKey(const at::KeyDownEvent &e, at::Window &window, at::Context<DiffView> &cx)
+{
+    const int by = tabStep(e.keystroke);
+    if (by == 0)
+        return false;
+    // (From none focused: before the first / after the last.)
+    const std::vector<std::pair<int, Part>> order = buttonOrder();
+    const auto focused = std::find_if(order.begin(), order.end(), [this, &window](const std::pair<int, Part> &b) {
+        return buttonFocus(b.first, b.second).isFocused(window);
+    });
+    const int from = focused != order.end() ? int(focused - order.begin()) : by > 0 ? -1 : int(order.size());
+    const int to = from + by;
+    if (to < 0 || to >= int(order.size()))
+        return false;
+    const auto [row, part] = order[std::size_t(to)];
+    buttonFocus(row, part).focus(window);
+    revealRow(row, cx);
+    return true;
+}
+
 // A hunk's header on the sunken band (muted, mono, cut at its end) and the actions the file allows.
 at::AnyElement DiffView::hunkRow(int row, const DiffRow &d)
 {
-    struct Button {
-        bool shown;
-        Part part;
-        const char *label;
-        const char16_t *action;
-        bool oldSide;
-    };
-    const Button buttons[] = {{m_look.canStage, Part::Stage, "Stage", u"stage", false},
-                              {m_look.canUnstage, Part::Unstage, "Unstage", u"unstage", true},
-                              {m_look.canDiscard, Part::Discard, "Discard…", u"discard", false},
-                              {m_look.canRevert, Part::Revert, "Revert…", u"revert", false}};
     at::Div band =
             at::div()
                     .relative()
@@ -410,10 +465,9 @@ at::AnyElement DiffView::hunkRow(int row, const DiffRow &d)
                                    .when(!m_look.monoFamily.empty(),
                                          [this](at::Div &&e) { return std::move(e).fontFamily(m_look.monoFamily); })
                                    .child(at::text(u16View(d.line))));
-    for (const Button &b : buttons)
-        if (b.shown)
-            std::move(band).child(hunkButton(row, b.part, diffWords(b.label), QString::fromUtf16(b.action),
-                                             b.oldSide ? d.oldFirst : d.newFirst, b.oldSide ? d.oldLast : d.newLast));
+    for (const HunkButton &b : hunkButtons())
+        std::move(band).child(hunkButton(row, b.part, diffWords(b.label), QString::fromUtf16(b.action),
+                                         b.oldSide ? d.oldFirst : d.newFirst, b.oldSide ? d.oldLast : d.newLast));
     return std::move(band).child(m_parts.tracker(row, Part::Row, true));
 }
 
@@ -467,9 +521,11 @@ at::AnyElement DiffView::render(at::Window &window, at::Context<DiffView> &)
             .bg(m_look.background)
             .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
             .trackFocus(m_focus)
-            .onKeyDown([self](const at::KeyDownEvent &e, at::Window &w, at::App &) {
-                if (self->keyDown(e))
-                    w.stopPropagation();
+            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+                a.updateEntity<DiffView>(id, [&](DiffView &v, at::Context<DiffView> &c) {
+                    if (v.keyDown(e) || v.tabKey(e, w, c))
+                        w.stopPropagation();
+                });
             })
             .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
                 a.updateEntity<DiffView>(id, [&e](DiffView &v, at::Context<DiffView> &c) {
