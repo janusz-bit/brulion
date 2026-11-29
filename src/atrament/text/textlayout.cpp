@@ -215,6 +215,16 @@ struct TextLayout::Builder {
     static void wrap(TextLayout &layout, const FontCollection &fonts, const std::vector<ResolvedRun> &runs,
                      std::vector<PositionedGlyph> glyphs, const std::vector<int> &graphemes,
                      const std::vector<BreakKind> &breaks, const ParagraphStyle &style);
+    // The lines cut with an ellipsis: the last of maxLines (at the wrap width), each one wider than
+    // ellipsisWidth (at it); sets truncated().
+    static void truncate(TextLayout &layout, const FontCollection &fonts, const std::vector<ResolvedRun> &runs,
+                         const std::vector<int> &graphemes, std::vector<PositionedGlyph> &glyphs,
+                         std::optional<float> wrapWidth, const ParagraphStyle &style);
+    // A line cut where it no longer fits `room` with the ellipsis after it; the glyphs from the cut
+    // up to `eraseTo` go, the mark takes their place.
+    static void cutLine(const TextLayout &layout, const FontCollection &fonts, const std::vector<ResolvedRun> &runs,
+                        const std::vector<int> &graphemes, std::vector<PositionedGlyph> &glyphs, TextLine &line,
+                        float room, int eraseTo);
     // The grapheme boundary of a line nearest to `at` (the layout's x); the line's end only when
     // `softEnd` allows it or the line does not end at a wrap.
     static int nearest(const TextLayout &layout, std::size_t line, float at, bool softEnd);
@@ -401,6 +411,108 @@ void TextLayout::Builder::shape(const FontCollection &fonts, std::u16string_view
         offsetX[std::size_t(filled)] = pen;
 }
 
+namespace {
+
+// The ellipsis in the font of the text before it (a fallback's when that has none; three full
+// stops when nobody has one): the mark's glyph, how many and each one's advance.
+struct Ellipsis {
+    PositionedGlyph mark;
+    int count = 1;
+    float advance = 0;
+};
+
+Ellipsis ellipsisOf(const FontCollection &fonts, const ResolvedRun &run)
+{
+    Ellipsis e;
+    e.mark.fontSize = run.fontSize;
+    e.mark.styleIndex = run.styleIndex;
+    auto glyphOf = [&](FaceId face, char32_t c) -> bool {
+        hb_font_t *font = fonts.hbFont(face);
+        hb_codepoint_t g = 0;
+        if (!font || !hb_font_get_nominal_glyph(font, c, &g))
+            return false;
+        e.mark.face = face;
+        e.mark.glyph = g;
+        e.advance =
+                float(hb_font_get_glyph_h_advance(font, g)) * run.fontSize / float(std::max(1, fonts.unitsPerEm(face)));
+        return true;
+    };
+    if (glyphOf(run.face, U'\u2026'))
+        return e;
+    const FaceId fallback = fonts.faceFor(U'\u2026', run.face);
+    if (fallback == kNoFace || !glyphOf(fallback, U'\u2026')) {
+        e.count = 3;
+        glyphOf(run.face, U'.');
+    }
+    return e;
+}
+
+} // namespace
+
+void TextLayout::Builder::cutLine(const TextLayout &layout, const FontCollection &fonts,
+                                  const std::vector<ResolvedRun> &runs, const std::vector<int> &graphemes,
+                                  std::vector<PositionedGlyph> &glyphs, TextLine &line, float room, int eraseTo)
+{
+    const std::u16string &text = layout.m_text;
+    const std::vector<float> &X = layout.m_offsetX;
+    auto visibleEnd = [&](int start, int end) {
+        while (end > start && unicode::isHangingSpace(text[std::size_t(end - 1)]))
+            --end;
+        return end;
+    };
+    const int at = std::max(line.start, line.end - 1);
+    auto run = std::upper_bound(runs.begin(), runs.end(), at, [](int o, const ResolvedRun &r) { return o < r.end; });
+    const Ellipsis e = ellipsisOf(fonts, run == runs.end() ? runs.back() : *run);
+    const float marks = e.advance * float(e.count);
+    // Shortened by whole graphemes until the ellipsis fits; no spaces before it.
+    int cut = visibleEnd(line.start, line.end);
+    while (cut > line.start && X[std::size_t(cut)] - X[std::size_t(line.start)] + marks > room) {
+        auto it = std::lower_bound(graphemes.begin(), graphemes.end(), cut);
+        cut = it == graphemes.begin() ? line.start : std::max(line.start, *std::prev(it));
+        cut = visibleEnd(line.start, cut);
+    }
+    line.end = cut;
+    line.width = X[std::size_t(cut)] - X[std::size_t(line.start)] + marks;
+    auto from =
+            std::find_if(glyphs.begin(), glyphs.end(), [cut](const PositionedGlyph &g) { return g.cluster >= cut; });
+    auto to = std::find_if(from, glyphs.end(), [eraseTo](const PositionedGlyph &g) { return g.cluster >= eraseTo; });
+    from = glyphs.erase(from, to);
+    PositionedGlyph mark = e.mark;
+    mark.cluster = cut;
+    for (int k = 0; k < e.count; ++k) {
+        mark.position = {X[std::size_t(cut)] + e.advance * float(k), 0};
+        from = std::next(glyphs.insert(from, mark));
+    }
+}
+
+void TextLayout::Builder::truncate(TextLayout &layout, const FontCollection &fonts,
+                                   const std::vector<ResolvedRun> &runs, const std::vector<int> &graphemes,
+                                   std::vector<PositionedGlyph> &glyphs, std::optional<float> wrapWidth,
+                                   const ParagraphStyle &style)
+{
+    std::vector<TextLine> &lines = layout.m_lines;
+    const int n = int(layout.m_text.size());
+    layout.m_truncated = false;
+    // At most maxLines lines: the last one shown ends with an ellipsis where text was left out.
+    if (style.maxLines > 0 && lines.size() > std::size_t(style.maxLines)) {
+        lines.resize(std::size_t(style.maxLines));
+        layout.m_truncated = true;
+        const float room = wrapWidth ? *wrapWidth + kWidthEpsilon : std::numeric_limits<float>::infinity();
+        cutLine(layout, fonts, runs, graphemes, glyphs, lines.back(), room, n);
+        lines.back().next = n;
+    }
+    // Not wrapping, a line wider than ellipsisWidth ends with an ellipsis where it is cut (CSS's
+    // text-overflow: ellipsis).
+    if (!style.ellipsisWidth)
+        return;
+    const float room = *style.ellipsisWidth + kWidthEpsilon;
+    for (TextLine &line : lines)
+        if (line.width > room) {
+            layout.m_truncated = true;
+            cutLine(layout, fonts, runs, graphemes, glyphs, line, room, line.next);
+        }
+}
+
 void TextLayout::Builder::wrap(TextLayout &layout, const FontCollection &fonts, const std::vector<ResolvedRun> &runs,
                                std::vector<PositionedGlyph> glyphs, const std::vector<int> &graphemes,
                                const std::vector<BreakKind> &breaks, const ParagraphStyle &style)
@@ -507,64 +619,7 @@ void TextLayout::Builder::wrap(TextLayout &layout, const FontCollection &fonts, 
     if (n == 0)
         lines.push_back(TextLine{});
 
-    // At most maxLines lines: the last one shown ends with an ellipsis where text was left out.
-    layout.m_truncated = false;
-    if (style.maxLines > 0 && lines.size() > std::size_t(style.maxLines)) {
-        lines.resize(std::size_t(style.maxLines));
-        TextLine &last = lines.back();
-        layout.m_truncated = true;
-        // The ellipsis in the font of the text before it (a fallback's when that has none; three
-        // full stops when nobody has one).
-        auto runOf = [&](int offset) {
-            auto it = std::upper_bound(runs.begin(), runs.end(), offset,
-                                       [](int o, const ResolvedRun &run) { return o < run.end; });
-            return it == runs.end() ? runs.size() - 1 : std::size_t(it - runs.begin());
-        };
-        const ResolvedRun &run = runs[runOf(std::max(last.start, last.end - 1))];
-        PositionedGlyph mark;
-        mark.fontSize = run.fontSize;
-        mark.styleIndex = run.styleIndex;
-        int marks = 1;
-        float advance = 0;
-        auto glyphOf = [&](FaceId face, char32_t c) -> bool {
-            hb_font_t *font = fonts.hbFont(face);
-            hb_codepoint_t g = 0;
-            if (!font || !hb_font_get_nominal_glyph(font, c, &g))
-                return false;
-            mark.face = face;
-            mark.glyph = g;
-            advance = float(hb_font_get_glyph_h_advance(font, g)) * run.fontSize
-                      / float(std::max(1, fonts.unitsPerEm(face)));
-            return true;
-        };
-        if (!glyphOf(run.face, U'\u2026')) {
-            const FaceId fallback = fonts.faceFor(U'\u2026', run.face);
-            if (fallback == kNoFace || !glyphOf(fallback, U'\u2026')) {
-                marks = 3;
-                glyphOf(run.face, U'.');
-            }
-        }
-        const float ellipsis = advance * float(marks);
-        // Shortened by whole graphemes until the ellipsis fits; no spaces before it.
-        const float room = wrapWidth ? *wrapWidth + kWidthEpsilon : std::numeric_limits<float>::infinity();
-        int cut = visibleEnd(last.start, last.end);
-        while (cut > last.start && widthOf(last.start, cut) + ellipsis > room) {
-            auto it = std::lower_bound(graphemes.begin(), graphemes.end(), cut);
-            cut = it == graphemes.begin() ? last.start : std::max(last.start, *std::prev(it));
-            cut = visibleEnd(last.start, cut);
-        }
-        last.end = cut;
-        last.next = n;
-        last.width = widthOf(last.start, cut) + ellipsis;
-        // The glyphs from the cut on go; the ellipsis follows the rest, at the cut.
-        glyphs.erase(std::find_if(glyphs.begin(), glyphs.end(), [cut](const PositionedGlyph &g) { return g.cluster >= cut; }),
-                     glyphs.end());
-        mark.cluster = cut;
-        for (int k = 0; k < marks; ++k) {
-            mark.position = {X[std::size_t(cut)] + advance * float(k), 0};
-            glyphs.push_back(mark);
-        }
-    }
+    truncate(layout, fonts, runs, graphemes, glyphs, wrapWidth, style);
 
     // Line metrics from the runs' own fonts (not their fallbacks', so an emoji never makes a line
     // taller), CSS's half-leading, and the glyphs placed on their lines.

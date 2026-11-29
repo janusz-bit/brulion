@@ -185,8 +185,11 @@ std::shared_ptr<const TextLayout> Text::layoutAt(std::optional<float> wrapWidth,
     style.maxLines = m_maxLines;
     // Aligned in the element's box: the wrap width, or (not wrapping) the box prepaint gives.
     style.align = m_align;
-    if (m_align != TextAlign::Left)
+    if (m_align != TextAlign::Left || cutsAtItsBox())
         style.alignWidth = boxWidth;
+    // Not wrapping and clamped: a line wider than the box ends with "…" (CSS's text-overflow).
+    if (cutsAtItsBox())
+        style.ellipsisWidth = boxWidth;
     return m_app->textSystem().layout(std::u16string_view(m_text.data(), m_text.size()),
             std::span<const FontRun>(m_runs.data(), m_runs.size()), style);
 }
@@ -217,19 +220,36 @@ NodeId Text::requestLayout(Window &window, App &app)
             });
 }
 
+// The layout's last measure was at another width than the element's (min-content while sizing):
+// wrapped, aligned or cut at its box, it is laid out again.
+bool Text::laidOutForAnotherWidth(float width) const
+{
+    if (!m_layout)
+        return true;
+    const auto differs = [width](float other) { return std::abs(other - width) > 0.01f; };
+    if (m_whiteSpace != WhiteSpace::NoWrap)
+        return !m_layout->wrapWidth() || differs(*m_layout->wrapWidth());
+    return (m_align != TextAlign::Left || cutsAtItsBox()) && differs(m_layout->boxWidth());
+}
+
 void Text::prepaint(Rect bounds, Window &window, App &)
 {
     // The layout's last measure may have been at another width (min-content while sizing), and
     // aligned lines go in the element's own box.
     const bool wraps = m_whiteSpace != WhiteSpace::NoWrap;
-    if (!m_layout || (wraps && (!m_layout->wrapWidth() || std::abs(*m_layout->wrapWidth() - bounds.width()) > 0.01f))
-        || (m_align != TextAlign::Left && std::abs(m_layout->boxWidth() - bounds.width()) > 0.01f))
+    if (laidOutForAnotherWidth(bounds.width()))
         m_layout = layoutAt(wraps ? std::optional<float>(bounds.width()) : std::nullopt, bounds.width());
     if (m_layoutHandle) {
         m_layoutHandle->layout = m_layout;
         m_layoutHandle->bounds = bounds;
         m_layoutHandle->frame = window.frameCount();
     }
+    prepareLinks(bounds, window);
+}
+
+// The links' hit regions over their text (the pointing hand), the hovered one underlined.
+void Text::prepareLinks(Rect bounds, Window &window)
+{
     if (m_links.empty() || !m_layout)
         return;
     m_linkState = &window.elementState<LinkState>();
@@ -240,16 +260,21 @@ void Text::prepaint(Rect bounds, Window &window, App &)
             window.setCursorStyle(hitbox, CursorStyle::PointingHand);
             m_linkHitboxes.push_back(hitbox);
             m_hitboxLink.push_back(std::uint32_t(k));
-
         }
     }
-    // The hovered link underlined (its pieces' paint styles; the layout stays).
-    if (const int h = m_linkState->hovered; h >= 0 && std::size_t(h) < m_links.size()) {
-        const Range link = m_links[std::size_t(h)].range;
-        for (std::size_t i = 0; i < m_pieces.size(); ++i)
-            if (m_pieces[i].start >= link.start && m_pieces[i].end <= link.end && !m_paint[i].underline)
-                m_paint[i].underline = UnderlineStyle{};
-    }
+    underlineHovered();
+}
+
+// The hovered link underlined (its pieces' paint styles; the layout stays).
+void Text::underlineHovered()
+{
+    const int h = m_linkState->hovered;
+    if (h < 0 || std::size_t(h) >= m_links.size())
+        return;
+    const Range link = m_links[std::size_t(h)].range;
+    for (std::size_t i = 0; i < m_pieces.size(); ++i)
+        if (m_pieces[i].start >= link.start && m_pieces[i].end <= link.end && !m_paint[i].underline)
+            m_paint[i].underline = UnderlineStyle{};
 }
 
 void Text::paintObjects(Rect bounds, Window &window)

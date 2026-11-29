@@ -271,7 +271,7 @@ at::AnyElement DiffView::number(int n)
 }
 
 // A line's text: mono, its changed words on `strong` and the query's occurrences marked; wrapped, or
-// on one line (cut by its part).
+// on one line (unified: moved sideways in its part; split: cut with "…").
 at::AnyElement DiffView::lineText(const QString &line, const std::vector<DiffSeg> &segs, at::Color strong)
 {
     return at::div()
@@ -285,6 +285,8 @@ at::AnyElement DiffView::lineText(const QString &line, const std::vector<DiffSeg
             .when(!m_look.monoFamily.empty(),
                   [this](at::Div &&d) { return std::move(d).fontFamily(m_look.monoFamily); })
             .when(!m_look.wrap, [](at::Div &&d) { return std::move(d).whitespaceNowrap(); })
+            // (Split: cut at its half's end with "…" — the text as wide as its part: a column's.)
+            .when(!m_look.wrap && m_look.split, [](at::Div &&d) { return std::move(d).flexCol().lineClamp(1); })
             // (Unified: moved by the sideways offset inside its clipped part.)
             .when(sideways(), [this](at::Div &&d) { return std::move(d).ml(-m_sideways.offset()); })
             .child(at::text(u16View(line)).spans(diffLineSpans(line, segs, m_look.query, strong, m_look.mark)));

@@ -581,10 +581,13 @@ void TestAtramentDiff::noSidewaysScrollWrappedOrSplit()
         if (const auto *q = std::get_if<at::Quad>(&p); q && q->bounds.width() <= 1 && row.contains(q->bounds.center()))
             hairline = q->bounds.left();
     QVERIFY(hairline);
+    // (Ending with "…" inside its half, before the text's padding — a sprite a px or two wider than its
+    // glyph —: no glyph cut by the half's end.)
     for (const at::Primitive &p : cut.tw.lastScene()->primitives())
-        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && row.contains(g->bounds.center()))
-            QVERIFY2(g->bounds.left() < *hairline - 4 || g->bounds.left() > *hairline + 30,
-                     qPrintable(u"%1 by the hairline at %2"_s.arg(g->bounds.left()).arg(*hairline)));
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && row.contains(g->bounds.center()) && g->bounds.left() < *hairline)
+            QVERIFY2(g->bounds.right() <= *hairline - 3,
+                     qPrintable(u"%1 by the hairline at %2"_s.arg(g->bounds.right()).arg(*hairline)));
     // A diff of no lines (a hunk's header only): both gutters, the sign and the padding.
     Harness headers(look(QVariantList{unifiedSample().first()}, {{u"wrap"_s, false}, {u"charWidth"_s, 8}}), {400, 300});
     QCOMPARE(headers.view.read(headers.app).contentWidth(), 2 * 52 + 16 + 8.0f);

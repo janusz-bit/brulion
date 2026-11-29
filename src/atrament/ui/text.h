@@ -12,7 +12,9 @@
 // inline objects, its layout handle's offsets and its nodes for screen readers with it.
 //
 // `lineClamp(n)` on an element around it: at most n lines, the last one ending with "…" where text
-// was left out (TextLayout::truncated()); a screen reader still reads the whole text.
+// was left out (TextLayout::truncated()); a screen reader still reads the whole text. Clamped and not
+// wrapping (`whitespaceNowrap()`), each line wider than the element is cut at its width with "…" too
+// (CSS's `text-overflow: ellipsis`).
 //
 // Links (hit regions in text, docs/ATRAMENT.md M2 "What is new"): `.link(range, onClick)` makes a
 // range of the text clickable — the pointing hand over it, underlined while hovered, a click (or a
@@ -177,6 +179,11 @@ private:
     void buildRuns(Window &window);
     // `boxWidth`: the box aligned lines go in (none: the wrap width, else the widest line).
     std::shared_ptr<const TextLayout> layoutAt(std::optional<float> wrapWidth, std::optional<float> boxWidth);
+    bool laidOutForAnotherWidth(float width) const;
+    void prepareLinks(Rect bounds, Window &window);
+    void underlineHovered();
+    // Not wrapping and clamped: its lines are cut at its box with "…".
+    bool cutsAtItsBox() const { return m_whiteSpace == WhiteSpace::NoWrap && m_maxLines > 0; }
     void paintObjects(Rect bounds, Window &window);
 
     ArenaU16String m_text;

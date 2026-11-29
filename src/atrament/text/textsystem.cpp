@@ -157,15 +157,27 @@ std::uint64_t hashStyle(const ParagraphStyle &style, std::uint64_t h)
     h = hashCombine(h, style.alignWidth.has_value());
     if (style.alignWidth)
         h = hashFloat(*style.alignWidth, h);
+    h = hashCombine(h, style.ellipsisWidth.has_value());
+    if (style.ellipsisWidth)
+        h = hashFloat(*style.ellipsisWidth, h);
     return hashFloat(style.lineHeight, h);
+}
+
+bool sameFloat(float x, float y)
+{
+    return x == y || (std::isnan(x) && std::isnan(y));
+}
+
+bool sameWidth(const std::optional<float> &x, const std::optional<float> &y)
+{
+    return x.has_value() == y.has_value() && (!x || sameFloat(*x, *y));
 }
 
 bool sameStyle(const ParagraphStyle &a, const ParagraphStyle &b)
 {
-    auto same = [](float x, float y) { return x == y || (std::isnan(x) && std::isnan(y)); };
-    return a.wrapWidth.has_value() == b.wrapWidth.has_value() && (!a.wrapWidth || same(*a.wrapWidth, *b.wrapWidth))
-           && same(a.lineHeight, b.lineHeight) && a.align == b.align && a.maxLines == b.maxLines
-           && a.alignWidth.has_value() == b.alignWidth.has_value() && (!a.alignWidth || same(*a.alignWidth, *b.alignWidth));
+    return sameWidth(a.wrapWidth, b.wrapWidth) && sameFloat(a.lineHeight, b.lineHeight) && a.align == b.align
+           && a.maxLines == b.maxLines && sameWidth(a.alignWidth, b.alignWidth)
+           && sameWidth(a.ellipsisWidth, b.ellipsisWidth);
 }
 
 } // namespace

@@ -124,6 +124,7 @@ private Q_SLOTS:
     void wrappedLinesEachAligned();
     void textInputAligned();
     void lineClampEndsWithAnEllipsis();
+    void nowrapCutAtItsBox();
 };
 
 void TestAtramentAlign::aligned_data()
@@ -255,11 +256,18 @@ namespace {
 struct Clamped {
     TextLayoutHandle handle;
     int lines = 1;
+    bool nowrap = false;
     AnyElement render(Window &, Context<Clamped> &)
     {
         return div().sizeFull().bg(white()).p(kRowLeft).child(
-                div().id(u"cell").flexCol().w(120).textSize(16).textColor(black()).fontFamily(u"Brulion Inter")
+                div().id(u"cell")
+                        .flexCol()
+                        .w(120)
+                        .textSize(16)
+                        .textColor(black())
+                        .fontFamily(u"Brulion Inter")
                         .lineClamp(lines)
+                        .when(nowrap, [](Div &&d) { return std::move(d).whitespaceNowrap(); })
                         .child(text(u"Zażółć gęślą jaźń, chrząszcz brzmi w trzcinie").trackLayout(handle)));
     }
 };
@@ -299,6 +307,34 @@ void TestAtramentAlign::lineClampEndsWithAnEllipsis()
     tw.settle();
     QCOMPARE(int(clamped.read(app).handle.layout()->lines().size()), 2);
     QVERIFY(clamped.read(app).handle.layout()->truncated());
+}
+
+// Not wrapping and clamped (CSS's nowrap with text-overflow: ellipsis): the line cut at its box's
+// width with "…", not at a word's end.
+void TestAtramentAlign::nowrapCutAtItsBox()
+{
+    auto platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({500, 120}, 1);
+    Entity<Clamped> clamped = app.newEntity<Clamped>();
+    clamped.update(app, [](Clamped &c, Context<Clamped> &) { c.nowrap = true; });
+    app.openWindow(tw, clamped);
+    tw.settle();
+    const TextLayoutHandle &handle = clamped.read(app).handle;
+    QVERIFY(handle.layout());
+    QVERIFY(handle.layout()->truncated());
+    const TextLine &line = handle.layout()->lines().front();
+    QVERIFY2(line.width <= 120.01f && line.width > 110, qPrintable(QString::number(line.width)));
+    const auto [inkLeft, inkRight] = inkColumns(tw, 10, 40);
+    QVERIFY(inkRight <= int(kRowLeft + 120));
+    // Unclamped it runs on past its box (cut by nothing).
+    clamped.update(app, [](Clamped &c, Context<Clamped> &cx) {
+        c.lines = 0;
+        cx.notify();
+    });
+    tw.settle();
+    QVERIFY(!clamped.read(app).handle.layout()->truncated());
+    QVERIFY(clamped.read(app).handle.layout()->lines().front().width > 200);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentAlign)

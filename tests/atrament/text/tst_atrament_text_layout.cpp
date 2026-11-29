@@ -174,6 +174,9 @@ private Q_SLOTS:
     void aligned();
     void maxLines_data();
     void maxLines();
+    void ellipsisWidth_data();
+    void ellipsisWidth();
+    void ellipsisInItsLinesStyle();
     void emptyText();
     void severalFonts();
     void lineHeightOverride();
@@ -856,6 +859,98 @@ void TestAtramentTextLayout::maxLines()
     const TextLayout fits = layoutParagraph(*m_fonts.fonts, t, runs, roomy);
     QVERIFY(!fits.truncated());
     compareLayouts(fits, full);
+}
+
+void TestAtramentTextLayout::ellipsisWidth_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<float>("width");
+    QTest::addColumn<int>("align");
+    QTest::newRow("one line") << u"Zażółć gęślą jaźń, raz dwa trzy cztery pięć"_s << 120.0f << int(TextAlign::Left);
+    QTest::newRow("a word longer than the box") << u"Konstantynopolitańczykówna"_s << 60.0f << int(TextAlign::Left);
+    QTest::newRow("lines of their own") << u"krótka\nZażółć gęślą jaźń, raz dwa trzy cztery\nteż krótka"_s << 100.0f
+                                        << int(TextAlign::Left);
+    QTest::newRow("right-aligned") << u"Zażółć gęślą jaźń, raz dwa trzy cztery pięć"_s << 120.0f
+                                   << int(TextAlign::Right);
+    QTest::newRow("a box narrower than the mark") << u"Zażółć"_s << 4.0f << int(TextAlign::Left);
+}
+
+// Not wrapping, each line wider than `ellipsisWidth` ends with an ellipsis that fits it, where it is
+// cut; the lines that fit stay as they were, and so does every line's place in the text.
+void TestAtramentTextLayout::ellipsisWidth()
+{
+    QFETCH(QString, text);
+    QFETCH(float, width);
+    QFETCH(int, align);
+    const std::u16string t = u16(text);
+    const FontRun runs[] = {run(int(t.size()), m_fonts.interRegular, 16, 3)};
+    ParagraphStyle all;
+    all.align = TextAlign(align);
+    if (all.align != TextAlign::Left)
+        all.alignWidth = width;
+    ParagraphStyle cut = all;
+    cut.ellipsisWidth = width;
+    const TextLayout full = layoutParagraph(*m_fonts.fonts, t, runs, all);
+    const TextLayout l = layoutParagraph(*m_fonts.fonts, t, runs, cut);
+    checkLayout(l);
+    QVERIFY(l.truncated());
+    QCOMPARE(l.lines().size(), full.lines().size());
+    int marks = 0;
+    for (std::size_t i = 0; i < l.lines().size(); ++i) {
+        const TextLine &line = l.lines()[i], &was = full.lines()[i];
+        QCOMPARE(line.start, was.start);
+        QCOMPARE(line.next, was.next);
+        if (was.width <= width) {
+            QCOMPARE(line.end, was.end);
+            QCOMPARE(line.width, was.width);
+            QCOMPARE(line.glyphCount, was.glyphCount); // (none of its glyphs taken by a cut line before it)
+            continue;
+        }
+        // Shortened, no space before the mark, the mark its line's last glyph at the cut. (A box
+        // narrower than the mark: nothing but the mark.)
+        QVERIFY(line.end < was.end);
+        QVERIFY(line.end == line.start || t[std::size_t(line.end - 1)] != u' ');
+        if (line.end > line.start)
+            QVERIFY2(line.width <= width + 0.01f, qPrintable(QString::number(line.width)));
+        QVERIFY(line.glyphCount > 0);
+        const PositionedGlyph &mark = l.glyphs()[line.firstGlyph + line.glyphCount - 1];
+        QCOMPARE(mark.cluster, line.end);
+        QCOMPARE(mark.styleIndex, 3u);
+        // (On the line's baseline, as the line's glyphs.)
+        QCOMPARE(mark.position.y, line.baseline);
+        for (std::uint32_t g = line.firstGlyph; g + 1 < line.firstGlyph + line.glyphCount; ++g)
+            QVERIFY(l.glyphs()[g].cluster < line.end);
+        if (TextAlign(align) == TextAlign::Right)
+            QVERIFY(std::abs(line.x + line.width - width) < 1e-3f);
+        ++marks;
+    }
+    QVERIFY(marks > 0);
+    // The text system keeps them apart; a box wide enough cuts nothing.
+    TextSystem system(m_fonts.fonts);
+    QVERIFY(system.layout(t, runs, all) != system.layout(t, runs, cut));
+    ParagraphStyle roomy = all;
+    roomy.ellipsisWidth = full.size().width + 1;
+    const TextLayout fits = layoutParagraph(*m_fonts.fonts, t, runs, roomy);
+    QVERIFY(!fits.truncated());
+    compareLayouts(fits, full);
+}
+
+// A cut line's mark is in the style of the text before it, not of the next line's run.
+void TestAtramentTextLayout::ellipsisInItsLinesStyle()
+{
+    const std::u16string first = u"Zażółć gęślą jaźń, raz dwa trzy\n", second = u"krótka";
+    const std::u16string t = first + second;
+    const FontRun runs[] = {run(int(first.size()), m_fonts.interRegular, 16, 3),
+                            run(int(second.size()), m_fonts.interRegular, 16, 4)};
+    ParagraphStyle cut;
+    cut.ellipsisWidth = 80;
+    const TextLayout l = layoutParagraph(*m_fonts.fonts, t, runs, cut);
+    QVERIFY(l.truncated());
+    const TextLine &line = l.lines().front();
+    const PositionedGlyph &mark = l.glyphs()[line.firstGlyph + line.glyphCount - 1];
+    QCOMPARE(mark.cluster, line.end);
+    QCOMPARE(mark.styleIndex, 3u);
+    QCOMPARE(l.glyphs()[l.lines().back().firstGlyph].styleIndex, 4u);
 }
 
 void TestAtramentTextLayout::emptyText()

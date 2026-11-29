@@ -229,6 +229,9 @@ struct ParagraphStyle {
     // At most so many lines, the last one ending with an ellipsis where text was left out (0: no
     // limit); see above.
     int maxLines = 0;
+    // Not wrapping: each line wider than this ends with an ellipsis where it is cut, as the last
+    // of maxLines does (CSS's `text-overflow: ellipsis`; none: lines as wide as their text).
+    std::optional<float> ellipsisWidth = std::nullopt;
 };
 
 class FontCollection;

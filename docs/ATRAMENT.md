@@ -2329,6 +2329,20 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     Shift+Tab through the hunks' buttons (each its focus, made with the rows; a hunk out of view
     shown; Enter or Space presses the focused one, a ring outside it; past the ends the key is
     not the view's): tabThroughHunkButtons. **Not yet**: the split rows' elision mark.
+    **Next, the elision mark** (design, 2026-11-29): CSS's `white-space: nowrap; text-overflow:
+    ellipsis` — a text not wrapping whose lines are clamped (`whitespaceNowrap().lineClamp(n)`)
+    ends each line wider than its box with "…" where it is cut: `ParagraphStyle::ellipsisWidth` (the
+    box's width, given by the element in prepaint, in the layout cache's key) cuts each such line
+    as maxLines cuts the last one (by whole graphemes, no spaces before the mark, the mark in the
+    font of the text before it, the text left out at the cut for carets and hit tests); a split
+    diff's half uses it.
+    **Built** (2026-11-29): `TextLayout::Builder::truncate` / `cutLine` (out of `wrap`, which
+    keeps the rest), the width in the cache's key, the element's box as `ellipsisWidth` and
+    `alignWidth` while it cuts (laid out again for another width only); a split half's text is a
+    column's child (as wide as its part) clamped to one line. Tests: `tst_atrament_text_layout`
+    (ellipsisWidth: one line, a word longer than the box, lines of their own, right-aligned),
+    `tst_atrament_align` (nowrapCutAtItsBox), `tst_atrament_diff` (a split line ends with "…" inside
+    its half).
 
 ### After the three views
 
