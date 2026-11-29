@@ -121,6 +121,8 @@
             ccache
             clang-tools
             gdb
+            wgpu-native # webgpu.h + libwgpu_native: Atrament's standalone WebGPU renderer (src/atrament/gpu)
+            wgpu-native.dev
             llama-cpp-vulkan # embedbench on the GPU (scripts/semantic/embedbench, docs/SEMANTIC.md); the app builds its own (3rdparty/llama)
             qt6.qttools
             nixfmt
