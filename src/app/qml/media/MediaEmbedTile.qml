@@ -58,16 +58,21 @@ Item {
         if (tile.playable && tile.path !== "")
             tile.info.map = MediaPlayback.info(tile.path, tile.source)
     }
+    /// The file this tile shows MediaPlayback while it is seen ("": none). A tile hidden (its
+    /// page left but kept, ShellRouteView's kept pages) shows nothing: the now-playing bar takes
+    /// the recording over.
     property string viewPath: ""
     function registerView(): void {
-        if (tile.viewPath === tile.path)
+        const seen = tile.visible ? tile.path : ""
+        if (tile.viewPath === seen)
             return
         if (tile.viewPath !== "")
             MediaPlayback.removeView(tile.viewPath)
-        tile.viewPath = tile.path
-        if (tile.path !== "")
-            MediaPlayback.addView(tile.path)
+        tile.viewPath = seen
+        if (seen !== "")
+            MediaPlayback.addView(seen)
     }
+    onVisibleChanged: registerView()
     onPathChanged: {
         registerView()
         refreshInfo()
