@@ -44,15 +44,12 @@ at::AnyElement SidewaysScroll::bar(float height)
             .flexShrink0()
             .overflowXScroll()
             .trackScroll(m_barScroll)
-            .child(at::div().w(m_content).h(1).flexShrink0())
-            .child(at::canvas({})
-                           .onPrepaint([self](at::Rect, at::Window &w, at::App &) { self->sync(w); })
-                           .absolute()
-                           .size(0));
+            .child(at::div().w(m_content).flexShrink0())
+            .child(at::canvas({}).onPrepaint([self](at::Rect, at::Window &w, at::App &) { self->sync(w); }).absolute());
 }
 
-// (Laid out: the bar dragged since moves the lines; the wheel's or setOffset's offset moves the
-// bar.)
+// (Laid out: the bar dragged since moves the lines — drawn again, they were laid out before it; the
+// wheel's or setOffset's offset moves the bar.)
 void SidewaysScroll::sync(at::Window &window)
 {
     const float barX = m_barScroll.offset().x;
@@ -63,9 +60,9 @@ void SidewaysScroll::sync(at::Window &window)
             window.refresh();
         }
     } else if (m_x != barX) {
+        // (The thumb is painted after this: at its new place in this frame.)
         m_barScroll.setOffset({m_x, 0});
         m_barX = m_barScroll.offset().x;
-        window.refresh();
     }
 }
 

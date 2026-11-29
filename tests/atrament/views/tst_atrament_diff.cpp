@@ -10,7 +10,9 @@
 
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 
 using namespace brulion;
 using namespace brulion::views::atr;
@@ -189,6 +191,8 @@ private Q_SLOTS:
     void revealRowScrollsTheLeast();
     void numbersAndSigns();
     void longPressExtendsAndPartsByName();
+    void sidewaysScroll();
+    void noSidewaysScrollWrappedOrSplit();
 };
 
 void TestAtramentDiff::rowsParsed()
@@ -480,6 +484,112 @@ void TestAtramentDiff::longPressExtendsAndPartsByName()
     QCOMPARE(DiffView::partNamed(u"discard"_s), DiffView::Part::Discard);
     QCOMPARE(DiffView::partNamed(u"revert"_s), DiffView::Part::Revert);
     QCOMPARE(DiffView::partNamed(u"row"_s), DiffView::Part::Row);
+}
+
+namespace {
+
+// The left edges of the glyphs drawn in `r` clipped to `mask` (a line's text in its part) or, with
+// no mask given, of those left of `r`'s left edge (its numbers).
+QList<float> glyphLefts(at::TestWindow &tw, at::Rect r, std::optional<at::Rect> mask)
+{
+    QList<float> out;
+    for (const at::Primitive &p : tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && g->bounds.center().y > r.top() && g->bounds.center().y < r.bottom()
+            && (mask ? g->mask.bounds == *mask : g->bounds.right() <= r.left()))
+            out.append(g->bounds.left());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+QVariantList withLongLine()
+{
+    QVariantList rows = unifiedSample();
+    rows.insert(2, row(u"equal"_s, 2, 2, QString(200, u'x')));
+    return rows;
+}
+
+} // namespace
+
+// Not wrapped and unified, the lines scroll sideways together — the wheel's x, Shift's vertical
+// wheel — their numbers staying; the offset stops where the widest line ends; a bar under them.
+void TestAtramentDiff::sidewaysScroll()
+{
+    Harness h(look(withLongLine(), {{u"wrap"_s, false}, {u"charWidth"_s, 8}}), {400, 300});
+    // (Two gutters of 5 × 8 + 12, the sign's 16, 200 columns, the text's 8 after them.)
+    QCOMPARE(h.view.read(h.app).contentWidth(), 2 * 52 + 16 + 200 * 8 + 8.0f);
+    const at::Rect text = h.part(2, DiffView::Part::Text);
+    const QList<float> numbers = glyphLefts(h.tw, text, std::nullopt);
+    const QList<float> before = glyphLefts(h.tw, text, text);
+    QVERIFY2(!numbers.isEmpty() && !before.isEmpty(), qPrintable(h.dump()));
+    QVERIFY(std::abs(before.first() - text.left()) < 2);
+    h.tw.simulateScroll({200, text.center().y}, {120, 0});
+    h.tw.settle();
+    QCOMPARE(h.view.read(h.app).scrollX(), 120.0f);
+    // (Each glyph now 120 px left of where one was: those cut by the part's left edge drawn, the
+    // ones wholly before it not.)
+    const QList<float> after = glyphLefts(h.tw, text, text);
+    QVERIFY2(!after.isEmpty() && after.first() < text.left(), qPrintable(QString::number(after.value(0))));
+    int matched = 0;
+    for (const float a : after)
+        if (a + 120 < before.last())
+            matched +=
+                    std::any_of(before.begin(), before.end(), [a](float b) { return std::abs(b - (a + 120)) < 0.5f; })
+                            ? 1
+                            : -1000;
+    QVERIFY2(matched > 10, qPrintable(QString::number(matched)));
+    QCOMPARE(glyphLefts(h.tw, text, std::nullopt), numbers);
+    // Shift and a vertical wheel, as far as the widest line's end.
+    h.tw.simulateScroll({200, text.center().y}, {0, 1e5f}, at::Modifiers{.shift = true});
+    h.tw.settle();
+    QCOMPARE(h.view.read(h.app).scrollX(), h.view.read(h.app).contentWidth() - 400);
+    // The bar under the lines: the platform's thumb at its far right.
+    bool thumb = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->background.color == at::rgba(0x8080808c) && q->bounds.top() > 285 && q->bounds.right() > 380)
+            thumb = true;
+    QVERIFY(thumb);
+}
+
+// Wrapped, split, or narrower than the view: no offset, no bar.
+void TestAtramentDiff::noSidewaysScrollWrappedOrSplit()
+{
+    Harness wrapped(look(withLongLine(), {{u"charWidth"_s, 8}}), {400, 300});
+    wrapped.tw.simulateScroll({200, 60}, {120, 0});
+    wrapped.tw.settle();
+    QCOMPARE(wrapped.view.read(wrapped.app).scrollX(), 0.0f);
+    Harness split(look(splitSample(), {{u"wrap"_s, false}, {u"split"_s, true}, {u"charWidth"_s, 8}}), {300, 300});
+    split.tw.simulateScroll({150, 60}, {120, 0});
+    split.tw.settle();
+    QCOMPARE(split.view.read(split.app).scrollX(), 0.0f);
+    Harness narrow(look(unifiedSample(), {{u"wrap"_s, false}, {u"charWidth"_s, 8}}), {640, 300});
+    narrow.tw.simulateScroll({200, 60}, {120, 0});
+    narrow.tw.settle();
+    QCOMPARE(narrow.view.read(narrow.app).scrollX(), 0.0f);
+    // Split and not wrapped, a long line is cut at its half's end.
+    QVariantList rows = splitSample();
+    QVariantMap equal = rows[1].toMap();
+    equal[u"leftLine"_s] = QString(200, u'x');
+    rows[1] = equal;
+    Harness cut(look(rows, {{u"wrap"_s, false}, {u"split"_s, true}, {u"charWidth"_s, 8}}), {400, 300});
+    const at::Rect row = cut.part(1, DiffView::Part::Row);
+    std::optional<float> hairline;
+    for (const at::Primitive &p : cut.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->bounds.width() <= 1 && row.contains(q->bounds.center()))
+            hairline = q->bounds.left();
+    QVERIFY(hairline);
+    for (const at::Primitive &p : cut.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && row.contains(g->bounds.center()))
+            QVERIFY2(g->bounds.left() < *hairline - 4 || g->bounds.left() > *hairline + 30,
+                     qPrintable(u"%1 by the hairline at %2"_s.arg(g->bounds.left()).arg(*hairline)));
+    // A diff of no lines (a hunk's header only): both gutters, the sign and the padding.
+    Harness headers(look(QVariantList{unifiedSample().first()}, {{u"wrap"_s, false}, {u"charWidth"_s, 8}}), {400, 300});
+    QCOMPARE(headers.view.read(headers.app).contentWidth(), 2 * 52 + 16 + 8.0f);
+    for (Harness *h : {&wrapped, &split, &narrow})
+        for (const at::Primitive &p : h->tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p))
+                QVERIFY(q->background.color != at::rgba(0x8080808c));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentDiff)

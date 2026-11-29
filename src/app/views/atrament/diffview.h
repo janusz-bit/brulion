@@ -14,6 +14,8 @@
 //   "escape" {}                     Esc
 //   "find"   {}                     Ctrl+F
 //
+// Unified and not wrapped, the lines scroll sideways together (the wheel's x, Shift's vertical
+// wheel, a bar under them; SidewaysScroll), their numbers staying.
 // showRow(row) puts a row in the middle of the view (a match), revealRow(row) scrolls the least
 // that shows it; currentRow() is the current match's row. For screen readers a list of rows: a
 // unified line "Removed: …" / "Added: …" / the line, a split one "Before: %1. After: %2", a hunk
@@ -21,6 +23,7 @@
 #pragma once
 
 #include "partrecorder.h"
+#include "sideways.h"
 #include "ui/atrament.h"
 #include "ui/measuredlist.h"
 
@@ -91,6 +94,7 @@ struct DiffLook {
     float charWidth = 8;                                    // the mono font's "0"
     float iconSize = 14;                                    // Theme.iconSizeSm
     float radius = 8;                                       // Theme.radius: a button's
+    float barHeight = 10;                                   // the sideways bar under the lines
     bool touch = false;                                     // Theme.touchUi: 44-px rows to press
     std::u16string uiFamily;
     std::u16string monoFamily; // Theme.fontMono
@@ -141,6 +145,10 @@ public:
 
     // The numbers' gutter: five digits and a padding (GitDiffView's gutterWidth).
     float gutterWidth() const { return m_look.charWidth * 5 + 12; }
+    // Unified and not wrapped, the lines scroll sideways together (their numbers staying): as wide
+    // as both gutters, the sign, the widest unified line and the text's padding; the offset.
+    float contentWidth() const;
+    float scrollX() const { return m_sideways.offset(); }
 
 private:
     atrament::AnyElement renderRow(std::size_t row);
@@ -158,6 +166,7 @@ private:
     QString rowName(const DiffRow &d) const;
     bool keyDown(const atrament::KeyDownEvent &e);
     void act(const QString &action, const QVariantMap &args) const;
+    bool sideways() const { return !m_look.wrap && !m_look.split; }
 
     atrament::EntityId m_id;
     DiffLook m_look;
@@ -166,6 +175,8 @@ private:
     atrament::ListHandle m_list;
     atrament::FocusHandle m_focus;
     int m_parses = 0;
+    int m_columns = 0; // the widest unified line's
+    SidewaysScroll m_sideways;
     PartRecorder<Part> m_parts;
 };
 

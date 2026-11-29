@@ -2273,6 +2273,18 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     rows 22 px against the QML's 25), a hunk's buttons in BButton's small text. Tested by
     `tst_atrament_diff` (19 functions). **Not yet**: the stacked, not wrapped lines' sideways scroll
     (cut at the row's end), Tab through a hunk's buttons, the split rows' elision mark.
+    **Next, the sideways scroll** (design, 2026-11-29): the code view's (its offset clamped to
+    what the content leaves, the wheel's x and Shift's vertical wheel, the bar under the lines
+    whose drag moves them and which the wheel moves) taken out into `SidewaysScroll`
+    (`views/atrament/sideways.h`), a member of each view, so the diff's unified lines not wrapped
+    scroll the same way: the content as wide as both gutters, the sign and the widest unified line
+    (its columns counted where the rows are parsed); each line's text moved left by the offset
+    inside its clipped part, the numbers staying; wrapped or split, no offset and no bar.
+    **Built** (2026-11-29) as designed; a split half not wrapped cuts its line at its end.
+    `tst_atrament_diff` (sidewaysScroll: glyph by glyph 120 px left, the numbers where they were,
+    Shift's wheel up to the widest line's end, the bar's thumb; noSidewaysScrollWrappedOrSplit),
+    `tst_atrament_codefile` (sidewaysScrollAlone; the bar's drag drawn at once). **Not yet**: Tab
+    through a hunk's buttons, the split rows' elision mark.
 
 ### After the three views
 

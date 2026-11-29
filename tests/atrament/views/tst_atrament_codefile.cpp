@@ -201,6 +201,7 @@ private Q_SLOTS:
     void noModel();
     void scrollingAfterAShownLine();
     void sidewaysBarFollowsAndDrives();
+    void sidewaysScrollAlone();
     void dragEdges();
     void matchesAndTheMarkedNumber();
 };
@@ -530,6 +531,45 @@ void TestAtramentCodeFile::sidewaysBarFollowsAndDrives()
     h.tw.simulateMouseUp({grip.x - 60, grip.y});
     h.tw.settle();
     QVERIFY2(h.lines().scrollX() < before - 100, qPrintable(u"%1 → %2"_s.arg(before).arg(h.lines().scrollX())));
+    // (And drawn there: the lines laid out again after the bar moved them.)
+    h.view.update(h.app, [](CodeLinesView &v, at::Context<CodeLinesView> &cx) { v.setScrollX(0, cx); });
+    h.tw.settle();
+    const float start = h.text(0).left();
+    h.tw.simulateMouseDown(grip);
+    h.tw.simulateMouseMove({grip.x - 60, grip.y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({grip.x - 60, grip.y});
+    h.tw.settle();
+    QCOMPARE(h.text(0).left(), start - h.lines().scrollX());
+}
+
+// SidewaysScroll itself: clamped to what the content leaves, the wheel's x, Shift's vertical wheel
+// (a vertical one alone is the list's), told whether it moved.
+void TestAtramentCodeFile::sidewaysScrollAlone()
+{
+    const auto wheel = [](at::Point delta, bool shift) {
+        at::ScrollWheelEvent e;
+        e.delta = delta;
+        e.modifiers.shift = shift;
+        return e;
+    };
+    SidewaysScroll s;
+    s.setWidths(1000, 400);
+    QVERIFY(s.overflows());
+    QVERIFY(!s.setOffset(0));
+    QVERIFY(s.setOffset(700));
+    QCOMPARE(s.offset(), 600.0f);
+    QVERIFY(!s.setOffset(650));
+    QVERIFY(!s.wheel(wheel({0, -50}, false)));
+    QVERIFY(s.wheel(wheel({-100, 0}, false)));
+    QCOMPARE(s.offset(), 500.0f);
+    QVERIFY(s.wheel(wheel({0, -50}, true)));
+    QCOMPARE(s.offset(), 450.0f);
+    // (Shift with a sideways wheel: its x.)
+    QVERIFY(s.wheel(wheel({-50, 30}, true)));
+    QCOMPARE(s.offset(), 400.0f);
+    s.setWidths(300, 400);
+    QVERIFY(!s.overflows());
+    QCOMPARE(s.offset(), 0.0f);
 }
 
 void TestAtramentCodeFile::dragEdges()

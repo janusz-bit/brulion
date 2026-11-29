@@ -35,7 +35,7 @@ constexpr ColorField<DiffLook> kColors[] = {{"background", &DiffLook::background
 constexpr SizeField<DiffLook> kSizes[] = {{"textSize", &DiffLook::textSize},   {"numberSize", &DiffLook::numberSize},
                                           {"smallSize", &DiffLook::smallSize}, {"lineHeight", &DiffLook::lineHeight},
                                           {"charWidth", &DiffLook::charWidth}, {"iconSize", &DiffLook::iconSize},
-                                          {"radius", &DiffLook::radius}};
+                                          {"radius", &DiffLook::radius},       {"barHeight", &DiffLook::barHeight}};
 // The state's numbers and switches (GitDiffView's).
 constexpr std::pair<const char *, int DiffLook::*> kInts[] = {
         {"selFirst", &DiffLook::selFirst}, {"selLast", &DiffLook::selLast}, {"currentMatch", &DiffLook::currentMatch}};
@@ -59,6 +59,20 @@ constexpr std::pair<const char *, int DiffRow::*> kRowInts[] = {
 QString diffWords(const char *text, int n = -1)
 {
     return QCoreApplication::translate("GitDiffView", text, nullptr, n);
+}
+
+// A unified row's sign column and its text's padding after the line.
+constexpr float kSignWidth = 16;
+constexpr float kTextPadding = 8;
+
+// The widest unified line's columns (a hunk's header and a skip row are no line).
+int widestLine(const std::vector<DiffRow> &rows)
+{
+    int widest = 0;
+    for (const DiffRow &r : rows)
+        if (r.kind != DiffKind::Hunk && r.kind != DiffKind::Skip)
+            widest = std::max(widest, int(r.line.size()));
+    return widest;
 }
 
 at::Background solid(at::Color c)
@@ -150,12 +164,18 @@ void DiffView::setLook(DiffLook look, at::Context<DiffView> &cx)
     m_look = std::move(look);
     if (!sameRows) {
         m_rows = mapsAs(m_look.rows, &DiffRow::fromMap);
+        m_columns = widestLine(m_rows);
         m_heights.reset(m_rows.size(), m_look.lineHeight + 6);
         ++m_parses;
     } else if (!sameLayout) {
         m_heights.markAllEstimated();
     }
     cx.notify();
+}
+
+float DiffView::contentWidth() const
+{
+    return 2 * gutterWidth() + kSignWidth + float(m_columns) * m_look.charWidth + kTextPadding;
 }
 
 void DiffView::showRow(int row, at::Context<DiffView> &cx)
@@ -238,20 +258,22 @@ at::AnyElement DiffView::number(int n)
 }
 
 // A line's text: mono, its changed words on `strong` and the query's occurrences marked; wrapped, or
-// on one line (cut at the row's end).
+// on one line (cut by its part).
 at::AnyElement DiffView::lineText(const QString &line, const std::vector<DiffSeg> &segs, at::Color strong)
 {
     return at::div()
             .flex1()
             .minW(0)
             .pt(3)
-            .pr(8)
+            .pr(kTextPadding)
             .textSize(m_look.textSize)
             .lineHeight(m_look.lineHeight)
             .textColor(m_look.text)
             .when(!m_look.monoFamily.empty(),
                   [this](at::Div &&d) { return std::move(d).fontFamily(m_look.monoFamily); })
-            .when(!m_look.wrap, [](at::Div &&d) { return std::move(d).whitespaceNowrap().overflowHidden(); })
+            .when(!m_look.wrap, [](at::Div &&d) { return std::move(d).whitespaceNowrap(); })
+            // (Unified: moved by the sideways offset inside its clipped part.)
+            .when(sideways(), [this](at::Div &&d) { return std::move(d).ml(-m_sideways.offset()); })
             .child(at::text(u16View(line)).spans(diffLineSpans(line, segs, m_look.query, strong, m_look.mark)));
 }
 
@@ -290,7 +312,7 @@ at::AnyElement DiffView::unifiedRow(int row, const DiffRow &d)
             .child(number(d.oldNo))
             .child(number(d.newNo))
             .child(at::div()
-                           .w(16)
+                           .w(kSignWidth)
                            .flexShrink0()
                            .pt(3)
                            .textSize(m_look.textSize)
@@ -303,6 +325,7 @@ at::AnyElement DiffView::unifiedRow(int row, const DiffRow &d)
                            .flex1()
                            .minW(0)
                            .flexRow()
+                           .overflowHidden()
                            .child(lineText(d.line, d.segs, del ? m_look.delStrong : m_look.addStrong))
                            .child(m_parts.tracker(row, Part::Text, false)));
 }
@@ -311,7 +334,8 @@ at::AnyElement DiffView::splitRow(int row, const DiffRow &d)
 {
     const auto [left, right] = tints(row, d);
     auto half = [this](at::Color fill, int n, const QString &line, const std::vector<DiffSeg> &segs, at::Color strong) {
-        return at::div().relative().flex1().minW(0).flexRow().bg(fill).child(number(n)).child(
+        // (Not wrapped, a long line is cut at its half's end.)
+        return at::div().relative().flex1().minW(0).flexRow().overflowHidden().bg(fill).child(number(n)).child(
                 lineText(line, segs, strong));
     };
     return lineRow(row)
@@ -427,10 +451,14 @@ at::AnyElement DiffView::renderRow(std::size_t row)
     }
 }
 
-at::AnyElement DiffView::render(at::Window &, at::Context<DiffView> &)
+at::AnyElement DiffView::render(at::Window &window, at::Context<DiffView> &)
 {
     m_parts.clear();
+    // (Wrapped or split: the content as wide as the view, so no offset.)
+    const float view = window.viewportSize().width;
+    m_sideways.setWidths(sideways() ? contentWidth() : view, view);
     DiffView *self = this;
+    const at::EntityId id = m_id;
     const std::u16string family = m_look.uiFamily;
     return at::div()
             .id(u"diff")
@@ -443,13 +471,21 @@ at::AnyElement DiffView::render(at::Window &, at::Context<DiffView> &)
                 if (self->keyDown(e))
                     w.stopPropagation();
             })
+            .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
+                a.updateEntity<DiffView>(id, [&e](DiffView &v, at::Context<DiffView> &c) {
+                    if (v.m_sideways.wheel(e))
+                        c.notify();
+                });
+            })
             .child(at::list(u"rows", m_heights,
                             [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
                                 return self->renderRow(row);
                             })
                            .trackScroll(m_list)
                            .ariaLabel(u"Changes")
-                           .flex1());
+                           .flex1())
+            .when(m_sideways.overflows(),
+                  [this](at::Div &&d) { return std::move(d).child(m_sideways.bar(m_look.barHeight)); });
 }
 
 } // namespace brulion::views::atr
