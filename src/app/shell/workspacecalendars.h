@@ -67,6 +67,9 @@ struct Subscription;
 class CalendarSync;
 struct CalendarData;
 struct CalendarSettings;
+struct Account;
+struct Discovery;
+struct CalendarInfo;
 struct EventEdit;
 struct EventIntent;
 struct BusyCheck;
@@ -278,6 +281,18 @@ private:
     QString nextColor() const;
     QDateTime now() const;
     void refreshTracked();
+    QString savedPassword(const QString &server, const QString &user) const;
+    void discoveryDone(const caldav::Discovery &d, const QString &server, const QString &user);
+    QSet<QString> usedColors() const;
+    /// discovered()'s rows of the calendars found (a colour for each, its suggested task page).
+    QVariantList discoveredRows(const QList<caldav::CalendarInfo> &found) const;
+    /// The calendars of m_lastFound chosen for their events or tasks, marked so.
+    QVariantList chosenCalendars(const QStringList &eventCalendars, const QStringList &taskCalendars) const;
+    /// The account of this server and user in `settings`, else a new one; with the last discovery's
+    /// principal, addresses and outbox when it was of them.
+    caldav::Account accountFor(const caldav::CalendarSettings &settings, const QString &server,
+                               const QString &user) const;
+    caldav::CalendarEntry calendarEntry(const QVariantMap &row, const QString &accountId) const;
 
     QPointer<Vault> m_vault;
     QPointer<VaultIndex> m_index;

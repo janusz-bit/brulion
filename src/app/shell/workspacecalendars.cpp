@@ -20,6 +20,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <ranges>
 
 namespace brulion::shell {
 
@@ -957,71 +958,147 @@ void WorkspaceCalendars::discover(const QString &server, const QString &user, co
         Q_EMIT discovered(false, tr("Open a notebook first."), {});
         return;
     }
+    const QString srv = server.trimmed();
+    const QString usr = user.trimmed();
     // An empty password: the one saved for this server and user, if any.
-    QString usedPassword = pass;
-    if (usedPassword.isEmpty()) {
-        for (const caldav::Account &a : m_store->settings().accounts) {
-            if (a.server == server.trimmed() && a.user == user.trimmed())
-                usedPassword = password(a.id);
-        }
-    }
+    const QString usedPassword = pass.isEmpty() ? savedPassword(srv, usr) : pass;
     ++m_discovering;
     Q_EMIT discoveringChanged();
     const QPointer<WorkspaceCalendars> self(this);
-    const QString srv = server.trimmed();
-    const QString usr = user.trimmed();
     m_sync->discover(srv, usr, usedPassword, [self, srv, usr](const caldav::Discovery &d) {
-        if (!self)
-            return;
-        --self->m_discovering;
-        Q_EMIT self->discoveringChanged();
-        if (d.error.isError()) {
-            Q_EMIT self->discovered(false, self->errorText(sync::errorCodeName(d.error.code)), {});
-            return;
-        }
-        self->m_lastDiscovery = QVariantMap{
-                {u"server"_s, srv}, {u"user"_s, usr}, {u"principal"_s, d.principalUrl}, {u"home"_s, d.homeUrl},
-                {u"addresses"_s, d.addresses}, {u"outbox"_s, d.outboxUrl}};
-        QVariantList calendars;
-        QSet<QString> used;
-        if (self->m_store) {
-            for (const caldav::Subscription &sub : self->m_store->settings().subscriptions)
-                used.insert(sub.color);
-            for (const caldav::CalendarEntry &c : self->m_store->settings().calendars)
-                used.insert(c.color);
-        }
-        const QStringList colors = palette();
-        int next = 0;
-        for (const caldav::CalendarInfo &c : d.calendars) {
-            QString color = c.color;
-            while (color.isEmpty() && next < colors.size() * 2) {
-                const QString candidate = colors.at(next % colors.size());
-                ++next;
-                if (!used.contains(candidate) || next > colors.size())
-                    color = candidate;
-            }
-            used.insert(color);
-            const QString name = c.name.isEmpty() ? QUrl(c.url).path().section(u'/', -2, -2) : c.name;
-            calendars.append(QVariantMap{{u"url"_s, c.url},
-                                         {u"name"_s, name},
-                                         {u"color"_s, color},
-                                         {u"events"_s, c.holdsEvents()},
-                                         {u"tasks"_s, c.holdsTasks()},
-                                         {u"readOnly"_s, c.readOnly},
-                                         {u"components"_s, c.components},
-                                         {u"taskPage"_s, self->defaultTaskPage(name)}});
-        }
-        if (calendars.isEmpty()) {
-            Q_EMIT self->discovered(false, tr("The account has no calendars."), {});
-            return;
-        }
-        self->m_lastFound = calendars;
-        Q_EMIT self->discovered(true, QString(), calendars);
+        if (self)
+            self->discoveryDone(d, srv, usr);
     });
+}
+
+namespace {
+
+/// The account of this server and user in `settings` (the last one), nullptr none.
+const caldav::Account *accountOf(const caldav::CalendarSettings &settings, const QString &server, const QString &user)
+{
+    const auto it = std::ranges::find_if(settings.accounts | std::views::reverse, [&](const caldav::Account &a) {
+        return a.server == server && a.user == user;
+    });
+    return it == (settings.accounts | std::views::reverse).end() ? nullptr : &*it;
+}
+
+/// `account` into `settings`: in place of the one with its id, else added.
+void putAccount(caldav::CalendarSettings &settings, const caldav::Account &account)
+{
+    const auto same = std::ranges::find(settings.accounts, account.id, &caldav::Account::id);
+    if (same == settings.accounts.end())
+        settings.accounts.append(account);
+    else
+        *same = account; // the same account again: its calendars are added to it
+}
+
+} // namespace
+
+QString WorkspaceCalendars::savedPassword(const QString &server, const QString &user) const
+{
+    const caldav::CalendarSettings settings = m_store->settings();
+    const caldav::Account *a = accountOf(settings, server, user);
+    return a ? password(a->id) : QString();
+}
+
+void WorkspaceCalendars::discoveryDone(const caldav::Discovery &d, const QString &server, const QString &user)
+{
+    --m_discovering;
+    Q_EMIT discoveringChanged();
+    if (d.error.isError()) {
+        Q_EMIT discovered(false, errorText(sync::errorCodeName(d.error.code)), {});
+        return;
+    }
+    m_lastDiscovery = QVariantMap{{u"server"_s, server},          {u"user"_s, user},
+                                  {u"principal"_s, d.principalUrl}, {u"home"_s, d.homeUrl},
+                                  {u"addresses"_s, d.addresses},    {u"outbox"_s, d.outboxUrl}};
+    const QVariantList calendars = discoveredRows(d.calendars);
+    if (calendars.isEmpty()) {
+        Q_EMIT discovered(false, tr("The account has no calendars."), {});
+        return;
+    }
+    m_lastFound = calendars;
+    Q_EMIT discovered(true, QString(), calendars);
+}
+
+QSet<QString> WorkspaceCalendars::usedColors() const
+{
+    QSet<QString> used;
+    if (!m_store)
+        return used;
+    for (const caldav::Subscription &sub : m_store->settings().subscriptions)
+        used.insert(sub.color);
+    for (const caldav::CalendarEntry &c : m_store->settings().calendars)
+        used.insert(c.color);
+    return used;
+}
+
+namespace {
+
+/// The next colour of the palette for a calendar without one: the unused ones in order, then (all
+/// of them used) the palette again from its start.
+QString paletteColor(const QStringList &colors, const QSet<QString> &used, int &next)
+{
+    while (next < colors.size() && used.contains(colors.at(next)))
+        ++next;
+    return colors.at(next++ % colors.size());
+}
+
+} // namespace
+
+QVariantList WorkspaceCalendars::discoveredRows(const QList<caldav::CalendarInfo> &found) const
+{
+    QVariantList calendars;
+    QSet<QString> used = usedColors();
+    for (const caldav::CalendarInfo &c : found)
+        used.insert(c.color); // (the server's own colours: never given to another calendar too)
+    const QStringList colors = palette();
+    int next = 0;
+    for (const caldav::CalendarInfo &c : found) {
+        const QString color = c.color.isEmpty() ? paletteColor(colors, used, next) : c.color;
+        const QString name = c.name.isEmpty() ? QUrl(c.url).path().section(u'/', -2, -2) : c.name;
+        calendars.append(QVariantMap{{u"url"_s, c.url},
+                                     {u"name"_s, name},
+                                     {u"color"_s, color},
+                                     {u"events"_s, c.holdsEvents()},
+                                     {u"tasks"_s, c.holdsTasks()},
+                                     {u"readOnly"_s, c.readOnly},
+                                     {u"components"_s, c.components},
+                                     {u"taskPage"_s, defaultTaskPage(name)}});
+    }
+    return calendars;
 }
 
 QString WorkspaceCalendars::addAccount(const QString &server, const QString &user, const QString &pass,
                                        const QStringList &eventCalendars, const QStringList &taskCalendars)
+{
+    if (!m_store)
+        return {};
+    caldav::CalendarSettings s = m_store->settings();
+    const caldav::Account account = accountFor(s, server.trimmed(), user.trimmed());
+    if (!pass.isEmpty() && !writeSecretFile(passwordFile(account.id), pass)) {
+        Q_EMIT errorOccurred(tr("The password could not be saved."));
+        return {};
+    }
+    putAccount(s, account);
+    for (const QVariant &v : chosenCalendars(eventCalendars, taskCalendars)) {
+        const QVariantMap m = v.toMap();
+        const QString url = m.value(u"url"_s).toString();
+        if (!url.isEmpty() && !std::ranges::any_of(s.calendars, [&url](const caldav::CalendarEntry &c) { return c.url == url; }))
+            s.calendars.append(calendarEntry(m, account.id));
+    }
+    if (!m_store->saveSettings(s)) {
+        Q_EMIT errorOccurred(tr("The calendars could not be saved."));
+        return {};
+    }
+    configure();
+    Q_EMIT configurationChanged();
+    refresh(QString());
+    return account.id;
+}
+
+QVariantList WorkspaceCalendars::chosenCalendars(const QStringList &eventCalendars,
+                                                 const QStringList &taskCalendars) const
 {
     QVariantList chosen;
     for (const QVariant &v : std::as_const(m_lastFound)) {
@@ -1035,19 +1112,18 @@ QString WorkspaceCalendars::addAccount(const QString &server, const QString &use
         m.insert(u"syncTasks"_s, tasks);
         chosen.append(m);
     }
-    if (!m_store)
-        return {};
-    caldav::CalendarSettings s = m_store->settings();
-    caldav::Account account;
-    for (const caldav::Account &a : s.accounts) {
-        if (a.server == server.trimmed() && a.user == user.trimmed())
-            account = a; // the same account again: its calendars are added to it
-    }
-    const bool known = !account.id.isEmpty();
+    return chosen;
+}
+
+caldav::Account WorkspaceCalendars::accountFor(const caldav::CalendarSettings &settings, const QString &server,
+                                               const QString &user) const
+{
+    const caldav::Account *known = accountOf(settings, server, user);
+    caldav::Account account = known ? *known : caldav::Account();
     if (!known) {
         account.id = caldav::CalendarStore::newId(u'a');
-        account.server = server.trimmed();
-        account.user = user.trimmed();
+        account.server = server;
+        account.user = user;
         account.name = account.user + u" @ "_s + QUrl::fromUserInput(account.server).host();
     }
     if (m_lastDiscovery.value(u"server"_s) == account.server && m_lastDiscovery.value(u"user"_s) == account.user) {
@@ -1056,48 +1132,27 @@ QString WorkspaceCalendars::addAccount(const QString &server, const QString &use
         account.addresses = m_lastDiscovery.value(u"addresses"_s).toStringList();
         account.outboxUrl = m_lastDiscovery.value(u"outbox"_s).toString();
     }
-    if (!pass.isEmpty() && !writeSecretFile(passwordFile(account.id), pass)) {
-        Q_EMIT errorOccurred(tr("The password could not be saved."));
-        return {};
-    }
-    if (!known)
-        s.accounts.append(account);
-    else {
-        for (caldav::Account &a : s.accounts) {
-            if (a.id == account.id)
-                a = account;
-        }
-    }
-    for (const QVariant &v : chosen) {
-        const QVariantMap m = v.toMap();
-        const QString url = m.value(u"url"_s).toString();
-        if (url.isEmpty() || std::ranges::any_of(s.calendars, [&url](const caldav::CalendarEntry &c) { return c.url == url; }))
-            continue;
-        caldav::CalendarEntry c;
-        c.id = caldav::CalendarStore::newId(u'c');
-        c.account = account.id;
-        c.url = url;
-        c.name = m.value(u"name"_s).toString().simplified();
-        c.color = caldav::normalizedColor(m.value(u"color"_s).toString());
-        c.components = m.value(u"components"_s).toStringList();
-        c.readOnly = m.value(u"readOnly"_s).toBool();
-        c.showEvents = m.value(u"showEvents"_s, true).toBool();
-        c.syncTasks = m.value(u"syncTasks"_s).toBool();
-        c.taskPage = m.value(u"taskPage"_s).toString().trimmed();
-        if (c.taskPage.isEmpty())
-            c.taskPage = defaultTaskPage(c.name);
-        if (!c.taskPage.endsWith(u".md"_s, Qt::CaseInsensitive))
-            c.taskPage += u".md"_s;
-        s.calendars.append(c);
-    }
-    if (!m_store->saveSettings(s)) {
-        Q_EMIT errorOccurred(tr("The calendars could not be saved."));
-        return {};
-    }
-    configure();
-    Q_EMIT configurationChanged();
-    refresh(QString());
-    return account.id;
+    return account;
+}
+
+caldav::CalendarEntry WorkspaceCalendars::calendarEntry(const QVariantMap &m, const QString &accountId) const
+{
+    caldav::CalendarEntry c;
+    c.id = caldav::CalendarStore::newId(u'c');
+    c.account = accountId;
+    c.url = m.value(u"url"_s).toString();
+    c.name = m.value(u"name"_s).toString().simplified();
+    c.color = caldav::normalizedColor(m.value(u"color"_s).toString());
+    c.components = m.value(u"components"_s).toStringList();
+    c.readOnly = m.value(u"readOnly"_s).toBool();
+    c.showEvents = m.value(u"showEvents"_s).toBool();
+    c.syncTasks = m.value(u"syncTasks"_s).toBool();
+    c.taskPage = m.value(u"taskPage"_s).toString().trimmed();
+    if (c.taskPage.isEmpty())
+        c.taskPage = defaultTaskPage(c.name);
+    if (!c.taskPage.endsWith(u".md"_s, Qt::CaseInsensitive))
+        c.taskPage += u".md"_s;
+    return c;
 }
 
 bool WorkspaceCalendars::updateAccount(const QString &id, const QVariantMap &values)

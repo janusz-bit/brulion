@@ -76,6 +76,7 @@ private Q_SLOTS:
     void inboxOfTheOpenNotebook();
     void noNotebook();
     void busyInTheEventDialog();
+    void discoveryAndAccounts();
 
 private:
     void waitIdle();
@@ -236,6 +237,10 @@ void TestWorkspaceCalendars::busyInTheEventDialog()
     QTRY_COMPARE(found.size(), 1);
     const QString url = found.first().at(2).toList().first().toMap().value(u"url"_s).toString();
     QVERIFY(!cal->addAccount(m_server.url(u"/"_s), u"jan"_s, m_server.options().password, {url}, {}).isEmpty());
+    // Asked again without a password: the account's saved one is used.
+    cal->discover(m_server.url(u"/"_s), u" jan "_s, QString());
+    QTRY_COMPARE(found.size(), 2);
+    QVERIFY2(found.last().at(0).toBool(), qPrintable(found.last().at(1).toString()));
     const QString calendarId =
             cal->accounts().first().toMap().value(u"calendars"_s).toList().first().toMap().value(u"id"_s).toString();
     m_server.hook = [](const brulion::sync::HttpRequest &request, const QString &path) -> std::optional<brulion::sync::HttpResponse> {
@@ -277,6 +282,22 @@ void TestWorkspaceCalendars::busyInTheEventDialog()
     cal->checkBusy(u"brak"_s, QString(), u"2026-11-30"_s, u"08:00"_s, u"2026-11-30"_s, u"09:00"_s, false);
     QTRY_COMPARE(checked.size(), 3);
     QVERIFY(!checked.last().at(0).toString().isEmpty());
+    // The outbox refuses: the calendar's busy times still, and why the invitees' are missing.
+    m_server.hook = [](const brulion::sync::HttpRequest &request, const QString &path) -> std::optional<brulion::sync::HttpResponse> {
+        brulion::sync::HttpResponse r;
+        r.status = request.method == "POST" && path.contains(u"/outbox/"_s) ? 403 : 200;
+        if (r.status == 403)
+            return r;
+        if (request.method == "REPORT" && request.body.contains("free-busy-query")) {
+            r.body = "BEGIN:VCALENDAR\r\nBEGIN:VFREEBUSY\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n";
+            return r;
+        }
+        return std::nullopt;
+    };
+    cal->checkBusy(calendarId, u"ala@example.pl"_s, u"2026-11-30"_s, u"08:00"_s, u"2026-11-30"_s, u"18:00"_s, false);
+    QTRY_COMPARE(checked.size(), 4);
+    QVERIFY2(checked.last().at(0).toString().contains(u"The invitees' free/busy could not be asked ("_s),
+             qPrintable(checked.last().at(0).toString()));
     m_server.hook = {};
 }
 
@@ -664,3 +685,80 @@ void TestWorkspaceCalendars::noNotebook()
 
 QTEST_MAIN(TestWorkspaceCalendars)
 #include "tst_workspace_calendars.moc"
+
+// Discovery: each calendar without its own colour gets one of the palette not in use yet (all of
+// them used: the palette again); a server without calendars refused. Adding the account twice keeps
+// one account and its calendars once; another server with the same user is another account.
+void TestWorkspaceCalendars::discoveryAndAccounts()
+{
+    FakeCalDav server;
+    WorkspaceCalendars *cal = m_ws->calendars();
+    cal->setTransports(&server, &m_feeds);
+    QSignalSpy found(cal, &WorkspaceCalendars::discovered);
+    cal->discover(server.url(u"/"_s), u"jan"_s, server.options().password);
+    QTRY_COMPARE(found.size(), 1);
+    QVERIFY(!found.last().at(0).toBool());
+    QVERIFY(!found.last().at(1).toString().isEmpty());
+
+    // Two calendars without a colour, the palette's third used: its first two, one each.
+    const QStringList palette = WorkspaceCalendars::palette();
+    QVERIFY(!cal->addSubscription(u"https://example.pl/swieta.ics"_s, u"Święta"_s, palette.at(2)).isEmpty());
+    const auto named = [](const QString &name) {
+        FakeCalDav::Calendar c;
+        c.name = name;
+        return c;
+    };
+    server.addCalendar(u"jeden"_s, named(u"Jeden"_s));
+    server.addCalendar(u"dwa"_s, named(u"Dwa"_s));
+    const auto colorsFound = [&] {
+        cal->discover(server.url(u"/"_s), u"jan"_s, server.options().password);
+        const int before = int(found.size());
+        [&] { QTRY_COMPARE(found.size(), before + 1); }();
+        QStringList colors;
+        for (const QVariant &v : found.last().at(2).toList())
+            colors << v.toMap().value(u"color"_s).toString();
+        std::ranges::sort(colors);
+        return colors;
+    };
+    QStringList expected{palette.at(0), palette.at(1)};
+    std::ranges::sort(expected);
+    QCOMPARE(colorsFound(), expected);
+    // A calendar with its own colour (the palette's first) and one without a name: neither colour
+    // given twice, whichever comes first; the nameless one named by its address.
+    FakeCalDav::Calendar own = named(u"Własny"_s);
+    own.color = palette.at(0);
+    server.addCalendar(u"wlasny"_s, own);
+    server.addCalendar(u"bez-nazwy"_s, named(QString()));
+    expected = {palette.at(0), palette.at(1), palette.at(3), palette.at(4)};
+    std::ranges::sort(expected);
+    QCOMPARE(colorsFound(), expected);
+    QStringList names;
+    for (const QVariant &v : found.last().at(2).toList())
+        names << v.toMap().value(u"name"_s).toString();
+    QVERIFY2(names.contains(u"bez-nazwy"_s), qPrintable(names.join(u", "_s)));
+    server.removeCalendar(u"wlasny"_s);
+    server.removeCalendar(u"bez-nazwy"_s);
+    // More calendars than colours: every unused one, then the palette again from its start.
+    for (int i = 0; i < palette.size() - 1; ++i)
+        server.addCalendar(u"k%1"_s.arg(i), named(u"K%1"_s.arg(i)));
+    expected = palette;
+    expected.removeAt(2);
+    expected << palette.at(0) << palette.at(1);
+    std::ranges::sort(expected);
+    QCOMPARE(colorsFound(), expected);
+    QVERIFY(found.last().at(0).toBool());
+    QStringList urls;
+    for (const QVariant &v : found.last().at(2).toList())
+        urls << v.toMap().value(u"url"_s).toString();
+
+    const QString first = cal->addAccount(server.url(u"/"_s), u"jan"_s, server.options().password, urls.mid(0, 2), {});
+    QVERIFY(!first.isEmpty());
+    QCOMPARE(cal->addAccount(server.url(u"/"_s), u"jan"_s, QString(), urls.mid(1, 2), {}), first);
+    QCOMPARE(cal->accounts().size(), 1);
+    QCOMPARE(cal->accounts().first().toMap().value(u"calendars"_s).toList().size(), 3);
+    const QString other = server.url(u"/"_s) + u"?inny"_s;
+    const QString second = cal->addAccount(other, u"jan"_s, server.options().password, {}, {});
+    QVERIFY(!second.isEmpty() && second != first);
+    QCOMPARE(cal->accounts().size(), 2);
+    cal->setTransports(&m_server, &m_feeds);
+}
