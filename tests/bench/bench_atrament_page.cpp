@@ -15,11 +15,11 @@
 //     between the text blocks: the rows left foreign, memory per block, the scroll steps.
 //
 // Release builds only (scripts/bench.sh); the numbers go to stdout as `[bench] …` lines.
+#include "atramentbenchpage.h"
 #include "blocklistmodel.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
-#include "text/fonts.h"
 #include "ui/testplatform.h"
 
 #include <QElapsedTimer>
@@ -41,20 +41,6 @@ namespace at = brulion::atrament;
 
 namespace {
 
-std::shared_ptr<at::FontCollection> loadFonts()
-{
-    static std::shared_ptr<at::FontCollection> fonts = [] {
-        auto f = std::make_shared<at::FontCollection>();
-        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "ui/BrulionInter-Italic.ttf",
-                                 "ui/BrulionJetBrainsMono-Regular.ttf", "BrulionEmoji.ttf"})
-            f->addFontFile(dir + file);
-        f->setFallbackFamilies({u"Brulion Emoji", u"Brulion Inter"});
-        return f;
-    }();
-    return fonts;
-}
-
 std::size_t heapInUse()
 {
 #if defined(__GLIBC__)
@@ -62,28 +48,6 @@ std::size_t heapInUse()
 #else
     return 0;
 #endif
-}
-
-// A 1 000-block page as people write them (no randomness: the same page everywhere).
-QString page(int blocks)
-{
-    QStringList lines;
-    for (int k = 0; k < blocks; ++k) {
-        if (k % 50 == 0)
-            lines << u"## Rozdział %1: zażółć gęślą jaźń"_s.arg(k / 50 + 1);
-        else if (k % 9 == 4)
-            lines << u"  - zagnieżdżony punkt %1: źdźbło trawy, `kod` i **gęś**"_s.arg(k);
-        else if (k % 13 == 6)
-            lines << u"- %1 Długi punkt, który zawija się na kilka linii: zażółć gęślą jaźń, pchnąć w tę łódź jeża "
-                     "lub ośm skrzyń fig, a potem jeszcze raz to samo, bo tak się pisze notatki."_s.arg(k);
-        else if (k % 7 == 3)
-            lines << u"- [ ] Zadanie %1 do zrobienia z [[Stroną]] i #tagiem"_s.arg(k);
-        else if (k % 11 == 5)
-            lines << u"- [x] Zrobione %1 ~~dawno~~"_s.arg(k);
-        else
-            lines << u"- punkt %1 o [[Stronie %2]] i #tag%3, *kursywą* oraz ==ważne=="_s.arg(k).arg(k % 17).arg(k % 5);
-    }
-    return lines.join(u'\n') + u'\n';
 }
 
 // The same page with blocks of every kind Atrament draws (M2 step 5): code, tables, calculations,
@@ -131,7 +95,7 @@ struct Harness {
     FakeEditorHost host;
     PageController controller;
     std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
-    at::App app{platform, loadFonts()};
+    at::App app{platform, bench::atramentBenchFonts()};
     at::TestWindow &tw;
     at::Entity<PageView> view;
 
@@ -201,7 +165,7 @@ void BenchAtramentPage::memoryPerBlock()
 #if !defined(__GLIBC__)
     QSKIP("mallinfo2 is glibc's");
 #endif
-    const QString content = page(Blocks);
+    const QString content = bench::atramentBenchPage(Blocks);
     const std::size_t m0 = heapInUse();
     auto h = std::make_unique<Harness>(content);
     QCOMPARE(h->controller.blocks()->rowCount(), Blocks);
@@ -251,7 +215,7 @@ void BenchAtramentPage::memoryPerBlock()
 
 void BenchAtramentPage::scrollFrames()
 {
-    const QString content = page(Blocks);
+    const QString content = bench::atramentBenchPage(Blocks);
     for (const bool raster : {false, true}) {
         Harness h(content);
         h.tw.setRasterize(raster);
@@ -276,7 +240,7 @@ void BenchAtramentPage::scrollFrames()
 
 void BenchAtramentPage::typing()
 {
-    Harness h(page(Blocks));
+    Harness h(bench::atramentBenchPage(Blocks));
     h.tw.setRasterize(false);
     h.open();
     h.controller.startEditing(500, -1);
