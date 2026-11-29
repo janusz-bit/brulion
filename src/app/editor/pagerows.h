@@ -34,7 +34,7 @@ class PageRows : public QObject {
 public:
     explicit PageRows(QObject *parent = nullptr);
 
-    QAbstractItemModel *model() const { return m_model.data(); }
+    QAbstractItemModel *model() const; // (out of line: the model's class is only declared here)
     /// Follows `model` (null: no rows but the header and the footer); every row estimated.
     void setModel(QAbstractItemModel *model);
     /// The height of a model row nobody has laid out yet (estimated); without one, `fallback`.

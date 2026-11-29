@@ -126,7 +126,7 @@ public:
 
     atrament::AnyElement render(atrament::Window &window, atrament::Context<PageView> &cx);
 
-    BlockListModel *model() const { return m_model.data(); }
+    BlockListModel *model() const; // (out of line: the model's class is only declared here)
     // A new look (the theme changed): every row is laid out again.
     void setStyle(const PageMetrics &metrics, const PagePalette &palette);
     // The band under selected blocks (Theme.bgSelected, Theme.focusRing, Theme.radiusSm).

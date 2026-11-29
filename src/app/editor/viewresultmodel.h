@@ -153,7 +153,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    PageController *controller() const { return m_controller; }
+    PageController *controller() const; // (out of line: PageController is only declared here)
     void setController(PageController *controller);
     QString source() const { return m_source; }
     void setSource(const QString &source);

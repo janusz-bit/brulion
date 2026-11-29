@@ -159,6 +159,11 @@ QVariant ViewResultModel::data(const QModelIndex &index, int role) const
     }
 }
 
+PageController *ViewResultModel::controller() const
+{
+    return m_controller;
+}
+
 void ViewResultModel::setController(PageController *controller)
 {
     if (m_controller == controller)

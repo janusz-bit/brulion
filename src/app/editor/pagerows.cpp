@@ -11,6 +11,11 @@ PageRows::PageRows(QObject *parent) : QObject(parent)
     reset();
 }
 
+QAbstractItemModel *PageRows::model() const
+{
+    return m_model.data();
+}
+
 void PageRows::setModel(QAbstractItemModel *model)
 {
     if (model == m_model)

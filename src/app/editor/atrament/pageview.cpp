@@ -172,6 +172,11 @@ PageView::PageView(at::Context<PageView> &cx, BlockListModel *model, PageMetrics
     m_connections.push_back(QObject::connect(m_rows.get(), &PageRows::rowsChanged, model, notify));
 }
 
+BlockListModel *PageView::model() const
+{
+    return m_model.data();
+}
+
 PageView::~PageView()
 {
     if (m_mediaSource)

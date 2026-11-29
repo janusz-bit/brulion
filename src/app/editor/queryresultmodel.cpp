@@ -156,6 +156,11 @@ QVariantMap QueryResultModel::get(int row) const
     return out;
 }
 
+PageController *QueryResultModel::controller() const
+{
+    return m_controller;
+}
+
 void QueryResultModel::setController(PageController *controller)
 {
     if (m_controller == controller)
