@@ -147,121 +147,26 @@ TextEdit {
     }
 
     // The reminder chips: their pills under the text, and over it what a click on one does.
-    Repeater {
-        model: highlighter.chipShapes
-        delegate: Rectangle {
-            required property richTextPill modelData
-            z: -1
-            x: modelData.x - edit.chipPadding
-            y: modelData.y
-            width: modelData.width + 2 * edit.chipPadding
-            height: modelData.height
-            radius: height / 2
-            antialiasing: true
-            color: modelData.color
-        }
+    ReminderChipPills {
+        highlighter: highlighter
+        padding: edit.chipPadding
     }
-    Repeater {
-        model: highlighter.chipShapes
-        delegate: MouseArea {
-            id: chipArea
-            required property richTextPill modelData
-            objectName: "reminderChipArea"
-            x: modelData.x - edit.chipPadding
-            y: modelData.y
-            width: modelData.width + 2 * edit.chipPadding
-            height: modelData.height
-            enabled: edit.active
-            hoverEnabled: !Theme.touchUi
-            cursorShape: Qt.PointingHandCursor
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Change reminder")
-            Accessible.description: modelData.label
-            /// The chip's words ("⏰ jutro 18:00"; the text keeps the token as written).
-            readonly property string label: modelData.label
-            onClicked: (mouse) => {
-                if (mouse.button === Qt.RightButton)
-                    edit.editor.openReminderMenuInText(edit, modelData.from, modelData.to, chipArea, mouse.x, mouse.y)
-                else
-                    edit.editor.editReminderInText(edit.row, modelData.from, modelData.to)
-            }
-            // A finger held on it: its menu (no click follows).
-            onPressAndHold: (mouse) => {
-                if (Theme.touchUi)
-                    edit.editor.openReminderMenuInText(edit, modelData.from, modelData.to, chipArea, mouse.x, mouse.y)
-                else
-                    mouse.accepted = false
-            }
-            Text {
-                objectName: "reminderChipLabel"
-                x: edit.chipPadding
-                y: chipArea.modelData.baseline - chipArea.modelData.y - tabMetrics.ascent
-                textFormat: Text.PlainText
-                text: chipArea.modelData.label
-                font: edit.font
-                color: chipArea.modelData.textColor
-            }
-        }
+    ReminderChipAreas {
+        id: chips
+        target: edit
+        highlighter: highlighter
+        padding: edit.chipPadding
+        textFont: edit.font
+        active: edit.active
+        vimCommands: edit.vimCommands
+        onActivated: (from, to) => edit.editor.editReminderInText(edit.row, from, to)
+        onMenuRequested: (from, to, area, x, y) => edit.editor.openReminderMenuInText(edit, from, to, area, x, y)
     }
 
-    /// The keys that treat a reminder chip as one unit (Keys.onPressed): Left / Right over it,
-    /// with Shift its whole text selected, Backspace / Delete remove it. False: not at a chip.
-    function chipKey(key: int, modifiers: int): bool {
-        if (!highlighter.reminderChips || vimCommands || preeditText !== ""
-                || (modifiers & (Qt.AltModifier | Qt.MetaModifier)) !== 0)
-            return false
-        const shift = (modifiers & Qt.ShiftModifier) !== 0
-        const pos = cursorPosition
-        const selected = selectionStart !== selectionEnd
-        let other = -1
-        switch (key) {
-        case Qt.Key_Left:
-            other = highlighter.chipEndingAt(pos)
-            break
-        case Qt.Key_Right:
-            other = highlighter.chipStartingAt(pos)
-            break
-        case Qt.Key_Backspace:
-            if (!selected && !shift)
-                other = highlighter.chipEndingAt(pos)
-            if (other >= 0)
-                remove(other, pos)
-            return other >= 0
-        case Qt.Key_Delete:
-            if (!selected && !shift)
-                other = highlighter.chipStartingAt(pos)
-            if (other >= 0)
-                remove(pos, other)
-            return other >= 0
-        default:
-            return false
-        }
-        if (other < 0 || (selected && !shift))
-            return false
-        if (shift)
-            moveCursorSelection(other, TextEdit.SelectCharacters)
-        else
-            cursorPosition = other
-        return true
-    }
-    /// A caret inside a chip goes to its end (where it is drawn); a selection's moving end goes
-    /// over the whole chip. True when it moved.
-    function chipSnap(): bool {
-        if (!highlighter.reminderChips || preeditText !== "")
-            return false
-        const pos = cursorPosition
-        const to = highlighter.chipToAround(pos)
-        if (to < 0)
-            return false
-        if (selectionStart === selectionEnd) {
-            cursorPosition = to
-            return true
-        }
-        const anchor = pos === selectionEnd ? selectionStart : selectionEnd
-        moveCursorSelection(anchor < pos ? to : highlighter.chipFromAround(pos), TextEdit.SelectCharacters)
-        return true
-    }
+    /// The keys that treat a reminder chip as one unit (Keys.onPressed; ReminderChipAreas).
+    function chipKey(key: int, modifiers: int): bool { return chips.chipKey(key, modifiers) }
+    /// A caret inside a chip goes to its end; a selection's moving end over the whole chip.
+    function chipSnap(): bool { return chips.chipSnap() }
 
     /// The word marked as misspelled at `position` ({from, to, word, text}; {} when none).
     function misspelledAt(position: int): var {

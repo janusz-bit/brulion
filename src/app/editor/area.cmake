@@ -41,6 +41,8 @@ qt_target_qml_sources(brulion
         qml/editor/EditorToastAction.qml
         qml/editor/EditorScroller.qml
         qml/editor/InlineEditor.qml
+        qml/editor/ReminderChipAreas.qml
+        qml/editor/ReminderChipPills.qml
         qml/editor/TaskBox.qml
         qml/editor/TaskStatusMenu.qml
         qml/editor/TaskDependencyDialog.qml
