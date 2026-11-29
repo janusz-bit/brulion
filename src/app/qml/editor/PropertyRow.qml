@@ -301,7 +301,9 @@ FocusScope {
     }
     /// A focus request for this row (BlockEditor.propertyFocus: after adding, renaming, removing).
     function takeFocusRequest(): void {
-        if (!editor || editor.propertyFocus === null || editor.propertyFocus === undefined)
+        // (Only a row shown: one of a row the list let go of waits for its deletion, out of the
+        // window — PropertiesPanel.takeFocusRequest.)
+        if (!row.visible || !editor || editor.propertyFocus === null || editor.propertyFocus === undefined)
             return
         focusRequest.map = editor.propertyFocus
         if (focusRequest.map.key !== key)
@@ -327,6 +329,7 @@ FocusScope {
         }
     }
     Component.onCompleted: takeFocusRequest()
+    onVisibleChanged: if (row.visible) takeFocusRequest()
     Connections {
         target: row.editor
         function onPropertyFocusChanged() { row.takeFocusRequest() }

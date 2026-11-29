@@ -218,9 +218,12 @@ Item {
         return panel.propertyKeys()
     }
     Component.onCompleted: takeFocusRequest()
-    /// BlockEditor.propertyFocus { part: "add" } (Ctrl+; and "Add property"): the add row.
+    onVisibleChanged: if (panel.visible) takeFocusRequest()
+    /// BlockEditor.propertyFocus { part: "add" } (Ctrl+; and "Add property"): the add row. Only a
+    /// panel shown takes it: a panel of a row the list let go of waits, out of the window, for its
+    /// deletion (deleteLater) — the request taken there opened a field nothing could focus.
     function takeFocusRequest(): void {
-        if (!panel.editor || panel.editor.propertyFocus === null || panel.editor.propertyFocus === undefined)
+        if (!panel.visible || !panel.editor || panel.editor.propertyFocus === null || panel.editor.propertyFocus === undefined)
             return
         focusRequest.map = panel.editor.propertyFocus
         const source = focusRequest.map.source || ""
