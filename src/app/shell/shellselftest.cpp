@@ -357,6 +357,40 @@ QQuickItem *waitNamed(QQuickItem *root, const QString &name)
     return waitShown(root, [&name](QQuickItem *item) { return item->objectName() == name; });
 }
 
+/// The PageViews in `pane`, shown or kept hidden.
+QList<QQuickItem *> pageViewsIn(QQuickItem *pane)
+{
+    QList<QQuickItem *> out;
+    std::function<void(QQuickItem *)> visit = [&](QQuickItem *item) {
+        if (isA(item, "PageView"))
+            out.append(item);
+        const QList<QQuickItem *> children = item->childItems();
+        for (QQuickItem *child : children)
+            visit(child);
+    };
+    visit(pane);
+    return out;
+}
+
+/// The PageView shown in `pane` whose route is `path` (null: none yet).
+QQuickItem *shownPageView(QQuickItem *pane, const QString &path)
+{
+    const QList<QQuickItem *> pages = pageViewsIn(pane);
+    for (QQuickItem *page : pages) {
+        if (page->isVisible() && page->property("routePath").toString() == path)
+            return page;
+    }
+    return nullptr;
+}
+
+/// Where the editor of the PageView `page` is scrolled (-1: no editor).
+qreal pageScroll(QQuickItem *page)
+{
+    auto *editor = page ? page->findChild<QQuickItem *>(u"pageEditor"_s) : nullptr;
+    auto *list = editor ? editor->property("listView").value<QQuickItem *>() : nullptr;
+    return list ? list->property("contentY").toReal() : -1;
+}
+
 /// Is `item` the editor called `objectName` ("pageEditor", "journalDayEditor") whose loaded
 /// controller edits `path`?
 bool editsLoaded(const QQuickItem *item, const QString &objectName, const QString &path)
@@ -10539,9 +10573,14 @@ void checkTabs(QQuickWindow *window, AppController *app, const Check &check)
           "navigation goes to the focused pane");
     // A click into the main pane's page (it starts editing a block there): that pane is focused.
     if (QQuickItem *mainPane = named(u"shellMainPane"_s)) {
-        QQuickItem *text = findShown(mainPane, [](QQuickItem *item) {
-            return item->inherits("QQuickText") && !item->property("text").toString().isEmpty()
-                   && hasAncestor(item, "BlockText");
+        // (A block's text on screen — the page may still be fading in, shown again at once.)
+        QQuickItem *text = nullptr;
+        waitFor([&] {
+            text = findShown(mainPane, [window](QQuickItem *item) {
+                return item->inherits("QQuickText") && !item->property("text").toString().isEmpty()
+                       && hasAncestor(item, "BlockText") && uidriver::onScreen(window, item);
+            });
+            return text != nullptr;
         });
         if (text)
             mouseClick(window, text->mapToScene(QPointF(8, text->height() / 2)));
@@ -12027,6 +12066,48 @@ void checkLanguageFollows(QQuickWindow *window, AppController *app, const Check 
 ///     the start every view of the navigation is built in the background, hidden, and away — another
 ///     program in front, then the window hidden — and back, they are all still there, the same
 ///     objects; only the system's word that memory is low lets them go.
+/// 0a'. The notes opened last stay as views of their own while everything is kept (ShellRouteView
+///      `keepsPages`; docs/PERFORMANCE.md "Ready at once"): back to one, the same view, scrolled
+///      where it was; "Save memory" lets the hidden ones go.
+void checkPagesKept(QQuickItem *mainPane, QQuickItem *routeView, AppController *app, const Check &check)
+{
+    const QString first = u"Projekty/Remont mieszkania.md"_s;
+    const QString second = u"Projekty/Przepisy.md"_s;
+    app->navigate({{u"view"_s, u"page"_s}, {u"path"_s, first}});
+    QQuickItem *a = nullptr;
+    waitFor([&] { return (a = shownPageView(mainPane, first)) != nullptr && pageScroll(a) >= 0; });
+    // (Scrolled a little, where the page lets it: the place it is kept with.)
+    auto *editor = a ? a->findChild<QQuickItem *>(u"pageEditor"_s) : nullptr;
+    auto *list = editor ? editor->property("listView").value<QQuickItem *>() : nullptr;
+    waitFor([&] { return list && list->property("contentHeight").toReal() > list->height() + 120; });
+    if (list)
+        list->setProperty("contentY", list->property("contentY").toReal() + 100);
+    const qreal scrolled = pageScroll(a);
+    app->navigate({{u"view"_s, u"page"_s}, {u"path"_s, second}});
+    QQuickItem *b = nullptr;
+    waitFor([&] { return (b = shownPageView(mainPane, second)) != nullptr; });
+    check(a && b && b != a && pageViewsIn(mainPane).contains(a) && !a->isVisible(),
+          "another note opened, the one before stays, hidden, as a view of its own");
+    app->navigate({{u"view"_s, u"tasks"_s}});
+    waitFor([&] { return app->currentView() == u"tasks"; });
+    check(b && pageViewsIn(mainPane).contains(b) && !b->isVisible(), "a kept view shown, the note left stays too");
+    app->back();
+    check(waitFor([&] { return b && shownPageView(mainPane, second) == b; }), "back to the note: the same view");
+    app->back();
+    check(waitFor([&] { return a && shownPageView(mainPane, first) == a; }) && scrolled > 0
+                  && qAbs(pageScroll(a) - scrolled) < 1,
+          "back to the first note: the same view, scrolled where it was");
+    app->goHome();
+    waitFor([&] { return app->currentView() == u"journals"; });
+    ui::MemoryPolicy *policy = ui::MemoryPolicy::instance();
+    policy->setSavesMemory(true);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QStringList kept;
+    QMetaObject::invokeMethod(routeView, "keptPages", qReturnArg(kept));
+    check(kept.isEmpty() && pageViewsIn(mainPane).isEmpty(), "“Save memory” lets the hidden notes go");
+    policy->setSavesMemory(false);
+}
+
 void checkReadyAtOnce(QQuickWindow *window, AppController *app, const Check &check)
 {
     auto *mainPane = window->findChild<QQuickItem *>(u"shellMainPane"_s);
@@ -12088,6 +12169,7 @@ void checkReadyAtOnce(QQuickWindow *window, AppController *app, const Check &che
     settle(50);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     check(all && views() == built, "away and back, every view is still there, the same");
+    checkPagesKept(mainPane, routeView, app, check);
 }
 
 /// 0b. Views are kept, not hoarded (ShellRouteView, ViewKeeper, MemoryPolicy; docs/PERFORMANCE.md
@@ -12282,6 +12364,9 @@ void checkAwayLetsGo(QQuickWindow *window, AppController *app, const Check &chec
 ///     take a journal day loaded later), nor more with every round.
 void checkViewsLetGo(QQuickWindow *window, AppController *app, const Check &check)
 {
+    // (With "Save memory" on: by default the notes opened last stay as views of their own —
+    // ShellRouteView.keepsPages, checkPagesKept — and nothing is left to delete.)
+    ui::MemoryPolicy::instance()->setSavesMemory(true);
     const QStringList pages{u"Projekty/Remont mieszkania.md"_s, u"Przepisy.md"_s};
     const QStringList views{u"tasks"_s, u"calendar"_s, u"allPages"_s, u"search"_s, u"graph"_s, u"habits"_s};
     int waiting = 0;
@@ -12316,6 +12401,7 @@ void checkViewsLetGo(QQuickWindow *window, AppController *app, const Check &chec
     const int slack = 3;
     check(second <= first + slack && third <= first + slack && third <= second + 1,
           "the views a route left are deleted with their editors");
+    ui::MemoryPolicy::instance()->setSavesMemory(false);
 }
 
 /// 5o. Search takes the keys whenever it is shown — from a route or a shortcut, the first time
@@ -12537,9 +12623,18 @@ void checkNoteMode(QQuickWindow *window, AppController *app, const Check &check,
 {
     const bool touch = touchRun();
     QMetaObject::invokeMethod(page, "stopEditing");
-    if (auto *list = editor->property("listView").value<QQuickItem *>())
-        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
-    settle(300);
+    // To the page's top. (The list may have been scrolled far down — the page kept from before,
+    // ShellRouteView's kept pages —: rows made at the top after a long jump can move it a little
+    // again, so until it stays there.)
+    if (auto *list = editor->property("listView").value<QQuickItem *>()) {
+        for (int i = 0; i < 5; ++i) {
+            QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+            settle(100);
+            if (list->property("contentY").toReal() <= list->property("originY").toReal() + 1)
+                break;
+        }
+    }
+    settle(200);
     QQuickItem *toggle = nullptr;
     const QList<QQuickItem *> toggles = window->findChildren<QQuickItem *>(u"noteModeToggle"_s);
     for (QQuickItem *t : toggles) {
@@ -12903,10 +12998,11 @@ void checkBlockEditor(QQmlApplicationEngine *engine, QQuickWindow *window, AppCo
     // The controller of the page view shown for `path`: views a Loader has let go of (no parent
     // item) may still be around with their controllers until they are deleted.
     const auto controllerFor = [window](const QString &path) -> QObject * {
+        // (The page shown: a note left may be kept, hidden, with its own controller of the path.)
         const QList<QObject *> found = window->findChildren<QObject *>(u"pageController"_s);
         for (QObject *c : found) {
             const auto *shownView = qobject_cast<QQuickItem *>(c->parent());
-            if (c->property("path").toString() == path && (!shownView || shownView->parentItem()))
+            if (c->property("path").toString() == path && (!shownView || shownView->isVisible()))
                 return c;
         }
         return nullptr;

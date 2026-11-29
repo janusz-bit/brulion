@@ -3189,7 +3189,17 @@ off, Settings → Application → Performance, `AppSettings.saveMemory`) keeps e
 good, the main pane builds all of them ahead a moment after the notebook is ready (one after
 another, `allKept`, Settings too), and nothing is let go when the app is away — only when the system says that memory is low
 (`MemoryPolicy.lowOnMemory()`: Android's `onTrimMemory`; the desktop asks the system every 30 s,
-`platform::systemMemoryLow()`). With "Save memory" on, what follows
+`platform::systemMemoryLow()`). The notes opened last stay too, as views of their own
+(`ShellRouteView.keepsPages`, four page slots, `PageSlot`): another note is shown in an empty slot
+or the one shown longest ago, the note left stays hidden, and going back to it — Back, a link, the
+switcher — shows the same view, scrolled where it was, instead of loading the page again. Only
+notes (`.md`): a PDF keeps its password in its view and an encrypted page its text, so they go when
+left, as before ("opened again, it asks for the password again"). A note left is "left", not
+gone: it is hidden, so its commands and shortcuts are off (`PageView.commandTarget`, `paneActive`
+false) and its embedded recordings are no longer seen (`MediaEmbedTile` tells `MediaPlayback` only
+while it is visible: the now-playing bar takes the recording over); its editing ends first, as a
+kept view's. The hidden notes go with the other hidden views (low memory, "Save memory" turned on),
+with another notebook, and when their file is renamed (`releasePath`). With "Save memory" on, what follows
 holds. Kept while they are in use, not for good (`ViewKeeper`,
 `src/app/shell/viewkeeper.h`; the limits are `MemoryPolicy`'s, `src/app/ui/memorypolicy.h`): a
 pane holds the three hidden views shown most recently (`MemoryPolicy.keptViews`: a rotation

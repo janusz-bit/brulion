@@ -98,7 +98,8 @@ Item {
                                         : shownKey === "graph" ? graphLoader
                                         : shownKey === "tags" ? tagsLoader
                                         : shownKey === "settings" ? settingsLoader
-                                        : shownKey === "code" ? codeLoader : loader
+                                        : shownKey === "code" ? codeLoader
+                                        : shownKey === "keptPage" && pageSlot !== null ? pageSlot : loader
     readonly property Item view: shownLoader.item as Item
     // The optional view properties are looked up through the view's meta-object (views share no
     // base type): ViewTraits.
@@ -236,10 +237,15 @@ Item {
         const shown = Workspace.extensions.shownRoute(root.route)
         // (Not viewName: its binding follows the route only after this handler.)
         const name = "" + AppController.routeText(shown, "view")
+        // (A page is never replaced by an extension's view: its path is the route's.)
+        const path = "" + AppController.routeText(root.route, "path")
+        // A note kept as a page of its own (keepsPages): its slot, the one it had if it has one.
+        const slot = name !== "page" ? null : root.slotFor(path)
         const kept = "" + root.keptKey(name)
-        const key = kept !== "" ? kept : name
-        // A kept view being hidden ends its editing (the touch keyboard goes with it).
-        if (key !== root.shownKey && root.keepViews && root.keptKey(root.shownKey) !== "")
+        const key = kept !== "" ? kept : slot !== null ? "keptPage" : name
+        // A kept view or page being hidden ends its editing (the touch keyboard goes with it).
+        if ((key !== root.shownKey || slot !== root.pageSlot) && root.keepViews
+            && (root.keptKey(root.shownKey) !== "" || root.shownKey === "keptPage"))
             traits.endEditing()
         switch (key) {
         case "journals": root.journalsRoute = shown; break
@@ -251,9 +257,11 @@ Item {
         case "tags": root.tagsRoute = shown; break
         case "settings": root.settingsRoute = shown; break
         case "code": root.codeRoute = shown; break
+        case "keptPage": slot.slotRoute = shown; break
         default: root.otherRoute = shown
         }
         if (!root.keepViews || name === "") {
+            root.releasePages(true)
             journalsLoader.kept = false
             allPagesLoader.kept = false
             searchLoader.kept = false
@@ -268,6 +276,11 @@ Item {
         // The view's file and its first properties, before the Loader that shows it is active.
         if (kept !== "") {
             root.prepare(kept, true)
+            root.showOther("")
+        } else if (slot !== null) {
+            root._slot = slot
+            root._slotPath = path
+            root.showPage()
             root.showOther("")
         } else {
             root.showOther(name)
@@ -287,6 +300,98 @@ Item {
     property var _values: ({})
     /// The file `loader` shows, as text ("": none).
     property string otherFile
+    /// Ready at once (docs/PERFORMANCE.md "Ready at once"): the notes opened last stay as views of
+    /// their own, hidden — going back to one builds nothing, and it is scrolled where it was. Only
+    /// while everything is kept (MemoryPolicy.keepsEverything; "Save memory" off) and only notes:
+    /// a PDF keeps its password in its view and an encrypted page its text, so they go when left
+    /// ("opened again, it asks for the password again"). A page left is hidden: its embedded
+    /// recordings are no longer shown (MediaEmbedTile: the now-playing bar takes them over), its
+    /// commands and shortcuts are off (PageView.commandTarget, paneActive false).
+    readonly property bool keepsPages: root.keepViews && MemoryPolicy.keepsEverything
+    onKeepsPagesChanged: if (!keepsPages) root.releasePages(false)
+    /// The kept page shown (`shownKey` "keptPage"), or null.
+    property PageSlot pageSlot: null
+    /// How many times a kept page was shown: the slot shown longest ago is the one reused.
+    property int _pageUses: 0
+    readonly property list<PageSlot> pageSlots: [pageSlot0, pageSlot1, pageSlot2, pageSlot3]
+    /// A route's file is a note a page slot may keep.
+    function keepablePage(path: string): bool {
+        return Js.test(path, "\\.md$", "i") && !Workspace.encryption.isEncryptedPath(path)
+    }
+    /// The slot for the note `path` (null: it is not kept — no note, or nothing kept): the one holding it, else an empty one, else the one shown
+    /// longest ago (never the one shown now — it is the page left, unless it is `path`).
+    function slotFor(path: string): PageSlot {
+        if (!root.keepsPages || !root.keepablePage(path))
+            return null
+        let free = -1
+        let oldest = -1
+        for (let i = 0; i < root.pageSlots.length; ++i) {
+            const slot = root.pageSlots[i]
+            if (slot.path === path)
+                return slot
+            if (slot.path === "") {
+                if (free < 0)
+                    free = i
+            } else if (slot !== root.pageSlot && (oldest < 0 || slot.usedAt < root.pageSlots[oldest].usedAt)) {
+                oldest = i
+            }
+        }
+        // The page shown renamed (or moved): its view follows the file, the new route is its own.
+        if (root.pageSlot !== null && root.pageSlot.path !== "" && !Workspace.exists(root.pageSlot.path))
+            return root.pageSlot
+        return root.pageSlots[free >= 0 ? free : oldest]
+    }
+    /// What the next showPage() shows: a slot and its note (read from properties, as setSource's).
+    property PageSlot _slot: null
+    property string _slotPath
+    /// The slot `_slot` shows the note `_slotPath` (its route is set already): its view made if it
+    /// has none, the view it has given the new route otherwise.
+    function showPage(): void {
+        const slot = root._slot
+        const made = slot.active
+        root._pageUses += 1
+        slot.usedAt = root._pageUses
+        slot.path = root._slotPath
+        root.pageSlot = slot
+        if (made)
+            return
+        root._source = root.viewSource("page")
+        root._values = { route: slot.slotRoute, inSidePanel: root.inSidePanel, paneActive: root.paneActive }
+        slot.setSource(root._source, root._values)
+    }
+    /// The kept pages go: the hidden ones, or (`all`) every one.
+    function releasePages(all: bool): void {
+        for (let i = 0; i < root.pageSlots.length; ++i) {
+            const slot = root.pageSlots[i]
+            if (all || slot !== root.shownLoader)
+                slot.release()
+        }
+        if (all)
+            root.pageSlot = null
+    }
+    /// The hidden kept pages of `path` (renamed, or a folder with it): their views go.
+    function releasePath(path: string): void {
+        for (let i = 0; i < root.pageSlots.length; ++i) {
+            const slot = root.pageSlots[i]
+            if (slot !== root.shownLoader && (slot.path === path || Js.startsWith(slot.path, path + "/")))
+                slot.release()
+        }
+    }
+    /// The hidden kept pages of this pane, as their files (tests, the self-test).
+    function keptPages(): list<string> {
+        let out = Js.nonEmptyStrings(Js.split("", ","))
+        for (let i = 0; i < root.pageSlots.length; ++i) {
+            const slot = root.pageSlots[i]
+            if (slot.path !== "" && slot !== root.shownLoader)
+                out = Js.appendedString(out, slot.path)
+        }
+        return out
+    }
+    Connections {
+        target: MemoryPolicy
+        // The system is low on memory (or "Save memory" let go): the hidden pages go too.
+        function onLetGo(hidden: bool): void { root.releasePages(false) }
+    }
     /// The kept view `key` gets its file and the properties it starts with, unless it exists
     /// (`shown`: it is about to be shown, not built ahead).
     function prepare(key: string, shown: bool): void {
@@ -413,10 +518,13 @@ Item {
         // Another notebook: its own views may be built ahead.
         function onOpenChanged(): void {
             root._preloaded = false
+            root.releasePages(false)
             // (Where another notebook's views were scrolled means nothing here.)
             for (let i = 0; i < root.allKept.length; ++i)
                 keeper.takeState(root.allKept[i])
         }
+        // A kept page renamed: the route it keeps names the old file (the page shown follows).
+        function onPathRenamed(oldPath: string, newPath: string): void { root.releasePath(oldPath) }
     }
 
     onRouteChanged: showRoute()
@@ -601,4 +709,41 @@ Item {
         onHiddenFocused: root.focusShownView()
     }
     Binding { target: codeLoader.item; property: "route"; value: root.codeRoute; restoreMode: Binding.RestoreNone }
+    // The notes kept as pages of their own (keepsPages): made when shown, then hidden when left.
+    component PageSlot: Loader {
+        required property bool shown
+        /// The note it keeps ("": none).
+        property string path
+        property var slotRoute: ({})
+        /// When it was shown last (ShellRouteView._pageUses).
+        property int usedAt
+        /// Its view goes.
+        function release(): void {
+            path = ""
+            slotRoute = {}
+            // (Made again later with the route of then, not the first properties of before.)
+            source = ""
+        }
+        onActiveFocusChanged: if (activeFocus && !shown) root.focusShownView()
+        anchors.fill: parent
+        active: path !== ""
+        visible: shown
+        focus: shown
+    }
+    PageSlot { id: pageSlot0; shown: root.shownKey === "keptPage" && root.pageSlot === pageSlot0 }
+    PageSlot { id: pageSlot1; shown: root.shownKey === "keptPage" && root.pageSlot === pageSlot1 }
+    PageSlot { id: pageSlot2; shown: root.shownKey === "keptPage" && root.pageSlot === pageSlot2 }
+    PageSlot { id: pageSlot3; shown: root.shownKey === "keptPage" && root.pageSlot === pageSlot3 }
+    Binding { target: pageSlot0.item; property: "route"; value: pageSlot0.slotRoute; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot1.item; property: "route"; value: pageSlot1.slotRoute; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot2.item; property: "route"; value: pageSlot2.slotRoute; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot3.item; property: "route"; value: pageSlot3.slotRoute; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot0.item; property: "inSidePanel"; value: root.inSidePanel; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot1.item; property: "inSidePanel"; value: root.inSidePanel; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot2.item; property: "inSidePanel"; value: root.inSidePanel; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot3.item; property: "inSidePanel"; value: root.inSidePanel; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot0.item; property: "paneActive"; value: root.paneActive && pageSlot0.shown; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot1.item; property: "paneActive"; value: root.paneActive && pageSlot1.shown; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot2.item; property: "paneActive"; value: root.paneActive && pageSlot2.shown; restoreMode: Binding.RestoreNone }
+    Binding { target: pageSlot3.item; property: "paneActive"; value: root.paneActive && pageSlot3.shown; restoreMode: Binding.RestoreNone }
 }
