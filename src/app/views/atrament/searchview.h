@@ -42,6 +42,7 @@ struct SearchLook {
     atrament::Color match = atrament::rgb(0x3b5bdb);       // Theme.accentText
     atrament::Color hover = atrament::rgba(0x8c959f1a);    // Theme.bgHover
     atrament::Color selected = atrament::rgba(0x3b5bdb1f); // Theme.bgSelected
+    atrament::Color pressed = atrament::rgba(0x1f23281a);  // Theme.bgPressed: a row held down
     float textSize = 15;  // Theme.textBase
     float smallSize = 12; // captions
     float lineHeight = 22;

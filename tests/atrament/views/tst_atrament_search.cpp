@@ -146,6 +146,7 @@ private Q_SLOTS:
     void hoverAndCaptionIcons();
     void farResultRevealedAndRestyled();
     void recentSearchesWhileIdle();
+    void pressedRowShown();
 };
 
 // Each result a row — its title (a daily note's date in words), its folder (not a daily note's),
@@ -418,6 +419,22 @@ void TestAtramentSearch::recentSearchesWhileIdle()
     h.tw.settle();
     QVERIFY(!h.dump().contains(u"Recent searches"_s));
     QVERIFY(h.dump().contains(u"Remont mieszkania"_s));
+}
+
+// A row held down shows the delegate's pressed background (Theme.bgPressed), gone on release.
+void TestAtramentSearch::pressedRowShown()
+{
+    Harness h;
+    const SearchLook look = SearchLook::fromMap({{u"pressed"_s, QColor(u"#334455"_s)}});
+    QCOMPARE(look.pressed, at::rgb(0x334455));
+    h.view.update(h.app, [&](SearchResultsView &v, at::Context<SearchResultsView> &cx) { v.setLook(look, cx); });
+    h.tw.settle();
+    const at::Point in = h.part(1, SearchResultsView::Part::Row).center();
+    QCOMPARE(h.quads(look.pressed), 0);
+    h.tw.simulateMouseDown(in);
+    QCOMPARE(h.quads(look.pressed), 1);
+    h.tw.simulateMouseUp(in);
+    QCOMPARE(h.quads(look.pressed), 0);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSearch)

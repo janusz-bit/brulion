@@ -1858,7 +1858,8 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    icon; a click asks for its query (`recent`: SearchView.applyRecent, the field keeping the
    keyboard), "Clear" for none (`clearRecent`); with none the view's QML empty state shows
    (tst_atrament_search recentSearchesWhileIdle, the self-test's first steps: a search remembered,
-   drawn, clicked, its results). **Not yet**: a pressed row's background (the delegate's `down`).
+   drawn, clicked, its results). A row held down has the delegate's pressed background
+   (`pressed`: Theme.bgPressed; tst_atrament_search pressedRowShown).
    **The field** (designed 2026-11-29; `views/atrament/searchfield.h`, AtramentView kind
    `searchfield`, the same `viewsAtrament`): BSearchField's place in SearchView's column taken by a
    small Atrament view of one TextInput — the search icon, the placeholder ("Search in all notes…",

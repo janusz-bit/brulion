@@ -29,6 +29,7 @@ AtramentView {
         match: Theme.accentText,
         hover: Theme.bgHover,
         selected: Theme.bgSelected,
+        pressed: Theme.bgPressed,
         textSize: Theme.textBase,
         smallSize: Theme.textXs,
         lineHeight: Theme.lineHeightPx(Theme.textBase, 1.45),

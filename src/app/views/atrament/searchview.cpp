@@ -48,9 +48,9 @@ SearchResultsView::~SearchResultsView() = default;
 namespace {
 
 constexpr ColorField<SearchLook> kColors[] = {
-        {"background", &SearchLook::background}, {"text", &SearchLook::text},   {"muted", &SearchLook::muted},
-        {"faint", &SearchLook::faint},           {"match", &SearchLook::match}, {"hover", &SearchLook::hover},
-        {"selected", &SearchLook::selected}};
+        {"background", &SearchLook::background}, {"text", &SearchLook::text},      {"muted", &SearchLook::muted},
+        {"faint", &SearchLook::faint},           {"match", &SearchLook::match},    {"hover", &SearchLook::hover},
+        {"selected", &SearchLook::selected},     {"pressed", &SearchLook::pressed}};
 constexpr SizeField<SearchLook> kSizes[] = {{"textSize", &SearchLook::textSize},
                                             {"smallSize", &SearchLook::smallSize},
                                             {"lineHeight", &SearchLook::lineHeight},
@@ -237,6 +237,8 @@ at::AnyElement SearchResultsView::renderRow(std::size_t row)
                 if (!current)
                     s.background = at::Background::solid(look);
             })
+            // (Held down: the delegate's `down`.)
+            .active([look = m_look.pressed](at::Style &s) { s.background = at::Background::solid(look); })
             .textSize(m_look.textSize)
             .lineHeight(m_look.lineHeight)
             .textColor(m_look.text)
