@@ -28,6 +28,7 @@
 #pragma once
 
 #include "markdown/renderedtext.h"
+#include "richtext_p.h"
 #include "richtextpills.h"
 
 #include <QColor>
@@ -149,11 +150,7 @@ protected:
     /// The line whose box holds `y` (−1: none).
     int lineAtY(qreal y) const;
     /// One line's part of display range [from, to): RichTextPills' line segments.
-    struct Segment {
-        QTextLine line;
-        qreal x1 = 0;
-        qreal x2 = 0;
-    };
+    using Segment = detail::LineSegment;
     QList<Segment> segments(qsizetype from, qsizetype to) const;
     QFont runFont(const markdown::RenderedRun &run) const;
 

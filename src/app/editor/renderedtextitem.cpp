@@ -552,28 +552,8 @@ void RenderedTextLayout::layout(const RenderedText &source, qreal width)
 
 QList<RenderedTextLayout::Segment> RenderedTextLayout::segments(qsizetype from, qsizetype to) const
 {
-    // RichTextPills' line segments (richtext_p.h: lineSegments), in item coordinates.
-    QList<Segment> out;
-    if (!m_layout)
-        return out;
-    for (int i = 0; i < m_layout->lineCount(); ++i) {
-        const QTextLine line = m_layout->lineAt(i);
-        const qsizetype lineEnd = line.textStart() + line.textLength();
-        const qsizetype start = std::max<qsizetype>(from, line.textStart());
-        const qsizetype end = std::min(to, lineEnd);
-        if (start >= end)
-            continue;
-        qreal x1 = line.cursorToX(int(start));
-        qreal x2 = line.cursorToX(int(end));
-        if (x2 < x1)
-            std::swap(x1, x2);
-        if (to > lineEnd)
-            x2 = std::min(x2, line.naturalTextRect().right());
-        if (x2 - x1 < 0.5)
-            continue;
-        out.append({line, x1, x2});
-    }
-    return out;
+    // RichTextPills' line segments, in item coordinates.
+    return m_layout ? detail::layoutSegments(*m_layout, from, to) : QList<Segment>();
 }
 
 void RenderedTextItem::computeShapes()
