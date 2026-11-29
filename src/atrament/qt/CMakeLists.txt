@@ -11,12 +11,11 @@ find_package(Qt6 REQUIRED COMPONENTS GuiPrivate QuickPrivate)
 find_package(Qt6 QUIET COMPONENTS ShaderTools)
 qt_add_library(brulion_atrament_qt STATIC
     qthost.cpp qthost.h
-    gpuframe.cpp gpuframe.h
     qrhirenderer.cpp qrhirenderer.h
     offscreenrhi.cpp offscreenrhi.h
     qtaccessibility.cpp qtaccessibility.h)
 target_include_directories(brulion_atrament_qt PUBLIC ${PROJECT_SOURCE_DIR}/src/atrament/qt)
-target_link_libraries(brulion_atrament_qt PUBLIC brulion_atrament_ui Qt6::Quick Qt6::Gui
+target_link_libraries(brulion_atrament_qt PUBLIC brulion_atrament_ui brulion_atrament_gpu Qt6::Quick Qt6::Gui
     PRIVATE Qt6::GuiPrivate Qt6::QuickPrivate)
 if(COMMAND qt_add_shaders)
     # Instanced attributes, flat varyings and texelFetch: GLSL ES 3.0 / GLSL 3.30 at least (OpenGL

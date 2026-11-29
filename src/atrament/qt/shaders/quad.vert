@@ -1,5 +1,5 @@
 #version 440
-// Atrament's quads (qt/gpuframe.h GpuQuadInstance): a unit square per instance, stretched over the
+// Atrament's quads (gpu/gpuframe.h GpuQuadInstance): a unit square per instance, stretched over the
 // pixels it draws; the fragment shader gets the device-pixel position and the instance's shape.
 
 layout(location = 0) in vec2 corner;

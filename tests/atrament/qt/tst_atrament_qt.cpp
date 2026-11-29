@@ -8,7 +8,7 @@
 // scale factors, a busy synthetic frame with its timings, and the Qt host's CPU fallback.
 
 #include "base/coverage.h"
-#include "gpuframe.h"
+#include "gpu/gpuframe.h"
 #include "offscreenrhi.h"
 #include "qrhirenderer.h"
 #include "qtfixtures.h"

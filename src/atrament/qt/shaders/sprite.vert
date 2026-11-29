@@ -1,5 +1,5 @@
 #version 440
-// Atrament's monochrome sprites — glyphs and paths (qt/gpuframe.h GpuSpriteInstance).
+// Atrament's monochrome sprites — glyphs and paths (gpu/gpuframe.h GpuSpriteInstance).
 
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;

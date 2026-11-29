@@ -15,7 +15,7 @@
 // and the atlas live (Qt Quick's render thread while the GUI thread waits in its sync, for
 // AtramentItem); prepare() and render() run where the QRhi does — never at the same time.
 
-#include "gpuframe.h"
+#include "gpu/gpuframe.h"
 
 #include <QMatrix4x4>
 #include <QSize>

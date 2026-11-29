@@ -1,5 +1,5 @@
 #version 440
-// Atrament's shadows (qt/gpuframe.h GpuShadowInstance).
+// Atrament's shadows (gpu/gpuframe.h GpuShadowInstance).
 
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;

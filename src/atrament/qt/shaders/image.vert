@@ -1,5 +1,5 @@
 #version 440
-// Atrament's colour sprites and pictures (qt/gpuframe.h GpuImageInstance).
+// Atrament's colour sprites and pictures (gpu/gpuframe.h GpuImageInstance).
 
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;

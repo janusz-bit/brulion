@@ -1,5 +1,5 @@
 #version 440
-// Atrament's wavy underlines (qt/gpuframe.h GpuUnderlineInstance).
+// Atrament's wavy underlines (gpu/gpuframe.h GpuUnderlineInstance).
 
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 rect;

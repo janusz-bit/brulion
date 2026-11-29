@@ -4,10 +4,10 @@
 // painter's order, one batch per run of instances of the same kind and texture — the shape of
 // GPUI's renderers (zed's crates/gpui: one instanced draw per run of same-kind primitives).
 //
-// Built on the GUI thread from a Scene, then handed to a renderer (qrhirenderer.h) that may draw
-// it on another thread: everything it needs is copied or shared, nothing points into the Scene.
-// Qt-free like the rest of Atrament outside qt/ — the instance layouts are what a WebGPU renderer
-// of the same scene would upload too.
+// Built on the GUI thread from a Scene, then handed to a renderer — the Qt host's QRhi one
+// (qt/qrhirenderer.h, which may draw it on another thread) or the standalone WebGPU one
+// (gpu/webgpurenderer.h): everything it needs is copied or shared, nothing points into the
+// Scene. Qt-free: the instance layouts are what every GPU renderer uploads.
 //
 // The CPU renderer (raster/raster.h) is the reference: every value a shader needs is computed here
 // with the CPU renderer's arithmetic (radii clamped, the inner edge of a border, gradient lines,

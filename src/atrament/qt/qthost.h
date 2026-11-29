@@ -49,7 +49,7 @@
 // where Qt Quick runs on QRhi; by the CPU renderer into a texture where it does not (the software
 // backend), where the GPU renderer fails on the device, or with BRULION_ATRAMENT_RENDERER=cpu.
 
-#include "gpuframe.h"
+#include "gpu/gpuframe.h"
 #include "raster/raster.h"
 #include "ui/platform.h"
 

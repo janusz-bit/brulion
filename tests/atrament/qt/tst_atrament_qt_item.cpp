@@ -7,7 +7,7 @@
 // A process of its own: the graphics API of Qt Quick is chosen once per process (Vulkan here;
 // tst_atrament_qt sees the offscreen platform plugin's software backend).
 
-#include "gpuframe.h"
+#include "gpu/gpuframe.h"
 #include "offscreenrhi.h"
 #include "qrhirenderer.h"
 #include "qtfixtures.h"
