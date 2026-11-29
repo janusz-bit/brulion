@@ -7,9 +7,10 @@
 #include "pageicons.h"
 #include "tasklistmodel.h"
 
-#include <QCoreApplication>
 #include <QColor>
+#include <QCoreApplication>
 #include <QHash>
+#include <QUrl>
 
 #include <algorithm>
 
@@ -54,14 +55,27 @@ void dateChips(const TasksView::RowData &d, std::vector<Chip> &out)
     add(d.recurrenceLabel, false, u"recurrence"_s);
 }
 
-// The chips TasksRow shows for the task, in its order: its dates, "Waits for", its subtasks (the
-// chip that folds them), its clocked time.
+// The chips of a task's dependencies (TasksRow's): what it waits for, a dependency missing or going
+// round, how many open tasks wait for it.
+void dependencyChips(const TasksView::RowData &d, std::vector<Chip> &out)
+{
+    if (d.blocked && !d.closed())
+        out.push_back({rowWords("Waits for: %1").arg(d.blockedBy), true, {}});
+    if (!d.dependencyProblem.isEmpty())
+        out.push_back({d.dependencyProblem == u"cycle" ? rowWords("Dependency cycle") : rowWords("Missing dependency"),
+                       false,
+                       {}});
+    if (d.blockingCount > 0 && !d.closed())
+        out.push_back({rowWords("Blocks %n task(s)", d.blockingCount), false, {}});
+}
+
+// The chips TasksRow shows for the task, in its order: its dates, its dependencies, its subtasks
+// (the chip that folds them), its clocked time.
 std::vector<Chip> chipsOf(const TasksView::RowData &d)
 {
     std::vector<Chip> out;
     dateChips(d, out);
-    if (d.blocked && !d.closed())
-        out.push_back({rowWords("Waits for: %1").arg(d.blockedBy), true, {}});
+    dependencyChips(d, out);
     const QString progress = !d.progress.isEmpty() ? d.progress : d.subtaskCount > 0 ? rowWords("%n subtask(s)", d.subtaskCount) : QString();
     if (!progress.isEmpty())
         out.push_back({progress, false, d.subtaskCount > 0 ? u"fold"_s : QString()});
@@ -156,6 +170,8 @@ TasksView::RowData TasksView::rowData(int row) const
     d.reminderSpec = roleText(i, TaskListModel::ReminderSpecRole);
     d.blocked = i.data(TaskListModel::BlockedRole).toBool();
     d.blockedBy = roleText(i, TaskListModel::BlockedByRole);
+    d.blockingCount = i.data(TaskListModel::BlockingCountRole).toInt();
+    d.dependencyProblem = roleText(i, TaskListModel::DependencyProblemRole);
     d.progress = roleText(i, TaskListModel::ProgressRole);
     d.timeLabel = roleText(i, TaskListModel::TimeLabelRole);
     d.clockRunning = i.data(TaskListModel::ClockRunningRole).toBool();
@@ -262,6 +278,10 @@ at::AnyElement TasksView::taskRow(int row, const RowData &d)
                          [self, menu = menuArgs(d)](const at::MouseDownEvent &e, at::Window &, at::App &) {
                              self->menuAt(u"menu"_s, menu, e.position);
                          })
+            // (A finger's long press: the row's menu, TasksRow's onPressAndHold.)
+            .onLongPress([self, menu = menuArgs(d)](at::Point p, at::Window &, at::App &) {
+                self->menuAt(u"menu"_s, menu, p);
+            })
             .child(taskBox(row, d))
             .child(std::move(column))
             .child(tracker(row, Part::Row));
@@ -297,8 +317,13 @@ at::AnyElement TasksView::taskText(int row, const RowData &d)
         const QString url = l.href;
         std::move(text).link(
                 l.range,
-                [self, url, path](const at::ClickEvent &, at::Window &, at::App &) {
-                    self->act(u"link"_s, {{u"url"_s, url}, {u"path"_s, path}});
+                [self, url, path](const at::ClickEvent &click, at::Window &, at::App &) {
+                    // (Ctrl+click on a #tag: its page, TasksRow's tagPageRequested.)
+                    const at::Modifiers &m = click.down.modifiers;
+                    if ((m.control || m.platform) && url.startsWith(u"tag:"))
+                        self->act(u"tagPage"_s, {{u"tag"_s, QUrl::fromPercentEncoding(url.mid(4).toUtf8())}});
+                    else
+                        self->act(u"link"_s, {{u"url"_s, url}, {u"path"_s, path}});
                 },
                 [self, url, path](at::Point p, at::Window &, at::App &) {
                     self->menuAt(u"linkMenu"_s, {{u"url"_s, url}, {u"path"_s, path}}, p);
@@ -309,6 +334,7 @@ at::AnyElement TasksView::taskText(int row, const RowData &d)
             .textSize(m_look.textSize)
             .lineHeight(m_look.lineHeight)
             .textColor(d.closed() ? m_look.faint : m_look.text.text)
+            .when(d.status == u"cancelled", [](at::Div &&e) { return std::move(e).lineThrough(); })
             .child(std::move(text))
             .child(tracker(row, Part::Text));
 }
@@ -372,11 +398,14 @@ at::AnyElement TasksView::chip(int row, const QString &text, bool danger, const 
                  {u"alarm"_s, d.reminderAlarm},
                  {u"rule"_s, d.recurrence},
                  {u"priority"_s, d.priorityName}});
-    return std::move(pill).child(tracker(row, Part::Chip)).onMouseDown(at::MouseButton::Right,
-                                       [self, args](const at::MouseDownEvent &e, at::Window &w, at::App &) {
-                                           self->menuAt(u"tokenMenu"_s, args, e.position);
-                                           w.stopPropagation();
-                                       });
+    return std::move(pill)
+            .child(tracker(row, Part::Chip))
+            .onMouseDown(at::MouseButton::Right,
+                         [self, args](const at::MouseDownEvent &e, at::Window &w, at::App &) {
+                             self->menuAt(u"tokenMenu"_s, args, e.position);
+                             w.stopPropagation();
+                         })
+            .onLongPress([self, args](at::Point p, at::Window &, at::App &) { self->menuAt(u"tokenMenu"_s, args, p); });
 }
 
 // An open task without a date: TasksRow's "Add date" chip (faint), its click the quick date menu

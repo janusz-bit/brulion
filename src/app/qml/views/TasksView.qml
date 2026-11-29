@@ -75,6 +75,8 @@ FocusScope {
             root.openAtramentTokenMenu(path, line, text, kind, value, alarm, rule, priority, x, y)
         else if (action === "statusMenu" || action === "menu")
             root.openAtramentMenu(path, line, text, status, running, x, y)
+        else if (action === "tagPage")
+            AppController.openTag("" + AppController.routeText(actionInfo.map, "tag"))
         else if (action === "dateMenu")
             tokenMenu.openAddDate(path, line, text, atramentList.item as Item, x, y)
     }

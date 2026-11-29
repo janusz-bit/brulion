@@ -128,6 +128,8 @@ public:
         bool overdue = false, reminderAlarm = false;
         bool blocked = false;
         QString blockedBy, progress, timeLabel;
+        int blockingCount = 0;     // the open tasks waiting for it
+        QString dependencyProblem; // "missing", "cycle" or ""
         bool clockRunning = false;
         int depth = 0, subtaskCount = 0;
         bool folded = false;

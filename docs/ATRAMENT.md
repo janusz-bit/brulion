@@ -1825,10 +1825,14 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    model's rows. An open task without a date has TasksRow's "Add date" chip (a button for screen
    readers): its click asks for the quick date menu under it (`dateMenu`: PlanningTokenMenu.openAddDate,
    QuickDateMenu; tst_atrament_tasks addDateChip, the self-test's "Add date" steps through the keys of
-   the menu to the task's due date in its file). **Not yet**: a tag's page with Ctrl+click, the
-   dependency problem and "Blocks n tasks" chips, a done task's text struck through, the header
-   items drawn by Atrament (they stay QML above the list), touch's long press for the menus, the
-   gate's measurements.
+   the menu to the task's due date in its file). Also TasksRow's: "Missing dependency" /
+   "Dependency cycle" and "Blocks n tasks" (while open) among the chips, a cancelled task's text
+   struck through, Ctrl+click on a #tag asking for its page (`tagPage`: AppController.openTag), a
+   finger's long press on a row or a token's chip opening its menu as a right-click does
+   (tst_atrament_tasks dependencyChips, cancelledTextStruckThrough, ctrlClickOnATagOpensItsPage,
+   longPressOpensTheMenus). Measured (docs/PERFORMANCE.md "Atrament's views against M3"): a scroll
+   step through 1 000 tasks 0.9 ms of scene, 2.0 ms with the CPU renderer at 1280 × 800 (median).
+   **Not yet**: the header items drawn by Atrament (they stay QML above the list).
 2. **Search** (2026-11-28; `src/app/views/atrament/searchview.h`, `qml/content/SearchAtramentList.qml`,
    the same `viewsAtrament`; docs/UI.md "The task list drawn by Atrament"). SearchView's results are
    Atrament's in its ListView's place (the ListView stays, without rows, for the empty state): a
@@ -1850,7 +1854,9 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    model's changes followed, a restyle) and the self-test `tst_views_qml_atrament_search`
    (qml/dev/SearchAtramentSelfTest.qml: a query typed, ↓ in the field, a click opening a result).
    **Not yet**: the field as an Atrament `TextInput` and the recent searches drawn by Atrament (they
-   stay QML), a pressed row's background (the delegate's `down`), the gate's measurements.
+   stay QML), a pressed row's background (the delegate's `down`). Measured: a scroll step through
+   1 000 results 0.4 ms of scene, 1.3 ms with the CPU renderer (median; docs/PERFORMANCE.md
+   "Atrament's views against M3").
 3. **Calendar, the agenda** (2026-11-28; `src/app/views/atrament/agendaview.h`,
    `qml/planning/CalendarAgendaAtramentList.qml`, the same `viewsAtrament`; docs/UI.md "The task
    list drawn by Atrament"). CalendarView's agenda mode shows the CalendarModel's days as rows of an
@@ -1894,8 +1900,10 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    and a journal; pills buttons named by their time, title and state. Tested by
    `tests/atrament/views/tst_atrament_month` (the grid's geometry, names, discs, pills and "+N more",
    narrow cells' icons, every click and key, the look's map) and the self-test
-   `tst_views_qml_atrament_month` (a click, →, PageDown / PageUp, a pill opening its entry). **Not
-   yet**: the swipe between months (touch), a pill's tooltip, the gate's measurements.
+   `tst_views_qml_atrament_month` (a click, →, PageDown / PageUp, a pill opening its entry).
+   Measured: → with five entries a day and its frame 1.8 ms of scene, 3.4 ms with the CPU renderer
+   (median; docs/PERFORMANCE.md "Atrament's views against M3"). **Not yet**: the swipe between
+   months (touch), a pill's tooltip.
 5. **Calendar, the week** (2026-11-28; `src/app/views/atrament/weekview.h`,
    `qml/planning/CalendarWeekAtramentGrid.qml`; mouse UIs as the month). Over the 7 columns each
    day's weekday and number on its disc (`calendarkeys.h`'s `dayDisc`, shared with the month) and its

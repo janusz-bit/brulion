@@ -141,6 +141,10 @@ private Q_SLOTS:
     void headersCurrentAndLook();
     void nearestTasks();
     void addDateChip();
+    void dependencyChips();
+    void cancelledTextStruckThrough();
+    void ctrlClickOnATagOpensItsPage();
+    void longPressOpensTheMenus();
 };
 
 // Every row of the model drawn by Atrament: the sections' headers with their counts (Done folded,
@@ -560,6 +564,96 @@ void TestAtramentTasks::addDateChip()
     for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
         buttons += n->role == at::Role::Button && n->name == u"Add date";
     QCOMPARE(buttons, 3);
+}
+
+// A task others wait for: "Blocks n tasks" (while open); a task whose dependency is not there or
+// goes round: "Missing dependency" / "Dependency cycle" (TasksRow's chips).
+void TestAtramentTasks::dependencyChips()
+{
+    Harness h(
+            {{u"Plan.md"_s, u"- [ ] Zamówić płytki 🆔 plytki\n- [ ] Położyć płytki ⛔ plytki\n"
+                            "- [ ] Pomalować ściany ⛔ farba\n- [ ] Raz 🆔 raz ⛔ dwa\n- [ ] Dwa 🆔 dwa ⛔ raz\n"_s}});
+    const QString dump = h.dump();
+    const at::AccessibilityNode *blocks = h.named(u"Blocks 1 task(s)"_s);
+    QVERIFY2(blocks && h.part(h.rowOf(u"Zamówić"_s), TasksView::Part::Row).contains(blocks->bounds.center()),
+             qPrintable(dump));
+    const at::AccessibilityNode *missing = h.named(u"Missing dependency"_s);
+    QVERIFY2(missing && h.part(h.rowOf(u"Pomalować"_s), TasksView::Part::Row).contains(missing->bounds.center()),
+             qPrintable(dump));
+    QVERIFY2(dump.contains(u"Dependency cycle"_s), qPrintable(dump));
+    QCOMPARE(dump.count(u"Missing dependency"_s), 1);
+    QCOMPARE(dump.count(u"Blocks "_s), 3); // (the tasks others wait for: Zamówić, and Raz and Dwa each other)
+    // (A neutral chip, not a warning's red.)
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->bounds.contains(missing->bounds.center()))
+            QVERIFY(!(q->background.color == h.tasks().look().dangerChip));
+}
+
+// A cancelled task's text struck through (TasksRow's font.strikeout), an open one's not.
+void TestAtramentTasks::cancelledTextStruckThrough()
+{
+    Harness h({{u"Plan.md"_s, u"- [-] Odwołana dostawa\n- [ ] Otwarte zadanie\n"_s}});
+    h.model.toggleSection(u"done"_s);
+    h.tw.settle();
+    // (A line across the text: a quad a pixel or two high in the text's bounds.)
+    const auto struck = [&h](int row) {
+        const at::Rect text = h.part(row, TasksView::Part::Text);
+        int lines = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p);
+                q && q->bounds.height() <= 2.5f && q->bounds.width() > 20 && text.contains(q->bounds.center()))
+                ++lines;
+        return lines;
+    };
+    const int cancelled = h.rowOf(u"Odwołana"_s), open = h.rowOf(u"Otwarte"_s);
+    QVERIFY(cancelled >= 0 && open >= 0);
+    QVERIFY2(struck(cancelled) >= 1, "the cancelled task's line");
+    QCOMPARE(struck(open), 0);
+}
+
+// Ctrl+click on a #tag of a task's text: the tag's page (TasksRow's tagPageRequested); a plain
+// click filters by it (the link).
+void TestAtramentTasks::ctrlClickOnATagOpensItsPage()
+{
+    Harness h;
+    const at::AccessibilityNode *tag = h.node(at::Role::Link, u"praca");
+    QVERIFY(tag);
+    at::Modifiers ctrl;
+    ctrl.control = true;
+    h.tw.simulateClick(tag->bounds.center(), at::MouseButton::Left, ctrl);
+    QCOMPARE(h.actions.value(0), u"tagPage tag=praca"_s);
+    h.tw.simulateClick(tag->bounds.center());
+    QVERIFY2(h.actions.value(1).startsWith(u"link "_s), qPrintable(h.actions.join(u" | "_s)));
+}
+
+// A finger's long press: on a row its menu, on a date chip its token's menu (TasksRow's
+// onPressAndHold), as a right-click does.
+void TestAtramentTasks::longPressOpensTheMenus()
+{
+    Harness h;
+    QVariantMap last;
+    h.view.update(h.app, [&](TasksView &v, at::Context<TasksView> &) {
+        v.onAction = [&](const QString &action, const QVariantMap &args) {
+            last = args;
+            last.insert(u"action"_s, action);
+        };
+    });
+    const int task = h.rowOf(u"raport"_s);
+    const at::Rect row = h.part(task, TasksView::Part::Row);
+    const at::Point on{row.right() - 6, row.top() + 6};
+    h.tw.simulateTouchDown(on);
+    h.tw.advance(std::chrono::milliseconds(700));
+    h.tw.simulateTouchUp(on);
+    QCOMPARE(last.value(u"action"_s).toString(), u"menu"_s);
+    QCOMPARE(last.value(u"key"_s).toString(), u"Projekty.md:1"_s);
+    QCOMPARE(last.value(u"x"_s).toReal(), qreal(on.x));
+    last.clear();
+    const at::Point chip = h.part(task, TasksView::Part::Chip).center();
+    h.tw.simulateTouchDown(chip);
+    h.tw.advance(std::chrono::milliseconds(700));
+    h.tw.simulateTouchUp(chip);
+    QCOMPARE(last.value(u"action"_s).toString(), u"tokenMenu"_s);
+    QCOMPARE(last.value(u"kind"_s).toString(), u"due"_s);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentTasks)
