@@ -2,7 +2,8 @@
 // each a kind of kKinds: `view: "tasks"` — TasksView over the TaskListModel in `viewModel` —,
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
-// DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —;
+// DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
+// the model-less `"searchfield"` and `"settings"` (a group of setting rows, its height told);
 // their look from `viewLook` and
 // the item's colours, their rows' requests as `viewAction` (x, y in this item: the Atrament window's
 // coordinates are the item's).
@@ -19,6 +20,7 @@
 #include "searchfield.h"
 #include "searchmodel.h"
 #include "searchview.h"
+#include "settingsview.h"
 #include "tasklistmodel.h"
 #include "tasksview.h"
 #include "weekview.h"
@@ -65,6 +67,8 @@ struct EntityViews final : AtramentView::Views {
                 if (item)
                     Q_EMIT item->viewAction(action, args);
             };
+            if constexpr (requires { v.onContentHeight; })
+                v.onContentHeight = [item](float height) { AtramentView::tellContentHeight(item, height); };
         });
     }
     at::AnyView view() const override { return at::AnyView{entity.id(), &at::renderView<View>}; }
@@ -127,6 +131,7 @@ void configure(views::SearchResultsView &v, QQmlEngine *engine)
 }
 void configure(views::MonthView &, QQmlEngine *) { }
 void configure(views::SearchFieldView &, QQmlEngine *) { }
+void configure(views::SettingsView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
@@ -179,6 +184,7 @@ struct Kind {
 const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::TaskListModel>},
                        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
+                       {u"settings", &makeAlone<views::SettingsView>},
                        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},

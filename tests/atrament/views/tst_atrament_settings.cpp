@@ -1,0 +1,412 @@
+// Settings drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", step 9;
+// views/atrament/settingsview.h): one group of setting rows from the look's map — the rows parsed
+// where they enter, each kind's control and what it asks, a row's text beside or above its control
+// by the room it leaves, the hairlines between rows, Tab between the controls, the height told to
+// the host, what screen readers are told.
+#include "pageicons.h"
+#include "settingsview.h"
+#include "text/fonts.h"
+#include "ui/testplatform.h"
+
+#include <QTest>
+
+#include <memory>
+
+using namespace brulion;
+using namespace brulion::views::atr;
+using namespace Qt::StringLiterals;
+namespace at = brulion::atrament;
+
+namespace {
+
+std::shared_ptr<at::FontCollection> loadFonts()
+{
+    static std::shared_ptr<at::FontCollection> fonts = [] {
+        auto f = std::make_shared<at::FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
+
+QVariantMap option(const QVariant &value, const QString &text)
+{
+    return {{u"value"_s, value}, {u"text"_s, text}};
+}
+
+// A group as SettingsView.qml's "General" and "Appearance" have them (Polish words).
+QVariantList generalRows()
+{
+    return {QVariantMap{{u"key"_s, u"language"_s},
+                        {u"kind"_s, u"choice"_s},
+                        {u"title"_s, u"Język"_s},
+                        {u"description"_s, u"Język menu i komunikatów."_s},
+                        {u"options"_s, QVariantList{option(u"en"_s, u"English"_s), option(u"pl"_s, u"Polski"_s)}},
+                        {u"value"_s, u"pl"_s}},
+            QVariantMap{{u"key"_s, u"motion"_s},
+                        {u"kind"_s, u"switch"_s},
+                        {u"title"_s, u"Ogranicz ruch"_s},
+                        {u"description"_s, u"Wyłącz animacje."_s},
+                        {u"on"_s, false}},
+            QVariantMap{{u"key"_s, u"intro"_s},
+                        {u"kind"_s, u"button"_s},
+                        {u"title"_s, u"Wprowadzenie"_s},
+                        {u"description"_s, u"Język, wygląd i uprawnienia, krok po kroku."_s},
+                        {u"text"_s, u"Uruchom wprowadzenie ponownie"_s},
+                        {u"icon"_s, u"sparkles"_s}}};
+}
+
+QVariantMap generalLook()
+{
+    return {{u"heading"_s, u"Ogólne"_s},
+            {u"rows"_s, generalRows()},
+            {u"divider"_s, QColor(0x00, 0xa0, 0x00)},
+            {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
+            {u"trackOff"_s, QColor(0x80, 0x80, 0x80)}};
+}
+
+struct Harness {
+    std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
+    at::App app{platform, loadFonts()};
+    at::TestWindow &tw;
+    at::Entity<SettingsView> view;
+    QStringList actions;  // "action key=value …"
+    QList<float> heights; // told
+
+    explicit Harness(const QVariantMap &look = generalLook(), at::Size size = {640, 480})
+        : tw(platform->newWindow(size, 1))
+    {
+        view = app.newEntity<SettingsView>(nullptr);
+        view.update(app, [this](SettingsView &v, at::Context<SettingsView> &) {
+            v.onAction = [this](const QString &action, const QVariantMap &args) {
+                QStringList parts{action};
+                for (auto it = args.cbegin(); it != args.cend(); ++it)
+                    parts.append(it.key() + u'=' + it.value().toString());
+                actions.append(parts.join(u' '));
+            };
+            v.onContentHeight = [this](float h) { heights.append(h); };
+        });
+        setLook(look);
+        app.openWindow(tw, view);
+        window().setAccessibilityEnabled(true);
+        tw.settle();
+    }
+    at::Window &window() { return *app.windows().front(); }
+    void setLook(const QVariantMap &map)
+    {
+        view.update(app, [&map](SettingsView &v, at::Context<SettingsView> &cx) {
+            v.setLook(SettingsLook::fromMap(map), cx);
+        });
+        if (!app.windows().empty())
+            tw.settle();
+    }
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos)
+                return n;
+        return nullptr;
+    }
+    QString dump() { return str(window().accessibilityTree().dump()); }
+    at::Rect part(int row, SettingsView::Part part)
+    {
+        const std::optional<at::Rect> r = view.read(app).partBounds(row, part);
+        return r.value_or(at::Rect{});
+    }
+    // The quads of `c` (the hairlines, the card).
+    QList<at::Rect> quads(at::Color c)
+    {
+        QList<at::Rect> out;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == c)
+                out.append(q->bounds);
+        return out;
+    }
+    // The card's surface: a quad of `c` across the window (a button's surface is its colour too).
+    bool cardDrawn(at::Color c)
+    {
+        for (const at::Rect &q : quads(c))
+            if (q.width() > window().viewportSize().width * 0.8f)
+                return true;
+        return false;
+    }
+};
+
+const SettingRow &rowOf(const SettingsLook &look, int i)
+{
+    return look.rows.at(std::size_t(i));
+}
+
+} // namespace
+
+class TestAtramentSettings : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void rowsParsed();
+    void choiceValueAmongNone();
+    void unknownKindIsAHeading();
+    void drawnForScreenReaders();
+    void choiceAsksTheOptionsValue();
+    void switchRowToggles();
+    void buttonAsks();
+    void controlBesideTheTextWhenItFits();
+    void controlBelowTheTextWhenNarrow();
+    void compactKeepsFortyPercentForTheText();
+    void hairlinesBetweenRows();
+    void tabMovesBetweenTheControls();
+    void revealRowFocusesItsControl();
+    void heightTold();
+};
+
+// The rows as they come in: each kind's control and its values.
+void TestAtramentSettings::rowsParsed()
+{
+    const SettingsLook look = SettingsLook::fromMap(generalLook());
+    QCOMPARE(look.heading, u"Ogólne"_s);
+    QCOMPARE(int(look.rows.size()), 3);
+    QCOMPARE(rowOf(look, 0).key, u"language"_s);
+    QCOMPARE(rowOf(look, 0).title, u"Język"_s);
+    QCOMPARE(rowOf(look, 0).description, u"Język menu i komunikatów."_s);
+    const auto *choice = std::get_if<SettingChoice>(&rowOf(look, 0).control);
+    QVERIFY(choice);
+    QCOMPARE(int(choice->options.size()), 2);
+    QCOMPARE(str(choice->options[1]), u"Polski"_s);
+    QCOMPARE(choice->values, (QVariantList{u"en"_s, u"pl"_s}));
+    QCOMPARE(choice->selected, 1);
+    const auto *sw = std::get_if<SettingSwitch>(&rowOf(look, 1).control);
+    QVERIFY(sw && !sw->on);
+    const auto *button = std::get_if<SettingButton>(&rowOf(look, 2).control);
+    QVERIFY(button);
+    QCOMPARE(button->text, u"Uruchom wprowadzenie ponownie"_s);
+    QCOMPARE(button->icon, u"sparkles"_s);
+    QVERIFY(!button->ghost);
+}
+
+// A value no option has: none selected (BSegmented's currentValue matching nothing). Numbers match
+// numbers (the interface size's 1.0 and 1).
+void TestAtramentSettings::choiceValueAmongNone()
+{
+    QVariantMap row{{u"kind"_s, u"choice"_s},
+                    {u"options"_s, QVariantList{option(0.9, u"Mały"_s), option(1.0, u"Zwykły"_s)}},
+                    {u"value"_s, 1.3}};
+    QCOMPARE(std::get<SettingChoice>(SettingRow::fromMap(row).control).selected, -1);
+    row[u"value"_s] = 1;
+    QCOMPARE(std::get<SettingChoice>(SettingRow::fromMap(row).control).selected, 1);
+}
+
+// A kind not among the known ones (or none): a heading row, titling the rows after it.
+void TestAtramentSettings::unknownKindIsAHeading()
+{
+    for (const QString &kind : {u""_s, u"slajder"_s}) {
+        const SettingRow row = SettingRow::fromMap({{u"kind"_s, kind}, {u"title"_s, u"Zaawansowane"_s}});
+        QVERIFY(std::holds_alternative<SettingHeading>(row.control));
+        QCOMPARE(row.title, u"Zaawansowane"_s);
+    }
+}
+
+// The group's heading, each row's control named by its title (the switch with its description).
+void TestAtramentSettings::drawnForScreenReaders()
+{
+    Harness h;
+    QVERIFY2(h.node(at::Role::Heading, u"Ogólne"), qPrintable(h.dump()));
+    const at::AccessibilityNode *list = h.node(at::Role::TabList, u"Język");
+    QVERIFY2(list, qPrintable(h.dump()));
+    const at::AccessibilityNode *polish = h.node(at::Role::Tab, u"Polski");
+    QVERIFY(polish && polish->states.selected);
+    QVERIFY(!h.node(at::Role::Tab, u"English")->states.selected);
+    const at::AccessibilityNode *sw = h.node(at::Role::Switch, u"Ogranicz ruch");
+    QVERIFY(sw);
+    QCOMPARE(str(sw->description), u"Wyłącz animacje."_s);
+    const at::AccessibilityNode *button = h.node(at::Role::Button, u"Uruchom wprowadzenie");
+    QVERIFY2(button, qPrintable(h.dump()));
+    QCOMPARE(str(button->description), u"Język, wygląd i uprawnienia, krok po kroku."_s);
+}
+
+// A click on another option asks for its value; the keys too once it has the focus; the option
+// shown asks nothing.
+void TestAtramentSettings::choiceAsksTheOptionsValue()
+{
+    Harness h;
+    h.tw.simulateClick(h.node(at::Role::Tab, u"Polski")->bounds.center());
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateClick(h.node(at::Role::Tab, u"English")->bounds.center());
+    QCOMPARE(h.actions, (QStringList{u"choose key=language value=en"_s}));
+    // (The host gives the new value; the view draws it.)
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    QVariantMap language = rows[0].toMap();
+    language[u"value"_s] = u"en"_s;
+    rows[0] = language;
+    look[u"rows"_s] = rows;
+    h.setLook(look);
+    QVERIFY(h.node(at::Role::Tab, u"English")->states.selected);
+    h.tw.simulateKeystrokes(u"right");
+    QCOMPARE(h.actions.last(), u"choose key=language value=pl"_s);
+}
+
+void TestAtramentSettings::switchRowToggles()
+{
+    Harness h;
+    const at::Rect text = h.part(1, SettingsView::Part::Text);
+    QVERIFY(text.height() > 0);
+    h.tw.simulateClick({text.left() + 4, text.bottom() - 4}); // (the description: the row is the switch)
+    QCOMPARE(h.actions, (QStringList{u"toggle key=motion on=true"_s}));
+    h.tw.simulateKeystrokes(u"space");
+    QCOMPARE(h.actions.size(), 2);
+}
+
+void TestAtramentSettings::buttonAsks()
+{
+    Harness h;
+    h.tw.simulateClick(h.node(at::Role::Button, u"Uruchom wprowadzenie")->bounds.center());
+    QCOMPARE(h.actions, (QStringList{u"click key=intro"_s}));
+    h.tw.simulateKeystrokes(u"enter");
+    QCOMPARE(h.actions, (QStringList{u"click key=intro"_s, u"click key=intro"_s}));
+}
+
+// With the room for it the control is at the row's end, centred on the text.
+void TestAtramentSettings::controlBesideTheTextWhenItFits()
+{
+    Harness h;
+    const at::Rect text = h.part(0, SettingsView::Part::Text);
+    const at::Rect control = h.part(0, SettingsView::Part::Control);
+    const at::Rect row = h.part(0, SettingsView::Part::Row);
+    QVERIFY(control.left() >= text.right());
+    QVERIFY(std::abs(control.right() - row.right()) < 1);
+    QVERIFY(std::abs(control.center().y - text.center().y) < 1);
+}
+
+// A control that would leave the text under 180 px goes below it and takes the row's width.
+void TestAtramentSettings::controlBelowTheTextWhenNarrow()
+{
+    Harness h(generalLook(), {300, 600});
+    const at::Rect text = h.part(0, SettingsView::Part::Text);
+    const at::Rect control = h.part(0, SettingsView::Part::Control);
+    const at::Rect row = h.part(0, SettingsView::Part::Row);
+    QVERIFY2(control.top() >= text.bottom(), qPrintable(u"%1 %2"_s.arg(control.top()).arg(text.bottom())));
+    QVERIFY(std::abs(control.left() - row.left()) < 1);
+    QVERIFY(std::abs(control.width() - row.width()) < 1);
+    // (The segments share it.)
+    const at::Rect english = h.node(at::Role::Tab, u"English")->bounds;
+    QVERIFY(english.width() > control.width() / 2 - 8);
+    // The switch keeps its track beside its text: at the row's end, on its middle.
+    const at::Rect switchRow = h.part(1, SettingsView::Part::Row);
+    bool track = false;
+    for (const at::Rect &q : h.quads(at::rgb(0x808080)))
+        track = track
+                || (std::abs(q.right() - switchRow.right()) < 1 && std::abs(q.center().y - switchRow.center().y) < 1);
+    QVERIFY(track);
+}
+
+// Compact (Theme.compact): the text keeps 40 % of the row beside the control (not 180 px), on a
+// flat card (no surface).
+void TestAtramentSettings::compactKeepsFortyPercentForTheText()
+{
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    QVariantMap language = rows[0].toMap();
+    language[u"options"_s] = QVariantList{option(u"graphite"_s, u"Grafit"_s), option(u"ink"_s, u"Atrament"_s),
+                                          option(u"slate"_s, u"Niebieskoszary"_s), option(u"black"_s, u"Czarny"_s)};
+    rows[0] = language;
+    look[u"rows"_s] = rows;
+    // (A width where the two rules differ: the card's 20-px padding and border aside, 180 px of
+    // text, the 16-px gap and the choice fit beside each other; 40 % of the flat row do not.)
+    const float choice = Harness(look, {1000, 600}).part(0, SettingsView::Part::Control).width();
+    const float fits = choice + 196 + 42, tooNarrow = (choice + 16) / 0.6f;
+    QVERIFY2(fits + 8 < tooNarrow, qPrintable(u"%1 %2"_s.arg(fits).arg(tooNarrow)));
+    const at::Size size{std::round((fits + tooNarrow) / 2), 600};
+    {
+        Harness wide(look, size);
+        QVERIFY(wide.part(0, SettingsView::Part::Control).top() < wide.part(0, SettingsView::Part::Text).bottom());
+        QVERIFY(wide.cardDrawn(at::rgb(0xf0f0ff)));
+    }
+    look[u"compact"_s] = true;
+    Harness compact(look, size);
+    QVERIFY(compact.part(0, SettingsView::Part::Control).top() >= compact.part(0, SettingsView::Part::Text).bottom());
+    QVERIFY(!compact.cardDrawn(at::rgb(0xf0f0ff)));
+}
+
+// A hairline between two rows, halfway; none below a heading row, none after the last.
+void TestAtramentSettings::hairlinesBetweenRows()
+{
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    rows.insert(1, QVariantMap{{u"title"_s, u"Ruch"_s}});
+    look[u"rows"_s] = rows;
+    Harness h(look);
+    const QList<at::Rect> lines = h.quads(at::Color(0, 0xa0 / 255.0f, 0, 1));
+    QCOMPARE(lines.size(), 2); // (language | heading, the switch | the button)
+    for (const at::Rect &l : lines)
+        QVERIFY(l.height() <= 1.01f);
+    const float between = (h.part(0, SettingsView::Part::Row).bottom() + h.part(1, SettingsView::Part::Row).top()) / 2;
+    QVERIFY(std::abs(lines[0].center().y - between) < 1);
+}
+
+// Tab: the next control (from none: the first), Shift+Tab the one before; past the last the key
+// is not the view's.
+void TestAtramentSettings::tabMovesBetweenTheControls()
+{
+    Harness h;
+    QVERIFY(h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(h.view.read(h.app).currentRow(), 0);
+    h.tw.simulateKeystrokes(u"left");
+    QCOMPARE(h.actions, (QStringList{u"choose key=language value=en"_s}));
+    h.tw.simulateKeystrokes(u"tab");
+    QCOMPARE(h.view.read(h.app).currentRow(), 1);
+    h.tw.simulateKeystrokes(u"tab space");
+    QCOMPARE(h.actions.last(), u"click key=intro"_s);
+    QVERIFY(!h.tw.simulateKeystrokes(u"tab"));
+    QCOMPARE(h.view.read(h.app).currentRow(), 2);
+    h.tw.simulateKeystrokes(u"shift-tab space");
+    QCOMPARE(h.actions.last(), u"toggle key=motion on=true"_s);
+}
+
+// The host's viewRevealRow: that row's control has the keys (a row out of range: nothing).
+void TestAtramentSettings::revealRowFocusesItsControl()
+{
+    Harness h;
+    auto reveal = [&h](int row) {
+        h.view.update(h.app, [row](SettingsView &v, at::Context<SettingsView> &cx) { v.revealRow(row, cx); });
+        h.tw.settle();
+    };
+    reveal(7);
+    reveal(-1);
+    QCOMPARE(h.view.read(h.app).currentRow(), -1);
+    reveal(1);
+    QCOMPARE(h.view.read(h.app).currentRow(), 1);
+    h.tw.simulateKeystrokes(u"space");
+    QCOMPARE(h.actions, (QStringList{u"toggle key=motion on=true"_s}));
+}
+
+// The group's height is told (the host's item is as tall); more rows: taller, told again; the
+// same frame again tells nothing.
+void TestAtramentSettings::heightTold()
+{
+    Harness h;
+    QVERIFY(!h.heights.isEmpty());
+    const float first = h.heights.last();
+    QVERIFY(first > h.part(2, SettingsView::Part::Row).bottom() - 1);
+    QVERIFY(first < 480);
+    const int told = int(h.heights.size());
+    h.view.update(h.app, [](SettingsView &, at::Context<SettingsView> &cx) { cx.notify(); });
+    h.tw.settle();
+    QCOMPARE(int(h.heights.size()), told);
+    QVariantMap look = generalLook();
+    QVariantList rows = generalRows();
+    rows.append(rows[1]);
+    look[u"rows"_s] = rows;
+    h.setLook(look);
+    QVERIFY(h.heights.last() > first + 20);
+}
+
+QTEST_GUILESS_MAIN(TestAtramentSettings)
+#include "tst_atrament_settings.moc"

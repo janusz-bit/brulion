@@ -45,6 +45,7 @@ ControlLook testLook()
     look.raised = rgb(0xffff00);
     look.rail = rgb(0xc0c0c0);
     look.fill = rgb(0xff0000);
+    look.muted = rgb(0x00a000);
     return look;
 }
 
@@ -52,6 +53,7 @@ const std::u16string kOptions[] = {u"Jasny", u"Ciemny", u"Systemowy"};
 
 struct View {
     bool on = false;
+    bool motion = false;
     int choice = 0;
     float value = 40;
     int toggles = 0, picks = 0, changes = 0;
@@ -93,7 +95,13 @@ struct View {
                                   c.notify();
                               }),
                               look)
-                               .trackFocus(sliderFocus));
+                               .trackFocus(sliderFocus))
+                .child(switchControl(u"motion", motion, u"Ogranicz ruch", u"Wyłącz animacje.",
+                                     cx.listener([](View &v, bool to, Window &, Context<View> &c) {
+                                         v.motion = to;
+                                         c.notify();
+                                     }),
+                                     look));
     }
 };
 
@@ -143,6 +151,7 @@ class TestAtramentControls : public QObject {
 private Q_SLOTS:
     void switchToggles();
     void switchShowsItsStateBeyondColour();
+    void switchWithADescription();
     void segmentedPicks();
     void sliderPressDragAndKeys();
     void sliderForScreenReaders();
@@ -192,24 +201,25 @@ void TestAtramentControls::switchToggles()
 void TestAtramentControls::switchShowsItsStateBeyondColour()
 {
     // The knob at the track's end of the state, a mark in it (check / cross: paths in the track's
-    // colour inside the knob).
+    // colour inside the knob) — of the first switch (the one with a description has its own).
     Harness h;
     const ControlLook look = testLook();
-    auto knobMarks = [&h](Color colour) {
-        int marks = 0;
+    const Rect off = h.node(Role::Switch, u"Synchronizacja")->bounds;
+    auto marks = [&h, off](Color colour) {
+        std::vector<Rect> out;
         for (const Primitive &p : h.tw.lastScene()->primitives())
-            if (const auto *path = std::get_if<PathPrimitive>(&p); path && path->color == colour)
-                ++marks;
-        return marks;
+            if (const auto *path = std::get_if<PathPrimitive>(&p);
+                path && path->color == colour && off.contains(path->bounds.center()))
+                out.push_back(path->bounds);
+        return out;
     };
-    const Rect off = h.node(Role::Switch)->bounds;
+    auto knobMarks = [&marks](Color colour) { return int(marks(colour).size()); };
     QVERIFY(knobMarks(look.trackOff) > 0);
     // The marks inside the knob: a cross (as wide as tall) off, a check (wider than tall) on.
-    auto markBounds = [&h](Color colour) {
+    auto markBounds = [&marks](Color colour) {
         std::optional<Rect> out;
-        for (const Primitive &p : h.tw.lastScene()->primitives())
-            if (const auto *path = std::get_if<PathPrimitive>(&p); path && path->color == colour)
-                out = out ? out->united(path->bounds) : path->bounds;
+        for (const Rect &b : marks(colour))
+            out = out ? out->united(b) : b;
         return out.value_or(Rect{});
     };
     const Rect knobOff =
@@ -229,6 +239,32 @@ void TestAtramentControls::switchShowsItsStateBeyondColour()
     QVERIFY(check.width() > check.height() + 1);
     QVERIFY(h.near(look.knob, {off.right() - 4.5f, off.center().y}));
     QVERIFY(!h.near(look.knob, {off.right() - 34 + 4.5f, off.center().y}));
+}
+
+// A switch with a description (a settings row's): the description muted below the label, told to
+// screen readers; the track centred on both lines; a click on the description toggles it too.
+void TestAtramentControls::switchWithADescription()
+{
+    Harness h;
+    const ControlLook look = testLook();
+    const AccessibilityNode *plain = h.node(Role::Switch, u"Synchronizacja");
+    const AccessibilityNode *sw = h.node(Role::Switch, u"Ogranicz ruch");
+    QVERIFY2(sw, qPrintable(h.dump()));
+    QCOMPARE(str(sw->name), u"Ogranicz ruch"_s);
+    QCOMPARE(str(sw->description), u"Wyłącz animacje."_s);
+    QVERIFY(plain->description.empty());
+    const Rect row = sw->bounds;
+    QVERIFY2(row.height() > plain->bounds.height() + 4,
+             qPrintable(u"%1 %2"_s.arg(row.height()).arg(plain->bounds.height())));
+    // The description in the muted colour, in the row's lower half; the label's half has none.
+    const Rect text = Rect::fromLTRB(row.left(), row.top(), row.right() - 50, row.bottom());
+    QVERIFY(h.anyIn(look.muted, Rect::fromLTRB(text.left(), text.center().y, text.right(), text.bottom())));
+    QVERIFY(!h.anyIn(look.muted, Rect::fromLTRB(text.left(), text.top(), text.right(), text.top() + 8)));
+    // The track on the row's middle.
+    QVERIFY(h.anyIn(look.trackOff,
+                    Rect::fromLTRB(row.right() - 34, row.center().y - 2, row.right(), row.center().y + 2)));
+    h.tw.simulateClick({text.left() + 10, text.bottom() - 6});
+    QVERIFY(h.state().motion);
 }
 
 void TestAtramentControls::segmentedPicks()

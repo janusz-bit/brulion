@@ -2048,6 +2048,57 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    Increment / Decrement / SetValue on a step; the values under the pointer and the keys' choices
    as data). **Not yet**: disabled controls, the settings rows.
 
+9. **Settings, the rows and the first section** (design, 2026-11-29;
+   `src/app/views/atrament/settingsview.h`): SettingsView.qml's groups are SettingsGroup cards of
+   ShellSettingRow rows (a title, a description, the controls at the end) and SettingSwitch rows
+   (BSwitch with a description: the whole row is the switch). Their Atrament form is one view kind,
+   `view: "settings"` (model-less: the look's map is all it is given), drawing one group:
+   * **The data**: the look's `heading`, `note` and `rows`, parsed once where they enter
+     (`SettingRow::fromMap`) into `SettingRow {key, title, description, control}` whose control is
+     a `std::variant` — `SettingHeading` (no control: it titles the rows after it, no hairline
+     below it, as ShellSettingDividers), `SettingSwitch {on}`, `SettingChoice {options, values,
+     selected}` (BSegmented's model: `[{value, text}]`, `selected` the index of the row's `value`,
+     −1 when none matches) and `SettingButton {text, icon, ghost}` — by the map's `kind` ("switch",
+     "choice", "button"; any other kind a heading). A choice's value is the option's, so the host
+     sets what it gave without a second list.
+   * **The card**: the heading (Theme's heading text), the note (muted), a card (bgElevated,
+     border, radius, 20 px padding; `compact`, Theme.compact: flat — no surface, border or padding)
+     of the rows with a hairline between them and 16 px (compact 12) on each side of it.
+   * **A row**: the text (the title as a label, the description muted and smaller, both wrapped)
+     and the control at the end, centred on the text. The text's flex basis is the least it keeps
+     beside the control — 180 px, or 40 % of the row when `compact` (ShellSettingRow's two rules) —,
+     so a control that would leave it less wraps below it (the row's `flexWrap`), and a wrapped
+     control grows to the row's width (the text's grow far larger: beside it the control keeps its
+     size): a choice's segments share the row, as BSegmented's `fill` in a stacked row.
+   * **A switch row** is `switchControl` with the description (the framework's switch gains one:
+     drawn muted below its label, the node's description): a click anywhere on the row, Space and
+     Enter toggle it. **A button row**: BButton's small button (an icon and text; framed, or a
+     ghost's without a frame), a click, Space or Enter.
+   * **Asked** as actions: `toggle` {key, on}, `choose` {key, value}, `click` {key}; the host sets
+     the setting and gives the new rows (one writer: the host's state).
+   * **Keys**: each control its focus (`trackFocus`; a press focuses it), Tab / Shift+Tab move to
+     the next / previous control of the section (a ring on the focused one); past the ends the key
+     is not the view's.
+   * **Its height** is the rows': the view tells it (`onContentHeight`, AtramentView's
+     `contentHeight`, as the page's) so the QML page places the section among its other groups.
+   * **Hosted**: SettingsView's "General" section (Language, the intro again) drawn by Atrament
+     behind `viewsAtrament`, the QML group otherwise; the self-test
+     `tst_views_qml_atrament_settings` picks English and Polski by clicks and keys, and finds the
+     intro's button by its name.
+   Tests: `tests/atrament/views/tst_atrament_settings` (the rows parsed — every kind, a value
+   among none of the options, an unknown kind —, a row's text beside and below its control by
+   width, the stacked choice's width, the hairlines, each action, Tab's order, the height told,
+   the accessibility tree), the switch's description in `tst_atrament_controls`.
+   **Built** (2026-11-29) as designed: the framework's switch has its description, the segmented
+   choice's segments keep their words whole (as wide as the word, sharing what the band has beyond
+   them; the selected one semibold, the others medium, as BSegmented); a view's height goes to
+   AtramentView's `contentHeight` through `onContentHeight` for any view kind that has it (the
+   page's hook, now shared); the General group drawn by Atrament matches the QML one to a pixel's
+   height (322 px against 323 at 1000 × 700). Tested by `tst_atrament_settings` (15 functions) and
+   `tst_views_qml_atrament_settings`. **Not yet**: the other sections (Appearance's swatches,
+   sliders and font pickers; text fields as `TextInput`s), disabled controls, Tab out of the group
+   into the QML rows around it, the touch UI's sheet of sections.
+
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

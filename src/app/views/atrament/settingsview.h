@@ -1,0 +1,132 @@
+// SettingsView — a group of SettingsView.qml's setting rows drawn by Atrament (docs/ATRAMENT.md
+// "The views in Atrament (M3)", step 9): the heading, a note and a card of rows, each a title, a
+// description and its control at the end — a switch (the whole row), a choice of segments, a
+// button — or a heading row titling the rows after it. AtramentView's model-less kind "settings":
+// the look's map is all it is given, the rows parsed once as they come in (SettingRow::fromMap).
+//
+// The view does nothing itself: a control asks through `onAction` — `toggle` {key, on},
+// `choose` {key, value} (the option's value), `click` {key} — and the host gives the new rows.
+// Tab / Shift+Tab move between the controls. Its height (the rows') is told through
+// `onContentHeight`, so the host's item is as tall.
+#pragma once
+
+#include "partrecorder.h"
+#include "ui/atrament.h"
+#include "ui/controls.h"
+
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace brulion::views::atr {
+
+// A row's control (none: a heading row).
+struct SettingHeading { };
+struct SettingSwitch {
+    bool on = false;
+};
+struct SettingChoice {
+    std::vector<std::u16string> options; // the segments' words
+    QVariantList values;                 // what each one sets
+    int selected = -1;                   // the row's value among them (−1: none)
+};
+struct SettingButton {
+    QString text;
+    QString icon;       // a page icon's name ("": none)
+    bool ghost = false; // a text button without a frame
+};
+using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton>;
+
+struct SettingRow {
+    QString key;
+    QString title;
+    QString description;
+    SettingControl control;
+    // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
+    // {on}, "choice" {options: [{value, text}], value}, "button" {text, icon, ghost}; any other
+    // kind a heading.
+    static SettingRow fromMap(const QVariantMap &row);
+};
+
+struct SettingsLook {
+    atrament::Color text = atrament::rgb(0x1f2328);         // Theme.fg
+    atrament::Color muted = atrament::rgb(0x6e7781);        // Theme.fgMuted
+    atrament::Color card = atrament::rgb(0xffffff);         // Theme.bgElevated
+    atrament::Color border = atrament::rgb(0xd0d7de);       // the card's: Theme.border
+    atrament::Color divider = atrament::rgb(0xeaeef2);      // between rows: Theme.borderSubtle
+    atrament::Color focusRing = atrament::rgb(0x3b5bdb);    // Theme.focusRing
+    atrament::Color hover = atrament::rgba(0x8c959f1f);     // a button's: Theme.bgHover
+    atrament::Color pressed = atrament::rgba(0x8c959f33);   // Theme.bgPressed
+    atrament::Color buttonBorder = atrament::rgb(0x8c959f); // Theme.borderStrong
+    float textSize = 14;                                    // Theme.textBase
+    float smallSize = 12;                                   // Theme.textSm
+    float headingSize = 20;                                 // Theme.textXl
+    float radius = 8;                                       // Theme.radius
+    float cardRadius = 12;                                  // the card's: Theme.radiusLg (BCard)
+    float leading = 1.5;                                    // the rows' line height: Theme.lineHeight
+    float buttonHeight = 28;                                // Theme.controlHeightSm
+    float iconSize = 14;                                    // Theme.iconSizeSm
+    bool compact = false;                                   // Theme.compact: a flat card
+    std::u16string uiFamily;
+    atrament::ControlLook controls; // the switches' and choices' colours (their own keys)
+    QString heading;
+    QString note;
+    std::vector<SettingRow> rows;
+    // From AtramentView.viewLook: the colours and sizes above by name, ControlLook's (trackOff,
+    // trackOn, knob, band, bandBorder, raised, raisedBorder), compact, touch, uiFamily, heading,
+    // note, rows.
+    static SettingsLook fromMap(const QVariantMap &look);
+};
+
+class SettingsView {
+public:
+    using Look = SettingsLook;
+    enum class Part { Row, Text, Control };
+    static Part partNamed(const QString &name);
+
+    // (`model`: none — AtramentView's model-less kind.)
+    SettingsView(atrament::Context<SettingsView> &cx, QObject *model);
+    SettingsView(const SettingsView &) = delete;
+    SettingsView &operator=(const SettingsView &) = delete;
+
+    atrament::AnyElement render(atrament::Window &window, atrament::Context<SettingsView> &cx);
+    void setLook(SettingsLook look, atrament::Context<SettingsView> &cx);
+    const SettingsLook &look() const { return m_look; }
+
+    std::function<void(const QString &action, const QVariantMap &args)> onAction;
+    std::function<void(float height)> onContentHeight;
+
+    // AtramentView's views: where a row's parts were drawn; the row whose control has the focus
+    // (−1: none) and that control focused.
+    std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
+    int currentRow() const { return m_focusedRow; }
+    void revealRow(int row, atrament::Context<SettingsView> &cx);
+
+private:
+    void noteFocus(atrament::Window &window);
+    atrament::Div card(atrament::Context<SettingsView> &cx);
+    atrament::AnyElement rowElement(int row, atrament::Context<SettingsView> &cx);
+    atrament::AnyElement control(int row, atrament::Context<SettingsView> &cx);
+    atrament::Div button(int row, const SettingButton &b);
+    bool tabKey(const atrament::Keystroke &k, atrament::Window &window, atrament::Context<SettingsView> &cx);
+    void focusRow(int row, atrament::Window &window, atrament::Context<SettingsView> &cx);
+    void tellHeight(float height);
+    void act(const QString &action, const QVariantMap &args) const;
+
+    atrament::EntityId m_id;
+    SettingsLook m_look;
+    std::vector<atrament::FocusHandle> m_focus; // each row's control's (a heading's unused)
+    atrament::FocusHandle m_root;               // the group's own while no control has it (Tab)
+    int m_focusedRow = -1;
+    float m_toldHeight = -1;
+    PartRecorder<Part> m_parts;
+};
+
+} // namespace brulion::views::atr

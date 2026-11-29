@@ -7254,6 +7254,14 @@ lanes, now's line; a right-click on an entry opens its date's menu. The day pane
 (`qml/planning/CalendarDayAtramentPanel.qml` over `src/app/views/atrament/daypanelview.h`) is drawn
 by Atrament too: its actions, today's overdue tasks and the day's plan as the agenda's rows.
 
+In Settings it draws the General group (`qml/shell/SettingsAtramentGroup.qml` over
+`src/app/views/atrament/settingsview.h`, the other sections staying QML): its heading and card, a
+row's title and description with the control at its end — Language's segmented choice, the intro's
+button — or below the text when it would leave the text under 180 px (40 % of the row on compact
+windows), a stacked choice as wide as the row; hairlines between the rows; Tab and Shift+Tab move
+between the controls, ← / → pick, Space and Enter press. The group is as tall as its rows (the
+view tells its height), so the page scrolls it with the rest.
+
 ### Pictures hold their pixels only near the view
 
 A page created whole has every picture's frame from the start. The frame is cheap; the picture

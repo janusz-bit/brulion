@@ -6,11 +6,13 @@
 
 #include <QColor>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <cstddef>
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace brulion::views::atr {
 
@@ -59,6 +61,17 @@ inline ChipColors chipOf(const ChipMap &chips, const QString &variant)
     if (it == chips.end())
         it = chips.find(QStringLiteral("neutral"));
     return it != chips.end() ? it->second : ChipColors{};
+}
+
+// Each map of `list` parsed by `parse` (a look's rows, a model's entries: their own fromMap).
+template<class T>
+std::vector<T> mapsAs(const QVariantList &list, T (*parse)(const QVariantMap &))
+{
+    std::vector<T> out;
+    out.reserve(std::size_t(list.size()));
+    for (const QVariant &v : list)
+        out.push_back(parse(v.toMap()));
+    return out;
 }
 
 // `Look` from the map: its tables' fields, its uiFamily; the rest its defaults.

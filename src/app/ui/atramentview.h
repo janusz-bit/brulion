@@ -231,7 +231,7 @@ class AtramentView : public brulion::atrament::AtramentItem {
     // The edited block's field (−1, "" while none): its row, text (a composition included), caret,
     // and the caret's rectangle in this item.
     // "page": the blocks' height (measured rows exact, the others estimated): a journal day is as
-    // tall as its blocks (BlockEditor.autoHeight).
+    // tall as its blocks (BlockEditor.autoHeight). "settings": the group's height (the item as tall).
     Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY contentHeightChanged FINAL)
     Q_PROPERTY(int editRow READ editRow NOTIFY editStateChanged FINAL)
     Q_PROPERTY(QString editText READ editText NOTIFY editStateChanged FINAL)
@@ -661,6 +661,9 @@ private:
 public:
     // The views other than the editor's (atramentviews.cpp; shared: Views is defined there).
     struct Views;
+    // A view's height told from its frame (the page's, a settings group's): `contentHeight` once
+    // the frame is done, nothing once the item is gone.
+    static void tellContentHeight(QPointer<AtramentView> guard, qreal height);
 
 private:
     std::shared_ptr<Views> m_views;
@@ -715,7 +718,6 @@ private:
     void applyFind();
     qreal m_contentHeight = 0;
     void setContentHeight(qreal height);
-    static void tellContentHeight(QPointer<AtramentView> guard, qreal height);
     QString m_findQuery;
     bool m_findMatchCase = false;
     bool m_findMatchDiacritics = false;

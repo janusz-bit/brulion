@@ -1,0 +1,373 @@
+#include "settingsview.h"
+
+#include "lookmap.h"
+#include "pageicons.h"
+#include "renderedspans.h"
+
+#include <iterator>
+
+namespace brulion::views::atr {
+
+namespace at = brulion::atrament;
+using namespace Qt::StringLiterals;
+using editor::atr::u16View;
+
+namespace {
+
+constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
+                                                {"muted", &SettingsLook::muted},
+                                                {"card", &SettingsLook::card},
+                                                {"border", &SettingsLook::border},
+                                                {"divider", &SettingsLook::divider},
+                                                {"focusRing", &SettingsLook::focusRing},
+                                                {"hover", &SettingsLook::hover},
+                                                {"pressed", &SettingsLook::pressed},
+                                                {"buttonBorder", &SettingsLook::buttonBorder}};
+constexpr SizeField<SettingsLook> kSizes[] = {
+        {"textSize", &SettingsLook::textSize},         {"smallSize", &SettingsLook::smallSize},
+        {"headingSize", &SettingsLook::headingSize},   {"radius", &SettingsLook::radius},
+        {"cardRadius", &SettingsLook::cardRadius},     {"leading", &SettingsLook::leading},
+        {"buttonHeight", &SettingsLook::buttonHeight}, {"iconSize", &SettingsLook::iconSize}};
+// The controls' own colours (their ControlLook; its text and sizes are the rows').
+constexpr std::pair<const char *, at::Color at::ControlLook::*> kControlColors[] = {
+        {"trackOff", &at::ControlLook::trackOff},
+        {"trackOn", &at::ControlLook::trackOn},
+        {"knob", &at::ControlLook::knob},
+        {"band", &at::ControlLook::band},
+        {"bandBorder", &at::ControlLook::bandBorder},
+        {"raised", &at::ControlLook::raised},
+        {"raisedBorder", &at::ControlLook::raisedBorder}};
+
+// The card: its padding, the room between two rows (a hairline halfway), a row's gaps.
+constexpr float kCardPadding = 20;   // Theme.space5
+constexpr float kRowGap = 32;        // Theme.space8: 16 px on each side of the hairline
+constexpr float kCompactRowGap = 24; // Theme.space6
+constexpr float kTextBesideGap = 16; // the text to its control (Theme.space4)
+constexpr float kStackedGap = 8;     // the text above its control (Theme.space2)
+// The least the text keeps beside its control: ShellSettingRow's minTextWidth, compact 40 %.
+constexpr float kMinTextWidth = 180;
+constexpr float kCompactTextShare = 40;
+// The text's share of a row's free room against its control's: the text takes it all beside the
+// control, the control all of a line of its own (a stacked choice fills the row).
+constexpr float kTextGrow = 1e6f;
+
+SettingControl switchFrom(const QVariantMap &row)
+{
+    return SettingSwitch{row.value(u"on"_s).toBool()};
+}
+
+SettingControl choiceFrom(const QVariantMap &row)
+{
+    SettingChoice choice;
+    const QVariant value = row.value(u"value"_s);
+    for (const QVariant &o : row.value(u"options"_s).toList()) {
+        const QVariantMap option = o.toMap();
+        choice.options.push_back(option.value(u"text"_s).toString().toStdU16String());
+        choice.values.append(option.value(u"value"_s));
+    }
+    choice.selected = int(choice.values.indexOf(value));
+    return choice;
+}
+
+SettingControl buttonFrom(const QVariantMap &row)
+{
+    return SettingButton{row.value(u"text"_s).toString(), row.value(u"icon"_s).toString(),
+                         row.value(u"ghost"_s).toBool()};
+}
+
+constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
+        {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom}};
+
+// A focused control's ring (outside it: its layout stays).
+void ring(at::Style &s, at::Color colour)
+{
+    s.addShadow(at::BoxShadow{colour, {}, 0, 2});
+}
+
+} // namespace
+
+SettingRow SettingRow::fromMap(const QVariantMap &row)
+{
+    SettingRow r{row.value(u"key"_s).toString(), row.value(u"title"_s).toString(),
+                 row.value(u"description"_s).toString(), SettingHeading{}};
+    const QString kind = row.value(u"kind"_s).toString();
+    for (const auto &[name, parse] : kKinds)
+        if (name == kind)
+            r.control = parse(row);
+    return r;
+}
+
+SettingsLook SettingsLook::fromMap(const QVariantMap &look)
+{
+    SettingsLook t = lookFrom(look, kColors, kSizes);
+    for (const auto &[key, field] : kControlColors)
+        t.controls.*field = colorAt(look, QString::fromLatin1(key), t.controls.*field);
+    t.controls.text = t.text;
+    t.controls.muted = t.muted;
+    t.controls.textSize = t.textSize;
+    t.controls.smallSize = t.smallSize;
+    t.controls.radius = t.radius;
+    t.controls.touch = look.value(u"touch"_s).toBool();
+    t.compact = look.value(u"compact"_s).toBool();
+    t.heading = look.value(u"heading"_s).toString();
+    t.note = look.value(u"note"_s).toString();
+    t.rows = mapsAs(look.value(u"rows"_s).toList(), &SettingRow::fromMap);
+    return t;
+}
+
+SettingsView::Part SettingsView::partNamed(const QString &name)
+{
+    return partByName(name, {{u"text"_s, Part::Text}, {u"control"_s, Part::Control}}, Part::Row);
+}
+
+SettingsView::SettingsView(at::Context<SettingsView> &cx, QObject *) : m_id(cx.entityId()), m_root(cx.newFocusHandle())
+{ }
+
+void SettingsView::setLook(SettingsLook look, at::Context<SettingsView> &cx)
+{
+    m_look = std::move(look);
+    while (m_focus.size() < m_look.rows.size())
+        m_focus.push_back(cx.newFocusHandle());
+    cx.notify();
+}
+
+void SettingsView::revealRow(int row, at::Context<SettingsView> &cx)
+{
+    if (row < 0 || std::size_t(row) >= m_look.rows.size() || cx.app().windows().empty())
+        return;
+    focusRow(row, *cx.app().windows().front(), cx);
+}
+
+void SettingsView::focusRow(int row, at::Window &window, at::Context<SettingsView> &cx)
+{
+    m_focus[std::size_t(row)].focus(window);
+    m_focusedRow = row;
+    cx.notify();
+}
+
+// Tab / Shift+Tab: the next / previous row with a control (from none: the first / the last); past
+// the ends the key is not the view's.
+bool SettingsView::tabKey(const at::Keystroke &k, at::Window &window, at::Context<SettingsView> &cx)
+{
+    const std::u16string name = k.toString();
+    const int by = name == u"tab" ? 1 : name == u"shift-tab" ? -1 : 0;
+    if (by == 0)
+        return false;
+    const int count = int(m_look.rows.size());
+    int row = m_focusedRow < 0 ? (by > 0 ? -1 : count) : m_focusedRow;
+    for (row += by; row >= 0 && row < count; row += by)
+        if (!std::holds_alternative<SettingHeading>(m_look.rows[std::size_t(row)].control)) {
+            focusRow(row, window, cx);
+            return true;
+        }
+    return false;
+}
+
+void SettingsView::tellHeight(float height)
+{
+    if (std::abs(height - m_toldHeight) < 0.5f)
+        return;
+    m_toldHeight = height;
+    if (onContentHeight)
+        onContentHeight(height);
+}
+
+void SettingsView::act(const QString &action, const QVariantMap &args) const
+{
+    if (onAction)
+        onAction(action, args);
+}
+
+at::Div SettingsView::button(int row, const SettingButton &b)
+{
+    const SettingsView *self = this;
+    const QString key = m_look.rows[std::size_t(row)].key;
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .gap(5)
+            .px(10)
+            .h(m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight)
+            .rounded(m_look.radius)
+            .when(!b.ghost,
+                  [this](at::Div &&d) {
+                      return std::move(d).flexGrow(1).bg(m_look.card).border(1).borderColor(m_look.buttonBorder);
+                  })
+            .hover([c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); })
+            .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
+            .textSize(m_look.smallSize)
+            .fontMedium()
+            .cursorPointer()
+            .trackFocus(m_focus[std::size_t(row)])
+            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
+            .role(at::Role::Button)
+            .ariaLabel(u16View(b.text))
+            .ariaDescription(u16View(m_look.rows[std::size_t(row)].description))
+            .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
+                self->act(u"click"_s, {{u"key"_s, key}});
+                w.stopPropagation();
+            })
+            .when(!b.icon.isEmpty(),
+                  [&b, this](at::Div &&d) {
+                      return std::move(d).child(editor::atr::iconElement(b.icon, m_look.iconSize, m_look.text));
+                  })
+            .child(at::text(u16View(b.text)));
+}
+
+// The row's control (a heading has none): a choice of segments, a button; a switch is its row.
+at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    const QString key = r.key;
+    at::Div d = at::div().relative().flexRow().flexShrink0();
+    if (const auto *choice = std::get_if<SettingChoice>(&r.control)) {
+        const QVariantList values = choice->values;
+        std::move(d).flexGrow(1).child(at::segmented(at::ElementId(u"choice", std::uint64_t(row)), choice->options,
+                                                     choice->selected, u16View(r.title),
+                                                     cx.listener([key, values](SettingsView &v, int index, at::Window &,
+                                                                               at::Context<SettingsView> &) {
+                                                         v.act(u"choose"_s,
+                                                               {{u"key"_s, key}, {u"value"_s, values.value(index)}});
+                                                     }),
+                                                     m_look.controls)
+                                               .flexGrow(1)
+                                               .trackFocus(m_focus[std::size_t(row)])
+                                               .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); }));
+    } else if (const auto *b = std::get_if<SettingButton>(&r.control)) {
+        std::move(d).when(!b->ghost, [](at::Div &&e) { return std::move(e).flexGrow(1); }).child(button(row, *b));
+    }
+    return std::move(d).child(m_parts.tracker(row, Part::Control, false));
+}
+
+at::AnyElement SettingsView::rowElement(int row, at::Context<SettingsView> &cx)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    if (const auto *sw = std::get_if<SettingSwitch>(&r.control)) {
+        // (The switch is the whole row: its text and track, its parts the row's.)
+        const QString key = r.key;
+        return at::switchControl(
+                       at::ElementId(u"switch", std::uint64_t(row)), sw->on, u16View(r.title), u16View(r.description),
+                       cx.listener([key](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
+                           v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
+                       }),
+                       m_look.controls)
+                .relative()
+                .rounded(m_look.radius)
+                .trackFocus(m_focus[std::size_t(row)])
+                .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); })
+                .child(m_parts.tracker(row, Part::Row, true))
+                .child(m_parts.tracker(row, Part::Text, false))
+                .child(m_parts.tracker(row, Part::Control, false));
+    }
+    const at::Length basis = m_look.compact ? at::Length::percent(kCompactTextShare) : at::Length::px(kMinTextWidth);
+    return at::div()
+            .relative()
+            .flexRow()
+            .flexWrap()
+            .itemsCenter()
+            .gapX(kTextBesideGap)
+            .gapY(kStackedGap)
+            .child(at::div()
+                           .relative()
+                           .flexCol()
+                           .gap(2)
+                           .flexGrow(kTextGrow)
+                           .flexShrink(1)
+                           .flexBasis(basis)
+                           .minW(0)
+                           .child(at::div().fontMedium().child(at::text(u16View(r.title))))
+                           .when(!r.description.isEmpty(),
+                                 [this, &r](at::Div &&d) {
+                                     return std::move(d).child(at::div()
+                                                                       .textSize(m_look.smallSize)
+                                                                       .textColor(m_look.muted)
+                                                                       .child(at::text(u16View(r.description))));
+                                 })
+                           .child(m_parts.tracker(row, Part::Text, false)))
+            .when(!std::holds_alternative<SettingHeading>(r.control),
+                  [this, row, &cx](at::Div &&d) { return std::move(d).child(control(row, cx)); })
+            .child(m_parts.tracker(row, Part::Row, true));
+}
+
+// Which row's control has the window's focus; none: the group's own (Tab finds the first).
+void SettingsView::noteFocus(at::Window &window)
+{
+    m_focusedRow = -1;
+    for (std::size_t i = 0; i < m_look.rows.size(); ++i)
+        if (m_focus[i].isFocused(window))
+            m_focusedRow = int(i);
+    if (m_focusedRow < 0 && !m_root.isFocused(window))
+        m_root.focus(window);
+}
+
+// The card of the rows, a hairline halfway between two (none below a heading row: it titles the
+// rows after it); compact: flat.
+at::Div SettingsView::card(at::Context<SettingsView> &cx)
+{
+    const float gap = m_look.compact ? kCompactRowGap : kRowGap;
+    at::Div card = at::div().flexCol().leading(m_look.leading).when(!m_look.compact, [this](at::Div &&d) {
+        return std::move(d)
+                .p(kCardPadding)
+                .bg(m_look.card)
+                .border(1)
+                .borderColor(m_look.border)
+                .rounded(m_look.cardRadius);
+    });
+    const int count = int(m_look.rows.size());
+    for (int row = 0; row < count; ++row) {
+        std::move(card).child(rowElement(row, cx));
+        if (row + 1 == count)
+            break;
+        const bool line = !std::holds_alternative<SettingHeading>(m_look.rows[std::size_t(row)].control);
+        std::move(card).child(at::div().h(gap).flexCol().justifyCenter().when(
+                line, [this](at::Div &&d) { return std::move(d).child(at::div().wFull().h(1).bg(m_look.divider)); }));
+    }
+    return card;
+}
+
+at::AnyElement SettingsView::render(at::Window &window, at::Context<SettingsView> &cx)
+{
+    m_parts.clear();
+    noteFocus(window);
+    const at::EntityId id = m_id;
+    SettingsView *self = this;
+    return at::div()
+            .relative()
+            .wFull()
+            .flexCol()
+            .gap(8)
+            .textSize(m_look.textSize)
+            .textColor(m_look.text)
+            .when(!m_look.uiFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.uiFamily); })
+            .trackFocus(m_root)
+            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+                bool handled = false;
+                a.updateEntity<SettingsView>(id, [&](SettingsView &v, at::Context<SettingsView> &c) {
+                    handled = v.tabKey(e.keystroke, w, c);
+                });
+                if (handled)
+                    w.stopPropagation();
+            })
+            .when(!m_look.heading.isEmpty(),
+                  [this](at::Div &&d) {
+                      return std::move(d).child(at::div()
+                                                        .role(at::Role::Heading)
+                                                        .ariaLevel(2)
+                                                        .textSize(m_look.headingSize)
+                                                        .fontSemibold()
+                                                        .child(at::text(u16View(m_look.heading))));
+                  })
+            .when(!m_look.note.isEmpty(),
+                  [this](at::Div &&d) {
+                      return std::move(d).child(
+                              at::div().textColor(m_look.muted).child(at::text(u16View(m_look.note))));
+                  })
+            .child(card(cx).mt(4))
+            .child(at::canvas({})
+                           .onPrepaint([self](at::Rect b, at::Window &, at::App &) { self->tellHeight(b.height()); })
+                           .absolute()
+                           .inset(0));
+}
+
+} // namespace brulion::views::atr

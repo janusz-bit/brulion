@@ -21,6 +21,7 @@ namespace brulion::atrament {
 // The theme's colours and sizes for controls (the app's Theme by name in the QML host).
 struct ControlLook {
     Color text = rgb(0x1f2328);         // Theme.fg
+    Color muted = rgb(0x6e7781);        // a switch's description: Theme.fgMuted
     Color trackOff = rgb(0x8c959f);     // a switch off: Theme.borderControl
     Color trackOn = rgb(0x3b5bdb);      // on: Theme.link
     Color knob = rgb(0xffffff);         // Theme.switchThumb
@@ -31,6 +32,7 @@ struct ControlLook {
     Color rail = rgb(0xd0d7de);         // a slider's track
     Color fill = rgb(0x3b5bdb);         // its part up to the value, its thumb's ring
     float textSize = 14;                // Theme.textBase
+    float smallSize = 12;               // a switch's description: Theme.textSm
     float radius = 8;                   // Theme.radius
     bool touch = false;                 // a finger's sizes (Theme.touchUi)
 };
@@ -45,6 +47,10 @@ using ValueListener = Fn<void(float value, Window &, App &)>;
 // named by its label, checked when on.
 Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListener onChange,
                   const ControlLook &look = {});
+// The same with `description` below the label (a settings row's: muted, smaller, wrapped; the
+// node's description), the track centred on both.
+Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
+                  ToggleListener onChange, const ControlLook &look = {});
 
 // The options as segments on a band, `selected` raised. A click on another asks for it, ← / →
 // for the one beside, Home / End the first / last; for screen readers a tab list named by `label`,

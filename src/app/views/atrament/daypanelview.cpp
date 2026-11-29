@@ -1,6 +1,7 @@
 #include "daypanelview.h"
 
 #include "calendarmodel.h" // (its roles)
+#include "lookmap.h"
 #include "pageicons.h"
 #include "planningrow.h"
 #include "renderedspans.h"
@@ -26,14 +27,6 @@ QString panelWords(const char *text, int n = -1)
 QString capitalized(const QString &s)
 {
     return s.isEmpty() ? s : s.left(1).toUpper() + s.mid(1);
-}
-
-std::vector<AgendaEntry> entriesOf(const QVariantList &list)
-{
-    std::vector<AgendaEntry> out;
-    for (const QVariant &e : list)
-        out.push_back(AgendaEntry::from(e.toMap()));
-    return out;
 }
 
 } // namespace
@@ -74,9 +67,9 @@ DayPanelView::DayData DayPanelView::dayData() const
     QVariantList entries;
     QMetaObject::invokeMethod(m_model.data(), "dayEntries", Q_RETURN_ARG(QVariantList, entries), Q_ARG(QString, d.date));
     QMetaObject::invokeMethod(m_model.data(), "dayHasJournal", Q_RETURN_ARG(bool, d.hasJournal), Q_ARG(QString, d.date));
-    d.entries = entriesOf(entries);
+    d.entries = mapsAs(entries, &AgendaEntry::from);
     if (d.isToday) {
-        d.overdue = entriesOf(m_model->property("overdue").toList());
+        d.overdue = mapsAs(m_model->property("overdue").toList(), &AgendaEntry::from);
         d.overdueCount = m_model->property("overdueCount").toInt();
     }
     return d;

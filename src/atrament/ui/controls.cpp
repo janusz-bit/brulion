@@ -72,6 +72,38 @@ struct SliderKey {
 constexpr SliderKey kSliderKeys[] = {{u"left", -1, 0},      {u"down", -1, 0},   {u"right", 1, 0}, {u"up", 1, 0},
                                      {u"pagedown", -10, 0}, {u"pageup", 10, 0}, {u"home", 0, -1}, {u"end", 0, 1}};
 
+// A segmented choice's option `i`: as wide as its word — never broken — and a share of what the
+// band has beyond them; raised when `current`, a click asks for it otherwise.
+Div segment(int i, std::u16string_view option, bool current, const ChoiceListener &onSelect, const ControlLook &look)
+{
+    return div()
+            .id(ElementId(u"segment", std::uint64_t(i)))
+            .flexGrow(1)
+            .flexShrink0()
+            .whitespaceNowrap()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .px(10)
+            .rounded(std::max(0.0f, look.radius - 2))
+            .bg(current ? look.raised : transparent())
+            .border(current ? 1.0f : 0.0f)
+            .borderColor(look.raisedBorder)
+            .textSize(look.textSize)
+            .textColor(look.text)
+            .when(current, [](Div &&d) { return std::move(d).fontSemibold(); })
+            .when(!current, [](Div &&d) { return std::move(d).fontMedium(); })
+            .cursorPointer()
+            .role(Role::Tab)
+            .ariaLabel(option)
+            .selected(current)
+            .onClick([onSelect, i, current](const ClickEvent &, Window &w, App &a) {
+                if (!current)
+                    onSelect(i, w, a);
+            })
+            .child(text(option));
+}
+
 } // namespace
 
 float steppedValue(float value, float min, float max, float step)
@@ -118,6 +150,12 @@ int segmentAfterKey(std::u16string_view key, int selected, int count)
 
 Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListener onChange, const ControlLook &look)
 {
+    return switchControl(id, on, label, {}, std::move(onChange), look);
+}
+
+Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
+                  ToggleListener onChange, const ControlLook &look)
+{
     const float width = look.touch ? 40 : 34;
     const float height = look.touch ? 24 : 20;
     constexpr float inset = 2;
@@ -132,9 +170,21 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListen
             .cursorPointer()
             .role(Role::Switch)
             .ariaLabel(label)
+            .when(!description.empty(), [description](Div &&d) { return std::move(d).ariaDescription(description); })
             .checked(on)
             .onClick([onChange, on](const ClickEvent &, Window &w, App &a) { onChange(!on, w, a); })
-            .child(div().flex1().textSize(look.textSize).textColor(look.text).child(text(label)))
+            .child(div().flex1()
+                           .flexCol()
+                           .gap(2)
+                           .textSize(look.textSize)
+                           .textColor(look.text)
+                           .child(text(label))
+                           .when(!description.empty(),
+                                 [description, &look](Div &&d) {
+                                     return std::move(d).child(div().textSize(look.smallSize)
+                                                                       .textColor(look.muted)
+                                                                       .child(text(description)));
+                                 }))
             .child(div().relative().w(width).h(height).flexShrink0().roundedFull().bg(track).child(
                     div().absolute()
                             .top(inset)
@@ -172,30 +222,8 @@ Div segmented(ElementId id, std::span<const std::u16string> options, int selecte
                            if (to != selected)
                                onSelect(to, w, a);
                        });
-    for (int i = 0; i < count; ++i) {
-        const bool current = i == selected;
-        std::move(band).child(div().id(ElementId(u"segment", std::uint64_t(i)))
-                                      .flex1()
-                                      .flexRow()
-                                      .itemsCenter()
-                                      .justifyCenter()
-                                      .px(10)
-                                      .rounded(std::max(0.0f, look.radius - 2))
-                                      .bg(current ? look.raised : transparent())
-                                      .border(current ? 1.0f : 0.0f)
-                                      .borderColor(look.raisedBorder)
-                                      .textSize(look.textSize)
-                                      .textColor(look.text)
-                                      .cursorPointer()
-                                      .role(Role::Tab)
-                                      .ariaLabel(options[std::size_t(i)])
-                                      .selected(current)
-                                      .onClick([onSelect, i, current](const ClickEvent &, Window &w, App &a) {
-                                          if (!current)
-                                              onSelect(i, w, a);
-                                      })
-                                      .child(text(options[std::size_t(i)])));
-    }
+    for (int i = 0; i < count; ++i)
+        std::move(band).child(segment(i, options[std::size_t(i)], i == selected, onSelect, look));
     return band;
 }
 

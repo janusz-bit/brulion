@@ -108,9 +108,42 @@ Item {
         case "privacy": return privacySection
         case "automation": return automationSection
         case "app": return appSection
-        default: return generalSection
+        default: return root.settingsAtrament ? generalAtramentSection : generalSection
         }
     }
+
+    /// The sections drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): General's group as SettingsAtramentGroup
+    /// (docs/ATRAMENT.md "The views in Atrament (M3)", step 9).
+    readonly property bool settingsAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// General's rows as SettingsAtramentGroup takes them: what generalSection's rows show (a
+    /// choice's options a list property of their own: an array literal does not compile inside an
+    /// object literal).
+    readonly property list<var> languageOptions: [{ value: "en", text: "English" }, { value: "pl", text: "Polski" }, { value: "de", text: "Deutsch" }]
+    function generalRows(): list<var> {
+        return [
+            { key: "language", kind: "choice", title: qsTr("Language"),
+              description: qsTr("The language of menus and messages."),
+              options: root.languageOptions, value: AppSettings.language },
+            { key: "intro", kind: "button", title: qsTr("Intro"),
+              description: qsTr("Language, look and permissions, step by step. The notebook closes until the end."),
+              text: qsTr("Run the intro again"), icon: "sparkles" }
+        ]
+    }
+    /// What a group drawn by Atrament asks (views/atrament/settingsview.h's actions): what the QML
+    /// rows' controls do.
+    MapHolder { id: settingInfo }
+    function atramentSettingsAction(action: string, args: var): void {
+        settingInfo.map = args
+        const key = "" + AppController.routeText(settingInfo.map, "key")
+        if (action === "choose" && key === "language")
+            AppSettings.language = "" + AppController.routeText(settingInfo.map, "value")
+        else if (action === "click" && key === "intro")
+            AppController.restartIntro()
+    }
+    /// The group drawn by Atrament now shown (null: none), and the self-test's values.
+    property Item atramentGroup: null
+    property var selfTestValues: ({})
 
     /// Font families can be chosen (not in the browser: Qt there has only its bundled fonts).
     readonly property bool fontChoice: DeviceInfo.platform !== "wasm"
@@ -802,6 +835,47 @@ Item {
                     text: qsTr("Run the intro again")
                     iconName: "sparkles"
                     onClicked: AppController.restartIntro()
+                }
+            }
+        }
+    }
+
+    // Drawn by Atrament (settingsAtrament): loaded by file name — it exists only where Atrament is
+    // built.
+    Component {
+        id: generalAtramentSection
+        Item {
+            implicitHeight: generalAtramentLoader.implicitHeight
+            Loader {
+                id: generalAtramentLoader
+                width: parent.width
+                source: "../shell/SettingsAtramentGroup.qml"
+                onLoaded: {
+                    QmlCall.set(generalAtramentLoader.item, "settingsView", root)
+                    root.atramentGroup = generalAtramentLoader.item as Item
+                }
+                Component.onDestruction: root.atramentGroup = null
+            }
+            Binding {
+                target: generalAtramentLoader.item
+                property: "heading"
+                value: qsTr("General")
+            }
+            Binding {
+                target: generalAtramentLoader.item
+                property: "rows"
+                value: root.generalRows()
+            }
+            // Dev: the self-test of the settings drawn by Atrament (ctest
+            // tst_views_qml_atrament_settings), loaded from its file in developer builds only.
+            Loader {
+                id: settingsSelfTest
+                active: DevTools.editorScript === "settings-atrament-selftest" && root.atramentGroup !== null
+                onActiveChanged: {
+                    if (!settingsSelfTest.active)
+                        return
+                    root.selfTestValues = { settingsView: root, group: root.atramentGroup }
+                    settingsSelfTest.setSource(Qt.resolvedUrl("../dev/SettingsAtramentSelfTest.qml"), root.selfTestValues)
                 }
             }
         }
