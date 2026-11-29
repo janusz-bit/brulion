@@ -64,8 +64,8 @@ TerminalSession::~TerminalSession()
     // The Pty's destructor hangs up on the program and reaps it; nothing is emitted any more (a
     // remote one's: DELETE there).
     disconnect(m_pty, nullptr, this, nullptr);
-    if (m_remoteTerminal)
-        disconnect(m_remoteTerminal, nullptr, this, nullptr);
+    // (Before the place's transport goes with the members: its DELETE goes through it.)
+    delete m_remoteTerminal;
 }
 
 void TerminalSession::setRemote(const RemotePlace &place)

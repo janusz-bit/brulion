@@ -1249,7 +1249,8 @@ phone continues while the agent works here, in the project, as on the desktop.
   → `{from, data, next, exited, exitCode}`: the last 1 MiB is kept, a reader behind it gets it from
   where it starts). A terminal is the device's that opened it (another's: 404), eight a device at
   most; `DELETE terminals/<t>` hangs up on its program, as unpairing the device and the server's
-  end do (acp/remoteterminal.h, acpterminals.h).
+  end do (acp/remoteterminal.h, acpterminals.h). With `--projects` a paired device gets a shell of
+  the user running `acp serve` — as its agents' terminals do: pair only devices of your own.
 * A stream that asks for the feature (`POST streams {features: ["code"]}`) is told the server has
   it (`features` of the answer).
 * **Threads without a project** (`features: ["scratch"]`, with or without `--projects`): a session

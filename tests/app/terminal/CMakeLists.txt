@@ -11,7 +11,7 @@
 if(TARGET brulion_terminal)
     brulion_add_test(tst_terminal
         SOURCES tst_terminal.cpp
-        LIBS brulion_terminal brulion_core_term brulion_platform Qt6::Quick)
+        LIBS brulion_terminal brulion_core_term brulion_core_sync brulion_platform Qt6::Quick)
     target_compile_definitions(tst_terminal PRIVATE BRULION_TEST_PTY_BACKEND="${BRULION_PTY_BACKEND_USED}")
     math(EXPR _terminal_function_timeout "300000 * ${BRULION_TEST_SLOWDOWN}")
     set_tests_properties(tst_terminal PROPERTIES

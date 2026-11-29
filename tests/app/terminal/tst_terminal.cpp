@@ -19,6 +19,7 @@
 #include "terminalview.h"
 
 #include "pty.h"
+#include "sync/http.h"
 
 #include "term/screen.h"
 
@@ -144,6 +145,7 @@ private Q_SLOTS:
     void currentDirectory();
     void tabsAndSplits();
     void registryKeys();
+    void remoteThreads();
     void registryLimits();
     void registrySettle();
     void splitSizes();
@@ -541,6 +543,52 @@ void TestTerminal::tabsAndSplits()
     QCOMPARE(again->folder(), QDir::tempPath());
     thread->closeAll();
     QCOMPARE(thread->count(), 0);
+}
+
+void TestTerminal::remoteThreads()
+{
+    // A thread of another computer's project: its terminals run there (the resolver names where,
+    // asked each time the thread is handed out) — available without a pty here, named after it.
+    struct Silent : brulion::sync::HttpTransport {
+        int sent = 0;
+        void send(const brulion::sync::HttpRequest &, brulion::sync::HttpCallback) override { ++sent; }
+    };
+    const auto transport = std::make_shared<Silent>();
+    bool remote = true;
+    TerminalRegistry registry;
+    registry.setRemoteResolver([&](const QString &key) -> std::optional<brulion::terminal::RemotePlace> {
+        if (!remote || key != u"AI/zdalny.md")
+            return std::nullopt;
+        return brulion::terminal::RemotePlace{transport, QUrl(u"https://malinka.example.ts.net:8790"_s), u"bat_x"_s, u"zolw"_s,
+                           u"/home/pi/drzewa/zolw"_s, u"malinka"_s};
+    });
+    TerminalThread *here = registry.thread(u"AI/tutaj.md"_s, QString());
+    QCOMPARE(here->available(), TerminalSession::available());
+    QCOMPARE(here->remoteHost(), QString());
+    TerminalThread *there = registry.thread(u"AI/zdalny.md"_s, u"/home/pi/drzewa/zolw"_s);
+    QVERIFY(there->available());
+    QCOMPARE(there->remoteHost(), u"malinka"_s);
+    TerminalSession *session = there->openTab(QString(), QString());
+    QVERIFY(session);
+    QVERIFY(session->isRemote());
+    QVERIFY(session->canStart());
+    QCOMPARE(session->title(), u"malinka"_s);
+    QCOMPARE(session->currentDirectory(), u"/home/pi/drzewa/zolw"_s); // (a folder there, not looked for here)
+    QVERIFY(session->start());
+    QVERIFY(session->isRunning());
+    QVERIFY(transport->sent > 0); // (asked there)
+    // The same thread handed out again: the same place, no change told.
+    QSignalSpy changed(there, &TerminalThread::remoteChanged);
+    QCOMPARE(registry.thread(u"AI/zdalny.md"_s, QString()), there);
+    QCOMPARE(changed.size(), 0);
+    // Its project now this device's (or no agent of that computer paired): here again.
+    remote = false;
+    registry.thread(u"AI/zdalny.md"_s, QString());
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(there->remoteHost(), QString());
+    QCOMPARE(there->available(), TerminalSession::available());
+    session->stop();
+    QVERIFY(!session->isRunning());
 }
 
 void TestTerminal::registryKeys()

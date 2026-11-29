@@ -44,6 +44,8 @@ public:
 private:
     struct Terminal;
     void output(Terminal *t, const http::Request &request, const http::Reply &reply);
+    static http::Response resize(Terminal *t, const QJsonObject &body);
+    static http::Response input(Terminal *t, const QJsonObject &body);
     void answer(Terminal *t);
     void remove(const QString &id);
 

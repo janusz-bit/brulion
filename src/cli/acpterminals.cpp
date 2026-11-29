@@ -127,28 +127,28 @@ void AcpTerminals::request(const QString &device, const QStringList &parts, cons
         output(t, request, reply);
         return;
     }
-    const QJsonDocument doc = QJsonDocument::fromJson(request.body);
-    if (parts.at(2) == u"resize") {
-        const std::optional<acp::TerminalSize> size = acp::TerminalSize::fromJson(doc.object());
-        if (!size)
-            reply.send(apiError(400, u"bad_size"_s, u"The size does not read"_s));
-        else {
-            t->pty.resize(size->columns, size->rows);
-            reply.send(http::Response::empty(204));
-        }
-        return;
-    }
-    const QJsonValue data = doc.object().value(u"data"_s);
+    const QJsonObject body = QJsonDocument::fromJson(request.body).object();
+    reply.send(parts.at(2) == u"resize" ? resize(t, body) : input(t, body));
+}
+
+http::Response AcpTerminals::resize(Terminal *t, const QJsonObject &body)
+{
+    const std::optional<acp::TerminalSize> size = acp::TerminalSize::fromJson(body);
+    if (!size)
+        return apiError(400, u"bad_size"_s, u"The size does not read"_s);
+    t->pty.resize(size->columns, size->rows);
+    return http::Response::empty(204);
+}
+
+http::Response AcpTerminals::input(Terminal *t, const QJsonObject &body)
+{
+    const QJsonValue data = body.value(u"data"_s);
     const auto bytes = QByteArray::fromBase64Encoding(data.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-    if (!data.isString() || !bytes || bytes.decoded.size() > acp::MaxTerminalInputBytes) {
-        reply.send(apiError(400, u"bad_input"_s, u"The input does not read"_s));
-        return;
-    }
-    if (t->exited || !t->pty.write(bytes.decoded)) {
-        reply.send(apiError(409, u"terminal_ended"_s, u"The terminal's program ended"_s));
-        return;
-    }
-    reply.send(http::Response::empty(204));
+    if (!data.isString() || !bytes || bytes.decoded.size() > acp::MaxTerminalInputBytes)
+        return apiError(400, u"bad_input"_s, u"The input does not read"_s);
+    if (t->exited || !t->pty.write(bytes.decoded))
+        return apiError(409, u"terminal_ended"_s, u"The terminal's program ended"_s);
+    return http::Response::empty(204);
 }
 
 void AcpTerminals::output(Terminal *t, const http::Request &request, const http::Reply &reply)

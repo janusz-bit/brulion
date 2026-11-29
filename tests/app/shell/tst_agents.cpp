@@ -4348,6 +4348,18 @@ private Q_SLOTS:
             QCOMPARE(session.exitCode(), 4);
             QVERIFY(!session.isRunning());
         }
+        {
+            // One closed while its shell runs (the tab closed): hung up on there, through the place's
+            // own transport, which the session alone holds (ASan: nothing used after it is gone).
+            auto running = std::make_unique<terminal::TerminalSession>();
+            running->setRemote(terminal::RemotePlace{std::make_shared<sync::NetworkHttpTransport>(), target->base,
+                                                     target->token, target->project, target->worktree, target->host});
+            QVERIFY(running->start());
+            QSignalSpy content(running.get(), &terminal::TerminalSession::contentChanged);
+            QVERIFY(content.wait(30000)); // (its prompt: it runs there)
+            running.reset();
+            QTest::qWait(200);
+        }
 #endif
         // A folder that is no worktree of the project: refused there, the turn says why.
         const QString stranger = m_tmp.filePath(u"obcy-folder"_s);

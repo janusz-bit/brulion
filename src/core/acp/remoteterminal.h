@@ -31,6 +31,7 @@
 #include <QString>
 #include <QUrl>
 
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -130,6 +131,8 @@ Q_SIGNALS:
 
 private:
     sync::HttpRequest request(const QByteArray &method, const QString &endpoint, const QJsonObject *body) const;
+    /// A POST of `endpoint`; `done` with the host's error (none: fine) unless it ended meanwhile.
+    void post(const QString &endpoint, const QJsonObject &body, std::function<void(const RemoteError &error)> done);
     void poll();
     void flush();
     void sendSize();

@@ -168,30 +168,36 @@ void RemoteTerminal::stop()
     m_input.clear();
 }
 
+void RemoteTerminal::post(const QString &endpoint, const QJsonObject &body,
+                          std::function<void(const RemoteError &error)> done)
+{
+    const std::weak_ptr<bool> alive = m_alive;
+    m_transport->send(request("POST", endpoint, &body),
+                      [this, alive, done = std::move(done)](const sync::HttpResponse &response) {
+                          if (!alive.expired() && !m_over)
+                              done(remoteErrorOf(response));
+                      });
+}
+
 void RemoteTerminal::flush()
 {
     if (m_over || m_id.isEmpty() || m_sending || m_input.isEmpty())
         return;
     m_sending = true;
-    const QJsonObject body{{u"data"_s, QString::fromLatin1(m_input.first().toBase64())}};
-    const std::weak_ptr<bool> alive = m_alive;
-    m_transport->send(request("POST", u"terminals/%1/input"_s.arg(m_id), &body),
-                      [this, alive](const sync::HttpResponse &response) {
-                          if (alive.expired() || m_over)
-                              return;
-                          m_sending = false;
-                          const RemoteError e = remoteErrorOf(response);
-                          if (e.status == 409) { // (the program ended: the output's poll tells)
-                              m_input.clear();
-                              return;
-                          }
-                          if (e.failed()) {
-                              retry(e, &RemoteTerminal::flush);
-                              return;
-                          }
-                          m_input.removeFirst();
-                          flush();
-                      });
+    post(u"terminals/%1/input"_s.arg(m_id), QJsonObject{{u"data"_s, QString::fromLatin1(m_input.first().toBase64())}},
+         [this](const RemoteError &e) {
+             m_sending = false;
+             if (e.status == 409) { // (the program ended: the output's poll tells)
+                 m_input.clear();
+                 return;
+             }
+             if (e.failed()) {
+                 retry(e, &RemoteTerminal::flush);
+                 return;
+             }
+             m_input.removeFirst();
+             flush();
+         });
 }
 
 void RemoteTerminal::sendSize()
@@ -200,21 +206,13 @@ void RemoteTerminal::sendSize()
         return;
     m_sizing = true;
     const TerminalSize size = *m_size;
-    const QJsonObject body = size.toJson();
-    const std::weak_ptr<bool> alive = m_alive;
-    m_transport->send(request("POST", u"terminals/%1/resize"_s.arg(m_id), &body),
-                      [this, alive, size](const sync::HttpResponse &response) {
-                          if (alive.expired() || m_over)
-                              return;
-                          m_sizing = false;
-                          const RemoteError e = remoteErrorOf(response);
-                          if (e.failed()) {
-                              retry(e, &RemoteTerminal::sendSize);
-                              return;
-                          }
-                          if (m_size != size)
-                              sendSize(); // (a newer one came meanwhile)
-                      });
+    post(u"terminals/%1/resize"_s.arg(m_id), size.toJson(), [this, size](const RemoteError &e) {
+        m_sizing = false;
+        if (e.failed())
+            retry(e, &RemoteTerminal::sendSize);
+        else if (m_size != size)
+            sendSize(); // (a newer one came meanwhile)
+    });
 }
 
 void RemoteTerminal::poll()
