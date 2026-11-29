@@ -319,11 +319,13 @@ private Q_SLOTS:
         QVERIFY(slides->excerpt.contains(u"Macierze"_s));
         QCOMPARE(hitFor(indexer->search(u"lodki"_s, 10), Text)->kind, Kind::Odt);
         QCOMPARE(hitFor(indexer->search(u"jeza waz"_s, 10), Book)->kind, Kind::Epub);
-        const AttachmentSearch::Hit *oldWord = hitFor(indexer->search(u"sprawozdanie roczne"_s, 10), OldWord);
+        const QList<AttachmentSearch::Hit> oldWordHits = indexer->search(u"sprawozdanie roczne"_s, 10);
+        const AttachmentSearch::Hit *oldWord = hitFor(oldWordHits, OldWord);
         QVERIFY(oldWord);
         QCOMPARE(oldWord->kind, Kind::Doc);
         QVERIFY(hitFor(indexer->search(u"przypisu o wezu"_s, 10), OldWord));
-        const AttachmentSearch::Hit *oldSlides = hitFor(indexer->search(u"wyznaczniki"_s, 10), OldSlides);
+        const QList<AttachmentSearch::Hit> oldSlidesHits = indexer->search(u"wyznaczniki"_s, 10);
+        const AttachmentSearch::Hit *oldSlides = hitFor(oldSlidesHits, OldSlides);
         QVERIFY(oldSlides);
         QCOMPARE(oldSlides->kind, Kind::Ppt);
         QCOMPARE(oldSlides->page, 2);
