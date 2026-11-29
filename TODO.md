@@ -77,8 +77,9 @@ done in the repository simply disappears from the list.
   notifications (an answer, a failure, a question while the app is behind another, an AI agent's
   own — `brulion_app_chat_notify`: docs/UI.md "AI chat") on a real phone — Android shows them as a
   timer's end (`AndroidNotifier::showMessage`; an answer behind the home screen is checked on the
-  emulator: `scripts/android-emulator-test.sh --chat`) — and in a real browser (the browser's
-  notification itself is: `scripts/wasm-smoke.mjs --notify --headed`, not the chat's way to it); and
+  emulator: `scripts/android-emulator-test.sh --chat`) — and in a real browser with a real tab
+  in front (tests/web's `chat.spec.mjs` tells the page it is hidden, as headless browsers keep both
+  tabs shown; the browser's notification itself is `scripts/wasm-smoke.mjs --notify --headed`); and
   a side chat's pane (`/btw`) on a real phone (the emulator's `--chat` has it in place of the
   conversation, Back closing it).
 * **The model on the device: what is still missing** — LFM3-VL 2B, LFM3 1.7B and Brulion

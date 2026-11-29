@@ -6,6 +6,7 @@
 //   imgCors    https://img-cors.brulion.test   pictures, Access-Control-Allow-Origin: *
 //   imgNoCors  https://img-nocors.brulion.test pictures, no CORS headers
 //   imgHttp    http://img-http.brulion.test    pictures over http, Access-Control-Allow-Origin: *
+//   ai         https://ai.brulion.test         an OpenAI-compatible chat API with CORS (aiHandler)
 //
 // Pictures (paths compared decoded): /łąka.png (64×48, left half #ff00ff, right half #00ff00 —
 // colours no theme uses), /galeria-żółw.svg, /strona.html (a page, not a picture),
@@ -110,6 +111,60 @@ function siteHandler(dist) {
   };
 }
 
+/**
+ * An OpenAI-compatible chat API: POST /v1/chat/completions answers `state.answer` after
+ * `state.delayMs` (as server-sent chunks when the request streams), each request's JSON body kept in
+ * `state.bodies`; GET /v1/models lists the one model "fake"; anything else 404. CORS for any origin,
+ * its preflights answered (the app sends JSON, with the headers it asks for).
+ */
+function aiHandler(state) {
+  return (req, res) => {
+    const cors = { 'Access-Control-Allow-Origin': '*', Connection: 'close', 'Cache-Control': 'no-store' };
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        ...cors,
+        'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*',
+        'Access-Control-Allow-Methods': 'GET, POST',
+      });
+      res.end();
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const path = decodedPath(req.url);
+      const json = (status, value) => {
+        const body = Buffer.from(JSON.stringify(value));
+        res.writeHead(status, { ...cors, 'Content-Type': 'application/json', 'Content-Length': String(body.length) });
+        res.end(body);
+      };
+      if (req.method === 'GET' && path === '/v1/models') return json(200, { data: [{ id: 'fake', object: 'model' }] });
+      if (req.method !== 'POST' || path !== '/v1/chat/completions') return json(404, { error: { message: 'Nie ma' } });
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        return json(400, { error: { message: 'Not JSON' } });
+      }
+      state.bodies.push(body);
+      setTimeout(() => {
+        const chunk = (delta, finish = null) => ({
+          id: 'c', object: 'chat.completion.chunk', model: 'fake', choices: [{ index: 0, delta, finish_reason: finish }],
+        });
+        if (!body.stream) {
+          return json(200, {
+            id: 'c', object: 'chat.completion', model: 'fake',
+            choices: [{ index: 0, message: { role: 'assistant', content: state.answer }, finish_reason: 'stop' }],
+          });
+        }
+        res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+        for (const word of state.answer.split(' ')) res.write(`data: ${JSON.stringify(chunk({ content: `${word} ` }))}\n\n`);
+        res.end(`data: ${JSON.stringify(chunk({}, 'stop'))}\n\ndata: [DONE]\n\n`);
+      }, state.delayMs);
+    });
+  };
+}
+
 /** A picture server; `cors`: send Access-Control-Allow-Origin: *. */
 function pictureHandler({ cors, png, redirectTo }) {
   return (req, res) => {
@@ -169,8 +224,8 @@ async function start(name, { scheme, host, key, cert, handler }) {
 }
 
 /**
- * Starts every server. Returns { page, pageHttp, imgCors, imgNoCors, imgHttp, url(name, path),
- * reset() (clears the logs), stop() }.
+ * Starts every server. Returns { page, pageHttp, imgCors, imgNoCors, imgHttp, ai (its `state`:
+ * answer, delayMs, bodies), url(name, path), reset() (clears the logs), stop() }.
  */
 export async function startServers({ dist, key, cert }) {
   const png = picturePng();
@@ -188,6 +243,9 @@ export async function startServers({ dist, key, cert }) {
   servers.imgNoCors = await start('imgNoCors', {
     scheme: 'https', host: 'img-nocors.brulion.test', key, cert, handler: pictureHandler({ cors: false, png }),
   });
+  const ai = { answer: 'Odpowiedź z serwera testowego.', delayMs: 8000, bodies: [] };
+  servers.ai = await start('ai', { scheme: 'https', host: 'ai.brulion.test', key, cert, handler: aiHandler(ai) });
+  servers.ai.state = ai;
   const pictureServers = [servers.imgCors, servers.imgNoCors, servers.imgHttp];
   return {
     ...servers,
@@ -199,6 +257,7 @@ export async function startServers({ dist, key, cert }) {
         s.requests.length = 0;
         s.tlsHellos = 0;
       }
+      ai.bodies.length = 0;
     },
     async stop() {
       await Promise.all(Object.values(servers).map((s) => new Promise((ok) => {

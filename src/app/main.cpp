@@ -364,6 +364,10 @@ int main(int argc, char *argv[])
                              away.invalidate();
                          }
                      });
+#ifdef Q_OS_WASM
+    // The browser: a tab behind another is in the background too (Qt keeps it active itself).
+    brulion::platform::followPageActivity();
+#endif
 
     // English is the default UI language (Polish when --locale pl or the settings ask for it:
     // the intro's first step, Settings → General). English loads brulion_en.qm too: it holds the

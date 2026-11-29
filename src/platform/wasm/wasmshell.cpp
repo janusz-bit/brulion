@@ -1,6 +1,8 @@
 #include "wasmshell.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <emscripten/bind.h>
 #include <emscripten/em_js.h>
@@ -170,6 +172,26 @@ EM_JS(int, brulion_shell_watch_viewport, (), {
     return 1;
 });
 
+// The page's activity (followPageActivity()): 0 hidden, 1 shown without the focus, 2 active, to
+// Module.brulionActivityEvent on every change. (A window's blur event comes before
+// document.hasFocus() says so: the focus is kept from the events, read once at the start.)
+EM_JS(void, brulion_shell_watch_activity, (), {
+    var doc = globalThis["document"];
+    if (!doc || !doc.addEventListener) return;
+    var focused = !doc.hasFocus || doc.hasFocus();
+    var last = 2;
+    var report = function() {
+        var state = doc.visibilityState === "hidden" ? 0 : focused ? 2 : 1;
+        if (state === last) return;
+        last = state;
+        Module["brulionActivityEvent"](state);
+    };
+    doc.addEventListener("visibilitychange", report);
+    globalThis.addEventListener("focus", function() { focused = true; report(); });
+    globalThis.addEventListener("blur", function() { focused = false; report(); });
+    report();
+});
+
 namespace brulion::platform {
 
 /// JavaScript -> C++ (registered with embind as Module.brulionViewportEvent).
@@ -208,7 +230,27 @@ struct WasmShellJs
                 },
                 Qt::QueuedConnection);
     }
+
+    /// The page's state as the last event of followPageActivity() said.
+    static inline Qt::ApplicationState pageState = Qt::ApplicationActive;
+    /// followPageActivity()'s events (brulion_shell_watch_activity: 0 hidden, 1 inactive, 2 active).
+    static void activityEvent(int state)
+    {
+        pageState = state == 0 ? Qt::ApplicationHidden : state == 1 ? Qt::ApplicationInactive : Qt::ApplicationActive;
+        QWindowSystemInterface::handleApplicationStateChanged(pageState);
+    }
 };
+
+void followPageActivity()
+{
+    // Qt makes the app active itself when its window takes the focus (at the start, after a popup
+    // window): the page's state wins over that.
+    QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, qGuiApp, [](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && WasmShellJs::pageState != Qt::ApplicationActive)
+            QWindowSystemInterface::handleApplicationStateChanged(WasmShellJs::pageState);
+    });
+    brulion_shell_watch_activity();
+}
 
 void watchVisualViewport(std::function<void(const BrowserViewport &viewport)> callback)
 {
@@ -265,4 +307,5 @@ QString pageScheme()
 EMSCRIPTEN_BINDINGS(brulion_wasm_shell)
 {
     emscripten::function("brulionViewportEvent", &brulion::platform::WasmShellJs::viewportEvent);
+    emscripten::function("brulionActivityEvent", &brulion::platform::WasmShellJs::activityEvent);
 }

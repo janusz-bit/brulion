@@ -302,8 +302,8 @@ Chromium: `$CHROME` or `chromium`/`google-chrome` from `PATH`; WebGL 2 through S
 `tests/web/` (a separate npm project: `@playwright/test` 1.64.1 and `pngjs` 7.0.0; CMake skips it)
 checks the built site in **Chromium and Firefox** — pictures from the internet (below, "Pictures
 from the internet"), the stylus in the drawing editor ("Stylus (pressure)"), PDFs ("PDFs in the browser"), parts
-of a link to a page in a folder (`linkparts.spec.mjs`, below) and the documentation notebook (`docs.spec.mjs`,
-below). GitHub Actions runs it in
+of a link to a page in a folder (`linkparts.spec.mjs`, below), the documentation notebook (`docs.spec.mjs`,
+below) and the AI chat (`chat.spec.mjs`, below). GitHub Actions runs it in
 `wasm.yml` (job `browsers`, after `build`; the release waits for it — it calls `wasm.yml`); the HTML report, screenshots and traces of failed tests are in the `web-browser-tests` artifact
 (7 days). In CI a failed test is retried once (`retries: 1`; one that passes the second time is marked
 "flaky" in the report). Locally, after `scripts/wasm-build.sh`:
@@ -326,7 +326,9 @@ message on a name that is no secure context.
 * **Servers** (`tests/web/lib/servers.mjs`, in the test process, ports chosen by the system): the site at
   `https://brulion.test:<p>/brulion/` and `http://brulion.test:<p>/brulion/` (insecure
   context), pictures at `https://img-cors.brulion.test` (`Access-Control-Allow-Origin: *`),
-  `https://img-nocors.brulion.test` (no CORS headers) and `http://img-http.brulion.test`. The browsers
+  `https://img-nocors.brulion.test` (no CORS headers), `http://img-http.brulion.test` and an
+  OpenAI-compatible chat API at `https://ai.brulion.test` (CORS for any origin, its preflights
+  answered; the answer after a delay the test sets, streamed when asked). The browsers
   themselves resolve the `*.test` names to 127.0.0.1 (Chromium `--host-resolver-rules`, Firefox
   `network.dns.forceResolve`) — no `/etc/hosts`, and no IP addresses: `127.0.0.1` is
   "trustworthy" for browsers (no mixed content blocking), and a private network for Brulion (export would
@@ -338,6 +340,18 @@ message on a name that is no secure context.
   could reject a page with such a certificate; it does not touch requests to other sites anyway),
   `?now=2026-10-14 10:00` and `?route=…` in a tab marked for tests (`markTestTab` in
   `tests/web/lib/brulion.mjs`; "Running locally" above).
+* **The AI chat** (`chat.spec.mjs`, `?selftest=chat`): the assistant switched on in the seeded
+  settings, its server `ai.brulion.test`; a new conversation's route with its prompt (sent once the
+  notebook is ready) reaches the server as the browser sends it — the model, the words, from the
+  site's origin — and with another tab in front the answer comes as the browser's notification,
+  once: the chat asks for it and `WasmNotifier` makes it. (Headless browsers keep both tabs shown and
+  focused: the test tells the page it is hidden, `visibilitychange`, as a browser does — "A tab in
+  the background" under "Notifications (reminders)".) The app reports what the chat did,
+  which a page's script cannot read off the canvas (`window.brulionChatSelfTest`,
+  `diag::ChatSelfTest`: the conversations sent to, the notifications it asked for, the failures it
+  showed). The notifications are recorded around the browser's own by an init script (Firefox under
+  Playwright has no notification permission to grant); the browser's notification itself is
+  `scripts/wasm-smoke.mjs --notify`'s.
 * **The page around the app** (`shell.spec.mjs`; without the app: a stub `qtloader.js` records its
   arguments): without the tab marker a link does not run tests on the notebook and does not pass on the route
   or the clock; in a test tab each of them is a single argument (`--route=--vault=…` does not
@@ -769,6 +783,16 @@ prefix browsers allow a web page to handle (`web+brulion://daily`,
 * `activated(id, path, line)` after a click (the page gets focus),
 * `firesWhenClosed()` = false: the browser notifies of nothing with the tab closed —
   the times are tracked by the core (`ReminderScheduler`) in the open app.
+
+**A tab in the background.** Qt for WebAssembly keeps the app active in a tab behind another, so
+`platform::followPageActivity()` (`wasm/wasmshell.h`, from `main.cpp`) makes Qt's application state
+follow the page: hidden (`visibilitychange`: another tab in front, a minimised window) is
+`Qt::ApplicationHidden`, shown without the focus (the window's `blur`: another window in front)
+`Qt::ApplicationInactive`, else `Qt::ApplicationActive` — and the page's state wins when Qt makes
+the app active itself as its window takes the focus. What the app does when it is left happens in
+the browser too: a chat's answer comes as a notification (`WorkspaceChats` notifies only an app
+that is not active), the open page and the index cache are written, the app lock counts the time
+away.
 
 Chrome on Android does not let a page create notifications (`new Notification` →
 "Illegal constructor"); then the notification goes through the service worker registration, and

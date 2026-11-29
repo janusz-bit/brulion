@@ -59,6 +59,14 @@ struct BrowserViewport {
 /// (phone)".
 void watchVisualViewport(std::function<void(const BrowserViewport &viewport)> callback);
 
+/// Makes Qt's application state follow the page, which Qt for WebAssembly never does itself (the
+/// app stays active in a tab behind another): a hidden page (another tab in front, a minimised
+/// window) is Qt::ApplicationHidden, a shown page without the keyboard focus (another window in
+/// front) Qt::ApplicationInactive, else Qt::ApplicationActive — so what the app does when it is
+/// left (a chat's answer as a notification, the open page and the index cache written, the app
+/// lock's timer) happens in the browser too. Call once, after the QGuiApplication exists.
+void followPageActivity();
+
 /// Remembers the UI language ("en" or "pl") in the page's localStorage ("brulion.language"), so
 /// the loading screen of the next start speaks it before Qt runs (wasm/index.html: English
 /// until Polish was chosen). Storage that refuses is ignored.
