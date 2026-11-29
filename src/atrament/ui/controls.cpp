@@ -158,7 +158,7 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListen
 }
 
 Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
-                  ToggleListener onChange, const ControlLook &look)
+                  ToggleListener onChange, const ControlLook &look, AnyElement leading)
 {
     const float width = look.touch ? 40 : 34;
     const float height = look.touch ? 24 : 20;
@@ -177,6 +177,7 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16stri
             .when(!description.empty(), [description](Div &&d) { return std::move(d).ariaDescription(description); })
             .checked(on)
             .onClick([onChange, on](const ClickEvent &, Window &w, App &a) { onChange(!on, w, a); })
+            .when(!leading.isEmpty(), [&leading](Div &&d) { return std::move(d).child(std::move(leading)); })
             .child(div().flex1()
                            .flexCol()
                            .gap(2)

@@ -28,7 +28,11 @@ constexpr ColorField<SettingsLook> kColors[] = {{"text", &SettingsLook::text},
                                                 {"pressed", &SettingsLook::pressed},
                                                 {"buttonBorder", &SettingsLook::buttonBorder},
                                                 {"field", &SettingsLook::field},
-                                                {"danger", &SettingsLook::danger}};
+                                                {"danger", &SettingsLook::danger},
+                                                {"successBg", &SettingsLook::successBg},
+                                                {"successFg", &SettingsLook::successFg},
+                                                {"warningBg", &SettingsLook::warningBg},
+                                                {"warningFg", &SettingsLook::warningFg}};
 constexpr SizeField<SettingsLook> kSizes[] = {
         {"textSize", &SettingsLook::textSize},         {"smallSize", &SettingsLook::smallSize},
         {"headingSize", &SettingsLook::headingSize},   {"radius", &SettingsLook::radius},
@@ -59,7 +63,12 @@ constexpr float kTextGrow = 1e6f;
 
 SettingControl switchFrom(const QVariantMap &row)
 {
-    return SettingSwitch{row.value(u"on"_s).toBool()};
+    return SettingSwitch{row.value(u"on"_s).toBool(), row.value(u"icon"_s).toString()};
+}
+
+SettingControl badgeFrom(const QVariantMap &row)
+{
+    return SettingBadge{row.value(u"text"_s).toString(), row.value(u"tone"_s).toString()};
 }
 
 SettingControl choiceFrom(const QVariantMap &row)
@@ -139,8 +148,9 @@ SettingControl fieldFrom(const QVariantMap &row)
 }
 
 constexpr std::pair<QStringView, SettingControl (*)(const QVariantMap &)> kKinds[] = {
-        {u"field", &fieldFrom},       {u"switch", &switchFrom}, {u"choice", &choiceFrom}, {u"button", &buttonFrom},
-        {u"swatches", &swatchesFrom}, {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
+        {u"field", &fieldFrom},   {u"badge", &badgeFrom},   {u"switch", &switchFrom},
+        {u"choice", &choiceFrom}, {u"button", &buttonFrom}, {u"swatches", &swatchesFrom},
+        {u"checks", &checksFrom}, {u"order", &orderFrom},   {u"slots", &slotsFrom}};
 
 // A row with one control of its own, which Tab focuses (not a heading, nor a list or a grid of
 // several below its words: the Layout group's).
@@ -174,6 +184,17 @@ void ring(at::Style &s, at::Color colour)
 
 } // namespace
 
+// A button after a row's control: its words by their keys.
+constexpr std::pair<const char *, QString SettingExtra::*> kExtraWords[] = {{"key", &SettingExtra::key},
+                                                                            {"icon", &SettingExtra::icon},
+                                                                            {"label", &SettingExtra::label},
+                                                                            {"text", &SettingExtra::text}};
+
+SettingExtra SettingExtra::fromMap(const QVariantMap &extra)
+{
+    return withWordsFrom(SettingExtra{}, extra, kExtraWords);
+}
+
 SettingItem SettingItem::fromMap(const QVariantMap &item)
 {
     return {item.value(u"value"_s), item.value(u"text"_s).toString(), item.value(u"icon"_s).toString()};
@@ -181,16 +202,23 @@ SettingItem SettingItem::fromMap(const QVariantMap &item)
 
 SettingRow SettingRow::fromMap(const QVariantMap &row)
 {
-    SettingRow r{row.value(u"key"_s).toString(), row.value(u"title"_s).toString(),
-                 row.value(u"description"_s).toString(), SettingHeading{}, std::nullopt};
+    SettingRow r{row.value(u"key"_s).toString(),
+                 row.value(u"title"_s).toString(),
+                 row.value(u"description"_s).toString(),
+                 SettingHeading{},
+                 {},
+                 false};
     const QString kind = row.value(u"kind"_s).toString();
     for (const auto &[name, parse] : kKinds)
         if (name == kind)
             r.control = parse(row);
+    // (`extra`: one; `extras`: a list.)
     const QVariantMap extra = row.value(u"extra"_s).toMap();
     if (!extra.isEmpty())
-        r.extra = SettingExtra{extra.value(u"key"_s).toString(), extra.value(u"icon"_s).toString(),
-                               extra.value(u"label"_s).toString()};
+        r.extras.push_back(SettingExtra::fromMap(extra));
+    for (const SettingExtra &e : mapsAs(row.value(u"extras"_s).toList(), &SettingExtra::fromMap))
+        r.extras.push_back(e);
+    r.disabled = row.value(u"disabled"_s).toBool();
     return r;
 }
 
@@ -513,64 +541,109 @@ at::AnyElement SettingsView::below(int row, at::AnyElement content)
             .child(m_parts.tracker(row, Part::Row, true));
 }
 
+// A choice's segmented control (its icons; disabled: faded, asking nothing), focused by its row.
+at::Div SettingsView::choiceControl(int row, const SettingChoice &choice, at::Context<SettingsView> &cx)
+{
+    const SettingRow &r = m_look.rows[std::size_t(row)];
+    const QString key = r.key;
+    const QVariantList values = choice.values;
+    const bool disabled = r.disabled;
+    return at::segmented(at::ElementId(u"choice", std::uint64_t(row)), choice.options, choice.selected,
+                         u16View(r.title),
+                         cx.listener([key, values, disabled](SettingsView &v, int index, at::Window &,
+                                                             at::Context<SettingsView> &) {
+                             if (!disabled)
+                                 v.act(u"choose"_s, {{u"key"_s, key}, {u"value"_s, values.value(index)}});
+                         }),
+                         m_look.controls, choiceIcons(choice))
+            .disabled(disabled)
+            .opacity(disabled ? 0.5f : 1.0f)
+            .flexGrow(1)
+            .trackFocus(m_focus[std::size_t(row)])
+            .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); });
+}
+
 // The row's control (a heading has none): a choice of segments, a button; a switch is its row.
 at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
 {
     const SettingRow &r = m_look.rows[std::size_t(row)];
-    const QString key = r.key;
     at::Div d = at::div().relative().flexRow().flexShrink0();
     if (const auto *choice = std::get_if<SettingChoice>(&r.control)) {
-        const QVariantList values = choice->values;
-        std::move(d).flexGrow(1).child(at::segmented(at::ElementId(u"choice", std::uint64_t(row)), choice->options,
-                                                     choice->selected, u16View(r.title),
-                                                     cx.listener([key, values](SettingsView &v, int index, at::Window &,
-                                                                               at::Context<SettingsView> &) {
-                                                         v.act(u"choose"_s,
-                                                               {{u"key"_s, key}, {u"value"_s, values.value(index)}});
-                                                     }),
-                                                     m_look.controls, choiceIcons(*choice))
-                                               .flexGrow(1)
-                                               .trackFocus(m_focus[std::size_t(row)])
-                                               .focused([c = m_look.focusRing](at::Style &s) { ring(s, c); }));
+        std::move(d).flexGrow(1).child(choiceControl(row, *choice, cx));
+    } else if (const auto *badgeRow = std::get_if<SettingBadge>(&r.control)) {
+        std::move(d).itemsCenter().child(badge(*badgeRow));
     } else if (const auto *b = std::get_if<SettingButton>(&r.control)) {
-        std::move(d).when(!b->ghost, [](at::Div &&e) { return std::move(e).flexGrow(1); }).child(button(row, *b));
+        std::move(d).flexGrow(b->ghost ? 0 : 1).child(button(row, *b));
     } else if (const auto *s = std::get_if<SettingSwatches>(&r.control)) {
         // (Compact: below the text always, as a wrapping group in ShellSettingRow.)
         std::move(d)
                 .when(m_look.compact, [](at::Div &&e) { return std::move(e).wFull(); })
                 .child(swatches(row, *s, cx));
-    }
-    if (const auto *f = std::get_if<SettingField>(&r.control))
+    } else if (const auto *f = std::get_if<SettingField>(&r.control)) {
         // (ConfigField's 260 px; compact: the row's width, below the words always.)
         std::move(d).w(m_look.compact ? at::Length::percent(100) : at::Length::px(260)).child(fieldElement(row, *f));
-    if (r.extra)
-        std::move(d).gap(8).child(extraButton(*r.extra));
-    return std::move(d).child(m_parts.tracker(row, Part::Control, false));
+    }
+    return withExtras(std::move(d), r).child(m_parts.tracker(row, Part::Control, false));
 }
 
-// An icon-only button after a row's control: a ghost square of the button's height.
+// A row's control with its extras after it.
+at::Div SettingsView::withExtras(at::Div control, const SettingRow &r)
+{
+    // (The builder changes the element in place: no assignment of it to itself.)
+    for (const SettingExtra &e : r.extras)
+        std::move(control).gap(8).child(extraButton(e));
+    return control;
+}
+
+// A button after a row's control: BButton's small framed one with words, or an icon-only ghost
+// square; a click asks with the pointer's place (a menu of the host's opens there).
 at::AnyElement SettingsView::extraButton(const SettingExtra &e)
 {
     const SettingsView *self = this;
     const QString key = e.key;
     const float side = m_look.controls.touch ? std::max(m_look.buttonHeight, 44.0f) : m_look.buttonHeight;
+    at::Div button =
+            e.text.isEmpty()
+                    ? at::div()
+                              .size(side)
+                              .flexRow()
+                              .itemsCenter()
+                              .justifyCenter()
+                              .rounded(m_look.radius)
+                              .hover([c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); })
+                              .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
+                              .cursorPointer()
+                              .ariaLabel(u16View(e.label))
+                              .child(editor::atr::iconElement(e.icon, m_look.iconSize, m_look.text))
+                    : buttonLook(e.text, e.icon, false).flexGrow(0).ariaLabel(u16View(e.text));
+    return std::move(button)
+            .flexShrink0()
+            .role(at::Role::Button)
+            .onClick([self, key](const at::ClickEvent &click, at::Window &w, at::App &) {
+                self->act(u"click"_s,
+                          {{u"key"_s, key}, {u"x"_s, click.down.position.x}, {u"y"_s, click.down.position.y}});
+                w.stopPropagation();
+            });
+}
+
+// A status at a row's end: BBadge's pill, its tone's colours.
+at::AnyElement SettingsView::badge(const SettingBadge &b) const
+{
+    const bool success = b.tone == u"success", warning = b.tone == u"warning";
+    const at::Color fill = success ? m_look.successBg : warning ? m_look.warningBg : m_look.controls.band;
+    const at::Color words = success ? m_look.successFg : warning ? m_look.warningFg : m_look.muted;
     return at::div()
-            .size(side)
             .flexShrink0()
             .flexRow()
             .itemsCenter()
-            .justifyCenter()
-            .rounded(m_look.radius)
-            .hover([c = m_look.hover](at::Style &s) { s.background = at::Background::solid(c); })
-            .active([c = m_look.pressed](at::Style &s) { s.background = at::Background::solid(c); })
-            .cursorPointer()
-            .role(at::Role::Button)
-            .ariaLabel(u16View(e.label))
-            .onClick([self, key](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->act(u"click"_s, {{u"key"_s, key}});
-                w.stopPropagation();
-            })
-            .child(editor::atr::iconElement(e.icon, m_look.iconSize, m_look.text));
+            .px(8)
+            .h(22)
+            .roundedFull()
+            .bg(fill)
+            .textColor(words)
+            .textSize(m_look.smallSize)
+            .fontMedium()
+            .child(at::text(u16View(b.text)));
 }
 
 // A text field: BTextField's frame (the danger colour with an error), its leading icon, the row's
@@ -706,7 +779,9 @@ at::AnyElement SettingsView::switchRow(int row, const SettingSwitch &sw, at::Con
                              cx.listener([key](SettingsView &v, bool on, at::Window &, at::Context<SettingsView> &) {
                                  v.act(u"toggle"_s, {{u"key"_s, key}, {u"on"_s, on}});
                              }),
-                             m_look.controls)
+                             m_look.controls,
+                             sw.icon.isEmpty() ? at::AnyElement()
+                                               : editor::atr::iconElement(sw.icon, m_look.iconSize, m_look.muted))
             .relative()
             .rounded(m_look.radius)
             .trackFocus(m_focus[std::size_t(row)])

@@ -2185,6 +2185,20 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    clock as the field's extra button (its dialog the section's), the warnings QML under the card;
    self-test `tst_views_qml_atrament_notebook_settings` (a folder typed and saved, a refused file
    name format's error, the new pages' mode).
+   **Next, the Reminders group** (design, 2026-11-29): its rows need two things more —
+   * a row's **extras** (the one `extra` grown into a list): buttons after its control, each an
+     icon-only square (`{key, icon, label}`, as "Choose another font") or BButton's small framed
+     button (`{key, text, icon}`) — the sound's "Choose ringtone…" and "Play sample" after its
+     choice, the system settings' "Reminders" and "Alarms"; a click asks `click` {key, x, y} (the
+     pointer: a menu of sounds opens there);
+   * a **badge** kind (`{text, tone: "success" | "warning"}`): BBadge's pill at the row's end
+     (the permission's "Allowed" / "Not allowed"), its extras after it ("Allow").
+   A switch row gets its `icon` before its words (BSwitch's iconName: the bell); a choice can be
+   `disabled` (the background check while reminders are off: drawn faded, asking nothing).
+   **Built** (2026-11-29, the view; the section not hosted yet): `extras` (with `extra` still read
+   as one), the badge, a switch's icon (the framework's switchControl takes a leading element), a
+   disabled choice. `tst_atrament_settings` (extrasAfterTheControl, badgeRow, switchWithAnIcon,
+   disabledChoiceAsksNothing; 44 checks).
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

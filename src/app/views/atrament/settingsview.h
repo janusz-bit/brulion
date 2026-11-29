@@ -36,6 +36,7 @@ namespace brulion::views::atr {
 struct SettingHeading { };
 struct SettingSwitch {
     bool on = false;
+    QString icon; // before its words ("": none)
 };
 struct SettingChoice {
     std::vector<std::u16string> options; // the segments' words
@@ -83,6 +84,11 @@ struct SettingOrder {
 struct SettingSlots {
     std::vector<SettingItem> items;
 };
+// A status at a row's end (a permission's "Allowed"): BBadge's pill in its tone.
+struct SettingBadge {
+    QString text;
+    QString tone; // "success" | "warning" (another: neutral)
+};
 // A text field (a ConfigField): the host's text, its placeholder and leading icon, the host's error.
 struct SettingField {
     QString text;
@@ -91,17 +97,20 @@ struct SettingField {
     QString error; // "": none
 };
 using SettingControl = std::variant<SettingHeading, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
-                                    SettingChecks, SettingOrder, SettingSlots, SettingField>;
+                                    SettingChecks, SettingOrder, SettingSlots, SettingField, SettingBadge>;
 
 // How many swatches `swatchWidth` wide a line holds in `room`: all of them when they fit, else the
 // same number on each line (8 in two lines: 4 + 4, not 7 + 1) — ShellSettingRow.evenWrapWidth's.
 int swatchesPerLine(int count, float swatchWidth, float room);
 
-// An icon-only button after a row's control ("Choose another font" beside the font's choice).
+// A button after a row's control: icon-only (`text` "": "Choose another font" beside the font's
+// choice) or BButton's small framed one with words ("Choose ringtone…").
 struct SettingExtra {
     QString key; // what its click asks for
     QString icon;
-    QString label; // its name for screen readers
+    QString label; // an icon-only one's name for screen readers
+    QString text;
+    static SettingExtra fromMap(const QVariantMap &extra); // {key, icon, label, text}
 };
 
 struct SettingRow {
@@ -109,7 +118,8 @@ struct SettingRow {
     QString title;
     QString description;
     SettingControl control;
-    std::optional<SettingExtra> extra;
+    std::vector<SettingExtra> extras; // after its control
+    bool disabled = false;            // drawn faded, asking nothing (a choice)
     // From one of the look's `rows`: {key, title, description, kind} and the kind's own — "switch"
     // {on}, "choice" {options: [{value, text, icon}], value}, "button" {text, icon, ghost} (without
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
@@ -132,6 +142,10 @@ struct SettingsLook {
     atrament::Color buttonBorder = atrament::rgb(0x8c959f); // Theme.borderStrong
     atrament::Color field = atrament::rgb(0xffffff);        // a text field's: Theme.bgElevated
     atrament::Color danger = atrament::rgb(0xcf222e);       // an error's: Theme.danger
+    atrament::Color successBg = atrament::rgba(0x1a7f3726); // BBadge's tones: Theme.successBg / successText
+    atrament::Color successFg = atrament::rgb(0x1a7f37);
+    atrament::Color warningBg = atrament::rgba(0x9a670026); // Theme.warningBg / warningText
+    atrament::Color warningFg = atrament::rgb(0x9a6700);
     float textSize = 14;                                    // Theme.textBase
     float smallSize = 12;                                   // Theme.textSm
     float headingSize = 20;                                 // Theme.textXl
@@ -201,6 +215,9 @@ private:
     std::optional<atrament::AnyElement> heldBelow(int row, atrament::Context<SettingsView> &cx);
     atrament::AnyElement switchRow(int row, const SettingSwitch &sw, atrament::Context<SettingsView> &cx);
     atrament::AnyElement extraButton(const SettingExtra &e);
+    atrament::Div withExtras(atrament::Div control, const SettingRow &r);
+    atrament::Div choiceControl(int row, const SettingChoice &choice, atrament::Context<SettingsView> &cx);
+    atrament::AnyElement badge(const SettingBadge &b) const;
     atrament::AnyElement swatches(int row, const SettingSwatches &s, atrament::Context<SettingsView> &cx);
     atrament::AnyElement swatch(int row, int index, const SettingSwatch &s, bool selected);
     atrament::SegmentIcon choiceIcons(const SettingChoice &choice) const;

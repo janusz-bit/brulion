@@ -193,6 +193,10 @@ private Q_SLOTS:
     void fieldFollowsTheHostWhileNotEdited();
     void fieldError();
     void clickMovesBetweenFields();
+    void extrasAfterTheControl();
+    void badgeRow();
+    void switchWithAnIcon();
+    void disabledChoiceAsksNothing();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -720,9 +724,9 @@ void TestAtramentSettings::extraIconButton()
                      {u"extra"_s, QVariantMap{{u"key"_s, u"editorFontPick"_s}, {u"icon"_s, u"pencil"_s},
                                              {u"label"_s, u"Wybierz inną czcionkę"_s}}}};
     const SettingRow parsed = SettingRow::fromMap(font);
-    QVERIFY(parsed.extra);
-    QCOMPARE(parsed.extra->key, u"editorFontPick"_s);
-    QVERIFY(!SettingRow::fromMap(generalRows()[0].toMap()).extra);
+    QCOMPARE(int(parsed.extras.size()), 1);
+    QCOMPARE(parsed.extras[0].key, u"editorFontPick"_s);
+    QVERIFY(SettingRow::fromMap(generalRows()[0].toMap()).extras.empty());
     Harness h({{u"rows"_s, QVariantList{font}}}, {800, 300});
     const at::AccessibilityNode *pick = h.node(at::Role::Button, u"Wybierz inną czcionkę");
     QVERIFY2(pick, qPrintable(h.dump()));
@@ -730,7 +734,8 @@ void TestAtramentSettings::extraIconButton()
     QVERIFY(pick->bounds.left() >= choice.right());
     QVERIFY(pick->bounds.width() < 48);
     h.tw.simulateClick(pick->bounds.center());
-    QCOMPARE(h.actions, (QStringList{u"click key=editorFontPick"_s}));
+    QVERIFY2(h.actions.size() == 1 && h.actions.last().startsWith(u"click key=editorFontPick x="_s),
+             qPrintable(h.actions.join(u'|')));
 }
 
 // Tab (or the host's revealRow) to a control asks the host to show its row (`reveal` {top, bottom}
@@ -950,6 +955,99 @@ void TestAtramentSettings::clickMovesBetweenFields()
     h.tw.simulateTyping(u"x");
     h.tw.simulateKeystrokes(u"enter");
     QCOMPARE(h.actions.last(), u"edit key=journalFileFormat text=x"_s);
+}
+
+// A row's extras: buttons after its control — a framed one with words, an icon-only one; a click
+// asks with the pointer's place (a menu opens there).
+void TestAtramentSettings::extrasAfterTheControl()
+{
+    QVariantMap sound{
+            {u"key"_s, u"reminderSound"_s},
+            {u"kind"_s, u"choice"_s},
+            {u"title"_s, u"Dźwięk przypomnienia"_s},
+            {u"options"_s, QVariantList{option(u"default"_s, u"Domyślny"_s), option(u"silent"_s, u"Cisza"_s)}},
+            {u"value"_s, u"default"_s},
+            {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"chooseRingtone"_s}, {u"text"_s, u"Wybierz dzwonek…"_s}},
+                                       QVariantMap{{u"key"_s, u"playSample"_s},
+                                                   {u"icon"_s, u"play"_s},
+                                                   {u"label"_s, u"Odtwórz próbkę"_s}}}}};
+    QCOMPARE(int(SettingRow::fromMap(sound).extras.size()), 2);
+    Harness h({{u"rows"_s, QVariantList{sound}}}, {900, 300});
+    const at::AccessibilityNode *choose = h.node(at::Role::Button, u"Wybierz dzwonek");
+    const at::AccessibilityNode *play = h.node(at::Role::Button, u"Odtwórz próbkę");
+    QVERIFY2(choose && play, qPrintable(h.dump()));
+    QVERIFY(choose->bounds.left() >= h.node(at::Role::TabList, u"Dźwięk")->bounds.right());
+    QVERIFY(play->bounds.left() >= choose->bounds.right());
+    QVERIFY(play->bounds.width() < 48 && choose->bounds.width() > 60);
+    h.tw.simulateClick(choose->bounds.center());
+    QVERIFY2(h.actions.last().startsWith(u"click key=chooseRingtone x="_s), qPrintable(h.actions.last()));
+    h.tw.simulateClick(play->bounds.center());
+    QVERIFY(h.actions.last().startsWith(u"click key=playSample x="_s));
+}
+
+// A badge (a permission's state): BBadge's pill in its tone at the row's end, the extras after it.
+void TestAtramentSettings::badgeRow()
+{
+    QVariantMap row{
+            {u"key"_s, u"notifications"_s},
+            {u"kind"_s, u"badge"_s},
+            {u"title"_s, u"Powiadomienia"_s},
+            {u"text"_s, u"Brak zgody"_s},
+            {u"tone"_s, u"warning"_s},
+            {u"extras"_s, QVariantList{QVariantMap{{u"key"_s, u"allow:notifications"_s}, {u"text"_s, u"Zezwól"_s}}}}};
+    const SettingRow parsed = SettingRow::fromMap(row);
+    const auto *badge = std::get_if<SettingBadge>(&parsed.control);
+    QVERIFY(badge && badge->text == u"Brak zgody"_s && badge->tone == u"warning"_s);
+    Harness h({{u"rows"_s, QVariantList{row}}, {u"warningBg"_s, QColor(0xff, 0xee, 0xaa)}}, {900, 300});
+    const at::AccessibilityNode *words = h.node(at::Role::Text, u"Brak zgody");
+    QVERIFY2(words, qPrintable(h.dump()));
+    const at::Rect around = at::Rect::fromLTRB(words->bounds.left() - 12, words->bounds.top() - 6,
+                                               words->bounds.right() + 12, words->bounds.bottom() + 6);
+    QVERIFY(h.quadsIn(at::rgb(0xffeeaa), around) > 0);
+    const at::AccessibilityNode *allow = h.node(at::Role::Button, u"Zezwól");
+    QVERIFY(allow && allow->bounds.left() >= words->bounds.right());
+    h.tw.simulateClick(allow->bounds.center());
+    QVERIFY(h.actions.last().startsWith(u"click key=allow:notifications"_s));
+}
+
+// A switch row's icon before its words (BSwitch's iconName).
+void TestAtramentSettings::switchWithAnIcon()
+{
+    QVariantMap row{{u"key"_s, u"remindersEnabled"_s},
+                    {u"kind"_s, u"switch"_s},
+                    {u"title"_s, u"Przypomnienia i alarmy"_s},
+                    {u"icon"_s, u"bell"_s},
+                    {u"on"_s, true}};
+    Harness withIcon({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    row.remove(u"icon"_s);
+    Harness plain({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    // (The words — their first glyph — moved right by the icon and its gap.)
+    const auto wordsLeft = [](Harness &h) {
+        float left = 1e9f;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p))
+                left = std::min(left, g->bounds.left());
+        return left;
+    };
+    const float moved = wordsLeft(withIcon) - wordsLeft(plain);
+    QVERIFY2(moved > 12, qPrintable(QString::number(moved)));
+}
+
+// A disabled choice (the background check while reminders are off): drawn, asking nothing.
+void TestAtramentSettings::disabledChoiceAsksNothing()
+{
+    QVariantMap row{{u"key"_s, u"backgroundCheck"_s},
+                    {u"kind"_s, u"choice"_s},
+                    {u"title"_s, u"Sprawdzaj w tle"_s},
+                    {u"options"_s, QVariantList{option(0, u"Wył."_s), option(15, u"15 min"_s)}},
+                    {u"value"_s, 0},
+                    {u"disabled"_s, true}};
+    Harness h({{u"rows"_s, QVariantList{row}}}, {640, 300});
+    const at::AccessibilityNode *fifteen = h.node(at::Role::Tab, u"15 min");
+    QVERIFY(fifteen);
+    QVERIFY(h.node(at::Role::TabList, u"Sprawdzaj")->states.disabled);
+    h.tw.simulateClick(fifteen->bounds.center());
+    QVERIFY(h.actions.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSettings)

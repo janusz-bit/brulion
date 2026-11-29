@@ -48,9 +48,10 @@ using ValueListener = Fn<void(float value, Window &, App &)>;
 Div switchControl(ElementId id, bool on, std::u16string_view label, ToggleListener onChange,
                   const ControlLook &look = {});
 // The same with `description` below the label (a settings row's: muted, smaller, wrapped; the
-// node's description), the track centred on both.
+// node's description), the track centred on both; `leading` (an icon, BSwitch's iconName) before
+// the words.
 Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16string_view description,
-                  ToggleListener onChange, const ControlLook &look = {});
+                  ToggleListener onChange, const ControlLook &look = {}, AnyElement leading = {});
 
 // A check box: `label` beside an 18-px box (a finger's 22; BCheckBox's), filled in the switch's on colour with a
 // check when checked, framed in its off colour when not. A click — Space and Enter too, once
