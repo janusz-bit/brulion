@@ -68,7 +68,8 @@
 <context>
     <name>AttachmentSettings</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="188"/>
+        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="130"/>
+        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="318"/>
         <source>%n file(s) read</source>
         <translation>
             <numerusform>%n file read</numerusform>
@@ -76,7 +77,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="189"/>
+        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="131"/>
+        <location filename="../src/app/qml/attachments/AttachmentSettings.qml" line="319"/>
         <source>%n page(s) with text</source>
         <translation>
             <numerusform>%n page with text</numerusform>
@@ -760,7 +762,7 @@
     <name>ContentPdfView</name>
     <message numerus="yes">
         <location filename="../src/app/qml/content/ContentPdfView.qml" line="1702"/>
-        <location filename="../src/app/shell/shellselftest.cpp" line="4284"/>
+        <location filename="../src/app/shell/shellselftest.cpp" line="4318"/>
         <source>%n page(s)</source>
         <translation>
             <numerusform>%n page</numerusform>
@@ -1877,7 +1879,7 @@
 <context>
     <name>SettingsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4784"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4899"/>
         <source>%n warning(s) or error(s)</source>
         <translation>
             <numerusform>%n warning or error</numerusform>
@@ -1885,7 +1887,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="331"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="345"/>
         <source>Last check %1: %n reminder(s), the sync failed.</source>
         <translation>
             <numerusform>Last check %1: %n reminder, the sync failed.</numerusform>
@@ -1893,7 +1895,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1067"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1216"/>
         <source>%n command(s)</source>
         <translation>
             <numerusform>%n command</numerusform>
@@ -1901,7 +1903,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1067"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1216"/>
         <source>%n view(s)</source>
         <translation>
             <numerusform>%n view</numerusform>
@@ -1909,7 +1911,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="1068"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1217"/>
         <source>%n reaction(s)</source>
         <translation>
             <numerusform>%n reaction</numerusform>
@@ -1917,8 +1919,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="602"/>
-        <location filename="../src/app/qml/views/SettingsView.qml" line="2134"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="756"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="2216"/>
         <source>%n word(s), kept in this notebook and synced with it.</source>
         <translation>
             <numerusform>%n word, kept in this notebook and synced with it.</numerusform>
@@ -1926,7 +1928,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="3632"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="3678"/>
         <source>%n device(s) paired. Another one scans a code.</source>
         <translation>
             <numerusform>%n device paired. Another one scans a code.</numerusform>
@@ -1934,7 +1936,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="4299"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="4345"/>
         <source>Type check: %n warning(s), %1</source>
         <translation>
             <numerusform>Type check: %n warning, %1</numerusform>
@@ -1942,7 +1944,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/SettingsView.qml" line="333"/>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="347"/>
         <source>Last check %1: %n reminder(s).</source>
         <translation>
             <numerusform>Last check %1: %n reminder.</numerusform>
@@ -1961,7 +1963,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="366"/>
+        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="555"/>
         <source>%n file(s) will be replaced by the backup&apos;s version.</source>
         <translation>
             <numerusform>%n file will be replaced by the backup&apos;s version.</numerusform>
@@ -1969,7 +1971,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="367"/>
+        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="556"/>
         <source>%n file(s) will come back.</source>
         <translation>
             <numerusform>%n file will come back.</numerusform>
@@ -1977,7 +1979,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="368"/>
+        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="557"/>
         <source>%n file(s) the backup does not hold will go to the trash.</source>
         <translation>
             <numerusform>%n file the backup does not hold will go to the trash.</numerusform>
@@ -1985,7 +1987,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="372"/>
+        <location filename="../src/app/qml/shell/ShellBackupSettings.qml" line="561"/>
         <source>%n file(s) are too large to restore and stay as they are.</source>
         <translation>
             <numerusform>%n file is too large to restore and stays as it is.</numerusform>
@@ -2182,7 +2184,7 @@
 <context>
     <name>ShellSemanticSettings</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/shell/ShellSemanticSettings.qml" line="32"/>
+        <location filename="../src/app/qml/shell/ShellSemanticSettings.qml" line="121"/>
         <source>%n note(s) can be found by meaning.</source>
         <translation>
             <numerusform>%n note can be found by meaning.</numerusform>
@@ -2194,7 +2196,7 @@
     <name>ShellShareDialog</name>
     <message numerus="yes">
         <location filename="../src/app/qml/shell/ShellShareDialog.qml" line="35"/>
-        <location filename="../src/app/shell/shellselftest.cpp" line="10222"/>
+        <location filename="../src/app/shell/shellselftest.cpp" line="10256"/>
         <source>%n file(s) to save in the notebook</source>
         <translation>
             <numerusform>%n file to save in the notebook</numerusform>
@@ -2332,7 +2334,8 @@
 <context>
     <name>SyncSettings</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/SyncSettings.qml" line="92"/>
+        <location filename="../src/app/qml/io/SyncSettings.qml" line="58"/>
+        <location filename="../src/app/qml/io/SyncSettings.qml" line="194"/>
         <source>%n note(s) changed on two devices at once.</source>
         <translation>
             <numerusform>%n note changed on two devices at once.</numerusform>
@@ -2340,7 +2343,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/io/SyncSettings.qml" line="103"/>
+        <location filename="../src/app/qml/io/SyncSettings.qml" line="60"/>
+        <location filename="../src/app/qml/io/SyncSettings.qml" line="205"/>
         <source>%n warning(s) or error(s) since the app started. Every step of the sync, to check or to send.</source>
         <translation>
             <numerusform>%n warning or error since the app started. Every step of the sync, to check or to send.</numerusform>
