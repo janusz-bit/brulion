@@ -2284,6 +2284,19 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
    Settings' sections only Extensions (its AI groups) stays QML. `tst_atrament_settings` (keyCaps),
    `tst_ui_helpers` (shortcutKeysOf), self-test `tst_views_qml_atrament_shortcut_settings` (a
    command without a shortcut, Change recording, Ctrl+Alt+Shift+J becoming its shortcut).
+   **Next, Extensions** (design, 2026-11-29; the AI's groups free now): group by group in
+   SettingsView, first the Extensions group (notifications, habits, the gym, flashcards and their
+   notebook settings, each built-in extension's code). Its rows need one kind more: a **multi-line
+   field** (`multiline: true`: the cloze patterns, one a line) — a TextInput of several lines below
+   the words, as wide as the row, at least 64 px; Enter breaks a line, the edit is told when the
+   focus leaves it. A pair of fields in one QML row (the separators) becomes two rows of their own.
+   **Built** (2026-11-29): the Extensions group (`extensionsRows()`: 32 rows with flashcards on; a
+   built-in extension's code as a button row with Restore and Settings after it; the FSRS fit with
+   "Use the defaults"; the notebook's flashcard settings saved by key, a refusal the field's error)
+   and the multi-line field. `tst_atrament_settings` (multilineField: below the words, Enter breaks a
+   line, the edit told when the focus leaves; the fields' heights), self-test
+   `tst_views_qml_atrament_extension_settings` (Habits by its row with its code's row, the notes'
+   base ease typed and saved). The AI groups next.
 
 10. **Code mode's diff** (design, 2026-11-29; the rest of "After the three views" 1;
     `src/app/views/atrament/diffview.h`): GitDiffView.qml's `ListView` of RowLoader delegates (a

@@ -60,6 +60,8 @@ constexpr float kCompactRowGap = 24; // Theme.space6
 constexpr float kProgressGap = 12;   // Theme.space3: a progress bar under its row (BProgressBar)
 constexpr float kProgressHeight = 4; // BProgressBar's track
 constexpr float kKeyCapHeight = 18;  // BKbd's key cap
+constexpr float kFieldWidth = 260;   // ConfigField's
+constexpr float kMultilineHeight = 64;                 // a field of several lines, at least (BTextArea's)
 constexpr std::chrono::milliseconds kSpinnerFrame{33}; // a busy row drawn again as its spinner turns
 constexpr float kTextBesideGap = 16; // the text to its control (Theme.space4)
 constexpr float kStackedGap = 8;     // the text above its control (Theme.space2)
@@ -168,7 +170,9 @@ constexpr std::pair<const char *, QString SettingField::*> kFieldWords[] = {{"te
 
 SettingControl fieldFrom(const QVariantMap &row)
 {
-    return withWordsFrom(SettingField{}, row, kFieldWords);
+    SettingField f;
+    f.multiline = row.value(u"multiline"_s).toBool();
+    return withWordsFrom(std::move(f), row, kFieldWords);
 }
 
 SettingControl wordsFrom(const QVariantMap &row)
@@ -672,8 +676,8 @@ at::AnyElement SettingsView::control(int row, at::Context<SettingsView> &cx)
                 .when(m_look.compact, [](at::Div &&e) { return std::move(e).wFull(); })
                 .child(swatches(row, *s, cx));
     } else if (const auto *f = std::get_if<SettingField>(&r.control)) {
-        // (ConfigField's 260 px; compact: the row's width, below the words always.)
-        std::move(d).w(m_look.compact ? at::Length::percent(100) : at::Length::px(260)).child(fieldElement(row, *f));
+        // (ConfigField's 260 px; compact or of several lines: the row's width, below the words.)
+        std::move(d).w(fieldWidth(*f)).child(fieldElement(row, *f));
     }
     return withExtras(std::move(d), r).child(m_parts.tracker(row, Part::Control, false));
 }
@@ -785,6 +789,11 @@ at::AnyElement SettingsView::badge(const SettingBadge &b) const
 
 // A text field: BTextField's frame (the danger colour with an error), its leading icon, the row's
 // TextInput; the error's words below it.
+at::Length SettingsView::fieldWidth(const SettingField &f) const
+{
+    return m_look.compact || f.multiline ? at::Length::percent(100) : at::Length::px(kFieldWidth);
+}
+
 at::AnyElement SettingsView::fieldElement(int row, const SettingField &f)
 {
     const auto it = m_fields.find(m_look.rows[std::size_t(row)].key);
@@ -796,7 +805,12 @@ at::AnyElement SettingsView::fieldElement(int row, const SettingField &f)
                     .itemsCenter()
                     .gap(8)
                     .px(10)
-                    .h(m_look.controls.touch ? 44 : m_look.buttonHeight + 6)
+                    .when(!f.multiline,
+                          [this](at::Div &&d) {
+                              return std::move(d).h(m_look.controls.touch ? 44 : m_look.buttonHeight + 6);
+                          })
+                    .when(f.multiline,
+                          [](at::Div &&d) { return std::move(d).minH(kMultilineHeight).py(6).itemsStart(); })
                     .rounded(m_look.radius)
                     .bg(m_look.field)
                     .border(1)
@@ -977,6 +991,7 @@ void SettingsView::keepFields(at::Context<SettingsView> &cx)
         FieldInput &field = m_fields[r.key];
         if (!field.input) {
             at::TextInputOptions options;
+            options.multiline = f->multiline;
             options.caretColor = m_look.focusRing;
             options.selectionColor = m_look.hover;
             field.input = cx.newEntity<at::TextInput>(std::move(options));

@@ -211,6 +211,7 @@ private Q_SLOTS:
     void wordsRowWithExtras();
     void dangerWords();
     void keyCaps();
+    void multilineField();
 };
 
 // The rows as they come in: each kind's control and its values.
@@ -1405,4 +1406,41 @@ void TestAtramentSettings::keyCaps()
     look[u"rows"_s] = QVariantList{row};
     Harness none(look, {640, 300});
     QVERIFY(none.node(at::Role::Text, u"Brak skrótu"));
+}
+
+// A multi-line field (the cloze patterns): below the words, as wide as the row, taller; Enter breaks
+// a line and tells nothing, the edit is told when the focus leaves it.
+void TestAtramentSettings::multilineField()
+{
+    QVariantMap patterns = fieldRow(u"<<[123;;]answer[;;hint]>>"_s);
+    patterns[u"key"_s] = u"clozePatterns"_s;
+    patterns[u"title"_s] = u"Wzorce luk"_s;
+    patterns[u"multiline"_s] = true;
+    const SettingRow parsed = SettingRow::fromMap(patterns);
+    QVERIFY(std::get<SettingField>(parsed.control).multiline);
+    Harness h({{u"rows"_s, QVariantList{patterns, fieldRow(u"journals"_s)}}}, {640, 400});
+    const at::AccessibilityNode *field = h.node(at::Role::TextInput, u"Wzorce luk");
+    QVERIFY2(field, qPrintable(h.dump()));
+    QVERIFY(field->states.multiline);
+    const at::Rect row = h.part(0, SettingsView::Part::Row), words = h.part(0, SettingsView::Part::Text);
+    const at::Rect control = h.part(0, SettingsView::Part::Control);
+    QVERIFY2(control.top() >= words.bottom() && std::abs(control.width() - row.width()) < 1,
+             qPrintable(u"%1 %2"_s.arg(control.width()).arg(row.width())));
+    QVERIFY(control.height() >= 64);
+    // (Its text 6 px below its frame's border; a field of one line as tall as a button and 6 px,
+    // 44 on a touch screen.)
+    QVERIFY2(std::abs(field->bounds.top() - control.top() - 7) < 0.5f,
+             qPrintable(QString::number(field->bounds.top() - control.top())));
+    const float buttonHeight = SettingsLook::fromMap({}).buttonHeight;
+    QCOMPARE(h.part(1, SettingsView::Part::Control).height(), buttonHeight + 6);
+    Harness touch({{u"rows"_s, QVariantList{fieldRow(u"journals"_s)}}, {u"touch"_s, true}}, {640, 400});
+    QCOMPARE(touch.part(0, SettingsView::Part::Control).height(), 44.0f);
+    h.tw.simulateClick(field->bounds.center());
+    h.tw.simulateKeystrokes(u"ctrl-end");
+    h.tw.simulateKeystrokes(u"enter");
+    h.tw.simulateTyping(u"{{x}}");
+    QVERIFY(h.actions.isEmpty());
+    // (The focus elsewhere: the other field.)
+    h.tw.simulateClick(h.node(at::Role::TextInput, u"Folder dziennika")->bounds.center());
+    QCOMPARE(h.actions.last(), u"edit key=clozePatterns text=<<[123;;]answer[;;hint]>>\n{{x}}"_s);
 }

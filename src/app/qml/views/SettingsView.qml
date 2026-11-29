@@ -179,6 +179,8 @@ Item {
             AppController.updates.enabled = on
         else if (key === "remoteControl")
             AppSettings.setValue("devtools/remoteControl", on)
+        else if (Js.startsWith(key, "fc:"))
+            root.setFlashcardsFlag(Js.substringFrom(key, 3), on)
         else
             QmlCall.set(AppSettings, key, on)
     }
@@ -210,6 +212,31 @@ Item {
         const text = "" + AppController.routeText(settingInfo.map, "text")
         if (Js.startsWith(key, "config:"))
             root.saveConfig(Js.substringFrom(key, 7), text)
+        else if (Js.startsWith(key, "fc:"))
+            root.saveFlashcards(Js.substringFrom(key, 3), text)
+        else if (key === "flashcardsTags")
+            root.saveDeckTags(text)
+    }
+    /// The Extensions group drawn by Atrament: a key of the notebook's flashcard settings
+    /// (config.json "flashcards"), its refusal the field's error (ConfigField's FlashcardsField).
+    property var flashcardsErrors: ({})
+    function saveFlashcards(name: string, value: string): void {
+        const change = Js.withKey({}, name, value)
+        const ok = Workspace.setConfig({ flashcards: change })
+        root.flashcardsErrors = Js.withKey(root.flashcardsErrors, name, ok ? "" : qsTr("This value cannot be used."))
+    }
+    function setFlashcardsFlag(name: string, on: bool): void {
+        const change = Js.withKey({}, name, on)
+        Workspace.setConfig({ flashcards: change })
+    }
+    /// The decks' tags: the notebook's when one is open, else this device's.
+    function saveDeckTags(text: string): void {
+        if (!Workspace.isOpen) {
+            AppSettings.flashcardsTags = text
+            return
+        }
+        const ok = Workspace.setConfig({ flashcards: { tags: text } })
+        root.flashcardsErrors = Js.withKey(root.flashcardsErrors, "tags", ok ? "" : qsTr("This value cannot be used."))
     }
     function invalidConfigText(name: string): string {
         switch (name) {
@@ -406,6 +433,247 @@ Item {
         else if (key === "reminderTimeClock")
             root.reminderTimeRequested()
     }
+    // The Extensions group drawn by Atrament (settingsAtrament): what extensionsSection's first group
+    // shows; a pair of fields of one QML row (the separators) two rows here.
+    readonly property list<var> newCardsOptions: [{ value: 5, text: "5" }, { value: 10, text: "10" }, { value: 20, text: "20" },
+                                                  { value: 30, text: "30" }, { value: 50, text: "50" }]
+    readonly property list<var> retentionOptions: [{ value: 80, text: "80 %" }, { value: 85, text: "85 %" }, { value: 90, text: "90 %" },
+                                                   { value: 95, text: "95 %" }]
+    readonly property list<var> sourceRestore: [{ key: "restoreBuiltin", text: qsTr("Restore"), variant: "ghost" }]
+    readonly property list<var> sourceSettings: [{ key: "builtinSettings", text: qsTr("Settings"), icon: "settings", variant: "ghost" }]
+    readonly property list<var> sourceBoth: [
+        { key: "restoreBuiltin", text: qsTr("Restore"), variant: "ghost" },
+        { key: "builtinSettings", text: qsTr("Settings"), icon: "settings", variant: "ghost" }
+    ]
+    readonly property list<var> fsrsDefaultsButton: [{ key: "fsrsDefaults", text: qsTr("Use the defaults"), variant: "ghost",
+                                                       disabled: !Workspace.isOpen || root.fsrsFitting }]
+    /// A built-in extension's page of code in this notebook ("": none) and whether it has settings.
+    function builtinPage(builtin: string): string {
+        return Workspace.extensions.revision >= 0 ? Workspace.extensions.overridePage(builtin) : ""
+    }
+    function builtinHasSettings(builtin: string): bool {
+        return Workspace.extensions.revision >= 0 && Workspace.extensions.settingsCount(builtin) > 0
+    }
+    /// Its row's words: run from its page (`pageText` with the page's title), or built in.
+    function builtinText(builtin: string, pageText: string): string {
+        const page = root.builtinPage(builtin)
+        return page !== "" ? pageText.arg(Workspace.pageTitle(page))
+                           : qsTr("Built into Brulion. Edit it as a page of this notebook: the page then runs instead.")
+    }
+    function flashcardsText(name: string): string {
+        return "" + AppController.routeText(Workspace.config.flashcards, name)
+    }
+    function flashcardsFlag(name: string): bool {
+        return AppController.routeFlag(Workspace.config.flashcards, name)
+    }
+    function flashcardsError(name: string): string {
+        return "" + AppController.routeText(root.flashcardsErrors, name)
+    }
+    function fsrsText(): string {
+        if (root.fsrsFitting)
+            return qsTr("Fitting FSRS to the review log…")
+        if (root.fsrsOutcome !== "")
+            return root.fsrsOutcome
+        return root.flashcardsText("fsrsWeights") !== ""
+               ? qsTr("Cards are scheduled with parameters fitted to this notebook's reviews.")
+               : qsTr("Cards are scheduled with FSRS's default parameters. Fitting them to your review log predicts when you forget better (kept in this notebook).")
+    }
+    function extensionsRows(): list<var> {
+        // (Plain values first; each row's object made at its call.)
+        const habitsPage = root.builtinPage("nawyki"), gymPage = root.builtinPage("silownia"), cardsPage = root.builtinPage("fiszki")
+        const habitsSettings = root.builtinHasSettings("nawyki"), gymSettings = root.builtinHasSettings("silownia")
+        const cardsSettings = root.builtinHasSettings("fiszki")
+        const habitsText = root.builtinText("nawyki", qsTr("Habits run from their page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again."))
+        const gymText = root.builtinText("silownia", qsTr("The gym runs from its page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again."))
+        const cardsText = root.builtinText("fiszki", qsTr("Flashcards run from their page in this notebook (%1): change the code there. Restore puts the page in the trash, and the built-in code runs again."))
+        const notebookTags = root.flashcardsText("tags")
+        const single = root.flashcardsText("singleLineSeparator"), singleBoth = root.flashcardsText("singleLineReversedSeparator")
+        const multi = root.flashcardsText("multilineSeparator"), multiBoth = root.flashcardsText("multilineReversedSeparator")
+        const endMarker = root.flashcardsText("multilineEndMarker"), reviewTags = root.flashcardsText("reviewTags")
+        const patterns = root.flashcardsText("clozePatterns"), tagsToIgnore = root.flashcardsText("tagsToIgnore")
+        const noteTagsToIgnore = root.flashcardsText("noteTagsToIgnore"), foldersToIgnore = root.flashcardsText("foldersToIgnore")
+        const baseEase = root.flashcardsText("baseEase"), easyBonus = root.flashcardsText("easyBonus")
+        const hardFactor = root.flashcardsText("lapsesIntervalChange"), maxInterval = root.flashcardsText("maxNoteInterval")
+        const highlights = root.flashcardsFlag("clozeHighlights"), bold = root.flashcardsFlag("clozeBold")
+        const curly = root.flashcardsFlag("clozeCurly"), asInputs = root.flashcardsFlag("clozesAsInputs")
+        const folders = root.flashcardsFlag("foldersAsDecks"), random = root.flashcardsFlag("openRandomNote")
+        const balance = root.flashcardsFlag("loadBalance"), own = root.flashcardsText("fsrsWeights") !== ""
+        const tagsError = root.flashcardsError("tags"), singleError = root.flashcardsError("singleLineSeparator")
+        const singleBothError = root.flashcardsError("singleLineReversedSeparator"), multiError = root.flashcardsError("multilineSeparator")
+        const multiBothError = root.flashcardsError("multilineReversedSeparator"), endError = root.flashcardsError("multilineEndMarker")
+        const reviewError = root.flashcardsError("reviewTags"), patternsError = root.flashcardsError("clozePatterns")
+        const ignoreError = root.flashcardsError("tagsToIgnore"), noteIgnoreError = root.flashcardsError("noteTagsToIgnore")
+        const foldersError = root.flashcardsError("foldersToIgnore"), easeError = root.flashcardsError("baseEase")
+        const bonusError = root.flashcardsError("easyBonus"), hardError = root.flashcardsError("lapsesIntervalChange")
+        const maxError = root.flashcardsError("maxNoteInterval")
+        const fsrs = root.fsrsText()
+        const open = Workspace.isOpen
+        const cards = AppSettings.flashcardsEnabled
+        let rows = root.noSettingRows
+        rows = Js.appended(rows, { key: "extensionsNotify", kind: "switch", title: qsTr("Let extensions send notifications"),
+                                   description: qsTr("An extension tells you something with its name in the title: at most 10 an hour from one extension. Each is kept under Notifications."),
+                                   icon: "bell", on: AppSettings.extensionsNotify })
+        rows = Js.appended(rows, { key: "habitsEnabled", kind: "switch", title: qsTr("Habits"),
+                                   description: qsTr("Daily points ticked in the journal, with streaks and a month grid."), icon: "flame",
+                                   on: AppSettings.habitsEnabled })
+        if (AppSettings.habitsEnabled)
+            rows = Js.appended(rows, { key: "source:nawyki", kind: "button", title: qsTr("The habits' code"), description: habitsText,
+                                       text: habitsPage !== "" ? qsTr("Open") : qsTr("Edit the code"), icon: "code",
+                                       extras: habitsPage !== "" ? (habitsSettings ? root.sourceBoth : root.sourceRestore)
+                                                                 : (habitsSettings ? root.sourceSettings : root.noSettingRows) })
+        rows = Js.appended(rows, { key: "gymEnabled", kind: "switch", title: qsTr("Gym"),
+                                   description: qsTr("Workouts in the journal, plans that add weight, a rest timer and your progress."),
+                                   icon: "dumbbell", on: AppSettings.gymEnabled })
+        if (AppSettings.gymEnabled)
+            rows = Js.appended(rows, { key: "source:silownia", kind: "button", title: qsTr("The gym's code"), description: gymText,
+                                       text: gymPage !== "" ? qsTr("Open") : qsTr("Edit the code"), icon: "code",
+                                       extras: gymPage !== "" ? (gymSettings ? root.sourceBoth : root.sourceRestore)
+                                                              : (gymSettings ? root.sourceSettings : root.noSettingRows) })
+        rows = Js.appended(rows, { key: "flashcardsEnabled", kind: "switch", title: qsTr("Flashcards"),
+                                   description: qsTr("Cards written in your notes (“Question::Answer”, clozes, #card), shown again just before you would forget them."),
+                                   icon: "layers", on: cards })
+        if (!cards)
+            return rows
+        rows = Js.appended(rows, { key: "flashcardsNewPerDay", kind: "choice", title: qsTr("New cards a day"),
+                                   description: qsTr("How many cards never studied a session brings each day (at the end of a session you can learn more)."),
+                                   options: root.newCardsOptions, value: AppSettings.flashcardsNewPerDay })
+        rows = Js.appended(rows, { key: "flashcardsTypeAnswer", kind: "switch", title: qsTr("Type the answer"),
+                                   description: qsTr("A field for your answer before a card's answer is shown; the review then says whether it was right. On this device."),
+                                   on: AppSettings.flashcardsTypeAnswer })
+        rows = Js.appended(rows, { key: "flashcardsRetention", kind: "choice", title: qsTr("Desired retention"),
+                                   description: qsTr("The chance of remembering a card when it comes back: higher means more reviews."),
+                                   options: root.retentionOptions, value: AppSettings.flashcardsRetention })
+        rows = Js.appended(rows, { key: "flashcardsTags", kind: "field", title: qsTr("Tags of decks"),
+                                   description: qsTr("A note with one of these tags (or a tag under one, #flashcards/spanish) is a deck. Kept in this notebook; one without tags uses this device's."),
+                                   text: notebookTags !== "" ? notebookTags : AppSettings.flashcardsTags, placeholder: "flashcards, fiszki",
+                                   error: tagsError })
+        rows = Js.appended(rows, { key: "fc:singleLineSeparator", kind: "field", title: qsTr("Single-line separator"),
+                                   description: qsTr("Single-line cards: the question, the separator, the answer; the longer one asks both ways. Kept in this notebook. Empty switches one off."),
+                                   text: single, placeholder: "::", error: singleError })
+        rows = Js.appended(rows, { key: "fc:singleLineReversedSeparator", kind: "field", title: qsTr("Single-line separator, both ways"),
+                                   text: singleBoth, placeholder: ":::", error: singleBothError })
+        rows = Js.appended(rows, { key: "fc:multilineSeparator", kind: "field", title: qsTr("Multi-line separator"),
+                                   description: qsTr("A line that is only this text splits a multi-line card into the question above and the answer below; the second one asks both ways. Empty switches one off."),
+                                   text: multi, placeholder: "?", error: multiError })
+        rows = Js.appended(rows, { key: "fc:multilineReversedSeparator", kind: "field", title: qsTr("Multi-line separator, both ways"),
+                                   text: multiBoth, placeholder: "??", error: multiBothError })
+        rows = Js.appended(rows, { key: "fc:multilineEndMarker", kind: "field", title: qsTr("End of a multi-line card"),
+                                   description: qsTr("A line that is only this text ends a multi-line card or a cloze card, so that it can hold blank lines (for example ---). Empty: a blank line ends it."),
+                                   text: endMarker, placeholder: "", error: endError })
+        rows = Js.appended(rows, { key: "fc:clozeHighlights", kind: "switch", title: qsTr("Clozes from ==highlights=="),
+                                   description: qsTr("A line with ==an answer== (or ==1;;an answer;;a hint==) is a cloze card. Kept in this notebook."),
+                                   on: highlights, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:clozeBold", kind: "switch", title: qsTr("Clozes from **bold text**"),
+                                   description: qsTr("A line with **an answer** (or **1;;an answer;;a hint**) is a cloze card. Kept in this notebook."),
+                                   on: bold, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:clozeCurly", kind: "switch", title: qsTr("Clozes from {{curly brackets}}"),
+                                   description: qsTr("A line with {{an answer}} (or {{1;;an answer;;a hint}}) is a cloze card. Anki's {{c1::answer::hint}} always is. Kept in this notebook."),
+                                   on: curly, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:clozesAsInputs", kind: "switch", title: qsTr("Type the words of clozes"),
+                                   description: qsTr("A cloze card asks for its hidden words in a field, checked when you show the answer, as the plugin's “convert cloze patterns to inputs”. Kept in this notebook."),
+                                   on: asInputs, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:foldersAsDecks", kind: "switch", title: qsTr("Folders as decks"),
+                                   description: qsTr("Every note in a folder is read for cards, tagged or not, and its cards are in the deck of its folder (sub-folders are sub-decks), whatever their tags say. Notes outside any folder keep their tags. Kept in this notebook."),
+                                   on: folders, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:reviewTags", kind: "field", title: qsTr("Tags of notes to review"),
+                                   description: qsTr("A note with one of these tags (or a tag under one) is reviewed as a whole: its state goes into its header (sr-due, sr-interval, sr-ease), as in the Spaced Repetition plugin. Kept in this notebook; empty: #review."),
+                                   text: reviewTags, placeholder: "review", error: reviewError })
+        rows = Js.appended(rows, { key: "fc:clozePatterns", kind: "field", title: qsTr("Cloze patterns"),
+                                   description: qsTr("One a line, as in the Spaced Repetition plugin: the text before, [123;;]answer[;;hint], the text after — for example <<[123;;]answer[;;hint]>>. Kept in this notebook."),
+                                   text: patterns, placeholder: "", error: patternsError, multiline: true })
+        rows = Js.appended(rows, { key: "fc:tagsToIgnore", kind: "field", title: qsTr("Tags to ignore"),
+                                   description: qsTr("A note with one of these tags (or a tag under one) gives no flashcards. Kept in this notebook."),
+                                   text: tagsToIgnore, placeholder: qsTr("none"), error: ignoreError })
+        rows = Js.appended(rows, { key: "fc:noteTagsToIgnore", kind: "field", title: qsTr("Tags of notes not to review"),
+                                   description: qsTr("A note to review with one of these tags is left out of the notes' reviews. Kept in this notebook."),
+                                   text: noteTagsToIgnore, placeholder: qsTr("none"), error: noteIgnoreError })
+        rows = Js.appended(rows, { key: "fc:foldersToIgnore", kind: "field", title: qsTr("Folders to ignore"),
+                                   description: qsTr("Notes in these folders (paths or patterns like Archive/** separated by commas) give no flashcards and are not reviewed. Kept in this notebook."),
+                                   text: foldersToIgnore, placeholder: qsTr("none"), error: foldersError })
+        rows = Js.appended(rows, { key: "fc:baseEase", kind: "field", title: qsTr("Base ease of notes"),
+                                   description: qsTr("A new note's ease, as in the Spaced Repetition plugin (130–1000; 250). Kept in this notebook."),
+                                   text: baseEase, placeholder: "250", error: easeError })
+        rows = Js.appended(rows, { key: "fc:easyBonus", kind: "field", title: qsTr("Easy bonus"),
+                                   description: qsTr("How much longer a note waits after Easy than after Good (1–5; 1.3). Kept in this notebook."),
+                                   text: easyBonus, placeholder: "1.3", error: bonusError })
+        rows = Js.appended(rows, { key: "fc:lapsesIntervalChange", kind: "field", title: qsTr("Interval after Hard"),
+                                   description: qsTr("A note's interval is multiplied by this after Hard (0.1–1; 0.5). Kept in this notebook."),
+                                   text: hardFactor, placeholder: "0.5", error: hardError })
+        rows = Js.appended(rows, { key: "fc:maxNoteInterval", kind: "field", title: qsTr("Longest interval of notes"),
+                                   description: qsTr("In days (1–36525; a hundred years). Kept in this notebook."),
+                                   text: maxInterval, placeholder: "36525", error: maxError })
+        rows = Js.appended(rows, { key: "fc:openRandomNote", kind: "switch", title: qsTr("Review notes in random order"),
+                                   description: qsTr("The next note to review is drawn from the due ones (then the new ones) instead of the earliest first, as the plugin's “open a random note”. Kept in this notebook."),
+                                   on: random, disabled: !open })
+        rows = Js.appended(rows, { key: "fc:loadBalance", kind: "switch", title: qsTr("Balance the notes' review days"),
+                                   description: qsTr("A note's next review moves to the quietest day near it, as the plugin's load balancing does. Kept in this notebook."),
+                                   on: balance, disabled: !open })
+        rows = Js.appended(rows, { key: "fsrsFit", kind: "button", title: qsTr("Fit to my reviews"), description: fsrs, text: qsTr("Fit"),
+                                   disabled: !open || root.fsrsFitting, extras: own ? root.fsrsDefaultsButton : root.noSettingRows })
+        rows = Js.appended(rows, { key: "source:fiszki", kind: "button", title: qsTr("The flashcards' code"), description: cardsText,
+                                   text: cardsPage !== "" ? qsTr("Open") : qsTr("Edit the code"), icon: "code",
+                                   extras: cardsPage !== "" ? (cardsSettings ? root.sourceBoth : root.sourceRestore)
+                                                            : (cardsSettings ? root.sourceSettings : root.noSettingRows) })
+        return rows
+    }
+    /// A button of the Extensions group drawn by Atrament (false: not one of its): a built-in
+    /// extension's code ("source:<builtin>", its Restore and Settings after it), the FSRS fit.
+    function clickExtensionSetting(key: string, row: string): bool {
+        if (Js.startsWith(key, "source:"))
+            root.editBuiltin(Js.substringFrom(key, 7))
+        else if (key === "restoreBuiltin")
+            root.restoreBuiltin(Js.substringFrom(row, 7))
+        else if (key === "builtinSettings")
+            root.builtinSettings(Js.substringFrom(row, 7))
+        else if (key === "fsrsFit")
+            root.fitFlashcards()
+        else if (key === "fsrsDefaults")
+            root.useDefaultWeights()
+        else
+            return false
+        return true
+    }
+    function builtinSettings(builtin: string): void {
+        AppController.requestUiAction("extensionSettings:" + builtin)
+    }
+    function editBuiltin(builtin: string): void {
+        const page = Workspace.extensions.overridePage(builtin)
+        const path = page !== "" ? page : Workspace.extensions.editBuiltinSource(builtin)
+        if (path !== "")
+            AppController.openPage(path)
+    }
+    function restoreBuiltin(builtin: string): void {
+        const restored = root.restoredText(builtin)
+        if (Workspace.extensions.restoreBuiltin(builtin))
+            AppController.toast(restored, "success")
+    }
+    function restoredText(builtin: string): string {
+        switch (builtin) {
+        case "nawyki": return qsTr("The built-in habits run again; their page is in the trash.")
+        case "silownia": return qsTr("The built-in gym runs again; its page is in the trash.")
+        case "fiszki": return qsTr("The built-in flashcards run again; their page is in the trash.")
+        }
+        return ""
+    }
+    /// FSRS fitted to this notebook's reviews (Workspace.fitFlashcards): fitting, and what came of it.
+    property bool fsrsFitting: false
+    property string fsrsOutcome: ""
+    Connections {
+        target: Workspace
+        function onFlashcardsFitted(result: var, text: string): void {
+            root.fsrsOutcome = text
+            root.fsrsFitting = false
+        }
+    }
+    function fitFlashcards(): void {
+        root.fsrsFitting = true
+        root.fsrsOutcome = ""
+        Workspace.fitFlashcards(false)
+    }
+    function useDefaultWeights(): void {
+        root.fsrsOutcome = ""
+        Workspace.setConfig({ flashcards: { fsrsWeights: "" } })
+    }
     /// A button of the Application section drawn by Atrament (false: not one of its).
     function clickAppSetting(key: string): bool {
         if (key === "openLog")
@@ -438,6 +706,7 @@ Item {
         const top = 0 + AppController.routeInt(settingInfo.map, "top", 0)
         const bottom = 0 + AppController.routeInt(settingInfo.map, "bottom", 0)
         const index = 0 + AppController.routeInt(settingInfo.map, "index", 0)
+        root.clickedRow = "" + AppController.routeText(settingInfo.map, "row")
         if (action === "slot") {
             root.navSlot = index
             root.popupNavSlotMenu(group, x, y)
@@ -457,6 +726,8 @@ Item {
         else if (!root.chooseSetting(key, value))
             root.setChosen(key)
     }
+    /// The row of the extra clicked last (an extra's click tells its row).
+    property string clickedRow
     /// A button at the pointer: the Reminders group's (a permission asked for, the system's
     /// notification settings, a test notification, the sounds' ringtone and sample), the rest as
     /// clickSetting.
@@ -469,7 +740,7 @@ Item {
             AppController.sendTestNotification()
         else if (Js.startsWith(key, "chooseRingtone:") || Js.startsWith(key, "playSample:"))
             root.reminderSoundRequested(key, "", group, x, y)
-        else
+        else if (!root.clickExtensionSetting(key, root.clickedRow))
             root.clickSetting(key)
     }
     /// The sounds' rows of the Reminders group drawn by Atrament: their section does it (its
@@ -2583,7 +2854,21 @@ Item {
         ColumnLayout {
             spacing: Theme.space8
 
+            // Drawn by Atrament (settingsAtrament): the Extensions group's rows from extensionsRows().
+            SettingsAtramentSlot {
+                visible: root.settingsAtrament
+                active: root.settingsAtrament
+                Layout.fillWidth: true
+                settingsView: root
+                heading: qsTr("Extensions")
+                note: qsTr("Extensions add views, commands and reactions to Brulion. They read and write only the open notebook, in plain Markdown that other apps read too.")
+                rows: root.extensionsRows()
+                // (Its self-test: ctest tst_views_qml_atrament_extension_settings.)
+                selfTestScript: "extension-settings-atrament-selftest"
+                selfTestUrl: Qt.resolvedUrl("../dev/SettingsExtensionsAtramentSelfTest.qml")
+            }
             SettingsGroup {
+                visible: !root.settingsAtrament
                 heading: qsTr("Extensions")
                 note: qsTr("Extensions add views, commands and reactions to Brulion. They read and write only the open notebook, in plain Markdown that other apps read too.")
 

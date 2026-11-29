@@ -106,6 +106,7 @@ struct SettingField {
     QString placeholder;
     QString icon;
     QString error; // "": none
+    bool multiline = false; // several lines below the words, as wide as the row; Enter breaks a line
 };
 using SettingControl =
         std::variant<SettingHeading, SettingWords, SettingSwitch, SettingChoice, SettingButton, SettingSwatches,
@@ -139,7 +140,7 @@ struct SettingRow {
     // a title: the button alone), "swatches" {options: [{value, colour, label, icon}], value},
     // "checks" {options: [{value, text}], checked: [values] or unchecked: [values]}, "order" {items:
     // [{value, text, icon}]},
-    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error}, "text" (its
+    // "slots" {items: [{value, text, icon}]}, "field" {text, placeholder, icon, error, multiline}, "text" (its
     // words only, {tone: "danger"}; its extras at its end), "keys" {keys: [words], none}; any other kind a heading; any
     // kind's `progress` (0–1), `busy`; any kind's `extra` {key, icon, label}: an icon button after it.
     static SettingRow fromMap(const QVariantMap &row);
@@ -225,6 +226,7 @@ private:
     // What a badge or a shortcut's keys show at the row's end (another kind: none).
     std::optional<atrament::AnyElement> shownElement(const SettingControl &control) const;
     atrament::AnyElement keyCaps(const SettingKeys &k) const;
+    atrament::Length fieldWidth(const SettingField &f) const;
     // While a row is busy the view is drawn again every 33 ms (its spinner turns).
     void keepTurning(atrament::Context<SettingsView> &cx);
     atrament::AnyElement checks(int row, const SettingChecks &c, atrament::Context<SettingsView> &cx);
