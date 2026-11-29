@@ -1,5 +1,6 @@
 // `brulion-cli acp agent` (acpagent.h): the assistant of the app as an ACP agent for editors.
 #include "acpagent.h"
+#include "dates/languages.h"
 
 #include "cli_p.h"
 #include "commands_p.h"
@@ -628,7 +629,7 @@ int serveAcpAgent(Context &context, const Command &command, const QJsonObject &a
     AcpAgentOptions options;
     options.ai = aiSettingsOfApp(context);
     options.aiProblem = aiProblemForCli(options.ai);
-    options.language = context.language() == u"pl" ? u"pl"_s : u"en"_s;
+    options.language = dates::uiLanguage(context.language());
     if (!context.globals.now.isEmpty()) {
         const QDateTime fixed = context.now();
         options.now = [fixed] { return fixed; };

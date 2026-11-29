@@ -29,11 +29,6 @@ constexpr int kTestNativeId = 2'000'000'001;
 /// The native id of notifications shown now by the app itself (the gym's rest timer).
 constexpr int kRestNativeId = 2'000'000'002;
 
-dates::UiLocale uiLocale(const QString &language)
-{
-    return language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
-}
-
 std::optional<ScheduledNotification> withId(const QList<ScheduledNotification> &list, const QString &id)
 {
     if (const auto it = std::ranges::find(list, id, &ScheduledNotification::id); it != list.end())
@@ -150,7 +145,8 @@ QVariantMap WorkspaceReminders::backgroundCheckStatus() const
     const QDateTime when = QDateTime::fromMSecsSinceEpoch(at).toLocalTime();
     return {
             {u"at"_s, when.toString(u"yyyy-MM-dd HH:mm"_s)},
-            {u"when"_s, dates::formatHuman(DateSpec{when.date(), when.time()}, uiLocale(m_language), now().date())},
+            {u"when"_s,
+             dates::formatHuman(DateSpec{when.date(), when.time()}, dates::uiLocaleOr(m_language), now().date())},
             {u"ok"_s, status.value(u"ok"_s).toBool()},
             {u"applied"_s, status.value(u"applied"_s).toBool()},
             {u"reminders"_s, status.value(u"reminders"_s).toInt()},
@@ -207,7 +203,7 @@ void WorkspaceReminders::startScheduler()
     m_scheduler = std::make_unique<ReminderScheduler>(m_index.data(), m_proxy.get(), m_vault ? m_vault->store() : nullptr,
                                                       [this] { return now(); });
     m_scheduler->setAlarmRingMinutes(m_ringMinutes);
-    m_scheduler->setLocale(uiLocale(m_language));
+    m_scheduler->setLocale(dates::uiLocaleOr(m_language));
     if (m_extra)
         m_scheduler->setExtraSource(m_extra);
     if (m_testHeartbeatMs > 0)
@@ -331,13 +327,13 @@ void WorkspaceReminders::setNotifyMissed(bool on)
 
 void WorkspaceReminders::setLanguage(const QString &language)
 {
-    const QString l = language == u"en" ? u"en"_s : u"pl"_s;
+    const QString l = dates::uiLanguage(language);
     if (l == m_language)
         return;
     m_language = l;
-    m_proxy->locale = uiLocale(l);
+    m_proxy->locale = dates::uiLocaleOr(l);
     if (m_scheduler)
-        m_scheduler->setLocale(uiLocale(l));
+        m_scheduler->setLocale(dates::uiLocaleOr(l));
     Q_EMIT upcomingChanged();
     Q_EMIT missedChanged();
 }
@@ -375,7 +371,8 @@ QVariantMap WorkspaceReminders::toMap(const ScheduledNotification &n) const
             {u"title"_s, n.title},
             {u"body"_s, n.body},
             {u"at"_s, at.toString(u"yyyy-MM-dd HH:mm"_s)},
-            {u"when"_s, at.isValid() ? dates::formatHuman(spec, uiLocale(m_language), now().date()) : QString()},
+            {u"when"_s,
+             at.isValid() ? dates::formatHuman(spec, dates::uiLocaleOr(m_language), now().date()) : QString()},
             {u"alarm"_s, n.alarm},
             {u"path"_s, event ? QString() : n.path},
             {u"line"_s, n.line},

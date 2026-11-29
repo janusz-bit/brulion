@@ -1,4 +1,5 @@
 #include "chatschedules.h"
+#include "dates/languages.h"
 
 #include "hookserver.h"
 #include "workspace.h"
@@ -91,7 +92,7 @@ void ChatSchedules::maskHooks()
 
 dates::UiLocale ChatSchedules::locale() const
 {
-    return m_workspace->extensions()->language() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+    return dates::uiLocaleOr(m_workspace->extensions()->language());
 }
 
 QString ChatSchedules::errorText(schedule::WhenError error) const

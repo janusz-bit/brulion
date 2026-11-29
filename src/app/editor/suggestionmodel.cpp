@@ -99,7 +99,7 @@ void SuggestionModel::setToken(const QString &token)
 
 void SuggestionModel::setLocale(const QString &locale)
 {
-    setAndRefresh(m_english, locale == u"en", &SuggestionModel::localeChanged);
+    setAndRefresh(m_locale, dates::uiLocaleOr(locale), &SuggestionModel::localeChanged);
 }
 
 void SuggestionModel::setNow(const QString &now)
@@ -333,10 +333,11 @@ QVariantList SuggestionModel::slashItems() const
 {
     QVariantList out;
     QList<int> ranks; // of the commands in `out`
+    const bool polish = m_locale == dates::UiLocale::Polish;
     for (const auto commands = filterSlashCommands(m_filter); const SlashCommand *c : commands) {
         // Subtitle: what the command writes ("⏰ data godzina"), not the name in the other language.
-        QVariantMap it = item(u"command"_s, m_english ? c->nameEn : c->namePl, m_english ? c->syntaxEn : c->syntaxPl,
-                              c->icon, QString());
+        QVariantMap it = item(u"command"_s, polish ? c->namePl : c->nameEn, polish ? c->syntaxPl : c->syntaxEn, c->icon,
+                              QString());
         it[u"hint"_s] = c->hint;
         it[u"command"_s] = c->id;
         out.append(it);
@@ -385,9 +386,9 @@ QVariantList SuggestionModel::slashItems() const
             const QString title = view.value(u"title"_s).toString();
             if (!typed.isEmpty() && !all && !text::foldKey(title).contains(typed))
                 continue;
-            QVariantMap it = item(u"command"_s, (m_english ? u"View: "_s : u"Widok: "_s) + title,
-                                  u"```view "_s + view.value(u"source"_s).toString(), view.value(u"icon"_s).toString(),
-                                  QString());
+            QVariantMap it = item(
+                    u"command"_s, (m_locale == dates::UiLocale::Polish ? u"Widok: "_s : u"View: "_s) + title,
+                    u"```view "_s + view.value(u"source"_s).toString(), view.value(u"icon"_s).toString(), QString());
             it[u"command"_s] = QString(u"view:"_s + view.value(u"source"_s).toString());
             out.append(it);
         }
@@ -400,7 +401,7 @@ QVariantList SuggestionModel::dateItems() const
     QVariantList out;
     const QDateTime now = currentDateTime();
     const VaultConfig config = vaultConfigFromMap(m_host ? m_host->vaultConfig() : QVariantMap());
-    const dates::UiLocale locale = m_english ? dates::UiLocale::English : dates::UiLocale::Polish;
+    const dates::UiLocale locale = m_locale;
     const bool reminderToken = m_token.startsWith(u"⏰");
     const bool at = m_token == u"@";
 
@@ -438,11 +439,11 @@ QVariantList SuggestionModel::dateItems() const
     if (at && phrase.isEmpty())
         return out; // "@" alone: wait for a phrase (e-mail addresses, mentions)
     // Suggestions: common phrases matching what was typed so far.
-    const QStringList phrases = m_english
-                                        ? QStringList{u"today"_s, u"tomorrow"_s, u"day after tomorrow"_s, u"next monday"_s,
-                                                      u"next week"_s, u"in 2 hours"_s}
-                                        : QStringList{u"dziś"_s, u"jutro"_s, u"pojutrze"_s, u"w poniedziałek"_s,
-                                                      u"za tydzień"_s, u"za 2 godziny"_s};
+    const QStringList phrases = m_locale == dates::UiLocale::Polish
+                                        ? QStringList{u"dziś"_s,           u"jutro"_s,      u"pojutrze"_s,
+                                                      u"w poniedziałek"_s, u"za tydzień"_s, u"za 2 godziny"_s}
+                                        : QStringList{u"today"_s,       u"tomorrow"_s,  u"day after tomorrow"_s,
+                                                      u"next monday"_s, u"next week"_s, u"in 2 hours"_s};
     const QString key = text::foldKey(phrase);
     for (const QString &p : phrases) {
         if (!key.isEmpty() && !text::foldKey(p).startsWith(key))

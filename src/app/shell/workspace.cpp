@@ -512,7 +512,7 @@ QDateTime Workspace::now() const
 
 void Workspace::setUiLanguage(const QString &language)
 {
-    m_language = language == u"en" ? u"en"_s : u"pl"_s;
+    m_language = dates::uiLanguage(language);
     m_reminders->setLanguage(m_language);
     m_sync->setLanguage(m_language);
     m_github->setLanguage(m_language);
@@ -1970,7 +1970,7 @@ QVariantMap Workspace::periodicNote(const QString &period, const QString &date) 
             {u"week"_s, *p == periodic::Period::Week ? periodic::isoWeek(start).week : 0},
             {u"path"_s, path},
             {u"exists"_s, m_vault->exists(path) || QFileInfo::exists(m_vault->absolutePath(path))},
-            {u"label"_s, periodic::periodLabel(*p, start, notebook::contentLocale(m_language))},
+            {u"label"_s, periodic::periodLabel(*p, start, dates::uiLocaleOr(m_language))},
             {u"template"_s, !tpl.isEmpty() && m_vault->exists(tpl) ? tpl : QString()}};
 }
 
@@ -1994,8 +1994,8 @@ QString Workspace::parsePeriod(const QString &period, const QString &text) const
     if (!p)
         return {};
     const VaultConfig config = m_vault ? m_vault->config() : VaultConfig();
-    const auto start = periodic::parsePeriodPhrase(*p, text, now(), config.weekStartsOn,
-                                                   notebook::contentLocale(m_language), &config);
+    const auto start =
+            periodic::parsePeriodPhrase(*p, text, now(), config.weekStartsOn, dates::uiLocaleOr(m_language), &config);
     return start ? start->toString(Qt::ISODate) : QString();
 }
 
@@ -2026,7 +2026,7 @@ QString Workspace::ensureJournal(const QString &date)
     if (!m_vault || !d.isValid())
         return {};
     const notebook::EnsuredJournal journal =
-            notebook::ensureJournal(*m_vault, d, now(), notebook::contentLocale(m_language), ChangeSource::User);
+            notebook::ensureJournal(*m_vault, d, now(), dates::uiLocaleOr(m_language), ChangeSource::User);
     if (journal.path.isEmpty())
         Q_EMIT errorOccurred(tr("Could not create the journal page: %1").arg(journal.error));
     return journal.path;
@@ -2044,8 +2044,8 @@ QString Workspace::quickCapture(const QString &text)
 {
     if (!m_vault)
         return {};
-    const notebook::CaptureLine line = notebook::buildCaptureLine(text, now(), m_vault->config().weekStartsOn,
-                                                                  notebook::contentLocale(m_language));
+    const notebook::CaptureLine line =
+            notebook::buildCaptureLine(text, now(), m_vault->config().weekStartsOn, dates::uiLocaleOr(m_language));
     if (line.kind == notebook::CaptureLine::Kind::Empty)
         return {};
     return appendToTodaysJournal(line.block);
@@ -2053,7 +2053,7 @@ QString Workspace::quickCapture(const QString &text)
 
 QVariantMap Workspace::quickCapturePreview(const QString &text) const
 {
-    const dates::UiLocale locale = notebook::contentLocale(m_language);
+    const dates::UiLocale locale = dates::uiLocaleOr(m_language);
     const QDateTime current = now();
     const notebook::CaptureLine line =
             notebook::buildCaptureLine(text, current, m_vault ? m_vault->config().weekStartsOn : Qt::Monday, locale);

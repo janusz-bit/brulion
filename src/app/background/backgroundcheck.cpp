@@ -1,4 +1,5 @@
 #include "backgroundcheck.h"
+#include "dates/languages.h"
 
 #include "androidpayload.h"
 #include "caldav/calendarsync.h"
@@ -79,7 +80,7 @@ std::optional<Target> Target::fromJson(const QJsonObject &json)
     if (t.root.isEmpty() || t.stateDir.isEmpty() || t.vault.isEmpty())
         return std::nullopt;
     t.ringMinutes = std::clamp(json.value(u"ringMinutes"_s).toInt(ScheduledNotification::DefaultRingMinutes), 1, 60);
-    t.language = json.value(u"language"_s).toString() == u"en" ? u"en"_s : u"pl"_s;
+    t.language = dates::uiLanguage(json.value(u"language"_s).toString());
     t.intervalMinutes = normalizedInterval(json.value(u"intervalMinutes"_s).toInt(DefaultIntervalMinutes));
     t.followOutsideLinks = json.value(u"followOutsideLinks"_s).toBool(true); // absent: an earlier version's
     t.hideText = json.value(u"hideText"_s).toBool(false);
@@ -100,10 +101,10 @@ QList<ScheduledNotification> upcomingFor(const VaultIndex &index, const QDateTim
     // ReminderScheduler::refreshAt(): its defaults (WorkspaceReminders changes neither), the ring
     // time for every item, the notebook's id (WorkspaceReminders' proxy) — the same set the app
     // hands Android, so the armed set does not flip between the two.
-    QList<ScheduledNotification> list = upcomingNotifications(
-            index, now, ReminderScheduler::DefaultHorizonDays, ReminderScheduler::DefaultMaxScheduled, nullptr,
-            target.language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish);
-    const dates::UiLocale locale = target.language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+    QList<ScheduledNotification> list =
+            upcomingNotifications(index, now, ReminderScheduler::DefaultHorizonDays,
+                                  ReminderScheduler::DefaultMaxScheduled, nullptr, dates::uiLocaleOr(target.language));
+    const dates::UiLocale locale = dates::uiLocaleOr(target.language);
     if (!calendarsFolder.isEmpty() && QFileInfo::exists(calendarsFolder + u"/calendars.json"_s)) {
         // The same window and merge as ReminderScheduler::refreshAt().
         const caldav::CalendarStore store(calendarsFolder);

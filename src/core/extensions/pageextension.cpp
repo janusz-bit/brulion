@@ -320,7 +320,7 @@ PageExtension readPageExtension(const VaultPath &path, const ParsedNote &note, Q
 QString extensionPageText(const QString &language, const QString &description, const QStringList &permissions,
                           const QString &code)
 {
-    const bool en = language == u"en";
+    const bool en = language != u"pl"; // (English for every language but Polish)
     QVariantMap properties{{u"tags"_s, QStringList{en ? u"extension"_s : u"rozszerzenie"_s}}};
     const QString descriptionKey = en ? u"description"_s : u"opis"_s;
     const QString permissionsKey = en ? u"permissions"_s : u"uprawnienia"_s;
@@ -367,7 +367,7 @@ int errorLine(const QString &title, const QString &error)
 
 QString newExtensionPage(const QString &language)
 {
-    if (language == u"en") {
+    if (language != u"pl") {
         return uR"md(---
 tags: [extension]
 description: My first extension — a command, a view and a hook.
@@ -453,7 +453,7 @@ end)
 
 QString builtinSourcePage(const Extension &builtin, const QString &language)
 {
-    const bool en = language == u"en";
+    const bool en = language != u"pl";
     const QString &source = builtin.source;
     QStringList perms;
     for (const QString &p : builtin.permissions)

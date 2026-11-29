@@ -195,9 +195,8 @@ QString PublishController::human(const QDateTime &time) const
 {
     if (!time.isValid())
         return {};
-    const bool english = m_settings && m_settings->language() == u"en";
     return dates::formatHuman(DateSpec{time.date(), QTime(time.time().hour(), time.time().minute())},
-                              english ? dates::UiLocale::English : dates::UiLocale::Polish, now().date());
+                              dates::uiLocaleOr(m_settings ? m_settings->language() : QString()), now().date());
 }
 
 QString PublishController::statusText(const PublishStatus &s) const
@@ -742,8 +741,7 @@ void PublishController::buildAndRun()
             siteInputFor(m_target, std::exchange(m_readFiles, {}), m_workspace->vault()->config(), notebook, now());
     if (input.protect)
         input.protection.password = readSecret(secretFile(appDataDir(), m_target.id, u"pages"_s));
-    input.calcLocale = m_settings && m_settings->language() == u"en" ? calc::CalcLocale::English
-                                                                      : calc::CalcLocale::Polish;
+    input.calcLocale = dates::uiLocaleOr(m_settings ? m_settings->language() : QString());
     m_readQueue.clear();
     setProgress(-1, tr("Making the pages…"));
     const int generation = m_generation;

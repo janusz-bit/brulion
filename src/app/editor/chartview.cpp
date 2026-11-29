@@ -37,13 +37,19 @@ void ChartView::setChartData(const QVariantMap &data)
     reread();
 }
 
-void ChartView::setEnglish(bool english)
+void ChartView::setLocale(const QString &locale)
 {
-    if (m_english == english)
+    const dates::UiLocale language = dates::uiLocaleOr(locale);
+    if (m_locale == language)
         return;
-    m_english = english;
+    m_locale = language;
     Q_EMIT chartDataChanged();
     reread();
+}
+
+void ChartView::setEnglish(bool english)
+{
+    setLocale(english ? u"en"_s : u"pl"_s);
 }
 
 void ChartView::setFontFamily(const QString &family)
@@ -114,7 +120,7 @@ void ChartView::reread()
         m_chart = dataFromMap(m_data);
         m_message = m_chart.series.isEmpty() ? tr("There are no numbers to draw.") : QString();
     }
-    const calc::CalcLocale locale = m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    const calc::CalcLocale locale = m_locale;
     m_description = m_message.isEmpty() ? chart::describeChart(m_spec, m_chart, locale) : QString();
     m_laidOutWidth = -1;
     relayout();
@@ -133,7 +139,7 @@ void ChartView::relayout()
     chart::LayoutOptions options;
     options.width = w;
     options.metrics = MermaidView::fontMetrics(m_fontFamily, m_fontPixelSize);
-    options.locale = m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    options.locale = m_locale;
     m_scene = chart::layoutChart(m_spec, m_chart, options);
     m_laidOutWidth = w;
     setImplicitWidth(chart::limits::MinWidth);

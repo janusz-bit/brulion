@@ -358,7 +358,8 @@ QVariantMap PageController::setNoteOption(const QString &name, const QString &gi
         // The key the note has (its language decides the value's), else the interface's.
         const markdown::PageProperties props = markdown::readPageProperties(content);
         const markdown::PageProperty *existing = findFirstOf(props, keys);
-        const bool polish = existing ? existing->key.compare(keys.value(1), Qt::CaseInsensitive) == 0 : !m_english;
+        const bool polish = existing ? existing->key.compare(keys.value(1), Qt::CaseInsensitive) == 0
+                                     : m_locale == dates::UiLocale::Polish;
         QVariant written;
         PropertyType type = PropertyType::Text;
         switch (*option) {

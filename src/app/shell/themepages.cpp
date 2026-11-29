@@ -390,21 +390,21 @@ QString ThemePages::exportCurrent()
             out.insert(u"fontMono"_s, s->editorMonoFamily());
     }
     const extensions::ThemeLayer layer = extensions::foldedThemeLayer(modes[0], modes[1]);
-    const bool en = ws->extensions()->language() == u"en";
+    const bool polish = ws->extensions()->language() == u"pl";
     const QString date = QDate::currentDate().toString(Qt::ISODate);
     const QString content =
-            (en ? u"---\ntags: [theme]\ndescription: The look of the app, saved on %1.\n---\n"_s
-                : u"---\ntags: [motyw]\nopis: Wygląd aplikacji zapisany %1.\n---\n"_s)
+            (polish ? u"---\ntags: [motyw]\nopis: Wygląd aplikacji zapisany %1.\n---\n"_s
+                    : u"---\ntags: [theme]\ndescription: The look of the app, saved on %1.\n---\n"_s)
                     .arg(date)
-            + (en ? u"A theme page: Settings → Appearance → Themes applies it on every device that follows the "
+            + (!polish ? u"A theme page: Settings → Appearance → Themes applies it on every device that follows the "
                     "notebook. Change a colour below and it shows at once; copy this file into another "
                     "notebook to take the theme along.\n\n"_s
                   : u"Strona motywu: Ustawienia → Wygląd → Motywy włącza ją na każdym urządzeniu, które idzie "
                     "za notatnikiem. Zmień kolor poniżej, a od razu będzie widać; skopiuj ten plik do innego "
                     "notatnika, by zabrać motyw ze sobą.\n\n"_s)
             + extensions::themeBlockText(layer);
-    const notebook::CreatedPage created = notebook::createPage(*ws->vault(), en ? u"My theme"_s : u"Mój motyw"_s,
-                                                               en ? u"Themes"_s : u"Motywy"_s, std::nullopt, content);
+    const notebook::CreatedPage created = notebook::createPage(*ws->vault(), polish ? u"Mój motyw"_s : u"My theme"_s,
+                                                               polish ? u"Motywy"_s : u"Themes"_s, std::nullopt, content);
     if (created.path.isEmpty() || created.existing)
         return {};
     qCInfo(lcApp, "Theme page exported: %s (%d tokens)", qUtf8Printable(created.path),

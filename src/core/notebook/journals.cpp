@@ -15,17 +15,6 @@ using namespace Qt::StringLiterals;
 
 namespace brulion::notebook {
 
-dates::UiLocale contentLocale(QStringView language)
-{
-    return language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
-}
-
-QString appLanguage(const QString &saved)
-{
-    // English first: Polish only when it was chosen (the intro's first step, the settings).
-    return saved == u"pl" ? saved : u"en"_s;
-}
-
 VaultPath existingJournal(const Vault &vault, QDate date)
 {
     const VaultConfig &config = vault.config();

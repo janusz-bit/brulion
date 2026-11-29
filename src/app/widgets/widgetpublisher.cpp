@@ -1,4 +1,5 @@
 #include "widgetpublisher.h"
+#include "dates/languages.h"
 
 #include "widgetactions.h"
 #include "widgetsnapshot.h"
@@ -135,7 +136,7 @@ void WidgetPublisher::publish()
         m_caches = SnapshotCaches::create();
     options.caches = m_caches;
     options.captureDays =
-            captureDays(*vault, options.now.date(), CaptureDays, options.now, notebook::contentLocale(language));
+            captureDays(*vault, options.now.date(), CaptureDays, options.now, dates::uiLocaleOr(language));
     // The app lock hides the notebook from the home screen (docs/UI.md "App lock").
     const QJsonObject snapshot = buildSnapshot(*index, options);
     const int placed = platform::AndroidBridge::instance()->updateWidgets(

@@ -314,7 +314,7 @@ local INTERFACE = {
 }
 
 local function written()
-    return if b.lang() == "en" then WRITTEN.en else WRITTEN.pl
+    return if b.lang() == "pl" then WRITTEN.pl else WRITTEN.en
 end
 
 local function ui()

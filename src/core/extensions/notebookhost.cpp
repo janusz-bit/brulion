@@ -1,4 +1,5 @@
 #include "extensions/notebookhost.h"
+#include "dates/languages.h"
 
 #include "extensions/appapi.h"
 #include "extensions/blockedit.h"
@@ -490,7 +491,7 @@ QString NotebookHost::write(const QString &extension, const QString &page, const
 QString NotebookHost::appendToJournal(const QString &extension, const QString &date, const QString &markdown)
 {
     const QDate day = QDate::fromString(date, Qt::ISODate);
-    const dates::UiLocale locale = m_options.language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+    const dates::UiLocale locale = dates::uiLocaleOr(m_options.language);
     if (m_options.dryRun) {
         const VaultPath path = notebook::journalFileFor(m_vault, day);
         if (path.isEmpty())

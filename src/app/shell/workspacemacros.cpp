@@ -4,6 +4,7 @@
 // are computed after the frame that asked, a slice of time at a time, each within its own short
 // time limit and every note's together within a budget per round of changes, and the editors are
 // told when what one shows changed (macrosChanged()).
+#include "dates/languages.h"
 #include "workspaceextensions.h"
 
 #include "extensions/builtin.h"
@@ -137,7 +138,7 @@ void WorkspaceExtensions::runMacros()
 markdown::MacroView WorkspaceExtensions::computeMacro(const QString &key, const extensions::MacroRequest &request,
                                                       qint64 now)
 {
-    const bool comma = m_language == u"pl";
+    const bool comma = dates::decimalComma(dates::uiLocaleOr(m_language));
     markdown::MacroView view;
     extensions::Reads reads;
     bool failed = false;
@@ -330,7 +331,8 @@ std::optional<QString> WorkspaceExtensions::templateVariable(const QString &exte
                        u"error"_s);
         return std::nullopt;
     }
-    const std::optional<QString> text = extensions::variableTextFrom(r.value, m_language == u"pl");
+    const std::optional<QString> text =
+            extensions::variableTextFrom(r.value, dates::decimalComma(dates::uiLocaleOr(m_language)));
     if (!text) {
         const QString why = tr("a template variable returns a text");
         m_console->append(u"error"_s, variable + u": "_s + why, title(extension));

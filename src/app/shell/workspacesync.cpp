@@ -253,7 +253,7 @@ void WorkspaceSync::setClock(std::function<QDateTime()> clock)
 
 void WorkspaceSync::setLanguage(const QString &language)
 {
-    m_language = language == u"en" ? u"en"_s : u"pl"_s;
+    m_language = dates::uiLanguage(language);
     Q_EMIT statusChanged();
     refreshConflicts();
 }
@@ -622,8 +622,8 @@ QString WorkspaceSync::human(const QDateTime &time) const
         return {};
     const QDateTime local = time.toLocalTime();
     const QDate today = (m_clock ? m_clock() : QDateTime::currentDateTime()).date();
-    return dates::formatHuman(DateSpec{ local.date(), QTime(local.time().hour(), local.time().minute()) },
-                              m_language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish, today);
+    return dates::formatHuman(DateSpec{local.date(), QTime(local.time().hour(), local.time().minute())},
+                              dates::uiLocaleOr(m_language), today);
 }
 
 QString WorkspaceSync::errorText(const QString &code, const QString &fallback) const

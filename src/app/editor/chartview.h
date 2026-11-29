@@ -14,6 +14,7 @@
 #pragma once
 
 #include "chart/chart.h"
+#include "dates/languages.h"
 
 #include <QColor>
 #include <QQuickPaintedItem>
@@ -28,7 +29,9 @@ class ChartView : public QQuickPaintedItem {
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged FINAL)
     /// BlockListModel's chartData of the block.
     Q_PROPERTY(QVariantMap chartData READ chartData WRITE setChartData NOTIFY chartDataChanged FINAL)
-    /// Numbers of the axis in English (`12.5`) instead of Polish (`12,5`).
+    /// The language of the axis' numbers and the spec's words ("en": `12.5`, "pl": `12,5`).
+    Q_PROPERTY(QString locale READ locale WRITE setLocale NOTIFY chartDataChanged FINAL)
+    /// locale "en" (true) or "pl" (false) — what views written before `locale` set.
     Q_PROPERTY(bool english READ english WRITE setEnglish NOTIFY chartDataChanged FINAL)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontChanged FINAL)
     Q_PROPERTY(qreal fontPixelSize READ fontPixelSize WRITE setFontPixelSize NOTIFY fontChanged FINAL)
@@ -55,7 +58,9 @@ public:
     void setSource(const QString &source);
     QVariantMap chartData() const { return m_data; }
     void setChartData(const QVariantMap &data);
-    bool english() const { return m_english; }
+    QString locale() const { return dates::languageCode(m_locale); }
+    void setLocale(const QString &locale);
+    bool english() const { return m_locale == dates::UiLocale::English; }
     void setEnglish(bool english);
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
@@ -113,7 +118,7 @@ private:
 
     QString m_source;
     QVariantMap m_data;
-    bool m_english = false;
+    dates::UiLocale m_locale = dates::UiLocale::Polish;
     QString m_fontFamily;
     qreal m_fontPixelSize = 13;
     QColor m_text = QColor(0x1f, 0x24, 0x30);

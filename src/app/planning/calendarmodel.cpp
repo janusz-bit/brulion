@@ -1,4 +1,5 @@
 #include "calendarmodel.h"
+#include "dates/languages.h"
 
 #include "dates/format.h"
 #include "dates/local.h"
@@ -322,8 +323,8 @@ QVariant CalendarModel::data(const QModelIndex &index, int role) const
     case TimedCountRole: return day.timed;
     case KindsRole: return day.kinds;
     case OpenKindsRole: return openKinds(day.kinds);
-    case LabelRole: return dates::formatDateShort(date, uiLocale(m_locale));
-    case LongLabelRole: return longLabel(date, uiLocale(m_locale));
+    case LabelRole: return dates::formatDateShort(date, dates::uiLocaleOr(m_locale));
+    case LongLabelRole: return longLabel(date, dates::uiLocaleOr(m_locale));
     case OrderedItemsRole: return openEntriesFirst(day.items);
     case AllDayRole: return allDayEntries(day.items);
     case TimedRole: return timedLanes(day.items);
@@ -525,7 +526,7 @@ QString CalendarModel::rangeEnd() const
 
 QString CalendarModel::title() const
 {
-    const dates::UiLocale loc = uiLocale(m_locale);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
     if (m_mode == u"month") {
         const QDate a = anchor();
         return capitalized(dates::monthName(a.month(), loc, dates::NameForm::Nominative)) + u' '
@@ -538,7 +539,7 @@ QString CalendarModel::shortTitle() const
 {
     if (m_mode == u"month")
         return title();
-    const dates::UiLocale loc = uiLocale(m_locale);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
     const QString days = dayMonthRange(m_rangeStart, m_rangeEnd, loc, dates::NameForm::Short);
     const int year = currentDay().year();
     if (m_rangeStart.year() == year && m_rangeEnd.year() == year)
@@ -1000,7 +1001,7 @@ void CalendarModel::rebuild(bool forceReset)
         overdueCount = total;
         for (const VaultPath &path : overdueNotes)
             notes.insert(path);
-        const dates::UiLocale loc = uiLocale(m_locale);
+        const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
         for (const OverdueCache::Overdue &item : found) {
             const Task &task = item.task;
             const DateSpec &due = item.due;

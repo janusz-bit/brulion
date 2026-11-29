@@ -1,4 +1,5 @@
 #include "workspacecalendars.h"
+#include "dates/languages.h"
 
 #include "caldav/caldav.h"
 #include "reminders/scheduler.h"
@@ -155,11 +156,6 @@ std::optional<QTime> parseTime(const QString &s)
     if (!t.isValid())
         return std::nullopt;
     return t;
-}
-
-dates::UiLocale localeOf(const QString &language)
-{
-    return language == u"pl" ? dates::UiLocale::Polish : dates::UiLocale::English;
 }
 
 QString instanceText(const std::optional<io::ical::DateTimeValue> &v)
@@ -611,7 +607,7 @@ std::shared_ptr<const caldav::CalendarData> WorkspaceCalendars::dataOf(const QSt
 QList<ScheduledNotification> WorkspaceCalendars::alarmsWithin(const QDateTime &from, const QDateTime &to) const
 {
     QList<ScheduledNotification> out;
-    const dates::UiLocale locale = m_language == u"pl" ? dates::UiLocale::Polish : dates::UiLocale::English;
+    const dates::UiLocale locale = dates::uiLocaleOr(m_language);
     const caldav::CalendarSettings s = m_store->settings();
     // (dataOf() always has data while there is a store.)
     const auto add = [&](const QString &id, const QString &name) {
@@ -787,7 +783,7 @@ bool WorkspaceCalendars::answerEvent(const QString &key, const QString &answer, 
 
 QString WorkspaceCalendars::whenText(const caldav::EventEdit &f) const
 {
-    const dates::UiLocale loc = localeOf(m_language);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_language);
     const int year = now().date().year();
     QString when = dates::formatDateShort(f.startDate, loc, year);
     if (!f.allDay()) {
@@ -1407,7 +1403,7 @@ QString WorkspaceCalendars::human(const QDateTime &time) const
         return {};
     const QDateTime local = time.toTimeZone(m_zone.isValid() ? m_zone : QTimeZone(QTimeZone::LocalTime));
     return dates::formatHuman(DateSpec{local.date(), QTime(local.time().hour(), local.time().minute())},
-                              localeOf(m_language), now().date());
+                              dates::uiLocaleOr(m_language), now().date());
 }
 
 void WorkspaceCalendars::checkBusy(const QString &calendarId, const QString &attendees, const QString &startDate,

@@ -468,6 +468,8 @@ private Q_SLOTS:
     void datesNatural()
     {
         brulion::ui::DatesHelper d;
+        QCOMPARE(d.locale(), u"en"_s); // (English first; the app binds it to the UI language)
+        d.setLocale(u"pl"_s);
         d.setFixedNow(u"2026-10-14 10:00"_s); // a Wednesday
         QCOMPARE(d.today(), u"2026-10-14"_s);
         const QVariantMap r = d.parseNatural(u"Zadzwonić jutro o 9"_s);

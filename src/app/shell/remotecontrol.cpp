@@ -1,4 +1,5 @@
 #include "remotecontrol.h"
+#include "dates/languages.h"
 
 #include "appcontroller.h"
 #include "appscripting.h"
@@ -823,7 +824,7 @@ void RemoteControl::open(const QJsonObject &params, const ipc::ControlReply &rep
         }
         // 5. A date phrase ("yesterday", "w piątek" — on Friday) when no page has that name.
         if (route.isEmpty() && !name.contains(u'/')) {
-            const dates::UiLocale locale = language() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+            const dates::UiLocale locale = dates::uiLocaleOr(language());
             const auto found = dates::parseNaturalDate(name, now, vault->config().weekStartsOn, locale);
             if (found && name.left(found->start).trimmed().isEmpty() && name.mid(found->end()).trimmed().isEmpty())
                 route = dayRoute(found->spec.date);

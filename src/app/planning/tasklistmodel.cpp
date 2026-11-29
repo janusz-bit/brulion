@@ -1,4 +1,5 @@
 #include "tasklistmodel.h"
+#include "dates/languages.h"
 
 #include "dates/local.h"
 #include "dates/recurrence.h"
@@ -323,7 +324,7 @@ QVariant TaskListModel::taskRowData(const Item &item, int role) const
 {
     const Task &t = item.ref.task;
     const QDate today = currentDay();
-    const dates::UiLocale loc = uiLocale(m_locale);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
     switch (role) {
     case RowTypeRole: return u"task"_s;
     case CollapsedRole: return false;
@@ -410,7 +411,7 @@ QVariantMap TaskListModel::timeSummary(const QString &group, const QString &rang
     // A running clock counts up to now (on a fixed `today`, a test's, up to its end).
     const QDateTime now = m_todayText.isEmpty() ? QDateTime::currentDateTime() : QDateTime(today, QTime(23, 59, 59));
     const TimeSummary summary = summarizeTime(*m_index, tasks, g, from, to, now);
-    const dates::UiLocale loc = uiLocale(m_locale);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
     QVariantList rows;
     for (const TimeSummaryRow &r : summary.rows) {
         QString label = r.label;
@@ -568,8 +569,8 @@ QString TaskListModel::renderItem(const Item &item) const
             return host->macroView(span, item.ref.path);
         };
     }
-    return renderInline(m_index.data(), item.ref.task.text, item.ref.path, currentDay(), uiLocale(m_locale), m_palette,
-                        std::move(macro));
+    return renderInline(m_index.data(), item.ref.task.text, item.ref.path, currentDay(), dates::uiLocaleOr(m_locale),
+                        m_palette, std::move(macro));
 }
 
 void TaskListModel::followMacros()

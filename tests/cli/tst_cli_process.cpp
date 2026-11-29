@@ -20,6 +20,7 @@
 #include "automation/policy.h"
 #include "controlprotocol.h"
 #include "controlserver.h"
+#include "dates/languages.h"
 #include "notebook/journals.h"
 #include "notebook/session.h"
 #include "semantic/models.h"
@@ -108,10 +109,10 @@ class TestCliProcess : public QObject {
     int m_n = 0;
 
     /// {{weekday}} in a journal template (1 = Monday): brulion-cli's language when none is set is
-    /// the app's default, English, whatever the system's (notebook::appLanguage()).
+    /// the app's default, English, whatever the system's (dates::uiLanguage()).
     static QString weekday(int day)
     {
-        if (brulion::notebook::appLanguage({}) == u"en")
+        if (brulion::dates::uiLanguage({}) == u"en")
             return QLocale(QLocale::English).dayName(day);
         static const QStringList polish{u"poniedziałek"_s, u"wtorek"_s, u"środa"_s,    u"czwartek"_s,
                                         u"piątek"_s,       u"sobota"_s, u"niedziela"_s};

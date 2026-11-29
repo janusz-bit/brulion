@@ -461,11 +461,11 @@ void PageController::rebuildPalette()
 
 void PageController::setLocale(const QString &locale)
 {
-    const bool english = locale == u"en";
-    if (english == m_english)
+    const dates::UiLocale language = dates::uiLocaleOr(locale);
+    if (language == m_locale)
         return;
-    m_english = english;
-    m_model->setEnglish(english);
+    m_locale = language;
+    m_model->setLocale(language);
     Q_EMIT localeChanged();
 }
 
@@ -2471,7 +2471,7 @@ int PageController::insertTemplate(int row, const QString &templatePath)
     markdown::TemplateVars vars;
     vars.now = currentDateTime();
     vars.title = title();
-    vars.locale = m_english ? dates::UiLocale::English : dates::UiLocale::Polish;
+    vars.locale = m_locale;
     vars.variable = templateVariables(templatePath, vars.now.date());
     return insertMarkdown(row, markdown::applyTemplate(tpl, vars).text);
 }
@@ -2499,7 +2499,7 @@ int PageController::startNewPage(const QString &templatePath)
         vars.end = periodic::periodEnd(period->period, period->start);
     }
     vars.title = title();
-    vars.locale = m_english ? dates::UiLocale::English : dates::UiLocale::Polish;
+    vars.locale = m_locale;
     vars.variable = templateVariables(paths::normalize(templatePath), vars.now.date());
     const QString filled = markdown::applyTemplate(tpl, vars).text;
     if (filled.trimmed().isEmpty())
@@ -3850,7 +3850,7 @@ QVariantMap PageController::applySlashCommand(int row, int from, int to, const Q
                || cmd == u"query" || cmd == u"code" || cmd == u"rule" || cmd.startsWith(u"view:")) {
         // "view:<extension>/<view>": a ```view block of an extension's view (the slash menu's "View: …").
         const QString tpl = cmd.startsWith(u"view:") ? u"```view\n"_s + cmd.mid(5) + u"\n```"_s
-                                                     : slashTemplate(cmd, m_english, nullptr);
+                                                     : slashTemplate(cmd, m_locale, nullptr);
         const int r = currentRow();
         if (cmd == u"rule") {
             const int nr = insertMarkdown(r, tpl); // nested: part of this undo step
@@ -4027,7 +4027,7 @@ void PageController::editTable(int row, Edit edit)
 
 QString PageController::newColumnHeader(const calc::TableModel &model) const
 {
-    const QString name = m_english ? u"Column %1"_s : u"Kolumna %1"_s;
+    const QString name = m_locale == dates::UiLocale::Polish ? u"Kolumna %1"_s : u"Column %1"_s;
     int n = int(model.header.size()) + 1;
     while (model.header.contains(name.arg(n), Qt::CaseInsensitive)) // [Kolumna 3] names one column
         ++n;
@@ -4111,7 +4111,7 @@ bool PageController::sortTable(int row, int column, bool descending)
 {
     if (refusesEdit() || !validRow(row))
         return false;
-    const calc::CalcLocale locale = m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    const calc::CalcLocale locale = m_locale;
     const calc::TableSortOptions options{.locale = locale, .today = today()};
     const markdown::BlockEntry &e = m_model->document().at(row);
     const auto sorted =
@@ -4143,7 +4143,7 @@ QString PageController::tableCsv(int row) const
     const auto model = calc::parseTable(e.body);
     if (!model)
         return {};
-    const calc::CalcLocale locale = m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    const calc::CalcLocale locale = m_locale;
     return io::tableToCsv(*model,
                           calc::evaluateTable(*model, locale, calc::pageScope(m_model->text(), e.line, locale)));
 }
@@ -4163,7 +4163,7 @@ QString PageController::tableCellsText(int row, const QList<int> &rows, int firs
     const auto model = calc::parseTable(e.body);
     if (!model)
         return {};
-    const calc::CalcLocale locale = m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    const calc::CalcLocale locale = m_locale;
     const calc::TableEval eval = calc::evaluateTable(*model, locale, calc::pageScope(m_model->text(), e.line, locale));
     const io::TableCells cells{rows, firstColumn, lastColumn};
     return format == u"markdown" ? io::tableCellsToMarkdown(*model, eval, cells) : io::tableCellsToTsv(*model, eval, cells);
@@ -4248,7 +4248,7 @@ QString PageController::tableCsvFileName(int row) const
     Q_UNUSED(row);
     QString name = paths::sanitizeFileName(paths::pageTitle(path()));
     if (name.isEmpty())
-        name = m_english ? u"Table"_s : u"Tabela"_s;
+        name = m_locale == dates::UiLocale::Polish ? u"Tabela"_s : u"Table"_s;
     return name + u".csv"_s;
 }
 

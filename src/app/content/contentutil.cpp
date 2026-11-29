@@ -42,11 +42,6 @@ QDate effectiveToday(const QString &isoToday, const shell::Workspace *workspace)
     return workspace ? workspace->now().date() : QDate::currentDate();
 }
 
-dates::UiLocale uiLocale(const QString &locale)
-{
-    return locale.startsWith(u"en"_s, Qt::CaseInsensitive) ? dates::UiLocale::English : dates::UiLocale::Polish;
-}
-
 namespace {
 
 QString colorString(const QVariant &v, const QString &fallback)

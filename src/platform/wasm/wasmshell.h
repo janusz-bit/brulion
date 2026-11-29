@@ -67,9 +67,10 @@ void watchVisualViewport(std::function<void(const BrowserViewport &viewport)> ca
 /// lock's timer) happens in the browser too. Call once, after the QGuiApplication exists.
 void followPageActivity();
 
-/// Remembers the UI language ("en" or "pl") in the page's localStorage ("brulion.language"), so
-/// the loading screen of the next start speaks it before Qt runs (wasm/index.html: English
-/// until Polish was chosen). Storage that refuses is ignored.
+/// Remembers the UI language (its code: "en", "pl") in the page's localStorage
+/// ("brulion.language"), so the loading screen of the next start speaks it before Qt runs
+/// (wasm/index.html: English until another language it has texts for was chosen). Storage that
+/// refuses is ignored.
 void rememberShellLanguage(const QString &language);
 
 /// The scheme of the page the app runs on: "https", "http", or "" (another one, unknown). A

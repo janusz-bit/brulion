@@ -1411,7 +1411,7 @@ private Q_SLOTS:
             ++refs;
             const QString path = row.value(u"path"_s).toString();
             brulion::markdown::RenderContext ctx = renderContext(ws->index(), path, QDate(2026, 10, 14),
-                                                                 uiLocale(u"pl"_s), brulion::markdown::Palette());
+                                                                 brulion::dates::UiLocale::Polish, brulion::markdown::Palette());
             ctx.taskCheckbox = false;
             const QString want = renderBlockAt(ws->readFile(path), row.value(u"line"_s).toInt(), ctx);
             QVERIFY(!want.isEmpty());

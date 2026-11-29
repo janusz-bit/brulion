@@ -4,6 +4,7 @@
 // journal template (in Polish or English, with the configured file name format; newJournalText()
 // without writing), never over a note another program created a moment ago; the app's language
 // for its saved setting.
+#include "dates/languages.h"
 #include "notebook/journals.h"
 
 #include "filesystemtraits.h"
@@ -109,34 +110,6 @@ private Q_SLOTS:
         QCOMPARE(notebook::blockFromText(text), block);
     }
 
-    void contentLocales()
-    {
-        QCOMPARE(notebook::contentLocale(u"en"), dates::UiLocale::English);
-        QCOMPARE(notebook::contentLocale(u"pl"), dates::UiLocale::Polish);
-        QCOMPARE(notebook::contentLocale(u""), dates::UiLocale::Polish);
-        QCOMPARE(notebook::contentLocale(u"de"), dates::UiLocale::Polish);
-    }
-
-    // The app's language for its setting ui/language: as saved, else English — also on a Polish
-    // system (English first; Polish is chosen in the intro or the settings).
-    void appLanguages()
-    {
-        const QLocale system;
-        QCOMPARE(notebook::appLanguage(u"pl"_s), u"pl"_s);
-        QCOMPARE(notebook::appLanguage(u"en"_s), u"en"_s);
-        QLocale::setDefault(QLocale(u"en_GB"_s));
-        QCOMPARE(notebook::appLanguage(QString()), u"en"_s); // never chosen
-        QCOMPARE(notebook::appLanguage(u"de"_s), u"en"_s);   // unknown
-        QCOMPARE(notebook::appLanguage(u"pl"_s), u"pl"_s);
-        QLocale::setDefault(QLocale(u"pl_PL"_s));
-        QCOMPARE(notebook::appLanguage(QString()), u"en"_s);
-        QCOMPARE(notebook::appLanguage(u"Polski"_s), u"en"_s); // not a code
-        QCOMPARE(notebook::appLanguage(u"pl"_s), u"pl"_s);
-        QLocale::setDefault(QLocale(u"de_DE"_s));
-        QCOMPARE(notebook::appLanguage(QString()), u"en"_s);
-        QLocale::setDefault(system);
-    }
-
     // What a new daily note starts with (a dry run shows it): the template filled for its day.
     void newJournalText()
     {
@@ -168,13 +141,13 @@ private Q_SLOTS:
         QString root;
         auto vault = open({{u"templates/journal.md"_s, "# {{weekday}} {{date}}\n- \n"}}, &root);
         QVERIFY(vault);
-        const EnsuredJournal j = ensureJournal(*vault, QDate(2026, 10, 14), m_now, contentLocale(language));
+        const EnsuredJournal j = ensureJournal(*vault, QDate(2026, 10, 14), m_now, dates::uiLocaleOr(language));
         QCOMPARE(j.path, u"journals/2026-10-14.md"_s);
         QVERIFY(j.created);
         QCOMPARE(QString::fromUtf8(readRaw(root + u"/journals/2026-10-14.md"_s)), expected);
         // Again: it exists, nothing written.
         writeBehind(root + u"/journals/2026-10-14.md"_s, "- moje\n");
-        const EnsuredJournal again = ensureJournal(*vault, QDate(2026, 10, 14), m_now, contentLocale(language));
+        const EnsuredJournal again = ensureJournal(*vault, QDate(2026, 10, 14), m_now, dates::uiLocaleOr(language));
         QCOMPARE(again.path, j.path);
         QVERIFY(!again.created);
         QCOMPARE(readRaw(root + u"/journals/2026-10-14.md"_s), "- moje\n"_ba);

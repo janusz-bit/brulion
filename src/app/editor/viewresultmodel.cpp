@@ -1,5 +1,6 @@
 // ViewResultModel (viewresultmodel.h): a database view for the editor's DatabaseView.
 #include "viewresultmodel.h"
+#include "dates/languages.h"
 
 #include "blocklistmodel.h"
 #include "blockrender_p.h"
@@ -381,7 +382,7 @@ QString ViewResultModel::monthTitle() const
 {
     if (!m_view->month.isValid())
         return {};
-    const QLocale locale(m_controller && m_controller->locale() == u"en" ? QLocale::English : QLocale::Polish);
+    const QLocale &locale = dates::qLocale(dates::uiLocaleOr(m_controller ? m_controller->locale() : QString()));
     QString name = locale.standaloneMonthName(m_view->month.month(), QLocale::LongFormat);
     if (!name.isEmpty())
         name[0] = name[0].toUpper();
@@ -390,7 +391,7 @@ QString ViewResultModel::monthTitle() const
 
 QStringList ViewResultModel::weekDays() const
 {
-    const QLocale locale(m_controller && m_controller->locale() == u"en" ? QLocale::English : QLocale::Polish);
+    const QLocale &locale = dates::qLocale(dates::uiLocaleOr(m_controller ? m_controller->locale() : QString()));
     const int start = int(weekStartDay());
     QStringList out;
     for (int i = 0; i < 7; ++i)

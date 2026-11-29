@@ -1,4 +1,5 @@
 #include "pagetools.h"
+#include "dates/languages.h"
 
 #include "contentutil.h"
 #include "index/query.h"
@@ -738,7 +739,7 @@ QByteArray PageTools::exportData(const QString &rawPath, const QString &format) 
     // Blocks tinted by their tags as in the editor (b.app.tagStyle, docs/EXTENSIONS.md).
     input.tagStyles = m_workspace->tagStyles();
     // Inline calculations show their results in the UI language.
-    input.calcLocale = m_workspace->uiLanguage() == u"en" ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    input.calcLocale = dates::uiLocaleOr(m_workspace->uiLanguage());
     const io::ExportResult result = io::runExport(*exporter, input);
     return result.files.isEmpty() ? QByteArray() : result.files.first().data;
 }

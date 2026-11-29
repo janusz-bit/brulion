@@ -1,4 +1,5 @@
 #include "markdownhighlighter.h"
+#include "dates/languages.h"
 
 #include "richtext_p.h"
 
@@ -490,7 +491,7 @@ void MarkdownHighlighter::updateStyleOptions()
                                                 : MarkdownMode::Inline;
     m_styleOptions.luau = syntax::isLuauLanguage(m_language);
     m_styleOptions.reminderChips = m_reminderChips && (m_mode == u"inline" || m_mode == u"source");
-    m_styleOptions.chipLocale = m_chipLocale == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+    m_styleOptions.chipLocale = dates::uiLocaleOr(m_chipLocale);
     m_styleOptions.chipToday = QDate::fromString(m_chipToday, Qt::ISODate);
 }
 

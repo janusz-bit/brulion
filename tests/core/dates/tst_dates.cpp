@@ -4,6 +4,8 @@
 #include "dates/vocabulary_p.h"
 
 #include <QElapsedTimer>
+#include <QLocale>
+#include <QSet>
 #include <QTest>
 
 #include <algorithm>
@@ -313,6 +315,68 @@ private Q_SLOTS:
         QCOMPARE(dates::polishPlural(n, u"tydzień", u"tygodnie", u"tygodni"), expected);
     }
 
+    // ==== the UI languages =========================================================
+    void languageCodes_data()
+    {
+        QTest::addColumn<QString>("code");
+        QTest::addColumn<QString>("language"); // languageCode(uiLocaleOr(code))
+        QTest::addColumn<bool>("known");
+        QTest::newRow("en") << u"en"_s << u"en"_s << true;
+        QTest::newRow("pl") << u"pl"_s << u"pl"_s << true;
+        QTest::newRow("PL") << u"PL"_s << u"pl"_s << true;
+        QTest::newRow("pl-PL") << u"pl-PL"_s << u"pl"_s << true;
+        QTest::newRow("pl_PL") << u"pl_PL"_s << u"pl"_s << true;
+        QTest::newRow("en_GB") << u"en_GB"_s << u"en"_s << true;
+        QTest::newRow(" pl ") << u" pl "_s << u"pl"_s << true;
+        // Anything Brulion does not speak is English, the app's language — never Polish.
+        QTest::newRow("empty") << QString() << u"en"_s << false;
+        QTest::newRow("xx") << u"xx"_s << u"en"_s << false;
+        QTest::newRow("plx") << u"plx"_s << u"en"_s << false;
+        QTest::newRow("p") << u"p"_s << u"en"_s << false;
+        QTest::newRow("C") << u"C"_s << u"en"_s << false;
+    }
+    void languageCodes()
+    {
+        QFETCH(QString, code);
+        QFETCH(QString, language);
+        QFETCH(bool, known);
+        QCOMPARE(languageCode(uiLocaleOr(code)), language);
+        QCOMPARE(uiLocaleFor(code).has_value(), known);
+        QCOMPARE(uiLanguage(code), language);
+    }
+    // The language as settings keep it: never the system's (English first; Polish is chosen in the
+    // intro or the settings).
+    void uiLanguageIgnoresTheSystem()
+    {
+        const QLocale system;
+        for (const QString &name : {u"en_GB"_s, u"pl_PL"_s, u"de_DE"_s}) {
+            QLocale::setDefault(QLocale(name));
+            QCOMPARE(uiLanguage(QString()), u"en"_s); // never chosen
+            QCOMPARE(uiLanguage(u"pl"_s), u"pl"_s);
+            QCOMPARE(uiLanguage(u"Polski"_s), u"en"_s); // a name, not a code
+        }
+        QLocale::setDefault(system);
+    }
+    void languagesListed()
+    {
+        // English first (the default), each one's own name, Qt's locale name, its numbers.
+        QCOMPARE(uiLocales().value(0), UiLocale::English);
+        QStringList codes;
+        for (const UiLocale locale : uiLocales()) {
+            codes << languageCode(locale);
+            QCOMPARE(uiLocaleFor(languageCode(locale)), std::optional<UiLocale>(locale));
+            QVERIFY(!languageName(locale).isEmpty());
+        }
+        QVERIFY(codes.contains(u"en"_s) && codes.contains(u"pl"_s));
+        QCOMPARE(codes.size(), qsizetype(QSet<QString>(codes.cbegin(), codes.cend()).size()));
+        QCOMPARE(languageName(UiLocale::Polish), u"Polski"_s);
+        QCOMPARE(languageName(UiLocale::English), u"English"_s);
+        QCOMPARE(qtLocaleName(UiLocale::Polish), u"pl_PL"_s);
+        QCOMPARE(qtLocaleName(UiLocale::English), u"en_US"_s);
+        QVERIFY(decimalComma(UiLocale::Polish));
+        QVERIFY(!decimalComma(UiLocale::English));
+    }
+
     // ==== vocabulary (internal) =========================================================
     void vocabularyWeekdays()
     {
@@ -415,6 +479,25 @@ private Q_SLOTS:
         QCOMPARE(dates::formatDateShort(d(u"2026-10-18"), UiLocale::Polish, 2026), u"nd 18 paź"_s);
         QCOMPARE(dates::formatDateShort(d(u"2026-09-30"), UiLocale::Polish, 2027), u"30 wrz 2026"_s);
         QCOMPARE(dates::formatDateShort(QDate(), UiLocale::Polish, 2026), QString());
+    }
+    void formatDateWithWeekday()
+    {
+        // The date picker's: always the weekday; the year when another one.
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2026-10-16"), UiLocale::Polish, 2026), u"pt, 16 paź"_s);
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2026-10-16"), UiLocale::English, 2026), u"Fri, Oct 16"_s);
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2027-10-15"), UiLocale::Polish, 2026), u"pt, 15 paź 2027"_s);
+        QCOMPARE(dates::formatDateWithWeekday(d(u"2027-10-15"), UiLocale::English, 2026), u"Fri, Oct 15, 2027"_s);
+        QCOMPARE(dates::formatDateWithWeekday(QDate(), UiLocale::English, 2026), QString());
+    }
+    void relativeDayWords()
+    {
+        QStringList pl, en;
+        for (const int days : {-2, -1, 0, 1, 2}) {
+            pl << relativeDayWord(days, UiLocale::Polish);
+            en << relativeDayWord(days, UiLocale::English);
+        }
+        QCOMPARE(pl, QStringList({QString(), u"wczoraj"_s, u"dziś"_s, u"jutro"_s, QString()}));
+        QCOMPARE(en, QStringList({QString(), u"yesterday"_s, u"today"_s, u"tomorrow"_s, QString()}));
     }
 
     // ==== expr.h ========================================================================

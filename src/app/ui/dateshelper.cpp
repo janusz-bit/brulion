@@ -18,13 +18,8 @@ using Freq = dates::RecurrenceRule::Freq;
 
 constexpr Freq kFreqs[] = {Freq::Day, Freq::Week, Freq::Month, Freq::Year};
 
-QString g_defaultLocale = u"pl"_s;
+QString g_defaultLocale = u"en"_s;
 QString g_defaultFixedNow;
-
-dates::UiLocale toUiLocale(bool english)
-{
-    return english ? dates::UiLocale::English : dates::UiLocale::Polish;
-}
 
 QString isoDate(QDate d)
 {
@@ -97,13 +92,13 @@ DatesHelper::DatesHelper(QObject *parent) : QObject(parent), m_locale(g_defaultL
 
 void DatesHelper::setDefaults(const QString &locale, const QString &fixedNow)
 {
-    g_defaultLocale = locale == u"en" ? u"en"_s : u"pl"_s;
+    g_defaultLocale = dates::uiLanguage(locale);
     g_defaultFixedNow = fixedNow;
 }
 
 void DatesHelper::setLocale(const QString &locale)
 {
-    const QString normalized = locale.startsWith(u"en") ? u"en"_s : u"pl"_s;
+    const QString normalized = dates::uiLanguage(locale);
     if (normalized == m_locale)
         return;
     m_locale = normalized;
@@ -158,27 +153,22 @@ void DatesHelper::scheduleMidnight()
     m_midnight.start(std::clamp<std::chrono::milliseconds>(std::chrono::milliseconds(now.msecsTo(next)), 1s, 1h));
 }
 
-bool DatesHelper::english(const QString &locale) const
+dates::UiLocale DatesHelper::localeOf(const QString &locale) const
 {
-    return (locale.isEmpty() ? m_locale : locale).startsWith(u"en");
+    return dates::uiLocaleOr(locale.isEmpty() ? m_locale : locale);
 }
 
 QVariantMap DatesHelper::parseNatural(const QString &text) const
 {
     const QDateTime now = currentDateTime();
-    const bool en = english({});
-    const auto found = dates::parseNaturalDate(text, now, static_cast<Qt::DayOfWeek>(m_weekStart), toUiLocale(en));
+    const dates::UiLocale locale = localeOf({});
+    const auto found = dates::parseNaturalDate(text, now, static_cast<Qt::DayOfWeek>(m_weekStart), locale);
     if (!found)
         return {{u"ok"_s, false}};
     const DateSpec &spec = found->spec;
     const QString specText = spec.toString();
     const qint64 days = now.date().daysTo(spec.date);
-    QString relativeWord;
-    if (days >= -1 && days <= 1) {
-        static const char16_t *const pl[] = {u"wczoraj", u"dziś", u"jutro"};
-        static const char16_t *const enWords[] = {u"yesterday", u"today", u"tomorrow"};
-        relativeWord = QString::fromUtf16(en ? enWords[days + 1] : pl[days + 1]);
-    }
+    const QString relativeWord = dates::relativeDayWord(days, locale);
     return {
             {u"ok"_s, true},
             {u"date"_s, isoDate(spec.date)},
@@ -186,7 +176,7 @@ QVariantMap DatesHelper::parseNatural(const QString &text) const
             {u"hasTime"_s, spec.hasTime()},
             {u"spec"_s, specText},
             {u"display"_s, formatShort(specText)},
-            {u"human"_s, dates::formatHuman(spec, toUiLocale(en), now.date())},
+            {u"human"_s, dates::formatHuman(spec, locale, now.date())},
             {u"relative"_s, !relativeWord.isEmpty()},
             {u"relativeWord"_s, relativeWord},
             {u"matched"_s, text.mid(found->start, found->length)},
@@ -200,7 +190,7 @@ QString DatesHelper::formatHuman(const QString &spec) const
     const auto parsed = dates::parseDateSpec(spec);
     if (!parsed)
         return {};
-    return dates::formatHuman(*parsed, toUiLocale(english({})), currentDateTime().date());
+    return dates::formatHuman(*parsed, localeOf({}), currentDateTime().date());
 }
 
 QString DatesHelper::formatShort(const QString &spec) const
@@ -208,16 +198,7 @@ QString DatesHelper::formatShort(const QString &spec) const
     const auto parsed = dates::parseDateSpec(spec);
     if (!parsed)
         return {};
-    const bool en = english({});
-    const auto loc = toUiLocale(en);
-    const QDate d = parsed->date;
-    const bool sameYear = d.year() == currentDateTime().date().year();
-    const QString weekday = dates::weekdayName(d.dayOfWeek(), loc, dates::NameForm::Short);
-    const QString month = dates::monthName(d.month(), loc, dates::NameForm::Short);
-    QString out = en ? u"%1, %2 %3"_s.arg(weekday, month, QString::number(d.day()))
-                     : u"%1, %2 %3"_s.arg(weekday, QString::number(d.day()), month);
-    if (!sameYear)
-        out += (en ? u", "_s : u" "_s) + QString::number(d.year());
+    QString out = dates::formatDateWithWeekday(parsed->date, localeOf({}), currentDateTime().date().year());
     if (parsed->time)
         out += u' ' + parsed->time->toString(u"HH:mm"_s);
     return out;
@@ -225,14 +206,14 @@ QString DatesHelper::formatShort(const QString &spec) const
 
 QString DatesHelper::formatLong(const QString &date) const
 {
-    return dates::longDate(parseDate(date), toUiLocale(english({})));
+    return dates::longDate(parseDate(date), localeOf({}));
 }
 
 QString DatesHelper::monthTitle(int year, int month) const
 {
     if (month < 1 || month > 12)
         return {};
-    return dates::monthName(month, toUiLocale(english({})), dates::NameForm::Nominative) + u' ' + QString::number(year);
+    return dates::monthName(month, localeOf({}), dates::NameForm::Nominative) + u' ' + QString::number(year);
 }
 
 QString DatesHelper::formatRule(const QVariantMap &rule, const QString &locale) const
@@ -240,13 +221,13 @@ QString DatesHelper::formatRule(const QVariantMap &rule, const QString &locale) 
     const auto parsed = ruleFromMap(rule);
     if (!parsed)
         return {};
-    return dates::formatRecurrence(*parsed, toUiLocale(english(locale)));
+    return dates::formatRecurrence(*parsed, localeOf(locale));
 }
 
 QString DatesHelper::ruleLabel(const QString &text) const
 {
     const auto parsed = dates::parseRecurrence(text);
-    return parsed ? dates::formatRecurrence(*parsed, toUiLocale(english({}))) : QString();
+    return parsed ? dates::formatRecurrence(*parsed, localeOf({})) : QString();
 }
 
 QString DatesHelper::canonicalRule(const QString &text) const
@@ -262,7 +243,7 @@ QVariantMap DatesHelper::parseRule(const QString &text) const
     QVariantMap map = ruleToMap(*parsed);
     map.insert(u"ok"_s, true);
     map.insert(u"canonical"_s, dates::formatRecurrence(*parsed, dates::UiLocale::English));
-    map.insert(u"label"_s, dates::formatRecurrence(*parsed, toUiLocale(english({}))));
+    map.insert(u"label"_s, dates::formatRecurrence(*parsed, localeOf({})));
     return map;
 }
 
@@ -287,7 +268,7 @@ QStringList DatesHelper::nextOccurrences(const QVariant &rule, const QString &fr
 
 QStringList DatesHelper::weekdayNames(const QString &form, const QString &locale) const
 {
-    const auto loc = toUiLocale(english(locale));
+    const auto loc = localeOf(locale);
     const bool narrow = form == u"narrow";
     const auto nameForm = narrow || form == u"full" ? dates::NameForm::Nominative : dates::NameForm::Short;
     QStringList out;
@@ -300,7 +281,7 @@ QStringList DatesHelper::weekdayNames(const QString &form, const QString &locale
 
 QStringList DatesHelper::monthNames(const QString &form, const QString &locale) const
 {
-    const auto loc = toUiLocale(english(locale));
+    const auto loc = localeOf(locale);
     const dates::NameForm nameForm = form == u"short"      ? dates::NameForm::Short
                                      : form == u"genitive" ? dates::NameForm::Genitive
                                                            : dates::NameForm::Nominative;

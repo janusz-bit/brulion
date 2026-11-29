@@ -62,6 +62,7 @@
 
 #include "blocklistmodel.h"
 #include "blockmove.h"
+#include "dates/languages.h"
 #include "lazyhtmlmimedata.h"
 #include "markdown/pageprops.h"
 #include "markdown/tokenedit.h"
@@ -299,7 +300,7 @@ public:
     QString conflictText() const { return m_conflictText; }
     QVariantMap palette() const { return m_palette; }
     void setPalette(const QVariantMap &palette);
-    QString locale() const { return m_english ? QStringLiteral("en") : QStringLiteral("pl"); }
+    QString locale() const { return dates::languageCode(m_locale); }
     void setLocale(const QString &locale);
     QString now() const { return m_fixedNow; }
     QString todayDate() const { return m_model->today().toString(u"yyyy-MM-dd"); }
@@ -1615,7 +1616,7 @@ private:
     QString m_conflictCopyPath; ///< conflict copy written for the current conflict
     QString m_conflictCopyText;
     QVariantMap m_palette;
-    bool m_english = false;
+    dates::UiLocale m_locale = dates::UiLocale::Polish;
     QString m_fixedNow;
     MergeFunction m_merge;
     int m_titleRow = -1;

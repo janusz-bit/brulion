@@ -8,6 +8,7 @@
 // vault (compare-and-swap, History; an extension page's new code is never approved by it), the
 // toasts and the x-callback addresses.
 #include "appcontroller.h"
+#include "dates/languages.h"
 
 #include "log/categories.h"
 
@@ -344,7 +345,7 @@ void AppController::handleAutomation(const automation::Request &request, const Q
 {
     // Names resolve against the whole notebook.
     m_workspace->finishIndexing();
-    const automation::Context context{now(), notebook::contentLocale(m_settings->language())};
+    const automation::Context context{now(), dates::uiLocaleOr(m_settings->language())};
     const automation::Plan plan = automation::plan(request, *m_workspace->vault(), *m_workspace->index(), context);
     const automation::KeyState key =
             automation::keyState(request.key, automation::KeyStore(automation::KeyStore::fileIn(m_dataDir))
@@ -526,7 +527,7 @@ QVariantMap AppController::confirmAutomation()
         return {{u"ok"_s, false}, {u"error"_s, tr("Open or create a notebook first.")}};
     // The plan again: the notebook may have changed while the dialog was open.
     m_workspace->finishIndexing();
-    const automation::Context context{now(), notebook::contentLocale(m_settings->language())};
+    const automation::Context context{now(), dates::uiLocaleOr(m_settings->language())};
     const automation::Plan plan =
             automation::plan(pending.request, *m_workspace->vault(), *m_workspace->index(), context);
     if (!plan.ok()) {

@@ -4920,9 +4920,10 @@ FocusScope {
             }
             BMenuItem {
                 objectName: "writingTranslate"
-                text: DatesHelper.locale === "pl" ? qsTr("Translate to English") : qsTr("Translate to Polish")
+                // (Into English, but in the English UI into Polish: the presets are those two.)
+                text: DatesHelper.locale === "en" ? qsTr("Translate to Polish") : qsTr("Translate to English")
                 iconName: "languages"
-                onTriggered: editor.startWritingLater("rewrite", DatesHelper.locale === "pl" ? "english" : "polish")
+                onTriggered: editor.startWritingLater("rewrite", DatesHelper.locale === "en" ? "polish" : "english")
             }
             BMenuSeparator {}
             BMenuItem {

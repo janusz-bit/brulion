@@ -1,4 +1,5 @@
 #include "commandmodel.h"
+#include "dates/languages.h"
 
 #include "mediaengine.h"
 
@@ -23,6 +24,14 @@ using namespace Qt::StringLiterals;
 namespace brulion::shell {
 
 namespace {
+
+/// The language after `language` in the app's list (back to the first after the last): what
+/// "Change language" switches to.
+dates::UiLocale nextLanguage(const QString &language)
+{
+    const QList<dates::UiLocale> &all = dates::uiLocales();
+    return all.value((all.indexOf(dates::uiLocaleOr(language)) + 1) % all.size());
+}
 
 struct Command {
     QString id;
@@ -215,7 +224,7 @@ static QList<Command> buildCommands(const AppController *app)
     const bool inEditor = ready && (onPage || view == u"journal" || view == u"journals");
     const QString pagePath = route.value(u"path"_s).toString();
     const bool favorite = onPage && app->workspace()->isFavorite(pagePath);
-    const bool english = app->settings()->language() == u"en";
+    const QString nextLanguageName = dates::languageName(nextLanguage(app->settings()->language()));
 
     return {
             {u"journal.today"_s, CommandModel::tr("Today's journal"), {}, u"notebook-pen"_s, u"Ctrl+J"_s, ready},
@@ -439,13 +448,8 @@ static QList<Command> buildCommands(const AppController *app)
              {},
              ready},
             {u"theme.toggle"_s, CommandModel::tr("Toggle dark mode"), {}, u"moon"_s, {}, true},
-            // The other language's name in that language, so it can be found either way.
-            {u"language.switch"_s,
-             CommandModel::tr("Change language"),
-             english ? u"Polski"_s : u"English"_s,
-             u"keyboard"_s,
-             {},
-             true},
+            // The next language's name in that language, so it can be found either way.
+            {u"language.switch"_s, CommandModel::tr("Change language"), nextLanguageName, u"keyboard"_s, {}, true},
             {u"go.settings"_s, CommandModel::tr("Settings"), {}, u"settings"_s, u"Ctrl+,"_s, ready},
             {u"settings.shortcuts"_s,
              CommandModel::tr("Keyboard shortcuts"),
@@ -1165,7 +1169,7 @@ bool CommandModel::run(const QString &id)
     else if (id == u"backup.now")
         m_app->workspace()->backups()->createNow();
     else if (id == u"language.switch")
-        m_app->settings()->setLanguage(m_app->settings()->language() == u"en" ? u"pl"_s : u"en"_s);
+        m_app->settings()->setLanguage(dates::languageCode(nextLanguage(m_app->settings()->language())));
     else if (id == u"vault.docs")
         m_app->toggleDocsVault();
     else if (id == u"vault.switch")

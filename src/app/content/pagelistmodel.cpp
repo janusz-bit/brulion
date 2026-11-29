@@ -1,4 +1,5 @@
 #include "pagelistmodel.h"
+#include "dates/languages.h"
 
 #include "contentutil.h"
 #include "index/vaultindex.h"
@@ -278,7 +279,8 @@ QVariant PageListModel::data(const QModelIndex &index, int role) const
     case FolderRole: return p.folder;
     case AliasesRole: return p.aliases;
     case ModifiedRole: return p.modified;
-    case ModifiedLabelRole: return humanTime(p.modified, effectiveToday(m_today, workspace()), uiLocale(m_locale));
+    case ModifiedLabelRole:
+        return humanTime(p.modified, effectiveToday(m_today, workspace()), dates::uiLocaleOr(m_locale));
     case SizeRole: return p.size;
     case BacklinksRole: return p.backlinks;
     case TagsRole: return p.tags;

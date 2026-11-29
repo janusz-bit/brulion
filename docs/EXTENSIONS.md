@@ -445,7 +445,7 @@ end, { label = "Mark the first TODO as seen" })
 | `b.plain(text)` | the words of a line, as a block's `plain`: its first line, tags left out, `[[links]]` as their labels, white space single — `"Czytać [[Książki/Diuna]] #wieczór"` → `"Czytać Diuna"` (a task's dates stay: they are words of a text, fields only of a block) |
 | `b.parseRecurrence(text)` | a recurrence as Brulion reads one (docs/SYNTAX.md §7, Polish or English): `{ every = "day" \| "week" \| "month" \| "year", interval, weekdays?, monthDay?, lastDay?, workdays?, whenDone? }` — `"co 2 tygodnie w poniedziałek i piątek"` → `{ every = "week", interval = 2, weekdays = { 1, 5 } }` —, or `nil` |
 | `b.parseWeekdays(text)` | a list of weekdays as people write it — `"pn, śr i pt"` → `{ 1, 3, 5 }`, `"mondays and fridays"` → `{ 1, 5 }` —, or `nil` when any of them is no weekday |
-| `b.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (`"pl"` or `"en"`, the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
+| `b.formatRecurrence(rule, lang?)` | such a rule in words, in `lang` (one of the app's languages, `"en"` or `"pl"`; the interface's by default): `"every week on Monday, Friday"`. A rule that is none is an error |
 | `b.formatNumber(n, decimals?)` | the number as text with at most `decimals` decimals (2 by default, 10 at most), trailing zeros dropped, with a decimal comma in a Polish notebook: `82,5`, `100`. Not a number: `—` |
 | `b.toUtc(datetime)` | a local date and time (`"2026-11-20 18:30"`, a date alone at midnight) as the moment in UTC that other apps write — `"2026-11-20T17:30:00.000Z"` in Warsaw in November — by the device's time zone (its daylight saving time on that day). For other apps' formats only (Logseq's `card-next-schedule::`, the Spaced Repetition plugin's FSRS dates): Brulion's own dates are local. Not a date: an error |
 | `b.fromUtc(iso)` | such a moment (`"…Z"`, `"…+01:00"`, with or without milliseconds) as the local `"2026-11-20 18:30"`; `nil` for anything else, a time without its zone too |
@@ -2237,7 +2237,7 @@ Word count:9: b.replaceBlock: stale: the block changed since it was read (Home.m
 | `b.appendToJournal: invalid date: …`, `b.daysBetween: invalid date: …`, `b.addDays: invalid date: …` (`b.addMonths`, `b.weekday`) | not `YYYY-MM-DD`, or no such day |
 | `b.addDays: the count must be a whole number`, `b.addDays: the date is out of range` | `1.5` days; a date before year 1 or after 9999 |
 | `b.weekdayName: argument 1 must be a whole number from 1 to 7` (`b.monthName`: 12), `…: the form is "full", "short" or "of"` | a day or month that is none, another form |
-| `b.formatRecurrence: every must be "day", "week", "month" or "year"` (and `interval`, `weekdays`, `monthDay`, `the language is "pl" or "en"`) | the rule is none `b.parseRecurrence` gives |
+| `b.formatRecurrence: every must be "day", "week", "month" or "year"` (and `interval`, `weekdays`, `monthDay`, `the language is one of the app's: "en", "pl"`) | the rule is none `b.parseRecurrence` gives |
 | `b.read: argument 1 must be a string, not nil` | a wrong argument, by its position |
 | `b.ask: cannot wait for an answer here (inside a coroutine or a library callback)` | a question or `b.ai` where the call cannot be suspended |
 | `…: an extension cannot ask a question while it loads` | `b.ask`, `b.choose`, `b.form` or `b.ai` at the top level |

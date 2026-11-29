@@ -3,6 +3,7 @@
 #include "cli_p.h"
 #include "clip_p.h"
 #include "clipper/nativehost.h"
+#include "dates/languages.h"
 #include "profile.h" // the app's names (BRULION_PROFILE)
 
 #include <QCoreApplication>
@@ -92,12 +93,12 @@ QStringList commandLineArguments(int argc, char **argv)
 
 QString messageLanguage()
 {
+    // The first of the system's languages the app speaks (C: English).
     for (const QStringList languages = QLocale::system().uiLanguages(); const QString &name : languages) {
-        const QLocale::Language language = QLocale(name).language();
-        if (language == QLocale::Polish)
-            return u"pl"_s;
-        if (language == QLocale::English || language == QLocale::C)
+        if (QLocale(name).language() == QLocale::C)
             return u"en"_s;
+        if (const std::optional<dates::UiLocale> locale = dates::uiLocaleFor(name))
+            return dates::languageCode(*locale);
     }
     return u"en"_s;
 }

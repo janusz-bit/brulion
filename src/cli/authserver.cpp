@@ -2,8 +2,10 @@
 // request sends is written to disk: a client that registers itself lives in memory until the
 // owner allows it, and a client ID metadata document is fetched only after the owner signed in.
 #include "authserver.h"
+#include "dates/languages.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QHostAddress>
 #include <QHostInfo>
 #include <QJsonArray>
@@ -54,23 +56,25 @@ QString scopeWrite()
     return QString::fromLatin1(kScopeWrite);
 }
 
-/// The Polish catalogue, for pages shown to people whose browser prefers Polish.
-const QTranslator *polishCatalogue()
+/// The catalogue of `lang` (a code of the app's languages, not English), for pages shown to people
+/// whose browser prefers it; loaded once per language.
+const QTranslator *catalogue(const QString &lang)
 {
-    static QTranslator *catalogue = [] {
-        auto *t = new QTranslator(QCoreApplication::instance());
-        if (!t->load(u":/i18n/brulion_pl.qm"_s))
-            qDebug("brulion-cli mcp serve: no Polish catalogue");
-        return t;
-    }();
-    return catalogue;
+    static QHash<QString, QTranslator *> catalogues;
+    QTranslator *&t = catalogues[lang];
+    if (!t) {
+        t = new QTranslator(QCoreApplication::instance());
+        if (!t->load(u":/i18n/brulion_"_s + lang + u".qm"_s))
+            qDebug("brulion-cli mcp serve: no catalogue of %s", qPrintable(lang));
+    }
+    return t;
 }
 
 /// A page text (marked with QT_TRANSLATE_NOOP("brulion::cli", …)) in the page's language.
 QString text(const QString &lang, const char *source)
 {
-    if (lang == u"pl") {
-        const QString translated = polishCatalogue()->translate("brulion::cli", source);
+    if (lang != u"en" && dates::uiLocaleFor(lang)) {
+        const QString translated = catalogue(lang)->translate("brulion::cli", source);
         if (!translated.isEmpty())
             return translated;
     }

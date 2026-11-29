@@ -341,7 +341,7 @@ QString ChatMessageModel::render(const QString &markdown) const
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return QString();
     return renderMessage(markdown, renderContext(vaultIndex(), m_path, effectiveToday(QString(), ws),
-                                                 uiLocale(m_locale), paletteFromMap(m_palette)));
+                                                 dates::uiLocaleOr(m_locale), paletteFromMap(m_palette)));
 }
 
 QVariantList ChatMessageModel::segments(const QString &markdown) const
@@ -350,7 +350,7 @@ QVariantList ChatMessageModel::segments(const QString &markdown) const
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return {};
     return renderSegments(markdown, renderContext(vaultIndex(), m_path, effectiveToday(QString(), ws),
-                                                  uiLocale(m_locale), paletteFromMap(m_palette)));
+                                                  dates::uiLocaleOr(m_locale), paletteFromMap(m_palette)));
 }
 
 void ChatMessageModel::refresh()
@@ -370,7 +370,7 @@ void ChatMessageModel::refresh()
         title = ChatListModel::splitTitle(paths::pageTitle(m_path)).second;
         const QDate today = effectiveToday(QString(), ws);
         const markdown::RenderContext context =
-                renderContext(vaultIndex(), m_path, today, uiLocale(m_locale), paletteFromMap(m_palette));
+                renderContext(vaultIndex(), m_path, today, dates::uiLocaleOr(m_locale), paletteFromMap(m_palette));
         omitted = chat::firstSent(conversation, m_budget);
         // (A side chat's pane: not the copy of its conversation.)
         const qsizetype first = m_ownOnly && !conversation.side.isEmpty()
@@ -393,7 +393,7 @@ void ChatMessageModel::refresh()
             if (m.time.isValid()) {
                 r.time = m.time.toString(u"HH:mm"_s);
                 if (m.time.date() != lastDay) {
-                    r.day = dates::formatHuman(DateSpec{m.time.date(), QTime()}, uiLocale(m_locale), today);
+                    r.day = dates::formatHuman(DateSpec{m.time.date(), QTime()}, dates::uiLocaleOr(m_locale), today);
                     if (!r.day.isEmpty())
                         r.day[0] = r.day.at(0).toUpper(); // ("Dziś", "Wczoraj": a heading of its own)
                 }
@@ -888,7 +888,8 @@ QVariant ChatListModel::data(const QModelIndex &index, int role) const
     case PathRole: return r.path;
     case TitleRole: return r.title;
     case DateRole: return r.date;
-    case DateLabelRole: return humanTime(r.modified, effectiveToday(QString(), workspace()), uiLocale(m_locale));
+    case DateLabelRole:
+        return humanTime(r.modified, effectiveToday(QString(), workspace()), dates::uiLocaleOr(m_locale));
     case PreviewRole: return r.preview;
     case FromAiRole: return r.fromAi;
     case MessagesRole: return r.messages;

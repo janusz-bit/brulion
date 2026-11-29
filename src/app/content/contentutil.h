@@ -33,9 +33,6 @@ QString isoDate(QDate date);
 /// The models' `today` property: `isoToday` ("YYYY-MM-DD") when valid, else the workspace clock's
 /// date (the system date without a workspace).
 QDate effectiveToday(const QString &isoToday, const shell::Workspace *workspace);
-/// "en" -> English, anything else Polish (the default UI language).
-dates::UiLocale uiLocale(const QString &locale);
-
 /// Row of the iterator `it` in `rows` (the models' rowOf()): -1 at the end.
 template<typename List, typename Iterator>
 int rowIndex(const List &rows, Iterator it)

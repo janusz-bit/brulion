@@ -26,4 +26,12 @@ QString formatHuman(const DateSpec &spec, UiLocale locale, QDate today);
 /// dates give an empty string.
 QString formatDateShort(QDate date, UiLocale locale, std::optional<int> currentYear = std::nullopt);
 
+/// The date picker's short date, always with the weekday: "pt, 17 paź" / "Fri, Oct 17"; the year
+/// after it when it is not `currentYear` ("pt, 17 paź 2027", "Fri, Oct 17, 2027").
+QString formatDateWithWeekday(QDate date, UiLocale locale, int currentYear);
+
+/// "wczoraj" / "dziś" / "jutro" ("yesterday", "today", "tomorrow") for -1, 0 and 1 days from today;
+/// "" for any other.
+QString relativeDayWord(qint64 days, UiLocale locale);
+
 } // namespace brulion::dates

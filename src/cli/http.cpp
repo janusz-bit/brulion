@@ -3,6 +3,7 @@
 // Transfer-Encoding together, two Content-Lengths, folded header lines, whitespace before a
 // header's colon, bare CRs and other control characters are refused with 400.
 #include "http.h"
+#include "dates/languages.h"
 
 #include <QDateTime>
 #include <QJsonDocument>
@@ -970,13 +971,10 @@ QString originOf(const QUrl &url)
 
 QString preferredLanguage(const Request &request)
 {
-    double polish = -1;
-    double english = -1;
-    int order = 0;
-    int polishOrder = 0;
-    int englishOrder = 0;
+    // The app's language with the highest q, the first named of equals; English when none is asked.
+    double best = 0;
+    QString language = u"en"_s;
     for (const QByteArray &item : request.headers.tokens("Accept-Language")) {
-        ++order;
         const QList<QByteArray> parts = item.split(';');
         const QByteArray tag = parts.value(0).trimmed().toLower();
         double q = 1;
@@ -989,18 +987,13 @@ QString preferredLanguage(const Request &request)
                     q = 0;
             }
         }
-        const QByteArray primary = tag.split('-').value(0);
-        if (primary == "pl" && q > polish) {
-            polish = q;
-            polishOrder = order;
-        } else if (primary == "en" && q > english) {
-            english = q;
-            englishOrder = order;
+        const std::optional<dates::UiLocale> locale = dates::uiLocaleFor(QString::fromLatin1(tag));
+        if (locale && q > best) {
+            best = q;
+            language = dates::languageCode(*locale);
         }
     }
-    if (polish > 0 && (polish > english || (polish == english && polishOrder < englishOrder)))
-        return u"pl"_s;
-    return u"en"_s;
+    return language;
 }
 
 QString htmlEscape(const QString &text)

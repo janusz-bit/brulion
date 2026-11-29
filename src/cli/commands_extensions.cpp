@@ -4,6 +4,7 @@
 // NotebookHost, writes reported as diffs), and the page written (write). Nothing here approves
 // code: the app runs a page's new code only after the user approves it on that device.
 #include "commands_p.h"
+#include "dates/languages.h"
 
 #include "extensions/builtin.h"
 #include "extensions/engine.h"
@@ -524,7 +525,7 @@ std::optional<Target> unsavedTarget(Call &call, const VaultPath &path, const QSt
 /// The folder new extension pages go to, in the notebook's language (as the app's New extension).
 QString extensionFolder(const Call &call)
 {
-    return call.ctx.language() == u"en" ? u"Extensions"_s : u"Rozszerzenia"_s;
+    return call.ctx.language() == u"pl" ? u"Rozszerzenia"_s : u"Extensions"_s;
 }
 
 Result extensionCheck(Call &call)
@@ -759,7 +760,8 @@ Result extensionRun(Call &call)
                             : box.engine.runMacro(x.id, macro, ctx, limit);
         if (r.ok() && !macro.isEmpty()) {
             // What the note would show, as text: the pieces, a link as [[page|label]].
-            const markdown::MacroView shown = ext::macroViewFrom(r.value, box.host->language() == u"pl");
+            const markdown::MacroView shown =
+                    ext::macroViewFrom(r.value, dates::decimalComma(dates::uiLocaleOr(box.host->language())));
             o.insert(u"shows"_s, markdown::macroViewText(shown));
         }
     } else if (!command.isEmpty()) {

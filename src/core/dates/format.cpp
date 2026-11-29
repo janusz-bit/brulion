@@ -4,9 +4,6 @@ using namespace Qt::StringLiterals;
 
 namespace brulion::dates {
 
-namespace {
-
-/// "dziś"/"today" etc. for -1…1 days from today; empty otherwise.
 QString relativeDayWord(qint64 days, UiLocale locale)
 {
     const bool pl = locale == UiLocale::Polish;
@@ -18,8 +15,6 @@ QString relativeDayWord(qint64 days, UiLocale locale)
         return pl ? u"jutro"_s : u"tomorrow"_s;
     return {};
 }
-
-} // namespace
 
 QString formatDateShort(QDate date, UiLocale locale, std::optional<int> currentYear)
 {
@@ -48,6 +43,20 @@ QString formatHuman(const DateSpec &spec, UiLocale locale, QDate today)
         out += u' ';
         out += spec.time->toString(u"HH:mm"_s);
     }
+    return out;
+}
+
+QString formatDateWithWeekday(QDate date, UiLocale locale, int currentYear)
+{
+    if (!date.isValid())
+        return {};
+    const QString weekday = weekdayName(date.dayOfWeek(), locale, NameForm::Short);
+    const QString month = monthName(date.month(), locale, NameForm::Short);
+    const QString day = QString::number(date.day());
+    const bool english = locale == UiLocale::English;
+    QString out = english ? u"%1, %2 %3"_s.arg(weekday, month, day) : u"%1, %2 %3"_s.arg(weekday, day, month);
+    if (date.year() != currentYear)
+        out += (english ? u", "_s : u" "_s) + QString::number(date.year());
     return out;
 }
 

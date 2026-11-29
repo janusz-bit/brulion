@@ -1391,13 +1391,14 @@ QList<const SlashCommand *> filterSlashCommands(QStringView filter)
     return out;
 }
 
-QString slashTemplate(QStringView id, bool english, int *cursor)
+QString slashTemplate(QStringView id, dates::UiLocale locale, int *cursor)
 {
+    const bool polish = locale == dates::UiLocale::Polish;
     QString text;
     int c = 0;
     if (id == u"table") {
-        const QString a = english ? u"Column 1"_s : u"Kolumna 1"_s;
-        const QString b = english ? u"Column 2"_s : u"Kolumna 2"_s;
+        const QString a = polish ? u"Kolumna 1"_s : u"Column 1"_s;
+        const QString b = polish ? u"Kolumna 2"_s : u"Column 2"_s;
         text = u"| "_s + a + u" | "_s + b + u" |\n| --- | --- |\n|  |  |"_s;
         c = 2;
     } else if (id == u"calc") {
@@ -1407,12 +1408,12 @@ QString slashTemplate(QStringView id, bool english, int *cursor)
         text = u"```math\n\n```"_s;
         c = 8;
     } else if (id == u"mermaid") {
-        const QString first = u"```mermaid\nflowchart TD\n    A["_s + (english ? u"Start"_s : u"Początek"_s);
-        text = first + u"] --> B["_s + (english ? u"End"_s : u"Koniec"_s) + u"]\n```"_s;
+        const QString first = u"```mermaid\nflowchart TD\n    A["_s + (polish ? u"Początek"_s : u"Start"_s);
+        text = first + u"] --> B["_s + (polish ? u"Koniec"_s : u"End"_s) + u"]\n```"_s;
         c = int(text.size() - 4);
     } else if (id == u"chart") {
-        text = english ? u"```chart\ntype: bar\ntable: above\n```"_s
-                       : u"```chart\ntyp: słupkowy\ntabela: powyżej\n```"_s;
+        text = polish ? u"```chart\ntyp: słupkowy\ntabela: powyżej\n```"_s
+                      : u"```chart\ntype: bar\ntable: above\n```"_s;
         c = int(text.size() - 4);
     } else if (id == u"query") {
         text = u"```query\ntype:tasks status:open\n```"_s;

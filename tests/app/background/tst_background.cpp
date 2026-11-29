@@ -146,13 +146,13 @@ private Q_SLOTS:
                 {u"stateDir"_s, u"/s"_s},
                 {u"vault"_s, u"v"_s},
                 {u"ringMinutes"_s, 500},
-                {u"language"_s, u"de"_s},
+                {u"language"_s, u"xx"_s},
                 {u"intervalMinutes"_s, 20},
                 {u"nextcloud"_s, QJsonObject{{u"davUrl"_s, u"https://x"_s}}}, // no user: no sync
         });
         QVERIFY(t);
         QCOMPARE(t->ringMinutes, 60);
-        QCOMPARE(t->language, u"pl"_s);
+        QCOMPARE(t->language, u"en"_s); // a language the app does not speak: English
         QCOMPARE(t->intervalMinutes, 15);
         QVERIFY(!t->nextcloud);
         // Kept from a version before the setting: its folder links to outside stay followed, so its

@@ -1,4 +1,5 @@
 #include "planningactions.h"
+#include "dates/languages.h"
 
 #include "dates/format.h"
 #include "dates/local.h"
@@ -584,7 +585,7 @@ QVariantMap PlanningActions::parseQuickAdd(const QString &input) const
 {
     const Qt::DayOfWeek ws = m_weekStart > 0 ? dates::sanitizeWeekStart(m_weekStart) : config().weekStartsOn;
     const QDateTime now = currentTime();
-    const dates::UiLocale loc = uiLocale(m_locale);
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
     const QuickAdd r = planning::parseQuickAdd(input, now, ws, loc);
     const bool hasTime = r.when && r.when->hasTime();
     return {

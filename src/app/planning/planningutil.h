@@ -31,9 +31,6 @@ QString isoDate(QDate date);
 /// "HH:mm" ("" without a time).
 QString clockTime(const std::optional<QTime> &time);
 
-/// "en" -> English, anything else Polish (the default UI language).
-dates::UiLocale uiLocale(const QString &locale);
-
 /// Renderer palette from a QML map of colours (keys as BlockEditor.rendererPalette: link,
 /// unresolved, muted, codeBackground, highlightBackground, <chip>Fg / <chip>Bg); missing keys keep
 /// the light defaults.

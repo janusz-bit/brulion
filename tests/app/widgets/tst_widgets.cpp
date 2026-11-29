@@ -370,7 +370,8 @@ private Q_SLOTS:
         QCOMPARE(none.value(u"version"_s).toInt(), SnapshotVersion);
         QCOMPARE(none.value(u"locale"_s).toString(), u"en"_s);
         QCOMPARE(none.value(u"today"_s).toString(), u"2026-10-27"_s);
-        QCOMPARE(emptySnapshot(kNow, u"de"_s).value(u"locale"_s).toString(), u"pl"_s);
+        // A language the app does not speak is English, as everywhere (dates::uiLocaleOr).
+        QCOMPARE(emptySnapshot(kNow, u"xx"_s).value(u"locale"_s).toString(), u"en"_s);
     }
 
     // The app lock hides the notebook (docs/UI.md "App lock"): no task, entry, page or name of it in

@@ -303,9 +303,7 @@ private:
             fragment = u"#^"_s + encoded(t.blockId);
         r.href = u"page:"_s + encoded(linkTarget) + fragment;
         // A daily note by its date ("Tue, Oct 13"), like links to it.
-        const auto dayTitle = markdown::journalLinkTitle(
-                m_model.vaultConfig(), m_model.english() ? dates::UiLocale::English : dates::UiLocale::Polish,
-                m_model.today());
+        const auto dayTitle = markdown::journalLinkTitle(m_model.vaultConfig(), m_model.locale(), m_model.today());
         const QString shownName = path.isEmpty() ? t.target : paths::pageTitle(path);
         const QString pageName = !t.display.isEmpty()
                                          ? t.display

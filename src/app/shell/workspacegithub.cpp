@@ -183,7 +183,7 @@ void WorkspaceGitHub::setBrowser(bool browser)
 
 void WorkspaceGitHub::setLanguage(const QString &language)
 {
-    m_language = language == u"en" ? u"en"_s : u"pl"_s;
+    m_language = dates::uiLanguage(language);
     Q_EMIT statusChanged();
     Q_EMIT changesChanged();
 }
@@ -453,7 +453,7 @@ QString WorkspaceGitHub::human(const QDateTime &time) const
         return {};
     const QDateTime local = time.toLocalTime();
     return dates::formatHuman(DateSpec{local.date(), QTime(local.time().hour(), local.time().minute())},
-                              m_language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish, now().date());
+                              dates::uiLocaleOr(m_language), now().date());
 }
 
 QString WorkspaceGitHub::lastPullText() const

@@ -1,4 +1,5 @@
 #include "automationrun.h"
+#include "dates/languages.h"
 
 #include "automation/automation.h"
 #include "index/vaultindex.h"
@@ -89,8 +90,7 @@ QJsonObject AutomationRunner::run(const QJsonObject &job)
         }
         m_root = root;
     }
-    const automation::Context context{m_clock(),
-                                      notebook::contentLocale(target.value(u"language"_s).toString())};
+    const automation::Context context{m_clock(), dates::uiLocaleOr(target.value(u"language"_s).toString())};
     const automation::Plan plan = automation::plan(request, m_notebook->vault(), m_notebook->index(), context);
     automation::NotebookWriter writer(*m_notebook);
     const automation::Outcome outcome = automation::execute(plan, writer, requestId);

@@ -1,6 +1,7 @@
 // WorkspaceSync: what the user sees of sync runs — the throttled live progress, the history of
 // the last runs (sync::SyncHistory in <device state>/sync-history.json) and the details of one
 // run. Every text is translated here; technical messages are redacted (logging::redact).
+#include "dates/languages.h"
 #include "workspacesync.h"
 
 #include "log/redact.h"
@@ -43,14 +44,6 @@ QString progressPhaseId(sync::SyncProgress::Phase phase)
 QString titleOf(const QString &path)
 {
     return path.isEmpty() ? QString() : paths::pageTitle(path);
-}
-
-/// English for "en", else Polish; built once (a QLocale made from a language allocates).
-const QLocale &localeOf(const QString &language)
-{
-    static const QLocale english(QLocale::English, QLocale::UnitedStates);
-    static const QLocale polish(QLocale::Polish, QLocale::Poland);
-    return language == u"en" ? english : polish;
 }
 
 } // namespace
@@ -229,7 +222,7 @@ QString WorkspaceSync::durationText(qint64 ms) const
 {
     const qint64 m = std::max<qint64>(0, ms);
     if (m < 10'000)
-        return tr("%1 s").arg(localeOf(m_language).toString(double(m) / 1000.0, 'f', 1));
+        return tr("%1 s").arg(dates::qLocale(dates::uiLocaleOr(m_language)).toString(double(m) / 1000.0, 'f', 1));
     const qint64 s = (m + 500) / 1000;
     if (s < 60)
         return tr("%1 s").arg(s);
@@ -240,7 +233,8 @@ QString WorkspaceSync::durationText(qint64 ms) const
 
 QString WorkspaceSync::bytesText(qint64 bytes) const
 {
-    return localeOf(m_language).formattedDataSize(std::max<qint64>(0, bytes), 1, QLocale::DataSizeTraditionalFormat);
+    return dates::qLocale(dates::uiLocaleOr(m_language))
+            .formattedDataSize(std::max<qint64>(0, bytes), 1, QLocale::DataSizeTraditionalFormat);
 }
 
 QString WorkspaceSync::shortErrorText(const QString &code) const

@@ -70,7 +70,7 @@ QDateTime fromIso(const QString &text)
 /// "today 14:30" for `time`, to the minute, as seen on `today` in the UI language `language`.
 QString whenText(const QDateTime &time, const QString &language, QDate today)
 {
-    const auto locale = language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+    const auto locale = dates::uiLocaleOr(language);
     return dates::formatHuman(DateSpec{time.date(), QTime(time.time().hour(), time.time().minute())}, locale, today);
 }
 

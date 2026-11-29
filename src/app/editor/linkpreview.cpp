@@ -1,4 +1,5 @@
 #include "linkpreview.h"
+#include "dates/languages.h"
 
 #include "blocklistmodel.h"
 #include "blockrender_p.h"
@@ -104,7 +105,7 @@ void LinkPreview::setLocale(const QString &locale)
     if (m_locale == locale)
         return;
     m_locale = locale;
-    m_model->setEnglish(locale == u"en");
+    m_model->setLocale(dates::uiLocaleOr(locale));
     update();
     Q_EMIT localeChanged();
 }

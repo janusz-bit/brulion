@@ -1192,19 +1192,19 @@ private Q_SLOTS:
     void slashTemplates()
     {
         int cursor = -1;
-        QCOMPARE(slashTemplate(u"calc", false, &cursor), u"```calc\n\n```"_s);
+        QCOMPARE(slashTemplate(u"calc", dates::UiLocale::Polish, &cursor), u"```calc\n\n```"_s);
         QCOMPARE(cursor, 8);
-        QCOMPARE(slashTemplate(u"math", false, &cursor), u"```math\n\n```"_s);
+        QCOMPARE(slashTemplate(u"math", dates::UiLocale::Polish, &cursor), u"```math\n\n```"_s);
         QCOMPARE(cursor, 8);
         QCOMPARE(slashCommand(u"math"_s)->namePl, u"Wzór matematyczny"_s);
-        const QString diagram = slashTemplate(u"mermaid", false, &cursor);
+        const QString diagram = slashTemplate(u"mermaid", dates::UiLocale::Polish, &cursor);
         QCOMPARE(diagram, u"```mermaid\nflowchart TD\n    A[Początek] --> B[Koniec]\n```"_s);
         QCOMPARE(cursor, diagram.indexOf(u"]\n```"_s) + 1);
-        QVERIFY(slashTemplate(u"mermaid", true, &cursor).contains(u"A[Start] --> B[End]"_s));
+        QVERIFY(slashTemplate(u"mermaid", dates::UiLocale::English, &cursor).contains(u"A[Start] --> B[End]"_s));
         QCOMPARE(slashCommand(u"mermaid"_s)->namePl, u"Diagram"_s);
-        QVERIFY(slashTemplate(u"table", false, &cursor).contains(u"Kolumna 1"_s));
-        QVERIFY(slashTemplate(u"table", true, &cursor).contains(u"Column 1"_s));
-        QVERIFY(slashTemplate(u"reminder", false, &cursor).isEmpty());
+        QVERIFY(slashTemplate(u"table", dates::UiLocale::Polish, &cursor).contains(u"Kolumna 1"_s));
+        QVERIFY(slashTemplate(u"table", dates::UiLocale::English, &cursor).contains(u"Column 1"_s));
+        QVERIFY(slashTemplate(u"reminder", dates::UiLocale::Polish, &cursor).isEmpty());
     }
 
     void vaultConfig()

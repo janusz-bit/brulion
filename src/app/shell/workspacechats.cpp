@@ -2416,7 +2416,7 @@ bool WorkspaceChats::startDictation()
     platform::SpeechRecognizer *speech = platform::speechRecognizer();
     if (!speech)
         return false;
-    const bool started = speech->start(m_extensions->language() == u"en" ? u"en-GB"_s : u"pl-PL"_s);
+    const bool started = speech->start(m_extensions->language() == u"pl" ? u"pl-PL"_s : u"en-GB"_s);
     Q_EMIT dictationChanged();
     return started;
 }

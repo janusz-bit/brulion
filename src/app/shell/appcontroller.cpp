@@ -1,4 +1,5 @@
 #include "appcontroller.h"
+#include "dates/languages.h"
 
 #include "appscripting.h"
 #include "themepages.h"
@@ -662,8 +663,8 @@ AppController::AppController(const Options &options, QObject *parent)
     // written against one language's sample notes).
     for (const auto &[option, value] : {std::pair{u"--locale"_s, &m_localeOverride},
                                         std::pair{u"--sample-language"_s, &m_sampleLanguage}}) {
-        if (const QString language = argValue(args, option); language == u"pl" || language == u"en")
-            *value = language;
+        if (const QString language = argValue(args, option); dates::uiLocaleFor(language))
+            *value = dates::uiLanguage(language);
     }
     // The last-opened texts of the start screen in the UI language (--locale of this run too).
     m_recentNotebooks->setLanguage(m_localeOverride.isEmpty() ? m_settings->language() : m_localeOverride);

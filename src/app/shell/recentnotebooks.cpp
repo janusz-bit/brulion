@@ -1,4 +1,5 @@
 #include "recentnotebooks.h"
+#include "dates/languages.h"
 
 #include "appsettings.h"
 #include "dates/format.h"
@@ -179,7 +180,7 @@ void RecentNotebooks::setClock(std::function<QDateTime()> clock)
 
 void RecentNotebooks::setLanguage(const QString &language)
 {
-    const QString next = language == u"pl" ? u"pl"_s : u"en"_s;
+    const QString next = dates::uiLanguage(language);
     if (next == m_language)
         return;
     m_language = next;
@@ -235,7 +236,7 @@ QDateTime RecentNotebooks::now() const
 
 dates::UiLocale RecentNotebooks::locale() const
 {
-    return m_language == u"pl" ? dates::UiLocale::Polish : dates::UiLocale::English;
+    return dates::uiLocaleOr(m_language);
 }
 
 int RecentNotebooks::indexOf(const QString &path) const

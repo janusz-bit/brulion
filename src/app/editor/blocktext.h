@@ -11,6 +11,7 @@
 // EditMapping describes that split: body = body.left(offset) + editText + body.right(suffix).
 #pragma once
 
+#include "dates/names.h"
 #include "markdown/blockdocument.h"
 #include "markdown/pageprops.h"
 #include "markdown/tokenedit.h"
@@ -332,7 +333,7 @@ QStringList &unavailableSlashCommands();
 /// Markdown inserted by text-only slash commands for a new/empty block ("calc" -> "```calc\n\n```").
 /// `cursor` receives the caret offset inside the returned text. Empty for commands that open a
 /// dialog or are not text templates.
-QString slashTemplate(QStringView id, bool english, int *cursor);
+QString slashTemplate(QStringView id, dates::UiLocale locale, int *cursor);
 
 // ---------------------------------------------------------------------------------------------
 // Text coming back from QML TextEdits; undo steps

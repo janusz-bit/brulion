@@ -1,4 +1,5 @@
 #include "appsettings.h"
+#include "dates/languages.h"
 
 #include "uilayout/uilayout.h"
 
@@ -399,12 +400,12 @@ void AppSettings::setThemeMode(const QString &mode)
 QString AppSettings::language() const
 {
     // Never chosen: English, whatever the system's (brulion-cli reads this setting the same way).
-    return notebook::appLanguage(m_settings->value(kLanguage).toString());
+    return dates::uiLanguage(m_settings->value(kLanguage).toString());
 }
 
 void AppSettings::setLanguage(const QString &language)
 {
-    if (store(kLanguage, notebook::appLanguage(language), this->language()))
+    if (store(kLanguage, dates::uiLanguage(language), this->language()))
         Q_EMIT languageChanged();
 }
 

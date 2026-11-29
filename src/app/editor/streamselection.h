@@ -23,6 +23,7 @@
 // ClipboardLimit and read-back as PageController::writeClipboard().
 #pragma once
 
+#include "dates/languages.h"
 #include "editorhost.h"
 #include "pagecontroller.h"
 
@@ -69,7 +70,7 @@ public:
     void setHost(EditorHost *host);
     QAbstractItemModel *model() const { return m_model; }
     void setModel(QAbstractItemModel *model);
-    QString locale() const { return m_english ? QStringLiteral("en") : QStringLiteral("pl"); }
+    QString locale() const { return dates::languageCode(m_locale); }
     void setLocale(const QString &locale);
     bool active() const { return m_active; }
     int count() const { return m_count; }
@@ -159,7 +160,7 @@ private:
     QList<QMetaObject::Connection> m_modelConnections;
     QStringList m_paths;
     QStringList m_dates;
-    bool m_english = false;
+    dates::UiLocale m_locale = dates::UiLocale::Polish;
     QList<QPointer<PageController>> m_pages;
     bool m_active = false;
     QString m_anchorPath;

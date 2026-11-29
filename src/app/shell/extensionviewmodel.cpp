@@ -1,4 +1,5 @@
 #include "extensionviewmodel.h"
+#include "dates/languages.h"
 
 #include "workspaceextensions.h"
 
@@ -774,7 +775,8 @@ void ExtensionViewModel::render(bool reshape)
     m_extensionState = state;
     QList<Line> lines;
     flatten(root, 0, &lines);
-    const bool comma = m_extensions && m_extensions->language() == u"pl";
+    const dates::UiLocale locale = dates::uiLocaleOr(m_extensions ? m_extensions->language() : QString());
+    const bool comma = m_extensions && dates::decimalComma(locale);
     // Markdown lines as rich text, their links resolved in the notebook.
     std::optional<markdown::RenderContext> context;
     for (Line &l : lines) {
@@ -787,12 +789,10 @@ void ExtensionViewModel::render(bool reshape)
                 context->resolvePage = [index](const QString &target) -> std::optional<QString> {
                     return index->resolveLink(target);
                 };
-                context->linkTitle = markdown::journalLinkTitle(index->config(),
-                                                                comma ? dates::UiLocale::Polish : dates::UiLocale::English,
-                                                                m_extensions->today());
+                context->linkTitle = markdown::journalLinkTitle(index->config(), locale, m_extensions->today());
             }
             context->today = m_extensions ? m_extensions->today() : QDate::currentDate();
-            context->locale = comma ? dates::UiLocale::Polish : dates::UiLocale::English;
+            context->locale = locale;
             context->palette = paletteOf(m_palette);
         }
         l.html = markdownHtml(l.text, *context);
@@ -1379,7 +1379,8 @@ double ExtensionViewModel::snapped(int row, int control, double value) const
 
 QString ExtensionViewModel::formatNumber(double value) const
 {
-    return formatExtensionNumber(value, m_extensions && m_extensions->language() == u"pl");
+    return formatExtensionNumber(value,
+                                 m_extensions && dates::decimalComma(dates::uiLocaleOr(m_extensions->language())));
 }
 
 bool ExtensionViewModel::run(const QVariantMap &node, double value)

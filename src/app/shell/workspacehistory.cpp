@@ -27,8 +27,8 @@ QString humanOf(const QDateTime &time, const QString &language, QDate today)
     if (!time.isValid())
         return {};
     const QDateTime local = time.toLocalTime();
-    return dates::formatHuman(DateSpec{ local.date(), QTime(local.time().hour(), local.time().minute()) },
-                              language == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish, today);
+    return dates::formatHuman(DateSpec{local.date(), QTime(local.time().hour(), local.time().minute())},
+                              dates::uiLocaleOr(language), today);
 }
 
 /// `write()` with no throttle of the history (if any) for this one write: the version being
@@ -228,7 +228,7 @@ QVariantList Workspace::unreferencedFiles() const
     QVariantList list;
     if (!ready() || !m_index)
         return list;
-    const QLocale locale(m_language == u"en" ? QLocale::English : QLocale::Polish);
+    const QLocale &locale = dates::qLocale(dates::uiLocaleOr(m_language));
     const QDate today = now().date();
     const QList<notebook::UnreferencedFile> files = notebook::unreferencedFiles(*m_index, m_vault->config());
     for (const notebook::UnreferencedFile &file : files) {

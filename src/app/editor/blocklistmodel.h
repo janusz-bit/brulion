@@ -295,8 +295,9 @@ public:
     QVariantMap textPreview(const QString &markdown, const QString &fromPath) const;
     /// The host's vault configuration (cached until the rendering is invalidated).
     const VaultConfig &vaultConfig() const;
-    void setEnglish(bool english);
-    bool english() const { return m_english; }
+    /// The page's language: its dates, numbers and value words.
+    void setLocale(dates::UiLocale locale);
+    dates::UiLocale locale() const { return m_locale; }
     void setToday(QDate today);
     QDate today() const { return m_today; }
     /// Everything rendered may look different (links resolve differently, other colours, another
@@ -606,7 +607,7 @@ private:
     QPointer<EditorHost> m_host;
     QString m_path;
     markdown::Palette m_palette;
-    bool m_english = false;
+    dates::UiLocale m_locale = dates::UiLocale::Polish;
     QDate m_today;
     mutable std::optional<VaultConfig> m_config;
     mutable QVariantMap m_configSource; ///< the host's vaultConfig() m_config was made from

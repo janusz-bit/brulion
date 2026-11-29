@@ -7,6 +7,7 @@
 // byte for byte. The caret treats it as one unit (TextInput's caret stops; a caret put inside goes
 // to its end); a click opens the reminder's dialog, a right-click or a finger held on it its menu,
 // neither moving the caret.
+#include "dates/languages.h"
 #include "pageview.h"
 
 #include "blocklistmodel.h"
@@ -76,7 +77,7 @@ EditStyler::Extras PageView::chipExtras() const
     EditStyler::Extras extras;
     extras.chips = m_reminderChips;
     if (m_controller) {
-        extras.chipLocale = m_controller->locale() == u"en" ? dates::UiLocale::English : dates::UiLocale::Polish;
+        extras.chipLocale = dates::uiLocaleOr(m_controller->locale());
         extras.chipToday = m_model ? m_model->today() : QDate();
     }
     return extras;

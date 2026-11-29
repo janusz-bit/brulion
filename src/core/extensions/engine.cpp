@@ -1,4 +1,5 @@
 #include "extensions/engine.h"
+#include "dates/languages.h"
 
 #include "dates/names.h"
 #include "dates/recurrence.h"
@@ -562,9 +563,13 @@ bool propsFrom(const QVariant &value, QStringList *out)
     return true;
 }
 
-dates::UiLocale localeOf(const QString &language)
+/// The app's language codes, quoted: "\"en\", \"pl\"".
+QString languageCodes()
 {
-    return language == u"pl" ? dates::UiLocale::Polish : dates::UiLocale::English;
+    QStringList codes;
+    for (const dates::UiLocale locale : dates::uiLocales())
+        codes << u"\""_s + dates::languageCode(locale) + u"\""_s;
+    return codes.join(u", "_s);
 }
 
 QString frequencyName(dates::RecurrenceRule::Freq freq)
@@ -1920,7 +1925,7 @@ int Engine::formatImpl(lua_State *L)
     double decimals = 2;
     if (!lua_isnoneornil(L, 2) && !argNumber(L, 2, "b.formatNumber", &decimals))
         return kRaise;
-    const bool comma = m_host->language() == u"pl";
+    const bool comma = dates::decimalComma(dates::uiLocaleOr(m_host->language()));
     Unlimited unlimited(&m_unlimited);
     pushString(L, formatNumber(value, countFrom(decimals, 0, 10, 2), comma));
     return 1;
@@ -2368,7 +2373,7 @@ int Engine::nameImpl(lua_State *L, bool month)
         nameForm = dates::NameForm::Genitive;
     else if (!form.isEmpty() && form != u"full")
         return failWith(L, QString::fromLatin1(function) + u": the form is \"full\", \"short\" or \"of\""_s);
-    const dates::UiLocale locale = localeOf(m_host->uiLanguage());
+    const dates::UiLocale locale = dates::uiLocaleOr(m_host->uiLanguage());
     const QString name = month ? dates::monthName(int(n), locale, nameForm) : dates::weekdayName(int(n), locale, nameForm);
     Unlimited unlimited(&m_unlimited);
     pushString(L, name);
@@ -2440,10 +2445,10 @@ int Engine::formatRecurrenceImpl(lua_State *L)
         return failWith(L, u"b.formatRecurrence: "_s + error);
     if (language.isEmpty())
         language = m_host->uiLanguage();
-    else if (language != u"pl" && language != u"en")
-        return failWith(L, u"b.formatRecurrence: the language is \"pl\" or \"en\""_s);
+    else if (!dates::uiLocaleFor(language))
+        return failWith(L, u"b.formatRecurrence: the language is one of the app's: %1"_s.arg(languageCodes()));
     Unlimited unlimited(&m_unlimited);
-    pushString(L, dates::formatRecurrence(rule, localeOf(language)));
+    pushString(L, dates::formatRecurrence(rule, dates::uiLocaleOr(language)));
     return 1;
 }
 

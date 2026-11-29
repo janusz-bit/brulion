@@ -24,6 +24,7 @@
 // command (slash command id), path, line, blockId.
 #pragma once
 
+#include "dates/languages.h"
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QPointer>
@@ -92,7 +93,7 @@ public:
     void setFilter(const QString &filter);
     QString token() const { return m_token; }
     void setToken(const QString &token);
-    QString locale() const { return m_english ? QStringLiteral("en") : QStringLiteral("pl"); }
+    QString locale() const { return dates::languageCode(m_locale); }
     void setLocale(const QString &locale);
     QString now() const { return m_fixedNow; }
     void setNow(const QString &now);
@@ -148,7 +149,7 @@ private:
     QString m_mode;
     QString m_filter;
     QString m_token;
-    bool m_english = false;
+    dates::UiLocale m_locale = dates::UiLocale::Polish;
     QString m_fixedNow;
     QString m_currentPath;
     int m_limit = 12;

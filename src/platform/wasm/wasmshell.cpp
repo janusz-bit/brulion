@@ -1,4 +1,5 @@
 #include "wasmshell.h"
+#include "dates/languages.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -39,10 +40,10 @@ EM_JS(void, brulion_shell_index_cache_saved, (), {
     if (shell && shell.indexCacheSaved) shell.indexCacheSaved();
 });
 
-EM_JS(void, brulion_shell_language, (int polish), {
+EM_JS(void, brulion_shell_language, (const char *code), {
     try {
         var storage = globalThis["localStorage"];
-        if (storage) storage.setItem("brulion.language", polish ? "pl" : "en");
+        if (storage) storage.setItem("brulion.language", UTF8ToString(code));
     } catch (e) {
     }
 });
@@ -285,7 +286,8 @@ void reportIndexCacheSaved()
 
 void rememberShellLanguage(const QString &language)
 {
-    brulion_shell_language(language == QLatin1String("pl") ? 1 : 0);
+    // (A code of the app's languages: the shell speaks those it has texts for, else English.)
+    brulion_shell_language(dates::uiLanguage(language).toUtf8().constData());
 }
 
 bool registerProtocolHandler()

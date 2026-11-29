@@ -119,10 +119,10 @@ void StreamSelection::setModel(QAbstractItemModel *model)
 
 void StreamSelection::setLocale(const QString &locale)
 {
-    const bool english = locale.startsWith(u"en");
-    if (english == m_english)
+    const dates::UiLocale language = dates::uiLocaleOr(locale);
+    if (language == m_locale)
         return;
-    m_english = english;
+    m_locale = language;
     Q_EMIT localeChanged();
 }
 
@@ -476,7 +476,7 @@ QString StreamSelection::label(const QString &path, bool plainText) const
         if (!d.isValid())
             return stemOf(path);
         // As the day's heading in the stream (DatesHelper.formatLong).
-        return dates::longDate(d, m_english ? dates::UiLocale::English : dates::UiLocale::Polish);
+        return dates::longDate(d, m_locale);
     }
     QString target = m_host ? m_host->linkTarget(path, QString()) : QString();
     if (target.isEmpty())

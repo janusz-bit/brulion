@@ -1,5 +1,6 @@
 // The command line: global options, the command's words, its arguments (docs/CLI.md "Usage").
 #include "cli_p.h"
+#include "dates/languages.h"
 #include "profile.h" // --profile: a valid profile name
 
 #include <QHash>
@@ -113,7 +114,7 @@ std::optional<Error> checkGlobals(const Globals &g)
 {
     if (g.format != u"json" && g.format != u"text")
         return usage(u"bad_format"_s, tr("--format is json or text"), {{u"format"_s, g.format}});
-    if (!g.lang.isEmpty() && g.lang != u"pl" && g.lang != u"en")
+    if (!g.lang.isEmpty() && !dates::uiLocaleFor(g.lang))
         return usage(u"bad_lang"_s, tr("--lang is pl or en"), {{u"lang"_s, g.lang}});
     if (!g.now.isEmpty() && !QDateTime::fromString(g.now, u"yyyy-MM-dd HH:mm"_s).isValid())
         return usage(u"bad_now"_s, tr("--now takes \"YYYY-MM-DD HH:mm\" (local time)"), {{u"now"_s, g.now}});

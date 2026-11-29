@@ -1,4 +1,5 @@
 #include "atramentview.h"
+#include "dates/languages.h"
 
 #include "gallery.h"
 #include "galleryfonts.h"
@@ -1424,9 +1425,7 @@ bool AtramentView::dayFoldsRestored(QObject *controller) const
 
 QString AtramentView::dayLongDate(const QString &date) const
 {
-    return brulion::dates::longDate(QDate::fromString(date, Qt::ISODate), m_dayLocale == u"en"
-                                                                            ? brulion::dates::UiLocale::English
-                                                                            : brulion::dates::UiLocale::Polish);
+    return brulion::dates::longDate(QDate::fromString(date, Qt::ISODate), brulion::dates::uiLocaleOr(m_dayLocale));
 }
 
 void AtramentView::setUpDay(const at::Entity<brulion::editor::atr::PageView> &page,

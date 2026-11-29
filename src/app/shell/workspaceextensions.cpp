@@ -1,4 +1,5 @@
 #include "workspaceextensions.h"
+#include "dates/languages.h"
 
 #include "extensionviewmodel.h"
 #include "memorypolicy.h"
@@ -369,11 +370,11 @@ void WorkspaceExtensions::detach()
 
 void WorkspaceExtensions::setLanguage(const QString &language)
 {
-    const QString lang = language == u"en" ? u"en"_s : u"pl"_s;
+    const QString lang = dates::uiLanguage(language);
     if (lang == m_language)
         return;
     m_language = lang;
-    m_fields->setComma(lang == u"pl");
+    m_fields->setComma(dates::decimalComma(dates::uiLocaleOr(lang)));
     reload(); // the extensions pick their words when they load
 }
 
@@ -1676,11 +1677,12 @@ QString WorkspaceExtensions::createExtension()
 {
     if (!m_vault)
         return {};
-    const bool en = m_language == u"en";
+    const bool polish = m_language == u"pl";
     const QString content = extensions::newExtensionPage(m_language);
     // Extension pages together in a folder of their own (TiddlyWiki's "$:/" corner).
-    const notebook::CreatedPage created = notebook::createPage(*m_vault, en ? u"My extension"_s : u"Moje rozszerzenie"_s,
-                                                               en ? u"Extensions"_s : u"Rozszerzenia"_s, std::nullopt, content);
+    const notebook::CreatedPage created =
+            notebook::createPage(*m_vault, polish ? u"Moje rozszerzenie"_s : u"My extension"_s,
+                                 polish ? u"Rozszerzenia"_s : u"Extensions"_s, std::nullopt, content);
     if (created.path.isEmpty())
         return {};
     if (!created.existing) {
@@ -1709,8 +1711,8 @@ QString WorkspaceExtensions::editBuiltinSource(const QString &builtin)
     QString name = builtin;
     for (const extensions::BuiltinExtension &x : extensions::builtinExtensions())
         if (x.extension.id == builtin)
-            name = m_language == u"en" ? x.titleEn : x.titlePl;
-    const QString folder = m_language == u"en" ? u"Extensions"_s : u"Rozszerzenia"_s;
+            name = m_language == u"pl" ? x.titlePl : x.titleEn;
+    const QString folder = m_language == u"pl" ? u"Rozszerzenia"_s : u"Extensions"_s;
     const QString content = extensions::builtinSourcePage(b, m_language);
     const notebook::CreatedPage created = notebook::createPage(*m_vault, name, folder, std::nullopt, content);
     if (created.path.isEmpty())
@@ -1769,7 +1771,7 @@ QString WorkspaceExtensions::title(const QString &extension) const
         return live->title; // live code, as its client named it
     for (const extensions::BuiltinExtension &builtin : extensions::builtinExtensions())
         if (builtin.extension.id == extension)
-            return m_language == u"en" ? builtin.titleEn : builtin.titlePl;
+            return m_language == u"pl" ? builtin.titlePl : builtin.titleEn;
     for (const PageEntry &e : m_pages)
         if (e.runId == extension && e.state != u"duplicate")
             return e.page.title;
@@ -2446,7 +2448,8 @@ QVariantList WorkspaceExtensions::settingsOf(const QString &extension) const
                            {u"currentText"_s, current.toString()},
                            {u"currentNumber"_s, current.toDouble()},
                            {u"currentOn"_s, current.toBool()},
-                           {u"display"_s, formatExtensionNumber(current.toDouble(), m_language == u"pl")}};
+                           {u"display"_s, formatExtensionNumber(current.toDouble(),
+                                                                dates::decimalComma(dates::uiLocaleOr(m_language)))}};
     }
     return out;
 }

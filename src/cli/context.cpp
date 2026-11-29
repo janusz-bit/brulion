@@ -71,12 +71,12 @@ QString Context::language() const
     if (!globals.lang.isEmpty())
         return globals.lang;
     // The app's language setting, also when it was never chosen (then the system's).
-    return notebook::appLanguage(settingsValue(u"ui/language"_s));
+    return dates::uiLanguage(settingsValue(u"ui/language"_s));
 }
 
 dates::UiLocale Context::locale() const
 {
-    return notebook::contentLocale(language());
+    return dates::uiLocaleOr(language());
 }
 
 Qt::DayOfWeek Context::weekStart() const

@@ -20,7 +20,7 @@ namespace {
 
 calc::CalcLocale calcLocale(const Context &ctx)
 {
-    return ctx.language() == u"en" ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    return dates::uiLocaleOr(ctx.language());
 }
 
 QJsonObject calcLineJson(const calc::CalcLineResult &r, int lineOffset)

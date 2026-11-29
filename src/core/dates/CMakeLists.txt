@@ -3,6 +3,7 @@ brulion_add_core_module(dates
         dates.h
         local.h local.cpp
         names.h names.cpp
+        languages.h languages.cpp
         natural.h natural.cpp natural_p.h natural_matchers.cpp
         recurrence.h recurrence.cpp
         expr.h expr.cpp

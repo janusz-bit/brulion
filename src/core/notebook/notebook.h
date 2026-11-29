@@ -10,8 +10,8 @@
 //                ensureJournal(vault, date, now, locale) (from the journal template, never over a
 //                note another program just created), newJournalText (what it starts with),
 //                templateText, pure appendBlock(content, block) (fills a template's empty last
-//                bullet, the note's own line ending) and blockFromText(text), contentLocale("pl" |
-//                "en"), appLanguage(saved ui/language) (else English)
+//                bullet, the note's own line ending) and blockFromText(text) (the language of the
+//                content: dates::uiLocaleOr, dates/languages.h)
 //   pages.h      newPagePath, newPageText, createPage (letter-case twins are one page),
 //                createFolder (plannedFolder: its checks, without writing), folderPaths,
 //                folderInfo, specialsWithin; renames and moves through

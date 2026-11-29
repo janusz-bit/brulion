@@ -77,7 +77,7 @@ Rectangle {
         height: visible ? implicitHeight : 0
         source: root.block.rowData.editText
         chartData: root.block.rowData.chartData
-        english: root.block.controller.locale === "en"
+        locale: root.block.controller.locale
         fontFamily: Theme.fontUi
         fontPixelSize: Theme.textSm
         textColor: Theme.fg

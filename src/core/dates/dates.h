@@ -7,6 +7,9 @@
 //   names.h       enum class UiLocale { Polish, English }; enum class NameForm
 //                 polishWeekdayName(1..7, form), polishMonthName(1..12, form),
 //                 weekdayName/monthName(n, locale, form), englishOrdinal(n), polishPlural(n, …)
+//   languages.h   the UI languages: uiLocales() (English first), languageCode/uiLocaleFor/uiLocaleOr
+//                 (one reading of "pl", "pl-PL"…; anything else English), languageName, qtLocaleName,
+//                 decimalComma
 //   local.h       parseDateSpec("2026-10-15[ 09:00]" / "2026-10-15T09:00") -> optional<DateSpec>
 //                 parseIsoDate, parseClockTime, isSupportedDate, compareDateSpecs,
 //                 startOfWeek/endOfWeek(date, weekStart), startOfMonth/endOfMonth,
@@ -33,6 +36,7 @@
 
 #include "dates/expr.h"
 #include "dates/format.h"
+#include "dates/languages.h"
 #include "dates/local.h"
 #include "dates/names.h"
 #include "dates/natural.h"

@@ -28,7 +28,8 @@ internal object WidgetDates {
       "November", "December")
   private val EN_MONTHS_SHORT = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-  private fun en(locale: String) = locale == "en"
+  // (English for every language but Polish, as the app: dates::uiLocaleOr.)
+  private fun en(locale: String) = locale != "pl"
 
   /** "pn" … "nd" / "Mon" … "Sun" for ISO day 1 … 7. */
   fun weekdayShort(day: Int, locale: String): String = (if (en(locale)) EN_WEEKDAYS_SHORT else PL_WEEKDAYS_SHORT)[(day - 1).coerceIn(0, 6)]

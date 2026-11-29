@@ -1004,7 +1004,7 @@ ListView {
                     height: implicitHeight
                     source: chartLine.lineChartSource
                     chartData: chartLine.lineChartData
-                    english: Workspace.extensions.language === "en"
+                    locale: Workspace.extensions.language
                     fontFamily: Theme.fontUi
                     fontPixelSize: Theme.textSm
                     textColor: Theme.fg

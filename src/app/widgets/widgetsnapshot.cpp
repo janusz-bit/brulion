@@ -1,4 +1,5 @@
 #include "widgetsnapshot.h"
+#include "dates/languages.h"
 
 #include "calendarmodel.h"
 #include "planningutil.h"
@@ -210,10 +211,9 @@ QJsonObject buildSnapshot(const VaultIndex &constIndex, const SnapshotOptions &o
             {u"built"_s, builtStamp(options.now)},
             {u"today"_s, planning::isoDate(today)},
             {u"weekStart"_s, int(options.weekStart)},
-            {u"locale"_s, options.locale == u"en" ? u"en"_s : u"pl"_s},
-            {u"vault"_s, QJsonObject{{u"id"_s, options.vaultId},
-                                     {u"name"_s, options.vaultName},
-                                     {u"root"_s, options.vaultRoot}}},
+            {u"locale"_s, dates::uiLanguage(options.locale)},
+            {u"vault"_s,
+             QJsonObject{{u"id"_s, options.vaultId}, {u"name"_s, options.vaultName}, {u"root"_s, options.vaultRoot}}},
             {u"tasks"_s, tasks},
             {u"taskCounts"_s, counts},
             {u"calendar"_s, calendarJson(index, options, today)},
@@ -231,7 +231,7 @@ QJsonObject emptySnapshot(const QDateTime &now, const QString &locale)
             {u"built"_s, builtStamp(now)},
             {u"today"_s, planning::isoDate(now.date())},
             {u"weekStart"_s, int(Qt::Monday)},
-            {u"locale"_s, locale == u"en" ? u"en"_s : u"pl"_s},
+            {u"locale"_s, dates::uiLanguage(locale)},
             {u"vault"_s, QJsonValue::Null},
             {u"tasks"_s, QJsonArray()},
             {u"taskCounts"_s, QJsonObject{{u"overdue"_s, 0}, {u"today"_s, 0}, {u"tomorrow"_s, 0}}},

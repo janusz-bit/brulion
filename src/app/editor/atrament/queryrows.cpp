@@ -45,8 +45,7 @@ QString pageLabel(const QString &title, const QString &journal, const BlockListM
     if (journal.isEmpty() || !model)
         return title;
     const auto spec = dates::parseDateSpec(journal);
-    return spec ? dates::formatHuman(*spec, model->english() ? dates::UiLocale::English : dates::UiLocale::Polish,
-                                     model->today())
+    return spec ? dates::formatHuman(*spec, model->locale(), model->today())
                 : title;
 }
 

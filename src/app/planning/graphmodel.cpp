@@ -1,4 +1,5 @@
 #include "graphmodel.h"
+#include "dates/languages.h"
 
 #include "dates/format.h"
 #include "index/vaultindex.h"
@@ -856,7 +857,7 @@ void GraphModel::rebuild()
     QList<Node> all;
     QHash<QString, int> allIndex;
     all.reserve(g.nodes.size());
-    const auto locale = uiLocale(m_locale);
+    const auto locale = dates::uiLocaleOr(m_locale);
     const int thisYear = QDate::currentDate().year();
     QSet<QString> templateIds; ///< template pages left out
     for (const GraphNode &gn : std::as_const(g.nodes)) {

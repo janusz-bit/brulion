@@ -1712,7 +1712,7 @@ markdown::RenderContext BlockListModel::baseRenderContext(const QString &path) c
 {
     markdown::RenderContext ctx;
     ctx.today = m_today;
-    ctx.locale = m_english ? dates::UiLocale::English : dates::UiLocale::Polish;
+    ctx.locale = m_locale;
     ctx.palette = m_palette;
     ctx.linkTitle = markdown::journalLinkTitle(vaultConfig(), ctx.locale, m_today); // [[2026-10-13]]: "Tue, Oct 13"
     ctx.taskCheckbox = false;
@@ -1893,8 +1893,7 @@ QString BlockListModel::renderHtml(int i, markdown::TracedHtml *traced) const
         const markdown::ClockEntry *running = book.running();
         const QString chips =
                 markdown::taskChipsHtml(progress.done, progress.total, markdown::clockedSeconds(book.clocks),
-                                        running ? running->start : QDateTime(), m_palette,
-                                        m_english ? dates::UiLocale::English : dates::UiLocale::Polish);
+                                        running ? running->start : QDateTime(), m_palette, m_locale);
         if (!chips.isEmpty()) {
             html += u' ' + chips;
             if (traced)
@@ -1940,7 +1939,7 @@ markdown::SubtaskProgress BlockListModel::subtaskProgressAt(int i) const
 
 calc::CalcLocale BlockListModel::calcLocale() const
 {
-    return m_english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+    return m_locale;
 }
 
 std::shared_ptr<const calc::Scope> BlockListModel::scopeFor(int i) const
@@ -2549,11 +2548,11 @@ void BlockListModel::setPalette(const markdown::Palette &palette)
     invalidateRendering();
 }
 
-void BlockListModel::setEnglish(bool english)
+void BlockListModel::setLocale(dates::UiLocale locale)
 {
-    if (m_english == english)
+    if (m_locale == locale)
         return;
-    m_english = english;
+    m_locale = locale;
     calcContentChanged(); // numbers and value words are read in the page's language
     for (RowState &st : m_state) {
         st.calcResults.clear();

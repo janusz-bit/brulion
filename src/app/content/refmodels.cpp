@@ -1,4 +1,5 @@
 #include "refmodels.h"
+#include "dates/languages.h"
 
 #include "contentutil.h"
 #include "index/vaultindex.h"
@@ -159,7 +160,7 @@ QDate GroupedRefsModel::effectiveToday() const
 
 dates::UiLocale GroupedRefsModel::uiLocaleValue() const
 {
-    return uiLocale(m_locale);
+    return dates::uiLocaleOr(m_locale);
 }
 
 GroupedRefsModel::Group GroupedRefsModel::groupFor(const QString &path) const

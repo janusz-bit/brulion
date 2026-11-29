@@ -37,11 +37,6 @@ QString clockTime(const std::optional<QTime> &time)
     return time && time->isValid() ? time->toString(u"HH:mm"_s) : QString();
 }
 
-dates::UiLocale uiLocale(const QString &locale)
-{
-    return locale.startsWith(u"en"_s, Qt::CaseInsensitive) ? dates::UiLocale::English : dates::UiLocale::Polish;
-}
-
 namespace {
 
 QString colorString(const QVariant &v, const QString &fallback)

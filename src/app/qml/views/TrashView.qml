@@ -28,7 +28,7 @@ FocusScope {
         items = Workspace.trashItems()
     }
     function sizeLabel(bytes: real): string {
-        const locale = Qt.locale(DatesHelper.locale === "en" ? "en_US" : "pl_PL")
+        const locale = Qt.locale(DatesHelper.qtLocale)
         if (bytes < 1024)
             return qsTr("%1 B").arg(bytes)
         if (bytes < 1024 * 1024)

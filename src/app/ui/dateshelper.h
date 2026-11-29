@@ -15,6 +15,7 @@
 // tools for reproducible screenshots); `today` is re-emitted after midnight.
 #pragma once
 
+#include "dates/languages.h"
 #include <QDateTime>
 #include <QObject>
 #include <QString>
@@ -27,8 +28,10 @@ namespace brulion::ui {
 class DatesHelper : public QObject {
     Q_OBJECT
 
-    /// UI language of generated texts: "pl" (default) or "en".
+    /// UI language of generated texts: a code of the app's languages ("en", the default; "pl").
     Q_PROPERTY(QString locale READ locale WRITE setLocale NOTIFY localeChanged FINAL)
+    /// Qt's locale name of `locale` ("en_US", "pl_PL"): Qt.locale(DatesHelper.qtLocale).
+    Q_PROPERTY(QString qtLocale READ qtLocale NOTIFY localeChanged FINAL)
     /// First day of the week (1 = Monday … 7 = Sunday) for month grids and "next week".
     Q_PROPERTY(int weekStart READ weekStart WRITE setWeekStart NOTIFY weekStartChanged FINAL)
     /// Today's date "YYYY-MM-DD"; changes at midnight.
@@ -43,6 +46,7 @@ public:
     static void setDefaults(const QString &locale, const QString &fixedNow);
 
     QString locale() const { return m_locale; }
+    QString qtLocale() const { return dates::qtLocaleName(dates::uiLocaleOr(m_locale)); }
     void setLocale(const QString &locale);
     int weekStart() const { return m_weekStart; }
     void setWeekStart(int weekStart);
@@ -141,7 +145,8 @@ Q_SIGNALS:
 private:
     QDateTime currentDateTime() const;
     void scheduleMidnight();
-    bool english(const QString &locale) const;
+    /// The language of `locale` ("" = the `locale` property).
+    dates::UiLocale localeOf(const QString &locale) const;
 
     QString m_locale;
     int m_weekStart = 1;

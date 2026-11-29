@@ -1,4 +1,5 @@
 #include "historymodel.h"
+#include "dates/languages.h"
 
 #include "contentutil.h"
 #include "dates/format.h"
@@ -234,7 +235,7 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
     case WhenRole:
         if (!local.isValid())
             return QString();
-        return humanTime(v.time.toMSecsSinceEpoch(), effectiveToday(m_today, workspace()), uiLocale(m_locale));
+        return humanTime(v.time.toMSecsSinceEpoch(), effectiveToday(m_today, workspace()), dates::uiLocaleOr(m_locale));
     case ClockRole: return local.isValid() ? local.toString(u"HH:mm"_s) : QString();
     case DayRole: {
         if (!local.isValid())
@@ -245,13 +246,13 @@ QVariant HistoryModel::data(const QModelIndex &index, int role) const
             return tr("Today");
         if (d == today.addDays(-1))
             return tr("Yesterday");
-        return dates::formatDateShort(d, uiLocale(m_locale), today.year());
+        return dates::formatDateShort(d, dates::uiLocaleOr(m_locale), today.year());
     }
     case SizeRole: return v.size;
     case SizeLabelRole:
         if (v.reason == u"github")
             return QString((v.author.isEmpty() ? QString() : v.author + u" · "_s) + v.remote.left(7));
-        return humanSize(v.size, uiLocale(m_locale));
+        return humanSize(v.size, dates::uiLocaleOr(m_locale));
     case ReasonRole: return v.reason;
     case ReasonLabelRole: return labelOf(v);
     case ReasonIconRole: return reasonIcon(v.reason);

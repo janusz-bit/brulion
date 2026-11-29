@@ -1,4 +1,5 @@
 #include "canvascards.h"
+#include "dates/languages.h"
 
 #include "blocklistmodel.h"
 #include "blockrender_p.h"
@@ -80,7 +81,7 @@ void CanvasCards::setLocale(const QString &locale)
     if (m_locale == locale)
         return;
     m_locale = locale;
-    m_model->setEnglish(locale == u"en");
+    m_model->setLocale(dates::uiLocaleOr(locale));
     invalidate();
     Q_EMIT localeChanged();
 }

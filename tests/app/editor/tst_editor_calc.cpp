@@ -100,7 +100,7 @@ struct Fixture {
         fresh.setHost(&host);
         fresh.setPath(Page);
         fresh.setToday(model()->today());
-        fresh.setEnglish(model()->english());
+        fresh.setLocale(model()->locale());
         fresh.setPalette(model()->palette());
         fresh.resetContent(QString());
         const markdown::BlockDocument copy = model()->document();
@@ -119,7 +119,7 @@ struct Fixture {
             return false;
         }
         const QString text = page.text();
-        const calc::CalcLocale locale = model()->english() ? calc::CalcLocale::English : calc::CalcLocale::Polish;
+        const calc::CalcLocale locale = model()->locale();
         const calc::PageCalc pageCalc(text, locale);
         const auto fail = [&](int r, const QString &what, const QString &mine, const QString &theirs) {
             *why = u"row %1 (%2) %3:\n%4\nexpected:\n%5\npage:\n%6"_s.arg(r).arg(edit(r).left(60), what, mine, theirs,
@@ -770,7 +770,7 @@ Akapit końcowy `= y + z`
                 f.page.insertMarkdown(row, pick(texts));
             } else {
                 what = u"setLocale"_s;
-                f.page.setLocale(f.model()->english() ? u"pl"_s : u"en"_s);
+                f.page.setLocale(f.model()->locale() == dates::UiLocale::English ? u"pl"_s : u"en"_s);
             }
             QString why;
             QVERIFY2(f.matchesFreshModel(&why),

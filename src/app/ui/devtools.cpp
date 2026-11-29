@@ -1,4 +1,5 @@
 #include "devtools.h"
+#include "dates/languages.h"
 
 #include "dateshelper.h"
 #include "layoutdump.h"
@@ -44,8 +45,7 @@ QString valueAfter(const QStringList &args, const QString &option)
 /// system locale: "1,5 MB" and "1 234" in Polish, "1.5 MB" in English.
 void applyDefaultLocale(const QString &language)
 {
-    QLocale::setDefault(language == u"en" ? QLocale(QLocale::English, QLocale::UnitedStates)
-                                          : QLocale(QLocale::Polish, QLocale::Poland));
+    QLocale::setDefault(dates::qLocale(dates::uiLocaleOr(language)));
 }
 
 } // namespace
@@ -108,11 +108,8 @@ DevTools::DevTools(const QStringList &arguments, QObject *parent) : QObject(pare
     if (density == u"compact" || density == u"comfortable")
         m_density = density;
 
-    const QString locale = valueAfter(arguments, u"--locale"_s);
-    if (locale == u"pl" || locale == u"en")
-        m_language = locale;
-    else
-        m_language = u"en"_s; // English first (notebook::appLanguage())
+    // (English when it names no language of the app: dates::uiLanguage().)
+    m_language = dates::uiLanguage(valueAfter(arguments, u"--locale"_s));
     applyDefaultLocale(m_language);
 
     bool ok = false;
@@ -247,13 +244,13 @@ void DevTools::takeScreenshot(const QPointer<QQuickWindow> &window)
 
 void DevTools::setLanguage(const QString &language)
 {
-    const QString lang = language == u"en" ? u"en"_s : u"pl"_s;
+    const QString lang = dates::uiLanguage(language);
     if (lang == m_language)
         return;
     m_language = lang;
     applyDefaultLocale(lang);
     if (m_translator) {
-        // brulion_pl.qm (translation) or brulion_en.qm (plural forms of the English sources).
+        // brulion_<lang>.qm: the translation (brulion_en.qm: the plural forms of the English sources).
         if (m_translatorInstalled) {
             QCoreApplication::removeTranslator(m_translator);
             m_translatorInstalled = false;
