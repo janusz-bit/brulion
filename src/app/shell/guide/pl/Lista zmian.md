@@ -7,6 +7,30 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.35.0 — 29 listopada 2026
+
+**Nowe**
+- **Brulion po niemiecku** — aplikacja, wiersz poleceń, notatniki z dokumentacją i przykładowy, wbudowane rozszerzenia oraz daty, powtórzenia i obliczenia niemieckimi słowami.
+- **Notatniki na Codebergu, GitLabie albo własnym serwerze** — synchronizowane jak notatnik z GitHuba, każdy serwer z własnym tokenem.
+- **Notatnik, który jest repozytorium Gita (komputer)** — Centrum synchronizacji pokazuje gałąź i zmiany; **Synchronizuj z Gitem** zatwierdza, przenosi na commity z serwera i wypycha.
+- **Komentarze we wspólnym notatniku** — menu strony → **Komentarze**: wątki, odpowiedzi, **Rozwiąż**; jeden plik na komentarz w `.brulion/comments`; `brulion-cli comment list|add`.
+- **Kto co zmienił** — **Historia wersji** strony we wspólnym folderze Nextcloud pokazuje wersje z serwera z ich autorami.
+- **Notatki i zakreślenia w PDF** — **Zakreśl** i **Dodaj tu notatkę…** zapisane w PDF-ie; **Uczyń przeszukiwalnym** dla skanów.
+- **Zaproszenia z Brulionu** — **Zaproś ich** i **Kto jest wolny?** w oknie wydarzenia, przez Twój kalendarz CalDAV.
+
+**Zmiany**
+- **Tekst w trakcie nagrywania na Androidzie** — słowa usłyszane do tej pory i miernik poziomu; po zapisie plik M4A.
+- **Szukanie w kolejnych dokumentach** — DOC, PPT, RTF, arkusze ODS i slajdy ODP, komentarze, nagłówki i stopki DOCX, obrazki w dokumentach.
+- **Fiszki, dalej** — losowa kolejność, wpisywane luki, własne wzorce luk, pomijane tagi i foldery.
+- **Terminal innego komputera** — wątek projektu innego komputera albo wątek bez projektu działający tam otwiera terminal na tamtym komputerze.
+- **Odtwarzacze i notatki głosowe w przeglądarce** — przez własne elementy multimediów i rejestrator przeglądarki.
+- **Ostatnio otwarte notatki od razu** — trzymane jako osobne widoki, z zachowanym przewinięciem.
+- **Przypomnienia jako chipy wszędzie** — także w trybie źródła i w edytowanej komórce tabeli.
+- **Więcej rysuje Atrament** — Ustawienia, różnice trybu Kod, pole wyszukiwania i chipy listy zadań.
+
+**Poprawki**
+- Portale Advanced Canvas i wyśrodkowany tekst w kształtach kart; etykieta linku Markdown sprawdzana pisownią; odpowiedź czatu w karcie przeglądarki w tle przychodzi jako powiadomienie; komputer oddaje pamięć, gdy systemowi jej brakuje; duży notatnik wczytuje się szybciej; tryb Kod liczy linie pliku zmienionego tuż po commicie.
+
 ## 0.34.0 — 29 listopada 2026
 
 **Nowe**

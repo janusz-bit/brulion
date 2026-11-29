@@ -7,6 +7,30 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.35.0 — 29. November 2026
+
+**Neu**
+- **Brulion auf Deutsch** — die App, die Kommandozeile, das Dokumentations- und das Beispielnotizbuch, die eingebauten Erweiterungen sowie Daten, Wiederholungen und Rechnungen in deutschen Wörtern.
+- **Notizbücher auf Codeberg, GitLab oder einem eigenen Server** — synchronisiert wie ein GitHub-Notizbuch, jeder Server mit eigenem Token.
+- **Ein Notizbuch, das ein Git-Repository ist (Computer)** — die Synchronisierung zeigt Branch und Änderungen; **Mit Git synchronisieren** committet, setzt auf die Commits des Servers auf und pusht.
+- **Kommentare in einem geteilten Notizbuch** — Menü der Seite → **Kommentare**: Threads, Antworten, **Erledigen**; eine Datei pro Kommentar in `.brulion/comments`; `brulion-cli comment list|add`.
+- **Wer was geändert hat** — der **Versionsverlauf** einer Seite in einem geteilten Nextcloud-Ordner zeigt die Versionen des Servers mit ihren Autoren.
+- **Notizen und Markierungen in PDFs** — Markierungen und Notizen werden ins PDF geschrieben; Scans lassen sich durchsuchbar machen.
+- **Einladungen aus Brulion** — Einladen und freie Zeiten im Termindialog, über deinen CalDAV-Kalender.
+
+**Änderungen**
+- **Text während der Aufnahme auf Android** — die bisher gehörten Wörter und die Pegelanzeige; nach dem Speichern eine M4A-Datei.
+- **Suche in weiteren Dokumenten** — DOC, PPT, RTF, ODS-Tabellen und ODP-Folien, Kommentare, Kopf- und Fußzeilen in DOCX, Bilder in Dokumenten.
+- **Mehr Karteikarten** — zufällige Reihenfolge, getippte Lücken, eigene Lückenmuster, ausgelassene Tags und Ordner.
+- **Das Terminal eines anderen Computers** — ein Thread im Projekt eines anderen Computers oder ein dort laufender Thread ohne Projekt öffnet sein Terminal dort.
+- **Player und Sprachnotizen im Browser** — über die eigenen Medienelemente und den Rekorder des Browsers.
+- **Zuletzt geöffnete Notizen sofort bereit** — als eigene Ansichten behalten, mit ihrer Scrollposition.
+- **Erinnerungen überall als Chips** — auch im Quelltextmodus und in einer bearbeiteten Tabellenzelle.
+- **Mehr von Atrament gezeichnet** — Einstellungen, die Diffs des Code-Modus, das Suchfeld und die Chips der Aufgabenliste.
+
+**Korrekturen**
+- Portale von Advanced Canvas und zentrierter Text in geformten Karten; die Beschriftung eines Markdown-Links wird auf Rechtschreibung geprüft; eine Chat-Antwort in einem Browser-Tab im Hintergrund kommt als Benachrichtigung; der Computer gibt Speicher zurück, wenn dem System welcher fehlt; ein großes Notizbuch lädt schneller; der Code-Modus zählt die Zeilen einer Datei, die gleich nach einem Commit geändert wurde.
+
 ## 0.34.0 — 29. November 2026
 
 **Neu**

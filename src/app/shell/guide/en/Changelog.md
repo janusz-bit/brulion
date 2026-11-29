@@ -7,6 +7,30 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.35.0 — November 29, 2026
+
+**New**
+- **Brulion in German** — the app, the command line, the documentation and sample notebooks, the built-in extensions and dates, repetitions and calculations in German words.
+- **Notebooks on Codeberg, GitLab or a server of your own** — synced like a GitHub notebook, each server with its own token.
+- **A notebook that is a Git repository (computer)** — the Sync center shows its branch and changes; **Sync with Git** commits, rebases on the remote's commits and pushes.
+- **Comments in a shared notebook** — the page's menu → **Comments**: threads, answers, **Resolve**; one file per comment in `.brulion/comments`; `brulion-cli comment list|add`.
+- **Who changed what** — a page's **Version history** in a shared Nextcloud folder shows the server's versions with their authors.
+- **PDF notes and highlights** — **Highlight** and **Add a note here…** written into the PDF; **Make searchable** for scans.
+- **Invitations from Brulion** — **Invite them** and **Who is free?** in the event dialog, through your CalDAV calendar.
+
+**Changes**
+- **Text while recording on Android** — the words heard so far and the level meter; M4A once saved.
+- **Search in more documents** — DOC, PPT, RTF, ODS sheets and ODP slides, a DOCX's comments, headers and footers, pictures inside documents.
+- **Flashcards, further** — random order, typed clozes, cloze patterns of your own, tags and folders left out.
+- **The terminal of another computer** — a thread of another computer's project, or a thread without a project run there, opens its terminal there.
+- **Players and voice notes in the browser** — through the browser's own media elements and recorder.
+- **The notes opened last, ready** — kept as views of their own, scroll kept.
+- **Reminders as chips everywhere** — in source mode and a table's edited cell too.
+- **More drawn by Atrament** — Settings, Code mode's diff, the search field and the task list's chips.
+
+**Fixes**
+- Advanced Canvas portals and centred text in shaped cards; a Markdown link's label spell-checked; a chat answer in a background browser tab comes as a notification; the desktop gives memory back when the system runs low; a big notebook loads faster; Code mode counts the lines of a file changed just after a commit.
+
 ## 0.34.0 — November 29, 2026
 
 **New**
