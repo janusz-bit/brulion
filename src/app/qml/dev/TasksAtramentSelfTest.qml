@@ -103,10 +103,20 @@ Item {
     function chipInSight(row: int): bool {
         return test.partRect(row, "addDate").width > 0 && test._rect.y >= 0 && test._rect.y + test._rect.height <= test.list.height
     }
-    function quickDateOpen(): bool {
+    function quickDateMenu(): BMenu {
         const tokens = QmlCall.object(test.tasksView, "planningMenu")
-        const menu = tokens !== null ? QmlCall.object(tokens, "quickDateMenu") : null
-        return menu !== null && QmlCall.isTrue(QmlCall.get(menu, "opened"))
+        return tokens !== null ? QmlCall.object(tokens, "quickDateMenu") as BMenu : null
+    }
+    function quickDateOpen(): bool {
+        const menu = test.quickDateMenu()
+        return menu !== null && menu.opened
+    }
+    /// The menu's "Tomorrow" shown (null: not yet). (Clicked, not ↓ Enter: on a loaded machine the
+    /// keys went to the list now and then, before the menu had them, or Enter found no current item.)
+    function tomorrowItem(): Item {
+        const menu = test.quickDateMenu()
+        const item = menu !== null && menu.opened ? DevTest.findItem(menu.contentItem, "quickDateTomorrow") : null
+        return item !== null && item.visible && item.width > 0 ? item : null
     }
     function lineHas(part: string): bool {
         test.fileLines = Js.split(Workspace.readFile(test.taskPath), "\n")
@@ -207,11 +217,11 @@ Item {
             test.click(test.taskRow, "addDate", Qt.LeftButton)
         }
         if (test.at())
-            test.waitFor(test.quickDateOpen())
+            test.waitFor(test.tomorrowItem() !== null)
         if (test.at()) {
-            test.check(test.quickDateOpen(), "its click opens the quick date menu")
-            events.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
-            events.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+            test.check(test.quickDateOpen() && test.tomorrowItem() !== null, "its click opens the quick date menu")
+            const tomorrow = test.tomorrowItem()
+            events.mouseClick(tomorrow, tomorrow.width / 2, tomorrow.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(test.lineHas("📅"))
