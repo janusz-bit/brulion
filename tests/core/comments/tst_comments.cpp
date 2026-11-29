@@ -59,6 +59,27 @@ private Q_SLOTS:
         QCOMPARE(quoted->block, u"abc"_s);
     }
 
+    void keysAsPeopleWriteThem()
+    {
+        // "tak" / "yes" resolve; a quote on one side is part of the value; a value YAML would read
+        // otherwise is quoted when written, and read back the same.
+        const std::optional<Comment> c =
+                parseComment(u"a"_s, u"---\nnote: Plan.md\nauthor: \"Ania\nresolved: tak\n---\nx\n"_s);
+        QVERIFY(c);
+        QCOMPARE(c->author, u"\"Ania"_s);
+        QVERIFY(c->resolved);
+        QVERIFY(parseComment(u"a"_s, u"---\nnote: Plan.md\nresolved: yes\n---\nx\n"_s)->resolved);
+        QVERIFY(!parseComment(u"a"_s, u"---\nnote: Plan.md\nresolved: może\n---\nx\n"_s)->resolved);
+        for (const QString &author : {u"Ania: szefowa"_s, u"#ania"_s, u"-Jan"_s, u" Ola"_s}) {
+            Comment w{u"a"_s, u"Plan.md"_s, {}, author, {}, {}, false, u"x\n"_s};
+            const QString file = serializeComment(w);
+            QVERIFY2(file.contains(u"author: \""_s), qPrintable(file));
+            QCOMPARE(parseComment(u"a"_s, file)->author, author); // read back as written
+        }
+        Comment plain{u"a"_s, u"Plan.md"_s, {}, u"Ania Żółwińska"_s, {}, {}, false, u"x\n"_s};
+        QVERIFY(serializeComment(plain).contains(u"author: Ania Żółwińska\n"_s));
+    }
+
     void refusesWhatIsNoComment_data()
     {
         QTest::addColumn<QString>("text");
@@ -81,6 +102,7 @@ private Q_SLOTS:
         const QString longName = newCommentId(when, QString(60, u'x'), 7);
         QVERIFY(longName.size() <= 15 + 1 + 32 + 1 + 4);
         QVERIFY(newCommentId(when, u"a"_s, 1) != newCommentId(when, u"a"_s, 2));
+        QVERIFY(newCommentId(when, u"a"_s, 5 * 26 * 26 * 26).endsWith(u"-faaa"_s)); // every letter of the random
         QVERIFY(isCommentPath(commentFile(newCommentId(when, u"Ania"_s, 9))));
     }
 

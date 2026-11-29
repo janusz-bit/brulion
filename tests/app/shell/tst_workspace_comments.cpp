@@ -107,6 +107,17 @@ private Q_SLOTS:
         QCOMPARE(c->count(u"Projekty/Dom nad jeziorem.md"_s), 1);
     }
 
+    void withoutANotebook()
+    {
+        WorkspaceComments c; // nothing open: nothing listed, nothing written
+        QCOMPARE(c.count(u"A.md"_s), 0);
+        QCOMPARE(c.openCount(u"A.md"_s), 0);
+        QVERIFY(c.threads(u"A.md"_s).isEmpty());
+        QVERIFY(!c.add(u"A.md"_s, u"x"_s, {}, {}));
+        QVERIFY(!c.setResolved(u"a"_s, true));
+        QVERIFY(!c.remove(u"a"_s));
+    }
+
     void anAuthorByDefault()
     {
         m_settings.clear();

@@ -107,8 +107,7 @@ QString authorSlug(const QString &author)
 {
     static const QRegularExpression others(u"[^a-z0-9]+"_s);
     QString slug = text::foldDiacritics(author).toLower().replace(others, u"-"_s);
-    slug = slug.left(kMaxAuthorChars + 1);
-    // (Dashes at either end, also where the cut left one.)
+    // (No dash at either end, also where the cut left one.)
     while (slug.startsWith(u'-'))
         slug.remove(0, 1);
     slug = slug.left(kMaxAuthorChars);
