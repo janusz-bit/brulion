@@ -483,7 +483,8 @@ void Client::status(const QString &folder, std::function<void(const StatusReport
                         }
                         const QString indexPath = QString::fromUtf8(p.out).trimmed();
                         const QString tempIndex = temp->filePath(u"index"_s);
-                        if (QFile::exists(indexPath) && !QFile::copy(indexPath, tempIndex))
+                        // (With its time: what is racily clean in it stays so — messages_p.h.)
+                        if (QFile::exists(indexPath) && !detail::copyWithItsTime(indexPath, tempIndex))
                             QFile::remove(tempIndex);
                         RunOptions add;
                         add.noHooks = true;

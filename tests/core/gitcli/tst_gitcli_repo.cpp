@@ -194,6 +194,7 @@ private Q_SLOTS:
     void repositoryFolders();
     void emptyRepository();
     void statusOfChanges();
+    void statusOfARacilyCleanFile();
     void statusLeavesTheIndex();
     void detachedHead();
     void fileTexts();
@@ -437,6 +438,33 @@ void TestGitCliRepo::statusOfChanges()
     QVERIFY(bin);
     QVERIFY(bin->binary);
     QCOMPARE(bin->additions, -1);
+}
+
+void TestGitCliRepo::statusOfARacilyCleanFile()
+{
+    // A file rewritten to the same size within the second its commit wrote the index ("racily
+    // clean"): status sees it, and so must its line counts — which are read from a copy of the index
+    // when there are untracked files (tst_gitcli_repo statusOfChanges' flake on a busy runner).
+    Repo repo;
+    repo.write(u"obraz.bin"_s, QByteArray("\x89PNG\0\0\0", 7));
+    repo.commitAll(u"Początek"_s);
+    const QDateTime written = QFileInfo(repo.path(u".git/index"_s)).lastModified();
+    repo.write(u"obraz.bin"_s, QByteArray("\x89PNG\0\1\0", 7));
+    {
+        QFile f(repo.path(u"obraz.bin"_s));
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QVERIFY(f.setFileTime(written, QFileDevice::FileModificationTime));
+    }
+    repo.write(u"nowy.txt"_s, "nieśledzony\n");
+    QTest::qWait(1100); // (the copy, made now, would be a second newer)
+    Client client;
+    const StatusReport r = await<StatusReport>([&](auto done) { client.status(repo.root, done); });
+    QVERIFY2(r.ok, qPrintable(r.error));
+    const FileChange *bin = find(r.changes, u"obraz.bin"_s);
+    QVERIFY(bin);
+    QVERIFY(bin->binary);
+    QCOMPARE(bin->additions, -1);
+    QCOMPARE(find(r.changes, u"nowy.txt"_s)->additions, 1);
 }
 
 void TestGitCliRepo::statusLeavesTheIndex()

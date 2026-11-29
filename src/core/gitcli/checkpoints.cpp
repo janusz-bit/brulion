@@ -17,22 +17,11 @@ using namespace Qt::StringLiterals;
 
 namespace brulion::gitcli {
 
+using detail::copyWithItsTime;
 using detail::GitMessages;
 using detail::inTree;
 
 namespace {
-
-/// `from` copied to `to` with `from`'s modification time (false: no copy).
-bool copyWithItsTime(const QString &from, const QString &to)
-{
-    if (!QFile::copy(from, to))
-        return false;
-    QFile copy(to);
-    const QDateTime modified = QFileInfo(from).lastModified();
-    if (!copy.open(QIODevice::ReadWrite) || !copy.setFileTime(modified, QFileDevice::FileModificationTime))
-        return false;
-    return true;
-}
 
 /// The identity of the snapshot commits (not the user's: a repository without user.name
 /// still gets checkpoints, and they are not the user's commits).
