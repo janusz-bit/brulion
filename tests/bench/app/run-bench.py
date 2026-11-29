@@ -142,7 +142,9 @@ def main():
     ap.add_argument("--name", default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--start", choices=["first", "warm", "cold"], default="warm")
-    ap.add_argument("--platform", choices=["xvfb", "offscreen", "weston"], default="xvfb")
+    ap.add_argument("--platform", choices=["xvfb", "offscreen", "weston", "wayland"], default="xvfb",
+                    help="wayland: the compositor this script runs in (WAYLAND_DISPLAY), e.g. the headless sway "
+                         "of experiments/gpui/bench/with-sway.sh")
     ap.add_argument("--size", default="1280x800")
     ap.add_argument("--route", default=None)
     ap.add_argument("--env", action="append", default=[])
@@ -214,6 +216,9 @@ def main():
                 env["WAYLAND_DISPLAY"] = display
                 env["QT_QPA_PLATFORM"] = "wayland"
                 env.update(weston_env())
+            elif args.platform == "wayland":
+                env.pop("DISPLAY", None)
+                env["QT_QPA_PLATFORM"] = "wayland"
             else:
                 env["QT_QPA_PLATFORM"] = "offscreen"
                 env["QT_QUICK_BACKEND"] = "software"
