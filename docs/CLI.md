@@ -259,6 +259,8 @@ Never compute a hash yourself.
 | `task todo <ref>` | | open again | yes |
 | `task cancel <ref>` | | cancelled | yes |
 | `task defer <ref>` | | deferred (waiting) | yes |
+| `comment list <page>` | | a page's comments (docs/SYNTAX.md §4 "Comments") as threads: `{page, threads: [{id, page, author, created, text, resolved, block?, replies: [{id, author, created, text, replyTo}]}]}` | |
+| `comment add <page> <text>` | `--author NAME` (required) `[--block ID] [--reply-to ID]`, `--stdin` | a new comment, a file of its own under `.brulion/comments/`: `{comment: {id, …}}`; with `--dry-run` nothing is written | yes |
 | `habit list` | `[--date D] [--days N]` | the habits (docs/SYNTAX.md §5 "Habits"): `{name, key, schedule, scheduleText, valid, problem?, path, line, ref, start, today: {date, mark, due}, streak: {current, longest, unit}, done, met, expected, rate, period?: {done, target}, lastDone?, days: [{date, state}]}` (the last N days, 7 by default), `undefined`: names ticked that no habit has | |
 | `habit set <name> <state>` | done, skipped, open (zrobione, pominięte, brak); `[--date D]` | the day's check in its daily note: ticks the existing one, else writes `- [x] Name #habit ✅ today` (`#nawyk` with `--lang pl`) next to the day's other checks (the note created from the journal template); open sets them back to `[ ]` | yes |
 | `habit tick <name>` | `[--date D]` | `habit set <name> done` | yes |

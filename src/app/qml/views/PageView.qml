@@ -1491,6 +1491,15 @@ FocusScope {
         }
 
         BMenuItem {
+            objectName: "pageMenuComments"
+            text: qsTr("Comments")
+            iconName: "message-square"
+            visible: !root.encryptedRoute
+            height: visible ? implicitHeight : 0
+            enabled: page.exists
+            onTriggered: root.openComments()
+        }
+        BMenuItem {
             text: qsTr("Version history")
             iconName: "history"
             // (An encrypted page's versions are its encrypted files.)
@@ -1920,5 +1929,15 @@ FocusScope {
         sequence: ShortcutMap.sequences["page.source"] || ""
         enabled: root.commandTarget // one per window (two would be ambiguous)
         onActivated: root.toggleSource()
+    }
+
+    // A page's comments (CommentsDialog: loaded from its file the first time it opens).
+    Loader { id: commentsLoader }
+    function openComments(): void {
+        if (commentsLoader.item === null)
+            commentsLoader.source = Qt.resolvedUrl("CommentsDialog.qml")
+        const dialog = commentsLoader.item as CommentsDialog
+        if (dialog)
+            dialog.openFor(page.path)
     }
 }

@@ -397,6 +397,10 @@ void wireGitHub(AppController *app)
             [settings](const QString &key, const QVariant &fallback) { return settings->value(key, fallback); },
             [settings](const QString &key, const QVariant &value) { settings->setValue(key, value); });
     github->setTokenFile(QFileInfo(settings->passwordFile()).absolutePath() + u"/github-token"_s);
+    // A shared notebook's comments: the author name kept in the app's settings (one per device).
+    app->workspace()->comments()->setSettingsAccess(
+            [settings](const QString &key, const QVariant &fallback) { return settings->value(key, fallback); },
+            [settings](const QString &key, const QVariant &value) { settings->setValue(key, value); });
     QObject::connect(github, &WorkspaceGitHub::operationFinished, app,
                      [app](const QString &, bool, const QString &message, const QString &tone) {
                          if (!message.isEmpty())

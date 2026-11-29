@@ -435,5 +435,8 @@ brulion_add_test(tst_shell_codeprojects SOURCES tst_codeprojects.cpp LIBS brulio
 # Workspace.git: a notebook that is a Git work tree synced through git — committed, pulled
 # (fast-forward or rebased), pushed; a conflict undone; a repository without a remote.
 brulion_add_test(tst_shell_workspace_git SOURCES tst_workspace_git.cpp LIBS brulion_shell)
+# Workspace.comments: a page's comments — written, threads, another device's, resolved, one's own
+# removed, a rename followed.
+brulion_add_test(tst_shell_workspace_comments SOURCES tst_workspace_comments.cpp LIBS brulion_shell)
 # Two computers with a project of the same id: both listed, each one's requests with its id there.
 brulion_add_test(tst_shell_remoteprojects SOURCES tst_remoteprojects.cpp LIBS brulion_shell)

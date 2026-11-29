@@ -398,15 +398,12 @@ done in the repository simply disappears from the list.
   sealed files served from them), on the desktop, Android and in the browser (CORS); protected
   pages in Safari and on phones' browsers (only Chromium and Firefox are tested).
 * **Shared notebooks** — a notebook shared with another person: who changed what is shown for a
-  Nextcloud folder (the server's versions with their authors in a page's history; checked against
-  an in-memory server only — to try against a real Nextcloud 28+ and an older one, which names no
-  author); comments still to come — a design: one file per comment
-  (`.brulion/comments/<page path>/<yyyyMMdd-HHmmss>-<author>-<rand>.md`, Markdown with a frontmatter
-  `note`, `block`, `author`, `created`, `reply-to`, `resolved`), so two people commenting at once
-  never write one file; it needs the vault to track those hidden files without indexing them as
-  pages, the sync to carry them like `.brulion/config.json`, a GitHub notebook to leave them on the
-  device, renames to move them, and the page's comments panel; to be decided whether live editing is needed (Logseq RTC,
-  AFFiNE, Obsidian: "Multiplayer" planned).
+  Nextcloud folder (the server's versions with their authors in a page's history) and comments are
+  files of their own (docs/SYNTAX.md §4 "Comments"); both checked against in-memory servers and one
+  device only — to try with two people on a real Nextcloud 28+ (an older one names no author) and
+  Syncthing; comments on a block shown at the block itself (today: in the page's dialog, marked "on
+  a block"); to be decided whether live editing is needed (Logseq RTC, AFFiNE, Obsidian:
+  "Multiplayer" planned).
 * **Notebooks from GitHub — check against the real GitHub and further ideas.** The GitHub notebook
   (docs/UI.md "Notebooks from GitHub", core `github`) is tested against an in-memory GitHub
   (`tests/core/github/fakegithub.h`). What remains:

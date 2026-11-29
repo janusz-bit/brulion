@@ -1079,6 +1079,35 @@ private Q_SLOTS:
         QCOMPARE(r.errorCode(), u"note_not_found"_s);
     }
 
+    void comments()
+    {
+        // A shared notebook's comments: added (a file of its own), answered, listed as threads;
+        // --dry-run writes nothing; an author is required.
+        const QString dir = vault({{u"Projekty/Dom.md"_s, "- parter ^k3f9ab\n"}});
+        Run r = run(dir, {u"comment"_s, u"add"_s, u"Dom"_s, u"Czy parter zostaje?"_s, u"--author"_s, u"Ania"_s,
+                          u"--block"_s, u"k3f9ab"_s});
+        QCOMPARE(r.code, 0);
+        const QString id = r.result().value(u"comment"_s).toObject().value(u"id"_s).toString();
+        QVERIFY(id.contains(u"-ania-"_s));
+        QVERIFY(QFile::exists(dir + u"/.brulion/comments/"_s + id + u".md"_s));
+        r = run(dir, {u"comment"_s, u"add"_s, u"Dom"_s, u"Tak."_s, u"--author"_s, u"Jan"_s, u"--reply-to"_s, id});
+        QCOMPARE(r.code, 0);
+        r = run(dir, {u"--dry-run"_s, u"comment"_s, u"add"_s, u"Dom"_s, u"Na próbę"_s, u"--author"_s, u"Jan"_s});
+        QCOMPARE(r.code, 0);
+        QCOMPARE(QDir(dir + u"/.brulion/comments"_s).entryList(QDir::Files).size(), 2);
+        r = run(dir, {u"comment"_s, u"add"_s, u"Dom"_s, u"Bez autora"_s});
+        QCOMPARE(r.code, 2);
+        r = run(dir, {u"comment"_s, u"list"_s, u"Projekty/Dom.md"_s});
+        QCOMPARE(r.code, 0);
+        const QJsonArray threads = r.result().value(u"threads"_s).toArray();
+        QCOMPARE(threads.size(), 1);
+        QCOMPARE(threads[0].toObject().value(u"author"_s).toString(), u"Ania"_s);
+        QCOMPARE(threads[0].toObject().value(u"block"_s).toString(), u"k3f9ab"_s);
+        QCOMPARE(threads[0].toObject().value(u"replies"_s).toArray().size(), 1);
+        QCOMPARE(threads[0].toObject().value(u"replies"_s).toArray()[0].toObject().value(u"text"_s).toString(),
+                 u"Tak."_s);
+    }
+
     void habits()
     {
         // kNow is Wednesday 2026-10-14.

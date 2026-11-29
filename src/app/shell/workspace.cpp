@@ -225,6 +225,8 @@ Workspace::Workspace(QObject *parent) : EditorHost(parent)
     m_sync->setClock([this] { return now(); });
     m_github = new WorkspaceGitHub(this);
     m_git = new WorkspaceGit(this);
+    m_comments = new WorkspaceComments(this);
+    m_comments->setClock([this] { return now(); });
     m_github->setClock([this] { return now(); });
     m_calendars = new WorkspaceCalendars(this);
     m_calendars->setClock([this] { return now(); });
@@ -271,6 +273,7 @@ Workspace::~Workspace()
     m_sync->blockSignals(true);
     m_github->blockSignals(true);
     m_git->blockSignals(true);
+    m_comments->blockSignals(true);
     m_calendars->blockSignals(true);
     m_reminders->blockSignals(true);
     m_backups->blockSignals(true);
@@ -367,6 +370,7 @@ bool Workspace::open(const QString &rootPath, const QString &deviceStatePath, QS
     m_sync->attach(m_vault.get());
     m_github->attach(m_vault.get());
     m_git->attach(m_vault.get());
+    m_comments->attach(m_vault.get());
     m_calendars->attach(m_vault.get(), m_index.get());
     // (After onVaultChanged: the index knows the change by then.)
     connect(m_vault.get(), &Vault::changed, m_calendars, &WorkspaceCalendars::notifyChanges);
@@ -429,6 +433,7 @@ void Workspace::close()
     m_sync->detach();
     m_github->detach();
     m_git->detach();
+    m_comments->detach();
     m_calendars->detach();
     m_indexTimer.stop();
     m_loadNotifyTimer.stop();
@@ -516,6 +521,7 @@ void Workspace::setUiLanguage(const QString &language)
     m_reminders->setLanguage(m_language);
     m_sync->setLanguage(m_language);
     m_github->setLanguage(m_language);
+    m_comments->setLanguage(m_language);
     m_calendars->setLanguage(m_language);
     m_backups->setLanguage(m_language);
     m_extensions->setLanguage(m_language);

@@ -29,6 +29,7 @@ const QList<Command> &commands()
         addJournalCommands(out);
         addTaskCommands(out);
         addHabitCommands(out);
+        addCommentCommands(out);
         addCalendarCommands(out);
         addCardCommands(out);
         addGymCommands(out);

@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QHash>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -67,6 +68,12 @@ QString valueOf(const QString &line)
     return unquoted(QStringView(line).sliced(line.indexOf(u':') + 1));
 }
 
+bool isYes(const QString &value)
+{
+    const QString v = value.toLower();
+    return v == u"true" || v == u"yes" || v == u"tak";
+}
+
 void readKey(Comment &c, const QString &key, const QString &value)
 {
     if (key == u"note")
@@ -80,7 +87,7 @@ void readKey(Comment &c, const QString &key, const QString &value)
     else if (key == u"reply-to")
         c.replyTo = value;
     else if (key == u"resolved")
-        c.resolved = value.toLower() == u"true" || value.toLower() == u"yes" || value.toLower() == u"tak";
+        c.resolved = isYes(value);
 }
 
 /// A frontmatter value written so YAML reads it back as the same text.
@@ -98,15 +105,12 @@ QString yamlValue(const QString &value)
 /// The author as a part of a file name.
 QString authorSlug(const QString &author)
 {
-    QString slug;
-    for (const QChar c : text::foldDiacritics(author).toLower()) {
-        if ((c >= u'a' && c <= u'z') || (c >= u'0' && c <= u'9'))
-            slug += c;
-        else if (!slug.isEmpty() && !slug.endsWith(u'-'))
-            slug += u'-';
-    }
-    while (slug.endsWith(u'-'))
-        slug.chop(1);
+    static const QRegularExpression others(u"[^a-z0-9]+"_s);
+    QString slug = text::foldDiacritics(author).toLower().replace(others, u"-"_s);
+    slug = slug.left(kMaxAuthorChars + 1);
+    // (Dashes at either end, also where the cut left one.)
+    while (slug.startsWith(u'-'))
+        slug.remove(0, 1);
     slug = slug.left(kMaxAuthorChars);
     while (slug.endsWith(u'-'))
         slug.chop(1);
@@ -124,6 +128,17 @@ std::optional<VaultPath> notePath(const QString &value)
     }
     const VaultPath path = paths::normalize(value);
     return path.isEmpty() ? std::nullopt : std::optional(path);
+}
+
+/// Brulion's own keys of `c`, one line each, those without a value left out.
+QString frontmatterOf(const Comment &c)
+{
+    const auto line = [](const QString &key, const QString &value) {
+        return value.isEmpty() ? QString() : key + u": "_s + yamlValue(value) + u'\n';
+    };
+    return line(u"note"_s, c.note) + line(u"block"_s, c.block) + line(u"author"_s, c.author)
+           + (c.created.isValid() ? u"created: "_s + c.created.toString(u"yyyy-MM-ddTHH:mm:ss"_s) + u'\n' : QString())
+           + line(u"reply-to"_s, c.replyTo) + (c.resolved ? u"resolved: true\n"_s : QString());
 }
 
 } // namespace
@@ -147,18 +162,7 @@ std::optional<Comment> parseComment(const QString &id, QStringView text)
 
 QString serializeComment(const Comment &c, QStringView previous)
 {
-    QString out = u"---\n"_s;
-    out += u"note: "_s + yamlValue(c.note) + u'\n';
-    if (!c.block.isEmpty())
-        out += u"block: "_s + yamlValue(c.block) + u'\n';
-    if (!c.author.isEmpty())
-        out += u"author: "_s + yamlValue(c.author) + u'\n';
-    if (c.created.isValid())
-        out += u"created: "_s + c.created.toString(u"yyyy-MM-ddTHH:mm:ss"_s) + u'\n';
-    if (!c.replyTo.isEmpty())
-        out += u"reply-to: "_s + yamlValue(c.replyTo) + u'\n';
-    if (c.resolved)
-        out += u"resolved: true\n"_s;
+    QString out = u"---\n"_s + frontmatterOf(c);
     // (What Brulion does not know stays, after its own keys.)
     if (const auto parts = split(previous)) {
         for (const QString &line : parts->first) {
@@ -166,8 +170,7 @@ QString serializeComment(const Comment &c, QStringView previous)
                 out += line + u'\n';
         }
     }
-    out += u"---\n"_s;
-    out += c.text;
+    out += u"---\n"_s + c.text;
     if (!c.text.isEmpty() && !c.text.endsWith(u'\n'))
         out += u'\n';
     return out;

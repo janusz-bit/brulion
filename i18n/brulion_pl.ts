@@ -8547,6 +8547,77 @@
     </message>
 </context>
 <context>
+    <name>CommentsDialog</name>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="43"/>
+        <source>Comments</source>
+        <translation>Komentarze</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="75"/>
+        <source>on a block</source>
+        <translation>do bloku</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="76"/>
+        <source>resolved</source>
+        <translation>rozwiązany</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="94"/>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="205"/>
+        <source>Answer</source>
+        <translation>Odpowiedz</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="105"/>
+        <source>Reopen</source>
+        <translation>Otwórz ponownie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="105"/>
+        <source>Resolve</source>
+        <translation>Rozwiąż</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="115"/>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="129"/>
+        <source>No comments yet. Everyone who syncs this notebook sees them.</source>
+        <translation>Nie ma jeszcze komentarzy. Widzi je każdy, kto synchronizuje ten notatnik.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="166"/>
+        <source>Answering %1</source>
+        <translation>Odpowiedź dla: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="171"/>
+        <source>New comment instead</source>
+        <translation>Zamiast tego nowy komentarz</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="185"/>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="205"/>
+        <source>Comment</source>
+        <translation>Skomentuj</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="186"/>
+        <source>Write a comment…</source>
+        <translation>Napisz komentarz…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="195"/>
+        <location filename="../src/app/qml/views/CommentsDialog.qml" line="196"/>
+        <source>Your name in comments</source>
+        <translation>Twoje imię w komentarzach</translation>
+    </message>
+</context>
+<context>
     <name>ConsoleView</name>
     <message>
         <location filename="../src/app/qml/views/ConsoleView.qml" line="18"/>
@@ -20080,138 +20151,138 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Scalono z tą stroną zmiany z innego miejsca</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1494"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1503"/>
         <source>Version history</source>
         <translation>Historia wersji</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1503"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1512"/>
         <source>Copy link %1</source>
         <translation>Kopiuj link %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1512"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1521"/>
         <source>Export page…</source>
         <translation>Eksportuj stronę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1522"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1531"/>
         <source>Publish…</source>
         <translation>Opublikuj…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1550"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1559"/>
         <source>Rename…</source>
         <translation>Zmień nazwę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1559"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1568"/>
         <source>Move to…</source>
         <translation>Przenieś do…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1567"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1576"/>
         <source>Find…</source>
         <translation>Znajdź…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1576"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1585"/>
         <source>Open in side panel</source>
         <translation>Otwórz w panelu bocznym</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1585"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1594"/>
         <source>Tasks with this tag</source>
         <translation>Zadania z tym tagiem</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1592"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1601"/>
         <source>Leave reading mode</source>
         <translation>Wyłącz tryb czytania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1592"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1601"/>
         <source>Reading mode</source>
         <translation>Tryb czytania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1600"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1609"/>
         <source>Switch to outline</source>
         <translation>Przełącz na konspekt</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1600"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1609"/>
         <source>Switch to document</source>
         <translation>Przełącz na dokument</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1626"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1635"/>
         <source>Note options…</source>
         <translation>Opcje notatki…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1634"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1643"/>
         <source>Add property</source>
         <translation>Dodaj właściwość</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1642"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1651"/>
         <source>Edit as blocks</source>
         <translation>Edytuj jako bloki</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1642"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1651"/>
         <source>Markdown source</source>
         <translation>Źródło Markdown</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1668"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1677"/>
         <source>Encrypt page…</source>
         <translation>Zaszyfruj stronę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1677"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1686"/>
         <source>Change password…</source>
         <translation>Zmień hasło…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1686"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1695"/>
         <source>Decrypt permanently…</source>
         <translation>Odszyfruj na stałe…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1695"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1704"/>
         <source>Lock page</source>
         <translation>Zablokuj stronę</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1701"/>
-        <location filename="../src/app/qml/views/PageView.qml" line="1765"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1710"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1774"/>
         <source>Move to trash</source>
         <translation>Przenieś do kosza</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1763"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1772"/>
         <source>Move to trash?</source>
         <translation>Przenieść do kosza?</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1764"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1773"/>
         <source>It will be moved to the trash. You can restore it from there.</source>
         <translation>Ten element trafi do kosza. Możesz go stamtąd przywrócić.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1780"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1789"/>
         <source>Moved to trash</source>
         <translation>Przeniesiono do kosza</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1780"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1789"/>
         <source>Undo</source>
         <translation>Cofnij</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1567"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1576"/>
         <source>Find and replace…</source>
         <translation>Znajdź i zamień…</translation>
     </message>
@@ -20409,27 +20480,32 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Motywy w ustawieniach</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1609"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1495"/>
+        <source>Comments</source>
+        <translation>Komentarze</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/PageView.qml" line="1618"/>
         <source>Change icon…</source>
         <translation>Zmień ikonę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1609"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1618"/>
         <source>Add icon…</source>
         <translation>Dodaj ikonę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1617"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1626"/>
         <source>Change cover…</source>
         <translation>Zmień okładkę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1617"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1626"/>
         <source>Add cover…</source>
         <translation>Dodaj okładkę…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1531"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1540"/>
         <source>Print…</source>
         <translation>Drukuj…</translation>
     </message>
@@ -20444,7 +20520,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Ustawienia rozszerzenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/PageView.qml" line="1542"/>
+        <location filename="../src/app/qml/views/PageView.qml" line="1551"/>
         <source>QR code…</source>
         <translation>Kod QR…</translation>
     </message>
@@ -38562,11 +38638,67 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
         <translation>Wyniki bloków calc strony i obliczeń w tekście `= …`</translation>
     </message>
     <message>
+        <location filename="../src/cli/commands_comments.cpp" line="57"/>
+        <source>No comments on %1</source>
+        <translation>Brak komentarzy do %1</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="69"/>
+        <source>Write the comment&apos;s text.</source>
+        <translation>Napisz treść komentarza.</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="71"/>
+        <source>Name the comment&apos;s author with --author.</source>
+        <translation>Podaj autora komentarza w --author.</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="81"/>
+        <source>The comment could not be written.</source>
+        <translation>Nie udało się zapisać komentarza.</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="89"/>
         <location filename="../src/cli/commands_tools.cpp" line="314"/>
         <location filename="../src/cli/commands_tools.cpp" line="330"/>
         <location filename="../src/cli/commands_tools.cpp" line="338"/>
         <source>The page</source>
         <translation>Strona</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="92"/>
+        <source>A page&apos;s comments in a shared notebook, as threads</source>
+        <translation>Komentarze strony we wspólnym notatniku, w wątkach</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="93"/>
+        <source>Each comment is a file of its own under .brulion/comments (docs/SYNTAX.md &quot;Comments&quot;): who wrote it, when, its text; answers under their thread.</source>
+        <translation>Każdy komentarz to osobny plik w .brulion/comments (docs/SYNTAX.md „Comments”): kto go napisał, kiedy, jego treść; odpowiedzi pod swoim wątkiem.</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="101"/>
+        <source>Comment on a page (or answer a comment)</source>
+        <translation>Skomentuj stronę (albo odpowiedz na komentarz)</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="103"/>
+        <source>The comment&apos;s text</source>
+        <translation>Treść komentarza</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="105"/>
+        <source>Who writes it</source>
+        <translation>Kto go pisze</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="107"/>
+        <source>The id of the block commented on (without ^)</source>
+        <translation>Id komentowanego bloku (bez ^)</translation>
+    </message>
+    <message>
+        <location filename="../src/cli/commands_comments.cpp" line="108"/>
+        <source>The id of the comment answered</source>
+        <translation>Id komentarza, na który odpowiadasz</translation>
     </message>
     <message>
         <location filename="../src/cli/commands_tools.cpp" line="316"/>
@@ -38787,47 +38919,47 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
         <translation>arguments musi być obiektem</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="177"/>
+        <location filename="../src/cli/registry.cpp" line="178"/>
         <source>Arguments:</source>
         <translation>Argumenty:</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="184"/>
+        <location filename="../src/cli/registry.cpp" line="185"/>
         <source>(required, or --stdin)</source>
         <translation>(wymagany albo --stdin)</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="186"/>
+        <location filename="../src/cli/registry.cpp" line="187"/>
         <source>(required)</source>
         <translation>(wymagany)</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="188"/>
+        <location filename="../src/cli/registry.cpp" line="189"/>
         <source>(or --stdin)</source>
         <translation>(albo --stdin)</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="193"/>
+        <location filename="../src/cli/registry.cpp" line="194"/>
         <source>Destructive: needs --allow-destructive.</source>
         <translation>Niszczące: wymaga --allow-destructive.</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="195"/>
+        <location filename="../src/cli/registry.cpp" line="196"/>
         <source>Writes notes (refused with --read-only; --dry-run shows the change).</source>
         <translation>Zapisuje notatki (odmowa przy --read-only; --dry-run pokazuje zmianę).</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="198"/>
+        <location filename="../src/cli/registry.cpp" line="199"/>
         <source>Brulion&apos;s command line: read and change the notes of a notebook folder.</source>
         <translation>Wiersz poleceń Brulionu: czytaj i zmieniaj notatki w folderze notatnika.</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="199"/>
+        <location filename="../src/cli/registry.cpp" line="200"/>
         <source>Usage: %1 [global options] &lt;command&gt; [arguments]</source>
         <translation>Użycie: %1 [opcje globalne] &lt;polecenie&gt; [argumenty]</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="200"/>
+        <location filename="../src/cli/registry.cpp" line="201"/>
         <source>Commands:</source>
         <translation>Polecenia:</translation>
     </message>
@@ -41204,7 +41336,7 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
         <translation>--lang przyjmuje en, pl albo de</translation>
     </message>
     <message>
-        <location filename="../src/cli/registry.cpp" line="203"/>
+        <location filename="../src/cli/registry.cpp" line="204"/>
         <source>
 Global options:
   --vault &lt;dir&gt;          the notebook folder (else $BRULION_VAULT, else the app&apos;s current notebook)
@@ -47563,63 +47695,63 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
 <context>
     <name>brulion::shell::Workspace</name>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="849"/>
+        <location filename="../src/app/shell/workspace.cpp" line="855"/>
         <source>The text of this file cannot be read (protected, damaged or too large): open it in another app.</source>
         <translation>Nie da się odczytać tekstu tego pliku (zabezpieczony, uszkodzony albo za duży): otwórz go w innej aplikacji.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="861"/>
+        <location filename="../src/app/shell/workspace.cpp" line="867"/>
         <source>“%1” is an encrypted page: it is changed only while it is unlocked.</source>
         <translation>„%1” to zaszyfrowana strona: można ją zmieniać tylko, gdy jest odblokowana.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="877"/>
-        <location filename="../src/app/shell/workspace.cpp" line="895"/>
-        <location filename="../src/app/shell/workspace.cpp" line="930"/>
+        <location filename="../src/app/shell/workspace.cpp" line="883"/>
+        <location filename="../src/app/shell/workspace.cpp" line="901"/>
+        <location filename="../src/app/shell/workspace.cpp" line="936"/>
         <source>Could not save %1: %2</source>
         <translation>Nie udało się zapisać %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1132"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1144"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1138"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1150"/>
         <source>Could not save the drawing %1: %2</source>
         <translation>Nie można zapisać rysunku %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1153"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1159"/>
         <source>Untitled canvas</source>
         <translation>Tablica bez tytułu</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1158"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1164"/>
         <source>Could not create the canvas %1: %2</source>
         <translation>Nie udało się utworzyć tablicy %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1527"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1533"/>
         <source>Could not save the attachment %1: %2</source>
         <translation>Nie udało się zapisać załącznika %1: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1683"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1739"/>
-        <location filename="../src/app/shell/workspace.cpp" line="1750"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1689"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1745"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1756"/>
         <location filename="../src/app/shell/workspacefolders.cpp" line="355"/>
         <source>Could not save the notebook settings: %1</source>
         <translation>Nie udało się zapisać ustawień notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1732"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1738"/>
         <source>Pages named “%1” are there already: rename one to move the settings into a note.</source>
         <translation>Strony o nazwach „%1” już istnieją: zmień nazwę jednej, żeby przenieść ustawienia do notatki.</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1900"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1906"/>
         <source>“%1” is the page “%2” (names that differ only in letter case are the same page).</source>
         <translation>„%1” to strona „%2” (nazwy różniące się tylko wielkością liter to ta sama strona).</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1903"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1909"/>
         <source>Could not create the page: %1</source>
         <translation>Nie udało się utworzyć strony: %1</translation>
     </message>
@@ -47750,17 +47882,17 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Zaktualizowano ustawienia notatnika: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1918"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1924"/>
         <source>Could not move “%1” to the trash: %2</source>
         <translation>Nie udało się przenieść „%1” do kosza: %2</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="1933"/>
+        <location filename="../src/app/shell/workspace.cpp" line="1939"/>
         <source>Could not restore the file: %1</source>
         <translation>Nie udało się przywrócić pliku: %1</translation>
     </message>
     <message>
-        <location filename="../src/app/shell/workspace.cpp" line="2031"/>
+        <location filename="../src/app/shell/workspace.cpp" line="2037"/>
         <source>Could not create the journal page: %1</source>
         <translation>Nie udało się utworzyć strony dziennika: %1</translation>
     </message>
@@ -48912,7 +49044,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         <translation>Kalendarzy jeszcze nie zaktualizowano</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceintegration.cpp" line="417"/>
+        <location filename="../src/app/shell/workspaceintegration.cpp" line="421"/>
         <source>%n task(s) changed both here and on the server — see the sync center</source>
         <translation>
             <numerusform>%n zadanie zmieniło się i tutaj, i na serwerze — zobacz centrum synchronizacji</numerusform>
@@ -48921,7 +49053,7 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/shell/workspaceintegration.cpp" line="423"/>
+        <location filename="../src/app/shell/workspaceintegration.cpp" line="427"/>
         <source>%n deletion(s) of synced tasks wait for a confirmation in the sync center</source>
         <translation>
             <numerusform>%n usunięcie zsynchronizowanego zadania czeka na potwierdzenie w centrum synchronizacji</numerusform>

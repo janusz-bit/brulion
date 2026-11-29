@@ -7951,6 +7951,24 @@ why — and be able to send us the log (docs/ARCHITECTURE.md "Logging").
 * An export starts with a translated header: version, device, Qt, time and detail level, what
   it contains and what it never contains, and the last five sync runs.
 
+## Comments
+
+A page of a shared notebook takes comments (docs/SYNTAX.md §4 "Comments": one file each under
+`.brulion/comments/`, synced with the notebook): the page's menu (… on the page header) →
+**Comments** opens `CommentsDialog` (`qml/views/CommentsDialog.qml`, loaded from its file the
+first time it opens). It lists the page's threads oldest first — the author, when ("today 10:12"),
+"on a block" for a block's, "resolved" — with their answers indented; **Answer** (the field then
+says "Answering Ania", **New comment instead** goes back), **Resolve** / **Reopen** (anyone), and
+**Delete** for one's own (its author is this device's name). The field below writes a new comment
+or the answer; beside it, "Your name in comments" (`Workspace.comments.author`, AppSettings
+`comments/author`; none: the system's user name). `Workspace.comments` (`shell/workspacecomments.h`,
+over core `comments::CommentStore`) lists `threads(path)`, `count`, `openCount`, `add`,
+`setResolved`, `remove`, emits `changed()` when a comment came, went or changed (here or through
+the sync: the vault's changes under the folder) and moves a page's comments when the page is
+renamed or moved. The command line: `brulion-cli comment list|add` (docs/CLI.md). Tests:
+`tst_comments`, `tst_shell_workspace_comments`, `tst_cli_process` (comments), `tst_vault_watch`
+(the folder tracked), `tst_sync_engine` (synced).
+
 ## Notebooks in a Git repository
 
 A desktop notebook whose folder is in a Git work tree (a clone of one's own repository, on any

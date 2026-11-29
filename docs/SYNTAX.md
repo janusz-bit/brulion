@@ -25,6 +25,7 @@ cache (docs/ARCHITECTURE.md); `tst_markdown_model`'s golden digest fails until y
   templates/                 templates (journal.md / weekly.md / monthly.md = templates for new
                              daily / weekly / monthly notes)
   .brulion/config.json       vault settings shared between devices (synced)
+  .brulion/comments/         a shared notebook's comments, one file each (§4 "Comments"; synced)
   .trash/                    deleted files (restorable)
 ```
 
@@ -1150,6 +1151,48 @@ again), fenced blocks whose language is `encrypted`, `encrypt`, `crypt`, `secret
 `brulion-encrypted` (also inside a list item), and armoured `-----BEGIN PGP MESSAGE-----` /
 `-----BEGIN AGE ENCRYPTED FILE-----` blocks. A page with nothing but such fragments (and its
 frontmatter) is left out as a whole.
+
+### Comments
+
+Notes of a shared notebook take comments: a remark on a page, or on one of its blocks, that is not
+part of the note's text. Each comment is **a file of its own** in `.brulion/comments/`, so two
+people commenting at once never write the same file (no sync conflict, no merge):
+
+```
+.brulion/comments/20261129-101200-ania-k3f9.md
+```
+
+The file name is the comment's id: the time it was written (`yyyyMMdd-HHmmss`, the writer's local
+time), the author's name as a file name keeps it (`a`–`z`, `0`–`9`, `-`, diacritics folded; at most
+32; `anon` for none) and four random letters; it sorts by time. The file is Markdown with a
+frontmatter:
+
+```markdown
+---
+note: Projekty/Dom.md
+block: k3f9ab
+author: Ania
+created: 2026-11-29T10:12:00
+reply-to: 20261129-100500-jan-p2x1
+resolved: true
+---
+Czy **parter** zostaje na wiosnę?
+```
+
+* `note` (required): the page's path in the notebook (refused: none, or a path above the notebook).
+  `block`: the block's id (`^k3f9ab` of §4; a leading `^` is read too) when the comment is on a
+  block; none: the page. `author`: a name as the writer typed it; `created`: local time, ISO without
+  a zone (as reminders, §6). `reply-to`: the id of the comment answered (an answer to an answer joins
+  the same thread; an answer to a comment that is gone starts a thread of its own).
+  `resolved: true` closes a thread (on its first comment; none: open). Keys Brulion does not know
+  stay as they are when it writes the file again.
+* The body is the comment's text (Markdown). A comment is never a page: never indexed, never in
+  search, links, tasks or views.
+* Renaming or moving a page rewrites its comments' `note` (one file each); deleting a page leaves
+  them (restoring it brings them back).
+* Synced like `.brulion/config.json`: Nextcloud and a device folder carry `.brulion/comments/` (its
+  `.md` files, no deeper folder), Syncthing the whole folder; a GitHub notebook leaves hidden files
+  alone, so there comments stay on the device.
 
 ## 5. Tasks (Obsidian Tasks compatible)
 
