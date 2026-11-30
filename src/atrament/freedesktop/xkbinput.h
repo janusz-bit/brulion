@@ -1,6 +1,7 @@
 #pragma once
-// Wayland's input and buffers as Atrament takes them (docs/ATRAMENT.md "M4, step 1"): the pure
-// parts of the Wayland platform, tested without a compositor.
+// The Linux desktop's input and buffers as Atrament takes them, shared by the Wayland and X11
+// platforms (docs/ATRAMENT.md "M4, step 1", "M4: X11"): keys through xkbcommon, evdev's button
+// codes, wheels, clicks counted, touch, a frame's pixels as ARGB8888 — tested without a display.
 #include "base/geometry.h"
 #include "raster/raster.h"
 #include "ui/events.h"
@@ -18,7 +19,7 @@ struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
 
-namespace brulion::atrament::wayland {
+namespace brulion::atrament::freedesktop {
 
 // An xkb keysym, the modifiers and the text the key types (xkb_state_key_get_utf8) as the Qt
 // host's Keystroke: the key's name (`enter`, `left`, `pageup`, `f5`, a letter lower-case, any
@@ -27,10 +28,6 @@ Keystroke keystrokeFromKeysym(std::uint32_t keysym, Modifiers modifiers, std::u1
 
 // A Linux button code (linux/input-event-codes.h BTN_*) as a mouse button; nullopt: none of ours.
 std::optional<MouseButton> buttonFromCode(std::uint32_t code);
-
-// A cursor style as a shape of cursor-shape-v1 (wp_cursor_shape_device_v1's enum); 0 for None:
-// no cursor (the pointer's surface unset).
-std::uint32_t cursorShapeOf(CursorStyle style);
 
 // A wl_pointer axis value (surface px; axis 0 vertical, 1 horizontal) as a wheel's delta.
 Point wheelDelta(int axis, double value);
@@ -135,4 +132,4 @@ std::string utf8FromUtf16(std::u16string_view text);
 // little-endian words, premultiplied), rows `strideBytes` apart (its padding left as it is).
 void copyToArgb8888(const RasterTarget &frame, std::uint32_t *buffer, int strideBytes);
 
-} // namespace brulion::atrament::wayland
+} // namespace brulion::atrament::freedesktop

@@ -12,7 +12,8 @@ endif()
 pkg_check_modules(ATRAMENT_WAYLAND QUIET IMPORTED_TARGET wayland-client xkbcommon)
 pkg_get_variable(_atrament_wayland_protocols wayland-protocols pkgdatadir)
 find_program(ATRAMENT_WAYLAND_SCANNER wayland-scanner)
-if(NOT ATRAMENT_WAYLAND_FOUND OR NOT _atrament_wayland_protocols OR NOT ATRAMENT_WAYLAND_SCANNER)
+if(NOT TARGET brulion_atrament_freedesktop OR NOT ATRAMENT_WAYLAND_FOUND OR NOT _atrament_wayland_protocols
+   OR NOT ATRAMENT_WAYLAND_SCANNER)
     message(STATUS "Atrament: no Wayland platform (wayland-client, xkbcommon, wayland-protocols or wayland-scanner missing)")
     return()
 endif()
@@ -50,9 +51,9 @@ atrament_wayland_protocol(_protocols ${_wp}/unstable/xdg-decoration/xdg-decorati
 atrament_wayland_protocol(_protocols ${_wp}/unstable/text-input/text-input-unstable-v3.xml)
 
 brulion_add_atrament_module(wayland
-    SOURCES decorations.cpp decorations.h findif.h imeedit.cpp imeedit.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
+    SOURCES cursorshape.cpp cursorshape.h decorations.cpp decorations.h findif.h imeedit.cpp imeedit.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandplatform.cpp waylandplatform.h
             ${_protocols}
-    DEPS ui raster
+    DEPS ui raster freedesktop
     LIBS PkgConfig::ATRAMENT_WAYLAND)
 # (As a system header: the generated C casts.)
 target_include_directories(brulion_atrament_wayland SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols)

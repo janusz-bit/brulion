@@ -1,0 +1,19 @@
+# The Linux desktop's input shared by Atrament's Wayland and X11 platforms (docs/ATRAMENT.md):
+# keys through xkbcommon, buttons, wheels, clicks, touch, ARGB8888 pixels. Built where xkbcommon is
+# found (Linux desktops; Qt's own platform plugins need it too).
+if(ANDROID OR EMSCRIPTEN OR WIN32 OR APPLE)
+    return()
+endif()
+find_package(PkgConfig QUIET)
+if(NOT PKG_CONFIG_FOUND)
+    return()
+endif()
+pkg_check_modules(ATRAMENT_XKB QUIET IMPORTED_TARGET xkbcommon)
+if(NOT ATRAMENT_XKB_FOUND)
+    message(STATUS "Atrament: no freedesktop input (xkbcommon missing)")
+    return()
+endif()
+brulion_add_atrament_module(freedesktop
+    SOURCES xkbinput.cpp xkbinput.h
+    DEPS ui raster
+    LIBS PkgConfig::ATRAMENT_XKB)

@@ -1,7 +1,7 @@
 #include "wayland/waylandclipboard.h"
 
+#include "freedesktop/xkbinput.h"
 #include "wayland/findif.h"
-#include "wayland/waylandinput.h"
 
 #include <wayland-client.h>
 
@@ -14,6 +14,8 @@
 #include <cerrno>
 
 namespace brulion::atrament::wayland {
+
+using namespace freedesktop;
 
 std::optional<std::string> textMimeType(const std::vector<std::string> &offered)
 {

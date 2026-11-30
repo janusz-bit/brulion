@@ -3332,6 +3332,10 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   router (`touchRouted`); no virtual touch device exists for a headless compositor, so the
   listeners are checked on a real touch screen only. **Not yet**: two-finger gestures (pinch, the
   touchpad's through pointer-gestures).
+* **Shared with X11** (2026-11-30): the input that is not Wayland's — keysyms to Keystrokes, evdev's
+  button codes, wheels, clicks counted, touch, the router with its xkbcommon keymap and repeat,
+  ARGB8888 pixels, UTF-8 — moved to `src/atrament/freedesktop/` (`xkbinput.h`, tested without a
+  display by `tst_atrament_xkbinput`); `wayland/cursorshape.h` keeps the cursor-shape names.
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

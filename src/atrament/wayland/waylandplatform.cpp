@@ -5,6 +5,7 @@
 #include "raster/raster.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "wayland/cursorshape.h"
 #include "wayland/decorations.h"
 #include "wayland/findif.h"
 #include "wayland/surfacescale.h"
@@ -13,7 +14,7 @@
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
 #endif
-#include "wayland/waylandinput.h"
+#include "freedesktop/xkbinput.h"
 #include "wayland/waylandtextinput.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -37,6 +38,8 @@
 #include <vector>
 
 namespace brulion::atrament::wayland {
+
+using namespace freedesktop;
 
 namespace {
 

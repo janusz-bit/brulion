@@ -1,10 +1,12 @@
 #include "wayland/imeedit.h"
 
-#include "wayland/waylandinput.h"
+#include "freedesktop/xkbinput.h"
 
 #include <algorithm>
 
 namespace brulion::atrament::wayland {
+
+using namespace freedesktop;
 
 namespace {
 
