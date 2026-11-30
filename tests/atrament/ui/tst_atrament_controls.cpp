@@ -240,6 +240,7 @@ private Q_SLOTS:
     void windowEdgesResize();
     void titleBarGlyphsDrawn();
     void longTitleLeavesTheButtons();
+    void rowsATouchTargetOnTouch();
 };
 
 void TestAtramentControls::switchToggles()
@@ -892,6 +893,49 @@ void TestAtramentControls::longTitleLeavesTheButtons()
     const float y = minimize->bounds.center().y;
     for (float x = minimize->bounds.left() - look.titleGap + 2; x < minimize->bounds.left() - 1; ++x)
         QVERIFY2(h.tw.pixel(int(x), int(y)).g > 0xe0, qPrintable(QString::number(x)));
+}
+
+// A switch's and a check box's row as BSwitch's and BCheckBox's: at least 28 px tall, a finger's
+// touch target on touch UIs (44).
+namespace {
+struct ToggleRows {
+    bool touch;
+    ToggleRows(Context<ToggleRows> &, bool t) : touch(t) { }
+    AnyElement render(Window &, Context<ToggleRows> &)
+    {
+        ControlLook look = testLook();
+        look.touch = touch;
+        return div()
+                .sizeFull()
+                .flexCol()
+                .itemsStart()
+                .child(switchControl(
+                        u"s", false, u"Przełącznik", [](bool, Window &, App &) { }, look))
+                .child(checkBox(u"c", false, u"Pole wyboru", [](bool, Window &, App &) { }, look));
+    }
+};
+} // namespace
+
+void TestAtramentControls::rowsATouchTargetOnTouch()
+{
+    for (const bool touch : {false, true}) {
+        auto platform = std::make_shared<TestPlatform>();
+        App app{platform, loadFonts()};
+        TestWindow &tw = platform->newWindow({300, 200}, 1);
+        Entity<ToggleRows> rows = app.newEntity<ToggleRows>(touch);
+        Window &w = app.openWindow(tw, rows);
+        w.setAccessibilityEnabled(true);
+        tw.settle();
+        const float expected = touch ? 44 : 28;
+        int found = 0;
+        for (const AccessibilityNode *n : w.accessibilityTree().nodes())
+            if (n->role == Role::Switch || n->role == Role::CheckBox) {
+                ++found;
+                QVERIFY2(n->bounds.height() == expected,
+                         qPrintable(QString::number(n->bounds.height()) + (touch ? u" touch"_s : u" mouse"_s)));
+            }
+        QCOMPARE(found, 2);
+    }
 }
 
 QTEST_MAIN(TestAtramentControls)

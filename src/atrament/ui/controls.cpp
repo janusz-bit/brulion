@@ -17,6 +17,13 @@ namespace {
 // A finger's target (Theme.touchTarget).
 constexpr float kTouchTarget = 44;
 
+// A switch's or a check box's row, at least (BSwitch's and BCheckBox's): 28 px, a finger's touch
+// target on touch UIs.
+float toggleRowHeight(const ControlLook &look)
+{
+    return look.touch ? kTouchTarget : 28;
+}
+
 // The switch's mark in its knob: a check when on, a cross when off (in the track's colour).
 void paintSwitchMark(bool on, Rect knob, Color colour, Window &window)
 {
@@ -327,7 +334,7 @@ Div switchControl(ElementId id, bool on, std::u16string_view label, std::u16stri
             .flexRow()
             .itemsCenter()
             .gap(10)
-            .minH(height + 8)
+            .minH(toggleRowHeight(look))
             .cursorPointer()
             .role(Role::Switch)
             .ariaLabel(label)
@@ -367,7 +374,7 @@ Div checkBox(ElementId id, bool checked, std::u16string_view label, ToggleListen
             .flexRow()
             .itemsCenter()
             .gap(10)
-            .minH(box + 10)
+            .minH(toggleRowHeight(look))
             .cursorPointer()
             .role(Role::CheckBox)
             .ariaLabel(label)
