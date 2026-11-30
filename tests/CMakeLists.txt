@@ -53,6 +53,16 @@ endfunction()
 # to the test's ENVIRONMENT (";BRULION_PROFILE=…" on Windows, "" elsewhere) and <var>_DIRS to the
 # profile's folders, for the fixture that removes them before the run.
 function(brulion_test_profile var name)
+    # (A profile's name is at most 32 characters — src/ipc/profile.cpp —: a longer one would be no
+    # profile, the run in the default one shared with every other — so it is shortened, kept apart
+    # by a hash of the whole.)
+    string(LENGTH "test-${name}" _length)
+    if(_length GREATER 32)
+        string(MD5 _hash "${name}")
+        string(SUBSTRING "${_hash}" 0 8 _hash)
+        string(SUBSTRING "${name}" 0 18 _start)
+        set(name "${_start}-${_hash}")
+    endif()
     if(WIN32)
         file(TO_CMAKE_PATH "$ENV{APPDATA}" _roaming)
         file(TO_CMAKE_PATH "$ENV{LOCALAPPDATA}" _local)

@@ -47,7 +47,10 @@ target_compile_definitions(tst_atrament_codefile PRIVATE BRULION_SOURCE_DIR="${P
 # ARGS' size (a view becomes the default once both pass: docs/ATRAMENT.md "The views in Atrament").
 function(_brulion_atrament_selftest_run test args env)
     set(_home ${CMAKE_CURRENT_BINARY_DIR}/${test}-home)
-    brulion_test_profile(_profile ${test})
+    # (Windows' profile, BRULION_PROFILE=test-<name>, is at most 32 characters: the test's name
+    # shortened.)
+    string(REPLACE "tst_views_qml_atrament" "v" _short ${test})
+    brulion_test_profile(_profile ${_short})
     add_test(NAME ${test}_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_home} ${_profile_DIRS})
     set_tests_properties(${test}_home PROPERTIES FIXTURES_SETUP ${test}_home)
     add_test(NAME ${test} COMMAND brulion ${args} --no-single-instance --locale pl)
