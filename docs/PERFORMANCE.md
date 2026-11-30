@@ -4225,7 +4225,44 @@ gate before the linker drops a single unreached function of the core. The larges
 are the core's `io` (imports and exports: documents, spreadsheets) and `caldav`, which the browser
 could load later, and QtGui's start, which keeps 2.3 MB of QtGui in even a program that never draws
 (the 3.69 MB of the empty probe): M5 removing QtGui removes that too. Steps 2–4 (the core with
-Atrament's PageView, today's `brulion.wasm` by module, the app's first visit) follow.
+Atrament's PageView, today's `brulion.wasm` by module, the app's first visit): below.
+
+### The app's page in the browser without Qt Quick: M5's second step (2026-11-30)
+
+Step 2 of docs/ATRAMENT.md "M5 in the browser": `scripts/web-core-probe.sh --page` builds
+`brulion-page-probe` (`tests/bench/web/pageprobe`) with Qt for WebAssembly 6.12 (QtCore,
+QtNetwork, QtGui), MinSizeRel, no Qt Quick or QML: the core as a notebook's opening reaches it
+(step 1's `reachTheCore()`), then the editor's rich Polish sample page (`FakeEditorHost`) through
+`PageController` and drawn by Atrament's `PageView` on Atrament's own web platform into the page's
+canvas, editable — the app's real page, not a picture of it. The linker keeps what that reaches.
+In headless Chromium it draws the page (its text, chips, task boxes, links and the calculation;
+the rows QML still draws — the header, a table — are empty frames, as without a ForeignRowHost).
+
+| the page probe | |
+|---|---:|
+| the module without names: raw / gzip / brotli | 21.0 / 7.38 / **5.42 MB** |
+| its code | 13.2 MB |
+| Brulion's core (`brulion_core_*`) | 3.63 MB — `markdown` 0.74, `index` 0.52, `extensions` 0.47, `dataview` 0.28, `vault` 0.24, `calc` 0.23, `vim` 0.18 … |
+| the editor's model (`brulion_editor_model`) | 1.06 MB |
+| PageView and the editor drawn by Atrament (`brulion_editor_atrament`) | 0.58 MB |
+| Atrament with HarfBuzz (HarfBuzz 0.48, `ui` 0.16, the rest 0.15) | 0.79 MB |
+| QtCore and QtNetwork (with PCRE2, zlib) | 2.27 MB |
+| what M5 takes out: QtGui, FreeType, Qt Svg, libjpeg, libpng | 3.58 MB |
+| Luau | 0.42 MB |
+| libc, libc++, Emscripten's runtime | 0.79 MB |
+| the fonts' `.data` (all of `assets/fonts`) / the script / Qt's loader and the page | 0.55 / 0.05 / 0.004 MB brotli |
+
+**The first visit** (`tests/atrament/web/atrament-web.mjs --dist build-web-page-probe/page-site
+--bench --first-visit-only --throttle 20000,40`: brotli, 20 Mbit/s, 40 ms, a fresh profile, five
+loads): **6.10 MB transferred, the first frame of the page after 4.95 s** (median; max 5.63 s) —
+on this laptop's CPU, unthrottled.
+
+Without what M5 takes out, 9.65 of the 13.2 MB of code stay (73 %) — **≈ 3.96 MB brotli** in
+proportion, **≈ 4.56 MB for the first visit** with the fonts and the script: under the 6 MB gate
+with ≈ 1.4 MB for what the page does not reach yet (the other views, PDF, the browser's storage
+and files). The editor pulls in more of the core than a notebook's opening does (3.63 MB against
+step 1's 1.9 MB: data views, Vim, diagrams, drawings), and the fonts' 0.55 MB are the whole
+`assets/fonts` — a subset to what the UI needs is step 4's.
 
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)
 

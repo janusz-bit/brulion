@@ -4203,11 +4203,15 @@ files, notifications). Measured in four steps, each a number in docs/PERFORMANCE
    not reach). The lower side (`brulion-core-probe-reached`: a small notebook opened, indexed,
    its blocks rendered, a calculation, a Luau command — what the linker keeps when the app
    reaches it): 4.37 MB brotli with QtGui's start, ≈ 2.5 MB without what M5 takes out.
-2. **The core and Atrament together** (waits: the editor's model — `BlockListModel`,
-   `PageController` in `brulion_editor` — is in a library that links Qt Quick for its items, and
-   PageView with it; measured once the lead separates them, M4/M5): the probe drawing the page through Atrament's PageView on
-   the web platform (the editor's Qt-free part, once M3/M4 have taken Qt out of it): the size of
-   the app's real UI over the core, and the first frame of a page on a first visit.
+2. **The core and Atrament together** (done 2026-11-30, over the lead's `brulion_editor_model`:
+   `scripts/web-core-probe.sh --page`, `tests/bench/web/pageprobe`; docs/PERFORMANCE.md "The
+   app's page in the browser without Qt Quick"): the core as a notebook's opening reaches it, the
+   editor's sample page through PageController drawn by PageView on Atrament's web platform, Qt
+   Quick nowhere — 5.42 MB brotli with QtGui, a first visit of 6.10 MB and the page's first frame
+   after 4.95 s at 20 Mbit/s; ≈ 4.56 MB for the first visit without what M5 takes out. The rows
+   QML still draws (the header, tables) are the page's empty frames there. The builds: the editor's
+   CMake adds only the model and PageView where Qt Quick is not (`src/app/editor/CMakeLists.txt`),
+   Atrament's web platform links beside QtCore in this probe only (`BRULION_WEB_PAGE_PROBE`).
 3. **What leaves with Qt Quick** (done 2026-11-30; docs/PERFORMANCE.md "Today's browser app by Qt
    module": ≈ 64 % of today's code, the compiled QML alone 46 %): the same breakdown of today's
    `brulion.wasm` (a build with `--profiling-funcs`) by Qt module and by the QML compiled to C++ —
