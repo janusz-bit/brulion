@@ -137,6 +137,11 @@ adb install -r "$APK" >/dev/null
 if [[ ${ATRAMENT_EMULATOR_RENDERER:-cpu} == gpu ]]; then
   adb shell setprop debug.atrament.renderer gpu
 fi
+# ATRAMENT_EMULATOR_WEBGPU_BACKEND=gl|vulkan: the GPU renderer's backend (gl needs wgpu-native
+# built with OpenGL ES: BRULION_WGPU_BACKENDS=vulkan,gles scripts/wgpu-native-android.sh).
+if [[ -n ${ATRAMENT_EMULATOR_WEBGPU_BACKEND:-} ]]; then
+  adb shell setprop debug.atrament.webgpu.backend "$ATRAMENT_EMULATOR_WEBGPU_BACKEND"
+fi
 adb logcat -c
 adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
 sleep 4
