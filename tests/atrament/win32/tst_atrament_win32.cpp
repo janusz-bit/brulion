@@ -1858,6 +1858,34 @@ TEST(uiAutomationTextPattern)
     SupportedTextSelection supported{};
     text->get_SupportedTextSelection(&supported);
     CHECK_EQ(supported, SupportedTextSelection_Single);
+    // TextPattern2's caret: the focused field's, at the text's end.
+    {
+        IUnknown *second = nullptr;
+        field->GetPatternProvider(UIA_TextPattern2Id, &second);
+        ITextProvider2 *text2 = nullptr;
+        if (second) {
+            second->QueryInterface(IID_ITextProvider2, reinterpret_cast<void **>(&text2));
+            second->Release();
+        }
+        CHECK(text2 != nullptr);
+        if (text2) {
+            BOOL active = FALSE;
+            ITextRangeProvider *caretRange = nullptr;
+            CHECK_EQ(text2->GetCaretRange(&active, &caretRange), S_OK);
+            CHECK(active);
+            CHECK(caretRange && textOf(caretRange).empty());
+            if (caretRange) {
+                ITextRangeProvider *whole = nullptr;
+                text->get_DocumentRange(&whole);
+                int d = -1;
+                caretRange->CompareEndpoints(TextPatternRangeEndpoint_Start, whole, TextPatternRangeEndpoint_End, &d);
+                CHECK_EQ(d, 0);
+                whole->Release();
+                caretRange->Release();
+            }
+            text2->Release();
+        }
+    }
     ITextRangeProvider *document = nullptr;
     text->get_DocumentRange(&document);
     CHECK(textOf(document) == u"Ala ma kota");
@@ -2131,6 +2159,26 @@ TEST(uiAutomationTextOfAParagraph)
     SupportedTextSelection supported{};
     text->get_SupportedTextSelection(&supported);
     CHECK_EQ(supported, SupportedTextSelection_None);
+    // No caret in a paragraph: TextPattern2 says so.
+    {
+        IUnknown *second = nullptr;
+        paragraph->GetPatternProvider(UIA_TextPattern2Id, &second);
+        ITextProvider2 *text2 = nullptr;
+        if (second) {
+            second->QueryInterface(IID_ITextProvider2, reinterpret_cast<void **>(&text2));
+            second->Release();
+        }
+        CHECK(text2 != nullptr);
+        if (text2) {
+            BOOL active = TRUE;
+            ITextRangeProvider *caretRange = nullptr;
+            text2->GetCaretRange(&active, &caretRange);
+            CHECK(!active);
+            if (caretRange)
+                caretRange->Release();
+            text2->Release();
+        }
+    }
     SAFEARRAY *selections = nullptr;
     text->GetSelection(&selections);
     CHECK(selections && selections->rgsabound[0].cElements == 0);

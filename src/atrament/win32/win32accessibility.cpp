@@ -310,7 +310,7 @@ class Node final : public IRawElementProviderSimple,
                    public IToggleProvider,
                    public IValueProvider,
                    public IRangeValueProvider,
-                   public ITextProvider {
+                   public ITextProvider2 {
 public:
     // `id` 0: the window's root, whatever node it is in a frame.
     Node(std::shared_ptr<Exposed> exposed, AccessNodeId id) : m_exposed(std::move(exposed)), m_id(id) { }
@@ -344,8 +344,8 @@ public:
             *out = static_cast<IValueProvider *>(this);
         else if (iid == __uuidof(IRangeValueProvider))
             *out = static_cast<IRangeValueProvider *>(this);
-        else if (iid == __uuidof(ITextProvider))
-            *out = static_cast<ITextProvider *>(this);
+        else if (iid == __uuidof(ITextProvider) || iid == __uuidof(ITextProvider2))
+            *out = static_cast<ITextProvider2 *>(this);
         else
             return E_NOINTERFACE;
         AddRef();
@@ -382,8 +382,8 @@ public:
             provider = static_cast<IValueProvider *>(this);
         else if (pattern == UIA_RangeValuePatternId && p.rangeValue)
             provider = static_cast<IRangeValueProvider *>(this);
-        else if (pattern == UIA_TextPatternId && p.text)
-            provider = static_cast<ITextProvider *>(this);
+        else if ((pattern == UIA_TextPatternId || pattern == UIA_TextPattern2Id) && p.text)
+            provider = static_cast<ITextProvider2 *>(this);
         if (provider) {
             AddRef();
             *out = provider;
@@ -528,6 +528,13 @@ public:
     }
     HRESULT STDMETHODCALLTYPE RangeFromPoint(UiaPoint point, ITextRangeProvider **out) override;
     HRESULT STDMETHODCALLTYPE get_DocumentRange(ITextRangeProvider **out) override;
+    // --- ITextProvider2: the caret where a reader's caret follows it (a field's selection focus)
+    HRESULT STDMETHODCALLTYPE RangeFromAnnotation(IRawElementProviderSimple *, ITextRangeProvider **out) override
+    {
+        *out = nullptr;
+        return E_INVALIDARG; // (no annotations)
+    }
+    HRESULT STDMETHODCALLTYPE GetCaretRange(BOOL *isActive, ITextRangeProvider **out) override;
     HRESULT STDMETHODCALLTYPE get_SupportedTextSelection(SupportedTextSelection *out) override
     {
         // (A field's one selection; a text node has none.)
@@ -980,6 +987,20 @@ HRESULT TextRange::GetEnclosingElement(IRawElementProviderSimple **out)
     if (!n)
         return kGoneText;
     *out = static_cast<IRawElementProviderSimple *>(Node::make(m_exposed, n));
+    return S_OK;
+}
+
+HRESULT Node::GetCaretRange(BOOL *isActive, ITextRangeProvider **out)
+{
+    *isActive = FALSE;
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGone;
+    // (A text node has no caret: a degenerate range at its start, not active.)
+    const int at = n->role == Role::TextInput ? n->selection.focus : 0;
+    *isActive = n->role == Role::TextInput && n->states.focused;
+    *out = new TextRange(m_exposed, n->id, {at, at});
     return S_OK;
 }
 

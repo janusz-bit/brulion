@@ -3919,7 +3919,9 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
   events — a reader's caret follows the field's. A text node (a paragraph, a label) has it as
   well, read-only and without a selection (`SupportedTextSelection_None`), so a reader's caret
-  reads a view's text by words and lines with its attributes. The ranges carry the text's attributes (font
+  reads a view's text by words and lines with its attributes. TextPattern2's `GetCaretRange` gives
+  the caret (a field's selection focus, active while it has focus; a text node has none). The
+  ranges carry the text's attributes (font
   name, size in points, weight, italic, foreground colour, underline and strike-through:
   `GetAttributeValue`, mixed over runs that differ, and `FindAttribute`), and the Format unit is
   the runs of one look — all read from the core's `textAttributesAt()` (ui/accessibility.h: the
