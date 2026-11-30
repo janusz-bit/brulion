@@ -162,6 +162,15 @@ every platform.
   Wayland WSI. Atrament's Wayland windows use it with `BRULION_ATRAMENT_RENDERER=gpu` (one device
   for the platform; anything failing leaves the CPU renderer drawing); the Win32, Android and
   web platforms make a `WebGpuSurface` from their native handles the same way.
+* **Batches.** `GpuFrameBuilder` lets a primitive join an earlier batch of its kind and texture
+  when nothing drawn since reaches its pixels: a page's frame went from ~50 batches (each row's
+  highlights under its glyphs cut them twice a row) to a handful, and the present's CPU from 1.35
+  to 0.75 million instructions (`tst_atrament_gpuframe`).
+* **Size on Android.** wgpu-native's official Android build is 7.2 MB (aarch64, stripped): every
+  backend, every shader language. Built from source (v29.0.1.1, `cargo ndk -t arm64-v8a build
+  --release --no-default-features --features wgsl,vulkan`, LTO, one codegen unit, 56 s on 8 cores):
+  3.19 MB at `opt-level=s` (1.48 MB gzip), 4.17 MB at `opt-level=3` — Vulkan only (Android 7+;
+  `gles` adds the OpenGL ES backend for devices without a usable Vulkan driver).
 * **The frame profiler** (`ui/frametiming.h`, after GPUI's): while tracing is on, every frame a
   window draws — its start, the end of layout, prepaint and paint, its present — goes into a ring
   that `FrameTimingCollector`s read.
@@ -175,8 +184,9 @@ every platform.
   3.00 → 1.46 ms against the CPU renderer, GPUI's 0.46 and 1.33 ms in the same runs.
 * **Not yet:** WebGL2 for browsers without WebGPU (wgpu-native's GL backend covers native GL;
   the browser's falls to emdawnwebgpu's WebGPU only), the Win32/Android/web platforms calling it
-  (their streams), Dawn measured (build cost, size), the present's remaining CPU (1.35 M
-  instructions a frame: wgpu's encoding and the driver's state per batch).
+  (their streams), Dawn measured (build cost, size: wgpu-native builds on every CI job and
+  its Android build from source is 3.2 MB, so there was no need yet), the present's remaining CPU
+  (0.75 M instructions a frame: wgpu's encoding and submission, the driver).
 
 ### Views and entities
 
