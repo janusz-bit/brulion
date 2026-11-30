@@ -81,6 +81,7 @@ struct Harness {
     QVariantMap look = baseLook();
     QList<QVariantMap> asked; // {action, …args}
     float told = 0;
+    int tellings = 0; // (how many times the height was told)
 
     explicit Harness(const QVariantList &items, const QVariantMap &more = {}, at::Size size = {640, 800})
         : tw(platform->newWindow(size, 1))
@@ -93,7 +94,10 @@ struct Harness {
                 args.insert(u"action"_s, action);
                 asked << args;
             };
-            v.onContentHeight = [this](float h) { told = h; };
+            v.onContentHeight = [this](float h) {
+                told = h;
+                ++tellings;
+            };
             v.setLook(PaletteLook::fromMap(look), cx);
         });
         app.openWindow(tw, view);
@@ -156,6 +160,22 @@ struct Harness {
                 g && g->color == color && r.contains(g->bounds.center()))
                 ++n;
         return n;
+    }
+    // The lines of glyphs drawn in `color` inside `r`: their middles, top to bottom (glyphs whose
+    // middles are within 8 px of each other are one line — descenders and accents differ).
+    QList<float> glyphTops(at::Color color, at::Rect r)
+    {
+        QList<float> middles;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && g->color == color && r.contains(g->bounds.center()))
+                middles << g->bounds.center().y;
+        std::sort(middles.begin(), middles.end());
+        QList<float> lines;
+        for (const float m : middles)
+            if (lines.isEmpty() || m - lines.last() > 8)
+                lines << m;
+        return lines;
     }
     // Glyphs drawn in `color` inside `r`.
     int glyphs(at::Color color, at::Rect r)
@@ -240,6 +260,109 @@ private Q_SLOTS:
         QCOMPARE(h.lastAsked().value(u"row"_s).toInt(), 1);
         // A key the palette does not take is the popup's (Escape closes it there).
         QVERIFY(!h.tw.simulateKeystrokes(u"escape"));
+        // Enter at once: the first row.
+        Harness first(usual());
+        QVERIFY(first.tw.simulateKeystrokes(u"enter"));
+        QCOMPARE(first.lastAsked().value(u"action"_s).toString(), u"activate"_s);
+        QCOMPARE(first.lastAsked().value(u"row"_s).toInt(), 0);
+    }
+
+    void theFieldAndTheHostsQuery()
+    {
+        Harness h(usual());
+        // The field named by its placeholder for a screen reader; its place known (row 0).
+        QVERIFY2(h.node(at::Role::TextInput, u"Przejdź do strony…"), qPrintable(h.dump()));
+        QVERIFY(h.view.read(h.app).partBounds(0, PaletteView::Part::Field));
+        // The host's query goes into the field — not told back.
+        const int asked = int(h.asked.size());
+        h.set(u"query"_s, u"dom"_s);
+        QCOMPARE(str(h.view.read(h.app).input().read(h.app).text()), u"dom"_s);
+        QCOMPARE(int(h.asked.size()), asked);
+        // A current row out of range (rows gone) is no harm.
+        h.set(u"current"_s, 3);
+        h.set(u"current"_s, -1);
+        QCOMPARE(h.view.read(h.app).currentRow(), -1);
+    }
+
+    void theHeightToldOncePerChange()
+    {
+        Harness h(usual());
+        const int tellings = h.tellings;
+        QVERIFY(tellings >= 1);
+        h.tw.settle();
+        h.set(u"hover"_s, QColor(0x12, 0x34, 0x56)); // (drawn again, the same height)
+        QCOMPARE(h.tellings, tellings);
+        h.filter.setQuery(u"zolw"_s); // (one row: lower)
+        h.tw.settle();
+        QCOMPARE(h.tellings, tellings + 1);
+    }
+
+    void oneRowAtLeastAndFullScreenPages()
+    {
+        // A room smaller than a row still shows one.
+        Harness tight(usual(), {{u"listRoom"_s, 10}});
+        QCOMPARE(tight.view.read(tight.app).listHeight(), 12.0f + 34);
+        // Full screen the list takes the window: Page Down moves by the rows of 420 px, whatever
+        // the room the floating panel had.
+        QVariantList many;
+        for (int i = 0; i < 40; ++i)
+            many << item(u"Strona %1"_s.arg(i));
+        Harness full(many, {{u"fullScreen"_s, true}, {u"listRoom"_s, 100}});
+        QVERIFY(full.tw.simulateKeystrokes(u"pagedown"));
+        QCOMPARE(full.lastAsked().value(u"row"_s).toInt(), 12);
+    }
+
+    void aRowsWordsInPlace()
+    {
+        const at::Color ink = at::rgb(0x101112), muted = at::rgb(0x6a6b6c);
+        const QVariantList items{item(u"Bardzo długi tytuł strony, który nie mieści się w jednym wierszu palety ani "
+                                      u"w dwóch, bo ciągnie się i ciągnie przez całą szerokość okna i jeszcze dalej"_s),
+                                 item(u"Żółw"_s, {{u"subtitle"_s, u"Zwierzęta"_s}})};
+        const QVariantMap colours{{u"text"_s, QColor(0x10, 0x11, 0x12)}, {u"muted"_s, QColor(0x6a, 0x6b, 0x6c)}};
+        Harness h(items, colours);
+        // A long title stays one line.
+        QCOMPARE(h.glyphTops(ink, h.row(0)).size(), 1);
+        // Floating: the subtitle after the title, on its line.
+        QCOMPARE(h.glyphTops(muted, h.row(1)).size(), 1);
+        QVERIFY(std::abs(h.glyphTops(muted, h.row(1)).first() - h.glyphTops(ink, h.row(1)).first()) < 3);
+        // The new look: under it.
+        QVariantMap newLook = colours;
+        newLook.insert(u"newLook"_s, true);
+        Harness under(items, newLook);
+        QVERIFY(under.glyphTops(muted, under.row(1)).first() > under.glyphTops(ink, under.row(1)).first() + 8);
+        // A long subtitle gives way: cut at the row's end, never past it.
+        Harness longSubtitle({item(u"Dom"_s, {{u"subtitle"_s, QString(u"Projekty / Remont / "_s.repeated(12))}})},
+                             colours);
+        const at::Rect list{{0, 53}, {640, longSubtitle.told - 34 - 53}}; // (between the field and the hints)
+        QCOMPARE(longSubtitle.glyphs(muted, longSubtitle.row(0)), longSubtitle.glyphs(muted, list));
+    }
+
+    void theNewLooksExtrasOnlyWhereTheyBelong()
+    {
+        // The field's scope and its keys are a keyboard's: none on a touch screen; "> only
+        // commands" is the new look's, not today's.
+        const QVariantMap caps{{u"keyText"_s, QColor(0x12, 0x34, 0x56)},
+                               {u"scope"_s, u"Polecenia"_s},
+                               {u"scopeKeys"_s, u"Ctrl+K"_s},
+                               {u"hintCommands"_s, u"tylko polecenia"_s}};
+        const at::Color keys = at::rgb(0x123456);
+        const at::Rect field{{0, 0}, {640, 52}};
+        QVariantMap newLook = caps;
+        newLook.insert(u"newLook"_s, true);
+        Harness desk(usual(), newLook);
+        QVERIFY(desk.glyphs(keys, field) > 0);
+        QVariantMap touch = newLook;
+        touch.insert(u"theme"_s, QVariantMap{{u"touch"_s, true}});
+        Harness phone(usual(), touch);
+        QCOMPARE(phone.glyphs(keys, field), 0);
+        // The hints: today's three (↑ ↓, Enter, Esc) — the ">" too in the new look.
+        const auto hintCaps = [&](Harness &h) { return h.glyphs(keys, at::Rect{{0, h.told - 34}, {640, 34}}); };
+        Harness today(usual(), caps);
+        QVariantMap plain = caps;
+        plain.remove(u"hintCommands"_s);
+        Harness todayPlain(usual(), plain);
+        QCOMPARE(hintCaps(today), hintCaps(todayPlain));
+        QVERIFY(hintCaps(desk) > hintCaps(today));
     }
 
     void pagesOfManyRows()
@@ -260,6 +383,8 @@ private Q_SLOTS:
                          u"row 12 %1–%2, row 0 %3"_s.arg(h.row(12).top()).arg(h.row(12).bottom()).arg(h.row(0).top())));
         QVERIFY(h.tw.simulateKeystrokes(u"pageup"));
         QCOMPARE(h.lastAsked().value(u"row"_s).toInt(), 0);
+        h.follow();
+        QVERIFY(h.row(0).top() >= 52 + 1 - 0.5f); // (back in sight)
     }
 
     void thePointer()
@@ -285,6 +410,13 @@ private Q_SLOTS:
         QVERIFY2(empty, qPrintable(h.dump()));
         QCOMPARE(str(empty->description), u"Spróbuj innego słowa."_s);
         QVERIFY(!h.tw.simulateKeystrokes(u"enter") || h.lastAsked().value(u"action"_s) != u"activate"_s);
+        QCOMPARE(h.view.read(h.app).listHeight(), 0.0f); // (no list)
+        // Its description drawn under the title (the muted words between the field and the hints);
+        // none without one.
+        const auto between = [&h] { return at::Rect{{0, 53}, {640, h.told - 34 - 53}}; };
+        QVERIFY(h.glyphs(at::rgb(0x6e7781), between()) > 0);
+        h.set(u"emptyDescription"_s, QString());
+        QCOMPARE(h.glyphs(at::rgb(0x6e7781), between()), 0);
     }
 
     void itsHeightTold()
@@ -328,6 +460,9 @@ private Q_SLOTS:
                           {u"hintCommands"_s, u"tylko polecenia"_s}});
         QVERIFY2(h.node(at::Role::Heading, u"Strony"), qPrintable(h.dump()));
         QVERIFY2(h.node(at::Role::Heading, u"Polecenia"), qPrintable(h.dump()));
+        // Each head's count for a screen reader too.
+        QCOMPARE(str(h.node(at::Role::Heading, u"Strony")->description), u"1"_s);
+        QCOMPARE(str(h.node(at::Role::Heading, u"Polecenia")->description), u"2"_s);
         QCOMPARE(h.row(0).height(), 48.0f);               // (its subtitle under its title)
         QVERIFY(h.row(1).top() > h.row(0).bottom() + 20); // (a head between the groups)
         QVERIFY(h.row(2).top() - h.row(1).bottom() < 1);  // (none inside a group)
@@ -344,6 +479,15 @@ private Q_SLOTS:
         QVERIFY(h.row(1).top() - h.row(0).bottom() < 1);                    // (one group)
         QVERIFY(h.row(2).top() > h.row(1).bottom() + 20);                   // (the next one's head)
         QCOMPARE(h.view.read(h.app).listHeight(), 12.0f + 3 * 34 + 2 * 28); // (both heads counted)
+        // A head counts the rows under it, up to the next head.
+        QVariantList mixed{item(u"A"_s, {{u"group"_s, u"Strony"_s}}), item(u"B"_s, {{u"group"_s, u"Polecenia"_s}}),
+                           item(u"C"_s, {{u"group"_s, u"Strony"_s}}), item(u"D"_s, {{u"group"_s, u"Strony"_s}})};
+        Harness m(mixed, {{u"newLook"_s, true}});
+        QStringList counts;
+        for (const at::AccessibilityNode *n : m.window().accessibilityTree().nodes())
+            if (n->role == at::Role::Heading)
+                counts << str(n->name) + u' ' + str(n->description);
+        QCOMPARE(counts, (QStringList{u"Strony 1"_s, u"Polecenia 1"_s, u"Strony 2"_s}));
         // Today's look: no heads.
         h.set(u"newLook"_s, false);
         QVERIFY2(!h.node(at::Role::Heading, u"Strony"), qPrintable(h.dump()));
