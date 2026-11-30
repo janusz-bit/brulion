@@ -19,6 +19,7 @@
 //                             a right click on a bubble, a touch's long press: the message's menu
 //   "reveal" {row, revealed}  Show / Fold on a reported or hidden answer's line
 //   "open"   {path}           a click on a sub-conversation's header
+//   "picture" {path}          a click on a message's picture (its vault path)
 //
 // showRow(row) puts a message in the middle (a search's match); `foundLine` in the look frames the
 // message at that line of the page in the accent. For screen readers a list of messages, each a
@@ -32,11 +33,15 @@
 #include "ui/atrament.h"
 
 #include <QAbstractItemModel>
+#include <QList>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
+#include <QUrl>
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -44,6 +49,9 @@
 
 namespace brulion::markdown {
 struct RenderContext;
+}
+namespace brulion::editor::atr {
+class PictureCache;
 }
 
 namespace brulion::views::atr {
@@ -120,6 +128,8 @@ private:
         QString markdown, html, time, day, flag, wakeFrom, wakeName;
         int line = -1, number = 0;
         bool sent = true, firstSent = false, revealed = false;
+        QList<QUrl> pictures;     // shown above the text
+        QStringList picturePaths; // theirs in the notebook (a click opens one)
     };
     // A message's blocks, kept by its number while its Markdown and rendering stay.
     struct Parsed {
@@ -143,6 +153,8 @@ private:
     atrament::Div bubbleFrame(const Message &m) const;
     atrament::Div withMenu(atrament::Div &&bubble, int row, const Message &m) const;
     atrament::AnyElement timeLine(int row, const Message &m);
+    atrament::AnyElement pictures(const Message &m);
+    atrament::AnyElement picture(const QString &path, const QUrl &url, float width);
     atrament::AnyElement block(int row, const ChatBlock &b);
     atrament::AnyElement listItem(int row, const ChatBlock &b);
     atrament::AnyElement quote(int row, const ChatBlock &b);
@@ -166,6 +178,10 @@ private:
     std::unordered_map<int, DrawnLink> m_links; // by row, the last frame's
     bool m_linkTracked = false;                 // the row being drawn has its first link's
     PartRecorder<Part> m_parts;
+    // The pictures' decoder (the editor's, shared), its listener, the pictures the last two frames drew.
+    std::shared_ptr<editor::atr::PictureCache> m_pictures;
+    int m_pictureListener = 0;
+    std::vector<std::shared_ptr<const atrament::ImageData>> m_held, m_heldBefore;
 };
 
 } // namespace brulion::views::atr

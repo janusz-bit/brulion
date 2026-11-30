@@ -1120,7 +1120,7 @@ FocusScope {
         root.messageChosen(what, row, number, line, markdown, "")
     }
     /// What the messages drawn by Atrament ask (views/atrament/chattranscript.h): a link followed,
-    /// a flagged answer shown or folded, a sub-conversation opened.
+    /// a flagged answer shown or folded, a sub-conversation opened, a picture opened.
     function atramentAction(action: string, args: var): void {
         // (The map through a MapHolder, every value read before any call.)
         atramentInfo.map = args
@@ -1134,6 +1134,8 @@ FocusScope {
             messages.reveal(row, revealed)
         else if (action === "open")
             root.open(path, false)
+        else if (action === "picture")
+            AppController.openPage(path)
     }
     MapHolder { id: atramentInfo }
     /// Opens a link of a message (a task's checkbox is no link here): a thread's link to a file of

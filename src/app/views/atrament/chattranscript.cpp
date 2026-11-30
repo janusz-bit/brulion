@@ -5,6 +5,7 @@
 #include "lookmap.h"
 #include "markdown/inlinerenderer.h"
 #include "pageicons.h"
+#include "picturecache.h"
 
 #include <QCoreApplication>
 #include <QSet>
@@ -94,12 +95,22 @@ ChatLook ChatLook::fromMap(const QVariantMap &look)
 }
 
 ChatTranscriptView::ChatTranscriptView(at::Context<ChatTranscriptView> &cx, QAbstractItemModel *model)
-    : m_id(cx.entityId()), m_model(model), m_rows(80)
+    : m_id(cx.entityId()), m_model(model), m_rows(80), m_pictures(editor::atr::PictureCache::shared())
 {
     m_rows.followFor(model, cx, [](ChatTranscriptView &v) { v.rowsWent(); });
+    // A picture decoded (its shape read): the messages drawn again.
+    at::App *app = &cx.app();
+    const at::EntityId self = cx.entityId();
+    m_pictureListener = m_pictures->subscribe([app, self] {
+        app->updateEntity<ChatTranscriptView>(
+                self, [](ChatTranscriptView &, at::Context<ChatTranscriptView> &c) { c.notify(); });
+    });
 }
 
-ChatTranscriptView::~ChatTranscriptView() = default;
+ChatTranscriptView::~ChatTranscriptView()
+{
+    m_pictures->unsubscribe(m_pictureListener);
+}
 
 ChatTranscriptView::Part ChatTranscriptView::partNamed(const QString &name)
 {
@@ -175,6 +186,8 @@ ChatTranscriptView::Message ChatTranscriptView::messageAt(int row) const
     m.sent = i.data(ChatMessageModel::SentRole).toBool();
     m.firstSent = i.data(ChatMessageModel::FirstSentRole).toBool();
     m.revealed = i.data(ChatMessageModel::RevealedRole).toBool();
+    m.pictures = i.data(ChatMessageModel::PicturesRole).value<QList<QUrl>>();
+    m.picturePaths = i.data(ChatMessageModel::PicturePathsRole).toStringList();
     return m;
 }
 
@@ -203,6 +216,8 @@ const std::vector<ChatBlock> &ChatTranscriptView::blocksOf(const Message &m)
 at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTranscriptView> &)
 {
     m_parts.clear();
+    // (The pictures the last two frames drew stay held: the cache evicts none of them.)
+    m_heldBefore = std::exchange(m_held, {});
     m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin);
     m_links.clear();
     // (Its rows may come later — the model reads the page after it opened: the end kept for them.)
@@ -375,9 +390,13 @@ at::AnyElement ChatTranscriptView::wakeHeader(int row, const Message &m)
 at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
 {
     at::Div body = withMenu(bubbleFrame(m), row, m);
+    if (!m.pictures.isEmpty())
+        std::move(body).child(pictures(m));
     const std::vector<ChatBlock> &blocks = blocksOf(m);
     for (std::size_t i = 0; i < blocks.size(); ++i) {
-        const float above = i == 0 ? 0 : blocks[i - 1].spaced ? m_look.space2 : 2;
+        const float above = i == 0                 ? (m.pictures.isEmpty() ? 0 : m_look.space2)
+                            : blocks[i - 1].spaced ? m_look.space2
+                                                   : 2;
         std::move(body).child(at::div().flexCol().mt(above).child(block(row, blocks[i])));
     }
     return at::div()
@@ -392,7 +411,8 @@ at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
                            .child(m_parts.tracker(row, Part::Bubble, false)));
 }
 
-// The bubble's ground, frame and text, named for screen readers by who wrote it and when.
+// The bubble's ground, frame and text, named for screen readers by who wrote it and when; as wide as
+// its text and its padding (ChatView's: the frame inside the box).
 at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
 {
     const bool found = m_look.foundLine >= 0 && m.line == m_look.foundLine;
@@ -404,8 +424,8 @@ at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
             .minW(24 + 2 * m_look.space3) // (ChatView's: 24 px of text at least, and the padding)
             .rounded(m_look.radius)
             .bg(m.mine ? m_look.mine : m_look.theirs)
-            .border(found ? 2 : 1)
-            .borderColor(frame)
+            // (The frame drawn over its edge, as ChatView's Rectangle's border: it takes no room.)
+            .child(at::div().absolute().inset(0).rounded(m_look.radius).border(found ? 2 : 1).borderColor(frame))
             .px(m_look.space3)
             .py(m_look.space2 + 1)
             .opacity(m.sent ? 1 : 0.6f)
@@ -435,6 +455,53 @@ at::Div ChatTranscriptView::withMenu(at::Div &&bubble, int row, const Message &m
         std::move(bubble).onLongPress(
                 [self, menu](at::Point p, at::Window &, at::App &) { self->act(u"menu"_s, withPointer(menu, p)); });
     return std::move(bubble);
+}
+
+// A message's pictures above its text (ChatView's Flow): one as wide as the bubble allows (280 px at
+// most), several two to a line.
+at::AnyElement ChatTranscriptView::pictures(const Message &m)
+{
+    const float width = std::min(bubbleMaxWidth(m_rowWidth, m.mine) - 2 * m_look.space3, 280.0f);
+    const float each = m.pictures.size() == 1 ? width : (width - m_look.space1) / 2;
+    at::Div flow = at::div().flexRow().flexWrap().gap(m_look.space1).w(width);
+    for (qsizetype i = 0; i < m.pictures.size(); ++i)
+        std::move(flow).child(picture(m.picturePaths.value(i), m.pictures.at(i), each));
+    return std::move(flow);
+}
+
+// A picture `width` px wide, as tall as its shape allows up to ¾ of its width (¾ until its shape is
+// read), cropped to fill; the sunken ground while it is decoded. A click asks to open it.
+at::AnyElement ChatTranscriptView::picture(const QString &path, const QUrl &url, float width)
+{
+    const ChatTranscriptView *self = this;
+    ChatTranscriptView *held = this;
+    const QString key = path.isEmpty() ? url.toString() : path;
+    const QSize natural = m_pictures->peek(key).natural;
+    const float shape = natural.isEmpty() ? 0.75f : float(natural.height()) / float(natural.width());
+    const at::Color ground = m_look.sunken;
+    return at::div()
+            .w(width)
+            .h(width * std::min(shape, 0.75f))
+            .role(at::Role::Image)
+            .ariaLabel(u16View(chatWords("Picture %1").arg(path)))
+            .cursorPointer()
+            .onClick([self, path](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"picture"_s, {{u"path"_s, path}});
+            })
+            .child(at::canvas([held, key, url, ground](at::Rect b, at::Window &w, at::App &) {
+                       const editor::atr::PictureCache::Result p = held->m_pictures->picture(
+                               key, url, editor::atr::PictureCache::sideFor(b.width(), b.height(), w.scaleFactor()));
+                       if (!p.image) {
+                           w.paintQuad(b, at::Background::solid(ground), {}, {}, {});
+                           return;
+                       }
+                       held->m_held.push_back(p.image);
+                       w.pushContentMask(b);
+                       w.paintPicture(at::Img::fitRect({float(p.image->width), float(p.image->height)}, b,
+                                                       at::ObjectFit::Cover),
+                                      {}, p.image);
+                       w.popContentMask();
+                   }).sizeFull());
 }
 
 // When it was written: under the bubble, on its side.

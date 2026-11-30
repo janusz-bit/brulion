@@ -11,8 +11,11 @@
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 
+#include <QImage>
 #include <QStandardItemModel>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 #include <array>
 #include <memory>
@@ -37,6 +40,14 @@ std::shared_ptr<at::FontCollection> loadFonts()
         return f;
     }();
     return fonts;
+}
+
+// A pixel of the test window's frame is `c` (a few levels off).
+bool near(at::Pixel p, at::Color c, int tolerance = 3)
+{
+    auto ch = [](float v) { return int(v * 255.0f + 0.5f); };
+    return std::abs(int(p.r) - ch(c.r)) <= tolerance && std::abs(int(p.g) - ch(c.g)) <= tolerance
+           && std::abs(int(p.b) - ch(c.b)) <= tolerance;
 }
 
 QString str(std::u16string_view s)
@@ -202,6 +213,8 @@ private Q_SLOTS:
     void emptyMessageBubble();
     void firstLinkOfMany();
     void footerReserved();
+    void picturesAboveTheText();
+    void picturesCroppedAndNarrow();
     void lookFromItsMap();
 };
 
@@ -239,6 +252,15 @@ void TestAtramentChatTranscript::bubblesOnTheirSides()
     QVERIFY(h.hasQuad(look.mine));
     QVERIFY(h.hasQuad(look.theirs));
     QVERIFY(h.hasBorder(look.borderSubtle));
+    // The AI's frame over its bubble's edge, taking no room.
+    bool frameOnEdge = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->borderColor == look.borderSubtle && std::abs(q->bounds.top() - theirs.top()) < 0.6f
+            && std::abs(q->bounds.left() - theirs.left()) < 0.6f && std::abs(q->bounds.right() - theirs.right()) < 0.6f
+            && std::abs(q->bounds.bottom() - theirs.bottom()) < 0.6f)
+            frameOnEdge = true;
+    QVERIFY(frameOnEdge); // (snapped to pixels: within half of one)
     // The time on its bubble's side.
     QVERIFY(h.part(0, ChatTranscriptView::Part::Time).right() > mine.left());
 }
@@ -669,8 +691,8 @@ void TestAtramentChatTranscript::bubblePaddingAndSpacing()
     const at::AccessibilityNode *second = h.node(at::Role::Text, u"drugi");
     const at::AccessibilityNode *para = h.node(at::Role::Text, u"Akapit po przerwie");
     QVERIFY(first && second && para);
-    QCOMPARE(first->bounds.top() - bubble.top(), 1 + look.space2 + 1);        // the frame, the padding
-    QCOMPARE(first->bounds.left() - bubble.left(), 1 + look.space3 + 14 + 6); // the marker's column, the gap
+    QCOMPARE(first->bounds.top() - bubble.top(), look.space2 + 1);        // the padding (the frame over it)
+    QCOMPARE(first->bounds.left() - bubble.left(), look.space3 + 14 + 6); // the marker's column, the gap
     QCOMPARE(second->bounds.top() - first->bounds.bottom(), 2.0f);
     QCOMPARE(para->bounds.top() - second->bounds.bottom(), look.space2);
 }
@@ -731,6 +753,86 @@ void TestAtramentChatTranscript::footerReserved()
     const at::Rect before = h.part(shown, ChatTranscriptView::Part::Row);
     setFooter(300);
     QCOMPARE(h.part(shown, ChatTranscriptView::Part::Row).top(), before.top());
+}
+
+// A message's pictures above its text: one as wide as the bubble allows (280 px at most), two side by
+// side; each an image for screen readers, a click asking to open it; the bubble as wide as they are.
+void TestAtramentChatTranscript::picturesAboveTheText()
+{
+    QTemporaryDir dir;
+    QImage wide(400, 200, QImage::Format_RGB32);
+    wide.fill(Qt::red);
+    const QString a = dir.filePath(u"kot.png"_s), b = dir.filePath(u"pies.png"_s);
+    QVERIFY(wide.save(a) && wide.save(b));
+    Harness h(700, 900, false);
+    auto *one = message(u"user"_s, u"Zobacz"_s, 1);
+    one->setData(QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(a)}), ChatMessageModel::PicturesRole);
+    one->setData(QStringList{u"attachments/kot.png"_s}, ChatMessageModel::PicturePathsRole);
+    auto *two = message(u"user"_s, QString(), 2);
+    two->setData(QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(a), QUrl::fromLocalFile(b)}),
+                 ChatMessageModel::PicturesRole);
+    two->setData(QStringList{u"attachments/mysz.png"_s, u"attachments/pies.png"_s}, ChatMessageModel::PicturePathsRole);
+    h.model.appendRow(one);
+    h.model.appendRow(two);
+    h.tw.settle();
+    const float pad = h.chat().look().space3;
+    // (Decoded on the cache's threads: as tall as ¾ of its width until its shape is read.)
+    const auto kotHeight = [&h] {
+        h.tw.settle();
+        const at::AccessibilityNode *n = h.node(at::Role::Image, u"attachments/kot.png");
+        return n ? n->bounds.height() : -1.0f;
+    };
+    QTRY_COMPARE(kotHeight(), 140.0f); // (its shape: 2 : 1, under ¾ of its width)
+    const at::AccessibilityNode *kot = h.node(at::Role::Image, u"attachments/kot.png");
+    QVERIFY2(kot, qPrintable(h.dump()));
+    QCOMPARE(kot->bounds.width(), 280.0f);
+    // Painted once decoded (red), not the placeholder.
+    QTRY_VERIFY((h.tw.settle(),
+                 near(h.tw.pixel(int(kot->bounds.center().x), int(kot->bounds.center().y)), at::rgb(0xff0000))));
+    QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(), 280 + 2 * pad);
+    const at::AccessibilityNode *text = h.node(at::Role::Text, u"Zobacz");
+    QVERIFY(text && text->bounds.top() >= kot->bounds.bottom());
+    // Two: side by side, each half the width.
+    int images = 0;
+    for (const at::AccessibilityNode *n : h.window().accessibilityTree().nodes())
+        images += n->role == at::Role::Image && n->bounds.top() > h.part(1, ChatTranscriptView::Part::Bubble).top() ? 1
+                                                                                                                    : 0;
+    QCOMPARE(images, 2);
+    const at::AccessibilityNode *pies = h.node(at::Role::Image, u"attachments/pies.png");
+    QVERIFY(pies);
+    QCOMPARE(pies->bounds.width(), (280 - h.chat().look().space1) / 2);
+    // A click opens it.
+    h.tw.simulateClick(pies->bounds.center());
+    QCOMPARE(h.actions.last(), u"picture path=attachments/pies.png"_s);
+}
+
+// A tall picture cropped to its box (¾ of its width): nothing of it below; in a narrow window the
+// pictures as wide as the bubble allows inside its padding.
+void TestAtramentChatTranscript::picturesCroppedAndNarrow()
+{
+    QTemporaryDir dir;
+    QImage tall(200, 400, QImage::Format_RGB32);
+    tall.fill(Qt::red);
+    const QString path = dir.filePath(u"wieża.png"_s);
+    QVERIFY(tall.save(path));
+    Harness h(320, 700, false);
+    auto *one = message(u"user"_s, u"Wieża"_s, 1);
+    one->setData(QVariant::fromValue(QList<QUrl>{QUrl::fromLocalFile(path)}), ChatMessageModel::PicturesRole);
+    one->setData(QStringList{u"attachments/wieża.png"_s}, ChatMessageModel::PicturePathsRole);
+    h.model.appendRow(one);
+    h.tw.settle();
+    const ChatLook &look = h.chat().look();
+    const float width = (320 - 2 * look.sideMargin) * 0.82f - 2 * look.space3;
+    const auto box = [&h] {
+        h.tw.settle();
+        const at::AccessibilityNode *n = h.node(at::Role::Image, u"attachments/wieża.png");
+        return n ? n->bounds : at::Rect{};
+    };
+    QTRY_VERIFY(near(h.tw.pixel(int(box().center().x), int(box().center().y)), at::rgb(0xff0000)));
+    const at::Rect b = box();
+    QCOMPARE(b.width(), width);
+    QCOMPARE(b.height(), width * 0.75f);
+    QVERIFY(!near(h.tw.pixel(int(b.center().x), int(b.bottom() + 2)), at::rgb(0xff0000)));
 }
 
 void TestAtramentChatTranscript::lookFromItsMap()
