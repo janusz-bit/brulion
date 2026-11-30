@@ -271,6 +271,9 @@ private:
     static constexpr std::array<int, 3> kPagerSteps{-1, 1, 0};
     // BButton's look: framed on the card, on the accent (a run's), or bare (a timer's Skip).
     enum class ButtonStyle { Secondary, Primary, Ghost };
+    std::pair<atrament::Color, atrament::Color> buttonColors(ButtonStyle style) const;
+    std::vector<atrament::AnyElement> buttonFace(const QString &label, const QString &icon, bool normal,
+                                                 atrament::Color ink) const;
     // BButton (small, or as tall as `height`: normal) with its icon and words.
     atrament::AnyElement smallButton(int row, int control, const QString &label, const QString &icon,
                                      SmallAction action = SmallAction::Tap, const QString &name = {},

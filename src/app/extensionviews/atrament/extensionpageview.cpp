@@ -394,31 +394,48 @@ bool ExtensionPageView::partReachable(int row, const vt::LineContent &content) c
     return false;
 }
 
+namespace {
+
+using Stops = std::vector<std::pair<int, int>>;
+
+// A pager's ways Tab reaches, by their control: the previous 0, the next 1, the present 2.
+void pagerStops(int row, const vt::Pager &pager, Stops &out)
+{
+    const std::array ways{&pager.previous, &pager.next, &pager.reset};
+    for (std::size_t control = 0; control < ways.size(); ++control)
+        if (ways[control]->has_value())
+            out.emplace_back(row, int(control));
+}
+
+// A row's tappable controls (a select with nothing to choose is none), a text field's button after
+// its field.
+void rowStops(int row, const vt::Row &r, Stops &out)
+{
+    for (qsizetype i = 0; i < r.controls.size(); ++i) {
+        const auto *select = std::get_if<vt::Select>(&r.controls[i]);
+        if (reachable(r.controls[i]) && !(select && select->options.isEmpty()))
+            out.emplace_back(row, int(i));
+        if (std::holds_alternative<vt::Input>(r.controls[i]))
+            out.emplace_back(row, int(i) + ExtensionPageView::kSubmit);
+    }
+}
+
+} // namespace
+
 // What Tab goes through, in the order of the lines: a line's own link or button (its control 0),
 // each tappable control of a row, a page's part.
 std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
 {
-    std::vector<std::pair<int, int>> out;
+    Stops out;
     const int count = m_model ? m_model->rowCount() : 0;
     for (int row = 0; row < count; ++row) {
-        const vt::Line *line = m_model->typedLine(row);
-        if (const auto *pager = std::get_if<vt::Pager>(&line->content)) {
-            // (Its ways by their control: the previous 0, the next 1, the present 2.)
-            const std::array ways{&pager->previous, &pager->next, &pager->reset};
-            for (std::size_t control = 0; control < ways.size(); ++control)
-                if (ways[control]->has_value())
-                    out.emplace_back(row, int(control));
-        } else if (const auto *r = std::get_if<vt::Row>(&line->content)) {
-            for (qsizetype i = 0; i < r->controls.size(); ++i) {
-                const auto *select = std::get_if<vt::Select>(&r->controls[i]);
-                if (reachable(r->controls[i]) && !(select && select->options.isEmpty()))
-                    out.emplace_back(row, int(i));
-                if (std::holds_alternative<vt::Input>(r->controls[i]))
-                    out.emplace_back(row, int(i) + kSubmit); // (its button)
-            }
-        } else if (reachable(line->content) || partReachable(row, line->content)) {
+        const vt::LineContent &content = m_model->typedLine(row)->content;
+        if (const auto *pager = std::get_if<vt::Pager>(&content))
+            pagerStops(row, *pager, out);
+        else if (const auto *r = std::get_if<vt::Row>(&content))
+            rowStops(row, *r, out);
+        else if (reachable(content) || partReachable(row, content))
             out.emplace_back(row, 0);
-        }
     }
     return out;
 }
@@ -922,10 +939,7 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
 {
     const ExtensionPageView *self = this;
     const bool enabled = action != SmallAction::None;
-    const bool primary = style == ButtonStyle::Primary;
-    const auto [surface, ink] = primary                       ? std::pair{m_look.accentSolid, m_look.onAccent}
-                                : style == ButtonStyle::Ghost ? std::pair{at::transparent(), m_look.fg}
-                                                              : std::pair{m_look.card, m_look.fg};
+    const auto [surface, ink] = buttonColors(style);
     const bool framed = style == ButtonStyle::Secondary;
     const bool normal = height > m_look.smallButtonHeight;
     const float h = height > 0 ? height : m_look.smallButtonHeight;
@@ -951,16 +965,31 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
                 self->smallTap(row, control, action, click);
                 w.stopPropagation();
             })
-            .when(!icon.isEmpty(),
-                  [&](at::Div &&d) {
-                      return std::move(d).child(
-                              editor::atr::iconElement(icon, normal ? m_look.menuIconSize : m_look.iconSize, ink));
-                  })
-            .when(!label.isEmpty(),
-                  [&](at::Div &&d) {
-                      return std::move(d).child(at::div().minW0().lineClamp(1).child(at::text(u16View(label))));
-                  })
+            .children(buttonFace(label, icon, normal, ink))
             .child(tracker(row, std::max(control, 0)));
+}
+
+// A button's surface and ink by its style: the accent's (a run's), none (a timer's Skip), the card's.
+std::pair<at::Color, at::Color> ExtensionPageView::buttonColors(ButtonStyle style) const
+{
+    switch (style) {
+    case ButtonStyle::Primary: return {m_look.accentSolid, m_look.onAccent};
+    case ButtonStyle::Ghost: return {at::transparent(), m_look.fg};
+    case ButtonStyle::Secondary: break;
+    }
+    return {m_look.card, m_look.fg};
+}
+
+// A button's icon (BButton's size: larger on a normal one) and its words, either may be none.
+std::vector<at::AnyElement> ExtensionPageView::buttonFace(const QString &label, const QString &icon, bool normal,
+                                                          at::Color ink) const
+{
+    std::vector<at::AnyElement> face;
+    if (!icon.isEmpty())
+        face.emplace_back(editor::atr::iconElement(icon, normal ? m_look.menuIconSize : m_look.iconSize, ink));
+    if (!label.isEmpty())
+        face.emplace_back(at::div().minW0().lineClamp(1).child(at::text(u16View(label))));
+    return face;
 }
 
 // On touch screens a small button stands in a finger's target, as tall as a control (BButton's hit

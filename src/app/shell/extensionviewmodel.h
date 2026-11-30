@@ -397,6 +397,7 @@ private:
     /// A control's tap with `value` (a stepper's number, a slider's, a toggle's 0 / 1); false when
     /// it has nothing to do.
     bool runControl(const extensions::ui::Control &control, double value);
+    std::optional<bool> keyOn(const Line &l, const QString &wanted, int turn);
     /// What a tap asks for: the view's action, another view, a command, a page, a day's journal.
     bool go(const extensions::ui::Target &target);
     void timerTicked();

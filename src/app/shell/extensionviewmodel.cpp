@@ -1243,22 +1243,32 @@ bool ExtensionViewModel::activateKey(const QString &key)
     if (m_updating || wanted.isEmpty())
         return false;
     const int turn = pagerTurnOf(wanted);
-    for (int row = 0; row < m_lines.size(); ++row) {
-        const Line &l = m_lines[row];
-        if (const auto *pager = std::get_if<vt::Pager>(&l.view.content); pager && turn != 0) {
-            if (const vt::PagerStep *s = pagerStep(*pager, turn))
-                return go(s->target);
-        } else if (l.controls) {
-            for (int c = 0; c < l.controls->rowCount(); ++c) {
-                if (vt::keyOf(l.controls->control(c)) == wanted)
-                    return runControl(l.controls->control(c), 0);
-            }
-        } else if (vt::keyOf(l.view.content) == wanted) {
-            const std::optional<vt::Target> target = vt::targetOf(l.view.content);
-            return target && go(*target);
-        }
+    for (const Line &l : std::as_const(m_lines)) {
+        if (const std::optional<bool> done = keyOn(l, wanted, turn))
+            return *done;
     }
     return false;
+}
+
+// What the key `wanted` does on the line `l` (none: it is not the line's): a pager's way (`turn`,
+// ← → Page Up Page Down), a control's or the line's own button.
+std::optional<bool> ExtensionViewModel::keyOn(const Line &l, const QString &wanted, int turn)
+{
+    if (const auto *pager = std::get_if<vt::Pager>(&l.view.content); pager && turn != 0) {
+        const vt::PagerStep *s = pagerStep(*pager, turn);
+        return s ? std::optional(go(s->target)) : std::nullopt;
+    }
+    if (l.controls) {
+        for (int c = 0; c < l.controls->rowCount(); ++c) {
+            if (vt::keyOf(l.controls->control(c)) == wanted)
+                return runControl(l.controls->control(c), 0);
+        }
+        return std::nullopt;
+    }
+    if (vt::keyOf(l.view.content) != wanted)
+        return std::nullopt;
+    const std::optional<vt::Target> target = vt::targetOf(l.view.content);
+    return target && go(*target);
 }
 
 void ExtensionViewModel::activate(int row)
