@@ -30,6 +30,7 @@
 #pragma once
 
 #include "chatblocks.h"
+#include "lookmap.h"
 #include "modelrows.h"
 #include "partrecorder.h"
 #include "renderedspans.h"
@@ -43,6 +44,7 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -84,9 +86,13 @@ struct ChatSelection {
 // spaces, blocks joined by new lines. Pure (the view's copy, the tests').
 QString chatSelectedText(const std::vector<ChatBlock> &blocks, ChatTextPlace a, ChatTextPlace b);
 
-// ChatView.qml's look (Theme).
+// ChatView.qml's look: the theme's tokens (its `theme` map: lookmap.h ThemeTokens), the chat's
+// colour roles (Theme's), and its own sizes by name with today's values — the design names them by
+// these keys; no size is a number in the view's code (docs/ATRAMENT.md "Looks from the theme's
+// tokens").
 struct ChatLook {
-    editor::atr::PagePalette page;                          // the messages' text (Theme.fontEditor, fontMono)
+    ThemeTokens tokens;
+    editor::atr::PagePalette page;                          // the messages' text (its families the tokens')
     atrament::Color background = atrament::rgb(0xffffff);   // Theme.bg
     atrament::Color muted = atrament::rgb(0x6e7781);        // Theme.fgMuted: a flagged line, list markers
     atrament::Color faint = atrament::rgb(0x8c959f);        // Theme.fgFaint: the day, the time
@@ -98,25 +104,33 @@ struct ChatLook {
     atrament::Color sunken = atrament::rgb(0xf0f2f4);       // Theme.bgSunken: code, a table's header
     atrament::Color hover = atrament::rgba(0x8c959f1f);     // Theme.bgHover: Show / Fold under the pointer
     atrament::Color selection = atrament::rgba(0x3b5bdb59); // Theme.selection: selected text's ground
-    float textSize = 15;                                    // Theme.textBase
-    float lineHeight = 22;
-    float smallSize = 12; // captions: the day, the time, a flagged line
-    float codeSize = 13;  // Theme.textSm: code, a table's cells
-    float radius = 16;    // Theme.radiusXl: a bubble's corners
-    float smallRadius = 6;
-    float space1 = 4, space2 = 8, space3 = 12;
-    float sideMargin = 20; // Theme.space5 (narrow: space3)
-    float iconSize = 14;   // Theme.iconSizeSm
-    float workLogMaxWidth = 640; // ChatView's: an answer's work log at most this wide
-    bool touch = false;    // Theme.touchUi: a long press opens the menu
-    std::u16string uiFamily;
+    // The chat's own sizes (ChatView's today).
+    float lineHeightFactor = 1.45f;               // a message's lines: textBase × this
+    float mineShare = 0.82f, theirsShare = 0.92f; // of the row a bubble takes at most
+    float bubbleMaxWidth = 720;
+    float minTextWidth = 24;                              // a bubble's text at least (an empty message's)
+    float picturesMaxWidth = 280;                         // a message's pictures together
+    float pictureMaxShape = 0.75f;                        // a picture's height at most this of its width
+    float workLogMaxWidth = 640;                          // an answer's work log at most
+    float notSentMaxWidth = 560;                          // the "not sent" rule's words
+    float blockGap = 2;                                   // between blocks no blank line parts
+    float listGap = 6, listIndent = 18, markerWidth = 14; // a list item's marker column, a level's indent
+    float quoteBar = 3, quoteIndent = 10;
+    float codePaddingY = 6, codeLineFactor = 1.45f, cellPaddingY = 4;
+    float hairline = 1;                                              // rules, a table's lines, a bubble's frame
+    float foundFrame = 2;                                            // a search's match's frame
+    float smallButtonPaddingY = 2;                                   // Show / Fold
+    float notSentOpacity = 0.6f;                                     // a message not sent
+    std::array<float, 6> headingScales{1.4f, 1.25f, 1.12f, 1, 1, 1}; // a heading's size by its level
     QString notSent;      // the words between the "not sent" rule's lines (the QML's: a plural, who answers)
     int foundLine = -1;   // a search's match: the message at this line of the page framed (−1: none)
     QString conversation; // its page: another one is shown from its end
 
-    // From AtramentView.viewLook: its fields by name (colours, sizes, uiFamily, editorFamily and
-    // monoFamily for the text, text / muted / link / codeBackground the text's palette, notSent,
-    // foundLine, conversation, touch).
+    float lineHeight() const { return ThemeTokens::lineHeightPx(tokens.textBase, lineHeightFactor); }
+    float sideMargin() const { return tokens.narrow ? tokens.space3 : tokens.space5; } // ChatView's list margins
+    // From AtramentView.viewLook: `theme` (the tokens), the colours by name, the chat's sizes by
+    // their names, text / muted / link / codeBackground the text's palette, notSent, foundLine,
+    // conversation.
     static ChatLook fromMap(const QVariantMap &look);
 };
 
@@ -204,6 +218,8 @@ private:
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement footer(float lastGap);
     atrament::AnyElement hostedBox(int row, int number, const QString &part, float width);
+    float bubbleMax(bool mine) const;
+    float headingScale(int level) const;
     atrament::Size partSize(int number, const QString &part) const;
     atrament::AnyElement dayHeader(int row, const Message &m);
     atrament::AnyElement notSentRule() const;

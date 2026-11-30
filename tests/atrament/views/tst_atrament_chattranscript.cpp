@@ -273,8 +273,8 @@ void TestAtramentChatTranscript::bubblesOnTheirSides()
     const at::Rect mine = h.part(0, ChatTranscriptView::Part::Bubble);
     const at::Rect theirs = h.part(1, ChatTranscriptView::Part::Bubble);
     const ChatLook &look = h.chat().look();
-    QCOMPARE(mine.right(), 700 - look.sideMargin);
-    QCOMPARE(theirs.left(), look.sideMargin);
+    QCOMPARE(mine.right(), 700 - look.sideMargin());
+    QCOMPARE(theirs.left(), look.sideMargin());
     QVERIFY(h.hasQuad(look.mine));
     QVERIFY(h.hasQuad(look.theirs));
     QVERIFY(h.hasBorder(look.borderSubtle));
@@ -302,7 +302,7 @@ void TestAtramentChatTranscript::bubbleAsWideAsItsText()
         h.model.appendRow(message(u"user"_s, longText, 2));
         h.model.appendRow(message(u"assistant"_s, longText, 3));
         h.tw.settle();
-        const float row = width - 2 * h.chat().look().sideMargin;
+        const float row = width - 2 * h.chat().look().sideMargin();
         QVERIFY2(h.part(0, ChatTranscriptView::Part::Bubble).width() < 80,
                  qPrintable(QString::number(h.part(0, ChatTranscriptView::Part::Bubble).width())));
         QCOMPARE(h.part(1, ChatTranscriptView::Part::Bubble).width(), std::min(row * 0.82f, 720.0f));
@@ -471,7 +471,7 @@ void TestAtramentChatTranscript::menuAtThePointer()
 void TestAtramentChatTranscript::menuOnALongPress()
 {
     Harness h;
-    h.setLook({{u"touch"_s, true}});
+    h.setLook({{u"theme"_s, QVariantMap{{u"touch"_s, true}}}});
     const at::Point at = h.part(0, ChatTranscriptView::Part::Bubble).center();
     h.tw.simulateTap(at);
     QVERIFY(h.actions.isEmpty());
@@ -632,7 +632,7 @@ void TestAtramentChatTranscript::foundMessageFramed()
 void TestAtramentChatTranscript::timeOnItsSide()
 {
     Harness h;
-    const float in = h.chat().look().space3;
+    const float in = h.chat().look().tokens.space3;
     const at::AccessibilityNode *mine = h.node(at::Role::Text, u"10:01");
     const at::AccessibilityNode *theirs = h.node(at::Role::Text, u"10:02");
     QVERIFY(mine && theirs);
@@ -652,7 +652,7 @@ void TestAtramentChatTranscript::dayAboveALaterMessage()
     h.tw.settle();
     const float first = h.part(0, ChatTranscriptView::Part::Day).height();
     const float later = h.part(1, ChatTranscriptView::Part::Day).height();
-    QCOMPARE(later - first, h.chat().look().space2);
+    QCOMPARE(later - first, h.chat().look().tokens.space2);
 }
 
 // One message taller than the view opens at its end.
@@ -717,12 +717,12 @@ void TestAtramentChatTranscript::bubblePaddingAndSpacing()
     const at::AccessibilityNode *second = h.node(at::Role::Text, u"drugi");
     const at::AccessibilityNode *para = h.node(at::Role::Text, u"Akapit po przerwie");
     QVERIFY(first && second && para);
-    QCOMPARE(first->bounds.top() - bubble.top(), look.space2 + 1);        // the padding (the frame over it)
-    QCOMPARE(first->bounds.left() - bubble.left(), look.space3 + 14 + 6); // the marker's column, the gap
+    QCOMPARE(first->bounds.top() - bubble.top(), look.tokens.space2 + 1);        // the padding (the frame over it)
+    QCOMPARE(first->bounds.left() - bubble.left(), look.tokens.space3 + 14 + 6); // the marker's column, the gap
     QCOMPARE(second->bounds.top() - first->bounds.bottom(), 2.0f);
-    QCOMPARE(para->bounds.top() - second->bounds.bottom(), look.space2);
+    QCOMPARE(para->bounds.top() - second->bounds.bottom(), look.tokens.space2);
     // Under the last block only the padding.
-    QCOMPARE(bubble.bottom() - para->bounds.bottom(), look.space2 + 1);
+    QCOMPARE(bubble.bottom() - para->bounds.bottom(), look.tokens.space2 + 1);
 }
 
 // A table in a narrow bubble (its width the text's): the text after it on one line, under it only
@@ -738,7 +738,7 @@ void TestAtramentChatTranscript::tableInANarrowBubble()
     const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
     const at::Rect last = h.bounds(at::Role::Text, u"Szczegóły");
     QVERIFY(last.width() > 0);
-    QVERIFY2(bubble.bottom() - last.bottom() < h.chat().look().space2 + 2,
+    QVERIFY2(bubble.bottom() - last.bottom() < h.chat().look().tokens.space2 + 2,
              qPrintable(u"bubble %1..%2, its last text %3..%4"_s.arg(bubble.top())
                                 .arg(bubble.bottom())
                                 .arg(last.top())
@@ -751,7 +751,7 @@ void TestAtramentChatTranscript::emptyMessageBubble()
     Harness h(700, 700, false);
     h.model.appendRow(message(u"user"_s, QString(), 1));
     h.tw.settle();
-    QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(), 24 + 2 * h.chat().look().space3);
+    QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(), 24 + 2 * h.chat().look().tokens.space3);
 }
 
 // A message with links: its first is the row's link part (a self-test clicks there).
@@ -784,8 +784,8 @@ void TestAtramentChatTranscript::footerReserved()
     const at::Rect last = h.part(19, ChatTranscriptView::Part::Row);
     QCOMPARE(footer.height(), 120.0f);
     QVERIFY(footer.top() >= last.bottom() - 0.5f);
-    QCOMPARE(footer.left(), h.chat().look().sideMargin);
-    QCOMPARE(footer.width(), 700 - 2 * h.chat().look().sideMargin);
+    QCOMPARE(footer.left(), h.chat().look().sideMargin());
+    QCOMPARE(footer.width(), 700 - 2 * h.chat().look().sideMargin());
     QVERIFY2(footer.bottom() <= 500.5f && footer.bottom() > 480, qPrintable(QString::number(footer.bottom())));
     // Growing at the end (the answer being written): its bottom stays at the view's.
     setFooter(260);
@@ -823,7 +823,7 @@ void TestAtramentChatTranscript::picturesAboveTheText()
     h.model.appendRow(one);
     h.model.appendRow(two);
     h.tw.settle();
-    const float pad = h.chat().look().space3;
+    const float pad = h.chat().look().tokens.space3;
     // (Decoded on the cache's threads: as tall as ¾ of its width until its shape is read.)
     const auto kotHeight = [&h] {
         h.tw.settle();
@@ -848,7 +848,7 @@ void TestAtramentChatTranscript::picturesAboveTheText()
     QCOMPARE(images, 2);
     const at::AccessibilityNode *pies = h.node(at::Role::Image, u"attachments/pies.png");
     QVERIFY(pies);
-    QCOMPARE(pies->bounds.width(), (280 - h.chat().look().space1) / 2);
+    QCOMPARE(pies->bounds.width(), (280 - h.chat().look().tokens.space1) / 2);
     // A click opens it.
     h.tw.simulateClick(pies->bounds.center());
     QCOMPARE(h.actions.last(), u"picture path=attachments/pies.png"_s);
@@ -870,7 +870,7 @@ void TestAtramentChatTranscript::picturesCroppedAndNarrow()
     h.model.appendRow(one);
     h.tw.settle();
     const ChatLook &look = h.chat().look();
-    const float width = (320 - 2 * look.sideMargin) * 0.82f - 2 * look.space3;
+    const float width = (320 - 2 * look.sideMargin()) * 0.82f - 2 * look.tokens.space3;
     const auto box = [&h] {
         h.tw.settle();
         const at::AccessibilityNode *n = h.node(at::Role::Image, u"attachments/wieża.png");
@@ -1181,8 +1181,8 @@ void TestAtramentChatTranscript::workLogHostedAboveTheBubble()
     h.tw.settle();
     const at::Rect log = *partOf(2, u"worklog"_s);
     QCOMPARE(log.height(), 50.0f);
-    QCOMPARE(log.left(), h.chat().look().sideMargin);
-    QCOMPARE(log.width(), std::min(700 - 2 * h.chat().look().sideMargin, 640.0f));
+    QCOMPARE(log.left(), h.chat().look().sideMargin());
+    QCOMPARE(log.width(), std::min(700 - 2 * h.chat().look().sideMargin(), 640.0f));
     QVERIFY(log.bottom() <= h.part(1, ChatTranscriptView::Part::Bubble).top());
     QVERIFY(h.part(1, ChatTranscriptView::Part::Bubble).top() >= bubbleTop + 50);
     // The user's message above it gone: the answer keeps its work log's size.
@@ -1219,19 +1219,19 @@ void TestAtramentChatTranscript::drawingsHostedInTheBubble()
     QCOMPARE(drawings->width(), 320.0f);
     QCOMPARE(drawings->height(), 180.0f);
     const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
-    QCOMPARE(bubble.width(), 320 + 2 * h.chat().look().space3);
-    QCOMPARE(drawings->left(), bubble.left() + h.chat().look().space3);
+    QCOMPARE(bubble.width(), 320 + 2 * h.chat().look().tokens.space3);
+    QCOMPARE(drawings->left(), bubble.left() + h.chat().look().tokens.space3);
     // Wider than the bubble may be: the bubble's maximum.
     h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
         v.setPartSize(1, u"drawings"_s, {2000, 180}, cx);
     });
     h.tw.settle();
     QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(),
-             std::min((700 - 2 * h.chat().look().sideMargin) * 0.92f, 720.0f));
+             std::min((700 - 2 * h.chat().look().sideMargin()) * 0.92f, 720.0f));
     for (const ChatTranscriptView::HostedPart &p : h.chat().hostedParts())
         if (p.part == u"drawings")
             QCOMPARE(p.bounds.width(),
-                     h.part(0, ChatTranscriptView::Part::Bubble).width() - 2 * h.chat().look().space3);
+                     h.part(0, ChatTranscriptView::Part::Bubble).width() - 2 * h.chat().look().tokens.space3);
 }
 
 // Only the parts of rows the frame drew are recorded (the host makes items for them alone).
@@ -1252,26 +1252,36 @@ void TestAtramentChatTranscript::hostedPartsOfRowsShownOnly()
 void TestAtramentChatTranscript::lookFromItsMap()
 {
     const ChatLook defaults;
+    const QVariantMap theme{{u"textBase"_s, 17},
+                            {u"space3"_s, 14},
+                            {u"fontEditor"_s, u"Brulion Literata"_s},
+                            {u"fontMono"_s, u"Brulion Mono"_s},
+                            {u"fontUi"_s, u"X"_s},
+                            {u"touch"_s, true},
+                            {u"narrow"_s, true}};
     const ChatLook look = ChatLook::fromMap({{u"mine"_s, QColor(u"#aa0000"_s)},
                                              {u"text"_s, QColor(u"#00aa00"_s)},
-                                             {u"textSize"_s, 17},
-                                             {u"editorFamily"_s, u"Brulion Literata"_s},
-                                             {u"monoFamily"_s, u"Brulion Mono"_s},
-                                             {u"uiFamily"_s, u"X"_s},
+                                             {u"theme"_s, theme},
+                                             {u"listIndent"_s, 20},
                                              {u"notSent"_s, u"nie dostaje"_s},
-                                             {u"foundLine"_s, 7},
-                                             {u"touch"_s, true}});
+                                             {u"foundLine"_s, 7}});
     QCOMPARE(look.mine, at::rgb(0xaa0000));
     QCOMPARE(look.page.text, at::rgb(0x00aa00));
     QCOMPARE(look.theirs, defaults.theirs);
-    QCOMPARE(look.textSize, 17.0f);
-    QCOMPARE(look.lineHeight, defaults.lineHeight);
+    // The theme's tokens: the text's size and line, the fonts, touch; a narrow window's margin.
+    QCOMPARE(look.tokens.textBase, 17.0f);
+    QCOMPARE(look.lineHeight(), ThemeTokens::lineHeightPx(17, defaults.lineHeightFactor));
     QVERIFY(look.page.bodyFamily == u"Brulion Literata");
     QVERIFY(look.page.codeFamily == u"Brulion Mono");
-    QVERIFY(look.uiFamily == u"X");
+    QVERIFY(look.tokens.fontUi == u"X");
+    QVERIFY(look.tokens.touch);
+    QCOMPARE(look.sideMargin(), 14.0f); // (narrow: space3)
+    QCOMPARE(defaults.sideMargin(), defaults.tokens.space5);
+    // The chat's own sizes by their names, today's values for the rest.
+    QCOMPARE(look.listIndent, 20.0f);
+    QCOMPARE(look.picturesMaxWidth, defaults.picturesMaxWidth);
     QCOMPARE(look.notSent, u"nie dostaje"_s);
     QCOMPARE(look.foundLine, 7);
-    QVERIFY(look.touch);
     QCOMPARE(ChatLook::fromMap({}).foundLine, -1);
     QVERIFY(ChatLook::fromMap({}).page.bodyFamily == defaults.page.bodyFamily);
 }

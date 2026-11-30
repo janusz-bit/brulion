@@ -33,20 +33,6 @@ QString chatWords(const char *text)
     return QCoreApplication::translate("ChatView", text);
 }
 
-// How much of the row a bubble takes at most (ChatView's maxWidth): the user's 82 %, the AI's 92 %,
-// never more than 720 px.
-float bubbleMaxWidth(float rowWidth, bool mine)
-{
-    return std::min(rowWidth * (mine ? 0.82f : 0.92f), 720.0f);
-}
-
-// A heading's size and line height by its level, over the text's.
-float headingScale(int level)
-{
-    static constexpr std::array<float, 6> kScales{1.4f, 1.25f, 1.12f, 1.0f, 1.0f, 1.0f};
-    return kScales[std::size_t(std::clamp(level, 1, 6) - 1)];
-}
-
 at::Div aligned(at::Div &&cell, calc::TableAlign align)
 {
     if (align == calc::TableAlign::Center)
@@ -67,12 +53,28 @@ constexpr ColorField<ChatLook> kColors[] = {{"background", &ChatLook::background
                                             {"sunken", &ChatLook::sunken},
                                             {"hover", &ChatLook::hover},
                                             {"selection", &ChatLook::selection}};
-constexpr SizeField<ChatLook> kSizes[] = {{"textSize", &ChatLook::textSize},   {"lineHeight", &ChatLook::lineHeight},
-                                          {"smallSize", &ChatLook::smallSize}, {"codeSize", &ChatLook::codeSize},
-                                          {"radius", &ChatLook::radius},       {"smallRadius", &ChatLook::smallRadius},
-                                          {"space1", &ChatLook::space1},       {"space2", &ChatLook::space2},
-                                          {"space3", &ChatLook::space3},       {"sideMargin", &ChatLook::sideMargin},
-                                          {"iconSize", &ChatLook::iconSize}};
+constexpr SizeField<ChatLook> kSizes[] = {{"lineHeightFactor", &ChatLook::lineHeightFactor},
+                                          {"mineShare", &ChatLook::mineShare},
+                                          {"theirsShare", &ChatLook::theirsShare},
+                                          {"bubbleMaxWidth", &ChatLook::bubbleMaxWidth},
+                                          {"minTextWidth", &ChatLook::minTextWidth},
+                                          {"picturesMaxWidth", &ChatLook::picturesMaxWidth},
+                                          {"pictureMaxShape", &ChatLook::pictureMaxShape},
+                                          {"workLogMaxWidth", &ChatLook::workLogMaxWidth},
+                                          {"notSentMaxWidth", &ChatLook::notSentMaxWidth},
+                                          {"blockGap", &ChatLook::blockGap},
+                                          {"listGap", &ChatLook::listGap},
+                                          {"listIndent", &ChatLook::listIndent},
+                                          {"markerWidth", &ChatLook::markerWidth},
+                                          {"quoteBar", &ChatLook::quoteBar},
+                                          {"quoteIndent", &ChatLook::quoteIndent},
+                                          {"codePaddingY", &ChatLook::codePaddingY},
+                                          {"codeLineFactor", &ChatLook::codeLineFactor},
+                                          {"cellPaddingY", &ChatLook::cellPaddingY},
+                                          {"hairline", &ChatLook::hairline},
+                                          {"foundFrame", &ChatLook::foundFrame},
+                                          {"smallButtonPaddingY", &ChatLook::smallButtonPaddingY},
+                                          {"notSentOpacity", &ChatLook::notSentOpacity}};
 
 // The look's inputs beyond its colours and sizes: the text's palette and fonts, the words, the state.
 ChatLook withState(ChatLook look, const QVariantMap &map)
@@ -81,14 +83,14 @@ ChatLook withState(ChatLook look, const QVariantMap &map)
     look.page.muted = colorAt(map, u"muted"_s, look.page.muted);
     look.page.link = colorAt(map, u"link"_s, look.page.link);
     look.page.codeBackground = colorAt(map, u"codeBackground"_s, look.page.codeBackground);
-    for (const auto &[key, family] : {std::pair{u"editorFamily"_s, &editor::atr::PagePalette::bodyFamily},
-                                      std::pair{u"monoFamily"_s, &editor::atr::PagePalette::codeFamily}})
-        if (const QString f = map.value(key).toString(); !f.isEmpty())
-            look.page.*family = f.toStdU16String();
+    look.tokens = ThemeTokens::fromMap(map.value(u"theme"_s).toMap());
+    if (!look.tokens.fontEditor.empty())
+        look.page.bodyFamily = look.tokens.fontEditor;
+    if (!look.tokens.fontMono.empty())
+        look.page.codeFamily = look.tokens.fontMono;
     look.notSent = map.value(u"notSent"_s).toString();
     look.conversation = map.value(u"conversation"_s).toString();
     look.foundLine = map.value(u"foundLine"_s, -1).toInt();
-    look.touch = map.value(u"touch"_s).toBool();
     return look;
 }
 
@@ -136,7 +138,7 @@ QString chatSelectedText(const std::vector<ChatBlock> &blocks, ChatTextPlace a, 
 
 ChatLook ChatLook::fromMap(const QVariantMap &look)
 {
-    return withState(lookFrom(look, kColors, kSizes), look);
+    return withState(lookFields(look, kColors, kSizes), look);
 }
 
 ChatTranscriptView::ChatTranscriptView(at::Context<ChatTranscriptView> &cx, QAbstractItemModel *model)
@@ -273,7 +275,7 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
     m_parts.clear();
     // (The pictures the last two frames drew stay held: the cache evicts none of them.)
     m_heldBefore = std::exchange(m_held, {});
-    m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin);
+    m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin());
     m_links.clear();
     m_texts.clear();
     m_hosted.clear();
@@ -284,8 +286,8 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
     }
     ChatTranscriptView *self = this;
     const at::EntityId id = m_id;
-    const float edge = m_look.space3;
-    const float lastGap = m_look.space3 - m_look.space2;
+    const float edge = m_look.tokens.space3;
+    const float lastGap = m_look.tokens.space3 - m_look.tokens.space2;
     return at::div()
             .id(u"chat")
             .sizeFull()
@@ -293,7 +295,8 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
             .bg(m_look.background)
             // (The day, the time, the captions in the UI's font, as ChatView's BText; the bubbles
             // set the editor's.)
-            .when(!m_look.uiFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.uiFamily); })
+            .when(!m_look.tokens.fontUi.empty(),
+                  [this](at::Div &&d) { return std::move(d).fontFamily(m_look.tokens.fontUi); })
             .trackFocus(m_focus)
             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 a.updateEntity<ChatTranscriptView>(id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) {
@@ -333,7 +336,7 @@ at::AnyElement ChatTranscriptView::footer(float lastGap)
 {
     return at::div()
             .flexCol()
-            .px(m_look.sideMargin)
+            .px(m_look.sideMargin())
             .child(at::div().relative().h(m_footerHeight).child(m_parts.tracker(-1, Part::Footer, false)))
             .child(at::div().h(std::max(0.0f, lastGap)));
 }
@@ -383,7 +386,8 @@ at::AnyElement ChatTranscriptView::renderRow(std::size_t index)
     const Message m = messageAt(row);
     m_linkTracked = false;
     const bool folded = !m.flag.isEmpty() && !m.revealed;
-    at::Div column = at::div().flexCol().gap(m_look.space1).px(m_look.sideMargin).pb(m_look.space2).relative();
+    at::Div column =
+            at::div().flexCol().gap(m_look.tokens.space1).px(m_look.sideMargin()).pb(m_look.tokens.space2).relative();
     if (!m.day.isEmpty())
         std::move(column).child(dayHeader(row, m));
     if (m.firstSent)
@@ -408,10 +412,10 @@ at::AnyElement ChatTranscriptView::dayHeader(int row, const Message &m)
     return at::div()
             .relative()
             .flexCol() // (the text as wide as the row: centred in it)
-            .pt(row > 0 ? m_look.space2 : 0)
-            .pb(m_look.space1)
+            .pt(row > 0 ? m_look.tokens.space2 : 0)
+            .pb(m_look.tokens.space1)
             .textCenter()
-            .textSize(m_look.smallSize)
+            .textSize(m_look.tokens.textXs)
             .fontSemibold()
             .textColor(m_look.faint)
             .role(at::Role::Heading)
@@ -422,15 +426,19 @@ at::AnyElement ChatTranscriptView::dayHeader(int row, const Message &m)
 // The model does not get the messages above: the look's words between two lines.
 at::AnyElement ChatTranscriptView::notSentRule() const
 {
-    const auto line = [this] { return at::div().flex1().h(1).bg(m_look.border); };
+    const auto line = [this] { return at::div().flex1().h(m_look.hairline).bg(m_look.border); };
     return at::div()
             .flexRow()
             .itemsCenter()
-            .gap(m_look.space2)
-            .textSize(m_look.smallSize)
+            .gap(m_look.tokens.space2)
+            .textSize(m_look.tokens.textXs)
             .textColor(m_look.muted)
             .child(line())
-            .child(at::div().flexCol().maxW(560).textCenter().child(at::text(u16View(m_look.notSent))))
+            .child(at::div()
+                           .flexCol()
+                           .maxW(m_look.notSentMaxWidth)
+                           .textCenter()
+                           .child(at::text(u16View(m_look.notSent))))
             .child(line());
 }
 
@@ -440,10 +448,10 @@ at::AnyElement ChatTranscriptView::caption(const QString &icon, const QString &w
     return at::div()
             .flexRow()
             .itemsCenter()
-            .gap(m_look.space1)
-            .textSize(m_look.smallSize)
+            .gap(m_look.tokens.space1)
+            .textSize(m_look.tokens.textXs)
             .textColor(m_look.muted)
-            .child(editor::atr::iconElement(icon, m_look.iconSize, m_look.muted))
+            .child(editor::atr::iconElement(icon, m_look.tokens.iconSizeSm, m_look.muted))
             .child(at::text(u16View(words)));
 }
 
@@ -458,18 +466,18 @@ at::AnyElement ChatTranscriptView::flaggedLine(int row, const Message &m)
     return at::div()
             .flexRow()
             .itemsCenter()
-            .gap(m_look.space2)
-            .pl(m_look.space3)
+            .gap(m_look.tokens.space2)
+            .pl(m_look.tokens.space3)
             .child(caption(reported ? u"flag"_s : u"eye-off"_s,
                            reported ? chatWords("Reported response") : chatWords("Hidden response")))
             .child(at::div()
                            .id(u"reveal")
                            .relative()
                            .role(at::Role::Button)
-                           .px(m_look.space2)
-                           .py(2)
-                           .rounded(m_look.smallRadius)
-                           .textSize(m_look.smallSize)
+                           .px(m_look.tokens.space2)
+                           .py(m_look.smallButtonPaddingY)
+                           .rounded(m_look.tokens.radiusSm)
+                           .textSize(m_look.tokens.textXs)
                            .fontMedium()
                            .textColor(m_look.page.text)
                            .cursorPointer()
@@ -509,15 +517,15 @@ at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
         std::move(body).child(pictures(m));
     // (A message with drawings: its content ChatSegments', hosted, as wide as it is.)
     if (m.drawings) {
-        const float widest = bubbleMaxWidth(m_rowWidth, m.mine) - 2 * m_look.space3;
+        const float widest = bubbleMax(m.mine) - 2 * m_look.tokens.space3;
         std::move(body).child(
                 hostedBox(row, m.number, u"drawings"_s, std::min(partSize(m.number, u"drawings"_s).width, widest)));
     }
     const std::vector<ChatBlock> &blocks = m.drawings ? kNoBlocks : blocksOf(m);
     for (std::size_t i = 0; i < blocks.size(); ++i) {
-        const float above = i == 0                 ? (m.pictures.isEmpty() ? 0 : m_look.space2)
-                            : blocks[i - 1].spaced ? m_look.space2
-                                                   : 2;
+        const float above = i == 0                 ? (m.pictures.isEmpty() ? 0 : m_look.tokens.space2)
+                            : blocks[i - 1].spaced ? m_look.tokens.space2
+                                                   : m_look.blockGap;
         std::move(body).child(at::div().flexCol().mt(above).child(block(row, int(i), blocks[i])));
     }
     return at::div()
@@ -527,7 +535,7 @@ at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
                            .relative()
                            .flexCol()
                            .minW0()
-                           .maxW(bubbleMaxWidth(m_rowWidth, m.mine))
+                           .maxW(bubbleMax(m.mine))
                            .child(std::move(body))
                            .child(m_parts.tracker(row, Part::Bubble, false)));
 }
@@ -542,16 +550,22 @@ at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
     return at::div()
             .relative()
             .flexCol()
-            .minW(24 + 2 * m_look.space3) // (ChatView's: 24 px of text at least, and the padding)
-            .rounded(m_look.radius)
+            .minW(m_look.minTextWidth
+                  + 2 * m_look.tokens.space3) // (ChatView's: 24 px of text at least, and the padding)
+            .rounded(m_look.tokens.radiusXl)
             .bg(m.mine ? m_look.mine : m_look.theirs)
             // (The frame drawn over its edge, as ChatView's Rectangle's border: it takes no room.)
-            .child(at::div().absolute().inset(0).rounded(m_look.radius).border(found ? 2 : 1).borderColor(frame))
-            .px(m_look.space3)
-            .py(m_look.space2 + 1)
-            .opacity(m.sent ? 1 : 0.6f)
-            .textSize(m_look.textSize)
-            .lineHeight(m_look.lineHeight)
+            .child(at::div()
+                           .absolute()
+                           .inset(0)
+                           .rounded(m_look.tokens.radiusXl)
+                           .border(found ? m_look.foundFrame : m_look.hairline)
+                           .borderColor(frame))
+            .px(m_look.tokens.space3)
+            .py(m_look.tokens.space2 + 1)
+            .opacity(m.sent ? 1 : m_look.notSentOpacity)
+            .textSize(m_look.tokens.textBase)
+            .lineHeight(m_look.lineHeight())
             .textColor(m_look.page.text)
             .fontFamily(m_look.page.bodyFamily)
             .cursorText()
@@ -583,7 +597,7 @@ at::Div ChatTranscriptView::withHandlers(at::Div &&bubble, int row, const Messag
                                     self->act(u"menu"_s, withPointer(menu, e.position));
                                     w.stopPropagation();
                                 });
-    if (m_look.touch)
+    if (m_look.tokens.touch)
         std::move(bubble).onLongPress(
                 [self, menu](at::Point p, at::Window &, at::App &) { self->act(u"menu"_s, withPointer(menu, p)); });
     return std::move(bubble);
@@ -593,9 +607,9 @@ at::Div ChatTranscriptView::withHandlers(at::Div &&bubble, int row, const Messag
 // most), several two to a line.
 at::AnyElement ChatTranscriptView::pictures(const Message &m)
 {
-    const float width = std::min(bubbleMaxWidth(m_rowWidth, m.mine) - 2 * m_look.space3, 280.0f);
-    const float each = m.pictures.size() == 1 ? width : (width - m_look.space1) / 2;
-    at::Div flow = at::div().flexRow().flexWrap().gap(m_look.space1).w(width);
+    const float width = std::min(bubbleMax(m.mine) - 2 * m_look.tokens.space3, m_look.picturesMaxWidth);
+    const float each = m.pictures.size() == 1 ? width : (width - m_look.tokens.space1) / 2;
+    at::Div flow = at::div().flexRow().flexWrap().gap(m_look.tokens.space1).w(width);
     for (qsizetype i = 0; i < m.pictures.size(); ++i)
         std::move(flow).child(picture(m.picturePaths.value(i), m.pictures.at(i), each));
     return std::move(flow);
@@ -609,11 +623,11 @@ at::AnyElement ChatTranscriptView::picture(const QString &path, const QUrl &url,
     ChatTranscriptView *held = this;
     const QString key = path.isEmpty() ? url.toString() : path;
     const QSize natural = m_pictures->peek(key).natural;
-    const float shape = natural.isEmpty() ? 0.75f : float(natural.height()) / float(natural.width());
+    const float shape = natural.isEmpty() ? m_look.pictureMaxShape : float(natural.height()) / float(natural.width());
     const at::Color ground = m_look.sunken;
     return at::div()
             .w(width)
-            .h(width * std::min(shape, 0.75f))
+            .h(width * std::min(shape, m_look.pictureMaxShape))
             .role(at::Role::Image)
             .ariaLabel(u16View(chatWords("Picture %1").arg(path)))
             .cursorPointer()
@@ -643,9 +657,9 @@ at::AnyElement ChatTranscriptView::timeLine(int row, const Message &m)
             .relative()
             .flexCol()
             .role(at::Role::Text)
-            .when(m.mine, [this](at::Div &&d) { return std::move(d).textRight().pr(m_look.space3); })
-            .when(!m.mine, [this](at::Div &&d) { return std::move(d).pl(m_look.space3); })
-            .textSize(m_look.smallSize)
+            .when(m.mine, [this](at::Div &&d) { return std::move(d).textRight().pr(m_look.tokens.space3); })
+            .when(!m.mine, [this](at::Div &&d) { return std::move(d).pl(m_look.tokens.space3); })
+            .textSize(m_look.tokens.textXs)
             .textColor(m_look.faint)
             .child(at::text(u16View(m.time)))
             .child(m_parts.tracker(row, Part::Time, false));
@@ -657,8 +671,8 @@ at::AnyElement ChatTranscriptView::block(int row, int index, const ChatBlock &b)
     case ChatBlockKind::Heading: {
         const float scale = headingScale(b.level);
         return at::div()
-                .textSize(m_look.textSize * scale)
-                .lineHeight(m_look.lineHeight * scale)
+                .textSize(m_look.tokens.textBase * scale)
+                .lineHeight(m_look.lineHeight() * scale)
                 .fontSemibold()
                 .role(at::Role::Heading)
                 .child(richText(row, index, b.text));
@@ -666,7 +680,7 @@ at::AnyElement ChatTranscriptView::block(int row, int index, const ChatBlock &b)
     case ChatBlockKind::ListItem: return listItem(row, index, b);
     case ChatBlockKind::Quote: return quote(row, index, b);
     case ChatBlockKind::Code: return codeBlock(row, index, b);
-    case ChatBlockKind::Rule: return at::div().h(1).my(m_look.space1).bg(m_look.border);
+    case ChatBlockKind::Rule: return at::div().h(m_look.hairline).my(m_look.tokens.space1).bg(m_look.border);
     case ChatBlockKind::Table: return table(row, b.table);
     case ChatBlockKind::Paragraph: break;
     }
@@ -677,9 +691,10 @@ at::AnyElement ChatTranscriptView::block(int row, int index, const ChatBlock &b)
 // text instead), its text beside it.
 at::AnyElement ChatTranscriptView::listItem(int row, int index, const ChatBlock &b)
 {
-    at::Div item = at::div().flexRow().gap(6).pl(float(b.depth) * 18);
+    at::Div item = at::div().flexRow().gap(m_look.listGap).pl(float(b.depth) * m_look.listIndent);
     if (!b.marker.isEmpty())
-        std::move(item).child(at::div().minW(14).textColor(m_look.muted).child(at::text(u16View(b.marker))));
+        std::move(item).child(
+                at::div().minW(m_look.markerWidth).textColor(m_look.muted).child(at::text(u16View(b.marker))));
     return std::move(item).child(at::div().flex1().minW0().child(richText(row, index, b.text)));
 }
 
@@ -687,9 +702,9 @@ at::AnyElement ChatTranscriptView::listItem(int row, int index, const ChatBlock 
 at::AnyElement ChatTranscriptView::quote(int row, int index, const ChatBlock &b)
 {
     return at::div()
-            .borderL(3)
+            .borderL(m_look.quoteBar)
             .borderColor(m_look.border)
-            .pl(10)
+            .pl(m_look.quoteIndent)
             .textColor(m_look.muted)
             .child(richText(row, index, b.text));
 }
@@ -751,12 +766,12 @@ at::AnyElement ChatTranscriptView::codeBlock(int row, int index, const ChatBlock
     drawn.length = int(b.code.size());
     return at::div()
             .bg(m_look.sunken)
-            .rounded(m_look.smallRadius)
-            .px(m_look.space2)
-            .py(6)
+            .rounded(m_look.tokens.radiusSm)
+            .px(m_look.tokens.space2)
+            .py(m_look.codePaddingY)
             .fontFamily(m_look.page.codeFamily)
-            .textSize(m_look.codeSize)
-            .lineHeight(m_look.codeSize * 1.45f)
+            .textSize(m_look.tokens.textSm)
+            .lineHeight(m_look.tokens.textSm * m_look.codeLineFactor)
             .role(at::Role::Text)
             .child(at::text(u16View(b.code)).spans(selectionSpans(row, index, drawn.length)).trackLayout(drawn.layout));
 }
@@ -771,11 +786,11 @@ at::AnyElement ChatTranscriptView::table(int row, const ChatTable &t)
                                .flexBasis(at::Length::px(0))
                                .flexGrow(float(t.weights[c]))
                                .minW0()
-                               .px(m_look.space2)
-                               .py(4)
+                               .px(m_look.tokens.space2)
+                               .py(m_look.cellPaddingY)
                                .when(c > 0,
                                      [this](at::Div &&d) {
-                                         return std::move(d).borderL(1).borderColor(m_look.borderSubtle);
+                                         return std::move(d).borderL(m_look.hairline).borderColor(m_look.borderSubtle);
                                      })
                                .role(role),
                        t.aligns[c])
@@ -783,19 +798,20 @@ at::AnyElement ChatTranscriptView::table(int row, const ChatTable &t)
     };
     at::Div grid = at::div()
                            .flexCol()
-                           .border(1)
+                           .border(m_look.hairline)
                            .borderColor(m_look.borderSubtle)
-                           .rounded(m_look.smallRadius)
+                           .rounded(m_look.tokens.radiusSm)
                            .overflowHidden()
-                           .textSize(m_look.codeSize)
-                           .lineHeight(m_look.codeSize * 1.45f)
+                           .textSize(m_look.tokens.textSm)
+                           .lineHeight(m_look.tokens.textSm * m_look.codeLineFactor)
                            .role(at::Role::Table);
     at::Div header = at::div().flexRow().bg(m_look.sunken).fontSemibold().role(at::Role::Row);
     for (std::size_t c = 0; c < t.header.size(); ++c)
         std::move(header).child(cellOf(c, t.header[c], at::Role::ColumnHeader));
     std::move(grid).child(std::move(header));
     for (const std::vector<markdown::RenderedText> &cells : t.rows) {
-        at::Div line = at::div().flexRow().borderT(1).borderColor(m_look.borderSubtle).role(at::Role::Row);
+        at::Div line =
+                at::div().flexRow().borderT(m_look.hairline).borderColor(m_look.borderSubtle).role(at::Role::Row);
         for (std::size_t c = 0; c < cells.size(); ++c)
             std::move(line).child(cellOf(c, cells[c], at::Role::Cell));
         std::move(grid).child(std::move(line));
@@ -880,6 +896,19 @@ bool ChatTranscriptView::keyDown(const at::KeyDownEvent &e, at::App &app, at::Co
         return false;
     clearSelection(cx);
     return true;
+}
+
+// How much of the row a bubble takes at most (ChatView's maxWidth): its share of the row, at most
+// the bubble's maximum.
+float ChatTranscriptView::bubbleMax(bool mine) const
+{
+    return std::min(m_rowWidth * (mine ? m_look.mineShare : m_look.theirsShare), m_look.bubbleMaxWidth);
+}
+
+// A heading's size and line height by its level, over the text's.
+float ChatTranscriptView::headingScale(int level) const
+{
+    return m_look.headingScales[std::size_t(std::clamp(level, 1, 6) - 1)];
 }
 
 void ChatTranscriptView::act(const QString &action, const QVariantMap &args) const
