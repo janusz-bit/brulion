@@ -92,9 +92,20 @@ check() { # <description> <command...>
     failures=$((failures + 1))
   fi
 }
-running() { [[ -n $(adb shell pidof "$PKG" | tr -d '\r') ]]; }
+running() { [[ -n $(adb shell pidof "${1:-$PKG}" | tr -d '\r') ]]; }
 adb_log_has() { adb logcat -d -s AtramentIme:D | grep -F -- "$1" >/dev/null; }
-not_running() { ! running; }
+not_running() { ! running "$@"; }
+# Home, then `am kill` until the package's process is gone (it ends only a process Android sees as
+# idle in the background).
+kill_in_background() { # <package>
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  for _ in 1 2 3 4 5; do
+    adb shell am kill "$1"
+    sleep 2
+    not_running "$1" && break
+  done
+}
 in_front() { adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*$PKG" >/dev/null; }
 first_frame() { adb logcat -d -s Atrament:I | grep "first frame" >/dev/null; }
 no_crash() { ! adb logcat -d -b all | grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|JNI DETECTED ERROR" >"$OUT/crash.txt"; }
@@ -165,6 +176,7 @@ scale=$(python3 -I -c "print($density / 160)")
 view_at() { adb logcat -d -s Atrament:I | grep -o 'surface [0-9x]* px at [0-9]*,[0-9]*' | tail -n1 | sed 's/.* at //'; }
 # A point of the view in dp as the screen's px: `x y`.
 at() { local o; o=$(view_at); python3 -I -c "print(int(${o%,*} + $1 * $scale), int(${o#*,} + $2 * $scale))"; }
+dp() { python3 -I -c "print(int($1 * $scale), int($2 * $scale))"; } # (a point on the screen, in dp)
 inset_top() { local y; y=$(view_at | cut -d, -f2); [[ -n $y ]] && ((y > 0)); }
 
 # The compact sidebar's second section (Controls): its row at 14 + 42 + 19 dp.
@@ -272,14 +284,7 @@ adb shell settings put global animator_duration_scale 1
 sleep 2
 
 info "The process ended in the background, then started again (its saved state)"
-adb shell input keyevent KEYCODE_HOME
-sleep 2
-# (`am kill` ends only a process Android sees as idle in the background: tried until it is gone.)
-for _ in 1 2 3 4 5; do
-  adb shell am kill "$PKG"
-  sleep 2
-  not_running && break
-done
+kill_in_background "$PKG"
 check "the process ended in the background" not_running
 adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
 sleep 4
@@ -403,12 +408,33 @@ if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   aapt2=$(find "$SDK/build-tools" -name aapt2 | sort | tail -n1)
   APP_PKG=$("$aapt2" dump packagename "$ATRAMENT_M4_APP_APK" 2>/dev/null || true)
   adb install -r "$ATRAMENT_M4_APP_APK" >/dev/null
+  # Its notebook (the app's files: a debuggable APK's, through run-as): ten days of the journal
+  # before today, each a few blocks — something to scroll.
+  adb shell run-as "$APP_PKG" mkdir -p files/notebook/journals
+  for d in $(seq 1 10); do
+    day=$(date -d "-$d day" +%F)
+    printf -- '- Dzień %s: zakupy — chleb, masło, żurek\n- Zadzwonić do Łucji o %d\n- Notatka źdźbło %d\n' "$day" "$d" "$d" |
+      adb shell run-as "$APP_PKG" sh -c "'cat > files/notebook/journals/$day.md'"
+  done
   adb shell monkey -p "$APP_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 15
   app_started() { adb logcat -d -s Brulion:I | grep -F "started: " >/dev/null; }
   check "the app ($APP_PKG) opened its notebook" app_started
   shot app
   check "the app draws its window" many_colours app
+  # Its journal scrolled to earlier days, the process ended in the background, started again: the
+  # same days at the same place (openApp's savedState: the day and its offset).
+  # shellcheck disable=SC2046 # (two coordinates each)
+  adb shell input swipe $(dp 180 560) $(dp 180 220) 300 # (a finger up the screen: earlier days, below)
+  sleep 2
+  shot app-scrolled
+  kill_in_background "$APP_PKG"
+  check "the app's process ended in the background" not_running "$APP_PKG"
+  adb shell am start -W -n "$APP_PKG/.BrulionActivity" >/dev/null
+  sleep 6
+  shot app-restored
+  check "the app scrolled (earlier days shown)" differ app app-scrolled
+  check "the app back as it was: the same days, from its saved state" same app-scrolled app-restored
   loaded_libs "$APP_PKG" "$ATRAMENT_M4_APP_APK" >"$OUT/app-libs.txt" || true
   qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ' || true)
   if ! grep -q -x libbrulionatrament.so "$OUT/app-libs.txt"; then
