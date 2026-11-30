@@ -159,9 +159,33 @@ every platform.
   `dlopen`, which searches their own RUNPATH, not the program's.
 * **Presenting.** Mailbox where the surface offers it (else immediate, else FIFO): the platform
   paces frames (Wayland's frame callback), and FIFO's present waited a whole refresh in Mesa's
-  Wayland WSI. Atrament's Wayland windows use it with `BRULION_ATRAMENT_RENDERER=gpu` (one device
-  for the platform; anything failing leaves the CPU renderer drawing); the Win32, Android and
-  web platforms make a `WebGpuSurface` from their native handles the same way.
+  Wayland WSI.
+* **The platforms' hook** (`gpu/gpupresenter.h`, library `brulion_atrament_gpupresent`, always
+  built — without the WebGPU renderer its `present()` is false, so no platform needs an `#ifdef`):
+  a window keeps a `GpuPresenter` and starts its `PlatformWindow::present` with
+  `if (m_gpu.present(NativeSurface{…its native handle…}, scene, atlas, w, h, white())) return;`,
+  the CPU renderer after it as before; `reset()` when its native surface goes (Android's
+  `surfaceDestroyed`). One device a process, asked for once and handed to every window waiting —
+  in the browser asynchronously (`WebGpuDevice::createAsync`: the adapter and the device are
+  promises; `status()` is `Pending` until then, and the web platform draws nothing into the canvas
+  meanwhile, so no 2D context takes it). Asked for by `BRULION_ATRAMENT_RENDERER=gpu`; on Android
+  by the system property `debug.atrament.renderer=gpu`; in the browser by a build with the
+  renderer (`BRULION_ATRAMENT_WEBGPU_WEB`) unless the page's environment says `cpu`. Wayland uses
+  it; Android, Win32 and the web wire the same three lines (their streams).
+* **Android.** `scripts/wgpu-native-android.sh` builds wgpu-native (v29.0.1.1) per ABI into
+  `~/.cache/brulion-wgpu-native/<version>/<abi>/{include,lib}` (static and shared), the Android
+  build passing them as `BRULION_WEBGPU_INCLUDE_DIR` / `BRULION_WEBGPU_LIBRARY`. **Vulkan only**:
+  no OpenGL ES backend, so a device without a usable Vulkan driver (Android before 7, some old
+  GPUs, emulators without host GPU) gets no adapter and stays on the CPU renderer — `GpuPresenter`
+  fails over by itself; the `gles` feature would add OpenGL ES at the cost of size.
+* **Batches.** `GpuFrameBuilder` lets a primitive join an earlier batch of its kind and texture
+  when nothing drawn since reaches its pixels: a page's frame went from ~50 batches (each row's
+  highlights under its glyphs cut them twice a row) to a handful, and the present's CPU from 1.35
+  to 0.75 million instructions (`tst_atrament_gpuframe`).
+* **Size on Android.** wgpu-native's official Android build is 7.2 MB (aarch64, stripped): every
+  backend, every shader language. `scripts/wgpu-native-android.sh`'s (only `wgsl,vulkan`, LTO, one
+  codegen unit, `opt-level=s`, 35–56 s an ABI on 8 cores): 3.19 MB for arm64-v8a (1.48 MB gzip),
+  3.49 MB for x86_64; at `opt-level=3` 4.17 MB.
 * **The frame profiler** (`ui/frametiming.h`, after GPUI's): while tracing is on, every frame a
   window draws — its start, the end of layout, prepaint and paint, its present — goes into a ring
   that `FrameTimingCollector`s read.
@@ -175,8 +199,9 @@ every platform.
   3.00 → 1.46 ms against the CPU renderer, GPUI's 0.46 and 1.33 ms in the same runs.
 * **Not yet:** WebGL2 for browsers without WebGPU (wgpu-native's GL backend covers native GL;
   the browser's falls to emdawnwebgpu's WebGPU only), the Win32/Android/web platforms calling it
-  (their streams), Dawn measured (build cost, size), the present's remaining CPU (1.35 M
-  instructions a frame: wgpu's encoding and the driver's state per batch).
+  (their streams), Dawn measured (build cost, size: wgpu-native builds on every CI job and
+  its Android build from source is 3.2 MB, so there was no need yet), the present's remaining CPU
+  (0.75 M instructions a frame: wgpu's encoding and submission, the driver).
 
 ### Views and entities
 

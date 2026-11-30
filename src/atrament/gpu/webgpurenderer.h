@@ -10,7 +10,8 @@
 //   WebGpuRenderer   draws GpuFrames into a texture view; mirrors the atlases' pages and the
 //                    pictures as textures (what changed since its last copy)
 //   WebGpuSurface    a platform window's surface (Wayland, Win32, Android, an HTML canvas):
-//                    present(scene) builds the frame, draws and presents it
+//                    present(scene) builds the frame, draws and presents it (the platforms
+//                    reach it through gpu/gpupresenter.h)
 //   renderToPixels   the frame drawn into an offscreen texture and read back (tests, screenshots)
 //
 // Threads: everything on the thread that made the device (the UI thread: Atrament draws where it
@@ -18,40 +19,27 @@
 
 #include "base/color.h"
 #include "gpu/gpuframe.h"
+#include "gpu/gpupresenter.h" // (NativeSurface)
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace brulion::atrament {
-
-// A window's native handles, as a platform knows them.
-struct NativeSurface {
-    struct Wayland {
-        void *display = nullptr; // wl_display *
-        void *surface = nullptr; // wl_surface *
-    };
-    struct Win32 {
-        void *hinstance = nullptr;
-        void *hwnd = nullptr;
-    };
-    struct Android {
-        void *window = nullptr; // ANativeWindow *
-    };
-    struct Canvas {
-        std::string selector; // an HTML canvas, e.g. "#canvas"
-    };
-    std::variant<Wayland, Win32, Android, Canvas> handle;
-};
 
 class WebGpuDevice {
 public:
     // The default adapter (high performance) and a device on it; nullopt-like nullptr with the
     // reason in `error` when there is none (no GPU, no driver, no Vulkan loader).
     static std::unique_ptr<WebGpuDevice> create(std::string *error = nullptr);
+    // The same without blocking, for the browser (its adapter and device are promises: the
+    // callbacks come from its event loop); natively create() at once. `done` gets the device or
+    // nullptr and why.
+    using Created = std::function<void(std::unique_ptr<WebGpuDevice> device, std::string error)>;
+    static void createAsync(Created done);
     ~WebGpuDevice();
     WebGpuDevice(const WebGpuDevice &) = delete;
     WebGpuDevice &operator=(const WebGpuDevice &) = delete;

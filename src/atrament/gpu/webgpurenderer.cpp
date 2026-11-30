@@ -237,6 +237,73 @@ std::unique_ptr<WebGpuDevice> WebGpuDevice::create(std::string *error)
     return d;
 }
 
+#if !defined(__EMSCRIPTEN__)
+void WebGpuDevice::createAsync(Created done)
+{
+    std::string error;
+    std::unique_ptr<WebGpuDevice> device = create(&error);
+    done(std::move(device), std::move(error));
+}
+#else
+// The browser: requestAdapter, then requestDevice, each answered from the browser's event loop
+// (WGPUCallbackMode_AllowSpontaneous) — nothing here may wait for them.
+void WebGpuDevice::createAsync(Created done)
+{
+    struct Job {
+        std::unique_ptr<WebGpuDevice> device;
+        Created done;
+        void finish(std::string error)
+        {
+            Created callback = std::move(done);
+            std::unique_ptr<WebGpuDevice> d = error.empty() ? std::move(device) : nullptr;
+            delete this;
+            callback(std::move(d), std::move(error));
+        }
+    };
+    auto *job = new Job{std::unique_ptr<WebGpuDevice>(new WebGpuDevice), std::move(done)};
+    Handles &h = *job->device->m_handles;
+    h.instance = wgpuCreateInstance(nullptr);
+    if (!h.instance)
+        return job->finish("no WebGPU instance");
+    WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    options.powerPreference = WGPUPowerPreference_HighPerformance;
+    WGPURequestAdapterCallbackInfo onAdapter = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+    onAdapter.mode = WGPUCallbackMode_AllowSpontaneous;
+    onAdapter.userdata1 = job;
+    onAdapter.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void *u, void *) {
+        auto *job = static_cast<Job *>(u);
+        if (status != WGPURequestAdapterStatus_Success)
+            return job->finish("no WebGPU adapter: " + text(message));
+        Handles &h = *job->device->m_handles;
+        h.adapter = adapter;
+        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+        if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+            job->device->m_adapterName = text(info.device);
+            job->device->m_backendName = nameOfBackend(info.backendType);
+            wgpuAdapterInfoFreeMembers(info);
+        }
+        WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
+        descriptor.label = view("atrament");
+        descriptor.uncapturedErrorCallbackInfo.callback = reportUncapturedError;
+        WGPURequestDeviceCallbackInfo onDevice = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+        onDevice.mode = WGPUCallbackMode_AllowSpontaneous;
+        onDevice.userdata1 = job;
+        onDevice.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void *u2,
+                               void *) {
+            auto *job = static_cast<Job *>(u2);
+            if (status != WGPURequestDeviceStatus_Success)
+                return job->finish("no WebGPU device: " + text(message));
+            Handles &h = *job->device->m_handles;
+            h.device = device;
+            h.queue = wgpuDeviceGetQueue(device);
+            job->finish({});
+        };
+        wgpuAdapterRequestDevice(adapter, &descriptor, onDevice);
+    };
+    wgpuInstanceRequestAdapter(h.instance, &options, onAdapter);
+}
+#endif
+
 // ---- the renderer
 
 struct WebGpuRenderer::State {
@@ -753,18 +820,21 @@ namespace {
 // The chained source struct naming the window, filled from the platform's handles (each kind of
 // handle its own struct, kept alive by the caller for the surface's creation).
 struct SurfaceSources {
+#if !defined(__EMSCRIPTEN__)
     WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
     WGPUSurfaceSourceWindowsHWND win32 = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
     WGPUSurfaceSourceAndroidNativeWindow android = WGPU_SURFACE_SOURCE_ANDROID_NATIVE_WINDOW_INIT;
-#if defined(__EMSCRIPTEN__)
+#else
     WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
 #endif
 
-    // Null: a handle this build cannot present to (a canvas outside the browser).
+    // Null: a handle this build cannot present to (a canvas outside the browser, a native window
+    // inside it).
     WGPUChainedStruct *chain(const NativeSurface &native)
     {
         return std::visit([this](const auto &handle) { return of(handle); }, native.handle);
     }
+#if !defined(__EMSCRIPTEN__)
     WGPUChainedStruct *of(const NativeSurface::Wayland &w)
     {
         wayland.display = w.display;
@@ -782,15 +852,19 @@ struct SurfaceSources {
         android.window = a.window;
         return &android.chain;
     }
-    WGPUChainedStruct *of([[maybe_unused]] const NativeSurface::Canvas &c)
+    WGPUChainedStruct *of(const NativeSurface::Canvas &) { return nullptr; }
+#else
+    template<typename Native>
+    WGPUChainedStruct *of(const Native &)
     {
-#if defined(__EMSCRIPTEN__)
+        return nullptr;
+    }
+    WGPUChainedStruct *of(const NativeSurface::Canvas &c)
+    {
         canvas.selector = view(c.selector);
         return &canvas.chain;
-#else
-        return nullptr;
-#endif
     }
+#endif
 };
 
 template<typename T>

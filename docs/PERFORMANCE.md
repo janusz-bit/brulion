@@ -4212,7 +4212,9 @@ What it says: the GPU renderer takes the present from 24.6 to 1.35 million instr
 frame to within 10 % of GPUI's; the scene is the same work in both frameworks. What is left of
 the gap: the present's own CPU (wgpu's encoding and the Intel driver's state per batch, +0.13 ms)
 and a keystroke's work in the editor (the model and the field: GPUI's prototype has no model).
-Before the switch to mailbox presentation (FIFO), Mesa's Wayland WSI waited a whole refresh in
+Then (the same day) batches joined where pixels do not overlap (`GpuFrameBuilder`): the
+present's UI-thread instructions 1.35 → 0.75 M a scroll step, the whole step's 5.81 → 5.20 M
+(GPUI's 4.62 M; 3 interleaved rounds, load ~7). Before the switch to mailbox presentation (FIFO), Mesa's Wayland WSI waited a whole refresh in
 each present (15.3 ms). Starting the device costs ≈ 45 ms of the first frame (Vulkan's instance,
 the pipelines).
 
