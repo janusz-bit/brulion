@@ -261,9 +261,10 @@ PageController::PageController(QObject *parent)
     connect(this, &PageController::sourceModeChanged, this, &PageController::updatePageProperties);
     // Leaving the foreground (Android may then kill the process without running destructors)
     // and quitting flush the page; the QML tear-down after the event loop may come too late
-    // (hosts owned elsewhere can be gone by then).
-    if (qGuiApp) {
-        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+    // (hosts owned elsewhere can be gone by then). qobject_cast, not qGuiApp: tests and the entry
+    // without Qt Quick (brulion-atrament) run without a QGuiApplication.
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(gui, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
             if (state != Qt::ApplicationActive)
                 flush();
         });
