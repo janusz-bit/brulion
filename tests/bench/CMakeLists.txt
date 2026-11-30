@@ -62,6 +62,11 @@ endif()
 # block, the frames of a scroll through 1 000 blocks, a keystroke.
 if(TARGET brulion_editor_atrament)
     brulion_add_bench(bench_atrament_page SOURCES bench_atrament_page.cpp LIBS brulion_editor_atrament)
+    # (Its gpuFrames: the GPU renderer's CPU side, where the build has WebGPU.)
+    if(TARGET brulion_atrament_webgpu)
+        target_link_libraries(bench_atrament_page PRIVATE brulion_atrament_webgpu)
+        target_compile_definitions(bench_atrament_page PRIVATE BRULION_BENCH_WEBGPU)
+    endif()
     # The journal stream with a 1 000-block day: its first frame, the wheel through it, the rows a
     # frame lays out of it.
     brulion_add_bench(bench_atrament_journal SOURCES bench_atrament_journal.cpp LIBS brulion_editor_atrament)

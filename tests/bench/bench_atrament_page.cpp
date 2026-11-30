@@ -20,7 +20,12 @@
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "threadinstructions.h"
 #include "ui/testplatform.h"
+#if defined(BRULION_BENCH_WEBGPU)
+#include "gpu/gpuframe.h"
+#include "gpu/webgpurenderer.h"
+#endif
 
 #include <QElapsedTimer>
 #include <QTest>
@@ -158,6 +163,7 @@ private Q_SLOTS:
     void scrollFrames();
     void typing();
     void everyKind();
+    void gpuFrames();
 };
 
 void BenchAtramentPage::memoryPerBlock()
@@ -289,6 +295,71 @@ void BenchAtramentPage::everyKind()
                 h.controller.blocks()->rowCount(), foreign, (double(m1) - double(m0)) / h.controller.blocks()->rowCount(),
                 steps.size(), p.median, p.p95, p.max);
     QVERIFY(!steps.empty());
+}
+
+// The GPU renderer's CPU side of the scroll's frames, without a window (docs/ATRAMENT.md "The
+// standalone GPU renderer"): per step the scene GpuFrameBuilder turns into batches and the
+// renderer encodes and submits into an offscreen target, each as the thread's instructions and
+// time; the GPU's own work is waited for outside them. What a present costs the CPU, the
+// surface's acquire and present aside.
+void BenchAtramentPage::gpuFrames()
+{
+#if !defined(BRULION_BENCH_WEBGPU)
+    QSKIP("built without the WebGPU renderer");
+#else
+    std::string error;
+    const auto device = at::WebGpuDevice::create(&error);
+    if (!device)
+        QSKIP(qPrintable(QString::fromStdString("no WebGPU device: " + error)));
+    Harness h(bench::atramentBenchPage(Blocks));
+    h.tw.setRasterize(false);
+    h.open();
+    h.scrollThrough(); // the model's text rendered once (as the window's second pass)
+    h.view.update(h.app, [](PageView &v, at::Context<PageView> &cx) {
+        v.handle().scrollToRow(0);
+        cx.notify();
+    });
+    h.tw.settle();
+    at::WebGpuRenderer renderer(*device);
+    at::GpuFrameBuilder builder;
+    at::WebGpuOffscreen target(*device, 1280, 800);
+    QVERIFY(renderer.isValid() && target.isValid());
+    const bench::ThreadInstructions insns;
+    std::vector<double> buildMs, renderMs, buildInsns, renderInsns, primitives, batches;
+    const at::ListHandle &handle = h.view.read(h.app).handle();
+    for (int step = 0; step < 4000; ++step) {
+        h.tw.simulateScroll({640, 400}, {0, 120});
+        const at::Scene *scene = h.tw.lastScene();
+        QVERIFY(scene);
+        QElapsedTimer t;
+        t.start();
+        const double i0 = insns.now();
+        const at::GpuFrame frame = builder.build(*scene, h.app.atlas(), 1280, 800);
+        const double i1 = insns.now();
+        const qint64 t1 = t.nsecsElapsed();
+        renderer.render(frame, h.app.atlas(), builder.pathAtlas(), target.view(), at::white());
+        const double i2 = insns.now();
+        const qint64 t2 = t.nsecsElapsed();
+        target.finish();
+        buildMs.push_back(double(t1) / 1e6);
+        renderMs.push_back(double(t2 - t1) / 1e6);
+        buildInsns.push_back((i1 - i0) / 1e6);
+        renderInsns.push_back((i2 - i1) / 1e6);
+        primitives.push_back(double(frame.primitives));
+        batches.push_back(double(frame.batches.size()));
+        if (handle.anchorRow() + 1 >= std::size_t(h.controller.blocks()->rowCount())
+            || handle.scroll().offset.y >= handle.scroll().maxOffset().y - 0.5f)
+            break;
+    }
+    const auto median = [](const std::vector<double> &v) { return percentiles(v).median; };
+    std::printf("[bench] GPU frames (%zu scroll steps, %s (%s)): build median %.3f ms %.3f M instructions; "
+                "encode + submit median %.3f ms %.3f M instructions (p95 %.3f ms); %.0f primitives in %.0f "
+                "batches a frame\n",
+                buildMs.size(), device->adapterName().c_str(), device->backendName().c_str(), median(buildMs),
+                median(buildInsns), median(renderMs), median(renderInsns), percentiles(renderMs).p95,
+                median(primitives), median(batches));
+    QVERIFY(!buildMs.empty());
+#endif
 }
 
 QTEST_MAIN(BenchAtramentPage)

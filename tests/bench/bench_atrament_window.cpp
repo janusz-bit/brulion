@@ -26,6 +26,7 @@
 // Memory: /proc/self/smaps_rollup (Rss, Pss, Private_*) and glibc's heap in use (mallinfo2).
 // CPU: the process's user + system time over a pass, per step (every thread: Qt's render thread too).
 #include "atramentbenchpage.h"
+#include "threadinstructions.h"
 #include "blocklistmodel.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
@@ -124,34 +125,7 @@ double cpuMsNow()
     return double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e3 + double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e3;
 }
 
-// The calling (GUI) thread's user-space instructions: work independent of the CPU's clock
-// (perf_event_paranoid 2 allows counting one's own threads).
-class ThreadInstructions {
-public:
-    ThreadInstructions()
-    {
-        perf_event_attr a {};
-        a.type = PERF_TYPE_HARDWARE;
-        a.size = sizeof a;
-        a.config = PERF_COUNT_HW_INSTRUCTIONS;
-        a.exclude_kernel = 1;
-        a.exclude_hv = 1;
-        m_fd = int(syscall(SYS_perf_event_open, &a, 0, -1, -1, 0));
-    }
-    ~ThreadInstructions()
-    {
-        if (m_fd >= 0)
-            close(m_fd);
-    }
-    double now() const
-    {
-        long long v = 0;
-        return m_fd >= 0 && read(m_fd, &v, sizeof v) == sizeof v ? double(v) : 0;
-    }
-
-private:
-    int m_fd = -1;
-};
+using brulion::bench::ThreadInstructions;
 
 std::string stats(std::vector<double> v)
 {
