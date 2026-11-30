@@ -6,6 +6,7 @@
 #include "ui/platform.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
+#include "win32/win32tsf.h"
 
 #include <windows.h>
 
@@ -90,6 +91,7 @@ private:
     int m_dibWidth = 0;
     int m_dibHeight = 0;
     std::unique_ptr<UiaBridge> m_uia;
+    std::unique_ptr<TsfDocument> m_tsf;
 };
 
 } // namespace brulion::atrament::win32

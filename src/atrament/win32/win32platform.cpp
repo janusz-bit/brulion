@@ -153,6 +153,18 @@ Win32Window::Win32Window(Win32Platform &platform, const WindowOptions &options)
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(m_hwnd));
     SetWindowPos(m_hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     s.windows.push_back(this);
+    TsfHost tsf;
+    tsf.hwnd = m_hwnd;
+    tsf.handler = [this] { return inputHandler(); };
+    tsf.toScreen = [this](Rect bounds) {
+        POINT origin{0, 0};
+        ClientToScreen(m_hwnd, &origin);
+        return RECT{origin.x + LONG(std::floor(bounds.left() * m_scale)),
+                    origin.y + LONG(std::floor(bounds.top() * m_scale)),
+                    origin.x + LONG(std::ceil(bounds.right() * m_scale)),
+                    origin.y + LONG(std::ceil(bounds.bottom() * m_scale))};
+    };
+    m_tsf = std::make_unique<TsfDocument>(std::move(tsf));
     darkTitleBar(m_hwnd, s.appearance.dark);
     ShowWindow(m_hwnd, SW_SHOWNORMAL);
 }
@@ -165,6 +177,7 @@ Win32Window::~Win32Window()
         m_platform.cancel(m_animation);
     if (m_uia)
         m_uia->detach();
+    m_tsf.reset();
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
     DestroyWindow(m_hwnd);
 }
@@ -374,6 +387,8 @@ void Win32Window::inputStateChanged()
     InputHandler *handler = inputHandler();
     const bool takesText = handler && handler->purpose() != InputHandler::Purpose::Password;
     ImmAssociateContextEx(m_hwnd, nullptr, takesText ? IACE_DEFAULT : 0);
+    if (m_tsf)
+        m_tsf->inputStateChanged(takesText);
     if (takesText)
         placeCandidateWindow();
 }

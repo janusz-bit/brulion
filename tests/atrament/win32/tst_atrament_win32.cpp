@@ -11,12 +11,15 @@
 #include "win32/win32accessibility.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
+#include "win32/win32tsf.h"
 
 #include <windows.h>
 
 // (After windows.h, which it needs.)
 #include <imm.h>
+#include <msctf.h>
 #include <ole2.h>
+#include <textstor.h>
 #include <uiautomation.h>
 
 #include <algorithm>
@@ -451,6 +454,158 @@ TEST(candidateWindowUnderTheText)
         CHECK(std::abs(doubled->origin.x - 2 * marked->origin.x) < 0.5f);
         CHECK(std::abs(doubled->size.height - 2 * marked->size.height) < 0.5f);
     }
+}
+
+// --- TSF: the text store over the field's handler -------------------------------------------------
+
+TEST(tsfCompositionMarkedThenUnmarked)
+{
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"Ala kot");
+    f.handler().setSelection({4, 4});
+    markComposition(f.handler(), Range{4, 7});
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{4, 7}));
+    CHECK_EQ(f.text(), std::u16string(u"Ala kot"));
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{4, 4}));
+    unmarkComposition(f.handler());
+    CHECK(!f.handler().markedRange());
+    CHECK_EQ(f.text(), std::u16string(u"Ala kot"));
+    // Beyond the text: clamped.
+    markComposition(f.handler(), Range{5, 99});
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{5, 7}));
+}
+
+namespace {
+
+// TSF's side of a text store: its sink, which is granted the locks and told the changes. (On the
+// stack, never deleted through its interface: GCC's warning of COM's non-virtual destructor does
+// not apply.)
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
+#endif
+struct FakeSink final : ITextStoreACPSink {
+    ITextStoreACP *store = nullptr;
+    std::function<void(ITextStoreACP *)> whenLocked;
+    int textChanges = 0, selectionChanges = 0, layoutChanges = 0;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
+    {
+        if (iid == IID_IUnknown || iid == IID_ITextStoreACPSink) {
+            *out = this;
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE OnTextChange(DWORD, const TS_TEXTCHANGE *) override
+    {
+        ++textChanges;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnSelectionChange() override
+    {
+        ++selectionChanges;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnLayoutChange(TsLayoutCode, TsViewCookie) override
+    {
+        ++layoutChanges;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnStatusChange(DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnAttrsChange(LONG, LONG, ULONG, const TS_ATTRID *) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnLockGranted(DWORD) override
+    {
+        if (whenLocked)
+            whenLocked(store);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnStartEditTransaction() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnEndEditTransaction() override { return S_OK; }
+};
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+std::u16string storeText(ITextStoreACP *store, LONG start, LONG end)
+{
+    std::u16string text(std::size_t(end - start) + 1, u'\0');
+    ULONG got = 0, runs = 0;
+    TS_RUNINFO run[4];
+    LONG next = 0;
+    store->GetText(start, end, reinterpret_cast<WCHAR *>(text.data()), ULONG(text.size()), &got, run, 4, &runs, &next);
+    text.resize(got);
+    return text;
+}
+
+} // namespace
+
+TEST(tsfTextStoreReadsAndEdits)
+{
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"Zażółć ");
+    TsfHost host;
+    host.handler = [&f] { return &f.handler(); };
+    host.toScreen = [](Rect r) { return RECT{LONG(r.left()), LONG(r.top()), LONG(r.right()), LONG(r.bottom())}; };
+    ITextStoreACP *store = makeTextStore(host);
+    FakeSink sink;
+    sink.store = store;
+    CHECK_EQ(store->AdviseSink(IID_ITextStoreACPSink, &sink, TS_AS_ALL_SINKS), S_OK);
+    // Nothing without a lock.
+    LONG end = -1;
+    CHECK_EQ(store->GetEndACP(&end), HRESULT(TS_E_NOLOCK));
+
+    std::u16string read;
+    TS_SELECTION_ACP selection{};
+    ULONG fetched = 0;
+    RECT caret{};
+    BOOL clipped = TRUE;
+    sink.whenLocked = [&](ITextStoreACP *s) {
+        s->GetEndACP(&end);
+        read = storeText(s, 0, end);
+        s->GetSelection(TS_DEFAULT_SELECTION, 1, &selection, &fetched);
+        s->GetTextExt(0, selection.acpStart, selection.acpEnd, &caret, &clipped);
+        // An input method types at the caret, then selects a word.
+        const std::u16string typed = u"jaźń";
+        LONG insStart = 0, insEnd = 0;
+        TS_TEXTCHANGE change{};
+        s->InsertTextAtSelection(0, reinterpret_cast<const WCHAR *>(typed.data()), ULONG(typed.size()), &insStart,
+                                 &insEnd, &change);
+        TS_SELECTION_ACP word{0, 6, {TS_AE_END, FALSE}};
+        s->SetSelection(1, &word);
+    };
+    HRESULT session = E_FAIL;
+    CHECK_EQ(store->RequestLock(TS_LF_READWRITE | TS_LF_SYNC, &session), S_OK);
+    CHECK_EQ(session, S_OK);
+    CHECK_EQ(end, 7L);
+    CHECK_EQ(read, std::u16string(u"Zażółć "));
+    CHECK_EQ(fetched, 1ul);
+    CHECK_EQ(selection.acpStart, 7L);
+    CHECK_EQ(selection.acpEnd, 7L);
+    CHECK(caret.bottom > caret.top);
+    CHECK_EQ(f.text(), std::u16string(u"Zażółć jaźń"));
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{0, 6}));
+    // TSF's own edits are not told back to it.
+    CHECK_EQ(sink.textChanges, 0);
+    // The app's are, outside a lock.
+    f.tw.simulateCommit(u"!");
+    textStoreChanged(store);
+    CHECK_EQ(sink.textChanges, 1);
+    CHECK_EQ(sink.selectionChanges, 1);
+    CHECK_EQ(sink.layoutChanges, 1);
+    // A read lock cannot write.
+    sink.whenLocked = [&](ITextStoreACP *s) {
+        const std::u16string typed = u"x";
+        LONG a = 0, b = 0;
+        TS_TEXTCHANGE change{};
+        CHECK_EQ(s->InsertTextAtSelection(0, reinterpret_cast<const WCHAR *>(typed.data()), 1, &a, &b, &change),
+                 HRESULT(TS_E_NOLOCK));
+    };
+    CHECK_EQ(store->RequestLock(TS_LF_READ | TS_LF_SYNC, &session), S_OK);
+    CHECK_EQ(store->UnadviseSink(&sink), S_OK);
+    store->Release();
 }
 
 // --- a window -----------------------------------------------------------------------------------
