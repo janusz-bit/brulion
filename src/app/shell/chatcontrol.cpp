@@ -979,7 +979,9 @@ void ChatControl::noteTurns()
             connect(t, &ChatTurn::partialChanged, this, touched);
             connect(t, &ChatTurn::activityChanged, this, touched);
         }
-        if (t->running() && !t->path().isEmpty())
+        // (A turn mirrored from another device is that device's to share: never served onward here,
+        // or two computers following each other would list each other's turns twice.)
+        if (t->running() && !t->path().isEmpty() && t->remoteHost().isEmpty())
             active.insert(t);
     }
     for (ChatTurn *t : std::as_const(active)) {
