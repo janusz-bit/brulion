@@ -4162,7 +4162,7 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 40 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 41 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
 and an autocorrect replacing a word in it (a composition over a replacement range), Android's
 `input` events,
@@ -4200,6 +4200,9 @@ none here): the bytes copied out at once, `createImageBitmap` (its EXIF orientat
 `imageOrientation: 'from-image'`, sRGB), else an `<img>`'s load; drawn at the size fitting
 `maxSide` (`fitWithin`: both sides alike, never enlarged) on an `OffscreenCanvas`, read back as
 ImageData and premultiplied (`premultiply`); a broken or unknown picture answers nullopt.
+Checked in Chromium: a PNG with alpha premultiplied, scaled to `maxSide`, broken bytes, and a JPEG
+stored sideways (the page's canvas encodes it, an EXIF Orientation 6 put after its SOI) decoded
+upright.
 
 **The file picker** (`Platform::pickFiles`, M5): the page's `<input type=file>` (`accept` from the
 request's MIME types, `multiple` for several, `webkitdirectory` for a folder: every file under
@@ -4210,8 +4213,7 @@ downloading): false.
 
 **Not yet**: the pen, a second window, a drop onto an element that takes one (none does yet; the
 drag's web side is above), fonts fetched when first needed (the gallery shows every face at once; the app's
-rarer faces could wait), a photo's EXIF orientation checked (the browser applies it; no test
-picture yet), and on real devices: Gboard's autocorrect and gesture typing on the
+rarer faces could wait), and on real devices: Gboard's autocorrect and gesture typing on the
 mirror in Chrome on Android, Firefox's and Safari's input methods.
 
 ### M5 in the browser: measuring the first visit of the app without Qt Quick (plan, 2026-11-30)

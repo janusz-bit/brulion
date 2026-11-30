@@ -323,6 +323,24 @@ async function check(args, url) {
     expect(small.width === 2 && small.height === 1, 'scaled to fit maxSide, both sides alike', `${small.width} × ${small.height}`);
     const broken = await decode(Buffer.from('to nie jest obraz'), 0);
     expect(broken.width === 0 && broken.pixels === null, 'broken bytes: nothing decoded');
+    // A photo taken sideways: a JPEG of 4 × 2 (left red, right blue) made by the page's canvas, an
+    // EXIF APP1 with Orientation 6 put after its SOI (as tests/common/exifjpeg.h does) — decoded
+    // upright, 2 × 4, the left column now the top row.
+    await evaluate(cdp, `(async () => {
+      const c = new OffscreenCanvas(4, 2);
+      const g = c.getContext('2d');
+      g.fillStyle = '#f00'; g.fillRect(0, 0, 2, 2);
+      g.fillStyle = '#00f'; g.fillRect(2, 0, 2, 2);
+      const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 1 })).arrayBuffer());
+      const tiff = [0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+      const payload = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff];
+      const app1 = [0xff, 0xe1, (payload.length + 2) >> 8, (payload.length + 2) & 0xff, ...payload];
+      window.atramentWeb.decodeForTest(new Uint8Array([...jpeg.slice(0, 2), ...app1, ...jpeg.slice(2)]), 0);
+    })()`, true);
+    const turned = await waitFor(cdp, 'window.atramentWeb.testDecoded', 10, 'the turned photo');
+    const top = turned.pixels ? turned.pixels.slice(0, 4) : [], bottom = turned.pixels ? turned.pixels.slice(-4) : [];
+    expect(turned.width === 2 && turned.height === 4 && top[0] > 200 && top[2] < 60 && bottom[2] > 200 && bottom[0] < 60,
+      'a photo stored sideways decoded upright by its EXIF orientation', JSON.stringify([turned.width, turned.height, top, bottom]));
 
     // Saving has no file input: no picker.
     expect(await evaluate(cdp, "window.atramentWeb.pickForTest(3, '')") === 0, 'no picker for saving');
