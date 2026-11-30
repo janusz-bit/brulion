@@ -1,5 +1,5 @@
-// PDF pages as pictures (src/platform/pdfpages.h) with the backend this build has — poppler-qt6 in
-// the Nix dev shell, Qt PDF on CI's Linux build and Windows (Android's PdfRenderer: the bridge
+// PDF pages as pictures (src/platform/pdfpages.h) with the backend this build has — PDFium in the
+// Nix dev shell (poppler-qt6 with -DBRULION_PDF_BACKEND=poppler), Qt PDF on CI's Linux build and Windows (Android's PdfRenderer: the bridge
 // self-test, src/platform/android/selftest): a PDF written here with QPdfWriter (an A4 page with
 // Polish text, a landscape A4 page with a red square at a known place) read and drawn; pages out of
 // range, broken, empty, missing and renamed files refused without a crash; a Polish file name;
@@ -990,7 +990,7 @@ void TestPdfPages::outline()
     for (const PdfOutlineItem &item : items)
         qInfo("%s: outline %d “%s” → %d at %g", qPrintable(pdfBackendName()), item.level, qPrintable(item.title),
               item.page, item.top);
-    if (pdfBackendName() != u"poppler"_s && pdfBackendName() != u"Qt PDF"_s) {
+    if (pdfBackendName() == u"Android PdfRenderer"_s) {
         // Android's PdfRenderer has no outline (Qt PDF's is read from the file: core pdfoutline.h).
         QVERIFY(items.isEmpty());
         return;

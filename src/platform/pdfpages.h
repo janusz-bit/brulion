@@ -5,17 +5,19 @@
 //   Android           the system's android.graphics.pdf.PdfRenderer through JNI
 //                     (pdfpages_android.cpp → android/…/PdfPages.kt sessions): nothing added to the
 //                     APK; text (search) on Android 15+ (API 35) only
+//   PDFium            PDFium's own C API (pdfpages_pdfium.cpp) where CMake finds its
+//                     PDFiumConfig.cmake: the Nix build (docs/ATRAMENT.md "M5's PDF step")
 //   Qt PDF            QPdfDocument (pdfium; pdfpages_qtpdf.cpp) where Qt has the module: Windows,
 //                     the AppImage, CI's Linux build (aqt's `qtpdf`)
-//   poppler           poppler-qt6 (pdfpages_poppler.cpp): the Nix build — nixpkgs has Qt PDF only
-//                     inside QtWebEngine (+615 MiB), poppler costs +26 MiB
+//   poppler           poppler-qt6 (pdfpages_poppler.cpp): the Nix dev shell's fallback
+//                     (-DBRULION_PDF_BACKEND=poppler; the Nix build's until PDFium)
 //   none              pdfAvailable() false (pdfpages_none.cpp): the browser — Qt has no Qt PDF for
 //                     WebAssembly — and builds without any of them; pictures still work there
 //
 // PdfReader is an open PDF (parsed once) that draws whole pages or parts of them, finds and selects
-// text (Qt PDF, poppler; Android: its text on API 35+, no selection yet), reads the links (Qt PDF,
-// poppler) and the table of contents (poppler only: Qt PDF's bookmark model has no guard against a
-// looping outline); a password opens a protected one (Qt PDF, poppler). A reader
+// text (PDFium, Qt PDF, poppler; Android: its text on API 35+, no selection yet), reads the links
+// and the table of contents (PDFium, Qt PDF, poppler); a password opens a protected one (PDFium,
+// Qt PDF, poppler). A reader
 // is used by one thread at a time (the app's PdfReaderPool leases them). The free functions
 // pdfInfo() and renderPdfPage() open a reader for each call (pdfpages.cpp), so they are thread-safe
 // (the picker's thumbnails come from Qt Quick's image reader thread, the backdrops are prepared on
@@ -36,19 +38,19 @@ namespace brulion::platform {
 
 /// A PDF renderer is built in.
 bool pdfAvailable();
-/// Its name for the event log and the About box ("Qt PDF", "poppler", "Android PdfRenderer",
-/// "none").
+/// Its name for the event log and the About box ("PDFium", "Qt PDF", "poppler", "Android
+/// PdfRenderer", "none").
 QString pdfBackendName();
-/// This build's renderer extracts a page's text: Qt PDF and poppler yes; Android on API 35+
+/// This build's renderer extracts a page's text: PDFium, Qt PDF and poppler yes; Android on API 35+
 /// (PdfRenderer.Page's text APIs, probed once); none no. The PDF viewer hides its search otherwise.
 bool pdfTextAvailable();
 
-/// This build's renderer selects text between two points of a page (PdfReader::selectText): Qt PDF
-/// and poppler; not Android's PdfRenderer (its selection needs API 35 and is not wired yet), not
+/// This build's renderer selects text between two points of a page (PdfReader::selectText): PDFium,
+/// Qt PDF and poppler; not Android's PdfRenderer (its selection needs API 35 and is not wired yet), not
 /// none. The PDF viewer's drag over the text pans the pages otherwise.
 bool pdfSelectionAvailable();
 /// This build's renderer opens a PDF protected with a password when given it (PdfReader::open):
-/// Qt PDF and poppler; Android's PdfRenderer before API 35 opens none (not wired yet on 35+ either).
+/// PDFium, Qt PDF and poppler; Android's PdfRenderer before API 35 opens none (not wired yet on 35+ either).
 /// The PDF viewer asks for the password only then.
 bool pdfPasswordAvailable();
 
@@ -167,7 +169,7 @@ public:
     /// is (0, pageText(page).size()).
     virtual PdfTextSelection selectRange(int page, int start, int length);
     /// The table of contents (none: an empty list; at most MaxPdfOutlineItems, MaxPdfOutlineDepth).
-    /// poppler only; Qt PDF and Android give none.
+    /// PDFium's and poppler's own, Qt PDF's read from the file (core pdfoutline.h); Android gives none.
     virtual QList<PdfOutlineItem> outline();
     /// The page's links to its own pages and to web / mail addresses (at most MaxPdfLinksPerPage).
     virtual QList<PdfLink> links(int page);

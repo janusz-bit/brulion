@@ -63,10 +63,11 @@ set_property(SOURCE platform.cpp APPEND PROPERTY COMPILE_DEFINITIONS
 
 # PDF pages as pictures (pdfpages.h; sizes and the choice: docs/PERFORMANCE.md "Size"):
 # Android — the system's PdfRenderer through JNI (no library); the browser — none (Qt has no Qt PDF
-# for WebAssembly); elsewhere Qt PDF when Qt has the module (aqt's `qtpdf`: Windows, the AppImage,
-# CI), else poppler-qt6 (the Nix build: nixpkgs has Qt PDF only inside QtWebEngine), else none.
-# -DBRULION_PDF_BACKEND=<android|qtpdf|poppler|none> chooses one by hand.
-set(BRULION_PDF_BACKEND "auto" CACHE STRING "PDF page renderer: auto, qtpdf, poppler, android or none")
+# for WebAssembly); elsewhere PDFium's own C API when its PDFiumConfig.cmake is found (nixpkgs'
+# `pdfium`: the Nix build and dev shell — docs/ATRAMENT.md "M5"), else Qt PDF when Qt has the module
+# (aqt's `qtpdf`: Windows, the AppImage, CI), else poppler-qt6, else none.
+# -DBRULION_PDF_BACKEND=<android|pdfium|qtpdf|poppler|none> chooses one by hand.
+set(BRULION_PDF_BACKEND "auto" CACHE STRING "PDF page renderer: auto, pdfium, qtpdf, poppler, android or none")
 set(_pdf_backend "${BRULION_PDF_BACKEND}")
 if(_pdf_backend STREQUAL "auto")
     if(ANDROID)
@@ -74,8 +75,13 @@ if(_pdf_backend STREQUAL "auto")
     elseif(EMSCRIPTEN)
         set(_pdf_backend none)
     else()
-        find_package(Qt6 QUIET COMPONENTS Pdf)
-        if(TARGET Qt6::Pdf)
+        find_package(PDFium CONFIG QUIET)
+        if(NOT TARGET pdfium)
+            find_package(Qt6 QUIET COMPONENTS Pdf)
+        endif()
+        if(TARGET pdfium)
+            set(_pdf_backend pdfium)
+        elseif(TARGET Qt6::Pdf)
             set(_pdf_backend qtpdf)
         else()
             find_package(PkgConfig QUIET)
@@ -90,7 +96,15 @@ if(_pdf_backend STREQUAL "auto")
         endif()
     endif()
 endif()
-if(_pdf_backend STREQUAL "qtpdf")
+if(_pdf_backend STREQUAL "pdfium")
+    if(NOT TARGET pdfium)
+        find_package(PDFium CONFIG REQUIRED)
+    endif()
+    # (Imported here; every target linking the static brulion_platform links it too.)
+    set_target_properties(pdfium PROPERTIES IMPORTED_GLOBAL TRUE)
+    target_sources(brulion_platform PRIVATE pdfpages_pdfium.cpp)
+    target_link_libraries(brulion_platform PRIVATE pdfium)
+elseif(_pdf_backend STREQUAL "qtpdf")
     find_package(Qt6 REQUIRED COMPONENTS Pdf)
     # Seen by every target that links brulion_platform (Qt's finalizer walks their libraries in
     # their own directories; found here, the target is this directory's only). Qt 6.12 finds it

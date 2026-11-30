@@ -4629,8 +4629,9 @@ void checkPdfViewer(QQuickWindow *window, AppController *app, const Check &check
         pdf = workspace->createAttachment(u"assets/spis treści.pdf"_s, linkedFile.readAll());
         app->openPage(pdf);
         check(waitFor([&] { return opened(1); }, 15000), "the PDF with a table of contents opens");
-        // (poppler only: Qt PDF's bookmark model is not safe with a looping outline.)
-        if (platform::pdfBackendName() == u"poppler"_s) {
+        // (poppler and PDFium: not tried with Qt PDF, whose bookmark model was not safe with a
+        // looping outline — its reader now takes core pdfoutline's.)
+        if (platform::pdfBackendName() == u"poppler"_s || platform::pdfBackendName() == u"PDFium"_s) {
             // (The button shows once the outline has been read, on a thread: until the bar's layout
             // has placed it, a click at its old place hits “Draw on this page” — on a busy runner.)
             QQuickItem *outlineButton = nullptr;
