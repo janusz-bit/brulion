@@ -4,7 +4,12 @@
 // result's title and excerpt with their matches in the accent and bold, its folder, "Close in
 // meaning", an attachment's place and "Recognized text", a daily note's date in words; a click
 // asking to open it (Ctrl: its modifiers), a middle click a new tab; the current result
-// highlighted and kept in view; the rows following the model.
+// highlighted and kept in view; the rows following the model. The new look (SearchLook::newLook):
+// the excerpt rendered as the note renders it (chips and tags drawn), the kind's icon in ink faint,
+// the folder in meta with the notebook's own folders named, the matched words bold (in the accent
+// outside a chip); the old look drawn exactly as before.
+#include "markdown/inlinerenderer.h"
+#include "markdown/renderedtext.h"
 #include "searchmodel.h"
 #include "pageicons.h"
 #include "searchview.h"
@@ -71,6 +76,42 @@ QVariantList span(int from, int to)
     return out;
 }
 
+// The new look's map as SearchAtramentList.qml gives it (its own fields; `on`: Theme.newLook).
+QVariantMap newLookMap(bool on)
+{
+    return {{u"newLook"_s, on},
+            {u"link"_s, QColor(u"#2a5fc0"_s)},
+            {u"metaSize"_s, 11},
+            {u"rowRadius"_s, 7},
+            {u"narrowWidth"_s, 600},
+            {u"textFamily"_s, u"Brulion Inter"_s},
+            {u"metaFamily"_s, u"Brulion Inter"_s},
+            {u"systemFolders"_s, on},
+            {u"journalsFolder"_s, QString()}};
+}
+
+// The tag's colours of the rendered excerpts here.
+constexpr auto kTagFg = u"#6a4bd6";
+constexpr auto kTagBg = u"#216a4bd6";
+
+// A note's excerpt as SearchResultModel renders it (excerptHtml): its HTML and the display
+// positions of `words` in the rendered text (each occurrence).
+std::pair<QString, QVariantList> rendered(const QString &excerpt, const QStringList &words)
+{
+    markdown::RenderContext context;
+    context.palette.tag = {QString::fromUtf16(kTagFg), QString::fromUtf16(kTagBg)};
+    context.today = QDate(2026, 10, 14);
+    context.locale = dates::UiLocale::English;
+    context.taskCheckbox = false;
+    const markdown::RenderedText rt = markdown::InlineRenderer(context).renderRuns(excerpt);
+    QVariantList positions;
+    for (const QString &word : words)
+        for (qsizetype at = rt.text.indexOf(word); at >= 0; at = rt.text.indexOf(word, at + 1))
+            for (qsizetype k = at; k < at + word.size(); ++k)
+                positions.append(int(k));
+    return {markdown::runsToHtml(rt), positions};
+}
+
 struct Harness {
     QStandardItemModel model;
     std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
@@ -79,7 +120,7 @@ struct Harness {
     at::Entity<SearchResultsView> view;
     QStringList actions;
 
-    explicit Harness(float width = 600) : tw(platform->newWindow({width, 700}, 1))
+    explicit Harness(float width = 600, const QVariantMap &look = {}) : tw(platform->newWindow({width, 700}, 1))
     {
         model.appendRow(result(u"Remont mieszkania"_s, u"kafelki do łazienki i remont kuchni"_s, span(0, 6), span(22, 28),
                                {{u"folder"_s, u"Projekty"_s}}));
@@ -90,7 +131,9 @@ struct Harness {
                                 {u"ocr"_s, true}}));
         model.appendRow(result(u"Wakacje"_s, u"plaża i słońce"_s, {}, {}, {{u"byMeaning"_s, true}}));
         view = app.newEntity<SearchResultsView>(&model);
-        view.update(app, [this](SearchResultsView &v, at::Context<SearchResultsView> &) {
+        view.update(app, [this, &look](SearchResultsView &v, at::Context<SearchResultsView> &cx) {
+            if (!look.isEmpty())
+                v.setLook(SearchLook::fromMap(look), cx);
             v.formatDate = [](const QString &date) { return u"wtorek, 13 października "_s + date.left(4); };
             v.onAction = [this](const QString &action, const QVariantMap &args) {
                 QStringList parts{action};
@@ -117,6 +160,24 @@ struct Harness {
     at::Window &window() { return *app.windows().front(); }
     at::Rect part(int row, SearchResultsView::Part p) { return results().partBounds(row, p).value_or(at::Rect{}); }
     QString dump() { return str(window().accessibilityTree().dump()); }
+    // The glyphs drawn in `c` inside `row` (any row: −1).
+    int glyphs(at::Color c, int row = -1)
+    {
+        const at::Rect r = row < 0 ? at::Rect{} : part(row, SearchResultsView::Part::Row);
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && g->color == c && (row < 0 || r.contains(g->bounds.center())))
+                ++n;
+        return n;
+    }
+    // A result whose excerpt the model rendered (`html`, `matches` its display positions).
+    void setRendered(int row, const std::pair<QString, QVariantList> &excerpt)
+    {
+        model.item(row)->setData(excerpt.first, SearchResultModel::ExcerptHtmlRole);
+        model.item(row)->setData(excerpt.second, SearchResultModel::ExcerptHtmlMatchesRole);
+        tw.settle();
+    }
     int quads(at::Color c)
     {
         int n = 0;
@@ -147,6 +208,11 @@ private Q_SLOTS:
     void farResultRevealedAndRestyled();
     void recentSearchesWhileIdle();
     void pressedRowShown();
+    void newLookExcerptRenderedLikeTheNote();
+    void newLookMatchesBoldOutsideChipsInTheAccent();
+    void newLookKindIconAndFolderMeta();
+    void newLookFromItsMap();
+    void oldLookUnchanged();
 };
 
 // Each result a row — its title (a daily note's date in words), its folder (not a daily note's),
@@ -435,6 +501,174 @@ void TestAtramentSearch::pressedRowShown()
     QCOMPARE(h.quads(look.pressed), 1);
     h.tw.simulateMouseUp(in);
     QCOMPARE(h.quads(look.pressed), 0);
+}
+
+// The new look: a note's excerpt drawn from the model's rendering — its date chip in words and its
+// tag a pill, not "📅 2026-10-16" as typed —; without a rendering (an attachment's, a model without
+// a palette) the plain excerpt as before; the old look draws the plain excerpt whatever the model has.
+void TestAtramentSearch::newLookExcerptRenderedLikeTheNote()
+{
+    const QString excerpt = u"farbę na remont 📅 2026-10-16 #remont"_s;
+    const auto html = rendered(excerpt, {u"remont"_s});
+    Harness h(600, newLookMap(true));
+    h.model.item(0)->setData(excerpt, SearchResultModel::ExcerptRole);
+    h.setRendered(0, html);
+    QVERIFY(h.results().rowData(0).excerptHtml == html.first);
+    QCOMPARE(h.results().rowData(0).excerptHtmlMatches, html.second);
+    const QString dump = h.dump();
+    QVERIFY2(!dump.contains(u"2026-10-16"_s), qPrintable(dump));
+    QVERIFY2(dump.contains(u"farbę na remont"_s) && dump.contains(u"📅"_s) && dump.contains(u"#remont"_s), qPrintable(dump));
+    // The tag a pill of its colour (one shape, its matched words bold inside it), its words in its colour.
+    QCOMPARE(h.quads(at::rgba(0x6a4bd621)), 1);
+    QVERIFY(h.glyphs(at::rgb(0x6a4bd6), 0) >= 7);
+    // The PDF's excerpt has no rendering: plain, as typed.
+    QVERIFY2(dump.contains(u"przed remontem wyłącz prąd"_s), qPrintable(dump));
+    // The old look: the plain excerpt as typed.
+    Harness old(600, newLookMap(false));
+    old.model.item(0)->setData(excerpt, SearchResultModel::ExcerptRole);
+    old.setRendered(0, html);
+    QVERIFY2(old.dump().contains(excerpt), qPrintable(old.dump()));
+    QCOMPARE(old.quads(at::rgba(0x6a4bd621)), 0);
+}
+
+// The matched words of a rendered excerpt bold — in the accent where the text is plain; inside a
+// chip or a tag in its own colour (one job per colour) —; positions outside the text skipped; on the
+// current row the text's colour.
+void TestAtramentSearch::newLookMatchesBoldOutsideChipsInTheAccent()
+{
+    const QString excerpt = u"farbę na remont #remont"_s;
+    auto html = rendered(excerpt, {u"remont"_s});
+    QCOMPARE(html.second.size(), 12); // (the plain word's and the tag's)
+    html.second.append(-1);
+    html.second.append(999);
+    Harness h(600, newLookMap(true));
+    h.model.item(0)->setData(excerpt, SearchResultModel::ExcerptRole);
+    h.model.item(0)->setData(QVariantList(), SearchResultModel::TitleMatchesRole);
+    h.setRendered(1, html);
+    h.setRendered(0, html);
+    const at::Color match = h.results().look().match;
+    // Row 1 not current: only the plain "remont" in the accent (the tag's in the tag's colour).
+    QCOMPARE(h.glyphs(match, 1), 6);
+    QCOMPARE(h.glyphs(at::rgb(0x6a4bd6), 1), 7);
+    // Row 0 current: none in the accent.
+    QCOMPARE(h.glyphs(match, 0), 0);
+    // The plain one and the tag's both bold: wider than the same words not matched.
+    Harness plain(600, newLookMap(true));
+    plain.model.item(1)->setData(excerpt, SearchResultModel::ExcerptRole);
+    plain.setRendered(1, {html.first, QVariantList()});
+    const auto widthOf = [](Harness &x) {
+        float right = 0;
+        const at::Rect r = x.part(1, SearchResultsView::Part::Row);
+        const at::Rect title = x.part(1, SearchResultsView::Part::Title);
+        for (const at::Primitive &p : x.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && r.contains(g->bounds.center()) && g->bounds.top() >= title.bottom())
+                right = std::max(right, g->bounds.right());
+        return right;
+    };
+    QVERIFY2(widthOf(h) > widthOf(plain) + 2, qPrintable(u"%1 vs %2"_s.arg(widthOf(h)).arg(widthOf(plain))));
+}
+
+// The new look's row: the kind's icon in ink faint left of the title's line, the folder in meta at
+// the line's end with the notebook's own folders named ("templates" → "Templates"; a daily note's
+// none), narrower on a narrow window; the old look's icon muted, the folder as it is.
+void TestAtramentSearch::newLookKindIconAndFolderMeta()
+{
+    Harness h(600, newLookMap(true));
+    h.model.item(0)->setData(u"templates/zadania"_s, SearchResultModel::FolderRole);
+    h.model.item(1)->setData(u"journals"_s, SearchResultModel::FolderRole);
+    h.tw.settle();
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"Templates/zadania"_s) && !dump.contains(u"templates/zadania"_s), qPrintable(dump));
+    QVERIFY2(!dump.contains(u"Journal"_s) && !dump.contains(u"journals"_s), qPrintable(dump));
+    QCOMPARE(h.results().folderShown(h.results().rowData(1)), QString());
+    const SearchLook &look = h.results().look();
+    // The icon at the start of the title's line (the new look's beside it, the old one's at its
+    // start) in colour `c`.
+    const auto iconLeftOfTitle = [](Harness &x, at::Color c) {
+        const at::Rect title = x.part(0, SearchResultsView::Part::Title);
+        int n = 0;
+        for (const at::Primitive &p : x.tw.lastScene()->primitives())
+            if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && path->color == c
+                && path->bounds.right() <= title.left() + 17 && path->bounds.top() >= title.top() - 1
+                && path->bounds.bottom() <= title.bottom() + 1)
+                ++n;
+        return n;
+    };
+    QVERIFY(iconLeftOfTitle(h, look.faint) > 0);
+    QCOMPARE(iconLeftOfTitle(h, look.muted), 0);
+    // The folder's text at the end of the title's line.
+    const at::Rect title = h.part(0, SearchResultsView::Part::Title);
+    float folderRight = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && g->color == look.faint && title.contains(g->bounds.center()))
+            folderRight = std::max(folderRight, g->bounds.right());
+    const at::Rect row0 = h.part(0, SearchResultsView::Part::Row);
+    QVERIFY2(folderRight >= row0.right() - 12 - 2, qPrintable(u"%1 vs %2"_s.arg(folderRight).arg(row0.right()))); // (at the line's end)
+    // Narrow: the folder takes at most 120 px.
+    Harness narrow(400, newLookMap(true));
+    narrow.model.item(0)->setData(u"Projekty/Bardzo długa nazwa folderu z remontem"_s, SearchResultModel::FolderRole);
+    narrow.tw.settle();
+    const at::Rect t = narrow.part(0, SearchResultsView::Part::Title);
+    float left = t.right();
+    for (const at::Primitive &p : narrow.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && g->color == look.faint && t.contains(g->bounds.center()))
+            left = std::min(left, g->bounds.left());
+    QVERIFY2(t.right() - left <= 120 + 1, qPrintable(QString::number(t.right() - left)));
+    // The old look: the icon muted, the folder as it is.
+    Harness old(600, newLookMap(false));
+    old.model.item(0)->setData(u"templates/zadania"_s, SearchResultModel::FolderRole);
+    old.tw.settle();
+    QVERIFY(old.dump().contains(u"templates/zadania"_s));
+    QCOMPARE(iconLeftOfTitle(old, look.faint), 0);
+    QVERIFY(iconLeftOfTitle(old, look.muted) > 0);
+}
+
+void TestAtramentSearch::newLookFromItsMap()
+{
+    const SearchLook look = SearchLook::fromMap({{u"newLook"_s, true},
+                                                 {u"link"_s, QColor(u"#112233"_s)},
+                                                 {u"metaSize"_s, 12},
+                                                 {u"rowRadius"_s, 5},
+                                                 {u"narrowWidth"_s, 500},
+                                                 {u"textFamily"_s, u"Brulion Literata"_s},
+                                                 {u"metaFamily"_s, u"Brulion JetBrains Mono"_s},
+                                                 {u"systemFolders"_s, true},
+                                                 {u"journalsFolder"_s, u"Dni"_s}});
+    QVERIFY(look.newLook);
+    QCOMPARE(look.link, at::rgb(0x112233));
+    QCOMPARE(look.metaSize, 12.0f);
+    QCOMPARE(look.rowRadius, 5.0f);
+    QCOMPARE(look.narrowWidth, 500.0f);
+    QVERIFY(look.textFamily == u"Brulion Literata");
+    QVERIFY(look.metaFamily == u"Brulion JetBrains Mono");
+    QCOMPARE(look.folderNames, (QVariantMap{{u"templates"_s, u"Templates"_s}})); // (journals renamed: its own)
+    const SearchLook defaults = SearchLook::fromMap({});
+    QVERIFY(!defaults.newLook);
+    QVERIFY(defaults.folderNames.isEmpty());
+    QVERIFY(defaults.textFamily.empty());
+    QCOMPARE(SearchLook::fromMap({{u"systemFolders"_s, true}}).folderNames.size(), 2);
+}
+
+// The old look stays as it was: the new look's fields in the map (off) and the model's renderings
+// change nothing drawn — the same primitives, in the same places, as without them.
+void TestAtramentSearch::oldLookUnchanged()
+{
+    const QVariantMap base{{u"textSize"_s, 15}, {u"radius"_s, 10}, {u"uiFamily"_s, u"Brulion Inter"_s}};
+    QVariantMap withFields = base;
+    withFields.insert(newLookMap(false));
+    Harness before(600, base);
+    Harness after(600, withFields);
+    after.setRendered(0, rendered(u"kafelki do łazienki i remont kuchni #dom"_s, {u"remont"_s}));
+    after.model.item(1)->setData(u"templates"_s, SearchResultModel::FolderRole);
+    before.model.item(1)->setData(u"templates"_s, SearchResultModel::FolderRole);
+    before.tw.settle();
+    after.tw.settle();
+    QCOMPARE(after.results().look().radius, 10.0f);
+    QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+    QCOMPARE(after.dump(), before.dump());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSearch)

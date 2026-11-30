@@ -19,21 +19,32 @@ AtramentView {
     property string placeholder: ""
 
     view: "searchfield"
+    // (The new look, Theme.newLook — DESIGN.md "Fields", docs/REDESIGN.md "Screens → Search and the
+    // palette": a capsule with the focus ring, search by meaning's toggle in it; off, as it was.)
     viewLook: ({
         background: Theme.bgElevated,
         text: Theme.fg,
         query: field.text,
         muted: Theme.fgMuted,
         border: Theme.border,
-        focusRing: Theme.accent,
+        focusRing: Theme.newLook ? Theme.focusRing : Theme.accent,
         caret: Theme.accent,
         selection: Theme.alpha(Theme.accent, 0.25),
         textSize: Theme.textBase,
         height: Theme.controlHeight,
-        radius: Theme.radius,
+        radius: Theme.newLook ? Theme.radiusFull : Theme.radius,
         uiFamily: Theme.fontUi,
         placeholder: field.placeholder,
-        label: qsTr("Search")
+        label: qsTr("Search"),
+        newLook: Theme.newLook,
+        ringWidth: Theme.newLook ? 2 : 1,
+        meaningShown: Workspace.semantic.available,
+        meaning: Workspace.semantic.enabled,
+        compact: Theme.compact,
+        meaningLabel: qsTr("Search by meaning"),
+        hover: Theme.bgHover,
+        toggleOn: Theme.bgElevated2,
+        smallSize: Theme.textSm
     })
     Accessible.role: Accessible.EditableText
     Accessible.name: qsTr("Search")

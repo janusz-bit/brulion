@@ -81,7 +81,8 @@ FocusScope {
             field.forceActiveFocus()
     }
     /// What the field drawn by Atrament asks (views/atrament/searchfield.h): its text into
-    /// BSearchField's, ↓ ↑ PageDown PageUp, Enter / Ctrl+Enter.
+    /// BSearchField's, ↓ ↑ PageDown PageUp, Enter / Ctrl+Enter, the new look's toggle of search by
+    /// meaning (Settings → Search's switch: turning it on downloads the model when it is not here).
     function fieldAction(action: string, args: var): void {
         actionInfo.map = args
         const text = "" + AppController.routeText(actionInfo.map, "text")
@@ -93,6 +94,8 @@ FocusScope {
             root.move(by)
         else if (action === "accept")
             root.openCurrent(newTab)
+        else if (action === "meaning")
+            Workspace.semantic.enabled = AppController.routeFlag(actionInfo.map, "on") === true
     }
     function openAtramentResult(row: int, target: string, modifiers: int): void {
         root.setCurrentResult(row)
@@ -247,9 +250,29 @@ FocusScope {
     onVisibleChanged: if (visible) takeFocus()
     onRouteChanged: followRoute()
 
+    /// The new look's results drawn by Atrament render their excerpts as the note does (chips, tags:
+    /// SearchResultModel's excerptHtml, in these colours); otherwise none is rendered.
+    readonly property bool richExcerpts: root.usesAtrament && Theme.newLook
+    readonly property var rendererPalette: ({
+        link: Theme.link, unresolved: Theme.linkMissing, muted: Theme.fgMuted,
+        codeBackground: Theme.bgSunken, highlightBackground: Theme.mark,
+        tagFg: Theme.tagFg, tagBg: Theme.tagBg,
+        dueFg: Theme.chipDueFg, dueBg: Theme.chipDueBg,
+        overdueFg: Theme.chipOverdueFg, overdueBg: Theme.chipOverdueBg,
+        scheduledFg: Theme.chipScheduledFg, scheduledBg: Theme.chipScheduledBg,
+        reminderFg: Theme.chipReminderFg, reminderBg: Theme.chipReminderBg,
+        alarmFg: Theme.chipAlarmFg, alarmBg: Theme.chipAlarmBg,
+        recurrenceFg: Theme.chipRecurrenceFg, recurrenceBg: Theme.chipRecurrenceBg,
+        doneFg: Theme.chipDoneFg, doneBg: Theme.chipDoneBg,
+        neutralFg: Theme.chipNeutralFg, neutralBg: Theme.chipNeutralBg
+    })
+    readonly property var noPalette: ({})
+
     SearchResultModel {
         id: results
         workspace: Workspace
+        palette: root.richExcerpts ? root.rendererPalette : root.noPalette
+        locale: DatesHelper.locale
         // Hidden (kept by ShellRouteView): edits do not run the search again until it is shown.
         active: root.visible
         // A new query starts at its first result — also once the rows came (the old query's current
@@ -364,7 +387,8 @@ FocusScope {
                 spacing: Theme.space2
                 BButton {
                     objectName: "searchReplace"
-                    visible: !AppController.inDocsVault
+                    // (The new look: in the ⋯ menu with its name, searchMore.)
+                    visible: !AppController.inDocsVault && !Theme.newLook
                     size: "small"
                     variant: "ghost"
                     iconName: "pencil"
@@ -390,6 +414,17 @@ FocusScope {
                                                              : qsTr("%n result(s)", "", results.count)
                     variant: "caption"
                     color: Theme.fgFaint
+                }
+                // The new look (docs/REDESIGN.md "Screens → Search and the palette"): the view's
+                // other actions in ⋯, each with its name — Replace in notebook.
+                BIconButton {
+                    id: moreButton
+                    objectName: "searchMore"
+                    visible: !AppController.inDocsVault && Theme.newLook
+                    size: "small"
+                    iconName: "ellipsis"
+                    label: qsTr("More")
+                    onClicked: moreMenu.popup(moreButton, 0, moreButton.height)
                 }
             }
         }
@@ -762,6 +797,15 @@ FocusScope {
         }
     }
 
+    BMenu {
+        id: moreMenu
+        BMenuItem {
+            objectName: "searchMoreReplace"
+            text: qsTr("Replace in notebook…")
+            iconName: "pencil"
+            onTriggered: AppController.navigate({ view: "replace", query: root.query })
+        }
+    }
     BMenu {
         id: folderMenu
         BMenuItem {

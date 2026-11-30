@@ -7,6 +7,14 @@
 // meaning" for a note found by meaning alone, and an attachment's page ("Page 3 of 12 · 2 more
 // pages match", a slide, a part, "Found by its name") with "Recognized text" for OCR.
 //
+// The new look (SearchLook::newLook — Theme.newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens
+// → Search and the palette"): a row of the menu-sheet kind — the kind's icon in ink faint beside
+// the result's lines, the title in the UI font, the folder in meta (JetBrains Mono, the notebook's
+// own folders named as the sidebar names them: SearchLook::folderNames), the excerpt rendered as
+// the note renders it (the model's excerptHtml: chips and tags drawn, not `📅 2026-10-16`) in the
+// reading font with the matched words in bold (in the accent outside a chip or a tag, which keep
+// their colours). Off, the rows stay as they were.
+//
 // The view does nothing itself: a click on a result asks `onAction("open", {row, modifiers})`
 // (Qt::KeyboardModifiers: Ctrl a new tab, OpenIn.clickTarget), a middle click
 // `onAction("open", {row, target: "tab"})`. The search field keeps the keyboard: its ↑ / ↓ move the
@@ -54,8 +62,22 @@ struct SearchLook {
     QStringList recent;
     bool idle = false;
 
+    // The new look (above): its row and the fields below; off, none of them is read.
+    bool newLook = false;
+    atrament::Color link = atrament::rgb(0x2a5fc0); // a link in an excerpt (Theme.link)
+    float metaSize = 11;      // the folder (Theme.textXs)
+    float rowRadius = 7;      // a row's corners (Theme.radiusSm)
+    float narrowWidth = 600;  // under it the folder takes less of the title's line (Theme.compactBreakpoint)
+    std::u16string textFamily; // the excerpt (Theme.fontEditor)
+    std::u16string metaFamily; // the folder (Theme.fontMono)
+    // The notebook's own folders by their path in the interface's language (pagesview.h's
+    // shownFolder(); the map's `systemFolders` with its `journalsFolder`: systemFolderNames()).
+    QVariantMap folderNames;
+
     // From AtramentView.viewLook: its fields by name (text, muted, faint, match, hover, selected,
-    // background; textSize, smallSize, lineHeight, sideMargin, radius; uiFamily; recent, idle).
+    // background; textSize, smallSize, lineHeight, sideMargin, radius; uiFamily; recent, idle; the
+    // new look's newLook, link, metaSize, rowRadius, narrowWidth, textFamily, metaFamily,
+    // systemFolders with journalsFolder).
     static SearchLook fromMap(const QVariantMap &look);
 };
 
@@ -92,6 +114,8 @@ public:
     struct RowData {
         QString title, folder, excerpt, journalDate, kind;
         QVariantList titleMatches, excerptMatches;
+        QString excerptHtml; // the excerpt rendered (the model's; "" without: drawn as it is)
+        QVariantList excerptHtmlMatches;
         int page = 0, pageCount = 0, matchedPages = 0;
         bool ocr = false, byMeaning = false;
         bool attachment() const { return kind != u"note"; }
@@ -105,12 +129,20 @@ public:
     // The kind's icon (SearchView's): a daily note's, a PDF's, a picture's, any other's.
     static QString kindIcon(const RowData &d);
     QString headingOf(const RowData &d) const;
+    // The folder as the new look shows it ("" for a daily note: its heading is its date).
+    QString folderShown(const RowData &d) const;
+    // The new look's excerpt: the rendered one with its matches (bold; in `match` outside a chip or
+    // a tag), else the plain one as the old look draws it.
+    atrament::AnyElement renderedExcerpt(const RowData &d, atrament::Color match) const;
 
 private:
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement rowColumn(int row, const RowData &d, atrament::Color match);
     atrament::AnyElement heading(int row, const RowData &d, atrament::Color match);
     atrament::AnyElement caption(const QString &icon, const QString &text);
+    // The new look's row (newLook): the kind's icon beside the result's lines, its heading.
+    atrament::AnyElement newLookRow(int row, const RowData &d, atrament::Color match);
+    atrament::AnyElement newLookHeading(int row, const RowData &d, atrament::Color match);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Row); }
     // `text` with the characters at `positions` (UTF-16) in the match colour and bold.
     atrament::AnyElement highlighted(const QString &text, const QVariantList &positions, atrament::Color match,
@@ -122,6 +154,7 @@ private:
     SearchLook m_look;
     ModelRows m_rows;
     int m_current = 0;
+    bool m_narrow = false; // (the window narrower than the look's narrowWidth)
     PartRecorder<Part> m_parts;
 };
 

@@ -1,6 +1,7 @@
 // The Search view's field drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", Search,
 // the field; views/atrament/searchfield.h): one TextInput kept focused, its inputs from the look's
-// map, its outputs actions — what is typed, the keys that move and open the results, Escape.
+// map, its outputs actions — what is typed, the keys that move and open the results, Escape; the new
+// look's capsule with search by meaning's toggle in it.
 #include "pageicons.h"
 #include "searchfield.h"
 #include "text/fonts.h"
@@ -92,6 +93,8 @@ private Q_SLOTS:
     void keysAreNotTheFieldsToo();
     void escapeClearsThenAsks();
     void clearButton();
+    void newLookMeaningToggle();
+    void newLookCapsuleOldLookAsItWas();
 };
 
 // The field has the keyboard from the start (its window's focus); what is typed is told each
@@ -216,6 +219,92 @@ void TestAtramentSearchField::clearButton()
     QVERIFY(!h.node(at::Role::Button, u"Clear"));
     QVERIFY(!h.view.read(h.app).partBounds(0, SearchFieldView::Part::Clear)); // (gone with it)
     QVERIFY(h.view.read(h.app).input().read(h.app).focusHandle().isFocused(h.window()));
+}
+
+// The new look: search by meaning's toggle at the field's end while it can be had — a switch named
+// by its words, its state checked, Layer 4 while on —; a click asks to turn it over (the field keeps
+// the keyboard); on a compact window its icon alone, still named; none in the old look or without it.
+void TestAtramentSearchField::newLookMeaningToggle()
+{
+    Harness h;
+    QVariantMap look{{u"label"_s, u"Wyszukiwanie"_s},         {u"newLook"_s, true},
+                     {u"meaningShown"_s, true},                {u"meaning"_s, false},
+                     {u"meaningLabel"_s, u"Szukaj w znaczeniu"_s}, {u"toggleOn"_s, QColor(u"#26262b"_s)}};
+    h.setLook(look);
+    QCOMPARE(SearchFieldView::partNamed(u"meaning"_s), SearchFieldView::Part::Meaning);
+    const at::AccessibilityNode *toggle = h.node(at::Role::Switch, u"Szukaj w znaczeniu");
+    QVERIFY(toggle);
+    QVERIFY(!toggle->states.checked);
+    const std::optional<at::Rect> part = h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning);
+    QVERIFY(part);
+    QVERIFY(part->width() > 80); // (its words)
+    QVERIFY(part->right() <= 600);
+    const auto onQuads = [&h] {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == at::rgb(0x26262b))
+                ++n;
+        return n;
+    };
+    QCOMPARE(onQuads(), 0);
+    h.tw.simulateClick(part->center());
+    QCOMPARE(h.actions.last(), u"meaning on=true"_s);
+    QVERIFY(h.view.read(h.app).input().read(h.app).focusHandle().isFocused(h.window()));
+    look.insert(u"meaning"_s, true);
+    h.setLook(look);
+    toggle = h.node(at::Role::Switch, u"Szukaj w znaczeniu");
+    QVERIFY(toggle && toggle->states.checked);
+    QCOMPARE(onQuads(), 1);
+    h.tw.simulateClick(h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning)->center());
+    QCOMPARE(h.actions.last(), u"meaning on=false"_s);
+    // Compact: the icon alone (narrower), still named.
+    look.insert(u"compact"_s, true);
+    h.setLook(look);
+    QVERIFY(h.node(at::Role::Switch, u"Szukaj w znaczeniu"));
+    QVERIFY(h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning)->width() < 40);
+    // Not to be had here, or the old look: none.
+    look.insert(u"meaningShown"_s, false);
+    h.setLook(look);
+    QVERIFY(!h.node(at::Role::Switch, u"Szukaj w znaczeniu"));
+    QVERIFY(!h.view.read(h.app).partBounds(0, SearchFieldView::Part::Meaning));
+    look.insert(u"meaningShown"_s, true);
+    look.insert(u"newLook"_s, false);
+    h.setLook(look);
+    QVERIFY(!h.node(at::Role::Switch, u"Szukaj w znaczeniu"));
+}
+
+// The new look's capsule: the ring as wide as the look says (2), the corners its radius; the old
+// look's map with the new fields off draws exactly what it drew.
+void TestAtramentSearchField::newLookCapsuleOldLookAsItWas()
+{
+    const SearchFieldLook look = SearchFieldLook::fromMap({{u"newLook"_s, true}, {u"ringWidth"_s, 2},
+                                                           {u"radius"_s, 999}, {u"compact"_s, true},
+                                                           {u"meaning"_s, true}, {u"meaningShown"_s, true},
+                                                           {u"hover"_s, QColor(u"#010203"_s)}, {u"smallSize"_s, 13}});
+    QVERIFY(look.newLook && look.compact && look.meaning && look.meaningShown);
+    QCOMPARE(look.ringWidth, 2.0f);
+    QCOMPARE(look.hover, at::rgb(0x010203));
+    QCOMPARE(look.smallSize, 13.0f);
+    Harness h;
+    h.setLook({{u"newLook"_s, true}, {u"ringWidth"_s, 2}, {u"radius"_s, 999}, {u"focusRing"_s, QColor(u"#2f6fd0"_s)}});
+    int rings = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->borderColor == at::rgb(0x2f6fd0)) {
+            QCOMPARE(q->borderWidths.top, 2.0f);
+            QVERIFY(q->cornerRadii.topLeft >= q->bounds.height() / 2);
+            ++rings;
+        }
+    QCOMPARE(rings, 1);
+    // The old look: the new fields off change nothing drawn.
+    const QVariantMap base{{u"placeholder"_s, u"Szukaj…"_s}, {u"label"_s, u"Wyszukiwanie"_s}};
+    QVariantMap withFields = base;
+    withFields.insert({{u"newLook"_s, false}, {u"meaningShown"_s, true}, {u"meaningLabel"_s, u"Szukaj w znaczeniu"_s},
+                       {u"toggleOn"_s, QColor(u"#26262b"_s)}, {u"smallSize"_s, 13}});
+    Harness before;
+    Harness after;
+    before.setLook(base);
+    after.setLook(withFields);
+    QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentSearchField)

@@ -8,6 +8,11 @@
 // `move` {by: ±1, ±8}, Enter as `accept` {newTab} (Ctrl+Enter: true), Escape clears the text or,
 // in an empty field, asks `escape`. The look's `query` (the text the host shows) is put into the
 // field when it differs, never told back.
+//
+// The new look (SearchFieldLook::newLook — Theme.newLook; DESIGN.md "Fields", docs/REDESIGN.md
+// "Screens → Search and the palette"): a capsule on Layer 3 with the focus ring, and in it, while
+// search by meaning can be had (`meaningShown`), its toggle named by its words ("Search by meaning";
+// on a compact window its icon alone, the name for screen readers): a click asks `meaning` {on}.
 #pragma once
 
 #include "partrecorder.h"
@@ -38,15 +43,26 @@ struct SearchFieldLook {
     QString placeholder; // "Search in all notes…"
     QString label;       // "Search"
     QString query;       // the text the host shows
+
+    // The new look (above); off, none of the fields below is read.
+    bool newLook = false;
+    float ringWidth = 1; // the focus ring (2 in the new look)
+    bool meaningShown = false; // search by meaning can be had here (Workspace.semantic.available)
+    bool meaning = false;      // it is on
+    bool compact = false;      // a narrow window: the toggle's icon alone
+    QString meaningLabel;      // "Search by meaning"
+    atrament::Color hover = atrament::rgba(0x8c959f1a);  // the toggle under the pointer (Theme.bgHover)
+    atrament::Color toggleOn = atrament::rgb(0xd8dde4);  // the toggle on (Theme.bgElevated2, Layer 4)
+    float smallSize = 12;                                // its words (Theme.textSm)
     // From AtramentView.viewLook: the colours and sizes above by name, uiFamily, placeholder,
-    // label, query.
+    // label, query; the new look's switches and meaningLabel.
     static SearchFieldLook fromMap(const QVariantMap &look);
 };
 
 class SearchFieldView {
 public:
     using Look = SearchFieldLook;
-    enum class Part { Field, Clear };
+    enum class Part { Field, Clear, Meaning };
     static Part partNamed(const QString &name);
 
     // (`model`: none — AtramentView's model-less kind.)
@@ -71,6 +87,8 @@ private:
     bool keyDown(const atrament::Keystroke &k, atrament::Context<SearchFieldView> &cx);
     void setText(const QString &text, atrament::Context<SearchFieldView> &cx);
     void act(const QString &action, const QVariantMap &args) const;
+    // The new look's toggle of search by meaning.
+    atrament::AnyElement meaningToggle();
 
     atrament::EntityId m_id;
     atrament::Entity<atrament::TextInput> m_input;

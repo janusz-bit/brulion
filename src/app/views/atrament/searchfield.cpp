@@ -6,6 +6,8 @@
 
 #include <QCoreApplication>
 
+#include <algorithm>
+
 namespace brulion::views::atr {
 
 namespace at = brulion::atrament;
@@ -18,16 +20,24 @@ constexpr ColorField<SearchFieldLook> kColors[] = {
         {"background", &SearchFieldLook::background}, {"text", &SearchFieldLook::text},
         {"muted", &SearchFieldLook::muted},           {"border", &SearchFieldLook::border},
         {"focusRing", &SearchFieldLook::focusRing},   {"caret", &SearchFieldLook::caret},
-        {"selection", &SearchFieldLook::selection}};
+        {"selection", &SearchFieldLook::selection},   {"hover", &SearchFieldLook::hover},
+        {"toggleOn", &SearchFieldLook::toggleOn}};
 constexpr SizeField<SearchFieldLook> kSizes[] = {{"textSize", &SearchFieldLook::textSize},
                                                  {"height", &SearchFieldLook::height},
-                                                 {"radius", &SearchFieldLook::radius}};
+                                                 {"radius", &SearchFieldLook::radius},
+                                                 {"ringWidth", &SearchFieldLook::ringWidth},
+                                                 {"smallSize", &SearchFieldLook::smallSize}};
+constexpr FlagField<SearchFieldLook> kFlags[] = {{"newLook", &SearchFieldLook::newLook},
+                                                 {"meaningShown", &SearchFieldLook::meaningShown},
+                                                 {"meaning", &SearchFieldLook::meaning},
+                                                 {"compact", &SearchFieldLook::compact}};
 
 // The look's words beyond its colours and sizes: the placeholder, the name, the query shown.
 constexpr std::pair<const char *, QString SearchFieldLook::*> kWords[] = {
         {"placeholder", &SearchFieldLook::placeholder},
         {"label", &SearchFieldLook::label},
-        {"query", &SearchFieldLook::query}};
+        {"query", &SearchFieldLook::query},
+        {"meaningLabel", &SearchFieldLook::meaningLabel}};
 
 QString qstr(std::u16string_view s)
 {
@@ -49,12 +59,12 @@ constexpr FieldKey kKeys[] = {{u"down", u"move", 1, false},     {u"up", u"move",
 
 SearchFieldLook SearchFieldLook::fromMap(const QVariantMap &look)
 {
-    return withWordsFrom(lookFrom(look, kColors, kSizes), look, kWords);
+    return withWordsFrom(lookFrom(look, kColors, kSizes, kFlags), look, kWords);
 }
 
 SearchFieldView::Part SearchFieldView::partNamed(const QString &name)
 {
-    return partByName(name, {{u"clear"_s, Part::Clear}}, Part::Field);
+    return partByName(name, {{u"clear"_s, Part::Clear}, {u"meaning"_s, Part::Meaning}}, Part::Field);
 }
 
 SearchFieldView::SearchFieldView(at::Context<SearchFieldView> &cx, QObject *) : m_id(cx.entityId())
@@ -152,7 +162,7 @@ at::AnyElement SearchFieldView::render(at::Window &window, at::Context<SearchFie
             .px(12)
             .h(m_look.height)
             .bg(m_look.background)
-            .border(1)
+            .border(m_look.ringWidth)
             .borderColor(m_look.focusRing)
             .rounded(m_look.radius)
             .textSize(m_look.textSize)
@@ -189,6 +199,42 @@ at::AnyElement SearchFieldView::render(at::Window &window, at::Context<SearchFie
                                                                   v.setText(QString(), c);
                                                               });
                                                   }));
+            })
+            .when(m_look.newLook && m_look.meaningShown, [this](at::Div &&d) { return std::move(d).child(meaningToggle()); });
+}
+
+// Search by meaning as a toggle at the field's end: its icon and words (on a compact window the
+// icon alone), Layer 4 while on; a click asks to turn it over.
+at::AnyElement SearchFieldView::meaningToggle()
+{
+    const bool on = m_look.meaning;
+    const at::Color ink = on ? m_look.text : m_look.muted;
+    const SearchFieldView *self = this;
+    return at::div()
+            .relative()
+            .flexShrink0()
+            .flexRow()
+            .itemsCenter()
+            .gap(4)
+            .h(std::max(24.0f, m_look.height - 10))
+            .px(m_look.compact ? 6 : 10)
+            .roundedFull()
+            .cursorPointer()
+            .bg(on ? m_look.toggleOn : at::transparent())
+            .when(!on, [this](at::Div &&d) {
+                return std::move(d).hover([look = m_look.hover](at::Style &s) { s.background = at::Background::solid(look); });
+            })
+            .role(at::Role::Switch)
+            .checked(on)
+            .ariaLabel(u16View(m_look.meaningLabel))
+            .textSize(m_look.smallSize)
+            .textColor(ink)
+            .child(editor::atr::iconElement(u"sparkles"_s, 14, ink))
+            .when(!m_look.compact,
+                  [this](at::Div &&d) { return std::move(d).child(at::text(u16View(m_look.meaningLabel)).maxLines(1)); })
+            .child(m_parts.tracker(0, Part::Meaning, false))
+            .onClick([self, on](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"meaning"_s, {{u"on"_s, !on}});
             });
 }
 

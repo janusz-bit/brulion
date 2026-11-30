@@ -2,6 +2,7 @@
 
 #include "lookmap.h"
 #include "matchspans.h"
+#include "pagesview.h" // (shownFolder, systemFolderNames)
 
 #include "pageicons.h"
 #include "searchmodel.h" // (its roles)
@@ -51,30 +52,65 @@ namespace {
 constexpr ColorField<SearchLook> kColors[] = {
         {"background", &SearchLook::background}, {"text", &SearchLook::text},      {"muted", &SearchLook::muted},
         {"faint", &SearchLook::faint},           {"match", &SearchLook::match},    {"hover", &SearchLook::hover},
-        {"selected", &SearchLook::selected},     {"pressed", &SearchLook::pressed}};
+        {"selected", &SearchLook::selected},     {"pressed", &SearchLook::pressed},  {"link", &SearchLook::link}};
 constexpr SizeField<SearchLook> kSizes[] = {{"textSize", &SearchLook::textSize},
                                             {"smallSize", &SearchLook::smallSize},
                                             {"lineHeight", &SearchLook::lineHeight},
                                             {"sideMargin", &SearchLook::sideMargin},
-                                            {"radius", &SearchLook::radius}};
+                                            {"radius", &SearchLook::radius},
+                                            {"metaSize", &SearchLook::metaSize},
+                                            {"rowRadius", &SearchLook::rowRadius},
+                                            {"narrowWidth", &SearchLook::narrowWidth}};
+constexpr FlagField<SearchLook> kFlags[] = {{"newLook", &SearchLook::newLook}, {"idle", &SearchLook::idle}};
+constexpr TextField<SearchLook> kTexts[] = {{"textFamily", &SearchLook::textFamily},
+                                            {"metaFamily", &SearchLook::metaFamily}};
 
 } // namespace
 
 namespace {
 
-// The look's own inputs beyond its colours and sizes: the recent searches, nothing typed.
+// The look's own inputs beyond its colours, sizes and switches: the recent searches, the new look's
+// fonts and the notebook's own folders' names.
 SearchLook withRecent(SearchLook look, const QVariantMap &map)
 {
     look.recent = map.value(u"recent"_s).toStringList();
-    look.idle = map.value(u"idle"_s).toBool();
+    look = withFieldsFrom(std::move(look), map, kTexts, [](const QVariant &v) { return v.toString().toStdU16String(); });
+    if (map.value(u"systemFolders"_s).toBool())
+        look.folderNames = systemFolderNames(map.value(u"journalsFolder"_s).toString());
     return look;
+}
+
+// The matches (display positions of a rendered text) as spans: bold, and in `match` where the text
+// is plain — a chip or a tag keeps its own colours (DESIGN.md "The One Job Rule"); one span per run
+// of adjacent positions alike, positions outside the text skipped.
+std::vector<at::TextSpan> matchedRuns(const markdown::RenderedText &rt, const QVariantList &positions,
+                                      at::Color match)
+{
+    std::vector<at::TextSpan> spans;
+    for (const QVariant &p : positions) {
+        const int at = p.toInt();
+        if (at < 0 || at >= rt.text.size())
+            continue;
+        const markdown::RenderedRun *run = rt.runAt(at);
+        const bool plain = !run || run->background == markdown::RenderedBackground::None;
+        if (!spans.empty() && spans.back().range.end == at && spans.back().style.color.has_value() == plain) {
+            spans.back().range.end = at + 1;
+            continue;
+        }
+        at::TextStyleRefinement marked;
+        marked.fontWeight = at::FontWeight{at::FontWeight::Bold};
+        if (plain)
+            marked.color = match;
+        spans.push_back({at::Range{at, at + 1}, marked});
+    }
+    return spans;
 }
 
 } // namespace
 
 SearchLook SearchLook::fromMap(const QVariantMap &look)
 {
-    return withRecent(lookFrom(look, kColors, kSizes), look);
+    return withRecent(lookFrom(look, kColors, kSizes, kFlags), look);
 }
 
 SearchResultsView::Part SearchResultsView::partNamed(const QString &name)
@@ -106,6 +142,8 @@ SearchResultsView::RowData SearchResultsView::rowData(int row) const
     d.matchedPages = i.data(SearchResultModel::MatchedPagesRole).toInt();
     d.ocr = i.data(SearchResultModel::OcrRole).toBool();
     d.byMeaning = i.data(SearchResultModel::ByMeaningRole).toBool();
+    d.excerptHtml = i.data(SearchResultModel::ExcerptHtmlRole).toString();
+    d.excerptHtmlMatches = i.data(SearchResultModel::ExcerptHtmlMatchesRole).toList();
     return d;
 }
 
@@ -132,9 +170,10 @@ QString SearchResultsView::partInfo(const RowData &d)
     return place + u" · "_s + (slides ? viewWords("%n more slide(s) match", more) : viewWords("%n more part(s) match", more));
 }
 
-at::AnyElement SearchResultsView::render(at::Window &, at::Context<SearchResultsView> &)
+at::AnyElement SearchResultsView::render(at::Window &window, at::Context<SearchResultsView> &)
 {
     m_parts.clear();
+    m_narrow = window.viewportSize().width < m_look.narrowWidth;
     SearchResultsView *self = this;
     const std::u16string family = m_look.uiFamily;
     return at::div()
@@ -232,7 +271,7 @@ at::AnyElement SearchResultsView::renderRow(std::size_t row)
             .mx(m_look.sideMargin - 8)
             .px(12)
             .py(8)
-            .rounded(m_look.radius)
+            .rounded(m_look.newLook ? m_look.rowRadius : m_look.radius)
             .bg(current ? m_look.selected : at::transparent())
             .hover([look = m_look.hover, current](at::Style &s) {
                 if (!current)
@@ -251,7 +290,7 @@ at::AnyElement SearchResultsView::renderRow(std::size_t row)
                        [self, r](const at::MouseUpEvent &, at::Window &, at::App &) {
                            self->act(u"open"_s, {{u"row"_s, r}, {u"target"_s, u"tab"_s}});
                        })
-            .child(rowColumn(r, d, match))
+            .child(m_look.newLook ? newLookRow(r, d, match) : rowColumn(r, d, match))
             .child(tracker(r, Part::Row));
 }
 
@@ -299,6 +338,87 @@ at::AnyElement SearchResultsView::heading(int row, const RowData &d, at::Color m
                                       .textColor(m_look.faint)
                                       .child(at::text(u16View(d.folder))));
     return std::move(line).child(tracker(row, Part::Title));
+}
+
+// The new look's row: the kind's icon (ink faint, level with the title's line) beside the result's
+// lines — its heading, its excerpt rendered (two lines at most), "Close in meaning", an attachment's
+// place.
+at::AnyElement SearchResultsView::newLookRow(int row, const RowData &d, at::Color match)
+{
+    at::Div column = at::div().relative().flex1().minW(0).flexCol().gap(2).child(newLookHeading(row, d, match));
+    if (!d.excerpt.isEmpty())
+        std::move(column).child(at::div()
+                                        .textColor(m_look.muted)
+                                        .when(!m_look.textFamily.empty(),
+                                              [this](at::Div &&e) { return std::move(e).fontFamily(m_look.textFamily); })
+                                        .child(renderedExcerpt(d, match)));
+    if (d.byMeaning)
+        std::move(column).child(caption(u"sparkles"_s, viewWords("Close in meaning")));
+    if (d.attachment())
+        std::move(column).child(caption(d.ocr ? u"scan-text"_s : QString(),
+                                        pageInfo(d) + (d.ocr ? u"  ·  "_s + viewWords("Recognized text") : QString())));
+    return at::div()
+            .wFull()
+            .flexRow()
+            .itemsStart()
+            .gap(10)
+            .child(at::div()
+                           .flexShrink0()
+                           .h(m_look.lineHeight)
+                           .flexRow()
+                           .itemsCenter()
+                           .child(editor::atr::iconElement(kindIcon(d), 16, m_look.faint)))
+            .child(std::move(column));
+}
+
+// The new look's heading: the title (a daily note's date in words) with its matches, the folder in
+// meta at the line's end (less of the line on a narrow window).
+at::AnyElement SearchResultsView::newLookHeading(int row, const RowData &d, at::Color match)
+{
+    const QString title = headingOf(d);
+    const QString folder = folderShown(d);
+    at::Div line = at::div()
+                           .relative()
+                           .flexRow()
+                           .itemsCenter()
+                           .gap(8)
+                           .child(at::div().flex1().minW(0).fontSemibold().child(highlighted(
+                                   title, d.journalDate.isEmpty() ? d.titleMatches : QVariantList(), match, 1)));
+    if (!folder.isEmpty())
+        std::move(line).child(at::div()
+                                      .flexShrink0()
+                                      .maxW(m_narrow ? 120 : 220)
+                                      .whitespaceNowrap()
+                                      .lineClamp(1)
+                                      .textSize(m_look.metaSize)
+                                      .textColor(m_look.faint)
+                                      .when(!m_look.metaFamily.empty(),
+                                            [this](at::Div &&e) { return std::move(e).fontFamily(m_look.metaFamily); })
+                                      .child(at::text(u16View(folder))));
+    return std::move(line).child(tracker(row, Part::Title));
+}
+
+QString SearchResultsView::folderShown(const RowData &d) const
+{
+    return d.journalDate.isEmpty() ? shownFolder(d.folder, m_look.folderNames) : QString();
+}
+
+at::AnyElement SearchResultsView::renderedExcerpt(const RowData &d, at::Color match) const
+{
+    if (d.excerptHtml.isEmpty())
+        return matchedText(d.excerpt, d.excerptMatches, match, 2);
+    const markdown::RenderedText rt = markdown::renderedTextFromHtml(d.excerptHtml);
+    editor::atr::PagePalette palette;
+    palette.text = m_look.muted;
+    palette.muted = m_look.faint;
+    palette.link = m_look.link;
+    palette.code = m_look.muted;
+    if (!m_look.metaFamily.empty())
+        palette.codeFamily = m_look.metaFamily;
+    std::vector<at::TextSpan> spans = editor::atr::renderedSpans(rt, palette);
+    for (at::TextSpan &span : matchedRuns(rt, d.excerptHtmlMatches, match))
+        spans.push_back(std::move(span));
+    return at::text(u16View(rt.text)).spans(spans).maxLines(2);
 }
 
 // A caption line: an icon (none: "") and its words, faint.

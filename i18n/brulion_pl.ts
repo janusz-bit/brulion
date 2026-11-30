@@ -22801,6 +22801,11 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <source>Search</source>
         <translation>Szukaj</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/content/SearchAtramentField.qml" line="44"/>
+        <source>Search by meaning</source>
+        <translation>Szukaj w znaczeniu</translation>
+    </message>
 </context>
 <context>
     <name>SearchAtramentList</name>
@@ -23084,6 +23089,16 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <location filename="../src/app/qml/views/SearchView.qml" line="372"/>
         <source>Replace in notebook</source>
         <translation>Zamień w notatniku</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="426"/>
+        <source>More</source>
+        <translation>Więcej</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="804"/>
+        <source>Replace in notebook…</source>
+        <translation>Zamień w notatniku…</translation>
     </message>
 </context>
 <context>

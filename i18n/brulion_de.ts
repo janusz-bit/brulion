@@ -22602,6 +22602,11 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <source>Search</source>
         <translation>Suchen</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/content/SearchAtramentField.qml" line="44"/>
+        <source>Search by meaning</source>
+        <translation>Nach Bedeutung suchen</translation>
+    </message>
 </context>
 <context>
     <name>SearchAtramentList</name>
@@ -22879,6 +22884,16 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <location filename="../src/app/qml/views/SearchView.qml" line="372"/>
         <source>Replace in notebook</source>
         <translation>Im Notizbuch ersetzen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="426"/>
+        <source>More</source>
+        <translation>Mehr</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SearchView.qml" line="804"/>
+        <source>Replace in notebook…</source>
+        <translation>Im Notizbuch ersetzen…</translation>
     </message>
 </context>
 <context>

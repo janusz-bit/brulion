@@ -21,6 +21,9 @@ AtramentView {
     property bool idle: false
 
     view: "search"
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Search and the
+    // palette": its fields from `newLook` on; off, the view reads none of them and the rows stay as
+    // they were.)
     viewLook: ({
         background: Theme.bg,
         text: Theme.fg,
@@ -37,7 +40,18 @@ AtramentView {
         radius: Theme.radius,
         uiFamily: Theme.fontUi,
         recent: list.recent,
-        idle: list.idle
+        idle: list.idle,
+        newLook: Theme.newLook,
+        link: Theme.link,
+        metaSize: Theme.textXs,
+        rowRadius: Theme.radiusSm,
+        narrowWidth: Theme.compactBreakpoint,
+        textFamily: Theme.fontEditor,
+        metaFamily: Theme.fontMono,
+        // The notebook's own folders in the interface's language, as All pages and the sidebar name
+        // them (views/atrament/pagesview.h systemFolderNames()).
+        systemFolders: Theme.newLook,
+        journalsFolder: AppController.routeText(Workspace.config, "journalsFolder")
     })
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Search results")
