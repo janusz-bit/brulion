@@ -41,6 +41,8 @@ public:
     int framesPresented() const { return m_frames; }
     static std::uint32_t xWindowOf(const PlatformWindow &window);
     std::string cursorShown() const { return m_cursorShown; }
+    // Whether an input method answered (IBus's portal on the session bus).
+    bool hasInputMethod() const;
 
     struct State;
 
@@ -50,6 +52,7 @@ private:
     bool round(std::chrono::milliseconds wait) override;
     bool allClosed() const override;
     void dispatch(void *event);
+    void attachInputMethod();
 
     std::unique_ptr<State> m;
     int m_frames = 0;

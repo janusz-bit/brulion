@@ -94,6 +94,9 @@ public:
     Modifiers currentModifiers() const { return m_modifiers; }
     Target pointerTarget() const { return m_pointerTarget; }
     Target keyboardTarget() const { return m_keyboardTarget; }
+    // The keysym of a key in the current state (an input method is given keysyms); 0 without a
+    // keymap.
+    std::uint32_t keysym(std::uint32_t evdev) const;
 
 private:
     Keystroke keystroke(std::uint32_t evdev) const;

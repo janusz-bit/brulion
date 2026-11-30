@@ -3572,9 +3572,22 @@ for the loop meanwhile; while this process owns it, its own text. Tested on Xvfb
 application on a thread of its own: the field's Ctrl+C read back, its Ctrl+V of the other's copy
 ("zażółć gęślą", "jaźń"). Found by valgrind: an event sent is 32 bytes and SelectionNotify's
 struct has 24 — sent from a zeroed 32-byte buffer. **Not yet**: PRIMARY (the middle click), INCR
-(text above a request's size), XIM / IBus for input methods, drag and drop, MIT-SHM, the
+(text above a request's size), XIM, drag and drop, MIT-SHM, the
 window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
 changing while running.
+
+The input method (`freedesktop/ibus.h`) is IBus's D-Bus protocol through its portal
+(`org.freedesktop.portal.IBus` on the session bus), which IBus and fcitx5's IBus frontend both
+serve — the toolkits' way off XIM: an input context focused while a field of ours takes text, told
+the surrounding text and the caret's rectangle on the screen; the field's keys go to it first
+(ProcessKeyEvent, the keysym from the router's keymap) and what it answers — CommitText,
+UpdatePreeditText, HidePreeditText, DeleteSurroundingText (characters, not bytes), a key given
+back — becomes imeedit's edits (shared with Wayland's text-input-v3). Tested: the conversions
+(`tst_atrament_ibus`: characters and bytes, commits, preedits, deletions past the ends, IBus's
+state bits) and on Xvfb an input method of the test's own on a private bus (libdbus, a thread of
+its own): created, focused with the field, told its text and caret, "x" let through, "z" taken
+with a preedit and committed as "ż", "q" given back — "xżq" in the field. **Not yet**: checked with
+fcitx5 or IBus themselves on X (fcitx5 on Xvfb kept its own keymap; by hand on a real session).
 
 **For the lead** (found by both platforms' tests): `Window::dispatchKey` takes the focus path from
 the rendered frame, so keys that arrive between a `focus()` (a click on a field) and the next frame

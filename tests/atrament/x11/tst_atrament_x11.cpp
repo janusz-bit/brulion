@@ -12,19 +12,25 @@
 #include <xcb/xcb.h>
 #include <xcb/xtest.h>
 
+#include <dbus/dbus.h>
+
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <sys/prctl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #include <linux/input-event-codes.h>
@@ -285,10 +291,13 @@ struct Fixture {
     Entity<View> view;
     Window *window = nullptr;
     std::unique_ptr<Client> client;
-    bool start()
+    // `sessionBus`: the session's D-Bus (an input method's); none by default — never the user's.
+    bool start(const QString &sessionBus = {})
     {
         if (!server.start())
             return false;
+        qputenv("DBUS_SESSION_BUS_ADDRESS",
+                sessionBus.isEmpty() ? QByteArray("unix:path=/nonexistent/brulion-test-bus") : sessionBus.toUtf8());
         platform = std::shared_ptr<X11Platform>(X11Platform::connect(server.display.constData()));
         if (!platform)
             return false;
@@ -328,6 +337,7 @@ private Q_SLOTS:
     void cursorOnXvfb();
     void closedByTheWindowManager();
     void copyAndPaste();
+    void inputMethodOverIbus();
     void galleryWithoutQt();
 };
 
@@ -524,6 +534,162 @@ void TestAtramentX11::copyAndPaste()
     other.stop = true;
     owner.join();
     QVERIFY2(pasted, qPrintable(q(f.search().text())));
+}
+
+// An input method over IBus's portal on a private session bus — the test's own, as IBus and
+// fcitx5 serve it: the platform creates an input context, focuses it with the field, tells it the
+// surrounding text and where the caret is on the screen, gives it the field's keys; the method
+// takes "z" and answers with a preedit, then commits "ż"; it lets "x" through and gives "q" back
+// (both typed by the platform itself).
+namespace {
+
+// The test's IBus (libdbus on a thread of its own: the platform's calls block for its answers).
+struct FakeIbus {
+    std::string address;
+    std::string path = "/org/freedesktop/IBus/InputContext_1";
+    std::vector<std::string> calls;
+    std::mutex mutex;
+    std::atomic<bool> stop = false;
+    std::atomic<bool> ready = false;
+    DBusConnection *c = nullptr;
+
+    // An IBusText of `t` (s "IBusText", a{sv}, s, v (s "IBusAttrList", a{sv}, av)).
+    static void appendText(DBusMessageIter &it, const char *t)
+    {
+        DBusMessageIter v, st, a, attrs, ast, aa, av;
+        dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "(sa{sv}sv)", &v);
+        dbus_message_iter_open_container(&v, DBUS_TYPE_STRUCT, nullptr, &st);
+        const char *type = "IBusText";
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &type);
+        dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "{sv}", &a);
+        dbus_message_iter_close_container(&st, &a);
+        dbus_message_iter_append_basic(&st, DBUS_TYPE_STRING, &t);
+        dbus_message_iter_open_container(&st, DBUS_TYPE_VARIANT, "(sa{sv}av)", &attrs);
+        dbus_message_iter_open_container(&attrs, DBUS_TYPE_STRUCT, nullptr, &ast);
+        const char *list = "IBusAttrList";
+        dbus_message_iter_append_basic(&ast, DBUS_TYPE_STRING, &list);
+        dbus_message_iter_open_container(&ast, DBUS_TYPE_ARRAY, "{sv}", &aa);
+        dbus_message_iter_close_container(&ast, &aa);
+        dbus_message_iter_open_container(&ast, DBUS_TYPE_ARRAY, "v", &av);
+        dbus_message_iter_close_container(&ast, &av);
+        dbus_message_iter_close_container(&attrs, &ast);
+        dbus_message_iter_close_container(&st, &attrs);
+        dbus_message_iter_close_container(&v, &st);
+        dbus_message_iter_close_container(&it, &v);
+    }
+    void signal(const char *member, const char *text, bool preedit)
+    {
+        DBusMessage *s = dbus_message_new_signal(path.c_str(), "org.freedesktop.IBus.InputContext", member);
+        DBusMessageIter it;
+        dbus_message_iter_init_append(s, &it);
+        appendText(it, text);
+        if (preedit) {
+            const dbus_uint32_t cursor = 1;
+            const dbus_bool_t visible = true;
+            dbus_message_iter_append_basic(&it, DBUS_TYPE_UINT32, &cursor);
+            dbus_message_iter_append_basic(&it, DBUS_TYPE_BOOLEAN, &visible);
+        }
+        dbus_connection_send(c, s, nullptr);
+        dbus_message_unref(s);
+    }
+    void forward(dbus_uint32_t keysym, dbus_uint32_t code, dbus_uint32_t state)
+    {
+        DBusMessage *s = dbus_message_new_signal(path.c_str(), "org.freedesktop.IBus.InputContext", "ForwardKeyEvent");
+        dbus_message_append_args(s, DBUS_TYPE_UINT32, &keysym, DBUS_TYPE_UINT32, &code, DBUS_TYPE_UINT32, &state,
+                                 DBUS_TYPE_INVALID);
+        dbus_connection_send(c, s, nullptr);
+        dbus_message_unref(s);
+    }
+    static DBusHandlerResult handle(DBusConnection *, DBusMessage *m, void *data)
+    {
+        auto &f = *static_cast<FakeIbus *>(data);
+        if (dbus_message_get_type(m) != DBUS_MESSAGE_TYPE_METHOD_CALL)
+            return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
+        const std::string member = dbus_message_get_member(m);
+        {
+            const std::lock_guard lock(f.mutex);
+            f.calls.push_back(member);
+        }
+        DBusMessage *r = dbus_message_new_method_return(m);
+        if (member == "CreateInputContext") {
+            const char *p = f.path.c_str();
+            dbus_message_append_args(r, DBUS_TYPE_OBJECT_PATH, &p, DBUS_TYPE_INVALID);
+        } else if (member == "ProcessKeyEvent") {
+            dbus_uint32_t keysym = 0, code = 0, state = 0;
+            dbus_message_get_args(m, nullptr, DBUS_TYPE_UINT32, &keysym, DBUS_TYPE_UINT32, &code, DBUS_TYPE_UINT32,
+                                  &state, DBUS_TYPE_INVALID);
+            const dbus_bool_t take = keysym == 'z' || keysym == 'q';
+            if (keysym == 'z' && !(state & (1u << 30))) {
+                f.signal("UpdatePreeditText", "ż", true);
+                f.signal("CommitText", "ż", false);
+            }
+            if (keysym == 'q') // (taken, then given back)
+                f.forward(keysym, code, state);
+            dbus_message_append_args(r, DBUS_TYPE_BOOLEAN, &take, DBUS_TYPE_INVALID);
+        }
+        dbus_connection_send(f.c, r, nullptr);
+        dbus_message_unref(r);
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+    void run()
+    {
+        c = dbus_connection_open_private(address.c_str(), nullptr);
+        dbus_bus_register(c, nullptr);
+        dbus_bus_request_name(c, "org.freedesktop.portal.IBus", 0, nullptr);
+        static const DBusObjectPathVTable vtable{nullptr, handle, nullptr, nullptr, nullptr, nullptr};
+        dbus_connection_register_fallback(c, "/org/freedesktop/IBus", &vtable, this);
+        ready = true;
+        while (!stop)
+            dbus_connection_read_write_dispatch(c, 10);
+        dbus_connection_close(c);
+        dbus_connection_unref(c);
+    }
+    bool called(const std::string &member)
+    {
+        const std::lock_guard lock(mutex);
+        return std::find(calls.begin(), calls.end(), member) != calls.end();
+    }
+};
+
+} // namespace
+
+void TestAtramentX11::inputMethodOverIbus()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    const QString daemon = QStandardPaths::findExecutable(u"dbus-daemon"_s);
+    if (daemon.isEmpty())
+        QSKIP("no dbus-daemon on PATH");
+    QProcess bus;
+    bus.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
+    bus.start(daemon, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
+    QVERIFY(bus.waitForStarted() && bus.waitForReadyRead(10000));
+    const QString address = QString::fromUtf8(bus.readLine()).trimmed();
+    // The method on a thread of its own (its bus served while the platform's loop runs).
+    FakeIbus ibus;
+    ibus.address = address.toStdString();
+    std::thread method([&] { ibus.run(); });
+    QTRY_VERIFY_WITH_TIMEOUT(ibus.ready.load(), 10000);
+    Fixture f;
+    QVERIFY(f.start(address));
+    QVERIFY(f.platform->hasInputMethod());
+    f.client->focus(f.xWindow());
+    f.client->click(200, 75);
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    const int frames = f.platform->framesPresented();
+    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
+    f.client->tap(KEY_X); // let through
+    f.client->tap(KEY_Z); // taken: "ż"
+    f.client->tap(KEY_Q); // taken and given back: typed by the platform
+    const bool typed = f.until([&] { return f.search().text() == u"xżq" && !f.search().markedRange(); });
+    ibus.stop = true;
+    method.join();
+    bus.terminate();
+    bus.waitForFinished(3000);
+    QVERIFY2(typed, qPrintable(q(f.search().text())));
+    for (const char *call : {"CreateInputContext", "SetCapabilities", "FocusIn", "SetSurroundingText",
+                             "SetCursorLocation", "ProcessKeyEvent"})
+        QVERIFY2(ibus.called(call), call);
 }
 
 // The gallery as its own program with no Qt library: its four sections drawn on the server.

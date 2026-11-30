@@ -373,6 +373,11 @@ void InputRouter::keyboardLeave()
     m_keyboardTarget = nullptr;
 }
 
+std::uint32_t InputRouter::keysym(std::uint32_t evdev) const
+{
+    return m_state ? xkb_state_key_get_one_sym(m_state, evdev + 8) : 0;
+}
+
 Keystroke InputRouter::keystroke(std::uint32_t evdev) const
 {
     const xkb_keycode_t code = evdev + 8;

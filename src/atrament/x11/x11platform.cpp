@@ -1,6 +1,10 @@
 #include "x11/x11platform.h"
 
 #include "freedesktop/eventloop.h"
+#include "freedesktop/imeedit.h"
+#if defined(ATRAMENT_ATSPI)
+#include "freedesktop/ibus.h"
+#endif
 #include "freedesktop/xkbinput.h"
 #include "raster/raster.h"
 #include "x11/x11clipboard.h"
@@ -53,12 +57,14 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
     void setTitle(std::u16string_view title) override;
+    void inputStateChanged() override;
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
     {
         m_platform.accessibilityChanged(*this, events);
     }
 
     xcb_window_t id() const { return m_window; }
+    InputHandler *inputHandler() const { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; }
     bool closed() const { return m_closed; }
     void send(const PlatformInput &input)
     {
@@ -94,6 +100,9 @@ private:
     RasterRenderer m_renderer;
     RasterTarget m_target;
     std::vector<std::uint32_t> m_pixels;
+    freedesktop::Surrounding m_sentSurrounding{"\x01", -1, -1}; // (none sent yet)
+    Rect screenRect(Rect r) const;
+    void tellCaret(InputHandler &h);
 };
 
 // --- the platform's state ----------------------------------------------------------------------
@@ -112,6 +121,18 @@ struct X11Platform::State {
     std::uint16_t keyState = 0;                   // the modifiers of the last key event
     xcb_timestamp_t inputTime = XCB_CURRENT_TIME; // the last key's or button's (a copy names it)
     Selections selections;
+#if defined(ATRAMENT_ATSPI)
+    std::unique_ptr<IbusContext> ibus; // the input method (IBus's portal: IBus, fcitx5)
+    bool ibusFocused = false;          // a field of ours has it
+    // The method focused while a field of ours takes text (told when that changes); whether it is.
+    bool setIbusFocus(bool on)
+    {
+        if (on != ibusFocused)
+            on ? ibus->focusIn() : ibus->focusOut();
+        ibusFocused = on;
+        return on;
+    }
+#endif
     std::deque<xcb_generic_event_t *> deferred; // read while a paste waited: the loop's next
     bool lost = false;
     EventLoop *loop = nullptr; // (the platform's)
@@ -244,6 +265,7 @@ std::unique_ptr<X11Platform> X11Platform::connect(const char *name)
                                                   XCB_XKB_PER_CLIENT_FLAG_DETECTABLE_AUTO_REPEAT, 0, 0, 0)
                                  .sequence);
     s.loadKeymap();
+    p->attachInputMethod();
     s.input.repeatInfo(0, 0); // (the server repeats)
     s.input.send = [](InputRouter::Target t, const PlatformInput &e) { static_cast<X11Window *>(t)->send(e); };
     s.input.activate = [](InputRouter::Target t, bool active) { static_cast<X11Window *>(t)->setActive(active); };
@@ -272,6 +294,28 @@ X11Platform::~X11Platform()
     xcb_disconnect(s.connection);
 }
 
+void X11Platform::attachInputMethod()
+{
+#if defined(ATRAMENT_ATSPI)
+    // The input method, where the session has IBus's portal (IBus, or fcitx5's IBus frontend).
+    State &s = *m;
+    s.ibus = IbusContext::create("brulion-atrament");
+    if (!s.ibus)
+        return;
+    IbusContext *ibus = s.ibus.get();
+    loop().watch(ibus->fd(), [ibus] { ibus->dispatch(); });
+    ibus->edited = [state = &s](const ImeEvents &events) {
+        auto *w = static_cast<X11Window *>(state->input.keyboardTarget());
+        if (InputHandler *h = w ? w->inputHandler() : nullptr)
+            applyImeEvents(*h, events);
+    };
+    // A key given back (the method did not want it): the platform's own.
+    ibus->forwarded = [state = &s](std::uint32_t, std::uint32_t evdev, std::uint32_t ibusState) {
+        state->input.key(evdev, !(ibusState & (1u << 30)));
+    };
+#endif
+}
+
 std::unique_ptr<PlatformWindow> X11Platform::openWindow(const WindowOptions &options)
 {
     return std::make_unique<X11Window>(*this, options);
@@ -285,6 +329,15 @@ void X11Platform::writeClipboard(std::u16string_view text)
 std::optional<std::u16string> X11Platform::readClipboard()
 {
     return m->selections.read(std::chrono::milliseconds(1000), m->deferred);
+}
+
+bool X11Platform::hasInputMethod() const
+{
+#if defined(ATRAMENT_ATSPI)
+    return bool(m->ibus);
+#else
+    return false;
+#endif
 }
 
 std::uint32_t X11Platform::xWindowOf(const PlatformWindow &window)
@@ -375,6 +428,19 @@ void onButton(State &s, const xcb_generic_event_t *e)
         s.input.pointerButton(code, pressed);
     }
 }
+// Whether the input method took the key (a field of ours focused: its keys are the method's first).
+bool toInputMethod(State &s, std::uint32_t evdev, std::uint16_t xState, bool released)
+{
+#if defined(ATRAMENT_ATSPI)
+    return s.ibus && s.ibusFocused && s.ibus->processKey(s.input.keysym(evdev), evdev, xState, released);
+#else
+    (void)s;
+    (void)evdev;
+    (void)xState;
+    (void)released;
+    return false;
+#endif
+}
 void onKey(State &s, const xcb_generic_event_t *e)
 {
     const auto &x = as<xcb_key_press_event_t>(e);
@@ -384,7 +450,9 @@ void onKey(State &s, const xcb_generic_event_t *e)
         s.keyState = x.state;
         s.input.modifiers(x.state & 0xff, 0, 0, (x.state >> 13) & 3);
     }
-    s.input.key(x.detail - 8, (e->response_type & 0x7f) == XCB_KEY_PRESS);
+    const bool pressed = (e->response_type & 0x7f) == XCB_KEY_PRESS;
+    if (!toInputMethod(s, x.detail - 8, x.state, !pressed))
+        s.input.key(x.detail - 8, pressed);
 }
 // The keyboard's focus coming or going (not the pointer's passing through: PointerRoot's).
 void onFocusIn(State &s, const xcb_generic_event_t *e)
@@ -513,6 +581,50 @@ void X11Window::setCursor(CursorStyle cursor)
     const std::uint32_t value = s.cursor(cursor, m_platform.m_cursorShown);
     xcb_change_window_attributes(s.connection, m_window, XCB_CW_CURSOR, &value);
     xcb_flush(s.connection);
+}
+
+void X11Window::inputStateChanged()
+{
+#if defined(ATRAMENT_ATSPI)
+    State &s = *m_platform.m;
+    if (!s.ibus || s.input.keyboardTarget() != this)
+        return;
+    InputHandler *h = inputHandler();
+    const std::optional<Surrounding> surrounding = h ? surroundingOf(*h) : std::nullopt;
+    if (!s.setIbusFocus(surrounding.has_value()))
+        return;
+    if (*surrounding != m_sentSurrounding) {
+        s.ibus->setSurroundingText(*surrounding);
+        m_sentSurrounding = *surrounding;
+    }
+    tellCaret(*h);
+#endif
+}
+
+void X11Window::tellCaret(InputHandler &h)
+{
+#if defined(ATRAMENT_ATSPI)
+    // The caret on the screen: where the candidate window goes.
+    const std::optional<InputHandler::Selection> sel = h.selection();
+    if (const std::optional<Rect> r = sel ? h.boundsForRange(sel->range()) : std::nullopt) {
+        const Rect screen = screenRect(*r);
+        m_platform.m->ibus->setCursorLocation(int(screen.origin.x), int(screen.origin.y), int(screen.size.width),
+                                              int(screen.size.height));
+    }
+#else
+    (void)h;
+#endif
+}
+
+Rect X11Window::screenRect(Rect r) const
+{
+    const State &s = *m_platform.m;
+    xcb_translate_coordinates_reply_t *t = xcb_translate_coordinates_reply(
+            s.connection, xcb_translate_coordinates(s.connection, m_window, s.screen->root, 0, 0), nullptr);
+    const Point origin = t ? Point{float(t->dst_x), float(t->dst_y)} : Point{};
+    std::free(t);
+    const float k = s.scale;
+    return {{origin.x + r.origin.x * k, origin.y + r.origin.y * k}, {r.size.width * k, r.size.height * k}};
 }
 
 void X11Window::requestFrame()
