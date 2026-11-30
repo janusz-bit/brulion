@@ -15,6 +15,8 @@ brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS br
 brulion_add_test(tst_atrament_diff SOURCES tst_atrament_diff.cpp LIBS brulion_views_atrament Qt6::Gui)
 brulion_add_test(tst_atrament_chatblocks SOURCES tst_atrament_chatblocks.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_lookmap SOURCES tst_atrament_lookmap.cpp LIBS brulion_views_atrament)
+brulion_add_test(tst_atrament_bottomnav SOURCES tst_atrament_bottomnav.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_bottomnav PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_chattranscript SOURCES tst_atrament_chattranscript.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_chattranscript PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_diff PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -57,6 +59,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     set_tests_properties(tst_views_qml_atrament_search PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_search_home}/data;XDG_CONFIG_HOME=${_search_home}/config;XDG_CACHE_HOME=${_search_home}/cache;XDG_STATE_HOME=${_search_home}/state${_search_profile}"
         FIXTURES_REQUIRED views_search_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # The phone's bottom navigation drawn by Atrament (qml/dev/BottomNavAtramentSelfTest.qml): the
+    # capsule, the current pill, a tap opening Tasks.
+    set(_bottomnav_home ${CMAKE_CURRENT_BINARY_DIR}/views-bottomnav-atrament-home)
+    brulion_test_profile(_bottomnav_profile views-bottomnav-atrament)
+    add_test(NAME tst_views_qml_atrament_bottomnav_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_bottomnav_home} ${_bottomnav_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_bottomnav_home PROPERTIES FIXTURES_SETUP views_bottomnav_atrament_home)
+    add_test(NAME tst_views_qml_atrament_bottomnav
+        COMMAND brulion --demo --route journals --editor-script bottomnav-atrament-selftest --atrament-views
+            --touch --no-single-instance --size 412x915 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_bottomnav PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_bottomnav_home}/data;XDG_CONFIG_HOME=${_bottomnav_home}/config;XDG_CACHE_HOME=${_bottomnav_home}/cache;XDG_STATE_HOME=${_bottomnav_home}/state${_bottomnav_profile}"
+        FIXTURES_REQUIRED views_bottomnav_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The AI chat's messages drawn by Atrament (qml/dev/ChatAtramentSelfTest.qml): a conversation
     # written into the demo, its bubbles on their sides, a message's menu at the pointer, a link followed.

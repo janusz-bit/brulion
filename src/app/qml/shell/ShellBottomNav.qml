@@ -93,6 +93,69 @@ Rectangle {
     Accessible.role: Accessible.PageTabList
     Accessible.name: qsTr("Navigation")
 
+    /// A view's item is current: its view is shown (the Journal's: a day too, Tags': a tag).
+    function isCurrent(id: string): bool {
+        return id === nav.view || (id === "journals" && nav.view === "journal") || (id === "tags" && nav.view === "tag")
+    }
+    /// The bar drawn by Atrament (docs/ATRAMENT.md step 12, the shell's first slice; Settings →
+    /// Editor, AppSettings.viewsAtrament, or `--atrament-views`): ShellBottomNavAtrament in the
+    /// capsule's place, its items made here.
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// The items as BottomNavView reads them (views/atrament/bottomnav.h): the views' tabs from the
+    /// `i`-th on, then the extensions' buttons shown.
+    function viewItems(i: int): list<var> {
+        if (i >= nav.shownIds.length)
+            return nav.extensionItemsFrom(0)
+        const id = nav.shownIds[i]
+        const title = nav.titleOf(id), icon = nav.iconOf(id), current = nav.isCurrent(id)
+        const badge = id === "flashcards" ? Workspace.extensions.flashcardsDue : 0
+        const rest = nav.viewItems(i + 1)
+        return Js.insertedAt(rest, 0, { id: id, title: title, icon: icon, current: current, badge: badge })
+    }
+    function extensionItemsFrom(j: int): list<var> {
+        if (j >= nav.extensionsShown)
+            return nav.noRows
+        const id = UiModels.stringField(nav.extensionItems[j], "id")
+        const label = UiModels.stringField(nav.extensionItems[j], "label")
+        const glyph = UiModels.stringField(nav.extensionItems[j], "icon")
+        const extension = UiModels.stringField(nav.extensionItems[j], "extension")
+        const opens = UiModels.stringField(nav.extensionItems[j], "view")
+        const current = opens !== "" && nav.extensionView === extension + "/" + opens
+        const rest = nav.extensionItemsFrom(j + 1)
+        return Js.insertedAt(rest, 0, { id: id, title: label, icon: glyph, current: current, extension: extension })
+    }
+    /// What the bar drawn by Atrament asks: a view opened, an extension's button run.
+    function atramentAction(action: string, args: var): void {
+        actionInfo.map = args
+        const id = "" + AppController.routeText(actionInfo.map, "id")
+        const current = AppController.routeInt(actionInfo.map, "current", 0) !== 0
+        const extension = "" + AppController.routeText(actionInfo.map, "extension")
+        if (action === "open")
+            nav.openView(id, current)
+        else if (action === "activate")
+            AppScripting.activate("bottomNav", extension, id, AppController.routeText(AppController.currentRoute, "path"), -1)
+    }
+    MapHolder { id: actionInfo }
+    Loader {
+        id: atramentBar
+        anchors.fill: parent
+        active: nav.usesAtrament
+        source: active ? "ShellBottomNavAtrament.qml" : ""
+        onLoaded: QmlCall.set(atramentBar.item, "nav", nav)
+        Binding {
+            target: atramentBar.item
+            property: "navItems"
+            value: nav.atramentItems
+            when: atramentBar.item !== null
+        }
+        Binding {
+            target: atramentBar.item
+            property: "navBottomInset"
+            value: nav.bottomInset
+            when: atramentBar.item !== null
+        }
+    }
+    readonly property list<var> atramentItems: nav.usesAtrament ? nav.viewItems(0) : nav.noRows
     function openView(id: string, current: bool): void {
         if (id === "journals" && current)
             AppController.openToday()
@@ -110,10 +173,7 @@ Rectangle {
         property string glyph
         property bool extensionCurrent: false
         readonly property string title: tab.label !== "" ? tab.label : nav.titleOf(itemId)
-        readonly property bool current: tab.label !== "" ? tab.extensionCurrent
-                                        : itemId === currentView
-                                          || (itemId === "journals" && currentView === "journal")
-                                          || (itemId === "tags" && currentView === "tag")
+        readonly property bool current: tab.label !== "" ? tab.extensionCurrent : nav.isCurrent(tab.itemId)
         /// The current item's width: its pill with the icon and the name — at most what the other
         /// items leave at their smallest (a name too long even then elides).
         /// (font.pixelSize read for real: a method's result is not followed — the width follows
@@ -213,10 +273,12 @@ Rectangle {
     BShadow {
         target: capsule
         level: 2
+        visible: !nav.usesAtrament
     }
     Rectangle {
         id: capsule
         objectName: "bottomNavCapsule"
+        visible: !nav.usesAtrament
         x: nav.sideMargin
         y: nav.topMargin
         width: nav.width - 2 * nav.sideMargin

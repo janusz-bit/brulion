@@ -2694,6 +2694,24 @@ the theme's tokens and nothing visual is written into a view as a number:
     * **Fidelity**: each slice compared with its QML by screenshots at 1280 × 800 and 412 × 915
       (touch) before it is done; the design skills' critique and audit (native for the phone) on
       them.
+    * **Built, slice 1** (2026-11-30): `views/atrament/bottomnav.h` (`BottomNavView`, the kind
+      `"bottomnav"`, no model) draws ShellBottomNav's capsule from the look's `items` — made by
+      ShellBottomNav itself (`viewItems`: its views' tabs, then the extensions' buttons that fit,
+      the same list its QML Repeater shows) —, its sizes named in `BottomNavLook` over the theme's
+      tokens; a tap asks `open {id, current}` or `activate {extension, id}`, which ShellBottomNav's
+      `atramentAction` sends where its own buttons do; the bar's height (capsule, margins, the
+      system's bar under it: `bottomInset`) given to the host. Screen readers see a tab list named
+      "Navigation" with a selected tab. Tests: `tst_atrament_bottomnav` (the current item the
+      widest, a touch target each, a tap's action, the badge, the extensions' buttons) and the
+      phone's self-test `tst_views_qml_atrament_bottomnav` (412 × 915, touch: a tap on Tasks opens
+      Tasks and its item becomes the pill), plus the capsule's edge and corners, the others
+      sharing the rest, hover and press, a badge (BBadge's: 18 px, 20 on touch, "99+") and a name
+      too long elided in its pill — the last two found different from the QML by the tests. On the
+      way: a QML file whose root is an AtramentView cannot declare a property AtramentView has (its
+      properties are FINAL: `bottomInset`, the journal's), so the host's is `navBottomInset`.
+      **Not yet**: the icon darker under the pointer or a finger (Theme.fg), the pill's width
+      animated and the press's scale, the focus ring, a long press's tooltip with the name, the
+      flashcards' count in the tab's description for screen readers.
 
 
 ### After the three views

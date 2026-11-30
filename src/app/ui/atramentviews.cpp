@@ -4,7 +4,8 @@
 // over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
 // `view: "tags"` — TagListView over the TagListModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
-// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —,
+// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, the model-less
+// `"bottomnav"` (the phone's bottom navigation, its height told),
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
 // their look from `viewLook` and
@@ -14,6 +15,7 @@
 
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
 #include "agendaview.h"
+#include "bottomnav.h"
 #include "calendarmodel.h"
 #include "chatmodels.h"
 #include "chattranscript.h"
@@ -182,6 +184,7 @@ void configure(views::SettingsView &, QQmlEngine *) { }
 void configure(views::DiffView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::ChatTranscriptView &, QQmlEngine *) { }
+void configure(views::BottomNavView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -236,6 +239,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
+                       {u"bottomnav", &makeAlone<views::BottomNavView>},
                        {u"diff", &makeAlone<views::DiffView>},
                        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
