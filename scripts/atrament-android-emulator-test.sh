@@ -11,7 +11,7 @@
 #
 # Environment: ANDROID_SDK_ROOT (default ~/.cache/brulion-android-sdk), ATRAMENT_EMULATOR_PORT
 # (default 5578: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
-# logcat), ATRAMENT_EMULATOR_KEEP=1 leaves the emulator running.
+# logcat), ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
 set -euo pipefail
 
 SCRIPT=$(readlink -f -- "$0")
@@ -36,6 +36,13 @@ export ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK
 export ANDROID_USER_HOME=$HOME/.cache/brulion-android-user-atramentapk
 export ANDROID_AVD_HOME=$ANDROID_USER_HOME/avd
 mkdir -p -- "$OUT" "$ANDROID_AVD_HOME"
+# One run at a time on this AVD and port: a second one (another worktree's copy of this script)
+# would wipe this one's emulator and kill it when it ends. It waits here instead.
+exec 9>"$ANDROID_USER_HOME/atrament-emulator.lock"
+if ! flock -n 9; then
+  info "Another run has the emulator on port $PORT: waiting for it"
+  flock 9
+fi
 rm -f -- "$OUT"/*
 if [[ -z ${JAVA_HOME:-} ]]; then
   JAVA_HOME=$(dirname -- "$(dirname -- "$(readlink -f -- "$(command -v java)")")")
@@ -57,7 +64,6 @@ info "Starting the emulator ($AVD, $SERIAL)"
   -gpu swangle_indirect >"$OUT/emulator.log" 2>&1 &
 emulator_pid=$!
 cleanup() {
-  [[ ${ATRAMENT_EMULATOR_KEEP:-0} == 1 ]] && return
   adb emu kill >/dev/null 2>&1 || true
   sleep 3
   kill "$emulator_pid" 2>/dev/null || true
@@ -90,7 +96,14 @@ first_frame() { adb logcat -d -s Atrament:I | grep "first frame" >/dev/null; }
 no_crash() { ! adb logcat -d -b all | grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|JNI DETECTED ERROR" >"$OUT/crash.txt"; }
 # A screenshot of the screen (raw RGBA), and what is in it: `distinct` colours (a drawn gallery has
 # many), `pixel x y` one pixel's hex, `differs a b` whether two screenshots differ.
-shot() { adb exec-out screencap >"$OUT/$1.raw"; }
+shot() { # (a busy emulator gives an empty capture now and then: tried again)
+  local _
+  for _ in 1 2 3 4 5; do
+    adb exec-out screencap >"$OUT/$1.raw" || true
+    (($(stat -c %s "$OUT/$1.raw") > 1024)) && return 0
+    sleep 1
+  done
+}
 pixels() { python3 -I - "$@" <<'EOF'
 import sys, struct
 def load(p):
@@ -194,6 +207,41 @@ check "a word taken back into a composition and changed ($state)" has "$state" "
 check "... the caret where it was ($state)" has "$state" "sel=3,3 before=[gęś] after=[Jut]"
 state=$(probe "finish;delete:3:1;commit:J:1")
 check "deleted around the caret, a letter committed ($state)" has "$state" "text=[Jutro o 9 zadzwonić do Łucji.⏎Kupić: chleb, masło, żurek.] sel=1,1"
+# Gboard's own keys, tapped where its window shows them (UI Automator's dump of every window): a
+# misspelled word and the space after it, at the text's end — Gboard corrects it there through
+# deleteSurroundingText, commitCorrection and commitText in one batch, as in Android's EditText;
+# the emulator's Gboard commits letter by letter, composing nothing, in EditText too.
+gboard_keys() { adb shell uiautomator dump --windows /sdcard/keys.xml >/dev/null 2>&1; adb shell cat /sdcard/keys.xml >"$OUT/keys.xml"; }
+key_at() { python3 -I - "$OUT/keys.xml" "$1" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r'content-desc="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % re.escape(sys.argv[2]), t, re.I)  # (Shift on: Gboard names its keys in capitals)
+print((int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2) if m else print("")
+PY
+}
+type_on_gboard() { # <keys…> (content descriptions: t, e, Space…)
+  local k xy
+  for k in "$@"; do
+    xy=$(key_at "$k")
+    [[ -n $xy ]] || return 1
+    # shellcheck disable=SC2086 # (x and y)
+    adb shell input tap $xy
+    sleep 0.8
+  done
+}
+probe "select:9999:9999;commit: :1" >/dev/null
+sleep 1
+gboard_keys
+if type_on_gboard t e h Space; then
+  sleep 1.5
+  state=$(probe)
+  # (Its autocorrection — "teh" → "The " — is Gboard's choice: right after a fresh boot it may
+  # leave the word; it does the same in Android's EditText, checked by hand: docs/ATRAMENT.md.)
+  check "Gboard's keys: a word typed at the text's end, capitalised after the full stop ($state)" \
+    grep -E -- "żurek\. (Teh|The) \] sel=62,62" <<<"$state"
+else
+  check "Gboard's keys found in its window" false
+fi
 told() { adb logcat -d -s AtramentIme:D | grep -F "updateSelection $1" >/dev/null; }
 check "InputMethodManager told the selection after a batch" told "7,7 composing -1,-1"
 check "... and a composition's region" told "3,3 composing 0,3"
@@ -201,6 +249,13 @@ check "the input method was restarted for the field (fieldChanged 5)" adb_log_ha
 
 check "nothing crashed" no_crash
 adb logcat -d >"$OUT/logcat.txt"
+# ATRAMENT_EMULATOR_KEEP=1: the emulator stays (for adb by hand) until $OUT/keep is removed, an
+# hour at most (steam-run's sandbox ends it with this script).
+if [[ ${ATRAMENT_EMULATOR_KEEP:-0} == 1 ]]; then
+  touch "$OUT/keep"
+  info "Keeping the emulator ($SERIAL) until $OUT/keep is removed"
+  for _ in $(seq 1 720); do [[ -e $OUT/keep ]] || break; sleep 5; done
+fi
 if ((failures)); then
   info "$failures check(s) failed — $OUT"
   exit 1

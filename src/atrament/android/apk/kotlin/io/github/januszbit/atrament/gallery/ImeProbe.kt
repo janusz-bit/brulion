@@ -11,7 +11,12 @@ package io.github.januszbit.atrament.gallery
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.app.AlertDialog
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
+import android.view.inputmethod.BaseInputConnection
+import android.widget.EditText
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import io.github.januszbit.atrament.AtramentView
@@ -22,6 +27,12 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        // `--es steps edittext`: Android's own EditText in a dialog, its text and composing region
+        // logged as they change — what the same keyboard does in a native field, to compare.
+        if (intent.getStringExtra("steps") == "edittext") {
+            showEditText(context)
+            return
+        }
         val ic = view.onCreateInputConnection(EditorInfo())
         if (ic == null) {
             Log.i("AtramentIme", "field=none")
@@ -46,5 +57,19 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
         Log.i("AtramentIme", "field=${view.nativeField(view.handle)} text=[${extracted?.text?.toString()?.replace('\n', '⏎')}] " +
             "sel=${extracted?.selectionStart},${extracted?.selectionEnd} " +
             "before=[${ic.getTextBeforeCursor(3, 0)}] after=[${ic.getTextAfterCursor(3, 0)}]")
+    }
+
+    private fun showEditText(context: Context) {
+        val field = EditText(context)
+        field.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable) {
+                Log.i("AtramentIme", "edittext=[$s] composing=${BaseInputConnection.getComposingSpanStart(s)}," +
+                    "${BaseInputConnection.getComposingSpanEnd(s)}")
+            }
+        })
+        AlertDialog.Builder(context).setView(field).show()
+        field.requestFocus()
     }
 }

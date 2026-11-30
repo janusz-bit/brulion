@@ -12,14 +12,25 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
+import android.view.inputmethod.SurroundingText
 import android.text.TextUtils
+import android.util.Log
 
 internal class AtramentInputConnection(private val view: AtramentView) : InputConnection {
     private val handle get() = view.handle
+    // The input method's calls in the log: `adb shell setprop log.tag.AtramentIme VERBOSE`.
+    private val trace = Log.isLoggable("AtramentIme", Log.VERBOSE)
+    private fun <T> traced(call: String, result: T): T {
+        if (trace) Log.v("AtramentIme", "$call -> $result")
+        return result
+    }
 
-    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? = view.nativeText(handle, 0, n)
-    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? = view.nativeText(handle, 1, n)
-    override fun getSelectedText(flags: Int): CharSequence? = view.nativeText(handle, 2, 0)?.takeIf { it.isNotEmpty() }
+    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? =
+        traced("getTextBeforeCursor($n)", view.nativeText(handle, 0, n))
+    override fun getTextAfterCursor(n: Int, flags: Int): CharSequence? =
+        traced("getTextAfterCursor($n)", view.nativeText(handle, 1, n))
+    override fun getSelectedText(flags: Int): CharSequence? =
+        traced("getSelectedText", view.nativeText(handle, 2, 0)?.takeIf { it.isNotEmpty() })
 
     override fun getCursorCapsMode(reqModes: Int): Int {
         val before = view.nativeText(handle, 0, 64) ?: return 0
@@ -28,6 +39,7 @@ internal class AtramentInputConnection(private val view: AtramentView) : InputCo
 
     override fun getExtractedText(request: ExtractedTextRequest?, flags: Int): ExtractedText? {
         val selection = IntArray(2)
+        traced("getExtractedText(flags $flags, token ${request?.token}, max ${request?.hintMaxChars})", 0)
         val text = view.nativeExtractedText(handle, request?.hintMaxChars ?: 0, selection) ?: return null
         return ExtractedText().apply {
             this.text = text
@@ -39,19 +51,20 @@ internal class AtramentInputConnection(private val view: AtramentView) : InputCo
         }
     }
 
-    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) =
-        view.nativeDeleteSurrounding(handle, beforeLength, afterLength, false)
+    override fun deleteSurroundingText(beforeLength: Int, afterLength: Int) = traced(
+        "deleteSurroundingText($beforeLength, $afterLength)", view.nativeDeleteSurrounding(handle, beforeLength, afterLength, false))
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) =
         view.nativeDeleteSurrounding(handle, beforeLength, afterLength, true)
-    override fun setComposingText(text: CharSequence, newCursorPosition: Int) =
-        view.nativeCommitText(handle, text.toString(), newCursorPosition, true)
-    override fun setComposingRegion(start: Int, end: Int) = view.nativeSetComposingRegion(handle, start, end)
-    override fun finishComposingText() = view.nativeFinishComposing(handle)
-    override fun commitText(text: CharSequence, newCursorPosition: Int) =
-        view.nativeCommitText(handle, text.toString(), newCursorPosition, false)
+    override fun setComposingText(text: CharSequence, newCursorPosition: Int) = traced(
+        "setComposingText($text, $newCursorPosition)", view.nativeCommitText(handle, text.toString(), newCursorPosition, true))
+    override fun setComposingRegion(start: Int, end: Int) =
+        traced("setComposingRegion($start, $end)", view.nativeSetComposingRegion(handle, start, end))
+    override fun finishComposingText() = traced("finishComposingText", view.nativeFinishComposing(handle))
+    override fun commitText(text: CharSequence, newCursorPosition: Int) = traced(
+        "commitText($text, $newCursorPosition)", view.nativeCommitText(handle, text.toString(), newCursorPosition, false))
     override fun commitCompletion(text: CompletionInfo?): Boolean =
         text?.text?.let { commitText(it, 1) } ?: false
-    override fun commitCorrection(correctionInfo: CorrectionInfo?) = true
+    override fun commitCorrection(correctionInfo: CorrectionInfo?) = traced("commitCorrection($correctionInfo)", true)
     override fun setSelection(start: Int, end: Int) = view.nativeSetSelection(handle, start, end)
 
     override fun performEditorAction(editorAction: Int): Boolean {
@@ -69,19 +82,19 @@ internal class AtramentInputConnection(private val view: AtramentView) : InputCo
 
     override fun beginBatchEdit(): Boolean {
         view.nativeBatch(handle, true)
-        return true
+        return traced("beginBatchEdit", true)
     }
 
     override fun endBatchEdit(): Boolean {
         view.nativeBatch(handle, false)
-        return true
+        return traced("endBatchEdit", true)
     }
 
-    override fun sendKeyEvent(event: KeyEvent): Boolean = view.dispatchKeyEvent(event)
+    override fun sendKeyEvent(event: KeyEvent): Boolean = traced("sendKeyEvent($event)", view.dispatchKeyEvent(event))
     override fun clearMetaKeyStates(states: Int) = true
     override fun reportFullscreenMode(enabled: Boolean) = true
-    override fun performPrivateCommand(action: String?, data: Bundle?) = false
-    override fun requestCursorUpdates(cursorUpdateMode: Int) = false
+    override fun performPrivateCommand(action: String?, data: Bundle?) = traced("performPrivateCommand($action)", false)
+    override fun requestCursorUpdates(cursorUpdateMode: Int) = traced("requestCursorUpdates($cursorUpdateMode)", false)
     override fun getHandler(): Handler? = null
     override fun closeConnection() {
         view.nativeFinishComposing(handle)

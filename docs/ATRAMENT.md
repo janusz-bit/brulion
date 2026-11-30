@@ -2809,6 +2809,14 @@ AccessibilityNodeProvider: TalkBack's accessibility focus kept there, touch expl
 events from a hit test), the tree built only while an accessibility service listens. On the
 emulator UI Automator reads it as TalkBack would (24 checks). **Not yet**: Gboard's own typing (its
 keys tapped) and TalkBack's speech (neither on the emulator's image: the phone), sharing.
+Then Gboard's own keys, tapped where its window shows them: the emulator's Gboard composes nothing
+— it commits letter by letter, in Android's own EditText as well (the gallery's debug `ImeProbe`
+opens one to compare: `--es steps edittext`) — and corrects a misspelled word on the space bar
+(`beginBatchEdit`, `deleteSurroundingText(3, 0)`, `commitCorrection`, `commitText("The ")`) in an
+Atrament field as in EditText, leaving the same words alone; capitals after a full stop
+(`getCursorCapsMode`) and its suggestions from the field's text work (25 checks; the input
+method's calls traced with `adb shell setprop log.tag.AtramentIme VERBOSE`). Composition with
+Gboard is left to the phone.
 
 **What the platform needs from the core (for the lead, `ui/platform.h`).** Sharing has no place
 in today's interface: Android's share sheet (`Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE` through
