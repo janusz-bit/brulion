@@ -618,7 +618,7 @@ at::AnyElement PageView::renderRow(std::size_t row)
         }
         // The new look's Linie and margin (pagemargin.cpp): nothing unless their looks are on.
         addOutlineLines(d, index, firstLineCentre);
-        addMarginParts(d, row, index, firstLineCentre, m_input && rowUid == m_editUid);
+        addMarginParts(d, row, index, firstLineCentre);
         return d;
     };
 

@@ -367,8 +367,9 @@ public:
     // The middle of drawn row `row`'s tick on the new look's margin (pagemargin.cpp; nothing
     // without one).
     std::optional<atrament::Point> marginTickPoint(int row) const;
-    // The rows the margin keeps a tick's state of (tests: rows leaving the model are forgotten).
-    std::size_t marginRowsKnown() const { return m_margin.kinds.size(); }
+    // The state the margin keeps of rows — their ticks' kinds and landings (tests: rows leaving the
+    // model are forgotten).
+    std::size_t marginRowsKnown() const { return m_margin.kinds.size() + m_margin.landings.size(); }
     // Where the caret before offset `offset` of the edited field is (its middle, window px; nothing
     // when no block is edited or past its text): the self-tests click a word of the field there.
     std::optional<atrament::Point> editPoint(int offset) const;
@@ -586,15 +587,15 @@ private:
         std::unordered_map<quint64, QString> kinds;
         std::unordered_map<quint64, std::chrono::steady_clock::time_point> landings;
         atrament::Subscription wake;
-        bool waking = false;
     };
     MarginState m_margin;
     bool m_reducedMotion = false; // the window's appearance (Appearance::reducedMotion)
-    // The rule of a page (pageColumn); the margin's parts of row `row` (its tick, label and dot,
-    // `firstLine` its first line's centre from the row's top); Linie's guide lines of a row.
+    // The rule of a page (pageColumn); the margin's parts of row `row` (its tick, label and — the
+    // row being edited — its dot, `firstLine` its first line's centre from the row's top); Linie's
+    // guide lines of a row.
     std::optional<atrament::AnyElement> marginRule() const;
     float marginRuleX() const; // the rule's centre in the view
-    void addMarginParts(atrament::Div &line, std::size_t row, const QModelIndex &index, float firstLine, bool edited);
+    void addMarginParts(atrament::Div &line, std::size_t row, const QModelIndex &index, float firstLine);
     void addTick(atrament::Div &line, std::size_t row, const QVariantList &ticks, float x, float firstLine,
                  float landed, bool edited) const;
     atrament::AnyElement tickMark(float x, float firstLine, std::u16string_view kind, float landed) const;

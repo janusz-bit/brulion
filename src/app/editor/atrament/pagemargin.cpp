@@ -118,15 +118,10 @@ void PageView::forgetRows(const QModelIndex &parent, int first, int last)
 
 void PageView::wakeForLanding()
 {
-    if (m_margin.waking || !m_app)
-        return;
-    m_margin.waking = true;
+    // (One timer: a new one replaces the one asked for by an earlier frame. m_app: render()'s.)
     const at::EntityId self = m_selfId;
     m_margin.wake = m_app->setTimeout(kLandingStep, [self](at::App &a) {
-        a.updateEntity<PageView>(self, [](PageView &v, at::Context<PageView> &c) {
-            v.m_margin.waking = false;
-            c.notify();
-        });
+        a.updateEntity<PageView>(self, [](PageView &, at::Context<PageView> &c) { c.notify(); });
     });
 }
 
@@ -146,7 +141,7 @@ bool PageView::tickGained(quint64 uid, const QString &kind)
 
 float PageView::tickLanded(quint64 uid, const QString &kind)
 {
-    const auto now = m_app ? m_app->platform().now() : std::chrono::steady_clock::now();
+    const auto now = m_app->platform().now(); // (the rows are drawn in render(), which sets m_app)
     const bool still = withoutMotion(); // in its place at once
     if (tickGained(uid, kind) && !still)
         m_margin.landings[uid] = now;
@@ -162,12 +157,13 @@ float PageView::tickLanded(quint64 uid, const QString &kind)
     return easeOut(t);
 }
 
-void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex &index, float firstLine, bool edited)
+void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex &index, float firstLine)
 {
     const MarginLook &l = m_marginLook;
     if (!l.shown)
         return;
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const bool edited = m_input && uid == m_editUid;
     const QVariantList ticks = index.data(BlockListModel::MarginTicksRole).toList();
     const QString kind = ticks.isEmpty() ? QString() : tickText(ticks.first(), QStringLiteral("kind"));
     const float landed = tickLanded(uid, kind);
@@ -189,7 +185,7 @@ void PageView::addTick(at::Div &line, std::size_t row, const QVariantList &ticks
     const QString label = tickText(ticks.first(), QStringLiteral("label"));
     const float labelRight = x - l.tickWidth / 2 - l.labelGap;
     const float labelWidth = float(label.size()) * l.labelSize * l.labelAdvance;
-    const bool labelShown = l.labels && labelWidth > 0 && labelWidth <= labelRight;
+    const bool labelShown = l.labels && !label.isEmpty() && labelWidth <= labelRight;
     if (labelShown)
         std::move(line).child(tickLabel(label, labelRight, firstLine, u16View(kind), landed));
     // The hit area: the tick with its label, left of the text column (the row's own click keeps the
