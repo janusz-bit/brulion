@@ -387,13 +387,13 @@ void TestAtramentWaylandSway::dragAndDropBetweenClients()
     }));
     f.seat->button(0x110, false);
     QVERIFY2(both([&] { return theirs.dropped == 1; }),
-             qPrintable(u"theirs: entered %1 left %2 dropped %3; ours: entered %4 left %5; dragging %6"_s
+             qPrintable(u"theirs: entered %1 left %2 dropped %3; ours: entered %4 left %5; ended %6"_s
                                 .arg(theirs.entered)
                                 .arg(theirs.left)
                                 .arg(theirs.dropped)
                                 .arg(ours.entered)
                                 .arg(ours.left)
-                                .arg(f.platform->dragging())));
+                                .arg(ours.ended)));
     QCOMPARE(theirs.action, DropAction::Copy);
     QCOMPARE(theirs.at, (Point{350, 500}));
     QCOMPARE(theirs.data.texts.size(), std::size_t(2));
@@ -402,8 +402,8 @@ void TestAtramentWaylandSway::dragAndDropBetweenClients()
     QCOMPARE(qtList(theirs.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
     QCOMPARE(ours.dropped, 0);
     // The source told the action, then ended.
-    QVERIFY(both([&] { return !f.platform->dragging(); }));
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    QVERIFY(both([&] { return ours.ended == 1; }));
+    QCOMPARE(ours.endedWith, DropAction::Copy);
     QCOMPARE(openFds(), fds); // (the drop's pipes closed)
 }
 
@@ -429,13 +429,13 @@ void TestAtramentWaylandSway::dropRefused()
         }));
         const int dropped = log.dropped;
         f.seat->button(0x110, false);
-        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && !f.platform->dragging(); }));
+        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && log.ended == dropped + 1; }));
     };
     dragOnce(200);
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
+    QCOMPARE(log.endedWith, DropAction::Move);
     log.take = false;
     dragOnce(210);
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(0));
+    QCOMPARE(log.endedWith, DropAction::None);
 }
 
 // A drag dropped in the window it started from: its own data as it is (no pipes to itself).
@@ -461,8 +461,8 @@ void TestAtramentWaylandSway::dragAndDropWithinTheWindow()
     QCOMPARE(log.action, DropAction::Move);
     QCOMPARE(q(log.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
     QCOMPARE(qtList(log.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
-    QVERIFY(f.until([&] { return !f.platform->dragging(); }));
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
+    QVERIFY(f.until([&] { return log.ended == 1; }));
+    QCOMPARE(log.endedWith, DropAction::Move);
 }
 
 // An input method (the test bed's, input-method-v2, as fcitx5 is one) composing in the field

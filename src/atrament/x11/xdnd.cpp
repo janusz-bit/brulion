@@ -403,8 +403,11 @@ void Xdnd::endSource(DropActions action)
     if (!m_source)
         return;
     m_loop->cancel(m_source->timeout); // (the pointer's grab: ended at the release)
+    const xcb_window_t origin = m_source->origin;
     m_source.reset();
-    m_sourceAction = action;
+    PlatformWindow *w = windowOf ? windowOf(origin) : nullptr;
+    if (w && w->callbacks().dragEnded)
+        w->callbacks().dragEnded(preferred(action)); // (last: it may start another drag)
 }
 
 void Xdnd::answer(const xcb_selection_request_event_t &r) const

@@ -22,6 +22,9 @@ struct DragLog {
     Point at;
     DropAction answer = DropAction::Copy; // what the element under the point would do
     bool take = true;                     // whether it takes the drop
+    // As the drag's origin: its ends and the last one's action.
+    int ended = 0;
+    DropAction endedWith = DropAction::None;
 };
 
 // The file descriptors this process has open (a drop's pipes closed after it: as many as before).
@@ -46,6 +49,10 @@ inline void logDrags(PlatformWindow &host, DragLog &log)
         return log.answer;
     };
     cb.dragLeft = [&log] { ++log.left; };
+    cb.dragEnded = [&log](DropAction action) {
+        ++log.ended;
+        log.endedWith = action;
+    };
     cb.dropped = [&log](Point at, const DragData &data, DropAction action) {
         ++log.dropped;
         log.at = at;

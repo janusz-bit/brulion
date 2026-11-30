@@ -6,7 +6,8 @@
 // types it reads (freedesktop/mimedata.h) read through pipes the loop watches (a slow source does
 // not hold the app; the drop's callback once all are read, or after a timeout with what came), the
 // window's `dropped`, and finish. Out of a window: a data source offering the drag's payloads by
-// type, started with the press's serial, its sends answered. A drop of this process's own drag
+// type, started with the press's serial, its sends answered, its end (the action, or none) the
+// window's dragEnded. A drop of this process's own drag
 // takes its data as it is (the pipes would be written by the very loop that reads them).
 #include "freedesktop/mimedata.h"
 #include "ui/platform.h"
@@ -76,14 +77,12 @@ public:
     // Starts dragging `data` from `origin` during the press `serial` names; false: nothing to offer,
     // no action Wayland has, or no data device.
     bool start(const DragData &data, DropActions allowed, wl_surface *origin, std::uint32_t serial);
-    bool dragging() const { return m_source != nullptr; }
     // (The source's events.)
     void send(const char *type, int fd) const;
     void sourceAction(std::uint32_t action) { m_lastAction = dropActionsOf(action); }
-    // The drop finished (its action the one last chosen), or cancelled (none).
+    // The drop finished (its action the one last chosen), or cancelled (none): the origin
+    // window's dragEnded.
     void sourceEnded(bool finished);
-    // The action this process's last drag ended with (for tests; none: refused or cancelled).
-    DropActions sourceActionChosen() const { return m_sourceAction; }
 
     // (The drop's pipes, as the loop finds them readable, and its timeout.)
     void readable(int fd);
@@ -123,7 +122,7 @@ private:
     DragData m_dragged; // this process's drag, while its source lives
     freedesktop::Payloads m_payloads;
     DropActions m_lastAction = 0;   // the compositor's choice for our drag, as it goes
-    DropActions m_sourceAction = 0; // what it ended with
+    wl_surface *m_origin = nullptr; // the drag's window's
 };
 
 } // namespace brulion::atrament::wayland

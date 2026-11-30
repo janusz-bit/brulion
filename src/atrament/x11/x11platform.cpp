@@ -369,16 +369,6 @@ int X11Platform::buttonsDown() const
     return m->buttonsDown;
 }
 
-bool X11Platform::dragging() const
-{
-    return m->xdnd.dragging();
-}
-
-DropActions X11Platform::dragActionChosen() const
-{
-    return m->xdnd.sourceActionChosen();
-}
-
 std::optional<std::u16string> X11Platform::readPrimarySelection()
 {
     return m->selections.read(Selections::Which::Primary, std::chrono::milliseconds(1000), m->deferred);

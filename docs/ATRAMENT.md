@@ -3630,8 +3630,9 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   during a press (none held — the pointer left, a drag's grab took it — : false) offers the
   drag's payloads by type (`dragPayloads`: its plain text under every copied text type, files as
   text/uri-list), its actions as Wayland's (copy, move; link has none: a drag of only links does
-  not start), and answers each `send`; it ends with the action last chosen when the target
-  finished, with none when cancelled (refused, or a target that did not take it). A drop of the
+  not start), and answers each `send`; it ends — the origin window's `dragEnded` — with the action
+  last chosen when the target finished, with none when cancelled (refused, or a target that did
+  not take it). A drop of the
   process's own drag takes its data as it is —
   the pipes would be written by the very loop that reads them. Tested on sway: two clients (two
   platforms on one compositor, tiled side by side) — the drag from the first window entering its
@@ -4016,8 +4017,9 @@ and XdndFinished with the action. Out of a window: `startDrag` during a press ow
 sets XdndTypeList, grabs the pointer; at each motion the deepest XdndAware window under it (through
 a window manager's frames) gets Enter / Position (one at a time: the next after its Status) /
 Leave, at the release Drop when it accepted (else Leave); the conversions are answered with the
-drag's payloads (and TARGETS); XdndFinished ends the drag with its action (before version 5: the
-one it accepted), a refusal or two seconds without an answer with none. Tested on Xvfb: two
+drag's payloads (and TARGETS); XdndFinished ends the drag — the origin window's `dragEnded` —
+with its action (before version 5: the one it accepted), a refusal or two seconds without an
+answer with none. Tested on Xvfb: two
 clients side by side (the drag entering its own window, refused, leaving it, entering the other
 with the four types, moved, dropped: Polish text and a file read, Copy told to the source) and a
 drag dropped in its own window (Move asked, Copy and Move allowed). **Not yet**: XdndActionList and

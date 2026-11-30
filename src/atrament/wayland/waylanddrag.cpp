@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <utility>
 
 namespace brulion::atrament::wayland {
 
@@ -267,6 +268,7 @@ bool Drag::start(const DragData &data, DropActions allowed, wl_surface *origin, 
     m_dragged = data;
     m_payloads = std::move(payloads);
     m_lastAction = 0;
+    m_origin = origin;
     wl_data_device_start_drag(m_device, m_source, origin, nullptr, serial);
     wl_display_flush(m_display);
     return true;
@@ -279,13 +281,17 @@ void Drag::send(const char *type, int fd) const
 
 void Drag::sourceEnded(bool finished)
 {
-    if (m_source)
-        m_sourceAction = finished ? m_lastAction : 0; // (cancelled: refused, or nobody took it)
-    if (m_source)
-        wl_data_source_destroy(m_source);
+    if (!m_source)
+        return;
+    // (Cancelled: refused, or nobody took it.)
+    const DropAction action = finished ? preferredAction(m_lastAction) : DropAction::None;
+    wl_data_source_destroy(m_source);
     m_source = nullptr;
     m_dragged = {};
     m_payloads.clear();
+    PlatformWindow *w = windowOf ? windowOf(std::exchange(m_origin, nullptr)) : nullptr;
+    if (w && w->callbacks().dragEnded)
+        w->callbacks().dragEnded(action); // (last: it may start another drag)
 }
 
 } // namespace brulion::atrament::wayland

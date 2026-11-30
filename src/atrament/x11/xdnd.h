@@ -8,7 +8,7 @@
 // then the window's `dropped` and XdndFinished. Out of a window: this process owns XdndSelection,
 // grabs the pointer, finds the XdndAware window under it, tells it Enter / Position / Leave / Drop
 // and answers its conversions with the drag's payloads; XdndFinished (or a refusal, or the timeout)
-// ends the drag.
+// ends the drag: the window's dragEnded with the action (none: refused, cancelled).
 #include "freedesktop/mimedata.h"
 #include "ui/platform.h"
 
@@ -50,9 +50,6 @@ public:
 
     // Starts dragging `data` from `origin` during the press at `time`; false: nothing to offer.
     bool start(const DragData &data, DropActions allowed, xcb_window_t origin, xcb_timestamp_t time);
-    bool dragging() const { return m_source != nullptr; }
-    // The action the target performed on this process's last drag (none: refused, cancelled).
-    DropActions sourceActionChosen() const { return m_sourceAction; }
 
     struct Atoms;
 
@@ -91,7 +88,6 @@ private:
     std::unique_ptr<Atoms> m_atoms;
     std::unique_ptr<Over> m_over;   // a drag over one of our windows (or its drop being read)
     std::unique_ptr<Source> m_source; // this process's drag
-    DropActions m_sourceAction = 0;
 };
 
 } // namespace brulion::atrament::x11

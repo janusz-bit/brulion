@@ -39,12 +39,9 @@ public:
     void writePrimarySelection(std::u16string_view text) override;
     std::optional<std::u16string> readPrimarySelection() override;
 
-    // For tests: the pointer's buttons held, whether this process's drag goes on and the action
-    // it ended with; the action the compositor matched for a drag over our window (a release
-    // before it would drop with none).
+    // For tests: the pointer's buttons held; the action the compositor matched for a drag over
+    // our window (a release before it would drop with none).
     int buttonsDown() const;
-    bool dragging() const;
-    DropActions dragActionChosen() const;
     DropAction dropActionNow() const;
     void setDropTimeout(std::chrono::milliseconds timeout);
     // For tests: frames presented by every window, the last buffer committed (ARGB8888) and its

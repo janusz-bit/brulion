@@ -689,8 +689,8 @@ void TestAtramentX11::dragAndDropBetweenClients()
     QCOMPARE(QString::fromStdU16String(theirs.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
     QCOMPARE(qtList(theirs.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
     QCOMPARE(ours.dropped, 0);
-    QVERIFY(both([&] { return !f.platform->dragging(); }));
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    QVERIFY(both([&] { return ours.ended == 1; }));
+    QCOMPARE(ours.endedWith, DropAction::Copy);
     QCOMPARE(f.platform->buttonsDown(), 0);
 }
 
@@ -716,8 +716,8 @@ void TestAtramentX11::dragAndDropWithinTheWindow()
     QCOMPARE(log.action, DropAction::Move);
     QCOMPARE(QString::fromStdU16String(log.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
     QCOMPARE(qtList(log.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
-    QVERIFY(f.until([&] { return !f.platform->dragging(); }));
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
+    QVERIFY(f.until([&] { return log.ended == 1; }));
+    QCOMPARE(log.endedWith, DropAction::Move);
 }
 
 // A drop the element does not take: XdndFinished says so, the drag ends with no action (after one
@@ -739,13 +739,13 @@ void TestAtramentX11::dropRefused()
         QVERIFY(f.until([&] { return log.at == Point{300, float(y)}; }));
         const int dropped = log.dropped;
         f.client->fake(XCB_BUTTON_RELEASE, 1);
-        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && !f.platform->dragging(); }));
+        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && log.ended == dropped + 1; }));
     };
     dragOnce(200);
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    QCOMPARE(log.endedWith, DropAction::Copy);
     log.take = false;
     dragOnce(210);
-    QCOMPARE(f.platform->dragActionChosen(), DropActions(0));
+    QCOMPARE(log.endedWith, DropAction::None);
 }
 
 // The primary selection is X's PRIMARY, apart from the clipboard: what the app selects another

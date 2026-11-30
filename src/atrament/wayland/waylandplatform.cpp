@@ -633,19 +633,9 @@ int WaylandPlatform::buttonsDown() const
     return m_globals->buttonsDown;
 }
 
-bool WaylandPlatform::dragging() const
-{
-    return m_globals->drag.dragging();
-}
-
 DropAction WaylandPlatform::dropActionNow() const
 {
     return m_globals->drag.matchedNow();
-}
-
-DropActions WaylandPlatform::dragActionChosen() const
-{
-    return m_globals->drag.sourceActionChosen();
 }
 
 void WaylandPlatform::setDropTimeout(std::chrono::milliseconds timeout)
