@@ -10,11 +10,17 @@
 #include "ui/atrament.h"
 
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
 #include <QString>
+
+#include <optional>
 
 namespace brulion::app {
 
 namespace at = brulion::atrament;
+using namespace Qt::StringLiterals;
 using editor::PageController;
 using editor::atr::JournalView;
 
@@ -64,6 +70,23 @@ void hookJournal(JournalView &journal, shell::Workspace *workspace, const QStrin
     };
 }
 
+// The app's state as text (OpenedApp::saveState): the journal's place, {"view": "journal", "date",
+// "offset"} — the day at the view's top (empty: the stream's start) and how far into it.
+std::string stateText(const JournalView::ViewState &place)
+{
+    const QJsonObject o{{u"view"_s, u"journal"_s}, {u"date"_s, place.date}, {u"offset"_s, double(place.offset)}};
+    return QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
+}
+
+// A saved state the app can use (nullopt: broken, another view's, no day named).
+std::optional<JournalView::ViewState> placeOf(const std::string &saved)
+{
+    const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object();
+    if (o.value(u"view"_s).toString() != u"journal"_s || o.value(u"date"_s).toString().isEmpty())
+        return std::nullopt;
+    return JournalView::ViewState{o.value(u"date"_s).toString(), float(o.value(u"offset"_s).toDouble())};
+}
+
 } // namespace
 
 AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
@@ -90,13 +113,55 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
     return entry;
 }
 
+namespace {
+
+// Restores `place` now if its day is listed, else at the first listing of the days' model that has
+// it — unless the view left the stream's start meanwhile (the user scrolled: theirs wins).
+void restoreWhenListed(AppEntry &entry, const JournalView::ViewState &place)
+{
+    at::App *app = entry.app.get();
+    const at::Entity<JournalView> journal = entry.state->journal;
+    // (true: nothing more to do — restored, or the user moved first.)
+    const auto restore = [app, journal, place] {
+        bool done = false;
+        journal.update(*app, [&](JournalView &j, at::Context<JournalView> &cx) {
+            if (!j.viewState().date.isEmpty()) {
+                done = true;
+            } else if (j.exactRowOfDate(place.date) >= 0) {
+                j.restoreViewState(place, cx);
+                done = true;
+            }
+        });
+        return done;
+    };
+    if (restore())
+        return;
+    auto *days = entry.state->days.get();
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    // (Queued: after the view took the listing's rows in — its own handlers may come after this one.)
+    *connection = QObject::connect(
+            days, &content::JournalListModel::countChanged, days,
+            [restore, connection] {
+                if (restore())
+                    QObject::disconnect(*connection);
+            },
+            Qt::QueuedConnection);
+}
+
+} // namespace
+
 OpenedApp openApp(AppEntry &entry, at::PlatformWindow &window)
 {
     if (!entry.app || !entry.state)
         return {};
     at::Window &opened = entry.app->openWindow(window, entry.state->journal);
-    // (Nothing of its own to keep yet: the journal opens at today.)
-    return {&opened, [] { return std::string(); }};
+    // The place saved before the process ended: restored once its day is listed (the Workspace
+    // lists the notebook after it opened).
+    if (const std::optional<JournalView::ViewState> place = placeOf(entry.start.savedState))
+        restoreWhenListed(entry, *place);
+    at::App *app = entry.app.get();
+    const at::Entity<JournalView> journal = entry.state->journal;
+    return {&opened, [app, journal] { return stateText(journal.read(*app).viewState()); }};
 }
 
 } // namespace brulion::app

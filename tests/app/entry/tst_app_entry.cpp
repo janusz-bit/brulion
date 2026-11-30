@@ -11,6 +11,8 @@
 #include <QDate>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -82,6 +84,137 @@ private Q_SLOTS:
                                    tree.contains(u"zażółć gęślą jaźń")),
                                   qPrintable(tree), 10000);
         QVERIFY(window.framesPresented() > 0);
+    }
+
+    // The app's state across a process's end (Android's onSaveInstanceState): the journal's place —
+    // the day at the top and how far into it — given back by saveState and restored from
+    // AppStart::savedState once the notebook's days are listed.
+    void savedStateRestoresTheJournalsPlace()
+    {
+        QTemporaryDir dir;
+        for (int d = 1; d <= 12; ++d) {
+            QByteArray note;
+            for (int b = 0; b < 20; ++b)
+                note += "- dzień " + QByteArray::number(d) + ", blok " + QByteArray::number(b) + ": zażółć gęślą jaźń\n";
+            write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().addDays(-d).toString(Qt::ISODate))),
+                  note);
+        }
+        int fontLoads = 0;
+        std::string saved;
+        {
+            auto platform = std::make_shared<at::TestPlatform>();
+            AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+            at::TestWindow &window = platform->newWindow({600, 500}, 1);
+            const OpenedApp opened = openApp(entry, window);
+            opened.window->setAccessibilityEnabled(true);
+            QTRY_VERIFY_WITH_TIMEOUT((window.settle(), window.draw(), str(opened.window->accessibilityTree().dump()).contains(u"dzień 1,")), 10000);
+            for (int i = 0; i < 40; ++i)
+                window.simulateScroll({300, 250}, {0, 400});
+            window.settle();
+            saved = opened.saveState();
+            QVERIFY(!saved.empty());
+        }
+        // A day down the stream, not today nor the stream's start.
+        const QString day = QJsonDocument::fromJson(QByteArray::fromStdString(saved)).object().value(u"date"_s).toString();
+        QVERIFY2(!day.isEmpty() && day != QDate::currentDate().toString(Qt::ISODate), saved.c_str());
+        // Started again with it: the same place, once the days are there.
+        AppStart again = startIn(dir, &fontLoads);
+        again.savedState = saved;
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, std::move(again));
+        at::TestWindow &window = platform->newWindow({600, 500}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        QTRY_COMPARE_WITH_TIMEOUT((window.settle(), opened.saveState()), saved, 10000);
+    }
+
+    // Today's place (the stream's first day, row 0) is restored too; a day listed only after the
+    // user scrolled is not jumped to (theirs wins).
+    void savedTodayAndAUserFirst()
+    {
+        QTemporaryDir dir;
+        const auto longDay = [](const QByteArray &name) {
+            QByteArray note;
+            for (int b = 0; b < 40; ++b)
+                note += "- " + name + ", blok " + QByteArray::number(b) + ": zażółć gęślą jaźń\n";
+            return note;
+        };
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(today)), longDay("dziś"));
+        for (int d = 1; d <= 4; ++d)
+            write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().addDays(-d).toString(Qt::ISODate))),
+                  longDay("dzień " + QByteArray::number(d)));
+        int fontLoads = 0;
+        {
+            AppStart start = startIn(dir, &fontLoads);
+            start.savedState = QJsonDocument(QJsonObject{{u"view"_s, u"journal"_s}, {u"date"_s, today}, {u"offset"_s, 300}})
+                                       .toJson(QJsonDocument::Compact)
+                                       .toStdString();
+            auto platform = std::make_shared<at::TestPlatform>();
+            AppEntry entry = makeApp(platform, std::move(start));
+            at::TestWindow &window = platform->newWindow({600, 500}, 1);
+            const OpenedApp opened = openApp(entry, window);
+            QTRY_VERIFY_WITH_TIMEOUT((window.settle(), QString::fromStdString(opened.saveState()).contains(today)), 10000);
+        }
+        // A day not there yet: the user scrolls, then it comes.
+        const QString later = QDate::currentDate().addDays(-9).toString(Qt::ISODate);
+        AppStart start = startIn(dir, &fontLoads);
+        start.savedState = QJsonDocument(QJsonObject{{u"view"_s, u"journal"_s}, {u"date"_s, later}, {u"offset"_s, 0}})
+                                   .toJson(QJsonDocument::Compact)
+                                   .toStdString();
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, std::move(start));
+        at::TestWindow &window = platform->newWindow({600, 500}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        QTRY_VERIFY_WITH_TIMEOUT((window.settle(), window.simulateScroll({300, 250}, {0, 200}),
+                                  !QString::fromStdString(opened.saveState()).contains(u"\"date\":\"\""_s)),
+                                 10000);
+        const std::string mine = opened.saveState();
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(later)), longDay("później"));
+        QTest::qWait(2000); // (the Workspace notices the file and lists the day)
+        window.settle();
+        QVERIFY2(!QString::fromStdString(opened.saveState()).contains(later), opened.saveState().c_str());
+        QCOMPARE(opened.saveState(), mine);
+        // (It was listed: at the stream's end.)
+        opened.window->setAccessibilityEnabled(true);
+        QTRY_VERIFY_WITH_TIMEOUT((window.simulateScroll({300, 250}, {0, 2000}), window.draw(),
+                                  str(opened.window->accessibilityTree().dump()).contains(u"później")),
+                                 10000);
+    }
+
+    // A saved state the app cannot use (broken, another kind, a day no longer listed): the journal
+    // opens at today as without one.
+    void unusableSavedState_data()
+    {
+        QTest::addColumn<QByteArray>("saved");
+        QTest::newRow("not JSON") << QByteArray("{zażółć");
+        QTest::newRow("another view") << QByteArray(R"({"view":"page","date":"%YESTERDAY%","offset":10})");
+        QTest::newRow("a day not listed") << QByteArray(R"({"view":"journal","date":"1999-01-01","offset":50})");
+        QTest::newRow("no date") << QByteArray(R"({"view":"journal","offset":50})");
+    }
+    void unusableSavedState()
+    {
+        QFETCH(QByteArray, saved);
+        saved.replace("%YESTERDAY%", QDate::currentDate().addDays(-1).toString(Qt::ISODate).toUtf8());
+        QTemporaryDir dir;
+        // (Long enough to scroll: a place restored would show.)
+        QByteArray note;
+        for (int b = 0; b < 40; ++b)
+            note += "- wczoraj, blok " + QByteArray::number(b) + ": zażółć\n";
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().addDays(-1).toString(Qt::ISODate))),
+              note);
+        int fontLoads = 0;
+        AppStart start = startIn(dir, &fontLoads);
+        start.savedState = saved.toStdString();
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, std::move(start));
+        at::TestWindow &window = platform->newWindow({600, 500}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        opened.window->setAccessibilityEnabled(true);
+        QTRY_VERIFY_WITH_TIMEOUT((window.settle(), window.draw(), str(opened.window->accessibilityTree().dump()).contains(u"wczoraj")), 10000);
+        // (At the top: the stream's start, today's day — also once the queued listing's handlers ran.)
+        QTest::qWait(100);
+        window.settle();
+        QCOMPARE(opened.saveState(), std::string(R"({"date":"","offset":0,"view":"journal"})"));
     }
 
     // The notebook's folder is a file: nothing opens, the error says so.

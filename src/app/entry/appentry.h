@@ -55,7 +55,10 @@ struct AppEntry {
 };
 AppEntry makeApp(std::shared_ptr<atrament::Platform> platform, AppStart start);
 
-// The root view in a window of the platform, and the app's state to keep across a process's end.
+// The root view in a window of the platform, and the app's state to keep across a process's end:
+// saveState gives the journal's place as JSON ({"view": "journal", "date": the day at the view's top,
+// "offset": px into it}; the date empty at the stream's start); AppStart::savedState brings it back
+// once that day is listed — unless the user moved first. A state it cannot use opens at today.
 struct OpenedApp {
     atrament::Window *window = nullptr;
     std::function<std::string()> saveState;
