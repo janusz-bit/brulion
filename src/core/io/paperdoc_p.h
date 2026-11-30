@@ -66,6 +66,9 @@ public:
     PaperDocument &operator=(const PaperDocument &) = delete;
 
     QTextDocument *document() const;
+    /// The HTML the document was made of (the export's, adapted for paper: pictures as
+    /// brulion-picture:N, checkboxes as the items' first characters) — what DOCX is written from.
+    const QString &html() const { return m_html; }
     /// The pictures by their resource names ("brulion-picture:1"…).
     const QHash<QString, PaperPicture> &pictures() const { return m_pictures; }
     const QStringList &warnings() const { return m_warnings; }
@@ -90,6 +93,7 @@ private:
     QPageLayout m_layout;
     QHash<QString, PaperPicture> m_pictures; // outlives m_document, which loads them
     std::unique_ptr<QTextDocument> m_document;
+    QString m_html;
     QStringList m_warnings;
     QString m_title;
     int m_notes = 0;

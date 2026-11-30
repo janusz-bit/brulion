@@ -301,7 +301,8 @@ PaperDocument::PaperDocument(const ExportInput &input, const QPageLayout &layout
     m_document->setDocumentMargin(0);
     m_document->setDefaultStyleSheet(styleSheet(QFontDatabase::systemFont(QFontDatabase::FixedFont).family()));
     m_document->setMetaInformation(QTextDocument::DocumentTitle, m_title);
-    m_document->setHtml(u"<html><body>"_s + adapt(std::move(body)) + u"</body></html>"_s);
+    m_html = u"<html><body>"_s + adapt(std::move(body)) + u"</body></html>"_s;
+    m_document->setHtml(m_html);
     finish();
 }
 

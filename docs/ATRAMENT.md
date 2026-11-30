@@ -4099,14 +4099,20 @@ lower (91 → 54 MB for the paragraphs).
 and QtNetwork only — configure fails when it reaches QtGui, directly or through a module it
 depends on (`src/core/io/CMakeLists.txt`) — and `brulion_core_io_paper` holds the paper documents:
 PDF and printing (`paperdoc`, `export_paper`: QTextDocument laid out and painted with QPainter /
-QPdfWriter), DOCX (`docx.cpp` walks the same laid-out document for its pictures' sizes and fonts)
-and `paperLayout()` (QPageLayout). The paper size is io's own (`io/papersize.h`, QtCore: the export
+QPdfWriter), DOCX (`docx.cpp`) and `paperLayout()` (QPageLayout). The paper size is io's own (`io/papersize.h`, QtCore: the export
 options choose it without the paper library); the "pdf" and "docx" exporters join io's list when
 the paper library is asked to (`registerPaperExporters()`, once, after "html-single" — the app's
 export controller does it; `tst_appio_export` checks the app's formats keep PDF and DOCX where they
-were, `tst_io_export` the list with and without them). Next: DOCX written from the own tree (as
-TreeReader writes Markdown), and PDF through the own renderer (M5's PDF step), after which the
-paper library needs no QtGui either.
+were, `tst_io_export` the list with and without them).
+
+**DOCX from the own tree** (2026-11-30): `docx.cpp` reads the paper document's HTML
+(`PaperDocument::html()`) with `htmldom.h` and applies the paper style sheet's rules itself —
+QTextDocument is no longer walked for Word. Every DOCX export test passes with no expected result
+changed. Compared on `word/document.xml` over the 24 DOCX exports of `tst_io_paper`, the parts
+differ only where Word shows no difference: neighbouring runs of the same properties are one run
+(QTextDocument's fragments split where its import did), a tinted paragraph's runs no longer repeat
+its shading, and a paragraph's trailing white space is dropped as a browser drops it. Next: PDF
+through the own renderer (M5's PDF step), after which the paper library needs no QtGui either.
 
 ### M5, step 2: the editor's model without Qt Quick (design, lead, 2026-11-30)
 

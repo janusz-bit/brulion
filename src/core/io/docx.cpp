@@ -1,15 +1,10 @@
 #include "io/docx_p.h"
 
+#include "io/htmldom.h"
+
 #include "io/messages_p.h"
 #include "io/paperdoc_p.h"
 #include "io/zip.h"
-
-#include <QFontDatabase>
-#include <QTextBlock>
-#include <QTextDocument>
-#include <QTextFrame>
-#include <QTextList>
-#include <QTextTable>
 
 #include <algorithm>
 #include <cmath>
@@ -57,16 +52,6 @@ QString xmlText(QStringView text)
     return out;
 }
 
-/// A colour as Word writes it. Word has no transparency: a colour with alpha (a block's tint, an
-/// Obsidian highlight's `#FF5582A6`) is the colour over the white page, not the colour itself.
-QString hex(const QColor &color)
-{
-    const auto over = [a = color.alphaF()](int channel) { return qRound(255 - (255 - channel) * a); };
-    const QColor flat =
-            color.alpha() == 255 ? color : QColor(over(color.red()), over(color.green()), over(color.blue()));
-    return flat.name(QColor::HexRgb).mid(1).toUpper();
-}
-
 QString num(qint64 value)
 {
     return QString::number(value);
@@ -81,16 +66,12 @@ bool isExternalLink(const QString &href)
 class Writer {
 public:
     Writer(const PaperDocument &document, const DocxOptions &options, QStringList *warnings)
-        : m_document(document)
-        , m_options(options)
-        , m_warnings(warnings)
-        , m_mono(QFontDatabase::systemFont(QFontDatabase::FixedFont).family())
+        : m_document(document), m_options(options), m_warnings(warnings)
     { }
 
     QByteArray run()
     {
-        QString body;
-        writeItems(m_document.document()->rootFrame()->begin(), body);
+        const QString body = TreeBody(*this).write(html::Document::parse(m_document.html()));
         const bool letter = m_options.paper == PaperSize::Letter; // else A4; the page's size in twips below
         const QString document =
                 uR"(<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -120,234 +101,6 @@ public:
     }
 
 private:
-    // ---- Content ------------------------------------------------------------------------------
-
-    /// The tables, frames and paragraphs from `it` on; true when the last of them is a paragraph.
-    bool writeItems(QTextFrame::iterator it, QString &out)
-    {
-        bool endsWithParagraph = false;
-        for (; !it.atEnd(); ++it) {
-            if (QTextFrame *child = it.currentFrame()) {
-                if (auto *table = qobject_cast<QTextTable *>(child))
-                    writeTable(table, out);
-                else
-                    writeItems(child->begin(), out);
-                endsWithParagraph = false;
-            } else if (it.currentBlock().isValid()) {
-                writeBlock(it.currentBlock(), out);
-                endsWithParagraph = true;
-            }
-        }
-        return endsWithParagraph;
-    }
-
-    void writeCell(const QTextTableCell &cell, QString &out)
-    {
-        // A cell ends with a paragraph (also after a table in it).
-        if (!writeItems(cell.begin(), out))
-            out += u"<w:p/>"_s;
-    }
-
-    void writeTable(QTextTable *table, QString &out)
-    {
-        const int columns = std::min(table->columns(), MaxDocxColumns);
-        if (table->columns() > MaxDocxColumns && m_warnings)
-            m_warnings->append(IoMessages::tr("A table has more columns than Word allows: only its first %1 are in "
-                                              "the document.")
-                                       .arg(MaxDocxColumns));
-        if (columns <= 0 || table->rows() <= 0)
-            return;
-        const qint64 width = qint64(m_document.textWidth() * TwipsPerCssPixel);
-        const qint64 columnWidth = std::max<qint64>(1, width / columns);
-        const QString border = u"w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BDB6A6\""_s;
-        out += u"<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top "_s + border + u"/><w:left "_s
-               + border + u"/><w:bottom "_s + border + u"/><w:right "_s + border + u"/><w:insideH "_s + border
-               + u"/><w:insideV "_s + border
-               + u"/></w:tblBorders><w:tblCellMar><w:left w:w=\"80\" w:type=\"dxa\"/><w:right w:w=\"80\" "
-                 u"w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" "
-                 u"w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>"_s;
-        for (int c = 0; c < columns; ++c)
-            out += u"<w:gridCol w:w=\""_s + num(columnWidth) + u"\"/>"_s;
-        out += u"</w:tblGrid>"_s;
-        const int headerRows = table->format().headerRowCount();
-        for (int r = 0; r < table->rows(); ++r) {
-            out += u"<w:tr>"_s;
-            if (r < headerRows)
-                out += u"<w:trPr><w:tblHeader/></w:trPr>"_s;
-            for (int c = 0; c < columns;) {
-                const QTextTableCell cell = table->cellAt(r, c);
-                if (!cell.isValid()) {
-                    out += u"<w:tc><w:tcPr><w:tcW w:w=\""_s + num(columnWidth)
-                           + u"\" w:type=\"dxa\"/></w:tcPr><w:p/></w:tc>"_s;
-                    ++c;
-                    continue;
-                }
-                const int span = std::clamp(cell.columnSpan() - (c - cell.column()), 1, columns - c);
-                QString properties = u"<w:tcW w:w=\""_s + num(columnWidth * span) + u"\" w:type=\"dxa\"/>"_s;
-                if (span > 1)
-                    properties += u"<w:gridSpan w:val=\""_s + num(span) + u"\"/>"_s;
-                if (cell.rowSpan() > 1)
-                    properties += cell.row() == r ? u"<w:vMerge w:val=\"restart\"/>"_s : u"<w:vMerge/>"_s;
-                if (r < headerRows)
-                    properties += u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F3EEE2\"/>"_s;
-                out += u"<w:tc><w:tcPr>"_s + properties + u"</w:tcPr>"_s;
-                if (cell.row() == r)
-                    writeCell(cell, out);
-                else
-                    out += u"<w:p/>"_s; // covered by the cell above
-                out += u"</w:tc>"_s;
-                c += span;
-            }
-            out += u"</w:tr>"_s;
-        }
-        out += u"</w:tbl>"_s;
-    }
-
-    struct Numbering {
-        int id = 0; ///< w:numId, 0 outside lists
-        int level = 0;
-    };
-
-    Numbering numberingOf(const QTextBlock &block)
-    {
-        const QTextList *list = block.textList();
-        if (!list)
-            return {};
-        const QTextListFormat format = list->format();
-        const int level = std::clamp(format.indent() - 1, 0, 8);
-        switch (block.blockFormat().marker()) {
-        case QTextBlockFormat::MarkerType::Checked: return {CheckedNum, level};
-        case QTextBlockFormat::MarkerType::Unchecked: return {UncheckedNum, level};
-        case QTextBlockFormat::MarkerType::NoMarker: break;
-        }
-        const QTextListFormat::Style style = format.style();
-        const bool ordered = style == QTextListFormat::ListDecimal || style == QTextListFormat::ListLowerAlpha
-                             || style == QTextListFormat::ListUpperAlpha || style == QTextListFormat::ListLowerRoman
-                             || style == QTextListFormat::ListUpperRoman;
-        if (!ordered)
-            return {BulletNum, level};
-        if (const auto it = m_orderedNums.constFind(list); it != m_orderedNums.constEnd())
-            return {*it, level};
-        const int id = FirstOrderedNum + int(m_ordered.size());
-        m_ordered.append({level, std::max(1, format.start())});
-        m_orderedNums.insert(list, id);
-        return {id, level};
-    }
-
-    void writeBlock(const QTextBlock &block, QString &out)
-    {
-        const QTextBlockFormat bf = block.blockFormat();
-        QString properties;
-        QString style;
-        const int heading = bf.headingLevel();
-        if (heading >= 1 && heading <= 6)
-            style = u"Heading"_s + num(heading);
-        else if (bf.nonBreakableLines())
-            style = u"SourceCode"_s;
-        else if (bf.intProperty(QTextFormat::BlockQuoteLevel) > 0)
-            style = u"Quote"_s;
-        if (!style.isEmpty())
-            properties += u"<w:pStyle w:val=\""_s + style + u"\"/>"_s;
-        if (bf.pageBreakPolicy() & QTextFormat::PageBreak_AlwaysBefore)
-            properties += u"<w:pageBreakBefore/>"_s;
-        if (const auto [id, level] = numberingOf(block); id != 0)
-            properties += u"<w:numPr><w:ilvl w:val=\""_s + num(level) + u"\"/><w:numId w:val=\""_s + num(id)
-                          + u"\"/></w:numPr>"_s;
-        if (bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth))
-            properties +=
-                    u"<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"BDB6A6\"/></w:pBdr>"_s;
-        if (bf.background().style() != Qt::NoBrush && style.isEmpty())
-            properties +=
-                    u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\""_s + hex(bf.background().color()) + u"\"/>"_s;
-        if (!block.textList() && bf.leftMargin() > 0 && style != u"SourceCode")
-            properties += u"<w:ind w:left=\""_s + num(qint64(bf.leftMargin() * TwipsPerCssPixel)) + u"\"/>"_s;
-        if (bf.alignment() & Qt::AlignHCenter)
-            properties += u"<w:jc w:val=\"center\"/>"_s;
-        else if (bf.alignment() & Qt::AlignRight)
-            properties += u"<w:jc w:val=\"right\"/>"_s;
-        out += u"<w:p>"_s;
-        if (!properties.isEmpty())
-            out += u"<w:pPr>"_s + properties + u"</w:pPr>"_s;
-        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (fragment.isValid())
-                writeFragment(fragment, heading > 0, out);
-        }
-        out += u"</w:p>"_s;
-    }
-
-    QString runProperties(const QTextCharFormat &cf, bool link, bool heading) const
-    {
-        QString out;
-        const QStringList families = cf.fontFamilies().toStringList();
-        const bool mono = cf.fontFixedPitch() || families.contains(m_mono) || families.contains(u"Courier New"_s);
-        if (link)
-            out += u"<w:rStyle w:val=\"Hyperlink\"/>"_s;
-        else if (mono)
-            out += u"<w:rStyle w:val=\"VerbatimChar\"/>"_s;
-        if (cf.fontWeight() >= QFont::DemiBold && !heading)
-            out += u"<w:b/>"_s;
-        if (cf.fontItalic())
-            out += u"<w:i/>"_s;
-        if (cf.fontStrikeOut())
-            out += u"<w:strike/>"_s;
-        if (cf.fontUnderline() && !link)
-            out += u"<w:u w:val=\"single\"/>"_s;
-        if (!link && cf.foreground().style() != Qt::NoBrush) {
-            const QColor color = cf.foreground().color();
-            if (color.isValid() && color != QColor(Qt::black) && color != QColor(0x1f, 0x24, 0x30))
-                out += u"<w:color w:val=\""_s + hex(color) + u"\"/>"_s;
-        }
-        if (!heading && cf.hasProperty(QTextFormat::FontPointSize) && cf.fontPointSize() > 0
-            && cf.fontPointSize() < 10.5)
-            out += u"<w:sz w:val=\""_s + num(qRound(cf.fontPointSize() * 2)) + u"\"/>"_s;
-        if (!mono && cf.background().style() != Qt::NoBrush)
-            out += u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\""_s + hex(cf.background().color()) + u"\"/>"_s;
-        if (cf.verticalAlignment() == QTextCharFormat::AlignSuperScript)
-            out += u"<w:vertAlign w:val=\"superscript\"/>"_s;
-        else if (cf.verticalAlignment() == QTextCharFormat::AlignSubScript)
-            out += u"<w:vertAlign w:val=\"subscript\"/>"_s;
-        return out.isEmpty() ? QString() : u"<w:rPr>"_s + out + u"</w:rPr>"_s;
-    }
-
-    void writeFragment(const QTextFragment &fragment, bool heading, QString &out)
-    {
-        const QTextCharFormat cf = fragment.charFormat();
-        const QString text = fragment.text();
-        if (cf.isImageFormat()) {
-            for (qsizetype i = 0; i < text.size(); ++i)
-                out += drawing(cf.toImageFormat());
-            return;
-        }
-        const QString href = cf.isAnchor() ? cf.anchorHref() : QString();
-        const bool link = isExternalLink(href);
-        const QString rPr = runProperties(cf, link, heading);
-        QString runs;
-        QString pending;
-        const auto flush = [&] {
-            if (!pending.isEmpty())
-                runs += u"<w:r>"_s + rPr + u"<w:t xml:space=\"preserve\">"_s + xmlText(pending) + u"</w:t></w:r>"_s;
-            pending.clear();
-        };
-        for (const QChar c : text) {
-            if (c == QChar::LineSeparator || c == u'\n' || c == QChar::ParagraphSeparator) {
-                flush();
-                runs += u"<w:r>"_s + rPr + u"<w:br/></w:r>"_s;
-            } else if (c == u'\t') {
-                flush();
-                runs += u"<w:r>"_s + rPr + u"<w:tab/></w:r>"_s;
-            } else if (c != QChar::ObjectReplacementCharacter) {
-                pending += c;
-            }
-        }
-        flush();
-        if (link)
-            out += u"<w:hyperlink r:id=\""_s + linkRelation(href) + u"\" w:history=\"1\">"_s + runs
-                   + u"</w:hyperlink>"_s;
-        else
-            out += runs;
-    }
-
     QString linkRelation(const QString &href)
     {
         if (const auto it = m_links.constFind(href); it != m_links.constEnd())
@@ -361,12 +114,13 @@ private:
         return id;
     }
 
-    QString drawing(const QTextImageFormat &format)
+    /// A picture of the document by its resource name, at `width` × `height` CSS px (0: its own).
+    QString drawing(const QString &name, qreal width, qreal height)
     {
-        const auto it = m_document.pictures().constFind(format.name());
+        const auto it = m_document.pictures().constFind(name);
         if (it == m_document.pictures().constEnd() || it->data.isEmpty())
             return {};
-        QString relation = m_pictureRelations.value(format.name());
+        QString relation = m_pictureRelations.value(name);
         if (relation.isEmpty()) {
             relation = u"rId"_s + num(m_nextRelation++);
             const QString file =
@@ -376,10 +130,9 @@ private:
                            + u"\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
                              u"Target=\"media/"_s
                            + file + u"\"/>"_s;
-            m_pictureRelations.insert(format.name(), relation);
+            m_pictureRelations.insert(name, relation);
         }
-        const QSizeF size =
-                format.width() > 0 && format.height() > 0 ? QSizeF(format.width(), format.height()) : it->size;
+        const QSizeF size = width > 0 && height > 0 ? QSizeF(width, height) : it->size;
         const QString cx = num(std::max<qint64>(1, std::llround(size.width() * EmuPerCssPixel)));
         const QString cy = num(std::max<qint64>(1, std::llround(size.height() * EmuPerCssPixel)));
         const QString id = num(++m_drawings);
@@ -397,6 +150,622 @@ private:
                + u"\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
                  u"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"_s;
     }
+
+    // ---- Content: the paper document's HTML as Word paragraphs ---------------------------------
+    //
+    // PaperDocument::html() read with the own parser (io/htmldom.h; M5: no QTextDocument walked)
+    // and the paper style sheet's rules (paperdoc.cpp's styleSheet()) applied here: paragraph
+    // styles, numbering, run properties, pictures and tables as the export tests pin them.
+    class TreeBody {
+    public:
+        explicit TreeBody(Writer &writer) : w(writer) { }
+
+        QString write(const html::Document &doc)
+        {
+            m_doc = &doc;
+            QString out;
+            Context root;
+            root.color = u"1f2430"_s;
+            walkBlock(0, root, out);
+            flush(out);
+            return out;
+        }
+
+    private:
+        // What the cascade gives an element (the paper style sheet, its own style, its tag).
+        struct Context {
+            QString color;      ///< hex, lower case ("" none)
+            QString background; ///< an inline element's (char) background
+            QString blockBackground;
+            bool bold = false, italic = false, strike = false, underline = false, mono = false;
+            bool sup = false, sub = false;
+            double fontPt = 0; ///< 0: the default
+            QString href;
+            int heading = 0;
+            int quote = 0;
+            double leftMargin = 0; ///< CSS px, the blockquotes' around it
+            QString align;
+            bool pageBreak = false;
+            bool code = false; ///< inside <pre>
+        };
+        struct Run {
+            Context c;
+            QString text;    ///< with \n for <br>
+            QString picture; ///< a picture's name (text empty)
+            qreal width = 0, height = 0;
+        };
+        struct List {
+            bool ordered = false;
+            int start = 1;
+            int id = 0;
+        };
+
+        static QString lower(const QString &s) { return s.trimmed().toLower(); }
+
+        /// The style sheet's and the element's own properties over `c`.
+        void apply(const html::Node &n, Context &c, bool block) const
+        {
+            const QString &t = n.name;
+            const QStringList classes = n.attribute(u"class").value_or(QString()).split(u' ', Qt::SkipEmptyParts);
+            const auto has = [&](QStringView cls) { return classes.contains(cls); };
+            // Tags.
+            if (t == u"b" || t == u"strong" || t == u"th")
+                c.bold = true;
+            if (t == u"i" || t == u"em" || t == u"cite" || t == u"var" || t == u"dfn")
+                c.italic = true;
+            if (t == u"s" || t == u"strike" || t == u"del")
+                c.strike = true;
+            if (t == u"u" || t == u"ins")
+                c.underline = true;
+            if (t == u"code" || t == u"tt" || t == u"kbd" || t == u"samp" || t == u"pre")
+                c.mono = true;
+            if (t == u"sup")
+                c.sup = true;
+            if (t == u"sub")
+                c.sub = true;
+            if (t == u"a" && n.attribute(u"href")) {
+                c.href = *n.attribute(u"href");
+                c.color = u"2c6aa3"_s;
+                c.underline = true;
+            }
+            if (t.size() == 2 && t[0] == u'h' && t[1] >= u'1' && t[1] <= u'6') {
+                c.heading = t[1].unicode() - u'0';
+                c.bold = true;
+            }
+            // The style sheet (classes, then tags).
+            if (t == u"code")
+                c.background = u"f3eee2"_s;
+            if (t == u"pre") {
+                c.fontPt = 9;
+                c.blockBackground = u"f3eee2"_s;
+                c.code = true;
+            }
+            if (t == u"blockquote") {
+                c.color = u"535a6a"_s;
+                c.leftMargin += 18;
+                c.quote += 1;
+            }
+            if (t == u"th")
+                c.blockBackground = u"f3eee2"_s;
+            if (has(u"link"))
+                c.color = u"2c6aa3"_s;
+            if (has(u"missing"))
+                c.color = u"7a5ea3"_s;
+            if (has(u"callout"))
+                c.blockBackground = u"f6f2e8"_s;
+            if (has(u"callout-title") || has(u"embed-title"))
+                c.bold = true;
+            if (has(u"tags"))
+                c.color = u"2c6aa3"_s;
+            if (has(u"chip")) {
+                c.color = u"535a6a"_s;
+                c.fontPt = 9;
+            }
+            if (has(u"due"))
+                c.color = u"2b5f8f"_s;
+            if (has(u"scheduled"))
+                c.color = u"6a4f93"_s;
+            if (has(u"reminder"))
+                c.color = u"7a4f00"_s;
+            if (has(u"alarm")) {
+                c.color = u"7a4f00"_s;
+                c.bold = true;
+            }
+            if (has(u"recurrence"))
+                c.color = u"2a6e44"_s;
+            if (has(u"prop")) {
+                c.color = u"535a6a"_s;
+                c.fontPt = 9;
+            }
+            if (has(u"cancelled")) {
+                c.color = u"535a6a"_s;
+                c.strike = true;
+            }
+            if (has(u"done") || has(u"footnote"))
+                c.color = u"535a6a"_s;
+            if (has(u"embed-title"))
+                c.color = u"535a6a"_s;
+            if (has(u"picture") || (t == u"div" && has(u"math")))
+                c.align = u"center"_s;
+            if (t == u"h1" && has(u"title"))
+                c.fontPt = 22;
+            if (const auto a = n.attribute(u"align"))
+                c.align = lower(*a);
+            // Its own style attribute.
+            if (const auto css = n.attribute(u"style")) {
+                for (const QStringView decl : QStringView(*css).split(u';')) {
+                    const qsizetype colon = decl.indexOf(u':');
+                    if (colon < 0)
+                        continue;
+                    const QString prop = lower(decl.first(colon).toString());
+                    const QString value = lower(decl.sliced(colon + 1).toString());
+                    if (prop == u"color")
+                        c.color = cssHex(value);
+                    else if (prop == u"background-color" || prop == u"background")
+                        (block ? c.blockBackground : c.background) = cssHex(value);
+                    else if (prop == u"font-weight")
+                        c.bold = value == u"bold" || value.toInt() >= 600;
+                    else if (prop == u"font-style")
+                        c.italic = value == u"italic";
+                    else if (prop == u"text-decoration")
+                        (value.contains(u"line-through") ? c.strike : c.underline) = !value.contains(u"none");
+                    else if (prop == u"text-align")
+                        c.align = value;
+                    else if (prop == u"page-break-before")
+                        c.pageBreak = value == u"always";
+                }
+            }
+        }
+
+        /// A CSS colour as hex (#rgb, #rrggbb, #rrggbbaa: over white), "" for anything else.
+        static QString cssHex(const QString &value)
+        {
+            QString v = value;
+            if (v.startsWith(u"rgb")) { // rgb(r,g,b) / rgba(r,g,b,a): over white
+                const qsizetype open = v.indexOf(u'('), close = v.indexOf(u')');
+                const QStringList parts = v.mid(open + 1, close - open - 1).split(u',');
+                if (open < 0 || close < open || parts.size() < 3)
+                    return {};
+                // (Alpha as Qt's style sheets read it, in whole 1/255 steps: the same colour as before.)
+                const double a =
+                        parts.size() > 3 ? int(std::clamp(parts[3].trimmed().toDouble(), 0.0, 1.0) * 255) / 255.0 : 1.0;
+                QString flat;
+                for (int k = 0; k < 3; ++k)
+                    flat += u"%1"_s.arg(qRound(255 - (255 - std::clamp(parts[k].trimmed().toInt(), 0, 255)) * a), 2, 16,
+                                        u'0');
+                return flat;
+            }
+            if (!v.startsWith(u'#'))
+                return {};
+            v.remove(0, 1);
+            if (v.size() == 3)
+                v = QString(v[0]) + v[0] + v[1] + v[1] + v[2] + v[2];
+            if (v.size() != 6 && v.size() != 8)
+                return {};
+            if (v.size() == 8) {
+                const double a = QStringView(v).sliced(6, 2).toInt(nullptr, 16) / 255.0;
+                QString flat;
+                for (int k = 0; k < 3; ++k) {
+                    const int ch = QStringView(v).sliced(k * 2, 2).toInt(nullptr, 16);
+                    flat += u"%1"_s.arg(qRound(255 - (255 - ch) * a), 2, 16, u'0');
+                }
+                return flat;
+            }
+            return v.toLower();
+        }
+
+        static bool isBlock(QStringView t)
+        {
+            static const QStringList blocks = {
+                    u"p"_s,  u"div"_s, u"h1"_s,         u"h2"_s,   u"h3"_s,     u"h4"_s,     u"h5"_s,        u"h6"_s,
+                    u"li"_s, u"pre"_s, u"blockquote"_s, u"ul"_s,   u"ol"_s,     u"table"_s,  u"hr"_s,        u"dl"_s,
+                    u"dt"_s, u"dd"_s,  u"body"_s,       u"html"_s, u"center"_s, u"figure"_s, u"figcaption"_s};
+            return blocks.contains(t);
+        }
+
+        // --- paragraphs
+
+        void flush(QString &out)
+        {
+            if (!m_open)
+                return;
+            m_open = false;
+            // A task: its checkbox (the item's first characters) as the item's marker.
+            if (m_item.id != 0 && !m_runs.isEmpty() && m_runs.first().picture.isEmpty()) {
+                QString &first = m_runs.first().text;
+                const bool checked = first.startsWith(u"☑ ");
+                if (checked || first.startsWith(u"☐ ")) {
+                    first.remove(0, 2);
+                    m_item.id = checked ? CheckedNum : UncheckedNum;
+                }
+            }
+            writeParagraph(m_block, m_runs, out);
+            m_runs.clear();
+        }
+
+        void start(const Context &c, QString &out)
+        {
+            flush(out);
+            m_block = c;
+            m_open = true;
+        }
+
+        void writeParagraph(const Context &c, const QList<Run> &runs, QString &out)
+        {
+            QString properties;
+            QString style;
+            if (c.heading >= 1 && c.heading <= 6)
+                style = u"Heading"_s + num(c.heading);
+            else if (c.code)
+                style = u"SourceCode"_s;
+            else if (c.quote > 0)
+                style = u"Quote"_s;
+            if (!style.isEmpty())
+                properties += u"<w:pStyle w:val=\""_s + style + u"\"/>"_s;
+            if (c.pageBreak)
+                properties += u"<w:pageBreakBefore/>"_s;
+            if (m_item.id != 0)
+                properties += u"<w:numPr><w:ilvl w:val=\""_s + num(m_item.level) + u"\"/><w:numId w:val=\""_s
+                              + num(m_item.id) + u"\"/></w:numPr>"_s;
+            if (!c.blockBackground.isEmpty() && style.isEmpty())
+                properties += u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\""_s + c.blockBackground.toUpper()
+                              + u"\"/>"_s;
+            const double maxMargin = w.m_document.textWidth() * PaperDocument::MaxIndentFraction;
+            if (m_item.id == 0 && c.leftMargin > 0 && style != u"SourceCode")
+                properties += u"<w:ind w:left=\""_s + num(qint64(std::min(c.leftMargin, maxMargin) * TwipsPerCssPixel))
+                              + u"\"/>"_s;
+            if (c.align == u"center")
+                properties += u"<w:jc w:val=\"center\"/>"_s;
+            else if (c.align == u"right")
+                properties += u"<w:jc w:val=\"right\"/>"_s;
+            out += u"<w:p>"_s;
+            if (!properties.isEmpty())
+                out += u"<w:pPr>"_s + properties + u"</w:pPr>"_s;
+            for (const Run &r : runs)
+                writeRun(r, c.heading > 0, out);
+            out += u"</w:p>"_s;
+            m_item = {};
+        }
+
+        QString runProperties(const Context &c, bool link, bool heading) const
+        {
+            QString out;
+            if (link)
+                out += u"<w:rStyle w:val=\"Hyperlink\"/>"_s;
+            else if (c.mono)
+                out += u"<w:rStyle w:val=\"VerbatimChar\"/>"_s;
+            if (c.bold && !heading)
+                out += u"<w:b/>"_s;
+            if (c.italic)
+                out += u"<w:i/>"_s;
+            if (c.strike)
+                out += u"<w:strike/>"_s;
+            if (c.underline && !link)
+                out += u"<w:u w:val=\"single\"/>"_s;
+            if (!link && !c.color.isEmpty() && c.color != u"000000" && c.color != u"1f2430")
+                out += u"<w:color w:val=\""_s + c.color.toUpper() + u"\"/>"_s;
+            if (!heading && c.fontPt > 0 && c.fontPt < 10.5)
+                out += u"<w:sz w:val=\""_s + num(qRound(c.fontPt * 2)) + u"\"/>"_s;
+            if (!c.mono && !c.background.isEmpty())
+                out += u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\""_s + c.background.toUpper() + u"\"/>"_s;
+            if (c.sup)
+                out += u"<w:vertAlign w:val=\"superscript\"/>"_s;
+            else if (c.sub)
+                out += u"<w:vertAlign w:val=\"subscript\"/>"_s;
+            return out.isEmpty() ? QString() : u"<w:rPr>"_s + out + u"</w:rPr>"_s;
+        }
+
+        void writeRun(const Run &r, bool heading, QString &out)
+        {
+            if (!r.picture.isEmpty()) {
+                out += w.drawing(r.picture, r.width, r.height);
+                return;
+            }
+            const bool link = isExternalLink(r.c.href);
+            const QString rPr = runProperties(r.c, link, heading);
+            QString runs;
+            QString pending;
+            const auto flushText = [&] {
+                if (!pending.isEmpty())
+                    runs += u"<w:r>"_s + rPr + u"<w:t xml:space=\"preserve\">"_s + xmlText(pending) + u"</w:t></w:r>"_s;
+                pending.clear();
+            };
+            for (const QChar ch : r.text) {
+                if (ch == u'\n') {
+                    flushText();
+                    runs += u"<w:r>"_s + rPr + u"<w:br/></w:r>"_s;
+                } else if (ch == u'\t') {
+                    flushText();
+                    runs += u"<w:r>"_s + rPr + u"<w:tab/></w:r>"_s;
+                } else {
+                    pending += ch;
+                }
+            }
+            flushText();
+            out += link ? u"<w:hyperlink r:id=\""_s + w.linkRelation(r.c.href) + u"\" w:history=\"1\">"_s + runs
+                                   + u"</w:hyperlink>"_s
+                        : runs;
+        }
+
+        void text(const QString &raw, const Context &c, QString &out)
+        {
+            QString t;
+            if (c.code) {
+                t = raw;
+            } else {
+                for (const QChar ch : raw) {
+                    const bool space = ch == u' ' || ch == u'\t' || ch == u'\n' || ch == u'\r';
+                    if (!space) {
+                        t += ch;
+                        continue;
+                    }
+                    if (!t.isEmpty() && t.back() == u' ')
+                        continue;
+                    if (t.isEmpty() && atStart())
+                        continue;
+                    t += u' ';
+                }
+            }
+            if (t.isEmpty())
+                return;
+            if (!m_open)
+                start(m_container, out);
+            if (c.code) {
+                // (<pre>: each line a paragraph of its own.)
+                const QStringList lines = t.split(u'\n');
+                for (qsizetype k = 0; k < lines.size(); ++k) {
+                    if (k > 0) {
+                        flush(out);
+                        start(m_block, out);
+                    }
+                    append(lines[k], c);
+                }
+                return;
+            }
+            append(t, c);
+        }
+
+        bool atStart() const
+        {
+            for (auto it = m_runs.crbegin(); it != m_runs.crend(); ++it) {
+                if (!it->picture.isEmpty())
+                    return false;
+                if (!it->text.isEmpty())
+                    return it->text.back() == u' ' || it->text.back() == u'\n';
+            }
+            return true;
+        }
+
+        void append(const QString &t, const Context &c)
+        {
+            if (t.isEmpty())
+                return;
+            if (!m_runs.isEmpty() && m_runs.last().picture.isEmpty() && sameRun(m_runs.last().c, c))
+                m_runs.last().text += t;
+            else
+                m_runs.append(Run{c, t, {}, 0, 0});
+        }
+
+        static bool sameRun(const Context &a, const Context &b)
+        {
+            return a.color == b.color && a.background == b.background && a.bold == b.bold && a.italic == b.italic
+                   && a.strike == b.strike && a.underline == b.underline && a.mono == b.mono && a.sup == b.sup
+                   && a.sub == b.sub && a.fontPt == b.fontPt && a.href == b.href;
+        }
+
+        // --- the walk
+
+        void walkBlock(int index, const Context &outer, QString &out)
+        {
+            const html::Node &n = m_doc->node(index);
+            for (const int ch : n.children)
+                walk(ch, outer, out);
+        }
+
+        void walk(int index, Context c, QString &out)
+        {
+            const html::Node &n = m_doc->node(index);
+            if (n.kind == html::Node::Kind::Text) {
+                text(n.text, c, out);
+                return;
+            }
+            const QString &t = n.name;
+            if (t == u"script" || t == u"style" || t == u"head" || t == u"title")
+                return;
+            const bool block = isBlock(t);
+            apply(n, c, block);
+            if (t == u"br") {
+                if (!m_open)
+                    start(m_container, out);
+                append(u"\n"_s, c);
+                return;
+            }
+            if (t == u"img") {
+                if (!m_open)
+                    start(m_container, out);
+                Run r{c, {}, n.attribute(u"src").value_or(QString()), 0, 0};
+                r.width = n.attribute(u"width").value_or(QString()).toDouble();
+                r.height = n.attribute(u"height").value_or(QString()).toDouble();
+                m_runs.append(r);
+                return;
+            }
+            if (t == u"hr") {
+                flush(out);
+                out += u"<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" "
+                       u"w:color=\"BDB6A6\"/></w:pBdr></w:pPr></w:p>"_s;
+                return;
+            }
+            if (t == u"table") {
+                flush(out);
+                table(index, c, out);
+                return;
+            }
+            if (t == u"ul" || t == u"ol") {
+                flush(out);
+                List list;
+                list.ordered = t == u"ol";
+                list.start = std::max(1, n.attribute(u"start").value_or(u"1"_s).toInt());
+                m_lists.push_back(list);
+                for (const int ch : n.children)
+                    walk(ch, c, out);
+                m_lists.pop_back();
+                flush(out);
+                return;
+            }
+            if (!block) {
+                for (const int ch : n.children)
+                    walk(ch, c, out);
+                return;
+            }
+            // A block of its own (li: an item of the innermost list).
+            const Context saved = m_container;
+            flush(out);
+            m_container = c;
+            if (t == u"li")
+                startItem(c, out);
+            for (const int ch : n.children)
+                walk(ch, c, out);
+            flush(out);
+            m_container = saved;
+        }
+
+        void startItem(const Context &c, QString &out)
+        {
+            start(c, out);
+            if (m_lists.empty())
+                return;
+            List &list = m_lists.back();
+            const int level = std::clamp(int(m_lists.size()) - 1, 0, PaperDocument::MaxListIndent - 1);
+            if (!list.ordered) {
+                m_pendingItem = {BulletNum, level};
+            } else {
+                if (list.id == 0) {
+                    list.id = FirstOrderedNum + int(w.m_ordered.size());
+                    w.m_ordered.append({level, list.start});
+                }
+                m_pendingItem = {list.id, level};
+            }
+            m_item = m_pendingItem;
+        }
+
+        // --- tables
+
+        void table(int index, const Context &c, QString &out)
+        {
+            std::vector<int> rows;
+            int headerRows = 0;
+            const html::Node &t = m_doc->node(index);
+            for (const int ch : t.children) {
+                const html::Node &part = m_doc->node(ch);
+                if (part.isElement(u"tr"))
+                    rows.push_back(ch);
+                else if (part.isElement(u"thead") || part.isElement(u"tbody") || part.isElement(u"tfoot"))
+                    for (const int r : part.children)
+                        if (m_doc->node(r).isElement(u"tr")) {
+                            rows.push_back(r);
+                            if (part.isElement(u"thead"))
+                                ++headerRows;
+                        }
+            }
+            int columns = 0;
+            for (const int r : rows) {
+                int cols = 0;
+                for (const int cell : m_doc->node(r).children)
+                    if (m_doc->node(cell).isElement(u"td") || m_doc->node(cell).isElement(u"th"))
+                        cols += std::max(1, m_doc->node(cell).attribute(u"colspan").value_or(u"1"_s).toInt());
+                columns = std::max(columns, cols);
+            }
+            const int shown = std::min(columns, MaxDocxColumns);
+            if (columns > MaxDocxColumns && w.m_warnings)
+                w.m_warnings->append(IoMessages::tr("A table has more columns than Word allows: only its first %1 are "
+                                                    "in the document.")
+                                             .arg(MaxDocxColumns));
+            if (shown <= 0 || rows.empty())
+                return;
+            const qint64 width = qint64(w.m_document.textWidth() * TwipsPerCssPixel);
+            const qint64 columnWidth = std::max<qint64>(1, width / shown);
+            const QString border = u"w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BDB6A6\""_s;
+            out += u"<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top "_s + border
+                   + u"/><w:left "_s + border + u"/><w:bottom "_s + border + u"/><w:right "_s + border
+                   + u"/><w:insideH "_s + border + u"/><w:insideV "_s + border
+                   + u"/></w:tblBorders><w:tblCellMar><w:left w:w=\"80\" w:type=\"dxa\"/><w:right w:w=\"80\" "
+                     u"w:type=\"dxa\"/></w:tblCellMar><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" "
+                     u"w:firstColumn=\"0\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid>"_s;
+            for (int k = 0; k < shown; ++k)
+                out += u"<w:gridCol w:w=\""_s + num(columnWidth) + u"\"/>"_s;
+            out += u"</w:tblGrid>"_s;
+            QList<int> coveredBelow(shown, 0);
+            for (std::size_t r = 0; r < rows.size(); ++r) {
+                out += u"<w:tr>"_s;
+                const bool header = int(r) < headerRows;
+                if (header)
+                    out += u"<w:trPr><w:tblHeader/></w:trPr>"_s;
+                int col = 0;
+                const auto cellXml = [&](int span, const QString &merge, const QString &content) {
+                    QString properties = u"<w:tcW w:w=\""_s + num(columnWidth * span) + u"\" w:type=\"dxa\"/>"_s;
+                    if (span > 1)
+                        properties += u"<w:gridSpan w:val=\""_s + num(span) + u"\"/>"_s;
+                    properties += merge;
+                    if (header)
+                        properties += u"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F3EEE2\"/>"_s;
+                    out += u"<w:tc><w:tcPr>"_s + properties + u"</w:tcPr>"_s + content + u"</w:tc>"_s;
+                };
+                const auto covered = [&] {
+                    while (col < shown && coveredBelow[col] > 0) {
+                        --coveredBelow[col];
+                        cellXml(1, u"<w:vMerge/>"_s, u"<w:p/>"_s);
+                        ++col;
+                    }
+                };
+                for (const int cellIndex : m_doc->node(rows[r]).children) {
+                    const html::Node &cell = m_doc->node(cellIndex);
+                    if (!cell.isElement(u"td") && !cell.isElement(u"th"))
+                        continue;
+                    covered();
+                    if (col >= shown)
+                        break;
+                    const int span = std::clamp(cell.attribute(u"colspan").value_or(u"1"_s).toInt(), 1, shown - col);
+                    const int rowspan = std::max(1, cell.attribute(u"rowspan").value_or(u"1"_s).toInt());
+                    QString content;
+                    TreeBody inner(w);
+                    inner.m_doc = m_doc;
+                    inner.m_lists = m_lists;
+                    Context cc = c;
+                    apply(cell, cc, true);
+                    inner.m_container = cc;
+                    for (const int k : cell.children)
+                        inner.walk(k, cc, content);
+                    inner.flush(content);
+                    if (!content.endsWith(u"</w:p>"))
+                        content += u"<w:p/>"_s;
+                    cellXml(span, rowspan > 1 ? u"<w:vMerge w:val=\"restart\"/>"_s : QString(), content);
+                    for (int k = 0; k < span; ++k)
+                        coveredBelow[col + k] = rowspan - 1;
+                    col += span;
+                }
+                covered();
+                for (; col < shown; ++col)
+                    cellXml(1, QString(), u"<w:p/>"_s);
+                out += u"</w:tr>"_s;
+            }
+            out += u"</w:tbl>"_s;
+        }
+
+        struct Item {
+            int id = 0;
+            int level = 0;
+        };
+
+        Writer &w;
+        const html::Document *m_doc = nullptr;
+        bool m_open = false;
+        Context m_block;
+        Context m_container;
+        QList<Run> m_runs;
+        std::vector<List> m_lists;
+        Item m_item;
+        Item m_pendingItem;
+    };
 
     // ---- Package parts -------------------------------------------------------------------------
 
@@ -496,14 +865,12 @@ private:
     const PaperDocument &m_document;
     const DocxOptions &m_options;
     QStringList *m_warnings;
-    QString m_mono;
     QString m_relations;
     int m_nextRelation = 10;
     QHash<QString, QString> m_links;
     QHash<QString, QString> m_pictureRelations;
     QList<FileEntry> m_media;
     int m_drawings = 0;
-    QHash<const QTextList *, int> m_orderedNums;
     struct OrderedList {
         int level = 0;
         int start = 1;
