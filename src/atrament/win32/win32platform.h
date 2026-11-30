@@ -53,6 +53,8 @@ public:
 
     // A window's HWND (for tests and for what Atrament does not wrap).
     static void *handleOf(const PlatformWindow &window);
+    // For tests: the frames a window presented through the GPU renderer.
+    static int gpuFramesPresented(const PlatformWindow &window);
     // For tests: frames presented by every window.
     int framesPresented() const { return m_frames; }
 

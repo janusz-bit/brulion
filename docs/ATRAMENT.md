@@ -3381,7 +3381,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 36 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 39 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -3400,10 +3400,13 @@ Windows run) and draws, types, reads aloud and composes as above. The app itself
 waits for M3 (no QML in its journey) and for its entry, as on Linux: a `main` that makes a
 Win32Platform instead of the Qt host, the views the shell needs drawn by Atrament.
 
-**The GPU renderer on Win32**: the GPU stream's `GpuPresenter` (WebGPU through wgpu-native,
-D3D12) is the window's first choice once it is on main — `present()` hands it the HWND and the
-scene, and the DIB path stays for when it cannot be had (no adapter: GitHub's runners have only
-WARP), behind `BRULION_ATRAMENT_RENDERER=gpu` until it is measured.
+**The GPU renderer on Win32**: the window offers each frame to the GPU stream's `GpuPresenter`
+first (`NativeSurface::Win32`: the HWND), behind `BRULION_ATRAMENT_RENDERER=gpu`; the DIB path draws
+when it says no (not asked for, not built in, no adapter). The quick MSVC workflow builds
+wgpu-native small (`scripts/wgpu-native-windows.sh`: D3D12 and WGSL, 3.4 MB, cached) and runs
+`gpuFrameAsTheCpus` with the GPU required: on GitHub's runner (no GPU: D3D12's WARP adapter) the
+frame on the screen (PrintWindow with PW_RENDERFULLCONTENT) is within 2 levels of the CPU
+renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
 real Windows), reconversion's and display attributes (the composition's own underlines), UIA's text

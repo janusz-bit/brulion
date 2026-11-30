@@ -27,15 +27,47 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # The GPU renderer's WebGPU: wgpu-native built small (D3D12, WGSL) by the GPU stream's script,
+      # kept until the script (its pinned release) changes. On the runner (no GPU) it renders with
+      # D3D12's WARP adapter.
+      - name: Cache wgpu-native (D3D12)
+        id: wgpu
+        uses: actions/cache@v6
+        with:
+          path: wgpu-native-windows/lib
+          key: wgpu-native-windows-${{ hashFiles('scripts/wgpu-native-windows.sh') }}-lib
+      - name: wgpu-native (D3D12)
+        if: steps.wgpu.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/wgpu-native-windows.sh wgpu-native-windows
+      - name: wgpu-native's headers
+        shell: bash
+        run: |
+          # (Cached: the library only; the headers come from the same pinned release.)
+          if [[ ! -f wgpu-native-windows/include/webgpu/webgpu.h ]]; then
+            v=$(sed -n 's/^version=//p' scripts/wgpu-native-windows.sh)
+            git clone -q --depth 1 --branch "$v" --recurse-submodules --shallow-submodules \
+              https://github.com/gfx-rs/wgpu-native.git wgpu-native-windows/src
+            mkdir -p wgpu-native-windows/include/webgpu
+            cp wgpu-native-windows/src/ffi/webgpu-headers/webgpu.h wgpu-native-windows/src/ffi/wgpu.h \
+              wgpu-native-windows/include/webgpu/
+          fi
+          ls -la wgpu-native-windows/lib wgpu-native-windows/include/webgpu
       - name: Build (CMake, Ninja, Release)
         run: |
           if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja -y --no-progress }
-          cmake -S scripts/atrament-cross -B build-atrament -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S scripts/atrament-cross -B build-atrament -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DBRULION_WEBGPU_INCLUDE_DIR=$PWD/wgpu-native-windows/include" `
+            "-DBRULION_WEBGPU_LIBRARY=$PWD/wgpu-native-windows/lib/wgpu_native.dll.lib"
           cmake --build build-atrament
+          # (The DLL beside the programs that load it.)
+          Copy-Item wgpu-native-windows/lib/wgpu_native.dll build-atrament/tests/win32/
+          Copy-Item wgpu-native-windows/lib/wgpu_native.dll build-atrament/atrament/gallery/
       - name: tst_atrament_win32
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $env:BRULION_ATRAMENT_WIN32_OUT = "$PWD\out"
+          $env:BRULION_ATRAMENT_WIN32_REQUIRE_GPU = "1"
           ctest --test-dir build-atrament --verbose --timeout 600
       - name: The screen grabs
         if: ${{ !cancelled() }}

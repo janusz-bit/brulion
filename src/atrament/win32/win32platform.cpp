@@ -751,6 +751,12 @@ int Win32Platform::run()
     return s.quit ? s.quitCode : allClosed ? 0 : 1;
 }
 
+int Win32Platform::gpuFramesPresented(const PlatformWindow &window)
+{
+    const auto *w = dynamic_cast<const Win32Window *>(&window);
+    return w ? w->gpuFrames() : 0;
+}
+
 void *Win32Platform::handleOf(const PlatformWindow &window)
 {
     const auto *w = dynamic_cast<const Win32Window *>(&window);

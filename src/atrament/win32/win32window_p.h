@@ -59,6 +59,7 @@ public:
     // UI Automation's bridge (win32accessibility.cpp), once the window's tree is exposed.
     void setUiaBridge(std::unique_ptr<UiaBridge> bridge) { m_uia = std::move(bridge); }
     UiaBridge *uiaBridge() const { return m_uia.get(); }
+    int gpuFrames() const { return m_gpu.framesPresented(); }
 
 private:
     bool send(const PlatformInput &input) { return m_callbacks.input && m_callbacks.input(input); }

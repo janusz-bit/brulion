@@ -764,7 +764,7 @@ struct Shot {
 };
 
 // What the window shows, as PrintWindow paints it (its client area).
-Shot grab(HWND hwnd)
+Shot grab(HWND hwnd, bool composed = false)
 {
     RECT r;
     GetClientRect(hwnd, &r);
@@ -781,7 +781,9 @@ Shot grab(HWND hwnd)
     HDC dc = CreateCompatibleDC(screen);
     HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
     HGDIOBJ old = SelectObject(dc, bitmap);
-    PrintWindow(hwnd, dc, PW_CLIENTONLY);
+    // (`composed`: PW_RENDERFULLCONTENT, what DWM composed — a swap chain's frame, the GPU
+    // renderer's; it may lag a resize, so the DIB's windows are asked to paint themselves.)
+    PrintWindow(hwnd, dc, PW_CLIENTONLY | (composed ? 2 /* PW_RENDERFULLCONTENT */ : 0));
     GdiFlush();
     const auto *words = static_cast<const std::uint32_t *>(bits);
     for (int i = 0; i < p.width * p.height; ++i) {
@@ -926,19 +928,26 @@ TEST(frameOnTheScreen)
         CHECK(difference(cpu, *expected) <= 2);
 }
 
-TEST(gpuAskedForWithoutOne)
+TEST(gpuFrameAsTheCpus)
 {
-    // BRULION_ATRAMENT_RENDERER=gpu where no GPU renderer is (this build has no WebGPU; a runner may
-    // have no adapter): the window still shows the CPU renderer's frame.
-    _putenv_s("BRULION_ATRAMENT_RENDERER", "gpu");
-    {
-        LiveWindow<Sample> live({240, 80});
-        const Shot shown = grab(live.hwnd);
-        if (GpuPresenter::requested())
-            std::printf("      (the GPU renderer is built in: its frame is compared too)\n");
-        CHECK(difference(shown, drawnByCpu<Sample>(live.host->contentSize(), live.host->scaleFactor())) <= 2);
-    }
-    _putenv_s("BRULION_ATRAMENT_RENDERER", "");
+    // BRULION_ATRAMENT_RENDERER=gpu: with the GPU renderer built in and an adapter (D3D12's WARP on a
+    // runner without a GPU), the frame on the screen is the GPU's, within 2 levels of the CPU
+    // renderer's; without either, the window still shows the CPU renderer's frame.
+    struct Asked {
+        Asked() { _putenv_s("BRULION_ATRAMENT_RENDERER", "gpu"); }
+        ~Asked() { _putenv_s("BRULION_ATRAMENT_RENDERER", ""); }
+    } asked;
+    LiveWindow<Sample> live({240, 80});
+    live.waitFor([] { return false; }, 200ms);
+    const int onTheGpu = Win32Platform::gpuFramesPresented(*live.host);
+    std::printf("      GPU renderer %s, %d frame(s) on the GPU\n", GpuPresenter::requested() ? "built in" : "not built",
+                onTheGpu);
+    const char *required = std::getenv("BRULION_ATRAMENT_WIN32_REQUIRE_GPU");
+    if (required && *required == '1')
+        CHECK(onTheGpu > 0);
+    const Shot shown = grab(live.hwnd, onTheGpu > 0);
+    keepPicture(onTheGpu > 0 ? "gpuFrame" : "gpuAskedCpuFrame", shown);
+    CHECK(difference(shown, drawnByCpu<Sample>(live.host->contentSize(), live.host->scaleFactor())) <= 2);
 }
 
 TEST(resized)
