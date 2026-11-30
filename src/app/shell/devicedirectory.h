@@ -1,0 +1,123 @@
+#pragma once
+// DeviceDirectory — what fills DeviceThreads (docs/CODE.md "The user's devices and their threads"):
+// this device's own conversations, each paired host's app's (ComputerChats, as today), and the
+// devices each host relays (`acp serve`'s GET devices — a phone, the browser — with their
+// conversations, GET chats?device=), and the hosts the notebook offers that are not paired yet.
+//
+// While active (the app in front) every host with the feature `devices` is asked GET devices every
+// ListIntervalMs and each device it relays GET chats?device= in a long poll; an older host (404:
+// v0.35.0) is one device, asked no more for RetryOldMs; a host not reached keeps its devices' last
+// state (their connection then by when they were last heard of). A device relayed by two hosts is
+// listed once (by its name and kind), the host that heard of it last winning. This device's own id
+// on a host (it publishes there: a phone) is left out of that host's devices.
+//
+// snapshots() is a pure function of what was heard (tested without a network); refresh() puts its
+// result into the model.
+//
+// Single-threaded (the GUI thread).
+
+#include "acp/devices.h"
+#include "computerchats.h"
+#include "devicethreads.h"
+
+#include <QDateTime>
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QString>
+
+#include <functional>
+#include <memory>
+
+class QTimer;
+
+namespace brulion::sync {
+class HttpTransport;
+}
+
+namespace brulion::shell {
+
+class DeviceDirectory : public QObject {
+    Q_OBJECT
+public:
+    explicit DeviceDirectory(QObject *parent = nullptr);
+    ~DeviceDirectory() override;
+
+    /// A host this device is paired with (as ComputerChats' computers), and the id this device has
+    /// there ("" unknown: it does not publish there).
+    struct Host {
+        QString url;
+        QString token;
+        QString name;
+        QString myId;
+        friend bool operator==(const Host &, const Host &) = default;
+    };
+    /// A host the notebook offers (hostoffer.h) that this device is not paired with.
+    struct Offer {
+        QString url;
+        QString name;
+        friend bool operator==(const Offer &, const Offer &) = default;
+    };
+    /// What a host said last: its devices (GET devices) and each one's conversations.
+    struct Heard {
+        bool reached = false; ///< its last answer came (else: not reached, or never)
+        bool devices = false; ///< it lists devices (an older host does not)
+        bool appRuns = false; ///< its app shares its conversations
+        QDateTime heardAt;    ///< when it last answered
+        acp::RemoteDevices list;
+        QHash<QString, QList<acp::RemoteChat>> chats; ///< by device id
+    };
+
+    static constexpr int ListIntervalMs = 60 * 1000;
+    static constexpr int RetryOldMs = 10 * 60 * 1000;
+
+    void setTransport(std::function<sync::HttpTransport *()> transport) { m_transport = std::move(transport); }
+    void setHosts(const QList<Host> &hosts);
+    void setOffers(const QList<Offer> &offers);
+    /// This device: its name and kind, its own conversations now (WorkspaceChats', as chatLive lists
+    /// them), when its user last used it.
+    void setThisDevice(const QString &name, acp::DeviceKind kind);
+    void setLocalChats(std::function<QList<acp::RemoteChat>()> chats) { m_localChats = std::move(chats); }
+    /// The hosts' apps' conversations (ComputerChats::chats(): they stay its).
+    void setHostChats(std::function<QList<ComputerChats::Chat>()> chats) { m_hostChats = std::move(chats); }
+    void setClock(std::function<QDateTime()> now) { m_now = std::move(now); }
+    void setActive(bool active);
+    /// Tests: what each host said, without a network (refresh() after).
+    void setHeard(const QString &url, const Heard &heard);
+
+    DeviceThreads *threads() const { return m_threads; }
+
+    /// The devices as DeviceThreads shows them, from what was heard (pure).
+    static QList<DeviceSnapshot> snapshots(const DeviceSnapshot &self, const QList<Host> &hosts,
+                                           const QHash<QString, Heard> &heard,
+                                           const QList<ComputerChats::Chat> &hostChats, const QList<Offer> &offers,
+                                           const QDateTime &now);
+
+public Q_SLOTS:
+    /// The model again from what was heard (and this device's conversations now).
+    void refresh();
+
+private:
+    struct Poll;
+    void askDevices(const Host &host);
+    void askChats(const Host &host, const QString &device, qint64 since);
+    sync::HttpTransport *transport() const { return m_transport ? m_transport() : nullptr; }
+
+    std::function<sync::HttpTransport *()> m_transport;
+    std::function<QList<acp::RemoteChat>()> m_localChats;
+    std::function<QList<ComputerChats::Chat>()> m_hostChats;
+    std::function<QDateTime()> m_now;
+    QList<Host> m_hosts;
+    QList<Offer> m_offers;
+    QHash<QString, Heard> m_heard;        // by host url
+    QHash<QString, QDateTime> m_oldUntil; // hosts without devices: not asked again before
+    QHash<QString, qint64> m_revisions;   // url#device → the last revision heard
+    QString m_name;
+    acp::DeviceKind m_kind = acp::DeviceKind::Computer;
+    bool m_active = false;
+    QTimer *m_timer = nullptr;
+    DeviceThreads *m_threads = nullptr;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+};
+
+} // namespace brulion::shell

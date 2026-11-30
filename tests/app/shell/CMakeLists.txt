@@ -465,3 +465,7 @@ brulion_add_test(tst_shell_remoteprojects SOURCES tst_remoteprojects.cpp LIBS br
 # The user's devices and their threads in one list (devicethreads.h): the order, what a row says,
 # the counts, the active threads of every device, opening and pairing, Qt's model tester.
 brulion_add_test(tst_shell_devicethreads SOURCES tst_devicethreads.cpp LIBS brulion_shell)
+# What fills it (devicedirectory.h): this device, the hosts and the devices they relay with their
+# conversations, offers not paired; GET devices while active, the relayed devices' long polls, an
+# older host left alone.
+brulion_add_test(tst_shell_devicedirectory SOURCES tst_devicedirectory.cpp LIBS brulion_shell)

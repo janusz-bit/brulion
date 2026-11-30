@@ -1,0 +1,170 @@
+// What fills the list of the user's devices (shell/devicedirectory.h): from what the hosts said —
+// this device first with its own conversations, each host (online, its app closed, not reached)
+// with its app's conversations, the devices it relays with theirs (this device's own id there left
+// out, one relayed by two hosts once), the notebook's offers not paired —, and the asking: GET
+// devices of each host while active, each relayed device's conversations, an older host (404) left
+// alone.
+#include "../../core/acp/fakehost.h"
+#include "devicedirectory.h"
+
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+using namespace brulion;
+using namespace brulion::shell;
+using acp::test::FakeHost;
+
+namespace {
+
+const QDateTime Now = QDateTime(QDate(2026, 11, 30), QTime(22, 30), QTimeZone::UTC);
+const QString Nixos = u"http://nixos.tail1ea20e.ts.net:8790"_s;
+const QString Stary = u"http://stary.tail1ea20e.ts.net:8790"_s;
+
+acp::RemoteChat chat(const QString &name, const QString &state)
+{
+    acp::RemoteChat c;
+    c.path = u"AI/2026-11-30 "_s + name + u".md"_s;
+    c.name = name;
+    c.state = state;
+    return c;
+}
+
+acp::RemoteDevice relayed(const QString &id, const QString &name, int secondsAgo)
+{
+    acp::RemoteDevice d;
+    d.id = id;
+    d.name = name;
+    d.kind = acp::DeviceKind::Phone;
+    d.lastSeen = Now.addSecs(-secondsAgo);
+    d.lastActive = Now.addSecs(-secondsAgo);
+    d.scopes = acp::Scope::See | acp::Scope::Steer;
+    return d;
+}
+
+DeviceSnapshot self()
+{
+    DeviceSnapshot d;
+    d.id = u"this"_s;
+    d.name = u"Laptop"_s;
+    d.thisDevice = true;
+    d.chats = {chat(u"Plan"_s, u"running"_s)};
+    return d;
+}
+
+QStringList ids(const QList<DeviceSnapshot> &list)
+{
+    QStringList out;
+    for (const DeviceSnapshot &d : list)
+        out << d.id + u' ' + d.connection;
+    return out;
+}
+
+} // namespace
+
+class TestDeviceDirectory : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void fromWhatWasHeard()
+    {
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s, u"dev_9"_s},
+                                                 {Stary, u"t2"_s, u"stary"_s, QString()}};
+        DeviceDirectory::Heard nixos;
+        nixos.reached = true;
+        nixos.devices = true;
+        nixos.appRuns = true;
+        nixos.heardAt = Now;
+        nixos.list.devices = {relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 60), relayed(u"dev_9"_s, u"Laptop"_s, 10)};
+        nixos.chats.insert(u"dev_7"_s, {chat(u"Żółw"_s, u"asking"_s)});
+        const QHash<QString, DeviceDirectory::Heard> heard{{Nixos, nixos}};
+        const QList<ComputerChats::Chat> hostChats{{chat(u"Popraw testy"_s, u"running"_s), Nixos, u"nixos"_s}};
+        const QList<DeviceDirectory::Offer> offers{{u"http://nowy:8790"_s, u"nowy"_s}};
+        const QList<DeviceSnapshot> list = DeviceDirectory::snapshots(self(), hosts, heard, hostChats, offers, Now);
+        // (In no order: DeviceThreads orders them.)
+        QCOMPARE(ids(list), (QStringList{u"this online"_s, Nixos + u"#host online"_s, Stary + u"#host offline"_s,
+                                         Nixos + u"#dev_7 online"_s, u"http://nowy:8790#offer notPaired"_s}));
+        QCOMPARE(list.at(1).chats.first().name, u"Popraw testy"_s); // (the host's app's)
+        QCOMPARE(list.at(3).name, u"Pixel Jadwigi"_s);
+        QCOMPARE(list.at(3).kind, acp::DeviceKind::Phone);
+        QCOMPARE(list.at(3).chats.first().name, u"Żółw"_s);
+        QCOMPARE(list.at(3).scopes, acp::Scope::See | acp::Scope::Steer);
+        QCOMPARE(list.at(0).chats.first().name, u"Plan"_s);
+
+        // Its app closed there; a relayed device not heard of lately asleep.
+        nixos.appRuns = false;
+        nixos.list.devices[0].lastSeen = Now.addSecs(-600);
+        const QList<DeviceSnapshot> later = DeviceDirectory::snapshots(self(), hosts, {{Nixos, nixos}}, {}, {}, Now);
+        QCOMPARE(later.at(1).connection, u"appClosed"_s);
+        QCOMPARE(later.at(3).connection, u"asleep"_s);
+    }
+
+    void aDeviceTwoHostsRelayListedOnce()
+    {
+        const QList<DeviceDirectory::Host> hosts{{Nixos, u"t1"_s, u"nixos"_s, QString()},
+                                                 {Stary, u"t2"_s, u"stary"_s, QString()}};
+        DeviceDirectory::Heard a, b;
+        a.reached = b.reached = a.devices = b.devices = true;
+        a.list.devices = {relayed(u"dev_1"_s, u"Pixel Jadwigi"_s, 300)};
+        a.chats.insert(u"dev_1"_s, {chat(u"Stara wersja"_s, u"running"_s)});
+        b.list.devices = {relayed(u"dev_5"_s, u"Pixel Jadwigi"_s, 20)};
+        b.chats.insert(u"dev_5"_s, {chat(u"Nowa wersja"_s, u"running"_s)});
+        const QList<DeviceSnapshot> list =
+                DeviceDirectory::snapshots(self(), hosts, {{Nixos, a}, {Stary, b}}, {}, {}, Now);
+        int phones = 0;
+        for (const DeviceSnapshot &d : list)
+            if (d.name == u"Pixel Jadwigi") {
+                ++phones;
+                QCOMPARE(d.id, Stary + u"#dev_5"_s); // (heard of last)
+                QCOMPARE(d.chats.first().name, u"Nowa wersja"_s);
+            }
+        QCOMPARE(phones, 1);
+    }
+
+    void askingTheHosts()
+    {
+        FakeHost host;
+        DeviceDirectory dir;
+        dir.setTransport([&host] { return &host; });
+        dir.setClock([] { return Now; });
+        dir.setThisDevice(u"Laptop"_s, acp::DeviceKind::Computer);
+        dir.setHosts({{Nixos, u"t1"_s, u"nixos"_s, QString()}});
+        QVERIFY(host.pending.isEmpty()); // (not active: nothing asked)
+        dir.setActive(true);
+        FakeHost::Pending list = host.take();
+        QCOMPARE(list.endpoint(), u"devices"_s);
+        acp::RemoteDevices answer;
+        acp::RemoteDevice me;
+        me.id = u"host"_s;
+        me.name = u"nixos"_s;
+        answer.devices = {me, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+        list.done(FakeHost::json(200, answer.toJson()));
+        // The relayed device's conversations asked for.
+        FakeHost::Pending chats = host.take();
+        QCOMPARE(chats.endpoint(), u"chats"_s);
+        QCOMPARE(chats.query().queryItemValue(u"device"_s), u"dev_7"_s);
+        acp::RemoteChats some;
+        some.revision = 4;
+        some.chats = {chat(u"Żółw"_s, u"asking"_s)};
+        chats.done(FakeHost::json(200, some.toJson()));
+        QTRY_VERIFY(dir.threads()->rowCount() >= 4);
+        QCOMPARE(dir.threads()->waitingCount(), 1);
+        // Asked again in a long poll from that revision.
+        FakeHost::Pending again = host.take();
+        QCOMPARE(again.query().queryItemValue(u"since"_s), u"4"_s);
+
+        // An older host: GET devices 404 — one device, not asked again soon.
+        FakeHost old;
+        DeviceDirectory dirOld;
+        dirOld.setTransport([&old] { return &old; });
+        dirOld.setClock([] { return Now; });
+        dirOld.setHosts({{Stary, u"t2"_s, u"stary"_s, QString()}});
+        dirOld.setActive(true);
+        old.take().done(FakeHost::error(404, u"not_found"_s, u"Not found"_s));
+        dirOld.setActive(false);
+        dirOld.setActive(true);
+        QVERIFY(old.pending.isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestDeviceDirectory)
+#include "tst_devicedirectory.moc"
