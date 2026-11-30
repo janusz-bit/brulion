@@ -2984,8 +2984,7 @@ phone, compared before it lands).
    map) and the self-test `picture-atrament-selftest` (ctest `tst_views_qml_atrament_picture` and
    `_picture_phone`: fitted, a click to its own pixels, another back). Screenshots of the QML and
    Atrament views at 1000×700 (light and dark) and 412×915: 0.02 % and 0.16 % of the pixels apart
-   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the canvas and drawings'
-   editor.
+   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the drawings' editor.
 5. **PDF** (2026-11-30, first step: the pages' drawing; `src/app/views/atrament/pdfpagesview.h`,
    `qml/content/ContentPdfAtramentPages.qml`): ContentPdfView's pages drawn by Atrament
    (`AtramentView { view: "pdfpages"; viewModel: pdf }`) under its Flickable — the paper framed on
@@ -3029,6 +3028,28 @@ phone, compared before it lands).
    of the QML and Atrament screens at 1000×700 light and dark and 412×915: the card the same pixels
    (the differences: the status bar, drawn by Atrament under `--atrament-views` since the lead's
    step). Not yet: the bar (MediaControls) and full screen in Atrament.
+7. **Canvas** (2026-11-30, the board's groups and edges; `src/app/views/atrament/canvasboardview.h`,
+   `qml/canvas/CanvasAtramentBoard.qml`): CanvasView's edges and groups' frames drawn by Atrament
+   (`AtramentView { view: "canvasboard"; viewModel: board }`, over the CanvasEditor: its camera —
+   zoom, panX, panY —, its CanvasNodeModel and CanvasEdgeModel in z-order, redrawn on its content,
+   view and selection) under the world: each group's frame (its tint at 0.08 or bgSunken at 0.55,
+   the tint or the strong border, the accent and 2.5 px selected) as Qt Quick draws a Rectangle
+   without antialiasing in the scaled world — its outer and inner edges each on whole device pixels
+   (`canvasboard::snappedFrame`: a 1.5 px border is 1 or 2 by side) —, each edge from its SVG path
+   data (`parseSvgPathData`) in canvas units under the camera (`PathTransform`: widths scaled with
+   it) — the selection's ring, the curve with round caps in its colour (`canvas::colorHex`) or the
+   faint line, its arrowheads filled. Drawing only (`enabled: false`): the board keeps every
+   gesture; the cards, a group's label and background picture, the edges' labels and an edge being
+   dragged out stay QML (CanvasEdge's Repeater empty, a group's QML frame transparent). Tested by
+   `tests/atrament/views/tst_atrament_canvasboard` (the widths, the snapped frames, a group and an
+   edge on the camera, selected, following the zoom, the look) and the self-test
+   `canvas-atrament-selftest` (ctest `tst_views_qml_atrament_canvas` and `_canvas_phone` on the
+   demo's "Plan remontu.canvas": its group and edges drawn, no QML edge, the group following the
+   zoom). Screenshots of the QML and Atrament boards at 1000×700 light and dark and 412×915: first
+   the group's border smeared (1.5 px antialiased where Qt draws 2) and its sides 1 px off — now
+   snapped as Qt does: the phone 3 pixels apart, the desktop the rounded corners' smoothing (and
+   the status bar, Atrament's since the lead's step). Not yet: a group's background picture under
+   the edges (it is QML, over them), the cards.
 
 ### Extension views (stream 8)
 

@@ -11,6 +11,8 @@ import Brulion
 Item {
     id: edge
 
+    objectName: "canvasEdge" // (the self-test of the edges drawn by Atrament)
+
     required property int index
     required property string edgeId
     required property string edgePath

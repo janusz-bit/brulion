@@ -60,6 +60,9 @@ Item {
 
     readonly property real zoom: board ? board.zoom : 1
     readonly property bool isGroup: kind === "group"
+    /// A group's frame drawn by Atrament under the world (CanvasAtramentBoard): its fill and border
+    /// not drawn here (its picture and label still are).
+    property bool frameDrawn: false
     readonly property bool isText: kind !== "group" && kind !== "file" && kind !== "link"
     /// Shown in full: zoomed in enough, and large enough on screen to read.
     readonly property bool detailed: board !== null && board.detailed && width * zoom >= 48 && height * zoom >= 28
@@ -111,8 +114,8 @@ Item {
         visible: card.isGroup
         anchors.fill: parent
         radius: Theme.radiusLg
-        color: card.tint !== "" ? card.tintColor.alpha(0.08) : Theme.bgSunken.alpha(0.55)
-        border.width: (card.selected ? 2.5 : 1.5) * card.px
+        color: card.frameDrawn ? "transparent" : card.tint !== "" ? card.tintColor.alpha(0.08) : Theme.bgSunken.alpha(0.55)
+        border.width: card.frameDrawn ? 0 : (card.selected ? 2.5 : 1.5) * card.px
         border.color: card.selected ? Theme.accent : card.frameColor
         clip: true
         Image {

@@ -13,6 +13,7 @@ qt_add_library(brulion_views_atrament STATIC
     pictureview.h pictureview.cpp
     pdfpagesview.h pdfpagesview.cpp
     mediascreenview.h mediascreenview.cpp
+    canvasboardview.h canvasboardview.cpp
     listcursor.h
     matchspans.h
     searchfield.h searchfield.cpp
@@ -34,7 +35,7 @@ qt_add_library(brulion_views_atrament STATIC
     partrecorder.h
 )
 target_include_directories(brulion_views_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_pdfview brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui
+target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_pdfview brulion_canvasview brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui
     brulion_core_calc
     PRIVATE brulion_core_chat)
 brulion_set_warnings(brulion_views_atrament)

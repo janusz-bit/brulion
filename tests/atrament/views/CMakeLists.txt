@@ -19,6 +19,9 @@ target_compile_definitions(tst_atrament_pdfpages PRIVATE BRULION_SOURCE_DIR="${P
 set_tests_properties(tst_atrament_pdfpages PROPERTIES TIMEOUT 120)
 brulion_add_test(tst_atrament_mediascreen SOURCES tst_atrament_mediascreen.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_mediascreen PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_canvasboard SOURCES tst_atrament_canvasboard.cpp LIBS brulion_views_atrament Qt6::Quick)
+target_compile_definitions(tst_atrament_canvasboard PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+set_tests_properties(tst_atrament_canvasboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -147,6 +150,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     foreach(_t tst_views_qml_atrament_media tst_views_qml_atrament_media_phone)
         set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_media_vault)
     endforeach()
+    # A canvas's groups and edges drawn by Atrament (qml/dev/CanvasAtramentSelfTest.qml): the demo's
+    # group and edges drawn (no QML edge), the group following the board's zoom.
+    brulion_atrament_selftest(tst_views_qml_atrament_canvas PHONE
+        ARGS --demo --route "{\"view\":\"canvas\",\"path\":\"Projekty/Plan remontu.canvas\"}"
+            --editor-script canvas-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE

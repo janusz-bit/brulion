@@ -58,6 +58,11 @@ FocusScope {
     readonly property bool replacesBottomNav: toolbarDocked
     readonly property bool edgeSwipe: true
     readonly property alias board: board
+    /// The groups' frames and the edges drawn by Atrament (Settings → Editor,
+    /// AppSettings.viewsAtrament, or `--atrament-views`; where Atrament is built): CanvasAtramentBoard
+    /// under the world (docs/ATRAMENT.md "Views of the notebook", Canvas).
+    property var selfTestValues: ({})
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
 
     /// "" (editable), "loading", "corrupt", "tooLarge", "missing".
     property string status: "loading"
@@ -554,6 +559,29 @@ FocusScope {
                 onEditRequested: (nodeId) => textEditor.open(nodeId)
             }
 
+            // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is
+            // built.
+            Loader {
+                id: atramentBoard
+                objectName: "canvasAtramentBoard" // (the self-test)
+                anchors.fill: board
+                active: root.usesAtrament
+                visible: active && root.status === ""
+                source: active ? "CanvasAtramentBoard.qml" : ""
+                onLoaded: QmlCall.set(atramentBoard.item, "viewModel", board)
+            }
+            // Dev: the self-test of the board drawn by Atrament (ctest tst_views_qml_atrament_canvas).
+            Loader {
+                id: atramentSelfTest
+                active: DevTools.editorScript === "canvas-atrament-selftest" && atramentBoard.item !== null
+                onActiveChanged: {
+                    if (!atramentSelfTest.active)
+                        return
+                    root.selfTestValues = { canvasView: root, board: board, list: atramentBoard.item }
+                    atramentSelfTest.setSource(Qt.resolvedUrl("../dev/CanvasAtramentSelfTest.qml"), root.selfTestValues)
+                }
+            }
+
             // The canvas's world: cards and edges in canvas units, scaled and moved by the board.
             Item {
                 id: world
@@ -568,7 +596,7 @@ FocusScope {
 
                 Repeater {
                     id: edgeRepeater
-                    model: board.edges
+                    model: root.usesAtrament ? null : board.edges
                     delegate: CanvasEdge { zoom: board.zoom }
                 }
                 Repeater {
@@ -582,6 +610,7 @@ FocusScope {
                     delegate: CanvasCard {
                         board: board
                         cards: cards
+                        frameDrawn: root.usesAtrament
                         editing: board.editingNode === nodeId
                     }
                 }

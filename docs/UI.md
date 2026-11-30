@@ -6137,7 +6137,9 @@ canvas's index text) selects that card and zooms to it (`CanvasEditor.focusLine`
 * **Edges** (`CanvasEdge`): Bézier curves out of the cards' sides (`canvas::edgeShape`: the named
   sides, else those facing each other), with arrowheads at the ends that have them, in their colour
   (else the theme's faint line), as Qt Quick Shapes in canvas units; a label in the middle on a
-  patch of the canvas's colour; a selected edge has an accent ring.
+  patch of the canvas's colour; a selected edge has an accent ring. With `viewsAtrament` the edges
+  and the groups' frames are drawn by Atrament under the world (`CanvasAtramentBoard.qml`,
+  docs/ATRAMENT.md "Views of the notebook", Canvas); the cards, the labels and the gestures as here.
 * **Mouse:** a click selects a card or an edge (Shift / Ctrl adds or removes it); a drag moves the
   selection (a group with the cards inside it); a drag on empty canvas draws a rubber band (cards
   it touches; a group only when it holds the whole group; Shift adds); the middle button or Space
