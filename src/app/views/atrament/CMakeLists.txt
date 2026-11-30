@@ -26,7 +26,7 @@ qt_add_library(brulion_views_atrament STATIC
     codelinesview.h codelinesview.cpp
     chatblocks.h chatblocks.cpp
     chattranscript.h chattranscript.cpp
-    bottomnav.h bottomnav.cpp
+    bottomnav.h bottomnav.cpp statusbar.h statusbar.cpp keycaps.h keycaps.cpp
     sideways.h sideways.cpp
     taskbox.h taskbox.cpp
     lookmap.h

@@ -6,6 +6,7 @@
 #include "pageicons.h"
 #include "settingsview.h"
 #include "text/fonts.h"
+#include "textmeasure.h"
 #include "ui/testplatform.h"
 
 #include <QTest>
@@ -1433,8 +1434,11 @@ void TestAtramentSettings::keyCaps()
             QCOMPARE(q->cornerRadii.topLeft, 5.0f); // (BKbd's radiusXs + 1)
         }
     QCOMPARE(caps.size(), 2);
-    // (18 px tall, 3 px apart.)
+    // (18 px tall, 3 px apart; "Ctrl" in the small words less 2, medium, and BKbd's sides.)
     QCOMPARE(caps.at(0).height(), 18.0f);
+    const float ctrl = textmeasure::advanceOf(h.app, *h.platform, u"Ctrl", SettingsLook{}.smallSize - 2, true);
+    QVERIFY2(std::abs(caps.at(0).width() - (ctrl + 2 * 5)) < 0.5f,
+             qPrintable(QString::number(caps.at(0).width()) + u" / "_s + QString::number(ctrl)));
     QVERIFY2(std::abs(caps.at(1).left() - caps.at(0).right() - 3) < 0.01f,
              qPrintable(QString::number(caps.at(1).left() - caps.at(0).right())));
     const at::AccessibilityNode *named = h.node(at::Role::Text, u"Ctrl+K");

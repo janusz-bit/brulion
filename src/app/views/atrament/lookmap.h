@@ -204,4 +204,17 @@ Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], cons
     return t;
 }
 
+// A bar's look (the bottom navigation's, the status bar's): lookFields, the theme's tokens, the
+// name screen readers tell for the bar (`label`) and its items, each `Item::fromMap`'s.
+template<class Look, std::size_t C, std::size_t S>
+Look barLook(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S])
+{
+    using Item = typename decltype(Look::items)::value_type;
+    Look t = lookFields(look, colors, sizes);
+    t.tokens = ThemeTokens::fromMap(look.value(QStringLiteral("theme")).toMap());
+    t.label = look.value(QStringLiteral("label")).toString();
+    t.items = mapsAs(look.value(QStringLiteral("items")).toList(), &Item::fromMap);
+    return t;
+}
+
 } // namespace brulion::views::atr

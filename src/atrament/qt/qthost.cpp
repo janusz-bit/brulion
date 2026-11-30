@@ -1133,14 +1133,28 @@ int AtramentItem::clickCountFor(Point p, MouseButton button, PointerKind pointer
     return m_clickCount;
 }
 
-void AtramentItem::pointerPressed(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer, EventTime time)
+void AtramentItem::setFocusOnPress(bool on)
 {
-    // A press on the window's own content takes the keyboard back from a hosted child (one on a
-    // child's part that takes no press leaves it there).
+    if (m_focusOnPress == on)
+        return;
+    m_focusOnPress = on;
+    Q_EMIT focusOnPressChanged();
+}
+
+// A press on the window's own content takes the keyboard back from a hosted child (one on a
+// child's part that takes no press leaves it there).
+void AtramentItem::takeFocusOnPress(Point p)
+{
     if (QQuickItem *sub = scopedFocusItem(); sub && sub != this && !overHostedChild(p))
         sub->setFocus(false);
     if (!hasActiveFocus() || (!ownsQtFocus() && !overHostedChild(p)))
         forceActiveFocus(Qt::MouseFocusReason);
+}
+
+void AtramentItem::pointerPressed(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer, EventTime time)
+{
+    if (m_focusOnPress)
+        takeFocusOnPress(p);
     // A press ends a composition: the input method commits it first, as Qt's own fields have it
     // (Android does on its own at a touch elsewhere).
     if (InputHandler *h = inputHandler(); h && h->markedRange())

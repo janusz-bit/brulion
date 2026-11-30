@@ -2805,22 +2805,35 @@ the theme's tokens and nothing visual is written into a view as a number:
       **Not yet**: the icon darker under the pointer or a finger (Theme.fg), the pill's width
       animated and the press's scale, the focus ring, a long press's tooltip with the name, the
       flashcards' count in the tab's description for screen readers.
-    * **Slice 2, the status bar (design, 2026-11-30)**: ShellStatusBar's thin bar along wide
+    * **Slice 2, the status bar (built, 2026-11-30)**: ShellStatusBar's thin bar along wide
       windows' bottom as `views/atrament/statusbar.h` (`StatusBarView`, the model-less kind
-      `"statusbar"`): its items in the look, made by ShellStatusBar from what it shows today — each
-      `{id, kind, text, icon, tone, side}`: the sync state (a dot in its state's colour and its
-      words; a click opens the sync center), Vim's mode (mono, the accent's text), the view's
+      `"statusbar"`, hosted by `qml/shell/ShellStatusBarAtrament.qml` where Atrament's views are
+      on): its items in the look, made by ShellStatusBar (`statusItems()`) from what it shows —
+      each `{id, text, icon, color, dot, mono, bold, keys, name, tooltip, extension, active, end,
+      share}`: the sync state (a dot in its state's colour and its words, half the width at most;
+      a click opens the sync center), Vim's mode (mono, bold, the accent's text), the view's
       position and words (mono, muted), the extensions' texts (an icon and a label in its tone;
-      one that does something a button: hover, the focus ring, Enter / Space), the palette's key;
-      `side` start or end, an empty item none (no gap), the start's items capped at half the
-      width, the others at their share, their text elided. What it asks: `activate {id}` (the sync
-      center, an extension's item, the palette), as ShellStatusBar's own handlers do now. For screen
-      readers a status bar (Role::Group named "Status bar") with a button per active item, a text
-      per plain one, a tooltip's words as the description. Its height the theme's (22 dense, 24),
-      its line on top when the theme draws pane lines. Tests: the items on their sides and in
-      order, elision at the caps, the dot's colour per state, hover and a click's `activate`, the
-      accessibility tree; the self-test at 1280 × 800 (a click on the sync item opens the sync
-      center, an extension's button runs).
+      one that does something a button, hovered and pressed), the palette's key (BKbd's caps,
+      `keycaps.h`, shared with the settings' shortcut rows, and "commands"); `end` puts it at the
+      end, an empty item leaves no gap, each item is capped at its `share` of the width and its
+      text elided. What it asks: `activate {id, extension?}`, which ShellStatusBar's
+      `atramentAction()` turns into the sync center, the extension's item or the palette. A press on
+      it leaves the keyboard where it was (the editor keeps it): the Qt host's new `focusOnPress`
+      (AtramentItem, false here), as ShellStatusBar's own items take no focus. For screen readers a
+      group named "Status bar" with a button per active item (its `name`: "Sync: …", "Command
+      palette"; a tooltip's words as its description), a text per plain one. Its height the
+      host's (ShellStatusBar's: 22 dense, 24), its line on top when the theme draws pane lines. Tests:
+      `tst_atrament_statusbar` (the sides and order, no gap for an empty item, the caps, the dot,
+      hover and a click's `activate` with its extension, the accessibility tree, the palette's caps)
+      and the self-test `tst_views_qml_atrament_statusbar` at 1280 × 800 (an extension written and
+      run: its item before the palette's key at the end, the sync state at the start; a click on the
+      extension's item runs its command and leaves the keyboard where it was, the palette's key
+      asks for the palette, the sync state opens the sync center); no phone variant (the bar is
+      wide windows' only). Compared with the QML bar on a screenshot: the same but for the key
+      caps, 2 px wider — an Atrament frame adds to the box, BKbd's is drawn inside it (the
+      settings' caps had it too; both fixed in `keycaps.h`, its frame 2 px at the bottom as BKbd's). **Not yet**: an extension item's tooltip on hover (Atrament has
+      no tooltips yet; its words reach screen readers), the extension buttons as Tab stops with
+      the focus ring and Enter / Space (the bar is no Tab stop: `activeFocusOnTab: false`).
 
 
 ### After the three views

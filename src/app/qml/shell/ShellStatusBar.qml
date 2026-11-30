@@ -12,7 +12,9 @@ import Brulion
 // word count), the extensions' texts (b.app.contribute("statusbar", …): an icon, the label in its
 // tone; one that does something is a button — hover, focus ring, Enter / Space, a click runs it:
 // docs/UI.md "Extension items in the UI") and the command palette's key. Only what there is: an
-// empty part leaves no gap.
+// empty part leaves no gap. With Atrament's views on (Settings → Editor, AppSettings.viewsAtrament,
+// or `--atrament-views`) ShellStatusBarAtrament draws them (docs/ATRAMENT.md step 12, the shell's
+// slice 2), its items made here.
 //
 //   ShellStatusBar { routeView: shell.routeView; onPaletteRequested: shell.openPalette("") }
 Rectangle {
@@ -31,6 +33,9 @@ Rectangle {
     /// The extensions' status bar items as text: made again only when they change.
     readonly property string itemsKey: Workspace.extensions !== null
                                        ? Workspace.extensions.contributionsKey("statusbar", Workspace.extensions.appRevision) : ""
+    /// The extensions' status bar items (their maps).
+    readonly property list<var> extensionRows: bar.itemsKey !== ""
+                                               ? Workspace.extensions.contributions("statusbar", bar.itemsKey.length) : bar.noRows
     /// The text colour of an extension item's `tone`: accent, success, danger, warning, info.
     function toneColor(tone: string): color {
         switch (tone) {
@@ -65,11 +70,86 @@ Rectangle {
         width: parent.width
         height: 1
         color: Theme.borderSubtle
-        visible: Theme.paneLines
+        visible: Theme.paneLines && !bar.usesAtrament
+    }
+
+    // ---- Drawn by Atrament -------------------------------------------------------------------
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    readonly property color syncWords: sync.syncState === "idle" ? Theme.successText
+                                       : sync.syncState === "error" ? Theme.dangerText : Theme.fgMuted
+    /// The items as StatusBarView reads them (views/atrament/statusbar.h), in this bar's order: the
+    /// sync state and Vim's mode at the start; the view's position and words, the extensions'
+    /// items and the palette's key at the end.
+    readonly property list<var> atramentItems: bar.usesAtrament ? bar.statusItems() : bar.noRows
+    function statusItems(): list<var> {
+        const syncText = bar.syncText, statusText = sync.statusText, dot = bar.dotColor, syncWords = bar.syncWords
+        const vim = bar.vim, position = bar.position, words = bar.words
+        const accent = Theme.accentText, muted = Theme.fgMuted
+        const syncName = qsTr("Sync: %1").arg(statusText)
+        let items = bar.extensionItemsFrom(0)
+        items = Js.insertedAt(items, 0, { id: "words", text: words, mono: true, color: muted, end: true, share: 1 / 3 })
+        items = Js.insertedAt(items, 0, { id: "position", text: position, mono: true, color: muted, end: true, share: 1 })
+        items = Js.insertedAt(items, 0, { id: "vim", text: vim, mono: true, bold: true, color: accent, share: 1 / 3 })
+        return Js.insertedAt(items, 0, { id: "sync", text: syncText, name: syncName, dot: dot, color: syncWords, active: true, share: 0.5 })
+    }
+    /// The extensions' items from the `j`-th on, then the palette's key.
+    function extensionItemsFrom(j: int): list<var> {
+        if (j >= bar.extensionRows.length)
+            return bar.paletteItems
+        const id = UiModels.stringField(bar.extensionRows[j], "id")
+        const label = UiModels.stringField(bar.extensionRows[j], "label")
+        const tooltip = UiModels.stringField(bar.extensionRows[j], "tooltip")
+        const tone = UiModels.stringField(bar.extensionRows[j], "tone")
+        const glyph = UiModels.stringField(bar.extensionRows[j], "icon")
+        const extension = UiModels.stringField(bar.extensionRows[j], "extension")
+        const active = UiModels.stringField(bar.extensionRows[j], "command") !== "" || UiModels.stringField(bar.extensionRows[j], "view") !== ""
+                       || UiModels.stringField(bar.extensionRows[j], "page") !== "" || UiModels.stringField(bar.extensionRows[j], "run") !== ""
+        const rest = bar.extensionItemsFrom(j + 1)
+        // (toneColor()'s, read here: a colour kept over the calls above is not compiled.)
+        return Js.insertedAt(rest, 0, { id: id, text: label, tooltip: tooltip, icon: glyph, extension: extension,
+                                        color: tone === "accent" ? Theme.accentText : tone === "success" ? Theme.successText
+                                             : tone === "danger" ? Theme.dangerText : tone === "warning" ? Theme.warningText
+                                             : tone === "info" ? Theme.infoText : Theme.fgMuted,
+                                        active: active, end: true, share: 0.25 })
+    }
+    readonly property list<string> paletteKeys: TextHelper.shortcutKeys(bar.paletteKey)
+    readonly property list<var> paletteItems: bar.paletteKey !== ""
+                                              ? Js.appended(bar.noRows, { id: "palette", text: qsTr("commands"), keys: bar.paletteKeys,
+                                                                          name: qsTr("Command palette"), color: Theme.fgFaint,
+                                                                          active: true, end: true, share: 1 })
+                                              : bar.noRows
+    /// What the bar drawn by Atrament asks: the sync center, an extension's item run, the palette.
+    function atramentAction(action: string, args: var): void {
+        actionInfo.map = args
+        const id = "" + AppController.routeText(actionInfo.map, "id")
+        const extension = "" + AppController.routeText(actionInfo.map, "extension")
+        if (action !== "activate")
+            return
+        if (extension !== "")
+            AppScripting.activate("statusbar", extension, id, "", -1)
+        else if (id === "sync")
+            AppController.navigate({ view: "sync" })
+        else if (id === "palette")
+            bar.paletteRequested()
+    }
+    MapHolder { id: actionInfo }
+    Loader {
+        id: atramentBar
+        anchors.fill: parent
+        active: bar.usesAtrament
+        source: active ? "ShellStatusBarAtrament.qml" : ""
+        onLoaded: QmlCall.set(atramentBar.item, "statusBar", bar)
+        Binding {
+            target: atramentBar.item
+            property: "barItems"
+            value: bar.atramentItems
+            when: atramentBar.item !== null
+        }
     }
 
     RowLayout {
         anchors.fill: parent
+        visible: !bar.usesAtrament
         anchors.leftMargin: Theme.space2
         anchors.rightMargin: Theme.space3
         spacing: Theme.space3
@@ -154,7 +234,7 @@ Rectangle {
         }
         // ---- The extensions' texts ---------------------------------------------------------
         Repeater {
-            model: bar.itemsKey !== "" ? Workspace.extensions.contributions("statusbar", bar.itemsKey.length) : bar.noRows
+            model: bar.extensionRows
             delegate: T.AbstractButton {
                 id: extensionText
                 required property var modelData

@@ -182,7 +182,9 @@ components — no Material/Fusion look, so all targets look identical.
   "Block 3 of 12" while a block is edited) and `statusText` (the word count, "Statistics and focus
   mode"), both in the mono font, then the command palette's key as key caps and "commands"
   (`statusBarPalette`; a click opens the palette). The views report these through `ViewTraits`
-  (`ShellRouteView.viewStatusText`, `viewStatusPosition`).
+  (`ShellRouteView.viewStatusText`, `viewStatusPosition`). With `viewsAtrament` the bar is drawn
+  by Atrament (`ShellStatusBarAtrament`, docs/ATRAMENT.md "The views in Atrament (M3)", the shell's
+  slice 2), its items made by ShellStatusBar; a click on it leaves the keyboard where it was.
 * **Wide (≥ 900 px):** the **rail** of views at the window's left edge, then a `SplitView` — the
   **sidebar** (the page panel) | **top bar** + current view | optional right **side panel**. One
   1-px hairline between them: the split handle's (`BSplitHandle`, which also highlights on hover

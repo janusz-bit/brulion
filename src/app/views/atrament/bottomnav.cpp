@@ -57,11 +57,7 @@ BottomNavItem BottomNavItem::fromMap(const QVariantMap &item)
 
 BottomNavLook BottomNavLook::fromMap(const QVariantMap &look)
 {
-    BottomNavLook l = lookFields(look, kColors, kSizes);
-    l.tokens = ThemeTokens::fromMap(look.value(u"theme"_s).toMap());
-    l.label = look.value(u"label"_s).toString();
-    l.items = mapsAs(look.value(u"items"_s).toList(), &BottomNavItem::fromMap);
-    return l;
+    return barLook(look, kColors, kSizes);
 }
 
 BottomNavView::BottomNavView(at::Context<BottomNavView> &, QObject *) { }

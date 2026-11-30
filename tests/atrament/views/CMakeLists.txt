@@ -24,6 +24,8 @@ brulion_add_test(tst_atrament_diff SOURCES tst_atrament_diff.cpp LIBS brulion_vi
 brulion_add_test(tst_atrament_chatblocks SOURCES tst_atrament_chatblocks.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_lookmap SOURCES tst_atrament_lookmap.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_bottomnav SOURCES tst_atrament_bottomnav.cpp LIBS brulion_views_atrament Qt6::Gui)
+brulion_add_test(tst_atrament_statusbar SOURCES tst_atrament_statusbar.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_statusbar PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_bottomnav PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_chattranscript SOURCES tst_atrament_chattranscript.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_chattranscript PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -93,6 +95,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_bottomnav
         ARGS --demo --route journals --editor-script bottomnav-atrament-selftest --atrament-views
             --touch --size 412x915 --now "2026-10-14 10:00")
+    # The status bar drawn by Atrament (qml/dev/StatusBarAtramentSelfTest.qml): an extension's item,
+    # the sync state at the start, the palette's key at the end; clicks on them (wide windows only).
+    brulion_atrament_selftest(tst_views_qml_atrament_statusbar
+        ARGS --demo --route journals --editor-script statusbar-atrament-selftest --atrament-views
+            --size 1280x800 --now "2026-10-14 10:00")
     # The AI chat's messages drawn by Atrament (qml/dev/ChatAtramentSelfTest.qml): a conversation
     # written into the demo, its bubbles on their sides, a message's menu at the pointer, a link followed.
     brulion_atrament_selftest(tst_views_qml_atrament_chat PHONE

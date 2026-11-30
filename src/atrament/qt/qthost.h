@@ -114,6 +114,9 @@ class AtramentItem : public QQuickItem, public PlatformWindow {
     // this property (as Qt Quick's text fields do): without it every call of the keyboard's
     // InputConnection was dropped.
     Q_PROPERTY(Qt::InputMethodHints inputMethodHints READ inputMethodHints NOTIFY inputMethodHintsChanged FINAL)
+    // A press takes Qt's keyboard focus (true, the default) or leaves it where it was (a status
+    // bar's: a click on it leaves the keyboard in the editor), as Qt's NoFocus | TabFocus policy.
+    Q_PROPERTY(bool focusOnPress READ focusOnPress WRITE setFocusOnPress NOTIFY focusOnPressChanged FINAL)
 public:
     explicit AtramentItem(QQuickItem *parent = nullptr);
     ~AtramentItem() override;
@@ -151,6 +154,8 @@ public:
     bool usesGpuRenderer() const { return m_gpu; }
 
     Qt::InputMethodHints inputMethodHints() const;
+    bool focusOnPress() const { return m_focusOnPress; }
+    void setFocusOnPress(bool on);
     // The virtual keyboard for the focused field, if there is one and the item has Qt's focus.
     void showInputPanel();
     // While an assistive technology moves the focus (not a deliberate activation): a field that
@@ -195,6 +200,7 @@ Q_SIGNALS:
     // connects to a signal of this name and tells the input method).
     void cursorPositionChanged();
     void inputMethodHintsChanged();
+    void focusOnPressChanged();
 
 protected:
     void focusInEvent(QFocusEvent *event) override;
@@ -217,6 +223,8 @@ private:
     void endHostedTouch(Point p);
     void cancelHostedGrabbers(QPointerEvent *event, const QEventPoint &point);
     bool overHostedChild(Point p) const;
+    // A press's focus: Qt's keyboard to this item (or left with the hosted child it is over).
+    void takeFocusOnPress(Point p);
     void activeFocusItemChanged();
     // QStyleHints' colour scheme or accessibility hints changed: told to the window.
     void systemAppearanceChanged();
@@ -286,6 +294,7 @@ private:
     bool m_imeComposing = false;  // the field's marked text is the input method's composition
     bool m_imeForgetting = false; // its events change nothing while it drops a composition
     bool m_accessibilityFocusing = false;
+    bool m_focusOnPress = true;
 };
 
 // A key event as Atrament's keystroke ("ctrl-shift-a", keyChar the text it types).

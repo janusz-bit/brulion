@@ -157,6 +157,7 @@ private Q_SLOTS:
     void signalForEveryChange();
     void pressEndsTheComposition();
     void anotherFieldEndsTheComposition();
+    void pressLeavesTheFocusWhenAsked();
 };
 
 void TestAtramentQtInput::initTestCase()
@@ -449,6 +450,28 @@ void TestAtramentQtInput::anotherFieldEndsTheComposition()
     f.click(kSearch);
     f.undo();
     QCOMPARE(q(f.search().text()), QString());
+}
+
+// An item that takes no focus on a press (a status bar's: a click on it leaves the keyboard in the
+// editor) leaves Qt's focus where it was; by default a press takes it.
+void TestAtramentQtInput::pressLeavesTheFocusWhenAsked()
+{
+    Fixture f;
+    QVERIFY(f.item->focusOnPress());
+    QSignalSpy changed(f.item, &AtramentItem::focusOnPressChanged);
+    f.item->setFocusOnPress(true);
+    QCOMPARE(changed.count(), 0); // (unchanged)
+    QQuickItem editor(f.window.contentItem());
+    editor.forceActiveFocus();
+    QVERIFY(editor.hasActiveFocus());
+    f.item->setFocusOnPress(false);
+    QCOMPARE(changed.count(), 1);
+    f.click(kNote);
+    QVERIFY(editor.hasActiveFocus());
+    QVERIFY(!f.item->hasActiveFocus());
+    f.item->setFocusOnPress(true);
+    f.click(kNote);
+    QVERIFY(f.item->hasActiveFocus());
 }
 
 QTEST_MAIN(TestAtramentQtInput)

@@ -1,4 +1,5 @@
 #include "settingsview.h"
+#include "keycaps.h"
 
 #include "lookmap.h"
 #include "pageicons.h"
@@ -752,28 +753,7 @@ at::AnyElement SettingsView::keyCaps(const SettingKeys &k) const
 {
     if (k.keys.empty())
         return at::div().textSize(m_look.smallSize).textColor(m_look.muted).child(at::text(u16View(k.none)));
-    QStringList words;
-    at::Div caps = at::div().flexRow().itemsCenter().gap(3).role(at::Role::Text);
-    for (const QString &key : k.keys) {
-        words.append(key);
-        std::move(caps).child(at::div()
-                                      .h(kKeyCapHeight)
-                                      .minW(kKeyCapHeight)
-                                      .px(5)
-                                      .flexRow()
-                                      .itemsCenter()
-                                      .justifyCenter()
-                                      .rounded(5)
-                                      .bg(m_look.card)
-                                      .border(1)
-                                      .borderColor(m_look.buttonBorder)
-                                      .textSize(m_look.smallSize - 2)
-                                      .fontMedium()
-                                      .textColor(m_look.muted)
-                                      .ariaHidden()
-                                      .child(at::text(u16View(key))));
-    }
-    return std::move(caps).ariaLabel(u16View(words.join(u'+')));
+    return atr::keyCaps(k.keys, {m_look.card, m_look.buttonBorder, m_look.muted, kKeyCapHeight, m_look.smallSize - 2});
 }
 
 // A status at a row's end: BBadge's pill, its tone's colours.

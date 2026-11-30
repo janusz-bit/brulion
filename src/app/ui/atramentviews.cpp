@@ -3,12 +3,13 @@
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
 // `view: "tags"` — TagListView over the TagListModel —, `view: "graph"` — LinkGraphView over the
-// GraphModel —, the model-less `"picture"` (PictureView: a picture attachment) —, `view: "pdfpages"` — PdfPagesView over
-// the PDF viewer's PdfViewModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
-// DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
-// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` —
-// an extension's view, ExtensionPageView over the shell's ExtensionViewModel —, the model-less
-// `"bottomnav"` (the phone's bottom navigation, its height told),
+// GraphModel —, the model-less `"picture"` (PictureView: a picture attachment) —, `view: "pdfpages"` — PdfPagesView
+// over the PDF viewer's PdfViewModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView, DayPanelView
+// over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —, `view: "chat"` —
+// ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` — an extension's view,
+// ExtensionPageView over the shell's ExtensionViewModel —, the model-less
+// `"bottomnav"` (the phone's bottom navigation, its height told), `"statusbar"` (the status bar
+// along wide windows' bottom),
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
 // their look from `viewLook` and
@@ -27,10 +28,10 @@
 #include "dateshelper.h"
 #include "daypanelview.h"
 #include "diffview.h"
-#include "monthview.h"
-#include "pagelistmodel.h"
 #include "graphmodel.h"
 #include "graphview.h"
+#include "monthview.h"
+#include "pagelistmodel.h"
 #include "pagesview.h"
 #include "pdfpagesview.h"
 #include "pdfviewmodel.h"
@@ -39,6 +40,7 @@
 #include "searchmodel.h"
 #include "searchview.h"
 #include "settingsview.h"
+#include "statusbar.h"
 #include "taglistmodel.h"
 #include "tagsview.h"
 #include "tasklistmodel.h"
@@ -216,6 +218,7 @@ void configure(views::DiffView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::ChatTranscriptView &, QQmlEngine *) { }
 void configure(views::BottomNavView &, QQmlEngine *) { }
+void configure(views::StatusBarView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -264,23 +267,25 @@ struct Kind {
     QStringView name;
     Maker make;
 };
-const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::TaskListModel>},
-                       {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
-                       {u"pages", &make<views::PagesView, brulion::content::PageListModel>},
-                       {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
-                       {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
-                       {u"picture", &makeAlone<views::PictureView>},
-                       {u"pdfpages", &make<views::PdfPagesView, brulion::pdfview::PdfViewModel>},
-                       {u"searchfield", &makeAlone<views::SearchFieldView>},
-                       {u"settings", &makeAlone<views::SettingsView>},
-                       {u"bottomnav", &makeAlone<views::BottomNavView>},
-                       {u"diff", &makeAlone<views::DiffView>},
-                       {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
-                       {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
-                       {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},
-                       {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>},
-                       {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>},
-                       {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>},
+const Kind kKinds[] = {
+        {u"tasks", &make<views::TasksView, brulion::planning::TaskListModel>},
+        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
+        {u"pages", &make<views::PagesView, brulion::content::PageListModel>},
+        {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
+        {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
+        {u"picture", &makeAlone<views::PictureView>},
+        {u"pdfpages", &make<views::PdfPagesView, brulion::pdfview::PdfViewModel>},
+        {u"searchfield", &makeAlone<views::SearchFieldView>},
+        {u"settings", &makeAlone<views::SettingsView>},
+        {u"bottomnav", &makeAlone<views::BottomNavView>},
+        {u"statusbar", &makeAlone<views::StatusBarView>},
+        {u"diff", &makeAlone<views::DiffView>},
+        {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
+        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
+        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},
+        {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>},
+        {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>},
+        {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>},
 #ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
         {u"extension", &make<brulion::extensionviews::atr::ExtensionPageView, brulion::shell::ExtensionViewModel>},
 #endif
