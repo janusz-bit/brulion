@@ -102,16 +102,16 @@ Item {
             test.waitFor(test.group.contentHeight > 0 && test.shown("sidebarItems"))
         if (test.at()) {
             test.check(Math.abs(test.group.height - test.group.contentHeight) < 1, "the Layout group is as tall as its rows: " + test.group.height)
-            // (The second check box: the first line's right half — the calendar.)
-            const r = test.partRect(test.rowOf("sidebarItems"), "control")
-            events.mouseClick(test.group, r.x + r.width / 2 + 12, r.y + 12, Qt.LeftButton, Qt.NoModifier, -1)
+            // (The second check box — the calendar —, wherever the width puts it: its box.)
+            const r = test.partRect(test.rowOf("sidebarItems"), "option 1")
+            events.mouseClick(test.group, r.x + 12, r.y + r.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(AppSettings.sidebarHidden.indexOf("calendar") >= 0)
         if (test.at()) {
             test.check(AppSettings.sidebarHidden.indexOf("calendar") >= 0, "its check box hides the calendar's entry")
-            const r = test.partRect(test.rowOf("sidebarItems"), "control")
-            events.mouseClick(test.group, r.x + r.width / 2 + 12, r.y + 12, Qt.LeftButton, Qt.NoModifier, -1)
+            const r = test.partRect(test.rowOf("sidebarItems"), "option 1")
+            events.mouseClick(test.group, r.x + 12, r.y + r.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(AppSettings.sidebarHidden.indexOf("calendar") < 0)
@@ -135,9 +135,9 @@ Item {
         if (test.at())
             test.waitFor(test.shown("bottomNav"))
         if (test.at()) {
-            // The third of five slots.
-            const r = test.partRect(test.rowOf("bottomNav"), "control")
-            events.mouseClick(test.group, r.x + r.width / 2, r.y + 14, Qt.LeftButton, Qt.NoModifier, -1)
+            // The third of five slots (five a line on the desktop, three on a phone).
+            const r = test.partRect(test.rowOf("bottomNav"), "option 2")
+            events.mouseClick(test.group, r.x + r.width / 2, r.y + r.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(0 + DevTest.property(test.settingsView, "navSlot") === 2)

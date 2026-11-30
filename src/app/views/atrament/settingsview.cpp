@@ -335,7 +335,8 @@ int swatchesPerLine(int count, float swatchWidth, float room)
 
 SettingsView::Part SettingsView::partNamed(const QString &name)
 {
-    return partByName(name, {{u"text"_s, Part::Text}, {u"control"_s, Part::Control}}, Part::Row);
+    return partFromNames<Part>(name, {{u"text"_s, Part::Text}, {u"control"_s, Part::Control}, {u"option"_s, Part::Option}},
+                               Part::Row);
 }
 
 SettingsView::SettingsView(at::Context<SettingsView> &cx, QObject *) : m_id(cx.entityId()), m_root(cx.newFocusHandle())
@@ -461,8 +462,10 @@ at::AnyElement SettingsView::checks(int row, const SettingChecks &c, at::Context
         const QVariant value = o.value;
         std::move(grid).child(
                 at::div()
+                        .relative()
                         .w(at::Length::percent(m_look.compact ? 100 : 50))
                         .pr(8)
+                        .child(m_parts.tracker(row, {Part::Option, int(i)}))
                         .child(at::checkBox(
                                 at::ElementId(u"check", std::uint64_t(row * 1000 + int(i))), o.checked, u16View(o.text),
                                 cx.listener([key, value](SettingsView &v, bool on, at::Window &,
@@ -573,7 +576,9 @@ at::AnyElement SettingsView::slots(int row, const SettingSlots &s)
                                                                     {u"index"_s, i},
                                                                     {u"x"_s, e.down.position.x},
                                                                     {u"y"_s, e.down.position.y}});
-                                          }));
+                                          })
+                                          .relative()
+                                          .child(m_parts.tracker(row, {Part::Option, i})));
         }
         std::move(grid).child(std::move(line));
     }

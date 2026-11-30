@@ -159,7 +159,7 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --now "2026-10-14 10:00")
     # Settings' Layout group drawn by Atrament (qml/dev/SettingsLayoutAtramentSelfTest.qml): a sidebar
     # entry's check box, a section's ↓, a bottom-navigation slot's menu.
-    brulion_atrament_selftest(tst_views_qml_atrament_layout
+    brulion_atrament_selftest(tst_views_qml_atrament_layout PHONE
         ARGS --demo --route "{\"view\":\"settings\",\"section\":\"appearance\"}"
             --editor-script layout-atrament-selftest --atrament-views --size 1200x900
             --now "2026-10-14 10:00")

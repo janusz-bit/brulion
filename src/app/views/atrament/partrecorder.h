@@ -67,6 +67,19 @@ Part partFromName(const QString &name, const QHash<QString, typename Part::Kind>
     return {kinds.value(words.value(0), fallback), words.value(1).toInt()};
 }
 
+// The same, the kinds' names given in place ({{u"text"_s, Part::Text}, …}).
+template<class Part>
+Part partFromNames(const QString &name, std::initializer_list<std::pair<QString, typename Part::Kind>> kinds,
+                   typename Part::Kind fallback)
+{
+    const QStringList words = name.split(u' ');
+    typename Part::Kind kind = fallback;
+    for (const auto &[n, k] : kinds)
+        if (n == words.value(0))
+            kind = k;
+    return {kind, words.value(1).toInt()};
+}
+
 // The part a name stands for in `names` (a view's own table: the self-tests' and
 // AtramentView.viewPartRect's names), `fallback` for any other name.
 template<class Part>

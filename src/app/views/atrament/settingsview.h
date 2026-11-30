@@ -190,7 +190,15 @@ struct SettingsLook {
 class SettingsView {
 public:
     using Look = SettingsLook;
-    enum class Part { Row, Text, Control };
+    // A part of a row the last frame drew: the row, its words, its control, an option of its
+    // control (a check box, a slot: `index` from 0).
+    struct Part {
+        enum Kind { Row, Text, Control, Option } kind = Row;
+        int index = 0;
+        constexpr Part(Kind k = Row, int i = 0) : kind(k), index(i) { }
+        bool operator==(const Part &) const = default;
+    };
+    // A part by its name: "text", "control", "option 2"; anything else: the row.
     static Part partNamed(const QString &name);
 
     // (`model`: none — AtramentView's model-less kind.)
