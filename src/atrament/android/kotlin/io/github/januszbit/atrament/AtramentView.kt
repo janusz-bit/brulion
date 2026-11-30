@@ -319,6 +319,7 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     external fun nativePickProbe(handle: Long, kind: Int): Boolean
     external fun nativeMediaProbe(handle: Long, path: String)
     external fun nativeDecodeProbe(handle: Long, bytes: ByteArray, maxSide: Int): String
+    external fun nativeLoopProbe(handle: Long): String
     private external fun nativeA11yEnabled(handle: Long, on: Boolean)
     external fun nativeA11yNode(handle: Long, virtualId: Int, ints: IntArray, floats: FloatArray): Array<String>?
     external fun nativeA11yHit(handle: Long, xPx: Float, yPx: Float): Int

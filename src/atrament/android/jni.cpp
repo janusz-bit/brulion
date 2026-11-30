@@ -21,6 +21,9 @@
 #include <thread>
 #include <unordered_map>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 using namespace brulion::atrament;
 using namespace brulion::atrament::droid;
 
@@ -833,6 +836,40 @@ JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeD
     std::snprintf(text, sizeof text, "%dx%d %d,%d,%d,%d", d->width, d->height, d->pixels[0], d->pixels[1], d->pixels[2],
                   d->pixels[3]);
     return e->NewStringUTF(text);
+}
+
+// For the emulator test: a Looper as Qt's dispatcher rides it (androidlooper.h, qtloop/loophost.h) — a pipe's
+// readable side watched, a timer, both run by waits in the looper (ALooper_pollOnce on the main
+// thread): "read=<bytes> timer=<fired> unwatched=<calls after>".
+JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeLoopProbe(JNIEnv *e, jobject,
+                                                                                         jlong)
+{
+    Looper loop; // (the main thread's, as the app's entry makes one for Qt)
+    int fds[2];
+    if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) != 0) // (read until empty: never blocks)
+        return e->NewStringUTF("no pipe");
+    std::string read;
+    int timer = 0, after = 0;
+    bool unwatched = false;
+    loop.watch(fds[0], qtloop::LoopHost::Readable, [&] {
+        if (unwatched)
+            ++after;
+        char in[16];
+        for (ssize_t n; (n = ::read(fds[0], in, sizeof in)) > 0;)
+            read.append(in, std::size_t(n));
+    });
+    loop.postDelayed(std::chrono::milliseconds(20), [&] { ++timer; });
+    [[maybe_unused]] const ssize_t written = write(fds[1], "pętla", 6);
+    for (int i = 0; i < 50 && (read.size() < 6 || timer == 0); ++i)
+        loop.waitOnce(std::chrono::milliseconds(100));
+    loop.unwatch(fds[0], qtloop::LoopHost::Readable);
+    unwatched = true;
+    [[maybe_unused]] const ssize_t again = write(fds[1], "x", 1);
+    loop.waitOnce(std::chrono::milliseconds(50));
+    close(fds[0]);
+    close(fds[1]);
+    const std::string text = "read=" + read + " timer=" + std::to_string(timer) + " unwatched=" + std::to_string(after);
+    return e->NewStringUTF(text.c_str());
 }
 
 // AtramentMedia's callbacks (by the native player's id: one gone is no one's).

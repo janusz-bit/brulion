@@ -232,6 +232,12 @@ decoded() { adb logcat -d -s AtramentIme:I | grep -F "decoded=$1" >/dev/null; }
 # (A PNG of 300 × 200 to at most 100 px: 100 × 67; its first pixel red, opaque.)
 check "a PNG decoded to its longer side's limit, its pixels RGBA" decoded "100x67 255,0,0,255"
 
+info "The looper as Qt's dispatcher rides it (qtloop/loophost.h: a watched fd, a timer, waits in it)"
+adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps loop >/dev/null
+sleep 1
+looped() { adb logcat -d -s AtramentIme:I | grep -F "loop $1" >/dev/null; }
+check "a pipe's bytes read and a timer fired in the looper's waits, nothing after unwatch" looped "read=pętla timer=1 unwatched=0"
+
 info "The platform's media player (Platform::openMedia / probeMedia: Android's MediaPlayer)"
 adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps media >/dev/null
 sleep 4

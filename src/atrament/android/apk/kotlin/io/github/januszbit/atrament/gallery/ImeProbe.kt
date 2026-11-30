@@ -60,6 +60,10 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
             Log.i("AtramentIme", "decoded=" + view.nativeDecodeProbe(view.handle, png.toByteArray(), 100))
             return
         }
+        if (intent.getStringExtra("steps") == "loop") {
+            Log.i("AtramentIme", "loop " + view.nativeLoopProbe(view.handle))
+            return
+        }
         if (intent.getStringExtra("steps") == "edittext") {
             showEditText(context)
             return

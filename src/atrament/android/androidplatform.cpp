@@ -6,8 +6,6 @@
 #include <android/log.h>
 #include <android/looper.h>
 #include <android/native_window.h>
-#include <sys/eventfd.h>
-#include <sys/timerfd.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -20,27 +18,8 @@ static_assert(sizeof(Pixel) == 4, "a raster pixel is one RGBA8 word, as WINDOW_F
 
 // --- AndroidPlatform
 
-AndroidPlatform::AndroidPlatform() : m_looper(ALooper_forThread())
-{
-    m_taskFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    m_timerFd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    if (m_looper) {
-        ALooper_acquire(m_looper);
-        ALooper_addFd(m_looper, m_taskFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, &AndroidPlatform::onTasks, this);
-        ALooper_addFd(m_looper, m_timerFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, &AndroidPlatform::onTimer, this);
-    }
-}
-
-AndroidPlatform::~AndroidPlatform()
-{
-    if (m_looper) {
-        ALooper_removeFd(m_looper, m_taskFd);
-        ALooper_removeFd(m_looper, m_timerFd);
-        ALooper_release(m_looper);
-    }
-    close(m_taskFd);
-    close(m_timerFd);
-}
+AndroidPlatform::AndroidPlatform() = default;
+AndroidPlatform::~AndroidPlatform() = default;
 
 std::unique_ptr<PlatformWindow> AndroidPlatform::openWindow(const WindowOptions &)
 {
@@ -49,84 +28,17 @@ std::unique_ptr<PlatformWindow> AndroidPlatform::openWindow(const WindowOptions 
 
 void AndroidPlatform::post(std::function<void()> task)
 {
-    // (From any thread: a media player's frames, a probe's answer.)
-    {
-        const std::lock_guard lock(m_tasksLock);
-        m_tasks.push_back(std::move(task));
-    }
-    const std::uint64_t one = 1;
-    [[maybe_unused]] const ssize_t written = write(m_taskFd, &one, sizeof one);
-}
-
-int AndroidPlatform::onTasks(int fd, int, void *data)
-{
-    std::uint64_t count = 0;
-    [[maybe_unused]] const ssize_t got = read(fd, &count, sizeof count);
-    static_cast<AndroidPlatform *>(data)->runTasks();
-    return 1; // keep watching
-}
-
-void AndroidPlatform::runTasks()
-{
-    // Tasks posted while these run wait for the next round (never inside the call).
-    std::vector<std::function<void()>> tasks;
-    {
-        const std::lock_guard lock(m_tasksLock);
-        tasks.swap(m_tasks);
-    }
-    for (auto &task : tasks)
-        task();
+    m_loop.post(std::move(task)); // (from any thread: a media player's frames, a probe's answer)
 }
 
 TimerId AndroidPlatform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
 {
-    const TimerId id = m_nextTimer++;
-    m_timers.emplace(id, Timer{now() + std::max(delay, std::chrono::milliseconds(0)), std::move(task)});
-    armTimer();
-    return id;
+    return m_loop.postDelayed(delay, std::move(task));
 }
 
 void AndroidPlatform::cancel(TimerId timer)
 {
-    m_timers.erase(timer);
-    armTimer();
-}
-
-void AndroidPlatform::armTimer()
-{
-    itimerspec spec{};
-    if (!m_timers.empty()) {
-        const auto nearest = std::ranges::min_element(m_timers, {}, [](const auto &t) { return t.second.due; });
-        const auto wait = std::max(std::chrono::nanoseconds(1), std::chrono::nanoseconds(nearest->second.due - now()));
-        spec.it_value.tv_sec = time_t(wait.count() / 1'000'000'000);
-        spec.it_value.tv_nsec = long(wait.count() % 1'000'000'000);
-    }
-    timerfd_settime(m_timerFd, 0, &spec, nullptr); // (all zero: disarmed)
-}
-
-int AndroidPlatform::onTimer(int fd, int, void *data)
-{
-    std::uint64_t expirations = 0;
-    [[maybe_unused]] const ssize_t got = read(fd, &expirations, sizeof expirations);
-    static_cast<AndroidPlatform *>(data)->runDueTimers();
-    return 1;
-}
-
-void AndroidPlatform::runDueTimers()
-{
-    const auto t = now();
-    std::vector<std::function<void()>> due;
-    for (auto it = m_timers.begin(); it != m_timers.end();) {
-        if (it->second.due <= t) {
-            due.push_back(std::move(it->second.task));
-            it = m_timers.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    armTimer();
-    for (auto &task : due)
-        task();
+    m_loop.cancel(timer);
 }
 
 void AndroidPlatform::writeClipboard(std::u16string_view text)

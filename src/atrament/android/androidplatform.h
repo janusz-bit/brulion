@@ -3,6 +3,7 @@
 // on the main thread — posted tasks and timers through its looper (an eventfd and a timerfd), a
 // frame at the Choreographer's vertical blank, the CPU renderer's pixels into the view's surface.
 // AtramentView (Kotlin) drives it through JNI (jni.cpp): the surface, the size, the input.
+#include "android/androidlooper.h"
 #include "gpu/gpupresenter.h"
 #include "raster/raster.h"
 #include "ui/platform.h"
@@ -17,7 +18,6 @@
 #include <string>
 
 struct ANativeWindow;
-struct ALooper;
 
 namespace brulion::atrament::droid {
 
@@ -69,23 +69,7 @@ public:
     std::function<std::optional<std::u16string>()> clipboardReader;
 
 private:
-    static int onTasks(int fd, int events, void *data);
-    static int onTimer(int fd, int events, void *data);
-    void runTasks();
-    void runDueTimers();
-    void armTimer();
-
-    struct Timer {
-        std::chrono::steady_clock::time_point due;
-        std::function<void()> task;
-    };
-    ALooper *m_looper = nullptr;
-    int m_taskFd = -1;
-    int m_timerFd = -1;
-    std::mutex m_tasksLock; // post() comes from any thread
-    std::vector<std::function<void()>> m_tasks;
-    std::map<TimerId, Timer> m_timers;
-    TimerId m_nextTimer = 1;
+    Looper m_loop; // the platform's tasks and timers (its own: they end with it)
     std::optional<std::u16string> m_ownClipboard;
     std::map<int, std::function<void(std::vector<std::string>)>> m_picks; // by request
     int m_nextPick = 1; // without a system clipboard (tests)
