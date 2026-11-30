@@ -29752,6 +29752,17 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <comment>the drawer&apos;s short name of Code mode</comment>
         <translation>Kod</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellRail.qml" line="361"/>
+        <source>Agents</source>
+        <translation>Agenci</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellRail.qml" line="362"/>
+        <source>Agents</source>
+        <comment>the drawer&apos;s short name of the agents&apos; destination</comment>
+        <translation>Agenci</translation>
+    </message>
     <message numerus="yes">
         <location filename="../src/app/qml/shell/ShellRail.qml" line="522"/>
         <source>%n to study now</source>

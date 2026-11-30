@@ -93,8 +93,12 @@ Item {
     /// A view of the app is offered: not hidden in the settings, the built-in extensions' views
     /// only while switched on (Settings → Extensions).
     function shows(view: string): bool {
+        // The new look: one rail in both modes, Code mode its Agenci button (railAgents), not an
+        // entry of the views (docs/REDESIGN.md: Code mode no longer swaps the rail).
+        if (Theme.newLook && view === "code")
+            return false
         // Code mode (docs/CODE.md): its threads alone; the notebook's views in Notes mode.
-        if (AppSettings.appMode === "code")
+        if (AppSettings.appMode === "code" && !Theme.newLook)
             return view === "code"
         return view !== "code" && AppSettings.sidebarHidden.indexOf(view) < 0 && (view !== "gym" || AppSettings.gymEnabled)
                 && (view !== "habits" || AppSettings.habitsEnabled)
@@ -289,6 +293,8 @@ Item {
             // The mode: the notebook, or Code mode's projects and AI agents' threads (docs/CODE.md).
             RailButton {
                 objectName: "modeSwitch"
+                // (The new look: the Agenci button among the views instead.)
+                visible: !Theme.newLook
                 Layout.bottomMargin: Theme.space1
                 label: AppSettings.appMode === "code" ? qsTr("Notes mode") : qsTr("Code mode")
                 shortName: AppSettings.appMode === "code" ? qsTr("Notes", "the drawer's short name of Notes mode")
@@ -336,7 +342,25 @@ Item {
                             iconName: entryIcon
                             shortcut: AppController.routeText(ShortcutMap.sequences, "go." + entryView)
                             selected: rail.routeView === entryView || (entryAlso !== "" && rail.routeView === entryAlso)
+                            // (In the new look's Code mode a view of the notebook leaves it: the route
+                            // switches the mode, AppController.)
                             onClicked: rail.go({ view: entry.entryView })
+                        }
+                    }
+                    // Agenci (the new look, docs/REDESIGN.md): one destination for the AI agents'
+                    // threads — Code mode's projects and threads in the page panel's place —, after
+                    // the views, the rail itself staying.
+                    RailButton {
+                        objectName: "railAgents"
+                        visible: Theme.newLook
+                        groupStart: true
+                        label: qsTr("Agents")
+                        shortName: qsTr("Agents", "the drawer's short name of the agents' destination")
+                        iconName: "sparkles"
+                        selected: AppSettings.appMode === "code"
+                        onClicked: {
+                            AppSettings.appMode = "code"
+                            rail.navigated()
                         }
                     }
                     // Import (the drawer on phones: notes from other apps, docs/UI.md).

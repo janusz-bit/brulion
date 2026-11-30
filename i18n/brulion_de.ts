@@ -29517,6 +29517,17 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
         <comment>the drawer&apos;s short name of Code mode</comment>
         <translation>Code</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellRail.qml" line="361"/>
+        <source>Agents</source>
+        <translation>Agenten</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/shell/ShellRail.qml" line="362"/>
+        <source>Agents</source>
+        <comment>the drawer&apos;s short name of the agents&apos; destination</comment>
+        <translation>Agenten</translation>
+    </message>
     <message numerus="yes">
         <location filename="../src/app/qml/shell/ShellRail.qml" line="522"/>
         <source>%n to study now</source>

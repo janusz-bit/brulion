@@ -3016,7 +3016,8 @@ the theme's tokens and nothing visual is written into a view as a number:
       **Built**: step 1 (2026-12-01) — BottomNavLook's `named`, `nameSize`, `current` (Layer 4,
       the new look's `border`: its bgElevated2 is white on paper) and `currentText`;
       ShellBottomNav's capsule 60 px on Layer 2, 12 px from the sides and above the inset, NavTab's
-      icon over its name.
+      icon over its name. Step 3 on the desktop: ShellRail's Agenci (`railAgents`) after the views,
+      the views kept in Code mode, no mode switch.
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

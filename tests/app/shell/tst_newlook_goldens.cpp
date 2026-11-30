@@ -114,6 +114,9 @@ void TestNewLookGoldens::shot_data()
             << page << desktop + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s};
     QTest::addRow("settings-appearance-desktop-dark") << appearance << desktop + QStringList{u"--theme"_s, u"dark"_s};
     QTest::addRow("settings-appearance-phone-light") << appearance << phone + QStringList{u"--theme"_s, u"light"_s};
+    // Agenci (the shell's step 3, docs/ATRAMENT.md "The shell in the new look"): Code mode with the
+    // rail of the notebook's views kept, Agenci selected at their end.
+    QTest::addRow("agents-desktop-dark") << u"code"_s << desktop + QStringList{u"--theme"_s, u"dark"_s};
     // The views drawn by Atrament, as people see them (AppSettings.viewsAtrament is on by default;
     // tests keep the QML views unless asked): Settings and Tasks read the same tokens through
     // their looks (viewLook).

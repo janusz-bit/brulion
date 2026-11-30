@@ -11623,6 +11623,40 @@ void checkAppearance(QQmlApplicationEngine *engine, QQuickWindow *window, AppCon
                          place().x(), place().y(), shownAt.x(), shownAt.y(), left(u"sidebarNotebookName"_s), nameAt);
         check(returned, "the panel slides back where it was, its button still in place");
 
+        // The new look (docs/REDESIGN.md): one rail in both modes. Agenci, after the views, opens
+        // Code mode and the views stay on the rail; a view of the notebook leaves Code mode.
+        {
+            const QString view = app->currentView();
+            settings->setNewLook(true);
+            QQuickItem *agents = shownItem(u"railAgents"_s);
+            check(agents != nullptr && !shownNamed(window->contentItem(), u"modeSwitch"_s),
+                  "the new look's rail: Agenci among the views, no mode switch");
+            check(agents && activate(agents) && waitFor([&] { return settings->appMode() == u"code"_s; })
+                          && shownItem(u"sidebarNav_calendar"_s) != nullptr,
+                  "Agenci opens Code mode, the rail's views stay");
+            QQuickItem *calendar = shownItem(u"sidebarNav_calendar"_s);
+            check(calendar && activate(calendar)
+                          && waitFor([&] { return settings->appMode() == u"notes"_s && app->currentView() == u"calendar"_s; }),
+                  "a view of the notebook leaves Code mode for it");
+            settings->setNewLook(false);
+            app->navigate({{u"view"_s, view}});
+            check(waitFor([&] { return shownItem(u"modeSwitch"_s) != nullptr && app->currentView() == view; }),
+                  "the old look's rail again, with its mode switch");
+            // (The pointer off the rail, the rail narrow again: the steps after it rest there anew.)
+            if (!touch)
+                mouseMove(window, QPointF(window->width() / 2.0, window->height() / 2.0));
+            // (Its width animates from the new look's back to the old one's: once it rests.)
+            QQuickItem *surface = shownItem(u"railSurface"_s);
+            QQuickItem *railNow = shownItem(u"shellRail"_s);
+            waitFor([&] {
+                if (!surface || !railNow)
+                    return false;
+                const qreal before = railNow->width();
+                uidriver::settle(150);
+                return railNow->width() == before && surface->width() == before;
+            });
+        }
+
         // The rail widens over the page panel with the views' names while the pointer rests on
         // it, nothing beside it moves; it narrows once the pointer leaves. Switched off it stays
         // narrow (the names are tooltips). Not on touch screens: no pointer to rest.

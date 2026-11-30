@@ -10,10 +10,11 @@ Brulion has two modes (`AppSettings.appMode`, key `ui/mode`, a device setting):
   beside the conversation, a terminal under it, commits, pushes and pull requests — and Brulion's
   notifications when an agent answers, fails, asks something or tells the user something itself.
 
-The mode switches on the rail's top button (`modeSwitch`), in the palette ("Code mode" `mode.code`,
-"Notes mode" `mode.notes`) and in Settings → Extensions → Code mode. Switching navigates to the mode's
-home: Code mode's route `code`, Notes mode's journal. A notebook opened in Code mode starts in route
-`code` (AppController's first route), unless a link or a notification asks for another.
+The mode switches on the rail's top button (`modeSwitch`; in the new look the rail's Agenci,
+docs/UI.md), in the palette ("Code mode" `mode.code`, "Notes mode" `mode.notes`) and in Settings →
+Extensions → Code mode. Switching navigates to the mode's home: Code mode's route `code`, Notes
+mode's journal. A notebook opened in Code mode starts in route `code` (AppController's first route),
+unless a link or a notification asks for another.
 
 Code mode needs a notebook of the user's open — its threads are pages of it — but shows none of the
 notebook: the rail offers its threads alone, the page panel is replaced by the projects' panel, the

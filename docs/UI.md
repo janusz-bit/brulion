@@ -1464,7 +1464,9 @@ not as `extview.…`.
 Projects and AI agents' threads, as in T3 Code (docs/CODE.md: the model; this section: the UI). The
 mode (`AppSettings.appMode`: "notes" | "code") switches on the rail's first button (`modeSwitch`: a
 `code` icon in Notes mode, `notebook-pen` in Code mode; "Code mode" / "Notes mode", in the drawer
-"Code" / "Notes"), the palette's `mode.code` / `mode.notes` and Settings → Extensions → Code mode
+"Code" / "Notes"; in the new look none: Agenci, `railAgents`, after the views opens Code mode and
+is selected there, the views staying in both modes — one clicked in Code mode goes back to Notes
+mode), the palette's `mode.code` / `mode.notes` and Settings → Extensions → Code mode
 (`codeSettings`: the mode `appModeSetting`, "Open in" `codePreferredEditorSetting` — the editors found,
 the custom command, the file manager —, the custom command `codeEditorSetting`, "New threads work"
 `codeNewThreadEnvSetting` (As t3.json says / Local / New worktree), the branch prefix
