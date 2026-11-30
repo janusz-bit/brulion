@@ -16,9 +16,6 @@ namespace brulion::editor {
 
 namespace {
 
-/// The translation context of the margin's words (i18n: BlockMargin).
-constexpr const char *Context = "brulion::editor::BlockMargin";
-
 QString range(QStringView scheme, qsizetype from, qsizetype to)
 {
     return scheme + QString::number(from) + u'-' + QString::number(to);
@@ -78,7 +75,8 @@ QList<MarginTick> marginTicksOf(const markdown::BlockEntry &entry, const BlockSh
         return {};
     // The text the renderer gets (blocklistmodel.cpp renderBodyHtml): a list item's "# heading"
     // from its edit offset, every other block's whole body. The links name ranges of it.
-    const qsizetype offset = shape.view == BlockView::Heading && entry.kind != BlockKind::Heading ? shape.editOffset : 0;
+    const qsizetype offset =
+            shape.view == BlockView::Heading && entry.kind != BlockKind::Heading ? shape.editOffset : 0;
     const QStringView text = QStringView(entry.body).sliced(std::min<qsizetype>(offset, entry.body.size()));
     const QString masked = markdown::maskInlineCode(text);
     const QList<markdown::Token> tokens = markdown::findTokens(masked);
@@ -101,14 +99,18 @@ QList<MarginTick> marginTicksOf(const markdown::BlockEntry &entry, const BlockSh
     // Overdue: the first due date before today of an open task (the renderer's crimson chip).
     if (open && today.isValid()) {
         for (const markdown::Token &tok : tokens) {
-            const bool due = tok.kind == TokenKind::Due || (tok.kind == TokenKind::Planning && tok.field == TokenKind::Due);
+            const bool due =
+                    tok.kind == TokenKind::Due || (tok.kind == TokenKind::Planning && tok.field == TokenKind::Due);
             if (!due || !tok.date.isValid() || tok.date >= today)
                 continue;
             const int days = int(tok.date.daysTo(today));
             MarginTick tick;
             tick.kind = MarginTick::Kind::Overdue;
-            tick.label = QCoreApplication::translate(Context, "−%1 d", "the margin: overdue by days").arg(days);
-            tick.description = QCoreApplication::translate(Context, "Overdue by %n day(s), due %1", nullptr, days)
+            tick.label =
+                    QCoreApplication::translate("brulion::editor::BlockMargin", "−%1 d", "the margin: overdue by days")
+                            .arg(days);
+            tick.description = QCoreApplication::translate("brulion::editor::BlockMargin",
+                                                           "Overdue by %n day(s), due %1", nullptr, days)
                                        .arg(dates::formatHuman(tok.spec(), locale, today));
             tick.link = range(u"date:", tok.from, tok.to);
             out.append(tick);
@@ -142,8 +144,9 @@ QList<MarginTick> marginTicksOf(const markdown::BlockEntry &entry, const BlockSh
             tick.alarm = tok.alarm;
             tick.label = marginReminderLabel(chosen->first, today, locale);
             const QString human = dates::formatHuman(chosen->first, locale, today);
-            tick.description = tok.alarm ? QCoreApplication::translate(Context, "Alarm %1").arg(human)
-                                         : QCoreApplication::translate(Context, "Reminder %1").arg(human);
+            tick.description =
+                    tok.alarm ? QCoreApplication::translate("brulion::editor::BlockMargin", "Alarm %1").arg(human)
+                              : QCoreApplication::translate("brulion::editor::BlockMargin", "Reminder %1").arg(human);
             tick.link = range(u"reminder:", tok.from, tok.to);
             out.append(tick);
         }

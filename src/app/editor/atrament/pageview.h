@@ -172,9 +172,11 @@ public:
         atrament::Color agentText = atrament::rgb(0xa58bff);
         atrament::Color conflictText = atrament::rgb(0x5b9dff);
         atrament::Color ground = atrament::rgb(0xffffff); // the dot's ring: the page's colour
-        float ruleGap = 38;   // from the first level's text to the rule's centre
-        float ruleEdge = 10;  // the rule's least distance from the view's edge (a phone's place)
-        bool atEdge = false;  // the rule at ruleEdge whatever the text's place (a phone)
+        // From the first level's text to the rule's centre; the rule's least distance from the
+        // view's edge; the rule at that edge whatever the text's place (a phone).
+        float ruleGap = 38;
+        float ruleEdge = 10;
+        bool atEdge = false;
         float ruleWidth = 1.5f;
         float tickWidth = 11;
         float tickHeight = 3;

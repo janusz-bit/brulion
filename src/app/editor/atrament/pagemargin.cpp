@@ -136,7 +136,8 @@ void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex 
         const QString label = tickText(ticks.first(), QStringLiteral("label"));
         const float labelRight = x - l.tickWidth / 2 - l.labelGap;
         const float labelHeight = std::ceil(l.labelSize * 1.4f);
-        const bool labelShown = l.labels && !label.isEmpty() && float(label.size()) * l.labelSize * kMonoAdvance <= labelRight;
+        const bool labelShown =
+                l.labels && !label.isEmpty() && float(label.size()) * l.labelSize * kMonoAdvance <= labelRight;
         if (labelShown)
             std::move(line).child(at::div()
                                           .absolute()
@@ -161,36 +162,39 @@ void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex 
         // click keeps the text.)
         const QString names = marginTickNames(ticks);
         const float tickLeft = x - std::max(l.target, l.tickWidth) / 2;
-        const float left = std::max(0.0f, labelShown ? std::min(tickLeft, labelRight - float(label.size()) * l.labelSize * kMonoAdvance - 2) : tickLeft);
+        const float left = std::max(
+                0.0f, labelShown ? std::min(tickLeft, labelRight - float(label.size()) * l.labelSize * kMonoAdvance - 2)
+                                 : tickLeft);
         const float right = std::min(tickLeft + std::max(l.target, l.tickWidth), m_metrics.contentX);
         const at::EntityId self = m_selfId;
         const QString link = tickText(ticks.first(), QStringLiteral("link"));
-        std::move(line).child(at::div()
-                                      .id(u"marginTick")
-                                      .absolute()
-                                      .left(left)
-                                      .top(std::round(firstLine - l.target / 2))
-                                      .w(std::max(0.0f, right - left))
-                                      .h(l.target)
-                                      .cursorPointer()
-                                      .role(at::Role::Button)
-                                      .ariaLabel(u16View(names))
-                                      .onClick([self, row, kind, link](const at::ClickEvent &click, at::Window &,
-                                                                        at::App &a) {
-                                          a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
-                                              if (v.onMarginTick)
-                                                  v.onMarginTick(int(row), kind, link, false, click.up.position);
-                                          });
-                                      })
-                                      .onLongPress([self, row, kind, link](at::Point p, at::Window &, at::App &a) {
-                                          a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
-                                              if (v.onMarginTick)
-                                                  v.onMarginTick(int(row), kind, link, true, p);
-                                          });
-                                      }));
+        std::move(line).child(
+                at::div()
+                        .id(u"marginTick")
+                        .absolute()
+                        .left(left)
+                        .top(std::round(firstLine - l.target / 2))
+                        .w(std::max(0.0f, right - left))
+                        .h(l.target)
+                        .cursorPointer()
+                        .role(at::Role::Button)
+                        .ariaLabel(u16View(names))
+                        .onClick([self, row, kind, link](const at::ClickEvent &click, at::Window &, at::App &a) {
+                            a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
+                                if (v.onMarginTick)
+                                    v.onMarginTick(int(row), kind, link, false, click.up.position);
+                            });
+                        })
+                        .onLongPress([self, row, kind, link](at::Point p, at::Window &, at::App &a) {
+                            a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
+                                if (v.onMarginTick)
+                                    v.onMarginTick(int(row), kind, link, true, p);
+                            });
+                        }));
         if (landed < 1)
             // The landing goes on in the next frame.
-            std::move(line).child(at::canvas([](at::Rect, at::Window &w, at::App &) { w.refresh(); }).absolute().size(0));
+            std::move(line).child(
+                    at::canvas([](at::Rect, at::Window &w, at::App &) { w.refresh(); }).absolute().size(0));
     }
     if (edited) {
         // The edited row: the coral dot, ringed in the page's colour over the rule.
@@ -228,8 +232,8 @@ void PageView::addOutlineLines(at::Div &line, const QModelIndex &index, float fi
         std::move(line).child(
                 at::div().absolute().left(lineAt(level)).top(0).bottom(0).w(o.lineWidth).bg(colour).ariaHidden());
     // From under the station of a list item with (shown) children down to them.
-    if (index.data(BlockListModel::KindRole).toString() == u"listItem" && index.data(BlockListModel::HasChildrenRole).toBool()
-        && !index.data(BlockListModel::CollapsedRole).toBool())
+    if (index.data(BlockListModel::KindRole).toString() == u"listItem"
+        && index.data(BlockListModel::HasChildrenRole).toBool() && !index.data(BlockListModel::CollapsedRole).toBool())
         std::move(line).child(at::div()
                                       .absolute()
                                       .left(lineAt(depth))
@@ -246,7 +250,8 @@ std::optional<at::Point> PageView::marginTickPoint(int row) const
     if (!t || !m_marginLook.shown || m_model->index(row, 0).data(BlockListModel::MarginTicksRole).toList().isEmpty())
         return std::nullopt;
     // On the rule, level with the row's first line (addMarginParts()).
-    return at::Point{m_marginLook.ruleX(m_metrics.contentX, m_metrics.gutter), t->bounds().top() + m_metrics.lineHeight / 2};
+    return at::Point{m_marginLook.ruleX(m_metrics.contentX, m_metrics.gutter),
+                     t->bounds().top() + m_metrics.lineHeight / 2};
 }
 
 at::AnyElement PageView::linesBullet(bool station) const

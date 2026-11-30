@@ -197,7 +197,8 @@ marginLooks(const QVariantMap &map)
     using brulion::editor::atr::PageView;
     auto colour = [&map](const char *key, at::Color fallback) {
         const QVariant v = map.value(QString::fromLatin1(key));
-        const QColor c = v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
+        const QColor c =
+                v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
         return c.isValid() ? atColor(c) : fallback;
     };
     auto number = [&map](const char *key, float fallback) {
@@ -1163,11 +1164,10 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
                     relayed(guard, act, [](AtramentView &v, int row, int from, int to, bool menu, at::Point p) {
                         Q_EMIT v.reminderChipActivated(row, from, to, menu, p.x, p.y);
                     });
-            page.onMarginTick = relayed(guard, act,
-                                        [](AtramentView &v, int row, const QString &kind, const QString &link,
-                                           bool named, at::Point p) {
-                                            Q_EMIT v.marginTickActivated(row, kind, link, named, p.x, p.y);
-                                        });
+            page.onMarginTick =
+                    relayed(guard, act,
+                            [](AtramentView &v, int row, const QString &kind, const QString &link, bool named,
+                               at::Point p) { Q_EMIT v.marginTickActivated(row, kind, link, named, p.x, p.y); });
             page.onVimKey = [guard] {
                 if (guard)
                     Q_EMIT guard->vimKeyHandled();

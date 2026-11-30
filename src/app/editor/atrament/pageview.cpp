@@ -569,11 +569,10 @@ at::AnyElement PageView::renderRow(std::size_t row)
     const quint64 rowUid = index.data(BlockListModel::UidRole).toString().toULongLong();
     // The middle of the row's first line from its top (the margin's tick, Linie's station).
     float firstLineCentre = m.rowPad + m.lineHeight / 2;
-    if (view == u"heading")
-        firstLineCentre = m.rowPad
-                          + std::round(m.headingSizes[std::clamp(index.data(BlockListModel::HeadingLevelRole).toInt(), 0, 6)]
-                                       * 1.3f)
-                                    / 2;
+    if (view == u"heading") {
+        const int level = std::clamp(index.data(BlockListModel::HeadingLevelRole).toInt(), 0, 6);
+        firstLineCentre = m.rowPad + std::round(m.headingSizes[level] * 1.3f) / 2;
+    }
     auto line = [&] {
         at::Div d = at::div().id(id).pl(m.contentX).py(m.rowPad);
         if (m_controller && !m_controller->readOnly()) {

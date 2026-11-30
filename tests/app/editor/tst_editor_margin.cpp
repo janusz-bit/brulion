@@ -99,14 +99,14 @@ private Q_SLOTS:
                                                << QStringList{u"reminder"_s} << QStringList{u"pn 16:00"_s};
         QTest::newRow("reminder in three weeks") << u"- Przegląd auta ⏰ 2026-11-03 09:00\n"_s
                                                  << QStringList{u"reminder"_s} << QStringList{u"wt 3 lis 09:00"_s};
-        QTest::newRow("reminder next year") << u"- Ubezpieczenie ⏰ 2027-01-05 09:00\n"_s
-                                            << QStringList{u"reminder"_s} << QStringList{u"5 sty 2027 09:00"_s};
+        QTest::newRow("reminder next year") << u"- Ubezpieczenie ⏰ 2027-01-05 09:00\n"_s << QStringList{u"reminder"_s}
+                                            << QStringList{u"5 sty 2027 09:00"_s};
         QTest::newRow("reminder in the past") << u"- Odebrać paczkę ⏰ 2026-10-13 09:00\n"_s
                                               << QStringList{u"reminder"_s} << QStringList{u"wczoraj 09:00"_s};
-        QTest::newRow("reminder without a time") << u"- Śmieci ⏰ 2026-10-16\n"_s << QStringList{u"reminder"_s}
-                                                 << QStringList{u"pt"_s};
-        QTest::newRow("obsidian-reminder") << u"- Wymiana opon (@2026-10-15 08:00)\n"_s
-                                           << QStringList{u"reminder"_s} << QStringList{u"jutro 08:00"_s};
+        QTest::newRow("reminder without a time")
+                << u"- Śmieci ⏰ 2026-10-16\n"_s << QStringList{u"reminder"_s} << QStringList{u"pt"_s};
+        QTest::newRow("obsidian-reminder") << u"- Wymiana opon (@2026-10-15 08:00)\n"_s << QStringList{u"reminder"_s}
+                                           << QStringList{u"jutro 08:00"_s};
         QTest::newRow("recurring: its next time") << u"- Podlać kwiaty ⏰ 2026-10-01 18:00 🔁 every week\n"_s
                                                   << QStringList{u"reminder"_s} << QStringList{u"jutro 18:00"_s};
         QTest::newRow("recurring in Polish") << u"- Podlać kwiaty ⏰ 2026-10-07 08:00 🔁 co tydzień\n"_s
@@ -115,8 +115,8 @@ private Q_SLOTS:
                                                      << QStringList{u"reminder"_s} << QStringList{u"pt 09:00"_s};
         QTest::newRow("reminder of an open task") << u"- [ ] Kupić klej do płytek ⏰ 2026-10-15 09:00\n"_s
                                                   << QStringList{u"reminder"_s} << QStringList{u"jutro 09:00"_s};
-        QTest::newRow("reminder of a done task") << u"- [x] Kupić taśmę malarską ⏰ 2026-10-15 09:00\n"_s << none
-                                                 << none;
+        QTest::newRow("reminder of a done task")
+                << u"- [x] Kupić taśmę malarską ⏰ 2026-10-15 09:00\n"_s << none << none;
         QTest::newRow("alarm of a cancelled task") << u"- [-] Odwołane ⏰! 2026-10-15 09:00\n"_s << none << none;
         // Both: the most urgent first.
         QTest::newRow("overdue with a reminder")
