@@ -26,6 +26,9 @@ if(TARGET brulion_atrament_qtdispatcher AND (TARGET brulion_atrament_wayland OR 
         target_link_libraries(brulion-atrament PRIVATE brulion_atrament_x11)
         target_compile_definitions(brulion-atrament PRIVATE BRULION_ENTRY_X11)
     endif()
+    # (Only the shared libraries its code uses: the static libraries' link interfaces name Qt
+    # Quick, Multimedia… for their other objects — M4's gate measures what is loaded.)
+    target_link_options(brulion-atrament PRIVATE LINKER:--as-needed)
     target_compile_definitions(brulion-atrament PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
     brulion_set_warnings(brulion-atrament)
 endif()
