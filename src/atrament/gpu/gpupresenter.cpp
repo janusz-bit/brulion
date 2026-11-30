@@ -139,34 +139,31 @@ bool presentWithWebGl2(GpuPresenter::State &s, const NativeSurface &native, cons
 } // namespace
 #endif
 
-bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atlas &atlas, int width, int height,
-                           Color clear)
+namespace {
+
+// The first present: not asked for (Off); the device asked for (Pending, or at once Ready where
+// the device is made synchronously); ?renderer=webgl2: WebGL2 at once.
+void start(const std::shared_ptr<GpuPresenter::State> &state)
 {
-    State &s = *m_state;
-    if (!s.asked) {
-        s.asked = true;
-        if (!requested())
-            return false;
-        s.status = Status::Pending;
+    GpuPresenter::State &s = *state;
+    s.asked = true;
+    if (!GpuPresenter::requested())
+        return;
 #if defined(ATRAMENT_HAS_WEBGL2)
-        if (webgl2Asked()) {
-            s.webgl2 = true;
-            s.status = Status::Ready;
-        }
-        if (!s.webgl2)
-#endif
-            ask(m_state);
-    }
-    if (s.status != Status::Ready)
-        return false;
-#if defined(ATRAMENT_HAS_WEBGL2)
-    if (s.webgl2) {
-        if (!presentWithWebGl2(s, native, scene, atlas, width, height, clear))
-            return false;
-        ++m_frames;
-        return true;
+    if (webgl2Asked()) {
+        s.webgl2 = true;
+        s.status = GpuPresenter::Status::Ready;
+        return;
     }
 #endif
+    s.status = GpuPresenter::Status::Pending;
+    ask(state);
+}
+
+// A frame through the window's WebGPU surface, made at the first one.
+bool presentWithWebGpu(GpuPresenter::State &s, const NativeSurface &native, const Scene &scene, Atlas &atlas, int width,
+                       int height, Color clear)
+{
     if (!s.surface) {
         std::string error;
         s.surface = WebGpuSurface::create(*s.device, native, &error);
@@ -176,10 +173,28 @@ bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atla
         }
     }
     // (Outdated or lost: configured again at the next frame; the CPU draws this one.)
-    if (!s.surface->present(scene, atlas, width, height, clear))
+    return s.surface->present(scene, atlas, width, height, clear);
+}
+
+} // namespace
+
+bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atlas &atlas, int width, int height,
+                           Color clear)
+{
+    State &s = *m_state;
+    if (!s.asked)
+        start(m_state);
+    if (s.status != Status::Ready)
         return false;
-    ++m_frames;
-    return true;
+#if defined(ATRAMENT_HAS_WEBGL2)
+    const bool drawn = s.webgl2 ? presentWithWebGl2(s, native, scene, atlas, width, height, clear)
+                                : presentWithWebGpu(s, native, scene, atlas, width, height, clear);
+#else
+    const bool drawn = presentWithWebGpu(s, native, scene, atlas, width, height, clear);
+#endif
+    if (drawn)
+        ++m_frames;
+    return drawn;
 }
 
 #else
