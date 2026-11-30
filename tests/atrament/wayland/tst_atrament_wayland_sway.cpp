@@ -9,6 +9,8 @@
 #include "headlesssway.h"
 #include "testfonts.h"
 
+#include "../freedesktop/dragtest.h"
+
 #include <QtTest>
 
 #include <linux/input-event-codes.h>
@@ -19,6 +21,7 @@
 using namespace brulion::atrament;
 using namespace brulion::atrament::wayland;
 using namespace brulion::atrament::wayland::test;
+using namespace brulion::atrament::test;
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -130,6 +133,40 @@ struct Fixture {
     }
 };
 
+// Another client on the same sway (its own connection, platform and app) with the same view.
+struct OtherClient {
+    std::shared_ptr<WaylandPlatform> platform;
+    std::unique_ptr<App> app;
+    std::unique_ptr<PlatformWindow> host;
+    Entity<View> view;
+
+    bool open(const QByteArray &socket)
+    {
+        platform = std::shared_ptr<WaylandPlatform>(WaylandPlatform::connect(socket.constData()));
+        if (!platform)
+            return false;
+        app = std::make_unique<App>(platform, loadFonts());
+        view = app->newEntity<View>();
+        host = platform->openWindow({u"Atrament — drugi klient"_s.toStdU16String(), {400, 300}});
+        app->openWindow(*host, view);
+        return true;
+    }
+    ~OtherClient()
+    {
+        view = {};
+        app.reset();
+        host.reset();
+        platform.reset();
+    }
+};
+
+// One round of a platform's loop (at most 10 ms).
+void oneRound(WaylandPlatform &p)
+{
+    int rounds = 0;
+    p.runUntil([&] { return rounds++ > 0; }, std::chrono::milliseconds(10));
+}
+
 } // namespace
 
 class TestAtramentWaylandSway : public QObject {
@@ -146,6 +183,10 @@ private Q_SLOTS:
     void fractionalScale();
     void scaleChangesWhileShown();
     void copyAndPaste();
+    void primarySelection();
+    void dragAndDropBetweenClients();
+    void dragAndDropWithinTheWindow();
+    void dropRefused();
     void inputMethodComposesPolish();
     void fcitx5ComposesPolish();
     void serverDecorationsAndADraggedFrame();
@@ -263,6 +304,165 @@ void TestAtramentWaylandSway::copyAndPaste()
     f.seat->chord(KEY_LEFTCTRL, KEY_A);
     f.seat->chord(KEY_LEFTCTRL, KEY_V);
     QVERIFY2(f.until([&] { return f.search().text() == u"gęślą jaźń"; }), qPrintable(q(f.search().text())));
+}
+
+// The primary selection is the seat's too (primary-selection-unstable-v1): what this process
+// writes another client reads with wl-paste --primary, what another writes it reads — apart from
+// the clipboard.
+void TestAtramentWaylandSway::primarySelection()
+{
+    if (QStandardPaths::findExecutable(u"wl-copy"_s).isEmpty())
+        QSKIP("no wl-copy on PATH (nix shell nixpkgs#wl-clipboard)");
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    f.seat->click({200, 75}); // (a serial: the compositor sets a selection only for a client just used)
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    f.platform->writeClipboard(u"schowek");
+    f.platform->writePrimarySelection(u"zaznaczone: żółć");
+    QCOMPARE(f.platform->readPrimarySelection(), (std::optional<std::u16string>{u"zaznaczone: żółć"}));
+    QCOMPARE(f.otherClient(u"wl-paste"_s, {u"--primary"_s, u"--no-newline"_s}), u"zaznaczone: żółć"_s);
+    QCOMPARE(f.otherClient(u"wl-paste"_s, {u"--no-newline"_s}), u"schowek"_s);
+    f.otherClient(u"wl-copy"_s, {u"--primary"_s, u"gęślą jaźń"_s});
+    QVERIFY(f.until([&] { return f.platform->readPrimarySelection() == u"gęślą jaźń"; }));
+    QCOMPARE(f.platform->readClipboard(), (std::optional<std::u16string>{u"schowek"}));
+}
+
+// A drag between two clients (two platforms on one sway, side by side): started by a press in
+// the first window, offered as text and a file; over its own window first (refused there), then
+// over the other's — the types and the source's actions at the enter, the point as it moves — and
+// dropped there: the text and the file read through the pipes, the action the other chose.
+void TestAtramentWaylandSway::dragAndDropBetweenClients()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    OtherClient other;
+    QVERIFY(other.open(f.sway.socket()));
+    const auto both = [&](const std::function<bool()> &done) {
+        QElapsedTimer t;
+        t.start();
+        while (!done()) {
+            if (t.elapsed() > 10000)
+                return false;
+            oneRound(*f.platform);
+            oneRound(*other.platform);
+        }
+        return true;
+    };
+    // Tiled: each half the output.
+    QVERIFY(both([&] {
+        return f.host->contentSize() == Size{600, 900} && other.host->contentSize() == Size{600, 900}
+               && other.platform->framesPresented() > 0;
+    }));
+    // (The drop's data comes through its pipes, not after the timeout: none within the test.)
+    other.platform->setDropTimeout(std::chrono::minutes(1));
+    DragLog ours;
+    DragLog theirs;
+    ours.answer = DropAction::None;
+    logDrags(*f.host, ours);
+    logDrags(*other.host, theirs);
+    const DropActions copyOrMove = dropActions({DropAction::Copy, DropAction::Move});
+    QVERIFY(!f.host->startDrag(draggedPolish(), copyOrMove)); // (no button down)
+
+    f.seat->moveTo({300, 450});
+    f.seat->button(0x110, true);
+    QVERIFY(both([&] { return f.platform->buttonsDown() == 1; }));
+    const int fds = openFds();
+    QVERIFY(f.host->startDrag(draggedPolish(), copyOrMove));
+    QVERIFY(both([&] { return ours.entered == 1; })); // (the drag starts over its own window)
+    f.seat->moveTo({900, 450});
+    QVERIFY(both([&] { return theirs.entered == 1 && ours.left == 1; }));
+    QCOMPARE(qtList(theirs.offer.mimeTypes), (QStringList{u"text/plain;charset=utf-8"_s, u"UTF8_STRING"_s,
+                                                      u"text/plain"_s, u"text/uri-list"_s}));
+    QCOMPARE(theirs.offer.allowed, copyOrMove);
+    QCOMPARE(theirs.at, (Point{300, 450}));
+    // Back over its own window, and over the other's again.
+    f.seat->moveTo({300, 300});
+    QVERIFY(both([&] { return ours.entered == 2 && theirs.left == 1; }));
+    f.seat->moveTo({900, 450});
+    QVERIFY(both([&] { return theirs.entered == 2 && ours.left == 2; }));
+    f.seat->moveTo({950, 500});
+    QVERIFY(both([&] {
+        return theirs.moved >= 1 && theirs.at == Point{350, 500}
+               && other.platform->dropActionNow() == DropAction::Copy;
+    }));
+    f.seat->button(0x110, false);
+    QVERIFY2(both([&] { return theirs.dropped == 1; }),
+             qPrintable(u"theirs: entered %1 left %2 dropped %3; ours: entered %4 left %5; dragging %6"_s
+                                .arg(theirs.entered)
+                                .arg(theirs.left)
+                                .arg(theirs.dropped)
+                                .arg(ours.entered)
+                                .arg(ours.left)
+                                .arg(f.platform->dragging())));
+    QCOMPARE(theirs.action, DropAction::Copy);
+    QCOMPARE(theirs.at, (Point{350, 500}));
+    QCOMPARE(theirs.data.texts.size(), std::size_t(2));
+    QCOMPARE(QString::fromStdString(theirs.data.texts[0].first), u"text/plain"_s);
+    QCOMPARE(q(theirs.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
+    QCOMPARE(qtList(theirs.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
+    QCOMPARE(ours.dropped, 0);
+    // The source told the action, then ended.
+    QVERIFY(both([&] { return !f.platform->dragging(); }));
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    QCOMPARE(openFds(), fds); // (the drop's pipes closed)
+}
+
+// A drop the element does not take: no finish, so the drag ends with no action — the source keeps
+// what it dragged (after one it took, which ended with move).
+void TestAtramentWaylandSway::dropRefused()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    DragLog log;
+    log.answer = DropAction::Move;
+    logDrags(*f.host, log);
+    const auto dragOnce = [&](float y) {
+        f.seat->moveTo({300, 450});
+        f.seat->button(0x110, true);
+        QVERIFY(f.until([&] { return f.platform->buttonsDown() == 1; }));
+        QVERIFY(f.host->startDrag(draggedPolish(), dropActions({DropAction::Move})));
+        f.seat->moveTo({700, y});
+        // (Released once the compositor matched the answer: the seat is another client, its
+        // release could come first and drop with no action.)
+        QVERIFY(f.until([&] {
+            return log.at == Point{700, y} && f.platform->dropActionNow() == DropAction::Move;
+        }));
+        const int dropped = log.dropped;
+        f.seat->button(0x110, false);
+        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && !f.platform->dragging(); }));
+    };
+    dragOnce(200);
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
+    log.take = false;
+    dragOnce(210);
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(0));
+}
+
+// A drag dropped in the window it started from: its own data as it is (no pipes to itself).
+void TestAtramentWaylandSway::dragAndDropWithinTheWindow()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    DragLog log;
+    log.answer = DropAction::Move;
+    logDrags(*f.host, log);
+    f.seat->moveTo({300, 450});
+    f.seat->button(0x110, true);
+    QVERIFY(f.until([&] { return f.platform->buttonsDown() == 1; }));
+    QVERIFY(f.host->startDrag(draggedPolish(), dropActions({DropAction::Move})));
+    QVERIFY(f.until([&] { return log.entered == 1; }));
+    QCOMPARE(log.offer.allowed, DropActions(DropAction::Move));
+    f.seat->moveTo({700, 200});
+    QVERIFY(f.until([&] {
+        return log.at == Point{700, 200} && f.platform->dropActionNow() == DropAction::Move;
+    }));
+    f.seat->button(0x110, false);
+    QVERIFY(f.until([&] { return log.dropped == 1; }));
+    QCOMPARE(log.action, DropAction::Move);
+    QCOMPARE(q(log.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
+    QCOMPARE(qtList(log.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
+    QVERIFY(f.until([&] { return !f.platform->dragging(); }));
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
 }
 
 // An input method (the test bed's, input-method-v2, as fcitx5 is one) composing in the field

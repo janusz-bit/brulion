@@ -3605,7 +3605,43 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   headless backend) the clipboard is the process's own. Tested: the types' choice, the pipe (more
   than a chunk, a writer that stops writing), and on sway the field's Ctrl+C read by `wl-paste`
   and `wl-copy`'s text pasted by Ctrl+V — Polish letters both ways (wl-clipboard is in the dev
-  shell). **Not yet**: the primary selection (middle click), drag and drop.
+  shell). **The primary selection** (what is selected, pasted with a middle click) works the same
+  way through primary-selection-unstable-v1: `waylandselection.h`'s `Selection<Protocol>` is both,
+  each protocol's objects and calls a small table (`DataDeviceProtocol`,
+  `PrimarySelectionProtocol` in `waylandclipboard.h`), `Platform::writePrimarySelection` /
+  `readPrimarySelection` the second; a compositor without the protocol: the process's own. Tested
+  on sway: the primary selection read by `wl-paste --primary` and written by `wl-copy --primary`,
+  the clipboard untouched by either. The text types offered and asked for are
+  `freedesktop/mimedata.h`'s, X11's selections name the same.
+* **Drag and drop** (2026-11-30): `waylanddrag.h`, both ends on the clipboard's wl_data_device
+  (its enter, motion, leave and drop go to the `Drag` through `DataDeviceProtocol::Hooks`; the
+  offers it introduces carry their source's actions). Into a window: at the enter the window's
+  `dragEntered` gets the offer's types and its source's actions (`DragOffer`), at each motion
+  `dragMoved` the point; each answer goes back to the source — `accept` with the type a drop
+  would read (none: refused) and `set_actions` with the action; the compositor matches it with the
+  source's and names the result (`wl_data_offer.action`), which is what a drop performs (none: the
+  drop is a leave).
+  At the drop the types it reads (`dropReadTypes`: the best text type, text/uri-list) come through
+  non-blocking pipes the loop watches (`EventLoop::watch`), so a slow or stuck source never holds
+  the app: the window's `dropped` once all have ended, or after two seconds with what came; then
+  `finish` when it took the drop. The data: text as `"text/plain"`, text/uri-list as given and its
+  local files decoded (`filesOfUriList`: file:// with no host or localhost, percent-encoded UTF-8;
+  other hosts, schemes and bad escapes left out). Out of a window: `PlatformWindow::startDrag`
+  during a press (none held — the pointer left, a drag's grab took it — : false) offers the
+  drag's payloads by type (`dragPayloads`: its plain text under every copied text type, files as
+  text/uri-list), its actions as Wayland's (copy, move; link has none: a drag of only links does
+  not start), and answers each `send`; it ends with the action last chosen when the target
+  finished, with none when cancelled (refused, or a target that did not take it). A drop of the
+  process's own drag takes its data as it is —
+  the pipes would be written by the very loop that reads them. Tested on sway: two clients (two
+  platforms on one compositor, tiled side by side) — the drag from the first window entering its
+  own (refused there) and leaving it, entering the second with the types and copy or move, moved,
+  dropped: Polish text and a file with Polish letters in its name read through the pipes, Copy
+  chosen and told to the source, whose drag then ends, the drop's pipes closed (as many fds open
+  as before); a drag dropped in its own window (Move); a drop the element does not take (the drag
+  ends with none). Pure parts (the types, uri-lists both ways, the payloads, the actions) without a
+  compositor. **Not yet**: the drag's icon (`set_icon`: the dragged element's image), the
+  compositor's `ask` action, the core's elements as drag sources and drop targets (the lead's).
 * **The input method** (2026-11-30): zwp_text_input_v3 (`waylandtextinput.h`), enabled while the
   window it entered has a focused element with an InputHandler, disabled when none has; its state
   — the surrounding text, the caret's rectangle, the content type of the field's purpose — sent

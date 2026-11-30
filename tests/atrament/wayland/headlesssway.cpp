@@ -304,6 +304,13 @@ VirtualSeat::~VirtualSeat()
         xkb_keymap_unref(m->keymap);
     if (m->xkb)
         xkb_context_unref(m->xkb);
+    // (The globals bound, then the registry: proxies left would be the test's leaks under valgrind.)
+    for (void *global : {static_cast<void *>(m->seat), static_cast<void *>(m->pointerManager),
+                         static_cast<void *>(m->keyboardManager), static_cast<void *>(m->imManager),
+                         static_cast<void *>(m->screencopy), static_cast<void *>(m->shm),
+                         static_cast<void *>(m->output), static_cast<void *>(m->registry)})
+        if (global)
+            wl_proxy_destroy(static_cast<wl_proxy *>(global));
     wl_display_roundtrip(m->display);
     wl_display_disconnect(m->display);
 }

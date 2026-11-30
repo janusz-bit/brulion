@@ -35,7 +35,18 @@ public:
     // The seat's selection (wl_data_device; the process's own without a seat).
     void writeClipboard(std::u16string_view text) override;
     std::optional<std::u16string> readClipboard() override;
+    // The seat's primary selection (primary-selection-unstable-v1; the process's own without it).
+    void writePrimarySelection(std::u16string_view text) override;
+    std::optional<std::u16string> readPrimarySelection() override;
 
+    // For tests: the pointer's buttons held, whether this process's drag goes on and the action
+    // it ended with; the action the compositor matched for a drag over our window (a release
+    // before it would drop with none).
+    int buttonsDown() const;
+    bool dragging() const;
+    DropActions dragActionChosen() const;
+    DropAction dropActionNow() const;
+    void setDropTimeout(std::chrono::milliseconds timeout);
     // For tests: frames presented by every window, the last buffer committed (ARGB8888) and its
     // stride in bytes.
     int framesPresented() const { return m_frames; }

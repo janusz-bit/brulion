@@ -49,9 +49,11 @@ atrament_wayland_protocol(_protocols ${_wp}/stable/viewporter/viewporter.xml)
 atrament_wayland_protocol(_protocols ${_wp}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
 # The input method (zwp_text_input_v3).
 atrament_wayland_protocol(_protocols ${_wp}/unstable/text-input/text-input-unstable-v3.xml)
+# The primary selection (what is selected, pasted with a middle click).
+atrament_wayland_protocol(_protocols ${_wp}/unstable/primary-selection/primary-selection-unstable-v1.xml)
 
 brulion_add_atrament_module(wayland
-    SOURCES cursorshape.cpp cursorshape.h decorations.cpp decorations.h findif.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandplatform.cpp waylandplatform.h
+    SOURCES cursorshape.cpp cursorshape.h decorations.cpp decorations.h findif.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylanddrag.cpp waylanddrag.h waylandselection.h waylandplatform.cpp waylandplatform.h
             ${_protocols}
     DEPS ui raster freedesktop
     LIBS PkgConfig::ATRAMENT_WAYLAND)

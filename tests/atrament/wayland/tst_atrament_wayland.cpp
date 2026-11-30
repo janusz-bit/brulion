@@ -9,6 +9,7 @@
 #include "wayland/decorations.h"
 #include "wayland/surfacescale.h"
 #include "wayland/waylandclipboard.h"
+#include "wayland/waylanddrag.h"
 #include "wayland/waylandplatform.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
@@ -24,9 +25,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <fcntl.h>
 #include <sys/prctl.h>
+#include <unistd.h>
 
 #include <csignal>
+#include <thread>
 
 #include <map>
 #include <vector>
@@ -74,9 +78,10 @@ private Q_SLOTS:
     void decorationModes();
     void toplevelStatesParsed();
     void resizeEdges();
-    void textMimeTypes_data();
-    void textMimeTypes();
     void readsToTheEnd();
+    void writesAll();
+    void drainsAPipe();
+    void dropActionsOnWayland();
     void bufferGeometries_data();
     void bufferGeometries();
     void noCompositor();
@@ -110,33 +115,6 @@ void TestAtramentWayland::cursorShapes()
     }
 }
 
-void TestAtramentWayland::textMimeTypes_data()
-{
-    QTest::addColumn<QStringList>("offered");
-    QTest::addColumn<QString>("chosen"); // empty: none
-    QTest::newRow("UTF-8 by name first") << QStringList{u"text/plain"_s, u"UTF8_STRING"_s,
-                                                        u"text/plain;charset=utf-8"_s}
-                                         << u"text/plain;charset=utf-8"_s;
-    QTest::newRow("X11's UTF-8") << QStringList{u"TEXT"_s, u"UTF8_STRING"_s} << u"UTF8_STRING"_s;
-    QTest::newRow("upper-case charset") << QStringList{u"text/plain;charset=UTF-8"_s} << u"text/plain;charset=UTF-8"_s;
-    QTest::newRow("plain text last") << QStringList{u"image/png"_s, u"text/plain"_s} << u"text/plain"_s;
-    QTest::newRow("no text") << QStringList{u"image/png"_s, u"text/uri-list"_s} << QString();
-    QTest::newRow("nothing") << QStringList{} << QString();
-}
-
-void TestAtramentWayland::textMimeTypes()
-{
-    QFETCH(QStringList, offered);
-    QFETCH(QString, chosen);
-    std::vector<std::string> types;
-    for (const QString &t : offered)
-        types.push_back(t.toStdString());
-    const std::optional<std::string> got = textMimeType(types);
-    QCOMPARE(got ? QString::fromStdString(*got) : QString(), chosen);
-    // A copy offers UTF-8 by name first: what a reader asks for.
-    QCOMPARE(QString::fromStdString(*textMimeType(copiedMimeTypes())), u"text/plain;charset=utf-8"_s);
-}
-
 // A pipe read to its end (a writer closing it), more than one chunk, and a writer that keeps it
 // open without writing: given up after the timeout with what came.
 void TestAtramentWayland::readsToTheEnd()
@@ -154,6 +132,64 @@ void TestAtramentWayland::readsToTheEnd()
     QCOMPARE(readToEnd(fds[0], std::chrono::milliseconds(100)), std::string("pół"));
     QVERIFY(t.elapsed() >= 90);
     close(fds[1]);
+}
+
+// Written whole into a pipe a reader drains slowly, though it was non-blocking (a compositor's fd
+// may be): more than the pipe holds, nothing lost; then closed (the reader sees the end).
+void TestAtramentWayland::writesAll()
+{
+    int fds[2];
+    QCOMPARE(pipe2(fds, O_NONBLOCK), 0);
+    const std::string big = std::string(300000, 'y') + "źdźbło";
+    std::string got;
+    std::thread reader([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        got = readToEnd(fds[0], std::chrono::milliseconds(2000));
+    });
+    writeAll(fds[1], big);
+    reader.join();
+    QCOMPARE(got.size(), big.size());
+    QVERIFY(got == big);
+}
+
+// A non-blocking pipe drained of what it has now: more to come while its writer holds it, the end
+// once it closed — everything that came, in order.
+void TestAtramentWayland::drainsAPipe()
+{
+    int fds[2];
+    QCOMPARE(pipe2(fds, O_NONBLOCK), 0);
+    std::string bytes;
+    QVERIFY(!drainPipe(fds[0], bytes)); // (nothing yet)
+    QVERIFY(write(fds[1], "pół", 5) == 5);
+    QVERIFY(!drainPipe(fds[0], bytes));
+    QCOMPARE(bytes, std::string("pół"));
+    const std::string big(10000, 'z');
+    QVERIFY(write(fds[1], big.data(), big.size()) == ssize_t(big.size()));
+    close(fds[1]);
+    QVERIFY(drainPipe(fds[0], bytes));
+    QCOMPARE(bytes, "pół" + big);
+    close(fds[0]);
+    std::string none;
+    QVERIFY(drainPipe(fds[0], none)); // (a closed fd: failed, it ends)
+    QVERIFY(none.empty());
+}
+
+// Atrament's actions as Wayland's (copy 1, move 2; link has none) and back (ask: none), the
+// preferred of a set.
+void TestAtramentWayland::dropActionsOnWayland()
+{
+    QCOMPARE(waylandActions(dropActions({DropAction::Copy})), 1u);
+    QCOMPARE(waylandActions(dropActions({DropAction::Move})), 2u);
+    QCOMPARE(waylandActions(dropActions({DropAction::Copy, DropAction::Move, DropAction::Link})), 3u);
+    QCOMPARE(waylandActions(dropActions({DropAction::Link})), 0u);
+    QCOMPARE(dropActionsOf(1), DropActions(DropAction::Copy));
+    QCOMPARE(dropActionsOf(2), DropActions(DropAction::Move));
+    QCOMPARE(dropActionsOf(7), dropActions({DropAction::Copy, DropAction::Move}));
+    QCOMPARE(dropActionsOf(4), DropActions(0));
+    QCOMPARE(preferredAction(dropActions({DropAction::Copy, DropAction::Move})), DropAction::Copy);
+    QCOMPARE(preferredAction(dropActions({DropAction::Move})), DropAction::Move);
+    QCOMPARE(preferredAction(dropActions({DropAction::Link})), DropAction::None);
+    QCOMPARE(preferredAction(0), DropAction::None);
 }
 
 void TestAtramentWayland::bufferGeometries_data()

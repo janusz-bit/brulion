@@ -5,6 +5,7 @@
 #include "freedesktop/eventloop.h"
 #include "freedesktop/xkbinput.h"
 #include "gpu/gpupresenter.h"
+#include "primary-selection-unstable-v1-client-protocol.h"
 #include "raster/raster.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
@@ -13,6 +14,7 @@
 #include "wayland/findif.h"
 #include "wayland/surfacescale.h"
 #include "wayland/waylandclipboard.h"
+#include "wayland/waylanddrag.h"
 #include "wayland/waylandtextinput.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -66,6 +68,7 @@ public:
         m_platform.accessibilityChanged(*this, events);
     }
     Decorations decorations() const override;
+    bool startDrag(const DragData &data, DropActions allowed) override;
     void startMove() override;
     void startResize(ResizeEdge edge) override;
     void minimize() override { xdg_toplevel_set_minimized(m_toplevel); }
@@ -167,6 +170,10 @@ struct WaylandPlatform::Globals {
     TextInputV3 textInput;
     wl_data_device_manager *dataManager = nullptr;
     Clipboard clipboard;
+    Drag drag; // (on the clipboard's data device)
+    int buttonsDown = 0; // (a drag starts only during a press)
+    zwp_primary_selection_device_manager_v1 *primaryManager = nullptr;
+    PrimarySelection primary;
     std::uint32_t inputSerial = 0; // the latest key, button or keyboard enter (a copy names it)
     wp_fractional_scale_manager_v1 *fractionalScales = nullptr;
     wp_viewporter *viewporter = nullptr;
@@ -281,7 +288,9 @@ void pointerEnter(void *data, wl_pointer *, std::uint32_t serial, wl_surface *su
 }
 void pointerLeave(void *data, wl_pointer *, std::uint32_t, wl_surface *)
 {
-    static_cast<Globals *>(data)->input.pointerLeave();
+    auto &g = *static_cast<Globals *>(data);
+    g.buttonsDown = 0; // (no press outlives the pointer: a drag's grab took it)
+    g.input.pointerLeave();
 }
 void pointerMotion(void *data, wl_pointer *, std::uint32_t, wl_fixed_t x, wl_fixed_t y)
 {
@@ -298,8 +307,10 @@ void pointerButton(void *data, wl_pointer *, std::uint32_t serial, std::uint32_t
                    std::uint32_t state)
 {
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    auto &g = *static_cast<Globals *>(data);
     if (pressed)
-        static_cast<Globals *>(data)->pressSerial = serial;
+        g.pressSerial = serial;
+    g.buttonsDown = std::max(0, g.buttonsDown + (pressed ? 1 : -1));
     inputAt(data, serial).pointerButton(code, pressed);
 }
 void pointerAxis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)
@@ -475,6 +486,11 @@ const Binder kBinders[] = {
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.dataManager = bindGlobal<wl_data_device_manager>(r, n, wl_data_device_manager_interface, v, 3);
          }},
+        {&zwp_primary_selection_device_manager_v1_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.primaryManager = bindGlobal<zwp_primary_selection_device_manager_v1>(
+                     r, n, zwp_primary_selection_device_manager_v1_interface, v, 1);
+         }},
         {&wl_seat_interface,
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              if (g.seat)
@@ -517,6 +533,10 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
     wl_display_roundtrip(display);
     wl_display_roundtrip(display); // (the seat's capabilities, the keymap)
     g.clipboard.attach(display, g.dataManager, g.seat);
+    g.clipboard.hooks.drag = &g.drag;
+    g.drag.windowOf = [&g](wl_surface *surface) -> PlatformWindow * { return g.windowOf(surface); };
+    g.drag.attach(display, g.loop, g.dataManager, g.clipboard.device());
+    g.primary.attach(display, g.primaryManager, g.seat);
     g.textInput.windowOf = [&g](wl_surface *surface) -> TextInputV3::Target { return g.windowOf(surface); };
     g.textInput.handlerOf = [](TextInputV3::Target t) -> InputHandler * {
         const auto &callbacks = static_cast<WaylandWindow *>(t)->callbacks();
@@ -549,11 +569,14 @@ WaylandPlatform::~WaylandPlatform()
     release(g.pointer, wl_pointer_destroy);
     release(g.keyboard, wl_keyboard_destroy);
     release(g.touch, wl_touch_destroy);
+    g.drag.detach();
     g.clipboard.detach();
+    g.primary.detach();
     g.textInput.detach();
     release(g.textInputs, zwp_text_input_manager_v3_destroy);
     release(g.decorationManager, zxdg_decoration_manager_v1_destroy);
     release(g.dataManager, wl_data_device_manager_destroy);
+    release(g.primaryManager, zwp_primary_selection_device_manager_v1_destroy);
     release(g.seat, wl_seat_destroy);
     release(g.wm, xdg_wm_base_destroy);
     for (const Globals::Output &o : g.outputs)
@@ -603,6 +626,41 @@ void WaylandPlatform::writeClipboard(std::u16string_view text)
 std::optional<std::u16string> WaylandPlatform::readClipboard()
 {
     return m_globals->clipboard.read();
+}
+
+int WaylandPlatform::buttonsDown() const
+{
+    return m_globals->buttonsDown;
+}
+
+bool WaylandPlatform::dragging() const
+{
+    return m_globals->drag.dragging();
+}
+
+DropAction WaylandPlatform::dropActionNow() const
+{
+    return m_globals->drag.matchedNow();
+}
+
+DropActions WaylandPlatform::dragActionChosen() const
+{
+    return m_globals->drag.sourceActionChosen();
+}
+
+void WaylandPlatform::setDropTimeout(std::chrono::milliseconds timeout)
+{
+    m_globals->drag.dropTimeout = timeout;
+}
+
+void WaylandPlatform::writePrimarySelection(std::u16string_view text)
+{
+    m_globals->primary.write(text, m_globals->inputSerial);
+}
+
+std::optional<std::u16string> WaylandPlatform::readPrimarySelection()
+{
+    return m_globals->primary.read();
 }
 
 std::optional<std::uint32_t> WaylandPlatform::cursorShape() const
@@ -746,6 +804,12 @@ void WaylandWindow::inputStateChanged()
 PlatformWindow::Decorations WaylandWindow::decorations() const
 {
     return decorationsOf(m_platform.m_globals->decorationManager, m_decorationMode);
+}
+
+bool WaylandWindow::startDrag(const DragData &data, DropActions allowed)
+{
+    Globals &g = *m_platform.m_globals;
+    return g.buttonsDown > 0 && g.drag.start(data, allowed, m_surface, g.pressSerial);
 }
 
 void WaylandWindow::startMove()

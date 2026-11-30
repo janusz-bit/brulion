@@ -1,36 +1,23 @@
 #include "wayland/waylandclipboard.h"
 
+#include "freedesktop/mimedata.h"
 #include "freedesktop/xkbinput.h"
 #include "wayland/findif.h"
+#include "wayland/waylanddrag.h"
 
+#include "primary-selection-unstable-v1-client-protocol.h"
 #include <wayland-client.h>
 
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <array>
 #include <cerrno>
 
 namespace brulion::atrament::wayland {
 
 using namespace freedesktop;
-
-std::optional<std::string> textMimeType(const std::vector<std::string> &offered)
-{
-    for (const char *type :
-         {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain;charset=UTF-8", "STRING", "TEXT", "text/plain"})
-        if (std::find(offered.begin(), offered.end(), type) != offered.end())
-            return std::string(type);
-    return std::nullopt;
-}
-
-const std::vector<std::string> &copiedMimeTypes()
-{
-    static const std::vector<std::string> types{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
-    return types;
-}
 
 std::string readToEnd(int fd, std::chrono::milliseconds timeout)
 {
@@ -49,119 +36,83 @@ std::string readToEnd(int fd, std::chrono::milliseconds timeout)
     return out;
 }
 
-// --- the protocol's events ------------------------------------------------------------------------
-
-struct ClipboardEvents {
-    static void offerType(void *data, wl_data_offer *offer, const char *type)
-    {
-        if (Clipboard::Offer *o = static_cast<Clipboard *>(data)->introduced(offer))
-            o->mimeTypes.emplace_back(type);
-    }
-    static void deviceOffer(void *data, wl_data_device *, wl_data_offer *offer)
-    {
-        static const wl_data_offer_listener listener{offerType, [](void *, wl_data_offer *, std::uint32_t) { },
-                                                     [](void *, wl_data_offer *, std::uint32_t) { }};
-        auto &c = *static_cast<Clipboard *>(data);
-        c.m_offers.push_back({offer, {}});
-        wl_data_offer_add_listener(offer, &listener, &c);
-    }
-    static void deviceSelection(void *data, wl_data_device *, wl_data_offer *offer)
-    {
-        auto &c = *static_cast<Clipboard *>(data);
-        c.dropSelection();
-        Clipboard::Offer *o = c.introduced(offer);
-        if (!o)
-            return; // (none: the selection is empty)
-        c.m_selection = std::move(*o);
-        std::erase_if(c.m_offers, [offer](const Clipboard::Offer &x) { return x.offer == offer; });
-    }
-    // A drag's offer (not used yet: dropped when it leaves).
-    static void deviceEnter(void *, wl_data_device *, std::uint32_t, wl_surface *, wl_fixed_t, wl_fixed_t,
-                            wl_data_offer *)
-    { }
-    static void deviceLeave(void *data, wl_data_device *) { static_cast<Clipboard *>(data)->dropOffers(); }
-    static void deviceMotion(void *, wl_data_device *, std::uint32_t, wl_fixed_t, wl_fixed_t) { }
-    static void deviceDrop(void *, wl_data_device *) { }
-
-    static void sourceSend(void *data, wl_data_source *, const char *, std::int32_t fd)
-    {
-        const auto &c = *static_cast<Clipboard *>(data);
-        const std::string text = c.m_own ? utf8FromUtf16(*c.m_own) : std::string();
-        // (Blocking: a reader that stops reading would hold the app; text is small.)
-        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
-        std::size_t done = 0;
-        while (done < text.size()) {
-            const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            done += std::size_t(n);
+bool drainPipe(int fd, std::string &bytes)
+{
+    std::array<char, 4096> chunk{};
+    for (;;) {
+        const ssize_t n = ::read(fd, chunk.data(), chunk.size());
+        if (n > 0) {
+            bytes.append(chunk.data(), std::size_t(n));
+            continue;
         }
-        close(fd);
+        if (n < 0 && errno == EINTR)
+            continue;
+        return n == 0 || errno != EAGAIN;
     }
-    static void sourceCancelled(void *data, wl_data_source *)
-    {
-        static_cast<Clipboard *>(data)->dropSource(); // another client copied
+}
+
+void writeAll(int fd, std::string_view text)
+{
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    std::size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += std::size_t(n);
     }
-};
+    close(fd);
+}
 
-namespace {
+// --- Selection ------------------------------------------------------------------------------------
 
-const wl_data_device_listener kDevice{ClipboardEvents::deviceOffer, ClipboardEvents::deviceEnter,
-                                      ClipboardEvents::deviceLeave, ClipboardEvents::deviceMotion,
-                                      ClipboardEvents::deviceDrop,  ClipboardEvents::deviceSelection};
-const wl_data_source_listener kSource{[](void *, wl_data_source *, const char *) { },
-                                      ClipboardEvents::sourceSend,
-                                      ClipboardEvents::sourceCancelled,
-                                      [](void *, wl_data_source *) { },
-                                      [](void *, wl_data_source *) { },
-                                      [](void *, wl_data_source *, std::uint32_t) { }};
-
-} // namespace
-
-// --- Clipboard ------------------------------------------------------------------------------------
-
-Clipboard::~Clipboard()
+template<class P>
+Selection<P>::~Selection()
 {
     detach();
 }
 
-void Clipboard::detach()
-{
-    dropSource();
-    dropSelection();
-    dropOffers();
-    if (m_device)
-        wl_data_device_release(m_device);
-    m_device = nullptr;
-}
-
-void Clipboard::attach(wl_display *display, wl_data_device_manager *manager, wl_seat *seat)
+template<class P>
+void Selection<P>::attach(wl_display *display, Manager *manager, wl_seat *seat)
 {
     m_display = display;
     m_manager = manager;
     if (!manager || !seat || m_device)
         return;
-    m_device = wl_data_device_manager_get_data_device(manager, seat);
-    wl_data_device_add_listener(m_device, &kDevice, this);
+    m_device = P::getDevice(manager, seat);
+    P::listenToDevice(m_device, this);
 }
 
-void Clipboard::write(std::u16string_view text, std::uint32_t serial)
+template<class P>
+void Selection<P>::detach()
+{
+    dropSource();
+    dropSelection();
+    dropOffers();
+    if (m_device)
+        P::releaseDevice(m_device);
+    m_device = nullptr;
+}
+
+template<class P>
+void Selection<P>::write(std::u16string_view text, std::uint32_t serial)
 {
     dropSource();
     m_own = std::u16string(text);
     if (!m_device)
         return;
-    m_source = wl_data_device_manager_create_data_source(m_manager);
-    wl_data_source_add_listener(m_source, &kSource, this);
+    m_source = P::createSource(m_manager);
+    P::listenToSource(m_source, this);
     for (const std::string &type : copiedMimeTypes())
-        wl_data_source_offer(m_source, type.c_str());
-    wl_data_device_set_selection(m_device, m_source, serial);
-    wl_display_flush(m_display);
+        P::offer(m_source, type.c_str());
+    P::setSelection(m_device, m_source, serial);
+    P::flush(m_display);
 }
 
-std::optional<std::u16string> Clipboard::read()
+template<class P>
+std::optional<std::u16string> Selection<P>::read()
 {
     if (m_own || !m_device)
         return m_own; // (ours: the compositor would ask this very process to send it)
@@ -169,38 +120,287 @@ std::optional<std::u16string> Clipboard::read()
     int fds[2];
     if (!type || pipe2(fds, O_CLOEXEC) != 0)
         return std::nullopt;
-    wl_data_offer_receive(m_selection->offer, type->c_str(), fds[1]);
+    P::receive(m_selection->offer, type->c_str(), fds[1]);
     close(fds[1]);
-    wl_display_flush(m_display);
+    P::flush(m_display);
     return utf16FromUtf8(readToEnd(fds[0], std::chrono::milliseconds(1000)));
 }
 
-void Clipboard::dropSource()
+template<class P>
+void Selection<P>::introduced(OfferHandle *offer)
+{
+    m_offers.push_back({offer, {}});
+    P::listenToOffer(offer, this);
+}
+
+template<class P>
+typename Selection<P>::Offer *Selection<P>::find(OfferHandle *offer)
+{
+    return findIf(m_offers, [offer](const Offer &x) { return x.offer == offer; });
+}
+
+template<class P>
+void Selection<P>::offered(OfferHandle *offer, const char *type)
+{
+    if (Offer *o = find(offer))
+        o->mimeTypes.emplace_back(type);
+}
+
+template<class P>
+void Selection<P>::offeredActions(OfferHandle *offer, std::uint32_t actions)
+{
+    if (Offer *o = find(offer))
+        o->sourceActions = actions;
+}
+
+template<class P>
+std::optional<typename Selection<P>::Offer> Selection<P>::take(OfferHandle *offer)
+{
+    Offer *o = offer ? find(offer) : nullptr;
+    if (!o)
+        return std::nullopt;
+    std::optional<Offer> taken = std::move(*o);
+    std::erase_if(m_offers, [offer](const Offer &x) { return x.offer == offer; });
+    return taken;
+}
+
+template<class P>
+void Selection<P>::selected(OfferHandle *offer)
+{
+    dropSelection();
+    m_selection = take(offer);
+}
+
+template<class P>
+void Selection<P>::sent(int fd) const
+{
+    writeAll(fd, m_own ? utf8FromUtf16(*m_own) : std::string());
+}
+
+template<class P>
+void Selection<P>::cancelled()
+{
+    dropSource();
+}
+
+template<class P>
+void Selection<P>::dropSource()
 {
     if (m_source)
-        wl_data_source_destroy(m_source);
+        P::destroySource(m_source);
     m_source = nullptr;
     if (m_device)
         m_own.reset(); // (without a device the copy stays the process's)
 }
 
-void Clipboard::dropOffers()
+template<class P>
+void Selection<P>::dropOffers()
 {
     for (const Offer &o : m_offers)
-        wl_data_offer_destroy(o.offer);
+        P::destroyOffer(o.offer);
     m_offers.clear();
 }
 
-Clipboard::Offer *Clipboard::introduced(wl_data_offer *offer)
-{
-    return findIf(m_offers, [offer](const Offer &o) { return o.offer == offer; });
-}
-
-void Clipboard::dropSelection()
+template<class P>
+void Selection<P>::dropSelection()
 {
     if (m_selection)
-        wl_data_offer_destroy(m_selection->offer);
+        P::destroyOffer(m_selection->offer);
     m_selection.reset();
+}
+
+template class Selection<DataDeviceProtocol>;
+template class Selection<PrimarySelectionProtocol>;
+
+// --- wl_data_device -------------------------------------------------------------------------------
+
+namespace {
+
+using DataOwner = DataDeviceProtocol::Owner;
+DataOwner &dataOwner(void *data)
+{
+    return *static_cast<DataOwner *>(data);
+}
+
+Drag *dragOf(void *data)
+{
+    return dataOwner(data).hooks.drag;
+}
+Point pointOf(wl_fixed_t x, wl_fixed_t y)
+{
+    return {float(wl_fixed_to_double(x)), float(wl_fixed_to_double(y))};
+}
+
+const wl_data_offer_listener kDataOffer{
+    [](void *data, wl_data_offer *offer, const char *type) { dataOwner(data).offered(offer, type); },
+    [](void *data, wl_data_offer *offer, std::uint32_t actions) {
+        dataOwner(data).offeredActions(offer, actions);
+        if (Drag *d = dragOf(data))
+            d->sourceActionsChanged(offer, actions);
+    },
+    [](void *data, wl_data_offer *offer, std::uint32_t action) {
+        if (Drag *d = dragOf(data))
+            d->chosen(offer, action);
+    }};
+// A drag's offer goes to the drag at its enter (none: dropped when it leaves).
+const wl_data_device_listener kDataDevice{
+    [](void *data, wl_data_device *, wl_data_offer *offer) { dataOwner(data).introduced(offer); },
+    [](void *data, wl_data_device *, std::uint32_t serial, wl_surface *surface, wl_fixed_t x, wl_fixed_t y,
+       wl_data_offer *offer) {
+        if (Drag *d = dragOf(data)) {
+            std::optional<DataDeviceProtocol::Owner::Offer> o = dataOwner(data).take(offer);
+            d->entered(serial, surface, pointOf(x, y),
+                       o ? std::optional<Drag::Offer>({o->offer, std::move(o->mimeTypes), o->sourceActions})
+                         : std::nullopt);
+        }
+    },
+    [](void *data, wl_data_device *) {
+        dataOwner(data).dropOffers();
+        if (Drag *d = dragOf(data))
+            d->left();
+    },
+    [](void *data, wl_data_device *, std::uint32_t, wl_fixed_t x, wl_fixed_t y) {
+        if (Drag *d = dragOf(data))
+            d->moved(pointOf(x, y));
+    },
+    [](void *data, wl_data_device *) {
+        if (Drag *d = dragOf(data))
+            d->dropped();
+    },
+    [](void *data, wl_data_device *, wl_data_offer *offer) { dataOwner(data).selected(offer); }};
+const wl_data_source_listener kDataSource{
+    [](void *, wl_data_source *, const char *) { },
+    [](void *data, wl_data_source *, const char *, std::int32_t fd) { dataOwner(data).sent(fd); },
+    [](void *data, wl_data_source *) { dataOwner(data).cancelled(); },
+    [](void *, wl_data_source *) { },
+    [](void *, wl_data_source *) { },
+    [](void *, wl_data_source *, std::uint32_t) { }};
+
+} // namespace
+
+wl_data_device *DataDeviceProtocol::getDevice(Manager *m, wl_seat *seat)
+{
+    return wl_data_device_manager_get_data_device(m, seat);
+}
+void DataDeviceProtocol::listenToDevice(Device *d, Owner *o)
+{
+    wl_data_device_add_listener(d, &kDataDevice, o);
+}
+void DataDeviceProtocol::releaseDevice(Device *d)
+{
+    wl_data_device_release(d);
+}
+wl_data_source *DataDeviceProtocol::createSource(Manager *m)
+{
+    return wl_data_device_manager_create_data_source(m);
+}
+void DataDeviceProtocol::listenToSource(Source *s, Owner *o)
+{
+    wl_data_source_add_listener(s, &kDataSource, o);
+}
+void DataDeviceProtocol::offer(Source *s, const char *type)
+{
+    wl_data_source_offer(s, type);
+}
+void DataDeviceProtocol::setSelection(Device *d, Source *s, std::uint32_t serial)
+{
+    wl_data_device_set_selection(d, s, serial);
+}
+void DataDeviceProtocol::destroySource(Source *s)
+{
+    wl_data_source_destroy(s);
+}
+void DataDeviceProtocol::listenToOffer(Offer *offer, Owner *o)
+{
+    wl_data_offer_add_listener(offer, &kDataOffer, o);
+}
+void DataDeviceProtocol::receive(Offer *offer, const char *type, int fd)
+{
+    wl_data_offer_receive(offer, type, fd);
+}
+void DataDeviceProtocol::destroyOffer(Offer *offer)
+{
+    wl_data_offer_destroy(offer);
+}
+void DataDeviceProtocol::flush(wl_display *display)
+{
+    wl_display_flush(display);
+}
+
+// --- zwp_primary_selection_device_v1 --------------------------------------------------------------
+
+namespace {
+
+using PrimaryOwner = PrimarySelectionProtocol::Owner;
+PrimaryOwner &primaryOwner(void *data)
+{
+    return *static_cast<PrimaryOwner *>(data);
+}
+
+const zwp_primary_selection_offer_v1_listener kPrimaryOffer{
+    [](void *data, zwp_primary_selection_offer_v1 *offer, const char *type) {
+        primaryOwner(data).offered(offer, type);
+    }};
+const zwp_primary_selection_device_v1_listener kPrimaryDevice{
+    [](void *data, zwp_primary_selection_device_v1 *, zwp_primary_selection_offer_v1 *offer) {
+        primaryOwner(data).introduced(offer);
+    },
+    [](void *data, zwp_primary_selection_device_v1 *, zwp_primary_selection_offer_v1 *offer) {
+        primaryOwner(data).selected(offer);
+    }};
+const zwp_primary_selection_source_v1_listener kPrimarySource{
+    [](void *data, zwp_primary_selection_source_v1 *, const char *, std::int32_t fd) { primaryOwner(data).sent(fd); },
+    [](void *data, zwp_primary_selection_source_v1 *) { primaryOwner(data).cancelled(); }};
+
+} // namespace
+
+zwp_primary_selection_device_v1 *PrimarySelectionProtocol::getDevice(Manager *m, wl_seat *seat)
+{
+    return zwp_primary_selection_device_manager_v1_get_device(m, seat);
+}
+void PrimarySelectionProtocol::listenToDevice(Device *d, Owner *o)
+{
+    zwp_primary_selection_device_v1_add_listener(d, &kPrimaryDevice, o);
+}
+void PrimarySelectionProtocol::releaseDevice(Device *d)
+{
+    zwp_primary_selection_device_v1_destroy(d);
+}
+zwp_primary_selection_source_v1 *PrimarySelectionProtocol::createSource(Manager *m)
+{
+    return zwp_primary_selection_device_manager_v1_create_source(m);
+}
+void PrimarySelectionProtocol::listenToSource(Source *s, Owner *o)
+{
+    zwp_primary_selection_source_v1_add_listener(s, &kPrimarySource, o);
+}
+void PrimarySelectionProtocol::offer(Source *s, const char *type)
+{
+    zwp_primary_selection_source_v1_offer(s, type);
+}
+void PrimarySelectionProtocol::setSelection(Device *d, Source *s, std::uint32_t serial)
+{
+    zwp_primary_selection_device_v1_set_selection(d, s, serial);
+}
+void PrimarySelectionProtocol::destroySource(Source *s)
+{
+    zwp_primary_selection_source_v1_destroy(s);
+}
+void PrimarySelectionProtocol::listenToOffer(Offer *offer, Owner *o)
+{
+    zwp_primary_selection_offer_v1_add_listener(offer, &kPrimaryOffer, o);
+}
+void PrimarySelectionProtocol::receive(Offer *offer, const char *type, int fd)
+{
+    zwp_primary_selection_offer_v1_receive(offer, type, fd);
+}
+void PrimarySelectionProtocol::destroyOffer(Offer *offer)
+{
+    zwp_primary_selection_offer_v1_destroy(offer);
+}
+void PrimarySelectionProtocol::flush(wl_display *display)
+{
+    wl_display_flush(display);
 }
 
 } // namespace brulion::atrament::wayland
