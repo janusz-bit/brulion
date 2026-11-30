@@ -8,6 +8,7 @@
 #include "animatedgif.h"
 #include "exifjpeg.h"
 #include "picturecache.h"
+#include "svgpicture.h"
 
 #include <QBuffer>
 #include <QImage>
@@ -166,6 +167,9 @@ private Q_SLOTS:
     void hugePicturesNeverReachThePlatform();
     void wrongAnswersAreNone_data();
     void wrongAnswersAreNone();
+    void svgDrawnByAtrament();
+    void svgBeyondTheSubsetIsNotDrawn();
+    void svgInTheCache();
 };
 
 void TestAtramentPictureCache::sidesInSteps()
@@ -636,6 +640,77 @@ void TestAtramentPictureCache::hugePicturesNeverReachThePlatform()
     QTRY_VERIFY(cache.picture(u"ogromny"_s, url, 256).failed);
     QCOMPARE(platform->calls.load(), 0);
     QCOMPARE(platform->laterCalls.load(), 0);
+}
+
+// An SVG Atrament reads (scene/svgdocument.h): drawn by its CPU renderer at the side asked, its
+// shape kept, transparent where nothing is drawn; its own size the document's.
+void TestAtramentPictureCache::svgDrawnByAtrament()
+{
+    const std::optional<SvgPicture> p = drawSvg(
+            R"svg(<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="100" height="100" fill="#d32f2f"/></svg>)svg",
+            128);
+    QVERIFY(p);
+    QCOMPARE(p->natural, QSize(200, 100));
+    QCOMPARE(p->image->width, 128);
+    QCOMPARE(p->image->height, 64);
+    const auto at = [&](int x, int y) { return p->image->pixels[std::size_t(y * p->image->width + x)]; };
+    QCOMPARE(int(at(32, 32).r), 0xd3);
+    QCOMPARE(int(at(32, 32).g), 0x2f);
+    QCOMPARE(int(at(32, 32).a), 255);
+    QCOMPARE(int(at(100, 32).a), 0); // nothing drawn there: transparent
+    // Scalable: drawn larger than its own size too.
+    const std::optional<SvgPicture> big = drawSvg("<svg viewBox='0 0 4 2'><rect width='4' height='2'/></svg>", 256);
+    QCOMPARE(big->image->width, 256);
+    QCOMPARE(big->image->height, 128);
+    QCOMPARE(big->natural, QSize(4, 2));
+    // Thin either way: never thinner than a pixel; the smallest size drawn too.
+    const std::optional<SvgPicture> wide =
+            drawSvg("<svg width='1000' height='1'><rect width='1000' height='1'/></svg>", 64);
+    QCOMPARE(wide->image->width, 64);
+    QCOMPARE(wide->image->height, 1);
+    const std::optional<SvgPicture> tall =
+            drawSvg("<svg width='1' height='1000'><rect width='1' height='1000'/></svg>", 64);
+    QCOMPARE(tall->image->width, 1);
+    QCOMPARE(tall->image->height, 64);
+    QCOMPARE(drawSvg("<svg width='1' height='1'><rect width='1' height='1'/></svg>", 1)->image->width, 1);
+}
+
+// Beyond the subset (text, a gradient, a script), empty, or not an SVG: not drawn (the caller
+// decodes it otherwise, or shows the file's card).
+void TestAtramentPictureCache::svgBeyondTheSubsetIsNotDrawn()
+{
+    QVERIFY(!drawSvg("<svg width='10' height='10'><text>Zażółć</text></svg>", 64));
+    QVERIFY(!drawSvg("<svg width='10' height='10'><script>alert(1)</script></svg>", 64));
+    QVERIFY(!drawSvg("<svg width='0' height='10'><rect width='5' height='5'/></svg>", 64));
+    QVERIFY(!drawSvg("<svg width='10' height='0'><rect width='5' height='5'/></svg>", 64));
+    QVERIFY(!drawSvg("<svg width='10' height='10'><rect width='5' height='5'/></svg>", 0)); // no side
+    QVERIFY(!drawSvg("\x89PNG nie svg", 64));
+    QVERIFY(!drawSvg("", 64));
+}
+
+// The cache draws an SVG attachment with Atrament at the side asked; one beyond the subset is
+// QImageReader's where Qt Svg is (the desktop), else a failure: the file's card.
+void TestAtramentPictureCache::svgInTheCache()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"plan.svg"_s,
+                               "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='150'>"
+                               "<rect width='300' height='150' fill='#1565c0'/></svg>");
+    PictureCache cache;
+    (void)cache.picture(u"plan"_s, url, 256, {}, true);
+    QTRY_VERIFY(cache.contains(u"plan"_s));
+    PictureCache::Result r = cache.picture(u"plan"_s, url, 256, {}, true);
+    QCOMPARE(r.image->width, 256);
+    QCOMPARE(r.image->height, 128);
+    QCOMPARE(r.natural, QSize(300, 150));
+    QCOMPARE(int(r.image->pixels[0].b), 0xc0);
+    QVERIFY(!r.loading); // (the same side again: drawn once)
+    const QUrl text = writeFile(dir, u"napis.svg"_s,
+                                "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+                                "<text x='0' y='15'>Łąka</text></svg>");
+    (void)cache.picture(u"napis"_s, text, 64, {}, true);
+    QTRY_VERIFY(cache.contains(u"napis"_s) || cache.picture(u"napis"_s, text, 64, {}, true).failed);
+    QCOMPARE(cache.contains(u"napis"_s), PictureCache::decodableName(u"napis.svg"_s));
 }
 
 QTEST_MAIN(TestAtramentPictureCache)

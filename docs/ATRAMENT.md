@@ -4298,8 +4298,11 @@ memory < 60 MB, a first browser visit < 6 MB):
   wrong picture. `paint(box)`: path primitives for the CPU and GPU
   renderers. Tested against goldens from the CPU renderer (`tst_atrament_svgdocument`), the same
   documents compared once with Chromium's `<img>`: `slice` identical, the others within its
-  anti-aliasing at shape edges. Not yet: the app's SVG attachments drawn through it (after M5's
-  step 2), `<text>`, even-odd fills.
+  anti-aliasing at shape edges. The app's SVG attachments (2026-11-30): the picture cache draws an
+  SVG it reads with Atrament's CPU renderer at the side asked (`svgpicture.h`, on its workers;
+  scalable, transparent where nothing is drawn), one beyond the subset QImageReader's where Qt Svg
+  is, else a failure — the file's card; the page probe links no Qt image plugin since. Not yet:
+  `<text>`, even-odd fills.
 * **The hook's asynchronous decoding** (2026-11-30, the web stream with the lead's agreement):
   `Platform::decodeImageAsync(bytes, maxSide, done)` — `decodeImage`'s contract, `done` always
   later on the main thread (through `post()`, never inside the call), the bytes the caller's for

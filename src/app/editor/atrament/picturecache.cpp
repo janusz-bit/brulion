@@ -1,5 +1,7 @@
 #include "picturecache.h"
 
+#include "svgpicture.h"
+
 #include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
@@ -240,6 +242,18 @@ Decoded afterTheReader(Decoded out, QByteArray bytes, int side, QSize size, at::
     return out;
 }
 
+// An SVG Atrament reads, drawn by it (svgpicture.h); nullopt for any other.
+std::optional<Decoded> drawnSvg(const QByteArray &bytes, int side)
+{
+    std::optional<SvgPicture> p = drawSvg({bytes.constData(), std::size_t(bytes.size())}, side);
+    if (!p)
+        return std::nullopt;
+    Decoded out;
+    out.image = std::move(p->image);
+    out.natural = p->natural;
+    return out;
+}
+
 // A file's bytes decoded (`hint`: its format by name): a still picture the platform's decoders
 // first, an animated or scalable one QImageReader's, then the other.
 Decoded decodeBytes(QByteArray bytes, const QByteArray &hint, int side, bool scalable, at::Platform *platform)
@@ -274,6 +288,9 @@ Decoded decode(const QUrl &url, int side, bool scalable, at::Platform *platform)
     if (url.scheme() == u"image"_s)
         return provided(url, side);
     QByteArray bytes = readBytes(url);
+    if (scalable)
+        if (std::optional<Decoded> d = drawnSvg(bytes, side))
+            return std::move(*d); // (an SVG Atrament reads: drawn by it)
     return bytes.isEmpty() ? Decoded{} : decodeBytes(std::move(bytes), formatHint(url), side, scalable, platform);
 }
 

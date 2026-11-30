@@ -34,6 +34,7 @@ qt_add_library(brulion_editor_atrament STATIC
     tableselection.cpp
     tablefilters.cpp
     picturecache.h picturecache.cpp
+    svgpicture.h svgpicture.cpp
     mediarows_p.h mediarows.cpp queryrows.cpp
     mediasource.h mediacards.cpp
     databaserows.cpp databasecells.h databasecells.cpp databasedrag.cpp databaseadd.cpp
