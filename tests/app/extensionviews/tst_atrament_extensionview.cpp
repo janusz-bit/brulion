@@ -575,6 +575,7 @@ private Q_SLOTS:
         });
         m_tw->settle();
         const at::Rect weather = *m_view.read(*m_app).partBounds(FieldsLine, Weather);
+        QVERIFY(m_view.read(*m_app).partBounds(FieldsLine, Walk)->height() >= 44); // (the switch: a finger's)
         QVERIFY(m_tw->simulateClick({weather.center().x, weather.top() - 3}));
         QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"menu"_s);
         QCOMPARE(m_asked.last().value(u"control"_s).toInt(), int(Weather));

@@ -398,8 +398,8 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const 
 
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, const vt::Toggle &t)
 {
-    // BSwitch: a tap asks for the other state — the next drawing shows what the script says; on a
-    // touch screen a finger's height (BSwitch's touch target).
+    // BSwitch: a tap asks for the other state — the next drawing shows what the script says (on a
+    // touch screen a finger's height: the core's switchControl).
     const ExtensionPageView *self = this;
     at::ControlLook look;
     look.text = m_look.fg;
@@ -416,7 +416,6 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
                            look),
                    row, index)
             .relative()
-            .when(m_look.touch, [this](at::Div &&d) { return std::move(d).minH(m_look.controlHeight); })
             .when(place.alone, [](at::Div &&d) { return std::move(d).wFull(); })
             .child(tracker(row, index));
 }
