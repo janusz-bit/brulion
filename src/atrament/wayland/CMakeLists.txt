@@ -56,9 +56,5 @@ brulion_add_atrament_module(wayland
     LIBS PkgConfig::ATRAMENT_WAYLAND)
 # (As a system header: the generated C casts.)
 target_include_directories(brulion_atrament_wayland SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-# The standalone GPU renderer for the windows, where the build has it (gpu/): used when
-# BRULION_ATRAMENT_RENDERER=gpu, the CPU renderer otherwise.
-if(TARGET brulion_atrament_webgpu)
-    target_link_libraries(brulion_atrament_wayland PUBLIC brulion_atrament_webgpu)
-    target_compile_definitions(brulion_atrament_wayland PRIVATE ATRAMENT_WAYLAND_WEBGPU)
-endif()
+# The GPU renderer's hook (gpu/gpupresenter.h: BRULION_ATRAMENT_RENDERER=gpu where the build has it).
+target_link_libraries(brulion_atrament_wayland PUBLIC brulion_atrament_gpupresent)
