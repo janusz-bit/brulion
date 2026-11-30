@@ -159,6 +159,7 @@ struct WaylandPlatform::Globals {
     xdg_wm_base *wm = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
+    wl_touch *touch = nullptr;
     zwp_text_input_manager_v3 *textInputs = nullptr;
     zxdg_decoration_manager_v1 *decorationManager = nullptr;
     std::uint32_t pressSerial = 0; // the latest button press (an interactive move or resize names it)
@@ -383,6 +384,39 @@ void attachPointer(Globals &g, wl_seat *seat, bool added)
     if (g.cursorShapes)
         g.cursorDevice = wp_cursor_shape_manager_v1_get_pointer(g.cursorShapes, g.pointer);
 }
+// The touch screen: its first finger into the router (a frame's events are applied as they come).
+void touchDown(void *data, wl_touch *, std::uint32_t serial, std::uint32_t, wl_surface *surface, std::int32_t id,
+               wl_fixed_t x, wl_fixed_t y)
+{
+    auto &g = *static_cast<Globals *>(data);
+    g.pressSerial = serial;
+    inputAt(data, serial).touchDown(g.windowOf(surface), id, pointOf(x, y));
+}
+void touchUp(void *data, wl_touch *, std::uint32_t serial, std::uint32_t, std::int32_t id)
+{
+    inputAt(data, serial).touchUp(id);
+}
+void touchMotion(void *data, wl_touch *, std::uint32_t, std::int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+    static_cast<Globals *>(data)->input.touchMotion(id, pointOf(x, y));
+}
+void touchFrame(void *, wl_touch *) { }
+void touchCancel(void *data, wl_touch *)
+{
+    static_cast<Globals *>(data)->input.touchCancel();
+}
+void touchShape(void *, wl_touch *, std::int32_t, wl_fixed_t, wl_fixed_t) { }
+void touchOrientation(void *, wl_touch *, std::int32_t, wl_fixed_t) { }
+const wl_touch_listener kTouch{touchDown, touchUp, touchMotion, touchFrame, touchCancel, touchShape, touchOrientation};
+
+void attachTouch(Globals &g, wl_seat *seat, bool added)
+{
+    if (!added)
+        return;
+    g.touch = wl_seat_get_touch(seat);
+    wl_touch_add_listener(g.touch, &kTouch, &g);
+}
+
 void attachKeyboard(Globals &g, wl_seat *seat, bool added)
 {
     if (!added)
@@ -397,6 +431,7 @@ void seatCapabilities(void *data, wl_seat *seat, std::uint32_t caps)
     g.attached |= caps;
     attachPointer(g, seat, added & WL_SEAT_CAPABILITY_POINTER);
     attachKeyboard(g, seat, added & WL_SEAT_CAPABILITY_KEYBOARD);
+    attachTouch(g, seat, added & WL_SEAT_CAPABILITY_TOUCH);
 }
 void seatName(void *, wl_seat *, const char *) { }
 const wl_seat_listener kSeat{seatCapabilities, seatName};
@@ -531,6 +566,7 @@ WaylandPlatform::~WaylandPlatform()
     release(g.cursorShapes, wp_cursor_shape_manager_v1_destroy);
     release(g.pointer, wl_pointer_destroy);
     release(g.keyboard, wl_keyboard_destroy);
+    release(g.touch, wl_touch_destroy);
     g.clipboard.detach();
     g.textInput.detach();
     release(g.textInputs, zwp_text_input_manager_v3_destroy);

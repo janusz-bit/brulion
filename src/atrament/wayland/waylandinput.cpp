@@ -133,10 +133,10 @@ Point wheelDelta(int axis, double value)
 }
 
 int ClickCounter::press(Point p, MouseButton button, std::chrono::steady_clock::time_point now,
-                        std::chrono::milliseconds interval)
+                        std::chrono::milliseconds interval, float slop)
 {
     const float distance = std::abs(p.x - lastPosition.x) + std::abs(p.y - lastPosition.y);
-    count = lastButton == button && now - last <= interval && distance < 6 ? count + 1 : 1;
+    count = lastButton == button && now - last <= interval && distance < slop ? count + 1 : 1;
     last = now;
     lastPosition = p;
     lastButton = button;
@@ -299,6 +299,57 @@ void InputRouter::pointerAxis(int axis, double value)
     deliver(m_pointerTarget, e);
 }
 
+void InputRouter::touchDown(Target target, std::int32_t id, Point p)
+{
+    if (m_finger)
+        return; // (a second finger)
+    m_finger = Finger{target, id, p};
+    MouseDownEvent e;
+    e.position = p;
+    e.modifiers = m_modifiers;
+    e.pointer = PointerKind::Touch;
+    e.clickCount = m_clicks.press(p, MouseButton::Left, now(), std::chrono::milliseconds(400), kFingerSlop);
+    deliver(target, e);
+}
+
+void InputRouter::touchMotion(std::int32_t id, Point p)
+{
+    if (!m_finger || m_finger->id != id)
+        return;
+    m_finger->position = p;
+    MouseMoveEvent e;
+    e.position = p;
+    e.pressedButton = MouseButton::Left;
+    e.modifiers = m_modifiers;
+    e.pointer = PointerKind::Touch;
+    deliver(m_finger->target, e);
+}
+
+void InputRouter::touchUp(std::int32_t id)
+{
+    if (m_finger && m_finger->id == id)
+        endTouch(false);
+}
+
+void InputRouter::touchCancel()
+{
+    if (m_finger)
+        endTouch(true);
+}
+
+void InputRouter::endTouch(bool cancelled)
+{
+    const Finger f = *m_finger;
+    m_finger.reset();
+    MouseUpEvent e;
+    e.position = f.position;
+    e.modifiers = m_modifiers;
+    e.pointer = PointerKind::Touch;
+    e.clickCount = m_clicks.count;
+    e.cancelled = cancelled;
+    deliver(f.target, e);
+}
+
 void InputRouter::useKeymap(xkb_keymap *keymap)
 {
     stopRepeat();
@@ -419,6 +470,8 @@ void InputRouter::forget(Target target)
         stopRepeat();
         m_keyboardTarget = nullptr;
     }
+    if (m_finger && m_finger->target == target)
+        m_finger.reset();
 }
 
 } // namespace brulion::atrament::wayland

@@ -35,14 +35,19 @@ std::uint32_t cursorShapeOf(CursorStyle style);
 // A wl_pointer axis value (surface px; axis 0 vertical, 1 horizontal) as a wheel's delta.
 Point wheelDelta(int axis, double value);
 
+// How far apart two taps of a double tap may be (logical px, |dx| + |dy|).
+inline constexpr float kFingerSlop = 24;
+
 // Presses of a button counted as a double or triple click (near the last, soon enough).
 struct ClickCounter {
     std::chrono::steady_clock::time_point last;
     Point lastPosition;
     std::optional<MouseButton> lastButton;
     int count = 0;
+    // `slop`: how far apart (logical px, |dx| + |dy|) the presses may be — a mouse's few px, a
+    // finger's more (kFingerSlop: where a second tap lands is a finger's width off).
     int press(Point p, MouseButton button, std::chrono::steady_clock::time_point now,
-              std::chrono::milliseconds interval);
+              std::chrono::milliseconds interval, float slop = 6);
 };
 
 // The seat's pointer and keyboard as Atrament's input, for the window the pointer is over and the
@@ -69,6 +74,13 @@ public:
     void pointerButton(std::uint32_t code, bool pressed);
     void pointerAxis(int axis, double value);
 
+    // The seat's touch: its first finger (wl_touch's id) as a pointer of kind Touch, the left
+    // button held; other fingers are not used yet. A cancel ends the press without a click.
+    void touchDown(Target target, std::int32_t id, Point p);
+    void touchMotion(std::int32_t id, Point p);
+    void touchUp(std::int32_t id);
+    void touchCancel();
+
     // A keymap as the compositor sends it (XKB text v1), or one made from a layout's name ("pl");
     // false: it does not compile.
     bool setKeymap(std::string_view text);
@@ -90,6 +102,7 @@ private:
     Keystroke keystroke(std::uint32_t evdev) const;
     void deliver(Target target, const PlatformInput &input) const;
     void startRepeat(std::uint32_t evdev, std::chrono::milliseconds after);
+    void endTouch(bool cancelled);
     void stopRepeat();
     void useKeymap(xkb_keymap *keymap);
 
@@ -100,6 +113,12 @@ private:
     Target m_keyboardTarget = nullptr;
     Point m_pointer;
     std::optional<MouseButton> m_pressed;
+    struct Finger {
+        Target target = nullptr;
+        std::int32_t id = 0;
+        Point position;
+    };
+    std::optional<Finger> m_finger; // the first one down
     ClickCounter m_clicks;
     Modifiers m_modifiers;
     int m_repeatRate = 25;

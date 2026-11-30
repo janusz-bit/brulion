@@ -3325,6 +3325,13 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   on weston the frame is the app's, maximized to the output's width and restored to 320 × 200.
   **Not yet**: the title bar itself — the app's root view draws it (the lead's shell; GNOME's
   look: the title centred, close at the right).
+* **Touch** (2026-11-30): wl_touch's first finger is a pointer of kind Touch with the left button
+  held (the Window's touch handling — a drag scrolls, a long press — applies as on Android), a
+  double tap within a finger's width (24 px) and the click interval; other fingers are not used
+  yet, a cancel (the compositor's own gesture) ends the press without a click. Tested by the
+  router (`touchRouted`); no virtual touch device exists for a headless compositor, so the
+  listeners are checked on a real touch screen only. **Not yet**: two-finger gestures (pinch, the
+  touchpad's through pointer-gestures).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

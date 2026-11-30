@@ -91,6 +91,7 @@ private Q_SLOTS:
     void utf_data();
     void utf();
     void pointerRouted();
+    void touchRouted();
     void keyboardRouted();
     void keyRepeats();
     void noCompositor();
@@ -396,6 +397,63 @@ struct Routed {
         f();
     }
 };
+
+// The seat's touch: the first finger as a pointer of kind Touch (press, drag, release over the
+// window it went down on, a second tap soon after a double one), other fingers ignored, a cancel
+// ending the press without a click, a window gone forgetting it.
+void TestAtramentWayland::touchRouted()
+{
+    Routed r;
+    int a = 0, b = 0;
+    r.router.touchDown(&a, 7, {30, 40});
+    QCOMPARE(r.events.back().first, &a);
+    const auto *down = r.last<MouseDownEvent>();
+    QVERIFY(down);
+    QCOMPARE(down->pointer, PointerKind::Touch);
+    QCOMPARE(down->button, MouseButton::Left);
+    QCOMPARE(down->position, (Point{30, 40}));
+    QCOMPARE(down->clickCount, 1);
+    // A second finger, its moves and its lift: nothing.
+    const std::size_t before = r.events.size();
+    r.router.touchDown(&b, 8, {100, 100});
+    r.router.touchMotion(8, {110, 100});
+    r.router.touchUp(8);
+    QCOMPARE(r.events.size(), before);
+    // The first finger drags and lifts where it is.
+    r.router.touchMotion(7, {35, 48});
+    const auto *move = r.last<MouseMoveEvent>();
+    QVERIFY(move);
+    QCOMPARE(move->pointer, PointerKind::Touch);
+    QCOMPARE(move->pressedButton, MouseButton::Left);
+    QCOMPARE(move->position, (Point{35, 48}));
+    r.router.touchUp(7);
+    const auto *up = r.last<MouseUpEvent>();
+    QVERIFY(up && !up->cancelled);
+    QCOMPARE(up->position, (Point{35, 48}));
+    QCOMPARE(up->pointer, PointerKind::Touch);
+    QCOMPARE(r.events.back().first, &a);
+    // A second tap soon after, near: a double tap.
+    r.clock += std::chrono::milliseconds(150);
+    r.router.touchDown(&a, 9, {36, 47});
+    QCOMPARE(r.last<MouseDownEvent>()->clickCount, 2);
+    // The compositor takes the touch (a gesture of its own): the press ends, cancelled.
+    r.router.touchCancel();
+    QVERIFY(r.last<MouseUpEvent>() && r.last<MouseUpEvent>()->cancelled);
+    r.router.touchUp(9); // (nothing left to end)
+    QVERIFY(r.last<MouseUpEvent>()->cancelled);
+    // A tap a finger's width off is a double one (above); farther off, a new single one.
+    r.clock += std::chrono::milliseconds(100);
+    r.router.touchDown(&a, 11, {80, 47});
+    QCOMPARE(r.last<MouseDownEvent>()->clickCount, 1);
+    r.router.touchUp(11);
+    // A window gone while touched: its finger is forgotten.
+    r.router.touchDown(&b, 10, {1, 1});
+    r.router.forget(&b);
+    const std::size_t after = r.events.size();
+    r.router.touchMotion(10, {2, 2});
+    r.router.touchUp(10);
+    QCOMPARE(r.events.size(), after);
+}
 
 void TestAtramentWayland::pointerRouted()
 {
