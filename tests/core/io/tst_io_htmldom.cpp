@@ -49,6 +49,7 @@ private Q_SLOTS:
     void broken_data();
     void broken();
     void deepNesting();
+    void depthLimit();
     void linearTime();
 };
 
@@ -71,6 +72,11 @@ void TestHtmlDom::references_data()
     QTest::newRow("too big") << u"a&#x110000;b&#99999999999;c"_s << u"a�b�c"_s;
     QTest::newRow("lone amp") << u"a & b &"_s << u"a & b &"_s;
     QTest::newRow("double") << u"&amp;amp;"_s << u"&amp;"_s;
+    QTest::newRow("hex letters' ends") << u"&#xff;&#XFF;&#xAa;&#xg;"_s << u"ÿÿª&#xg;"_s;
+    QTest::newRow("empty") << u"&; &#; &#x;"_s << u"&; &#; &#x;"_s;
+    // (A reference ends within 33 characters of its `&`: longer ones are text.)
+    QTest::newRow("long, read") << u"&#"_s + QString(29, u'0') + u"65;"_s << u"A"_s;
+    QTest::newRow("too long, text") << u"&#"_s + QString(30, u'0') + u"65;"_s << u"&#"_s + QString(30, u'0') + u"65;"_s;
 }
 
 void TestHtmlDom::references()
@@ -94,6 +100,9 @@ void TestHtmlDom::tags_data()
     QTest::newRow("comment") << u"a<!-- <b>x</b> -->b"_s << u"\"ab\""_s;
     QTest::newRow("doctype") << u"<!DOCTYPE html><p>a</p>"_s << u"p(\"a\")"_s;
     QTest::newRow("cdata") << u"<p><![CDATA[a<b>]]></p>"_s << u"p(\"a<b>\")"_s;
+    QTest::newRow("cdata empty") << u"a<![CDATA[]]>b"_s << u"\"ab\""_s;
+    QTest::newRow("cdata as written") << u"<![CDATA[&amp;]]>"_s << u"\"&amp;\""_s;
+    QTest::newRow("cdata unclosed") << u"a<![CDATA[b"_s << u"\"ab\""_s;
     QTest::newRow("processing instruction") << u"<?xml version=\"1.0\"?><p>a</p>"_s << u"p(\"a\")"_s;
     QTest::newRow("text references") << u"<p>&lt;b&gt; &amp;</p>"_s << u"p(\"<b> &\")"_s;
     QTest::newRow("whitespace kept") << u"<p> a \n b </p>"_s << u"p(\" a \n b \")"_s;
@@ -124,6 +133,12 @@ void TestHtmlDom::attributes()
     // A name inside another's quoted value is not an attribute.
     const Document img = Document::parse(u"<img alt=\"x src=evil\" src='good'>"_s);
     QCOMPARE(img.node(img.find(u"img")).attribute(u"src"), std::optional<QString>(u"good"_s));
+    // Quoted values next to each other.
+    const Document packed = Document::parse(u"<a x=\"1\"y='2'z=3>t</a>"_s);
+    const Node &p = packed.node(packed.find(u"a"));
+    QCOMPARE(p.attribute(u"x"), std::optional<QString>(u"1"_s));
+    QCOMPARE(p.attribute(u"y"), std::optional<QString>(u"2"_s));
+    QCOMPARE(p.attribute(u"z"), std::optional<QString>(u"3"_s));
     // A `>` inside a quoted value does not end the tag.
     const Document quoted = Document::parse(u"<a title=\"a > b\">x</a>"_s);
     QCOMPARE(dump(quoted), u"a(\"x\")"_s);
@@ -152,6 +167,10 @@ void TestHtmlDom::implicitEnds_data()
                                   << u"table(tr(td(table(tr(td(\"a\")))) td(\"b\")))"_s;
     QTest::newRow("option") << u"<select><option>a<option>b</select>"_s << u"select(option(\"a\") option(\"b\"))"_s;
     QTest::newRow("end closes inner") << u"<div><b>a</div>b"_s << u"div(b(\"a\")) \"b\""_s;
+    QTest::newRow("sections") << u"<table><thead><tr><td>a<tbody><tr><td>b<tfoot><tr><td>c</table>"_s
+                              << u"table(thead(tr(td(\"a\"))) tbody(tr(td(\"b\"))) tfoot(tr(td(\"c\"))))"_s;
+    QTest::newRow("heading by heading") << u"<h1>a<h2>b</h2>"_s << u"h1(\"a\") h2(\"b\")"_s;
+    QTest::newRow("not a heading") << u"<h1>a<ht>b</ht>"_s << u"h1(\"a\" ht(\"b\"))"_s;
 }
 
 void TestHtmlDom::implicitEnds()
@@ -171,6 +190,8 @@ void TestHtmlDom::rawText()
     QCOMPARE(tree(u"a<script>b<p>c"_s), u"\"a\" script(\"b<p>c\")"_s);
     // Not ended by another raw element's end tag.
     QCOMPARE(tree(u"<script>a</style>b</script>c"_s), u"script(\"a</style>b\") \"c\""_s);
+    // A script's references stay as written.
+    QCOMPARE(tree(u"<script>a &amp; b</script>"_s), u"script(\"a &amp; b\")"_s);
     // A textarea's and the title's text: references decoded, no tags.
     QCOMPARE(tree(u"<textarea><b>a &amp; b</b></textarea>"_s), u"textarea(\"<b>a & b</b>\")"_s);
 }
@@ -202,6 +223,9 @@ void TestHtmlDom::broken_data()
     QTest::newRow("end with junk") << u"<p>a</p foo=bar>b"_s << u"p(\"a\") \"b\""_s;
     QTest::newRow("bogus") << u"a<!x>b"_s << u"\"ab\""_s;
     QTest::newRow("NUL") << u"a\u0000b"_s << u"\"a�b\""_s;
+    QTest::newRow("</ at the end") << u"a</"_s << u"\"a</\""_s;
+    QTest::newRow("bogus end") << u"a</ x>b"_s << u"\"ab\""_s;
+    QTest::newRow("processing instruction unclosed") << u"a<?x"_s << u"\"a\""_s;
 }
 
 void TestHtmlDom::broken()
@@ -227,6 +251,16 @@ void TestHtmlDom::deepNesting()
         break;
     }
     QVERIFY(depth <= 64);
+}
+
+void TestHtmlDom::depthLimit()
+{
+    // Elements up to the depth keep their tags; deeper ones lose them, their text staying — but
+    // a raw text element's text goes with it (a script's never becomes text).
+    QCOMPARE(dump(Document::parse(u"<b><i><u>x</u></i></b>"_s, 2)), u"b(i(\"x\"))"_s);
+    QCOMPARE(dump(Document::parse(u"<b><i>x</i></b>"_s, 2)), u"b(i(\"x\"))"_s);
+    QCOMPARE(dump(Document::parse(u"<b><i><script>alert(1)</script>y</i></b>"_s, 2)), u"b(i(\"y\"))"_s);
+    QCOMPARE(dump(Document::parse(u"<b><br><i><br></i></b>"_s, 2)), u"b(br() i())"_s);
 }
 
 void TestHtmlDom::linearTime()

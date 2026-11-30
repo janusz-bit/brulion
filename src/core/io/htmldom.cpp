@@ -208,7 +208,7 @@ public:
     TreeBuilder(QStringView html, int maxDepth) : m_html(html), m_maxDepth(std::max(1, maxDepth))
     {
         m_doc.m_nodes.push_back(Node{});
-        m_open.push_back({0, 0, QString()});
+        m_open.push_back({0, QString()});
     }
 
     Document run()
@@ -235,8 +235,7 @@ public:
 
 private:
     struct Open {
-        int node;      ///< -1: a start tag past the depth (no node of its own)
-        int container; ///< where what follows goes: its node, or its parent's container
+        int container; ///< where what follows goes: its node, or (past the depth) its parent's
         QString name;
     };
 
@@ -244,7 +243,7 @@ private:
 
     void push(int node, const QString &name)
     {
-        m_open.push_back({node, node >= 0 ? node : current(), name});
+        m_open.push_back({node >= 0 ? node : current(), name});
         ++m_openCount[name];
     }
     void popTo(std::size_t size)
@@ -314,8 +313,6 @@ private:
             return end < 0 ? n : end + 1;
         }
         if (c == u'/') {
-            if (lt + 2 < n && m_html[lt + 2] == u'>')
-                return lt + 3; // (`</>`: nothing)
             if (lt + 2 >= n || !isNameStart(m_html[lt + 2]))
                 return lt + 2 < n ? bogusEnd(lt) : -1;
             return endTag(lt);
@@ -352,19 +349,17 @@ private:
 
     /// Reads the attributes from `i` up to the tag's `>`; the index after it, -1 when the tag never
     /// ends (an unclosed quote or no `>`).
-    qsizetype attributes(qsizetype i, QList<Attribute> &out, bool &selfClosing)
+    qsizetype attributes(qsizetype i, QList<Attribute> &out)
     {
         const qsizetype n = m_html.size();
         while (true) {
-            while (i < n && (isSpace(m_html[i]) || m_html[i] == u'/')) {
-                selfClosing = m_html[i] == u'/';
+            // (A `/` before `>` makes no element self-closing in HTML: void elements are void.)
+            while (i < n && (isSpace(m_html[i]) || m_html[i] == u'/'))
                 ++i;
-            }
             if (i >= n)
                 return -1;
             if (m_html[i] == u'>')
                 return i + 1;
-            selfClosing = false;
             const qsizetype nameStart = i;
             while (i < n && !isSpace(m_html[i]) && m_html[i] != u'/' && m_html[i] != u'>' && m_html[i] != u'=')
                 ++i;
@@ -400,8 +395,7 @@ private:
         qsizetype i = lt + 1;
         Node element;
         element.name = tagName(i);
-        bool selfClosing = false;
-        const qsizetype after = attributes(i, element.attributes, selfClosing);
+        const qsizetype after = attributes(i, element.attributes);
         if (after < 0)
             return m_html.size(); // (the end inside a tag: the tag is no more, as in browsers)
         const QString name = element.name;
@@ -426,10 +420,13 @@ private:
                 end = k;
             }
             const qsizetype stop = end < 0 ? m_html.size() : end;
-            const int node = depth() < m_maxDepth ? add(std::move(element)) : -1;
-            push(node, name);
-            text(m_html.sliced(after, stop - after), escapable);
-            popTo(m_open.size() - 1);
+            // (Past the depth: no element, and its text is dropped with it — a script's never
+            // becomes text of the element around it.)
+            if (depth() < m_maxDepth) {
+                push(add(std::move(element)), name);
+                text(m_html.sliced(after, stop - after), escapable);
+                popTo(m_open.size() - 1);
+            }
             if (end < 0)
                 return m_html.size();
             const qsizetype close = findChar(u'>', end);
