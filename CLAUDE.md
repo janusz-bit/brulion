@@ -69,10 +69,12 @@ builds) run on the x86_64 laptop via `flock <lock> laptop-run …` or in GitHub 
 * C++20, Qt types (`QString`, `QList`, `QHash`, `QDate`…), `namespace brulion` (sub-namespaces
   allowed). `#pragma once`. `QT_NO_KEYWORDS` is set: use `Q_SIGNALS`, `Q_SLOTS`, `Q_EMIT`.
   `QT_NO_CAST_FROM_ASCII`: use `QStringLiteral`/`u"..."_s`/`QLatin1String`.
-* `src/core` is GUI-free (QtCore + QtNetwork; `src/core/io` may use QtGui for
-  `QTextDocument`, and the model runner over llama.cpp — `brulion_ai_llama`, a library outside
-  `brulion_core`, only in builds with `BRULION_LOCAL_AI` — for `QImage`). No platform `#ifdef`s in
-  core — platform code lives in `src/platform`.
+* `src/core` is GUI-free (QtCore + QtNetwork; QtGui only in `brulion_core_io_paper` — io's paper
+  documents: PDF, printing, DOCX, through `QTextDocument` and `QPdfWriter`; `brulion_core_io`
+  itself links QtCore and QtNetwork, its configure checks it — and in the model runner over
+  llama.cpp — `brulion_ai_llama`, a library outside `brulion_core`, only in builds with
+  `BRULION_LOCAL_AI` — for `QImage`). No platform `#ifdef`s in core — platform code lives in
+  `src/platform`.
 * One directory per core module (`src/core/<module>/`) with its own `CMakeLists.txt` calling
   `brulion_add_core_module(<module> SOURCES … DEPS <modules it uses> [QT Network|Gui])` →
   static library `brulion_core_<module>`; picked up automatically. Include headers relative to
