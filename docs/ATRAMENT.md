@@ -3827,6 +3827,39 @@ memory < 60 MB, a first browser visit < 6 MB):
   the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
   views and extensions (their last QML views, which keep M5 waiting as they kept M4).
 
+### M5, step 2: the editor's model without Qt Quick (design, lead, 2026-11-30)
+
+M5's browser step 2 (the core and Atrament's PageView in wasm, no Qt Quick) waits on the editor's
+model: `brulion_editor` links `Qt6::Quick` publicly and holds the model (BlockListModel,
+PageController, the rows and the selection) beside the QQuickItems and the QML-facing models, so
+PageView — `brulion_editor_atrament`, over the model — pulls Qt Quick in. Surveyed 2026-11-30:
+of the editor's 45 headers, these include nothing of Qt Quick or QML: blocklistmodel, blockmove,
+blockrender_p, blocktext, dayclock, editorhost, inputrules, lazyhtmlmimedata, markdownstyles,
+notefind, pagecontroller, pagerows, picturesize, queryhost, richtext_p, rowheighttree,
+scrollanchor, spellcheck, spellmarks, streamfind, streamselection, suggestionmodel, taskhelpers,
+vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: the precedent).
+
+* **The split**: `brulion_editor_model` (QtCore, QtGui — QtGui until M5's first cut takes
+  QTextDocument and QImage out of it) gets those files; `brulion_editor` (the items, the QML
+  bridges: renderedtextitem, pageitem, journaldayitem, hostedrow, blockviews, editorinput, the
+  result models) links it. The model library does not link Qt Quick or QML, so a QQuick or QQml
+  include in it fails to compile — the line kept by the build, not by review.
+* **The files on the line**, each split before it moves: `pagecontroller_properties.cpp` and
+  `blockrowdata.cpp` read QML's arrays (`QJSValue`) — that conversion goes to the bridge
+  (`QVariantList` in the model's API); `queryresultmodel` and `viewresultmodel` are
+  `QQmlParserStatus`es — their `componentComplete` becomes a plain `start()` the QML calls, the
+  QML-facing shell staying in `brulion_editor`. `markdownhighlighter`, `vimsession`,
+  `vimsourcebuffer`, `sourcetextsync` and `sourceinputrules` serve the QML editor's TextEdit and
+  stay with it (PageView has its own source editing).
+* **PageView**: `brulion_editor_atrament` links `brulion_editor_model` and Atrament's ui only;
+  what of it hosts Qt Quick children (the hosted rows) moves to a small `…_qt` part that the Qt
+  host's builds add, so the browser's and the own platforms' builds link no Qt Quick.
+* **The check**: `tst_editor_model` (a few of the model's existing tests built against
+  `brulion_editor_model` alone) and the web probe (`scripts/web-core-probe.sh`) linking PageView.
+* **Order and owner**: the lead, after the window of 2026-11-30 13:20, in three commits — the
+  library with the files that move as they are, the four on the line split, PageView's link —
+  each with the whole editor's tests; the web stream builds step 2 on it.
+
 ### M4: the desktop's appearance on Linux
 
 `freedesktop/appearance.h` reads how the user set the desktop to look and move from
