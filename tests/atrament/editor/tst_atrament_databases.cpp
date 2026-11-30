@@ -1365,6 +1365,7 @@ void TestAtramentDatabases::newRowAdded()
     const at::AccessibilityNode *field = h.node(at::Role::TextInput, u"Title of the new page");
     QVERIFY2(field, qPrintable(h.tree()));
     QVERIFY(field->states.focused);
+    QCOMPARE(str(field->description), u"Title of the new page"_s); // (its placeholder)
     QCOMPARE(h.controller.selectionCount(), 0);
     h.type(u"Garaż");
     h.keys(u"enter");
@@ -1424,6 +1425,24 @@ void TestAtramentDatabases::newRowDropped()
     h.tw.settle();
     QVERIFY2(h.host.file(u"Strych.md"_s).contains(u"projekt"_s), qPrintable(h.host.file(u"Strych.md"_s)));
     QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    // Left for a cell: made too, the cell's cursor taken.
+    h.waitRefreshed([&h] { return h.rowOf(u"Strych"_s) >= 0; });
+    QVERIFY(h.waitDrawn());
+    h.tw.simulateClick(h.node(at::Role::Button, u"New page")->bounds.center());
+    h.tw.settle();
+    h.type(u"Spiżarnia");
+    h.click(0, Koszt);
+    QVERIFY2(h.host.file(u"Spiżarnia.md"_s).contains(u"projekt"_s), qPrintable(h.host.file(u"Spiżarnia.md"_s)));
+    QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    // A grouped table's "+": no group's value given (the header's row, not a group's).
+    Harness grouped(u"```query\ntype:pages tag:projekt view:table group:etap\ncolumns:title,etap\n```\n"_s);
+    QVERIFY(grouped.waitDrawn());
+    grouped.tw.simulateClick(grouped.node(at::Role::Button, u"New page")->bounds.center());
+    grouped.tw.settle();
+    grouped.type(u"Taras");
+    grouped.keys(u"enter");
+    QVERIFY2(grouped.host.file(u"Taras.md"_s).contains(u"projekt"_s) && !grouped.host.file(u"Taras.md"_s).contains(u"etap"_s),
+             qPrintable(grouped.host.file(u"Taras.md"_s)));
     // A board: no "+" in its header; its columns have their own, the column's value given.
     Harness board(Board);
     QVERIFY(board.waitCards());

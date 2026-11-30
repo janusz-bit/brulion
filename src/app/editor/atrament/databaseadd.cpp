@@ -54,7 +54,7 @@ void PageView::startViewAdding(int row, int group, int day, at::Context<PageView
 // could not be made is told as an edit's error.
 void PageView::finishViewAdding(bool commit, at::Context<PageView> &cx)
 {
-    if (!m_viewAdding.uid || !m_viewAddInput)
+    if (!m_viewAdding.uid) // (its field made by startViewAdding)
         return;
     const ViewAdding adding = m_viewAdding;
     m_viewAdding = {};
