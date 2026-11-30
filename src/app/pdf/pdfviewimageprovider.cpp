@@ -134,6 +134,28 @@ bool PdfViewImageProvider::pixels(const Request &request, const QSize &requested
     return qint64(result.width()) * result.height() <= platform::MaxPdfClipPixels;
 }
 
+QImage PdfViewImageProvider::renderPicture(const Request &request, QSize full, QRect clip, const std::atomic_bool &cancelled)
+{
+    QImage image;
+    bool failed = false;
+    if (!cancelled.load()) {
+        // (A protected PDF the viewer opened: with its password, kept in memory only.)
+        PdfReaderPool &pool = PdfReaderPool::instance();
+        PdfReaderPool::Lease lease = pool.acquire(request.file, request.version, nullptr, pool.password(request.file));
+        if (lease && request.page <= lease->pageCount() && !cancelled.load()) {
+            image = lease->render(request.page, full, clip);
+            failed = image.isNull();
+        } else if (!cancelled.load()) {
+            failed = true;
+        }
+    }
+    if (failed) {
+        PdfReaderPool::instance().reportFailure(request.file, request.version, request.page);
+        image = failedPicture();
+    }
+    return image;
+}
+
 QQuickImageResponse *PdfViewImageProvider::requestImageResponse(const QString &id, const QSize &requestedSize)
 {
     auto *response = new Response;
@@ -149,24 +171,7 @@ QQuickImageResponse *PdfViewImageProvider::requestImageResponse(const QString &i
     // (Alive until it has finished: Qt deletes a response only after finished(), cancelled or not.)
     PdfRenderPool::start(
             [request, full, clip, cancelled, response] {
-                QImage image;
-                bool failed = false;
-                if (!cancelled->load()) {
-                    // (A protected PDF the viewer opened: with its password, kept in memory only.)
-                    PdfReaderPool &pool = PdfReaderPool::instance();
-                    PdfReaderPool::Lease lease =
-                            pool.acquire(request.file, request.version, nullptr, pool.password(request.file));
-                    if (lease && request.page <= lease->pageCount() && !cancelled->load()) {
-                        image = lease->render(request.page, full, clip);
-                        failed = image.isNull();
-                    } else if (!cancelled->load()) {
-                        failed = true;
-                    }
-                }
-                if (failed) {
-                    PdfReaderPool::instance().reportFailure(request.file, request.version, request.page);
-                    image = failedPicture();
-                }
+                const QImage image = renderPicture(request, full, clip, *cancelled);
                 // finished() must come also for a cancelled response (Qt waits for it).
                 QMetaObject::invokeMethod(
                         response, [response, image] { response->deliver(image); }, Qt::QueuedConnection);

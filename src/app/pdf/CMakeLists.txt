@@ -12,6 +12,7 @@ qt_add_library(brulion_pdfview STATIC
     pdflayout.h pdflayout.cpp
     pdfviewmodel.h pdfviewmodel.cpp
     pdfviewimageprovider.h pdfviewimageprovider.cpp
+    pdfpagepictures.h pdfpagepictures.cpp
     pdftextlayer.h pdftextlayer.cpp
 )
 target_include_directories(brulion_pdfview PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

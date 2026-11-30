@@ -11,6 +11,7 @@
 // image provider's ids (pure).
 #include "pdfviewmodel.h"
 
+#include "pdfpagepictures.h"
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
 #include "pdfviewimageprovider.h"
@@ -32,6 +33,7 @@
 #include <vector>
 
 using namespace Qt::StringLiterals;
+using brulion::pdfview::PdfPagePictures;
 using brulion::pdfview::PdfReaderPool;
 using brulion::pdfview::PdfViewImageProvider;
 using brulion::pdfview::PdfViewModel;
@@ -839,6 +841,68 @@ private Q_SLOTS:
         }
         QCOMPARE(pool.idleCount(), 1);
         pool.closeIdle();
+    }
+
+    void pagePictures()
+    {
+        // The pictures for the pages drawn by Atrament (pdfpagepictures.h): a page's by the model's
+        // URL at twice its logical size (the screen's ratio), drawn on the pool's threads, white
+        // paper with the lecture's text; the same again asked for nothing; another size keeps the
+        // last picture until it is drawn; keep() drops the others.
+        auto model = opened(fixture(u"wyklad.pdf"_s));
+        QTRY_COMPARE(model->status(), Status::Ready);
+        PdfPagePictures pictures;
+        QSignalSpy changed(&pictures, &PdfPagePictures::changed);
+        const QUrl url = model->pageUrl(1);
+        const QSizeF logical = model->pageRect(1).size();
+        const QSize pixels = (logical * 2).toSize();
+        QVERIFY(pictures.picture(u"1/base"_s, url, pixels).isNull());
+        QCOMPARE(pictures.pending(), 1);
+        QTRY_VERIFY(!pictures.picture(u"1/base"_s, url, pixels).isNull());
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(pictures.current(u"1/base"_s, url, pixels));
+        const QImage page = pictures.picture(u"1/base"_s, url, pixels);
+        QCOMPARE(page.size(), pixels);
+        QCOMPARE(page.pixelColor(2, 2), QColor(Qt::white));
+        QCOMPARE(pictures.pending(), 0);
+        // Smaller: the last picture meanwhile, then the new one.
+        const QSize half = logical.toSize();
+        QCOMPARE(pictures.picture(u"1/base"_s, url, half).size(), pixels);
+        QVERIFY(!pictures.current(u"1/base"_s, url, half));
+        // (Its height from the width's ratio, rounded: PdfViewImageProvider::pixels.)
+        QTRY_COMPARE(pictures.picture(u"1/base"_s, url, half).width(), half.width());
+        QVERIFY(std::abs(pictures.picture(u"1/base"_s, url, half).height() - half.height()) <= 1);
+        // A second page, then only it kept.
+        QVERIFY(pictures.picture(u"2/base"_s, model->pageUrl(2), half).isNull());
+        QCOMPARE(pictures.count(), 2);
+        pictures.keep({u"2/base"_s});
+        QCOMPARE(pictures.count(), 1);
+        QVERIFY(!pictures.current(u"1/base"_s, url, half));
+        // Not the provider's URL, a request it would not draw: nothing asked.
+        QVERIFY(pictures.picture(u"x"_s, QUrl(u"file:///a.pdf"_s), half).isNull());
+        QVERIFY(pictures.picture(u"y"_s, QUrl(u"image://pdfview/a.pdf?page=1&v=1&w=10&h=10"_s), half).isNull());
+        QCOMPARE(pictures.pending(), 1); // (page 2's)
+    }
+
+    void pagePicturesGoneWhileDrawing()
+    {
+        // A picture still being drawn when its owner goes: nothing delivered to it (no crash).
+        auto model = opened(fixture(u"wyklad.pdf"_s));
+        QTRY_COMPARE(model->status(), Status::Ready);
+        {
+            PdfPagePictures pictures;
+            pictures.picture(u"1/base"_s, model->pageUrl(1), model->pageRect(1).size().toSize());
+        }
+        QThreadPool *pool = brulion::pdfview::PdfRenderPool::pool();
+        QVERIFY(!pool || pool->waitForDone(20000));
+        QCoreApplication::processEvents();
+    }
+
+    void pagePictureIds()
+    {
+        QCOMPARE(PdfPagePictures::idOf(QUrl(u"image://pdfview/%2Fn%2Fa.pdf?page=2&v=1&w=10&h=20"_s)),
+                 u"%2Fn%2Fa.pdf?page=2&v=1&w=10&h=20"_s);
+        QCOMPARE(PdfPagePictures::idOf(QUrl(u"image://drawing/x"_s)), QString());
     }
 
     void providerIds_data()

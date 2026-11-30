@@ -15,10 +15,13 @@
 // (PdfReaderPool::reportFailure → the page's "cannot be shown").
 #pragma once
 
+#include <QImage>
 #include <QQuickAsyncImageProvider>
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
+
+#include <atomic>
 
 namespace brulion::pdfview {
 
@@ -39,6 +42,9 @@ public:
     /// The pixel sizes for `request` and Qt's `requestedSize`: the page drawn at `full`, its part
     /// `clip` (empty: all). False when nothing may be drawn.
     static bool pixels(const Request &request, const QSize &requestedSize, QSize *full, QRect *clip);
+    /// The picture `pixels` gave for `request` (on one of PdfRenderPool's threads): a null image
+    /// once `cancelled`, the light grey one (its failure reported) for a page that cannot be drawn.
+    static QImage renderPicture(const Request &request, QSize full, QRect clip, const std::atomic_bool &cancelled);
 };
 
 } // namespace brulion::pdfview
