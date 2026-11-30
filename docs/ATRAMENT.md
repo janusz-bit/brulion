@@ -2934,6 +2934,89 @@ the theme's tokens and nothing visual is written into a view as a number:
       held under the pointer, run out once it left). Against BToast in the gallery's "feedback"
       section: the same pills, the same places. **Not yet**: the enter and leave animations
       (opacity, scale: Atrament's own animations come with M4's core).
+    * **Slice 4, the command palette (design, 2026-11-30; the extensions' stream, the lead's
+      review)**: BPalette's content — the search row, the results, the empty state, the keys'
+      hints — as `views/atrament/palette.h` (`PaletteView`, the kind `"palette"` over BPalette's
+      `PaletteFilter`), hosted by `qml/components/BPaletteAtrament.qml` in BPalette's
+      `contentItem` where Atrament's views are on (`usesAtrament`: `--atrament-views` until the field
+      has `InputHandler::Purpose::Search`, then `viewsAtrament` — the lead's condition: without it
+      a phone's keyboard composes words and the rows wait for each to be committed; the suite's
+      QML tests keep QML through `BRULION_TEST_QML_VIEWS`). One view for both of its users: Ctrl K's
+      BCommandPalette (CommandModel's commands) and Ctrl O's BQuickSwitcher (the pages, "Create
+      page …", "Search the notes for …", ">" asking for the commands).
+      * **What stays QML**: the popup itself — `T.Popup` in the overlay, modal, its scrim
+        (`scrimModal` floating, `scrim` full screen), its place (the upper third, 640 wide at most;
+        the whole window when compact), its enter and exit transitions, open and close, Escape and
+        a press outside closing it (`closePolicy`) —, the focus (the popup gives it to the view
+        when it opens: `onOpened`), the filter (`PaletteFilter`: fuzzy, diacritics folded, the
+        subtitle at half weight, `maxResults`, the extras after the matches) and the callers'
+        meaning of a row (BCommandPalette's command id, BQuickSwitcher's page, create, search and
+        the ">" prefix — their `rowActivated` unchanged).
+      * **What Atrament draws**, from the filter's rows in the look (`rows`, `count`) and the query
+        it is told: the search row (the search icon; when compact a back button, "Close"), the
+        field — an Atrament `TextInput`, its placeholder BPalette's `placeholderText` —, a hairline,
+        the results as a measured list (a row: its icon or emoji, its title with the matched
+        characters marked — the filter gives their ranges, `matches`, besides today's
+        `titleMarkup` —, its subtitle after the title when floating and under it when compact, its
+        shortcut as key caps from `keycaps.h`; the current row raised), the empty state (the
+        search icon, `emptyTitle`, `emptyDescription`) and, not on touch screens, the hints (↑ ↓
+        navigate, Enter open, Esc close) on the panel's surface under a hairline.
+      * **Keys and the pointer** (BPalette's, in the view): ↑ / ↓ wrapping, Page Up / Page Down by
+        the rows that fit, Ctrl+N / Ctrl+J and Ctrl+P / Ctrl+K as ↓ and ↑, Enter the current row;
+        Escape is the popup's (the view leaves it). The pointer over a row makes it current, a
+        click activates it; the list scrolls with the wheel and a finger and shows its scroll bar
+        from the start when it scrolls.
+      * **What it asks** (`viewAction`): `query {text}` (BPalette's `query`, the filter's), `current
+        {row}` (BPalette's `currentIndex`, which the callers read), `activate {row}` (BPalette's
+        `activate()`: it closes the popup and emits `rowActivated` / `itemActivated` as today),
+        `close` (the back button).
+      * **Its height**: as tall as its content, told through `onContentHeight` — the search row,
+        the list's whole rows up to the room the look gives (`listRoom`: 420 and the popup's own
+        limits, computed by the host as today's `_listRoom`), the empty state, the hints; the host
+        sizes the popup by it (its `implicitHeight`), full screen it fills the window.
+      * **For screen readers**: the field a text input named by the placeholder; the results a list
+        named "Results", each row a list item named by its title and subtitle, its shortcut as its
+        description, the current one selected (followed as the keys move it); the empty state a
+        status line; the hints left out (they repeat the keys).
+      * **The look**: `viewLook` from Theme's tokens (`ThemeTokens` and the colour roles by name,
+        as ShellStatusBarAtrament's). "Nowy wygląd" off: today's palette one for one (BListItem's
+        rows, Theme.bgElevated's panel, BKbd's caps). On: the look's flag `newLook` draws
+        docs/REDESIGN.md "Search and the palette" and the mockup
+        `design/remake/detail/desktop-notes/palette-dark.png` — the field with its scope and key cap
+        at its end (BPalette's `scope` and `scopeKeys`: "Polecenia" and Ctrl K, "Strony" and
+        Ctrl O, the keys from ShortcutMap), the results grouped under heads with their counts
+        (an item's own `group`, else BPalette's `itemGroup`: the command palette's "Polecenia",
+        the switcher's pages "Strony" and its extra rows "Polecenia"), two-line rows with the meta
+        line, the key cap of the current row ("Enter") and of each command, the footer's "> tylko
+        polecenia" (BPalette's `commandsHint`: the switcher's, where ">" turns to the commands) on
+        the sunken layer (Layer 2, no hairline over it, inside the panel's frame and corners:
+        `panelRadius`); the matched characters bold in ink (blue is the links' only), the current
+        row Layer 4 at night (`bgElevated2`; `bgSelected` on paper) with its icon in the accent; on
+        a phone full screen with the field at the bottom above the keyboard (`fieldAtBottom`). One
+        view, the flag in the look (Theme.newLook through `viewLook`; the view never reads the
+        settings), no second view. **Not in this slice**: the blocks' group (Bloki: hits from the
+        search index, a model the shell does not have yet — the lead's decision, a step of its own
+        with its own design), the rows' rich titles (chips and tags drawn as in the note).
+      * **The keyboard and the input method**: Atrament's `TextInput` holds the window's focus while
+        the palette is open (BPalette gives it back when a view finishing its making under the
+        popup takes it); BPalette's QML field, kept as the query's store, is disabled where Atrament
+        draws, so neither keys nor an input method reach it. A word being composed stays the
+        field's until it is committed, then the query is told (the self-test composes one).
+      * **Not yet** (requests to the lead, the core's): colour emoji — Atrament draws glyphs from
+        the coverage atlas only (D7: COLRv1 later), so a row's emoji and an emoji in a subtitle
+        are drawn in the text's colour through Brulion Emoji, as everywhere in Atrament, where
+        QML's text shows the system's colour font; the subtitle's elide in the middle (a long
+        folder path keeps its start and its end in QML) — Atrament elides at the end only; no
+        predictive text in the field — `InputHandler::Purpose` has no search purpose
+        (`Qt::ImhNoPredictiveText`, BPalette's QML field's hint), so a phone's keyboard composes
+        a word and the rows follow when it is committed. The view works round none of them.
+      * **Tests**: `tst_atrament_palette` (rows and their marks, the caps, the keys — wrap, pages,
+        Ctrl+N/P —, hover and click, the empty state, the hints and their absence on touch, the
+        height told for few and many rows, the accessibility tree, both looks: the grouped heads
+        and counts with `newLook`) and the self-test `PaletteAtramentSelfTest.qml` at 1280 × 800
+        and on a phone (Ctrl K, a command typed, ↓ and Enter running it; Ctrl O, a page typed and
+        opened; "Create page …"; ">" turning to the commands; Escape closing), the quality gates
+        (CRAP under 10, dry, mutants with the equivalent ones named), the words in en / pl / de.
     * **Slice 5, the sidebar's tree (design, 2026-11-30)**: ShellSidebar's tree, its ListView
       `sidebarTree` over FolderTreeModel's flat rows (a folder's children follow it, `depth`), drawn
       as `views/atrament/pagetree.h` (`PageTreeView`, the kind `"pagetree"` over the model; it
