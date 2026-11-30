@@ -1,0 +1,311 @@
+# Redesign "Nocny 2": the UX specification and the rollout
+
+The remake of Brulion's look and UX chosen on 2026-11-30. `DESIGN.md` (repo root) holds the
+visual system — tokens, type, layout, components and their states — and is normative for every
+value; `PRODUCT.md` holds who uses Brulion and why. This file says what each screen and each flow
+does in the new design, and how the work reaches the app through the Atrament streams.
+
+The evidence behind it stays on the branch `t3/design-remake` under `design/remake/`: the audit
+(84 screenshots of the old UI, the critique scoring 26/40, the neighbours' conventions), the three
+directions offered (A Nocny 2 — chosen; B Linie — its tram lines kept as an option; C Kartka) and
+the detailed mockups of the key screens (`design/remake/detail/`).
+
+## The setting and the order of work
+
+* **"Nowy wygląd" / "New look" / "Neues Aussehen"** (Settings → Appearance, the first row;
+  `AppSettings.newLook`, key `ui/newLook`, this device's, off by default; `--new-look` for one run,
+  as `--atrament-views`): on, `ThemePalette` gives the looks `nocny2` (dark) and `papier2` (light)
+  and the backgrounds' rows hide, `Theme` the new roles, the editor's default font is serif, the
+  shell and the views their new layout as each lands. Off, everything stays as it is. It becomes the default — and the old looks go — once every view in the
+  default journey follows it on the desktop and the phone (the same rule as Atrament's
+  `viewsAtrament`).
+* **No second QML layer.** A view already drawn by Atrament gets the new look through its
+  `viewLook` (the tokens) and its stream's changes; a view still in QML changes in place, behind
+  the setting, with the smallest edit; a structural change to a view that an Atrament stream is
+  about to move is made by that stream, in Atrament, not first in QML.
+* **Order:** the foundation (tokens, the setting, the margin in the editor, "Linie", golden
+  screenshots — "Stage 5" below) first; then each stream moves its views straight to the new
+  design ("The streams" below).
+
+## The shell
+
+### Desktop (≥ 900 px, pointer)
+
+* **Rail** (56 px, Layer 0): the notebook's mark (the notebook switcher) · Dziennik, Kalendarz,
+  Zadania | Nawyki, Fiszki (the review count as a crimson badge) | Wszystkie strony, Tagi, Graf |
+  Szukaj | **Agenci** (one destination for the AI chat and Code mode; a violet dot while an agent
+  works, a violet count while one waits for you) · at the foot the sync state and Ustawienia. Names
+  beside the icons on hover and on keyboard focus, as today's expanding rail.
+* **Page tree** (248 px, Layer 1): the notebook's name and switcher, the page search field
+  (Ctrl O), Favorites / Recent / Pages as today, **counters** beside folders (pages) and pages (open
+  tasks, crimson when one is overdue), and at its foot **Agenci**: the running and waiting agent
+  threads (spinner or state, title, project · state · files changed), a click opens the thread.
+  In the Agenci destination the tree's place lists the conversations and projects instead.
+* **Tabs** (36 px, Layer 1) over the **sheet**: the work area is a rounded sheet on Ground inset
+  6 px from the panes (`radiusLg`); the active tab joins it. The top bar of today goes: back /
+  forward sit at the tab strip's start, the sidebar and inspector toggles and More (⋯) at its end,
+  search is the palette (Ctrl K) and the page switcher (Ctrl O) — one search entry, not two
+  fields. One page menu (⋯ in the tab strip), not two.
+* **Inspector** (300 px, Layer 2; `Ctrl+\` as today's side panel): a segmented control
+  **Konspekt · Linki · Dzień · Graf** replacing the side panel's stacked sections; the choice is
+  kept per view kind (the journal opens on Dzień, a page on Konspekt). Dzień: the week strip, Zaległe, Dziś, Jutro and later days,
+  the next alarm, the actions "Przypomnienie" and "Zadanie".
+* **Status bar** (26 px, Layer 0, meta type): the sync dot and words · the next alarm and its
+  countdown (amber) · the running agent (violet) — each a button to its place — · right: the view's
+  position and counts, the palette's key caps.
+* **Focus mode** (F8): only the sheet and the margin's ticks.
+
+### Tablet (600–900 px, touch)
+
+The rail with names (76 px), the sheet, no status bar; the inspector a sheet from the right edge;
+below 720 px wide the phone's pill replaces the rail.
+
+### Phone (< 600 px, touch)
+
+* **App bar** (56 px, Layer 1): the view's title (the journal: the day, a tap opens the day picker),
+  one or two actions, ⋮. No search field: search is a destination.
+* **Pill** (floating, 12 px above the gesture inset): four destinations with icons **and** names —
+  Dziennik, Zadania, Szukaj, Agenci by default (each slot chosen in Settings → Appearance → Layout
+  from Dziennik, Kalendarz, Zadania, Szukaj, Agenci, Nawyki, Strony, Tagi, Graf) — and the coral
+  **capture button** attached at its end. The current destination a Layer 4 capsule. An agent
+  waiting puts a violet dot on Agenci.
+* **One bar at the bottom:** the pill, or — with the keyboard up — the editing toolbar docked on the
+  keyboard, or a sheet's own row of actions; never two of them, never under the gesture bar. A
+  view's composer (chat, Code mode) takes the pill's place while its thread is open.
+* **Drawers:** from the left the views and the page tree (the menu-sheet style: plain rows with a
+  line icon, counters, the sync state and Ustawienia at the foot); from the right edge the
+  inspector, with its visible handle.
+
+## Screens
+
+Each: what it is for, what it shows, what changed against the critique (`design/remake/audit/
+critique.md`, its P-tags).
+
+### Journal (home)
+
+* The stream of days on Ground, today first. **Today's head** is a working surface, not only a
+  date: the day heading (Literata), "Dziś", and under it one line of today's state — the next alarm
+  (amber), how many are overdue (crimson), an agent waiting (violet) — each a link to its place; on
+  the phone a tap on the line opens the Dzień drawer (P2 "Dziś" scattered).
+* Older days quieter: their headings in ink muted, their bodies unchanged.
+* **The margin** beside every day: its ticks for that day's blocks (DESIGN.md "The margin").
+* Bottom of the stream: "Przejdź do dnia…" and the count of days with notes (as today).
+* Phone: the pill's capture button writes into today; today's head line as above.
+
+### Page
+
+* Title (Literata 30), the properties as one row of chips under it (folded to "+3" beyond a line),
+  the icon and cover as today, the outline or the document, the margin. The inspector opens on
+  Konspekt; Linki shows linked references with their quoted blocks and unlinked mentions.
+* The page menu once, in the tab strip's ⋯ (P1 two menus); the mode toggle (outline / document) in
+  it and as its key.
+* **Linie** (option): DESIGN.md "Outline style".
+
+### Tasks
+
+* The quick-add field; the filters as **one row** of chips scrolling sideways with a fading edge,
+  or folded into "Filtry (2)" on the phone (P2 wrapping); sections **Zaległe** (crimson, first),
+  Dziś, Jutro, W tym tygodniu, Później, each with its count and fold.
+* A row: the box (17 px drawn, 44 px target), the text in the UI font with links and tags, the
+  chips (due, priority — **not red**: priority is an arrow icon in ink, "Wysoki" in amber text —,
+  reminder, recurrence), where it is written in meta. The chips never cut a word: the text wraps,
+  the chips move to the next line as a whole.
+* Phone: a swipe left reveals "Jutro" and "Usuń" (crimson only for Usuń); a long press the status
+  menu. Desktop: the selected task's details in the inspector (its page's block, the dates, the
+  history), so the list keeps its width.
+
+### Calendar
+
+* Month, week, agenda, day as today. The month grid shows dots and counts in a cell, never
+  truncated titles ("Wybrać k…", P2); titles live in the day's panel (the inspector's place on the
+  desktop, a sheet on the phone). Today coral, the selected day Layer 4, week numbers in meta.
+* The week grid places events at their true length; reminders amber, alarms with the bell.
+
+### Search and the palette
+
+* **Search** (a destination): one field, the results as rows rendered like the note (`BRichText`:
+  chips and tags drawn, not raw `📅 2026-10-16`, P3), the kind's icon, the matched words
+  highlighted, the folder in meta; "Szukaj w znaczeniu" as a toggle in the field; replace in the
+  ⋯ with its name (P2 unnamed icons).
+* **Palette** (Ctrl K) and **switcher** (Ctrl O): floating over a deeper scrim (the page
+  falls below 1.5:1), results grouped Strony · Bloki · Polecenia with key caps, the footer with
+  the keys. Phone: full-screen, the field at the bottom above the keyboard.
+
+### All pages, Tags, Graph
+
+* All pages: the tree's folders and pages as rows with counts and the last change in meta, the
+  system folders named in the UI's language ("Dziennik", "Szablony", not "journals", P3); filters
+  in one row.
+* Tags: tag rows with counts and their sub-tags; a tag's page as today.
+* Graph: the nodes as Ground dots, links as lines in ink faint, today coral, the selected node
+  and its neighbours lit; labels never cut at the edge (P2): they move inside the view. With Linie on,
+  the local graph in the inspector draws pages as stations.
+
+### Agents (the AI chat and Code mode, one place)
+
+* **One destination, one thread layout** (P1 "AI has no place"): the list (the tree's place on the
+  desktop, the Agenci screen on the phone) — "Czeka na Ciebie" first (approvals, questions), then
+  "Pracują" (running, on this device or steered on another), then the conversations and the
+  projects' threads by day; one primary "Nowa rozmowa" with the partner as a chip.
+* **The thread:** the transcript at the reading measure on Ground; the user's turns in Layer 3
+  bubbles, the partner's as reading text with a small header (partner, model, time); tool use as one
+  collapsed **work-log line** ("Przeczytano 2 strony · zmieniono 1", expandable to the steps); the
+  plan as steps with their states; **approval cards** (what, why, "Zezwól raz" primary, "Zawsze",
+  "Odrzuć"); **change cards** ("Zmieniono: …", the old line struck, the new one, "Pokaż zmiany",
+  "Cofnij"). Every message is selectable (touch: handles and the copy bar; the author's bug).
+* **The composer:** a Layer 2 field above the gesture inset (`GestureInsets`, the author's bug),
+  attach and voice, the coral send; **one row of chips** above it scrolling sideways — partner,
+  model (its full name, a chevron; the author's bug), mode (Plan / Buduj for code agents), the page
+  or the branch — never wrapping (the author's bug).
+* **The model chooser:** a sheet (phone) or a menu as wide as its longest name (desktop): models by
+  provider, full names, one line of what each is for, the current checked, a search field.
+* **Code mode** is a project's threads inside Agenci: the rail and the notes stay (P1 Code mode
+  swapping the rail). A Code thread adds the branch / worktree chip, the **Changes** panel in the
+  inspector's place (files with +/−, the diff, "Zatwierdź" the one primary button — coral, never
+  red, never cut), the terminal docked under the thread. Phone: changes behind a "2 pliki" button in
+  the header, opening a full screen with the actions at its foot.
+
+### Settings
+
+* Two columns on the desktop (the sections | the section), one on the phone (sections as rows →
+  the section). No third column (P1 chrome).
+* The flat menu-sheet style: plain rows (a muted line icon, the title, its description in ink
+  muted, the control or a chevron), thin lines between groups, no cards, no coloured tiles.
+* Wygląd starts with "Nowy wygląd", then Motyw, Kolor akcentu, Styl konspektu (Kropki | Linie, with
+  a preview), Czcionka notatek, Rozmiar tekstu, Gęstość, Ogranicz ruch.
+
+### Start and first run
+
+* One screen: the notebook mark, "Utwórz nowy brulion" (primary), "Otwórz folder…",
+  "Przykładowy brulion", the recent notebooks as rows (name, path in meta, sync state). Two
+  sentences at most (P2 walls of text). The intro's pages keep their content in the new type.
+
+### Sync
+
+* The sync center as today's content in the new layout: the state at the top (dot, words, the last
+  run), the conflicts as rows with "Scal" / "Zachowaj moje", the history; the tabs scroll sideways
+  with a fading edge instead of cutting "Kalenda" (P2). The margin's blue tick marks a block with a
+  conflict.
+
+### Quick capture (phone)
+
+* The capture button opens a **bottom sheet** with the keyboard: the field (multi-line), and on
+  the keyboard's edge **one row**: "Kiedy?" (Dziś, Jutro, Wybierz…), "Przypomnij", "#", the target
+  page as a chip, and "Zapisz" (coral) at its right in thumb reach (P1). Natural dates still work in
+  the text; the chips write the syntax so nobody has to learn it.
+
+### Reminder sheet
+
+* Quick choices (Za godzinę, Dziś 18:00, Jutro 9:00, W sobotę), the time, the Alarm switch (rings in
+  silent mode), Powtarzaj, the preview sentence ("Przypomnę jutro, czw 15 paź, o 9:00"), "Ustaw" —
+  in amber's world: its icon and preview amber, the primary button coral. 44-px targets for every
+  chip (the audit found 28–32 px).
+
+## Flows
+
+Each flow names its taps; the target is fewer than today, with no dead end.
+
+1. **Quick note from the phone** (today 4–5 taps with the "+" at the top right): the pill's capture
+   → type → "Zapisz" (2 taps). With a time: capture → type → "Jutro" chip → "Zapisz" (3). The note
+   lands in today's journal; a toast offers "Otwórz" and "Cofnij".
+2. **Writing the journal:** the journal opens on today with the caret ready on the desktop (Enter
+   on the last block), the margin's coral dot follows the edited block; on the phone a tap on the
+   page's empty end starts a new block; the keyboard's toolbar is the only bar.
+3. **A task with a reminder:** in a block, "/" → "Zadanie" or the toolbar's box; the toolbar's alarm
+   icon (first, never scrolled away) → the reminder sheet → a quick choice → "Ustaw". The amber tick
+   lands in the margin, the status bar shows the next alarm. Desktop: the same sheet as a dialog,
+   from the block's menu or the palette's "Przypomnienie…".
+4. **Searching:** desktop Ctrl K / Ctrl O from anywhere, results as rows drawn like the note, Enter
+   opens at the block with it selected; phone: the pill's Szukaj → the field focused at the bottom →
+   results; recent searches when empty.
+5. **A conversation with AI:** desktop: the rail's Agenci → "Nowa rozmowa" (or the top bar's ✨ on a
+   page: about this page, its chip set) → type → send; the work log line and change cards show what
+   happened, "Cofnij" undoes it. Phone: the pill's Agenci → "Nowa rozmowa" → the composer above the
+   gesture bar → send; the model chip changes the model in one sheet.
+6. **A Code mode thread:** Agenci → a project's "+" → the composer with the agent, model, mode and
+   branch chips → send; while it works the rail's Agenci dot and the status bar show it; an approval
+   puts the thread under "Czeka na Ciebie" with a notification; the approval card's "Zezwól raz";
+   then Changes → review the diff → "Zatwierdź" → "Otwórz PR". The notes stay one click away all
+   along.
+7. **A sync conflict:** the status bar's (phone: the drawer's) sync state turns crimson with "1
+   konflikt" → the sync center → the conflict → "Scal" (the preview) → done; the margin's blue tick
+   goes.
+
+## Accessibility thresholds
+
+* Text ≥ 4.5:1, large text ≥ 3:1, marks and icons ≥ 3:1 on every layer, both looks, every accent
+  (`tst_ui_themepalette` extended to `nocny2` / `papier2` and the job colours).
+* Never colour alone: the margin's ticks carry labels (desktop) and accessible descriptions, the
+  overdue chip its icon and word, destructive buttons their word and icon.
+* Touch targets ≥ 44 px, list rows 48 px on phones, the task box's target 44 px.
+* The focus ring (Focus Blue, 2 px) on every control, visible in both looks.
+* Reduce motion (the setting and the system's) → no motion; the tick's landing becomes an instant
+  change.
+* Android's font scale respected up to 1.3× without cut text (the audit could not show it today:
+  a golden at 1.3×).
+* The accessibility tree: the roles of today's QML and Atrament elements kept; the margin's ticks
+  and the inspector's segments added with their roles.
+
+## Stage 5: the foundation (the remake's own work)
+
+1. **Tokens:** `ThemePalette` gets the looks `nocny2` / `papier2` and the new roles (`bgPane`,
+   `marginRule`, `marginTick*`, `agent`, `agentBg`, the crimson `danger*`, Focus Blue); `Theme.qml`
+   exposes them and switches `fontEditor` to Literata as the new look's default; the Atrament looks
+   (`src/app/views/atrament/lookmap.h` and each view's `*Look::fromMap`) read the new fields —
+   **additions only**, agreed with the Atrament lead, who owns `lookmap`.
+2. **The setting** "Nowy wygląd" with `--new-look`, Settings → Appearance's first row, i18n en/pl/de.
+3. **The margin** in the editor (QML `BlockEditor` and the Atrament `PageView` both, as the editor
+   is the one view in both today): the rule, the ticks from the block's state (reminder, overdue,
+   agent-changed, conflict), the edited dot, labels on the desktop, clicks, the accessibility
+   descriptions.
+4. **Linie** as Settings → Appearance → "Styl konspektu" (`AppSettings.outlineStyle`, key
+   `ui/outlineStyle`, `dots` | `lines`, `--outline-style`; `Theme.outlineLines`, only in the new
+   look): bullets as rings, guide lines, capsule stations, in both editors.
+5. **Tests:** golden screenshots of the journal, a page and Settings → Appearance in both looks on
+   the desktop and the phone (`tests/app/shell/screenshots.sh` shots `newlook-*`, compared by
+   `tst_shell_newlook_goldens` within a tolerance), `tst_ui_themepalette` for the looks' contrast,
+   the margin's ticks in the editors' tests.
+6. **Docs:** `docs/UI.md` "Look & feel" (the new look beside the old until it is the default), the
+   guide notebooks' "Wygląd" pages (pl, en, de), this file kept current.
+
+## The streams
+
+Each stream, when it moves a view to Atrament, builds it in the new design (behind both
+`viewsAtrament` and "Nowy wygląd" until each becomes the default) from DESIGN.md, this file and the
+detailed mockups in `design/remake/detail/`, and adds the view's goldens in both looks.
+
+| Stream | Views | The remake's part |
+|---|---|---|
+| Editor and journal (M2) | page, journal stream | the margin and Linie (Stage 5), today's head with its state line, the day headings' type, older days quieter |
+| Tasks · Search · Calendar (M3 first part) | Tasks, Search, Calendar | Zaległe first, chips that never cut, priority not red, swipe actions; results drawn like the note; month cells with dots and counts, the day panel in the inspector's place |
+| Code mode files and diff | file viewer, diff, terminal | the paper and night code palettes, the diff's green and crimson, the terminal docked under the thread |
+| The chat | AI chat, Code threads' transcript and composer | one thread layout for both, the work-log line, approval and change cards, selectable messages, the composer above the gesture inset with one row of chips, the model chooser |
+| Settings | Settings | two columns, the menu-sheet rows, Wygląd's new rows |
+| The shell | rail, page tree, tabs, inspector, status bar, pill, drawers, palette, toasts | Agenci as a destination, counters and the Agenci section in the tree, the inspector's segments, the status bar's items, the phone's pill with names and the capture button, one bar at the bottom |
+| Stream 7 views | All pages, Tags, Graph, media, Bases, canvas, drawings, file viewers | the system folders' names, one-row filters, the graph's labels inside the view |
+| Extension views (stream 8) | `b.view` / `b.ui` pages | the elements in the new tokens (they read the same looks), the gym, flashcards and habits as their pages move |
+
+The shell is Atrament's last stream; until it lands, the shell's structural changes that the
+phone needs most (the pill with names and the capture button, one bar at the bottom, Agenci as a
+destination) change the QML shell in place behind "Nowy wygląd", the smallest edits that give the
+behaviour, and move with the shell stream later.
+
+## Decided with the author (2026-11-30, the detailed mockups' approval)
+
+* **Agenci is one destination** for the AI chat and Code mode, on the desktop's rail as on the
+  phone's pill: Code mode no longer swaps the rail.
+* **The pill's default four:** Dziennik, Zadania, Szukaj, Agenci, then the capture button;
+  Kalendarz leaves the default set (reached from the journal's day heading and the drawer); the
+  slots stay configurable.
+* **Swiping a task row** (Jutro / Usuń) is new; on the phone the pill's "+" replaces the Tasks
+  view's "Add a task" field.
+* **On the Agenci tab the "+" becomes "Nowa rozmowa"**: one primary action, not two.
+* **"Linie" is an option** (Styl konspektu: Kropki | Linie); dots stay the default.
+
+## Open questions
+
+* Agenci replaces the Code mode switch (`ui/mode=code`): the projects keep their settings; does a
+  dedicated "code workspace" window still make sense on the desktop (the terminal and the diff
+  wide), or is the thread with the Changes panel enough?
+* Light look as the phone's default by day? Today the first start is dark; the night palette is the
+  identity, the paper twin must be as finished.

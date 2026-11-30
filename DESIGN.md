@@ -1,0 +1,479 @@
+---
+name: Brulion — Nocny 2
+description: A night notebook whose margin knows what needs you.
+colors:
+  ground: "#000000"
+  layer-0: "#08080a"
+  layer-1: "#0e0e11"
+  layer-2: "#141417"
+  layer-3: "#1c1c20"
+  layer-4: "#26262b"
+  ink: "#ededf0"
+  ink-muted: "#a9a9b1"
+  ink-faint: "#85858e"
+  coral: "#ff7a66"
+  coral-text: "#ff8a78"
+  on-coral: "#1a0703"
+  coral-tint: "#ff7a6624"
+  margin-rule: "#ff7a666b"
+  amber: "#f2b33d"
+  amber-tint: "#f2b33d21"
+  crimson: "#ff5d7a"
+  crimson-tint: "#ff5d7a29"
+  violet: "#b9a2ff"
+  violet-tint: "#b9a2ff21"
+  link-blue: "#86b7ff"
+  green: "#7fd1a8"
+  focus-blue: "#9fc3e6"
+  selection: "#ff7a664d"
+  paper: "#fbfcfd"
+  paper-layer-0: "#e9ecf0"
+  paper-layer-1: "#f0f2f5"
+  paper-layer-2: "#f3f5f7"
+  paper-layer-3: "#e3e7ec"
+  paper-layer-4: "#d8dde4"
+  paper-ink: "#1f2430"
+  paper-ink-muted: "#4c5361"
+  paper-ink-faint: "#5f6673"
+  paper-coral: "#b8461c"
+  paper-coral-text: "#a63f19"
+  paper-amber: "#8f5c00"
+  paper-crimson: "#c01f43"
+  paper-violet: "#6a4bd6"
+  paper-link-blue: "#2a5fc0"
+  paper-green: "#1b7046"
+  paper-focus-blue: "#2f6fd0"
+typography:
+  reading:
+    fontFamily: "Brulion Literata, Literata, Georgia, serif"
+    fontSize: "16px"
+    fontWeight: 400
+    lineHeight: 1.65
+  day-heading:
+    fontFamily: "Brulion Literata, Literata, Georgia, serif"
+    fontSize: "25px"
+    fontWeight: 700
+    lineHeight: 1.25
+    letterSpacing: "-0.01em"
+  page-title:
+    fontFamily: "Brulion Literata, Literata, Georgia, serif"
+    fontSize: "30px"
+    fontWeight: 700
+    lineHeight: 1.25
+    letterSpacing: "-0.01em"
+  title:
+    fontFamily: "Brulion Inter, Inter, system-ui, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.25
+  body:
+    fontFamily: "Brulion Inter, Inter, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.5
+  label:
+    fontFamily: "Brulion Inter, Inter, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 500
+    lineHeight: 1.4
+  meta:
+    fontFamily: "Brulion JetBrains Mono, JetBrains Mono, monospace"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.4
+    fontFeature: "tnum"
+rounded:
+  xs: "4px"
+  sm: "7px"
+  md: "10px"
+  lg: "14px"
+  xl: "22px"
+  sheet: "28px"
+  full: "999px"
+spacing:
+  "1": "4px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "5": "20px"
+  "6": "24px"
+  "8": "32px"
+  "10": "40px"
+  "12": "48px"
+components:
+  button-primary:
+    backgroundColor: "{colors.coral}"
+    textColor: "{colors.on-coral}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 14px"
+  button-primary-hover:
+    backgroundColor: "{colors.coral-text}"
+  button-secondary:
+    backgroundColor: "{colors.layer-3}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 12px"
+  button-secondary-hover:
+    backgroundColor: "{colors.layer-4}"
+  button-danger:
+    backgroundColor: "{colors.crimson-tint}"
+    textColor: "{colors.crimson}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 12px"
+  field:
+    backgroundColor: "{colors.layer-3}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.md}"
+    height: "34px"
+    padding: "0 10px"
+  chip-due:
+    backgroundColor: "{colors.layer-3}"
+    textColor: "{colors.ink-muted}"
+    rounded: "{rounded.full}"
+    padding: "2px 8px 2px 6px"
+  chip-reminder:
+    backgroundColor: "{colors.amber-tint}"
+    textColor: "{colors.amber}"
+    rounded: "{rounded.full}"
+    padding: "2px 8px 2px 6px"
+  chip-overdue:
+    backgroundColor: "{colors.crimson-tint}"
+    textColor: "{colors.crimson}"
+    rounded: "{rounded.full}"
+    padding: "2px 8px 2px 6px"
+  tag:
+    backgroundColor: "{colors.violet-tint}"
+    textColor: "{colors.violet}"
+    rounded: "{rounded.full}"
+    padding: "1px 7px 2px"
+  segmented:
+    backgroundColor: "{colors.layer-2}"
+    textColor: "{colors.ink-muted}"
+    rounded: "{rounded.md}"
+    height: "30px"
+  segmented-selected:
+    backgroundColor: "{colors.layer-4}"
+    textColor: "{colors.ink}"
+  tree-row:
+    textColor: "{colors.ink-muted}"
+    rounded: "{rounded.sm}"
+    height: "32px"
+    padding: "0 8px"
+  tree-row-selected:
+    backgroundColor: "{colors.layer-3}"
+    textColor: "{colors.ink}"
+  nav-pill:
+    backgroundColor: "{colors.layer-2}"
+    textColor: "{colors.ink-faint}"
+    rounded: "{rounded.full}"
+    height: "60px"
+  capture-button:
+    backgroundColor: "{colors.coral}"
+    textColor: "{colors.on-coral}"
+    rounded: "{rounded.full}"
+    size: "56px"
+  status-bar:
+    backgroundColor: "{colors.layer-0}"
+    textColor: "{colors.ink-faint}"
+    height: "26px"
+    typography: "{typography.label}"
+---
+
+# Design System: Brulion — Nocny 2
+
+The visual system of the remake chosen on 2026-11-30 (direction A of three, `design/remake/`
+on the branch `t3/design-remake`; screen and flow specification: `docs/REDESIGN.md`). It replaces
+Graphite and its siblings behind the setting **"Nowy wygląd" / "New look"** until every view
+follows it. Tokens are normative: `ThemePalette` (C++) and `Theme.qml` carry them under the names
+given in "Colors" → "In code", the Atrament views read them through their looks (`viewLook`).
+
+## Overview
+
+**Creative North Star: "The night notebook whose margin knows"**
+
+A notebook used at night as much as by day: a true-black page where the text is the only bright
+thing, and one warm light — coral — marking where you are. The copybook's red margin line is the
+system's one signature: a live rule beside the text whose ticks say which blocks need you (a
+reminder, an overdue task, an agent's edit, a conflict). Everything else is quiet, dense where it
+helps (the desktop's tree, tabs, inspector and status bar, like an editor for code), roomy where a
+thumb works (the phone's pill and sheets).
+
+Surfaces part by shade, never by hairlines: the rail and status bar darkest, the page tree a step
+up, the inspector and blocks another, menus and dialogs the lightest, each lifted further by a soft
+shadow only when it floats. Reading is set in Literata — the note is a page of a book, not a form
+— the interface in Inter, numbers, times and code in JetBrains Mono with tabular figures. The
+light twin is cool paper (never cream) with the same roles.
+
+What it refuses: the grey-sidebar-white-page notes app; cards with coloured icon tiles; a
+dashboard of same-size cards; coral meaning "danger"; chrome stacked on chrome on the phone.
+
+**Key Characteristics:**
+- True black ground (`#000`) for the note; five near-black layers above it, separated by shade.
+- One warm light: coral marks today, the current place, the primary action and the margin.
+- Colour has jobs, one each: amber rings (reminders, alarms), crimson is overdue and
+  destructive, violet is agents and tags, blue is links, green is synced and done.
+- The live margin left of the text; on the phone the same margin, thinner.
+- Literata for reading, Inter for operating, JetBrains Mono for measuring.
+- Desktop: rail, tree, tabs, the note, the inspector, the status bar. Phone: the note full-bleed,
+  a floating pill with the capture button, the inspector as a drawer from the right edge.
+- An optional outline style **Linie** (from direction B): bullets as stations, indent guides as
+  lines, the day plan as one line at true scale.
+
+## Colors
+
+A night palette: black and five neutral steps, one coral, four job colours. The light twin keeps
+every role on cool paper.
+
+### Primary
+- **Night Coral** (`#ff7a66`; text on dark `#ff8a78`; on paper `#b8461c`, text `#a63f19`): today,
+  the current view's rail item and tab, the margin rule (`#ff7a66` at 42 %), the edited block's dot
+  and the caret, the one primary button of a view (dark ink `#1a0703` on it, 7.6:1; white on paper's
+  `#b8461c`, 5.3:1), the capture button, drop targets. Never a warning, never destructive.
+
+### Secondary
+- **Alarm Amber** (`#f2b33d`; on paper `#8f5c00`): reminders and alarms only — their chips (amber
+  at 13 %, paper 22 %), the margin's amber tick, the status bar's next alarm.
+- **Overdue Crimson** (`#ff5d7a`; on paper `#c01f43`): overdue tasks, errors, destructive actions —
+  a hue (≈ 348°) far from coral (≈ 8–16°), so "today" and "danger" never look alike. Destructive
+  buttons also carry their word and a trash/x icon: colour is never the only cue.
+
+### Tertiary
+- **Agent Violet** (`#b9a2ff`; on paper `#6a4bd6`): AI agents (running, changed this, waiting for
+  you), tags (as pills at 13 %), the margin's agent tick.
+- **Link Blue** (`#86b7ff`; on paper `#2a5fc0`): links, underlined at 35 % with a 3-px offset; a
+  missing page's link dashed.
+- **Synced Green** (`#7fd1a8`; on paper `#1b7046`): synced, done chips' check, the diff's added
+  lines.
+- **Focus Blue** (`#9fc3e6`; on paper `#2f6fd0`): the keyboard focus ring (2 px, outside, ≥ 3:1) —
+  the brand's grid blue, never coral, so a focused field never looks like an error.
+
+### Neutral
+- **Ground** (`#000000`; paper `#fbfcfd`): the note, the journal, the chat's transcript.
+- **Layer 0** (`#08080a`; `#e9ecf0`): rail, status bar.
+- **Layer 1** (`#0e0e11`; `#f0f2f5`): page tree, tab strip, the phone's app bar.
+- **Layer 2** (`#141417`; `#f3f5f7`): inspector, calculation and code blocks, the edited block's
+  wash, the nav pill, the composer.
+- **Layer 3** (`#1c1c20`; `#e3e7ec`): selected rows, the active tab, fields, chips, menus (on
+  paper, menus, cards and dialogs are white over the page with the Float shadow instead).
+- **Layer 4** (`#26262b`; `#d8dde4`): hover and pressed, the selected segment, dialogs over menus.
+- **Ink** (`#ededf0`; `#1f2430`) 18:1 / 15:1, **Ink muted** (`#a9a9b1`; `#4c5361`) ≥ 6.5:1,
+  **Ink faint** (`#85858e`; `#5f6673`) ≥ 4.1:1 on every layer — faint is for meta, never body text
+  on layer 4.
+- **Selection** (coral at 30 %, paper 20 %), the scrims as today (`Theme.scrim`, `scrimModal`).
+
+### In code
+`ThemePalette` (`src/app/ui/themepalette.h`) gives the looks `nocny2` (dark) and `papier2` (light)
+when "Nowy wygląd" is on (`AppSettings.newLook`, `Theme.newLook`), whatever backgrounds are
+chosen; the roles map onto today's names so every QML item and Atrament look follows without
+edits:
+
+| Role | Token | Night | Paper |
+|---|---|---|---|
+| Ground (the note, the journal, the transcript) | `bg` | `#000000` | `#fbfcfd` |
+| Layer 0 (rail, status bar) | `bgRail` (new) | `#08080a` | `#e9ecf0` |
+| Layer 1 (page tree, tab strip, the phone's drawer) | `bgPane` (new) | `#0e0e11` | `#f0f2f5` |
+| Layer 2 (wells: code, calculations, fields' tracks) | `bgSunken` | `#141417` | `#f0f2f5` |
+| Layer 3 (cards, menus, dialogs) | `bgElevated` | `#1c1c20` | `#ffffff` |
+| Layer 4 (popups over them) | `bgElevated2` | `#26262b` | `#ffffff` |
+| Hover, pressed, a selected row | `bgHover` / `bgPressed` / `bgSelected` | ink at 7 / 12 / 10 % | ink at 5 / 9 / 7 % |
+| Ink, muted, faint | `fg` / `fgMuted` / `fgFaint` | | |
+| Night Coral | `accent` / `accentText` / `accentSolid` / `fgOnAccent` | | |
+| Alarm Amber | `warning*`, `chipReminder*`, `chipAlarm*` | | |
+| Overdue Crimson | `danger*` (a fill under dark ink at night, white on paper), `chipOverdue*` | | |
+| Agent Violet | `tagBg` / `tagFg`, `agent` / `agentBg` (new) | | |
+| Link Blue, Synced Green, Focus Blue | `link`, `success*`, `focusRing` | | |
+| The margin | `marginRule`, `marginTickReminder` / `Overdue` / `Agent` / `Conflict` / `Edit` (new) | | |
+
+The palette's own tokens come from the look; the tokens Theme.qml keeps for itself (danger, focus,
+selection, hover, the chips' and states' tints, the diff) come as the look's built-in overrides
+(`newLookTokens()`), under a theme page's or an extension's own. The new roles exist in every look
+(in the old ones `bgRail` = `bgPane` = `bgSunken`, the ticks the state colours), so a view can use
+them before the new look is the default. `Theme.outlineLines` is the outline style "Linie"
+(`AppSettings.outlineStyle`). The accent presets stay (a user's accent replaces coral in every coral
+role, `ThemePalette` derives its readable shades on the look's surfaces as today); the job colours
+do not follow the accent. `tst_ui_themepalette` checks every value here on every layer.
+
+### Named Rules
+**The One Warm Light Rule.** Coral is on at most a tenth of a screen: the current place, today,
+the margin and one primary action. Two coral buttons on one view is a bug.
+
+**The One Job Rule.** Every colour but the neutrals has exactly one job. A new meaning gets a
+label or an icon, not a new colour.
+
+**The No Hairline Rule.** Panes part by shade. A 1-px line appears only inside a component (a
+divider in a menu, the calculation's sum line), and never between panes on the dark look.
+
+## Typography
+
+**Reading Font:** Literata (bundled "Brulion Literata", Georgia fallback)
+**Interface Font:** Inter (bundled "Brulion Inter", the system's sans fallback)
+**Measure Font:** JetBrains Mono (bundled "Brulion JetBrains Mono"), tabular figures
+
+**Character:** a bookish serif for what you wrote, a precise grotesk for what you operate, a mono
+for what you measure — three voices with three jobs, never mixed inside one role.
+
+### Hierarchy
+- **Page title** (Literata 700, 30 px desktop / 26 px phone, 1.25, −0.01 em): a page's title.
+- **Day heading** (Literata 700, 25 px / 22 px, 1.25, −0.01 em): "środa, 14 października 2026";
+  yesterday and older at `ink-muted`.
+- **Reading** (Literata 400, the editor size: 16 px desktop, 17 px touch; line spacing Normal
+  1.65; measure 680 px ≈ 70–85 characters): the note, the chat's messages, quoted blocks.
+- **Title** (Inter 600, 17 px / 18 px, 1.25): view titles in the app bar, dialog titles.
+- **Body** (Inter 400, 14 px / 15 px, 1.5): rows, menus, settings, fields, buttons (500).
+- **Label** (Inter 500, 12 px / 13 px): section labels in sentence case ("Strony", "Agenci"), chips,
+  segmented controls, the pill's names.
+- **Meta** (JetBrains Mono 400, 11 px / 12 px, tnum): times, counts, the margin's labels
+  ("17:30", "−1 d", "agent"), the status bar, word counts, the inspector's timeline.
+- The sizes keep `Theme.text*` and the user's text-size factor; reading follows the editor's own
+  size and font settings ("Serif" becomes the default editor font in the new look).
+
+### Named Rules
+**The Three Voices Rule.** Literata never labels a control, Inter never sets a note's paragraph,
+mono never decorates: only numbers, times, code and paths.
+
+**The Sentence Case Rule.** No uppercase tracked labels and no eyebrows above headings; a section
+is named in sentence case at Label size.
+
+## Layout
+
+A 4-px grid (`Theme.space*`); groups tight (4–8), separations generous (16–24), more room above
+a heading than below it.
+
+- **Desktop (≥ 900 px, pointer):** rail 56 px (Layer 0; view icons in groups, names on hover as
+  today's expanding rail) · page tree 248 px (Layer 1: the notebook switcher, the page search
+  field, views' counts, the tree with counters, the **Agenci** section at its foot) · the work area
+  (tab strip 36 px on Layer 1, the note on Ground in a rounded sheet inset 6 px from the panes, its
+  text at the 680-px measure with the 44-px margin column on its left) · the inspector 300 px (Layer
+  2, a segmented control Konspekt · Linki · Dzień · Graf, its content, and the day's two actions at
+  its foot) · the status bar 26 px (Layer 0). Inspector and tree fold away; focus mode (F8) leaves
+  only the sheet.
+- **Tablet (600–900 px, touch):** the rail with names (76 px, as the drawer's), the note, the
+  inspector as a sheet from the right edge over the note; no status bar; the pill as on the phone
+  when the window is narrower than 720 px.
+- **Phone (< 600 px, touch):** the Android status bar and gesture insets always respected
+  (`GestureInsets`, `KeyboardInsets`); an app bar 56 px (title, the day picker, ⋮); the note
+  full-bleed with a 20-px side margin and the margin rule 10 px from the edge; the **pill** floating
+  12 px above the gesture inset and 12 px from the sides (60 px tall, four destinations, icons with
+  short names, the coral capture button 56 px attached at its end); content scrolls under the pill
+  with 88 px of room at its end. The inspector is a drawer from the right edge with a visible handle
+  (8 × 40 px at mid-height); the views' list is the drawer from the left.
+- **Keyboard up (phone):** the pill hides, the editing toolbar docks on the keyboard, the composer
+  or capture field sits on the toolbar — one bar between text and keyboard, never two.
+- **Agents:** the chat and Code mode share one thread layout: the transcript at the reading
+  measure on Ground, the composer at its foot on Layer 2, the changes panel (desktop) on the right
+  as the inspector's place, widened to 392 px for a Code thread so a diff's line fits.
+
+## Elevation & Depth
+
+Tonal layering first: depth is the step from Ground to Layer 4. Shadows appear only on what floats
+above the content — menus, popups, the pill, sheets, dialogs, toasts, the drag ghost — and always
+with an offset and a soft blur.
+
+### Shadow Vocabulary
+- **Float** (`0 8px 24px rgba(0,0,0,.60), 0 2px 6px rgba(0,0,0,.50)`; paper `0 10px 28px
+  rgba(31,36,48,.16), 0 2px 6px rgba(31,36,48,.10)`): menus, popups, the pill, toasts.
+- **Sheet** (Float doubled in blur, `0 -8px 32px …` for bottom sheets): sheets and dialogs, over the
+  scrim.
+
+### Named Rules
+**The Flat-Until-Floating Rule.** A pane, a row or a block never casts a shadow; only a surface
+that moves over the content does.
+
+## Shapes
+
+Soft but not toy-like: `Theme.radius*` keep their values — 4 inline boxes (code, highlights), 7
+rows and small controls, 10 buttons, fields and segmented controls, 14 the note's sheet, the
+inspector's cards and menus, 22 dialogs, 28 bottom sheets, capsules for chips, tags, the pill, the
+capture button and search fields. Icons: Lucide (`assets/icons`), one stroke (1.75 px at 18–20 px,
+2 px at 16 px), `currentColor`, never emoji as icons (a note's own ⏰ 📅 ✅ are drawn as the
+chip's icon). Bullets 5-px dots; task boxes 17 px with a 5-px radius.
+
+## Components
+
+Every interactive component has these states: rest, hover (Layer +1 or the colour's hover), pressed
+(Layer 4, `Theme.pressScale` 0.96 on buttons), focus (2-px Focus Blue ring outside), disabled
+(`Theme.disabledOpacity`, no hover), loading (a 14-px ring spinner in the component's colour), and
+where it applies selected, error (Crimson text + icon under the field), empty.
+
+- **The margin** (signature): a full-height rule (`marginRule`, 1.5 px) 22 px left of the text
+  column; ticks 11 × 3 px with 2-px rounding on it, level with their block's first line: amber
+  (reminder or alarm), crimson (overdue), violet (an agent changed it since you last saw it, until
+  opened), blue (a sync conflict in it); the edited block a 9-px coral dot ringed in Ground. Desktop
+  shows a meta label beside a tick ("17:30", "−1 d", "agent"); the phone shows ticks only, a long
+  press names them. A click on a tick opens its subject (the reminder's dialog, the task's date
+  menu, the agent's change, the conflict). Each tick is in the accessibility tree as the block's
+  state. Reading mode keeps the margin (it is how a read note shows what needs you); focus mode
+  hides it.
+- **Outline style "Linie"** (option, Settings → Wygląd → Styl konspektu: Kropki | Linie): bullets
+  become 9-px rings (2 px stroke), the indent guides 3-px lines in the page's line colour (coral in
+  the journal's today, `ink-faint` elsewhere, a page's colour property when it has one), a block with
+  children a capsule station (9 × 16 px); the inspector's **Dzień** draws the day as one vertical
+  line at true scale with a "teraz" dot, overdue stops crimson, alarms amber.
+- **Buttons:** primary (coral fill, one per view), secondary (Layer 3), ghost (text, hover Layer 3),
+  danger (crimson tint, word + icon), icon buttons 32 px (44 px touch) with a tooltip.
+- **Fields:** Layer 3, no border at rest, the focus ring on focus, the error line below; search
+  fields as capsules with the key cap at their end on desktop.
+- **Chips and tags:** capsules; due (Layer 3, ink muted, calendar icon), reminder / alarm (amber,
+  alarm-clock / bell icon), overdue (crimson), scheduled, recurrence (repeat icon), done (Layer 3,
+  faint, check), tag (violet pill, Inter 500 at 0.82 em inside Literata).
+- **Rows (menu-sheet style):** a 18-px line icon in ink faint, the title, a trailing count or
+  chevron; thin dividers only between groups; no cards and no coloured icon tiles. Tree rows 32 px
+  (44 px touch) with counters in meta; the selected row Layer 3 with ink text.
+- **Segmented control:** Layer 2 track, Label text; the selected segment Layer 4 on the night look,
+  Ground with the Float shadow at a third of its strength on paper (Layer 4 on paper's track is
+  only ~1.1:1).
+- **Rail item:** 40-px square, icon ink faint; selected coral-tinted square with a coral icon;
+  badges as crimson (overdue, review) or violet (agent waiting) dots/counts.
+- **Tabs:** 36 px, the active tab Ground-coloured joined to the sheet, the others Layer 1 with ink
+  muted; a coral dot for unsaved never — saving is automatic.
+- **Nav pill (phone):** Layer 2 capsule with Float shadow; items 48 px wide, icon + 11-px name, the
+  current one a Layer 4 capsule with ink; an agent badge (violet dot). The capture button attached
+  at its end: a 56-px coral circle with "+".
+- **Inspector:** the segmented control, then sections with sentence-case labels; **Dzień**: the week
+  strip (numerals in meta, today coral), Zaległe (crimson), Dziś, Jutro, later days, then the next
+  alarm card (amber icon, mono time and countdown) and the actions "Przypomnienie" (secondary) and
+  "Zadanie" (primary).
+- **Status bar:** words in Inter at Label size, numbers and times in JetBrains Mono (the Three
+  Voices rule); left the sync dot and words, then the next alarm (amber icon), the
+  running agent (violet spinner); right the counts and the palette's key caps.
+- **Composer:** Layer 2 capsule field (multi-line up to 6 lines), attach and mic as icon buttons,
+  send as the coral round button; above it **one** row of chips that scrolls sideways and fades at
+  its edge (model with its full name and a chevron, the page it is about, the agent mode) — never
+  wrapping, never cutting a name (a long name scrolls).
+- **Messages:** the user's in a Layer 3 bubble (paper: coral at 10 %), the AI's as plain reading
+  text with a small header (icon, "Asystent", time in meta); every message selectable (selection
+  handles and the system's copy bar on touch); **change cards** on Layer 2: what changed (old line
+  struck through, the new one with its chips) with "Pokaż zmiany" and "Cofnij".
+- **Agent row** (tree's Agenci, Code mode's threads): spinner or state icon in violet, title, project
+  · state · files changed; waiting for you shows a violet "Czeka na Ciebie" chip.
+- **Menus and sheets:** Layer 3 (menus) / Layer 2 (sheets) with Float, rows as above; bottom sheets
+  with a 28-px top radius and a grabber.
+- **Toasts:** Layer 4 capsule with Float above the pill / status bar, one action at most.
+- **Empty states:** one line of what is missing, one action; no paragraphs, no illustration tiles.
+
+### Motion
+Durations stay `Theme.durationInstant` 70, `durationFast` 120, `duration` 200, `durationSlow` 320
+ms; easing exponential ease-out (`Theme.easingEnter`) for what arrives, ease-in for what leaves;
+"Reduce motion" (or the system's) sets every duration to 0 and `pressScale` to 1. One authored
+moment: **a tick lands** — when a block gains state its tick slides 4 px in from the left and fades
+in over 200 ms, and the status bar's matching item pulses once; nothing else in the margin moves.
+Elsewhere motion explains place only: sheets and drawers slide from their edge, the inspector's
+segments cross-fade (120 ms), the pill never hides while scrolling, a pressed button shrinks to 0.96.
+
+## Do's and Don'ts
+
+- **Do** keep the note the brightest thing on screen; **don't** put a coloured surface behind it.
+- **Do** mark state in the margin and in chips; **don't** add a coloured side stripe to a row,
+  a card or a block.
+- **Do** give every colour one job; **don't** use coral for a warning or a delete.
+- **Do** keep the phone's bottom to one bar (the pill, or the keyboard's toolbar, or the composer);
+  **don't** stack bars.
+- **Do** let chip rows scroll sideways; **don't** let them wrap or cut a name with "…".
+- **Do** use Literata for what the user wrote; **don't** use it for buttons or labels.
+- **Do** keep text ≥ 4.5:1, large text and marks ≥ 3:1, touch targets ≥ 44 px (rows 48 on phones),
+  the focus ring visible on every control, motion off with "Reduce motion".
+- **Don't** use uppercase tracked labels, eyebrows, gradient text, glass, emoji icons or
+  same-size card grids.

@@ -8,6 +8,10 @@ Read before changing code:
 * `docs/SYNTAX.md` — the Markdown dialect (single source of truth for parsing/rendering).
 * `docs/ARCHITECTURE.md` — layers, modules, platform strategy.
 * `docs/UI.md` — QML UI, block editor, navigation, components.
+* `DESIGN.md` (the design system "Nocny 2": tokens, type, layout, components and their states;
+  normative for every value), `PRODUCT.md` (who Brulion is for, its principles) and
+  `docs/REDESIGN.md` (the redesign's screens and flows, behind Settings → Appearance → "New look"
+  until every view follows it, and its rollout through the Atrament streams).
 * `docs/CODE.md` — Code mode (projects and AI agents' threads, as in T3 Code), with
   `docs/CODE-GIT.md` (git, checkpoints, the Changes panel), `docs/CODE-TERMINAL.md` (the terminal)
   and `docs/CODE-FILES.md` (the project's files: picker, viewer, search, @-mentions).
