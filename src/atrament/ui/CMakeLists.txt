@@ -14,6 +14,7 @@ brulion_add_atrament_module(ui
         measuredlist.cpp measuredlist.h
         platform.h
         style.cpp style.h
+        taskqueue.cpp taskqueue.h
         testplatform.cpp testplatform.h
         text.cpp text.h
         textinput.cpp textinput.h
