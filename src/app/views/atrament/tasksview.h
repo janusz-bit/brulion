@@ -164,6 +164,10 @@ public:
         bool closed() const { return status == u"done" || status == u"cancelled"; }
     };
     RowData rowData(int row) const;
+    // The new look: a chip's icon by the token it shows ("" for none); what a swiped row's
+    // "Tomorrow" moves ({field, time}).
+    static QString chipIcon(const QString &kind, const RowData &d);
+    static QVariantMap tomorrowArgs(const RowData &d);
 
 private:
     template<class V>

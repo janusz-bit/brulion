@@ -116,31 +116,6 @@ QString whereLabel(const TasksView::RowData &d)
     return d.folder.isEmpty() ? d.pageTitle : d.pageTitle + u" · "_s + d.folder;
 }
 
-// A chip's icon in the new look (DESIGN.md "Chips and tags"): the token it shows — the due date a
-// calendar, scheduled an hourglass, a reminder an alarm clock (an alarm a bell), the recurrence its
-// arrows, the priority an arrow up or down —; none for the others.
-QString chipIcon(const QString &kind, const TasksView::RowData &d)
-{
-    if (kind == u"reminder")
-        return d.reminderAlarm ? u"bell"_s : u"alarm-clock"_s;
-    if (kind == u"priority")
-        return d.priorityName == u"low" || d.priorityName == u"lowest" ? u"arrow-down"_s : u"arrow-up"_s;
-    static const QHash<QString, QString> icons{{u"due"_s, u"calendar"_s},
-                                               {u"scheduled"_s, u"hourglass"_s},
-                                               {u"start"_s, u"calendar-clock"_s},
-                                               {u"recurrence"_s, u"repeat"_s}};
-    return icons.value(kind);
-}
-
-// The date "Tomorrow" moves (a swiped row's action): the due date, else the scheduled one, else a due
-// date it gets; with the time it has (" HH:mm", or "").
-QVariantMap tomorrowArgs(const TasksView::RowData &d)
-{
-    const bool scheduled = d.due.isEmpty() && !d.scheduled.isEmpty();
-    const QString value = scheduled ? d.scheduled : d.due;
-    return {{u"field"_s, scheduled ? u"scheduled"_s : u"due"_s}, {u"time"_s, value.mid(10)}};
-}
-
 } // namespace
 
 TasksView::TasksView(at::Context<TasksView> &cx, TaskListModel *model)
@@ -434,6 +409,31 @@ at::AnyElement TasksView::addDateChip(int row, const RowData &d)
 }
 
 // ---- The new look (DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Tasks") ----------------------
+
+// A chip's icon in the new look (DESIGN.md "Chips and tags"): the token it shows — the due date a
+// calendar, scheduled an hourglass, a reminder an alarm clock (an alarm a bell), the recurrence its
+// arrows, the priority an arrow up or down —; none for the others.
+QString TasksView::chipIcon(const QString &kind, const RowData &d)
+{
+    if (kind == u"reminder")
+        return d.reminderAlarm ? u"bell"_s : u"alarm-clock"_s;
+    if (kind == u"priority")
+        return d.priorityName == u"low" || d.priorityName == u"lowest" ? u"arrow-down"_s : u"arrow-up"_s;
+    static const QHash<QString, QString> icons{{u"due"_s, u"calendar"_s},
+                                               {u"scheduled"_s, u"hourglass"_s},
+                                               {u"start"_s, u"calendar-clock"_s},
+                                               {u"recurrence"_s, u"repeat"_s}};
+    return icons.value(kind);
+}
+
+// The date "Tomorrow" moves (a swiped row's action): the due date, else the scheduled one, else a due
+// date it gets; with the time it has (" HH:mm", or "").
+QVariantMap TasksView::tomorrowArgs(const RowData &d)
+{
+    const bool scheduled = d.due.isEmpty() && !d.scheduled.isEmpty();
+    const QString value = scheduled ? d.scheduled : d.due;
+    return {{u"field"_s, scheduled ? u"scheduled"_s : u"due"_s}, {u"time"_s, value.mid(10)}};
+}
 
 // A section's header: its chevron (after its words on touch), its label, its count and the days it
 // covers in meta at its end; Overdue's all crimson (the first section: the model's order). A click
