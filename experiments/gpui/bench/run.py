@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 PROTO = HERE.parent
 ROOT = PROTO.parent.parent
 PAGE = PROTO / "data" / "page-1000.md"
-ATRAMENT = ROOT / "build-bench" / "tests" / "bench" / "bench_atrament_window"
+ATRAMENT = Path(os.environ.get("ATRAMENT_BENCH", ROOT / "build-bench" / "tests" / "bench" / "bench_atrament_window"))
 GPUI = PROTO / "target" / "bench-profile" / "brulion-gpui-page"
 INTEL_VK = "8086:a78b"  # the Intel iGPU of the measuring machine (Mesa's Vulkan device select)
 
@@ -37,6 +37,10 @@ def variants(out):
     return {
         "gpui": gpui_env + [str(GPUI), str(PAGE)],
         "atrament-wayland": [str(ATRAMENT), "--host", "wayland", "--json", str(out)],
+        # (The Intel iGPU, as GPUI's runs: only its Vulkan driver offered.)
+        "atrament-wayland-gpu": ["env", "BRULION_ATRAMENT_RENDERER=gpu", "BRULION_WEBGPU_BACKEND=vulkan",
+                                 "VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/intel_icd.x86_64.json", str(ATRAMENT), "--host", "wayland", "--json",
+                                 str(out)],
         "atrament-qt-gpu": ["env", "QT_QPA_PLATFORM=wayland", str(ATRAMENT), "--host", "qt", "--json", str(out)],
         "atrament-qt-cpu": ["env", "QT_QPA_PLATFORM=wayland", "BRULION_ATRAMENT_RENDERER=cpu", str(ATRAMENT),
                             "--host", "qt", "--json", str(out)],
