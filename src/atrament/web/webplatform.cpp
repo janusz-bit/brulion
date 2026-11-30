@@ -41,8 +41,7 @@ WebWindow *g_window = nullptr;
 
 class WebWindow final : public PlatformWindow {
 public:
-    explicit WebWindow(WebPlatform &platform, const WindowOptions &options)
-        : m_platform(platform)
+    explicit WebWindow(WebPlatform &platform, const WindowOptions &options) : m_platform(platform)
     {
         m_input.send = [this](const PlatformInput &in) { return m_callbacks.input && m_callbacks.input(in); };
         m_input.handler = [this] { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; };
@@ -87,10 +86,7 @@ public:
         m_cursor = cursor;
         atrament_web_set_cursor(cssCursor(cursor).data());
     }
-    void setTitle(std::u16string_view title) override
-    {
-        atrament_web_set_title(title.data(), int(title.size()));
-    }
+    void setTitle(std::u16string_view title) override { atrament_web_set_title(title.data(), int(title.size())); }
     void inputStateChanged() override
     {
         InputHandler *h = m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr;
@@ -268,15 +264,15 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_pointer(int touch, int action, double x, d
 EMSCRIPTEN_KEEPALIVE int atrament_web_wheel(double x, double y, double dx, double dy, int mode, int mask)
 {
     return g_window
-            && g_window->input().wheel(Point{float(x), float(y)}, dx, dy, mode, unsigned(mask), g_window->contentSize());
+           && g_window->input().wheel(Point{float(x), float(y)}, dx, dy, mode, unsigned(mask), g_window->contentSize());
 }
 
 EMSCRIPTEN_KEEPALIVE int atrament_web_key(int down, const char16_t *key, int keyLength, const char16_t *code,
                                           int codeLength, int mask, int repeat)
 {
     return g_window
-            && g_window->input().key(down != 0, view(key, keyLength), view(code, codeLength), unsigned(mask),
-                                     repeat != 0);
+           && g_window->input().key(down != 0, view(key, keyLength), view(code, codeLength), unsigned(mask),
+                                    repeat != 0);
 }
 
 // The textarea: 0 text typed (insertText), 1 composition update, 2 composition end, 3 Backspace
@@ -293,7 +289,10 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_text(int kind, const char16_t *text, int l
     case 2: in.commit(t); break;
     case 1: in.compose(t); break;
     case 3: handled = in.deleteBackward(); break;
-    case 4: handled = in.key(true, u"Enter", u"Enter", 0, false); in.key(false, u"Enter", u"Enter", 0, false); break;
+    case 4:
+        handled = in.key(true, u"Enter", u"Enter", 0, false);
+        in.key(false, u"Enter", u"Enter", 0, false);
+        break;
     case 5: handled = in.paste(t); break;
     default: return 0;
     }

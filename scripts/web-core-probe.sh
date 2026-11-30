@@ -11,7 +11,7 @@
 set -euo pipefail
 script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
 cd "$(dirname "$script")/.."
-build=build-web-core-probe
+build='build-web-core-probe'
 while (($#)); do
     case "$1" in
     --build-dir) build=$2; shift 2 ;;
@@ -35,6 +35,7 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WASM_IN_NIX_SHELL:-} ]]; then
     exec nix shell nixpkgs#cmake nixpkgs#ninja nixpkgs#python3 nixpkgs#brotli --command bash "$script" --build-dir "$build"
 fi
 
+# shellcheck disable=SC1091
 EMSDK_QUIET=1 source "$EMSDK/emsdk_env.sh" >/dev/null
 if [[ ! -f $build/build.ninja ]]; then
     cmake -S . -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$QT_WASM/lib/cmake/Qt6/qt.toolchain.cmake" \

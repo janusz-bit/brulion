@@ -43,8 +43,7 @@ struct Form {
     std::vector<MouseDownEvent> downs;
     explicit Form(Context<Form> &cx)
         : field(cx.newEntity<TextInput>(TextInputOptions{u"Szukaj", false, InputHandler::Purpose::Text, {}, {}}))
-    {
-    }
+    { }
     AnyElement render(Window &, Context<Form> &cx)
     {
         return div()
@@ -57,12 +56,10 @@ struct Form {
                                .w(100)
                                .h(40)
                                .onMouseDown(MouseButton::Left,
-                                            cx.listener([](Form &f, const MouseDownEvent &e, Window &, Context<Form> &) {
-                                                f.downs.push_back(e);
-                                            }))
-                               .onClick(cx.listener([](Form &f, const ClickEvent &, Window &, Context<Form> &) {
-                                   ++f.clicks;
-                               })));
+                                            cx.listener([](Form &f, const MouseDownEvent &e, Window &,
+                                                           Context<Form> &) { f.downs.push_back(e); }))
+                               .onClick(cx.listener(
+                                       [](Form &f, const ClickEvent &, Window &, Context<Form> &) { ++f.clicks; })));
     }
 };
 
@@ -72,8 +69,7 @@ struct Panel {
     bool done = true;
     explicit Panel(Context<Panel> &cx)
         : field(cx.newEntity<TextInput>(TextInputOptions{u"Tytuł", false, InputHandler::Purpose::Text, {}, u"Tytuł"}))
-    {
-    }
+    { }
     AnyElement render(Window &, Context<Panel> &cx)
     {
         return div()
@@ -82,12 +78,23 @@ struct Panel {
                 .p(10)
                 .textSize(16)
                 .child(div().role(Role::Heading).ariaLevel(2).child(u"Zakupy\tna jutro"))
-                .child(div().role(Role::ProgressBar).ariaLabel(u"Postęp\nsynchronizacji").ariaValue(u"40\\100").rangeValue(40.5f, 0, 100).h(4))
-                .child(div().id(u"save").h(30).onClick(cx.listener([](Panel &, const ClickEvent &, Window &, Context<Panel> &) {})).child(u"Zapisz"))
-                .child(div().id(u"done").h(30).checked(done).onClick(cx.listener([](Panel &p, const ClickEvent &, Window &, Context<Panel> &c) {
-                    p.done = !p.done;
-                    c.notify();
-                })).child(u"Zrobione"))
+                .child(div().role(Role::ProgressBar)
+                               .ariaLabel(u"Postęp\nsynchronizacji")
+                               .ariaValue(u"40\\100")
+                               .rangeValue(40.5f, 0, 100)
+                               .h(4))
+                .child(div().id(u"save")
+                               .h(30)
+                               .onClick(cx.listener([](Panel &, const ClickEvent &, Window &, Context<Panel> &) {}))
+                               .child(u"Zapisz"))
+                .child(div().id(u"done")
+                               .h(30)
+                               .checked(done)
+                               .onClick(cx.listener([](Panel &p, const ClickEvent &, Window &, Context<Panel> &c) {
+                                   p.done = !p.done;
+                                   c.notify();
+                               }))
+                               .child(u"Zrobione"))
                 .child(div().w(200).h(40).child(field));
     }
 };
@@ -140,8 +147,7 @@ struct Harness {
     Entity<Form> form;
     WebInput input;
     std::optional<std::u16string> clipboard;
-    Harness()
-        : form(app.newEntity<Form>())
+    Harness() : form(app.newEntity<Form>())
     {
         app.openWindow(tw, form);
         tw.settle();
@@ -205,11 +211,16 @@ void TestAtramentWeb::namedKeys_data()
     QTest::addColumn<QString>("dom");
     QTest::addColumn<QString>("name");
     const std::pair<const char *, const char *> rows[] = {
-            {"Enter", "enter"},         {"Escape", "escape"},     {"Tab", "tab"},       {"Backspace", "backspace"},
-            {"Delete", "delete"},       {"Insert", "insert"},     {"Home", "home"},     {"End", "end"},
-            {"PageUp", "pageup"},       {"PageDown", "pagedown"}, {"ArrowLeft", "left"}, {"ArrowRight", "right"},
-            {"ArrowUp", "up"},          {"ArrowDown", "down"},    {" ", "space"},       {"ContextMenu", "menu"},
-            {"F1", "f1"},               {"F5", "f5"},             {"F12", "f12"},       {"F24", "f24"},
+            {"Enter", "enter"},    {"Escape", "escape"},
+            {"Tab", "tab"},        {"Backspace", "backspace"},
+            {"Delete", "delete"},  {"Insert", "insert"},
+            {"Home", "home"},      {"End", "end"},
+            {"PageUp", "pageup"},  {"PageDown", "pagedown"},
+            {"ArrowLeft", "left"}, {"ArrowRight", "right"},
+            {"ArrowUp", "up"},     {"ArrowDown", "down"},
+            {" ", "space"},        {"ContextMenu", "menu"},
+            {"F1", "f1"},          {"F5", "f5"},
+            {"F12", "f12"},        {"F24", "f24"},
     };
     for (const auto &[dom, name] : rows)
         QTest::newRow(dom) << QString::fromUtf8(dom) << QString::fromUtf8(name);
@@ -271,8 +282,8 @@ void TestAtramentWeb::lettersAndTheirText()
 
 void TestAtramentWeb::modifierOnlyKeysAreNone()
 {
-    for (const char16_t *k : {u"Shift", u"Control", u"Alt", u"Meta", u"AltGraph", u"CapsLock", u"Dead",
-                              u"Process", u"Unidentified", u"", u"F123", u"Fn"})
+    for (const char16_t *k : {u"Shift", u"Control", u"Alt", u"Meta", u"AltGraph", u"CapsLock", u"Dead", u"Process",
+                              u"Unidentified", u"", u"F123", u"Fn"})
         QVERIFY2(!keystrokeFromDom(k, u"", {}), qPrintable(str(k)));
 }
 
@@ -579,9 +590,9 @@ void TestAtramentWeb::snapshotDescribesTheTree()
     QVERIFY((*save)[6] != u"0" && (*save)[7] == u"30");
     const auto *field = rowOf(rows, u"textbox", u"Tytuł");
     QVERIFY(field);
-    QVERIFY((*field)[3].find(u't') != std::u16string::npos); // editable
-    QVERIFY((*field)[3].find(u'f') != std::u16string::npos); // focusable
-    QCOMPARE((*field)[13], std::u16string()); // its text: none yet
+    QVERIFY((*field)[3].find(u't') != std::u16string::npos);                       // editable
+    QVERIFY((*field)[3].find(u'f') != std::u16string::npos);                       // focusable
+    QCOMPARE((*field)[13], std::u16string());                                      // its text: none yet
     const auto *progress = rowOf(rows, u"progressbar", u"Postęp\nsynchronizacji"); // a newline survives
     QVERIFY(progress);
     QCOMPARE((*progress)[13], std::u16string(u"40\\100")); // and a backslash
@@ -632,18 +643,20 @@ void TestAtramentWeb::nodeIdsRoundTrip()
 void TestAtramentWeb::galleryFontsAndOptions()
 {
     const auto fonts = gallery::loadFonts(BRULION_SOURCE_DIR "/assets/fonts");
-    QVERIFY(fonts->match(u"Brulion Inter") != kNoFace);     // assets/fonts/ui
+    QVERIFY(fonts->match(u"Brulion Inter") != kNoFace); // assets/fonts/ui
     QVERIFY(fonts->match(u"Brulion Literata") != kNoFace);
-    QVERIFY(fonts->match(u"Brulion Emoji") != kNoFace);     // beside it
+    QVERIFY(fonts->match(u"Brulion Emoji") != kNoFace); // beside it
     QVERIFY(fonts->faceFor(U'😀', fonts->match(u"Brulion Inter")) == fonts->match(u"Brulion Emoji"));
     QCOMPARE(gallery::loadFonts("/nonexistent-atrament-fonts")->faceCount(), std::size_t(0));
     QCOMPARE(gallery::loadFonts(BRULION_SOURCE_DIR "/assets/fonts/ui/OFL-Inter.txt")->faceCount(), std::size_t(0));
     // Only .ttf and .otf files: a font under another name and a folder named like one are not read.
     QTemporaryDir dir;
-    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"), dir.filePath(u"math.bin"_s)));
+    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"),
+                                       dir.filePath(u"math.bin"_s)));
     QVERIFY(QDir(dir.path()).mkdir(u"folder.ttf"_s));
     QCOMPARE(gallery::loadFonts(dir.path().toStdString().c_str())->faceCount(), std::size_t(0));
-    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"), dir.filePath(u"math.otf"_s)));
+    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"),
+                                       dir.filePath(u"math.otf"_s)));
     QCOMPARE(gallery::loadFonts(dir.path().toStdString().c_str())->faceCount(), std::size_t(1));
 
     // (As a program gets them: argv[argc] is null.)

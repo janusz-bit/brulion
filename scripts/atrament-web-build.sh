@@ -13,7 +13,7 @@
 # paths; docs/PERFORMANCE.md "Atrament in the browser").
 set -euo pipefail
 cd "$(dirname "$0")/.."
-build=build-atrament-web
+build='build-atrament-web'
 check=0
 bench=()
 while (($#)); do
@@ -27,6 +27,7 @@ done
 cache=${BRULION_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}}
 EMSDK=${EMSDK:-$cache/brulion-emsdk/emsdk}
 [[ -f $EMSDK/emsdk_env.sh ]] || { echo "atrament-web-build: no emsdk at $EMSDK (scripts/wasm-build.sh --setup)" >&2; exit 2; }
+# shellcheck disable=SC1091
 EMSDK_QUIET=1 source "$EMSDK/emsdk_env.sh" >/dev/null
 flags=-msimd128
 if [[ ! -f $build/build.ninja ]]; then

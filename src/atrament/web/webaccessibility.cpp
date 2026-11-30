@@ -12,10 +12,9 @@ namespace {
 
 // The ARIA roles in Role's order; empty: static text (the text itself), no node of its own.
 constexpr std::string_view kRoles[] = {
-        {},       "application", "group",   "button",   "checkbox",  "radio",       "switch",
-        "link",   {},            "heading", "textbox",  "list",      "listitem",    "img",
-        "group",  "tablist",     "tab",     "menuitem", "separator", "progressbar", "slider",
-        "dialog", "table",       "row",     "cell",     "columnheader",
+        {},          "application", "group",  "button",   "checkbox", "radio", "switch",  "link",         {},
+        "heading",   "textbox",     "list",   "listitem", "img",      "group", "tablist", "tab",          "menuitem",
+        "separator", "progressbar", "slider", "dialog",   "table",    "row",   "cell",    "columnheader",
 };
 static_assert(std::size(kRoles) == std::size_t(Role::ColumnHeader) + 1);
 
@@ -56,9 +55,9 @@ std::u16string flagsOf(const AccessibilityNode &n)
 {
     const AccessibilityStates &s = n.states;
     const std::pair<bool, char16_t> flags[] = {
-            {s.focusable, u'f'}, {s.focused, u'F'},  {s.selectable, u's'}, {s.selected, u'S'}, {s.checkable, u'c'},
-            {s.checked, u'C'},   {s.mixed, u'm'},    {s.disabled, u'd'},   {s.expandable, u'e'}, {s.expanded, u'E'},
-            {s.editable, u't'},  {s.multiline, u'M'}, {s.password, u'p'},  {s.offscreen, u'o'}, {n.hasRange, u'r'},
+            {s.focusable, u'f'}, {s.focused, u'F'},   {s.selectable, u's'}, {s.selected, u'S'},   {s.checkable, u'c'},
+            {s.checked, u'C'},   {s.mixed, u'm'},     {s.disabled, u'd'},   {s.expandable, u'e'}, {s.expanded, u'E'},
+            {s.editable, u't'},  {s.multiline, u'M'}, {s.password, u'p'},   {s.offscreen, u'o'},  {n.hasRange, u'r'},
     };
     std::u16string out;
     for (const auto &[on, letter] : flags)

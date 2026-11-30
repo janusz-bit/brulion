@@ -22,31 +22,40 @@ struct KeyName {
 };
 
 constexpr std::array kKeyNames{
-        KeyName{u"Enter", u"enter"},       KeyName{u"Escape", u"escape"},     KeyName{u"Tab", u"tab"},
-        KeyName{u"Backspace", u"backspace"}, KeyName{u"Delete", u"delete"},   KeyName{u"Insert", u"insert"},
-        KeyName{u"Home", u"home"},         KeyName{u"End", u"end"},           KeyName{u"PageUp", u"pageup"},
-        KeyName{u"PageDown", u"pagedown"}, KeyName{u"ArrowLeft", u"left"},    KeyName{u"ArrowRight", u"right"},
-        KeyName{u"ArrowUp", u"up"},        KeyName{u"ArrowDown", u"down"},    KeyName{u" ", u"space"},
-        KeyName{u"ContextMenu", u"menu"},  KeyName{u"BrowserBack", u"back"},
+        KeyName{u"Enter", u"enter"},         KeyName{u"Escape", u"escape"},    KeyName{u"Tab", u"tab"},
+        KeyName{u"Backspace", u"backspace"}, KeyName{u"Delete", u"delete"},    KeyName{u"Insert", u"insert"},
+        KeyName{u"Home", u"home"},           KeyName{u"End", u"end"},          KeyName{u"PageUp", u"pageup"},
+        KeyName{u"PageDown", u"pagedown"},   KeyName{u"ArrowLeft", u"left"},   KeyName{u"ArrowRight", u"right"},
+        KeyName{u"ArrowUp", u"up"},          KeyName{u"ArrowDown", u"down"},   KeyName{u" ", u"space"},
+        KeyName{u"ContextMenu", u"menu"},    KeyName{u"BrowserBack", u"back"},
 };
 
-bool isAsciiUpper(char16_t c) { return c >= u'A' && c <= u'Z'; }
-bool isAsciiLower(char16_t c) { return c >= u'a' && c <= u'z'; }
-bool isDigit(char16_t c) { return c >= u'0' && c <= u'9'; }
+bool isAsciiUpper(char16_t c)
+{
+    return c >= u'A' && c <= u'Z';
+}
+bool isAsciiLower(char16_t c)
+{
+    return c >= u'a' && c <= u'z';
+}
+bool isDigit(char16_t c)
+{
+    return c >= u'0' && c <= u'9';
+}
 
 // A named key value of the DOM ("Enter", "F5", "AltGraph"): ASCII letters and digits, more than
 // one, the first upper-case. Anything else is the text the key types.
 bool isNamedValue(std::u16string_view key)
 {
-    return key.size() > 1 && isAsciiUpper(key[0])
-            && std::all_of(key.begin(), key.end(), [](char16_t c) { return isAsciiUpper(c) || isAsciiLower(c) || isDigit(c); });
+    return key.size() > 1 && isAsciiUpper(key[0]) && std::all_of(key.begin(), key.end(), [](char16_t c) {
+               return isAsciiUpper(c) || isAsciiLower(c) || isDigit(c);
+           });
 }
 
 // "F1" … "F24" → "f1" … "f24".
 std::optional<std::u16string> functionKey(std::u16string_view key)
 {
-    if (key.size() < 2 || key.size() > 3 || key[0] != u'F'
-        || !std::all_of(key.begin() + 1, key.end(), isDigit))
+    if (key.size() < 2 || key.size() > 3 || key[0] != u'F' || !std::all_of(key.begin() + 1, key.end(), isDigit))
         return std::nullopt;
     return u"f" + std::u16string(key.substr(1));
 }
@@ -68,7 +77,7 @@ char16_t lowerExtendedA(char16_t c)
 bool isPlainUpper(char16_t c)
 {
     return isAsciiUpper(c) || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3AB && c != 0x3A2)
-            || (c >= 0x410 && c <= 0x42F);
+           || (c >= 0x410 && c <= 0x42F);
 }
 
 // The lower case of the letters a keyboard has (Latin, Latin-1, Latin Extended-A with Polish,
@@ -110,7 +119,8 @@ std::optional<std::u16string> positionName(std::u16string_view code)
 
 std::optional<std::u16string> nameOf(std::u16string_view key)
 {
-    const auto named = std::find_if(kKeyNames.begin(), kKeyNames.end(), [key](const KeyName &n) { return n.dom == key; });
+    const auto named =
+            std::find_if(kKeyNames.begin(), kKeyNames.end(), [key](const KeyName &n) { return n.dom == key; });
     if (named != kKeyNames.end())
         return std::u16string(named->name);
     if (auto f = functionKey(key))
