@@ -237,6 +237,73 @@ std::unique_ptr<WebGpuDevice> WebGpuDevice::create(std::string *error)
     return d;
 }
 
+#if !defined(__EMSCRIPTEN__)
+void WebGpuDevice::createAsync(Created done)
+{
+    std::string error;
+    std::unique_ptr<WebGpuDevice> device = create(&error);
+    done(std::move(device), std::move(error));
+}
+#else
+// The browser: requestAdapter, then requestDevice, each answered from the browser's event loop
+// (WGPUCallbackMode_AllowSpontaneous) — nothing here may wait for them.
+void WebGpuDevice::createAsync(Created done)
+{
+    struct Job {
+        std::unique_ptr<WebGpuDevice> device;
+        Created done;
+        void finish(std::string error)
+        {
+            Created callback = std::move(done);
+            std::unique_ptr<WebGpuDevice> d = error.empty() ? std::move(device) : nullptr;
+            delete this;
+            callback(std::move(d), std::move(error));
+        }
+    };
+    auto *job = new Job{std::unique_ptr<WebGpuDevice>(new WebGpuDevice), std::move(done)};
+    Handles &h = *job->device->m_handles;
+    h.instance = wgpuCreateInstance(nullptr);
+    if (!h.instance)
+        return job->finish("no WebGPU instance");
+    WGPURequestAdapterOptions options = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+    options.powerPreference = WGPUPowerPreference_HighPerformance;
+    WGPURequestAdapterCallbackInfo onAdapter = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+    onAdapter.mode = WGPUCallbackMode_AllowSpontaneous;
+    onAdapter.userdata1 = job;
+    onAdapter.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void *u, void *) {
+        auto *job = static_cast<Job *>(u);
+        if (status != WGPURequestAdapterStatus_Success)
+            return job->finish("no WebGPU adapter: " + text(message));
+        Handles &h = *job->device->m_handles;
+        h.adapter = adapter;
+        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+        if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+            job->device->m_adapterName = text(info.device);
+            job->device->m_backendName = nameOfBackend(info.backendType);
+            wgpuAdapterInfoFreeMembers(info);
+        }
+        WGPUDeviceDescriptor descriptor = WGPU_DEVICE_DESCRIPTOR_INIT;
+        descriptor.label = view("atrament");
+        descriptor.uncapturedErrorCallbackInfo.callback = reportUncapturedError;
+        WGPURequestDeviceCallbackInfo onDevice = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+        onDevice.mode = WGPUCallbackMode_AllowSpontaneous;
+        onDevice.userdata1 = job;
+        onDevice.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void *u2,
+                               void *) {
+            auto *job = static_cast<Job *>(u2);
+            if (status != WGPURequestDeviceStatus_Success)
+                return job->finish("no WebGPU device: " + text(message));
+            Handles &h = *job->device->m_handles;
+            h.device = device;
+            h.queue = wgpuDeviceGetQueue(device);
+            job->finish({});
+        };
+        wgpuAdapterRequestDevice(adapter, &descriptor, onDevice);
+    };
+    wgpuInstanceRequestAdapter(h.instance, &options, onAdapter);
+}
+#endif
+
 // ---- the renderer
 
 struct WebGpuRenderer::State {
