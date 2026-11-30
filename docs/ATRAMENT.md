@@ -3941,6 +3941,28 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
   four on the line split, PageView's link — each with the whole editor's tests; the web stream
   builds step 2 on it.
 
+### M5: when the GPU renderer can be the default (data, GPU stream, 2026-11-30)
+
+M5 drops QRhi: the own platforms draw with the standalone WebGPU renderer (gpu/webgpurenderer.h)
+through `GpuPresenter`, the CPU renderer behind it when there is no adapter (`Failed`: that
+window's frames on the CPU, tested by `tst_atrament_gpupresenter`). What each platform has, what
+it costs, and what keeps the GPU from being its default:
+
+| | today's switch | measured | costs | before the default |
+|---|---|---|---|---|
+| Wayland | `BRULION_ATRAMENT_RENDERER=gpu` | a scroll step 1.41 ms against the CPU's 3.21 (present 0.48 against 2.29; GPUI 1.74 / 0.59), the Intel iGPU and NVIDIA; `tst_atrament_wayland` presents through it | first frame +56 ms (the device and pipelines), RSS +5 MB (wgpu-native, the Vulkan driver) | nothing technical: invert the switch (GPU unless `=cpu`); remember a `Failed` start so a machine without Vulkan does not try at every start; Vulkan only (`BRULION_WEBGPU_BACKEND=gl` reaches GL where a display has EGL) |
+| web | the default since the hook (`?renderer=cpu` for the CPU) | headless Chromium on SwiftShader: a scroll frame 4.0 ms against the CPU's 7.1, a keystroke 3.1 against 21.3 (×4 CPU) | +26 kB brotli (emdawnwebgpu, the renderer, the shaders) | browsers without WebGPU fall to the CPU today: the WebGL2 renderer (in progress, `t3/atrament-webgl2`) between them |
+| Android | `debug.atrament.renderer=gpu` | the emulator's 31–33 checks with it (swangle: a software Vulkan, so no times worth reading); surface loss, background, a killed process, trim memory handled | wgpu-native static: +3.05 MB in the .so and in the APK (arm64 gallery: 8.55 MB with it, 5.50 without; the gate < 20 MB) | a real device (Pixel 9 Pro: Mali-G715, Vulkan 1.3 — frame times, memory, first frame, fling); minSdk 28 allows Vulkan 1.0-only or weak drivers on API 28–29 (Vulkan 1.1 is required only of devices launched with Android 10+): wgpu-native's GLES backend built in as the fallback (+size to measure) or Vulkan 1.1 as the condition and the CPU as the rest; a list of known bad drivers; the inverted switch and a remembered `Failed` |
+| Win32 | `BRULION_ATRAMENT_RENDERER=gpu` (the Win32 stream's hook, on main with its next push) | windows-2022's WARP: one frame on the GPU, `PrintWindow(PW_RENDERFULLCONTENT)` within 2 levels of the CPU's; `atrament-gpu-check` 34 primitives in 8 batches | wgpu_native.dll 3.4–3.6 MB (D3D12 + WGSL only, `scripts/wgpu-native-windows.sh`) | a real GPU's frame times; a resize of the swap chain measured |
+
+Sources: docs/PERFORMANCE.md "Atrament's WebGPU renderer against its CPU renderer and GPUI" (Wayland),
+the web stream's `tests/atrament/web/atrament-web.mjs --gpu` (web), the Android stream's gallery
+build with `scripts/atrament-android.sh` (NDK r27c, Release, the Gradle debug variant without R8;
+native libraries stored uncompressed, so an AAB on Play is smaller), the Win32 stream's
+`atrament-win32.yml` run. In short: Wayland and the web can make the GPU their default now (the
+web already has, with the CPU behind it until WebGL2 lands); Android after a real device and a
+decision on old Vulkan; Windows after a real GPU.
+
 ### M4: the desktop's appearance on Linux
 
 `freedesktop/appearance.h` reads how the user set the desktop to look and move from
