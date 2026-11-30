@@ -146,6 +146,10 @@ const QString kSource =
         "        b.ui.tabs({ { label = \"Ten\", view = \"v\", icon = \"dumbbell\" }, { label = \"Lista\", view = "
         "\"lista\", params = { a = 1 } } }, { label = \"Widoki\" }),\n"
         "        b.ui.timer({ stop = \"Pomiń\" }),\n"
+        "        b.ui.pager(\"listopad 2026\", { previous = { label = \"Poprzedni miesiąc\", params = { month = "
+        "\"2026-10\" } },\n"
+        "            next = { label = \"Następny miesiąc\", params = { month = \"2026-12\" } }, reset = { label = "
+        "\"Ten miesiąc\", params = {} } }),\n"
         "    })\n"
         "end, {\n"
         "    tick = function(a) said = a.what end,\n"
@@ -183,7 +187,8 @@ enum LineAt {
     PicturesLine,
     HeaderLine,
     TabsLine,
-    TimerLine
+    TimerLine,
+    PagerLine
 };
 
 } // namespace
@@ -313,7 +318,7 @@ private Q_SLOTS:
 
     void everyLineIsDrawn()
     {
-        QCOMPARE(m_model->rowCount(), TimerLine + 1);
+        QCOMPARE(m_model->rowCount(), PagerLine + 1);
         QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
         // What a screen reader is told of each line.
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
@@ -745,6 +750,36 @@ private Q_SLOTS:
         QVERIFY(m_tw->simulateClick(other->bounds.center()));
         QCOMPARE(views.count(), 1);
         QCOMPARE(views.first().at(0).toString(), u"lista"_s);
+    }
+
+    void aPeriodsPager()
+    {
+        // ‹ the title ›, "This month" at the line's end: each its view drawn again with its params,
+        // ← / Page Up and → / Page Down the arrows', Tab through the three.
+        QVERIFY2(node(at::Role::Heading, u"listopad 2026"), qPrintable(dump()));
+        QSignalSpy views(m_model.get(), &ExtensionViewModel::viewRequested);
+        const at::AccessibilityNode *previous = node(at::Role::Button, u"Poprzedni miesiąc");
+        QVERIFY2(previous, qPrintable(dump()));
+        QVERIFY(m_tw->simulateClick(previous->bounds.center()));
+        QCOMPARE(views.count(), 1);
+        QCOMPARE(views.last().at(0).toString(), u"v"_s);
+        QCOMPARE(views.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-10"_s}}));
+        QVERIFY(m_tw->simulateClick(node(at::Role::Button, u"Ten miesiąc")->bounds.center()));
+        QCOMPARE(views.last().at(1).toMap(), QVariantMap());
+        QVERIFY(node(at::Role::Button, u"Następny miesiąc")->bounds.left()
+                > node(at::Role::Heading, u"listopad 2026")->bounds.right());
+        QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine))); // the view takes the keys
+        QVERIFY(m_tw->simulateKeystrokes(u"left"));
+        QCOMPARE(views.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-10"_s}}));
+        QVERIFY(m_tw->simulateKeystrokes(u"pagedown"));
+        QCOMPARE(views.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-12"_s}}));
+        QCOMPARE(views.count(), 4);
+        QVERIFY(m_tw->simulateKeystrokes(u"shift-tab")); // (the last thing Tab reaches: "This month")
+        QVERIFY(ringAround(centre(PagerLine, 2)));
+        QVERIFY(m_tw->simulateKeystrokes(u"shift-tab"));
+        QVERIFY(ringAround(centre(PagerLine, 1)));
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QCOMPARE(views.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-12"_s}}));
     }
 
     void menusAreAskedOfTheHost()

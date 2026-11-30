@@ -447,6 +447,21 @@ std::optional<Tabs> tabsNode(const QVariantMap &node)
     return tabs;
 }
 
+/// One way of a pager (none: not given, or without params).
+std::optional<PagerStep> pagerStep(const QVariant &value)
+{
+    const QVariantMap step = value.toMap();
+    if (!step.contains(u"params"_s))
+        return std::nullopt;
+    return PagerStep{textAt(step, u"label"_s), {textAt(step, u"view"_s), step.value(u"params"_s).toMap()}};
+}
+
+Pager pagerNode(const QVariantMap &node)
+{
+    return {textAt(node, u"title"_s), pagerStep(node.value(u"previous"_s)), pagerStep(node.value(u"next"_s)),
+            pagerStep(node.value(u"reset"_s))};
+}
+
 /// What a lines list is being parsed into: the lines so far, cut at kMaxLines.
 class Lines {
 public:
@@ -558,6 +573,7 @@ const QHash<QString, LineReader> &lineReaders()
             {u"header"_s, [](Lines &l, const QVariantMap &n) { l.add(headerNode(n)); }},
             {u"tabs"_s, [](Lines &l, const QVariantMap &n) { l.addIf(tabsNode(n)); }},
             {u"timer"_s, [](Lines &l, const QVariantMap &n) { l.add(Timer{textAt(n, u"stop"_s)}); }},
+            {u"pager"_s, [](Lines &l, const QVariantMap &n) { l.add(pagerNode(n)); }},
     };
     return kReaders;
 }
@@ -618,7 +634,7 @@ constexpr std::array kLineKinds{
         QStringView(u"open"),        QStringView(u"run"),        QStringView(u"menu"),      QStringView(u"row"),
         QStringView(u"month"),       QStringView(u"chart"),      QStringView(u"tableHead"), QStringView(u"tableRow"),
         QStringView(u"heatmapHead"), QStringView(u"heatmapRow"), QStringView(u"pictures"),  QStringView(u"header"),
-        QStringView(u"tabs"),        QStringView(u"timer")};
+        QStringView(u"tabs"),        QStringView(u"timer"),      QStringView(u"pager")};
 static_assert(kLineKinds.size() == std::variant_size_v<LineContent>);
 constexpr std::array kControlKinds{QStringView(u"check"),  QStringView(u"stepper"), QStringView(u"text"),
                                    QStringView(u"link"),   QStringView(u"button"),  QStringView(u"open"),

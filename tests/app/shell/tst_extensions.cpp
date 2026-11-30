@@ -106,6 +106,10 @@ const QString kParts =
         "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = "
         "\"Strony\", view = \"czesci\", params = { group = \"page\" }, selected = true } }),\n"
         "        b.ui.timer({ stop = \"Pomiń\" }),\n"
+        "        b.ui.pager(\"listopad 2026\", { previous = { label = \"Poprzedni miesiąc\", params = { month = "
+        "\"2026-10\" } },\n"
+        "                                     next = { label = \"Następny miesiąc\", params = { month = \"2026-12\" } "
+        "} }),\n"
         "    })\n"
         "end)\n"
         "b.command(\"przerwa\", function(ctx) b.timer(90, { label = \"Przerwa\" }) end)\n"
@@ -1254,7 +1258,7 @@ private Q_SLOTS:
         model.setView(u"czesci"_s);
         model.refresh();
         QVERIFY2(model.error().isEmpty(), qPrintable(model.error()));
-        QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"tabs"_s, u"timer"_s}));
+        QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"tabs"_s, u"timer"_s, u"pager"_s}));
         const auto line = [&model](int row, int role) { return model.data(model.index(row), role); };
         // Tabs of one view, the raised one saying so itself.
         QCOMPARE(model.selectedTab(2), 1);
@@ -1290,6 +1294,27 @@ private Q_SLOTS:
         QVERIFY(ticks.count() >= 1);
         model.stopTimer();
         QTRY_VERIFY(model.timer().isEmpty());
+        // The pager: its title, its ways (no way back to the present here); a way taken, by a tap
+        // or by ← / → (Page Up / Page Down), is the view drawn again with its params.
+        QCOMPARE(line(4, ExtensionViewModel::TextRole).toString(), u"listopad 2026"_s);
+        const QVariantList ways = line(4, ExtensionViewModel::ItemsRole).toList();
+        QCOMPARE(ways.size(), 3);
+        QCOMPARE(ways[0].toMap().value(u"label"_s).toString(), u"Poprzedni miesiąc"_s);
+        QVERIFY(ways[1].toMap().value(u"shown"_s).toBool());
+        QVERIFY(!ways[2].toMap().value(u"shown"_s).toBool());
+        QSignalSpy pages(&model, &ExtensionViewModel::viewRequested);
+        model.turnPage(4, 1);
+        QCOMPARE(pages.count(), 1);
+        QCOMPARE(pages.last().at(0).toString(), u"czesci"_s);
+        QCOMPARE(pages.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-12"_s}}));
+        model.turnPage(4, 0); // (none given)
+        model.turnPage(3, 1); // (not a pager)
+        QCOMPARE(pages.count(), 1);
+        QVERIFY(model.activateKey(u"left"_s));
+        QCOMPARE(pages.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-10"_s}}));
+        QVERIFY(model.activateKey(u"PageDown"_s));
+        QCOMPARE(pages.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-12"_s}}));
+        QCOMPARE(pages.count(), 3);
     }
 
     void codeInMarkdown()

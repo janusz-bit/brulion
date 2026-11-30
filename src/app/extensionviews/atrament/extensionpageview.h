@@ -42,6 +42,7 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -218,6 +219,8 @@ private:
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Header &h);
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Tabs &t);
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Timer &t);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Pager &p);
+    atrament::Div iconButton(int row, int control, const QString &icon, const QString &name);
     // (extensionpictures.cpp)
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Pictures &p);
     void followPictures(atrament::Context<ExtensionPageView> &cx);
@@ -256,7 +259,9 @@ private:
     atrament::AnyElement menuButton(int row, int control, const QString &label);
     // What a small button does: its action, its menu (a select's options), the host's calendar (a
     // date); nothing (faded).
-    enum class SmallAction { Tap, Menu, Date, Pictures, StopTimer, Submit, None };
+    enum class SmallAction { Tap, Menu, Date, Pictures, StopTimer, Submit, Turn, None };
+    // A pager's ways by their control: 0 the previous, 1 the next, 2 back to the present.
+    static constexpr std::array<int, 3> kPagerSteps{-1, 1, 0};
     // BButton's look: framed on the card, on the accent (a run's), or bare (a timer's Skip).
     enum class ButtonStyle { Secondary, Primary, Ghost };
     // BButton (small, or as tall as `height`: normal) with its icon and words.

@@ -159,4 +159,40 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Timer &t)
                            .child(at::div().h(6).w(at::Length::percent(100 * share)).roundedFull().bg(m_look.accent)));
 }
 
+// A period's pager (the habits' month row): ‹ its title (medium weight) ›, the way back to the
+// present a ghost small button at the line's end; a way not given is room left empty (the title
+// stays where it is).
+at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Pager &p)
+{
+    const ExtensionPageView *self = this;
+    const auto turn = [&](int control, const std::optional<vt::PagerStep> &step,
+                          const QString &icon) -> at::AnyElement {
+        if (!step)
+            return at::div().size(m_look.controlHeight);
+        return iconButton(row, control, icon, step->label)
+                .onClick([self, row, control](const at::ClickEvent &click, at::Window &w, at::App &) {
+                    self->smallTap(row, control, SmallAction::Turn, click);
+                    w.stopPropagation();
+                });
+    };
+    at::Div line = at::div()
+                           .wFull()
+                           .flexRow()
+                           .itemsCenter()
+                           .gap(4)
+                           .child(turn(0, p.previous, u"chevron-left"_s))
+                           .child(at::div()
+                                          .minW0()
+                                          .fontMedium()
+                                          .lineClamp(1)
+                                          .role(at::Role::Heading)
+                                          .ariaLevel(2)
+                                          .child(at::text(u16View(p.title))))
+                           .child(turn(1, p.next, u"chevron-right"_s))
+                           .child(at::div().flex1());
+    if (!p.reset)
+        return line;
+    return std::move(line).child(smallButton(row, 2, p.reset->label, {}, SmallAction::Turn, {}, ButtonStyle::Ghost));
+}
+
 } // namespace brulion::extensionviews::atr

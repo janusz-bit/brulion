@@ -587,6 +587,7 @@ of one of the app's icons (`assets/icons/`: `folder`, `calendar-check`, `chart-c
 | `b.ui.header(title, { text?, button? })` | a page's header: its title, `text` a muted line under it, `button` a `b.ui.button`, `b.ui.run` or `b.ui.open` node at its end (on a phone its icon alone; a run without an icon gets "play") |
 | `b.ui.tabs(items, { selected?, label? })` | views of the extension as tabs: `items = { { label, view, params?, icon? } }` (at most 8; one without a label or a view is left out), the one whose `view` is `selected` raised — none given: the view drawn; a tab with `selected = true` is the raised one whatever view it opens (tabs of one view with other params); a tab opens its view as `b.ui.open` does (in the gym's, the flashcards' or the habits' page: the page's tab). `label` names them for a screen reader |
 | `b.ui.timer({ stop? })` | the extension's running timer (`b.timer`, "Timers" below): its label, the time left and a bar on the accent's tint, a button that stops it (`stop`: its words, "Skip" by default); nothing while none runs. The app counts it down every second without drawing the view again |
+| `b.ui.pager(title, { previous?, next?, reset? })` | a period's pager, as the habits' month: `title` (`"listopad 2026"`) between ‹ and ›, `reset` a quiet button at the line's end (back to the present: give it only while another period shows). Each way is `{ label, params, view? }` — the view (`""` or none: this one) drawn again with `params`, as `b.ui.open` does; `label` names an arrow for a screen reader and is the button's words —; a way without `params` is left out (its arrow's room stays empty). ← and Page Up take `previous`, → and Page Down `next` while no field is typed into |
 
 **Menus** — of `b.ui.menu`, of a check, of a month's day — are lists of items, each `{ label,
 action, args?, icon? }` (the view's action), `{ label, page, line? }` (opens the page, at its line
@@ -839,7 +840,7 @@ draws it.
 * **Fields.** `check`, `stepper`, `input`, `select`, `slider`, `date`, `toggle`, and `progress`.
 * **Pictures and charts.** `pictures` (the notebook's and the internet's, as a note's), `chart`
   (line or bar), `heatmap`, `month`, `table`.
-* **A page's own parts** (new: "Pages of their own" below): `header`, `tabs`, `timer`.
+* **A page's own parts** (new: "Pages of their own" below): `header`, `tabs`, `timer`, `pager`.
 
 **State and events.** A view's state is the extension's: its variables (a module's locals, as the
 "Mood" view's `mood`) and the notebook, read again each time the view is drawn (`b.revision()`
@@ -891,6 +892,9 @@ can have them and the built-ins need no QML of their own:
   time left, a bar and a button that stops it (`stop`: its label, "Skip" by default); nothing while
   none runs. The app counts it down (the view is not drawn again each second), and the banner
   under the top bar leaves out a timer that a view on screen shows.
+* `b.ui.pager(title, { previous?, next?, reset? })` — a period's pager (the habits' month row):
+  the title between ‹ and ›, a way back to the present at the line's end; each way the view drawn
+  again with its params, ← / Page Up and → / Page Down the arrows'.
 
 **Migration.** An extension needs no change: the same nodes are drawn by either drawer, and when
 the QML one leaves the build (docs/ATRAMENT.md, M5) nothing changes for extensions. Views that

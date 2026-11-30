@@ -146,6 +146,15 @@ ListView {
             return "escape"
         if (key === Qt.Key_Backspace)
             return "backspace"
+        // (A pager's: ← / Page Up the previous, → / Page Down the next.)
+        if (key === Qt.Key_Left)
+            return "left"
+        if (key === Qt.Key_Right)
+            return "right"
+        if (key === Qt.Key_PageUp)
+            return "pageup"
+        if (key === Qt.Key_PageDown)
+            return "pagedown"
         if (key >= Qt.Key_0 && key <= Qt.Key_9)
             return Js.numberToString(key - Qt.Key_0)
         if (key >= Qt.Key_A && key <= Qt.Key_Z && text.length === 1)
@@ -1216,6 +1225,56 @@ ListView {
                             tone: "accent"
                         }
                     }
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "pager"
+            // A period's pager (b.ui.pager): ‹ its title ›, a button back to the present at the
+            // line's end — each its view drawn again with its params (the habits' month row).
+            LineFrame {
+                id: pagerLine
+                objectName: "extensionPager"
+                required property int index
+                required property string lineText
+                required property list<var> lineItems
+                contentHeight: pagerPrevious.height
+                BIconButton {
+                    id: pagerPrevious
+                    objectName: "extensionPagerPrevious"
+                    x: pagerLine.contentX
+                    y: pagerLine.topPad
+                    visible: AppController.routeFlag(pagerLine.lineItems[0], "shown")
+                    label: AppController.routeText(pagerLine.lineItems[0], "label")
+                    iconName: "chevron-left"
+                    onClicked: list.lines.turnPage(pagerLine.index, -1)
+                }
+                BText {
+                    id: pagerTitle
+                    objectName: "extensionPagerTitle"
+                    x: pagerPrevious.x + pagerPrevious.width + Theme.space1
+                    y: pagerLine.topPad + (pagerPrevious.height - height) / 2
+                    text: pagerLine.lineText
+                    variant: "label"
+                }
+                BIconButton {
+                    objectName: "extensionPagerNext"
+                    x: pagerTitle.x + pagerTitle.width + Theme.space1
+                    y: pagerLine.topPad
+                    visible: AppController.routeFlag(pagerLine.lineItems[1], "shown")
+                    label: AppController.routeText(pagerLine.lineItems[1], "label")
+                    iconName: "chevron-right"
+                    onClicked: list.lines.turnPage(pagerLine.index, 1)
+                }
+                BButton {
+                    objectName: "extensionPagerReset"
+                    x: pagerLine.contentX + pagerLine.contentWidth - width
+                    y: pagerLine.topPad + (pagerPrevious.height - height) / 2
+                    visible: AppController.routeFlag(pagerLine.lineItems[2], "shown")
+                    size: "small"
+                    variant: "ghost"
+                    text: AppController.routeText(pagerLine.lineItems[2], "label")
+                    onClicked: list.lines.turnPage(pagerLine.index, 0)
                 }
             }
         }

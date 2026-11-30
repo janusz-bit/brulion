@@ -212,6 +212,7 @@ end, { label = "Erledigte Aufgaben archivieren" })
 | `b.ui.header("Fitness", { text = "Trainings in deinem Tagebuch", button = b.ui.run("Training starten", "start") })` | die Kopfzeile deiner Seite: ihr Titel, eine leisere Zeile darunter und ein Knopf an ihrem Ende (`b.ui.button`, `b.ui.run` oder `b.ui.open`) |
 | `b.ui.tabs({ { label = "Heute", view = "today", icon = "dumbbell" }, { label = "Fortschritt", view = "progress" } }, { selected = "today" })` | die Ansichten deiner Erweiterung als Reiter; der ausgewählte (`selected`) ist hervorgehoben (ohne ihn: die Ansicht, in der du bist), ein Tippen öffnet die Ansicht des Reiters |
 | `b.ui.timer({ stop = "Überspringen" })` | der laufende Timer deiner Erweiterung (`b.timer`): seine Beschriftung, die verbleibende Zeit und ein Balken sowie ein Knopf, der ihn anhält; nichts, solange keiner läuft |
+| `b.ui.pager("Woche 48", { previous = { label = "Vorige Woche", params = { week = 47 } }, next = { label = "Nächste Woche", params = { week = 49 } }, reset = { label = "Diese Woche", params = {} } })` | Pfeile um den Titel eines Zeitraums (wie der Monat der Gewohnheiten): jeder zeichnet deine Ansicht neu mit seinen `params`, `reset` ist ein leiser Knopf zurück zur Gegenwart (gib ihn nur an, solange ein anderer Zeitraum zu sehen ist); ← und → (Bild auf, Bild ab) wirken wie die Pfeile |
 
 Die sechs von `b.ui.input` bis `b.ui.progress` können in einer Reihe stehen oder allein auf einer eigenen Zeile, die sie dann ausfüllen.
 
@@ -228,8 +229,13 @@ b.view("heute", function(params)
 end, nil, { label = "Atmen", icon = "timer" })
 
 b.view("verlauf", function(params)
+    local week = params.week or 48
     return b.ui.column({
         b.ui.tabs({ { label = "Heute", view = "heute" }, { label = "Verlauf", view = "verlauf" } }),
+        b.ui.pager(`Woche {week}`, {
+            previous = { label = "Vorige Woche", params = { week = week - 1 } },
+            next = { label = "Nächste Woche", params = { week = week + 1 } },
+        }),
         b.ui.empty("Noch nichts", "Hier erscheinen deine Sitzungen.", "timer"),
     })
 end)

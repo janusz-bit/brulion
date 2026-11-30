@@ -16,14 +16,16 @@
 //   today.activate(row) / today.activateControl(row, control, value) / today.enterValue(row, control, "82,5")
 //
 // Lines (role lineType): header (lineText its title, lineHint its line, its button the controls of
-// lineControls), tabs (lineItems: { value — its index —, text, view, icon, selected }; activateTab()), timer (lineText
-// its button's words; the `timer` property what it shows; stopTimer()), heading, text (lineIcon, lineTone), empty
-// (lineTitle + lineText, lineIcon), markdown (lineHtml: the text rendered as a note's blocks — InlineRenderer's escaped
-// rich text —, lineSize "large" | "small" | "", lineAlign "center" | "", lineMuted), stats (lineItems: { label, value,
-// tone } each), divider, link, open, run, button (lineKey, linePrimary, lineTone, lineHint, lineIcon), menu (a "⋯":
-// menuLabels() / activateMenuItem()), row (controls — a lone input, select, slider, date, toggle or progress bar is a
-// row of its own, `lineBare`: no card), month (lineMonth "2026-11", lineDays — a map per day of the month { date, day,
-// state, tappable, menu } — and lineTitle its label; activateDay(), a day's menu), chart (chartData + chartSource for
+// lineControls), tabs (lineItems: { value — its index —, text, view, icon, selected }; activateTab()), pager
+// (lineText its title, lineItems its ways — the previous, the next, the present — { label, shown }; turnPage()), timer
+// (lineText its button's words; the `timer` property what it shows; stopTimer()), heading, text (lineIcon, lineTone),
+// empty (lineTitle + lineText, lineIcon), markdown (lineHtml: the text rendered as a note's blocks — InlineRenderer's
+// escaped rich text —, lineSize "large" | "small" | "", lineAlign "center" | "", lineMuted), stats (lineItems: { label,
+// value, tone } each), divider, link, open, run, button (lineKey, linePrimary, lineTone, lineHint,
+// lineIcon), menu (a "⋯": menuLabels() / activateMenuItem()), row (controls — a lone input, select,
+// slider, date, toggle or progress bar is a row of its own, `lineBare`: no card), month
+// (lineMonth "2026-11", lineDays — a map per day of the month { date, day, state, tappable, menu } —
+// and lineTitle its label; activateDay(), a day's menu), chart (chartData + chartSource for
 // ChartView), tableHead / tableRow (cells), pictures (lineItems: { src, alt, caption, web, host,
 // state — "ready" (url) | "loading" | "ask" (a picture from the internet that waits for
 // showPictures()) | "failed" (error) | "missing" (no such picture in the notebook) —; lineTitle its
@@ -316,6 +318,10 @@ public:
     QString timerText() const { return timer().value(QStringLiteral("text")).toString(); }
     /// The raised tab of a tabs line (its index; −1 none).
     Q_INVOKABLE int selectedTab(int row) const;
+    /// A pager's way taken — −1 the previous, 1 the next, 0 back to the present —: its view drawn
+    /// again with its params (viewRequested). (← / Page Up and → / Page Down take them too:
+    /// activateKey "left", "pageup", "right", "pagedown".)
+    Q_INVOKABLE void turnPage(int row, int step);
     /// The view's extension's timer stopped (a timer line's button).
     Q_INVOKABLE void stopTimer();
     /// A day of a month line tapped: its action with its args (nothing for a day without one).

@@ -231,6 +231,31 @@ QVariantList tabsFor(const vt::Tabs &tabs, int selected)
     return out;
 }
 
+/// A pager's way: −1 the previous, 1 the next, 0 back to the present (none: not given).
+const vt::PagerStep *pagerStep(const vt::Pager &p, int step)
+{
+    const std::optional<vt::PagerStep> &s = step < 0 ? p.previous : step > 0 ? p.next : p.reset;
+    return s ? &*s : nullptr;
+}
+
+/// A pager's ways in their order — the previous, the next, the present —: { label, shown } each.
+QVariantList pagerStepsFor(const vt::Pager &p)
+{
+    QVariantList out;
+    for (const int step : {-1, 1, 0}) {
+        const vt::PagerStep *s = pagerStep(p, step);
+        out << QVariantMap{{u"label"_s, s ? s->label : QString()}, {u"shown"_s, s != nullptr}};
+    }
+    return out;
+}
+
+/// The way a key takes a pager: ← and Page Up the previous, → and Page Down the next (0: none).
+int pagerTurnOf(const QString &key)
+{
+    static const QHash<QString, int> kTurns{{u"left"_s, -1}, {u"pageup"_s, -1}, {u"right"_s, 1}, {u"pagedown"_s, 1}};
+    return kTurns.value(key);
+}
+
 /// A button's or an open's look; none for the other kinds.
 template<class Variant>
 const vt::ButtonLook *lookOf(const Variant &v)
@@ -269,6 +294,8 @@ QString lineText(const vt::LineContent &content)
 {
     if (const auto *h = std::get_if<vt::Header>(&content))
         return h->title;
+    if (const auto *p = std::get_if<vt::Pager>(&content))
+        return p->title;
     if (const auto *t = std::get_if<vt::Timer>(&content))
         return t->stop;
     if (const auto *l = std::get_if<vt::Link>(&content))
@@ -593,6 +620,8 @@ QVariant ExtensionViewModel::roleOf(const Line &l, int role) const
             return heatCellsFor(*row);
         if (const auto *tabs = std::get_if<vt::Tabs>(&content))
             return tabsFor(*tabs, raisedTab(*tabs, m_view));
+        if (const auto *pager = std::get_if<vt::Pager>(&content))
+            return pagerStepsFor(*pager);
         const auto *pictures = std::get_if<vt::Pictures>(&content);
         if (!pictures)
             return QVariantList();
@@ -1160,6 +1189,15 @@ QVariantMap ExtensionViewModel::timer() const
     return {};
 }
 
+void ExtensionViewModel::turnPage(int row, int step)
+{
+    const auto *pager = !m_updating && row >= 0 && row < m_lines.size()
+                                ? std::get_if<vt::Pager>(&m_lines[row].view.content)
+                                : nullptr;
+    if (const vt::PagerStep *s = pager ? pagerStep(*pager, step) : nullptr)
+        go(s->target);
+}
+
 int ExtensionViewModel::selectedTab(int row) const
 {
     const auto *tabs = row >= 0 && row < m_lines.size() ? std::get_if<vt::Tabs>(&m_lines[row].view.content) : nullptr;
@@ -1204,9 +1242,13 @@ bool ExtensionViewModel::activateKey(const QString &key)
     const QString wanted = key.trimmed().toLower();
     if (m_updating || wanted.isEmpty())
         return false;
+    const int turn = pagerTurnOf(wanted);
     for (int row = 0; row < m_lines.size(); ++row) {
         const Line &l = m_lines[row];
-        if (l.controls) {
+        if (const auto *pager = std::get_if<vt::Pager>(&l.view.content); pager && turn != 0) {
+            if (const vt::PagerStep *s = pagerStep(*pager, turn))
+                return go(s->target);
+        } else if (l.controls) {
             for (int c = 0; c < l.controls->rowCount(); ++c) {
                 if (vt::keyOf(l.controls->control(c)) == wanted)
                     return runControl(l.controls->control(c), 0);

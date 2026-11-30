@@ -243,6 +243,17 @@ function ui.tabs(items, options)
     end
     return node
 end
+-- A period's pager: its title between ‹ and ›, each the view drawn again with its params, and a
+-- button back to the present: { previous = { label, params }, next = { label, params }, reset = { label, params } }.
+function ui.pager(title, options)
+    local node = { type = "pager", title = title }
+    if type(options) == "table" then
+        node.previous = options.previous
+        node.next = options.next
+        node.reset = options.reset
+    end
+    return node
+end
 function ui.timer(options)
     local node = { type = "timer" }
     if type(options) == "table" then

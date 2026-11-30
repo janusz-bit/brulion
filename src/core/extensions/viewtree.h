@@ -302,10 +302,21 @@ struct Timer {
     QString stop;
 };
 inline constexpr int kMaxTabs = 8;
+/// One way of a pager: its words (a screen reader's for ‹ and ›, the button's for the present) and
+/// the view drawn again with these params.
+struct PagerStep {
+    QString label;
+    OpenView target; ///< its view "" (the view drawn)
+};
+/// A period's pager (the habits' month): its title between ‹ and ›, a button back to the present.
+struct Pager {
+    QString title;
+    std::optional<PagerStep> previous, next, reset;
+};
 
 using LineContent =
         std::variant<Heading, Text, Empty, Markdown, Stats, Divider, Link, Button, Open, Run, MenuButton, Row, Month,
-                     Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures, Header, Tabs, Timer>;
+                     Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures, Header, Tabs, Timer, Pager>;
 struct Line {
     LineContent content;
     CardPart card = CardPart::None;

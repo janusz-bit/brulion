@@ -212,6 +212,7 @@ end, { label = "Przenieś zrobione zadania do archiwum" })
 | `b.ui.header("Siłownia", { text = "Treningi w dzienniku", button = b.ui.run("Zacznij trening", "start") })` | nagłówek twojej strony: tytuł, cichsza linia pod nim i przycisk na końcu (`b.ui.button`, `b.ui.run` albo `b.ui.open`) |
 | `b.ui.tabs({ { label = "Dziś", view = "today", icon = "dumbbell" }, { label = "Postęp", view = "progress" } }, { selected = "today" })` | widoki twojego rozszerzenia jako karty; wybrana (`selected`) jest wyróżniona (bez niej: widok, w którym jesteś), dotknięcie otwiera widok karty |
 | `b.ui.timer({ stop = "Pomiń" })` | trwający minutnik twojego rozszerzenia (`b.timer`): jego etykieta, pozostały czas i pasek oraz przycisk, który go zatrzymuje; nic, gdy żaden nie trwa |
+| `b.ui.pager("Tydzień 48", { previous = { label = "Poprzedni tydzień", params = { week = 47 } }, next = { label = "Następny tydzień", params = { week = 49 } }, reset = { label = "Ten tydzień", params = {} } })` | strzałki wokół tytułu okresu (jak miesiąc nawyków): każda rysuje twój widok jeszcze raz z jej `params`, `reset` to cichy przycisk powrotu do teraz (podaj go tylko, gdy widać inny okres); strzałki działają też pod ← i → (Page Up, Page Down) |
 
 Sześć od `b.ui.input` do `b.ui.progress` może stać w wierszu `row` albo w osobnej linii, którą wtedy wypełniają.
 
@@ -228,8 +229,13 @@ b.view("dzis", function(params)
 end, nil, { label = "Oddech", icon = "timer" })
 
 b.view("historia", function(params)
+    local week = params.week or 48
     return b.ui.column({
         b.ui.tabs({ { label = "Dziś", view = "dzis" }, { label = "Historia", view = "historia" } }),
+        b.ui.pager(`Tydzień {week}`, {
+            previous = { label = "Poprzedni tydzień", params = { week = week - 1 } },
+            next = { label = "Następny tydzień", params = { week = week + 1 } },
+        }),
         b.ui.empty("Jeszcze nic", "Tu pojawią się twoje sesje.", "timer"),
     })
 end)

@@ -212,6 +212,7 @@ end, { label = "Archive the done tasks" })
 | `b.ui.header("Gym", { text = "Workouts in your journal", button = b.ui.run("Start a workout", "start") })` | your page's header: its title, a quieter line under it and a button at its end (`b.ui.button`, `b.ui.run` or `b.ui.open`) |
 | `b.ui.tabs({ { label = "Today", view = "today", icon = "dumbbell" }, { label = "Progress", view = "progress" } }, { selected = "today" })` | your extension's views as tabs; the `selected` one is raised (without it: the view you are in), a tap opens the tab's view |
 | `b.ui.timer({ stop = "Skip" })` | your extension's running timer (`b.timer`): its label, the time left and a bar, and a button that stops it; nothing while no timer runs |
+| `b.ui.pager("Week 48", { previous = { label = "Previous week", params = { week = 47 } }, next = { label = "Next week", params = { week = 49 } }, reset = { label = "This week", params = {} } })` | arrows around a period's title (as the habits' month): each draws your view again with its `params`, `reset` is a quiet button back to the present (give it only while another period shows); ← and → (Page Up, Page Down) take the arrows too |
 
 The six from `b.ui.input` to `b.ui.progress` can stand in a row or on a line of their own, which they then fill.
 
@@ -228,8 +229,13 @@ b.view("today", function(params)
 end, nil, { label = "Breathing", icon = "timer" })
 
 b.view("history", function(params)
+    local week = params.week or 48
     return b.ui.column({
         b.ui.tabs({ { label = "Today", view = "today" }, { label = "History", view = "history" } }),
+        b.ui.pager(`Week {week}`, {
+            previous = { label = "Previous week", params = { week = week - 1 } },
+            next = { label = "Next week", params = { week = week + 1 } },
+        }),
         b.ui.empty("Nothing yet", "Your sessions will be listed here.", "timer"),
     })
 end)

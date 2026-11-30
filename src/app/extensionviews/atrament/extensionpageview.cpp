@@ -277,7 +277,9 @@ QString ExtensionPageView::shortcutName(const at::Keystroke &k)
     const QString key = QString::fromStdU16String(k.key);
     if (k.modifiers.control)
         return key == u"z" ? u"ctrl+z"_s : QString();
-    static const QStringList kNamed{u"space"_s, u"enter"_s, u"escape"_s, u"backspace"_s};
+    // (← → Page Up Page Down: a pager's.)
+    static const QStringList kNamed{u"space"_s, u"enter"_s, u"escape"_s, u"backspace"_s,
+                                    u"left"_s,  u"right"_s, u"pageup"_s, u"pagedown"_s};
     return kNamed.contains(key) || (key.size() == 1 && key.at(0).isLetterOrNumber()) ? key : QString();
 }
 
@@ -358,7 +360,13 @@ std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
     const int count = m_model ? m_model->rowCount() : 0;
     for (int row = 0; row < count; ++row) {
         const vt::Line *line = m_model->typedLine(row);
-        if (const auto *r = std::get_if<vt::Row>(&line->content)) {
+        if (const auto *pager = std::get_if<vt::Pager>(&line->content)) {
+            // (Its ways by their control: the previous 0, the next 1, the present 2.)
+            const std::array ways{&pager->previous, &pager->next, &pager->reset};
+            for (std::size_t control = 0; control < ways.size(); ++control)
+                if (ways[control]->has_value())
+                    out.emplace_back(row, int(control));
+        } else if (const auto *r = std::get_if<vt::Row>(&line->content)) {
             for (qsizetype i = 0; i < r->controls.size(); ++i) {
                 const auto *select = std::get_if<vt::Select>(&r->controls[i]);
                 if (reachable(r->controls[i]) && !(select && select->options.isEmpty()))
@@ -934,6 +942,7 @@ void ExtensionPageView::smallTap(int row, int control, SmallAction action, const
     case SmallAction::Date: askDate(row, control); break;
     case SmallAction::StopTimer: m_model->stopTimer(); break;
     case SmallAction::Pictures: m_model->showPictures(row); break;
+    case SmallAction::Turn: m_model->turnPage(row, kPagerSteps[std::size_t(std::clamp(control, 0, 2))]); break;
     case SmallAction::Submit:
         m_app->updateEntity<ExtensionPageView>(m_id,
                                                [row, control](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
@@ -963,10 +972,10 @@ at::Point ExtensionPageView::menuPoint(const at::ClickEvent &click, int row, int
     return r ? at::Point{r->left(), r->bottom()} : click.down.position;
 }
 
-at::AnyElement ExtensionPageView::menuButton(int row, int control, const QString &label)
+// BIconButton (ghost): an icon on a square as tall as a control, muted, the hover's and the press's
+// surface under it; named by `name` for a screen reader.
+at::Div ExtensionPageView::iconButton(int row, int control, const QString &icon, const QString &name)
 {
-    const ExtensionPageView *self = this;
-    const QString name = label.isEmpty() ? tr("More") : label;
     const float side = m_look.controlHeight;
     return focusable(at::div(), row, control)
             .relative()
@@ -980,12 +989,18 @@ at::AnyElement ExtensionPageView::menuButton(int row, int control, const QString
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(name))
+            .child(editor::atr::iconElement(icon, m_look.menuIconSize, m_look.muted))
+            .child(tracker(row, std::max(control, 0))); // (a line's own button: its control 0)
+}
+
+at::AnyElement ExtensionPageView::menuButton(int row, int control, const QString &label)
+{
+    const ExtensionPageView *self = this;
+    return iconButton(row, control, u"ellipsis"_s, label.isEmpty() ? tr("More") : label)
             .onClick([self, row, control](const at::ClickEvent &click, at::Window &w, at::App &) {
                 self->askMenu(row, control, QString(), self->menuPoint(click, row, std::max(control, 0)));
                 w.stopPropagation();
-            })
-            .child(editor::atr::iconElement(u"ellipsis"_s, m_look.menuIconSize, m_look.muted))
-            .child(tracker(row, std::max(control, 0))); // (a line's own button: its control 0)
+            });
 }
 
 // A row: its controls side by side, wrapping, on a sunken card of its own unless it is in a card

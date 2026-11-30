@@ -2934,7 +2934,10 @@ view passes its self-test on the desktop and the phone:
    header (the cards to study now, "Study" opening the review), their tabs, the decks' grouping
    (a second tabs line, each tab its own `selected`) and the deck a review or the statistics are
    about with "All cards" are fiszki.luau's on its page; FlashcardsView.qml keeps the route, Escape
-   and the "off" state. Next: the habits (the month's ‹ › row).
+   and the "off" state. **The pager** (2026-11-30): `b.ui.pager(title, { previous?, next?, reset?
+   })` — ‹ a period's title ›, a way back to the present —, each way the view drawn again with its
+   params (`turnPage`, and ← / Page Up, → / Page Down through `activateKey`), in both drawers (a
+   BIconButton pair and a ghost button; Atrament's icon buttons shared with the "⋯").
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
    tall as their lines.
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's

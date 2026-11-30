@@ -507,8 +507,22 @@ private Q_SLOTS:
             b.ui.tabs({}),
             b.ui.timer({ stop = "Pomiń" }),
             b.ui.timer(),
+            b.ui.pager("listopad 2026", {
+                previous = { label = "Poprzedni miesiąc", params = { month = "2026-10" } },
+                next = { label = "Następny miesiąc", params = { month = "2026-12" } },
+                reset = { label = "Ten miesiąc", params = {} },
+            }),
+            b.ui.pager("sam tytuł", { previous = { label = "bez params" } }),
         })"_s);
-        QCOMPARE(kinds(lines), (QStringList{u"header"_s, u"header"_s, u"tabs"_s, u"timer"_s, u"timer"_s}));
+        QCOMPARE(kinds(lines),
+                 (QStringList{u"header"_s, u"header"_s, u"tabs"_s, u"timer"_s, u"timer"_s, u"pager"_s, u"pager"_s}));
+        const auto &pager = as<vt::Pager>(lines[5]);
+        QCOMPARE(pager.title, u"listopad 2026"_s);
+        QVERIFY(pager.previous && pager.next && pager.reset);
+        QCOMPARE(pager.previous->label, u"Poprzedni miesiąc"_s);
+        QCOMPARE(pager.next->target.params, (QVariantMap{{u"month"_s, u"2026-12"_s}}));
+        QCOMPARE(pager.reset->target.params, QVariantMap());
+        QVERIFY(!as<vt::Pager>(lines[6]).previous); // (a way without params is none)
         const auto &header = as<vt::Header>(lines[0]);
         QCOMPARE(header.title, u"Siłownia"_s);
         QCOMPARE(header.text, u"Treningi w dzienniku"_s);
