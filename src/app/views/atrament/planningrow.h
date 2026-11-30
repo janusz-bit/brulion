@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace brulion::views::atr {
 
@@ -46,7 +47,24 @@ struct EntryRows {
 
     atrament::AnyElement row(int index, const AgendaEntry &e, bool past) const;
 
+    // The new look's chips of an entry (newlookchips.h), in their order: the kind of its date (none
+    // for a journal's or an event), its recurrence, its priority.
+    struct Chip {
+        QString text, kind, icon;
+    };
+    static std::vector<Chip> newChips(const AgendaEntry &e);
+    // An entry overdue (crimson in the new look), a reminder's or an alarm's (amber).
+    static bool overdue(const AgendaEntry &e) { return e.variant == u"overdue" && !e.closed; }
+    static bool rings(const AgendaEntry &e) { return e.variant == u"alarm" || e.variant == u"reminder"; }
+
 private:
+    atrament::Div line(int index, const AgendaEntry &e) const;
+    // The new look (AgendaLook::newLook): the time's column in mono (amber for a reminder), the
+    // box or the icon, the title and its chips in one wrapping flow, where it is written under them.
+    atrament::AnyElement newRow(int index, const AgendaEntry &e, bool past) const;
+    atrament::AnyElement newMarker(int index, const AgendaEntry &e) const;
+    atrament::AnyElement newFlow(const AgendaEntry &e, bool past) const;
+    atrament::AnyElement taskBox(int index, const AgendaEntry &e, float size) const;
     atrament::AnyElement marker(int index, const AgendaEntry &e) const;
     atrament::AnyElement texts(const AgendaEntry &e, bool past) const;
     atrament::AnyElement chip(const AgendaEntry &e) const;

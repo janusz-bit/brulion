@@ -52,7 +52,11 @@ constexpr SizeField<AgendaLook> kSizes[] = {
         {"maxWidth", &AgendaLook::maxWidth},     {"sideMargin", &AgendaLook::sideMargin},
         {"radius", &AgendaLook::radius},         {"marker", &AgendaLook::marker},
         {"entryMarker", &AgendaLook::entryMarker}, {"rowHeight", &AgendaLook::rowHeight},
-        {"chipMinWidth", &AgendaLook::chipMinWidth}};
+        {"chipMinWidth", &AgendaLook::chipMinWidth}, {"metaSize", &AgendaLook::metaSize},
+        {"labelSize", &AgendaLook::labelSize},   {"titleSize", &AgendaLook::titleSize},
+        {"timeColumn", &AgendaLook::timeColumn}, {"boxSize", &AgendaLook::boxSize},
+        {"chipHeight", &AgendaLook::chipHeight}, {"buttonHeight", &AgendaLook::buttonHeight}};
+constexpr FlagField<AgendaLook> kFlags[] = {{"newLook", &AgendaLook::newLook}};
 
 } // namespace
 
@@ -63,8 +67,9 @@ AgendaLook::ChipColors AgendaLook::chip(const QString &variant) const
 
 AgendaLook AgendaLook::fromMap(const QVariantMap &look)
 {
-    AgendaLook t = lookFrom(look, kColors, kSizes);
+    AgendaLook t = lookFrom(look, kColors, kSizes, kFlags);
     t.chips = chipsFrom(look.value(u"chips"_s));
+    t.monoFamily = look.value(u"monoFamily"_s).toString().toStdU16String();
     return t;
 }
 
@@ -120,6 +125,11 @@ QString AgendaEntry::eventDetails() const
     return joined({until, calendarName, location}, u" · "_s);
 }
 
+void overdueFirst(std::vector<AgendaEntry> &entries)
+{
+    std::stable_partition(entries.begin(), entries.end(), [](const AgendaEntry &e) { return EntryRows::overdue(e); });
+}
+
 AgendaView::Part AgendaView::partNamed(const QString &name)
 {
     static const QHash<QString, Part::Kind> kinds{
@@ -158,6 +168,8 @@ AgendaView::RowData AgendaView::rowData(int row) const
     d.hasJournal = i.data(CalendarModel::HasJournalRole).toBool();
     for (const QVariant &entry : i.data(CalendarModel::ItemsRole).toList())
         d.entries.push_back(AgendaEntry::from(entry.toMap()));
+    if (m_look.newLook)
+        overdueFirst(d.entries);
     return d;
 }
 
@@ -237,7 +249,8 @@ at::AnyElement AgendaView::renderRow(std::size_t row)
                            .textColor(m_look.text)
                            .child(header(r, d))
                            .child(std::move(entries))
-                           .child(at::div().mt(8).h(1).bg(m_look.separator))
+                           // (The new look parts days by room, not a line: DESIGN.md "No Hairline".)
+                           .child(at::div().mt(8).h(1).bg(m_look.newLook ? at::transparent() : m_look.separator))
                            .child(tracker(r, {Part::Day})));
 }
 
@@ -307,6 +320,9 @@ at::AnyElement AgendaView::dayDisc(const RowData &d)
             .textSize(m_look.numberSize)
             .fontBold()
             .fontFeatures(u"tnum")
+            // (The new look's numbers in the mono font: DESIGN.md "Meta".)
+            .when(m_look.newLook && !m_look.monoFamily.empty(),
+                  [family = m_look.monoFamily](at::Div &&e) { return std::move(e).fontFamily(family); })
             .textColor(number)
             .ariaHidden()
             .child(at::text(u16View(QString::number(d.day))));

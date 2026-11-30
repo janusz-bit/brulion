@@ -76,6 +76,17 @@ struct AgendaLook {
     float entryMarker = 24; // an entry's first column: its box, icon or colour (touch: Theme.touchTarget)
     float rowHeight = 34;  // an entry's least height (Theme.listItemHeight)
     float chipMinWidth = 300; // a row narrower than this shows no chip (PlanningItemRow)
+    // The new look (Theme.newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar" and
+    // "Screens → Tasks"): its rows and the fields below. Off, none of them is read.
+    bool newLook = false;
+    float metaSize = 11;     // times and counts in the mono font (Theme.textXs)
+    float labelSize = 12;    // a section's label (Theme.textSm)
+    float titleSize = 17;    // the day panel's date (Theme.textLg)
+    float timeColumn = 44;   // an entry's time
+    float boxSize = 17;      // a task's box drawn (its target: entryMarker)
+    float chipHeight = 20;   // a chip
+    float buttonHeight = 34; // the day panel's actions (Theme.controlHeight)
+    std::u16string monoFamily; // times, counts, numbers (Theme.fontMono)
     // A chip's colours by its variant (lookmap.h).
     using ChipColors = atr::ChipColors;
     ChipMap chips;
@@ -105,6 +116,10 @@ struct AgendaEntry {
     // An event's "until 15:00" / "continues", its calendar and its place, joined with " · ".
     QString eventDetails() const;
 };
+
+// The new look's order of a day's entries (docs/REDESIGN.md "Screens → Tasks"): the overdue ones
+// first, the others as they were.
+void overdueFirst(std::vector<AgendaEntry> &entries);
 
 class AgendaView {
 public:

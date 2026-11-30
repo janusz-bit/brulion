@@ -7,6 +7,7 @@
 #include "agendaview.h"
 #include "calendarmodel.h"
 #include "pageicons.h"
+#include "planningrow.h"
 #include "taskbox.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -162,6 +163,10 @@ private Q_SLOTS:
     void daysFollowTheModel();
     void lookFromItsMap();
     void partsByName();
+    void newLookOverdueFirstAndCrimson();
+    void newLookChipsNeverCut();
+    void newLookTimesAndAlarms();
+    void newLookChipsAndFields();
 };
 
 // Each day a row: its title (capitalized) as a button (", today" on today's), "Today" / "Jutro" /
@@ -585,6 +590,189 @@ void TestAtramentAgenda::partsByName()
     QVERIFY((AgendaView::partNamed(u"box 1"_s) == P{P::Box, 1}));
     QVERIFY((AgendaView::partNamed(u"day"_s) == P{P::Day, 0}));
     QVERIFY((AgendaView::partNamed(QString()) == P{P::Day, 0}));
+}
+
+
+// ---- The new look (AgendaLook::newLook; docs/REDESIGN.md "Screens → Calendar", "Screens → Tasks") ----
+
+namespace {
+
+const ChipColors kNeutral{at::rgb(0xe3e7ec), at::rgb(0x4c5361)};
+const ChipColors kOverdue{at::rgb(0xf6dde3), at::rgb(0xc01f43)};
+const ChipColors kAmber{at::rgb(0xf6e7c8), at::rgb(0x8f5c00)};
+
+// The new look on, its chips' colours distinct (the tests find them by colour).
+void newLook(Harness &h)
+{
+    h.view.update(h.app, [](AgendaView &v, at::Context<AgendaView> &cx) {
+        AgendaLook look = v.look();
+        look.newLook = true;
+        look.chips[u"neutral"_s] = kNeutral;
+        look.chips[u"overdue"_s] = kOverdue;
+        look.chips[u"reminder"_s] = kAmber;
+        look.chips[u"done"_s] = {at::rgb(0xe3e7ee), at::rgb(0x5f6673)};
+        v.setLook(look, cx);
+    });
+    h.tw.settle();
+}
+
+// Today's entries with an overdue task at their end (the model's order).
+void withOverdue(Harness &h)
+{
+    QVariantList today = h.model.item(1)->data(CalendarModel::ItemsRole).toList();
+    today.append(entry(u"Zamówić płytki"_s, {{u"kind"_s, u"due"_s},
+                                             {u"variant"_s, u"overdue"_s},
+                                             {u"isTask"_s, true},
+                                             {u"status"_s, u"todo"_s},
+                                             {u"priority"_s, u"high"_s},
+                                             {u"spec"_s, u"2026-10-10"_s}}));
+    h.model.item(1)->setData(today, CalendarModel::ItemsRole);
+    h.tw.settle();
+}
+
+int spritesIn(Harness &h, at::Rect in, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == color && in.contains(g->bounds.center()))
+            ++n;
+    return n;
+}
+
+int quadsIn(Harness &h, at::Rect in, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == color && in.contains(q->bounds.center()))
+            ++n;
+    return n;
+}
+
+} // namespace
+
+// The new look: a day's overdue task first, its box framed crimson, its "Overdue" chip crimson; its
+// priority "High" in ink with its arrow (never red); the old look keeps the model's order.
+void TestAtramentAgenda::newLookOverdueFirstAndCrimson()
+{
+    Harness h;
+    withOverdue(h);
+    QCOMPARE(h.agenda().rowData(1).entries.front().title, u"Zadzwonić do fachowca"_s); // (old: the model's order)
+    newLook(h);
+    const AgendaView &v = h.agenda();
+    QCOMPARE(v.rowData(1).entries.front().title, u"Zamówić płytki"_s);
+    QCOMPARE(v.rowData(1).entries.at(1).title, u"Zadzwonić do fachowca"_s);
+    const at::Rect overdue = h.part(1, P::Entry, 0);
+    QVERIFY2(h.dump().contains(u"Zamówić płytki, Overdue, Remont"_s), qPrintable(h.dump()));
+    // Its box's frame crimson.
+    int framed = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->borderColor == kOverdue.text && h.part(1, P::Box, 0).contains(q->bounds.center()))
+            ++framed;
+    QCOMPARE(framed, 1);
+    // "Overdue" in crimson on its tint; "High" in ink — the title and it the ink's only words —, its
+    // arrow in ink too; nothing else crimson.
+    QCOMPARE(quadsIn(h, overdue, kOverdue.background), 1);
+    QCOMPARE(spritesIn(h, overdue, kOverdue.text), int(u"Overdue"_s.size()));
+    QCOMPARE(spritesIn(h, overdue, v.look().text), int(u"Zamówićpłytki"_s.size() + u"High"_s.size()));
+    int arrows = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && path->color == v.look().text && overdue.contains(path->bounds.center()))
+            ++arrows;
+    QVERIFY(arrows > 0);
+    // A toggle on its box ticks it off (its parts follow the new order).
+    h.tw.simulateClick(h.part(1, P::Box, 0).center());
+    QCOMPARE(h.actions.last(), u"toggle entry=Zamówić płytki"_s);
+}
+
+// The new look's chips never cut: at a width where the old look shows none they are all there,
+// whole — inside the row, each as wide as its words —, moving under the title when it is long.
+void TestAtramentAgenda::newLookChipsNeverCut()
+{
+    Harness h(300);
+    QVariantList today = h.model.item(1)->data(CalendarModel::ItemsRole).toList();
+    QVariantMap fuga = today[1].toMap();
+    fuga.insert(u"title"_s, u"Kupić fugę do łazienki i kuchni na sobotę"_s);
+    fuga.insert(u"rule"_s, u"co tydzień"_s);
+    today[1] = fuga;
+    h.model.item(1)->setData(today, CalendarModel::ItemsRole);
+    h.tw.settle();
+    QCOMPARE(quadsIn(h, h.part(1, P::Entry, 1), h.agenda().look().chip(u"due"_s).background), 0); // (old: no chip)
+    newLook(h);
+    const at::Rect row = h.part(1, P::Entry, 1);
+    std::vector<at::Rect> chips;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == kNeutral.background && row.contains(q->bounds.center()))
+            chips.push_back(q->bounds);
+    QCOMPARE(int(chips.size()), 2); // "Due", "co tydzień"
+    for (const at::Rect &c : chips)
+        QVERIFY(c.left() >= row.left() && c.right() <= row.right());
+    QCOMPARE(spritesIn(h, chips[1], kNeutral.text), int(u"cotydzień"_s.size())); // (whole: no "…")
+    // (The title wraps: the chips under its first line.)
+    QVERIFY(chips[0].top() > h.part(1, P::Box, 1).bottom());
+    QCOMPARE(EntryRows::newChips(AgendaEntry::from(fuga)).size(), std::size_t(2));
+}
+
+// The new look's times in the time's column — a reminder's and an alarm's amber, an event's faint —,
+// an alarm's row on amber with its bell; days part by room, no line.
+void TestAtramentAgenda::newLookTimesAndAlarms()
+{
+    Harness h;
+    QVERIFY(h.quads(h.agenda().look().separator) >= 4);
+    newLook(h);
+    const AgendaLook &look = h.agenda().look();
+    QCOMPARE(h.quads(look.separator), 0);
+    const at::Rect alarm = h.part(1, P::Entry, 0);
+    QCOMPARE(quadsIn(h, alarm, kAmber.background), 2); // (the row, its "Alarm" chip)
+    QVERIFY(spritesIn(h, alarm, kAmber.text) >= int(u"09:00"_s.size() + u"Alarm"_s.size()));
+    const at::Rect event = h.part(1, P::Entry, 2);
+    QCOMPARE(spritesIn(h, event, look.faint), int(u"13:00"_s.size() + u"until14:00·Praca·Biuro"_s.size()));
+    // Every entry's time starts at the same place: the time's column.
+    QCOMPARE(h.part(1, P::Entry, 0).left(), h.part(1, P::Entry, 2).left());
+}
+
+// The new look's chips of an entry: its kind's (none for a journal or an event), its recurrence, its
+// priority (not when closed); the order of a day's entries; the look's new fields.
+void TestAtramentAgenda::newLookChipsAndFields()
+{
+    const auto chips = [](const QVariantMap &m) {
+        QStringList out;
+        for (const EntryRows::Chip &c : EntryRows::newChips(AgendaEntry::from(m)))
+            out.append(c.kind + u':' + c.text + u':' + c.icon);
+        return out;
+    };
+    QCOMPARE(chips({{u"kind"_s, u"due"_s}, {u"variant"_s, u"due"_s}, {u"priority"_s, u"low"_s}}),
+             (QStringList{u"due:Due:calendar"_s, u"priority:Low:arrow-down"_s}));
+    QCOMPARE(chips({{u"kind"_s, u"reminder"_s}, {u"variant"_s, u"alarm"_s}}), QStringList{u"alarm:Alarm:bell"_s});
+    QCOMPARE(chips({{u"kind"_s, u"reminder"_s}, {u"variant"_s, u"reminder"_s}}), QStringList{u"reminder:Reminder:alarm-clock"_s});
+    QCOMPARE(chips({{u"kind"_s, u"start"_s}, {u"variant"_s, u"neutral"_s}}), QStringList{u"start:Starts:calendar-clock"_s});
+    QCOMPARE(chips({{u"kind"_s, u"scheduled"_s}, {u"variant"_s, u"scheduled"_s}, {u"recurring"_s, true}, {u"rule"_s, u"co dzień"_s}}),
+             (QStringList{u"scheduled:Scheduled:hourglass"_s, u"recurrence:co dzień:repeat"_s}));
+    QCOMPARE(chips({{u"kind"_s, u"done"_s}, {u"variant"_s, u"done"_s}, {u"closed"_s, true}, {u"priority"_s, u"high"_s}}),
+             QStringList{u"done:Done:check"_s});
+    QCOMPARE(chips({{u"kind"_s, u"journal"_s}, {u"variant"_s, u"neutral"_s}}), QStringList{});
+    QCOMPARE(chips({{u"kind"_s, u"event"_s}, {u"variant"_s, u"event"_s}}), QStringList{});
+    std::vector<AgendaEntry> day = {AgendaEntry::from({{u"title"_s, u"a"_s}, {u"variant"_s, u"due"_s}}),
+                                    AgendaEntry::from({{u"title"_s, u"b"_s}, {u"variant"_s, u"overdue"_s}}),
+                                    AgendaEntry::from({{u"title"_s, u"c"_s}, {u"variant"_s, u"overdue"_s}, {u"closed"_s, true}}),
+                                    AgendaEntry::from({{u"title"_s, u"d"_s}, {u"variant"_s, u"overdue"_s}})};
+    overdueFirst(day);
+    QString order;
+    for (const AgendaEntry &e : day)
+        order += e.title;
+    QCOMPARE(order, u"bdac"_s);
+    QVERIFY(!AgendaLook::fromMap({}).newLook);
+    const AgendaLook look = AgendaLook::fromMap({{u"newLook"_s, true},   {u"monoFamily"_s, u"Mono"_s}, {u"metaSize"_s, 12},
+                                                 {u"labelSize"_s, 13},   {u"titleSize"_s, 18},       {u"timeColumn"_s, 46},
+                                                 {u"boxSize"_s, 16},     {u"chipHeight"_s, 21},      {u"buttonHeight"_s, 44}});
+    QVERIFY(look.newLook);
+    QCOMPARE(look.monoFamily, std::u16string(u"Mono"));
+    QCOMPARE(look.metaSize, 12.0f);
+    QCOMPARE(look.labelSize, 13.0f);
+    QCOMPARE(look.titleSize, 18.0f);
+    QCOMPARE(look.timeColumn, 46.0f);
+    QCOMPARE(look.boxSize, 16.0f);
+    QCOMPARE(look.chipHeight, 21.0f);
+    QCOMPARE(look.buttonHeight, 44.0f);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentAgenda)

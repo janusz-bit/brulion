@@ -32,6 +32,7 @@ qt_add_library(brulion_views_atrament STATIC
     bottomnav.h bottomnav.cpp statusbar.h statusbar.cpp keycaps.h keycaps.cpp toasts.h toasts.cpp pagetree.h pagetree.cpp
     sideways.h sideways.cpp
     taskbox.h taskbox.cpp
+    newlookchips.h newlookchips.cpp
     lookmap.h
     partrecorder.h
 )
