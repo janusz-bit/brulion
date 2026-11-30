@@ -834,13 +834,7 @@ const QImage &GraphItem::spriteFor(const QColor &color, bool ring, double radius
 
 const QColor &GraphItem::kindColor(GraphModel::Kind kind) const
 {
-    switch (kind) {
-    case GraphModel::Kind::Journal: return m_journal;
-    case GraphModel::Kind::Tag: return m_tag;
-    case GraphModel::Kind::Missing: return m_missing;
-    case GraphModel::Kind::Page: break;
-    }
-    return m_page;
+    return graphframe::kindColor(kind, m_page, m_journal, m_tag, m_missing);
 }
 
 void GraphItem::render(QPainter *painter, QSizeF size)

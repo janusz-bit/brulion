@@ -1,0 +1,49 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Brulion
+
+// GraphAtramentCanvas — the link graph drawn by Atrament (AppSettings.viewsAtrament, Settings →
+// Editor, or `--atrament-views`; docs/ATRAMENT.md "Views of the notebook", Graph): GraphView's
+// GraphModel drawn by views/atrament/graphview.h in the GraphItem's place, with GraphItem's colours.
+// GraphView loads it by file name where Atrament is built; what the drawing tells (viewAction) goes
+// to GraphView's atramentAction(), what GraphView asks goes back as viewCommand().
+AtramentView {
+    id: canvas
+
+    /// GraphView (an Item: its functions are called by name).
+    property Item graphView
+    /// The room kept clear of the toolbar when the graph is fitted (GraphItem.fitTopMargin).
+    property real fitTop: Theme.space8
+
+    view: "graph"
+    focus: true
+    viewLook: ({
+        background: Theme.bg,
+        edge: Theme.fg.alpha(Theme.dark ? 0.5 : 0.42),
+        highlight: Theme.accent,
+        page: Theme.link,
+        journal: Theme.markColor("journal"),
+        tag: Theme.chipRecurrenceFg,
+        missing: Theme.linkMissing,
+        focus: Theme.warning,
+        label: Theme.fg,
+        labelBackground: Theme.bg.alpha(0.8),
+        textSize: Theme.textXs,
+        labelZoom: Theme.touchUi ? 1.0 : 1.15,
+        fitTop: canvas.fitTop,
+        fitBottom: Theme.narrow ? Theme.space12 : Theme.space10,
+        touch: Theme.touchUi,
+        uiFamily: Theme.fontUi
+    })
+    Accessible.role: Accessible.Graphic
+    Accessible.name: qsTr("Link graph")
+    onViewAction: (action, args) => QmlCall.call2(canvas.graphView, "atramentAction", action, args)
+    // The search ("/" or Ctrl+F): GraphView's toolbar (the drawing's keys are its own).
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Slash || (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier))) {
+            QmlCall.call(canvas.graphView, "focusSearch")
+            event.accepted = true
+        }
+    }
+}

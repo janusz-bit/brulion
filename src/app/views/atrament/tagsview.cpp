@@ -36,13 +36,13 @@ constexpr SizeField<TagsLook> kSizes[] = {{"textSize", &TagsLook::textSize},    
                                           {"radius", &TagsLook::radius},         {"iconSize", &TagsLook::iconSize},
                                           {"gap", &TagsLook::gap},               {"buttonSize", &TagsLook::buttonSize}};
 
+constexpr FlagField<TagsLook> kFlags[] = {{"nested", &TagsLook::nested}};
+
 } // namespace
 
 TagsLook TagsLook::fromMap(const QVariantMap &map)
 {
-    TagsLook look = lookFrom(map, kColors, kSizes);
-    look.nested = map.value(u"nested"_s).toBool();
-    return look;
+    return lookFrom(map, kColors, kSizes, kFlags);
 }
 
 TagListView::Part TagListView::partNamed(const QString &name)

@@ -9,6 +9,9 @@ brulion_add_test(tst_atrament_pages SOURCES tst_atrament_pages.cpp LIBS brulion_
 target_compile_definitions(tst_atrament_pages PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_tags SOURCES tst_atrament_tags.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_tags PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_graph SOURCES tst_atrament_graph.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_include_directories(tst_atrament_graph PRIVATE ${PROJECT_SOURCE_DIR}/tests/app/planning)
+target_compile_definitions(tst_atrament_graph PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -97,6 +100,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     # filter into the list, ↓, a tag clicked.
     brulion_atrament_selftest(tst_views_qml_atrament_tags PHONE
         ARGS --demo --route tags --editor-script tags-atrament-selftest --atrament-views
+            --size 1000x800 --now "2026-10-14 10:00")
+    # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
+    # clicked opening it (a finger: tapped once selecting, twice opening).
+    brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE
+        ARGS --demo --route graph --editor-script graph-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
     # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button — with the

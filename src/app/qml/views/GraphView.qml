@@ -40,8 +40,82 @@ FocusScope {
     property int depth: 1
     property string focusPath
     readonly property string focusTitle: focusPath !== "" ? Workspace.pageTitle(focusPath) : ""
+    /// The graph drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or `--atrament-views`;
+    /// where Atrament is built): GraphAtramentCanvas over the GraphItem's place, the overlays the
+    /// same (docs/ATRAMENT.md "Views of the notebook", Graph).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// The drawing's state as either renderer has it: the selected and the hovered node, where the
+    /// highlighted one is (the cards').
+    property string drawnSelected: ""
+    property string drawnHovered: ""
+    property point drawnHighlight: Qt.point(0, 0)
+    readonly property string selectedId: root.usesAtrament ? root.drawnSelected : graph.selectedId
+    readonly property string hoveredId: root.usesAtrament ? root.drawnHovered : graph.hoveredId
+    readonly property point highlightedPosition: root.usesAtrament ? root.drawnHighlight : graph.highlightedPosition
     /// The card shows the selected node (search, tap) with its buttons.
-    readonly property string cardId: graph.selectedId
+    readonly property string cardId: root.selectedId
+
+    // What the view asks of the drawing, whichever draws it.
+    function graphSelect(id: string): void {
+        if (root.usesAtrament && atramentGraph.item !== null) {
+            root.drawnSelected = id
+            QmlCall.call2(atramentGraph.item, "viewCommand", "select", { id: id })
+        } else {
+            graph.selectedId = id
+        }
+    }
+    function graphCommand(name: string, args: var): void {
+        if (root.usesAtrament && atramentGraph.item !== null)
+            QmlCall.call2(atramentGraph.item, "viewCommand", name, args)
+    }
+    function graphReset(): void {
+        if (root.usesAtrament)
+            root.graphCommand("resetView", {})
+        else
+            graph.resetView()
+    }
+    function graphZoomBy(factor: real): void {
+        if (root.usesAtrament)
+            root.graphCommand("zoomBy", { factor: factor })
+        else
+            graph.zoomBy(factor)
+    }
+    function graphFitAll(): void {
+        if (root.usesAtrament)
+            root.graphCommand("fitAll", {})
+        else
+            graph.fitAll()
+    }
+    function focusSearch(): void {
+        toolbar.focusSearch()
+    }
+    function graphFocus(): void {
+        if (root.usesAtrament && atramentGraph.item !== null)
+            (atramentGraph.item as Item).forceActiveFocus()
+        else
+            graph.forceActiveFocus()
+    }
+    /// What the graph drawn by Atrament tells (views/atrament/graphview.h's actions).
+    MapHolder { id: actionInfo }
+    function atramentAction(action: string, args: var): void {
+        actionInfo.map = args
+        const id = "" + AppController.routeText(actionInfo.map, "id")
+        const x = 0 + AppController.routeInt(actionInfo.map, "x", 0)
+        const y = 0 + AppController.routeInt(actionInfo.map, "y", 0)
+        if (action === "open") {
+            root.drawnSelected = id
+            root.openNode(id)
+        } else if (action === "selected") {
+            root.drawnSelected = id
+            root.drawnHighlight = Qt.point(x, y)
+        } else if (action === "hovered") {
+            root.drawnHovered = id
+            if (id !== "")
+                root.drawnHighlight = Qt.point(x, y)
+        } else if (action === "background") {
+            root.drawnSelected = ""
+        }
+    }
 
     function flag(value: var): bool {
         return value === true || value === "true"
@@ -50,8 +124,8 @@ FocusScope {
         focusPath = AppController.routeText(route, "path")
         localMode = focusPath !== ""
         depth = AppController.routeText(route, "depth") === "2" ? 2 : 1
-        graph.selectedId = ""
-        graph.resetView()
+        root.graphSelect("")
+        root.graphReset()
         if (AppController.routeFlag(route, "select"))
             selectTimer.restart()
     }
@@ -68,17 +142,17 @@ FocusScope {
         case "journals": showJournals = on; AppSettings.setValue("graph/showJournals", on); break
         case "templates": showTemplates = on; AppSettings.setValue("graph/showTemplates", on); break
         }
-        graph.resetView()
+        root.graphReset()
     }
     // graphModel.nodeInfo(id): { id, kind ("page" | "journal" | "tag" | "missing"), title, path, … }.
     function setLocal(on: bool): void {
-        if (on && focusPath === "" && graph.selectedId !== "") {
-            const path = AppController.routeText(graphModel.nodeInfo(graph.selectedId), "path")
+        if (on && focusPath === "" && root.selectedId !== "") {
+            const path = AppController.routeText(graphModel.nodeInfo(root.selectedId), "path")
             if (path !== "")
                 focusPath = path
         }
         localMode = on && focusPath !== ""
-        graph.resetView()
+        root.graphReset()
     }
     function showLocal(id: string): void {
         const path = AppController.routeText(graphModel.nodeInfo(id), "path")
@@ -86,8 +160,8 @@ FocusScope {
             return
         focusPath = path
         localMode = true
-        graph.selectedId = ""
-        graph.resetView()
+        root.graphSelect("")
+        root.graphReset()
     }
     MapHolder { id: nodeInfo }
     function openNode(id: string): void {
@@ -107,15 +181,18 @@ FocusScope {
         }
     }
     function choose(id: string): void {
-        graph.selectedId = id
-        graph.centerOn(id, Math.max(graph.zoom, graph.labelZoom * 1.2))
-        graph.forceActiveFocus()
+        root.graphSelect(id)
+        if (root.usesAtrament)
+            root.graphCommand("centerOn", { id: id })
+        else
+            graph.centerOn(id, Math.max(graph.zoom, graph.labelZoom * 1.2))
+        root.graphFocus()
     }
 
     onRouteChanged: applyRoute()
     Component.onCompleted: {
         applyRoute()
-        graph.forceActiveFocus()
+        root.graphFocus()
     }
     focus: true
 
@@ -143,6 +220,9 @@ FocusScope {
         id: graph
         objectName: "graphItem"
         anchors.fill: parent
+        // (The graph drawn by Atrament: this one shows nothing and takes no input.)
+        visible: !root.usesAtrament
+        enabled: !root.usesAtrament
         model: graphModel
         focus: true
         activeFocusOnTab: true
@@ -208,6 +288,37 @@ FocusScope {
         }
     }
 
+    // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is built.
+    Loader {
+        id: atramentGraph
+        active: root.usesAtrament
+        anchors.fill: parent
+        source: active ? "../planning/GraphAtramentCanvas.qml" : ""
+        onLoaded: {
+            QmlCall.set(atramentGraph.item, "graphView", root)
+            QmlCall.set(atramentGraph.item, "viewModel", graphModel)
+            root.graphFocus()
+        }
+        Binding {
+            target: atramentGraph.item
+            property: "fitTop"
+            value: toolbar.visible ? toolbar.y + toolbar.implicitHeight + Theme.space2 : Theme.space8
+            when: atramentGraph.item !== null
+        }
+    }
+    // Dev: the self-test of the graph drawn by Atrament (ctest tst_views_qml_atrament_graph).
+    Loader {
+        id: atramentSelfTest
+        active: DevTools.editorScript === "graph-atrament-selftest" && atramentGraph.item !== null
+        onActiveChanged: {
+            if (!atramentSelfTest.active)
+                return
+            root.selfTestValues = { graphView: root, model: graphModel, list: atramentGraph.item }
+            atramentSelfTest.setSource(Qt.resolvedUrl("../dev/GraphAtramentSelfTest.qml"), root.selfTestValues)
+        }
+    }
+    property var selfTestValues: ({})
+
     // ---- Overlays ------------------------------------------------------------------------------
 
     GraphToolbar {
@@ -219,7 +330,7 @@ FocusScope {
         model: graphModel
         localMode: root.localMode
         depth: root.depth
-        localAvailable: root.focusPath !== "" || graph.selectedId !== ""
+        localAvailable: root.focusPath !== "" || root.selectedId !== ""
         showTags: root.showTags
         showMissing: root.showMissing
         showJournals: root.showJournals
@@ -228,18 +339,18 @@ FocusScope {
         onLocalModeRequested: (on) => root.setLocal(on)
         onDepthRequested: (d) => {
             root.depth = d
-            graph.resetView()
+            root.graphReset()
         }
         onOptionToggled: (name, on) => root.setOption(name, on)
     }
 
     // Hover tooltip (mouse): title and links of the node under the pointer.
     GraphNodeCard {
-        visible: !Theme.touchUi && graph.hoveredId !== "" && graph.hoveredId !== graph.selectedId
+        visible: !Theme.touchUi && root.hoveredId !== "" && root.hoveredId !== root.selectedId
         actions: false
-        info: graph.hoveredId !== "" ? graphModel.nodeInfo(graph.hoveredId) : ({})
-        x: Math.max(Theme.space2, Math.min(root.width - width - Theme.space2, graph.highlightedPosition.x + 16))
-        y: Math.max(Theme.space2, Math.min(root.height - height - Theme.space2, graph.highlightedPosition.y + 16))
+        info: root.hoveredId !== "" ? graphModel.nodeInfo(root.hoveredId) : ({})
+        x: Math.max(Theme.space2, Math.min(root.width - width - Theme.space2, root.highlightedPosition.x + 16))
+        y: Math.max(Theme.space2, Math.min(root.height - height - Theme.space2, root.highlightedPosition.y + 16))
         z: 5
     }
 
@@ -253,14 +364,14 @@ FocusScope {
         width: Theme.compact ? root.width - 2 * Theme.space3 - (zoomControls.visible ? zoomControls.width + Theme.space2 : 0)
                              : implicitWidth
         x: Theme.compact ? Theme.space3
-                         : Math.max(Theme.space2, Math.min(root.width - width - Theme.space2, graph.highlightedPosition.x + 18))
+                         : Math.max(Theme.space2, Math.min(root.width - width - Theme.space2, root.highlightedPosition.x + 18))
         y: Theme.compact ? Math.max(Theme.space2, (zoomControls.visible ? zoomControls.y + zoomControls.height
                                                                         : root.height - Theme.space16 - Theme.space8) - height)
-                         : Math.max(Theme.space2, Math.min(root.height - height - Theme.space2, graph.highlightedPosition.y + 18))
+                         : Math.max(Theme.space2, Math.min(root.height - height - Theme.space2, root.highlightedPosition.y + 18))
         z: 6
         onOpenRequested: root.openNode(root.cardId)
         onLocalRequested: root.showLocal(root.cardId)
-        onCloseRequested: graph.selectedId = ""
+        onCloseRequested: root.graphSelect("")
     }
 
     // Zoom controls.
@@ -280,26 +391,26 @@ FocusScope {
                 iconName: "plus"
                 label: qsTr("Zoom in")
                 shortcut: "+"
-                onClicked: graph.zoomBy(1.3)
+                onClicked: root.graphZoomBy(1.3)
             }
             BIconButton {
                 iconName: "minus"
                 label: qsTr("Zoom out")
                 shortcut: "-"
-                onClicked: graph.zoomBy(1 / 1.3)
+                onClicked: root.graphZoomBy(1 / 1.3)
             }
             BIconButton {
                 iconName: "house"
                 label: qsTr("Show everything")
                 shortcut: "0"
-                onClicked: graph.fitAll()
+                onClicked: root.graphFitAll()
             }
             BIconButton {
                 iconName: "refresh-cw"
                 label: qsTr("Arrange again")
                 onClicked: {
                     graphModel.relayout()
-                    graph.resetView()
+                    root.graphReset()
                 }
             }
         }

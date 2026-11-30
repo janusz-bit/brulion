@@ -56,6 +56,19 @@ inline double dragThreshold(bool touch) { return touch ? 10 : 4; }
 // The slack around a disc for hits (a finger's wider).
 inline double hitSlack(bool touch) { return touch ? 20 : 5; }
 
+// A node's colour by its kind, among a renderer's four (a page's for any other).
+template<class Color>
+const Color &kindColor(GraphModel::Kind kind, const Color &page, const Color &journal, const Color &tag, const Color &missing)
+{
+    switch (kind) {
+    case GraphModel::Kind::Journal: return journal;
+    case GraphModel::Kind::Tag: return tag;
+    case GraphModel::Kind::Missing: return missing;
+    case GraphModel::Kind::Page: break;
+    }
+    return page;
+}
+
 // A node's disc radius on screen at `zoom`: never below 1.6 px.
 double discRadius(const GraphModel::Node &node, double zoom);
 // An edge's width at `zoom`: never thinner than 1 px (the links stay visible zoomed out), at most 2.

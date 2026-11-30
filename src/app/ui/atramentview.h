@@ -349,6 +349,9 @@ public:
     Q_INVOKABLE int viewCurrentRow() const;
     Q_INVOKABLE void viewRevealRow(int row);
     Q_INVOKABLE void viewShowRow(int row);
+    // A command to a view that takes them (the graph's "zoomBy", "fitAll", "centerOn", "select" …:
+    // views/atrament/graphview.h); another view ignores it.
+    Q_INVOKABLE void viewCommand(const QString &name, const QVariantMap &args);
     QObject *pageController() const { return m_pageController.data(); }
     void setPageController(QObject *controller);
     qreal contentHeight() const { return m_contentHeight; }

@@ -2,7 +2,8 @@
 // each a kind of kKinds: `view: "tasks"` — TasksView over the TaskListModel in `viewModel` —,
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
-// `view: "tags"` — TagListView over the TagListModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
+// `view: "tags"` — TagListView over the TagListModel —, `view: "graph"` — LinkGraphView over the
+// GraphModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
 // `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, the model-less
 // `"bottomnav"` (the phone's bottom navigation, its height told),
@@ -26,6 +27,8 @@
 #include "diffview.h"
 #include "monthview.h"
 #include "pagelistmodel.h"
+#include "graphmodel.h"
+#include "graphview.h"
 #include "pagesview.h"
 #include "searchfield.h"
 #include "searchmodel.h"
@@ -70,6 +73,8 @@ struct AtramentView::Views {
     };
     virtual std::vector<HostedPart> hostedParts() const = 0;
     virtual void setPartSize(int number, const QString &part, at::Size size) = 0;
+    // A command of the view's own (none: ignored).
+    virtual void command(const QString &, const QVariantMap &) { }
 };
 
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
@@ -130,6 +135,11 @@ struct EntityViews final : AtramentView::Views {
         if constexpr (requires(View &v, at::Context<View> &cx) { v.setPartSize(number, part, size, cx); })
             entity.update(app, [&](View &v, at::Context<View> &cx) { v.setPartSize(number, part, size, cx); });
     }
+    void command(const QString &name, const QVariantMap &args) override
+    {
+        if constexpr (requires(View &v, at::Context<View> &cx) { v.command(name, args, cx); })
+            entity.update(app, [&](View &v, at::Context<View> &cx) { v.command(name, args, cx); });
+    }
     void showRow(int row) override
     {
         entity.update(app, [row](View &v, at::Context<View> &cx) {
@@ -178,6 +188,7 @@ void configure(views::PagesView &v, QQmlEngine *engine)
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
 }
 void configure(views::TagListView &, QQmlEngine *) { }
+void configure(views::LinkGraphView &, QQmlEngine *) { }
 void configure(views::MonthView &, QQmlEngine *) { }
 void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::SettingsView &, QQmlEngine *) { }
@@ -237,6 +248,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
                        {u"pages", &make<views::PagesView, brulion::content::PageListModel>},
                        {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
+                       {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
                        {u"bottomnav", &makeAlone<views::BottomNavView>},
@@ -395,6 +407,12 @@ void AtramentView::viewShowRow(int row)
 {
     if (m_views)
         m_views->showRow(row);
+}
+
+void AtramentView::viewCommand(const QString &name, const QVariantMap &args)
+{
+    if (m_views)
+        m_views->command(name, args);
 }
 
 int AtramentView::viewCurrentRow() const

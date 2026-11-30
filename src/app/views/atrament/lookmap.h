@@ -189,4 +189,19 @@ Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], cons
     return t;
 }
 
+// A look's switch field by name (its table, beside its colours and sizes).
+template<class Look>
+using FlagField = std::pair<const char *, bool Look::*>;
+
+// lookFrom with the look's switches too (a field the map lacks keeps its default).
+template<class Look, std::size_t C, std::size_t S, std::size_t F>
+Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S],
+              const FlagField<Look> (&flags)[F])
+{
+    Look t = lookFrom(look, colors, sizes);
+    for (const auto &[key, field] : flags)
+        t.*field = look.value(QString::fromLatin1(key), t.*field).toBool();
+    return t;
+}
+
 } // namespace brulion::views::atr

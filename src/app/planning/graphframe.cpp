@@ -106,12 +106,11 @@ int nodeAt(const GraphModel &model, const Camera &camera, QSizeF size, QPointF p
     const auto &ys = model.ys();
     int best = -1;
     double bestD = 0;
-    for (int i = 0; i < nodes.size() && size_t(i) < xs.size() && size_t(i) < ys.size(); ++i) {
-        if (!std::isfinite(xs[size_t(i)]) || !std::isfinite(ys[size_t(i)]))
-            continue;
+    const int n = int(std::min({size_t(nodes.size()), xs.size(), ys.size()}));
+    for (int i = 0; i < n; ++i) {
         const QPointF s = camera.toScreen(xs[size_t(i)], ys[size_t(i)], size);
         const double r = discRadius(nodes.at(i), camera.zoom);
-        const double dist = std::hypot(s.x() - pos.x(), s.y() - pos.y());
+        const double dist = std::hypot(s.x() - pos.x(), s.y() - pos.y()); // (NaN for a node not placed)
         if (dist <= r + slack && (best < 0 || dist - r < bestD)) {
             best = i;
             bestD = dist - r;
@@ -122,54 +121,55 @@ int nodeAt(const GraphModel &model, const Camera &camera, QSizeF size, QPointF p
 
 namespace {
 
+// The best connected visible nodes: a few when far away, more when closer; none past a fifth of
+// the labels' zoom.
+std::vector<int> hubs(const GraphModel &model, const Frame &f, double z, double labelZoom)
+{
+    const auto &nodes = model.nodes();
+    std::vector<int> byDegree;
+    if (z < labelZoom * 0.2)
+        return byDegree;
+    for (int i = 0; i < f.n; ++i)
+        if (f.visible[size_t(i)] && nodes.at(i).degree > 0)
+            byDegree.push_back(i);
+    const size_t top = std::min<size_t>(byDegree.size(), z >= labelZoom * 0.7 ? 40 : z >= labelZoom * 0.45 ? 14 : 8);
+    std::partial_sort(byDegree.begin(), byDegree.begin() + qsizetype(top), byDegree.end(),
+                      [&](int a, int b) { return nodes.at(a).degree > nodes.at(b).degree; });
+    byDegree.resize(top);
+    return byDegree;
+}
+
+// The nodes of `wanted` (a predicate over the node) that are visible.
+template<class Wanted>
+std::vector<int> visibleWhere(const Frame &f, Wanted wanted)
+{
+    std::vector<int> out;
+    for (int i = 0; i < f.n; ++i)
+        if (f.visible[size_t(i)] && wanted(i))
+            out.push_back(i);
+    return out;
+}
+
 // The nodes whose labels may show, unordered: see labelsOf.
 std::vector<int> labelCandidates(const GraphModel &model, const Frame &f, double z, double labelZoom, bool sparse)
 {
-    const auto &nodes = model.nodes();
-    std::vector<int> candidates;
-    if (sparse) {
-        for (const int i : {f.hl, f.focus})
-            if (i >= 0 && f.visible[size_t(i)])
-                candidates.push_back(i);
-        return candidates;
-    }
-    if (z >= labelZoom) {
-        for (int i = 0; i < f.n; ++i)
-            if (f.visible[size_t(i)])
-                candidates.push_back(i);
-        return candidates;
-    }
-    std::vector<int> byDegree;
-    if (z >= labelZoom * 0.2) {
-        for (int i = 0; i < f.n; ++i)
-            if (f.visible[size_t(i)] && nodes.at(i).degree > 0)
-                byDegree.push_back(i);
-        // The hubs first: a few when far away, more when closer.
-        const size_t top = std::min<size_t>(byDegree.size(), z >= labelZoom * 0.7 ? 40 : z >= labelZoom * 0.45 ? 14 : 8);
-        std::partial_sort(byDegree.begin(), byDegree.begin() + qsizetype(top), byDegree.end(),
-                          [&](int a, int b) { return nodes.at(a).degree > nodes.at(b).degree; });
-        byDegree.resize(top);
-    }
-    if (f.dimming)
-        for (int i = 0; i < f.n; ++i)
-            if (f.hood[size_t(i)] && f.visible[size_t(i)])
-                candidates.push_back(i);
+    if (sparse)
+        return visibleWhere(f, [&f](int i) { return i == f.hl || i == f.focus; });
+    if (z >= labelZoom)
+        return visibleWhere(f, [](int) { return true; });
+    std::vector<int> candidates = visibleWhere(f, [&f](int i) { return f.dimming && f.hood[size_t(i)]; });
     if (f.focus >= 0 && f.visible[size_t(f.focus)])
         candidates.push_back(f.focus);
-    candidates.insert(candidates.end(), byDegree.begin(), byDegree.end());
+    const std::vector<int> best = hubs(model, f, z, labelZoom);
+    candidates.insert(candidates.end(), best.begin(), best.end());
     return candidates;
 }
 
-} // namespace
-
-std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &f, double zoom, double labelZoom, bool sparse,
-                                  const std::function<QSizeF(int node)> &textSize)
+// The candidates in the labels' order: the highlighted node, the local centre, the highlighted
+// neighbourhood, then by links; each once.
+void orderCandidates(const GraphModel &model, const Frame &f, std::vector<int> &candidates)
 {
-    std::vector<PlacedLabel> out;
-    if (f.n == 0 || model.settling())
-        return out;
     const auto &nodes = model.nodes();
-    std::vector<int> candidates = labelCandidates(model, f, zoom, labelZoom, sparse);
     const auto priority = [&f](int i) {
         if (i == f.hl)
             return 0;
@@ -182,6 +182,19 @@ std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &f, doubl
         return pa != pb ? pa < pb : nodes.at(a).degree > nodes.at(b).degree;
     });
     candidates.erase(std::ranges::unique(candidates).begin(), candidates.end());
+}
+
+} // namespace
+
+std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &f, double zoom, double labelZoom, bool sparse,
+                                  const std::function<QSizeF(int node)> &textSize)
+{
+    std::vector<PlacedLabel> out;
+    if (f.n == 0 || model.settling())
+        return out;
+    const auto &nodes = model.nodes();
+    std::vector<int> candidates = labelCandidates(model, f, zoom, labelZoom, sparse);
+    orderCandidates(model, f, candidates);
     std::vector<geometry::LabelCandidate> ordered;
     ordered.reserve(candidates.size());
     for (const int i : candidates)

@@ -2845,6 +2845,27 @@ phone, compared before it lands).
    `tests/atrament/views/tst_atrament_tags` (10 functions) and the self-test `tags-atrament-selftest`
    (ctest `tst_views_qml_atrament_tags`). Not yet: the tag overview's route ("tag": its tagged
    blocks rendered as the editor's).
+3. **Graph** (2026-11-30; `src/app/views/atrament/graphview.h`, `qml/planning/GraphAtramentCanvas.qml`):
+   the link graph's drawing is Atrament's (`view: "graph"` over GraphModel) in GraphItem's place,
+   GraphView's overlays (the toolbar, the cards, the zoom buttons, the legend) staying QML. The rules
+   are GraphItem's, taken out of it into `src/app/planning/graphframe.h` and shared by both
+   renderers: the camera (fit with the toolbar's and the buttons' margins, zoom at a point, the
+   wheel's factor), the frame (where each node is, which show, the highlighted neighbourhood, the
+   local centre), the node under a point (a finger's wider slack), the labels' rule over
+   geometry::placeLabels, a tap's outcome (the mouse opens; a finger selects, then opens). Drawn as
+   GraphItem's QPainter renderer: edges as one stroked path (the highlighted node's stronger), discs
+   by kind with the others dimmed while a node is highlighted, a missing page a ring, the focus's and
+   the highlight's rings, labels on their boxes cut with "…" at 220 px. Gestures: hover, click, tap
+   then tap, a node dragged (the simulation follows), the background panned, the wheel zooming at the
+   pointer, a touchpad's scroll panning; keys + / − / 0 / arrows / Enter / Escape. GraphView.qml
+   reaches whichever draws through one set of functions (graphSelect, graphReset, graphZoomBy …) and
+   `AtramentView.viewCommand(name, args)` (new: a view's own commands — "zoomBy", "panBy",
+   "centerOn", "fitAll", "resetView", "select"). Tested by `tests/atrament/views/tst_atrament_graph`
+   (10 functions) with `tst_planning_graph` pinning GraphItem through the move, and the self-test
+   `graph-atrament-selftest` (ctest `tst_views_qml_atrament_graph` and `_graph_phone`). Screenshots
+   of GraphItem's and Atrament's at 1280×800 and 412×915: the same picture. Not yet: two fingers'
+   pinch (Atrament's touch has one finger — a need of the core), the camera's animation (fitAll and
+   centerOn jump), the card following a node while the layout moves.
 
 ### Extension views (stream 8)
 
