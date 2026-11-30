@@ -1,5 +1,7 @@
 #include "mermaidview.h"
 
+#include "diagramwords.h"
+
 #include <QFont>
 #include <QFontMetricsF>
 #include <QHash>
@@ -126,16 +128,7 @@ QString MermaidView::typeName() const
 
 QString MermaidView::description() const
 {
-    if (!m_result->scene.title.isEmpty())
-        return m_result->scene.title;
-    switch (m_result->kind) {
-    case diagram::Kind::Flowchart: return tr("Flowchart");
-    case diagram::Kind::Sequence: return tr("Sequence diagram");
-    case diagram::Kind::Pie: return tr("Pie chart");
-    case diagram::Kind::Unsupported:
-    case diagram::Kind::Unknown: break;
-    }
-    return tr("Diagram");
+    return mermaidName(*m_result);
 }
 
 QSizeF MermaidView::diagramSize() const
@@ -287,49 +280,7 @@ void MermaidView::paintScene(QPainter *painter, const diagram::Scene &scene, con
 
 QString MermaidView::errorMessage(const Error &error, const QString &typeName)
 {
-    const QString line = QString::number(error.line);
-    switch (error.code) {
-    case Error::Code::Empty: return tr("The diagram is empty.");
-    case Error::Code::UnknownType:
-        return tr("Line %1: the diagram does not start with a Mermaid type (graph, flowchart, sequenceDiagram, pie…).")
-                .arg(line);
-    case Error::Code::Unsupported:
-        return tr("Brulion does not draw “%1” diagrams yet: this is their source.").arg(typeName);
-    case Error::Code::Syntax: return tr("Line %1: cannot read “%2”.").arg(line, error.detail);
-    case Error::Code::UnterminatedText: return tr("Line %1: a quote or a bracket is not closed.").arg(line);
-    case Error::Code::UnexpectedEnd: return tr("Line %1: “end” without a block to close.").arg(line);
-    case Error::Code::UnclosedBlock: return tr("Line %1: this block has no “end”.").arg(line);
-    case Error::Code::InvalidValue: return tr("Line %1: “%2” is not a number.").arg(line, error.detail);
-    case Error::Code::NoData: return tr("The chart has no value above zero.");
-    case Error::Code::TooLarge: {
-        QString text;
-        if (error.detail == u"nodes")
-            text = tr("more than %1 nodes").arg(diagram::limits::MaxNodes);
-        else if (error.detail == u"links")
-            text = tr("more than %1 links").arg(diagram::limits::MaxEdges);
-        else if (error.detail == u"subgraphs")
-            text = tr("more than %1 subgraphs").arg(diagram::limits::MaxClusters);
-        else if (error.detail == u"nesting")
-            text = tr("blocks nested more than %1 deep").arg(diagram::limits::MaxNesting);
-        else if (error.detail == u"participants")
-            text = tr("more than %1 participants").arg(diagram::limits::MaxParticipants);
-        else if (error.detail == u"messages")
-            text = tr("more than %1 messages and notes").arg(diagram::limits::MaxMessages);
-        else if (error.detail == u"statements")
-            text = tr("more than %1 statements").arg(diagram::limits::MaxStatements);
-        else if (error.detail == u"size")
-            text = tr("larger than %1 pixels").arg(int(diagram::limits::MaxSceneExtent));
-        else if (error.detail == u"slices")
-            text = tr("more than %1 slices").arg(diagram::limits::MaxSlices);
-        else if (error.detail == u"source")
-            text = tr("more than %1 kB of text").arg(diagram::limits::MaxSourceBytes / 1024);
-        else
-            text = tr("too many long links");
-        return error.line > 0 ? tr("Line %1: the diagram is too large to draw (%2).").arg(line, text)
-                              : tr("The diagram is too large to draw (%1).").arg(text);
-    }
-    }
-    return tr("Line %1: cannot read the diagram.").arg(line);
+    return mermaidErrorMessage(error, typeName);
 }
 
 } // namespace brulion::editor

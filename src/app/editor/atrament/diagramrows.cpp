@@ -9,11 +9,10 @@
 
 #include "blocklistmodel.h"
 #include "chart/chart.h"
-#include "chartview.h"
 #include "diagrampaint.h"
+#include "diagramwords.h"
 #include "editorhost.h"
 #include "editstyles.h"
-#include "mermaidview.h"
 #include "pagecontroller.h"
 #include "renderedtextref.h"
 
@@ -126,19 +125,10 @@ std::shared_ptr<PageView::ViewCaches::Chart> chartState(PageView::ViewCaches &ca
     auto c = std::make_shared<PageView::ViewCaches::Chart>();
     c->key = key;
     c->data = data;
-    const chart::SpecResult spec = chart::parseSpec(source);
-    c->spec = spec.spec;
-    if (spec.error) {
-        c->message = spec.error->message();
-    } else if (!data.value(QStringLiteral("ok")).toBool()) {
-        c->message = data.value(QStringLiteral("error")).toString();
-        if (c->message.isEmpty())
-            c->message = ChartView::tr("The chart is being prepared.");
-    } else {
-        c->numbers = ChartView::dataFromMap(data);
-        if (c->numbers.series.isEmpty())
-            c->message = ChartView::tr("There are no numbers to draw.");
-    }
+    ChartRead read = readChart(source, data);
+    c->spec = std::move(read.spec);
+    c->numbers = std::move(read.numbers);
+    c->message = std::move(read.message);
     const calc::CalcLocale locale = look.english ? calc::CalcLocale::English : calc::CalcLocale::Polish;
     if (c->message.isEmpty())
         c->description = chart::describeChart(c->spec, c->numbers, locale);
@@ -193,20 +183,9 @@ DiagramState diagramState(PageView::ViewCaches &caches, at::App &app, const QMod
     } else {
         st.status = r.error->code == diagram::Error::Code::Unsupported ? QStringLiteral("unsupported")
                                                                          : QStringLiteral("error");
-        st.message = MermaidView::errorMessage(*r.error, r.typeName);
+        st.message = mermaidErrorMessage(*r.error, r.typeName);
     }
-    // MermaidView::description: the title, or what kind of diagram it is.
-    if (!r.scene.title.isEmpty()) {
-        st.name = r.scene.title;
-    } else {
-        switch (r.kind) {
-        case diagram::Kind::Flowchart: st.name = MermaidView::tr("Flowchart"); break;
-        case diagram::Kind::Sequence: st.name = MermaidView::tr("Sequence diagram"); break;
-        case diagram::Kind::Pie: st.name = MermaidView::tr("Pie chart"); break;
-        case diagram::Kind::Unsupported:
-        case diagram::Kind::Unknown: st.name = MermaidView::tr("Diagram"); break;
-        }
-    }
+    st.name = mermaidName(r); // (MermaidView::description's)
     return st;
 }
 

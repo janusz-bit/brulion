@@ -51,6 +51,7 @@ qt_add_library(brulion_editor_model STATIC
     pagecontroller_find.cpp pagecontroller_vim.cpp
     vimpagebuffer.h vimpagebuffer.cpp
     vimsourcetext.h
+    diagramwords.h diagramwords.cpp
     vimsession.h vimsession.cpp
     notefind.h notefind.cpp
     lazyhtmlmimedata.h lazyhtmlmimedata.cpp
@@ -72,6 +73,7 @@ qt_add_library(brulion_editor_model STATIC
 target_include_directories(brulion_editor_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor_model
     PUBLIC Qt6::Core Qt6::Gui brulion_editorhost brulion_core_markdown brulion_core_spell brulion_core_vim
+           brulion_core_diagram brulion_core_chart
     PRIVATE brulion_core_calc brulion_core_dates brulion_core_text brulion_core_util brulion_core_index
             brulion_core_webpicture brulion_core_drawing
             brulion_core_notebook brulion_core_stats brulion_core_syntax brulion_core_views brulion_core_media

@@ -1,5 +1,7 @@
 #include "chartview.h"
 
+#include "diagramwords.h"
+
 #include "mermaidview.h"
 
 #include <QPainter>
@@ -82,44 +84,15 @@ QString ChartView::typeName() const
 
 chart::Data ChartView::dataFromMap(const QVariantMap &map)
 {
-    chart::Data out;
-    out.labels = map.value(u"labels"_s).toStringList();
-    if (out.labels.size() > chart::limits::MaxPoints)
-        return {};
-    out.labelsName = map.value(u"labelsName"_s).toString();
-    const QVariantList series = map.value(u"series"_s).toList();
-    for (qsizetype s = 0; s < series.size() && s < chart::limits::MaxSeries; ++s) {
-        const QVariantMap m = series.at(s).toMap();
-        chart::Series serie;
-        serie.name = m.value(u"name"_s).toString();
-        const QVariantList values = m.value(u"values"_s).toList();
-        serie.values.reserve(out.labels.size());
-        for (qsizetype i = 0; i < out.labels.size(); ++i) {
-            const QVariant v = values.value(i); // missing: a gap
-            bool ok = false;
-            const double d = v.isNull() ? 0 : v.toDouble(&ok);
-            serie.values.append(ok && std::isfinite(d) ? d : std::numeric_limits<double>::quiet_NaN());
-        }
-        out.series.append(std::move(serie));
-    }
-    return out;
+    return chartDataFromMap(map);
 }
 
 void ChartView::reread()
 {
-    const chart::SpecResult spec = chart::parseSpec(m_source);
-    m_spec = spec.spec;
-    m_chart = {};
-    if (spec.error) {
-        m_message = spec.error->message();
-    } else if (!m_data.value(u"ok"_s).toBool()) {
-        m_message = m_data.value(u"error"_s).toString();
-        if (m_message.isEmpty())
-            m_message = tr("The chart is being prepared.");
-    } else {
-        m_chart = dataFromMap(m_data);
-        m_message = m_chart.series.isEmpty() ? tr("There are no numbers to draw.") : QString();
-    }
+    ChartRead read = readChart(m_source, m_data);
+    m_spec = std::move(read.spec);
+    m_chart = std::move(read.numbers);
+    m_message = std::move(read.message);
     const calc::CalcLocale locale = m_locale;
     m_description = m_message.isEmpty() ? chart::describeChart(m_spec, m_chart, locale) : QString();
     m_laidOutWidth = -1;
