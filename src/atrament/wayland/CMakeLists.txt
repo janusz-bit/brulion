@@ -46,7 +46,7 @@ atrament_wayland_protocol(_protocols ${_wp}/staging/fractional-scale/fractional-
 atrament_wayland_protocol(_protocols ${_wp}/stable/viewporter/viewporter.xml)
 
 brulion_add_atrament_module(wayland
-    SOURCES surfacescale.cpp surfacescale.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
+    SOURCES findif.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
             ${_protocols}
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_WAYLAND)

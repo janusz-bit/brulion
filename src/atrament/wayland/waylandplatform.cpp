@@ -4,7 +4,9 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "raster/raster.h"
 #include "viewporter-client-protocol.h"
+#include "wayland/findif.h"
 #include "wayland/surfacescale.h"
+#include "wayland/waylandclipboard.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
 #endif
@@ -137,6 +139,9 @@ struct WaylandPlatform::Globals {
     xdg_wm_base *wm = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
+    wl_data_device_manager *dataManager = nullptr;
+    Clipboard clipboard;
+    std::uint32_t inputSerial = 0; // the latest key, button or keyboard enter (a copy names it)
     wp_fractional_scale_manager_v1 *fractionalScales = nullptr;
     wp_viewporter *viewporter = nullptr;
     struct Output {
@@ -145,6 +150,10 @@ struct WaylandPlatform::Globals {
         std::int32_t scale = 1;
     };
     std::vector<Output> outputs;
+    Output *outputOf(wl_output *output)
+    {
+        return findIf(outputs, [output](const Output &o) { return o.output == output; });
+    }
     wp_cursor_shape_manager_v1 *cursorShapes = nullptr;
     wp_cursor_shape_device_v1 *cursorDevice = nullptr;
     std::uint32_t enterSerial = 0; // the pointer's last enter (a cursor is set for it)
@@ -187,9 +196,8 @@ struct WaylandPlatform::Globals {
     }
     WaylandWindow *windowOf(wl_surface *surface) const
     {
-        const auto it = std::find_if(windows.begin(), windows.end(),
-                                     [surface](WaylandWindow *w) { return w->surface() == surface; });
-        return it != windows.end() ? *it : nullptr;
+        WaylandWindow *const *w = findIf(windows, [surface](WaylandWindow *x) { return x->surface() == surface; });
+        return w ? *w : nullptr;
     }
     // The pointer's cursor over a window of ours: its shape by name, or none (hidden); what was
     // asked for is kept for the tests (nothing without the protocol: the compositor's cursor).
@@ -235,10 +243,8 @@ const xdg_wm_base_listener kWm{wmPing};
 // An output's scale (wl_output 2), its windows told once its description is done.
 void outputScale(void *data, wl_output *output, std::int32_t factor)
 {
-    auto &g = *static_cast<Globals *>(data);
-    for (Globals::Output &o : g.outputs)
-        if (o.output == output)
-            o.scale = factor;
+    if (Globals::Output *o = static_cast<Globals *>(data)->outputOf(output))
+        o->scale = factor;
 }
 void outputDone(void *data, wl_output *)
 {
@@ -274,9 +280,17 @@ void pointerMotion(void *data, wl_pointer *, std::uint32_t, wl_fixed_t x, wl_fix
 {
     static_cast<Globals *>(data)->input.pointerMotion(pointOf(x, y));
 }
-void pointerButton(void *data, wl_pointer *, std::uint32_t, std::uint32_t, std::uint32_t code, std::uint32_t state)
+// The router, the latest input's serial noted (a copy names it).
+InputRouter &inputAt(void *data, std::uint32_t serial)
 {
-    static_cast<Globals *>(data)->input.pointerButton(code, state == WL_POINTER_BUTTON_STATE_PRESSED);
+    auto &g = *static_cast<Globals *>(data);
+    g.inputSerial = serial;
+    return g.input;
+}
+void pointerButton(void *data, wl_pointer *, std::uint32_t serial, std::uint32_t, std::uint32_t code,
+                   std::uint32_t state)
+{
+    inputAt(data, serial).pointerButton(code, state == WL_POINTER_BUTTON_STATE_PRESSED);
 }
 void pointerAxis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)
 {
@@ -306,18 +320,19 @@ void keyboardKeymap(void *data, wl_keyboard *, std::uint32_t format, std::int32_
             {static_cast<const char *>(map), std::strlen(static_cast<const char *>(map))});
     munmap(map, size);
 }
-void keyboardEnter(void *data, wl_keyboard *, std::uint32_t, wl_surface *surface, wl_array *)
+void keyboardEnter(void *data, wl_keyboard *, std::uint32_t serial, wl_surface *surface, wl_array *)
 {
     auto &g = *static_cast<Globals *>(data);
+    g.inputSerial = serial;
     g.input.keyboardEnter(g.windowOf(surface));
 }
 void keyboardLeave(void *data, wl_keyboard *, std::uint32_t, wl_surface *)
 {
     static_cast<Globals *>(data)->input.keyboardLeave();
 }
-void keyboardKey(void *data, wl_keyboard *, std::uint32_t, std::uint32_t, std::uint32_t key, std::uint32_t state)
+void keyboardKey(void *data, wl_keyboard *, std::uint32_t serial, std::uint32_t, std::uint32_t key, std::uint32_t state)
 {
-    static_cast<Globals *>(data)->input.key(key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
+    inputAt(data, serial).key(key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
 }
 void keyboardModifiers(void *data, wl_keyboard *, std::uint32_t, std::uint32_t depressed, std::uint32_t latched,
                        std::uint32_t locked, std::uint32_t group)
@@ -403,6 +418,10 @@ const Binder kBinders[] = {
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.cursorShapes = bindGlobal<wp_cursor_shape_manager_v1>(r, n, wp_cursor_shape_manager_v1_interface, v, 1);
          }},
+        {&wl_data_device_manager_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.dataManager = bindGlobal<wl_data_device_manager>(r, n, wl_data_device_manager_interface, v, 3);
+         }},
         {&wl_seat_interface,
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              if (g.seat)
@@ -444,6 +463,7 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
     wl_registry_add_listener(g.registry, &kRegistry, &g);
     wl_display_roundtrip(display);
     wl_display_roundtrip(display); // (the seat's capabilities, the keymap)
+    g.clipboard.attach(display, g.dataManager, g.seat);
     if (!g.compositor || !g.shm || !g.wm)
         return nullptr;
     return p;
@@ -468,6 +488,8 @@ WaylandPlatform::~WaylandPlatform()
     release(g.cursorShapes, wp_cursor_shape_manager_v1_destroy);
     release(g.pointer, wl_pointer_destroy);
     release(g.keyboard, wl_keyboard_destroy);
+    g.clipboard.detach();
+    release(g.dataManager, wl_data_device_manager_destroy);
     release(g.seat, wl_seat_destroy);
     release(g.wm, xdg_wm_base_destroy);
     for (const Globals::Output &o : g.outputs)
@@ -578,6 +600,16 @@ bool WaylandPlatform::runUntil(const std::function<bool()> &done, std::chrono::m
             return done();
     }
     return true;
+}
+
+void WaylandPlatform::writeClipboard(std::u16string_view text)
+{
+    m_globals->clipboard.write(text, m_globals->inputSerial);
+}
+
+std::optional<std::u16string> WaylandPlatform::readClipboard()
+{
+    return m_globals->clipboard.read();
 }
 
 std::optional<std::uint32_t> WaylandPlatform::cursorShape() const

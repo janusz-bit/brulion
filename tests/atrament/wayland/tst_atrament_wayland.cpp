@@ -5,6 +5,7 @@
 // callbacks, its loop running posted tasks and timers.
 #include "ui/atrament.h"
 #include "wayland/surfacescale.h"
+#include "wayland/waylandclipboard.h"
 #include "wayland/waylandinput.h"
 #include "wayland/waylandplatform.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
@@ -29,6 +30,7 @@
 #include <vector>
 
 #include <linux/input-event-codes.h>
+#include <unistd.h>
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::wayland;
@@ -74,6 +76,9 @@ private Q_SLOTS:
     void keystrokes();
     void buttons();
     void cursorShapes();
+    void textMimeTypes_data();
+    void textMimeTypes();
+    void readsToTheEnd();
     void bufferGeometries_data();
     void bufferGeometries();
     void wheel();
@@ -175,6 +180,52 @@ void TestAtramentWayland::cursorShapes()
         QVERIFY2(expected.contains(style), qPrintable(QString::number(k)));
         QCOMPARE(cursorShapeOf(style), expected.at(style));
     }
+}
+
+void TestAtramentWayland::textMimeTypes_data()
+{
+    QTest::addColumn<QStringList>("offered");
+    QTest::addColumn<QString>("chosen"); // empty: none
+    QTest::newRow("UTF-8 by name first") << QStringList{u"text/plain"_s, u"UTF8_STRING"_s,
+                                                        u"text/plain;charset=utf-8"_s}
+                                         << u"text/plain;charset=utf-8"_s;
+    QTest::newRow("X11's UTF-8") << QStringList{u"TEXT"_s, u"UTF8_STRING"_s} << u"UTF8_STRING"_s;
+    QTest::newRow("upper-case charset") << QStringList{u"text/plain;charset=UTF-8"_s} << u"text/plain;charset=UTF-8"_s;
+    QTest::newRow("plain text last") << QStringList{u"image/png"_s, u"text/plain"_s} << u"text/plain"_s;
+    QTest::newRow("no text") << QStringList{u"image/png"_s, u"text/uri-list"_s} << QString();
+    QTest::newRow("nothing") << QStringList{} << QString();
+}
+
+void TestAtramentWayland::textMimeTypes()
+{
+    QFETCH(QStringList, offered);
+    QFETCH(QString, chosen);
+    std::vector<std::string> types;
+    for (const QString &t : offered)
+        types.push_back(t.toStdString());
+    const std::optional<std::string> got = textMimeType(types);
+    QCOMPARE(got ? QString::fromStdString(*got) : QString(), chosen);
+    // A copy offers UTF-8 by name first: what a reader asks for.
+    QCOMPARE(QString::fromStdString(*textMimeType(copiedMimeTypes())), u"text/plain;charset=utf-8"_s);
+}
+
+// A pipe read to its end (a writer closing it), more than one chunk, and a writer that keeps it
+// open without writing: given up after the timeout with what came.
+void TestAtramentWayland::readsToTheEnd()
+{
+    int fds[2];
+    QCOMPARE(pipe(fds), 0);
+    const std::string big = std::string(10000, 'x') + "zażółć";
+    QVERIFY(write(fds[1], big.data(), big.size()) == ssize_t(big.size()));
+    close(fds[1]);
+    QCOMPARE(readToEnd(fds[0], std::chrono::milliseconds(500)), big);
+    QCOMPARE(pipe(fds), 0);
+    QVERIFY(write(fds[1], "pół", 5) == 5); // (5 bytes of UTF-8)
+    QElapsedTimer t;
+    t.start();
+    QCOMPARE(readToEnd(fds[0], std::chrono::milliseconds(100)), std::string("pół"));
+    QVERIFY(t.elapsed() >= 90);
+    close(fds[1]);
 }
 
 void TestAtramentWayland::bufferGeometries_data()

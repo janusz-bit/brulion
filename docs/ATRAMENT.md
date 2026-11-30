@@ -2942,6 +2942,16 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   test bed's screencopy of the output, wlr-screencopy —, a click on it in logical px; the output
   changed to 2 while shown: drawn again at it) and on weston at 2 (wl_compositor 5, no fractions:
   the output's scale).
+* **The clipboard** (2026-11-30): `waylandclipboard.h` — the seat's selection through
+  wl_data_device: a copy offers its text as `text/plain;charset=utf-8`, `UTF8_STRING` and
+  `text/plain` with the latest input's serial and answers each `send` with UTF-8; a paste asks the
+  selection's owner for the best text type it offers (`textMimeType`) and reads the pipe to its end
+  (`readToEnd`, a second without data ends it). While this process owns the selection its own text
+  is the answer (the compositor would ask this very loop to send it). Without a seat (weston's
+  headless backend) the clipboard is the process's own. Tested: the types' choice, the pipe (more
+  than a chunk, a writer that stops writing), and on sway the field's Ctrl+C read by `wl-paste`
+  and `wl-copy`'s text pasted by Ctrl+V — Polish letters both ways (wl-clipboard is in the dev
+  shell). **Not yet**: the primary selection (middle click), drag and drop.
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

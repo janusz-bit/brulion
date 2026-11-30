@@ -131,10 +131,11 @@
             ]
             # Headless compositors for Atrament's Wayland platform's tests (tests/atrament/wayland):
             # weston (no seat) and sway, whose seat takes the tests' virtual pointer, keyboard and
-            # input method.
+            # input method; wl-clipboard, another client's copy and paste.
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               sway
               weston
+              wl-clipboard
             ];
           # Run the unwrapped binaries from ./build: point Qt at the plugins/QML modules.
           QT_PLUGIN_PATH = lib.makeSearchPath pkgs.qt6.qtbase.qtPluginPrefix (

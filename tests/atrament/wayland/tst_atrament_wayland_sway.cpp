@@ -104,6 +104,25 @@ struct Fixture {
     const View &read() { return view.read(*app); }
     const TextInput &search() { return read().search.read(*app); }
     bool until(const std::function<bool()> &done) { return platform->runUntil(done, kWait); }
+    // Another client (wl-copy, wl-paste) run to its end while the platform's loop serves the
+    // compositor; its output.
+    QString otherClient(const QString &program, const QStringList &arguments)
+    {
+        QProcess p;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"WAYLAND_DISPLAY"_s, QString::fromLocal8Bit(sway.socket()));
+        p.setProcessEnvironment(env);
+        p.start(QStandardPaths::findExecutable(program), arguments);
+        if (!p.waitForStarted() || !until([&] { return p.waitForFinished(10); }))
+            return u"(%1 did not finish)"_s.arg(program);
+        return QString::fromUtf8(p.readAllStandardOutput());
+    }
+    // Typed on the Polish layout: AltGr with a letter is its Polish one (ż, ó, ł, ć, ę, ś, ą, ź, ń).
+    void typePolish(std::initializer_list<std::pair<bool, std::uint32_t>> keys)
+    {
+        for (const auto &[altGr, key] : keys)
+            altGr ? seat->chord(KEY_RIGHTALT, key) : seat->tap(key);
+    }
 };
 
 } // namespace
@@ -121,6 +140,7 @@ private Q_SLOTS:
     void cursorFollowsTheElement();
     void fractionalScale();
     void scaleChangesWhileShown();
+    void copyAndPaste();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -212,6 +232,30 @@ void TestAtramentWaylandSway::scaleChangesWhileShown()
         return (screen.pixel(210, 90) & 0xffffff) == 0xff8000u && (screen.pixel(230, 90) & 0xffffff) == 0xffffffu;
     }));
     QCOMPARE(f.platform->lastBufferStride(), 1200 * 4);
+}
+
+// The clipboard is the seat's selection: what the field copies another client pastes (wl-paste),
+// and what another client copies (wl-copy) the field pastes — Polish letters both ways.
+void TestAtramentWaylandSway::copyAndPaste()
+{
+    if (QStandardPaths::findExecutable(u"wl-copy"_s).isEmpty())
+        QSKIP("no wl-copy on PATH (nix shell nixpkgs#wl-clipboard)");
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    if (!f.seat->setLayout("pl"))
+        QSKIP("no XKB data to compile the Polish layout from (xkeyboard-config)");
+    f.seat->click({200, 75});
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    f.typePolish({{false, KEY_Z}, {false, KEY_A}, {true, KEY_Z}, {true, KEY_O}, {true, KEY_L}, {true, KEY_C}});
+    QVERIFY2(f.until([&] { return f.search().text() == u"zażółć"; }), qPrintable(q(f.search().text())));
+    f.seat->chord(KEY_LEFTCTRL, KEY_A);
+    f.seat->chord(KEY_LEFTCTRL, KEY_C);
+    QVERIFY(f.until([&] { return f.platform->readClipboard() == u"zażółć"; })); // (copied: ours)
+    QCOMPARE(f.otherClient(u"wl-paste"_s, {u"--no-newline"_s}), u"zażółć"_s);
+    f.otherClient(u"wl-copy"_s, {u"gęślą jaźń"_s});
+    f.seat->chord(KEY_LEFTCTRL, KEY_A);
+    f.seat->chord(KEY_LEFTCTRL, KEY_V);
+    QVERIFY2(f.until([&] { return f.search().text() == u"gęślą jaźń"; }), qPrintable(q(f.search().text())));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)

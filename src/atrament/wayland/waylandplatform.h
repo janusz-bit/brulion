@@ -35,8 +35,9 @@ public:
     TimerId postDelayed(std::chrono::milliseconds delay, std::function<void()> task) override;
     void cancel(TimerId timer) override;
     std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
-    void writeClipboard(std::u16string_view text) override { m_clipboard = std::u16string(text); }
-    std::optional<std::u16string> readClipboard() override { return m_clipboard; }
+    // The seat's selection (wl_data_device; the process's own without a seat).
+    void writeClipboard(std::u16string_view text) override;
+    std::optional<std::u16string> readClipboard() override;
 
     // The loop: the compositor's events, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or the connection is lost (1).
@@ -70,7 +71,6 @@ private:
     std::chrono::milliseconds untilNextTimer(std::chrono::milliseconds most) const;
 
     std::unique_ptr<Globals> m_globals;
-    std::optional<std::u16string> m_clipboard;
     int m_frames = 0;
     const std::uint32_t *m_lastBuffer = nullptr;
     int m_lastStride = 0;

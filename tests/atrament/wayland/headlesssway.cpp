@@ -159,27 +159,36 @@ namespace {
 
 using State = VirtualSeat::State;
 
+// The globals the seat's user binds (the first of each), at version 1.
+template<class T>
+struct Want {
+    const wl_interface *interface;
+    T *State::*slot;
+};
+template<class T>
+bool bindIf(State &s, wl_registry *registry, std::uint32_t name, const char *interface, const Want<T> &want)
+{
+    if (std::strcmp(interface, want.interface->name) != 0 || s.*want.slot)
+        return false;
+    s.*want.slot = static_cast<T *>(wl_registry_bind(registry, name, want.interface, 1));
+    return true;
+}
 void global(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t)
 {
     auto &s = *static_cast<State *>(data);
-    if (std::strcmp(interface, wl_seat_interface.name) == 0 && !s.seat)
-        s.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, 1));
-    else if (std::strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0)
-        s.pointerManager = static_cast<zwlr_virtual_pointer_manager_v1 *>(
-                wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 1));
-    else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
-        s.keyboardManager = static_cast<zwp_virtual_keyboard_manager_v1 *>(
-                wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1));
-    else if (std::strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0)
-        s.screencopy = static_cast<zwlr_screencopy_manager_v1 *>(
-                wl_registry_bind(registry, name, &zwlr_screencopy_manager_v1_interface, 1));
-    else if (std::strcmp(interface, wl_shm_interface.name) == 0)
-        s.shm = static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
-    else if (std::strcmp(interface, wl_output_interface.name) == 0 && !s.output)
-        s.output = static_cast<wl_output *>(wl_registry_bind(registry, name, &wl_output_interface, 1));
-    else if (std::strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0)
-        s.imManager = static_cast<zwp_input_method_manager_v2 *>(
-                wl_registry_bind(registry, name, &zwp_input_method_manager_v2_interface, 1));
+    bindIf(s, registry, name, interface, Want<wl_seat>{&wl_seat_interface, &State::seat})
+            || bindIf(s, registry, name, interface,
+                      Want<zwlr_virtual_pointer_manager_v1>{&zwlr_virtual_pointer_manager_v1_interface,
+                                                            &State::pointerManager})
+            || bindIf(s, registry, name, interface,
+                      Want<zwp_virtual_keyboard_manager_v1>{&zwp_virtual_keyboard_manager_v1_interface,
+                                                            &State::keyboardManager})
+            || bindIf(s, registry, name, interface,
+                      Want<zwlr_screencopy_manager_v1>{&zwlr_screencopy_manager_v1_interface, &State::screencopy})
+            || bindIf(s, registry, name, interface, Want<wl_shm>{&wl_shm_interface, &State::shm})
+            || bindIf(s, registry, name, interface, Want<wl_output>{&wl_output_interface, &State::output})
+            || bindIf(s, registry, name, interface,
+                      Want<zwp_input_method_manager_v2>{&zwp_input_method_manager_v2_interface, &State::imManager});
 }
 void globalRemove(void *, wl_registry *, std::uint32_t) { }
 const wl_registry_listener kRegistry{global, globalRemove};
@@ -407,6 +416,57 @@ const zwlr_screencopy_frame_v1_listener kFrame{
 
 } // namespace
 
+namespace {
+
+// A wl_shm buffer of `bytes` in a memfd, mapped; empty when it could not be made.
+struct ShmBuffer {
+    wl_buffer *buffer = nullptr;
+    void *data = MAP_FAILED;
+    std::size_t bytes = 0;
+    ShmBuffer(wl_shm *shm, const Capture &c) : bytes(std::size_t(c.stride) * std::size_t(c.height))
+    {
+        const int fd = memfd_create("screencopy", MFD_CLOEXEC);
+        if (fd >= 0 && ftruncate(fd, off_t(bytes)) == 0)
+            data = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (data != MAP_FAILED) {
+            wl_shm_pool *pool = wl_shm_create_pool(shm, fd, std::int32_t(bytes));
+            buffer = wl_shm_pool_create_buffer(pool, 0, c.width, c.height, c.stride, c.format);
+            wl_shm_pool_destroy(pool);
+        }
+        if (fd >= 0)
+            close(fd);
+    }
+    ~ShmBuffer()
+    {
+        if (buffer)
+            wl_buffer_destroy(buffer);
+        if (data != MAP_FAILED)
+            munmap(data, bytes);
+    }
+    ShmBuffer(const ShmBuffer &) = delete;
+    ShmBuffer &operator=(const ShmBuffer &) = delete;
+};
+
+} // namespace
+
+// The frame copied into a buffer of the size it asked for, once it is ready (null: it failed).
+QImage copyFrame(wl_display *display, wl_shm *shm, zwlr_screencopy_frame_v1 *frame, Capture &c)
+{
+    const ShmBuffer buffer(shm, c);
+    if (!buffer.buffer)
+        return {};
+    zwlr_screencopy_frame_v1_copy(frame, buffer.buffer);
+    while (!c.done && !c.failed && wl_display_dispatch(display) >= 0) { }
+    if (!c.done)
+        return {};
+    // (ARGB8888 or XRGB8888: native words 0xAARRGGBB, the alpha not used.)
+    QImage image =
+            QImage(static_cast<const uchar *>(buffer.data), c.width, c.height, c.stride, QImage::Format_RGB32).copy();
+    if (c.yInvert)
+        image.flip(Qt::Vertical);
+    return image;
+}
+
 QImage VirtualSeat::screenshot()
 {
     if (!m->screencopy || !m->shm || !m->output)
@@ -414,29 +474,8 @@ QImage VirtualSeat::screenshot()
     Capture c;
     zwlr_screencopy_frame_v1 *frame = zwlr_screencopy_manager_v1_capture_output(m->screencopy, 0, m->output);
     zwlr_screencopy_frame_v1_add_listener(frame, &kFrame, &c);
-    sync();
-    QImage image;
-    const int fd = c.offered ? memfd_create("screencopy", MFD_CLOEXEC) : -1;
-    const std::size_t bytes = std::size_t(c.stride) * std::size_t(c.height);
-    void *data = fd >= 0 && ftruncate(fd, off_t(bytes)) == 0
-                         ? mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
-                         : MAP_FAILED;
-    if (data != MAP_FAILED) {
-        wl_shm_pool *pool = wl_shm_create_pool(m->shm, fd, std::int32_t(bytes));
-        wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, c.width, c.height, c.stride, c.format);
-        zwlr_screencopy_frame_v1_copy(frame, buffer);
-        while (!c.done && !c.failed && wl_display_dispatch(m->display) >= 0) { }
-        // (ARGB8888 or XRGB8888: native words 0xAARRGGBB, the alpha not used.)
-        if (c.done)
-            image = QImage(static_cast<const uchar *>(data), c.width, c.height, c.stride, QImage::Format_RGB32).copy();
-        if (c.yInvert)
-            image.flip(Qt::Vertical);
-        wl_buffer_destroy(buffer);
-        wl_shm_pool_destroy(pool);
-        munmap(data, bytes);
-    }
-    if (fd >= 0)
-        close(fd);
+    sync(); // (the buffer it wants)
+    QImage image = c.offered ? copyFrame(m->display, m->shm, frame, c) : QImage();
     zwlr_screencopy_frame_v1_destroy(frame);
     return image;
 }
