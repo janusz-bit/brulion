@@ -189,6 +189,51 @@ private:
     std::vector<RecordedAccessibilityEvent> m_accessEvents;
 };
 
+// A player whose states and frames a test sets, on the test platform's virtual clock: playing
+// moves its position with the clock (× its rate) and ends at its duration; frames pushed reach the
+// view only while it wants them; nothing is called back after it is destroyed.
+class TestMediaPlayer final : public MediaPlayer {
+public:
+    TestMediaPlayer(TestPlatform &platform, std::chrono::milliseconds duration, Size videoSize);
+    ~TestMediaPlayer() override;
+    void setCallbacks(Callbacks callbacks) override { m_callbacks = std::move(callbacks); }
+    State state() const override { return m_state; }
+    std::string error() const override { return m_error; }
+    void play() override;
+    void pause() override;
+    void seek(std::chrono::milliseconds position) override;
+    std::chrono::milliseconds position() const override;
+    std::chrono::milliseconds duration() const override { return m_duration; }
+    void setRate(float rate) override;
+    float rate() const override { return m_rate; }
+    void setFramesWanted(bool wanted) override { m_framesWanted = wanted; }
+    bool framesWanted() const { return m_framesWanted; }
+    Size videoSize() const override { return m_videoSize; }
+    std::shared_ptr<const DecodedImage> currentFrame() const override { return m_frame; }
+
+    // The script: a state the player reaches (Ready after Loading, Buffering, Failed with its error)
+    // and a decoded frame — each told later, as a platform's would be.
+    void setState(State state, std::string error = {});
+    void pushFrame(std::shared_ptr<const DecodedImage> frame);
+
+private:
+    void tell(std::function<void(TestMediaPlayer &)> what);
+    void scheduleEnd();
+    TestPlatform &m_platform;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+    Callbacks m_callbacks;
+    State m_state = State::Loading;
+    std::string m_error;
+    std::chrono::milliseconds m_duration;
+    Size m_videoSize;
+    float m_rate = 1;
+    bool m_framesWanted = false;
+    std::chrono::milliseconds m_position{0};             // when last paused, sought or started
+    std::chrono::steady_clock::time_point m_playingSince; // while Playing
+    TimerId m_end = 0;
+    std::shared_ptr<const DecodedImage> m_frame;
+};
+
 class TestPlatform final : public Platform {
 public:
     TestPlatform();
@@ -229,6 +274,18 @@ public:
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
     const std::optional<FilePickRequest> &lastPick() const { return m_lastPick; }
     void setFilePicker(bool available) { m_filePicker = available; }
+    // The platform's players: what `players` makes for a source (none set: no player, as the base),
+    // and the probe's answer, posted (none set: the platform cannot tell).
+    std::unique_ptr<MediaPlayer> openMedia(const std::string &source) override
+    {
+        return m_players ? m_players(source) : nullptr;
+    }
+    void setMediaPlayers(std::function<std::unique_ptr<MediaPlayer>(const std::string &)> players)
+    {
+        m_players = std::move(players);
+    }
+    bool probeMedia(const std::string &source, std::function<void(std::optional<MediaInfo>)> done) override;
+    void setMediaProbe(std::function<std::optional<MediaInfo>(const std::string &)> probe) { m_probe = std::move(probe); }
     // The user's choice in the picker shown last (empty: cancelled), posted as a platform does.
     void answerPick(std::vector<std::string> chosen);
 
@@ -257,6 +314,8 @@ private:
     std::optional<FilePickRequest> m_lastPick;
     std::function<void(std::vector<std::string>)> m_pickDone;
     bool m_filePicker = true;
+    std::function<std::unique_ptr<MediaPlayer>(const std::string &)> m_players;
+    std::function<std::optional<MediaInfo>(const std::string &)> m_probe;
     std::vector<std::unique_ptr<TestWindow>> m_windows;
 };
 

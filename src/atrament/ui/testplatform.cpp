@@ -403,6 +403,120 @@ void TestPlatform::answerPick(std::vector<std::string> chosen)
     m_pickDone = nullptr;
 }
 
+bool TestPlatform::probeMedia(const std::string &source, std::function<void(std::optional<MediaInfo>)> done)
+{
+    if (!m_probe)
+        return false;
+    post([info = m_probe(source), done = std::move(done)]() mutable { done(std::move(info)); });
+    return true;
+}
+
+// --- TestMediaPlayer
+
+TestMediaPlayer::TestMediaPlayer(TestPlatform &platform, std::chrono::milliseconds duration, Size videoSize)
+    : m_platform(platform)
+    , m_duration(duration)
+    , m_videoSize(videoSize)
+{
+}
+
+TestMediaPlayer::~TestMediaPlayer()
+{
+    *m_alive = false;
+    if (m_end)
+        m_platform.cancel(m_end);
+}
+
+void TestMediaPlayer::tell(std::function<void(TestMediaPlayer &)> what)
+{
+    m_platform.post([alive = m_alive, self = this, what = std::move(what)] {
+        if (*alive)
+            what(*self);
+    });
+}
+
+std::chrono::milliseconds TestMediaPlayer::position() const
+{
+    if (m_state != State::Playing)
+        return m_position;
+    const auto played = std::chrono::duration_cast<std::chrono::milliseconds>(
+            (m_platform.now() - m_playingSince) * double(m_rate));
+    return std::min(m_duration, m_position + played);
+}
+
+void TestMediaPlayer::scheduleEnd()
+{
+    if (m_end)
+        m_platform.cancel(m_end);
+    m_end = 0;
+    if (m_state != State::Playing || m_duration <= std::chrono::milliseconds(0))
+        return;
+    const auto left = std::chrono::milliseconds(
+            std::max<std::int64_t>(0, std::int64_t(double((m_duration - m_position).count()) / double(m_rate))));
+    m_end = m_platform.postDelayed(left, [alive = m_alive, this] {
+        if (!*alive)
+            return;
+        m_end = 0;
+        m_position = m_duration;
+        setState(State::Ended);
+    });
+}
+
+void TestMediaPlayer::play()
+{
+    if (m_state == State::Loading || m_state == State::Failed || m_state == State::Playing)
+        return;
+    if (m_state == State::Ended)
+        m_position = std::chrono::milliseconds(0);
+    m_playingSince = m_platform.now();
+    setState(State::Playing);
+}
+
+void TestMediaPlayer::pause()
+{
+    if (m_state != State::Playing)
+        return;
+    m_position = position();
+    setState(State::Paused);
+}
+
+void TestMediaPlayer::seek(std::chrono::milliseconds to)
+{
+    m_position = std::clamp(to, std::chrono::milliseconds(0), m_duration);
+    m_playingSince = m_platform.now();
+    scheduleEnd();
+}
+
+void TestMediaPlayer::setRate(float rate)
+{
+    m_position = position();
+    m_playingSince = m_platform.now();
+    m_rate = rate > 0 ? rate : 1;
+    scheduleEnd();
+}
+
+void TestMediaPlayer::setState(State state, std::string error)
+{
+    m_state = state;
+    m_error = std::move(error);
+    scheduleEnd();
+    tell([](TestMediaPlayer &p) {
+        if (p.m_callbacks.stateChanged)
+            p.m_callbacks.stateChanged();
+    });
+}
+
+void TestMediaPlayer::pushFrame(std::shared_ptr<const DecodedImage> frame)
+{
+    if (!m_framesWanted)
+        return; // (not decoded: no view shows it)
+    m_frame = std::move(frame);
+    tell([](TestMediaPlayer &p) {
+        if (p.m_callbacks.frameReady)
+            p.m_callbacks.frameReady();
+    });
+}
+
 void TestPlatform::post(std::function<void()> task)
 {
     m_tasks.push_back(std::move(task));

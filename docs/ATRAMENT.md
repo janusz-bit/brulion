@@ -3615,9 +3615,14 @@ the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails
 with the GPU stream (an uncaptured-error and device-lost callback in WebGpuDevice, the submit's
 cause). Until then GL is no fallback on Android.
 
-**Proposed for M5's "Multimedia leaves" (Android stream, 2026-11-30; waits for the lead's
-approval — nothing built yet)**: the platform's own players behind a hook shaped as
-`decodeImage` is (a defaulted virtual, the test platform's side):
+**M5's "Multimedia leaves": the platform's players** (Android stream, 2026-11-30; approved by
+the lead, 2026-11-30, with (a)–(d): (a) frames shared, not copied — `currentFrame()` is a
+`std::shared_ptr<const DecodedImage>` the renderer keeps while it uploads; (b) no callback after
+the player is destroyed, a frame decoded on another thread included; (c) `videoSize()` in the
+video's own pixels; (d) the test platform's player in the same commit; the Qt host's side,
+QMediaPlayer and QVideoSink until Multimedia leaves, the views stream's. Built in `ui/platform.h`
+as below with those changes; `TestMediaPlayer` on the virtual clock): the platform's own players
+behind a hook shaped as `decodeImage` is (a defaulted virtual, the test platform's side):
 
 ```cpp
 // A player of the platform's own (Android's MediaPlayer, the browser's <audio>/<video>, the
