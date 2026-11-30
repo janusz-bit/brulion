@@ -2805,6 +2805,22 @@ the theme's tokens and nothing visual is written into a view as a number:
       **Not yet**: the icon darker under the pointer or a finger (Theme.fg), the pill's width
       animated and the press's scale, the focus ring, a long press's tooltip with the name, the
       flashcards' count in the tab's description for screen readers.
+    * **Slice 2, the status bar (design, 2026-11-30)**: ShellStatusBar's thin bar along wide
+      windows' bottom as `views/atrament/statusbar.h` (`StatusBarView`, the model-less kind
+      `"statusbar"`): its items in the look, made by ShellStatusBar from what it shows today — each
+      `{id, kind, text, icon, tone, side}`: the sync state (a dot in its state's colour and its
+      words; a click opens the sync center), Vim's mode (mono, the accent's text), the view's
+      position and words (mono, muted), the extensions' texts (an icon and a label in its tone;
+      one that does something a button: hover, the focus ring, Enter / Space), the palette's key;
+      `side` start or end, an empty item none (no gap), the start's items capped at half the
+      width, the others at their share, their text elided. What it asks: `activate {id}` (the sync
+      center, an extension's item, the palette), as ShellStatusBar's own handlers do now. For screen
+      readers a status bar (Role::Group named "Status bar") with a button per active item, a text
+      per plain one, a tooltip's words as the description. Its height the theme's (22 dense, 24),
+      its line on top when the theme draws pane lines. Tests: the items on their sides and in
+      order, elision at the caps, the dot's colour per state, hover and a click's `activate`, the
+      accessibility tree; the self-test at 1280 × 800 (a click on the sync item opens the sync
+      center, an extension's button runs).
 
 
 ### After the three views
