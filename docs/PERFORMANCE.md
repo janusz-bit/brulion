@@ -4277,6 +4277,33 @@ Peak RSS of the bench process converting one input once (`time -f %M`, the bench
 inputs included, the same in both): 5 000 paragraphs 91.3 → 54.4 MB, the 5 000-row table 64.7 →
 52.5 MB, the 20 000-item list 79.7 → 56.6 MB. Linear as before (`tst_io_robust`'s pathological
 HTML: all six inputs in 6.6 s under the Debug build; `tst_io_html` `longListIsLinear`).
+### Atrament's extension views: a 900-line view (2026-11-30)
+
+An extension's view drawn by Atrament (docs/ATRAMENT.md "Extension views (stream 8)", behind
+Settings → Views) measured by `tests/bench/bench_atrament_extensionview` (Release, Clang, pinned to
+the P-cores; three runs under a load of 13–17 from other sessions' builds — upper bounds) on
+Atrament's test platform at 1280 × 800: a gym's Today grown to 300 exercises in an extension page
+— a card each: its check, name and sets, its weight and reps steppers, its set buttons — 901 lines,
+rendered by the shell's ExtensionViewModel (the model both drawers read).
+
+| | scene | with the CPU renderer |
+|---|---:|---:|
+| The model drawing the view again (Luau's render, the typed tree, the roles), median / p95 / max | 12.0–12.5 / 12.3–13.7 / 12.3–14.2 ms | (the same) |
+| The view's first frame (17 lines drawn of 901) | 6.7–6.9 ms | 8.2–8.5 ms |
+| A scroll step (120 px), median / p95 / max | 0.53 / 0.55–0.58 / 0.58–0.86 ms | 0.86–1.07 / 0.89–2.27 / 1.01–3.24 ms |
+| A check ticked: its action, the view drawn again in place, its frame — median / p95 / max | 12.3–12.9 / 12.9–15.2 / 14.9–22.7 ms | 12.1–12.8 / 13.4–15.4 / 15.2–16.7 ms |
+
+Memory (glibc's heap in use): the model's 901 lines 2.6 MB (2.9 KB a line: the typed tree, the
+roles' values, each row's controls model); the Atrament view with its first frame 3.4 MB more —
+the window's scene and glyph atlas included, which do not grow with the lines (17 drawn).
+
+What it says: Atrament's part of a frame is small and does not grow with the view — a scroll step
+lays out only the lines it brings in, the first frame only the lines on screen. A tap costs what
+the extension's render costs (12 ms of 12.3 here): every action draws the whole view again in Luau
+and parses its tree, so a view of 900 lines stays under a 60 Hz frame and a view of a few dozen
+lines (the built-ins' pages) costs a fraction of a millisecond. Not measured: the QML list over the
+same model (ShellExtensionView's delegates) — its render is the same 12 ms, its frames would need
+a Qt Quick window in the bench.
 
 ### Atrament's views against M3 (2026-11-29)
 

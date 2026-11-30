@@ -77,6 +77,12 @@ if(TARGET brulion_views_atrament)
     brulion_add_bench(bench_atrament_views SOURCES bench_atrament_views.cpp LIBS brulion_views_atrament Qt6::Gui)
     target_include_directories(bench_atrament_views PRIVATE ${PROJECT_SOURCE_DIR}/tests/app/planning)
 endif()
+# An extension's view drawn by Atrament (docs/ATRAMENT.md "Extension views (stream 8)"): a 900-line
+# view's render, its first frame, the wheel through it, a check ticked, the heap a line takes.
+if(TARGET brulion_extensionviews_atrament)
+    brulion_add_bench(bench_atrament_extensionview SOURCES bench_atrament_extensionview.cpp
+        LIBS brulion_extensionviews_atrament brulion_core_index brulion_core_vault Qt6::Gui)
+endif()
 # Atrament's page in a real window (Wayland's own platform, or Qt Quick with the QRhi renderer),
 # measured as docs/GPUI-EVALUATION.md measures the GPUI prototype: a program, not a ctest.
 if(TARGET brulion_editor_atrament)
