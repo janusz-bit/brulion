@@ -2,7 +2,9 @@
 // the app's presence and the user's actions from its host, and has the host give back its caches.
 // A fake host here: no window, no QML engine (QtCore only).
 #include "memoryhost.h"
+#include "memorykeeper.h"
 #include "memorypolicy.h"
+#include "processmemory.h"
 
 #include <QSignalSpy>
 #include <QTest>
@@ -109,6 +111,33 @@ private Q_SLOTS:
         p.policy.setIdleMs(40);
         p.host->used();
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 1, 5000);
+    }
+
+    // The app leaving the front (another program in front, or no window shown): the keeper hands
+    // back what is free at once — the system counts it against the app —, once each time it leaves.
+    void keeperReleasesWhenTheAppLeavesTheFront()
+    {
+        if (!brulion::platform::canReleaseFreeMemory())
+            QSKIP("This platform cannot hand free memory back");
+        MemoryKeeper *keeper = MemoryKeeper::instance();
+        QVERIFY(keeper);
+        Policy p;
+        p.policy.setHiddenMs(600000); // (no "away" meanwhile: its release would run the keeper too)
+        p.policy.setUnfocusedMs(600000);
+        p.becomes(MemoryHost::Presence::InFront);
+        QTRY_VERIFY_WITH_TIMEOUT(!keeper->pending(), 5000);
+        const int runs = keeper->runs();
+        p.becomes(MemoryHost::Presence::Shown);
+        QTRY_COMPARE_WITH_TIMEOUT(keeper->runs(), runs + 1, 5000);
+        p.becomes(MemoryHost::Presence::Shown); // (still out of the front: nothing new)
+        p.becomes(MemoryHost::Presence::Away);
+        QTest::qWait(100);
+        QCOMPARE(keeper->runs(), runs + 1);
+        p.becomes(MemoryHost::Presence::InFront);
+        QTest::qWait(100);
+        QCOMPARE(keeper->runs(), runs + 1);
+        p.becomes(MemoryHost::Presence::Away);
+        QTRY_COMPARE_WITH_TIMEOUT(keeper->runs(), runs + 2, 5000);
     }
 
     // A host set again: the new one is asked, the old one's callbacks no longer reach the policy.

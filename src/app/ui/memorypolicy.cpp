@@ -182,7 +182,14 @@ void MemoryPolicy::evaluate()
     // (Without a host nothing says the app left: it stays as it is, in use.)
     if (!m_follows || !m_host)
         return;
-    const MemoryHost::Presence presence = m_host ? m_host->presence() : MemoryHost::Presence::InFront;
+    const MemoryHost::Presence presence = m_host->presence();
+    // Out of the front (another program, the background): what is free goes back at once — the
+    // system counts it against the app (once each time it leaves).
+    const MemoryHost::Presence was = std::exchange(m_presence, presence);
+    if (presence != MemoryHost::Presence::InFront && was == MemoryHost::Presence::InFront) {
+        if (MemoryKeeper *keeper = MemoryKeeper::existing())
+            keeper->releaseNow();
+    }
     setState(presence == MemoryHost::Presence::InFront, presence != MemoryHost::Presence::Away);
 }
 

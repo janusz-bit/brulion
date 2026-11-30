@@ -31,7 +31,8 @@ class MemoryKeeper : public QObject {
 
 public:
     /// The application's keeper (made on first use, a child of the application object; null
-    /// without one). It follows the application's state by itself; NearView's releases reach it.
+    /// without one). NearView's releases reach it; MemoryPolicy has it hand back what is free when
+    /// the app leaves the front.
     static MemoryKeeper *instance();
     /// The application's keeper if it was made (none is made here).
     static MemoryKeeper *existing();

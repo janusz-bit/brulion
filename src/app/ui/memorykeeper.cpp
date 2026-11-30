@@ -3,7 +3,6 @@
 #include "processmemory.h"
 
 #include <QCoreApplication>
-#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QThreadPool>
@@ -37,17 +36,10 @@ MemoryKeeper *MemoryKeeper::existing()
 MemoryKeeper *MemoryKeeper::instance()
 {
     QPointer<MemoryKeeper> &keeper = theKeeper();
-    if (!keeper && QCoreApplication::instance()) {
+    // (In the background — a phone's home screen, another app in front — MemoryPolicy has it hand
+    // back what is free at once: the app's presence is the policy's host's.)
+    if (!keeper && QCoreApplication::instance())
         keeper = new MemoryKeeper(QCoreApplication::instance());
-        // In the background (a phone's home screen, another app in front): what is free goes back
-        // at once — the system counts it against the app.
-        if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
-            connect(gui, &QGuiApplication::applicationStateChanged, keeper, [](Qt::ApplicationState state) {
-                if (MemoryKeeper *made = theKeeper(); made && state != Qt::ApplicationActive)
-                    made->releaseNow();
-            });
-        }
-    }
     return keeper;
 }
 

@@ -178,6 +178,7 @@ private:
     void idleCheck();
 
     std::unique_ptr<MemoryHost> m_host;
+    MemoryHost::Presence m_presence = MemoryHost::Presence::InFront; ///< the host's, last evaluated
     QTimer m_awayTimer;    ///< the app becomes "away" when it fires
     QTimer m_releaseTimer; ///< after letGo(): the deletions it started have run
     QTimer m_idleTimer;    ///< running while the user did something less than `idleMs` ago
