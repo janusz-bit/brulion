@@ -55,6 +55,7 @@
 #include "acp/appchats.h"
 #include "acp/apptunnel.h"
 #include "acp/codehost.h"
+#include "acp/devices.h"
 #include "acp/remoteterminal.h"
 
 #include <QDir>
@@ -1310,8 +1311,8 @@ private Q_SLOTS:
         QCOMPARE(m_host->tunnelSocket(), o.tunnelKey);
         const QString token = pair(u"Pixel 9 Pro Jana"_s);
         QCOMPARE(http("GET", u"info"_s, {}, bearer(token)).json.value(u"features"_s).toArray(),
-                 (platform::Pty::available() ? QJsonArray{u"app"_s, u"scratch"_s, u"terminal"_s}
-                                             : QJsonArray{u"app"_s, u"scratch"_s}));
+                 (platform::Pty::available() ? QJsonArray{u"app"_s, u"scratch"_s, u"terminal"_s, u"devices"_s}
+                                             : QJsonArray{u"app"_s, u"scratch"_s, u"devices"_s}));
 
         AppDevice device;
         device.answer = [](const acp::AppCall &c) -> std::optional<acp::AppAnswer> {
@@ -1552,6 +1553,126 @@ private Q_SLOTS:
     }
 
     // ---- The app's own conversations (acp/appchats.h) ----------------------------------------------
+
+    void devicesRelayed()
+    {
+        // A phone (that cannot serve) publishes here, a laptop lists it, reads its conversations and
+        // answers its question through the phone's inbox; what the phone allows and what this host
+        // lets the laptop do both count; a request the phone does not take ends as asleep.
+        AcpHostOptions o = options();
+        o.deviceRelaySeconds = 1;
+        startHost(*m_ctx, o);
+        const auto [phone, phoneId] = pairDevice(u"Pixel Jadwigi"_s);
+        const auto [laptop, laptopId] = pairDevice(u"Laptop Łucji"_s);
+        QVERIFY(http("GET", u"info"_s, {}, bearer(laptop))
+                        .json.value(u"features"_s)
+                        .toArray()
+                        .contains(QString(acp::DevicesFeature)));
+        // Only this host before the phone publishes (its app does not run here).
+        HttpResult list = http("GET", u"devices"_s, {}, bearer(laptop));
+        QCOMPARE(list.status, 200);
+        acp::RemoteDevices devices = acp::RemoteDevices::fromJson(list.json);
+        QCOMPARE(devices.devices.size(), 1);
+        QCOMPARE(devices.devices.first().id, u"host"_s);
+        QVERIFY(!devices.devices.first().app);
+
+        // The phone publishes: a question asked there; the laptop may see and steer, not start.
+        acp::DevicePublication p;
+        p.chats.revision = 3;
+        acp::RemoteChat chat;
+        chat.path = u"AI/2026-11-30 Żółw.md"_s;
+        chat.name = u"Żółw"_s;
+        chat.state = u"asking"_s;
+        chat.question = u"Dodać przypomnienie?"_s;
+        p.chats.chats << chat;
+        p.allow.insert(laptopId, acp::Scope::See | acp::Scope::Steer);
+        QCOMPARE(http("POST", u"devices/publish"_s, QJsonDocument(p.toJson()).toJson(), bearer(phone)).status, 200);
+        devices = acp::RemoteDevices::fromJson(http("GET", u"devices"_s, {}, bearer(laptop)).json);
+        QCOMPARE(devices.devices.size(), 2);
+        QCOMPARE(devices.devices.at(1).id, phoneId);
+        QCOMPARE(devices.devices.at(1).name, u"Pixel Jadwigi"_s);
+        QCOMPARE(devices.devices.at(1).kind, acp::DeviceKind::Phone);
+        QCOMPARE(devices.devices.at(1).scopes, acp::Scope::See | acp::Scope::Steer);
+        const HttpResult chats = http("GET", u"chats?since=-1&device="_s + phoneId, {}, bearer(laptop));
+        QCOMPARE(chats.status, 200);
+        QCOMPARE(acp::RemoteChats::fromJson(chats.json)->chats.first().question, u"Dodać przypomnienie?"_s);
+        // The phone itself may not see the laptop's way in: it allowed only the laptop.
+        QCOMPARE(http("GET", u"chats?since=-1&device="_s + laptopId, {}, bearer(phone)).status, 404);
+
+        // An answer goes through the phone's inbox and comes back with its done.
+        bool answered = false;
+        acp::RemoteError answerError;
+        acp::postRemoteChat(m_transport.get(), QUrl(m_base), laptop, u"chats/answer"_s,
+                            {{u"device"_s, phoneId}, {u"path"_s, chat.path}, {u"option"_s, u"Tak"_s}},
+                            [&](const acp::RemoteError &e) {
+                                answerError = e;
+                                answered = true;
+                            });
+        QList<acp::InboxRequest> requests;
+        QTRY_VERIFY_WITH_TIMEOUT(
+                [&] {
+                    const HttpResult inbox = http("GET", u"devices/inbox?wait=0"_s, {}, bearer(phone));
+                    for (const QJsonValue &v : inbox.json.value(u"requests"_s).toArray())
+                        if (auto r = acp::InboxRequest::fromJson(v.toObject()))
+                            requests << *r;
+                    return !requests.isEmpty();
+                }(),
+                kTimeoutMs);
+        QCOMPARE(requests.first().endpoint, u"chats/answer"_s);
+        QCOMPARE(requests.first().body.value(u"option"_s).toString(), u"Tak"_s);
+        QCOMPARE(requests.first().body.value(u"from"_s).toString(), laptopId);
+        QVERIFY(!answered);
+        QCOMPARE(http("POST", u"devices/done"_s,
+                      QJsonDocument(QJsonObject{{u"id"_s, requests.first().id}, {u"ok"_s, true}}).toJson(),
+                      bearer(phone))
+                         .status,
+                 200);
+        QTRY_VERIFY_WITH_TIMEOUT(answered, kTimeoutMs);
+        QVERIFY2(!answerError.failed(), qPrintable(answerError.detail));
+
+        // Beyond what the phone allows: 403 with the scope it needs.
+        const HttpResult start = http(
+                "POST", u"chats/start"_s,
+                QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"text"_s, u"Cześć"_s}}).toJson(), bearer(laptop));
+        QCOMPARE(start.status, 403);
+        QCOMPARE(start.json.value(u"error"_s).toObject().value(u"code"_s).toString(), u"scope"_s);
+        // Not taken by the phone: asleep.
+        const HttpResult stop = http(
+                "POST", u"chats/stop"_s,
+                QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"path"_s, chat.path}}).toJson(), bearer(laptop));
+        QCOMPARE(stop.status, 504);
+        QCOMPARE(stop.json.value(u"error"_s).toObject().value(u"code"_s).toString(), u"device_asleep"_s);
+
+        // This host's own scopes: steer taken back from the laptop (it stays paired, sees still).
+        const Result revoked = run(u"acp.revoke"_s, QJsonObject{{u"device"_s, laptopId}, {u"scope"_s, u"steer"_s}});
+        QVERIFY2(!revoked.error, revoked.error ? qPrintable(revoked.error->message) : "");
+        QTRY_COMPARE_WITH_TIMEOUT(
+                http("POST", u"chats/stop"_s,
+                     QJsonDocument(QJsonObject{{u"device"_s, phoneId}, {u"path"_s, chat.path}}).toJson(),
+                     bearer(laptop))
+                        .status,
+                403, kTimeoutMs);
+        QCOMPARE(http("POST", u"chats/stop"_s, R"({"path":"AI/a.md"})", bearer(laptop)).status, 403); // (the app's too)
+        QCOMPARE(http("GET", u"chats?since=-1&device="_s + phoneId, {}, bearer(laptop)).status, 200);
+        QCOMPARE(run(u"acp.clients"_s)
+                         .value.toObject()
+                         .value(u"devices"_s)
+                         .toArray()
+                         .at(1)
+                         .toObject()
+                         .value(u"scopes"_s),
+                 QJsonValue(QJsonArray{u"see"_s, u"start"_s}));
+        const Result granted = run(u"acp.grant"_s, QJsonObject{{u"device"_s, laptopId}, {u"scopes"_s, u"see,steer"_s}});
+        QVERIFY(!granted.error);
+        QCOMPARE(run(u"acp.grant"_s, QJsonObject{{u"device"_s, laptopId}, {u"scopes"_s, u"admin"_s}}).error->code,
+                 u"bad_scope"_s);
+
+        // Unpaired: the phone's publication and inbox are gone.
+        QVERIFY(!run(u"acp.revoke"_s, QJsonObject{{u"device"_s, phoneId}}).error);
+        QTRY_COMPARE_WITH_TIMEOUT(
+                acp::RemoteDevices::fromJson(http("GET", u"devices"_s, {}, bearer(laptop)).json).devices.size(), 1,
+                kTimeoutMs);
+    }
 
     void appChats()
     {

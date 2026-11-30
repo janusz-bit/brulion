@@ -1332,9 +1332,10 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   channel: what others ask of it) and `POST devices/done {id, ok, error?}`; a request waits for its
   `done` 25 s, then 504 `device_asleep`.
 * **Scopes** per paired device (`acp-remote.json`): `see`, `steer`, `start`; a device paired before
-  them has all three. `brulion-cli acp devices` lists them, `acp grant <device> see,steer` sets them,
-  `acp revoke <device> [--scope steer]` takes one back (or the device). A request beyond its scopes:
-  403 `scope` with the scope it needs.
+  them has all three. `brulion-cli acp clients` lists them, `acp grant <device> see,steer` sets them
+  (all at once; "" none), `acp revoke <device> --scope steer` takes one back (the device stays
+  paired; without `--scope` the device is unpaired). A request beyond its scopes: 403 `scope` with
+  the scope it needs. They count for this host's app's conversations too.
 * A client of an older host (no feature `devices`) asks only `GET chats` as today; an older client
   of a new host sees the host's own conversations only.
 

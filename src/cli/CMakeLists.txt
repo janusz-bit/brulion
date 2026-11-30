@@ -14,6 +14,7 @@ qt_add_library(brulion_cli STATIC
     acpagent.h acpagent.cpp
     acphost.h acphost.cpp
     acpterminals.h acpterminals.cpp
+    acpdevices.h acpdevices.cpp
     acpusage.cpp
     acptrust.h acptrust.cpp
     args.cpp

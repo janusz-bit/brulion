@@ -619,8 +619,8 @@ first, and nothing needs a phone to accept a connection.
    it publishes, with its threads, which devices may see, steer or start there (`allow`, its
    Settings), and the host relays only what both allow. Settings → AI → Devices lists every device
    with its three switches, Unpair per device (today only all at once), and the pairing of a new
-   one (code or tailnet). `brulion-cli acp devices` / `acp grant <device> see,steer` /
-   `acp revoke <device> [--scope steer]` do the same on a host.
+   one (code or tailnet). `brulion-cli acp clients` / `acp grant <device> see,steer` /
+   `acp revoke <device> --scope steer` do the same on a host.
 6. **Notifications on the device in use.** A question, a failure or an answer of another device's
    thread is notified by the device the user used last (`lastActive`, published by each device and
    given by its host; the app in front counts as in use), not by all of them; a device in the
