@@ -100,6 +100,14 @@ class AppSettings : public QObject {
     /// The rail of views widens over the page panel with the views' names while the pointer rests
     /// on it (desktop; docs/UI.md "Sidebar"). On by default; off: the names in tooltips.
     Q_PROPERTY(bool railExpands READ railExpands WRITE setRailExpands NOTIFY railExpandsChanged FINAL)
+    /// "New look" (DESIGN.md "Nocny 2", docs/REDESIGN.md; default off, this device's): the looks
+    /// "nocny2" / "papier2" instead of the chosen backgrounds (Theme.newLook, ThemePalette), the
+    /// margin beside the note's text, the views' new layout as each lands; serif becomes the
+    /// editor's default font. `--new-look` for one run.
+    Q_PROPERTY(bool newLook READ newLook WRITE setNewLook NOTIFY newLookChanged FINAL)
+    /// The outline's style in the new look: "dots" (default) | "lines" — bullets as rings, indent
+    /// guides as lines, a block with children a station (Theme.outlineLines; `--outline-style`).
+    Q_PROPERTY(QString outlineStyle READ outlineStyle WRITE setOutlineStyle NOTIFY outlineStyleChanged FINAL)
     /// The built-in gym extension (Settings → Extensions; docs/UI.md "Gym"): the Gym view, its
     /// palette commands. Off by default.
     Q_PROPERTY(bool gymEnabled READ gymEnabled WRITE setGymEnabled NOTIFY gymEnabledChanged FINAL)
@@ -470,6 +478,10 @@ public:
     bool captureButtonShown() const;
     bool railExpands() const;
     void setRailExpands(bool on);
+    bool newLook() const;
+    void setNewLook(bool on);
+    QString outlineStyle() const;
+    void setOutlineStyle(const QString &style);
     bool gymEnabled() const;
     void setGymEnabled(bool on);
     bool habitsEnabled() const;
@@ -584,8 +596,8 @@ public:
     /// programs start).
     Q_INVOKABLE QVariantList acpPresets() const;
     void setCaptureButtonShown(bool on);
-    /// Back to the default look: accent, backgrounds, fonts, density, line spacing, sizes (the
-    /// visibility of elements stays).
+    /// Back to the default look: accent, backgrounds, fonts, density, line spacing, sizes, the
+    /// outline's style (the visibility of elements stays, as does the new look on or off).
     Q_INVOKABLE void resetAppearance();
 
     QString editorFont() const;
@@ -831,6 +843,8 @@ Q_SIGNALS:
     void moreHiddenChanged();
     void captureButtonShownChanged();
     void railExpandsChanged();
+    void newLookChanged();
+    void outlineStyleChanged();
     void gymEnabledChanged();
     void habitsEnabledChanged();
     void assistantEnabledChanged();

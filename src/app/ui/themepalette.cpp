@@ -123,10 +123,16 @@ Rgb adjustUntil(Rgb start, bool darker, Ok ok)
 }
 
 /// The surfaces text must be readable on: the page, cards and dialogs, wells (as Theme.qml
-/// promises; popups over cards, bgElevated2, carry fg).
+/// promises; popups over cards, bgElevated2, carry fg), and the new look's panes (the rail, the
+/// tree; the wells in the other looks).
 QList<Rgb> textSurfaces(const Surface &s)
 {
-    return {s.bg, s.bgElevated, s.bgSunken};
+    QList<Rgb> out{s.bg, s.bgElevated, s.bgSunken};
+    for (const Rgb &pane : {s.bgRail, s.bgPane}) {
+        if (!out.contains(pane))
+            out.append(pane);
+    }
+    return out;
 }
 
 } // namespace
@@ -179,30 +185,70 @@ Rgb over(const Rgb &fg, double alpha, const Rgb &bg)
 
 // ---- Surfaces -------------------------------------------------------------------------------
 
-Surface surface(QStringView name, bool dark)
+namespace {
+
+/// A surface of its layers; the panes (bgRail, bgPane) are its wells (bgSunken).
+Surface layers(Rgb bg, Rgb bgElevated, Rgb bgElevated2, Rgb bgSunken, Rgb border, Rgb borderSubtle, Rgb borderStrong,
+              Rgb borderControl)
+{
+    return {bg, bgElevated, bgElevated2, bgSunken, border, borderSubtle, borderStrong, borderControl, bgSunken, bgSunken};
+}
+
+/// The surfaces of the looks before the new one (their panes are bgSunken).
+Surface classicSurface(QStringView name, bool dark)
 {
     if (dark) {
         if (name == u"slate") // the logo's deep blue-grey
-            return {hex(0x1c2130), hex(0x232a3b), hex(0x2b3245), hex(0x171b28),
-                    hex(0x343c51), hex(0x2b3245), hex(0x48526b), hex(0x6c7793)};
+            return layers(hex(0x1c2130), hex(0x232a3b), hex(0x2b3245), hex(0x171b28),
+                    hex(0x343c51), hex(0x2b3245), hex(0x48526b), hex(0x6c7793));
         if (name == u"ink") // "Atrament": warm charcoal layered like graphite (the "Papier i atrament" look)
-            return {hex(0x1e1d1a), hex(0x282723), hex(0x312f2b), hex(0x151412),
-                    hex(0x33312c), hex(0x262521), hex(0x4a473f), hex(0x8a8477)};
+            return layers(hex(0x1e1d1a), hex(0x282723), hex(0x312f2b), hex(0x151412),
+                    hex(0x33312c), hex(0x262521), hex(0x4a473f), hex(0x8a8477));
         if (name == u"black") // "Nocny", for OLED screens: true black, the side panes (bgSunken) and cards barely lifted
-            return {hex(0x000000), hex(0x0d0f13), hex(0x1c2027), hex(0x08090b),
-                    hex(0x262a32), hex(0x1a1d23), hex(0x3a404d), hex(0x6c7793)};
+            return layers(hex(0x000000), hex(0x0d0f13), hex(0x1c2027), hex(0x08090b),
+                    hex(0x262a32), hex(0x1a1d23), hex(0x3a404d), hex(0x6c7793));
         // "graphite", the default: three clearly different greys like a chat app's — the
         // side panes (bgSunken) darkest, the page above them, cards, menus and dialogs lighter
         // still; surfaces part by their shade, not by hairlines.
-        return {hex(0x1e1f24), hex(0x27292f), hex(0x30323a), hex(0x16171b),
-                hex(0x34363e), hex(0x2a2c33), hex(0x474a54), hex(0x6c7793)};
+        return layers(hex(0x1e1f24), hex(0x27292f), hex(0x30323a), hex(0x16171b),
+                hex(0x34363e), hex(0x2a2c33), hex(0x474a54), hex(0x6c7793));
     }
     if (name == u"white") // neutral white, grey wells
-        return {hex(0xffffff), hex(0xffffff), hex(0xffffff), hex(0xf4f5f7),
-                hex(0xe2e4e9), hex(0xeceef2), hex(0xc7cbd3), hex(0x828895)};
+        return layers(hex(0xffffff), hex(0xffffff), hex(0xffffff), hex(0xf4f5f7),
+                hex(0xe2e4e9), hex(0xeceef2), hex(0xc7cbd3), hex(0x828895));
     // "paper", the default
-    return {hex(0xfbf7ee), hex(0xfffdf7), hex(0xfffefb), hex(0xf3eee2),
-            hex(0xe4dccb), hex(0xece6d8), hex(0xcdc2ab), hex(0x928775)};
+    return layers(hex(0xfbf7ee), hex(0xfffdf7), hex(0xfffefb), hex(0xf3eee2),
+            hex(0xe4dccb), hex(0xece6d8), hex(0xcdc2ab), hex(0x928775));
+}
+
+} // namespace
+
+QString newLookSurface(bool dark)
+{
+    return dark ? u"nocny2"_s : u"papier2"_s;
+}
+
+Surface surface(QStringView name, bool dark)
+{
+    // The new look (DESIGN.md "Nocny 2"): a true-black ground and five neutral layers above it —
+    // Layer 0 the rail and status bar (bgRail), 1 the page tree and tabs (bgPane), 2 wells, fields'
+    // tracks and code (bgSunken), 3 cards, menus and dialogs (bgElevated), 4 popups over them; the
+    // light twin cool paper (never cream), the same roles. Panes part by shade, never by lines.
+    if (dark && name == u"nocny2") {
+        Surface s = layers(hex(0x000000), hex(0x1c1c20), hex(0x26262b), hex(0x141417), hex(0x26262b), hex(0x1c1c20),
+                           hex(0x3a3a42), hex(0x7a7a84));
+        s.bgRail = hex(0x08080a);
+        s.bgPane = hex(0x0e0e11);
+        return s;
+    }
+    if (!dark && name == u"papier2") {
+        Surface s = layers(hex(0xfbfcfd), hex(0xffffff), hex(0xffffff), hex(0xf0f2f5), hex(0xd8dde4), hex(0xe3e7ec),
+                           hex(0xc3c9d2), hex(0x7b828d));
+        s.bgRail = hex(0xe9ecf0);
+        s.bgPane = hex(0xf0f2f5);
+        return s;
+    }
+    return classicSurface(name, dark);
 }
 
 QStringList surfaceNames(bool dark)
@@ -255,8 +301,19 @@ Accent deriveAccent(const Rgb &base, bool dark, const Surface &s)
     return a;
 }
 
-Accent accent(QStringView name, QStringView custom, bool dark, const Surface &s)
+Accent accent(QStringView name, QStringView custom, bool dark, const Surface &s, bool newLook)
 {
+    const bool coral = name != u"custom" && name != u"red" && !(accentNames().contains(name) && name != u"coral");
+    const bool customValid = name == u"custom" && parseColor(custom).has_value();
+    if (newLook && (coral || (name == u"custom" && !customValid))) {
+        // The new look's coral, hand-picked (DESIGN.md "Night Coral"; tst_themepalette checks it on
+        // every surface): night #ff7a66 — its own solid fill under dark ink (7.6:1), its text a step
+        // lighter —; paper #b8461c, more orange than the margin red so it never reads as danger,
+        // under white (5.3:1), its text #a63f19.
+        if (dark)
+            return {hex(0xff7a66), hex(0xff8a78), hex(0xff8a78), hex(0xff7a66), hex(0x1a0703)};
+        return {hex(0xb8461c), hex(0xa63f19), hex(0xa63f19), hex(0xb8461c), kWhite};
+    }
     if (name == u"custom") {
         if (const auto c = parseColor(custom))
             return deriveAccent(*c, dark, s);
@@ -282,6 +339,15 @@ Accent accent(QStringView name, QStringView custom, bool dark, const Surface &s)
 
 TextColors textColors(bool dark, QStringView surfaceName)
 {
+    // The new look: neutral ink, one job per colour — crimson overdue and destructive (far from
+    // coral), amber reminders, violet tags (and agents), blue links, green done; due, scheduled and
+    // recurring chips neutral (their icon tells them apart); a missing page's link muted ink.
+    if (dark && surfaceName == u"nocny2")
+        return {hex(0xededf0), hex(0xa9a9b1), hex(0x85858e), hex(0x86b7ff), hex(0xa9a9b1), hex(0xb9a2ff), hex(0xff5d7a),
+                hex(0xf2b33d), hex(0x7fd1a8), hex(0xa9a9b1), hex(0xa9a9b1), hex(0xf2b33d), hex(0xa9a9b1)};
+    if (!dark && surfaceName == u"papier2")
+        return {hex(0x1f2430), hex(0x4c5361), hex(0x5f6673), hex(0x2a5fc0), hex(0x4c5361), hex(0x6a4bd6), hex(0xc01f43),
+                hex(0x8f5c00), hex(0x1b7046), hex(0x4c5361), hex(0x4c5361), hex(0x8f5c00), hex(0x4c5361)};
     // "ink": warm paper-white text and the design's warm hues (Papier i atrament).
     if (dark && surfaceName == u"ink")
         return {hex(0xede8de), hex(0xbdb6a8), hex(0x9a9385), hex(0x93bceb), hex(0xb9a3d8), hex(0xc9a2f0), hex(0xf3877c),
@@ -293,6 +359,115 @@ TextColors textColors(bool dark, QStringView surfaceName)
             hex(0x835500), hex(0x2a6e44), hex(0x2b5f8f), hex(0x6a4f93), hex(0x8a5900), hex(0x2a6e44)};
 }
 
+Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColors &t)
+{
+    Roles r;
+    r.marginRule = a.accent;
+    r.tickEdit = a.accent;
+    r.tickOverdue = t.dangerText;
+    r.tickConflict = t.link;
+    if (surfaceName == u"nocny2" || surfaceName == u"papier2") {
+        r.tickReminder = dark ? hex(0xf2b33d) : hex(0x8f5c00);
+        r.tickAgent = r.agent = dark ? hex(0xb9a2ff) : hex(0x6a4bd6);
+        return r;
+    }
+    r.tickReminder = t.warningText;
+    r.tickAgent = r.agent = t.tagFg;
+    return r;
+}
+
+QVariantMap newLookTokens(bool dark)
+{
+    QVariantMap m;
+    const auto put = [&m](const char *name, Rgb c, double alpha = 1) {
+        m.insert(QString::fromLatin1(name), alpha >= 1 ? toHex(c) : toHexArgb(c, alpha));
+    };
+    if (dark) {
+        const Rgb ink = hex(0xededf0), coral = hex(0xff7a66), crimson = hex(0xff5d7a), amber = hex(0xf2b33d);
+        const Rgb violet = hex(0xb9a2ff), blue = hex(0x86b7ff), green = hex(0x7fd1a8), layer3 = hex(0x1c1c20);
+        // Hover and pressed lift a row about a layer and two (ink over any layer), a selected row
+        // about Layer 3 on the page.
+        put("bgHover", ink, 0.07);
+        put("bgPressed", ink, 0.12);
+        put("bgSelected", ink, 0.10);
+        put("bgInverse", ink);
+        put("fgInverse", hex(0x000000));
+        put("primary", ink);
+        put("primaryHover", hex(0xffffff));
+        put("primaryPressed", hex(0xd0d0d6));
+        put("primaryFg", hex(0x000000));
+        put("linkHover", hex(0xb3d0ff));
+        put("tagBg", violet, 0.13);
+        // Destructive: a crimson fill under dark ink (6.8:1), its tint under crimson text.
+        put("danger", crimson);
+        put("dangerHover", hex(0xff7a91));
+        put("dangerFg", hex(0x1a0307));
+        put("dangerBg", crimson, 0.16);
+        put("warningBg", amber, 0.13);
+        put("success", green);
+        put("successBg", green, 0.14);
+        put("info", blue);
+        put("infoText", blue);
+        put("infoBg", blue, 0.14);
+        put("chipDueBg", layer3);
+        put("chipOverdueBg", crimson, 0.16);
+        put("chipScheduledBg", layer3);
+        put("chipReminderBg", amber, 0.13);
+        put("chipRecurrenceBg", layer3);
+        put("chipDoneBg", layer3);
+        put("chipDoneFg", hex(0x85858e));
+        put("chipNeutralBg", layer3);
+        put("selection", coral, 0.30);
+        put("focusRing", hex(0x9fc3e6));
+        put("diffAddBg", green, 0.13);
+        put("diffAddStrong", green, 0.32);
+        put("diffDelBg", crimson, 0.14);
+        put("diffDelStrong", crimson, 0.36);
+        put("scrollbar", ink, 0.22);
+        put("switchThumb", ink);
+        put("shadow", hex(0x000000), 0.6);
+        return m;
+    }
+    const Rgb ink = hex(0x1f2430), coral = hex(0xb8461c), crimson = hex(0xc01f43), violet = hex(0x6a4bd6);
+    const Rgb blue = hex(0x2a5fc0), green = hex(0x1b7046), layer3 = hex(0xe3e7ec);
+    put("bgHover", ink, 0.05);
+    put("bgPressed", ink, 0.09);
+    put("bgSelected", ink, 0.07);
+    put("bgInverse", ink);
+    put("fgInverse", hex(0xfbfcfd));
+    put("primary", ink);
+    put("primaryHover", hex(0x2d3445));
+    put("primaryPressed", hex(0x151923));
+    put("primaryFg", hex(0xfbfcfd));
+    put("linkHover", hex(0x1f4ea3));
+    put("tagBg", violet, 0.10);
+    // Destructive: crimson under white (6:1).
+    put("danger", crimson);
+    put("dangerHover", hex(0xa81a3a));
+    put("dangerFg", kWhite);
+    put("dangerBg", crimson, 0.10);
+    put("success", green);
+    put("successBg", green, 0.10);
+    put("info", blue);
+    put("infoText", blue);
+    put("infoBg", blue, 0.12);
+    put("chipDueBg", layer3);
+    put("chipOverdueBg", crimson, 0.10);
+    put("chipScheduledBg", layer3);
+    put("chipRecurrenceBg", layer3);
+    put("chipDoneBg", layer3);
+    put("chipDoneFg", hex(0x5f6673));
+    put("chipNeutralBg", layer3);
+    put("selection", coral, 0.20);
+    put("focusRing", hex(0x2f6fd0));
+    put("diffAddBg", green, 0.13);
+    put("diffAddStrong", green, 0.30);
+    put("diffDelBg", crimson, 0.11);
+    put("diffDelStrong", crimson, 0.28);
+    put("shadow", ink, 0.16);
+    return m;
+}
+
 Scrim modalScrim(bool dark, const Surface &s, const TextColors &t)
 {
     if (dark)
@@ -301,11 +476,13 @@ Scrim modalScrim(bool dark, const Surface &s, const TextColors &t)
 }
 
 QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurface, QStringView accentName,
-                       QStringView customAccent)
+                       QStringView customAccent, bool newLook)
 {
-    const Surface s = surface(dark ? darkSurface : lightSurface, dark);
-    const Accent a = accent(accentName, customAccent, dark, s);
-    const TextColors t = textColors(dark, dark ? darkSurface : lightSurface);
+    const QString look = newLook ? newLookSurface(dark) : (dark ? darkSurface : lightSurface).toString();
+    const Surface s = surface(look, dark);
+    const Accent a = accent(accentName, customAccent, dark, s, newLook);
+    const TextColors t = textColors(dark, look);
+    const Roles r = roles(dark, look, a, t);
     QVariantMap m;
     const auto put = [&m](const char *name, Rgb c) { m.insert(QString::fromLatin1(name), toHex(c)); };
     put("bg", s.bg);
@@ -336,6 +513,16 @@ QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurf
     put("chipRecurrenceFg", t.chipRecurrenceFg);
     const Scrim scrim = modalScrim(dark, s, t);
     m.insert(u"scrimModal"_s, toHexArgb(scrim.color, scrim.alpha));
+    put("bgRail", s.bgRail);
+    put("bgPane", s.bgPane);
+    m.insert(u"marginRule"_s, toHexArgb(r.marginRule, marginRuleAlpha()));
+    put("marginTickReminder", r.tickReminder);
+    put("marginTickOverdue", r.tickOverdue);
+    put("marginTickAgent", r.tickAgent);
+    put("marginTickConflict", r.tickConflict);
+    put("marginTickEdit", r.tickEdit);
+    put("agent", r.agent);
+    m.insert(u"agentBg"_s, toHexArgb(r.agent, agentBgAlpha(dark)));
     return m;
 }
 
@@ -373,9 +560,9 @@ QStringList filterFontFamilies(const QStringList &families)
 ThemePalette::ThemePalette(QObject *parent) : QObject(parent) { }
 
 QVariantMap ThemePalette::colors(bool dark, const QString &lightSurface, const QString &darkSurface,
-                                 const QString &accentName, const QString &customAccent) const
+                                 const QString &accentName, const QString &customAccent, bool newLook) const
 {
-    return paletteMap(dark, lightSurface, darkSurface, accentName, customAccent);
+    return paletteMap(dark, lightSurface, darkSurface, accentName, customAccent, newLook);
 }
 
 QStringList ThemePalette::accentNames() const
@@ -384,9 +571,10 @@ QStringList ThemePalette::accentNames() const
 }
 
 QString ThemePalette::accentSwatch(const QString &name, const QString &customAccent, bool dark,
-                                   const QString &surfaceName) const
+                                   const QString &surfaceName, bool newLook) const
 {
-    return toHex(accent(name, customAccent, dark, surface(surfaceName, dark)).accent);
+    const QString look = newLook ? newLookSurface(dark) : surfaceName;
+    return toHex(accent(name, customAccent, dark, surface(look, dark), newLook).accent);
 }
 
 QString ThemePalette::normalizeColor(const QString &text) const
@@ -461,13 +649,15 @@ QString ThemeColors::token(QStringView name) const
 
 void ThemeColors::update()
 {
-    QVariantMap map = paletteMap(m_dark, m_lightSurface, m_darkSurface, m_accentName, m_customAccent);
-    // The overrides of this mode replace the palette's own tokens (the others Theme.qml picks).
-    QVariantMap overrides = ThemeOverrides::instance()->tokens(m_dark);
+    QVariantMap map = paletteMap(m_dark, m_lightSurface, m_darkSurface, m_accentName, m_customAccent, m_newLook);
+    // The overrides of this mode replace the palette's own tokens (the others Theme.qml picks);
+    // the new look's tokens lie under them (a theme page or an extension still wins).
+    QVariantMap overrides = m_newLook ? newLookTokens(m_dark) : QVariantMap();
+    overrides.insert(ThemeOverrides::instance()->tokens(m_dark));
     // An overridden accent (opaque) brings its family as a custom accent would — its readable text,
     // hover and solid shades, the text on it —, unless those are overridden too (below).
     if (const QString accent = overrides.value(QStringLiteral("accent")).toString(); accent.size() == 7) {
-        const QVariantMap family = paletteMap(m_dark, m_lightSurface, m_darkSurface, u"custom", accent);
+        const QVariantMap family = paletteMap(m_dark, m_lightSurface, m_darkSurface, u"custom", accent, m_newLook);
         for (const char *key : {"accentHover", "accentText", "accentSolid", "accentOn"})
             map.insert(QString::fromLatin1(key), family.value(QString::fromLatin1(key)));
     }

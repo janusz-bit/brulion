@@ -17,6 +17,13 @@ import Brulion
 // red #e2574c is a fill for non-text marks only); state borders (borderControl, focusRing)
 // reach 3:1. The gallery's "Podstawy" (basics) section computes all of this live.
 //
+// The new look (AppSettings.newLook, DESIGN.md "Nocny 2", docs/REDESIGN.md): the palette gives
+// the looks "nocny2" / "papier2" (true black and five neutral layers; cool paper) whatever the chosen
+// backgrounds, coral its own shades, and the tokens below their new values through the palette's
+// overrides (ThemePalette newLookTokens(): crimson danger, the blue focus ring, a coral selection,
+// neutral chips…), under a theme's own; the new roles (bgRail, bgPane, the margin's, agent) exist in
+// every look (in the others: bgSunken, the accent, the state colours). Off, nothing changes.
+//
 // Appearance settings (Settings → Appearance): the surfaces, the accent family and the text colours
 // come from ThemePalette (C++, src/app/ui/themepalette.h), which derives a readable accent from
 // any colour and whose tests check every accent on every surface (tst_themepalette); the
@@ -47,6 +54,8 @@ import Brulion
 //                  this device: the default font)
 //   lineSpacing    "compact" | "normal" | "relaxed" (lineHeightLoose: editor prose)
 //   density        "comfortable" | "compact" (smaller controls and rows; never on touch UIs)
+//   newLook        the new look (DESIGN.md "Nocny 2"; `--new-look`)
+//   outlineStyle   "dots" | "lines" (the new look's outline: rings, guide lines, stations)
 //
 // Derived: dark, narrow (< 900 px: drawer + bottom navigation, dialogs as bottom sheets),
 // compact (< 600 px), touchUi (Android, or narrow window on a touch screen, or forceTouch),
@@ -72,6 +81,8 @@ QtObject {
     property string monoFontFamily: ""
     property string lineSpacing: "normal"
     property string density: DevTools.density !== "" ? DevTools.density : "comfortable"
+    property bool newLook: DevTools.newLook
+    property string outlineStyle: DevTools.outlineStyle !== "" ? DevTools.outlineStyle : "dots"
 
     // ---- Derived state -------------------------------------------------------------------
     readonly property bool dark: mode === "dark" || (mode === "system" && Application.styleHints.colorScheme === Qt.ColorScheme.Dark)
@@ -82,6 +93,9 @@ QtObject {
     readonly property bool touchUi: forceTouch || DeviceInfo.mobile || (narrow && DeviceInfo.hasTouchScreen)
     /// Compact density: smaller controls and rows with a mouse (touch UIs keep their targets).
     readonly property bool dense: density === "compact" && !touchUi
+    /// The new look's outline style "Linie": bullets as rings, indent guides as lines, a block with
+    /// children a station (DESIGN.md "Outline style"). Only in the new look.
+    readonly property bool outlineLines: newLook && outlineStyle === "lines"
     /// The colours the appearance settings change ("#rrggbb" strings by token name, C++:
     /// ThemeColors, the same as ThemePalette.colors()) — typed properties for the tokens below.
     readonly property ThemeColors palette: ThemeColors {
@@ -90,6 +104,7 @@ QtObject {
         darkSurface: theme.darkSurface
         accentName: theme.accentName
         customAccent: theme.customAccent
+        newLook: theme.newLook
     }
     /// The same as a map by token name (`FilePicker { colors: Theme.colors }`).
     readonly property var colors: palette.map
@@ -131,6 +146,10 @@ QtObject {
     readonly property color bgElevated: palette.bgElevated     // cards, dialogs, menus
     readonly property color bgElevated2: palette.bgElevated2   // popups over cards
     readonly property color bgSunken: palette.bgSunken         // sidebar, wells, code
+    /// The new look's panes (bgSunken in the other looks): the rail and the status bar (Layer 0),
+    /// the page tree and the tab strip (Layer 1).
+    readonly property color bgRail: palette.bgRail
+    readonly property color bgPane: palette.bgPane
     readonly property color _bgHoverBase: dark ? theme._fgDarkBase.alpha(0.06) : theme.ink.alpha(0.055)
     readonly property color bgHover: theme._pick("bgHover", theme._bgHoverBase)
     readonly property color _bgPressedBase: dark ? theme._fgDarkBase.alpha(0.11) : theme.ink.alpha(0.10)
@@ -164,7 +183,7 @@ QtObject {
     // #3a404d, borderControl #928775 / #6c7793.
     /// The dark background's layers part by their shade (graphite, ink): Discord's way, and the
     /// tabs are rounded and run into the view (ShellTabBar).
-    readonly property bool layered: dark && (darkSurface === "graphite" || darkSurface === "ink")
+    readonly property bool layered: newLook || (dark && (darkSurface === "graphite" || darkSurface === "ink"))
     /// Hairlines between the window's panes (the rail, the page panel, the side panel): drawn
     /// where the panes' shades are too close to part them — not on a layered background.
     readonly property bool paneLines: !layered
@@ -329,13 +348,27 @@ QtObject {
     function markColor(kind: string): color {
         switch (kind) {
         case "overdue": return dangerText
-        case "reminder": case "alarm": return dark ? "#f2b33d" : "#c98a12"
+        case "reminder": case "alarm": return newLook ? marginTickReminder : dark ? "#f2b33d" : "#c98a12"
         case "scheduled": return chipScheduledFg
         case "done": return fgFaint
         case "journal": return fgMuted
         default: return link
         }
     }
+
+    // ---- The margin and the agents (the new look's roles) ----------------------------------
+    /// The margin beside the note's text (DESIGN.md "The margin"): its rule (the accent at 42 %), the
+    /// ticks of a block's state — a reminder or alarm (amber), overdue (crimson), changed by an
+    /// agent (violet), a sync conflict (blue) — and the edited block's dot (the accent).
+    readonly property color marginRule: palette.marginRule
+    readonly property color marginTickReminder: palette.marginTickReminder
+    readonly property color marginTickOverdue: palette.marginTickOverdue
+    readonly property color marginTickAgent: palette.marginTickAgent
+    readonly property color marginTickConflict: palette.marginTickConflict
+    readonly property color marginTickEdit: palette.marginTickEdit
+    /// AI agents (running, changed this, waiting for you): violet, and its tint.
+    readonly property color agent: palette.agent
+    readonly property color agentBg: palette.agentBg
 
     // ---- Editing, selection, focus, diff ---------------------------------------------------
     readonly property color _selectionBase: dark ? theme.gridBlue.alpha(0.30) : theme.gridBlue.alpha(0.55)

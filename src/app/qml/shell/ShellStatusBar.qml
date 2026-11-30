@@ -49,7 +49,7 @@ Rectangle {
     }
 
     implicitHeight: Theme.dense ? 22 : 24
-    color: Theme.bgSunken
+    color: Theme.bgRail // bgSunken but in the new look (Layer 0)
     Accessible.role: Accessible.StatusBar
     Accessible.name: qsTr("Status bar")
 

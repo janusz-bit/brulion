@@ -5,6 +5,10 @@
 // the default, #ff7a66 in dark and #c4422f in light —, "red" — the logo's margin red —, "blue",
 // "green", "teal", "violet", "graphite", or "custom" with any "#rrggbb"),
 // and the text colours, kept here so the tests check every one of them on every surface.
+// "New look" (AppSettings.newLook, DESIGN.md "Nocny 2"): the looks "nocny2" (dark) and "papier2"
+// (light) replace the chosen surfaces and text colours, coral gets the look's own shades, and the
+// tokens Theme.qml keeps for itself (danger, focus, selection, chips' tints…) come as the look's
+// built-in overrides (newLookTokens(): below a theme page's or an extension's own).
 // QML singleton `ThemePalette` (registered by qmlforeign.h); Theme.qml reads the colours from a
 // `ThemeColors` object (below: the same map as `ThemePalette.colors(dark, lightSurface, darkSurface,
 // accent, customAccent)`, as typed properties for compiled QML).
@@ -54,9 +58,15 @@ Rgb over(const Rgb &fg, double alpha, const Rgb &bg);
 struct Surface {
     Rgb bg, bgElevated, bgElevated2, bgSunken;
     Rgb border, borderSubtle, borderStrong, borderControl;
+    /// The new look's panes (DESIGN.md Layer 0: the rail, the status bar; Layer 1: the page tree,
+    /// the tab strip); bgSunken in the other looks, so a pane drawn in them looks as before.
+    Rgb bgRail, bgPane;
 };
-/// "paper" | "white" (light) or "graphite" | "ink" | "black" | "slate" (dark); unknown → "paper" / "graphite".
+/// "paper" | "white" (light) or "graphite" | "ink" | "black" | "slate" (dark), and the new look's
+/// "papier2" / "nocny2" (newLookSurface(), not among surfaceNames()); unknown → "paper" / "graphite".
 Surface surface(QStringView name, bool dark);
+/// The new look's surface of a mode: "nocny2" (dark) or "papier2" (light).
+QString newLookSurface(bool dark);
 /// Known names of the light (`dark` false) or dark surfaces, the default first.
 QStringList surfaceNames(bool dark);
 
@@ -81,8 +91,9 @@ Rgb accentBase(QStringView name, bool dark = false);
 /// A readable accent family from any colour on surface `s` of the mode.
 Accent deriveAccent(const Rgb &base, bool dark, const Surface &s);
 /// The accent family of preset `name` ("custom": `custom`, "#rrggbb"; malformed or unknown →
-/// "coral", the default).
-Accent accent(QStringView name, QStringView custom, bool dark, const Surface &s);
+/// "coral", the default). `newLook`: coral is the new look's (night #ff7a66 under dark ink, its
+/// text #ff8a78; paper #b8461c under white, its text #a63f19), the others derived on its surface.
+Accent accent(QStringView name, QStringView custom, bool dark, const Surface &s, bool newLook = false);
 
 /// The text colours (they do not depend on the surface; checked on each of them).
 struct TextColors {
@@ -90,8 +101,37 @@ struct TextColors {
     Rgb dangerText, warningText, successText;
     Rgb chipDueFg, chipScheduledFg, chipReminderFg, chipRecurrenceFg;
 };
-/// The text colours of the mode; "ink" has warm ones of its own.
+/// The text colours of the mode; "ink" has warm ones of its own, "nocny2" / "papier2" the new
+/// look's (crimson danger, violet tags, neutral due chips).
 TextColors textColors(bool dark, QStringView surfaceName = {});
+
+/// The new look's roles beside the text colours (every look has them: the margin, the agents).
+struct Roles {
+    Rgb marginRule;        ///< the margin's rule: the accent at marginRuleAlpha()
+    Rgb tickReminder;      ///< a block with a reminder or an alarm (amber)
+    Rgb tickOverdue;       ///< an overdue task (crimson; dangerText in the other looks)
+    Rgb tickAgent;         ///< changed by an agent since last seen (violet)
+    Rgb tickConflict;      ///< a sync conflict in the block (link blue)
+    Rgb tickEdit;          ///< the edited block's dot (the accent)
+    Rgb agent;             ///< AI agents: their spinner, state icon and chip text (violet)
+};
+/// The rule's opacity over the page.
+constexpr double marginRuleAlpha()
+{
+    return 0.42;
+}
+/// agentBg's opacity in a mode (agent's tint, like the tags').
+constexpr double agentBgAlpha(bool dark)
+{
+    return dark ? 0.13 : 0.10;
+}
+/// The roles of a look (`surfaceName` as textColors()), with its accent `a`.
+Roles roles(bool dark, QStringView surfaceName, const Accent &a, const TextColors &t);
+
+/// The new look's values of the tokens Theme.qml keeps for itself (danger and its fill, the focus
+/// ring, the selection, hover and pressed shades, the chips' and states' tints, the diff's
+/// colours…), by Theme.qml's names, "#rrggbb" / "#aarrggbb": applied as the look's overrides.
+QVariantMap newLookTokens(bool dark);
 
 /// A translucent colour (a scrim over the page).
 struct Scrim {
@@ -108,10 +148,11 @@ Scrim modalScrim(bool dark, const Surface &s, const TextColors &t);
 /// "#aarrggbb" (QML's colour string with alpha), lower case.
 QString toHexArgb(const Rgb &c, double alpha);
 
-/// Every token above by its Theme.qml name, as "#rrggbb" (scrimModal: "#aarrggbb"; onAccent as
-/// "accentOn").
+/// Every token above by its Theme.qml name, as "#rrggbb" (scrimModal, marginRule, agentBg:
+/// "#aarrggbb"; onAccent as "accentOn"). `newLook`: the new look's surfaces and colours, whatever
+/// surfaces are chosen.
 QVariantMap paletteMap(bool dark, QStringView lightSurface, QStringView darkSurface, QStringView accentName,
-                       QStringView customAccent);
+                       QStringView customAccent, bool newLook = false);
 
 /// The families a font picker offers: no private ones ("." first), none for emoji, symbols or
 /// mathematics (no text in them — the app's own fallback fonts are among them), no duplicates,
@@ -126,12 +167,13 @@ public:
 
     /// paletteMap(): { bg, bgElevated, …, accent, accentText, …, fg, fgMuted, … } as colour strings.
     Q_INVOKABLE QVariantMap colors(bool dark, const QString &lightSurface, const QString &darkSurface,
-                                   const QString &accent, const QString &customAccent) const;
+                                   const QString &accent, const QString &customAccent, bool newLook = false) const;
     /// accentNames().
     Q_INVOKABLE QStringList accentNames() const;
-    /// The accent (marks) of preset `name` on `surfaceName` of the mode — a settings swatch.
+    /// The accent (marks) of preset `name` on `surfaceName` of the mode — a settings swatch
+    /// (`newLook`: on the new look's surface, coral its own).
     Q_INVOKABLE QString accentSwatch(const QString &name, const QString &customAccent, bool dark,
-                                     const QString &surfaceName) const;
+                                     const QString &surfaceName, bool newLook = false) const;
     /// "#rrggbb" of a typed colour ("#ABC" → "#aabbcc"), "" when it is not one.
     Q_INVOKABLE QString normalizeColor(const QString &text) const;
     /// Contrast ratio of two colours ("#rrggbb"); 0 when one is malformed.
@@ -176,6 +218,9 @@ class ThemeColors : public QObject {
     Q_PROPERTY(QString darkSurface READ darkSurface WRITE setDarkSurface NOTIFY inputsChanged FINAL)
     Q_PROPERTY(QString accentName READ accentName WRITE setAccentName NOTIFY inputsChanged FINAL)
     Q_PROPERTY(QString customAccent READ customAccent WRITE setCustomAccent NOTIFY inputsChanged FINAL)
+    /// The new look (AppSettings.newLook): its surfaces and colours, and newLookTokens() under the
+    /// theme's overrides.
+    Q_PROPERTY(bool newLook READ newLook WRITE setNewLook NOTIFY inputsChanged FINAL)
     /// paletteMap() of the inputs (what ThemePalette.colors() returns).
     Q_PROPERTY(QVariantMap map READ map NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString bg READ bg NOTIFY colorsChanged FINAL)
@@ -205,8 +250,19 @@ class ThemeColors : public QObject {
     Q_PROPERTY(QString chipReminderFg READ chipReminderFg NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString chipRecurrenceFg READ chipRecurrenceFg NOTIFY colorsChanged FINAL)
     Q_PROPERTY(QString scrimModal READ scrimModal NOTIFY colorsChanged FINAL)
-    /// ThemeOverrides' tokens of this mode (the palette's tokens above already have them): what
-    /// Theme.qml's other tokens pick from (its `_pick()`, pickText(), pickNumber()).
+    Q_PROPERTY(QString bgRail READ bgRail NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString bgPane READ bgPane NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginRule READ marginRule NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginTickReminder READ marginTickReminder NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginTickOverdue READ marginTickOverdue NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginTickAgent READ marginTickAgent NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginTickConflict READ marginTickConflict NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString marginTickEdit READ marginTickEdit NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString agent READ agent NOTIFY colorsChanged FINAL)
+    Q_PROPERTY(QString agentBg READ agentBg NOTIFY colorsChanged FINAL)
+    /// ThemeOverrides' tokens of this mode (the palette's tokens above already have them) over the
+    /// new look's (newLookTokens(), when it is on): what Theme.qml's other tokens pick from (its
+    /// `_pick()`, pickText(), pickNumber()).
     Q_PROPERTY(QVariantMap overrides READ overrides NOTIFY colorsChanged FINAL)
 
 public:
@@ -230,6 +286,8 @@ public:
     void setAccentName(const QString &name) { setInput(m_accentName, name); }
     QString customAccent() const { return m_customAccent; }
     void setCustomAccent(const QString &color) { setInput(m_customAccent, color); }
+    bool newLook() const { return m_newLook; }
+    void setNewLook(bool on) { setInput(m_newLook, on); }
 
     QVariantMap map() const { return m_map; }
     QString bg() const { return token(u"bg"); }
@@ -259,6 +317,16 @@ public:
     QString chipReminderFg() const { return token(u"chipReminderFg"); }
     QString chipRecurrenceFg() const { return token(u"chipRecurrenceFg"); }
     QString scrimModal() const { return token(u"scrimModal"); }
+    QString bgRail() const { return token(u"bgRail"); }
+    QString bgPane() const { return token(u"bgPane"); }
+    QString marginRule() const { return token(u"marginRule"); }
+    QString marginTickReminder() const { return token(u"marginTickReminder"); }
+    QString marginTickOverdue() const { return token(u"marginTickOverdue"); }
+    QString marginTickAgent() const { return token(u"marginTickAgent"); }
+    QString marginTickConflict() const { return token(u"marginTickConflict"); }
+    QString marginTickEdit() const { return token(u"marginTickEdit"); }
+    QString agent() const { return token(u"agent"); }
+    QString agentBg() const { return token(u"agentBg"); }
 
 Q_SIGNALS:
     void inputsChanged();
@@ -283,6 +351,7 @@ private:
     QString m_darkSurface;
     QString m_accentName;
     QString m_customAccent;
+    bool m_newLook = false;
     QVariantMap m_map;
     QVariantMap m_overrides;
 };

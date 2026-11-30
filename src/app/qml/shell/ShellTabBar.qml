@@ -83,7 +83,7 @@ Rectangle {
     }
 
     implicitHeight: Theme.touchUi ? 44 : 38
-    color: Theme.bgSunken
+    color: Theme.bgPane // bgSunken but in the new look (Layer 1)
     Accessible.role: Accessible.PageTabList
     Accessible.name: qsTr("Tabs")
 

@@ -24,7 +24,7 @@ BDialog {
     function openWith(color: string): void {
         const c = ThemePalette.normalizeColor(color)
         showColor(c !== "" ? c : ThemePalette.accentSwatch(Theme.accentName, Theme.customAccent, Theme.dark,
-                                                           Theme.dark ? Theme.darkSurface : Theme.lightSurface))
+                                                           Theme.dark ? Theme.darkSurface : Theme.lightSurface, Theme.newLook))
         open()
     }
     /// `color` ("#rrggbb") in the field and the preview.
@@ -42,6 +42,7 @@ BDialog {
         darkSurface: Theme.darkSurface
         accentName: "custom"
         customAccent: dialog.value
+        newLook: Theme.newLook
     }
     // (A colour: ThemeColors' tokens are "#rrggbb" text.)
     readonly property color previewAccent: previewColors.accent

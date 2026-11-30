@@ -901,6 +901,7 @@ private Q_SLOTS:
         s.setEditorFontSize(20);
         s.setCaptureButtonShown(false);
         s.setRailExpands(false);
+        s.setOutlineStyle(u"lines"_s);
         QSignalSpy accent(&s, &AppSettings::accentChanged);
         QSignalSpy fonts(&s, &AppSettings::fontFamiliesChanged);
         s.resetAppearance();
@@ -919,10 +920,50 @@ private Q_SLOTS:
         QCOMPARE(s.editorFontSize(), 16);
         QVERIFY(!s.captureButtonShown());
         QVERIFY(!s.railExpands()); // the layout stays
+        QCOMPARE(s.outlineStyle(), u"dots"_s);
         QCOMPARE(s.sidebarHidden(), QStringList{u"recent"_s});
         QCOMPARE(s.sidebarSections(), (QStringList{u"recent"_s, u"favorites"_s, u"pages"_s}));
         QCOMPARE(accent.size(), 1);
         QCOMPARE(fonts.size(), 3);
+    }
+
+    void newLookAndOutlineStyle()
+    {
+        // The new look (docs/REDESIGN.md): off by default, this device's; the editor's font never
+        // chosen follows it (serif in the new look), a chosen one stays; the outline's style is
+        // "dots" or "lines", anything else the default.
+        AppSettings s(nextFile(), m_tmp.path());
+        QVERIFY(!s.newLook());
+        QCOMPARE(s.outlineStyle(), u"dots"_s);
+        QCOMPARE(s.editorFont(), u"sans"_s);
+        QSignalSpy look(&s, &AppSettings::newLookChanged);
+        QSignalSpy font(&s, &AppSettings::editorFontChanged);
+        s.setNewLook(true);
+        QVERIFY(s.newLook());
+        QCOMPARE(look.size(), 1);
+        QCOMPARE(s.editorFont(), u"serif"_s);
+        QCOMPARE(font.size(), 1);
+        s.setNewLook(true);
+        QCOMPARE(look.size(), 1);
+        s.setEditorFont(u"sans"_s); // chosen: stays whatever the look
+        s.setNewLook(false);
+        s.setNewLook(true);
+        QCOMPARE(s.editorFont(), u"sans"_s);
+        s.resetAppearance(); // the look stays, the font is its default again
+        QVERIFY(s.newLook());
+        QCOMPARE(s.editorFont(), u"serif"_s);
+
+        QSignalSpy outline(&s, &AppSettings::outlineStyleChanged);
+        s.setOutlineStyle(u"lines"_s);
+        QCOMPARE(s.outlineStyle(), u"lines"_s);
+        s.setOutlineStyle(u"tramwaje"_s);
+        QCOMPARE(s.outlineStyle(), u"dots"_s);
+        QCOMPARE(outline.size(), 2);
+        // Kept on disk.
+        s.setOutlineStyle(u"lines"_s);
+        AppSettings again(s.fileName(), m_tmp.path());
+        QVERIFY(again.newLook());
+        QCOMPARE(again.outlineStyle(), u"lines"_s);
     }
 
     void nextcloudBelongsToNotebook()

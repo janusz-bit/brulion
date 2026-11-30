@@ -42,12 +42,20 @@ ApplicationWindow {
     Binding { target: Theme; property: "lightSurface"; value: AppSettings.lightSurface; when: DevTools.lightSurface === "" }
     Binding { target: Theme; property: "darkSurface"; value: AppSettings.darkSurface; when: DevTools.darkSurface === "" }
     Binding { target: Theme; property: "density"; value: AppSettings.density; when: DevTools.density === "" }
+    // The new look and its outline style (--new-look, --outline-style win).
+    Binding { target: Theme; property: "newLook"; value: AppSettings.newLook || DevTools.newLook }
+    Binding { target: Theme; property: "outlineStyle"; value: AppSettings.outlineStyle; when: DevTools.outlineStyle === "" }
     // Font families: not in the browser (Qt there knows only its bundled DejaVu fonts).
     Binding { target: Theme; property: "uiFontFamily"; value: DeviceInfo.platform === "wasm" ? "" : AppSettings.uiFontFamily }
     Binding { target: Theme; property: "editorFontFamily"; value: DeviceInfo.platform === "wasm" ? "" : AppSettings.editorFontFamily }
     Binding { target: Theme; property: "monoFontFamily"; value: DeviceInfo.platform === "wasm" ? "" : AppSettings.editorMonoFamily }
     Binding { target: Theme; property: "lineSpacing"; value: AppSettings.editorLineSpacing }
-    Binding { target: Theme; property: "editorFont"; value: AppSettings.editorFont }
+    // (--new-look: serif as the new look's default when the device never chose a font, as
+    // AppSettings.editorFont gives with the setting on.)
+    Binding {
+        target: Theme; property: "editorFont"
+        value: DevTools.newLook && "" + AppSettings.value("editor/font", "") === "" ? "serif" : AppSettings.editorFont
+    }
     Binding { target: Theme; property: "fontScale"; value: AppSettings.fontScale }
     Binding { target: Theme; property: "editorFontSize"; value: AppSettings.editorFontSize }
     Binding { target: Theme; property: "reducedMotion"; value: AppSettings.reducedMotion || DevTools.reducedMotion }

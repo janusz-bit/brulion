@@ -75,6 +75,7 @@ ThemePages::ThemePages(AppController *app, QObject *parent) : QObject(parent), m
     // The swatches show a page over the appearance settings in force.
     connect(m_app->settings(), &AppSettings::accentChanged, this, &ThemePages::bump);
     connect(m_app->settings(), &AppSettings::surfacesChanged, this, &ThemePages::bump);
+    connect(m_app->settings(), &AppSettings::newLookChanged, this, &ThemePages::bump);
     connect(m_app->settings(), &AppSettings::valueChanged, this, [this](const QString &key) {
         if (key == ownKey() || key == pageKey()) {
             apply();
@@ -245,9 +246,10 @@ void ThemePages::apply()
 QVariantList ThemePages::pages() const
 {
     const AppSettings *s = m_app->settings();
-    const QVariantMap light =
-            ui::paletteMap(false, s->lightSurface(), s->darkSurface(), s->accentColor(), s->customAccent());
-    const QVariantMap dark = ui::paletteMap(true, s->lightSurface(), s->darkSurface(), s->accentColor(), s->customAccent());
+    const QVariantMap light = ui::paletteMap(false, s->lightSurface(), s->darkSurface(), s->accentColor(),
+                                             s->customAccent(), s->newLook());
+    const QVariantMap dark = ui::paletteMap(true, s->lightSurface(), s->darkSurface(), s->accentColor(),
+                                            s->customAccent(), s->newLook());
     const QString picked = current();
     QList<QString> order = m_pages.keys();
     std::ranges::sort(order, [&](const QString &a, const QString &b) {

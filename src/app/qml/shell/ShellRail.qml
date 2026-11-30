@@ -160,7 +160,8 @@ Item {
         height: rail.height
         clip: rail.expandable
         // The darkest layer on the graphite background (Discord's column of servers).
-        color: Theme.paneLines ? Theme.bgSunken : Theme.bgSunken.darker(1.25)
+        // The new look: Layer 0 (bgRail), the status bar's too.
+        color: Theme.newLook ? Theme.bgRail : Theme.paneLines ? Theme.bgSunken : Theme.bgSunken.darker(1.25)
         Behavior on overhang {
             NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easing }
         }

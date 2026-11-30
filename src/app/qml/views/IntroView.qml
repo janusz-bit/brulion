@@ -239,9 +239,9 @@ Rectangle {
         property string surface: ""         // the dark or light background ("" for "system")
         readonly property var darkColors: ThemePalette.colors(true, AppSettings.lightSurface,
                                                              mode === "dark" ? surface : AppSettings.darkSurface,
-                                                             Theme.accentName, Theme.customAccent)
+                                                             Theme.accentName, Theme.customAccent, Theme.newLook)
         readonly property var lightColors: ThemePalette.colors(false, AppSettings.lightSurface, AppSettings.darkSurface,
-                                                              Theme.accentName, Theme.customAccent)
+                                                              Theme.accentName, Theme.customAccent, Theme.newLook)
         /// One "page" per half (two on "system").
         readonly property list<var> pages: mode === "system" ? [darkColors, lightColors] : [mode === "light" ? lightColors : darkColors]
         padding: Theme.space2
@@ -578,7 +578,8 @@ Rectangle {
                                         required property string name
                                         objectName: "introAccent_" + value
                                         color: "" + ThemePalette.accentSwatch(value, "", Theme.dark,
-                                                                              Theme.dark ? Theme.darkSurface : Theme.lightSurface)
+                                                                              Theme.dark ? Theme.darkSurface : Theme.lightSurface,
+                                                                              Theme.newLook)
                                         label: name
                                         selected: Theme.accentName === value
                                         onClicked: AppSettings.accentColor = swatch.value

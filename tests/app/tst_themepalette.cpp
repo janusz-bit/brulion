@@ -5,7 +5,10 @@
 // each surface and on its own tint, onAccent on the solid fill 4.5:1, text colours 4.5:1, control
 // borders 3:1 — on the page, cards and wells), the modal scrim makes the page recede on every
 // surface, malformed colours and unknown names fall back to the defaults, and the font
-// pickers' family filter. GUI-free (QTEST_GUILESS_MAIN).
+// pickers' family filter. The new look (DESIGN.md "Nocny 2"): its looks' exact tokens, the same
+// contrast checks on its surfaces and panes, its own tokens (danger, focus, chips, selection,
+// the margin's ticks, the agents) readable where they are drawn, and ThemeColors taking it.
+// GUI-free (QTEST_GUILESS_MAIN).
 #include "themepalette.h"
 
 #include <QTest>
@@ -24,6 +27,23 @@ Rgb rgb(const QString &hex)
 QString describe(const char *what, const Rgb &fg, const Rgb &bg)
 {
     return u"%1: %2 on %3 = %4:1"_s.arg(QLatin1StringView(what), toHex(fg), toHex(bg)).arg(contrast(fg, bg), 0, 'f', 2);
+}
+
+/// A token of a map ("#rrggbb", or "#aarrggbb" composited over `bg`, as drawn).
+Rgb tokenOver(const QVariantMap &m, const char *name, const Rgb &bg)
+{
+    const QString v = m.value(QString::fromLatin1(name)).toString();
+    if (v.size() == 9) {
+        const double alpha = v.mid(1, 2).toInt(nullptr, 16) / 255.0;
+        return over(rgb(u'#' + v.mid(3)), alpha, bg);
+    }
+    return rgb(v);
+}
+
+/// The surfaces a look's text sits on: the page, cards and dialogs, wells and the panes.
+QList<Rgb> textSurfaces(const Surface &s)
+{
+    return {s.bg, s.bgElevated, s.bgSunken, s.bgRail, s.bgPane};
 }
 
 } // namespace
@@ -56,6 +76,12 @@ private Q_SLOTS:
     void colorText();
     void themeColorsFollowInputs();
     void themeColorsTakeOverrides();
+    void newLookIsNocny2_data();
+    void newLookIsNocny2();
+    void newLookTokensReadable_data();
+    void newLookTokensReadable();
+    void rolesInEveryLook();
+    void themeColorsTakeNewLook();
 };
 
 void TestThemePalette::defaultsAreNocny_data()
@@ -261,7 +287,7 @@ void TestThemePalette::contrastOnEverySurface_data()
     QTest::addColumn<QString>("accentName");
     QTest::addColumn<QString>("custom");
     for (const bool dark : {false, true}) {
-        for (const QString &s : surfaceNames(dark)) {
+        for (const QString &s : surfaceNames(dark) + QStringList{newLookSurface(dark)}) {
             QStringList accents = accentNames();
             accents.append(u"custom"_s);
             for (const QString &a : std::as_const(accents)) {
@@ -285,10 +311,12 @@ void TestThemePalette::contrastOnEverySurface()
     QFETCH(QString, accentName);
     QFETCH(QString, custom);
     const Surface s = surface(surfaceName, dark);
-    const Accent a = accent(accentName, custom, dark, s);
+    const bool newLook = surfaceName == newLookSurface(dark);
+    const Accent a = accent(accentName, custom, dark, s, newLook);
     const TextColors t = textColors(dark, surfaceName);
-    // The page, cards and dialogs, wells (Theme.qml's promise; popups over cards use fg).
-    const QList<Rgb> surfaces{s.bg, s.bgElevated, s.bgSunken};
+    // The page, cards and dialogs, wells (Theme.qml's promise; popups over cards use fg), and the
+    // new look's panes (the rail, the tree: bgSunken in the other looks).
+    const QList<Rgb> surfaces = textSurfaces(s);
     const Rgb white{255, 255, 255};
     QVERIFY2(contrast(a.onAccent, a.accentSolid) >= 4.5,
              qPrintable(describe("onAccent on accentSolid", a.onAccent, a.accentSolid)));
@@ -333,7 +361,7 @@ void TestThemePalette::modalScrimMakesThePageRecede_data()
     QTest::addColumn<bool>("dark");
     QTest::addColumn<QString>("surfaceName");
     for (const bool dark : {false, true}) {
-        for (const QString &s : surfaceNames(dark))
+        for (const QString &s : surfaceNames(dark) + QStringList{newLookSurface(dark)})
             QTest::newRow(qPrintable(s)) << dark << s;
     }
 }
@@ -587,6 +615,223 @@ void TestThemePalette::themeColorsTakeOverrides()
     QCOMPARE(c.map(), paletteMap(true, u"", u"", u"", u""));
     QVERIFY(c.overrides().isEmpty());
     QCOMPARE(c.pickNumber(c.overrides(), u"radius"_s, 7), 7);
+}
+
+void TestThemePalette::newLookIsNocny2_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<QVariantMap>("expected");
+    // DESIGN.md's tokens, as Theme.qml's names map them ("Colors" → "In code").
+    QTest::newRow("papier2") << false
+                             << QVariantMap{{u"bg"_s, u"#fbfcfd"_s},
+                                            {u"bgRail"_s, u"#e9ecf0"_s},
+                                            {u"bgPane"_s, u"#f0f2f5"_s},
+                                            {u"bgSunken"_s, u"#f0f2f5"_s},
+                                            {u"bgElevated"_s, u"#ffffff"_s},
+                                            {u"accent"_s, u"#b8461c"_s},
+                                            {u"accentText"_s, u"#a63f19"_s},
+                                            {u"accentSolid"_s, u"#b8461c"_s},
+                                            {u"accentOn"_s, u"#ffffff"_s},
+                                            {u"fg"_s, u"#1f2430"_s},
+                                            {u"fgMuted"_s, u"#4c5361"_s},
+                                            {u"fgFaint"_s, u"#5f6673"_s},
+                                            {u"link"_s, u"#2a5fc0"_s},
+                                            {u"tagFg"_s, u"#6a4bd6"_s},
+                                            {u"dangerText"_s, u"#c01f43"_s},
+                                            {u"warningText"_s, u"#8f5c00"_s},
+                                            {u"successText"_s, u"#1b7046"_s},
+                                            {u"chipDueFg"_s, u"#4c5361"_s},
+                                            {u"chipReminderFg"_s, u"#8f5c00"_s},
+                                            {u"marginRule"_s, u"#6bb8461c"_s},
+                                            {u"marginTickReminder"_s, u"#8f5c00"_s},
+                                            {u"marginTickOverdue"_s, u"#c01f43"_s},
+                                            {u"marginTickAgent"_s, u"#6a4bd6"_s},
+                                            {u"marginTickConflict"_s, u"#2a5fc0"_s},
+                                            {u"marginTickEdit"_s, u"#b8461c"_s},
+                                            {u"agent"_s, u"#6a4bd6"_s}};
+    QTest::newRow("nocny2") << true
+                            << QVariantMap{{u"bg"_s, u"#000000"_s},
+                                           {u"bgRail"_s, u"#08080a"_s},
+                                           {u"bgPane"_s, u"#0e0e11"_s},
+                                           {u"bgSunken"_s, u"#141417"_s},
+                                           {u"bgElevated"_s, u"#1c1c20"_s},
+                                           {u"bgElevated2"_s, u"#26262b"_s},
+                                           {u"accent"_s, u"#ff7a66"_s},
+                                           {u"accentText"_s, u"#ff8a78"_s},
+                                           {u"accentSolid"_s, u"#ff7a66"_s},
+                                           {u"accentOn"_s, u"#1a0703"_s},
+                                           {u"fg"_s, u"#ededf0"_s},
+                                           {u"fgMuted"_s, u"#a9a9b1"_s},
+                                           {u"fgFaint"_s, u"#85858e"_s},
+                                           {u"link"_s, u"#86b7ff"_s},
+                                           {u"tagFg"_s, u"#b9a2ff"_s},
+                                           {u"dangerText"_s, u"#ff5d7a"_s},
+                                           {u"warningText"_s, u"#f2b33d"_s},
+                                           {u"successText"_s, u"#7fd1a8"_s},
+                                           {u"chipDueFg"_s, u"#a9a9b1"_s},
+                                           {u"chipReminderFg"_s, u"#f2b33d"_s},
+                                           {u"marginRule"_s, u"#6bff7a66"_s},
+                                           {u"marginTickReminder"_s, u"#f2b33d"_s},
+                                           {u"marginTickOverdue"_s, u"#ff5d7a"_s},
+                                           {u"marginTickAgent"_s, u"#b9a2ff"_s},
+                                           {u"marginTickConflict"_s, u"#86b7ff"_s},
+                                           {u"marginTickEdit"_s, u"#ff7a66"_s},
+                                           {u"agent"_s, u"#b9a2ff"_s},
+                                           {u"agentBg"_s, u"#21b9a2ff"_s}};
+}
+
+void TestThemePalette::newLookIsNocny2()
+{
+    QFETCH(bool, dark);
+    QFETCH(QVariantMap, expected);
+    // Whatever backgrounds are chosen: the look's own.
+    for (const auto &[light, darkName] : {std::pair{u"paper"_s, u"graphite"_s}, std::pair{u"white"_s, u"black"_s}}) {
+        const QVariantMap m = paletteMap(dark, light, darkName, u"coral", u"", true);
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it)
+            QCOMPARE(m.value(it.key()).toString() + u' ' + it.key(), it.value().toString() + u' ' + it.key());
+    }
+    // Not a background to choose (the setting chooses the look); a name it does not know stays the
+    // default's.
+    QVERIFY(!surfaceNames(dark).contains(newLookSurface(dark)));
+    QCOMPARE(newLookSurface(dark), dark ? u"nocny2"_s : u"papier2"_s);
+    // Coral's danger is far away: crimson's hue is not coral's (≈ 348° against ≈ 8–16°).
+    const QVariantMap m = paletteMap(dark, u"", u"", u"", u"", true);
+    QVERIFY(m.value(u"dangerText"_s) != m.value(u"accentText"_s));
+    // A user's accent replaces coral in its roles (the rule, the edited dot), derived readable.
+    const QVariantMap blue = paletteMap(dark, u"", u"", u"blue", u"", true);
+    QCOMPARE(blue.value(u"marginTickEdit"_s), blue.value(u"accent"_s));
+    QVERIFY(blue.value(u"accent"_s) != m.value(u"accent"_s));
+    QCOMPARE(blue.value(u"marginTickReminder"_s), m.value(u"marginTickReminder"_s)); // the jobs stay
+}
+
+void TestThemePalette::newLookTokensReadable_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("papier2") << false;
+    QTest::newRow("nocny2") << true;
+}
+
+// The tokens the new look gives Theme.qml (newLookTokens) where they are drawn: the destructive
+// fill under its text, the state chips' text on their tints over the page and cards, the focus
+// ring and the margin's ticks as marks (3:1) on the page and panes, text on the selection, the
+// agents' violet on its tint.
+void TestThemePalette::newLookTokensReadable()
+{
+    QFETCH(bool, dark);
+    const QVariantMap m = paletteMap(dark, u"", u"", u"coral", u"", true);
+    const QVariantMap t = newLookTokens(dark);
+    const Surface s = surface(newLookSurface(dark), dark);
+    const Rgb fg = rgb(m.value(u"fg"_s).toString());
+    const Rgb danger = rgb(t.value(u"danger"_s).toString());
+    QVERIFY2(contrast(rgb(t.value(u"dangerFg"_s).toString()), danger) >= 4.5,
+             qPrintable(describe("dangerFg on danger", rgb(t.value(u"dangerFg"_s).toString()), danger)));
+    QVERIFY2(contrast(rgb(t.value(u"dangerFg"_s).toString()), rgb(t.value(u"dangerHover"_s).toString())) >= 4.5,
+             "dangerFg on dangerHover");
+    for (const Rgb &bg : {s.bg, s.bgElevated, s.bgSunken}) {
+        const QList<std::tuple<const char *, const char *, Rgb>> chips{
+                {"chipDueBg", "chipDueFg", rgb(m.value(u"chipDueFg"_s).toString())},
+                {"chipScheduledBg", "chipScheduledFg", rgb(m.value(u"chipScheduledFg"_s).toString())},
+                {"chipRecurrenceBg", "chipRecurrenceFg", rgb(m.value(u"chipRecurrenceFg"_s).toString())},
+                {"chipDoneBg", "chipDoneFg", rgb(t.value(u"chipDoneFg"_s).toString())},
+                {"chipNeutralBg", "fgMuted", rgb(m.value(u"fgMuted"_s).toString())},
+                {"chipOverdueBg", "dangerText", rgb(m.value(u"dangerText"_s).toString())},
+                {"dangerBg", "dangerText", rgb(m.value(u"dangerText"_s).toString())},
+                {"tagBg", "tagFg", rgb(m.value(u"tagFg"_s).toString())},
+                {"successBg", "successText", rgb(m.value(u"successText"_s).toString())},
+                {"infoBg", "infoText", rgb(t.value(u"infoText"_s).toString())},
+        };
+        for (const auto &[bgName, fgName, text] : chips) {
+            const Rgb tint = tokenOver(t, bgName, bg);
+            QVERIFY2(contrast(text, tint) >= 4.5,
+                     qPrintable(describe(qPrintable(QLatin1StringView(fgName) + u" on "_s + QLatin1StringView(bgName)),
+                                         text, tint)));
+        }
+        if (t.contains(u"chipReminderBg"_s)) {
+            const Rgb tint = tokenOver(t, "chipReminderBg", bg);
+            const Rgb text = rgb(m.value(u"chipReminderFg"_s).toString());
+            QVERIFY2(contrast(text, tint) >= 4.5, qPrintable(describe("chipReminderFg on its tint", text, tint)));
+        }
+        const Rgb selected = tokenOver(t, "selection", bg);
+        QVERIFY2(contrast(fg, selected) >= 4.5, qPrintable(describe("fg on selection", fg, selected)));
+        const Rgb agent = rgb(m.value(u"agent"_s).toString());
+        const Rgb agentTint = tokenOver(m, "agentBg", bg);
+        QVERIFY2(contrast(agent, agentTint) >= 4.5, qPrintable(describe("agent on agentBg", agent, agentTint)));
+        // Hover and pressed are visible steps, and text stays readable on them.
+        const Rgb hover = tokenOver(t, "bgHover", bg), pressed = tokenOver(t, "bgPressed", bg);
+        QVERIFY2(contrast(hover, bg) >= 1.05, qPrintable(describe("bgHover", hover, bg)));
+        QVERIFY(contrast(pressed, bg) > contrast(hover, bg));
+        QVERIFY2(contrast(fg, pressed) >= 4.5, qPrintable(describe("fg on bgPressed", fg, pressed)));
+    }
+    const Rgb focus = t.contains(u"focusRing"_s) ? rgb(t.value(u"focusRing"_s).toString()) : rgb(u"#9fc3e6"_s);
+    for (const Rgb &bg : textSurfaces(s)) {
+        QVERIFY2(contrast(focus, bg) >= 3.0, qPrintable(describe("focusRing", focus, bg)));
+        for (const char *tick : {"marginTickReminder", "marginTickOverdue", "marginTickAgent", "marginTickConflict",
+                                 "marginTickEdit"}) {
+            const Rgb c = rgb(m.value(QString::fromLatin1(tick)).toString());
+            QVERIFY2(contrast(c, bg) >= 3.0, qPrintable(describe(tick, c, bg)));
+        }
+    }
+    // The rule is seen beside the text but stays below it (a quiet line, not a mark).
+    const Rgb rule = tokenOver(m, "marginRule", s.bg);
+    QVERIFY2(contrast(rule, s.bg) >= 1.8, qPrintable(describe("marginRule", rule, s.bg)));
+    QVERIFY(contrast(rule, s.bg) < contrast(rgb(m.value(u"accent"_s).toString()), s.bg));
+    // Every token has a value Theme.qml can take ("#rrggbb" / "#aarrggbb").
+    for (auto it = t.cbegin(); it != t.cend(); ++it) {
+        const QString v = it.value().toString();
+        QVERIFY2((v.size() == 7 || v.size() == 9) && v.startsWith(u'#'), qPrintable(it.key() + u' ' + v));
+    }
+}
+
+void TestThemePalette::rolesInEveryLook()
+{
+    // The new roles exist in every look; in the ones before the new look the panes are bgSunken
+    // and the ticks the state colours they had (so a view drawing them looks as before).
+    for (const bool dark : {false, true}) {
+        for (const QString &name : surfaceNames(dark)) {
+            const QVariantMap m = paletteMap(dark, name, name, u"coral", u"");
+            QCOMPARE(m.value(u"bgRail"_s), m.value(u"bgSunken"_s));
+            QCOMPARE(m.value(u"bgPane"_s), m.value(u"bgSunken"_s));
+            QCOMPARE(m.value(u"marginTickOverdue"_s), m.value(u"dangerText"_s));
+            QCOMPARE(m.value(u"marginTickReminder"_s), m.value(u"warningText"_s));
+            QCOMPARE(m.value(u"agent"_s), m.value(u"tagFg"_s));
+            QCOMPARE(m.value(u"marginTickEdit"_s), m.value(u"accent"_s));
+            QCOMPARE(m.value(u"marginRule"_s).toString().size(), 9);
+        }
+    }
+}
+
+void TestThemePalette::themeColorsTakeNewLook()
+{
+    // On: the new look's surfaces whatever is chosen, its tokens in `overrides` (Theme.qml's _pick),
+    // under the theme's own; off: exactly as before.
+    ThemeOverrides *overrides = ThemeOverrides::instance();
+    brulion::ui::ThemeColors c;
+    c.setDark(true);
+    c.setDarkSurface(u"graphite"_s);
+    const QVariantMap before = c.map();
+    c.setNewLook(true);
+    QCOMPARE(c.bg(), u"#000000"_s);
+    QCOMPARE(c.bgPane(), u"#0e0e11"_s);
+    QCOMPARE(c.map(), paletteMap(true, u"", u"graphite", u"", u"", true));
+    QCOMPARE(c.overrides(), newLookTokens(true));
+    QCOMPARE(c.overrides().value(u"danger"_s).toString(), u"#ff5d7a"_s);
+    // Every token of the map is a property of its own (the new roles too).
+    const QVariantMap map = c.map();
+    for (auto it = map.cbegin(); it != map.cend(); ++it)
+        QCOMPARE(c.property(it.key().toLatin1().constData()).toString(), it.value().toString());
+    // A theme's override wins over the look's.
+    overrides->setTokens({}, {{u"danger"_s, u"#9b1c1c"_s}, {u"bg"_s, u"#0b0d10"_s}});
+    QCOMPARE(c.overrides().value(u"danger"_s).toString(), u"#9b1c1c"_s);
+    QCOMPARE(c.overrides().value(u"focusRing"_s), newLookTokens(true).value(u"focusRing"_s));
+    QCOMPARE(c.bg(), u"#0b0d10"_s);
+    overrides->setTokens({}, {});
+    c.setDark(false);
+    QCOMPARE(c.bg(), u"#fbfcfd"_s);
+    QCOMPARE(c.overrides().value(u"focusRing"_s).toString(), u"#2f6fd0"_s);
+    c.setNewLook(false);
+    c.setDark(true);
+    QCOMPARE(c.map(), before);
+    QVERIFY(c.overrides().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestThemePalette)

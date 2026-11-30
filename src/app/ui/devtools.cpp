@@ -108,6 +108,10 @@ DevTools::DevTools(const QStringList &arguments, QObject *parent) : QObject(pare
     const QString density = valueAfter(arguments, u"--density"_s);
     if (density == u"compact" || density == u"comfortable")
         m_density = density;
+    m_newLook = arguments.contains(u"--new-look"_s);
+    const QString outline = valueAfter(arguments, u"--outline-style"_s);
+    if (outline == u"dots" || outline == u"lines")
+        m_outlineStyle = outline;
 
     // (English when it names no language of the app: dates::uiLanguage().)
     m_language = dates::uiLanguage(valueAfter(arguments, u"--locale"_s));

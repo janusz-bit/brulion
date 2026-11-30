@@ -84,6 +84,11 @@ class DevTools : public QObject {
     Q_PROPERTY(QString lightSurface READ lightSurface CONSTANT FINAL)
     Q_PROPERTY(QString darkSurface READ darkSurface CONSTANT FINAL)
     Q_PROPERTY(QString density READ density CONSTANT FINAL)
+    /// `--new-look`: the new look (DESIGN.md "Nocny 2") whatever the device's setting
+    /// (AppSettings.newLook) — screenshots and self-tests never write the setting.
+    Q_PROPERTY(bool newLook READ newLook CONSTANT FINAL)
+    /// `--outline-style dots|lines`: the outline's style (AppSettings.outlineStyle) for this run ("" without it).
+    Q_PROPERTY(QString outlineStyle READ outlineStyle CONSTANT FINAL)
     Q_PROPERTY(QString language READ language NOTIFY languageChanged FINAL)
     Q_PROPERTY(bool touch READ touch CONSTANT FINAL)
     /// --keyboard <px>: the simulated keyboard's height, -1 without the option.
@@ -119,6 +124,8 @@ public:
     QString lightSurface() const { return m_lightSurface; }
     QString darkSurface() const { return m_darkSurface; }
     QString density() const { return m_density; }
+    bool newLook() const { return m_newLook; }
+    QString outlineStyle() const { return m_outlineStyle; }
     /// "pl" or "en": --locale, else English (the app's default; main() then sets the saved one).
     QString language() const { return m_language; }
     bool touch() const { return m_touch; }
@@ -169,6 +176,8 @@ private:
     QString m_lightSurface;
     QString m_darkSurface;
     QString m_density;
+    bool m_newLook = false;
+    QString m_outlineStyle;
     QString m_language;
     QString m_screenshot;
     QString m_dumpLayout;

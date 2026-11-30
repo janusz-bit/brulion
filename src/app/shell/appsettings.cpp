@@ -65,6 +65,8 @@ constexpr auto kTabBar = "ui/tabs/bar"_L1;
 constexpr auto kMoreHidden = "ui/more/hidden"_L1;
 constexpr auto kCaptureButton = "ui/captureButton"_L1;
 constexpr auto kRailExpands = "ui/rail/expands"_L1;
+constexpr auto kNewLook = "ui/newLook"_L1;
+constexpr auto kOutlineStyle = "ui/outlineStyle"_L1;
 constexpr auto kGym = "extensions/silownia"_L1;
 constexpr auto kHabits = "extensions/nawyki"_L1;
 constexpr auto kAssistant = "extensions/asystent"_L1;
@@ -167,6 +169,7 @@ constexpr std::array kLightSurfaceChoices{u"paper", u"white"};
 constexpr std::array kDarkSurfaceChoices{u"graphite", u"ink", u"black", u"slate"};
 constexpr std::array kDensityChoices{u"comfortable", u"compact"};
 constexpr std::array kEditorFontChoices{u"sans", u"serif"};
+constexpr std::array kOutlineStyleChoices{u"dots", u"lines"};
 constexpr std::array kLineSpacingChoices{u"normal", u"compact", u"relaxed"};
 constexpr std::array kSpellLanguageChoices{u"auto", u"pl", u"en", u"pl,en", u"en,pl"};
 constexpr std::array kWebPictureExportChoices{u"link", u"include"};
@@ -1612,6 +1615,32 @@ void AppSettings::setRailExpands(bool on)
         Q_EMIT railExpandsChanged();
 }
 
+bool AppSettings::newLook() const
+{
+    return m_settings->value(kNewLook, false).toBool();
+}
+
+void AppSettings::setNewLook(bool on)
+{
+    const QString font = editorFont();
+    if (!store(kNewLook, on, newLook()))
+        return;
+    Q_EMIT newLookChanged();
+    if (editorFont() != font) // the editor's font left at its default follows the look
+        Q_EMIT editorFontChanged();
+}
+
+QString AppSettings::outlineStyle() const
+{
+    return oneOf(m_settings->value(kOutlineStyle).toString(), kOutlineStyleChoices);
+}
+
+void AppSettings::setOutlineStyle(const QString &style)
+{
+    if (store(kOutlineStyle, oneOf(style, kOutlineStyleChoices), outlineStyle()))
+        Q_EMIT outlineStyleChanged();
+}
+
 void AppSettings::resetAppearance()
 {
     setAccentColor(u"coral"_s);
@@ -1621,7 +1650,11 @@ void AppSettings::resetAppearance()
     setDensity(u"comfortable"_s);
     setFontScale(1.0);
     setInterfaceScale(0.0);
-    setEditorFont(u"sans"_s);
+    if (m_settings->contains(kEditorFont)) { // the look's default (serif in the new look)
+        m_settings->remove(kEditorFont);
+        Q_EMIT editorFontChanged();
+    }
+    setOutlineStyle(u"dots"_s);
     setEditorFontFamily(QString());
     setEditorMonoFamily(QString());
     setEditorFontSize(16);
@@ -1632,7 +1665,9 @@ void AppSettings::resetAppearance()
 
 QString AppSettings::editorFont() const
 {
-    return oneOf(m_settings->value(kEditorFont).toString(), kEditorFontChoices);
+    // Never chosen: sans, serif in the new look (DESIGN.md: Literata is the reading voice).
+    const QString fallback = newLook() ? u"serif"_s : u"sans"_s;
+    return oneOf(m_settings->value(kEditorFont, fallback).toString(), kEditorFontChoices);
 }
 
 void AppSettings::setEditorFont(const QString &font)

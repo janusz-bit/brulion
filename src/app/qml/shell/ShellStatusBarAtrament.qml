@@ -20,7 +20,7 @@ AtramentView {
     focusOnPress: false
     activeFocusOnTab: false // (its items are no Tab stops yet: docs/ATRAMENT.md slice 2's "Not yet")
     viewLook: ({
-        background: Theme.bgSunken,
+        background: Theme.bgRail,
         line: Theme.paneLines ? Theme.borderSubtle : "transparent",
         hover: Theme.bgHover,
         pressed: Theme.bgPressed,

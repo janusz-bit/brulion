@@ -1224,6 +1224,11 @@ Item {
         { value: "comfortable", text: qsTr("Comfortable") },
         { value: "compact", text: qsTr("Compact", "density") }
     ]
+    /// The new look's outline styles (AppSettings.outlineStyle).
+    readonly property list<var> outlineStyleOptions: [
+        { value: "dots", text: qsTr("Dots", "outline style") },
+        { value: "lines", text: qsTr("Lines", "outline style") }
+    ]
     /// The interface font's row's words (the QML row's description).
     function uiFontDescription(): string {
         if (AppSettings.uiFontFamily === "")
@@ -1235,13 +1240,13 @@ Item {
     /// The accent's swatches: the presets in this theme's colours (root.accents' names), then
     /// "Custom…" (its colour, or a plus while there is none: appearanceRows()).
     readonly property list<var> accentSwatches: [
-        { value: "coral", label: qsTr("Coral"), colour: "" + ThemePalette.accentSwatch("coral", "", Theme.dark, root.surface) },
-        { value: "red", label: qsTr("Red"), colour: "" + ThemePalette.accentSwatch("red", "", Theme.dark, root.surface) },
-        { value: "blue", label: qsTr("Blue"), colour: "" + ThemePalette.accentSwatch("blue", "", Theme.dark, root.surface) },
-        { value: "green", label: qsTr("Green"), colour: "" + ThemePalette.accentSwatch("green", "", Theme.dark, root.surface) },
-        { value: "teal", label: qsTr("Teal"), colour: "" + ThemePalette.accentSwatch("teal", "", Theme.dark, root.surface) },
-        { value: "violet", label: qsTr("Violet"), colour: "" + ThemePalette.accentSwatch("violet", "", Theme.dark, root.surface) },
-        { value: "graphite", label: qsTr("Graphite"), colour: "" + ThemePalette.accentSwatch("graphite", "", Theme.dark, root.surface) }
+        { value: "coral", label: qsTr("Coral"), colour: "" + ThemePalette.accentSwatch("coral", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "red", label: qsTr("Red"), colour: "" + ThemePalette.accentSwatch("red", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "blue", label: qsTr("Blue"), colour: "" + ThemePalette.accentSwatch("blue", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "green", label: qsTr("Green"), colour: "" + ThemePalette.accentSwatch("green", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "teal", label: qsTr("Teal"), colour: "" + ThemePalette.accentSwatch("teal", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "violet", label: qsTr("Violet"), colour: "" + ThemePalette.accentSwatch("violet", "", Theme.dark, root.surface, Theme.newLook) },
+        { value: "graphite", label: qsTr("Graphite"), colour: "" + ThemePalette.accentSwatch("graphite", "", Theme.dark, root.surface, Theme.newLook) }
     ]
     /// The resetLook row's click: its section asks first (appearanceSection's confirmation).
     signal resetLookRequested()
@@ -1455,26 +1460,34 @@ Item {
     function appearanceRows(): list<var> {
         // (The calls first: a call in an object literal's fields does not compile.)
         const custom = Theme.accentName === "custom" ? Theme.customAccent : AppSettings.customAccent
-        const customColour = custom !== "" ? "" + ThemePalette.accentSwatch("custom", custom, Theme.dark, root.surface) : ""
+        const customColour = custom !== "" ? "" + ThemePalette.accentSwatch("custom", custom, Theme.dark, root.surface, Theme.newLook) : ""
         const customLabel = qsTr("Custom…")
         const customIcon = custom !== "" ? "" : "plus"
         const accents = Js.appended(root.accentSwatches, { value: "custom", label: customLabel, colour: customColour, icon: customIcon })
         const fontScale = root.nearestFontScale()
         const fontWords = root.uiFontDescription()
         let rows = root.noSettingRows
+        // The redesign (docs/REDESIGN.md), this device's: its looks replace the backgrounds.
+        rows = Js.appended(rows, { key: "newLook", kind: "switch", title: qsTr("New look"),
+                                   description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one."),
+                                   on: AppSettings.newLook })
         rows = Js.appended(rows, { key: "themeMode", kind: "choice", title: qsTr("Theme"),
                                    description: qsTr("Light like paper, dark for the evening, or following the system."),
                                    options: root.themeOptions, value: AppSettings.themeMode })
         rows = Js.appended(rows, { key: "accentColor", kind: "swatches", title: qsTr("Accent colour"),
                                    description: qsTr("Marks today, the current tab and highlights. Warnings and deleting stay red."),
                                    options: accents, value: Theme.accentName })
-        if (AppSettings.themeMode !== "dark")
+        if (AppSettings.themeMode !== "dark" && !Theme.newLook)
             rows = Js.appended(rows, { key: "lightSurface", kind: "choice", title: qsTr("Light background"),
                                        options: root.lightSurfaceOptions, value: Theme.lightSurface })
-        if (AppSettings.themeMode !== "light")
+        if (AppSettings.themeMode !== "light" && !Theme.newLook)
             rows = Js.appended(rows, { key: "darkSurface", kind: "choice", title: qsTr("Dark background"),
                                        description: qsTr("Black saves power on OLED screens."),
                                        options: root.darkSurfaceOptions, value: Theme.darkSurface })
+        if (Theme.newLook)
+            rows = Js.appended(rows, { key: "outlineStyle", kind: "choice", title: qsTr("Outline style"),
+                                       description: qsTr("Lines: bullets as rings joined by lines, like stops on a tram map."),
+                                       options: root.outlineStyleOptions, value: AppSettings.outlineStyle })
         if (AppController.interfaceScaleSupported)
             rows = Js.appended(rows, { key: "interfaceScale", kind: "choice", title: qsTr("Interface size"),
                                        description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-."),
@@ -2265,6 +2278,13 @@ Item {
                 visible: !root.settingsAtrament
                 heading: qsTr("Appearance")
 
+                SettingSwitch {
+                    objectName: "newLookSetting"
+                    text: qsTr("New look")
+                    description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.")
+                    checked: AppSettings.newLook
+                    onToggled: AppSettings.newLook = checked
+                }
                 ShellSettingRow {
                     title: qsTr("Theme")
                     description: qsTr("Light like paper, dark for the evening, or following the system.")
@@ -2299,7 +2319,7 @@ Item {
                                 required property string value
                                 required property string name
                                 objectName: "accentSwatch_" + value
-                                color: "" + ThemePalette.accentSwatch(value, "", Theme.dark, root.surface)
+                                color: "" + ThemePalette.accentSwatch(value, "", Theme.dark, root.surface, Theme.newLook)
                                 label: name
                                 // Theme: the setting, or a screenshot's --accent.
                                 selected: Theme.accentName === value
@@ -2310,7 +2330,7 @@ Item {
                             objectName: "accentSwatch_custom"
                             readonly property string custom: Theme.accentName === "custom" ? Theme.customAccent
                                                                                            : AppSettings.customAccent
-                            color: custom !== "" ? "" + ThemePalette.accentSwatch("custom", custom, Theme.dark, root.surface)
+                            color: custom !== "" ? "" + ThemePalette.accentSwatch("custom", custom, Theme.dark, root.surface, Theme.newLook)
                                                  // (bgSunken is a black hole in the dark.)
                                                  : Theme.dark ? Theme.bgElevated2 : Theme.bgSunken
                             iconName: custom !== "" ? "" : "plus"
@@ -2321,7 +2341,7 @@ Item {
                     }
                 }
                 ShellSettingRow {
-                    visible: AppSettings.themeMode !== "dark"
+                    visible: AppSettings.themeMode !== "dark" && !Theme.newLook
                     title: qsTr("Light background")
                     BSegmented {
                         objectName: "lightSurfaceSetting"
@@ -2335,7 +2355,7 @@ Item {
                     }
                 }
                 ShellSettingRow {
-                    visible: AppSettings.themeMode !== "light"
+                    visible: AppSettings.themeMode !== "light" && !Theme.newLook
                     title: qsTr("Dark background")
                     description: qsTr("Black saves power on OLED screens.")
                     BSegmented {
@@ -2349,6 +2369,18 @@ Item {
                         ]
                         currentValue: Theme.darkSurface
                         onActivated: (value) => AppSettings.darkSurface = value
+                    }
+                }
+                ShellSettingRow {
+                    visible: Theme.newLook
+                    title: qsTr("Outline style")
+                    description: qsTr("Lines: bullets as rings joined by lines, like stops on a tram map.")
+                    BSegmented {
+                        objectName: "outlineStyleSetting"
+                        accessibleName: qsTr("Outline style")
+                        model: root.outlineStyleOptions
+                        currentValue: AppSettings.outlineStyle
+                        onActivated: (value) => AppSettings.outlineStyle = value
                     }
                 }
                 ShellSettingRow {

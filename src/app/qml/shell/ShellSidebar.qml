@@ -395,7 +395,7 @@ Rectangle {
             AppController.openPage(path)
     }
 
-    color: Theme.bgSunken
+    color: Theme.bgPane // bgSunken but in the new look (Layer 1)
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Sidebar")
 
