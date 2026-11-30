@@ -2,7 +2,7 @@
 # (GpuFrameBuilder, shared by every GPU renderer — the Qt host's QRhi one and the standalone
 # WebGPU one). No Qt (D2).
 brulion_add_atrament_module(gpu
-    SOURCES gpuframe.cpp gpuframe.h
+    SOURCES gpuframe.cpp gpuframe.h environment.h
     DEPS scene)
 
 # The standalone WebGPU renderer (webgpurenderer.h), wherever a webgpu.h implementation is:

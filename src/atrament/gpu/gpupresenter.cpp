@@ -1,5 +1,7 @@
 #include "gpupresenter.h"
 
+#include "gpu/environment.h"
+
 #if defined(ATRAMENT_HAS_WEBGPU)
 #include "webgpurenderer.h"
 #endif
@@ -90,11 +92,11 @@ bool GpuPresenter::requested()
     if (__system_property_get("debug.atrament.renderer", value) > 0)
         return std::strcmp(value, "gpu") == 0;
 #endif
-    const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
+    const std::optional<std::string> renderer = environmentValue("BRULION_ATRAMENT_RENDERER");
 #if defined(__EMSCRIPTEN__)
-    return !renderer || std::strcmp(renderer, "cpu") != 0;
+    return renderer != "cpu";
 #else
-    return renderer && std::strcmp(renderer, "gpu") == 0;
+    return renderer == "gpu";
 #endif
 }
 

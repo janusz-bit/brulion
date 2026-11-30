@@ -1,5 +1,7 @@
 #include "webgpurenderer.h"
 
+#include "gpu/environment.h"
+
 #include <webgpu/webgpu.h>
 #if __has_include(<webgpu/wgpu.h>)
 #include <webgpu/wgpu.h> // wgpu-native: wgpuDevicePoll
@@ -167,8 +169,8 @@ WGPUInstance createInstance()
     // BRULION_WEBGPU_BACKEND=vulkan|gl limits wgpu-native to one backend (tests, a driver to avoid).
     WGPUInstanceExtras extras = {};
     extras.chain.sType = WGPUSType(WGPUSType_InstanceExtras);
-    if (const char *backend = std::getenv("BRULION_WEBGPU_BACKEND")) {
-        const std::string_view b(backend);
+    if (const std::optional<std::string> backend = environmentValue("BRULION_WEBGPU_BACKEND")) {
+        const std::string_view b(*backend);
         extras.backends = b == "gl" ? WGPUInstanceBackend_GL : b == "vulkan" ? WGPUInstanceBackend_Vulkan : 0;
         descriptor.nextInChain = &extras.chain;
     }
