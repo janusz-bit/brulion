@@ -3155,8 +3155,11 @@ view passes its self-test on the desktop and the phone:
    self-test** (2026-11-30): `qml/dev/ExtensionAtramentSelfTest.qml` (ctest
    `tst_extensionviews_qml_atrament` and its `_phone`; ShellExtensionView loads it) on the habits'
    page — the header and pager drawn by Atrament with no delegate, › and the way back clicked, →
-   and Page Up, "Add habit" asking its form. Open: the gym's Today (a stepper typed into), the
-   types of the options, the measurements.
+   and Page Up, "Add habit" asking its form. **The gym's** too (`tst_extensionviews_qml_atrament_gym`
+   and `_phone`, the gym switched on by the test): "Start a workout" and the dialog's plan clicked,
+   the first exercise's weight typed into its stepper (a click, Ctrl+A, 90, Enter) and written to
+   its line, "+ set" starting the rest timer drawn on the page, its Skip, the Progress tab. Open:
+   the types of the options, the measurements.
 
 ### M4: the core's part — what the own platforms need from it (lead's decisions, 2026-11-30)
 

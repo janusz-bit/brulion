@@ -7,12 +7,17 @@ if(TARGET brulion_extensionviews_atrament)
     set_tests_properties(tst_atrament_extensionview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
-# The habits' page drawn by Atrament in the real app (qml/dev/ExtensionAtramentSelfTest.qml; the
-# runner of tests/atrament/views): its header and pager, the next month and the way back by clicks,
-# → and Page Up, "Add habit" asking its form — on a desktop and on a phone.
+# Extension pages drawn by Atrament in the real app (qml/dev/ExtensionAtramentSelfTest.qml; the
+# runner of tests/atrament/views), on a desktop and on a phone. The habits': their header and pager,
+# the next month and the way back by clicks, → and Page Up, "Add habit" asking its form. The gym's
+# (switched on by the test): a workout started, a weight typed into its stepper, a set added and its
+# rest timer skipped, the Progress tab.
 if(TARGET brulion AND TARGET brulion_extensionviews_atrament AND COMMAND brulion_atrament_selftest
    AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN)
     brulion_atrament_selftest(tst_extensionviews_qml_atrament PHONE
         ARGS --demo --route habits --editor-script extension-atrament-selftest --atrament-views
+            --size 1000x800 --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_extensionviews_qml_atrament_gym PHONE
+        ARGS --demo --route gym --editor-script extension-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
 endif()
