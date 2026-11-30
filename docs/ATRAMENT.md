@@ -2907,6 +2907,21 @@ cost asked first; the rest below as each lands.
   change) and `Window::safeArea()`; a view pads its bars by it (edge to edge).
 * **The fling's limits**: `Platform::flingLimits()` (the minimum and maximum velocity; Android's
   `ViewConfiguration` scaled ones), `ui/touch.h`'s 50 and 8000 its defaults.
+* **The Linux stream's asks** (2026-11-30): *keys between `focus()` and the next frame* — a key
+  for an element focused since the drawn frame waits for that frame (the window draws it first, at
+  once), so it reaches the element's own listeners, not the old path's; *Tab in the gallery* — the
+  focus ring follows a Tab (a refresh with the new focus, as above); *the appearance for views* —
+  `Window::appearance()` (per window, built), no second one on the platform; *the title bar where
+  `decorations()` is `Client`* — a core control, `titleBar(title, buttons)` in `controls.h`: a
+  drag area calling `PlatformWindow::startMove`, the corners and edges `startResize`, double-click
+  to maximize, the buttons the platform asks for (GNOME's: close at the right), its height the
+  theme's; the shell's root draws it (step 12's last slice), the gallery first; *PRIMARY* —
+  `Platform::writePrimarySelection(text)` and `readPrimarySelection()` (no-ops by default; Wayland's
+  primary-selection protocol, X11's PRIMARY): a text input writes its selection there as it
+  changes and pastes it on a middle click; *drag and drop* — `Div::onDrop(mimeTypes, listener)`
+  and `Div::onDragOver` (the drop's MIME types, its text or files, the point), `Div::draggable(data)`
+  with `Platform::startDrag(DragData)`, the platform window's `dragEntered` / `dragMoved` /
+  `dropped` callbacks hit-tested as the pointer is; the test platform simulates both ends.
 * **The scene's cost** (GPU's measure: 4.4 M instructions a scroll step against GPUI's 4.6 M whole
   step): the lead takes the stream's measures and proposals into the core's own work — a frame's
   element tree, layout and scene for the rows that did not change (the list's rows cached by key
