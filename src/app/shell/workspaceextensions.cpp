@@ -57,7 +57,7 @@ QVariant ExtensionFormModel::data(const QModelIndex &index, int role) const
     case StepRole: return f.step;
     case UnitRole: return f.unit;
     case TextRole: return f.text;
-    case DisplayRole: return formatExtensionNumber(f.value, m_comma);
+    case DisplayRole: return extensions::ui::formatNumber(f.value, m_comma);
     case PlaceholderRole: return f.placeholder;
     }
     return {};
@@ -121,7 +121,7 @@ void ExtensionFormModel::setNumberText(int row, const QString &text)
 {
     if (row < 0 || row >= m_fields.size())
         return;
-    if (const std::optional<double> value = parseExtensionNumber(text, m_fields[row].unit))
+    if (const std::optional<double> value = extensions::ui::parseNumber(text, m_fields[row].unit))
         setNumber(row, *value);
 }
 
@@ -139,7 +139,7 @@ void ExtensionFormModel::step(int row, int direction)
         return;
     const Field &f = m_fields[row];
     // Onto the step's grid ("31" −2,5 → 30, +2,5 → 32,5; "82,5" +2,5 → 85).
-    setNumber(row, stepExtensionNumber(f.value, f.step, direction));
+    setNumber(row, extensions::ui::stepNumber(f.value, f.step, direction));
 }
 
 // ---- WorkspaceExtensions -----------------------------------------------------------------------
@@ -2448,7 +2448,7 @@ QVariantList WorkspaceExtensions::settingsOf(const QString &extension) const
                            {u"currentText"_s, current.toString()},
                            {u"currentNumber"_s, current.toDouble()},
                            {u"currentOn"_s, current.toBool()},
-                           {u"display"_s, formatExtensionNumber(current.toDouble(),
+                           {u"display"_s, extensions::ui::formatNumber(current.toDouble(),
                                                                 dates::decimalComma(dates::uiLocaleOr(m_language)))}};
     }
     return out;
@@ -2480,7 +2480,7 @@ bool WorkspaceExtensions::setSetting(const QString &extension, const QString &ke
             double number = ok ? value.toDouble(&ok) : 0;
             if (value.metaType().id() == QMetaType::QString) { // typed: "82,5", "82.5 kg"
                 const std::optional<double> typed =
-                        parseExtensionNumber(value.toString(), field.value(u"unit"_s).toString());
+                        extensions::ui::parseNumber(value.toString(), field.value(u"unit"_s).toString());
                 ok = typed.has_value();
                 number = typed.value_or(0);
             }

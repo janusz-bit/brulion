@@ -1,4 +1,5 @@
 #include "extensions/macros.h"
+#include "extensions/viewtree.h"
 
 #include "text/text.h"
 #include "util/paths.h"
@@ -21,14 +22,7 @@ constexpr qsizetype kMaxVariableText = 20000;
 /// A number as b.formatNumber writes it by default: at most two decimals, no trailing zeros.
 QString numberText(double value, bool comma)
 {
-    if (!std::isfinite(value))
-        return u"—"_s;
-    QString s = QString::number(value, 'f', 2);
-    while (s.contains(u'.') && (s.endsWith(u'0') || s.endsWith(u'.')))
-        s.chop(1);
-    if (s == u"-0")
-        s = u"0"_s;
-    return comma ? s.replace(u'.', u',') : s;
+    return std::isfinite(value) ? ui::formatNumber(value, comma) : u"—"_s;
 }
 
 /// One line of text: line breaks and tabs are blanks, other control characters go.

@@ -8,7 +8,6 @@
 #include "markdown/inlinerenderer.h"
 #include "markdown/macros.h"
 #include "util/paths.h"
-#include "webpicture/webpicture.h"
 
 #include <QColor>
 #include <QDate>
@@ -16,6 +15,7 @@
 #include <QTextDocumentFragment>
 
 #include <algorithm>
+#include <type_traits>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -26,110 +26,6 @@ using namespace std::chrono_literals;
 namespace brulion::shell {
 
 namespace {
-
-constexpr int kMaxLines = 2000; // a view showing more is cut (notes come from sync)
-constexpr int kMaxControls = 24;
-constexpr int kMaxHeatColumns = 104; // a heat map's columns (two years of weeks)
-constexpr int kMaxPictures = 8; // a pictures line's pictures
-
-/// A select's options as { label, value } (texts, or tables with a label and a value), at most 200.
-QList<std::pair<QString, QVariant>> optionsOf(const QVariantMap &node)
-{
-    QList<std::pair<QString, QVariant>> out;
-    for (const QVariant &v : node.value(u"options"_s).toList()) {
-        if (out.size() >= 200)
-            break;
-        if (v.metaType().id() == QMetaType::QVariantMap) {
-            const QVariantMap option = v.toMap();
-            const QVariant value = option.contains(u"value"_s) ? option.value(u"value"_s) : option.value(u"label"_s);
-            const QString label = option.value(u"label"_s, value).toString();
-            if (!label.isEmpty())
-                out.append({label, value});
-        } else if (!v.toString().isEmpty()) {
-            out.append({v.toString(), v});
-        }
-    }
-    return out;
-}
-
-/// The index of the select's chosen option (its value as text), -1 none.
-int selectedOf(const QVariantMap &node)
-{
-    const QString value = node.value(u"value"_s).toString();
-    const auto options = optionsOf(node);
-    for (qsizetype i = 0; i < options.size(); ++i) {
-        if (options[i].second.toString() == value)
-            return int(i);
-    }
-    return -1;
-}
-
-/// A number of a node, `fallback` when it has none (or it is not finite).
-double numberOf(const QVariantMap &node, const QString &key, double fallback)
-{
-    bool ok = false;
-    const double v = node.value(key).toDouble(&ok);
-    return ok && std::isfinite(v) ? v : fallback;
-}
-
-/// A slider's value on its step's grid from its min, within min and max.
-double snapValue(const QVariantMap &node, double value)
-{
-    const double min = numberOf(node, u"min"_s, 0);
-    const double max = std::max(min, numberOf(node, u"max"_s, 10));
-    double step = numberOf(node, u"step"_s, 1);
-    if (step <= 0)
-        step = 1;
-    if (!std::isfinite(value))
-        value = min;
-    const double snappedValue = min + std::round((std::clamp(value, min, max) - min) / step) * step;
-    return std::clamp(snappedValue, min, max);
-}
-
-/// The controls a view may show on a line of their own (a row of one, without a card).
-/// A progress bar's max: its own when above 0, else 1 (none, 0, negative, not finite).
-double progressMax(const QVariantMap &node)
-{
-    const double max = numberOf(node, u"max"_s, 1);
-    return max > 0 ? max : 1;
-}
-
-bool isLoneControl(const QString &type)
-{
-    return type == u"input" || type == u"select" || type == u"slider" || type == u"date" || type == u"toggle"
-           || type == u"progress";
-}
-
-QString textOf(const QVariantMap &node)
-{
-    const QString type = node.value(u"type"_s).toString();
-    if (type == u"input" || type == u"date")
-        return node.value(u"value"_s).toString();
-    if (type == u"select") {
-        const int chosen = selectedOf(node);
-        return chosen >= 0 ? optionsOf(node).value(chosen).first : QString();
-    }
-    if (type == u"link")
-        return node.value(u"label"_s).toString().isEmpty() ? node.value(u"page"_s).toString() : node.value(u"label"_s).toString();
-    if (type == u"button" || type == u"open" || type == u"run" || type == u"menu" || type == u"check")
-        return node.value(u"label"_s).toString();
-    return node.value(u"text"_s).toString();
-}
-
-/// A text node's or a button's tone: "success" | "danger" | "accent" | "warning" | "info", else "".
-QString toneOf(const QVariantMap &node)
-{
-    const QString tone = node.value(u"tone"_s).toString();
-    return tone == u"success" || tone == u"danger" || tone == u"accent" || tone == u"warning" || tone == u"info"
-                   ? tone
-                   : QString();
-}
-
-/// A keyboard shortcut as the view matches it: lower case, "" for none.
-QString keyOf(const QVariantMap &node)
-{
-    return node.value(u"key"_s).toString().trimmed().toLower();
-}
 
 /// Renderer colours from QML (BlockEditor.rendererPalette's keys); missing keys keep the defaults.
 markdown::Palette paletteOf(const QVariantMap &map)
@@ -212,179 +108,205 @@ QString markdownHtml(const QString &markdown, const markdown::RenderContext &con
     return parts.join(QString());
 }
 
-/// A check's state: "done" | "open" | "skipped" (a node without one: from `checked`).
-QString stateOf(const QVariantMap &node)
-{
-    const QString state = node.value(u"state"_s).toString();
-    if (state == u"done" || state == u"open" || state == u"skipped")
-        return state;
-    return node.value(u"checked"_s).toBool() ? u"done"_s : u"open"_s;
-}
+namespace vt = extensions::ui;
 
-/// The items of a menu node (`items`) or of a check's or a day's menu (`menu`) that can be chosen.
-QVariantList itemsOf(const QVariant &value)
+/// A day of a month line as QML reads it: { date, day, state, tappable, menu }.
+QVariantList daysFor(const vt::Month &month)
 {
-    // A list with a nil in it reaches the app as a table with numbered keys: those in order.
-    QVariantList items = value.toList();
-    if (value.metaType().id() == QMetaType::QVariantMap) {
-        const QVariantMap map = value.toMap();
-        QList<int> keys;
-        for (auto it = map.cbegin(); it != map.cend(); ++it) {
-            bool ok = false;
-            const int key = it.key().toInt(&ok);
-            if (ok && key >= 1)
-                keys << key;
-        }
-        std::sort(keys.begin(), keys.end());
-        for (const int key : std::as_const(keys))
-            items << map.value(QString::number(key));
-    }
     QVariantList out;
-    for (const QVariant &v : std::as_const(items)) {
-        const QVariantMap item = v.toMap();
-        if (item.value(u"label"_s).toString().isEmpty())
-            continue;
-        if (!item.value(u"action"_s).toString().isEmpty() || !item.value(u"page"_s).toString().isEmpty()
-            || !item.value(u"view"_s).toString().isEmpty()
-            || QDate::fromString(item.value(u"journal"_s).toString(), Qt::ISODate).isValid())
-            out << item;
-    }
+    out.reserve(month.days.size());
+    for (const vt::Day &d : month.days)
+        out << QVariantMap{{u"date"_s, d.date},
+                           {u"day"_s, d.day},
+                           {u"state"_s, vt::dayStateName(d.state)},
+                           {u"tappable"_s, d.action.has_value()},
+                           {u"menu"_s, !d.menu.isEmpty()}};
     return out;
 }
 
-QVariantList menuOfNode(const QVariantMap &node)
+/// A chart line's data as ChartView reads it.
+QVariantMap chartDataFor(const vt::Chart &chart)
 {
-    if (node.value(u"type"_s).toString() == u"select") {
-        // A select's options are its menu: each calls the action with the option's value.
-        QVariantList out;
-        const QString action = node.value(u"action"_s).toString();
-        const int chosen = selectedOf(node);
-        const auto options = optionsOf(node);
-        for (qsizetype i = 0; i < options.size(); ++i) {
-            QVariantMap args = node.value(u"args"_s).toMap();
-            args.insert(u"value"_s, options[i].second);
-            out << QVariantMap{{u"label"_s, options[i].first},
-                               {u"action"_s, action},
-                               {u"args"_s, args},
-                               {u"icon"_s, i == chosen ? u"check"_s : QString()}};
-        }
-        return action.isEmpty() ? QVariantList() : out;
+    QVariantList series;
+    for (const vt::Series &s : chart.series) {
+        QVariantList values;
+        for (const std::optional<double> &v : s.values)
+            values << (v ? QVariant(*v) : QVariant());
+        series << QVariantMap{{u"name"_s, s.name}, {u"values"_s, values}};
     }
-    return itemsOf(node.value(node.value(u"type"_s).toString() == u"menu" ? u"items"_s : u"menu"_s));
+    return {{u"ok"_s, true}, {u"labels"_s, chart.labels}, {u"labelsName"_s, QString()}, {u"series"_s, series}};
 }
 
-/// A list of tables from the script (a sequence, or numbered keys of a table with holes).
-QVariantList itemsOfList(const QVariant &value)
+/// A chart line's source as ChartView reads it ("type: bar\ntitle: …").
+QString chartSourceFor(const vt::Chart &chart)
 {
-    if (value.metaType().id() == QMetaType::QVariantList)
-        return value.toList();
-    const QVariantMap map = value.toMap();
-    QList<int> keys;
-    for (auto it = map.cbegin(); it != map.cend(); ++it) {
-        bool ok = false;
-        const int key = it.key().toInt(&ok);
-        if (ok && key >= 1)
-            keys << key;
-    }
-    std::sort(keys.begin(), keys.end());
+    return u"type: "_s + (chart.kind == vt::ChartKind::Bar ? u"bar"_s : u"line"_s)
+           + (chart.title.isEmpty() ? QString() : u"\ntitle: "_s + chart.title);
+}
+
+QVariantList statsFor(const vt::Stats &stats)
+{
     QVariantList out;
-    for (const int key : std::as_const(keys))
-        out << map.value(QString::number(key));
+    for (const vt::Stat &s : stats.items)
+        out << QVariantMap{{u"label"_s, s.label}, {u"value"_s, s.value}, {u"tone"_s, vt::toneName(s.tone)}};
     return out;
 }
 
-const QStringList kDayStates{u"outside"_s, u"future"_s, u"rest"_s, u"due"_s, u"done"_s, u"skipped"_s, u"missed"_s};
-
-// A list from the script: a sequence, or a table with holes (nil values) as numbered keys.
-QVariantList listOf(const QVariant &value, int size)
+QVariantList heatCellsFor(const vt::HeatmapRow &row)
 {
-    if (value.metaType().id() == QMetaType::QVariantList)
-        return value.toList();
     QVariantList out;
-    const QVariantMap map = value.toMap();
-    for (int i = 1; i <= size; ++i)
-        out << map.value(QString::number(i));
+    for (const vt::HeatCell &c : row.cells)
+        out << QVariantMap{{u"level"_s, QString::number(c.level)}, {u"text"_s, c.text}};
     return out;
+}
+
+/// A member of a line's or a control's kind, read by `get` (a generic lambda whose return type
+/// names the member, so a kind without it is none: `fallback`).
+template<class Variant, class Get, class T>
+T memberOr(const Variant &v, Get get, T fallback)
+{
+    return std::visit(
+            [&](const auto &kind) -> T {
+                if constexpr (std::is_invocable_v<Get, decltype(kind)>)
+                    return get(kind);
+                else
+                    return fallback;
+            },
+            v);
+}
+
+/// A member that is a number (an input's `value` is its text: none).
+template<class M>
+using NumberMember = std::enable_if_t<std::is_same_v<M, double>, double>;
+
+/// A button's or an open's look; none for the other kinds.
+template<class Variant>
+const vt::ButtonLook *lookOf(const Variant &v)
+{
+    return memberOr(v, [](const auto &k) -> decltype(&k.look) { return &k.look; },
+                    static_cast<const vt::ButtonLook *>(nullptr));
+}
+
+/// An icon: a text's or an empty state's own, a button's.
+template<class Variant>
+QString iconOf(const Variant &v)
+{
+    const vt::ButtonLook *look = lookOf(v);
+    return memberOr(v, [](const auto &k) -> decltype(QString(k.icon)) { return k.icon; },
+                    look ? look->icon : QString());
+}
+
+/// A tone: a text's, a progress bar's own, a button's.
+template<class Variant>
+vt::Tone toneOf(const Variant &v)
+{
+    const vt::ButtonLook *look = lookOf(v);
+    return memberOr(v, [](const auto &k) -> decltype(vt::Tone(k.tone)) { return k.tone; },
+                    look ? look->tone : vt::Tone::None);
+}
+
+template<class Variant>
+bool mutedOf(const Variant &v)
+{
+    return memberOr(v, [](const auto &k) -> decltype(bool(k.muted)) { return k.muted; }, false);
+}
+
+/// A line's words (lineText): a heading's, a text's, an empty state's sentence, the Markdown, a
+/// link's label or page, a button's, an open's, a run's or a menu's label.
+QString lineText(const vt::LineContent &content)
+{
+    if (const auto *l = std::get_if<vt::Link>(&content))
+        return l->label.isEmpty() ? l->target.page : l->label;
+    if (std::holds_alternative<vt::Button>(content) || std::holds_alternative<vt::Open>(content)
+        || std::holds_alternative<vt::Run>(content) || std::holds_alternative<vt::MenuButton>(content))
+        return memberOr(content, [](const auto &k) -> decltype(QString(k.label)) { return k.label; }, QString());
+    return memberOr(content, [](const auto &k) -> decltype(QString(k.text)) { return k.text; }, QString());
+}
+
+/// A line's title (lineTitle): an empty state's, a month's, a chart's, a heat map's or a pictures
+/// line's label, a heat map row's.
+QString lineTitle(const vt::LineContent &content)
+{
+    if (const auto *e = std::get_if<vt::Empty>(&content))
+        return e->title;
+    if (const auto *m = std::get_if<vt::Month>(&content))
+        return m->label;
+    if (const auto *c = std::get_if<vt::Chart>(&content))
+        return c->title;
+    if (const auto *h = std::get_if<vt::HeatmapHead>(&content))
+        return h->label;
+    if (const auto *r = std::get_if<vt::HeatmapRow>(&content))
+        return r->label;
+    if (const auto *p = std::get_if<vt::Pictures>(&content))
+        return p->label;
+    return {};
+}
+
+QStringList lineCells(const vt::LineContent &content)
+{
+    if (const auto *h = std::get_if<vt::TableHead>(&content))
+        return h->cells;
+    if (const auto *r = std::get_if<vt::TableRow>(&content))
+        return r->cells;
+    if (const auto *h = std::get_if<vt::HeatmapHead>(&content))
+        return h->columns;
+    return {};
+}
+
+/// A markdown line's size, a heat map line's "note" (its rows have notes), else "".
+QString lineSize(const vt::LineContent &content)
+{
+    if (const auto *m = std::get_if<vt::Markdown>(&content))
+        return m->size == vt::TextSize::Large ? u"large"_s : m->size == vt::TextSize::Small ? u"small"_s : QString();
+    if (const auto *h = std::get_if<vt::HeatmapHead>(&content))
+        return h->notes ? u"note"_s : QString();
+    if (const auto *r = std::get_if<vt::HeatmapRow>(&content))
+        return r->notes ? u"note"_s : QString();
+    return {};
+}
+
+/// A control's label as its node gives it (controlLabel: a check's, a menu's, a field's name).
+QString controlLabel(const vt::Control &c)
+{
+    return memberOr(c, [](const auto &k) -> decltype(QString(k.label)) { return k.label; }, QString());
+}
+
+/// A control's number (controlValue): a stepper's, a slider's, a progress bar's (within its max).
+double controlValue(const vt::Control &c)
+{
+    return memberOr(c, [](const auto &k) -> NumberMember<decltype(k.value)> { return k.value; }, 0.0);
+}
+
+QString controlUnit(const vt::Control &c)
+{
+    return memberOr(c, [](const auto &k) -> decltype(QString(k.unit)) { return k.unit; }, QString());
+}
+
+/// A control's maximum (controlMax): a progress bar's, a slider's; 10 for the others (a slider's
+/// default, never read for them).
+double controlMax(const vt::Control &c)
+{
+    return memberOr(c, [](const auto &k) -> NumberMember<decltype(k.max)> { return k.max; }, 10.0);
+}
+
+double controlStep(const vt::Control &c)
+{
+    return memberOr(c, [](const auto &k) -> NumberMember<decltype(k.step)> { return k.step; }, 1.0);
+}
+
+/// The kinds of a list of controls, in order (the same kinds: a change in place).
+bool sameKindsAs(const QList<vt::Control> &a, const QList<vt::Control> &b)
+{
+    return a.size() == b.size()
+           && std::equal(a.cbegin(), a.cend(), b.cbegin(),
+                         [](const vt::Control &x, const vt::Control &y) { return x.index() == y.index(); });
 }
 
 } // namespace
 
-// ---- Numbers -------------------------------------------------------------------------------------
-
-QString formatExtensionNumber(double value, bool comma)
-{
-    if (!std::isfinite(value))
-        return QString();
-    QString s = QString::number(value, 'f', 2);
-    while (s.contains(u'.') && (s.endsWith(u'0') || s.endsWith(u'.')))
-        s.chop(1);
-    if (s == u"-0")
-        s = u"0"_s;
-    return comma ? s.replace(u'.', u',') : s;
-}
-
-std::optional<double> parseExtensionNumber(const QString &text, const QString &unit)
-{
-    // Spaces go (a keyboard's "82, 5", a thousands' space), then the unit the field shows anyway.
-    QString t;
-    t.reserve(text.size());
-    for (const QChar c : text) {
-        if (!c.isSpace())
-            t.append(c);
-    }
-    QString u;
-    for (const QChar c : unit) {
-        if (!c.isSpace())
-            u.append(c);
-    }
-    if (!u.isEmpty() && t.size() > u.size() && t.endsWith(u, Qt::CaseInsensitive))
-        t.chop(u.size());
-    // Digits and one decimal separator, nothing else: no sign (a stepper never goes below 0), no
-    // exponent, no "inf" — what toDouble() would take as well.
-    int digits = 0;
-    int points = 0;
-    for (QChar &c : t) {
-        if (c == u',')
-            c = u'.';
-        if (c == u'.')
-            ++points;
-        else if (c >= u'0' && c <= u'9')
-            ++digits;
-        else
-            return std::nullopt;
-    }
-    if (digits == 0 || points > 1)
-        return std::nullopt;
-    if (t.startsWith(u'.'))
-        t.prepend(u'0');
-    if (t.endsWith(u'.'))
-        t.chop(1);
-    bool ok = false;
-    const double value = t.toDouble(&ok);
-    if (!ok || !std::isfinite(value))
-        return std::nullopt;
-    return value;
-}
-
-double stepExtensionNumber(double value, double step, int direction)
-{
-    if (!std::isfinite(step) || step <= 0)
-        step = 1;
-    if (!std::isfinite(value))
-        value = 0;
-    // The value's place on the step's grid; one on it — up to the rounding of binary fractions
-    // (0,1 × 3) — is a whole number of steps, one between two grid values goes to the next of them.
-    double steps = value / step;
-    const double nearest = std::round(steps);
-    if (std::abs(steps - nearest) < 1e-6)
-        steps = nearest;
-    const double next = direction < 0 ? (std::ceil(steps) - 1) * step : (std::floor(steps) + 1) * step;
-    return std::max(0.0, next);
-}
-
 // ---- ExtensionControlsModel --------------------------------------------------------------------
 
-ExtensionControlsModel::ExtensionControlsModel(QList<QVariantMap> controls, bool comma, QObject *parent)
+ExtensionControlsModel::ExtensionControlsModel(QList<vt::Control> controls, bool comma, QObject *parent)
     : QAbstractListModel(parent), m_controls(std::move(controls)), m_comma(comma)
 {
 }
@@ -400,47 +322,66 @@ QVariant ExtensionControlsModel::data(const QModelIndex &index, int role) const
 
 QVariant ExtensionControlsModel::value(int row, int role) const
 {
-    const QVariantMap &c = m_controls[row];
+    const vt::Control &c = m_controls[row];
+    const vt::ButtonLook *look = lookOf(c);
     switch (role) {
-    case TypeRole: return c.value(u"type"_s).toString();
-    case TextRole: return textOf(c);
-    case PageRole: return c.value(u"page"_s).toString();
-    case CheckedRole:
-        return c.value(u"type"_s).toString() == u"toggle" ? c.value(u"on"_s).toBool() : c.value(u"checked"_s).toBool();
-    case ValueRole: {
-        // A progress bar's value is within 0 … its max (b.ui.progress(12, 10): full).
-        const double value = numberOf(c, u"value"_s, 0);
-        return c.value(u"type"_s).toString() == u"progress" ? std::clamp(value, 0.0, progressMax(c)) : value;
+    case TypeRole: return vt::kindName(c);
+    case TextRole: return vt::shownText(c);
+    case PageRole: {
+        const auto *link = std::get_if<vt::Link>(&c);
+        return link ? link->target.page : QString();
     }
-    case StepRole: return numberOf(c, u"step"_s, 1) > 0 ? numberOf(c, u"step"_s, 1) : 1.0;
-    case MinRole: return numberOf(c, u"min"_s, 0);
-    case MaxRole: {
-        // A progress bar is full at 1 by default, a slider goes to 10; never below its minimum.
-        const QString type = c.value(u"type"_s).toString();
-        if (type == u"progress")
-            return progressMax(c);
-        return std::max(numberOf(c, u"max"_s, 10), type == u"slider" ? numberOf(c, u"min"_s, 0) : 0.0);
+    case CheckedRole: {
+        if (const auto *toggle = std::get_if<vt::Toggle>(&c))
+            return toggle->on;
+        const auto *check = std::get_if<vt::Check>(&c);
+        return check && check->state == vt::CheckState::Done;
     }
-    case PlaceholderRole: return c.value(u"placeholder"_s).toString();
-    case MultilineRole: return c.value(u"multiline"_s).toBool();
-    case SubmitRole: return c.value(u"submit"_s).toString();
-    case KeepRole: return c.value(u"keep"_s).toBool();
-    case UnitRole: return c.value(u"unit"_s).toString();
+    case ValueRole: return controlValue(c);
+    case StepRole: return controlStep(c);
+    case MinRole: {
+        const auto *slider = std::get_if<vt::Slider>(&c);
+        return slider ? slider->min : 0.0;
+    }
+    case MaxRole: return controlMax(c);
+    case PlaceholderRole: {
+        const auto *input = std::get_if<vt::Input>(&c);
+        return input ? input->placeholder : QString();
+    }
+    case MultilineRole: {
+        const auto *input = std::get_if<vt::Input>(&c);
+        return input && input->multiline;
+    }
+    case SubmitRole: {
+        const auto *input = std::get_if<vt::Input>(&c);
+        return input ? input->submit : QString();
+    }
+    case KeepRole: {
+        const auto *input = std::get_if<vt::Input>(&c);
+        return input && input->keep;
+    }
+    case UnitRole: return controlUnit(c);
     case IndexRole: return row;
-    case MutedRole: return c.value(u"muted"_s).toBool();
-    case StateRole: return c.value(u"type"_s).toString() == u"check" ? stateOf(c) : QString();
-    case LabelRole: return c.value(u"label"_s).toString();
-    case IconRole: return c.value(u"icon"_s).toString();
-    case ToneRole: return toneOf(c);
-    case HasMenuRole: return !menuOfNode(c).isEmpty();
-    case KeyRole: return keyOf(c);
-    case PrimaryRole: return c.value(u"primary"_s).toBool();
-    case HintRole: return c.value(u"hint"_s).toString();
-    case StyledRole: return c.value(u"button"_s).toBool();
-    case NumberRole: return formatExtensionNumber(c.value(u"value"_s).toDouble(), m_comma);
+    case MutedRole: return mutedOf(c);
+    case StateRole: {
+        const auto *check = std::get_if<vt::Check>(&c);
+        return check ? vt::checkStateName(check->state) : QString();
+    }
+    case LabelRole: return controlLabel(c);
+    case IconRole: return iconOf(c);
+    case ToneRole: return vt::toneName(toneOf(c));
+    case HasMenuRole: return !vt::menuOf(c).isEmpty();
+    case KeyRole: return vt::keyOf(c);
+    case PrimaryRole: return look && look->primary;
+    case HintRole: return look ? look->hint : QString();
+    case StyledRole: {
+        const auto *open = std::get_if<vt::Open>(&c);
+        return open && open->styled;
+    }
+    case NumberRole: return vt::formatNumber(controlValue(c), m_comma);
     case DisplayRole: {
-        const QString unit = c.value(u"unit"_s).toString();
-        const QString number = formatExtensionNumber(c.value(u"value"_s).toDouble(), m_comma);
+        const QString unit = controlUnit(c);
+        const QString number = vt::formatNumber(controlValue(c), m_comma);
         return unit.isEmpty() ? number : number + u' ' + unit;
     }
     }
@@ -477,18 +418,12 @@ QHash<int, QByteArray> ExtensionControlsModel::roleNames() const
             {MaxRole, "controlMax"}};
 }
 
-bool ExtensionControlsModel::sameKinds(const QList<QVariantMap> &controls) const
+bool ExtensionControlsModel::sameKinds(const QList<vt::Control> &controls) const
 {
-    if (controls.size() != m_controls.size())
-        return false;
-    for (qsizetype i = 0; i < controls.size(); ++i) {
-        if (controls[i].value(u"type"_s).toString() != m_controls[i].value(u"type"_s).toString())
-            return false;
-    }
-    return true;
+    return sameKindsAs(m_controls, controls);
 }
 
-void ExtensionControlsModel::update(QList<QVariantMap> controls, bool comma)
+void ExtensionControlsModel::update(QList<vt::Control> controls, bool comma)
 {
     if (!sameKinds(controls)) {
         beginResetModel();
@@ -534,32 +469,85 @@ QVariant ExtensionViewModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= m_lines.size())
         return {};
-    const Line &l = m_lines[index.row()];
+    return roleOf(m_lines[index.row()], role);
+}
+
+QVariant ExtensionViewModel::roleOf(const Line &l, int role) const
+{
+    const vt::LineContent &content = l.view.content;
+    const vt::ButtonLook *look = lookOf(content);
     switch (role) {
-    case TypeRole: return l.type;
-    case TextRole: return l.text;
-    case TitleRole: return l.title;
-    case MutedRole: return l.muted;
-    case PageRole: return l.page;
-    case CellsRole: return l.cells;
-    case ChartDataRole: return l.chartData;
-    case ChartSourceRole: return l.chartSource;
+    case TypeRole: return vt::kindName(content);
+    case TextRole: return lineText(content);
+    case TitleRole: return std::holds_alternative<vt::Markdown>(content) ? l.plain : lineTitle(content);
+    case MutedRole: return mutedOf(content);
+    case PageRole: {
+        const auto *link = std::get_if<vt::Link>(&content);
+        return link ? link->target.page : QString();
+    }
+    case CellsRole: return lineCells(content);
+    case ChartDataRole: {
+        const auto *chart = std::get_if<vt::Chart>(&content);
+        return chart ? chartDataFor(*chart) : QVariantMap();
+    }
+    case ChartSourceRole: {
+        const auto *chart = std::get_if<vt::Chart>(&content);
+        return chart ? chartSourceFor(*chart) : QString();
+    }
     case ControlsRole: return QVariant::fromValue(static_cast<QObject *>(l.controls));
     case HasControlsRole: return l.controls != nullptr;
-    case IconRole: return l.icon;
-    case ToneRole: return l.tone;
-    case CardRole: return l.card;
-    case MonthRole: return l.month;
-    case DaysRole: return l.days;
+    case IconRole: return iconOf(content);
+    case ToneRole: return vt::toneName(toneOf(content));
+    case CardRole: return vt::cardPartName(l.view.card);
+    case MonthRole: {
+        const auto *month = std::get_if<vt::Month>(&content);
+        return month ? month->month : QString();
+    }
+    case DaysRole: {
+        const auto *month = std::get_if<vt::Month>(&content);
+        return month ? daysFor(*month) : QVariantList();
+    }
     case HtmlRole: return l.html;
-    case SizeRole: return l.size;
-    case AlignRole: return l.align;
-    case ItemsRole: return l.items;
-    case KeyRole: return l.key;
-    case PrimaryRole: return l.primary;
-    case HintRole: return l.hint;
-    case StyledRole: return l.styled;
-    case BareRole: return l.bare;
+    case SizeRole: return lineSize(content);
+    case AlignRole: {
+        const auto *md = std::get_if<vt::Markdown>(&content);
+        return md && md->center ? u"center"_s : QString();
+    }
+    case ItemsRole: {
+        if (const auto *stats = std::get_if<vt::Stats>(&content))
+            return statsFor(*stats);
+        if (const auto *row = std::get_if<vt::HeatmapRow>(&content))
+            return heatCellsFor(*row);
+        const auto *pictures = std::get_if<vt::Pictures>(&content);
+        if (!pictures)
+            return QVariantList();
+        QVariantList out;
+        for (qsizetype i = 0; i < pictures->items.size(); ++i) {
+            const vt::Picture &p = pictures->items[i];
+            const PictureShown shown = l.pictures.value(i);
+            out << QVariantMap{{u"src"_s, p.src},     {u"alt"_s, p.alt},     {u"caption"_s, p.caption},
+                               {u"web"_s, p.web},     {u"host"_s, p.host},   {u"state"_s, shown.state},
+                               {u"url"_s, shown.url}, {u"error"_s, shown.error}};
+        }
+        return out;
+    }
+    case KeyRole: return vt::keyOf(content);
+    case PrimaryRole: return look && look->primary;
+    case HintRole: {
+        if (const auto *row = std::get_if<vt::HeatmapRow>(&content))
+            return row->note;
+        if (std::holds_alternative<vt::Pictures>(content))
+            return l.waiting;
+        return look ? look->hint : QString();
+    }
+    case StyledRole: {
+        const auto *open = std::get_if<vt::Open>(&content);
+        return open && open->styled;
+    }
+    case BareRole: {
+        const auto *row = std::get_if<vt::Row>(&content);
+        return row && row->bare;
+    }
     }
     return {};
 }
@@ -727,164 +715,224 @@ QVariantMap ExtensionViewModel::tabRoute(const QString &routeView, const QString
 
 void ExtensionViewModel::refresh() { render(true); }
 
-void ExtensionViewModel::render(bool reshape)
+bool ExtensionViewModel::readyToDraw()
 {
     if (m_updating) {
         scheduleRefresh(); // asked while the lines change (a delegate's handler): once they are done
-        return;
+        return false;
     }
     m_refreshTimer.stop();
     if (!m_live) {
         m_stale = true; // drawn when it is live again
-        return;
+        return false;
     }
     m_stale = false;
-    if (m_extensions && m_extensions->isWaiting())
-        return; // after the question (questionChanged)
-    QString error;
-    // A block's or a panel's note joins the params (its own keys win).
-    QVariantMap params = m_params;
-    if (m_extensions && !m_notePath.isEmpty()) {
-        const QVariantMap note = m_extensions->noteParams(m_notePath);
-        for (auto it = note.cbegin(); it != note.cend(); ++it) {
-            if (!params.contains(it.key()))
-                params.insert(it.key(), it.value());
-        }
-    }
-    const QVariantMap root = m_extensions && !m_extension.isEmpty() && !m_view.isEmpty()
-                                     ? m_extensions->render(m_extension, m_view, params, &error)
-                                     : QVariantMap();
-    // Why nothing is drawn: the extension waits for approval here, is off, unknown, failed.
-    QString state;
-    if (root.isEmpty() && m_extensions && !m_extension.isEmpty()) {
-        state = m_extensions->macroExtension(m_extension).value(u"state"_s).toString();
-        if (state == u"running")
-            state.clear();
-    }
-    m_extensionState = state;
-    QList<Line> lines;
-    flatten(root, 0, &lines);
-    const dates::UiLocale locale = dates::uiLocaleOr(m_extensions ? m_extensions->language() : QString());
-    const bool comma = m_extensions && dates::decimalComma(locale);
-    // Markdown lines as rich text, their links resolved in the notebook.
-    std::optional<markdown::RenderContext> context;
-    for (Line &l : lines) {
-        if (l.type != u"markdown")
-            continue;
-        if (!context) {
-            context.emplace();
-            const VaultIndex *index = m_extensions ? m_extensions->index() : nullptr;
-            if (index) {
-                context->resolvePage = [index](const QString &target) -> std::optional<QString> {
-                    return index->resolveLink(target);
-                };
-                context->linkTitle = markdown::journalLinkTitle(index->config(), locale, m_extensions->today());
-            }
-            context->today = m_extensions ? m_extensions->today() : QDate::currentDate();
-            context->locale = locale;
-            context->palette = paletteOf(m_palette);
-        }
-        l.html = markdownHtml(l.text, *context);
-        l.title = QTextDocumentFragment::fromHtml(l.html).toPlainText().simplified(); // for screen readers
-    }
-    for (Line &l : lines) {
-        if (l.type == u"pictures") {
-            l.items = resolvePictures(l.items);
-            l.hint = picturesWaiting(l.items);
-        }
-    }
+    return !m_extensions || !m_extensions->isWaiting(); // else after the question (questionChanged)
+}
 
+QString ExtensionViewModel::whyNothing(const QVariantMap &root) const
+{
+    // The extension waits for approval here, is off, unknown, failed — or there is a drawing.
+    if (!root.isEmpty() || !m_extensions || m_extension.isEmpty())
+        return {};
+    const QString state = m_extensions->macroExtension(m_extension).value(u"state"_s).toString();
+    return state == u"running" ? QString() : state;
+}
+
+void ExtensionViewModel::render(bool reshape)
+{
+    if (!readyToDraw())
+        return;
+    QString error;
+    const QVariantMap root = m_extensions && !m_extension.isEmpty() && !m_view.isEmpty()
+                                     ? m_extensions->render(m_extension, m_view, renderParams(), &error)
+                                     : QVariantMap();
+    m_extensionState = whyNothing(root);
+    QList<Line> lines = linesOf(root);
     // The same view drawn again, its lines of the same kinds: changed in place. Another view (or
     // params: another exercise) starts afresh, at its top.
-    bool inPlace = m_shown && m_shownExtension == m_extension && m_shownView == m_view && m_shownParams == m_params
-                   && lines.size() == m_lines.size();
-    for (qsizetype i = 0; inPlace && i < lines.size(); ++i) {
-        inPlace = lines[i].type == m_lines[i].type
-                  && (reshape || !m_lines[i].controls || m_lines[i].controls->sameKinds(lines[i].controlNodes));
-    }
+    const bool inPlace = sameShape(lines, reshape);
     if (!inPlace && !reshape) {
         scheduleRefresh();
         return;
     }
-
+    const bool comma = m_extensions && dates::decimalComma(dates::uiLocaleOr(m_extensions->language()));
     m_updating = true;
-    if (inPlace) {
-        for (qsizetype i = 0; i < lines.size(); ++i) {
-            Line &next = lines[i];
-            const QList<int> roles = changedRoles(m_lines[i], next);
-            next.controls = m_lines[i].controls;
-            if (next.controls)
-                next.controls->update(std::exchange(next.controlNodes, {}), comma); // a reset when its kinds changed
-            m_lines[i] = std::move(next);
-            if (!roles.isEmpty())
-                Q_EMIT dataChanged(index(int(i)), index(int(i)), roles);
-        }
-    } else {
-        beginResetModel();
-        for (const Line &l : std::as_const(m_lines)) {
-            if (l.controls)
-                l.controls->deleteLater();
-        }
-        m_lines = std::move(lines);
-        for (Line &l : m_lines) {
-            if (l.type == u"row")
-                l.controls = new ExtensionControlsModel(std::exchange(l.controlNodes, {}), comma, this);
-        }
-        m_shown = true;
-        m_shownExtension = m_extension;
-        m_shownView = m_view;
-        m_shownParams = m_params;
-        endResetModel();
-    }
+    if (inPlace)
+        changeInPlace(std::move(lines), comma);
+    else
+        replaceLines(std::move(lines), comma);
     m_updating = false;
     m_error = error;
     ++m_revision;
     Q_EMIT renderedChanged();
 }
 
-QVariantList ExtensionViewModel::resolvePictures(const QVariantList &items) const
+QVariantMap ExtensionViewModel::renderParams() const
+{
+    // A block's or a panel's note joins the params (its own keys win).
+    QVariantMap params = m_params;
+    if (!m_extensions || m_notePath.isEmpty())
+        return params;
+    const QVariantMap note = m_extensions->noteParams(m_notePath);
+    for (auto it = note.cbegin(); it != note.cend(); ++it) {
+        if (!params.contains(it.key()))
+            params.insert(it.key(), it.value());
+    }
+    return params;
+}
+
+markdown::RenderContext ExtensionViewModel::markdownContext() const
+{
+    // Links resolved in the notebook, its journal's titles, the theme's colours.
+    const dates::UiLocale locale = dates::uiLocaleOr(m_extensions ? m_extensions->language() : QString());
+    markdown::RenderContext context;
+    const VaultIndex *index = m_extensions ? m_extensions->index() : nullptr;
+    if (index) {
+        context.resolvePage = [index](const QString &target) -> std::optional<QString> { return index->resolveLink(target); };
+        context.linkTitle = markdown::journalLinkTitle(index->config(), locale, m_extensions->today());
+    }
+    context.today = m_extensions ? m_extensions->today() : QDate::currentDate();
+    context.locale = locale;
+    context.palette = paletteOf(m_palette);
+    return context;
+}
+
+QList<ExtensionViewModel::Line> ExtensionViewModel::linesOf(const QVariantMap &root) const
+{
+    QList<Line> lines;
+    std::optional<markdown::RenderContext> context;
+    for (vt::Line &view : vt::parseView(root)) {
+        Line l{std::move(view), {}, {}, {}, {}, nullptr};
+        if (const auto *md = std::get_if<vt::Markdown>(&l.view.content)) {
+            if (!context)
+                context = markdownContext();
+            l.html = markdownHtml(md->text, *context);
+            l.plain = QTextDocumentFragment::fromHtml(l.html).toPlainText().simplified(); // for screen readers
+        } else if (const auto *pictures = std::get_if<vt::Pictures>(&l.view.content)) {
+            l.pictures = resolvePictures(pictures->items);
+            l.waiting = picturesWaiting(pictures->items, l.pictures);
+        }
+        lines << std::move(l);
+    }
+    return lines;
+}
+
+bool ExtensionViewModel::sameShape(const QList<Line> &lines, bool reshape) const
+{
+    if (!m_shown || m_shownExtension != m_extension || m_shownView != m_view || m_shownParams != m_params
+        || lines.size() != m_lines.size())
+        return false;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        if (!sameKindAs(m_lines[i], lines[i], reshape))
+            return false;
+    }
+    return true;
+}
+
+bool ExtensionViewModel::sameKindAs(const Line &shown, const Line &next, bool reshape)
+{
+    if (shown.view.content.index() != next.view.content.index())
+        return false;
+    // Without a reset a row keeps its controls' kinds too (its delegates stay).
+    return reshape || !shown.controls || shown.controls->sameKinds(std::get<vt::Row>(next.view.content).controls);
+}
+
+void ExtensionViewModel::changeInPlace(QList<Line> lines, bool comma)
+{
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        Line &next = lines[i];
+        const QList<int> roles = changedRoles(m_lines[i], next);
+        next.controls = m_lines[i].controls;
+        if (next.controls) // a reset when its kinds changed
+            next.controls->update(std::get<vt::Row>(next.view.content).controls, comma);
+        m_lines[i] = std::move(next);
+        if (!roles.isEmpty())
+            Q_EMIT dataChanged(index(int(i)), index(int(i)), roles);
+    }
+}
+
+void ExtensionViewModel::replaceLines(QList<Line> lines, bool comma)
+{
+    beginResetModel();
+    for (const Line &l : std::as_const(m_lines)) {
+        if (l.controls)
+            l.controls->deleteLater();
+    }
+    m_lines = std::move(lines);
+    for (Line &l : m_lines) {
+        if (const auto *row = std::get_if<vt::Row>(&l.view.content))
+            l.controls = new ExtensionControlsModel(row->controls, comma, this);
+    }
+    m_shown = true;
+    m_shownExtension = m_extension;
+    m_shownView = m_view;
+    m_shownParams = m_params;
+    endResetModel();
+}
+
+const vt::Control *ExtensionViewModel::controlAt(int row, int control) const
+{
+    if (row < 0 || row >= m_lines.size() || !m_lines[row].controls || !m_lines[row].controls->contains(control))
+        return nullptr;
+    return &m_lines[row].controls->control(control);
+}
+
+QList<ExtensionViewModel::PictureShown> ExtensionViewModel::resolvePictures(const QList<vt::Picture> &items) const
 {
     const VaultIndex *index = m_extensions ? m_extensions->index() : nullptr;
-    QVariantList out;
+    QList<PictureShown> out;
     out.reserve(items.size());
-    for (const QVariant &v : items) {
-        QVariantMap item = v.toMap();
-        const QString src = item.value(u"src"_s).toString();
-        QVariantMap shown;
-        if (item.value(u"web"_s).toBool()) {
-            // As a note's picture from the internet: from the cache, fetched once it may be.
-            shown = m_pictureHost ? m_pictureHost->webPicture(src) : QVariantMap{{u"state"_s, u"ask"_s}};
-        } else {
-            // A picture of the notebook — only a file the index knows, as b.attachments() names it
-            // (never a path out of the notebook, a hidden folder, a note).
-            const VaultPath path = paths::normalize(src);
-            const QUrl url = m_pictureHost && index && paths::isPicturePath(path) && index->contains(path)
-                                     ? m_pictureHost->assetUrl(path)
-                                     : QUrl();
-            shown = url.isEmpty() ? QVariantMap{{u"state"_s, u"missing"_s}}
-                                  : QVariantMap{{u"state"_s, u"ready"_s}, {u"url"_s, url}};
-        }
-        item.insert(u"state"_s, shown.value(u"state"_s).toString());
-        item.insert(u"url"_s, shown.value(u"url"_s).toUrl().toString());
-        item.insert(u"error"_s, shown.value(u"error"_s).toString());
-        out << item;
+    for (const vt::Picture &item : items) {
+        // As a note's picture from the internet: from the cache, fetched once it may be.
+        const QVariantMap shown = !item.web       ? notebookPicture(item.src, index)
+                                  : m_pictureHost ? m_pictureHost->webPicture(item.src)
+                                                  : QVariantMap{{u"state"_s, u"ask"_s}};
+        out << PictureShown{shown.value(u"state"_s).toString(), shown.value(u"url"_s).toUrl().toString(),
+                            shown.value(u"error"_s).toString()};
     }
     return out;
 }
 
-QString ExtensionViewModel::picturesWaiting(const QVariantList &items)
+QVariantMap ExtensionViewModel::notebookPicture(const QString &src, const VaultIndex *index) const
+{
+    // Only a picture file the index knows, as b.attachments() names it (never a path out of the
+    // notebook, a hidden folder, a note).
+    const VaultPath path = paths::normalize(src);
+    const QUrl url = m_pictureHost && index && paths::isPicturePath(path) && index->contains(path)
+                             ? m_pictureHost->assetUrl(path)
+                             : QUrl();
+    return url.isEmpty() ? QVariantMap{{u"state"_s, u"missing"_s}} : QVariantMap{{u"state"_s, u"ready"_s}, {u"url"_s, url}};
+}
+
+QStringList ExtensionViewModel::waitingPictures(const vt::Pictures &pictures, const QList<PictureShown> &shown)
+{
+    QStringList urls;
+    for (qsizetype i = 0; i < pictures.items.size(); ++i) {
+        const QString state = shown.value(i).state;
+        if (pictures.items[i].web && (state == u"ask" || state == u"failed"))
+            urls << pictures.items[i].src;
+    }
+    return urls;
+}
+
+QString ExtensionViewModel::picturesWaiting(const QList<vt::Picture> &items, const QList<PictureShown> &shown)
 {
     bool failed = false;
-    for (const QVariant &v : items) {
-        const QVariantMap item = v.toMap();
-        if (!item.value(u"web"_s).toBool())
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        if (!items[i].web)
             continue;
-        const QString state = item.value(u"state"_s).toString();
+        const QString state = shown.value(i).state;
         if (state == u"ask")
             return u"ask"_s;
         failed = failed || state == u"failed";
     }
     return failed ? u"failed"_s : QString();
+}
+
+const vt::Pictures *ExtensionViewModel::picturesAt(int row) const
+{
+    return row >= 0 && row < m_lines.size() ? std::get_if<vt::Pictures>(&m_lines[row].view.content) : nullptr;
 }
 
 void ExtensionViewModel::webPictureChanged(const QString &url)
@@ -893,21 +941,21 @@ void ExtensionViewModel::webPictureChanged(const QString &url)
         return;
     for (qsizetype i = 0; i < m_lines.size(); ++i) {
         Line &l = m_lines[i];
-        if (l.type != u"pictures")
+        const vt::Pictures *pictures = picturesAt(int(i));
+        if (!pictures)
             continue;
-        const bool names = url.isEmpty() || std::any_of(l.items.cbegin(), l.items.cend(), [&url](const QVariant &item) {
-                               return item.toMap().value(u"src"_s).toString() == url;
-                           });
+        const bool names = url.isEmpty() || std::any_of(pictures->items.cbegin(), pictures->items.cend(),
+                                                         [&url](const vt::Picture &p) { return p.src == url; });
         if (!names)
             continue;
-        QVariantList items = resolvePictures(l.items);
-        if (items == l.items)
+        QList<PictureShown> shown = resolvePictures(pictures->items);
+        if (shown == l.pictures)
             continue;
-        l.items = std::move(items);
-        const QString hint = picturesWaiting(l.items);
+        l.pictures = std::move(shown);
+        const QString waiting = picturesWaiting(pictures->items, l.pictures);
         QList<int> roles{ItemsRole};
-        if (hint != l.hint) {
-            l.hint = hint;
+        if (waiting != l.waiting) {
+            l.waiting = waiting;
             roles << HintRole;
         }
         Q_EMIT dataChanged(index(int(i)), index(int(i)), roles);
@@ -916,18 +964,13 @@ void ExtensionViewModel::webPictureChanged(const QString &url)
 
 int ExtensionViewModel::showPictures(int row)
 {
-    if (row < 0 || row >= m_lines.size() || m_lines[row].type != u"pictures" || !m_pictureHost)
+    const vt::Pictures *pictures = picturesAt(row);
+    if (!pictures || !m_pictureHost)
         return 0;
     // The addresses first: the host may tell of a change at once (webPictureChanged() replaces
-    // the line's items).
-    QStringList urls;
-    for (const QVariant &v : std::as_const(m_lines[row].items)) {
-        const QVariantMap item = v.toMap();
-        const QString state = item.value(u"state"_s).toString();
-        if (item.value(u"web"_s).toBool() && (state == u"ask" || state == u"failed"))
-            urls << item.value(u"src"_s).toString();
-    }
-    for (const QString &url : std::as_const(urls)) {
+    // the line's states).
+    const QStringList urls = waitingPictures(*pictures, m_lines[row].pictures);
+    for (const QString &url : urls) {
         if (m_pictureHost)
             m_pictureHost->loadWebPicture(url);
     }
@@ -936,327 +979,54 @@ int ExtensionViewModel::showPictures(int row)
     return int(urls.size());
 }
 
-QList<int> ExtensionViewModel::changedRoles(const Line &before, const Line &after)
+QList<int> ExtensionViewModel::changedRoles(const Line &before, const Line &after) const
 {
     QList<int> roles;
-    if (before.text != after.text)
-        roles << TextRole;
-    if (before.title != after.title)
-        roles << TitleRole;
-    if (before.muted != after.muted)
-        roles << MutedRole;
-    if (before.page != after.page)
-        roles << PageRole;
-    if (before.cells != after.cells)
-        roles << CellsRole;
-    if (before.chartData != after.chartData)
-        roles << ChartDataRole;
-    if (before.chartSource != after.chartSource)
-        roles << ChartSourceRole;
-    if (before.icon != after.icon)
-        roles << IconRole;
-    if (before.tone != after.tone)
-        roles << ToneRole;
-    if (before.card != after.card)
-        roles << CardRole;
-    if (before.month != after.month)
-        roles << MonthRole;
-    if (before.days != after.days)
-        roles << DaysRole;
-    if (before.html != after.html)
-        roles << HtmlRole;
-    if (before.size != after.size)
-        roles << SizeRole;
-    if (before.align != after.align)
-        roles << AlignRole;
-    if (before.items != after.items)
-        roles << ItemsRole;
-    if (before.key != after.key)
-        roles << KeyRole;
-    if (before.primary != after.primary)
-        roles << PrimaryRole;
-    if (before.hint != after.hint)
-        roles << HintRole;
-    if (before.styled != after.styled)
-        roles << StyledRole;
-    if (before.bare != after.bare)
-        roles << BareRole;
+    for (int role = TypeRole; role <= BareRole; ++role) {
+        if (role == ControlsRole || role == HasControlsRole)
+            continue; // the row's model stays
+        if (roleOf(before, role) != roleOf(after, role))
+            roles << role;
+    }
     return roles;
 }
 
-void ExtensionViewModel::flatten(const QVariantMap &node, int depth, QList<Line> *lines)
-{
-    if (node.isEmpty() || depth > 32 || lines->size() >= kMaxLines)
-        return;
-    const QString type = node.value(u"type"_s).toString();
-    if (type == u"column") {
-        for (const QVariant &child : node.value(u"children"_s).toList())
-            flatten(child.toMap(), depth + 1, lines);
-        return;
-    }
-    if (type == u"card") {
-        // Its lines stay lines of the list; each knows its part of the card (a card in a card
-        // goes on as the outer one).
-        const qsizetype start = lines->size();
-        for (const QVariant &child : node.value(u"children"_s).toList())
-            flatten(child.toMap(), depth + 1, lines);
-        const qsizetype end = lines->size();
-        for (qsizetype i = start; i < end; ++i) {
-            (*lines)[i].card = end - start == 1 ? u"only"_s
-                               : i == start     ? u"first"_s
-                               : i == end - 1   ? u"last"_s
-                                                : u"middle"_s;
-        }
-        return;
-    }
-    addLine(node, lines);
-}
+// ---- Menus and taps ----------------------------------------------------------------------------
 
-QVariantMap ExtensionViewModel::chartDataOf(const QVariantMap &node)
-{
-    const QStringList labels = node.value(u"labels"_s).toStringList();
-    QVariantList series;
-    for (const QVariant &s : node.value(u"series"_s).toList()) {
-        const QVariantMap map = s.toMap();
-        QVariantList values;
-        for (const QVariant &v : listOf(map.value(u"values"_s), int(labels.size())))
-            values << (v.isValid() && !v.isNull() ? QVariant(v.toDouble()) : QVariant());
-        while (values.size() < labels.size())
-            values << QVariant();
-        series << QVariantMap{{u"name"_s, map.value(u"name"_s).toString()}, {u"values"_s, values}};
-    }
-    return {{u"ok"_s, true}, {u"labels"_s, labels}, {u"labelsName"_s, QString()}, {u"series"_s, series}};
-}
-
-void ExtensionViewModel::addLine(const QVariantMap &node, QList<Line> *lines)
-{
-    const QString type = node.value(u"type"_s).toString();
-    Line line;
-    line.type = type;
-    line.node = node;
-    line.text = textOf(node);
-    line.muted = node.value(u"muted"_s).toBool();
-    line.page = node.value(u"page"_s).toString();
-    line.icon = node.value(u"icon"_s).toString();
-    line.tone = toneOf(node);
-    line.key = keyOf(node);
-    line.primary = node.value(u"primary"_s).toBool();
-    line.hint = node.value(u"hint"_s).toString();
-    line.styled = node.value(u"button"_s).toBool();
-    if (type == u"empty") {
-        line.title = node.value(u"title"_s).toString();
-    } else if (type == u"month") {
-        line.days = daysOf(node, &line.month);
-        line.title = node.value(u"label"_s).toString();
-        if (line.days.isEmpty())
-            return; // no month to draw
-    } else if (type == u"row") {
-        for (const QVariant &c : node.value(u"children"_s).toList()) {
-            const QVariantMap map = c.toMap();
-            const QString inner = map.value(u"type"_s).toString();
-            if (inner == u"row" || inner == u"column") {
-                for (const QVariant &child : map.value(u"children"_s).toList())
-                    if (line.controlNodes.size() < kMaxControls)
-                        line.controlNodes << child.toMap();
-            } else if (line.controlNodes.size() < kMaxControls) {
-                line.controlNodes << map;
-            }
-        }
-    } else if (type == u"chart") {
-        line.chartData = chartDataOf(node);
-        line.title = node.value(u"title"_s).toString();
-        const QString kind = node.value(u"kind"_s).toString() == u"bar" ? u"bar"_s : u"line"_s;
-        line.chartSource = u"type: "_s + kind + (line.title.isEmpty() ? QString() : u"\ntitle: "_s + line.title);
-    } else if (type == u"table") {
-        Line head = line;
-        head.type = u"tableHead"_s;
-        head.cells = node.value(u"columns"_s).toStringList();
-        lines->append(head);
-        for (const QVariant &row : node.value(u"rows"_s).toList()) {
-            if (lines->size() >= kMaxLines)
-                return;
-            Line cells;
-            cells.type = u"tableRow"_s;
-            cells.cells = row.toStringList();
-            lines->append(cells);
-        }
-        return;
-    } else if (type == u"heatmap") {
-        // As a table: a head line (the columns, the label) and a line per row, each cell a level
-        // 0 (nothing) … 4 (the most) against its row's largest value or the whole map's, and its
-        // text (a tooltip, a screen reader's). `size` "note": the rows have a note at their end,
-        // every line keeps its column.
-        const QStringList columns = node.value(u"columns"_s).toStringList().mid(0, kMaxHeatColumns);
-        const int n = int(columns.size());
-        if (n == 0)
-            return;
-        struct HeatRow {
-            QString label, note;
-            QList<std::optional<double>> values;
-            QStringList texts;
-        };
-        QList<HeatRow> rows;
-        bool notes = false;
-        double largest = 0;
-        for (const QVariant &r : itemsOfList(node.value(u"rows"_s))) {
-            const QVariantMap map = r.toMap();
-            HeatRow row;
-            row.label = map.value(u"label"_s).toString();
-            row.note = map.value(u"note"_s).toString();
-            const QVariantList values = listOf(map.value(u"values"_s), n);
-            const QVariantList texts = listOf(map.value(u"texts"_s), n);
-            for (int i = 0; i < n; ++i) {
-                const QVariant v = values.value(i);
-                bool ok = false;
-                const double d = v.isValid() && !v.isNull() ? v.toDouble(&ok) : 0;
-                row.values << (ok && std::isfinite(d) && d > 0 ? std::optional<double>(d) : std::nullopt);
-                if (row.values.last())
-                    largest = std::max(largest, d);
-                const QString text = texts.value(i).toString();
-                row.texts << (text.isEmpty() && row.values.last() ? formatExtensionNumber(d, false) : text);
-            }
-            notes = notes || !row.note.isEmpty();
-            rows << row;
-            if (lines->size() + rows.size() >= kMaxLines)
-                break;
-        }
-        const bool perRow = node.value(u"scale"_s).toString() != u"all";
-        Line head = line;
-        head.type = u"heatmapHead"_s;
-        head.cells = columns;
-        head.title = node.value(u"label"_s).toString();
-        head.size = notes ? u"note"_s : QString();
-        lines->append(head);
-        for (const HeatRow &row : std::as_const(rows)) {
-            double top = largest;
-            if (perRow) {
-                top = 0;
-                for (const std::optional<double> &v : row.values)
-                    top = std::max(top, v.value_or(0));
-            }
-            Line cells;
-            cells.type = u"heatmapRow"_s;
-            cells.title = row.label;
-            cells.hint = row.note;
-            cells.size = head.size;
-            for (int i = 0; i < n; ++i) {
-                const std::optional<double> v = row.values.value(i);
-                const int level = v && top > 0 ? std::clamp(1 + int(std::floor(3.999 * *v / top)), 1, 4) : 0;
-                cells.items << QVariantMap{{u"level"_s, QString::number(level)}, {u"text"_s, row.texts.value(i)}};
-            }
-            lines->append(cells);
-        }
-        return;
-    } else if (type == u"pictures") {
-        // Each picture's source and words; where it is shown from comes in render()
-        // (resolvePictures(): the notebook's file, the device's cache).
-        for (const QVariant &v : itemsOfList(node.value(u"items"_s))) {
-            const QVariantMap item = v.metaType().id() == QMetaType::QVariantMap ? v.toMap()
-                                                                                 : QVariantMap{{u"src"_s, v.toString()}};
-            const QString src = item.value(u"src"_s).toString().trimmed();
-            if (src.isEmpty())
-                continue;
-            const bool web = webpicture::isWebUrl(src);
-            line.items << QVariantMap{{u"src"_s, src},
-                                      {u"alt"_s, item.value(u"alt"_s).toString()},
-                                      {u"caption"_s, item.value(u"caption"_s).toString()},
-                                      {u"web"_s, web},
-                                      {u"host"_s, web ? webpicture::webUrl(src).host() : QString()}};
-            if (line.items.size() >= kMaxPictures)
-                break;
-        }
-        if (line.items.isEmpty())
-            return;
-        line.title = node.value(u"label"_s).toString();
-    } else if (type == u"markdown") {
-        const QString size = node.value(u"size"_s).toString();
-        line.size = size == u"large" || size == u"small" ? size : QString();
-        line.align = node.value(u"align"_s).toString() == u"center" ? u"center"_s : QString();
-    } else if (type == u"stats") {
-        for (const QVariant &v : itemsOfList(node.value(u"items"_s))) {
-            const QVariantMap item = v.toMap();
-            const QVariant value = item.value(u"value"_s);
-            QString shown = value.toString();
-            if (value.metaType().id() == QMetaType::Double || value.metaType().id() == QMetaType::Float)
-                shown = formatExtensionNumber(value.toDouble(), false);
-            if (item.value(u"label"_s).toString().isEmpty() && shown.isEmpty())
-                continue;
-            line.items << QVariantMap{{u"label"_s, item.value(u"label"_s).toString()},
-                                      {u"value"_s, shown},
-                                      {u"tone"_s, toneOf(item)}};
-            if (line.items.size() >= 8)
-                break;
-        }
-        if (line.items.isEmpty())
-            return;
-    } else if (isLoneControl(type)) {
-        // An input, a select, a slider, a date, a toggle or a progress bar on a line of its own:
-        // a row of one control, without a card.
-        line.type = u"row"_s;
-        line.bare = true;
-        line.controlNodes << node;
-    } else if (type != u"heading" && type != u"text" && type != u"link" && type != u"open" && type != u"run"
-               && type != u"button" && type != u"menu" && type != u"divider") {
-        return; // unknown nodes are left out
-    }
-    lines->append(line);
-}
-
-QVariantList ExtensionViewModel::daysOf(const QVariantMap &node, QString *month)
-{
-    const QDate first = QDate::fromString(node.value(u"month"_s).toString() + u"-01"_s, Qt::ISODate);
-    if (!first.isValid())
-        return {};
-    *month = first.toString(u"yyyy-MM"_s);
-    const QVariantMap days = node.value(u"days"_s).toMap();
-    QVariantList out;
-    out.reserve(first.daysInMonth());
-    for (int d = 1; d <= first.daysInMonth(); ++d) {
-        const QString date = QDate(first.year(), first.month(), d).toString(Qt::ISODate);
-        const QVariantMap day = days.value(date).toMap();
-        const QString state = day.value(u"state"_s).toString();
-        out << QVariantMap{{u"date"_s, date},
-                           {u"day"_s, d},
-                           {u"state"_s, kDayStates.contains(state) ? state : u"rest"_s},
-                           {u"tappable"_s, !day.value(u"action"_s).toString().isEmpty()},
-                           {u"menu"_s, !itemsOf(day.value(u"menu"_s)).isEmpty()}};
-    }
-    return out;
-}
-
-QVariantList ExtensionViewModel::menuItems(int row, int control, const QString &date) const
+vt::Menu ExtensionViewModel::menuItems(int row, int control, const QString &date) const
 {
     if (row < 0 || row >= m_lines.size())
         return {};
     const Line &l = m_lines[row];
-    if (control >= 0)
-        return l.controls ? menuOfNode(l.controls->control(control)) : QVariantList();
-    if (!date.isEmpty())
-        return l.type == u"month" ? itemsOf(l.node.value(u"days"_s).toMap().value(date).toMap().value(u"menu"_s))
-                                  : QVariantList();
-    return l.type == u"menu" ? menuOfNode(l.node) : QVariantList();
+    if (control >= 0) {
+        const vt::Control *c = controlAt(row, control);
+        return c ? vt::menuOf(*c) : vt::Menu();
+    }
+    if (!date.isEmpty()) {
+        const auto *month = std::get_if<vt::Month>(&l.view.content);
+        if (!month)
+            return {};
+        const auto day = std::find_if(month->days.cbegin(), month->days.cend(),
+                                      [&date](const vt::Day &d) { return d.date == date; });
+        return day != month->days.cend() ? day->menu : vt::Menu();
+    }
+    const auto *menu = std::get_if<vt::MenuButton>(&l.view.content);
+    return menu ? menu->items : vt::Menu();
 }
 
 QStringList ExtensionViewModel::menuLabels(int row, int control, const QString &date) const
 {
     QStringList out;
-    for (const QVariant &item : menuItems(row, control, date))
-        out << item.toMap().value(u"label"_s).toString();
+    for (const vt::MenuItem &item : menuItems(row, control, date))
+        out << item.label;
     return out;
 }
 
 QStringList ExtensionViewModel::menuIcons(int row, int control, const QString &date) const
 {
     QStringList out;
-    for (const QVariant &v : menuItems(row, control, date)) {
-        const QVariantMap item = v.toMap();
-        QString icon = item.value(u"icon"_s).toString();
-        if (icon.isEmpty() && item.contains(u"journal"_s))
-            icon = u"book-open"_s;
-        else if (icon.isEmpty() && item.contains(u"page"_s) && item.value(u"action"_s).toString().isEmpty())
-            icon = u"file-text"_s;
-        out << icon;
-    }
+    for (const vt::MenuItem &item : menuItems(row, control, date))
+        out << vt::menuIcon(item);
     return out;
 }
 
@@ -1264,26 +1034,24 @@ void ExtensionViewModel::activateMenuItem(int row, int control, const QString &d
 {
     if (m_updating)
         return;
-    const QVariantMap chosen = menuItems(row, control, date).value(item).toMap();
-    if (!chosen.value(u"action"_s).toString().isEmpty()) {
-        runAction(chosen.value(u"action"_s).toString(), chosen.value(u"args"_s).toMap());
-    } else if (!chosen.value(u"view"_s).toString().isEmpty()) {
-        Q_EMIT viewRequested(chosen.value(u"view"_s).toString(), chosen.value(u"params"_s).toMap());
-    } else if (!chosen.value(u"page"_s).toString().isEmpty()) {
-        const int line = chosen.value(u"line"_s).toInt();
-        Q_EMIT pageRequested(chosen.value(u"page"_s).toString(), line > 0 ? line - 1 : -1);
-    } else if (chosen.contains(u"journal"_s)) {
-        Q_EMIT journalRequested(chosen.value(u"journal"_s).toString());
-    }
+    const vt::Menu menu = menuItems(row, control, date);
+    if (item >= 0 && item < menu.size())
+        go(menu[item].target);
 }
 
 void ExtensionViewModel::activateDay(int row, const QString &date)
 {
-    if (m_updating || row < 0 || row >= m_lines.size() || m_lines[row].type != u"month")
+    if (m_updating || row < 0 || row >= m_lines.size())
         return;
-    const QVariantMap day = m_lines[row].node.value(u"days"_s).toMap().value(date).toMap();
-    if (!day.value(u"action"_s).toString().isEmpty())
-        runAction(day.value(u"action"_s).toString(), day.value(u"args"_s).toMap());
+    const auto *month = std::get_if<vt::Month>(&m_lines[row].view.content);
+    if (!month)
+        return;
+    const auto day = std::find_if(month->days.cbegin(), month->days.cend(),
+                                  [&date](const vt::Day &d) { return d.date == date; });
+    if (day == month->days.cend() || !day->action)
+        return;
+    const vt::ViewAction action = *day->action; // drawing again replaces the lines
+    runAction(action.name, action.args);
 }
 
 bool ExtensionViewModel::activateKey(const QString &key)
@@ -1295,12 +1063,12 @@ bool ExtensionViewModel::activateKey(const QString &key)
         const Line &l = m_lines[row];
         if (l.controls) {
             for (int c = 0; c < l.controls->rowCount(); ++c) {
-                const QVariantMap control = l.controls->control(c);
-                if (keyOf(control) == wanted)
-                    return run(control, 0);
+                if (vt::keyOf(l.controls->control(c)) == wanted)
+                    return runControl(l.controls->control(c), 0);
             }
-        } else if (l.key == wanted) {
-            return run(l.node, 0);
+        } else if (vt::keyOf(l.view.content) == wanted) {
+            const std::optional<vt::Target> target = vt::targetOf(l.view.content);
+            return target && go(*target);
         }
     }
     return false;
@@ -1308,94 +1076,107 @@ bool ExtensionViewModel::activateKey(const QString &key)
 
 void ExtensionViewModel::activate(int row)
 {
-    if (!m_updating && row >= 0 && row < m_lines.size())
-        run(m_lines[row].node, 0);
+    if (m_updating || row < 0 || row >= m_lines.size())
+        return;
+    if (const std::optional<vt::Target> target = vt::targetOf(m_lines[row].view.content))
+        go(*target);
 }
 
 void ExtensionViewModel::activateControl(int row, int control, double value)
 {
-    if (m_updating || row < 0 || row >= m_lines.size() || !m_lines[row].controls)
-        return;
-    run(m_lines[row].controls->control(control), value);
+    if (const vt::Control *c = m_updating ? nullptr : controlAt(row, control))
+        runControl(*c, value);
 }
 
 double ExtensionViewModel::stepped(int row, int control, int direction) const
 {
-    if (row < 0 || row >= m_lines.size() || !m_lines[row].controls)
-        return 0;
-    const QVariantMap c = m_lines[row].controls->control(control);
-    return stepExtensionNumber(c.value(u"value"_s).toDouble(), c.value(u"step"_s, 1).toDouble(), direction);
+    const vt::Control *c = controlAt(row, control);
+    const auto *stepper = c ? std::get_if<vt::Stepper>(c) : nullptr;
+    return stepper ? vt::stepNumber(stepper->value, stepper->step, direction) : 0;
 }
 
 bool ExtensionViewModel::enterValue(int row, int control, const QString &text)
 {
-    if (m_updating || row < 0 || row >= m_lines.size() || !m_lines[row].controls)
+    const vt::Control *at = m_updating ? nullptr : controlAt(row, control);
+    const auto *found = at ? std::get_if<vt::Stepper>(at) : nullptr;
+    if (!found)
         return false;
-    const QVariantMap c = m_lines[row].controls->control(control);
-    if (c.value(u"type"_s).toString() != u"stepper")
-        return false;
-    const std::optional<double> value = parseExtensionNumber(text, c.value(u"unit"_s).toString());
+    const vt::Stepper stepper = *found; // its action draws the view again
+    const vt::Control c = stepper;
+    const std::optional<double> value = vt::parseNumber(text, stepper.unit);
     // The number shown, typed again ("82,50" for 82,5; a field left as it was): nothing to write.
-    if (!value || formatExtensionNumber(*value, false) == formatExtensionNumber(c.value(u"value"_s).toDouble(), false))
+    if (!value || vt::formatNumber(*value, false) == vt::formatNumber(stepper.value, false))
         return false;
-    return run(c, *value);
+    return runControl(c, *value);
 }
 
 bool ExtensionViewModel::submitText(int row, int control, const QString &text)
 {
-    if (m_updating || row < 0 || row >= m_lines.size() || !m_lines[row].controls)
+    const vt::Control *c = m_updating ? nullptr : controlAt(row, control);
+    if (!c)
         return false;
-    const QVariantMap c = m_lines[row].controls->control(control);
-    const QString type = c.value(u"type"_s).toString();
-    if (type == u"date") {
+    vt::ViewAction action;
+    if (const auto *date = std::get_if<vt::DateField>(c)) {
         // A day, or "" for none (a date's "Clear").
         if (!text.isEmpty() && !QDate::fromString(text, Qt::ISODate).isValid())
             return false;
-    } else if (type != u"input") {
+        action = date->action;
+        action.args.insert(u"value"_s, text);
+    } else if (const auto *input = std::get_if<vt::Input>(c)) {
+        action = input->action;
+        action.args.insert(u"value"_s, text.left(vt::kMaxInput));
+    } else {
         return false;
     }
-    QVariantMap args = c.value(u"args"_s).toMap();
-    args.insert(u"value"_s, type == u"input" ? text.left(20000) : text);
-    return runAction(c.value(u"action"_s).toString(), args);
+    return runAction(action.name, action.args);
 }
 
 double ExtensionViewModel::snapped(int row, int control, double value) const
 {
-    if (row < 0 || row >= m_lines.size() || !m_lines[row].controls)
-        return value;
-    return snapValue(m_lines[row].controls->control(control), value);
+    const vt::Control *c = controlAt(row, control);
+    const auto *slider = c ? std::get_if<vt::Slider>(c) : nullptr;
+    return slider ? vt::snapped(*slider, value) : value;
 }
 
 QString ExtensionViewModel::formatNumber(double value) const
 {
-    return formatExtensionNumber(value,
-                                 m_extensions && dates::decimalComma(dates::uiLocaleOr(m_extensions->language())));
+    return vt::formatNumber(value, m_extensions && dates::decimalComma(dates::uiLocaleOr(m_extensions->language())));
 }
 
-bool ExtensionViewModel::run(const QVariantMap &node, double value)
+bool ExtensionViewModel::runControl(const vt::Control &control, double value)
 {
-    const QString type = node.value(u"type"_s).toString();
-    if (type == u"link") {
-        const int line = node.value(u"line"_s).toInt();
-        Q_EMIT pageRequested(node.value(u"page"_s).toString(), line > 0 ? line - 1 : -1);
-    } else if (type == u"open") {
-        const QString view = node.value(u"view"_s).toString();
-        Q_EMIT viewRequested(view.isEmpty() ? m_view : view, node.value(u"params"_s).toMap());
-    } else if (type == u"run") {
+    // A field's action gets what was chosen as `value`.
+    vt::ViewAction action;
+    if (const auto *stepper = std::get_if<vt::Stepper>(&control)) {
+        action = stepper->action;
+        action.args.insert(u"value"_s, value);
+    } else if (const auto *slider = std::get_if<vt::Slider>(&control)) {
+        action = slider->action;
+        action.args.insert(u"value"_s, vt::snapped(*slider, value));
+    } else if (const auto *toggle = std::get_if<vt::Toggle>(&control)) {
+        action = toggle->action;
+        action.args.insert(u"value"_s, value != 0);
+    } else {
+        const std::optional<vt::Target> target = vt::targetOf(control);
+        return target && go(*target);
+    }
+    return runAction(action.name, action.args);
+}
+
+bool ExtensionViewModel::go(const vt::Target &target)
+{
+    if (const auto *action = std::get_if<vt::ViewAction>(&target))
+        return runAction(action->name, action->args);
+    if (const auto *open = std::get_if<vt::OpenView>(&target)) {
+        Q_EMIT viewRequested(open->view.isEmpty() ? m_view : open->view, open->params);
+    } else if (const auto *run = std::get_if<vt::RunCommand>(&target)) {
         if (!m_extensions)
             return false;
-        m_extensions->runCommand(m_extension, node.value(u"command"_s).toString());
-    } else if (type == u"button" || type == u"check" || type == u"stepper" || type == u"slider" || type == u"toggle") {
-        QVariantMap args = node.value(u"args"_s).toMap();
-        if (type == u"stepper")
-            args.insert(u"value"_s, value);
-        else if (type == u"slider")
-            args.insert(u"value"_s, snapValue(node, value));
-        else if (type == u"toggle")
-            args.insert(u"value"_s, value != 0);
-        return runAction(node.value(u"action"_s).toString(), args);
-    } else {
-        return false;
+        m_extensions->runCommand(m_extension, run->command);
+    } else if (const auto *page = std::get_if<vt::OpenPage>(&target)) {
+        Q_EMIT pageRequested(page->page, page->line);
+    } else if (const auto *journal = std::get_if<vt::OpenJournal>(&target)) {
+        Q_EMIT journalRequested(journal->date);
     }
     return true;
 }

@@ -2611,7 +2611,9 @@ view passes its self-test on the desktop and the phone:
 
 1. **The typed tree** (`src/core/extensions/viewtree.h`): the render result parsed once into lines
    and controls of their own kinds, every tap a typed target; `ExtensionViewModel` builds its QML
-   roles from it (`tst_extensions_viewtree`, `tst_shell_extensions` unchanged).
+   roles from it (`tst_extensions_viewtree`, `tst_shell_extensions` unchanged). **Built**
+   (2026-11-30): the QML list draws from it, the model's own reading of the Luau tables is gone,
+   the view numbers' formatting, parsing and stepping are the tree's (`ui::formatNumber` …).
 2. **`ExtensionPageView`** (`src/app/extviews/`, AtramentView's kind `"extension"` over
    `ExtensionViewModel`): words, buttons, links, menus asked of the host, rows of checks (the
    tasks' box), texts, links and buttons, stats, progress, dividers, empty states; keys (a

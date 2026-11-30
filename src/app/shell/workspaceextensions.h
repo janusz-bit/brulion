@@ -112,10 +112,10 @@ public:
     QVariantMap values() const;
     Q_INVOKABLE void setNumber(int row, double value);
     Q_INVOKABLE void setText(int row, const QString &text);
-    /// A number typed in ("82,5", "82.5", "82,5 kg" — parseExtensionNumber()); ignored when it is
+    /// A number typed in ("82,5", "82.5", "82,5 kg" — extensions::ui::parseNumber()); ignored when it is
     /// not one.
     Q_INVOKABLE void setNumberText(int row, const QString &text);
-    /// One step up (direction 1) or down (-1) onto the step's grid (stepExtensionNumber()).
+    /// One step up (direction 1) or down (-1) onto the step's grid (extensions::ui::stepNumber()).
     Q_INVOKABLE void step(int row, int direction);
     /// The first field of kind "text" (-1: none): the dialog's focus.
     Q_INVOKABLE int firstTextField() const;

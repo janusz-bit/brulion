@@ -2,8 +2,9 @@
 // ExtensionViewModel — an extension's view as a list for QML (QML type `ExtensionView`, docs/UI.md
 // "Extension views"): the node tree of b.view's render function (b.ui: column, row, card, heading,
 // text, markdown, link, button, check, stepper, input, select, slider, date, toggle, progress,
-// stats, divider, menu, month, chart, table, heatmap, pictures, empty, open, run) flattened into lines, a row's controls in a model of
-// their own. A card's lines stay lines of the flat list, each with its part of the card (lineCard: "first", "middle",
+// stats, divider, menu, month, chart, table, heatmap, pictures, empty, open, run) parsed into typed lines by
+// extensions::ui::parseView (extensions/viewtree.h: the tree Atrament's drawer reads too), a row's controls in a model of
+// their own; the roles are those lines' fields. A card's lines stay lines of the flat list, each with its part of the card (lineCard: "first", "middle",
 // "last", "only"; "" outside cards). It renders again when its extension, view or params change, after
 // Workspace.extensions.changed() (a command or an action finished) and when the index changed (a note written anywhere:
 // coalesced) — and at once after an action of its own controls. The same view drawn again with lines of the same kinds
@@ -33,6 +34,8 @@
 // each with an optional icon.
 
 #include "editorhost.h"
+#include "extensions/viewtree.h"
+#include "markdown/inlinerenderer.h"
 
 #include <QAbstractListModel>
 #include <QPointer>
@@ -96,34 +99,25 @@ public:
         MaxRole,
     };
     /// `comma`: numbers shown with a decimal comma (Polish).
-    ExtensionControlsModel(QList<QVariantMap> controls, bool comma, QObject *parent);
+    ExtensionControlsModel(QList<extensions::ui::Control> controls, bool comma, QObject *parent);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
-    QVariantMap control(int i) const { return m_controls.value(i); }
+    const extensions::ui::Control &control(int i) const { return m_controls[i]; }
+    bool contains(int i) const { return i >= 0 && i < m_controls.size(); }
     /// The same kinds of controls in the same order: update() changes them in place.
-    bool sameKinds(const QList<QVariantMap> &controls) const;
+    bool sameKinds(const QList<extensions::ui::Control> &controls) const;
     /// New controls: in place when they are of the same kinds (dataChanged with the roles that
     /// changed — a control that did not change says nothing), else a reset.
-    void update(QList<QVariantMap> controls, bool comma);
+    void update(QList<extensions::ui::Control> controls, bool comma);
 
 private:
     QVariant value(int row, int role) const;
 
-    QList<QVariantMap> m_controls;
+    QList<extensions::ui::Control> m_controls;
     bool m_comma = false;
 };
-
-/// A number as the UI shows it: at most two decimals, a decimal comma when `comma` ("82,5").
-QString formatExtensionNumber(double value, bool comma);
-/// A number typed into a stepper or a form's field: digits with one decimal comma or point
-/// ("82,5", "82.5", ",5", "100."), spaces anywhere, the field's own `unit` after it ("82,5 kg",
-/// "82,5KG"). nullopt for anything else: empty text, a sign, an exponent, "inf", other words.
-std::optional<double> parseExtensionNumber(const QString &text, const QString &unit = QString());
-/// One step up (direction > 0) or down from `value` onto the step's grid, never below 0: 31 with
-/// a step of 2,5 goes to 32,5 or 30, 30 to 32,5 or 27,5. A step of 0 or less (or not finite) is 1.
-double stepExtensionNumber(double value, double step, int direction);
 
 class ExtensionViewModel : public QAbstractListModel {
     Q_OBJECT
@@ -233,9 +227,9 @@ public:
     /// run, link. The view is drawn again at once: in place when its lines keep their kinds — the
     /// next tap acts on the lines as they are now —, else after the timer.
     Q_INVOKABLE void activateControl(int row, int control, double value = 0);
-    /// A stepper's next value one step up (direction 1) or down (-1) — stepExtensionNumber().
+    /// A stepper's next value one step up (direction 1) or down (-1) — extensions::ui::stepNumber().
     Q_INVOKABLE double stepped(int row, int control, int direction) const;
-    /// A number typed into a stepper ("82,5", "82.5", "82,5 kg" — parseExtensionNumber()): its
+    /// A number typed into a stepper ("82,5", "82.5", "82,5 kg" — extensions::ui::parseNumber()): its
     /// action gets it as the new value, as from activateControl(). False, and nothing done, for
     /// text that is no such number, the value the stepper shows (at its two decimals), a control
     /// that is no stepper, and while the lines are being changed (a field that loses the focus
@@ -286,43 +280,65 @@ Q_SIGNALS:
     void viewRequested(const QString &view, const QVariantMap &params);
 
 private:
+    /// Where a picture of a pictures line is shown from now.
+    struct PictureShown {
+        QString state; ///< "ready" (url) | "loading" | "ask" | "failed" (error) | "missing"
+        QString url, error;
+        bool operator==(const PictureShown &) const = default;
+    };
     struct Line {
-        QString type, text, title, page, chartSource, icon, tone, card, month;
-        QString html, size, align, key, hint;
-        bool primary = false;
-        bool styled = false; // an "open" drawn as a button (b.ui.open's options)
-        QVariantList items; // a stats line's numbers
-        bool muted = false;
-        bool bare = false; // a lone control's row: no card of its own
-        QStringList cells;
-        QVariantMap chartData;
-        QVariantList days; // a month's days for QML
-        QVariantMap node; // the node itself (actions, args, views to open)
-        QList<QVariantMap> controlNodes; // a row's controls, until they are in `controls`
+        extensions::ui::Line view;
+        QString html, plain;          // a markdown line's text rendered, and as plain words
+        QList<PictureShown> pictures; // a pictures line's, one per picture
+        QString waiting;              // what its pictures from the internet wait for
         ExtensionControlsModel *controls = nullptr;
     };
     void scheduleRefresh();
     /// Draws the view again. `reshape`: lines of other kinds may replace the shown ones (a reset);
     /// without it only a change in place is made, anything else waits for the timer.
     void render(bool reshape);
-    static void flatten(const QVariantMap &node, int depth, QList<Line> *lines);
-    static void addLine(const QVariantMap &node, QList<Line> *lines);
-    /// A node's action (activate(), activateControl()); false when it has none to do.
-    bool run(const QVariantMap &node, double value);
+    /// Whether to draw now: not while the lines change (soon after), not while it is not live
+    /// (when it is again), not while a question waits (after it).
+    bool readyToDraw();
+    /// Why a drawing is empty: the extension's state ("approval", "off" …), "" when it runs.
+    QString whyNothing(const QVariantMap &root) const;
+    static bool sameKindAs(const Line &shown, const Line &next, bool reshape);
+    /// A picture of the notebook: its file's address ("ready"), or "missing".
+    QVariantMap notebookPicture(const QString &src, const VaultIndex *index) const;
+    /// The addresses of a pictures line's pictures from the internet that wait or failed.
+    static QStringList waitingPictures(const extensions::ui::Pictures &pictures, const QList<PictureShown> &shown);
+    /// The params the view is drawn with: its own and its note's.
+    QVariantMap renderParams() const;
+    markdown::RenderContext markdownContext() const;
+    /// The lines of a drawing: parsed, their Markdown rendered, their pictures found.
+    QList<Line> linesOf(const QVariantMap &root) const;
+    /// `lines` may replace the shown ones in place (the same view, lines of the same kinds).
+    bool sameShape(const QList<Line> &lines, bool reshape) const;
+    void changeInPlace(QList<Line> lines, bool comma);
+    void replaceLines(QList<Line> lines, bool comma);
+    /// The control `control` of row `row` (null: none).
+    const extensions::ui::Control *controlAt(int row, int control) const;
+    /// A line's role as QML reads it.
+    QVariant roleOf(const Line &line, int role) const;
+    /// A control's tap with `value` (a stepper's number, a slider's, a toggle's 0 / 1); false when
+    /// it has nothing to do.
+    bool runControl(const extensions::ui::Control &control, double value);
+    /// What a tap asks for: the view's action, another view, a command, a page, a day's journal.
+    bool go(const extensions::ui::Target &target);
     /// The view's action `action` with `args`, then the view drawn again in place.
     bool runAction(const QString &action, const QVariantMap &args);
     /// The items of a menu (menuLabels()).
-    QVariantList menuItems(int row, int control, const QString &date) const;
-    static QVariantList daysOf(const QVariantMap &node, QString *month);
-    static QVariantMap chartDataOf(const QVariantMap &node);
-    static QList<int> changedRoles(const Line &before, const Line &after);
-    /// A pictures line's items with where each is shown from now (state, url, error).
-    QVariantList resolvePictures(const QVariantList &items) const;
+    extensions::ui::Menu menuItems(int row, int control, const QString &date) const;
+    QList<int> changedRoles(const Line &before, const Line &after) const;
+    /// Where each picture of a pictures line is shown from now.
+    QList<PictureShown> resolvePictures(const QList<extensions::ui::Picture> &items) const;
     /// What a pictures line's pictures from the internet wait for (its lineHint): "ask" — one
     /// waits to be allowed —, "failed" — none waits, one could not be fetched —, else "".
-    static QString picturesWaiting(const QVariantList &items);
+    static QString picturesWaiting(const QList<extensions::ui::Picture> &items, const QList<PictureShown> &shown);
     /// A picture from the internet changed state ("" any): the lines that show it, in place.
     void webPictureChanged(const QString &url);
+    /// The pictures of line `row` (null: it is no pictures line).
+    const extensions::ui::Pictures *picturesAt(int row) const;
 
     QPointer<WorkspaceExtensions> m_extensions;
     QPointer<EditorHost> m_pictureHost; // the extensions' (WorkspaceExtensions::pictureHost())

@@ -69,6 +69,32 @@ const QString kCounter = u"---\ntags: [extension]\npermissions: [write]\n---\n``
 /// results as tables with buttons, a form's text fields, and a view of every newer node — a text
 /// with an icon and a tone, a link at a line, a card, a menu, a check that is skipped and has a
 /// menu, a month grid, an empty state with an icon. What its actions set lives in `marks`.
+// The fields, keys and charts of a view (ExtensionViewModel's taps on them): what each action got
+// is written in its last line.
+const QString kFields = u"---\ntags: [extension]\n---\n```luau\n"
+                        "local state = { note = \"\", day = \"\", level = 0, grade = \"\" }\n"
+                        "b.view(\"pola\", function(params)\n"
+                        "    return b.ui.column({\n"
+                        "        b.ui.markdown(\"**duże**\", { size = \"large\", align = \"center\" }),\n"
+                        "        b.ui.chart({ kind = \"bar\", title = \"Waga\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, nil } } } }),\n"
+                        "        b.ui.row({\n"
+                        "            b.ui.button(\"Dobrze\", \"grade\", { g = \"good\" }, { key = \"G\" }),\n"
+                        "            b.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { key = \"l\" }),\n"
+                        "        }),\n"
+                        "        b.ui.button(\"Znowu\", \"grade\", { g = \"again\" }, { key = \"1\" }),\n"
+                        "        b.ui.input({ placeholder = \"Notatka\", action = \"note\" }),\n"
+                        "        b.ui.date({ value = state.day, action = \"day\" }),\n"
+                        "        b.ui.slider({ value = state.level, min = 0, max = 10, step = 2.5, action = \"level\" }),\n"
+                        "        b.ui.text(`{state.grade}|{utf8.len(state.note)}|{state.day}|{state.level}`),\n"
+                        "    })\n"
+                        "end, {\n"
+                        "    grade = function(a) state.grade = a.g end,\n"
+                        "    note = function(a) state.note = a.value end,\n"
+                        "    day = function(a) state.day = a.value end,\n"
+                        "    level = function(a) state.level = a.value end,\n"
+                        "})\n"
+                        "```\n"_s;
+
 const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "local marks = { [\"dziś\"] = \"skipped\" }\n"
                        "b.command(\"echo\", function(ctx)\n"
@@ -384,13 +410,15 @@ class TestShellExtensions : public QObject {
     }
 
     /// The page "Węzły" (kNodes) written as this device's user writes and approved: running.
-    void addNodesExtension()
+    void addNodesExtension() { addExtensionPage(u"Węzły"_s, kNodes); }
+
+    /// An extension page written as this device's user writes and approved: running.
+    void addExtensionPage(const QString &title, const QString &source)
     {
-        QVERIFY(m_vault->writeText(page(u"Węzły"_s), kNodes, ChangeSource::User));
-        QTRY_VERIFY(!m_ext->pageState(page(u"Węzły"_s)).isEmpty()); // (read when the burst is over)
-        m_ext->approve(page(u"Węzły"_s));
-        QVERIFY2(m_ext->pageState(page(u"Węzły"_s)) == u"running",
-                 qPrintable(m_ext->pageMessage(page(u"Węzły"_s))));
+        QVERIFY(m_vault->writeText(page(title), source, ChangeSource::User));
+        QTRY_VERIFY(!m_ext->pageState(page(title)).isEmpty()); // (read when the burst is over)
+        m_ext->approve(page(title));
+        QVERIFY2(m_ext->pageState(page(title)) == u"running", qPrintable(m_ext->pageMessage(page(title))));
     }
 
 private Q_SLOTS:
@@ -793,86 +821,6 @@ private Q_SLOTS:
                  QStringList{u"Gone: 4"_s});
     }
 
-    void typedNumbers_data()
-    {
-        QTest::addColumn<QString>("text");
-        QTest::addColumn<QString>("unit");
-        QTest::addColumn<double>("value"); // NaN: not a number to write
-
-        const double no = std::numeric_limits<double>::quiet_NaN();
-        QTest::newRow("comma") << u"82,5"_s << u"kg"_s << 82.5;
-        QTest::newRow("point") << u"82.5"_s << u"kg"_s << 82.5;
-        QTest::newRow("whole") << u"100"_s << u"kg"_s << 100.0;
-        QTest::newRow("zero") << u"0"_s << QString() << 0.0;
-        QTest::newRow("spaces around") << u"  12\t"_s << QString() << 12.0;
-        QTest::newRow("thousands space") << u"1 000"_s << QString() << 1000.0;
-        QTest::newRow("no whole part") << u",5"_s << u"kg"_s << 0.5;
-        QTest::newRow("separator last") << u"100."_s << u"kg"_s << 100.0;
-        QTest::newRow("with its unit") << u"82,5 kg"_s << u"kg"_s << 82.5;
-        QTest::newRow("unit, no space, capitals") << u"82,5KG"_s << u"kg"_s << 82.5;
-        QTest::newRow("empty") << QString() << u"kg"_s << no;
-        QTest::newRow("only spaces") << u"   "_s << QString() << no;
-        QTest::newRow("the unit alone") << u"kg"_s << u"kg"_s << no;
-        QTest::newRow("another unit") << u"8 lb"_s << u"kg"_s << no;
-        QTest::newRow("a unit where none is shown") << u"8 kg"_s << QString() << no;
-        QTest::newRow("a word") << u"dużo"_s << QString() << no;
-        QTest::newRow("minus") << u"-5"_s << u"kg"_s << no;
-        QTest::newRow("plus") << u"+5"_s << u"kg"_s << no;
-        QTest::newRow("exponent") << u"1e3"_s << QString() << no;
-        QTest::newRow("inf") << u"inf"_s << QString() << no;
-        QTest::newRow("nan") << u"nan"_s << QString() << no;
-        QTest::newRow("two separators") << u"1,2.5"_s << QString() << no;
-        QTest::newRow("a separator alone") << u","_s << QString() << no;
-        QTest::newRow("fullwidth digit") << u"５"_s << QString() << no;
-        QTest::newRow("Arabic-Indic digit") << u"٣"_s << QString() << no;
-        QTest::newRow("too large") << QString(400, u'9') << QString() << no;
-    }
-
-    void typedNumbers()
-    {
-        // What a stepper's field (and a form's) takes as a number.
-        QFETCH(QString, text);
-        QFETCH(QString, unit);
-        QFETCH(double, value);
-        const std::optional<double> parsed = parseExtensionNumber(text, unit);
-        QCOMPARE(parsed.has_value(), !std::isnan(value));
-        if (parsed)
-            QCOMPARE(*parsed, value);
-    }
-
-    void stepsOntoTheGrid_data()
-    {
-        QTest::addColumn<double>("value");
-        QTest::addColumn<double>("step");
-        QTest::addColumn<int>("direction");
-        QTest::addColumn<double>("expected");
-
-        QTest::newRow("on the grid, up") << 30.0 << 2.5 << 1 << 32.5;
-        QTest::newRow("on the grid, down") << 30.0 << 2.5 << -1 << 27.5;
-        QTest::newRow("typed between, up") << 31.0 << 2.5 << 1 << 32.5;
-        QTest::newRow("typed between, down: the grid value below") << 31.0 << 2.5 << -1 << 30.0;
-        QTest::newRow("just under a grid value, down") << 32.4 << 2.5 << -1 << 30.0;
-        QTest::newRow("lb") << 102.5 << 5.0 << -1 << 100.0;
-        QTest::newRow("never below 0") << 0.0 << 2.5 << -1 << 0.0;
-        QTest::newRow("from a fraction to 0") << 1.0 << 2.5 << -1 << 0.0;
-        QTest::newRow("binary fractions on the grid") << 0.3 << 0.1 << 1 << 0.4;
-        QTest::newRow("binary fractions, down") << 0.3 << 0.1 << -1 << 0.2;
-        QTest::newRow("reps") << 8.0 << 1.0 << 1 << 9.0;
-        QTest::newRow("step 0 is 1") << 7.0 << 0.0 << 1 << 8.0;
-        QTest::newRow("negative step is 1") << 7.0 << -2.0 << -1 << 6.0;
-        QTest::newRow("NaN value is 0") << std::numeric_limits<double>::quiet_NaN() << 1.0 << 1 << 1.0;
-    }
-
-    void stepsOntoTheGrid()
-    {
-        QFETCH(double, value);
-        QFETCH(double, step);
-        QFETCH(int, direction);
-        QFETCH(double, expected);
-        const double stepped = stepExtensionNumber(value, step, direction);
-        QVERIFY2(std::abs(stepped - expected) < 1e-9, qPrintable(QString::number(stepped, 'g', 17)));
-    }
-
     void stepperNumbersTypedIn()
     {
         // The gym's "today" as the app draws it (ExtensionViewModel): a weight and reps typed into
@@ -1213,6 +1161,70 @@ private Q_SLOTS:
         QCOMPARE(line(0, ExtensionViewModel::IconRole).toString(), u"flame"_s);
         QCOMPARE(line(0, ExtensionViewModel::TitleRole).toString(), u"Pusto"_s);
         QCOMPARE(line(0, ExtensionViewModel::CardRole).toString(), QString());
+    }
+
+    void fieldsKeysAndChartsInTheViewModel()
+    {
+        // The taps of fields and keys as the drawers make them: a key taps the first button that
+        // names it (a row's too), a text field gives its text (at most 20 000 characters), a date
+        // a day or none, a slider a value on its grid; a chart's and a Markdown line's roles.
+        addExtensionPage(u"Pola"_s, kFields);
+        ExtensionViewModel model;
+        model.setExtensions(m_ext.get());
+        model.setExtension(u"pola"_s);
+        model.setView(u"pola"_s);
+        model.refresh();
+        QVERIFY2(model.error().isEmpty(), qPrintable(model.error()));
+        QCOMPARE(lineKinds(model), (QStringList{u"markdown"_s, u"chart"_s, u"row"_s, u"button"_s, u"row"_s, u"row"_s,
+                                                u"row"_s, u"text"_s}));
+        const auto line = [&model](int row, int role) { return model.data(model.index(row), role); };
+        const auto said = [&] { return line(7, ExtensionViewModel::TextRole).toString(); };
+        QCOMPARE(said(), u"|0||0"_s);
+
+        QCOMPARE(line(0, ExtensionViewModel::SizeRole).toString(), u"large"_s);
+        QCOMPARE(line(0, ExtensionViewModel::AlignRole).toString(), u"center"_s);
+        QCOMPARE(line(0, ExtensionViewModel::TitleRole).toString(), u"duże"_s);
+        QCOMPARE(line(1, ExtensionViewModel::ChartSourceRole).toString(), u"type: bar\ntitle: Waga"_s);
+        const QVariantMap chart = line(1, ExtensionViewModel::ChartDataRole).toMap();
+        QCOMPARE(chart.value(u"labels"_s).toStringList(), (QStringList{u"pn"_s, u"wt"_s}));
+        const QVariantList values = chart.value(u"series"_s).toList().value(0).toMap().value(u"values"_s).toList();
+        QCOMPARE(values.size(), 2);
+        QCOMPARE(values[0].toDouble(), 80.0);
+        QVERIFY(!values[1].isValid()); // a gap
+
+        // Keys: a row's button, a line's, an open's; lower case, spaces around them gone.
+        QVERIFY(model.activateKey(u"g"_s));
+        QCOMPARE(said(), u"good|0||0"_s);
+        QVERIFY(model.activateKey(u"1"_s));
+        QCOMPARE(said(), u"again|0||0"_s);
+        QSignalSpy views(&model, &ExtensionViewModel::viewRequested);
+        QVERIFY(model.activateKey(u" L "_s));
+        QCOMPARE(views.count(), 1);
+        QCOMPARE(views.first().at(0).toString(), u"lista"_s);
+        QCOMPARE(views.first().at(1).toMap(), (QVariantMap{{u"tag"_s, u"a"_s}}));
+        QVERIFY(!model.activateKey(u"x"_s));
+        QVERIFY(!model.activateKey(QString()));
+
+        // A text field's text, cut at its limit.
+        QVERIFY(model.submitText(4, 0, QString(25000, u'ż')));
+        QCOMPARE(said(), u"again|20000||0"_s);
+        // A date: a day, or none; anything else is not one.
+        QVERIFY(model.submitText(5, 0, u"2026-11-21"_s));
+        QCOMPARE(said(), u"again|20000|2026-11-21|0"_s);
+        QVERIFY(!model.submitText(5, 0, u"21.11.2026"_s));
+        QVERIFY(model.submitText(5, 0, QString()));
+        QCOMPARE(said(), u"again|20000||0"_s);
+        QVERIFY(!model.submitText(6, 0, u"5"_s)); // a slider takes no text
+        QVERIFY(!model.submitText(99, 0, u"x"_s));
+        QVERIFY(!model.submitText(4, 3, u"x"_s));
+
+        // A slider: on its grid within its ends.
+        QCOMPARE(model.snapped(6, 0, 3.6), 2.5);
+        QCOMPARE(model.snapped(6, 0, 11), 10.0);
+        QCOMPARE(model.snapped(4, 0, 3.3), 3.3); // no slider: as it is
+        QCOMPARE(model.stepped(6, 0, 1), 0.0);   // no stepper
+        model.activateControl(6, 0, 6.1);
+        QCOMPARE(said(), u"again|20000||5"_s);
     }
 
     void codeInMarkdown()
