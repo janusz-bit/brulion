@@ -347,6 +347,24 @@ at::Color PageView::CalloutLook::tint(const QString &type) const
     return info;
 }
 
+TextColumn textColumn(float width, const PageMetrics &m)
+{
+    if (m.measure <= 0)
+        return {m.contentX, m.contentWidth};
+    const float pad = width < m.compactBelow ? m.compactPadding : m.padding;
+    return {std::max(pad, (width - m.measure) / 2), std::max(120.0f, std::min(m.measure, width - 2 * pad))};
+}
+
+void PageView::fitColumn(float width)
+{
+    const TextColumn column = textColumn(width, m_metrics);
+    if (column == TextColumn{m_metrics.contentX, m_metrics.contentWidth})
+        return;
+    m_metrics.contentX = column.x;
+    m_metrics.contentWidth = column.width;
+    m_extents.markAllEstimated(); // (every row's text wraps anew)
+}
+
 void PageView::setStyle(const PageMetrics &metrics, const PagePalette &palette)
 {
     m_metrics = metrics;
@@ -422,6 +440,7 @@ void PageView::forgetOldRowText(std::uint64_t frame)
 
 at::AnyElement PageView::render(at::Window &window, at::Context<PageView> &cx)
 {
+    fitColumn(window.viewportSize().width);
     chooseEmbeddedRows(window);
     m_drawn.clear();
     m_foreign.clear();

@@ -244,6 +244,9 @@ struct Harness {
 class TestAtramentJournal : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void textColumnOfAWidth_data();
+    void textColumnOfAWidth();
+    void columnFollowsTheWindowsWidth();
     void daysLaidOutInOrder();
     void headingAndOpenAsPage();
     void dayAboveMeasuredLaterMovesNothing();
@@ -1007,6 +1010,69 @@ void TestAtramentJournal::undoAndRedoInADay()
     QVERIFY(h.tw.simulateKeystrokes(u"ctrl-y"));
     h.tw.settle();
     QVERIFY(first->sourceText().contains(u"źdźbło"_s));
+}
+
+// The text column for a view's width (BlockEditor.qml's rule, once in C++): centred at the measure,
+// padded from the edges (less on a compact width), never narrower than 120 px; measure 0: the column
+// given (contentX, contentWidth) as it is.
+void TestAtramentJournal::textColumnOfAWidth_data()
+{
+    QTest::addColumn<float>("width");
+    QTest::addColumn<float>("x");
+    QTest::addColumn<float>("columnWidth");
+    QTest::newRow("a phone, 360") << 360.0f << 12.0f << 336.0f;
+    QTest::newRow("just compact, 599") << 599.0f << 12.0f << 575.0f;
+    QTest::newRow("not compact, 600") << 600.0f << 32.0f << 536.0f;
+    QTest::newRow("wider than the measure, 900") << 900.0f << 110.0f << 680.0f;
+    QTest::newRow("a wide window, 1600") << 1600.0f << 460.0f << 680.0f;
+    QTest::newRow("too narrow, 100") << 100.0f << 12.0f << 120.0f;
+}
+
+void TestAtramentJournal::textColumnOfAWidth()
+{
+    QFETCH(float, width);
+    QFETCH(float, x);
+    QFETCH(float, columnWidth);
+    PageMetrics m;
+    m.measure = 680;
+    m.padding = 32;
+    m.compactPadding = 12;
+    m.compactBelow = 600;
+    const TextColumn c = textColumn(width, m);
+    QCOMPARE(c.x, x);
+    QCOMPARE(c.width, columnWidth);
+    // Measure 0: the column given.
+    PageMetrics given;
+    given.contentX = 20;
+    given.contentWidth = 560;
+    QCOMPARE(textColumn(width, given).x, 20.0f);
+    QCOMPARE(textColumn(width, given).width, 560.0f);
+}
+
+// A journal with a measure: its days' text column follows the window's width — the margin of a
+// phone, centred on a wide window, again when the window is resized.
+void TestAtramentJournal::columnFollowsTheWindowsWidth()
+{
+    Harness h(3, 3, {360, 700});
+    h.journal.update(h.app, [](JournalView &j, at::Context<JournalView> &cx) {
+        PageMetrics m;
+        m.measure = 680;
+        m.padding = 32;
+        m.compactPadding = 12;
+        m.compactBelow = 600;
+        j.setPageStyle(m, PagePalette{}, m.gutter, cx);
+    });
+    h.tw.settle();
+    QVERIFY(h.page(1));
+    QCOMPARE(h.page(1)->metrics().contentX, 12.0f);
+    QCOMPARE(h.page(1)->metrics().contentWidth, 336.0f);
+    h.tw.resize({1600, 700});
+    h.tw.settle();
+    QCOMPARE(h.page(1)->metrics().contentX, 460.0f);
+    QCOMPARE(h.page(1)->metrics().contentWidth, 680.0f);
+    // A day's text where its column is.
+    const at::Point first = h.pointOf(1, 0, 0);
+    QVERIFY2(first.x >= 460 && first.x < 460 + 100, qPrintable(QString::number(first.x)));
 }
 
 QTEST_MAIN(TestAtramentJournal)

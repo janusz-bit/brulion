@@ -119,6 +119,9 @@ public:
     std::function<bool()> spanActive;
 
     void setLook(const Look &look, atrament::Context<JournalView> &cx);
+    // The days' text column for the stream's width, when the page style has a measure (render calls
+    // it; the days' pages get it fitted, without a measure of their own).
+    void fitColumn(float width, atrament::Context<JournalView> &cx);
     const Look &look() const { return m_look; }
     // The days' geometry and colours: `metrics` an outline day's; a day in document mode starts its
     // text `documentGutter` px into the column (the outline days' gutter, or 0 when the journal is a

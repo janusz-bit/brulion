@@ -298,6 +298,7 @@ std::vector<int> JournalView::madeDays() const
 PageMetrics JournalView::dayMetrics(int day) const
 {
     PageMetrics m = m_metrics;
+    m.measure = 0; // (the stream's column, fitted to its width: fitColumn)
     const PageController *c = controller(day);
     m.documentMode = c && c->documentMode();
     if (m.documentMode)
@@ -891,6 +892,21 @@ void JournalView::setLook(const Look &look, at::Context<JournalView> &cx)
     cx.notify();
 }
 
+void JournalView::fitColumn(float width, at::Context<JournalView> &cx)
+{
+    const TextColumn column = textColumn(width, m_metrics);
+    if (column == TextColumn{m_metrics.contentX, m_metrics.contentWidth})
+        return;
+    m_metrics.contentX = column.x;
+    m_metrics.contentWidth = column.width;
+    for (int d : madeDays())
+        m_slots[std::size_t(d)].day->page.update(cx.app(), [&](PageView &v, at::Context<PageView> &pc) {
+            v.setStyle(dayMetrics(d), m_palette);
+            pc.notify();
+        });
+    m_heights.markAllEstimated();
+}
+
 void JournalView::setPageStyle(const PageMetrics &metrics, const PagePalette &palette, float documentGutter,
                                at::Context<JournalView> &cx)
 {
@@ -1191,6 +1207,7 @@ at::AnyElement JournalView::render(at::Window &window, at::Context<JournalView> 
     m_app = &cx.app();
     m_selfId = cx.entityId();
     m_frame = window.frameCount();
+    fitColumn(window.viewportSize().width, cx);
     m_edgeFrames.clear();
     // The days this frame shows (and a screen around) exist before the list lays them out; what
     // their pages asked to show is the list's to scroll to in this frame.

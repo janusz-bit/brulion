@@ -110,7 +110,22 @@ struct PageMetrics {
     float taskBox = 14;
     float arrowColumn = 16;    // the fold arrow's column, left of the bullet (an outline)
     bool touch = false;        // a touch UI: fold arrows always shown
+    // The text column from the view's width (textColumn, BlockEditor.qml's rule): centred at
+    // `measure` (Theme.measure), `padding` from the edges (`compactPadding` below `compactBelow` px);
+    // measure 0: contentX and contentWidth as given.
+    float measure = 0;
+    float padding = 32;        // Theme.space8
+    float compactPadding = 12; // Theme.space3
+    float compactBelow = 600;  // Theme.compactBreakpoint
 };
+
+// The text column of a view `width` px wide: its left edge and width (never narrower than 120 px).
+struct TextColumn {
+    float x = 0;
+    float width = 0;
+    bool operator==(const TextColumn &) const = default;
+};
+TextColumn textColumn(float width, const PageMetrics &m);
 
 // The middle of a box drawn (none: none).
 inline std::optional<atrament::Point> middleOf(const std::optional<atrament::Rect> &box)
@@ -131,6 +146,8 @@ public:
     BlockListModel *model() const; // (out of line: the model's class is only declared here)
     // A new look (the theme changed): every row is laid out again.
     void setStyle(const PageMetrics &metrics, const PagePalette &palette);
+    // The text column for the view's width, when the metrics have a measure (render calls it).
+    void fitColumn(float width);
     // The band under selected blocks (Theme.bgSelected, Theme.focusRing, Theme.radiusSm).
     struct SelectionLook {
         atrament::Color band = atrament::rgba(0x3b5bdb22);
