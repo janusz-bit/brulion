@@ -64,12 +64,30 @@ int EventLoop::runWhileOpen(const std::function<bool(std::chrono::milliseconds)>
     return runUntil(round, allClosed, std::chrono::hours(24 * 365)) ? 0 : 1;
 }
 
+void EventLoop::watch(int fd, std::function<void()> readable)
+{
+    unwatch(fd);
+    m_watches.emplace_back(fd, std::move(readable));
+}
+
+void EventLoop::unwatch(int fd)
+{
+    std::erase_if(m_watches, [fd](const auto &w) { return w.first == fd; });
+}
+
 short EventLoop::round(int fd, std::chrono::milliseconds wait)
 {
-    pollfd fds[2] = {{fd, POLLIN, 0}, {m_wake, POLLIN, 0}};
-    poll(fds, 2, int(untilNextTimer(wait).count()));
+    std::vector<pollfd> fds{{fd, POLLIN, 0}, {m_wake, POLLIN, 0}};
+    for (const auto &[watched, readable] : m_watches)
+        fds.push_back({watched, POLLIN, 0});
+    poll(fds.data(), nfds_t(fds.size()), int(untilNextTimer(wait).count()));
     std::uint64_t woken = 0;
     (void)!read(m_wake, &woken, sizeof woken); // (non-blocking: posted tasks wake the poll once)
+    // (A copy: a callback may watch or unwatch.)
+    const auto watches = m_watches;
+    for (std::size_t i = 2; i < fds.size(); ++i)
+        if (fds[i].revents & POLLIN)
+            watches[i - 2].second();
     return fds[0].revents;
 }
 

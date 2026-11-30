@@ -8,6 +8,8 @@
 
 #include <chrono>
 #include <functional>
+#include <utility>
+#include <vector>
 
 namespace brulion::atrament::freedesktop {
 
@@ -26,6 +28,11 @@ public:
     // be posted; returns `fd`'s poll events (0: not ready; POLLERR / POLLHUP: lost). The platform
     // then reads and dispatches its events, and runDue() runs the posted tasks and due timers.
     short round(int fd, std::chrono::milliseconds wait);
+    // Another fd polled with the display's (a D-Bus connection's): `readable` runs when it is, in
+    // the round; unwatch before closing it.
+    void watch(int fd, std::function<void()> readable);
+    void unwatch(int fd);
+
     // How long until the nearest timer, at most `most`.
     std::chrono::milliseconds untilNextTimer(std::chrono::milliseconds most) const;
     void runDue();
@@ -40,6 +47,7 @@ public:
 
 private:
     int m_wake = -1;
+    std::vector<std::pair<int, std::function<void()>>> m_watches;
     TaskQueue m_queue; // (the tasks and timers: ui/taskqueue.h)
 };
 

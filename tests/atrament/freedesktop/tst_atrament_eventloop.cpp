@@ -45,6 +45,33 @@ private Q_SLOTS:
         close(fds[1]);
     }
 
+    // Another fd watched: its callback runs in the round it is readable in, not after unwatch.
+    void watchedFd()
+    {
+        EventLoop loop;
+        int display[2], other[2];
+        QCOMPARE(pipe(display), 0);
+        QCOMPARE(pipe(other), 0);
+        int readable = 0;
+        loop.watch(other[0], [&] {
+            char c;
+            QVERIFY(read(other[0], &c, 1) == 1);
+            ++readable;
+        });
+        QVERIFY(write(other[1], "x", 1) == 1);
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(loop.round(display[0], 5000ms), short(0));
+        QVERIFY(t.elapsed() < 2000);
+        QCOMPARE(readable, 1);
+        loop.unwatch(other[0]);
+        QVERIFY(write(other[1], "y", 1) == 1);
+        loop.round(display[0], 50ms);
+        QCOMPARE(readable, 1);
+        for (int fd : {display[0], display[1], other[0], other[1]})
+            close(fd);
+    }
+
     void timersInOrderAndCancelled()
     {
         EventLoop loop;
