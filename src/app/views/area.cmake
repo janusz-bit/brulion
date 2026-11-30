@@ -15,7 +15,8 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
         qml/planning/CalendarWeekAtramentGrid.qml qml/planning/CalendarDayAtramentPanel.qml
         qml/codefiles/CodeFileAtramentLines.qml qml/shell/SettingsAtramentGroup.qml qml/gitpanel/GitDiffAtramentRows.qml
         qml/views/ChatAtramentList.qml qml/content/AllPagesAtramentList.qml qml/content/TagsAtramentList.qml
-        qml/shell/ShellBottomNavAtrament.qml qml/planning/GraphAtramentCanvas.qml)
+        qml/shell/ShellBottomNavAtrament.qml qml/planning/GraphAtramentCanvas.qml
+        qml/content/ContentPictureAtrament.qml)
     if(BRULION_DEV_QML_ENABLED)
         qt_target_qml_sources(brulion QML_FILES qml/dev/TasksAtramentSelfTest.qml qml/dev/SearchAtramentSelfTest.qml
             qml/dev/AgendaAtramentSelfTest.qml qml/dev/MonthAtramentSelfTest.qml
@@ -29,6 +30,7 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
             qml/dev/SettingsSearchAtramentSelfTest.qml qml/dev/SettingsShortcutsAtramentSelfTest.qml
             qml/dev/SettingsExtensionsAtramentSelfTest.qml qml/dev/SettingsAiAtramentSelfTest.qml
             qml/dev/ChatAtramentSelfTest.qml qml/dev/AllPagesAtramentSelfTest.qml qml/dev/TagsAtramentSelfTest.qml
-            qml/dev/BottomNavAtramentSelfTest.qml qml/dev/GraphAtramentSelfTest.qml)
+            qml/dev/BottomNavAtramentSelfTest.qml qml/dev/GraphAtramentSelfTest.qml
+            qml/dev/PictureAtramentSelfTest.qml)
     endif()
 endif()

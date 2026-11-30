@@ -3,7 +3,7 @@
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
 // `view: "tags"` — TagListView over the TagListModel —, `view: "graph"` — LinkGraphView over the
-// GraphModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
+// GraphModel —, the model-less `"picture"` (PictureView: a picture attachment) —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
 // `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` —
 // an extension's view, ExtensionPageView over the shell's ExtensionViewModel —, the model-less
@@ -31,6 +31,7 @@
 #include "graphmodel.h"
 #include "graphview.h"
 #include "pagesview.h"
+#include "pictureview.h"
 #include "searchfield.h"
 #include "searchmodel.h"
 #include "searchview.h"
@@ -200,6 +201,10 @@ void configure(views::PagesView &v, QQmlEngine *engine)
 }
 void configure(views::TagListView &, QQmlEngine *) { }
 void configure(views::LinkGraphView &, QQmlEngine *) { }
+void configure(views::PictureView &, QQmlEngine *)
+{
+    AtramentView::provideDrawingPictures(); // (a drawing opened as a page: its preview)
+}
 void configure(views::MonthView &, QQmlEngine *) { }
 void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::SettingsView &, QQmlEngine *) { }
@@ -260,6 +265,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"pages", &make<views::PagesView, brulion::content::PageListModel>},
                        {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
                        {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
+                       {u"picture", &makeAlone<views::PictureView>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
                        {u"bottomnav", &makeAlone<views::BottomNavView>},

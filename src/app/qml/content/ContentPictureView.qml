@@ -70,8 +70,39 @@ Item {
     /// The bar's "Show as text" / "Show picture" (PageView switches `asText`).
     signal textToggleRequested()
 
-    /// Fitted into the view ↔ the picture's own pixels (the flickable then).
+    /// Fitted into the view ↔ the picture's own pixels (the flickable then; drawn by Atrament the
+    /// drawing scrolls it itself).
     property bool actualSize: false
+
+    /// The picture drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): ContentPictureAtrament in the Image's place —
+    /// the picture, its backing, the places found; the Image stays, without a source, for the
+    /// layout (docs/ATRAMENT.md "Views of the notebook", Pictures).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// What the picture drawn by Atrament told of itself (views/atrament/pictureview.h's "status").
+    property bool atramentLoaded: false
+    property bool atramentLoading: false
+    property bool atramentFailed: false
+    property var selfTestValues: ({})
+    /// What the picture drawn by Atrament tells: a click (the other size), its state.
+    MapHolder { id: actionInfo }
+    function atramentAction(action: string, args: var): void {
+        // (Typed copies, read before any call: compiled code reads no result again after one.)
+        actionInfo.map = args
+        const loaded = AppController.routeFlag(actionInfo.map, "loaded") === true
+        const loading = AppController.routeFlag(actionInfo.map, "loading") === true
+        const failed = AppController.routeFlag(actionInfo.map, "failed") === true
+        const width = 0 + AppController.routeInt(actionInfo.map, "width", 0)
+        const height = 0 + AppController.routeInt(actionInfo.map, "height", 0)
+        if (action === "toggle") {
+            root.toggleSize()
+        } else if (action === "status") {
+            root.atramentLoaded = loaded
+            root.atramentLoading = loading
+            root.atramentFailed = failed
+            root.loadedSize = Qt.size(loaded ? width : 0, loaded ? height : 0)
+        }
+    }
     /// At most this many bytes of the file are read and shown as text (a photo's bytes would
     /// take seconds to lay out, for nothing anyone can read).
     property int textLimit: 200 * 1024
@@ -147,6 +178,8 @@ Item {
     /// that follow this very size, a binding loop.
     property size loadedSize: Qt.size(0, 0)
     function noteLoaded(): void {
+        if (root.usesAtrament)
+            return // (its state told: atramentAction)
         if (picture.status === Image.Ready)
             root.loadedSize = Qt.size(picture.implicitWidth, picture.implicitHeight)
         else if (!(picture.status === Image.Loading && picture.retainWhileLoading))
@@ -204,10 +237,11 @@ Item {
     }
     /// The picture is loaded and drawn (the shell's self-test) — also while it is decoded again at
     /// another size, the one shown kept meanwhile.
-    readonly property bool pictureLoaded: (picture.status === Image.Ready
+    readonly property bool pictureLoaded: root.usesAtrament ? root.atramentLoaded && root.heldSource !== ""
+                                        : ((picture.status === Image.Ready
                                            || (picture.status === Image.Loading && picture.retainWhileLoading
                                                && picture.implicitWidth > 0))
-                                          && picture.paintedWidth > 0
+                                          && picture.paintedWidth > 0)
     /// The fitted picture is not its own pixels: the size toggle is offered.
     readonly property bool canZoom: root.pictureLoaded && Math.abs(root.fitScale - 1) > 0.01
     readonly property string sizeToggleText: root.actualSize ? qsTr("Fit to view") : qsTr("Zoom to actual size")
@@ -223,6 +257,8 @@ Item {
         root.readHeaderSize()
         root.actualSize = false
         root.showRecognized = false
+        root.atramentLoaded = false
+        root.atramentFailed = false
         flick.contentX = 0
         flick.contentY = 0
     }
@@ -393,10 +429,13 @@ Item {
         visible: !root.asText && !root.showRecognized
         clip: true
         // Fitted: the picture fits into the view, its references follow under it.
-        contentWidth: root.actualSize ? Math.max(width, picture.width) : width
-        contentHeight: root.actualSize ? Math.max(height, picture.height)
+        // (Drawn by Atrament at its own pixels: the drawing scrolls it, the content is the view.)
+        readonly property bool drawingScrolls: root.usesAtrament && root.actualSize
+        contentWidth: root.actualSize && !drawingScrolls ? Math.max(width, picture.width) : width
+        contentHeight: drawingScrolls ? height
+                     : root.actualSize ? Math.max(height, picture.height)
                      : refs.visible ? Math.max(height, refs.y + refs.height + Theme.space12) : height
-        interactive: root.actualSize || refs.visible
+        interactive: (root.actualSize && !drawingScrolls) || refs.visible
         boundsBehavior: Flickable.StopAtBounds
         TouchFlick.enabled: !root.actualSize
         T.ScrollBar.vertical: BScrollBar {}
@@ -406,7 +445,7 @@ Item {
         // has a dark version of its own).
         Rectangle {
             objectName: "pictureBacking"
-            visible: root.pictureLoaded && !root.drawing && Theme.dark && AppSettings.lightPictureBacking
+            visible: !root.usesAtrament && root.pictureLoaded && !root.drawing && Theme.dark && AppSettings.lightPictureBacking
             x: picture.x + (picture.width - picture.paintedWidth) / 2
             y: picture.y + (picture.height - picture.paintedHeight) / 2
             width: picture.paintedWidth
@@ -424,7 +463,7 @@ Item {
             width: root.actualSize ? root.shownSize.width : root.fittedSize.width
             height: root.actualSize ? root.shownSize.height : root.fittedSize.height
             autoTransform: true // a photo stored sideways, upright by its EXIF orientation
-            source: root.asText ? "" : root.heldSource
+            source: root.asText || root.usesAtrament ? "" : root.heldSource
             sourceSize: root.decodeSize
             // A drawing's other theme or version, the picture decoded for another size: the shown
             // one stays until it is there — not another file's (holdSource()).
@@ -441,10 +480,51 @@ Item {
             Accessible.role: Accessible.Graphic
             Accessible.name: root.fileName
 
-            TapHandler { onTapped: root.toggleSize() }
+            TapHandler {
+                enabled: !root.usesAtrament
+                onTapped: root.toggleSize()
+            }
             HoverHandler {
                 cursorShape: root.canZoom || root.actualSize ? Qt.PointingHandCursor : Qt.ArrowCursor
-                enabled: !Theme.touchUi
+                enabled: !Theme.touchUi && !root.usesAtrament
+            }
+        }
+
+        // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is
+        // built. Fitted, in the Image's box; at its own pixels, the whole view (it scrolls itself).
+        Loader {
+            id: atramentPicture
+            objectName: "pictureAtrament" // (the self-test)
+            active: root.usesAtrament && root.decodable
+            visible: active && !root.asText && !root.showRecognized
+            x: root.actualSize ? 0 : picture.x
+            y: root.actualSize ? 0 : picture.y
+            width: root.actualSize ? flick.width : picture.width
+            height: root.actualSize ? flick.height : picture.height
+            source: active ? "ContentPictureAtrament.qml" : ""
+            onLoaded: QmlCall.set(atramentPicture.item, "pictureView", root)
+            Binding { target: atramentPicture.item; property: "path"; value: root.path; when: atramentPicture.item !== null }
+            Binding { target: atramentPicture.item; property: "url"; value: root.source; when: atramentPicture.item !== null }
+            Binding { target: atramentPicture.item; property: "natural"; value: root.headerSize; when: atramentPicture.item !== null }
+            Binding { target: atramentPicture.item; property: "scalable"; value: root.scalable; when: atramentPicture.item !== null }
+            Binding { target: atramentPicture.item; property: "actual"; value: root.actualSize; when: atramentPicture.item !== null }
+            Binding {
+                target: atramentPicture.item
+                property: "showBacking"
+                value: !root.drawing && Theme.dark && AppSettings.lightPictureBacking
+                when: atramentPicture.item !== null
+            }
+            Binding { target: atramentPicture.item; property: "matches"; value: root.matches; when: atramentPicture.item !== null }
+        }
+        // Dev: the self-test of the picture drawn by Atrament (ctest tst_views_qml_atrament_picture).
+        Loader {
+            id: atramentSelfTest
+            active: DevTools.editorScript === "picture-atrament-selftest" && atramentPicture.item !== null
+            onActiveChanged: {
+                if (!atramentSelfTest.active)
+                    return
+                root.selfTestValues = { pictureView: root, list: atramentPicture.item }
+                atramentSelfTest.setSource(Qt.resolvedUrl("../dev/PictureAtramentSelfTest.qml"), root.selfTestValues)
             }
         }
 
@@ -463,7 +543,7 @@ Item {
                 color: Theme.accent.alpha(0.22)
                 border.color: Theme.accent
                 border.width: 2
-                visible: root.pictureLoaded
+                visible: root.pictureLoaded && !root.usesAtrament
             }
         }
 
@@ -472,12 +552,13 @@ Item {
             y: (flick.height - height) / 2
             size: Theme.iconSizeLg
             // (Not over a drawing shown while its other theme or version loads.)
-            running: picture.status === Image.Loading && !(picture.retainWhileLoading && picture.implicitWidth > 0)
+            running: root.usesAtrament ? root.atramentLoading && !root.asText
+                   : picture.status === Image.Loading && !(picture.retainWhileLoading && picture.implicitWidth > 0)
             visible: running
         }
         Text {
             objectName: "pictureMessage" // (the shell's self-test)
-            visible: !root.decodable || picture.status === Image.Error
+            visible: !root.decodable || (root.usesAtrament ? root.atramentFailed : picture.status === Image.Error)
             x: (flick.width - width) / 2
             y: (flick.height - height) / 2
             width: Math.min(flick.width - 2 * Theme.space6, 480)

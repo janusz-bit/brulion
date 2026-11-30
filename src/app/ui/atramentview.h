@@ -674,6 +674,11 @@ public:
     // A view's height told from its frame (the page's, a settings group's): `contentHeight` once
     // the frame is done, nothing once the item is gone.
     static void tellContentHeight(QPointer<AtramentView> guard, qreal height);
+    // Drawings' previews (image://drawing/…, Workspace.drawingUrl) for the pictures Atrament draws
+    // (a page's, a picture attachment's): the provider QML's Image reads them from, registered
+    // with the PictureCache once (stateless: called on the cache's threads). Nothing without the
+    // editor drawn by Atrament.
+    static void provideDrawingPictures();
 
 private:
     // A view other than the editor's with `footer` (the chat's QML under its messages): the

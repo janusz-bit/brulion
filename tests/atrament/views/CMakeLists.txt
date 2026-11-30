@@ -12,6 +12,8 @@ target_compile_definitions(tst_atrament_tags PRIVATE BRULION_SOURCE_DIR="${PROJE
 brulion_add_test(tst_atrament_graph SOURCES tst_atrament_graph.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_include_directories(tst_atrament_graph PRIVATE ${PROJECT_SOURCE_DIR}/tests/app/planning)
 target_compile_definitions(tst_atrament_graph PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_picture SOURCES tst_atrament_picture.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_picture PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -101,6 +103,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_tags PHONE
         ARGS --demo --route tags --editor-script tags-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # A picture attachment drawn by Atrament (qml/dev/PictureAtramentSelfTest.qml): fitted, a click
+    # showing its own pixels, another fitting it again.
+    brulion_atrament_selftest(tst_views_qml_atrament_picture PHONE
+        ARGS --demo --route "{\"view\":\"page\",\"path\":\"assets/plan-mieszkania.svg\"}"
+            --editor-script picture-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE

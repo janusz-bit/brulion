@@ -5162,7 +5162,9 @@ A page is edited as a list of **blocks** (Logseq model), backed by `BlockDocumen
   actual size" button (in a view narrower than 600 px — a phone, or on the desktop between
   the sidebar and the side panel — a magnifier icon, its name in the tooltip, on touch that of a
   long press, and for screen readers: as text it left the file name no room) shows those pixels (then
-  draggable), the button goes back. Under the
+  draggable), the button goes back. With `viewsAtrament` the picture, its backing and the places
+  found are drawn by Atrament (`ContentPictureAtrament.qml`, docs/ATRAMENT.md "Views of the
+  notebook", Pictures), the rest of the view as here. Under the
   fitted picture (it moves to the top then) the notes that embed or link it (`ContentBacklinks`);
   the side panel's Links tab lists them too. The bar shows the file name as plain text. Its
   "Show as text" / "Show picture" and Ctrl+E (the palette's "Markdown source", the top bar's

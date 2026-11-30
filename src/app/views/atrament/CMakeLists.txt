@@ -10,6 +10,7 @@ qt_add_library(brulion_views_atrament STATIC
     pagesview.h pagesview.cpp
     tagsview.h tagsview.cpp
     graphview.h graphview.cpp
+    pictureview.h pictureview.cpp
     listcursor.h
     matchspans.h
     searchfield.h searchfield.cpp

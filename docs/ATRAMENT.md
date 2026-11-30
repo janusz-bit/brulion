@@ -2891,6 +2891,30 @@ phone, compared before it lands).
    of GraphItem's and Atrament's at 1280×800 and 412×915: the same picture. Not yet: two fingers'
    pinch (Atrament's touch has one finger — a need of the core), the camera's animation (fitAll and
    centerOn jump), the card following a node while the layout moves.
+4. **Pictures** (2026-11-30; `src/app/views/atrament/pictureview.h`, `qml/content/ContentPictureAtrament.qml`):
+   ContentPictureView's picture is Atrament's (`AtramentView { view: "picture" }`, model-less: the
+   look's map brings the path, the URL, the header's size, SVG or drawing, the mode, the places a
+   search found) in the Image's place; the bar, the references under the fitted picture, the
+   recognized text and the file as text stay QML, and so does the layout (the Image, without a
+   source, keeps the fitted box the references hang under). Fitted the item is that box and the
+   picture fills it; at its own pixels the item is the whole view and scrolls the picture itself
+   (`overflowScroll`: the wheel, a finger with its fling, the scroll bars; the mouse dragging it as
+   the Flickable did), centred while smaller than the view and centred again on entering. Decoded by
+   the editor's PictureCache at what is shown (`picturelayout::decodeSide`: the fitted box in
+   PictureDecode's steps, its own pixels at most 2048, an SVG or a drawing at 2048), the picture
+   shown kept while another size or another URL of the same file (a drawing's other theme) is
+   decoded; a drawing's preview through the "drawing" provider (`AtramentView::provideDrawingPictures`,
+   shared with the page). Over it: the light backing in a dark theme, the places found framed in the
+   accent. What it tells: "toggle" (a click or a tap: the other size) and "status" (loaded, loading,
+   failed, its own size once decoded — the spinner, "Cannot load", the size toggle and a header
+   without a size follow it). Tested by `tests/atrament/views/tst_atrament_picture` (13 functions:
+   the decode side, the layouts, fitted, centred and scrolled, the mouse's drag and click, a finger's
+   scroll and tap, the places and the backing, a broken file, a header without a size, the look's
+   map) and the self-test `picture-atrament-selftest` (ctest `tst_views_qml_atrament_picture` and
+   `_picture_phone`: fitted, a click to its own pixels, another back). Screenshots of the QML and
+   Atrament views at 1000×700 (light and dark) and 412×915: 0.02 % and 0.16 % of the pixels apart
+   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the PDF viewer, sounds and
+   videos, the canvas and drawings' editor.
 
 ### Extension views (stream 8)
 

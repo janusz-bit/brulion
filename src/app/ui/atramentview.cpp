@@ -366,6 +366,21 @@ QPointF AtramentView::databasePoint(int row, const QString &part, int index, int
     return pagePoint([&](const auto &page) { return page.databasePartPoint(row, part, index); });
 }
 
+void AtramentView::provideDrawingPictures()
+{
+#ifdef BRULION_HAS_ATRAMENT_EDITOR
+    static const bool drawings = [] {
+        auto provider = std::make_shared<brulion::drawingview::DrawingImageProvider>();
+        brulion::editor::atr::PictureCache::setImageProvider(
+                u"drawing"_s, [provider](const QString &id, QSize *size, const QSize &requested) {
+                    return provider->requestImage(id, size, requested);
+                });
+        return true;
+    }();
+    Q_UNUSED(drawings)
+#endif
+}
+
 void AtramentView::tellContentHeight(QPointer<AtramentView> guard, qreal height)
 {
     // (Told in the frame's paint: the item changes size after it, in the next turn of the loop —
@@ -896,17 +911,7 @@ void AtramentView::attachView()
                 qWarning() << "AtramentView: the page view needs a BlockListModel as pageModel";
             return; // (attached once the model is set)
         }
-        // Drawings' previews (image://drawing/…, EditorHost::drawingUrl) for the pages' pictures: the
-        // provider QML's EmbedView reads them from (stateless: called on the cache's threads).
-        static const bool drawings = [] {
-            auto provider = std::make_shared<brulion::drawingview::DrawingImageProvider>();
-            brulion::editor::atr::PictureCache::setImageProvider(
-                    u"drawing"_s, [provider](const QString &id, QSize *size, const QSize &requested) {
-                        return provider->requestImage(id, size, requested);
-                    });
-            return true;
-        }();
-        Q_UNUSED(drawings)
+        provideDrawingPictures(); // (the pages' pictures: EditorHost::drawingUrl)
         m_page = std::make_unique<Page>();
         m_page->entity = r.app.newEntity<brulion::editor::atr::PageView>(model);
         connectPageSignals(PageHandle{m_page->entity, model, false});
