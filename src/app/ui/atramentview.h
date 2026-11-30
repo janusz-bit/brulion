@@ -382,7 +382,7 @@ public:
     Q_INVOKABLE QPointF databasePoint(int row, const QString &part, int index, int column = -1) const;
     // The ViewResultModel of the database view in `row` (null: none drawn there), kept by C++: what
     // a toast's Undo (BlockEditor.viewUndoAction) acts on.
-    Q_INVOKABLE QObject *databaseModel(int row) const;
+    Q_INVOKABLE QObject *databaseModel(int row, int embed = -1) const;
     // The database views' cell cursor and card drag for the self-tests' checks: `cells`
     // (PageView::ViewCells: row, anchorRow, anchorColumn, cursorRow, cursorColumn, editing) and
     // `drag` (PageView::ViewDrag: row, viewRow, from, target, moving); a row −1: none.

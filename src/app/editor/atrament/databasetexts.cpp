@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 
+#include <iterator>
+
 namespace brulion::editor::atr {
 
 using namespace Qt::StringLiterals;
@@ -46,14 +48,38 @@ QString databaseTitle(const QStringList &names, int index, const QString &kind)
     return names.value(index, databaseKindLabel(kind));
 }
 
+namespace {
+
+// A layout's words and icon (DatabaseView's kindLabel, kindIcon); a table's for any other kind.
+struct KindLook {
+    const char *kind;
+    const char *label;
+    const char16_t *icon;
+};
+constexpr KindLook kKinds[] = {{"board", "Board", u"kanban"},
+                               {"gallery", "Gallery", u"layout-grid"},
+                               {"calendar", "Calendar", u"calendar"},
+                               {"list", "List", u"list"},
+                               {"table", "Table", u"table"}};
+
+const KindLook &kindLook(const QString &kind)
+{
+    for (const KindLook &k : kKinds)
+        if (kind == QLatin1StringView(k.kind))
+            return k;
+    return kKinds[std::size(kKinds) - 1];
+}
+
+} // namespace
+
 QString databaseKindLabel(const QString &kind)
 {
-    static const char *const labels[][2] = {
-            {"board", "Board"}, {"gallery", "Gallery"}, {"calendar", "Calendar"}, {"list", "List"}};
-    for (const auto &l : labels)
-        if (kind == QLatin1StringView(l[0]))
-            return translated("DatabaseView", l[1]);
-    return translated("DatabaseView", "Table");
+    return translated("DatabaseView", kindLook(kind).label);
+}
+
+QString databaseKindIcon(const QString &kind)
+{
+    return QString::fromUtf16(kindLook(kind).icon);
 }
 
 QString queryBlockLabel(const QString &language)

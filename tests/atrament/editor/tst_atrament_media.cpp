@@ -1326,12 +1326,13 @@ void TestAtramentMedia::databaseTableDrawn()
     QVERIFY(!h.view().databaseCellBounds(0, 0, 0));
     QVERIFY(!h.view().databaseCellBounds(-1, 0, 0));
     QVERIFY(!h.view().databaseCellBounds(h.model()->rowCount(), 0, 0));
-    // (Each column beside the last, as wide.)
+    // (Each column beside the last, as wide as the model says: DatabaseView's widths.)
     const std::optional<at::Rect> first = h.view().databaseCellBounds(row, chlebRow, 0);
     const std::optional<at::Rect> second = h.view().databaseCellBounds(row, chlebRow, 1);
     QVERIFY(first && second);
     QCOMPARE(second->left(), first->right());
-    QCOMPARE(second->width(), first->width());
+    QCOMPARE(first->width(), float(model->columnWidth(0, false)));
+    QCOMPARE(second->width(), float(model->columnWidth(1, false)));
     QCOMPARE(second->top(), first->top());
     QCOMPARE(second->height(), first->height());
     std::array<int, 3> asked{-1, -2, -2};
@@ -1381,7 +1382,7 @@ void TestAtramentMedia::databaseTableDrawn()
     QString sortable;
     for (int c = 0; c < headerColumns->rowCount() && sortable.isEmpty(); ++c)
         if (!headerColumns->index(c, 0).data(headerRoles.key("sortKey")).toString().isEmpty())
-            sortable = headerColumns->index(c, 0).data(headerRoles.key("label")).toString();
+            sortable = headerColumns->index(c, 0).data(headerRoles.key("label")).toString().toUpper(); // (drawn upper-case)
     QVERIFY(!sortable.isEmpty());
     const at::AccessibilityNode *label = header.node(at::Role::ColumnHeader, sortable.toStdU16String());
     QVERIFY2(label, qPrintable(str(header.window().accessibilityTree().dump())));

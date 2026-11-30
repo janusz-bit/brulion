@@ -215,14 +215,17 @@ struct PageView::Media {
         std::vector<std::optional<atrament::Rect>> cards, groups, days;
         std::optional<atrament::Rect> frameBounds;
         atrament::ScrollHandle boardScroll; // a board's sideways scroll (a dragged card's edges)
-        float columnWidth = 0;
-        int columns = 0;
+        std::vector<float> columnWidths; // a table's columns, as the last frame drew them
         std::optional<atrament::Rect> cellBounds(int viewRow, int column) const
         {
-            if (viewRow < 0 || column < 0 || column >= columns || std::size_t(viewRow) >= lines.size() || !lines[std::size_t(viewRow)])
+            if (viewRow < 0 || column < 0 || std::size_t(column) >= columnWidths.size()
+                || std::size_t(viewRow) >= lines.size() || !lines[std::size_t(viewRow)])
                 return std::nullopt;
             const atrament::Rect line = *lines[std::size_t(viewRow)];
-            return atrament::Rect::fromXYWH(line.left() + float(column) * columnWidth, line.top(), columnWidth, line.height());
+            float left = line.left();
+            for (int c = 0; c < column; ++c)
+                left += columnWidths[std::size_t(c)];
+            return atrament::Rect::fromXYWH(left, line.top(), columnWidths[std::size_t(column)], line.height());
         }
     };
     mutable std::unordered_map<quint64, View> views;

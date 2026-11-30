@@ -265,6 +265,7 @@ private Q_SLOTS:
     void newRowAdded();
     void newRowDropped();
     void newRowOnADay();
+    void embeddedBaseDrawn();
     void cursorKeys();
     void rectangleCopiedAsTsv();
     void typedCharacterEdits();
@@ -547,24 +548,24 @@ void TestAtramentDatabases::statusMenuAsked()
     QCOMPARE(p.menus, (QStringList{u"0 choice column=1 row=0 status=false"_s}));
 }
 
-// A column's header: a click sorts by it (ascending, descending, unsorted again), a right click asks
-// for its menu; the view stays Atrament's.
+// A column's header (its label upper-case, as DatabaseView's): a click sorts by it (ascending,
+// descending, unsorted again), a right click asks for its menu; the view stays Atrament's.
 void TestAtramentDatabases::headerSortsAndAsksMenu()
 {
     Harness h(u"```query\ntype:pages tag:projekt view:table\ncolumns:title,koszt\n```\n"_s);
     QVERIFY(h.waitDrawn());
-    auto koszt = [&h] { return h.node(at::Role::ColumnHeader, u"koszt"); };
+    auto koszt = [&h] { return h.node(at::Role::ColumnHeader, u"KOSZT"); };
     QVERIFY2(koszt(), qPrintable(h.tree()));
     h.tw.simulateClick(koszt()->bounds.center());
     h.tw.settle();
-    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"koszt ↑") != nullptr; });
-    QVERIFY2(h.node(at::Role::ColumnHeader, u"koszt ↑"), qPrintable(h.tree() + u"\n"_s + h.source()));
+    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"KOSZT ↑") != nullptr; });
+    QVERIFY2(h.node(at::Role::ColumnHeader, u"KOSZT ↑"), qPrintable(h.tree() + u"\n"_s + h.source()));
     QVERIFY2(h.source().contains(u"sort:koszt"_s), qPrintable(h.source()));
     QVERIFY(h.rowOf(u"Ogród"_s) == 0); // (50, 70, 100)
     h.tw.simulateClick(koszt()->bounds.center());
     h.tw.settle();
-    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"koszt ↓") != nullptr; });
-    QVERIFY2(h.node(at::Role::ColumnHeader, u"koszt ↓"), qPrintable(h.tree() + u"\n"_s + h.source()));
+    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"KOSZT ↓") != nullptr; });
+    QVERIFY2(h.node(at::Role::ColumnHeader, u"KOSZT ↓"), qPrintable(h.tree() + u"\n"_s + h.source()));
     QVERIFY(h.rowOf(u"Dom"_s) == 0);
     h.tw.simulateClick(koszt()->bounds.center());
     h.tw.settle();
@@ -1242,6 +1243,11 @@ void TestAtramentDatabases::titlesAndLabels()
     QCOMPARE(databaseTitle({}, 0, u"list"_s), u"List"_s);
     QCOMPARE(databaseTitle({}, 0, u"table"_s), u"Table"_s);
     QCOMPARE(databaseTitle({}, 0, u"cokolwiek"_s), u"Table"_s);
+    QCOMPARE(databaseKindIcon(u"board"_s), u"kanban"_s);
+    QCOMPARE(databaseKindIcon(u"gallery"_s), u"layout-grid"_s);
+    QCOMPARE(databaseKindIcon(u"calendar"_s), u"calendar"_s);
+    QCOMPARE(databaseKindIcon(u"list"_s), u"list"_s);
+    QCOMPARE(databaseKindIcon(u"table"_s), u"table"_s);
     QCOMPARE(queryBlockLabel(u"base"_s), u"Base"_s);
     QCOMPARE(queryBlockLabel(u"dataview"_s), u"Dataview"_s);
     QCOMPARE(queryBlockLabel(u"query"_s), u"Query"_s);
@@ -1484,6 +1490,59 @@ void TestAtramentDatabases::newRowOnADay()
     h.results()->refresh();
     h.waitRefreshed([&h, day] { return h.results()->dayRows(day).size() == 1; });
     QCOMPARE(h.results()->dayRows(day).size(), 1);
+}
+
+// An embedded base (`![[Projekty.base]]` in a block's text): its view drawn by Atrament in the
+// block's row — no foreign row —, its cells edited as a block's view's (the value written into the
+// row's page), its menus and edits told with the embed's index.
+void TestAtramentDatabases::embeddedBaseDrawn()
+{
+    Harness h(u"Projekty\n\nZestawienie: ![[Projekty.base]]\n\nPod widokiem.\n"_s);
+    h.host.setFile(u"Projekty.base"_s, u"filters:\n  and:\n    - file.hasTag(\"projekt\")\nviews:\n  - type: table\n"
+                                       "    name: Wszystkie\n    order:\n      - file.name\n      - note.koszt\n    sort:\n"
+                                       "      - property: file.name\n        direction: ASC\n"_s);
+    h.controller.setPath(u"Inna.md"_s);
+    h.host.setFile(PagePath, u"Projekty\n\nZestawienie: ![[Projekty.base]]\n\nPod widokiem.\n"_s);
+    h.controller.setPath(PagePath);
+    int row = -1;
+    for (int r = 0; r < h.model()->rowCount(); ++r)
+        if (!h.model()->index(r).data(BlockListModel::EmbedsRole).toList().isEmpty())
+            row = r;
+    QVERIFY(row >= 0);
+
+    for (int i = 0; i < 300 && !h.tree().contains(u"cell \"Łazienka\""_s); ++i) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        h.tw.settle();
+    }
+    QVERIFY2(h.view().drawsRow(std::size_t(row)), "the embed's row is Atrament's");
+    for (const ForeignFrame &f : h.view().foreignFrames())
+        QVERIFY(f.kind != ForeignFrame::Kind::Row);
+    QVERIFY2(h.tree().contains(u"cell \"Łazienka\""_s) && h.tree().contains(u"cell \"70\""_s), qPrintable(h.tree()));
+    QVERIFY2(h.tree().contains(u"\"Wszystkie\""_s), qPrintable(h.tree())); // (the view's name)
+    // Its model by the block's row and the embed's index (the host's menus and Undo); none past them.
+    QVERIFY(h.view().databaseModelAt(row, 0));
+    QCOMPARE(h.view().databaseModelAt(row, 0)->basePath(), u"Projekty.base"_s);
+    QVERIFY(!h.view().databaseModelAt(row, 1));
+    QVERIFY(!h.view().databaseModelAt(-1, 0));
+    QVERIFY(!h.view().databaseModelAt(h.model()->rowCount(), 0));
+    QCOMPARE(h.view().databaseModelAt(row, -1), h.view().databaseModel(row));
+    // Its Columns menu: the embed's index told.
+    const at::AccessibilityNode *columns = h.node(at::Role::Button, u"Columns");
+    QVERIFY2(columns, qPrintable(h.tree()));
+    h.tw.simulateClick(columns->bounds.center());
+    h.tw.settle();
+    QCOMPARE(h.menus.last(), u"%1 columns embed=0"_s.arg(row));
+    // A cell edited: written into the row's page, the answer told with the embed.
+    const at::AccessibilityNode *cost = h.node(at::Role::Cell, u"70");
+    QVERIFY(cost);
+    h.tw.simulateClick(cost->bounds.center());
+    h.tw.settle();
+    h.tw.simulateKeystrokes(u"ctrl-a");
+    h.type(u"75");
+    h.keys(u"enter");
+    QVERIFY2(h.file(u"Łazienka.md"_s).contains(u"koszt: 75"_s), qPrintable(h.file(u"Łazienka.md"_s)));
+    QCOMPARE(h.answers.size(), 1);
+    QVERIFY2(h.answers.first().startsWith(u"%1: 1"_s.arg(row)), qPrintable(h.answers.first()));
 }
 
 QTEST_MAIN(TestAtramentDatabases)

@@ -382,9 +382,9 @@ void AtramentView::setContentHeight(qreal height)
     Q_EMIT contentHeightChanged();
 }
 
-QObject *AtramentView::databaseModel(int row) const
+QObject *AtramentView::databaseModel(int row, int embed) const
 {
-    return fromPage([&](const auto &page) { return cppOwned(page.databaseModel(row)); },
+    return fromPage([&](const auto &page) { return cppOwned(page.databaseModelAt(row, embed)); },
                     static_cast<QObject *>(nullptr));
 }
 

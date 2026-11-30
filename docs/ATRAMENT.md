@@ -1738,6 +1738,22 @@ scrolling, `tst_atrament_editor`) before the next:
      so the menus act on its model. Tests: `tst_atrament_databases` over a page embedding a base of
      the notebook's projects (drawn, its cells edited, a card dragged, "+", the menus' embed index),
      the self-test's base step.
+     **Built** (2026-11-30) as designed: `embedPart` sends a base (EmbedKind::Base, with the
+     `Databases` kind) to `databaseEmbed` — the view's header, notice, layout and new row's field
+     (`databaseBody`, the block's too) in the text's column with no frame of its own, as EmbedView
+     shows DatabaseView —; `embedModel` makes its ViewResultModel (language "base", the base's path,
+     the view's name from `#View`, this page as `this`); AtramentView.databaseModel(row, embed) for
+     EditorAtramentPage's menus and the toast's Undo. With it the table looks as DatabaseView's: the
+     columns as wide as the model says (`columnWidth`: the title 220, a number 104 …), a header band of
+     the sunken background with small upper-case labels, rows of 32 px (a finger's 44) with a line
+     between them, each cell on one line cut with "…", the layout's icon before the view's name.
+     Tested by `tst_atrament_databases` embeddedBaseDrawn (drawn in its block's row with no foreign
+     row, a cell edited and written, the Columns menu and the edit told with `embed`,
+     databaseModelAt), `tst_atrament_media` databaseTableDrawn (the model's widths) and
+     AtramentSelfTest's embeddedBase (desktop and touch: no QML delegate for the block). Screenshots
+     of EmbedView's and Atrament's at 1280×800 and 412×915 compared (impeccable critique / audit,
+     Operate, refinement preserves). With it no row of a page is QML's but a Dataview calendar's day
+     click (its pages' menu).
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

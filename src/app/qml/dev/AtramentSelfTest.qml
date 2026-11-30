@@ -162,6 +162,7 @@ QtObject {
         test.embedMenus()
         test.databaseCells()
         test.databaseMenus()
+        test.embeddedBase()
         if (!window.touchRun)
             test.boardDrag()
     }
@@ -1278,6 +1279,26 @@ QtObject {
         if (window.at()) window.waitStep(Js.indexOf(host.file("Lista.md"), "- [x] Mleko") >= 0
                                          && (test.view() as AtramentView).rowItem(0) === null,
                                          "Done is written into the task's file, the table still Atrament's: " + host.file("Lista.md"))
+    }
+
+    // An embedded base (`![[Sklep.base]]` in a block's text) drawn by Atrament: the block's row has no
+    // QML delegate, the base's view is in its row with its rows.
+    function embeddedBaseShown(): bool {
+        const v = test.view() as AtramentView
+        const model = v ? v.databaseModel(0, 0) as ViewResultModel : null
+        return model !== null && model.rowCount() > 0 && v.rowItem(0) === null
+    }
+    function embeddedBase(): void {
+        if (window.at()) {
+            page.stopEditing()
+            page.save()
+            host.setFile("Sklep/Chleb.md", "---\ntags: [sklep]\nilość: 2\n---\n")
+            host.setFile("Sklep.base", "filters:\n  and:\n    - file.hasTag(\"sklep\")\nviews:\n  - type: table\n    name: Lista\n")
+            host.setFile("Baza.md", "Zakupy: ![[Sklep.base]]\n")
+            page.path = "Baza.md"
+        }
+        if (window.at()) window.waitStep(page.loaded && test.embeddedBaseShown(),
+                                         "an embedded base is drawn by Atrament in its block's row, with its rows, no QML delegate")
     }
 
     // A board drawn by Atrament (docs/ATRAMENT.md "Database views", step (f)): a card dragged with

@@ -959,6 +959,8 @@ public:
     std::function<void(int row, const QString &menu, const QVariantMap &args, atrament::Point at)> onDatabaseMenu;
     // The ViewResultModel of database row `row` (made when it is first asked for; nullptr: none).
     ViewResultModel *databaseModel(int row) const;
+    // The view of block `row` (`embed` ≥ 0: its embed-th embedded base's) drawn last (null: none).
+    ViewResultModel *databaseModelAt(int row, int embed) const;
     // Where the last frame that drew database row `row`'s table drew the cell of its view's row
     // `viewRow`, column `column` (window px; none: not drawn), and its middle.
     std::optional<atrament::Rect> databaseCellBounds(int row, int viewRow, int column) const;
@@ -1069,6 +1071,8 @@ private:
     struct Media; // mediarows.cpp: the frames' state (pictures held, query models, parsed embeds)
     std::optional<atrament::AnyElement> mediaRow(std::size_t row, const QModelIndex &index);
     atrament::AnyElement embedsPart(std::size_t row, const QVariantList &embeds, float width);
+    atrament::AnyElement embedPart(std::size_t row, int embed, const QVariantMap &e);
+    atrament::AnyElement pictureEmbed(std::size_t row, int embed, const QVariantMap &e);
     atrament::AnyElement webPending(std::size_t row, const QVariantMap &embed, int index);
     atrament::AnyElement fileChip(const QVariantMap &embed, int index, atrament::Div::ClickListener click);
     // A PDF's tile (mediarows.cpp): what its page's painter needs — its thumbnail's cache key, URL
@@ -1127,12 +1131,16 @@ private:
     atrament::Div withSelectionEdge(atrament::Div &&line, const QString &edge) const;
     atrament::Div blockGestures(atrament::Div &&line, std::size_t row) const;
     atrament::AnyElement databaseRow(std::size_t row, const QModelIndex &index, float textX);
+    atrament::AnyElement databaseEmbed(std::size_t row, int embed, const QVariantMap &e);
+    atrament::Div databaseBody(atrament::Div &&frame, std::size_t row, quint64 key, ViewResultModel &model);
+    ViewResultModel *embedModel(int row, int embed, const QVariantMap &e) const;
     atrament::AnyElement databaseHead(quint64 key, const ViewResultModel &model);
     atrament::Div databaseToolBox(const QString &icon, const QString &label, const QString &id) const;
     atrament::AnyElement databaseTool(quint64 key, const QString &icon, const QString &label, const QString &menu);
     void askDatabaseMenu(quint64 key, const QString &menu, QVariantMap args, atrament::Point at) const;
     atrament::AnyElement databaseLayout(std::size_t row, quint64 key);
-    atrament::AnyElement databaseHeader(quint64 uid, const ViewResultModel &model, float columnWidth);
+    atrament::AnyElement databaseHeader(quint64 uid, const ViewResultModel &model, const std::vector<float> &widths);
+    atrament::AnyElement databaseHeaderCell(quint64 uid, const ViewResultModel &model, int c, float width);
     atrament::AnyElement databaseList(std::size_t row, quint64 key);
     atrament::AnyElement databaseGallery(std::size_t row, quint64 key);
     atrament::AnyElement databaseBoard(std::size_t row, quint64 key);
@@ -1179,8 +1187,7 @@ private:
                                        int from);
     void handDatabaseToQml(std::size_t row, quint64 uid, atrament::Context<PageView> &cx, int viewRow = -1, int column = -1);
     atrament::AnyElement databaseCover(const QString &picture, const QString &colour, const QString &key);
-    atrament::AnyElement databaseCells(quint64 uid, int viewRow, const QStringList &cells, int columns,
-                                       float columnWidth);
+    atrament::AnyElement databaseCells(quint64 uid, int viewRow, const QStringList &cells, const std::vector<float> &widths);
     // Whether database row `row` is drawn by Atrament (a table, its results in, not handed to QML).
     bool drawsDatabase(int row) const;
     bool drawsQueryRow(int row, const QModelIndex &index) const;
@@ -1204,6 +1211,7 @@ private:
     // made from both; the row of the view's block (its place, else the key as a block's uid).
     static quint64 viewKeyOf(quint64 block, int embed);
     int rowOfView(quint64 key) const;
+    std::pair<quint64, int> placeOfView(quint64 key) const;
     bool drawsView(quint64 key) const;
     quint64 openViewUid() const; // the view whose cell's field is open (0: none)
     ViewGrid viewGrid(ViewResultModel *model) const;
@@ -1218,7 +1226,7 @@ private:
     ViewCellMark viewCellMark(quint64 uid, ViewCell cell) const;
     atrament::AnyElement databaseCell(quint64 uid, ViewCell cell, const markdown::RenderedText &text,
                                       float columnWidth);
-    std::optional<atrament::Div> databaseSummaries(QAbstractItemModel *columns, float columnWidth);
+    std::optional<atrament::Div> databaseSummaries(QAbstractItemModel *columns, const std::vector<float> &widths);
     bool heldElsewhere(ViewResultModel *model, quint64 uid) const;
     static QString closeInput(atrament::Entity<atrament::TextInput> &input, atrament::App &app);
     void tellDatabaseEdited(const QVariantMap &answer);

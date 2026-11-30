@@ -39,7 +39,7 @@ bool textView(const QString &view)
     return view == u"text" || view == u"heading" || view == u"quote" || view == u"callout";
 }
 
-enum class EmbedKind { Picture, PdfTile, Chip, WebPending, Media, Foreign };
+enum class EmbedKind { Picture, PdfTile, Chip, WebPending, Media, Base, Foreign };
 
 // A drawing's preview in the app's theme (the embed's `url` light, `darkUrl` dark).
 QUrl drawingUrl(const QVariantMap &e, bool dark)
@@ -63,8 +63,8 @@ bool scalableEmbed(const QVariantMap &e)
 // cached one from the internet, a format the device cannot decode — its frame says so — a drawing's
 // preview from its image provider), a PDF's thumbnail (drawn, being drawn, failed), a chip, a
 // picture from the internet not shown yet (its placeholder: "Show", "Save to notebook"); Foreign
-// for the rest (bases, a drawing whose preview's provider is not registered); a sound's or a
-// video's card (mediacards.cpp) where the host gave a player.
+// for the rest (a drawing whose preview's provider is not registered); a sound's or a video's
+// card (mediacards.cpp) where the host gave a player; an Obsidian base's view (databaserows.cpp).
 // A picture from the internet: its placeholder until it is cached, then the picture where this
 // device decodes its format.
 EmbedKind webKind(const QVariantMap &e, const QUrl &url)
@@ -92,7 +92,7 @@ EmbedKind localKind(const QVariantMap &e, const QUrl &url)
 std::optional<EmbedKind> specialKind(const QVariantMap &e, bool dark)
 {
     if (e.value(u"base"_s).toBool())
-        return EmbedKind::Foreign;
+        return EmbedKind::Base;
     if (e.value(u"media"_s).toBool())
         return EmbedKind::Media;
     if (e.value(u"drawing"_s).toBool())
@@ -125,6 +125,7 @@ unsigned kindsFor(EmbedKind kind, bool player)
     case EmbedKind::WebPending: return PageView::Pictures;
     case EmbedKind::Chip: return PageView::Files;
     case EmbedKind::Media: return player ? PageView::Sounds : 0u;
+    case EmbedKind::Base: return PageView::Databases;
     case EmbedKind::Foreign: break;
     }
     return 0;
@@ -579,189 +580,191 @@ at::AnyElement PageView::fileChip(const QVariantMap &e, int embed, at::Div::Clic
 
 at::AnyElement PageView::embedsPart(std::size_t row, const QVariantList &embeds, float)
 {
+    at::Div column = at::div().id(u"embeds").wFull().flexCol().itemsStart().gap(m_mediaLook.spacing);
+    for (qsizetype k = 0; k < embeds.size(); ++k)
+        std::move(column).child(embedPart(row, int(k), embeds.at(k).toMap()));
+    return column;
+}
+
+// One embed of the block's text, by what it is: a file's chip, a PDF's tile, a picture from the
+// internet not shown yet, an Obsidian base's view, a sound's or a video's card, else a picture.
+at::AnyElement PageView::embedPart(std::size_t row, int embed, const QVariantMap &e)
+{
+    PageView *self = this;
+    auto click = [self, row, e](const at::ClickEvent &, at::Window &, at::App &) {
+        if (self->onEmbedClick)
+            self->onEmbedClick(int(row), e);
+    };
+    switch (embedKind(e, m_mediaLook.dark)) {
+    case EmbedKind::Chip: return fileChip(e, embed, click);
+    case EmbedKind::PdfTile: return pdfTile(row, e, embed, click);
+    case EmbedKind::WebPending: return webPending(row, e, embed);
+    case EmbedKind::Base: return databaseEmbed(row, embed, e);
+    case EmbedKind::Media: return mediaTile(row, e, embed);
+    case EmbedKind::Picture:
+    case EmbedKind::Foreign: break;
+    }
+    return pictureEmbed(row, embed, e);
+}
+
+at::AnyElement PageView::pictureEmbed(std::size_t row, int embed, const QVariantMap &e)
+{
     const MediaLook &look = m_mediaLook;
     PageView *self = this;
-    at::Div column = at::div().id(u"embeds").wFull().flexCol().itemsStart().gap(look.spacing);
-    for (qsizetype k = 0; k < embeds.size(); ++k) {
-        const QVariantMap e = embeds.at(k).toMap();
-        const EmbedKind kind = embedKind(e, look.dark);
-        const QString name = e.value(u"name"_s).toString();
-        const QString alt = e.value(u"alt"_s).toString();
-        const bool web = e.value(u"web"_s).toBool();
-        const int embed = int(k);
-        auto click = [self, row, e](const at::ClickEvent &, at::Window &, at::App &) {
-            if (self->onEmbedClick)
-                self->onEmbedClick(int(row), e);
-        };
-
-        if (kind == EmbedKind::Chip) {
-            std::move(column).child(fileChip(e, embed, click));
-            continue;
-        }
-
-        if (kind == EmbedKind::PdfTile) {
-            std::move(column).child(pdfTile(row, e, embed, click));
-            continue;
-        }
-
-        if (kind == EmbedKind::WebPending) {
-            std::move(column).child(webPending(row, e, embed));
-            continue;
-        }
-
-        if (kind == EmbedKind::Media) {
-            std::move(column).child(mediaTile(row, e, embed));
-            continue;
-        }
-
-        // A picture: at its natural size, at most the column's width and 420 px high, its aspect
-        // ratio kept. The size comes from the file's header (the model's), so the row is as tall
-        // before the picture is decoded as after; a picture without one is 320 × 180 until it is
-        // decoded, then takes what it measured (once). A raster picture is stretched to its frame
-        // (they have its shape), an SVG fitted into it. A drawing's preview (its image provider's,
-        // in the theme's version) at its own size, never enlarged, fitted as an SVG; a pen in its
-        // corner says a click edits it. An animated picture plays while shown (its frames from the
-        // cache, each as long as it says: Media::animationFrame), a spinner turns while it loads.
-        const bool drawing = e.value(u"drawing"_s).toBool();
-        const QString key = pictureKey(e, look.dark);
-        const QUrl url = drawing ? drawingUrl(e, look.dark) : e.value(u"url"_s).toUrl();
-        const bool decodable = drawing || e.value(u"decodable"_s, true).toBool();
-        const bool scalable = drawing || scalableEmbed(e);
-        const QSize header(e.value(u"width"_s).toInt(), e.value(u"height"_s).toInt());
-        const PictureCache::Result seen = m_media->cache->peek(key);
-        const float dpr = scalable ? m_media->scale : 1.0f;
-        const bool measured = header.isEmpty() || otherShape(seen.natural, header);
-        auto sizeOf = [drawing, scalable, dpr](QSize file) {
-            return drawing ? drawingShown(file) : shownSize(file, scalable, dpr);
-        };
-        QSizeF natural = !measured ? sizeOf(header) : !seen.natural.isEmpty() ? sizeOf(seen.natural) : QSizeF(320, 180);
-        if (natural.isEmpty())
-            natural = QSizeF(320, 180);
-        const float aspect = float(natural.width() / std::max(1.0, natural.height()));
-        const float width = float(std::min(natural.width(), 420 * natural.width() / std::max(1.0, natural.height())));
-        const bool shown = decodable && seen.image && !seen.failed;
-        QString message;
-        if (!decodable)
-            message = name + u'\n'
-                      + translated("ContentPictureView", "Pictures in the %1 format cannot be shown on this device.")
-                                .arg(e.value(u"format"_s).toString());
-        else if (seen.failed)
-            message = translated("EmbedView", "Cannot load %1").arg(name);
-        const float radius = look.radius;
-        const bool backing = look.lightBacking && !drawing; // (a drawing has a dark version)
-        const at::Color backingColor = look.backing;
-        const at::Color spinnerColor = m_palette.muted;
-        const at::Color badge = look.queryBackground.fadedBy(0.9f);
-        const at::Color badgeBorder = look.frame;
-        const float badgeRadius = look.radiusSm;
-        at::Div frame = at::div()
-                                .id(at::ElementId::number(quint64(k) + 1))
-                                .relative()
-                                .w(width)
-                                .when(true, capWidth)
-                                .aspectRatio(aspect)
-                                .rounded(radius)
-                                .bg(m_palette.background)
-                                .cursorPointer()
-                                .onClick(click);
-        // The hairline frame with the device's or the note's setting, or while there is no picture to
-        // show (loading, a format the device cannot decode): it marks the place.
-        const bool bordered = look.frames || !shown;
-        if (bordered)
-            std::move(frame).border(1).borderColor(look.frame);
-        std::move(frame).child(
-                at::canvas([self, key, url, header, scalable, decodable, row, embed, radius, backing, backingColor,
-                            bordered, drawing, spinnerColor, badge, badgeBorder, badgeRadius](at::Rect b, at::Window &w,
-                                                                                              at::App &) {
-                    Media &md = *self->m_media;
-                    md.scale = w.scaleFactor();
-                    bool decoded = false;
-                    bool loading = false;
-                    int frame = -1;
-                    // (The canvas fills the frame's padding box: inside its border, when it has one.)
-                    const at::Rect outer = bordered ? at::Rect::fromLTRB(b.left() - 1, b.top() - 1, b.right() + 1,
-                                                                         b.bottom() + 1)
-                                                    : b;
-                    if (decodable) {
-                        // The picture 1 px inside the frame (EmbedView's margins), with a border or not.
-                        const at::Rect inner = at::Rect::fromLTRB(outer.left() + 1, outer.top() + 1,
-                                                                  outer.right() - 1, outer.bottom() - 1);
-                        // Decoded for its frame in device pixels; one without a known size at the
-                        // largest side first (its frame follows what it measured).
-                        const bool known = !header.isEmpty() || md.cache->peek(key).natural.isValid();
-                        const int side = known ? PictureCache::sideFor(inner.width(), inner.height(), md.scale)
-                                               : PictureCache::MaxSide;
-                        const PictureCache::Result p = md.cache->picture(key, url, side, header, scalable);
-                        std::shared_ptr<const at::ImageData> image = p.image;
-                        if (p.animation) {
-                            md.heldAnimations.push_back(p.animation);
-                            frame = md.animationFrame(key, *p.animation, self->m_frame, md.now());
-                            if (frame >= 0)
-                                image = p.animation->frames[std::size_t(frame)];
-                        }
-                        if (image) {
-                            decoded = true;
-                            md.held.push_back(image);
-                            const at::Rect target =
-                                    scalable ? at::Img::fitRect({float(image->width), float(image->height)}, inner,
-                                                                at::ObjectFit::Contain)
-                                             : inner;
-                            const at::Corners corners = at::Corners::all(std::max(0.0f, radius - 1));
-                            // In a dark theme a light backing under the painted picture (a transparent
-                            // PNG's dark lines would vanish into the page).
-                            if (backing)
-                                w.paintQuad(target, at::Background::solid(backingColor), {}, {}, corners);
-                            w.paintPicture(target, corners, image);
-                            // A drawing: a pen in the corner says a click edits it.
-                            if (drawing && outer.width() >= 72 && outer.height() >= 48) {
-                                const float size = 16 + 2 * 4 + 2;
-                                const at::Rect box = at::Rect::fromXYWH(outer.right() - 8 - size, outer.top() + 8, size, size);
-                                w.paintQuad(box, at::Background::solid(badge), at::Edges::all(1), badgeBorder,
-                                            at::Corners::all(badgeRadius));
-                                if (const auto pen = pageIcon(u"pen-tool"_s))
-                                    w.paintIcon(*pen, at::Rect::fromXYWH(box.left() + 5, box.top() + 5, 16, 16), spinnerColor);
-                            }
-                        } else if (!p.failed) {
-                            // Loading: BSpinner in the middle, turning on Atrament's clock.
-                            loading = true;
-                            const auto now = md.now();
-                            paintSpinner(w, inner.center(), 20, spinnerColor, now);
-                            md.wakeUp(now + kSpinnerStep, now);
-                        }
+    const QString name = e.value(u"name"_s).toString();
+    const QString alt = e.value(u"alt"_s).toString();
+    const bool web = e.value(u"web"_s).toBool();
+    const qsizetype k = embed;
+    auto click = [self, row, e](const at::ClickEvent &, at::Window &, at::App &) {
+        if (self->onEmbedClick)
+            self->onEmbedClick(int(row), e);
+    };
+    // A picture: at its natural size, at most the column's width and 420 px high, its aspect
+    // ratio kept. The size comes from the file's header (the model's), so the row is as tall
+    // before the picture is decoded as after; a picture without one is 320 × 180 until it is
+    // decoded, then takes what it measured (once). A raster picture is stretched to its frame
+    // (they have its shape), an SVG fitted into it. A drawing's preview (its image provider's,
+    // in the theme's version) at its own size, never enlarged, fitted as an SVG; a pen in its
+    // corner says a click edits it. An animated picture plays while shown (its frames from the
+    // cache, each as long as it says: Media::animationFrame), a spinner turns while it loads.
+    const bool drawing = e.value(u"drawing"_s).toBool();
+    const QString key = pictureKey(e, look.dark);
+    const QUrl url = drawing ? drawingUrl(e, look.dark) : e.value(u"url"_s).toUrl();
+    const bool decodable = drawing || e.value(u"decodable"_s, true).toBool();
+    const bool scalable = drawing || scalableEmbed(e);
+    const QSize header(e.value(u"width"_s).toInt(), e.value(u"height"_s).toInt());
+    const PictureCache::Result seen = m_media->cache->peek(key);
+    const float dpr = scalable ? m_media->scale : 1.0f;
+    const bool measured = header.isEmpty() || otherShape(seen.natural, header);
+    auto sizeOf = [drawing, scalable, dpr](QSize file) {
+        return drawing ? drawingShown(file) : shownSize(file, scalable, dpr);
+    };
+    QSizeF natural = !measured ? sizeOf(header) : !seen.natural.isEmpty() ? sizeOf(seen.natural) : QSizeF(320, 180);
+    if (natural.isEmpty())
+        natural = QSizeF(320, 180);
+    const float aspect = float(natural.width() / std::max(1.0, natural.height()));
+    const float width = float(std::min(natural.width(), 420 * natural.width() / std::max(1.0, natural.height())));
+    const bool shown = decodable && seen.image && !seen.failed;
+    QString message;
+    if (!decodable)
+        message = name + u'\n'
+                  + translated("ContentPictureView", "Pictures in the %1 format cannot be shown on this device.")
+                            .arg(e.value(u"format"_s).toString());
+    else if (seen.failed)
+        message = translated("EmbedView", "Cannot load %1").arg(name);
+    const float radius = look.radius;
+    const bool backing = look.lightBacking && !drawing; // (a drawing has a dark version)
+    const at::Color backingColor = look.backing;
+    const at::Color spinnerColor = m_palette.muted;
+    const at::Color badge = look.queryBackground.fadedBy(0.9f);
+    const at::Color badgeBorder = look.frame;
+    const float badgeRadius = look.radiusSm;
+    at::Div frame = at::div()
+                            .id(at::ElementId::number(quint64(k) + 1))
+                            .relative()
+                            .w(width)
+                            .when(true, capWidth)
+                            .aspectRatio(aspect)
+                            .rounded(radius)
+                            .bg(m_palette.background)
+                            .cursorPointer()
+                            .onClick(click);
+    // The hairline frame with the device's or the note's setting, or while there is no picture to
+    // show (loading, a format the device cannot decode): it marks the place.
+    const bool bordered = look.frames || !shown;
+    if (bordered)
+        std::move(frame).border(1).borderColor(look.frame);
+    std::move(frame).child(
+            at::canvas([self, key, url, header, scalable, decodable, row, embed, radius, backing, backingColor,
+                        bordered, drawing, spinnerColor, badge, badgeBorder, badgeRadius](at::Rect b, at::Window &w,
+                                                                                          at::App &) {
+                Media &md = *self->m_media;
+                md.scale = w.scaleFactor();
+                bool decoded = false;
+                bool loading = false;
+                int frame = -1;
+                // (The canvas fills the frame's padding box: inside its border, when it has one.)
+                const at::Rect outer = bordered ? at::Rect::fromLTRB(b.left() - 1, b.top() - 1, b.right() + 1,
+                                                                     b.bottom() + 1)
+                                                : b;
+                if (decodable) {
+                    // The picture 1 px inside the frame (EmbedView's margins), with a border or not.
+                    const at::Rect inner = at::Rect::fromLTRB(outer.left() + 1, outer.top() + 1,
+                                                              outer.right() - 1, outer.bottom() - 1);
+                    // Decoded for its frame in device pixels; one without a known size at the
+                    // largest side first (its frame follows what it measured).
+                    const bool known = !header.isEmpty() || md.cache->peek(key).natural.isValid();
+                    const int side = known ? PictureCache::sideFor(inner.width(), inner.height(), md.scale)
+                                           : PictureCache::MaxSide;
+                    const PictureCache::Result p = md.cache->picture(key, url, side, header, scalable);
+                    std::shared_ptr<const at::ImageData> image = p.image;
+                    if (p.animation) {
+                        md.heldAnimations.push_back(p.animation);
+                        frame = md.animationFrame(key, *p.animation, self->m_frame, md.now());
+                        if (frame >= 0)
+                            image = p.animation->frames[std::size_t(frame)];
                     }
-                    self->m_pictureFrames.push_back({int(row), embed, outer, decoded, loading, frame});
-                }).absolute().inset(0));
-        // What the picture shows, for screen readers (EmbedView's Accessible.name).
-        std::move(frame).child(at::img(nullptr).alt(u16View(alt.isEmpty() ? name : alt)).absolute().inset(0));
-        if (!message.isEmpty())
-            std::move(frame).child(at::div()
-                                           .absolute()
-                                           .inset(0)
-                                           .flexCol()
-                                           .justifyCenter()
-                                           .px(12)
-                                           .textSize(look.smallSize)
-                                           .textColor(m_palette.muted)
-                                           .textCenter()
-                                           .ariaHidden()
-                                           .child(at::text(u16View(message))));
-        if (web) {
-            // A picture from the internet: its menu (WebPictureMenu) on a right-click or a finger held.
-            std::move(frame)
-                    .onMouseDown(at::MouseButton::Right,
-                                 [self, row, e](const at::MouseDownEvent &ev, at::Window &w, at::App &) {
-                                     if (self->onEmbedMenu)
-                                         self->onEmbedMenu(int(row), e, ev.position);
-                                     w.stopPropagation();
-                                 })
-                    .onLongPress([self, row, e](at::Point p, at::Window &, at::App &) {
-                        if (self->onEmbedMenu)
-                            self->onEmbedMenu(int(row), e, p);
-                    });
-        }
-        std::move(column).child(std::move(frame));
+                    if (image) {
+                        decoded = true;
+                        md.held.push_back(image);
+                        const at::Rect target =
+                                scalable ? at::Img::fitRect({float(image->width), float(image->height)}, inner,
+                                                            at::ObjectFit::Contain)
+                                         : inner;
+                        const at::Corners corners = at::Corners::all(std::max(0.0f, radius - 1));
+                        // In a dark theme a light backing under the painted picture (a transparent
+                        // PNG's dark lines would vanish into the page).
+                        if (backing)
+                            w.paintQuad(target, at::Background::solid(backingColor), {}, {}, corners);
+                        w.paintPicture(target, corners, image);
+                        // A drawing: a pen in the corner says a click edits it.
+                        if (drawing && outer.width() >= 72 && outer.height() >= 48) {
+                            const float size = 16 + 2 * 4 + 2;
+                            const at::Rect box = at::Rect::fromXYWH(outer.right() - 8 - size, outer.top() + 8, size, size);
+                            w.paintQuad(box, at::Background::solid(badge), at::Edges::all(1), badgeBorder,
+                                        at::Corners::all(badgeRadius));
+                            if (const auto pen = pageIcon(u"pen-tool"_s))
+                                w.paintIcon(*pen, at::Rect::fromXYWH(box.left() + 5, box.top() + 5, 16, 16), spinnerColor);
+                        }
+                    } else if (!p.failed) {
+                        // Loading: BSpinner in the middle, turning on Atrament's clock.
+                        loading = true;
+                        const auto now = md.now();
+                        paintSpinner(w, inner.center(), 20, spinnerColor, now);
+                        md.wakeUp(now + kSpinnerStep, now);
+                    }
+                }
+                self->m_pictureFrames.push_back({int(row), embed, outer, decoded, loading, frame});
+            }).absolute().inset(0));
+    // What the picture shows, for screen readers (EmbedView's Accessible.name).
+    std::move(frame).child(at::img(nullptr).alt(u16View(alt.isEmpty() ? name : alt)).absolute().inset(0));
+    if (!message.isEmpty())
+        std::move(frame).child(at::div()
+                                       .absolute()
+                                       .inset(0)
+                                       .flexCol()
+                                       .justifyCenter()
+                                       .px(12)
+                                       .textSize(look.smallSize)
+                                       .textColor(m_palette.muted)
+                                       .textCenter()
+                                       .ariaHidden()
+                                       .child(at::text(u16View(message))));
+    if (web) {
+        // A picture from the internet: its menu (WebPictureMenu) on a right-click or a finger held.
+        std::move(frame)
+                .onMouseDown(at::MouseButton::Right,
+                             [self, row, e](const at::MouseDownEvent &ev, at::Window &w, at::App &) {
+                                 if (self->onEmbedMenu)
+                                     self->onEmbedMenu(int(row), e, ev.position);
+                                 w.stopPropagation();
+                             })
+                .onLongPress([self, row, e](at::Point p, at::Window &, at::App &) {
+                    if (self->onEmbedMenu)
+                        self->onEmbedMenu(int(row), e, p);
+                });
     }
-    return column;
+    return std::move(frame);
 }
 
 // --- A PDF's page (PdfEmbedTile) ------------------------------------------------------------------

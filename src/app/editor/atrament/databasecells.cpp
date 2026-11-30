@@ -231,19 +231,23 @@ bool PageView::drawsView(quint64 key) const
     const int row = rowOfView(key);
     if (row < 0)
         return false;
-    const auto it = m_media->views.find(key);
-    // (A block's view: drawsDatabase; an embedded one: its row drawn, the view not the QML one's.)
-    if (it == m_media->views.end() || it->second.embed < 0)
-        return drawsDatabase(row);
-    return drawsRow(row) && !it->second.qml;
+    // (A block's view: drawsDatabase; an embedded one: its row drawn.)
+    return embedOfView(key) < 0 ? drawsDatabase(row) : drawsRow(row);
+}
+
+// The view's place: its block's uid and its embed's index (a view not drawn yet: the key as a
+// block's uid).
+std::pair<quint64, int> PageView::placeOfView(quint64 key) const
+{
+    const auto it = m_media ? m_media->views.find(key) : decltype(m_media->views)::iterator{};
+    if (!m_media || it == m_media->views.end() || !it->second.block)
+        return {key, -1};
+    return {it->second.block, it->second.embed};
 }
 
 int PageView::rowOfView(quint64 key) const
 {
-    if (!m_model)
-        return -1;
-    const auto it = m_media ? m_media->views.find(key) : decltype(m_media->views)::iterator{};
-    return m_model->rowOfUid(m_media && it != m_media->views.end() && it->second.block ? it->second.block : key);
+    return m_model ? m_model->rowOfUid(placeOfView(key).first) : -1;
 }
 
 ViewGrid PageView::viewGrid(ViewResultModel *model) const
@@ -406,8 +410,7 @@ void PageView::tellViewEdited(quint64 key, QVariantMap answer)
 
 int PageView::embedOfView(quint64 key) const
 {
-    const auto it = m_media ? m_media->views.find(key) : decltype(m_media->views)::iterator{};
-    return m_media && it != m_media->views.end() ? it->second.embed : -1;
+    return placeOfView(key).second;
 }
 
 // Tab, the arrows in the field: its text written, the next cell that opens a field edited; Tab

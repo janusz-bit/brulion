@@ -6012,7 +6012,8 @@ Screenshots: `tests/app/drawing/screenshots.sh` (the `theme` shot: the backgroun
   character, Escape ends it; a status or priority opens its menu under the cell, and the header's
   sorting, its menu and the view's Columns and views menus are the QML view's own
   (`DatabaseMenus.qml`, shared with DatabaseView), opened from Atrament; "+", a board column's "+"
-  and a calendar's day double-clicked open the new row's field under the view. There, too, a
+  and a calendar's day double-clicked open the new row's field under the view; an embedded base
+  (`![[X.base]]`) is drawn by Atrament as well, in its block's row. There, too, a
   board's cards and a calendar's pills are dragged by Atrament (the mouse past 4 px, a finger after
   a long press; a copy under the pointer, the column or day under it tinted, Escape or a drop
   elsewhere puts it back).

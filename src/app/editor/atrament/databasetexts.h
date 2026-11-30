@@ -42,6 +42,8 @@ QString databaseCount(const ViewCount &count);
 // layout's kind ("Table", "Board", "Gallery", "Calendar", "List").
 QString databaseTitle(const QStringList &names, int index, const QString &kind);
 QString databaseKindLabel(const QString &kind);
+// The layout's icon (DatabaseView.kindIcon): "table", "kanban", "layout-grid", "calendar", "list".
+QString databaseKindIcon(const QString &kind);
 
 // The block's header (QueryBlockView's): "Base", "Dataview" or "Query" for the view's language.
 QString queryBlockLabel(const QString &language);

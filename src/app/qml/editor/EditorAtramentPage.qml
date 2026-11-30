@@ -118,16 +118,17 @@ AtramentView {
     // with an Undo on the view's model.
     onDatabaseEdited: (row, answer) => {
         viewEdit.map = answer
-        root.reportViewEdit(row)
+        root.reportViewEdit(row, AppController.routeInt(viewEdit.map, "embed", -1))
     }
-    /// The toast of a database view's edit (viewEdit.map: ViewResultModel's answer).
-    function reportViewEdit(row: int): void {
+    /// The toast of a database view's edit (viewEdit.map: ViewResultModel's answer) — the view of
+    /// block `row`, or of its `embed`-th embedded base.
+    function reportViewEdit(row: int, embed: int): void {
         if (!root.editor)
             return
         if (viewEdit.map.ok === true) {
             if (viewEdit.map.undo === true)
                 root.editor.notice(qsTranslate("DatabaseView", "Changed “%1”").arg("" + viewEdit.map.title), "success",
-                                   root.editor.viewUndoAction(root.databaseModel(row) as ViewResultModel))
+                                   root.editor.viewUndoAction(root.databaseModel(row, embed) as ViewResultModel))
             return
         }
         const error = "" + viewEdit.map.error
@@ -139,11 +140,13 @@ AtramentView {
     // the view's model, at the point Atrament gives.
     onDatabaseMenuRequested: (row, menu, args, x, y) => {
         viewMenus.row = row
-        viewMenus.results = root.databaseModel(row) as ViewResultModel
+        viewMenuArgs.map = args
+        // (An embedded base's menus: its own model, by the embed's index.)
+        viewMenus.embed = AppController.routeInt(viewMenuArgs.map, "embed", -1)
+        viewMenus.results = root.databaseModel(row, viewMenus.embed) as ViewResultModel
         if (viewMenus.results === null)
             return
         viewMenus.language = viewMenus.results.language
-        viewMenuArgs.map = args
         if (menu === "views")
             viewMenus.openViews(root, x, y)
         else if (menu === "columns")
@@ -159,11 +162,12 @@ AtramentView {
         id: viewMenus
         objectName: "atramentDatabaseMenus" // (the self-tests)
         property int row: -1
+        property int embed: -1
         onChoiceChosen: (viewRow, column, value) => {
             if (viewMenus.results === null)
                 return
             viewEdit.map = viewMenus.results.editCell(viewRow, column, value)
-            root.reportViewEdit(viewMenus.row)
+            root.reportViewEdit(viewMenus.row, viewMenus.embed)
         }
     }
     // A click on a cell edits it (Shift / Ctrl+click and the touch selection mode select blocks).
