@@ -2844,6 +2844,32 @@ Atrament never draws under the system bars; an app that wants its background beh
 (edge to edge with the content inset) needs `PlatformWindow::safeArea()` (insets in logical px,
 `Callbacks::resized` when they change) and `Window::safeArea()` for its views.
 
+The native audit of the gallery on the emulator (2026-11-30, impeccable's `audit.native.md` and
+`android.md`, ui-ux-pro-max's rules: 48 dp targets, insets, TalkBack, Back) found, besides what
+the platform now does itself (tabs' places, a toggle's class, bounds cut by their scrolling area,
+the bars' icons by their colour's lightness, Back through `OnBackInvokedCallback`), what only the
+core can give — for the lead:
+
+* **A minimum hit size.** Touch targets below 48 dp come from the elements' defaults (the compact
+  sidebar's tabs 45 × 38 dp 4 dp apart, the segmented choice and the switch's row 28 dp, the
+  slider 28 dp, buttons 36 dp). Proposed: `Platform::minimumHitSize()` (48 on Android with touch,
+  24 elsewhere) by which an interactive element's hitbox and its accessibility bounds grow around
+  its drawn box (as Material's minimum interactive size), the drawing as it is.
+* **The system's font size.** Only the density reaches Atrament; `Configuration.fontScale` (and
+  Android 14's nonlinear scale) should scale text: `PlatformWindow::textScale()` with
+  `Callbacks::resized` on a change, applied where a text size becomes px.
+* **Live regions.** `AccessibilityNode` has no politeness: a count that changes ("Zapisano 0
+  razy") is silent. Proposed `.ariaLive(Live::Polite | Assertive)` → `setLiveRegion`.
+* **A value's text.** A slider gives its number only (`rangeValue`): its value text ("100 %",
+  `ariaValueText`) would be its state description.
+* **A text input's box.** Its node's bounds are its text line's, not its padded field's (the search
+  field 17 dp tall): the field's box as the node's bounds, its placeholder as the hint.
+* **The system's theme and reduced motion.** Night mode (`UI_MODE_NIGHT_MASK`, for "Systemowy")
+  and `ValueAnimator.areAnimatorsEnabled()` as the window's appearance and a reduce-motion flag;
+  the fling's velocities (`ui/touch.h`'s 50 and 8000) from `ViewConfiguration`'s scaled ones.
+* **A pane's title.** A view that replaces the content (a section) has no name to announce:
+  `.paneTitle(…)` → `setPaneTitle` and TYPE_WINDOW_STATE_CHANGED.
+
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 
 Atrament's own Windows platform: `src/atrament/win32/` (module `win32`, built on Windows only; no

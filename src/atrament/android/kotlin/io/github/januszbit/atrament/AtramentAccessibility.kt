@@ -67,14 +67,19 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
             info.isHeading = flags and HEADING != 0
             info.isVisibleToUser = flags and VISIBLE != 0
             if (ints[2] >= 0) info.setTextSelection(ints[2], ints[3])
-            if (ints[4] >= 0) {
-                @Suppress("DEPRECATION")
-                info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(ints[4], 1, false)
+            // A list's rows, a tab list's tabs as one row of columns ("tab 2 of 4").
+            @Suppress("DEPRECATION")
+            when {
+                ints[4] >= 0 -> info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(ints[4], 1, false)
+                ints[6] >= 0 -> info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(1, ints[6], false)
             }
-            if (ints[5] >= 0) {
-                @Suppress("DEPRECATION")
-                info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(ints[5], 1, 0, 1, false)
+            @Suppress("DEPRECATION")
+            when {
+                ints[5] >= 0 -> info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(ints[5], 1, 0, 1, false)
+                ints[7] >= 0 -> info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                    0, 1, ints[7], 1, false, flags and SELECTED != 0)
             }
+            if (strings[5].isNotEmpty() && Build.VERSION.SDK_INT >= 30) info.stateDescription = strings[5]
             val bounds = android.graphics.Rect(floats[0].toInt(), floats[1].toInt(), floats[2].toInt(), floats[3].toInt())
             @Suppress("DEPRECATION")
             info.setBoundsInParent(bounds)
@@ -90,7 +95,7 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
                 else AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
         }
         // The actions, then the children.
-        var k = 6
+        var k = 8
         repeat(ints[k++]) { info.addAction(AccessibilityNodeInfo.AccessibilityAction(ints[k++], null)) }
         repeat(ints[k++]) { info.addChild(view, ints[k++]) }
         return info

@@ -339,10 +339,10 @@ int flagsOf(const NodeInfo &i)
 
 } // namespace
 
-// The node's info: `ints` gets [parent, flags, selection start, end, row count, row index, the
-// number of actions, the actions…, the number of children, the children…], `floats` [left, top,
-// right, bottom (view px), has a range, min, max, current]; the strings [class, text, content
-// description, hint, tooltip]. Null: no such node.
+// The node's info: `ints` gets [parent, flags, selection start, end, row count, row index, column
+// count, column index, the number of actions, the actions…, the number of children, the
+// children…], `floats` [left, top, right, bottom (view px), has a range, min, max, current]; the
+// strings [class, text, content description, hint, tooltip, state description]. Null: no such node.
 JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yNode(
         JNIEnv *e, jobject, jlong handle, jint virtualId, jintArray ints, jfloatArray floats)
 {
@@ -351,7 +351,8 @@ JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_na
     if (!node)
         return nullptr;
     const NodeInfo i = nodeInfo(h->window->accessibilityTree(), *node, h->surface().scaleFactor(), h->ids);
-    std::vector<jint> packed{i.parent, flagsOf(i), i.selectionStart, i.selectionEnd, i.rowCount, i.rowIndex};
+    std::vector<jint> packed{i.parent,   flagsOf(i), i.selectionStart, i.selectionEnd,
+                             i.rowCount, i.rowIndex, i.columnCount,    i.columnIndex};
     packed.push_back(jint(i.actions.size()));
     packed.insert(packed.end(), i.actions.begin(), i.actions.end());
     packed.push_back(jint(i.children.size()));
@@ -365,9 +366,11 @@ JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_na
     const jfloat f[8] = {i.bounds.left(),          i.bounds.top(), i.bounds.right(), i.bounds.bottom(),
                          i.hasRange ? 1.0f : 0.0f, i.rangeMin,     i.rangeMax,       i.rangeCurrent};
     e->SetFloatArrayRegion(floats, 0, 8, f);
-    jobjectArray strings = e->NewObjectArray(5, e->FindClass("java/lang/String"), nullptr);
-    const std::u16string *texts[] = {&i.className, &i.text, &i.contentDescription, &i.hint, &i.tooltip};
-    for (jsize k = 0; k < 5; ++k) {
+    const std::u16string *texts[] = {&i.className, &i.text,    &i.contentDescription,
+                                     &i.hint,      &i.tooltip, &i.stateDescription};
+    const jsize count = jsize(std::size(texts));
+    jobjectArray strings = e->NewObjectArray(count, e->FindClass("java/lang/String"), nullptr);
+    for (jsize k = 0; k < count; ++k) {
         jstring s = toJava(e, *texts[k]);
         e->SetObjectArrayElement(strings, k, s);
         e->DeleteLocalRef(s);

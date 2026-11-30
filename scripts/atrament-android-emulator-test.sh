@@ -10,7 +10,7 @@
 # Usage: scripts/atrament-android-emulator-test.sh [apk]   (default build-atrament-android/atrament-gallery.apk)
 #
 # Environment: ANDROID_SDK_ROOT (default ~/.cache/brulion-android-sdk), ATRAMENT_EMULATOR_PORT
-# (default 5578: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
+# (default 5576: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
 # logcat), ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
 set -euo pipefail
 
@@ -27,13 +27,14 @@ fi
 APK=$(readlink -m -- "${1:-$ROOT/build-atrament-android/atrament-gallery.apk}")
 [[ -f $APK ]] || die "no APK at $APK (scripts/atrament-android.sh builds it)"
 SDK=${ANDROID_SDK_ROOT:-$HOME/.cache/brulion-android-sdk}
-PORT=${ATRAMENT_EMULATOR_PORT:-5578}
+PORT=${ATRAMENT_EMULATOR_PORT:-5576}
 SERIAL=emulator-$PORT
 OUT=$(readlink -m -- "${ATRAMENT_EMULATOR_OUT:-$ROOT/build-atrament-android/emulator-test}")
 IMAGE='system-images;android-36;google_apis;x86_64'
 PKG=io.github.januszbit.atrament.gallery
 export ANDROID_SDK_ROOT=$SDK ANDROID_HOME=$SDK
-export ANDROID_USER_HOME=$HOME/.cache/brulion-android-user-atramentapk
+# (Not the AVD of this script's first copies, on port 5578 without a lock: they would wipe it.)
+export ANDROID_USER_HOME=$HOME/.cache/brulion-android-user-atrament-android
 export ANDROID_AVD_HOME=$ANDROID_USER_HOME/avd
 mkdir -p -- "$OUT" "$ANDROID_AVD_HOME"
 # One run at a time on this AVD and port: a second one (another worktree's copy of this script)
@@ -168,7 +169,18 @@ check "the button Zapisz, clickable" in_tree 'text="Zapisz" [^>]*class="android.
 check "the switch, checkable and checked" in_tree 'class="android.widget.Switch"[^>]*checkable="true" checked="true"'
 check "the slider" in_tree 'class="android.widget.SeekBar"'
 check "the note's text in an EditText" in_tree 'text="Jutro o 9 zadzwonić do Łucji.'
+# shellcheck disable=SC2016 # (a regular expression: \$ is a dollar)
+check "a tab's place among its tabs (tab 2 of 4)" in_tree 'class="android.app.ActionBar\$Tab"'
 check "bounds on the screen, below the status bar" in_tree 'text="Zapisz" [^>]*bounds="\[[0-9]*,[1-9][0-9]*\]'
+
+info "Back (predictive back: no KEYCODE_BACK for an app targeting Android 16)"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+not_in_front() { ! in_front; }
+check "Back with nothing to close sends the gallery to the background" not_in_front
+check "... alive, not finished" running
+adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
+sleep 3
 
 info "Back and forth: the background and the foreground"
 adb shell input keyevent KEYCODE_HOME
@@ -248,7 +260,7 @@ check "... and a composition's region" told "3,3 composing 0,3"
 check "the input method was restarted for the field (fieldChanged 5)" adb_log_has "fieldChanged 5"
 
 check "nothing crashed" no_crash
-adb logcat -d >"$OUT/logcat.txt"
+timeout 30 "$SDK/platform-tools/adb" -s "$SERIAL" logcat -d >"$OUT/logcat.txt" 2>/dev/null || true # (a log for the reader only)
 # ATRAMENT_EMULATOR_KEEP=1: the emulator stays (for adb by hand) until $OUT/keep is removed, an
 # hour at most (steam-run's sandbox ends it with this script).
 if [[ ${ATRAMENT_EMULATOR_KEEP:-0} == 1 ]]; then

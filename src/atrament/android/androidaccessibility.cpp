@@ -76,6 +76,38 @@ void addActions(const AccessibilityNode &node, NodeInfo &i)
         i.actions.push_back(node.hasRange ? a11y::ActionSetProgress : a11y::ActionSetText);
 }
 
+// The node's bounds cut by every scrolling area around it: what is scrolled away is not where a
+// finger exploring by touch finds it (empty when nothing of it is shown).
+Rect clippedBounds(const AccessibilityTree &tree, const AccessibilityNode &node)
+{
+    Rect r = node.bounds;
+    for (const AccessibilityNode *s = tree.node(node.scrollAncestor); s; s = tree.node(s->scrollAncestor)) {
+        if (!r.intersects(s->scrollViewport))
+            return Rect{{r.left(), std::clamp(r.top(), s->scrollViewport.top(), s->scrollViewport.bottom())}, {}};
+        r = r.intersected(s->scrollViewport);
+    }
+    return r;
+}
+
+// A tab list's tabs as one row of columns, a tab's place in it ("tab 2 of 4").
+void addCollectionInfo(const AccessibilityTree &tree, const AccessibilityNode &node, NodeInfo &i)
+{
+    const auto tabsOf = [&](const AccessibilityNode &list) {
+        std::vector<const AccessibilityNode *> tabs;
+        for (const int c : tree.childIndexes(list))
+            if (tree.node(c)->role == Role::Tab)
+                tabs.push_back(tree.node(c));
+        return tabs;
+    };
+    if (node.role == Role::TabList)
+        i.columnCount = int(tabsOf(node).size());
+    const AccessibilityNode *parent = tree.parentOf(node);
+    if (node.role == Role::Tab && parent && parent->role == Role::TabList) {
+        const auto tabs = tabsOf(*parent);
+        i.columnIndex = int(std::ranges::find(tabs, &node) - tabs.begin());
+    }
+}
+
 } // namespace
 
 int VirtualIds::idOf(AccessNodeId node, bool isRoot)
@@ -102,16 +134,15 @@ void VirtualIds::forget(AccessNodeId node)
     }
 }
 
-NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, float density, VirtualIds &ids)
+namespace {
+
+// What the node is called and what it says: a text input's text and its name as the hint, a
+// button's or a text's name as its text, any other node's as its content description.
+void addTexts(const AccessibilityNode &node, NodeInfo &i)
 {
-    NodeInfo i;
-    i.id = idFor(tree, ids, node.id);
-    if (const AccessibilityNode *parent = tree.parentOf(node))
-        i.parent = idFor(tree, ids, parent->id);
-    for (const int child : tree.childIndexes(node))
-        i.children.push_back(idFor(tree, ids, tree.node(child)->id));
     const RoleClass &c = classOf(node.role);
-    i.className = c.className;
+    // (A press that toggles — a "like" — is read as a toggle button.)
+    i.className = node.role == Role::Button && node.states.checkable ? u"android.widget.ToggleButton" : c.className;
     if (node.role == Role::TextInput) {
         i.text = node.value;
         i.hint = node.name;
@@ -124,7 +155,10 @@ NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, 
         i.contentDescription = node.name;
     }
     i.tooltip = node.description;
-    i.bounds = node.bounds.scaled(density);
+}
+
+void addStates(const AccessibilityNode &node, NodeInfo &i)
+{
     const AccessibilityStates &s = node.states;
     i.clickable = (node.actions & actionBit(AccessibilityAction::Click)) != 0;
     i.focusable = s.focusable;
@@ -138,18 +172,41 @@ NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, 
     i.scrollable = node.scrolls;
     i.selected = s.selected;
     i.heading = node.role == Role::Heading;
-    i.visible = !s.offscreen;
-    addActions(node, i);
+    i.visible = !s.offscreen && !i.bounds.isEmpty();
+}
+
+// A slider's or progress bar's range and its value's text; a list's rows, a row's place.
+void addRanges(const AccessibilityTree &tree, const AccessibilityNode &node, NodeInfo &i)
+{
     if (node.hasRange) {
         i.hasRange = true;
         i.rangeMin = node.range.min;
         i.rangeMax = node.range.max;
         i.rangeCurrent = node.range.value;
+        i.stateDescription = node.value;
     }
+    addCollectionInfo(tree, node, i);
     if (node.role == Role::List)
         i.rowCount = int(node.rowCount);
     if (node.role == Role::ListItem)
         i.rowIndex = int(node.rowIndex);
+}
+
+} // namespace
+
+NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, float density, VirtualIds &ids)
+{
+    NodeInfo i;
+    i.id = idFor(tree, ids, node.id);
+    if (const AccessibilityNode *parent = tree.parentOf(node))
+        i.parent = idFor(tree, ids, parent->id);
+    for (const int child : tree.childIndexes(node))
+        i.children.push_back(idFor(tree, ids, tree.node(child)->id));
+    addTexts(node, i);
+    i.bounds = clippedBounds(tree, node).scaled(density);
+    addStates(node, i);
+    addActions(node, i);
+    addRanges(tree, node, i);
     return i;
 }
 

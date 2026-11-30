@@ -165,6 +165,69 @@ private Q_SLOTS:
         QCOMPARE(i.selectionEnd, note->selection.range().end);
     }
 
+    // From the native audit (impeccable audit.native.md, android.md): a slider says its value, not
+    // a bare number; tabs say "2 of 4"; a press that toggles is a ToggleButton; nothing reaches
+    // past the scrolling area it is shown in.
+    void auditedSemantics()
+    {
+        Harness h;
+        const AccessibilityNode *slider = h.find(Role::Slider);
+        NodeInfo i = h.info(*slider);
+        // (Its value text when the element gives one: Atrament's slider gives its number only —
+        // TalkBack then reads RangeInfo; "100 %" needs a value text in the core.)
+        QCOMPARE(q(i.stateDescription), q(slider->value));
+
+        const AccessibilityNode *sections = h.find(Role::TabList, u"Sekcje");
+        QVERIFY(sections);
+        QCOMPARE(h.info(*sections).columnCount, 4);
+        int index = 0;
+        for (const int c : h.tree().childIndexes(*sections)) {
+            const NodeInfo tab = h.info(*h.tree().node(c));
+            QCOMPARE(tab.columnIndex, index++);
+            QCOMPARE(tab.rowIndex, -1);
+        }
+
+        // Lubię: a button that is checkable.
+        for (const AccessibilityNode *n : h.tree().nodes())
+            if (n->role == Role::Button && n->states.checkable)
+                QCOMPARE(q(h.info(*n).className), QStringLiteral("android.widget.ToggleButton"));
+    }
+
+    void clippedToTheScrollingArea()
+    {
+        // A phone's height: the lower controls are scrolled out of the content's area.
+        auto platform = std::make_shared<TestPlatform>();
+        App app{platform, loadFonts()};
+        TestWindow &tw = platform->newWindow({400, 500}, 2.0f);
+        tw.setRasterize(false);
+        auto gallery = app.newEntity<gallery::Gallery>();
+        gallery.update(app, [](gallery::Gallery &g, Context<gallery::Gallery> &) { g.section = 1; });
+        Window &w = app.openWindow(tw, gallery);
+        w.setAccessibilityEnabled(true);
+        tw.settle();
+        VirtualIds ids;
+        int partly = 0;
+        int hidden = 0;
+        for (const AccessibilityNode *n : w.accessibilityTree().nodes()) {
+            const AccessibilityNode *scroller = w.accessibilityTree().node(n->scrollAncestor);
+            if (!scroller)
+                continue;
+            const Rect area = scroller->scrollViewport.scaled(2.0f);
+            const Rect full = n->bounds.scaled(2.0f);
+            const NodeInfo i = nodeInfo(w.accessibilityTree(), *n, 2.0f, ids);
+            QVERIFY2(i.bounds.top() >= area.top() - 0.01f && i.bounds.bottom() <= area.bottom() + 0.01f,
+                     qPrintable(q(n->name)));
+            if (full.bottom() > area.bottom() && full.top() < area.bottom())
+                ++partly;
+            if (full.top() >= area.bottom()) {
+                ++hidden;
+                QVERIFY(!i.visible);
+            }
+        }
+        QVERIFY(partly > 0 || hidden > 0); // (the case is there)
+        QVERIFY(hidden > 0);
+    }
+
     void actions()
     {
         QCOMPARE(actionRequest(a11y::ActionClick, {}, 0, 0, 0)->action, AccessibilityAction::Click);

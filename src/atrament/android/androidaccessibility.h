@@ -59,8 +59,11 @@ struct NodeInfo {
     int selectionStart = -1, selectionEnd = -1;
     bool hasRange = false;
     float rangeMin = 0, rangeMax = 0, rangeCurrent = 0;
-    int rowCount = -1; // a list's CollectionInfo
-    int rowIndex = -1; // a list item's CollectionItemInfo
+    int rowCount = -1;               // a list's CollectionInfo
+    int rowIndex = -1;               // a list item's CollectionItemInfo
+    int columnCount = -1;            // a tab list's tabs (one row of them)
+    int columnIndex = -1;            // a tab's place among them
+    std::u16string stateDescription; // a slider's or progress bar's value as text ("100 %")
 };
 
 NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, float density, VirtualIds &ids);

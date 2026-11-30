@@ -6,7 +6,10 @@ package io.github.januszbit.atrament
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.app.Activity
 import android.os.Build
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
@@ -62,6 +65,33 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
         if (!accessibilityManager.isTouchExplorationEnabled) return super.dispatchHoverEvent(event)
         return accessibility.hover(event.x, event.y, event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) ||
             super.dispatchHoverEvent(event)
+    }
+
+    // Back (Android 16 sends no KEYCODE_BACK to an app targeting it: predictive back): Atrament's
+    // key "back" first — a popup closes, a field lets go —, else what the system does for an
+    // activity (a task's root goes to the background). Its back-to-home animation is lost while
+    // the callback is registered: AtramentView registers it for as long as it is shown.
+    private val backCallback: Any? = if (Build.VERSION.SDK_INT >= 33) OnBackInvokedCallback { back() } else null
+
+    private fun back() {
+        val down = nativeKey(handle, true, KeyEvent.KEYCODE_BACK, 0, 0, 0, false)
+        val up = nativeKey(handle, false, KeyEvent.KEYCODE_BACK, 0, 0, 0, false)
+        if (down || up) return
+        val activity = context as? Activity ?: return
+        if (activity.isTaskRoot) activity.moveTaskToBack(false) else activity.finish()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= 33)
+            findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback as OnBackInvokedCallback)
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= 33)
+            findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(backCallback as OnBackInvokedCallback)
+        super.onDetachedFromWindow()
     }
 
     fun release() {
