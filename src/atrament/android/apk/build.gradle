@@ -42,7 +42,8 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release'
+                arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release',
+                    "-DATRAMENT_WGPU_ROOT=${System.getenv('ATRAMENT_WGPU_ROOT') ?: ''}"
             }
         }
     }

@@ -3,6 +3,7 @@
 // on the main thread — posted tasks and timers through its looper (an eventfd and a timerfd), a
 // frame at the Choreographer's vertical blank, the CPU renderer's pixels into the view's surface.
 // AtramentView (Kotlin) drives it through JNI (jni.cpp): the surface, the size, the input.
+#include "gpu/gpupresenter.h"
 #include "raster/raster.h"
 #include "ui/platform.h"
 
@@ -135,6 +136,7 @@ private:
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
     Point m_pointer;
     Modifiers m_modifiers;
+    GpuPresenter m_gpu; // the GPU renderer when asked for and there; else the CPU one below
     RasterRenderer m_renderer;
     RasterTarget m_target;
     int m_frames = 0;

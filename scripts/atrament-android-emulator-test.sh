@@ -11,7 +11,7 @@
 #
 # Environment: ANDROID_SDK_ROOT (default ~/.cache/brulion-android-sdk), ATRAMENT_EMULATOR_PORT
 # (default 5576: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
-# logcat), ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
+# logcat), ATRAMENT_EMULATOR_RENDERER=gpu asks for the GPU renderer, ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
 set -euo pipefail
 
 SCRIPT=$(readlink -f -- "$0")
@@ -132,12 +132,20 @@ same() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") < 50)); }
 
 info "Installing and starting the gallery"
 adb install -r "$APK" >/dev/null
+# ATRAMENT_EMULATOR_RENDERER=gpu: the GPU renderer (gpu/gpupresenter.h) asked for.
+if [[ ${ATRAMENT_EMULATOR_RENDERER:-cpu} == gpu ]]; then
+  adb shell setprop debug.atrament.renderer gpu
+fi
 adb logcat -c
 adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
 sleep 4
 check "the gallery runs" running
 check "the gallery is in front" in_front
 check "its first frame went into the surface" first_frame
+gpu_frame() { adb logcat -d -s Atrament:I | grep "first frame.*(GPU)" >/dev/null; }
+if [[ ${ATRAMENT_EMULATOR_RENDERER:-cpu} == gpu ]]; then
+  check "... drawn by the GPU renderer (WebGPU on Vulkan)" gpu_frame
+fi
 shot start
 check "its first frame is drawn (many colours on screen)" many_colours start
 density=$(adb shell wm density | tr -d '\r' | awk '{print $NF}')
@@ -246,7 +254,10 @@ check "deleted around the caret, a letter committed ($state)" has "$state" "text
 # misspelled word and the space after it, at the text's end — Gboard corrects it there through
 # deleteSurroundingText, commitCorrection and commitText in one batch, as in Android's EditText;
 # the emulator's Gboard commits letter by letter, composing nothing, in EditText too.
-gboard_keys() { adb shell uiautomator dump --windows /sdcard/keys.xml >/dev/null 2>&1; adb shell cat /sdcard/keys.xml >"$OUT/keys.xml"; }
+gboard_keys() { # (a failed dump leaves no keys to find: the check below fails, the run goes on)
+  adb shell uiautomator dump --windows /sdcard/keys.xml >/dev/null 2>&1 || true
+  adb shell cat /sdcard/keys.xml >"$OUT/keys.xml" 2>/dev/null || true
+}
 key_at() { python3 -I - "$OUT/keys.xml" "$1" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()

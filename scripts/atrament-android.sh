@@ -15,6 +15,8 @@
 #   ATRAMENT_ANDROID_BUILD build directory (default build-atrament-android)
 #   GRADLE                 the gradle program (default: Gradle 9.5.1 of ~/.gradle's wrapper, else nixpkgs')
 #   JAVA_HOME              JDK 21 (default: nixpkgs' jdk21_headless)
+#   ATRAMENT_WGPU_ROOT     wgpu-native for Android (scripts/wgpu-native-android.sh; default its
+#                          ~/.cache/brulion-wgpu-native/v29.0.1.1 when there): the GPU renderer
 set -euo pipefail
 
 SCRIPT=$(readlink -f -- "$0")
@@ -44,6 +46,10 @@ export ANDROID_HOME=$ANDROID_SDK_ROOT
 export NDK_VERSION=${NDK_VERSION:-27.2.12479018}
 ATRAMENT_ANDROID_BUILD=$(readlink -m -- "${ATRAMENT_ANDROID_BUILD:-$ROOT/build-atrament-android}")
 export ATRAMENT_ANDROID_BUILD
+# The GPU renderer's wgpu-native (scripts/wgpu-native-android.sh), when built: linked in.
+if [[ -z ${ATRAMENT_WGPU_ROOT:-} && -d $HOME/.cache/brulion-wgpu-native/v29.0.1.1 ]]; then
+  export ATRAMENT_WGPU_ROOT=$HOME/.cache/brulion-wgpu-native/v29.0.1.1
+fi
 [[ -d $ANDROID_SDK_ROOT/ndk/$NDK_VERSION ]] ||
   die "no NDK $NDK_VERSION in $ANDROID_SDK_ROOT (scripts/android-build.sh installs it)"
 if [[ -z ${JAVA_HOME:-} ]]; then

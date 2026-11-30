@@ -11,6 +11,12 @@ get_filename_component(BRULION_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSO
 set(PROJECT_SOURCE_DIR ${BRULION_ROOT})
 set(BRULION_WERROR ON)
 include(${BRULION_ROOT}/cmake/BrulionWarnings.cmake)
+# The GPU renderer's WebGPU (wgpu-native for this ABI, scripts/wgpu-native-android.sh), when given:
+# ATRAMENT_WGPU_ROOT/<abi>/{include,lib/libwgpu_native.a}, linked in statically.
+if(ATRAMENT_WGPU_ROOT AND EXISTS ${ATRAMENT_WGPU_ROOT}/${ANDROID_ABI}/lib/libwgpu_native.a)
+    set(BRULION_WEBGPU_INCLUDE_DIR ${ATRAMENT_WGPU_ROOT}/${ANDROID_ABI}/include CACHE PATH "" FORCE)
+    set(BRULION_WEBGPU_LIBRARY ${ATRAMENT_WGPU_ROOT}/${ANDROID_ABI}/lib/libwgpu_native.a CACHE FILEPATH "" FORCE)
+endif()
 add_subdirectory(${BRULION_ROOT}/3rdparty/harfbuzz harfbuzz)
 add_subdirectory(${BRULION_ROOT}/src/atrament atrament)
 

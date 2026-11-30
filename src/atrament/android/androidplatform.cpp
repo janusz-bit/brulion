@@ -160,6 +160,7 @@ void AndroidWindow::setSurface(ANativeWindow *surface)
 {
     if (m_surface == surface)
         return;
+    m_gpu.reset(); // (its WebGPU surface on the old window goes before the window)
     if (m_surface)
         ANativeWindow_release(m_surface);
     m_surface = surface;
@@ -250,6 +251,12 @@ void AndroidWindow::present(const Scene &scene, Atlas &atlas)
         return;
     const int w = m_widthPx;
     const int h = m_heightPx;
+    if (m_gpu.present(NativeSurface{NativeSurface::Android{m_surface}}, scene, atlas, w, h, white())) {
+        if (m_frames++ == 0)
+            __android_log_print(ANDROID_LOG_INFO, "Atrament", "first frame: %dx%d px at %.2f px/dp (GPU)", w, h,
+                                double(m_density));
+        return;
+    }
     if (m_target.width != w || m_target.height != h)
         m_target.resize(w, h);
     m_renderer.render(scene, atlas, m_target, white());
