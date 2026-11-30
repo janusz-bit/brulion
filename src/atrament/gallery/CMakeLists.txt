@@ -27,6 +27,22 @@ if(TARGET brulion_atrament_win32)
     brulion_set_warning_flags(atrament-gallery-win32)
 endif()
 
+# In the browser with no Qt (docs/ATRAMENT.md "M4, the browser"): the program, its page and the
+# fonts preloaded into its file system (build-dir/atrament/gallery/web/ is the site).
+if(TARGET brulion_atrament_webplatform)
+    add_executable(atrament-gallery-web webmain.cpp)
+    target_link_libraries(atrament-gallery-web PRIVATE brulion_atrament_galleryview brulion_atrament_webplatform)
+    set(_web ${CMAKE_CURRENT_BINARY_DIR}/web)
+    set_target_properties(atrament-gallery-web PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF
+        SUFFIX ".js" RUNTIME_OUTPUT_DIRECTORY ${_web})
+    target_link_options(atrament-gallery-web PRIVATE
+        "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/assets/fonts@/fonts"
+        "SHELL:--exclude-file *.txt" "SHELL:--exclude-file *.md"
+        -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web -sEXIT_RUNTIME=0)
+    brulion_set_warning_flags(atrament-gallery-web)
+    configure_file(web/index.html ${_web}/index.html COPYONLY)
+endif()
+
 if(NOT TARGET brulion_atrament_qt)
     return()
 endif()

@@ -1,0 +1,411 @@
+// The page's half of Atrament's browser platform (src/atrament/web/webplatform.cpp; docs/ATRAMENT.md
+// "M4, the browser"), an Emscripten --js-library. The page has a <canvas id="atrament"> filling it;
+// this adds a hidden <textarea> that takes the keyboard (an input method composes in it, a phone
+// shows its keyboard for it), hands the DOM's events to the C++ side as numbers and UTF-16 strings,
+// and shows the frames the CPU renderer drew with putImageData.
+//
+// The textarea holds one space and nothing else: Android's keyboards (keydown 229, then `input`
+// events) delete with deleteContentBackward only when there is something before the caret.
+addToLibrary({
+  $AtramentWeb: {
+    canvas: null,
+    area: null,
+    ctx: null,
+    framePending: false,
+    clipboard: '',
+    touchId: null,
+    // For tests and measurements (tests/atrament/web/atrament-web.mjs): frames shown, when the first
+    // was, how long each took (the elements, layout, scene, CPU raster and putImageData; ms).
+    frames: 0,
+    firstFrameAt: null,
+    frameTimes: [],
+    sentinel: ' ',
+
+    mods(e) {
+      return (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0) |
+          (e.getModifierState && e.getModifierState('AltGraph') ? 16 : 0);
+    },
+    // Calls f(pointer, length) with `s` as UTF-16 in the module's memory.
+    withString(s, f) {
+      const bytes = s.length * 2 + 2;
+      const p = _malloc(bytes);
+      stringToUTF16(s, p, bytes);
+      try {
+        return f(p, s.length);
+      } finally {
+        _free(p);
+      }
+    },
+    at(e) {
+      const r = AtramentWeb.canvas.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    },
+    // The module's linear memory (measurements).
+    memoryBytes() {
+      return HEAPU8.length;
+    },
+    // The focused field's text (tests), or null when no element takes text.
+    focusedText() {
+      const cap = 1 << 16, p = _malloc(cap * 2);
+      try {
+        const n = _atrament_web_focused_text(p, cap);
+        return n < 0 ? null : UTF16ToString(p, n * 2);
+      } finally {
+        _free(p);
+      }
+    },
+    resetArea() {
+      const a = AtramentWeb.area;
+      a.value = AtramentWeb.sentinel;
+      a.setSelectionRange(a.value.length, a.value.length);
+    },
+    text(kind, s) {
+      return AtramentWeb.withString(s || '', (p, n) => _atrament_web_text(kind, p, n));
+    },
+    key(down, e) {
+      return AtramentWeb.withString(e.key || '', (kp, kn) => AtramentWeb.withString(e.code || '',
+          (cp, cn) => _atrament_web_key(down, kp, kn, cp, cn, AtramentWeb.mods(e), e.repeat ? 1 : 0)));
+    },
+    keydown(e) {
+      if (e.isComposing || e.keyCode === 229)
+        return; // the input method's: composition and `input` events follow
+      const shortcut = (e.ctrlKey || e.metaKey) && !e.altKey;
+      if (shortcut && e.code === 'KeyV')
+        return; // the `paste` event brings the text, then ctrl-v
+      const handled = AtramentWeb.key(1, e);
+      if (shortcut && (e.code === 'KeyC' || e.code === 'KeyX'))
+        return; // the `copy` / `cut` event takes what the app copied
+      const types = [...(e.key || '')].length === 1 && !e.ctrlKey && !e.metaKey;
+      if (handled || types)
+        e.preventDefault();
+    },
+    // --- accessibility: the hidden DOM (src/atrament/web/webaccessibility.h)
+    a11y: null,
+    a11yNodes: new Map(),
+    // One snapshot row: [id, parent, role, flags, x, y, w, h, level, now, min, max, name, value].
+    a11yRows(text) {
+      const unescape = (f) => f.replace(/\\([tn\\])/g, (_, c) => (c === 't' ? '\t' : c === 'n' ? '\n' : '\\'));
+      return text.split('\n').filter((l) => l).map((l) => l.split('\t').map(unescape));
+    },
+    a11yAction(id, action) {
+      return AtramentWeb.withString(id, (p, n) => _atrament_web_a11y_action(p, n, action));
+    },
+    a11yElement(id) {
+      const W = AtramentWeb;
+      let el = W.a11yNodes.get(id);
+      if (!el) {
+        el = document.createElement('div');
+        el.id = `atrament-node-${id}`;
+        el.style.cssText = 'position:absolute;margin:0;padding:0;overflow:hidden;color:transparent;' +
+            'font-size:1px;white-space:pre;pointer-events:none;';
+        // A screen reader's activation and its focus come back as Atrament's actions.
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          W.a11yAction(id, 0);
+        });
+        el.addEventListener('focus', () => W.a11yAction(id, 1));
+        W.a11yNodes.set(id, el);
+      }
+      return el;
+    },
+    a11ySet(el, name, value) {
+      if (value === null || value === undefined || value === '')
+        el.removeAttribute(name);
+      else if (el.getAttribute(name) !== String(value))
+        el.setAttribute(name, value);
+    },
+    // `origin`: the window position of the element it is placed in (an absolute box is placed
+    // within its parent's).
+    a11yApply(el, row, origin) {
+      const W = AtramentWeb;
+      const [, , role, flags, x, y, w, h, level, now, min, max, name, value] = row;
+      const has = (f) => flags.includes(f);
+      el.atX = Number(x);
+      el.atY = Number(y);
+      el.style.left = `${el.atX - origin[0]}px`;
+      el.style.top = `${el.atY - origin[1]}px`;
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
+      W.a11ySet(el, 'role', role);
+      // Static text is its text; any other node is named by its label (and its value, a field's text).
+      if (!role) {
+        if (el.textContent !== name)
+          el.textContent = name;
+      } else {
+        W.a11ySet(el, 'aria-label', name);
+      }
+      W.a11ySet(el, 'aria-level', level !== '0' ? level : null);
+      W.a11ySet(el, 'aria-checked', has('c') ? (has('m') ? 'mixed' : has('C') ? 'true' : 'false') : null);
+      W.a11ySet(el, 'aria-selected', has('s') ? (has('S') ? 'true' : 'false') : null);
+      W.a11ySet(el, 'aria-disabled', has('d') ? 'true' : null);
+      W.a11ySet(el, 'aria-expanded', has('e') ? (has('E') ? 'true' : 'false') : null);
+      W.a11ySet(el, 'aria-multiline', has('M') ? 'true' : null);
+      W.a11ySet(el, 'aria-readonly', role === 'textbox' && !has('t') ? 'true' : null);
+      W.a11ySet(el, 'aria-valuenow', has('r') ? now : null);
+      W.a11ySet(el, 'aria-valuemin', has('r') ? min : null);
+      W.a11ySet(el, 'aria-valuemax', has('r') ? max : null);
+      W.a11ySet(el, 'aria-valuetext', role === 'textbox' ? null : value || null);
+      W.a11ySet(el, 'data-value', role === 'textbox' ? value : null);
+      W.a11ySet(el, 'tabindex', has('f') ? '-1' : null);
+    },
+    a11yUpdate(text) {
+      const W = AtramentWeb;
+      const rows = W.a11yRows(text);
+      const seen = new Set();
+      const placed = new Map(); // a parent element → how many of its children are in place
+      let focused = null;
+      for (const row of rows) {
+        const [id, parent] = row;
+        seen.add(id);
+        const el = W.a11yElement(id);
+        // In tree order under its parent (moved only when it is not where it belongs, so a
+        // screen reader sees no change for a frame that changed nothing).
+        const box = (parent && W.a11yNodes.get(parent)) || W.a11y;
+        W.a11yApply(el, row, box === W.a11y ? [0, 0] : [box.atX, box.atY]);
+        const i = placed.get(box) || 0;
+        placed.set(box, i + 1);
+        const at = [...box.childNodes].filter((c) => c.nodeType === 1)[i] || null;
+        if (at !== el)
+          box.insertBefore(el, at);
+        if (row[3].includes('F'))
+          focused = el;
+      }
+      for (const [id, el] of W.a11yNodes)
+        if (!seen.has(id)) {
+          el.remove();
+          W.a11yNodes.delete(id);
+        }
+      // The focused node: the canvas's (and the textarea's) active descendant, the field's name
+      // on the textarea that takes its text.
+      W.a11ySet(W.canvas, 'aria-activedescendant', focused ? focused.id : null);
+      W.a11ySet(W.area, 'aria-label', focused ? focused.getAttribute('aria-label') : null);
+    },
+
+    listen() {
+      const W = AtramentWeb, c = W.canvas, a = W.area;
+      const passive = { passive: false };
+      c.addEventListener('mousedown', (e) => {
+        const [x, y] = W.at(e);
+        e.preventDefault(); // (the textarea or the canvas keeps the keyboard)
+        if (document.activeElement !== a)
+          c.focus({ preventScroll: true });
+        _atrament_web_pointer(0, 0, x, y, e.button, e.detail, W.mods(e), e.timeStamp);
+      });
+      window.addEventListener('mouseup', (e) => {
+        const [x, y] = W.at(e);
+        _atrament_web_pointer(0, 1, x, y, e.button, e.detail, W.mods(e), e.timeStamp);
+      });
+      window.addEventListener('mousemove', (e) => {
+        const [x, y] = W.at(e);
+        _atrament_web_pointer(0, 2, x, y, 0, 0, W.mods(e), e.timeStamp);
+      });
+      c.addEventListener('mouseleave', (e) => {
+        const [x, y] = W.at(e);
+        _atrament_web_pointer(0, 3, x, y, 0, 0, W.mods(e), e.timeStamp);
+      });
+      c.addEventListener('contextmenu', (e) => e.preventDefault());
+      c.addEventListener('wheel', (e) => {
+        const [x, y] = W.at(e);
+        if (_atrament_web_wheel(x, y, e.deltaX, e.deltaY, e.deltaMode, W.mods(e)))
+          e.preventDefault();
+      }, passive);
+      const touch = (action) => (e) => {
+        e.preventDefault(); // no mouse events after it, no scrolling of the page
+        const t = [...e.changedTouches].find((t) => action === 0 ? W.touchId === null : t.identifier === W.touchId);
+        if (!t)
+          return;
+        W.touchId = action === 0 ? t.identifier : action >= 2 ? null : W.touchId;
+        const [x, y] = W.at(t);
+        _atrament_web_pointer(1, action, x, y, 0, 0, 0, e.timeStamp);
+      };
+      c.addEventListener('touchstart', touch(0), passive);
+      c.addEventListener('touchmove', touch(1), passive);
+      c.addEventListener('touchend', touch(2), passive);
+      c.addEventListener('touchcancel', touch(3), passive);
+      for (const el of [a, c]) {
+        el.addEventListener('keydown', (e) => W.keydown(e));
+        el.addEventListener('keyup', (e) => {
+          if (!e.isComposing && e.keyCode !== 229)
+            W.key(0, e);
+        });
+        el.addEventListener('focus', () => _atrament_web_focus(1));
+        el.addEventListener('blur', () => _atrament_web_focus(0));
+      }
+      a.addEventListener('compositionupdate', (e) => W.text(1, e.data));
+      a.addEventListener('compositionend', (e) => {
+        W.text(2, e.data);
+        W.resetArea();
+      });
+      a.addEventListener('input', (e) => {
+        if (e.isComposing || /Composition/.test(e.inputType || ''))
+          return;
+        if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText')
+          W.text(0, e.data || '');
+        else if (e.inputType === 'deleteContentBackward')
+          W.text(3, '');
+        else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')
+          W.text(4, '');
+        W.resetArea();
+      });
+      const copy = (e) => {
+        e.clipboardData.setData('text/plain', W.clipboard);
+        e.preventDefault();
+      };
+      a.addEventListener('copy', copy);
+      a.addEventListener('cut', copy);
+      a.addEventListener('paste', (e) => {
+        e.preventDefault();
+        W.text(5, e.clipboardData.getData('text/plain'));
+      });
+      document.addEventListener('copy', (e) => {
+        if (document.activeElement === c)
+          copy(e);
+      });
+      document.addEventListener('paste', (e) => {
+        if (document.activeElement === c) {
+          e.preventDefault();
+          W.text(5, e.clipboardData.getData('text/plain'));
+        }
+      });
+      window.addEventListener('resize', () => _atrament_web_resized());
+      // A change of devicePixelRatio (zoom, another screen) is no resize of the window.
+      const watchScale = () => {
+        matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+          _atrament_web_resized();
+          watchScale();
+        }, { once: true });
+      };
+      watchScale();
+    },
+  },
+
+  atrament_web_attach__deps: ['$AtramentWeb', '$stringToUTF16', '$UTF16ToString', 'malloc', 'free'],
+  atrament_web_attach: function () {
+    const W = AtramentWeb;
+    W.canvas = document.getElementById('atrament');
+    W.canvas.tabIndex = 0;
+    const a = document.createElement('textarea');
+    a.setAttribute('autocapitalize', 'sentences');
+    a.setAttribute('autocomplete', 'off'); // (no password manager over a note's field)
+    a.setAttribute('translate', 'no');
+    a.setAttribute('aria-hidden', 'true');
+    a.tabIndex = -1;
+    a.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;padding:0;border:0;margin:0;' +
+        'opacity:0;resize:none;overflow:hidden;font-size:16px;caret-color:transparent;pointer-events:none;';
+    document.body.appendChild(a);
+    W.area = a;
+    W.resetArea();
+    W.listen();
+    window.atramentWeb = W; // (tests and measurements)
+  },
+
+  atrament_web_a11y_offer: function () {
+    const W = AtramentWeb;
+    if (W.a11y)
+      return;
+    W.a11y = document.createElement('div');
+    W.a11y.id = 'atrament-a11y';
+    // The nodes' names are the canvas's text: a page translator must not change them alone.
+    W.a11y.setAttribute('translate', 'no');
+    W.a11y.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;';
+    // Keys pressed while a screen reader's focus is on a node go to Atrament, as from the canvas.
+    W.a11y.addEventListener('keydown', (e) => W.keydown(e));
+    W.a11y.addEventListener('keyup', (e) => {
+      if (!e.isComposing && e.keyCode !== 229)
+        W.key(0, e);
+    });
+    document.body.appendChild(W.a11y);
+    // The enable button: out of sight until the keyboard reaches it (a skip link's pattern).
+    const style = document.createElement('style');
+    style.textContent = '#atrament-a11y-enable:not(:focus-visible){position:fixed;left:-10000px;top:0;' +
+        'width:1px;height:1px;overflow:hidden}#atrament-a11y-enable:focus-visible{position:fixed;left:8px;top:8px;' +
+        'z-index:1;padding:8px 12px;font:inherit;background:Canvas;color:CanvasText;outline:2px solid Highlight;' +
+        'outline-offset:2px}';
+    document.head.appendChild(style);
+    // The page's own button (its language), else one of ours: visually hidden, the first thing a
+    // screen reader finds; activating it turns the tree on.
+    let button = document.getElementById('atrament-a11y-enable');
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'atrament-a11y-enable';
+      button.textContent = 'Enable accessibility';
+      document.body.insertBefore(button, document.body.firstChild);
+    }
+    button.addEventListener('click', () => {
+      _atrament_web_a11y_enable(1);
+      button.remove();
+      _atrament_web_frame();
+    }, { once: true });
+  },
+
+  atrament_web_a11y_update__deps: ['$UTF16ToString'],
+  atrament_web_a11y_update: function (text, length) {
+    AtramentWeb.a11yUpdate(UTF16ToString(text, length * 2));
+  },
+
+  atrament_web_width: () => AtramentWeb.canvas.clientWidth,
+  atrament_web_height: () => AtramentWeb.canvas.clientHeight,
+  atrament_web_dpr: () => window.devicePixelRatio || 1,
+
+  atrament_web_request_frame: function () {
+    const W = AtramentWeb;
+    if (W.framePending)
+      return;
+    W.framePending = true;
+    requestAnimationFrame(() => {
+      W.framePending = false;
+      const t0 = performance.now();
+      _atrament_web_frame();
+      if (W.frameTimes.length < 100000)
+        W.frameTimes.push(performance.now() - t0);
+    });
+  },
+
+  atrament_web_present: function (rgba, width, height) {
+    const W = AtramentWeb, c = W.canvas;
+    if (c.width !== width)
+      c.width = width;
+    if (c.height !== height)
+      c.height = height;
+    W.ctx = W.ctx || c.getContext('2d', { alpha: false });
+    W.ctx.putImageData(new ImageData(new Uint8ClampedArray(HEAPU8.buffer, rgba, width * height * 4), width, height), 0, 0);
+    if (!W.frames++)
+      W.firstFrameAt = performance.now();
+  },
+
+  atrament_web_set_cursor__deps: ['$UTF8ToString'],
+  atrament_web_set_cursor: function (css) {
+    AtramentWeb.canvas.style.cursor = UTF8ToString(css);
+  },
+
+  atrament_web_set_title__deps: ['$UTF16ToString'],
+  atrament_web_set_title: function (text, length) {
+    if (length > 0)
+      document.title = UTF16ToString(text, length * 2);
+  },
+
+  atrament_web_write_clipboard__deps: ['$UTF16ToString'],
+  atrament_web_write_clipboard: function (text, length) {
+    const s = UTF16ToString(text, length * 2);
+    AtramentWeb.clipboard = s;
+    // Outside a `copy` event (a menu's Copy): the async API, where the page may use it.
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(s).catch(() => {});
+  },
+
+  atrament_web_text_input: function (on, x, y, width, height, purpose) {
+    const W = AtramentWeb, a = W.area;
+    if (!on) {
+      if (document.activeElement === a)
+        W.canvas.focus({ preventScroll: true });
+      return;
+    }
+    // (InputHandler::Purpose: Text, Url, Email, Number, Password, Multiline.)
+    a.inputMode = ['text', 'url', 'email', 'decimal', 'text', 'text'][purpose] || 'text';
+    a.style.left = `${x}px`;
+    a.style.top = `${y}px`;
+    a.style.height = `${Math.max(1, height)}px`;
+    if (document.activeElement !== a)
+      a.focus({ preventScroll: true });
+  },
+});

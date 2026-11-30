@@ -1,0 +1,338 @@
+#include "web/webplatform.h"
+
+#include "raster/raster.h"
+#include "ui/window.h"
+#include "web/webaccessibility.h"
+#include "web/webinput.h"
+
+#include <emscripten/emscripten.h>
+#include <emscripten/eventloop.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+// The page's half (atramentweb.js, linked with --js-library).
+extern "C" {
+void atrament_web_attach();
+double atrament_web_width();
+double atrament_web_height();
+double atrament_web_dpr();
+void atrament_web_request_frame();
+void atrament_web_present(const std::uint8_t *rgba, int width, int height);
+void atrament_web_set_cursor(const char *css);
+void atrament_web_set_title(const char16_t *text, int length);
+void atrament_web_write_clipboard(const char16_t *text, int length);
+// The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
+void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
+// The hidden DOM: offered (the enable button shown), then mirroring a snapshot (domSnapshot).
+void atrament_web_a11y_offer();
+void atrament_web_a11y_update(const char16_t *snapshot, int length);
+}
+
+namespace brulion::atrament::web {
+
+namespace {
+
+class WebWindow;
+WebPlatform *g_platform = nullptr;
+WebWindow *g_window = nullptr;
+
+class WebWindow final : public PlatformWindow {
+public:
+    explicit WebWindow(WebPlatform &platform, const WindowOptions &options)
+        : m_platform(platform)
+    {
+        m_input.send = [this](const PlatformInput &in) { return m_callbacks.input && m_callbacks.input(in); };
+        m_input.handler = [this] { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; };
+        m_input.setClipboard = [this](std::u16string_view text) { m_platform.setClipboardFromPage(text); };
+        g_window = this;
+        atrament_web_attach();
+        setTitle(options.title);
+    }
+    ~WebWindow() override
+    {
+        if (g_window == this)
+            g_window = nullptr;
+    }
+
+    Size contentSize() const override { return {float(atrament_web_width()), float(atrament_web_height())}; }
+    float scaleFactor() const override { return float(std::max(0.25, atrament_web_dpr())); }
+    Point mousePosition() const override { return m_input.pointer(); }
+    Modifiers modifiers() const override { return m_input.modifiers(); }
+    bool isActive() const override { return m_active; }
+
+    void requestFrame() override { atrament_web_request_frame(); }
+
+    void present(const Scene &scene, Atlas &atlas) override
+    {
+        const Size size = contentSize();
+        const float scale = scaleFactor();
+        const int w = std::max(1, int(std::ceil(size.width * scale)));
+        const int h = std::max(1, int(std::ceil(size.height * scale)));
+        if (m_target.width != w || m_target.height != h)
+            m_target.resize(w, h);
+        // Cleared to opaque white, a frame stays opaque (source-over keeps alpha 255): its premultiplied
+        // RGBA bytes are ImageData's straight ones, shown as they are.
+        m_renderer.render(scene, atlas, m_target, white());
+        static_assert(sizeof(Pixel) == 4 && offsetof(Pixel, r) == 0 && offsetof(Pixel, a) == 3);
+        atrament_web_present(reinterpret_cast<const std::uint8_t *>(m_target.pixels.data()), w, h);
+    }
+
+    void setCursor(CursorStyle cursor) override
+    {
+        if (cursor == m_cursor)
+            return;
+        m_cursor = cursor;
+        atrament_web_set_cursor(cssCursor(cursor).data());
+    }
+    void setTitle(std::u16string_view title) override
+    {
+        atrament_web_set_title(title.data(), int(title.size()));
+    }
+    void inputStateChanged() override
+    {
+        InputHandler *h = m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr;
+        if (!h) {
+            atrament_web_text_input(0, 0, 0, 0, 0, 0);
+            return;
+        }
+        const Range caret = h->selection().value_or(InputHandler::Selection{}).range();
+        const Rect at = h->boundsForRange({caret.end, caret.end}).value_or(h->inputBounds().value_or(Rect{}));
+        atrament_web_text_input(1, at.left(), at.top(), at.width(), at.height(), int(h->purpose()));
+    }
+
+    void accessibilityChanged(const std::vector<AccessibilityEvent> &) override
+    {
+        if (!m_bridged)
+            return;
+        const std::u16string snapshot = domSnapshot(m_bridged->accessibilityTree());
+        atrament_web_a11y_update(snapshot.data(), int(snapshot.size()));
+    }
+    void bridge(Window &window)
+    {
+        m_bridged = &window;
+        atrament_web_a11y_offer();
+    }
+    Window *bridged() const { return m_bridged; }
+
+    WebInput &input() { return m_input; }
+    void frame()
+    {
+        if (m_callbacks.frame)
+            m_callbacks.frame();
+    }
+    void resized()
+    {
+        if (m_callbacks.resized)
+            m_callbacks.resized();
+    }
+    void setActive(bool active)
+    {
+        m_active = active;
+        if (m_callbacks.activeChanged)
+            m_callbacks.activeChanged(active);
+    }
+    // The textarea's text changed the field: the window draws it, the textarea follows the caret.
+    void textChanged()
+    {
+        requestFrame();
+        inputStateChanged();
+    }
+
+private:
+    WebPlatform &m_platform;
+    WebInput m_input;
+    RasterRenderer m_renderer;
+    RasterTarget m_target;
+    CursorStyle m_cursor = CursorStyle::Arrow;
+    bool m_active = true;
+    Window *m_bridged = nullptr;
+};
+
+std::u16string_view view(const char16_t *text, int length)
+{
+    return {text, std::size_t(std::max(0, length))};
+}
+
+void timerFired(void *id)
+{
+    if (g_platform)
+        g_platform->runTimer(TimerId(reinterpret_cast<std::uintptr_t>(id)));
+}
+
+} // namespace
+
+WebPlatform::~WebPlatform()
+{
+    for (const auto &[id, t] : m_timers)
+        emscripten_clear_timeout(t.handle);
+    if (g_platform == this)
+        g_platform = nullptr;
+}
+
+std::unique_ptr<PlatformWindow> WebPlatform::openWindow(const WindowOptions &options)
+{
+    if (g_window)
+        return nullptr;
+    g_platform = this;
+    return std::make_unique<WebWindow>(*this, options);
+}
+
+void WebPlatform::post(std::function<void()> task)
+{
+    postDelayed(std::chrono::milliseconds(0), std::move(task));
+}
+
+TimerId WebPlatform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
+{
+    g_platform = this;
+    const TimerId id = m_nextTimer++;
+    Timer &t = m_timers[id];
+    t.task = std::move(task);
+    t.handle = emscripten_set_timeout(timerFired, double(std::max<long long>(0, delay.count())),
+                                      reinterpret_cast<void *>(std::uintptr_t(id)));
+    return id;
+}
+
+void WebPlatform::cancel(TimerId timer)
+{
+    if (const auto t = m_timers.extract(timer))
+        emscripten_clear_timeout(t.mapped().handle);
+}
+
+void WebPlatform::runTimer(TimerId id)
+{
+    auto t = m_timers.extract(id); // (none: cancelled)
+    if (t)
+        t.mapped().task();
+}
+
+void WebPlatform::bridgeAccessibility(Window &window)
+{
+    if (g_window)
+        g_window->bridge(window);
+}
+
+void WebPlatform::writeClipboard(std::u16string_view text)
+{
+    m_clipboard = std::u16string(text);
+    atrament_web_write_clipboard(text.data(), int(text.size()));
+}
+
+} // namespace brulion::atrament::web
+
+using brulion::atrament::Point;
+using brulion::atrament::Size;
+using brulion::atrament::web::g_window;
+using brulion::atrament::web::MouseAction;
+using brulion::atrament::web::TouchAction;
+using brulion::atrament::web::view;
+
+// The page's events (atramentweb.js); each returns whether Atrament handled it (the page then
+// prevents the browser's own action).
+extern "C" {
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_frame()
+{
+    if (g_window)
+        g_window->frame();
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_resized()
+{
+    if (g_window)
+        g_window->resized();
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_focus(int active)
+{
+    if (g_window)
+        g_window->setActive(active != 0);
+}
+
+// A pointer event: `touch` 0 the mouse (MouseAction: down, up, move, leave), 1 the first finger
+// (TouchAction: start, move, end, cancel).
+EMSCRIPTEN_KEEPALIVE int atrament_web_pointer(int touch, int action, double x, double y, int button, int detail,
+                                              int mask, double time)
+{
+    if (!g_window || action < 0 || action > 3)
+        return 0;
+    const Point at{float(x), float(y)};
+    brulion::atrament::web::WebInput &in = g_window->input();
+    return touch ? in.touch(TouchAction(action), at, time)
+                 : in.mouse(MouseAction(action), at, button, detail, unsigned(mask), time);
+}
+
+EMSCRIPTEN_KEEPALIVE int atrament_web_wheel(double x, double y, double dx, double dy, int mode, int mask)
+{
+    return g_window
+            && g_window->input().wheel(Point{float(x), float(y)}, dx, dy, mode, unsigned(mask), g_window->contentSize());
+}
+
+EMSCRIPTEN_KEEPALIVE int atrament_web_key(int down, const char16_t *key, int keyLength, const char16_t *code,
+                                          int codeLength, int mask, int repeat)
+{
+    return g_window
+            && g_window->input().key(down != 0, view(key, keyLength), view(code, codeLength), unsigned(mask),
+                                     repeat != 0);
+}
+
+// The textarea: 0 text typed (insertText), 1 composition update, 2 composition end, 3 Backspace
+// (deleteContentBackward), 4 Enter (insertLineBreak), 5 paste.
+EMSCRIPTEN_KEEPALIVE int atrament_web_text(int kind, const char16_t *text, int length)
+{
+    if (!g_window)
+        return 0;
+    brulion::atrament::web::WebInput &in = g_window->input();
+    const std::u16string_view t = view(text, length);
+    int handled = 1;
+    switch (kind) {
+    case 0:
+    case 2: in.commit(t); break;
+    case 1: in.compose(t); break;
+    case 3: handled = in.deleteBackward(); break;
+    case 4: handled = in.key(true, u"Enter", u"Enter", 0, false); in.key(false, u"Enter", u"Enter", 0, false); break;
+    case 5: handled = in.paste(t); break;
+    default: return 0;
+    }
+    g_window->textChanged();
+    return handled;
+}
+
+// The page's accessibility: 1 a screen reader asked for it (the tree turned on), 0 off.
+EMSCRIPTEN_KEEPALIVE void atrament_web_a11y_enable(int on)
+{
+    if (g_window && g_window->bridged())
+        g_window->bridged()->setAccessibilityEnabled(on != 0);
+}
+
+// An action on a node of the hidden DOM (its id as domNodeId): 0 click, 1 focus, 2 increment,
+// 3 decrement, 4 scroll into view (AccessibilityAction's order). Returns whether it was done.
+EMSCRIPTEN_KEEPALIVE int atrament_web_a11y_action(const char16_t *id, int length, int action)
+{
+    using brulion::atrament::AccessibilityAction;
+    brulion::atrament::Window *w = g_window ? g_window->bridged() : nullptr;
+    const auto node = brulion::atrament::web::nodeIdFromDom(view(id, length));
+    if (!w || !node || action < 0 || action > int(AccessibilityAction::ScrollIntoView))
+        return 0;
+    const bool done = w->performAccessibilityAction(*node, AccessibilityAction(action));
+    g_window->requestFrame();
+    return done;
+}
+
+// The focused element's text into `out` (at most `capacity` code units): its length, -1 when no
+// element takes text. For tests (atramentWeb.focusedText()).
+EMSCRIPTEN_KEEPALIVE int atrament_web_focused_text(char16_t *out, int capacity)
+{
+    brulion::atrament::InputHandler *h = g_window ? g_window->input().handler() : nullptr;
+    if (!h)
+        return -1;
+    const std::u16string text = h->textForRange({0, h->textLength()});
+    const int n = std::min(int(text.size()), capacity);
+    std::copy_n(text.data(), n, out);
+    return n;
+}
+
+} // extern "C"

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#151618">
+<title>Atrament — galeria</title>
+<style>
+  html { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #151618; }
+  /* No rubber band with a mouse or a touchpad; a finger's gestures are the canvas's own. */
+  @media (pointer: fine) { html { overscroll-behavior: none; } }
+  /* The canvas takes every gesture (Atrament scrolls and flings itself) and draws its own focus
+     rings around the focused element, so the canvas itself has none. */
+  #atrament { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none;
+              touch-action: none; -webkit-tap-highlight-color: transparent; }
+</style>
+</head>
+<body>
+<button id="atrament-a11y-enable">Włącz obsługę czytnika ekranu</button>
+<canvas id="atrament" aria-label="Galeria Atramentu" translate="no"></canvas>
+<script>
+  // ?section=n → --section n (atrament-gallery-web's options).
+  var Module = { arguments: [] };
+  const section = new URLSearchParams(location.search).get('section');
+  if (section !== null)
+    Module.arguments.push('--section', section);
+</script>
+<script src="atrament-gallery-web.js"></script>
+</body>
+</html>
