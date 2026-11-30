@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 struct IRawElementProviderSimple;
 
@@ -43,6 +44,7 @@ struct UiaPatterns {
     bool toggle = false;     // a checkbox, a switch
     bool value = false;      // a text input's text, or a value that is not a number
     bool rangeValue = false; // a slider, a progress bar
+    bool text = false;       // a text input: its text by ranges (TextPattern), for a reader's caret
     bool operator==(const UiaPatterns &) const = default;
 };
 UiaPatterns patternsOf(const AccessibilityNode &node);
@@ -60,6 +62,23 @@ std::u16string automationIdOf(AccessNodeId id);
 // A heading's UIA level (HeadingLevel1 … HeadingLevel9: 80051 …); nullopt for any other node or a
 // level outside 1–9.
 std::optional<long> headingLevelOf(const AccessibilityNode &node);
+
+// UIA's text units (TextUnit_Character … TextUnit_Document; Format and Page as Paragraph and
+// Document) over a field's text: the offsets where each unit starts, sorted, the text's end last.
+// Characters are graphemes; words are wordAt's pieces (a space run its own); lines are the layout's
+// (each line's start; none given: the text one line); paragraphs end after a line feed.
+enum class TextUnitKind : std::uint8_t { Character, Word, Line, Paragraph, Document };
+struct TextUnits {
+    std::u16string_view text;
+    std::vector<int> lineStarts; // the layout's lines' starts (empty: one line)
+};
+std::vector<int> unitBoundaries(const TextUnits &units, TextUnitKind kind);
+// The unit containing `offset` (at the text's end: the last unit, empty for an empty text).
+Range unitAt(const TextUnits &units, int offset, TextUnitKind kind);
+// The boundary `count` units from the one at or before `offset` (the text's end is one: a step back
+// from it reaches the last unit's start), clamped to the text; `moved` says how many units it went
+// (negative backwards).
+int moveByUnits(const TextUnits &units, int offset, TextUnitKind kind, int count, int &moved);
 
 // A node's bounds (window logical px) on the screen (device px), the client area's top left at
 // `clientOrigin`.

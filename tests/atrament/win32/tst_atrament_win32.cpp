@@ -318,7 +318,7 @@ TEST(patterns)
     field.role = Role::TextInput;
     field.states.editable = true;
     field.actions = actionBit(AccessibilityAction::SetValue) | actionBit(AccessibilityAction::Focus);
-    CHECK(patternsOf(field) == (UiaPatterns{false, false, true, false}));
+    CHECK(patternsOf(field) == (UiaPatterns{false, false, true, false, true}));
     // An empty field still has a value: its text, "".
     field.value = u"";
     CHECK(patternsOf(field).value);
@@ -386,6 +386,47 @@ TEST(headingLevels)
     b.role = Role::Button;
     b.level = 1;
     CHECK(!headingLevelOf(b));
+}
+
+TEST(textUnits)
+{
+    const std::u16string text = u"Ala ma kota.\nZażółć gęślą";
+    TextUnits u{text, {0, 13}};
+    using V = std::vector<int>;
+    CHECK(unitBoundaries(u, TextUnitKind::Document) == (V{0, 25}));
+    CHECK(unitBoundaries(u, TextUnitKind::Paragraph) == (V{0, 13, 25}));
+    CHECK(unitBoundaries(u, TextUnitKind::Line) == (V{0, 13, 25}));
+    // Words: wordAt's pieces, a space run its own.
+    CHECK(unitBoundaries(u, TextUnitKind::Word) == (V{0, 3, 4, 6, 7, 11, 12, 13, 19, 20, 25}));
+    CHECK_EQ(unitBoundaries(u, TextUnitKind::Character).size(), 26u);
+    // A grapheme of two code units (an emoji) is one character.
+    const std::u16string emoji = u"a\U0001F600b";
+    CHECK(unitBoundaries(TextUnits{emoji, {}}, TextUnitKind::Character) == (V{0, 1, 3, 4}));
+    // The unit containing an offset; at the end the last one.
+    CHECK(unitAt(u, 5, TextUnitKind::Word) == (Range{4, 6}));
+    CHECK(unitAt(u, 15, TextUnitKind::Line) == (Range{13, 25}));
+    CHECK(unitAt(u, 25, TextUnitKind::Word) == (Range{20, 25}));
+    CHECK(unitAt(u, 0, TextUnitKind::Document) == (Range{0, 25}));
+    CHECK(unitAt(TextUnits{u"", {}}, 0, TextUnitKind::Word) == (Range{0, 0}));
+    // Moving by units: from the unit's start, clamped, how far it went.
+    int moved = 0;
+    CHECK_EQ(moveByUnits(u, 5, TextUnitKind::Word, 2, moved), 7);
+    CHECK_EQ(moved, 2);
+    CHECK_EQ(moveByUnits(u, 5, TextUnitKind::Word, -1, moved), 3);
+    CHECK_EQ(moved, -1);
+    CHECK_EQ(moveByUnits(u, 5, TextUnitKind::Line, 5, moved), 25);
+    CHECK_EQ(moved, 2);
+    CHECK_EQ(moveByUnits(u, 2, TextUnitKind::Paragraph, -3, moved), 0);
+    CHECK_EQ(moved, 0);
+    CHECK_EQ(moveByUnits(u, 14, TextUnitKind::Character, 3, moved), 17);
+    CHECK_EQ(moved, 3);
+    CHECK_EQ(moveByUnits(u, 3, TextUnitKind::Character, 0, moved), 3);
+    CHECK_EQ(moved, 0);
+    // From the end: back a word is the last word's start.
+    CHECK_EQ(moveByUnits(u, 25, TextUnitKind::Word, -1, moved), 20);
+    CHECK_EQ(moved, -1);
+    CHECK_EQ(moveByUnits(u, 25, TextUnitKind::Word, 1, moved), 25);
+    CHECK_EQ(moved, 0);
 }
 
 TEST(boundsOnTheScreen)
@@ -1559,6 +1600,173 @@ TEST(uiAutomationProvidersInProcess)
          std::initializer_list<IUnknown *>{saveAgain, fieldFragment, ownRoot, fragmentRoot, saveFragment, rootFragment})
         if (u)
             u->Release();
+    root->Release();
+}
+
+TEST(uiAutomationTextPattern)
+{
+    // A reader's caret in a field: the text by ranges — the document, the selection, units, a
+    // search, the rectangles on the screen, a range selected.
+    LiveWindow<Form> live({300, 220});
+    exposeToUiAutomation(*live.host, *live.window);
+    IRawElementProviderSimple *root = uiaRootProvider(*live.host);
+    CHECK(root != nullptr);
+    if (!root)
+        return;
+    live.click({60, 120});
+    CHECK(live.waitFor([&] { return !live.window->accessibilityTree().isEmpty(); }));
+    for (const char16_t c : std::u16string(u"Ala ma kota"))
+        PostMessageW(live.hwnd, WM_CHAR, WPARAM(c), 1);
+    const auto fieldText = [&] { return live.view.read(*live.app).field.read(*live.app).text(); };
+    CHECK(live.waitFor([&] { return fieldText() == u"Ala ma kota"; }));
+    live.waitFor([] { return false; }, 100ms);
+    IRawElementProviderSimple *field = nullptr;
+    for (IRawElementProviderSimple *n : walk(root)) {
+        if (!field && controlTypeAt(n) == UIA_EditControlTypeId && nameOf(n) == u"Tytuł")
+            field = n;
+        else
+            n->Release();
+    }
+    CHECK(field != nullptr);
+    if (!field) {
+        root->Release();
+        return;
+    }
+    IUnknown *pattern = nullptr;
+    field->GetPatternProvider(UIA_TextPatternId, &pattern);
+    ITextProvider *text = nullptr;
+    if (pattern) {
+        pattern->QueryInterface(IID_ITextProvider, reinterpret_cast<void **>(&text));
+        pattern->Release();
+    }
+    CHECK(text != nullptr);
+    if (!text) {
+        field->Release();
+        root->Release();
+        return;
+    }
+    const auto textOf = [](ITextRangeProvider *r, int most = -1) {
+        BSTR b = nullptr;
+        r->GetText(most, &b);
+        return bstrText(b);
+    };
+    SupportedTextSelection supported{};
+    text->get_SupportedTextSelection(&supported);
+    CHECK_EQ(supported, SupportedTextSelection_Single);
+    ITextRangeProvider *document = nullptr;
+    text->get_DocumentRange(&document);
+    CHECK(textOf(document) == u"Ala ma kota");
+    CHECK(textOf(document, 3) == u"Ala");
+    // The caret: at the end, degenerate.
+    SAFEARRAY *selections = nullptr;
+    text->GetSelection(&selections);
+    ITextRangeProvider *caret = nullptr;
+    if (selections) {
+        LONG i = 0;
+        IUnknown *u = nullptr;
+        SafeArrayGetElement(selections, &i, &u);
+        if (u) {
+            u->QueryInterface(IID_ITextRangeProvider, reinterpret_cast<void **>(&caret));
+            u->Release();
+        }
+        SafeArrayDestroy(selections);
+    }
+    CHECK(caret != nullptr);
+    if (caret) {
+        CHECK(textOf(caret).empty());
+        int d = 0;
+        caret->CompareEndpoints(TextPatternRangeEndpoint_Start, document, TextPatternRangeEndpoint_End, &d);
+        CHECK_EQ(d, 0);
+        // Back a word and expand: "kota".
+        int moved = 0;
+        caret->Move(TextUnit_Word, -1, &moved);
+        CHECK_EQ(moved, -1);
+        caret->ExpandToEnclosingUnit(TextUnit_Word);
+        CHECK(textOf(caret) == u"kota");
+        // A character further: "ota"'s first.
+        ITextRangeProvider *letter = nullptr;
+        caret->Clone(&letter);
+        BOOL same = FALSE;
+        letter->Compare(caret, &same);
+        CHECK(same);
+        letter->Move(TextUnit_Character, 1, &moved);
+        CHECK(textOf(letter) == u"o");
+        // The end moved back two characters: "k" … "ko".
+        caret->MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, -2, &moved);
+        CHECK_EQ(moved, -2);
+        CHECK(textOf(caret) == u"ko");
+        // A range's endpoint to another's.
+        caret->MoveEndpointByRange(TextPatternRangeEndpoint_End, document, TextPatternRangeEndpoint_End);
+        CHECK(textOf(caret) == u"kota");
+        // Its rectangles on the screen: one line, right of the field's start.
+        SAFEARRAY *rects = nullptr;
+        caret->GetBoundingRectangles(&rects);
+        CHECK(rects && rects->rgsabound[0].cElements == 4);
+        if (rects) {
+            double *v = nullptr;
+            SafeArrayAccessData(rects, reinterpret_cast<void **>(&v));
+            POINT origin{0, 0};
+            ClientToScreen(live.hwnd, &origin);
+            CHECK(v[0] > origin.x + 20 && v[2] > 10 && v[3] > 10);
+            SafeArrayUnaccessData(rects);
+            SafeArrayDestroy(rects);
+        }
+        // The enclosing element: the field.
+        IRawElementProviderSimple *enclosing = nullptr;
+        caret->GetEnclosingElement(&enclosing);
+        CHECK(enclosing && controlTypeAt(enclosing) == UIA_EditControlTypeId);
+        if (enclosing)
+            enclosing->Release();
+        // Read-only? Not this field.
+        VARIANT ro;
+        caret->GetAttributeValue(UIA_IsReadOnlyAttributeId, &ro);
+        CHECK(ro.vt == VT_BOOL && ro.boolVal == VARIANT_FALSE);
+        VARIANT font;
+        caret->GetAttributeValue(UIA_FontNameAttributeId, &font);
+        CHECK(font.vt == VT_UNKNOWN);
+        VariantClear(&font);
+        // Selected: the field's selection is "kota".
+        CHECK_EQ(caret->Select(), S_OK);
+        CHECK(live.waitFor(
+                [&] { return live.view.read(*live.app).field.read(*live.app).selection().range() == Range{7, 11}; }));
+        letter->Release();
+        caret->Release();
+    }
+    // A search, either way, ignoring case or not.
+    ITextRangeProvider *found = nullptr;
+    BSTR needle = SysAllocString(L"MA");
+    document->FindText(needle, FALSE, TRUE, &found);
+    CHECK(found && textOf(found) == u"ma");
+    if (found)
+        found->Release();
+    found = nullptr;
+    document->FindText(needle, FALSE, FALSE, &found);
+    CHECK(found == nullptr);
+    SysFreeString(needle);
+    needle = SysAllocString(L"a");
+    document->FindText(needle, TRUE, FALSE, &found);
+    CHECK(found != nullptr);
+    if (found) {
+        int start = -1;
+        found->CompareEndpoints(TextPatternRangeEndpoint_Start, document, TextPatternRangeEndpoint_Start, &start);
+        CHECK_EQ(start, 10); // (the last 'a')
+        found->Release();
+    }
+    SysFreeString(needle);
+    // A point inside the text: a degenerate range there.
+    ITextRangeProvider *atPoint = nullptr;
+    POINT origin{0, 0};
+    ClientToScreen(live.hwnd, &origin);
+    text->RangeFromPoint(UiaPoint{double(origin.x), double(origin.y)}, &atPoint);
+    CHECK(atPoint && textOf(atPoint).empty());
+    if (atPoint)
+        atPoint->Release();
+    ITextRangeProvider *none = nullptr;
+    CHECK_EQ(text->RangeFromChild(field, &none), E_INVALIDARG);
+    CHECK_EQ(document->AddToSelection(), HRESULT(UIA_E_INVALIDOPERATION));
+    document->Release();
+    text->Release();
+    field->Release();
     root->Release();
 }
 

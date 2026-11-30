@@ -3363,7 +3363,11 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   with the control type of its role, its name, help text, states and heading level, navigation,
   bounds on the screen, hit test and focus, the Invoke, Toggle, Value and RangeValue patterns
   (the node's actions, run by the loop), and UIA events from each frame's changes while a client
-  listens. The gallery exposes its tree.
+  listens. The gallery exposes its tree. A text input has the Text pattern too: its text by
+  ranges (characters as graphemes, words as the editor's, the layout's lines, paragraphs, the
+  document), the selection as a range, moving and expanding by units, a search, the ranges'
+  rectangles on the screen, a range selected; text and selection changes raised as UIA's text
+  events — a reader's caret follows the field's.
 * **Windows' appearance**: dark apps, a contrast theme and animations off (`SystemAppearance`,
   read again on `WM_SETTINGCHANGE`); the title bar follows dark apps
   (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Views cannot see it yet: the platform interface has no
@@ -3381,7 +3385,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 39 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 41 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -3409,8 +3413,8 @@ frame on the screen (PrintWindow with PW_RENDERFULLCONTENT) is within 2 levels o
 renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
-real Windows), reconversion's and display attributes (the composition's own underlines), UIA's text
-pattern (a field's text ranges for a screen reader's caret), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
+real Windows), reconversion's and display attributes (the composition's own underlines), text attributes in
+UIA's ranges (fonts, colours: a plain field's are the field's) (a field's text ranges for a screen reader's caret), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
 (`WM_POINTER`), drag and drop, a layered window's own decorations, the app itself on it.
 
 ### M4: Wayland in full

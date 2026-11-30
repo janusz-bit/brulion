@@ -1,5 +1,7 @@
 #include "win32/win32accessibility.h"
 
+#include "text/segmentation.h"
+#include "text/textlayout.h"
 #include "ui/window.h"
 #include "win32/win32window_p.h"
 
@@ -59,6 +61,7 @@ UiaPatterns patternsOf(const AccessibilityNode &node)
     p.invoke = clicks && !p.toggle;
     p.rangeValue = node.hasRange;
     p.value = !p.rangeValue && (node.role == Role::TextInput || !node.value.empty());
+    p.text = node.role == Role::TextInput;
     return p;
 }
 
@@ -87,6 +90,68 @@ std::optional<long> headingLevelOf(const AccessibilityNode &node)
     if (node.role != Role::Heading || node.level < 1 || node.level > 9)
         return std::nullopt;
     return 80051 + node.level - 1; // HeadingLevel1 …
+}
+
+std::vector<int> unitBoundaries(const TextUnits &units, TextUnitKind kind)
+{
+    const std::u16string_view text = units.text;
+    const int length = int(text.size());
+    std::vector<int> b{0};
+    switch (kind) {
+    case TextUnitKind::Character:
+        for (int i = 0; i < length;)
+            b.push_back(i = std::max(i + 1, nextGraphemeBoundary(text, i)));
+        break;
+    case TextUnitKind::Word:
+        for (int i = 0; i < length;)
+            b.push_back(i = std::max(i + 1, wordAt(text, i).end));
+        break;
+    case TextUnitKind::Line: b.insert(b.end(), units.lineStarts.begin(), units.lineStarts.end()); break;
+    case TextUnitKind::Paragraph:
+        for (int i = 0; i < length; ++i)
+            if (text[std::size_t(i)] == u'\n')
+                b.push_back(i + 1);
+        break;
+    case TextUnitKind::Document: break;
+    }
+    b.push_back(length);
+    std::erase_if(b, [length](int o) { return o < 0 || o > length; });
+    std::sort(b.begin(), b.end());
+    b.erase(std::unique(b.begin(), b.end()), b.end());
+    return b;
+}
+
+namespace {
+
+// The index of the unit containing `offset` among the boundaries (the last unit at the end).
+std::size_t unitIndex(const std::vector<int> &b, int offset)
+{
+    const auto after = std::upper_bound(b.begin(), b.end(), offset);
+    const std::size_t i = after == b.begin() ? 0 : std::size_t(after - b.begin()) - 1;
+    return std::min(i, b.size() >= 2 ? b.size() - 2 : 0);
+}
+
+} // namespace
+
+Range unitAt(const TextUnits &units, int offset, TextUnitKind kind)
+{
+    const std::vector<int> b = unitBoundaries(units, kind);
+    if (b.size() < 2)
+        return {0, 0};
+    const std::size_t i = unitIndex(b, offset);
+    return {b[i], b[i + 1]};
+}
+
+int moveByUnits(const TextUnits &units, int offset, TextUnitKind kind, int count, int &moved)
+{
+    const std::vector<int> b = unitBoundaries(units, kind);
+    // (From the boundary at or before `offset`: the text's end is one too, so a step back from it
+    // reaches the last unit's start.)
+    const auto after = std::upper_bound(b.begin(), b.end(), offset);
+    const long from = after == b.begin() ? 0 : long(after - b.begin()) - 1;
+    const long to = std::clamp(from + count, 0L, long(b.size()) - 1);
+    moved = int(to - from);
+    return b[std::size_t(to)];
 }
 
 Rect screenBounds(Rect bounds, float scale, Point clientOrigin)
@@ -159,7 +224,8 @@ class Node final : public IRawElementProviderSimple,
                    public IInvokeProvider,
                    public IToggleProvider,
                    public IValueProvider,
-                   public IRangeValueProvider {
+                   public IRangeValueProvider,
+                   public ITextProvider {
 public:
     // `id` 0: the window's root, whatever node it is in a frame.
     Node(std::shared_ptr<Exposed> exposed, AccessNodeId id) : m_exposed(std::move(exposed)), m_id(id) { }
@@ -193,6 +259,8 @@ public:
             *out = static_cast<IValueProvider *>(this);
         else if (iid == __uuidof(IRangeValueProvider))
             *out = static_cast<IRangeValueProvider *>(this);
+        else if (iid == __uuidof(ITextProvider))
+            *out = static_cast<ITextProvider *>(this);
         else
             return E_NOINTERFACE;
         AddRef();
@@ -229,6 +297,8 @@ public:
             provider = static_cast<IValueProvider *>(this);
         else if (pattern == UIA_RangeValuePatternId && p.rangeValue)
             provider = static_cast<IRangeValueProvider *>(this);
+        else if (pattern == UIA_TextPatternId && p.text)
+            provider = static_cast<ITextProvider *>(this);
         if (provider) {
             AddRef();
             *out = provider;
@@ -363,6 +433,27 @@ public:
     }
     HRESULT STDMETHODCALLTYPE get_SmallChange(double *out) override { return range(out, &AccessibilityRange::step); }
 
+    // --- ITextProvider (a text input's text by ranges)
+    HRESULT STDMETHODCALLTYPE GetSelection(SAFEARRAY **out) override;
+    HRESULT STDMETHODCALLTYPE GetVisibleRanges(SAFEARRAY **out) override;
+    HRESULT STDMETHODCALLTYPE RangeFromChild(IRawElementProviderSimple *, ITextRangeProvider **out) override
+    {
+        *out = nullptr;
+        return E_INVALIDARG; // (a field has no embedded objects)
+    }
+    HRESULT STDMETHODCALLTYPE RangeFromPoint(UiaPoint point, ITextRangeProvider **out) override;
+    HRESULT STDMETHODCALLTYPE get_DocumentRange(ITextRangeProvider **out) override;
+    HRESULT STDMETHODCALLTYPE get_SupportedTextSelection(SupportedTextSelection *out) override
+    {
+        *out = SupportedTextSelection_Single;
+        return S_OK;
+    }
+
+    // (For text ranges.)
+    AccessNodeId id() const { return m_id; }
+    const std::shared_ptr<Exposed> &exposed() const { return m_exposed; }
+    const AccessibilityNode *found() const { return node(); }
+
 private:
     ~Node() = default;
     const AccessibilityNode *node() const { return m_exposed->find(m_id); }
@@ -466,6 +557,345 @@ HRESULT Node::Navigate(NavigateDirection direction, IRawElementProviderFragment 
     return S_OK;
 }
 
+// --- text ranges (TextPattern) ---------------------------------------------------------------------
+
+namespace {
+
+TextUnitKind unitKindOf(TextUnit unit)
+{
+    switch (unit) {
+    case TextUnit_Character: return TextUnitKind::Character;
+    case TextUnit_Word: return TextUnitKind::Word;
+    case TextUnit_Line: return TextUnitKind::Line;
+    case TextUnit_Format:
+    case TextUnit_Paragraph: return TextUnitKind::Paragraph;
+    case TextUnit_Page:
+    case TextUnit_Document: break;
+    }
+    return TextUnitKind::Document;
+}
+
+TextUnits unitsOf(const AccessibilityNode &n)
+{
+    TextUnits u{n.value, {}};
+    if (n.textLayout)
+        for (const TextLine &line : n.textLayout->lines())
+            u.lineStarts.push_back(line.start);
+    return u;
+}
+
+SAFEARRAY *unknownArray(std::initializer_list<IUnknown *> items)
+{
+    SAFEARRAY *array = SafeArrayCreateVector(VT_UNKNOWN, 0, ULONG(items.size()));
+    LONG i = 0;
+    for (IUnknown *item : items) {
+        SafeArrayPutElement(array, &i, item); // (AddRefs it)
+        item->Release();
+        ++i;
+    }
+    return array;
+}
+
+// A range of a text input's text (UTF-16 offsets), resolved against the node each call: the field
+// may have changed since (clamped to its text then).
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
+#endif
+class TextRange final : public ITextRangeProvider {
+public:
+    TextRange(std::shared_ptr<Exposed> exposed, AccessNodeId id, Range range)
+        : m_exposed(std::move(exposed)), m_id(id), m_range(range)
+    { }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
+    {
+        if (!out)
+            return E_POINTER;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(ITextRangeProvider)) {
+            *out = static_cast<ITextRangeProvider *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++m_refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG left = --m_refs;
+        if (left == 0)
+            delete this;
+        return left;
+    }
+
+    HRESULT STDMETHODCALLTYPE Clone(ITextRangeProvider **out) override
+    {
+        *out = new TextRange(m_exposed, m_id, m_range);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Compare(ITextRangeProvider *other, BOOL *out) override
+    {
+        const TextRange *o = cast(other);
+        *out = o && o->m_id == m_id && o->m_range == m_range;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE CompareEndpoints(TextPatternRangeEndpoint endpoint, ITextRangeProvider *other,
+                                               TextPatternRangeEndpoint otherEndpoint, int *out) override
+    {
+        const TextRange *o = cast(other);
+        if (!o)
+            return E_INVALIDARG;
+        *out = at(endpoint) - o->at(otherEndpoint);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ExpandToEnclosingUnit(TextUnit unit) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        m_range = unitAt(unitsOf(*n), clamped(*n).start, unitKindOf(unit));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE FindAttribute(TEXTATTRIBUTEID, VARIANT, BOOL, ITextRangeProvider **out) override
+    {
+        *out = nullptr; // (plain text: no attribute runs)
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE FindText(BSTR text, BOOL backward, BOOL ignoreCase, ITextRangeProvider **out) override
+    {
+        *out = nullptr;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        const Range r = clamped(*n);
+        std::u16string hay(n->value.substr(std::size_t(r.start), std::size_t(r.length())));
+        std::u16string needle(reinterpret_cast<const char16_t *>(text), text ? SysStringLen(text) : 0);
+        if (needle.empty())
+            return S_OK;
+        if (ignoreCase) {
+            CharLowerBuffW(reinterpret_cast<wchar_t *>(hay.data()), DWORD(hay.size()));
+            CharLowerBuffW(reinterpret_cast<wchar_t *>(needle.data()), DWORD(needle.size()));
+        }
+        const std::size_t at = backward ? hay.rfind(needle) : hay.find(needle);
+        if (at != std::u16string::npos)
+            *out = new TextRange(m_exposed, m_id, {r.start + int(at), r.start + int(at + needle.size())});
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetAttributeValue(TEXTATTRIBUTEID attribute, VARIANT *out) override
+    {
+        VariantInit(out);
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        if (attribute == UIA_IsReadOnlyAttributeId) {
+            out->vt = VT_BOOL;
+            out->boolVal = n->states.editable ? VARIANT_FALSE : VARIANT_TRUE;
+            return S_OK;
+        }
+        out->vt = VT_UNKNOWN;
+        return UiaGetReservedNotSupportedValue(&out->punkVal);
+    }
+    HRESULT STDMETHODCALLTYPE GetBoundingRectangles(SAFEARRAY **out) override
+    {
+        *out = nullptr;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        std::vector<Rect> rects;
+        if (n->textLayout)
+            rects = n->textLayout->selectionRects(clamped(*n));
+        const float scale = m_exposed->host->scale();
+        const Point origin = m_exposed->clientOrigin();
+        SAFEARRAY *array = SafeArrayCreateVector(VT_R8, 0, ULONG(rects.size() * 4));
+        double *data = nullptr;
+        if (array && SUCCEEDED(SafeArrayAccessData(array, reinterpret_cast<void **>(&data)))) {
+            for (const Rect &r : rects) {
+                const Rect screen = screenBounds(r.translated(n->textOrigin), scale, origin);
+                *data++ = screen.origin.x;
+                *data++ = screen.origin.y;
+                *data++ = screen.size.width;
+                *data++ = screen.size.height;
+            }
+            SafeArrayUnaccessData(array);
+        }
+        *out = array;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetEnclosingElement(IRawElementProviderSimple **out) override;
+    HRESULT STDMETHODCALLTYPE GetText(int maxLength, BSTR *out) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        const Range r = clamped(*n);
+        const int length = maxLength < 0 ? r.length() : std::min(maxLength, r.length());
+        *out = bstr(n->value.substr(std::size_t(r.start), std::size_t(length)));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Move(TextUnit unit, int count, int *moved) override
+    {
+        *moved = 0;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        // (Collapsed to its start, moved by whole units, then a unit wide again — or kept degenerate.)
+        const bool degenerate = m_range.length() == 0;
+        const TextUnits u = unitsOf(*n);
+        const int start = moveByUnits(u, clamped(*n).start, unitKindOf(unit), count, *moved);
+        m_range = degenerate ? Range{start, start} : unitAt(u, start, unitKindOf(unit));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE MoveEndpointByUnit(TextPatternRangeEndpoint endpoint, TextUnit unit, int count,
+                                                 int *moved) override
+    {
+        *moved = 0;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        const int to = moveByUnits(unitsOf(*n), at(endpoint), unitKindOf(unit), count, *moved);
+        setEndpoint(endpoint, to);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE MoveEndpointByRange(TextPatternRangeEndpoint endpoint, ITextRangeProvider *other,
+                                                  TextPatternRangeEndpoint otherEndpoint) override
+    {
+        const TextRange *o = cast(other);
+        if (!o)
+            return E_INVALIDARG;
+        setEndpoint(endpoint, o->at(otherEndpoint));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Select() override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        AccessibilityActionRequest request;
+        request.action = AccessibilityAction::SetSelection;
+        request.range = clamped(*n);
+        perform(m_exposed, n->id, request);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE AddToSelection() override { return UIA_E_INVALIDOPERATION; } // (one selection)
+    HRESULT STDMETHODCALLTYPE RemoveFromSelection() override { return UIA_E_INVALIDOPERATION; }
+    HRESULT STDMETHODCALLTYPE ScrollIntoView(BOOL) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        AccessibilityActionRequest request;
+        request.action = AccessibilityAction::ScrollIntoView;
+        perform(m_exposed, n->id, request);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetChildren(SAFEARRAY **out) override
+    {
+        *out = SafeArrayCreateVector(VT_UNKNOWN, 0, 0);
+        return S_OK;
+    }
+
+    Range range() const { return m_range; }
+
+private:
+    static constexpr HRESULT kGoneText = HRESULT(0x80040201L);
+    ~TextRange() = default;
+    static const TextRange *cast(ITextRangeProvider *p)
+    {
+        // (Ranges from other providers are not ours: UIA compares ranges of one text only.)
+        return dynamic_cast<const TextRange *>(p);
+    }
+    const AccessibilityNode *node() const { return m_exposed->find(m_id); }
+    Range clamped(const AccessibilityNode &n) const
+    {
+        const int length = int(n.value.size());
+        const int start = std::clamp(m_range.start, 0, length);
+        return {start, std::clamp(m_range.end, start, length)};
+    }
+    int at(TextPatternRangeEndpoint endpoint) const
+    {
+        return endpoint == TextPatternRangeEndpoint_Start ? m_range.start : m_range.end;
+    }
+    void setEndpoint(TextPatternRangeEndpoint endpoint, int to)
+    {
+        // (An endpoint moved past the other drags it along.)
+        if (endpoint == TextPatternRangeEndpoint_Start)
+            m_range = {to, std::max(to, m_range.end)};
+        else
+            m_range = {std::min(to, m_range.start), to};
+    }
+
+    std::shared_ptr<Exposed> m_exposed;
+    AccessNodeId m_id;
+    Range m_range;
+    std::atomic<ULONG> m_refs{1};
+};
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+} // namespace
+
+HRESULT TextRange::GetEnclosingElement(IRawElementProviderSimple **out)
+{
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGoneText;
+    *out = static_cast<IRawElementProviderSimple *>(Node::make(m_exposed, n));
+    return S_OK;
+}
+
+HRESULT Node::GetSelection(SAFEARRAY **out)
+{
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGone;
+    const Range r = n->selection.range();
+    *out = unknownArray({static_cast<ITextRangeProvider *>(new TextRange(m_exposed, n->id, r))});
+    return S_OK;
+}
+
+HRESULT Node::GetVisibleRanges(SAFEARRAY **out)
+{
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGone;
+    *out = unknownArray(
+            {static_cast<ITextRangeProvider *>(new TextRange(m_exposed, n->id, {0, int(n->value.size())}))});
+    return S_OK;
+}
+
+HRESULT Node::RangeFromPoint(UiaPoint point, ITextRangeProvider **out)
+{
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGone;
+    int offset = 0;
+    if (n->textLayout) {
+        const Point origin = m_exposed->clientOrigin();
+        const float scale = m_exposed->host->scale();
+        const Point p{float((point.x - origin.x) / scale) - n->textOrigin.x,
+                      float((point.y - origin.y) / scale) - n->textOrigin.y};
+        offset = n->textLayout->offsetAt(p);
+    }
+    *out = new TextRange(m_exposed, n->id, {offset, offset});
+    return S_OK;
+}
+
+HRESULT Node::get_DocumentRange(ITextRangeProvider **out)
+{
+    *out = nullptr;
+    const AccessibilityNode *n = node();
+    if (!n)
+        return kGone;
+    *out = new TextRange(m_exposed, n->id, {0, int(n->value.size())});
+    return S_OK;
+}
+
 // --- the bridge ------------------------------------------------------------------------------------
 
 class Bridge final : public UiaBridge {
@@ -523,6 +953,17 @@ private:
         case Type::ValueChanged:
             if (n)
                 property(n, UIA_ValueValuePropertyId, n->value);
+            if (n && n->role == Role::TextInput)
+                withProvider(n, [](IRawElementProviderSimple *p) {
+                    UiaRaiseAutomationEvent(p, UIA_Text_TextChangedEventId);
+                });
+            break;
+        case Type::SelectionChanged:
+            // (The reader's caret follows the field's.)
+            if (n)
+                withProvider(n, [](IRawElementProviderSimple *p) {
+                    UiaRaiseAutomationEvent(p, UIA_Text_TextSelectionChangedEventId);
+                });
             break;
         case Type::StateChanged:
             if (n && (e.changed.checked || e.changed.mixed))
