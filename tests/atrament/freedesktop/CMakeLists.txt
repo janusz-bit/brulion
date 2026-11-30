@@ -1,6 +1,8 @@
 # The Linux desktop's input without a display (src/atrament/freedesktop): keysyms, buttons, wheels,
 # clicks, ARGB8888 pixels, UTF-8, the router's pointer, touch and keyboard.
 brulion_add_test(tst_atrament_xkbinput SOURCES tst_atrament_xkbinput.cpp LIBS brulion_atrament_freedesktop)
+# What a drag offers and a drop reads: text types, text/uri-list's files, payloads by type.
+brulion_add_test(tst_atrament_mimedata SOURCES tst_atrament_mimedata.cpp LIBS brulion_atrament_freedesktop)
 # The platforms' main loop: posted tasks, timers, a display's fd.
 brulion_add_test(tst_atrament_eventloop SOURCES tst_atrament_eventloop.cpp LIBS brulion_atrament_freedesktop)
 # The desktop's appearance from xdg-desktop-portal (a fake portal on a private bus: QtDBus in the
