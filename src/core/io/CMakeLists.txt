@@ -6,7 +6,10 @@
 # in HTML (diagram, chart); one table as CSV and back (tablecsv.h, calc); paper documents (paper.h):
 # PDF (QPdfWriter), DOCX (written here) and printing on any paged device.
 # Public headers: io.h (overview) and the headers it includes; internal headers end in _p.h.
-# QtGui is used for QTextDocument (HTML parsing, the paper documents) and QPdfWriter.
+# Two libraries: brulion_core_io links QtCore and QtNetwork only (M5: no QtGui in the core; the
+# HTML conversions read the own parser, htmldom.h), brulion_core_io_paper the paper documents
+# (QtGui: QTextDocument laid out and painted, QPdfWriter) — registered into io's exporters by
+# registerPaperExporters() (paper.h).
 if(NOT TARGET brulion_miniz)
     add_subdirectory(${PROJECT_SOURCE_DIR}/3rdparty/miniz ${CMAKE_BINARY_DIR}/3rdparty/miniz)
 endif()
@@ -57,9 +60,33 @@ brulion_add_core_module(io
         export_html.cpp
         export_pandoc.cpp
         export_data.cpp
-        paper.h export_paper.cpp
-        paperdoc_p.h paperdoc.cpp
-        docx_p.h docx.cpp
-    DEPS util text dates markdown index notebook dataview drawing diagram calc chart canvas
-    QT Gui)
+        papersize.h papersize.cpp
+    DEPS util text dates markdown index notebook dataview drawing diagram calc chart canvas)
 target_link_libraries(brulion_core_io PRIVATE brulion_miniz)
+
+# The paper documents: io's exporters "pdf" and "docx" and printing, over QtGui.
+qt_add_library(brulion_core_io_paper STATIC
+    paper.h export_paper.cpp
+    paperdoc_p.h paperdoc.cpp
+    docx_p.h docx.cpp)
+target_link_libraries(brulion_core_io_paper PUBLIC brulion_core_io Qt6::Gui)
+brulion_set_warnings(brulion_core_io_paper)
+target_link_libraries(brulion_core INTERFACE brulion_core_io_paper)
+
+# M5's line: brulion_core_io links no QtGui — not directly, nor through a module it depends on
+# (configure fails).
+function(_brulion_io_no_gui target)
+    get_target_property(_links ${target} LINK_LIBRARIES)
+    if(NOT _links)
+        get_target_property(_links ${target} INTERFACE_LINK_LIBRARIES)
+    endif()
+    foreach(_dep IN LISTS _links)
+        if(_dep STREQUAL "Qt6::Gui" OR _dep STREQUAL "Qt::Gui")
+            message(FATAL_ERROR "brulion_core_io links Qt6::Gui through ${target} (M5: QtCore and QtNetwork only)")
+        endif()
+        if(_dep MATCHES "^brulion_core_" AND TARGET ${_dep})
+            _brulion_io_no_gui(${_dep})
+        endif()
+    endforeach()
+endfunction()
+_brulion_io_no_gui(brulion_core_io)

@@ -137,6 +137,8 @@ ExportSelection selectExportFiles(const QList<FileStat> &files, const QString &s
 ExportController::ExportController(QObject *parent)
     : QObject(parent), m_paperSize(io::paperSizeId(io::paperSizeFor(QLocale::system())))
 {
+    // (The paper documents are io's second library: their formats join the list here, once.)
+    io::registerPaperExporters();
     m_summaryTimer.setSingleShot(true);
     m_summaryTimer.setInterval(150ms);
     connect(this, &ExportController::formatsChanged, this, &ExportController::chosenFormatChanged);
@@ -200,19 +202,19 @@ QVariantList ExportController::formats() const
 {
     const auto describe = [](const QString &id) -> std::pair<QString, QString> {
         if (id == u"markdown-zip")
-            return { tr("All notes as plain Markdown files with their attachments – a backup any app can read."),
-                     u"files"_s };
+            return {tr("All notes as plain Markdown files with their attachments – a backup any app can read."),
+                    u"files"_s};
         if (id == u"obsidian-zip")
-            return { tr("A vault to open in Obsidian: wiki links, attachments and daily notes in its layout."),
-                     u"notebook-pen"_s };
+            return {tr("A vault to open in Obsidian: wiki links, attachments and daily notes in its layout."),
+                    u"notebook-pen"_s};
         if (id == u"logseq-zip")
-            return { tr("A graph for Logseq: pages, journals and assets in Logseq's outline format."),
-                     u"list-indent-increase"_s };
+            return {tr("A graph for Logseq: pages, journals and assets in Logseq's outline format."),
+                    u"list-indent-increase"_s};
         if (id == u"html-site")
-            return { tr("A small website: one page per note with working links, for a browser or a web server."),
-                     u"monitor"_s };
+            return {tr("A small website: one page per note with working links, for a browser or a web server."),
+                    u"monitor"_s};
         if (id == u"html-single")
-            return { tr("Everything in one HTML file – easy to print, send or archive."), u"file-text"_s };
+            return {tr("Everything in one HTML file – easy to print, send or archive."), u"file-text"_s};
         if (id == u"pdf")
             return {tr("Pages ready to print or send, the same on every device – no other program needed."),
                     u"printer"_s};
@@ -222,25 +224,25 @@ QVariantList ExportController::formats() const
             return {tr("One Markdown document for Pandoc, to turn into Word, LibreOffice, PDF or EPUB."),
                     u"book-open"_s};
         if (id == u"json")
-            return { tr("Notes with their tasks, tags and links in one JSON file, for scripts and other tools."),
-                     u"code"_s };
+            return {tr("Notes with their tasks, tags and links in one JSON file, for scripts and other tools."),
+                    u"code"_s};
         if (id == u"ics")
-            return { tr("Dated tasks and reminders as a calendar file for Google Calendar, Outlook or a phone."),
-                     u"calendar-days"_s };
+            return {tr("Dated tasks and reminders as a calendar file for Google Calendar, Outlook or a phone."),
+                    u"calendar-days"_s};
         if (id == u"opml")
-            return { tr("The outline of the pages for outliner and mind-mapping apps."), u"list"_s };
+            return {tr("The outline of the pages for outliner and mind-mapping apps."), u"list"_s};
         if (id == u"tasks-csv")
-            return { tr("All tasks as a table for a spreadsheet (LibreOffice Calc, Excel)."), u"table"_s };
-        return { QString(), u"file-output"_s };
+            return {tr("All tasks as a table for a spreadsheet (LibreOffice Calc, Excel)."), u"table"_s};
+        return {QString(), u"file-output"_s};
     };
     QVariantList out;
     for (const io::Exporter *e : io::exporters()) {
         const auto [description, icon] = describe(e->id());
-        out.append(QVariantMap{ { u"id"_s, e->id() },
-                                { u"name"_s, e->name() },
-                                { u"ext"_s, e->fileExtension() },
-                                { u"description"_s, description },
-                                { u"icon"_s, icon } });
+        out.append(QVariantMap{{u"id"_s, e->id()},
+                               {u"name"_s, e->name()},
+                               {u"ext"_s, e->fileExtension()},
+                               {u"description"_s, description},
+                               {u"icon"_s, icon}});
     }
     return out;
 }
@@ -440,7 +442,7 @@ QUrl ExportController::suggestedSaveFile() const
 
 QString ExportController::exportFolder() const
 {
-    for (const auto location : { QStandardPaths::DownloadLocation, QStandardPaths::DocumentsLocation }) {
+    for (const auto location : {QStandardPaths::DownloadLocation, QStandardPaths::DocumentsLocation}) {
         const QString dir = QStandardPaths::writableLocation(location);
         if (!dir.isEmpty())
             return dir;
@@ -522,7 +524,7 @@ void ExportController::readStep()
             m_readWarnings.append(tr("“%1” could not be read and is missing from the export.").arg(path));
             continue;
         }
-        m_readFiles.append(io::FileEntry{ path, std::move(data) });
+        m_readFiles.append(io::FileEntry{path, std::move(data)});
     }
     const qsizetype total = m_readQueue.size();
     setProgress(total > 0 ? 0.7 * qreal(m_readIndex) / qreal(total) : 0.7,
@@ -617,8 +619,8 @@ void ExportController::webCacheStep()
     const QStringList missing = std::exchange(m_webMissing, {});
     m_webPending = QSet<QString>(missing.cbegin(), missing.cend());
     m_webTotal = m_webPending.size();
-    m_webConnection = connect(m_workspace, &shell::Workspace::webPictureChanged, this,
-                              &ExportController::webPictureChanged);
+    m_webConnection =
+            connect(m_workspace, &shell::Workspace::webPictureChanged, this, &ExportController::webPictureChanged);
     webPictureProgress();
     for (const QString &url : missing)
         m_workspace->loadWebPicture(url, true);
@@ -639,10 +641,10 @@ void ExportController::webPictureChanged(const QString &url)
     } else {
         const QString host = webpicture::webUrl(url).host();
         const QString error = picture.value(u"error"_s).toString();
-        m_readWarnings.append(error.isEmpty()
-                                      ? tr("The picture from %1 was not included – the export keeps its address.").arg(host)
-                                      : tr("The picture from %1 was not included (%2) – the export keeps its address.")
-                                                .arg(host, error));
+        m_readWarnings.append(
+                error.isEmpty() ? tr("The picture from %1 was not included – the export keeps its address.").arg(host)
+                                : tr("The picture from %1 was not included (%2) – the export keeps its address.")
+                                          .arg(host, error));
     }
     m_webPending.remove(url);
     if (!m_webPending.isEmpty()) {
@@ -663,7 +665,8 @@ void ExportController::addWebPicture(const QString &url, const QByteArray &data,
         return;
     }
     m_webBytes += data.size();
-    m_webCopies.insert(url, io::WebPictureCopy{data, format, webpicture::attachmentName(webpicture::webUrl(url), format)});
+    m_webCopies.insert(url,
+                       io::WebPictureCopy{data, format, webpicture::attachmentName(webpicture::webUrl(url), format)});
 }
 
 void ExportController::finishWebPictures()
@@ -771,7 +774,8 @@ void ExportController::runExporter()
                         QString::number(m_result.size()), logging::formatBytes(totalBytes(m_result)),
                         QString::number(m_warnings.size()));
                 if (m_result.isEmpty()) {
-                    setState(u"error"_s, result.warnings.isEmpty() ? tr("Nothing was exported.") : result.warnings.first());
+                    setState(u"error"_s,
+                             result.warnings.isEmpty() ? tr("Nothing was exported.") : result.warnings.first());
                     return;
                 }
                 setState(u"ready"_s);

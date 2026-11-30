@@ -9,6 +9,7 @@
 #include "io/exportutil_p.h"
 #include "io/ical.h"
 #include "io/importer.h"
+#include "io/paper.h"
 #include "io/zip.h"
 #include "markdown/math.h"
 #include "markdown/parse.h"
@@ -122,6 +123,15 @@ class TestIoExport : public QObject {
 private Q_SLOTS:
     void registry()
     {
+        // io alone: no paper documents (their library registers them).
+        QStringList core;
+        for (const Exporter *e : exporters())
+            core.append(e->id());
+        QCOMPARE(core, QStringList({u"markdown-zip"_s, u"obsidian-zip"_s, u"logseq-zip"_s, u"html-site"_s,
+                                    u"html-single"_s, u"pandoc"_s, u"json"_s, u"ics"_s, u"opml"_s, u"tasks-csv"_s}));
+        // Registered (twice: once), in their place.
+        registerPaperExporters();
+        registerPaperExporters();
         QStringList ids;
         for (const Exporter *e : exporters()) {
             ids.append(e->id());
@@ -172,10 +182,11 @@ private Q_SLOTS:
         // the documents show their values, the calculator first; the Markdown exports keep the code.
         ExportInput in = fixture();
         in.now = QDateTime(QDate(2026, 10, 14), QTime(10, 0));
-        const QString note = u"---\nbudżet: 1500\n---\n# Łąka\n\n"
-                             u"Nazwa `= this.file.name`, budżet `= budżet * 2`, za tydzień `= date(today) + dur(1 week)`.\n"
-                             u"Miasto: `= [[Żaneta]].miasto`, osoba `= [[Żaneta]]`, brak `= this.nic`, błąd `= 2 +`.\n\n"
-                             u"```\n`= 1 + 1` w bloku kodu\n```\n"_s;
+        const QString note =
+                u"---\nbudżet: 1500\n---\n# Łąka\n\n"
+                u"Nazwa `= this.file.name`, budżet `= budżet * 2`, za tydzień `= date(today) + dur(1 week)`.\n"
+                u"Miasto: `= [[Żaneta]].miasto`, osoba `= [[Żaneta]]`, brak `= this.nic`, błąd `= 2 +`.\n\n"
+                u"```\n`= 1 + 1` w bloku kodu\n```\n"_s;
         in.files.append(iotest::text(u"Łąka.md"_s, note));
         in.files.append(iotest::text(u"Żaneta.md"_s, u"miasto:: Kraków <b>\n"_s));
         const QString html = QString::fromUtf8(exportWith(u"html-single"_s, in).data);
@@ -959,12 +970,14 @@ private Q_SLOTS:
     {
         QFETCH(QString, format);
         ExportInput in;
-        in.files = {iotest::text(u"A.md"_s, u"![[https://example.com/kot.jpg]] ![[https://example.com/kot.jpg|Mój kot]] "
-                                            u"![[https://example.com/foto?id=5]] ![[javascript:alert(1).png]]"_s)};
+        in.files = {iotest::text(u"A.md"_s,
+                                 u"![[https://example.com/kot.jpg]] ![[https://example.com/kot.jpg|Mój kot]] "
+                                 u"![[https://example.com/foto?id=5]] ![[javascript:alert(1).png]]"_s)};
         const ExportedFile f = exportWith(format, in);
-        const QString html = format == u"html-site" ? textOf(readZip(f.data), u"Brulion/A.html"_s)
-                                                    : QString::fromUtf8(f.data);
-        QVERIFY2(html.contains(u"<img src=\"https://example.com/kot.jpg\" alt=\"\" loading=\"lazy\">"_s), qPrintable(html));
+        const QString html =
+                format == u"html-site" ? textOf(readZip(f.data), u"Brulion/A.html"_s) : QString::fromUtf8(f.data);
+        QVERIFY2(html.contains(u"<img src=\"https://example.com/kot.jpg\" alt=\"\" loading=\"lazy\">"_s),
+                 qPrintable(html));
         QVERIFY2(html.contains(u"<img src=\"https://example.com/kot.jpg\" alt=\"Mój kot\" loading=\"lazy\">"_s),
                  qPrintable(html));
         QVERIFY2(html.contains(u"<img src=\"https://example.com/foto?id=5\""_s), qPrintable(html));
@@ -1050,7 +1063,8 @@ private Q_SLOTS:
         in.files = {iotest::text(u"A.md"_s, u"![kot](https://a.pl/x/kot.jpg) ![[https://b.pl/y/kot.jpg]]"_s)};
         const QList<FileEntry> entries = readZip(exportWith(u"html-site"_s, in).data);
         const QString a = textOf(entries, u"Brulion/A.html"_s);
-        QVERIFY2(a.contains(u"<img src=\"https://a.pl/x/kot.jpg\""_s) && a.contains(u"<img src=\"https://b.pl/y/kot.jpg\""_s),
+        QVERIFY2(a.contains(u"<img src=\"https://a.pl/x/kot.jpg\""_s)
+                         && a.contains(u"<img src=\"https://b.pl/y/kot.jpg\""_s),
                  qPrintable(a));
         QVERIFY(!iotest::entryPaths(entries).join(u'\n').contains(u"assets/web"_s));
     }
@@ -1063,8 +1077,8 @@ private Q_SLOTS:
         QTest::newRow("markdown and embeds, in order, once")
                 << u"![[https://b.pl/ł.png|Łąka]] ![x](https://a.pl/kot.jpg) ![y](https://a.pl/kot.jpg)"_s
                 << QStringList{u"https://b.pl/ł.png"_s, u"https://a.pl/kot.jpg"_s};
-        QTest::newRow("no extension, query") << u"- ![](http://x.pl/foto?w=200)"_s
-                                             << QStringList{u"http://x.pl/foto?w=200"_s};
+        QTest::newRow("no extension, query")
+                << u"- ![](http://x.pl/foto?w=200)"_s << QStringList{u"http://x.pl/foto?w=200"_s};
         QTest::newRow("links, other schemes and code are no pictures")
                 << u"[link](https://a.pl/a.png) https://a.pl/b.png ![](ftp://a.pl/c.png) ![](data:image/png;base64,AA) "
                    u"`![](https://a.pl/d.png)`\n\n```\n![](https://a.pl/e.png)\n```\n"_s

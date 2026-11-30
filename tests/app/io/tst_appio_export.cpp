@@ -132,14 +132,15 @@ class TestAppIoExport : public QObject {
     static QHash<QString, QByteArray> sampleVault()
     {
         return {
-            { u"journals/2026-10-14.md"_s, "- [ ] Zadzwonić do Łucji 📅 2026-10-16\n- spotkanie ⏰ 2026-10-15 18:00\n" },
-            { u"Projekty/Remont.md"_s, "# Remont\n- [ ] kupić farbę\n- ![[assets/kuchnia.jpg]]\n- [[Zakupy]]\n" },
-            { u"Projekty/Ogród/Grządki.md"_s, "- marchew, pietruszka\n" },
-            { u"Zakupy.md"_s, "- mleko\n- ![[paragon.png]]\n" },
-            { u"assets/kuchnia.jpg"_s, "JPEG" },
-            { u"assets/paragon.png"_s, "PNG" },
-            { u"assets/niepotrzebne.png"_s, "PNG2" },
-            { u".brulion/config.json"_s, "{\"journalsFolder\": \"journals\"}\n" },
+                {u"journals/2026-10-14.md"_s,
+                 "- [ ] Zadzwonić do Łucji 📅 2026-10-16\n- spotkanie ⏰ 2026-10-15 18:00\n"},
+                {u"Projekty/Remont.md"_s, "# Remont\n- [ ] kupić farbę\n- ![[assets/kuchnia.jpg]]\n- [[Zakupy]]\n"},
+                {u"Projekty/Ogród/Grządki.md"_s, "- marchew, pietruszka\n"},
+                {u"Zakupy.md"_s, "- mleko\n- ![[paragon.png]]\n"},
+                {u"assets/kuchnia.jpg"_s, "JPEG"},
+                {u"assets/paragon.png"_s, "PNG"},
+                {u"assets/niepotrzebne.png"_s, "PNG2"},
+                {u".brulion/config.json"_s, "{\"journalsFolder\": \"journals\"}\n"},
         };
     }
 
@@ -161,6 +162,22 @@ private Q_SLOTS:
         QStandardPaths::setTestModeEnabled(true);
     }
 
+    void formatsHavePaperDocuments()
+    {
+        // The paper documents are io's second library: the app's export lists PDF and DOCX where
+        // they always were (a forgotten registration would lose them silently).
+        ExportController c;
+        QStringList ids;
+        for (const QVariant &f : c.formats())
+            ids.append(f.toMap().value(u"id"_s).toString());
+        const qsizetype single = ids.indexOf(u"html-single"_s);
+        QVERIFY(single >= 0);
+        QCOMPARE(ids.mid(single, 4), (QStringList{u"html-single"_s, u"pdf"_s, u"docx"_s, u"pandoc"_s}));
+        QCOMPARE(ids.count(u"pdf"_s), 1);
+        ExportController again; // (a second controller registers nothing twice)
+        QCOMPARE(again.formats().size(), c.formats().size());
+    }
+
     void selection_data()
     {
         QTest::addColumn<QString>("scope");
@@ -168,19 +185,18 @@ private Q_SLOTS:
         QTest::addColumn<QString>("page");
         QTest::addColumn<QStringList>("expected");
         QTest::newRow("vault") << u"vault"_s << QString() << QString()
-                               << QStringList{ u"Projekty/Ogród/Grządki.md"_s, u"Projekty/Remont.md"_s,
-                                               u"assets/kuchnia.jpg"_s, u"assets/niepotrzebne.png"_s,
-                                               u"assets/paragon.png"_s, u"Zakupy.md"_s };
+                               << QStringList{u"Projekty/Ogród/Grządki.md"_s, u"Projekty/Remont.md"_s,
+                                              u"assets/kuchnia.jpg"_s,        u"assets/niepotrzebne.png"_s,
+                                              u"assets/paragon.png"_s,        u"Zakupy.md"_s};
         QTest::newRow("folder with linked picture")
                 << u"folder"_s << u"Projekty"_s << QString()
-                << QStringList{ u"Projekty/Ogród/Grządki.md"_s, u"Projekty/Remont.md"_s, u"assets/kuchnia.jpg"_s };
+                << QStringList{u"Projekty/Ogród/Grządki.md"_s, u"Projekty/Remont.md"_s, u"assets/kuchnia.jpg"_s};
         QTest::newRow("subfolder") << u"folder"_s << u"Projekty/Ogród/"_s << QString()
-                                   << QStringList{ u"Projekty/Ogród/Grządki.md"_s };
-        QTest::newRow("page with picture") << u"page"_s << QString() << u"Zakupy.md"_s
-                                           << QStringList{ u"assets/paragon.png"_s, u"Zakupy.md"_s };
+                                   << QStringList{u"Projekty/Ogród/Grządki.md"_s};
+        QTest::newRow("page with picture")
+                << u"page"_s << QString() << u"Zakupy.md"_s << QStringList{u"assets/paragon.png"_s, u"Zakupy.md"_s};
         QTest::newRow("missing page") << u"page"_s << QString() << u"Nie ma.md"_s << QStringList{};
-        QTest::newRow("folder prefix is not a folder")
-                << u"folder"_s << u"Proj"_s << QString() << QStringList{};
+        QTest::newRow("folder prefix is not a folder") << u"folder"_s << u"Proj"_s << QString() << QStringList{};
     }
 
     void selection()
@@ -189,18 +205,23 @@ private Q_SLOTS:
         QFETCH(QString, folder);
         QFETCH(QString, page);
         QFETCH(QStringList, expected);
-        const QList<FileStat> files{ dir(u"Projekty"_s), file(u"Projekty/Remont.md"_s, 100),
-                                     dir(u"Projekty/Ogród"_s), file(u"Projekty/Ogród/Grządki.md"_s, 20),
-                                     file(u"Zakupy.md"_s, 30), file(u"assets/kuchnia.jpg"_s, 1000),
-                                     file(u"assets/paragon.png"_s, 500), file(u"assets/niepotrzebne.png"_s, 7) };
+        const QList<FileStat> files{dir(u"Projekty"_s),
+                                    file(u"Projekty/Remont.md"_s, 100),
+                                    dir(u"Projekty/Ogród"_s),
+                                    file(u"Projekty/Ogród/Grządki.md"_s, 20),
+                                    file(u"Zakupy.md"_s, 30),
+                                    file(u"assets/kuchnia.jpg"_s, 1000),
+                                    file(u"assets/paragon.png"_s, 500),
+                                    file(u"assets/niepotrzebne.png"_s, 7)};
         const auto links = [](const QString &p) -> QList<QString> {
             if (p == u"Projekty/Remont.md")
-                return { u"assets/kuchnia.jpg"_s, u"Zakupy.md"_s, QString() };
+                return {u"assets/kuchnia.jpg"_s, u"Zakupy.md"_s, QString()};
             if (p == u"Zakupy.md")
-                return { u"assets/paragon.png"_s, u"assets/nie-ma.png"_s };
+                return {u"assets/paragon.png"_s, u"assets/nie-ma.png"_s};
             return {};
         };
-        const brulion::ioviews::ExportSelection s = brulion::ioviews::selectExportFiles(files, scope, folder, page, links);
+        const brulion::ioviews::ExportSelection s =
+                brulion::ioviews::selectExportFiles(files, scope, folder, page, links);
         QStringList got = s.paths;
         got.sort();
         expected.sort();
@@ -439,7 +460,8 @@ private Q_SLOTS:
         c.prepare();
         QVERIFY(waitState(c, u"ready"_s));
         const QStringList entries = zipPaths(c.result().first().data);
-        QVERIFY2(entries.size() == 1 && entries.first().endsWith(u"Zakupy na święta.md"_s), qPrintable(entries.join(u", "_s)));
+        QVERIFY2(entries.size() == 1 && entries.first().endsWith(u"Zakupy na święta.md"_s),
+                 qPrintable(entries.join(u", "_s)));
     }
 
     void suggestedSaveFile()

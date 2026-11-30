@@ -13,6 +13,9 @@ std::unique_ptr<Exporter> makeLogseqZipExporter();
 std::unique_ptr<Exporter> makeHtmlSiteExporter();
 std::unique_ptr<Exporter> makeHtmlSingleExporter();
 std::unique_ptr<Exporter> makePdfExporter();
+/// Adds `exporter` to exporters() after the one with id `after` (at the end when there is none),
+/// unless one of its id is there (the paper library's exporters: registerPaperExporters()).
+void registerExporter(std::unique_ptr<Exporter> exporter, QStringView after);
 std::unique_ptr<Exporter> makeDocxExporter();
 std::unique_ptr<Exporter> makePandocExporter();
 std::unique_ptr<Exporter> makeJsonExporter();

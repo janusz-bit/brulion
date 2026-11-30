@@ -4095,12 +4095,18 @@ docs/PERFORMANCE.md): 1.6–2.8 × faster (5 000 paragraphs, 832 KB: 190 → 113
 160 → 57 ms; a 20 000-item list, 980 KB: 239 → 127 ms), the process's peak during one conversion
 lower (91 → 54 MB for the paragraphs).
 
-**What still needs QtGui in io**: only the paper documents — PDF and printing (`paperdoc`,
-`export_paper`: QTextDocument laid out and painted with QPainter / QPdfWriter) and DOCX (`docx.cpp`
-walks the same laid-out document for its pictures' sizes and fonts), and `paper.h`'s `QPageLayout`
-in the exporters' input. Next: DOCX written from the own tree (as TreeReader writes Markdown), the
-paper documents moved into a module of their own (the exporters registered by it, so io links
-QtCore and QtNetwork only), and PDF through the own renderer (M5's PDF step).
+**io without QtGui** (2026-11-30): the module is two libraries now. `brulion_core_io` links QtCore
+and QtNetwork only — configure fails when it reaches QtGui, directly or through a module it
+depends on (`src/core/io/CMakeLists.txt`) — and `brulion_core_io_paper` holds the paper documents:
+PDF and printing (`paperdoc`, `export_paper`: QTextDocument laid out and painted with QPainter /
+QPdfWriter), DOCX (`docx.cpp` walks the same laid-out document for its pictures' sizes and fonts)
+and `paperLayout()` (QPageLayout). The paper size is io's own (`io/papersize.h`, QtCore: the export
+options choose it without the paper library); the "pdf" and "docx" exporters join io's list when
+the paper library is asked to (`registerPaperExporters()`, once, after "html-single" — the app's
+export controller does it; `tst_appio_export` checks the app's formats keep PDF and DOCX where they
+were, `tst_io_export` the list with and without them). Next: DOCX written from the own tree (as
+TreeReader writes Markdown), and PDF through the own renderer (M5's PDF step), after which the
+paper library needs no QtGui either.
 
 ### M5, step 2: the editor's model without Qt Quick (design, lead, 2026-11-30)
 

@@ -30,23 +30,33 @@ struct Registry {
 
     Registry()
     {
-        for (auto *make :
-             {makeMarkdownZipExporter, makeObsidianZipExporter, makeLogseqZipExporter, makeHtmlSiteExporter,
-              makeHtmlSingleExporter, makePdfExporter, makeDocxExporter, makePandocExporter, makeJsonExporter,
-              makeIcsExporter, makeOpmlExporter, makeTasksCsvExporter}) {
+        for (auto *make : {makeMarkdownZipExporter, makeObsidianZipExporter, makeLogseqZipExporter,
+                           makeHtmlSiteExporter, makeHtmlSingleExporter, makePandocExporter, makeJsonExporter,
+                           makeIcsExporter, makeOpmlExporter, makeTasksCsvExporter}) {
             owned.push_back(make());
             list.append(owned.back().get());
         }
     }
 };
 
-const Registry &registry()
+Registry &registry()
 {
-    static const Registry r;
+    static Registry r;
     return r;
 }
 
 } // namespace
+
+void detail::registerExporter(std::unique_ptr<Exporter> exporter, QStringView after)
+{
+    Registry &r = registry();
+    if (std::ranges::any_of(r.list, [&](const Exporter *e) { return e->id() == exporter->id(); }))
+        return; // (once)
+    const auto at = std::ranges::find_if(r.list, [after](const Exporter *e) { return e->id() == after; });
+    const qsizetype index = at == r.list.end() ? r.list.size() : (at - r.list.begin()) + 1;
+    r.owned.push_back(std::move(exporter));
+    r.list.insert(index, r.owned.back().get());
+}
 
 const QList<const Exporter *> &exporters()
 {
@@ -140,23 +150,25 @@ void putInlineValues(ExportInput &input)
         const QString content = QString::fromUtf8(f.data);
         if (markdown::findInlineExpressions(content).isEmpty())
             continue;
-        f.data = markdown::replaceInlineExpressions(content, [&](const markdown::InlineExpression &e)
-                                                                     -> std::optional<QString> {
-                     const calc::CalcLineResult r =
-                             calc::evaluateInline(e.expression, calc::pageScope(content, e.line, locale), locale);
-                     if (r.hasValue())
-                         return markdown::escapedMarkdownText(r.value);
-                     if (!input.now.isValid()) // (exporters never read the clock: no `date(today)`)
-                         return std::nullopt;
-                     dataview::Options options;
-                     options.currentPath = f.path;
-                     options.now = input.now;
-                     options.weekStart = input.config.weekStartsOn;
-                     const auto value = dataview::evaluateInline(e.expression, vaultIndex(), options);
-                     if (!value || value->kind != dataview::InlineValue::Kind::Value)
-                         return std::nullopt;
-                     return value->markdown;
-                 }).toUtf8();
+        f.data = markdown::replaceInlineExpressions(
+                         content,
+                         [&](const markdown::InlineExpression &e) -> std::optional<QString> {
+                             const calc::CalcLineResult r = calc::evaluateInline(
+                                     e.expression, calc::pageScope(content, e.line, locale), locale);
+                             if (r.hasValue())
+                                 return markdown::escapedMarkdownText(r.value);
+                             if (!input.now.isValid()) // (exporters never read the clock: no `date(today)`)
+                                 return std::nullopt;
+                             dataview::Options options;
+                             options.currentPath = f.path;
+                             options.now = input.now;
+                             options.weekStart = input.config.weekStartsOn;
+                             const auto value = dataview::evaluateInline(e.expression, vaultIndex(), options);
+                             if (!value || value->kind != dataview::InlineValue::Kind::Value)
+                                 return std::nullopt;
+                             return value->markdown;
+                         })
+                         .toUtf8();
     }
 }
 

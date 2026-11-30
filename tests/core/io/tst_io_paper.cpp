@@ -103,6 +103,7 @@ ExportInput onlyPage(ExportInput in)
 
 ExportResult exportAs(const QString &id, const ExportInput &input)
 {
+    registerPaperExporters(); // (once: the paper documents' library adds "pdf" and "docx")
     const Exporter *e = exporterById(id);
     Q_ASSERT(e);
     return runExport(*e, input);

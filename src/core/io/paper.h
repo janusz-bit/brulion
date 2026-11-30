@@ -1,7 +1,8 @@
 // Paper documents: notes laid out for paper without Pandoc or LaTeX — the "pdf" exporter (a PDF
 // with embedded fonts), the "docx" exporter (Office Open XML written by Brulion) and printing
 // (printNotes(): any paged paint device, e.g. the app's QPrinter). Part of the io module — see
-// io/io.h for the overview.
+// io/io.h for the overview. The paper documents are io's second library, brulion_core_io_paper
+// (QtGui: QTextDocument, QPainter, QPdfWriter); the rest of io links QtCore and QtNetwork only.
 //
 // All three start from the HTML document export ("html-single": the same rendering of headings,
 // lists, tasks, tables, code, math, pictures, Mermaid diagrams and embeds) turned into a
@@ -11,8 +12,8 @@
 #pragma once
 
 #include "io/exporter.h"
+#include "io/papersize.h"
 
-#include <QLocale>
 #include <QPageLayout>
 #include <QStringList>
 
@@ -20,17 +21,10 @@ class QPagedPaintDevice;
 
 namespace brulion::io {
 
-/// The paper of the PDF and DOCX exports (ExportInput::paperSize).
-enum class PaperSize { A4, Letter };
+/// Adds the "pdf" and "docx" exporters to io's exporters() (after "html-single"), once: the app and
+/// the CLI call it at start-up, as any program that exports paper documents does.
+void registerPaperExporters();
 
-/// The paper usual where `locale` is: Letter in the United States, Canada, Mexico, the
-/// Philippines, Chile, Colombia, Venezuela, Costa Rica, Guatemala, El Salvador, Puerto Rico and
-/// the Dominican Republic; A4 everywhere else (Poland, the C locale).
-PaperSize paperSizeFor(const QLocale &locale);
-/// "a4" | "letter".
-QString paperSizeId(PaperSize size);
-/// The size an id names ("a4", "letter", case-insensitive); A4 for anything else.
-PaperSize paperSizeFromId(QStringView id);
 /// The page layout of the exports: portrait, 20 mm margins.
 QPageLayout paperLayout(PaperSize size);
 

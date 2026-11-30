@@ -81,7 +81,7 @@
 #include "io/htmlmarkdown.h"
 #include "io/ical.h"
 #include "io/importer.h"
-#include "io/paper.h"
+#include "io/papersize.h" // (the paper documents: io/paper.h, brulion_core_io_paper)
 #include "io/tablecsv.h"
 #include "io/tar.h"
 #include "io/zip.h"
