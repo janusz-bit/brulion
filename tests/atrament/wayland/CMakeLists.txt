@@ -28,3 +28,7 @@ brulion_add_test(tst_atrament_wayland_sway
 target_compile_definitions(tst_atrament_wayland_sway PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_include_directories(tst_atrament_wayland_sway SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols
     ${PROJECT_BINARY_DIR}/src/atrament/wayland/protocols)
+
+# text-input-v3's edits applied to a real TextInput on the test platform (imeedit.h).
+brulion_add_test(tst_atrament_wayland_ime SOURCES tst_atrament_wayland_ime.cpp LIBS brulion_atrament_wayland)
+target_compile_definitions(tst_atrament_wayland_ime PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
