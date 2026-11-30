@@ -158,6 +158,8 @@ private Q_SLOTS:
     void laidOutAsTheQmlGrid();
     void lookFromItsMap();
     void partsByName();
+    void swipeTurnsTheMonth();
+    void gridFollowsTheFinger();
 };
 
 // 42 cells in 6 rows of 7, each named for screen readers by its date, "today", its entries and
@@ -389,6 +391,58 @@ void TestAtramentMonth::partsByName()
     QVERIFY((MonthView::partNamed(u"more"_s) == P{P::More, 0}));
     QVERIFY((MonthView::partNamed(u"week"_s) == P{P::Week, 0}));
     QVERIFY((MonthView::partNamed(u"cell"_s) == P{P::Cell, 0}));
+}
+
+// A finger swiped across the grid turns the month (CalendarMonthGrid's swipe on touch UIs): to the
+// left the next, to the right the previous, once it went past min(120 px, 18 % of the width);
+// a shorter swipe, an upward one or a mouse's drag turns nothing.
+void TestAtramentMonth::swipeTurnsTheMonth()
+{
+    Harness h;
+    using namespace std::chrono_literals;
+    h.tw.simulateTouchDrag({600, 400}, {400, 400}, 200ms);
+    QCOMPARE(h.actions.value(h.actions.size() - 1), u"next"_s);
+    h.tw.simulateTouchDrag({300, 400}, {500, 400}, 200ms);
+    QCOMPARE(h.actions.value(h.actions.size() - 1), u"previous"_s);
+    // (A tap or a mouse's click on the way picks a day or an entry: only the turns counted.)
+    const auto turns = [](const Harness &x) { return x.actions.count(u"next"_s) + x.actions.count(u"previous"_s); };
+    const qsizetype turned = turns(h);
+    h.tw.simulateTouchDrag({500, 400}, {420, 400}, 200ms); // 80 px: under the swipe's length
+    h.tw.simulateTouchDrag({500, 600}, {500, 200}, 200ms); // up, not across
+    h.tw.simulateMouseDown({600, 400});
+    h.tw.simulateMouseMove({300, 400}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({300, 400});
+    QCOMPARE(turns(h), turned);
+    h.tw.simulateTouchDrag({500, 400}, {380, 400}, 200ms); // 120 px: the length itself, not past it
+    QCOMPARE(turns(h), turned);
+    // Taps are no swipes: a finger's tap, a finger's 8 px (the slop), a mouse's click across a cell.
+    const at::Rect cell = h.part(kToday, MonthView::Part::Cell);
+    h.actions.clear();
+    h.tw.simulateTap({cell.left() + 30, cell.bottom() - 6});
+    h.tw.simulateTouchDrag({cell.left() + 30, cell.bottom() - 6}, {cell.left() + 38, cell.bottom() - 6}, 100ms);
+    h.tw.simulateMouseMove({cell.left() + 4, cell.bottom() - 6});
+    h.tw.simulateMouseDown({cell.left() + 4, cell.bottom() - 6});
+    h.tw.simulateMouseMove({cell.right() - 4, cell.bottom() - 6}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({cell.right() - 4, cell.bottom() - 6});
+    QCOMPARE(h.actions, (QStringList{u"day date=2026-10-14"_s, u"day date=2026-10-14"_s, u"day date=2026-10-14"_s}));
+    // A narrow grid's swipe: 18 % of its width.
+    Harness narrow({400, 700});
+    narrow.tw.simulateTouchDrag({300, 400}, {220, 400}, 200ms); // 80 px > 72
+    QCOMPARE(narrow.actions.value(narrow.actions.size() - 1), u"next"_s);
+}
+
+// While the finger is down the weeks move with it, and come back when it lifts short of a turn.
+void TestAtramentMonth::gridFollowsTheFinger()
+{
+    Harness h;
+    using namespace std::chrono_literals;
+    const at::Rect before = h.part(kToday, MonthView::Part::Cell);
+    h.tw.simulateTouchDrag({500, 400}, {440, 400}, 200ms, 8, false);
+    QVERIFY2(std::abs(h.part(kToday, MonthView::Part::Cell).left() - (before.left() - 60)) < 1,
+             qPrintable(QString::number(h.part(kToday, MonthView::Part::Cell).left())));
+    h.tw.simulateTouchUp({440, 400});
+    QCOMPARE(h.part(kToday, MonthView::Part::Cell).left(), before.left());
+    QVERIFY(!h.actions.contains(u"next"_s));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentMonth)

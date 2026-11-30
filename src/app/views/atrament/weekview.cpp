@@ -44,10 +44,16 @@ constexpr ColorField<WeekLook> kColors[] = {
         {"today", &WeekLook::today},           {"onToday", &WeekLook::onToday},   {"selected", &WeekLook::selected},
         {"onSelected", &WeekLook::onSelected}, {"selectedColumn", &WeekLook::selectedColumn},
         {"weekend", &WeekLook::weekend},       {"now", &WeekLook::now},           {"focus", &WeekLook::focus}};
-constexpr SizeField<WeekLook> kSizes[] = {
-        {"gutter", &WeekLook::gutter},         {"hourHeight", &WeekLook::hourHeight}, {"headerHeight", &WeekLook::headerHeight},
-        {"pillHeight", &WeekLook::pillHeight}, {"narrowBelow", &WeekLook::narrowBelow}, {"smallSize", &WeekLook::smallSize},
-        {"tinySize", &WeekLook::tinySize},     {"radiusSm", &WeekLook::radiusSm}};
+constexpr SizeField<WeekLook> kSizes[] = {{"gutter", &WeekLook::gutter},
+                                          {"hourHeight", &WeekLook::hourHeight},
+                                          {"headerHeight", &WeekLook::headerHeight},
+                                          {"pillHeight", &WeekLook::pillHeight},
+                                          {"narrowBelow", &WeekLook::narrowBelow},
+                                          {"smallSize", &WeekLook::smallSize},
+                                          {"tinySize", &WeekLook::tinySize},
+                                          {"radiusSm", &WeekLook::radiusSm},
+                                          {"swipeLength", &WeekLook::swipeLength},
+                                          {"swipeShare", &WeekLook::swipeShare}};
 
 } // namespace
 
@@ -147,8 +153,9 @@ at::AnyElement WeekView::render(at::Window &window, at::Context<WeekView> &cx)
         m_pendingHour = std::clamp(m_model ? m_model->property("firstHour").toInt() : 7, 0, 23);
     }
     const at::EntityId id = cx.entityId();
+    m_id = id;
     const std::u16string family = m_look.uiFamily;
-    return at::div()
+    return withSwipe<WeekView>(at::div(), id)
             .id(u"week")
             .sizeFull()
             .flexCol()
@@ -197,12 +204,16 @@ at::AnyElement WeekView::heads()
                                          .textColor(m_look.faint)
                                          .cursorPointer()
                                          .role(at::Role::Button)
-                                         .ariaLabel(u16View(QCoreApplication::translate("CalendarWeekNumber", "Week %1: write its note")
+                                         .ariaLabel(u16View(QCoreApplication::translate("CalendarWeekNumber",
+                                                                                        "Week %1: write its note")
                                                                     .arg(mid.isValid() ? mid.weekNumber() : 0)))
-                                         .onClick([self, monday](const at::ClickEvent &, at::Window &, at::App &) {
-                                             self->act(u"week"_s, {{u"monday"_s, monday}});
+                                         .onClick([self, monday, id = m_id](const at::ClickEvent &click, at::Window &w,
+                                                                            at::App &a) {
+                                             if (!endsSwipe<WeekView>(click, w, a, id))
+                                                 self->act(u"week"_s, {{u"monday"_s, monday}});
                                          })
-                                         .child(at::text(u16View(firstDay.isValid() ? QString::number(mid.weekNumber()) : QString())))
+                                         .child(at::text(u16View(firstDay.isValid() ? QString::number(mid.weekNumber())
+                                                                                    : QString())))
                                          .when(rows > 0, [](at::Div &&d) {
                                              return std::move(d).child(at::div().mt(14).child(at::text(u16View(weekWords("all day")))));
                                          }));
@@ -249,10 +260,13 @@ at::AnyElement WeekView::head(int row, const DayData &d)
             .flexCol()
             .cursorPointer()
             .role(at::Role::Button)
-            .ariaLabel(u16View(d.isToday ? d.longLabel + u", "_s + QCoreApplication::translate("CalendarMonthGrid", "today") : d.longLabel))
+            .ariaLabel(u16View(d.isToday ? d.longLabel + u", "_s
+                                                   + QCoreApplication::translate("CalendarMonthGrid", "today")
+                                         : d.longLabel))
             .selected(d.isSelected)
-            .onClick([self, date](const at::ClickEvent &click, at::Window &, at::App &) {
-                self->act(click.clickCount() >= 2 ? u"open"_s : u"day"_s, {{u"date"_s, date}});
+            .onClick([self, date, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (!endsSwipe<WeekView>(click, w, a, id))
+                    self->act(click.clickCount() >= 2 ? u"open"_s : u"day"_s, {{u"date"_s, date}});
             })
             .child(std::move(column))
             .child(tracker(row, {Part::Head}));
@@ -285,8 +299,10 @@ at::AnyElement WeekView::allDayPill(int row, int index, const DayData &d)
             .overflowHidden()
             .role(at::Role::Button)
             .ariaLabel(u16View(words))
-            .onClick([self, date, entry, more](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->act(more ? u"day"_s : u"entry"_s, more ? QVariantMap{{u"date"_s, date}} : QVariantMap{{u"date"_s, date}, {u"entry"_s, entry}});
+            .onClick([self, date, entry, more, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (!endsSwipe<WeekView>(click, w, a, id))
+                    self->act(more ? u"day"_s : u"entry"_s, more ? QVariantMap{{u"date"_s, date}}
+                                                                 : QVariantMap{{u"date"_s, date}, {u"entry"_s, entry}});
                 w.stopPropagation();
             })
             .child(at::div().flex1().minW0().child(at::text(u16View(words)).maxLines(1)))
@@ -297,7 +313,8 @@ at::AnyElement WeekView::allDayPill(int row, int index, const DayData &d)
 at::AnyElement WeekView::hours()
 {
     const float height = 24 * m_look.hourHeight;
-    at::Div area = at::div().relative().wFull().h(height).flexRow();
+    // (The hours moved with a finger's swipe: the area's content, not its scroll.)
+    at::Div area = at::div().relative().wFull().ml(m_swipe.dx).mr(-m_swipe.dx).h(height).flexRow();
     at::Div labels = at::div().relative().w(m_look.gutter).flexShrink0().hFull();
     for (int hour = 1; hour < 24; ++hour)
         std::move(labels).child(at::div()
@@ -363,12 +380,15 @@ at::AnyElement WeekView::column(int row, const DayData &d)
                           .hFull()
                           .borderL(1)
                           .borderColor(m_look.grid)
-                          .bg(d.isSelected ? m_look.selectedColumn : d.isWeekend ? m_look.weekend : at::transparent())
+                          .bg(d.isSelected  ? m_look.selectedColumn
+                              : d.isWeekend ? m_look.weekend
+                                            : at::transparent())
                           .cursorPointer()
                           .role(at::Role::Cell)
                           .ariaLabel(u16View(d.longLabel))
-                          .onClick([self, date](const at::ClickEvent &, at::Window &, at::App &) {
-                              self->act(u"day"_s, {{u"date"_s, date}});
+                          .onClick([self, date, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                              if (!endsSwipe<WeekView>(click, w, a, id))
+                                  self->act(u"day"_s, {{u"date"_s, date}});
                           });
     for (std::size_t k = 0; k < d.timed.size(); ++k)
         std::move(col).child(timedEntry(row, int(k), d, m_columnWidth - 1));
@@ -415,17 +435,15 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
             .rounded(m_look.radiusSm)
             .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
             .border(1)
-            .borderColor(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f} : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f})
+            .borderColor(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f}
+                               : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f})
             .overflowHidden()
             .textSize(m_look.tinySize)
             .textColor(ink)
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(name.join(u", "_s)))
-            .onClick([self, date, entry](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->act(u"entry"_s, {{u"date"_s, date}, {u"entry"_s, entry}});
-                w.stopPropagation();
-            })
+            .onClick(opensEntry(date, entry))
             .onMouseDown(at::MouseButton::Right,
                          [self, entry](const at::MouseDownEvent &e, at::Window &w, at::App &) {
                              self->act(u"menu"_s, {{u"entry"_s, entry}, {u"x"_s, qreal(e.position.x)}, {u"y"_s, qreal(e.position.y)}});
@@ -451,6 +469,15 @@ bool WeekView::keyDown(const at::KeyDownEvent &e)
         return false;
     act(asked->action, asked->args);
     return true;
+}
+
+// A timed entry's click: the entry opened — unless the click ends a finger's swipe.
+at::Div::ClickListener WeekView::opensEntry(const QString &date, const QVariantMap &entry) const
+{
+    return [self = this, date, entry, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+        if (!endsSwipe<WeekView>(click, w, a, id))
+            self->act(u"entry"_s, {{u"date"_s, date}, {u"entry"_s, entry}});
+    };
 }
 
 } // namespace brulion::views::atr

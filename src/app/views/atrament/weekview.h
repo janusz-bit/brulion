@@ -17,6 +17,7 @@
 #include "lookmap.h"
 #include "modelrows.h"
 #include "partrecorder.h"
+#include "swipe.h"
 #include "ui/atrament.h"
 
 #include <QPointer>
@@ -58,6 +59,9 @@ struct WeekLook {
     ChipMap chips;
     QStringList weekdays; // the short names, Monday first
     std::u16string uiFamily;
+    // A finger's swipe across the hours turns the week past the shorter of these (CalendarWeekGrid's).
+    float swipeLength = 120;
+    float swipeShare = 0.18f;
 
     ChipColors chip(const QString &variant) const { return chipOf(chips, variant); }
     static WeekLook fromMap(const QVariantMap &look);
@@ -96,6 +100,9 @@ public:
     // The hours scrolled to `hour` at the top (the week's first timed entry: the model's firstHour).
     void scrollToHour(int hour, atrament::Context<WeekView> &cx);
     float hoursOffset() const { return m_hours.offset().y; }
+    // (swipe.h's withSwipe / endsSwipe / finishSwipe: the finger's swipe; lifted past its length, the next or the
+    // previous week.)
+    HorizontalSwipe &swipe() { return m_swipe; }
 
     // A timed entry and its place among the ones starting near it.
     struct Timed {
@@ -134,6 +141,9 @@ private:
     QString m_scrolledFor; // the range the hours were scrolled for (its first day)
     int m_pendingHour = -1; // the hour to scroll to once the hours are laid out (−1: none)
     float m_columnWidth = 0;
+    atrament::EntityId m_id{};
+    HorizontalSwipe m_swipe; // a finger's swipe: the hours' columns follow it
+    atrament::Div::ClickListener opensEntry(const QString &date, const QVariantMap &entry) const;
     bool m_focused = false;
     PartRecorder<Part> m_parts;
 };

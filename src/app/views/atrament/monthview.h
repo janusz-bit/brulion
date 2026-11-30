@@ -22,6 +22,7 @@
 #include "lookmap.h"
 #include "modelrows.h"
 #include "partrecorder.h"
+#include "swipe.h"
 #include "ui/atrament.h"
 
 #include <QPointer>
@@ -59,6 +60,10 @@ struct MonthLook {
     float radiusSm = 6;     // a pill's (Theme.radiusSm)
     float dotsBelow = 72;   // cells narrower than this show icons, not pills (touch: 96)
     float timesFrom = 104;  // cells this wide show the pills' times
+    // A finger's swipe across the grid turns the month once it went past the shorter of these (px,
+    // a share of the grid's width) — CalendarMonthGrid's.
+    float swipeLength = 120;
+    float swipeShare = 0.18f;
     // A pill's colours by its variant (lookmap.h).
     ChipMap chips;
     // A narrow cell's icons' colours by the kind of entry (Theme.markColor).
@@ -123,6 +128,9 @@ public:
     static QString pillName(const QVariantMap &entry);
     // The pills a cell of `height` px holds (the last one "+N more" when they do not all fit).
     int pillsFitting(float height) const;
+    // (swipe.h's withSwipe / endsSwipe / finishSwipe: the finger's swipe; lifted past its length, the next or the
+    // previous month.)
+    HorizontalSwipe &swipe() { return m_swipe; }
 
 private:
     atrament::AnyElement header();
@@ -139,12 +147,14 @@ private:
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Cell); }
     void act(const QString &action, const QVariantMap &args) const;
     bool keyDown(const atrament::KeyDownEvent &e);
+    HorizontalSwipe m_swipe; // a finger's swipe (swipe.h): the weeks follow it
 
     QPointer<QAbstractItemModel> m_model;
     MonthLook m_look;
     ModelRows m_rows; // (the model's signals followed; the grid keeps no heights of its own)
     atrament::FocusHandle m_focus;
     float m_cellWidth = 0;
+    atrament::EntityId m_id{};
     bool m_focused = false;
     PartRecorder<Part> m_parts;
 };

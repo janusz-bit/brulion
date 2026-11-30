@@ -231,7 +231,7 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --now "2026-10-14 10:00")
     # The Calendar's month drawn by Atrament (qml/dev/MonthAtramentSelfTest.qml): a day selected by
     # a click, →, PageDown / PageUp, a pill opening its entry.
-    brulion_atrament_selftest(tst_views_qml_atrament_month
+    brulion_atrament_selftest(tst_views_qml_atrament_month PHONE
         ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"month\"}"
             --editor-script month-atrament-selftest --atrament-views --size 1200x800
             --now "2026-10-14 10:00")

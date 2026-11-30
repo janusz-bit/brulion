@@ -31,11 +31,18 @@ constexpr ColorField<MonthLook> kColors[] = {
         {"faint", &MonthLook::faint},           {"grid", &MonthLook::grid},         {"today", &MonthLook::today},
         {"onToday", &MonthLook::onToday},       {"selected", &MonthLook::selected}, {"onSelected", &MonthLook::onSelected},
         {"focus", &MonthLook::focus},           {"weekNote", &MonthLook::weekNote}};
-constexpr SizeField<MonthLook> kSizes[] = {
-        {"smallSize", &MonthLook::smallSize},   {"tinySize", &MonthLook::tinySize}, {"headerHeight", &MonthLook::headerHeight},
-        {"weekColumn", &MonthLook::weekColumn}, {"pillHeight", &MonthLook::pillHeight}, {"pillsTop", &MonthLook::pillsTop},
-        {"disc", &MonthLook::disc},             {"radiusSm", &MonthLook::radiusSm}, {"dotsBelow", &MonthLook::dotsBelow},
-        {"timesFrom", &MonthLook::timesFrom}};
+constexpr SizeField<MonthLook> kSizes[] = {{"smallSize", &MonthLook::smallSize},
+                                           {"tinySize", &MonthLook::tinySize},
+                                           {"headerHeight", &MonthLook::headerHeight},
+                                           {"weekColumn", &MonthLook::weekColumn},
+                                           {"pillHeight", &MonthLook::pillHeight},
+                                           {"pillsTop", &MonthLook::pillsTop},
+                                           {"disc", &MonthLook::disc},
+                                           {"radiusSm", &MonthLook::radiusSm},
+                                           {"dotsBelow", &MonthLook::dotsBelow},
+                                           {"timesFrom", &MonthLook::timesFrom},
+                                           {"swipeLength", &MonthLook::swipeLength},
+                                           {"swipeShare", &MonthLook::swipeShare}};
 
 // A narrow cell's icon of a kind of open entry (CalendarMonthGrid.markIcon).
 QString markIcon(const QString &kind)
@@ -151,6 +158,7 @@ int MonthView::pillsFitting(float height) const
 at::AnyElement MonthView::render(at::Window &window, at::Context<MonthView> &cx)
 {
     m_parts.clear();
+    m_id = cx.entityId();
     if (!m_focus)
         m_focus = cx.newFocusHandle();
     m_focused = m_focus.isFocused(window);
@@ -176,9 +184,12 @@ at::AnyElement MonthView::render(at::Window &window, at::Context<MonthView> &cx)
                                });
                            })
                            .child(header());
+    // (The weeks under the weekday names, moved with a finger's swipe.)
+    at::Div weeks = at::div().ml(m_swipe.dx).mr(-m_swipe.dx).flex1().flexCol();
     for (int w = 0; w < 6; ++w)
-        std::move(grid).child(week(w, cellHeight));
-    return std::move(grid);
+        std::move(weeks).child(week(w, cellHeight));
+    return withSwipe<MonthView>(std::move(grid), id)
+            .child(at::div().flex1().flexCol().overflowHidden().child(std::move(weeks)));
 }
 
 // The weekday names over the columns (a weekend's faint), from the first week's days.
@@ -245,10 +256,12 @@ at::AnyElement MonthView::weekNumber(int week)
             .when(note, [](at::Div &&d) { return std::move(d).fontSemibold(); })
             .cursorPointer()
             .role(at::Role::Button)
-            .ariaLabel(u16View(QCoreApplication::translate("CalendarWeekNumber", note ? "Week %1: open its note" : "Week %1: write its note")
+            .ariaLabel(u16View(QCoreApplication::translate("CalendarWeekNumber",
+                                                           note ? "Week %1: open its note" : "Week %1: write its note")
                                        .arg(middle.weekNumber)))
-            .onClick([self, monday](const at::ClickEvent &, at::Window &, at::App &) {
-                self->act(u"week"_s, {{u"monday"_s, monday}});
+            .onClick([self, monday, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (!endsSwipe<MonthView>(click, w, a, id))
+                    self->act(u"week"_s, {{u"monday"_s, monday}});
             })
             .child(at::text(u16View(words)))
             .child(tracker(week, {Part::Week}));
@@ -280,13 +293,15 @@ at::AnyElement MonthView::cell(int row, float cellHeight)
             .role(at::Role::Cell)
             .ariaLabel(u16View(cellName(d)))
             .selected(d.isSelected)
-            .onClick([self, date](const at::ClickEvent &click, at::Window &, at::App &) {
-                self->act(click.clickCount() >= 2 ? u"open"_s : u"day"_s, {{u"date"_s, date}});
+            .onClick([self, date, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (!endsSwipe<MonthView>(click, w, a, id))
+                    self->act(click.clickCount() >= 2 ? u"open"_s : u"day"_s, {{u"date"_s, date}});
             })
             .child(std::move(column))
-            .when(ring, [focus = m_look.focus](at::Div &&c) {
-                return std::move(c).child(at::div().absolute().inset(1).border(2).borderColor(focus).rounded(2));
-            })
+            .when(ring,
+                  [focus = m_look.focus](at::Div &&c) {
+                      return std::move(c).child(at::div().absolute().inset(1).border(2).borderColor(focus).rounded(2));
+                  })
             .child(tracker(row, {Part::Cell}));
 }
 
@@ -351,27 +366,29 @@ at::AnyElement MonthView::pill(int row, int index, const DayData &d, const QVari
     const QString words = pillWords(entry, spans);
     const MonthView *self = this;
     const QString date = d.date;
-    at::Div p = at::div()
-                        .id(at::ElementId(u"pill", quint64(index)))
-                        .relative()
-                        .h(m_look.pillHeight)
-                        .flexShrink0()
-                        .flexRow()
-                        .itemsCenter()
-                        .gap(3)
-                        .pl(5)
-                        .pr(3)
-                        .rounded(m_look.radiusSm)
-                        .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
-                        .textSize(m_look.tinySize)
-                        .textColor(ink)
-                        .overflowHidden()
-                        .role(at::Role::Button)
-                        .ariaLabel(u16View(pillName(entry)))
-                        .onClick([self, date, entry](const at::ClickEvent &, at::Window &w, at::App &) {
+    at::Div p =
+            at::div()
+                    .id(at::ElementId(u"pill", quint64(index)))
+                    .relative()
+                    .h(m_look.pillHeight)
+                    .flexShrink0()
+                    .flexRow()
+                    .itemsCenter()
+                    .gap(3)
+                    .pl(5)
+                    .pr(3)
+                    .rounded(m_look.radiusSm)
+                    .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
+                    .textSize(m_look.tinySize)
+                    .textColor(ink)
+                    .overflowHidden()
+                    .role(at::Role::Button)
+                    .ariaLabel(u16View(pillName(entry)))
+                    .onClick([self, date, entry, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                        if (!endsSwipe<MonthView>(click, w, a, id))
                             self->act(u"entry"_s, {{u"date"_s, date}, {u"entry"_s, entry}});
-                            w.stopPropagation();
-                        });
+                        w.stopPropagation();
+                    });
     if (event)
         std::move(p).child(at::div().absolute().left(0).top(0).bottom(0).w(3).rounded(1.5f).bg(calendar));
     if (!icon.isEmpty())

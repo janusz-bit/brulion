@@ -2013,9 +2013,13 @@ the theme's tokens and nothing visual is written into a view as a number:
   above it still loading moved it, on CI's sanitizers too —, Layout's once it clicked a check box
   and a slot by their own parts, `option <index>`, wherever the width puts them); not yet — Code
   mode's file viewer (the selection's bar, the drag over the
-  numbers, the line menu: touch selects otherwise), the month and the week (a touch UI keeps their
-  QML grids, which swipe between months and weeks — `gridSwipeNeeded`: the swipe is not
-  Atrament's yet, so their self-test never starts). The bottom navigation's is a phone's only.
+  numbers, the line menu: touch selects otherwise), the week (a touch UI keeps CalendarWeekGrid:
+  its swipe is Atrament's too — tested on the test platform — but in the app on a phone a swipe to
+  the left turns no week yet, nor does PageDown). The month swipes (`views/atrament/swipe.h`, as
+  CalendarMonthGrid: the weeks follow the finger, past min(120 px, 18 % of the width) the next
+  month to the left, the previous to the right; a mouse never swipes; the finger lifted over what
+  it pressed — the grid moved with it — ends the swipe, no tap) and passes on the phone (a swipe
+  there and back, a week's number tapped). The bottom navigation's is a phone's only.
 * A gate measured as M2's: a 1 000-task view's memory per row, a scroll step's scene and CPU-renderer
   time at 1280 × 800, the time from the route to its first frame, against the QML view
   (`tests/bench/bench_atrament_views`).

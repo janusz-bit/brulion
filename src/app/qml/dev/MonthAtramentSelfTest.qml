@@ -9,7 +9,9 @@ import Brulion
 // "month"}' --editor-script month-atrament-selftest --atrament-views`, ctest
 // tst_views_qml_atrament_month; CalendarView loads it when its month is Atrament's). With real keys
 // and clicks through the window: a day selected by a click, → moving it, PageDown / PageUp another
-// month and back, a pill of tomorrow's opening its entry.
+// month and back, a pill of tomorrow's opening its entry. On a phone (`--touch`, the day stacked
+// under a narrow grid of icons): a finger's swipe to the next month and back, and a week number
+// tapped opening that week's note in place of the pill.
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -58,8 +60,22 @@ Item {
     }
     property int firstMonth: 0
     function rowOf(date: string): int { return test.calendar.rowForDate(date) }
+    /// The day stacked under the grid (a phone): no side column; narrow cells with icons, no pills.
+    readonly property bool stacked: QmlCall.isTrue(QmlCall.get(test.calendarView, "stackedDay"))
+    /// A finger's swipe across the grid's middle, `share` of its width (negative: to the left).
+    function swipe(share: real): void {
+        const width = test.list.width
+        const y = test.list.height / 2
+        const dx = width * share
+        const x = width / 2 - dx / 2
+        events.touchPress(test.list, x, y)
+        for (let i = 1; i <= 6; ++i)
+            events.touchMove(test.list, x + dx * i / 6, y)
+        events.touchRelease(test.list, x + dx, y)
+    }
 
     function runSteps(): void {
+        const stacked = test.stacked // (read once: the calls below may change what is read after them)
         if (test.at())
             test.waitFor(test.rowOf(test.tomorrow) >= 0 && test.partRect(test.rowOf(test.tomorrow), "cell").height > 0)
         if (test.at()) {
@@ -74,17 +90,19 @@ Item {
         if (test.at()) {
             test.check(test.calendar.anchorDate === test.tomorrow, "a click selects the day: " + test.calendar.anchorDate)
             test.panel = QmlCall.object(test.calendarView, "atramentPanel") as AtramentView
-            test.check(test.panel !== null && QmlCall.integer(QmlCall.get(test.panel, "width")) > 0,
-                       "the side column is the day panel drawn by Atrament")
+            if (!stacked)
+                test.check(test.panel !== null && QmlCall.integer(QmlCall.get(test.panel, "width")) > 0,
+                           "the side column is the day panel drawn by Atrament")
             test.list.forceActiveFocus()
             events.keyClick(Qt.Key_Right, Qt.NoModifier, -1)
         }
         if (test.at())
             test.waitFor(test.calendar.anchorDate === DatesHelper.addDays(test.tomorrow, 1)
-                         && test.panelPart("plan").height > 0 && test.panelPart("entry 0").height > 0)
+                         && (stacked || (test.panelPart("plan").height > 0 && test.panelPart("entry 0").height > 0)))
         if (test.at()) {
             test.check(test.calendar.anchorDate === DatesHelper.addDays(test.tomorrow, 1), "→ moves the selected day")
-            test.check(test.panelPart("entry 0").height > 0, "the panel shows the selected day's plan")
+            if (!stacked)
+                test.check(test.panelPart("entry 0").height > 0, "the panel shows the selected day's plan")
             events.keyClick(Qt.Key_PageDown, Qt.NoModifier, -1)
         }
         if (test.at())
@@ -94,16 +112,39 @@ Item {
             events.keyClick(Qt.Key_PageUp, Qt.NoModifier, -1)
         }
         if (test.at())
-            test.waitFor(test.calendar.displayMonth === test.firstMonth && test.partRect(test.rowOf(test.tomorrow), "pill 0").height > 0)
+            test.waitFor(test.calendar.displayMonth === test.firstMonth
+                         && (stacked || test.partRect(test.rowOf(test.tomorrow), "pill 0").height > 0))
         if (test.at()) {
             test.check(test.calendar.displayMonth === test.firstMonth, "PageUp comes back")
-            const p = test.partRect(test.rowOf(test.tomorrow), "pill 0")
-            events.mouseClick(test.list, p.x + p.width / 2, p.y + p.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+            if (stacked) {
+                test.swipe(-0.4)
+            } else {
+                const p = test.partRect(test.rowOf(test.tomorrow), "pill 0")
+                events.mouseClick(test.list, p.x + p.width / 2, p.y + p.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+            }
+        }
+        // (A phone: a finger's swipe to the next month and back, then a week's number tapped.)
+        if (stacked && test.at())
+            test.waitFor(test.calendar.displayMonth !== test.firstMonth)
+        if (stacked && test.at()) {
+            test.check(test.calendar.displayMonth === test.firstMonth % 12 + 1, "a swipe to the left shows the next month")
+            test.swipe(0.4)
+        }
+        if (stacked && test.at())
+            test.waitFor(test.calendar.displayMonth === test.firstMonth && test.partRect(test.rowOf(test.tomorrow), "cell").height > 0)
+        if (stacked && test.at()) {
+            test.check(test.calendar.displayMonth === test.firstMonth, "a swipe to the right comes back")
+            const w = test.partRect(Math.floor(test.rowOf(test.tomorrow) / 7), "week")
+            const x = w.x + w.width / 2
+            const y = w.y + w.height / 2
+            events.touchPress(test.list, x, y)
+            events.touchRelease(test.list, x, y)
         }
         if (test.at())
             test.waitFor(AppController.currentView !== "calendar")
         if (test.at())
-            test.check(AppController.currentView !== "calendar", "a pill opens its entry: " + AppController.currentView)
+            test.check(AppController.currentView !== "calendar",
+                       (stacked ? "a week's number opens its note: " : "a pill opens its entry: ") + AppController.currentView)
     }
 
     property bool inStep: false

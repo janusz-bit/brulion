@@ -150,6 +150,7 @@ private Q_SLOTS:
     void keys();
     void lookAndParts();
     void laidOutAsTheQmlGrid();
+    void swipeTurnsTheWeek();
 };
 
 // Seven heads (today's named so) and columns side by side; three rows of all-day pills at most,
@@ -374,6 +375,36 @@ void TestAtramentWeek::laidOutAsTheQmlGrid()
     QCOMPARE(h.week().timedRect(second, 80).left(), 2 + (80.0f - 4) / 2);
     QCOMPARE(h.week().dayData(7).date, QString());
     QCOMPARE(h.week().dayData(-1).date, QString());
+}
+
+// A finger swiped across the hours turns the week (CalendarWeekGrid's swipe on touch UIs): the
+// columns follow it, past min(120 px, 18 % of the width) the next or the previous week; a vertical
+// drag scrolls the hours and turns nothing; a tap still picks what is under it.
+void TestAtramentWeek::swipeTurnsTheWeek()
+{
+    Harness h;
+    using namespace std::chrono_literals;
+    const auto turns = [&h] { return h.actions.count(u"next"_s) + h.actions.count(u"previous"_s); };
+    const at::Rect column = h.part(kToday, WeekView::Part::Column);
+    h.tw.simulateTouchDrag({600, 400}, {540, 400}, 200ms, 8, false);
+    QVERIFY2(std::abs(h.part(kToday, WeekView::Part::Column).left() - (column.left() - 60)) < 1,
+             qPrintable(QString::number(h.part(kToday, WeekView::Part::Column).left())));
+    h.tw.simulateTouchUp({540, 400});
+    QCOMPARE(h.part(kToday, WeekView::Part::Column).left(), column.left());
+    QCOMPARE(turns(), 0);
+    h.tw.simulateTouchDrag({600, 400}, {400, 400}, 200ms);
+    QCOMPARE(h.actions.value(h.actions.size() - 1), u"next"_s);
+    h.tw.simulateTouchDrag({300, 400}, {500, 400}, 200ms);
+    QCOMPARE(h.actions.value(h.actions.size() - 1), u"previous"_s);
+    const float scrolled = h.week().hoursOffset();
+    h.tw.simulateTouchDrag({500, 500}, {500, 300}, 200ms); // up: the hours scroll
+    h.tw.advance(500ms);
+    QVERIFY(h.week().hoursOffset() > scrolled);
+    QCOMPARE(turns(), 2);
+    const qsizetype before = h.actions.size();
+    h.tw.simulateTap(column.center()); // (the day there, or the entry under the finger)
+    QCOMPARE(h.actions.size(), before + 1);
+    QCOMPARE(turns(), 2);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeek)

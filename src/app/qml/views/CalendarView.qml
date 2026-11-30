@@ -57,8 +57,6 @@ FocusScope {
     /// `--atrament-views`; where Atrament is built): CalendarAgendaAtramentList in
     /// CalendarAgendaList's place (docs/ATRAMENT.md "The views in Atrament (M3)").
     readonly property bool agendaAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
-    /// The month's swipe between months (touch UIs): only CalendarMonthGrid has it.
-    readonly property bool gridSwipeNeeded: Theme.touchUi
     /// The agenda (and the month) drawn by Atrament once loaded (an AtramentView: the type exists
     /// only where Atrament is built), and the self-test's values.
     property Item atramentAgenda: null
@@ -473,9 +471,12 @@ FocusScope {
                     Layout.rightMargin: root.sideBySide ? 0 : Layout.leftMargin
                     Layout.bottomMargin: root.mode === "agenda" || root.stackedDay ? 0 : (Theme.narrow ? 0 : Theme.space2)
                     focus: true
-                    sourceComponent: root.mode === "week" ? (root.agendaAtrament && !root.gridSwipeNeeded ? atramentWeekView : weekView)
+                    // (The month drawn by Atrament swipes as CalendarMonthGrid does on touch UIs —
+                    // views/atrament/swipe.h —; the week's swipe, built and tested on the test
+                    // platform, turns no week yet in the app on a phone: CalendarWeekGrid there.)
+                    sourceComponent: root.mode === "week" ? (root.agendaAtrament && !Theme.touchUi ? atramentWeekView : weekView)
                                    : root.mode === "agenda" ? (root.agendaAtrament ? atramentAgendaView : agendaView)
-                                   : root.agendaAtrament && !root.gridSwipeNeeded ? atramentMonthView : monthView
+                                   : root.agendaAtrament ? atramentMonthView : monthView
                 }
                 Rectangle {
                     visible: root.stackedDay
@@ -510,7 +511,7 @@ FocusScope {
                     id: sidePanel
                     anchors.fill: parent
                     anchors.margins: Theme.space3
-                    sourceComponent: root.agendaAtrament && !root.gridSwipeNeeded ? atramentPanelComponent : qmlPanelComponent
+                    sourceComponent: root.agendaAtrament && !Theme.touchUi ? atramentPanelComponent : qmlPanelComponent
                 }
                 Component {
                     id: qmlPanelComponent
