@@ -3571,7 +3571,13 @@ process maps no Qt library (318 libraries read from its `/proc/<pid>/maps`), and
 `ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK>` the app's own — today an expected failure (it loads
 libQt6Gui, libQt6Quick and Controls 2) until the app's entry in Atrament (makeApp / openApp);
 `ATRAMENT_M4_GATE=enforce` makes it a failure then. The Android job prints each APK's size
-against M5's 20 MB.
+against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
+`debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
+the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails
+(`QueueSubmitError`) and wgpu-native, with no error callback set, panics
+(`handle_error_fatal`) instead of the presenter falling back to the CPU renderer; the trace is
+with the GPU stream (an uncaptured-error and device-lost callback in WebGpuDevice, the submit's
+cause). Until then GL is no fallback on Android.
 
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 

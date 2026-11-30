@@ -66,6 +66,7 @@ info "Starting the emulator ($AVD, $SERIAL)"
   -gpu swangle_indirect >"$OUT/emulator.log" 2>&1 &
 emulator_pid=$!
 cleanup() {
+  [[ -n ${logcat_pid:-} ]] && kill "$logcat_pid" 2>/dev/null
   adb emu kill >/dev/null 2>&1 || true
   sleep 3
   kill "$emulator_pid" 2>/dev/null || true
@@ -130,6 +131,10 @@ EOF
 many_colours() { (($(pixels distinct "$OUT/$1.raw") > 40)); }
 differ() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") > 200)); }
 same() { (($(pixels differs "$OUT/$1.raw" "$OUT/$2.raw") < 50)); }
+
+# The log as it comes (kept even when the emulator ends early): logcat-live.txt.
+"$SDK/platform-tools/adb" -s "$SERIAL" logcat -v time >"$OUT/logcat-live.txt" 2>/dev/null &
+logcat_pid=$!
 
 info "Installing and starting the gallery"
 adb install -r "$APK" >/dev/null
