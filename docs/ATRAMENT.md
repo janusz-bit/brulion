@@ -580,6 +580,12 @@ live in the frame arena next to the elements and are known across frames by thei
 path, as element state is — a screen reader follows a node from frame to frame, and a list's row
 by its index. Nothing of it is built, and paint costs nothing more, while it is off.
 
+A text node's and a text input's laid-out text keeps how it is painted (`textStyles`, by run), so
+`textAttributesAt(node, fonts, offset)` says what a screen reader is told of the text at an offset:
+the family, weight and style of the run's own face, its size, the colour, underline and
+strike-through, and the range around the offset with the same look (neighbouring runs that look
+alike are one) — the one place the platforms' text attributes come from (UIA's TextPattern today).
+
 Elements describe themselves:
 
 | Element | Node |
@@ -3913,7 +3919,12 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   ranges (characters as graphemes, words as the editor's, the layout's lines, paragraphs, the
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
-  events — a reader's caret follows the field's.
+  events — a reader's caret follows the field's. Its ranges carry the text's attributes (font
+  name, size in points, weight, italic, foreground colour, underline and strike-through:
+  `GetAttributeValue`, mixed over runs that differ, and `FindAttribute`), and the Format unit is
+  the runs of one look — all read from the core's `textAttributesAt()` (ui/accessibility.h: the
+  run's own face and size, `LaidOutRun::face` / `fontSize`, and the node's paint styles,
+  `AccessibilityNode::textStyles`), the one place AT-SPI and Android will read them too.
 * **Drag and drop** (`win32dragdrop.h`): OLE's. Each window registers a drop target: what is
   dragged over it is offered to `Callbacks::dragEntered` / `dragMoved` as its MIME types
   (`CF_UNICODETEXT` as text/plain, `CF_HDROP` as text/uri-list) and the actions the source allows
@@ -3982,8 +3993,7 @@ frame on the screen (PrintWindow with PW_RENDERFULLCONTENT) is within 2 levels o
 renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
-real Windows), reconversion's and display attributes (the composition's own underlines), text attributes in
-UIA's ranges (fonts, colours: a plain field's are the field's), a layered
+real Windows), reconversion's and display attributes (the composition's own underlines), a layered
 window's own decorations, the app itself on it.
 
 ### M4: Wayland in full

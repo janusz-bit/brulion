@@ -12,7 +12,9 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 struct IRawElementProviderSimple;
@@ -63,14 +65,16 @@ std::u16string automationIdOf(AccessNodeId id);
 // level outside 1–9.
 std::optional<long> headingLevelOf(const AccessibilityNode &node);
 
-// UIA's text units (TextUnit_Character … TextUnit_Document; Format and Page as Paragraph and
-// Document) over a field's text: the offsets where each unit starts, sorted, the text's end last.
-// Characters are graphemes; words are wordAt's pieces (a space run its own); lines are the layout's
-// (each line's start; none given: the text one line); paragraphs end after a line feed.
-enum class TextUnitKind : std::uint8_t { Character, Word, Line, Paragraph, Document };
+// UIA's text units (TextUnit_Character … TextUnit_Document; Page as Document) over a field's text:
+// the offsets where each unit starts, sorted, the text's end last. Characters are graphemes; formats
+// are the runs of one look (attributeRuns'); words are wordAt's pieces (a space run its own); lines
+// are the layout's (each line's start; none given: the text one line); paragraphs end after a line
+// feed.
+enum class TextUnitKind : std::uint8_t { Character, Format, Word, Line, Paragraph, Document };
 struct TextUnits {
     std::u16string_view text;
-    std::vector<int> lineStarts; // the layout's lines' starts (empty: one line)
+    std::vector<int> lineStarts;   // the layout's lines' starts (empty: one line)
+    std::vector<int> formatStarts; // the runs' starts (empty: one run)
 };
 std::vector<int> unitBoundaries(const TextUnits &units, TextUnitKind kind);
 // The unit containing `offset` (at the text's end: the last unit, empty for an empty text).
@@ -79,6 +83,31 @@ Range unitAt(const TextUnits &units, int offset, TextUnitKind kind);
 // from it reaches the last unit's start), clamped to the text; `moved` says how many units it went
 // (negative backwards).
 int moveByUnits(const TextUnits &units, int offset, TextUnitKind kind, int count, int &moved);
+
+// --- text attributes (TextPattern's GetAttributeValue and FindAttribute; textAttributesAt's)
+
+// A node's laid-out text as runs of one look, in order (textAttributesAt's ranges); none without.
+std::vector<TextAttributes> attributeRuns(const AccessibilityNode &node, const FontCollection &fonts);
+
+// What UIA is told of a run for `attribute` (a UIA_*AttributeId): FontName (the face's family),
+// FontSize (points: logical px at 96 dpi), FontWeight, IsItalic, ForegroundColor (a COLORREF,
+// 0x00BBGGRR), UnderlineStyle and StrikethroughStyle (TextDecorationLineStyle_Single or _None);
+// nullopt for an attribute not reported.
+using UiaAttributeValue = std::variant<std::u16string, double, long, bool>;
+std::optional<UiaAttributeValue> uiaAttribute(const TextAttributes &run, int attribute);
+
+// `attribute` over `range` of the runs (a degenerate range: the run at it, at the text's end the
+// last): one value, `mixed` when the runs differ, neither when it is not reported or there is no text.
+struct RangeAttribute {
+    std::optional<UiaAttributeValue> value;
+    bool mixed = false;
+};
+RangeAttribute attributeOver(std::span<const TextAttributes> runs, Range range, int attribute);
+
+// The first run in `range` (the last when `backward`) whose `attribute` is `value`, cut to the
+// range; nullopt when none is.
+std::optional<Range> findAttribute(std::span<const TextAttributes> runs, Range range, int attribute,
+                                   const UiaAttributeValue &value, bool backward);
 
 // A node's bounds (window logical px) on the screen (device px), the client area's top left at
 // `clientOrigin`.

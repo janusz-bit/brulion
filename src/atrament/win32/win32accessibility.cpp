@@ -2,6 +2,7 @@
 
 #include "text/segmentation.h"
 #include "text/textlayout.h"
+#include "text/textsystem.h"
 #include "ui/window.h"
 #include "win32/win32window_p.h"
 
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -106,6 +108,7 @@ std::vector<int> unitBoundaries(const TextUnits &units, TextUnitKind kind)
         for (int i = 0; i < length;)
             b.push_back(i = std::max(i + 1, wordAt(text, i).end));
         break;
+    case TextUnitKind::Format: b.insert(b.end(), units.formatStarts.begin(), units.formatStarts.end()); break;
     case TextUnitKind::Line: b.insert(b.end(), units.lineStarts.begin(), units.lineStarts.end()); break;
     case TextUnitKind::Paragraph:
         for (int i = 0; i < length; ++i)
@@ -152,6 +155,81 @@ int moveByUnits(const TextUnits &units, int offset, TextUnitKind kind, int count
     const long to = std::clamp(from + count, 0L, long(b.size()) - 1);
     moved = int(to - from);
     return b[std::size_t(to)];
+}
+
+std::vector<TextAttributes> attributeRuns(const AccessibilityNode &node, const FontCollection &fonts)
+{
+    std::vector<TextAttributes> runs;
+    const int length = node.textLayout ? node.textLayout->length() : 0;
+    for (int at = 0; at < length;) {
+        runs.push_back(textAttributesAt(node, fonts, at));
+        at = std::max(at + 1, runs.back().range.end);
+    }
+    return runs;
+}
+
+std::optional<UiaAttributeValue> uiaAttribute(const TextAttributes &run, int attribute)
+{
+    const auto channel = [](float c) { return long(std::lround(std::clamp(c, 0.0f, 1.0f) * 255)); };
+    // (TextDecorationLineStyle_Single and _None: mingw-w64's headers have no enum of them.)
+    const auto line = [](bool on) { return on ? 1L : 0L; };
+    switch (attribute) {
+    case UIA_FontNameAttributeId: return run.family;
+    case UIA_FontSizeAttributeId: return double(run.fontSize) * 0.75; // (72 points in 96 px)
+    case UIA_FontWeightAttributeId: return long(run.weight.value);
+    case UIA_IsItalicAttributeId: return run.style == FontStyle::Italic;
+    case UIA_ForegroundColorAttributeId:
+        return channel(run.color.r) | channel(run.color.g) << 8 | channel(run.color.b) << 16;
+    case UIA_UnderlineStyleAttributeId: return line(run.underline);
+    case UIA_StrikethroughStyleAttributeId: return line(run.strikethrough);
+    default: return std::nullopt;
+    }
+}
+
+namespace {
+
+// The runs `range` covers: those it overlaps; a degenerate range the one at it (the last at the end).
+std::vector<const TextAttributes *> runsIn(std::span<const TextAttributes> runs, Range range)
+{
+    std::vector<const TextAttributes *> in;
+    for (const TextAttributes &run : runs) {
+        const bool covered = range.isEmpty() ? run.range.contains(range.start)
+                                             : run.range.start < range.end && range.start < run.range.end;
+        if (covered)
+            in.push_back(&run);
+    }
+    if (in.empty() && range.isEmpty() && !runs.empty() && range.start >= runs.back().range.end)
+        in.push_back(&runs.back());
+    return in;
+}
+
+} // namespace
+
+RangeAttribute attributeOver(std::span<const TextAttributes> runs, Range range, int attribute)
+{
+    RangeAttribute over;
+    for (const TextAttributes *run : runsIn(runs, range)) {
+        const std::optional<UiaAttributeValue> value = uiaAttribute(*run, attribute);
+        if (!value)
+            return {};
+        if (over.value && *over.value != *value)
+            return {std::nullopt, true};
+        over.value = value;
+    }
+    return over;
+}
+
+std::optional<Range> findAttribute(std::span<const TextAttributes> runs, Range range, int attribute,
+                                   const UiaAttributeValue &value, bool backward)
+{
+    std::vector<const TextAttributes *> in = runsIn(runs, range);
+    if (backward)
+        std::reverse(in.begin(), in.end());
+    for (const TextAttributes *run : in) {
+        if (uiaAttribute(*run, attribute) == value)
+            return Range{std::max(run->range.start, range.start), std::min(run->range.end, range.end)};
+    }
+    return std::nullopt;
 }
 
 Rect screenBounds(Rect bounds, float scale, Point clientOrigin)
@@ -565,9 +643,9 @@ TextUnitKind unitKindOf(TextUnit unit)
 {
     switch (unit) {
     case TextUnit_Character: return TextUnitKind::Character;
+    case TextUnit_Format: return TextUnitKind::Format;
     case TextUnit_Word: return TextUnitKind::Word;
     case TextUnit_Line: return TextUnitKind::Line;
-    case TextUnit_Format:
     case TextUnit_Paragraph: return TextUnitKind::Paragraph;
     case TextUnit_Page:
     case TextUnit_Document: break;
@@ -575,13 +653,46 @@ TextUnitKind unitKindOf(TextUnit unit)
     return TextUnitKind::Document;
 }
 
-TextUnits unitsOf(const AccessibilityNode &n)
+TextUnits unitsOf(const AccessibilityNode &n, const FontCollection &fonts)
 {
-    TextUnits u{n.value, {}};
+    TextUnits u{n.value, {}, {}};
     if (n.textLayout)
         for (const TextLine &line : n.textLayout->lines())
             u.lineStarts.push_back(line.start);
+    for (const TextAttributes &run : attributeRuns(n, fonts))
+        u.formatStarts.push_back(run.range.start);
     return u;
+}
+
+void toVariant(const UiaAttributeValue &value, VARIANT *out)
+{
+    if (const auto *s = std::get_if<std::u16string>(&value)) {
+        out->vt = VT_BSTR;
+        out->bstrVal = bstr(*s);
+    } else if (const auto *d = std::get_if<double>(&value)) {
+        out->vt = VT_R8;
+        out->dblVal = *d;
+    } else if (const auto *l = std::get_if<long>(&value)) {
+        out->vt = VT_I4;
+        out->lVal = *l;
+    } else {
+        out->vt = VT_BOOL;
+        out->boolVal = std::get<bool>(value) ? VARIANT_TRUE : VARIANT_FALSE;
+    }
+}
+
+// A client's value to search for, as uiaAttribute() gives values (nullopt: no such value).
+std::optional<UiaAttributeValue> fromVariant(const VARIANT &v)
+{
+    switch (v.vt) {
+    case VT_BSTR: return std::u16string(reinterpret_cast<const char16_t *>(v.bstrVal), SysStringLen(v.bstrVal));
+    case VT_R8: return v.dblVal;
+    case VT_R4: return double(v.fltVal);
+    case VT_I4: return long(v.lVal);
+    case VT_INT: return long(v.intVal);
+    case VT_BOOL: return v.boolVal != VARIANT_FALSE;
+    default: return std::nullopt;
+    }
 }
 
 SAFEARRAY *unknownArray(std::initializer_list<IUnknown *> items)
@@ -654,12 +765,22 @@ public:
         const AccessibilityNode *n = node();
         if (!n)
             return kGoneText;
-        m_range = unitAt(unitsOf(*n), clamped(*n).start, unitKindOf(unit));
+        m_range = unitAt(unitsOf(*n, fonts()), clamped(*n).start, unitKindOf(unit));
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE FindAttribute(TEXTATTRIBUTEID, VARIANT, BOOL, ITextRangeProvider **out) override
+    HRESULT STDMETHODCALLTYPE FindAttribute(TEXTATTRIBUTEID attribute, VARIANT value, BOOL backward,
+                                            ITextRangeProvider **out) override
     {
-        *out = nullptr; // (plain text: no attribute runs)
+        *out = nullptr;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGoneText;
+        const std::optional<UiaAttributeValue> wanted = fromVariant(value);
+        if (!wanted)
+            return S_OK;
+        const std::vector<TextAttributes> runs = attributeRuns(*n, fonts());
+        if (const std::optional<Range> found = findAttribute(runs, clamped(*n), attribute, *wanted, backward))
+            *out = new TextRange(m_exposed, m_id, *found);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE FindText(BSTR text, BOOL backward, BOOL ignoreCase, ITextRangeProvider **out) override
@@ -693,8 +814,14 @@ public:
             out->boolVal = n->states.editable ? VARIANT_FALSE : VARIANT_TRUE;
             return S_OK;
         }
+        const RangeAttribute over = attributeOver(attributeRuns(*n, fonts()), clamped(*n), attribute);
+        if (over.value) {
+            toVariant(*over.value, out);
+            return S_OK;
+        }
         out->vt = VT_UNKNOWN;
-        return UiaGetReservedNotSupportedValue(&out->punkVal);
+        return over.mixed ? UiaGetReservedMixedAttributeValue(&out->punkVal)
+                          : UiaGetReservedNotSupportedValue(&out->punkVal);
     }
     HRESULT STDMETHODCALLTYPE GetBoundingRectangles(SAFEARRAY **out) override
     {
@@ -741,7 +868,7 @@ public:
             return kGoneText;
         // (Collapsed to its start, moved by whole units, then a unit wide again — or kept degenerate.)
         const bool degenerate = m_range.length() == 0;
-        const TextUnits u = unitsOf(*n);
+        const TextUnits u = unitsOf(*n, fonts());
         const int start = moveByUnits(u, clamped(*n).start, unitKindOf(unit), count, *moved);
         m_range = degenerate ? Range{start, start} : unitAt(u, start, unitKindOf(unit));
         return S_OK;
@@ -753,7 +880,7 @@ public:
         const AccessibilityNode *n = node();
         if (!n)
             return kGoneText;
-        const int to = moveByUnits(unitsOf(*n), at(endpoint), unitKindOf(unit), count, *moved);
+        const int to = moveByUnits(unitsOf(*n, fonts()), at(endpoint), unitKindOf(unit), count, *moved);
         setEndpoint(endpoint, to);
         return S_OK;
     }
@@ -800,6 +927,7 @@ public:
 private:
     static constexpr HRESULT kGoneText = HRESULT(0x80040201L);
     ~TextRange() = default;
+    const FontCollection &fonts() const { return m_exposed->window->app().textSystem().fonts(); }
     static const TextRange *cast(ITextRangeProvider *p)
     {
         // (Ranges from other providers are not ours: UIA compares ranges of one text only.)

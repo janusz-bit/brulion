@@ -478,7 +478,7 @@ TEST(headingLevels)
 TEST(textUnits)
 {
     const std::u16string text = u"Ala ma kota.\nZażółć gęślą";
-    TextUnits u{text, {0, 13}};
+    TextUnits u{text, {0, 13}, {}};
     using V = std::vector<int>;
     CHECK(unitBoundaries(u, TextUnitKind::Document) == (V{0, 25}));
     CHECK(unitBoundaries(u, TextUnitKind::Paragraph) == (V{0, 13, 25}));
@@ -488,13 +488,13 @@ TEST(textUnits)
     CHECK_EQ(unitBoundaries(u, TextUnitKind::Character).size(), 26u);
     // A grapheme of two code units (an emoji) is one character.
     const std::u16string emoji = u"a\U0001F600b";
-    CHECK(unitBoundaries(TextUnits{emoji, {}}, TextUnitKind::Character) == (V{0, 1, 3, 4}));
+    CHECK(unitBoundaries(TextUnits{emoji, {}, {}}, TextUnitKind::Character) == (V{0, 1, 3, 4}));
     // The unit containing an offset; at the end the last one.
     CHECK(unitAt(u, 5, TextUnitKind::Word) == (Range{4, 6}));
     CHECK(unitAt(u, 15, TextUnitKind::Line) == (Range{13, 25}));
     CHECK(unitAt(u, 25, TextUnitKind::Word) == (Range{20, 25}));
     CHECK(unitAt(u, 0, TextUnitKind::Document) == (Range{0, 25}));
-    CHECK(unitAt(TextUnits{u"", {}}, 0, TextUnitKind::Word) == (Range{0, 0}));
+    CHECK(unitAt(TextUnits{u"", {}, {}}, 0, TextUnitKind::Word) == (Range{0, 0}));
     // Moving by units: from the unit's start, clamped, how far it went.
     int moved = 0;
     CHECK_EQ(moveByUnits(u, 5, TextUnitKind::Word, 2, moved), 7);
@@ -514,6 +514,69 @@ TEST(textUnits)
     CHECK_EQ(moved, -1);
     CHECK_EQ(moveByUnits(u, 25, TextUnitKind::Word, 1, moved), 25);
     CHECK_EQ(moved, 0);
+    // Format: the runs of one look (textAttributesAt's ranges); none given, the text one run.
+    const TextUnits styled{text, {}, {0, 4, 6}};
+    CHECK(unitBoundaries(styled, TextUnitKind::Format) == (V{0, 4, 6, 25}));
+    CHECK(unitAt(styled, 5, TextUnitKind::Format) == (Range{4, 6}));
+    CHECK(unitBoundaries(u, TextUnitKind::Format) == (V{0, 25}));
+}
+
+namespace {
+
+TextAttributes runOf(Range range, FontWeight weight, Color color = rgb(0x000000))
+{
+    TextAttributes a;
+    a.range = range;
+    a.family = u"Brulion Inter";
+    a.fontSize = 16;
+    a.weight = weight;
+    a.color = color;
+    return a;
+}
+
+} // namespace
+
+TEST(textAttributeValues)
+{
+    // What UIA is told of a run: the face's family, the size in points, the weight, italic, the
+    // colour as a COLORREF, underline and strike-through as line styles.
+    TextAttributes a = runOf({0, 4}, FontWeight{FontWeight::Bold}, rgb(0x2c6aa3));
+    a.style = FontStyle::Italic;
+    a.underline = true;
+    using V = UiaAttributeValue;
+    CHECK(uiaAttribute(a, UIA_FontNameAttributeId) == V(std::u16string(u"Brulion Inter")));
+    CHECK(uiaAttribute(a, UIA_FontSizeAttributeId) == V(12.0)); // 16 px at 96 dpi
+    CHECK(uiaAttribute(a, UIA_FontWeightAttributeId) == V(700L));
+    CHECK(uiaAttribute(a, UIA_IsItalicAttributeId) == V(true));
+    CHECK(uiaAttribute(a, UIA_ForegroundColorAttributeId) == V(long(0xa36a2c))); // 0x00BBGGRR
+    CHECK(uiaAttribute(a, UIA_UnderlineStyleAttributeId) == V(1L));              // TextDecorationLineStyle_Single
+    CHECK(uiaAttribute(a, UIA_StrikethroughStyleAttributeId) == V(0L));          // TextDecorationLineStyle_None
+    CHECK(!uiaAttribute(a, UIA_BackgroundColorAttributeId));                     // (not reported)
+}
+
+TEST(textAttributesOverARange)
+{
+    // "Ala " regular, "ma" bold, " kota" regular.
+    const std::vector<TextAttributes> runs{runOf({0, 4}, {}), runOf({4, 6}, FontWeight{FontWeight::Bold}),
+                                           runOf({6, 11}, {})};
+    const auto weightOver = [&](Range r) { return attributeOver(runs, r, UIA_FontWeightAttributeId); };
+    CHECK(weightOver({0, 4}).value == UiaAttributeValue(400L));
+    CHECK(weightOver({3, 5}).mixed);
+    CHECK(weightOver({4, 4}).value == UiaAttributeValue(700L));   // degenerate: the run at it
+    CHECK(weightOver({11, 11}).value == UiaAttributeValue(400L)); // the end: the last run's
+    CHECK(attributeOver(runs, {0, 11}, UIA_FontNameAttributeId).value
+          == UiaAttributeValue(std::u16string(u"Brulion Inter")));
+    const RangeAttribute none = attributeOver(runs, {0, 11}, UIA_BackgroundColorAttributeId);
+    CHECK(!none.value && !none.mixed);
+    CHECK(!attributeOver({}, {0, 0}, UIA_FontWeightAttributeId).value); // no laid-out text
+
+    // Searching: the first run of a value in the range (the last when backward), cut to the range.
+    const UiaAttributeValue bold(700L), regular(400L);
+    CHECK(findAttribute(runs, {0, 11}, UIA_FontWeightAttributeId, bold, false) == (Range{4, 6}));
+    CHECK(findAttribute(runs, {0, 11}, UIA_FontWeightAttributeId, regular, true) == (Range{6, 11}));
+    CHECK(findAttribute(runs, {2, 9}, UIA_FontWeightAttributeId, regular, false) == (Range{2, 4}));
+    CHECK(!findAttribute(runs, {0, 4}, UIA_FontWeightAttributeId, bold, false));
+    CHECK(!findAttribute(runs, {0, 11}, UIA_BackgroundColorAttributeId, bold, false));
 }
 
 TEST(boundsOnTheScreen)
@@ -1260,6 +1323,7 @@ struct Form {
                 .p(10)
                 .bg(rgb(0xffffff))
                 .textSize(16)
+                .fontFamily(u"Brulion Inter")
                 .child(div().id(u"title").role(Role::Heading).ariaLevel(2).child(text(u"Formularz")))
                 .child(div().id(u"save")
                                .p(4)
@@ -1861,7 +1925,7 @@ TEST(uiAutomationTextPattern)
         CHECK(ro.vt == VT_BOOL && ro.boolVal == VARIANT_FALSE);
         VARIANT font;
         caret->GetAttributeValue(UIA_FontNameAttributeId, &font);
-        CHECK(font.vt == VT_UNKNOWN);
+        CHECK(font.vt == VT_BSTR && bstrText(font.bstrVal) == u"Brulion Inter");
         VariantClear(&font);
         // Selected: the field's selection is "kota".
         CHECK_EQ(caret->Select(), S_OK);
@@ -1902,6 +1966,108 @@ TEST(uiAutomationTextPattern)
     ITextRangeProvider *none = nullptr;
     CHECK_EQ(text->RangeFromChild(field, &none), E_INVALIDARG);
     CHECK_EQ(document->AddToSelection(), HRESULT(UIA_E_INVALIDOPERATION));
+    document->Release();
+    text->Release();
+    field->Release();
+    root->Release();
+}
+
+TEST(uiAutomationTextAttributes)
+{
+    // A field whose "ma" is bold: its text attributes by ranges — one value, mixed, a search by
+    // value, the Format unit.
+    LiveWindow<Form> live({300, 220});
+    exposeToUiAutomation(*live.host, *live.window);
+    const Entity<TextInput> fieldEntity = live.view.read(*live.app).field;
+    fieldEntity.update(*live.app, [](TextInput &t, Context<TextInput> &cx) {
+        t.setStyler(
+                [](std::u16string_view s) {
+                    std::vector<TextSpan> spans;
+                    TextStyleRefinement bold;
+                    bold.fontWeight = FontWeight{FontWeight::Bold};
+                    if (const std::size_t at = s.find(u"ma"); at != std::u16string_view::npos)
+                        spans.push_back(TextSpan{Range{int(at), int(at) + 2}, bold});
+                    return spans;
+                },
+                cx);
+    });
+    IRawElementProviderSimple *root = uiaRootProvider(*live.host);
+    CHECK(root != nullptr);
+    if (!root)
+        return;
+    live.click({60, 120});
+    CHECK(live.waitFor([&] { return !live.window->accessibilityTree().isEmpty(); }));
+    for (const char16_t c : std::u16string(u"Ala ma kota"))
+        PostMessageW(live.hwnd, WM_CHAR, WPARAM(c), 1);
+    CHECK(live.waitFor([&] { return fieldEntity.read(*live.app).text() == u"Ala ma kota"; }));
+    live.waitFor([] { return false; }, 100ms);
+    IRawElementProviderSimple *field = nullptr;
+    for (IRawElementProviderSimple *n : walk(root)) {
+        if (!field && controlTypeAt(n) == UIA_EditControlTypeId && nameOf(n) == u"Tytuł")
+            field = n;
+        else
+            n->Release();
+    }
+    IUnknown *pattern = nullptr;
+    if (field)
+        field->GetPatternProvider(UIA_TextPatternId, &pattern);
+    ITextProvider *text = nullptr;
+    if (pattern) {
+        pattern->QueryInterface(IID_ITextProvider, reinterpret_cast<void **>(&text));
+        pattern->Release();
+    }
+    CHECK(text != nullptr);
+    if (!text) {
+        if (field)
+            field->Release();
+        root->Release();
+        return;
+    }
+    const auto textOf = [](ITextRangeProvider *r) {
+        BSTR b = nullptr;
+        r->GetText(-1, &b);
+        return bstrText(b);
+    };
+    ITextRangeProvider *document = nullptr;
+    text->get_DocumentRange(&document);
+    // The whole text: one family and size, weights mixed.
+    VARIANT v;
+    document->GetAttributeValue(UIA_FontNameAttributeId, &v);
+    CHECK(v.vt == VT_BSTR && bstrText(v.bstrVal) == u"Brulion Inter");
+    VariantClear(&v);
+    document->GetAttributeValue(UIA_FontSizeAttributeId, &v);
+    CHECK(v.vt == VT_R8 && v.dblVal == 12.0); // 16 px
+    document->GetAttributeValue(UIA_FontWeightAttributeId, &v);
+    IUnknown *mixed = nullptr;
+    UiaGetReservedMixedAttributeValue(&mixed);
+    CHECK(v.vt == VT_UNKNOWN && v.punkVal == mixed);
+    // The bold word by its weight; the last regular run searching backwards.
+    VARIANT bold;
+    bold.vt = VT_I4;
+    bold.lVal = 700;
+    ITextRangeProvider *found = nullptr;
+    document->FindAttribute(UIA_FontWeightAttributeId, bold, FALSE, &found);
+    CHECK(found && textOf(found) == u"ma");
+    if (found) {
+        found->GetAttributeValue(UIA_FontWeightAttributeId, &v);
+        CHECK(v.vt == VT_I4 && v.lVal == 700);
+        // The Format unit: the bold word, then the regular run after it.
+        found->ExpandToEnclosingUnit(TextUnit_Format);
+        CHECK(textOf(found) == u"ma");
+        int moved = 0;
+        found->Move(TextUnit_Format, 1, &moved);
+        CHECK_EQ(moved, 1);
+        CHECK(textOf(found) == u" kota");
+        found->Release();
+    }
+    VARIANT regular;
+    regular.vt = VT_I4;
+    regular.lVal = 400;
+    found = nullptr;
+    document->FindAttribute(UIA_FontWeightAttributeId, regular, TRUE, &found);
+    CHECK(found && textOf(found) == u" kota");
+    if (found)
+        found->Release();
     document->Release();
     text->Release();
     field->Release();
