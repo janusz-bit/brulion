@@ -8,11 +8,13 @@
 #include "sync/foldertransport.h"
 
 #include <QBuffer>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
 
 #include <atomic>
+#include <functional>
 
 using namespace synctest;
 
@@ -64,7 +66,9 @@ public:
         note();
         return m_inner.readInto(path, maxBytes, [this, &sink](QByteArrayView piece) {
             largestPiece = std::max(largestPiece.load(), qint64(piece.size()));
-            ++piecesRead;
+            const int n = ++piecesRead;
+            if (beforeHanding)
+                beforeHanding(n);
             return sink(piece);
         });
     }
@@ -112,6 +116,8 @@ public:
     std::atomic<qint64> largestWhole{0}; ///< the largest file read or written whole
     std::atomic<qint64> largestPiece{0}; ///< the largest piece read or written
     std::atomic<int> piecesRead{0};
+    // Called on the worker with a piece's number (1, 2, …) once it is read, before it is handed over.
+    std::function<void(int)> beforeHanding;
     int moves = 0;
     std::atomic<int> calls{0};
     std::atomic<int> offThread{0};
@@ -818,6 +824,14 @@ private Q_SLOTS:
         QTemporaryDir tmp;
         QVERIFY(writeFileBehind(tmp.path(), u"a.bin"_s, pattern(4 * MiB, 6)));
         auto storage = std::make_shared<TestStorage>(tmp.path());
+        // The worker holds its second piece until the first one has been handed over here, so this
+        // thread's events never run ahead of the transport's end (one processEvents() call goes on
+        // with what is posted meanwhile: a fast machine handed all 16 pieces and the answer).
+        QSemaphore secondMayGo;
+        storage->beforeHanding = [&secondMayGo](int n) {
+            if (n == 2)
+                secondMayGo.acquire();
+        };
         int pieces = 0;
         int answered = 0;
         {
@@ -825,15 +839,15 @@ private Q_SLOTS:
             HttpRequest r = request("GET", u"a.bin"_s);
             r.bodySink = [&pieces](QByteArrayView) { ++pieces; return true; };
             transport.send(r, [&answered](const HttpResponse &) { ++answered; });
-            QTest::qWait(20); // the worker reads its first piece and waits for this thread
+            QVERIFY(waitFor([&pieces] { return pieces > 0; }));
+            QCOMPARE(pieces, 1);
+            secondMayGo.release(); // the second piece goes to wait for this thread, which ends the transport
         }
-        const int handed = pieces;
         QTest::qWait(50);
-        QCOMPARE(pieces, handed); // nothing after the transport has gone
+        QCOMPARE(pieces, 1); // nothing after the transport has gone
         QCOMPARE(answered, 0);
-        // The worker stopped at the piece it waited with: at most one read past those handed (not all 16).
-        QVERIFY2(storage->piecesRead.load() <= handed + 1,
-                 qPrintable(u"%1 read, %2 handed"_s.arg(storage->piecesRead.load()).arg(handed)));
+        // The worker stopped at the piece it waited with (not all 16).
+        QCOMPARE(storage->piecesRead.load(), 2);
     }
 
     void aStorageThatDoesNotStreamAnswersPiecesToo()
