@@ -467,6 +467,15 @@ bool Win32Window::composition(LPARAM lParam)
         c.composing = compositionString(context, GCS_COMPSTR);
     if (lParam & GCS_CURSORPOS)
         c.cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
+    if (lParam & GCS_COMPATTR) {
+        // (One byte a character of the composition: its clauses' states.)
+        const LONG bytes = ImmGetCompositionStringW(context, GCS_COMPATTR, nullptr, 0);
+        if (bytes > 0) {
+            std::vector<std::uint8_t> attributes(static_cast<std::size_t>(bytes));
+            ImmGetCompositionStringW(context, GCS_COMPATTR, attributes.data(), DWORD(bytes));
+            c.target = targetClause(attributes);
+        }
+    }
     ImmReleaseContext(m_hwnd, context);
     applyComposition(*handler, c);
     placeCandidateWindow();

@@ -2,6 +2,9 @@
 
 #include <windows.h>
 
+// (After windows.h, which it needs: the composition's clause attributes.)
+#include <imm.h>
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -138,8 +141,23 @@ void applyComposition(InputHandler &handler, const ImeComposition &composition)
         return;
     }
     const int length = int(text.size());
+    if (const std::optional<Range> target = composition.target) {
+        const int start = std::clamp(target->start, 0, length);
+        handler.replaceAndMarkText(std::nullopt, text, Range{start, std::clamp(target->end, start, length)});
+        return;
+    }
     const int caret = composition.cursor < 0 ? length : std::min(composition.cursor, length);
     handler.replaceAndMarkText(std::nullopt, text, Range{caret, caret});
+}
+
+std::optional<Range> targetClause(std::span<const std::uint8_t> attributes)
+{
+    const auto isTarget = [](std::uint8_t a) { return a == ATTR_TARGET_CONVERTED || a == ATTR_TARGET_NOTCONVERTED; };
+    const auto first = std::find_if(attributes.begin(), attributes.end(), isTarget);
+    if (first == attributes.end())
+        return std::nullopt;
+    const auto end = std::find_if_not(first, attributes.end(), isTarget);
+    return Range{int(first - attributes.begin()), int(end - attributes.begin())};
 }
 
 void endComposition(InputHandler &handler)

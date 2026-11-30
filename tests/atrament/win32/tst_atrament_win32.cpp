@@ -691,6 +691,28 @@ TEST(compositionMarkedThenCommitted)
     CHECK_EQ(f.text(), std::u16string(u"Ala zażółć"));
 }
 
+TEST(compositionTargetClause)
+{
+    // A Japanese IME converting "kanjihenkan": "漢字変換" composed, its first clause the one being
+    // converted (GCS_COMPATTR: ATTR_TARGET_CONVERTED) — selected within the marked text, as
+    // macOS's and IBus's clauses are, so the field shows which part the candidates are for.
+    using A = std::vector<std::uint8_t>;
+    CHECK(targetClause(A{ATTR_TARGET_CONVERTED, ATTR_TARGET_CONVERTED, ATTR_CONVERTED, ATTR_CONVERTED})
+          == std::optional<Range>(Range{0, 2}));
+    CHECK(targetClause(A{ATTR_INPUT, ATTR_INPUT, ATTR_TARGET_NOTCONVERTED, ATTR_TARGET_NOTCONVERTED})
+          == std::optional<Range>(Range{2, 4}));
+    CHECK(!targetClause(A{ATTR_INPUT, ATTR_INPUT, ATTR_INPUT}));
+    CHECK(!targetClause(A{}));
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"Ala ");
+    applyComposition(f.handler(), {std::nullopt, u"漢字変換", 4, Range{0, 2}});
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{4, 8}));
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{4, 6}));
+    // The next clause: the selection follows it; a clause past the text is clamped.
+    applyComposition(f.handler(), {std::nullopt, u"漢字変換", 4, Range{2, 9}});
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{6, 8}));
+}
+
 TEST(compositionResultAndANewOne)
 {
     // One message may commit a phrase and start the next.

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -67,15 +68,21 @@ struct ClickCounter {
 void copyToDib(const RasterTarget &frame, std::uint32_t *dib, int strideBytes);
 
 // What an IMM32 WM_IME_COMPOSITION carried (ImmGetCompositionStringW): the text committed
-// (GCS_RESULTSTR), the text being composed (GCS_COMPSTR) and the caret in it (GCS_CURSORPOS; -1
-// none: its end).
+// (GCS_RESULTSTR), the text being composed (GCS_COMPSTR), the caret in it (GCS_CURSORPOS; -1
+// none: its end) and the clause being converted (GCS_COMPATTR's target: targetClause).
 struct ImeComposition {
     std::optional<std::u16string> result;
     std::optional<std::u16string> composing;
     int cursor = -1;
+    std::optional<Range> target = {};
 };
+// The clause an IME is converting (its candidates are for it): the first run of
+// ATTR_TARGET_CONVERTED or ATTR_TARGET_NOTCONVERTED in GCS_COMPATTR's bytes, one a character of the
+// composition; nullopt when none is.
+std::optional<Range> targetClause(std::span<const std::uint8_t> attributes);
 // Into the focused element: the result replaces the marked text (or the selection), then the
-// composition is marked with the caret at `cursor`; an empty composition leaves nothing marked.
+// composition is marked with its target clause selected in it (else the caret at `cursor`); an
+// empty composition leaves nothing marked.
 void applyComposition(InputHandler &handler, const ImeComposition &composition);
 // The composition ended (WM_IME_ENDCOMPOSITION): text still marked was cancelled, and goes.
 void endComposition(InputHandler &handler);

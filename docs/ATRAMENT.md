@@ -3893,7 +3893,8 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   makes of them (`GetMessageExtraInfo`'s signature) are not given twice.
 * **The input method (IMM32)**: `WM_IME_COMPOSITION` into the focused element's InputHandler —
   the result replaces the marked text (or the selection), the composition is marked with its
-  caret, an emptied one or an end without a result removes what is marked; Windows' own
+  caret — or with the clause the IME is converting selected in it (`GCS_COMPATTR`'s target: the
+  part the candidates are for, as TSF's IMEs select it themselves) —, an emptied one or an end without a result removes what is marked; Windows' own
   composition window is not shown (`ISC_SHOWUICOMPOSITIONWINDOW` cleared), the candidate window
   is placed under the marked text or the caret (`CFS_EXCLUDE`), the IME context is associated
   only while a field that takes text (not a password) is focused, `VK_PROCESSKEY` is the IME's.
