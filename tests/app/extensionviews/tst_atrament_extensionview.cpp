@@ -352,6 +352,66 @@ private Q_SLOTS:
         QCOMPARE(said(), u"said: danger"_s);
     }
 
+    void controlsInTheirQmlTwinsColours()
+    {
+        // At night, as the QML controls draw them (BSegmented, BSlider, BSwitch): b.ui.tabs' selected
+        // tab raised in the look's `segment` and framed in its `segmentBorder`, on a band of `sunken`
+        // without a frame (`segmentTrack`); a slider's thumb the card's, ringed in the link's colour;
+        // its rail a switch's when off; a switch that is on its knob in the page's background.
+        enum { Note, Weight, Weather, Level, Day, Walk };
+        m_view.update(*m_app, [](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+            v.setLook(ExtensionPageLook::fromMap({{u"segment"_s, QColor(0x3e, 0x3e, 0x43)},
+                                                  {u"segmentBorder"_s, QColor(0x7a, 0x7a, 0x84)},
+                                                  {u"segmentTrack"_s, QColor(Qt::transparent)},
+                                                  {u"sunken"_s, QColor(0x14, 0x14, 0x17)},
+                                                  {u"card"_s, QColor(0x1c, 0x1c, 0x20)},
+                                                  {u"link"_s, QColor(0x86, 0xb7, 0xff)},
+                                                  {u"accent"_s, QColor(0xff, 0x7a, 0x66)},
+                                                  {u"background"_s, QColor(0x00, 0x00, 0x01)},
+                                                  {u"switchKnob"_s, QColor(0xff, 0xff, 0xfe)},
+                                                  {u"switchOff"_s, QColor(0x5a, 0x5a, 0x64)},
+                                                  {u"dark"_s, true}}),
+                      cx);
+        });
+        m_tw->settle();
+        const auto quadsIn = [this](at::Rect r) {
+            std::vector<const at::Quad *> found;
+            for (const at::Primitive &p : m_tw->lastScene()->primitives())
+                if (const auto *q = std::get_if<at::Quad>(&p); q && r.contains(q->bounds.center()))
+                    found.push_back(q);
+            return found;
+        };
+        const auto filled = [](const std::vector<const at::Quad *> &quads, at::Color c) -> const at::Quad * {
+            for (const at::Quad *q : quads)
+                if (q->background.color == c)
+                    return q;
+            return nullptr;
+        };
+        // The tabs.
+        const at::Rect selected = *m_view.read(*m_app).partBounds(TabsLine, 0);
+        const at::Quad *raised = filled(quadsIn(selected), at::rgb(0x3e3e43));
+        QVERIFY(raised);
+        QCOMPARE(raised->borderColor, at::rgb(0x7a7a84));
+        const at::Rect line = *m_view.read(*m_app).partBounds(TabsLine, ExtensionPageView::kLine);
+        const at::Quad *band = filled(quadsIn(line), at::rgb(0x141417));
+        QVERIFY(band);
+        QVERIFY(band->borderColor.isTransparent());
+        // The slider's thumb and rail.
+        const std::vector<const at::Quad *> slider = quadsIn(*m_view.read(*m_app).partBounds(FieldsLine, Level));
+        const at::Quad *thumb = filled(slider, at::rgb(0x1c1c20));
+        QVERIFY(thumb);
+        QCOMPARE(thumb->borderColor, at::rgb(0x86b7ff));
+        QVERIFY(filled(slider, at::rgb(0x5a5a64)));
+        // The switch, off, then on.
+        const at::Rect walk = *m_view.read(*m_app).partBounds(FieldsLine, Walk);
+        QVERIFY(filled(quadsIn(walk), at::rgb(0xfffffe)));
+        QVERIFY(m_tw->simulateClick(walk.center()));
+        QTRY_COMPARE(said(), u"said: walk=true"_s);
+        m_tw->settle();
+        QVERIFY(filled(quadsIn(walk), at::rgb(0x000001)));
+        QVERIFY(!filled(quadsIn(walk), at::rgb(0xfffffe)));
+    }
+
     void markdownAsANoteShowsIt()
     {
         // Its blocks one under another: the words with their bold run, the list items after their

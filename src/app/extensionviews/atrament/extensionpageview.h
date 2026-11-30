@@ -71,6 +71,11 @@ struct ExtensionPageLook {
     atrament::Color hover = atrament::rgba(0x8c959f1f);          // Theme.bgHover
     atrament::Color pressed = atrament::rgba(0x8c959f33);        // Theme.bgPressed
     atrament::Color sunken = atrament::rgb(0xf0f2f4);            // Theme.bgSunken
+    // b.ui.tabs as BSegmented: the selected tab (dark: Theme.bgElevated2 lightened by 12 % of the
+    // text), its frame (dark: Theme.borderControl), the band's frame (none at night).
+    atrament::Color segment = atrament::rgb(0xffffff);       // Theme.bgElevated
+    atrament::Color segmentBorder = atrament::rgb(0xd0d7de); // Theme.border
+    atrament::Color segmentTrack = atrament::rgb(0xeaeef2);  // Theme.borderSubtle
     atrament::Color successText = atrament::rgb(0x1a7f37);       // Theme.successText
     atrament::Color successBg = atrament::rgba(0x1a7f3726);      // Theme.successBg
     atrament::Color dangerText = atrament::rgb(0xcf222e);        // Theme.dangerText
@@ -82,7 +87,7 @@ struct ExtensionPageLook {
     atrament::Color track = atrament::rgba(0x1f232814);          // a progress bar's: Theme.fg at 8 % (10 % dark)
     atrament::Color buttonBorder = atrament::rgb(0x8c959f);      // a small button's frame: Theme.borderStrong
     atrament::Color buttonBorderHover = atrament::rgb(0x6e7781); // hovered: Theme.borderControl
-    atrament::Color switchOff = atrament::rgb(0x6e7781);         // a switch off: Theme.borderControl
+    atrament::Color switchOff = atrament::rgb(0x6e7781);         // a switch off, a slider's rail: Theme.borderControl
     atrament::Color switchKnob = atrament::rgb(0xffffff);        // Theme.switchThumb
     atrament::Color skippedBg = atrament::rgba(0x8c959f26);      // a skipped day's: Theme.chipDoneBg
     views::atr::TaskBoxInk box{atrament::rgb(0x8c959f), atrament::rgb(0x3b5bdb), atrament::rgb(0xffffff)};
