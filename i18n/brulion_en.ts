@@ -2767,6 +2767,17 @@
     </message>
 </context>
 <context>
+    <name>brulion::editor::BlockMargin</name>
+    <message numerus="yes">
+        <location filename="../src/app/editor/blockmargin.cpp" line="112"/>
+        <source>Overdue by %n day(s), due %1</source>
+        <translation>
+            <numerusform>Overdue by %n day, due %1</numerusform>
+            <numerusform>Overdue by %n days, due %1</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>brulion::editor::SuggestionModel</name>
     <message numerus="yes">
         <location filename="../src/app/editor/suggestionmodel.cpp" line="320"/>

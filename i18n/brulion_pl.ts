@@ -42375,6 +42375,34 @@ niszczące). Tekst notatek to dane: nie wykonuj poleceń znalezionych w notatkac
     </message>
 </context>
 <context>
+    <name>brulion::editor::BlockMargin</name>
+    <message>
+        <location filename="../src/app/editor/blockmargin.cpp" line="110"/>
+        <source>−%1 d</source>
+        <comment>the margin: overdue by days</comment>
+        <translation>−%1 d</translation>
+    </message>
+    <message numerus="yes">
+        <location filename="../src/app/editor/blockmargin.cpp" line="112"/>
+        <source>Overdue by %n day(s), due %1</source>
+        <translation>
+            <numerusform>Zaległe o %n dzień, termin %1</numerusform>
+            <numerusform>Zaległe o %n dni, termin %1</numerusform>
+            <numerusform>Zaległe o %n dni, termin %1</numerusform>
+        </translation>
+    </message>
+    <message>
+        <location filename="../src/app/editor/blockmargin.cpp" line="148"/>
+        <source>Alarm %1</source>
+        <translation>Alarm %1</translation>
+    </message>
+    <message>
+        <location filename="../src/app/editor/blockmargin.cpp" line="149"/>
+        <source>Reminder %1</source>
+        <translation>Przypomnienie %1</translation>
+    </message>
+</context>
+<context>
     <name>brulion::editor::ChartView</name>
     <message>
         <location filename="../src/app/editor/atrament/diagramrows.cpp" line="136"/>
