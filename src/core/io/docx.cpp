@@ -82,35 +82,34 @@ struct Rule {
     unsigned flags = 0;
     QStringView color;
     double fontPt = 0;
-    QStringView background;
     QStringView blockBackground;
     QStringView align;
 };
 constexpr Rule TagRules[] = {
-        {u"b", Bold, {}, 0, {}, {}, {}},           {u"strong", Bold, {}, 0, {}, {}, {}},
-        {u"th", Bold, {}, 0, {}, u"f3eee2", {}},   {u"i", Italic, {}, 0, {}, {}, {}},
-        {u"em", Italic, {}, 0, {}, {}, {}},        {u"s", Strike, {}, 0, {}, {}, {}},
-        {u"sup", Sup, {}, 0, {}, {}, {}},          {u"sub", Sub, {}, 0, {}, {}, {}},
-        {u"code", Mono, {}, 0, u"f3eee2", {}, {}}, {u"pre", Mono | Code, {}, 9, {}, u"f3eee2", {}},
+        {u"b", Bold, {}, 0, {}, {}},         {u"strong", Bold, {}, 0, {}, {}},
+        {u"th", Bold, {}, 0, u"f3eee2", {}}, {u"i", Italic, {}, 0, {}, {}},
+        {u"em", Italic, {}, 0, {}, {}},      {u"s", Strike, {}, 0, {}, {}},
+        {u"sup", Sup, {}, 0, {}, {}},        {u"sub", Sub, {}, 0, {}, {}},
+        {u"code", Mono, {}, 0, {}, {}},      {u"pre", Mono | Code, {}, 9, u"f3eee2", {}},
 };
 constexpr Rule ClassRules[] = {
-        {u"link", 0, u"2c6aa3", 0, {}, {}, {}},
-        {u"missing", 0, u"7a5ea3", 0, {}, {}, {}},
-        {u"callout", 0, {}, 0, {}, u"f6f2e8", {}},
-        {u"callout-title", Bold, {}, 0, {}, {}, {}},
-        {u"tags", 0, u"2c6aa3", 0, {}, {}, {}},
-        {u"chip", 0, u"535a6a", 9, {}, {}, {}},
-        {u"due", 0, u"2b5f8f", 0, {}, {}, {}},
-        {u"scheduled", 0, u"6a4f93", 0, {}, {}, {}},
-        {u"reminder", 0, u"7a4f00", 0, {}, {}, {}},
-        {u"alarm", Bold, u"7a4f00", 0, {}, {}, {}},
-        {u"recurrence", 0, u"2a6e44", 0, {}, {}, {}},
-        {u"prop", 0, u"535a6a", 9, {}, {}, {}},
-        {u"cancelled", Strike, u"535a6a", 0, {}, {}, {}},
-        {u"done", 0, u"535a6a", 0, {}, {}, {}},
-        {u"footnote", 0, u"535a6a", 0, {}, {}, {}},
-        {u"embed-title", Bold, u"535a6a", 0, {}, {}, {}},
-        {u"picture", 0, {}, 0, {}, {}, u"center"},
+        {u"link", 0, u"2c6aa3", 0, {}, {}},
+        {u"missing", 0, u"7a5ea3", 0, {}, {}},
+        {u"callout", 0, {}, 0, u"f6f2e8", {}},
+        {u"callout-title", Bold, {}, 0, {}, {}},
+        {u"tags", 0, u"2c6aa3", 0, {}, {}},
+        {u"chip", 0, u"535a6a", 9, {}, {}},
+        {u"due", 0, u"2b5f8f", 0, {}, {}},
+        {u"scheduled", 0, u"6a4f93", 0, {}, {}},
+        {u"reminder", 0, u"7a4f00", 0, {}, {}},
+        {u"alarm", Bold, u"7a4f00", 0, {}, {}},
+        {u"recurrence", 0, u"2a6e44", 0, {}, {}},
+        {u"prop", 0, u"535a6a", 9, {}, {}},
+        {u"cancelled", Strike, u"535a6a", 0, {}, {}},
+        {u"done", 0, u"535a6a", 0, {}, {}},
+        {u"footnote", 0, u"535a6a", 0, {}, {}},
+        {u"embed-title", Bold, u"535a6a", 0, {}, {}},
+        {u"picture", 0, {}, 0, {}, u"center"},
 };
 
 class Writer {
@@ -164,25 +163,20 @@ private:
         return id;
     }
 
-    /// A picture of the document by its resource name, at `width` × `height` CSS px (0: its own).
-    QString drawing(const QString &name, qreal width, qreal height)
+    /// A picture of the document by its resource name (each shown picture has one of its own), at
+    /// `size` CSS px (its <img>'s width and height).
+    QString drawing(const QString &name, QSizeF size)
     {
         const auto it = m_document.pictures().constFind(name);
         if (it == m_document.pictures().constEnd() || it->data.isEmpty())
             return {};
-        QString relation = m_pictureRelations.value(name);
-        if (relation.isEmpty()) {
-            relation = u"rId"_s + num(m_nextRelation++);
-            const QString file =
-                    u"image"_s + num(m_media.size() + 1) + (it->format == u"jpeg" ? u".jpeg"_s : u".png"_s);
-            m_media.append(FileEntry{u"word/media/"_s + file, it->data});
-            m_relations += u"<Relationship Id=\""_s + relation
-                           + u"\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
-                             u"Target=\"media/"_s
-                           + file + u"\"/>"_s;
-            m_pictureRelations.insert(name, relation);
-        }
-        const QSizeF size = width > 0 && height > 0 ? QSizeF(width, height) : it->size;
+        const QString relation = u"rId"_s + num(m_nextRelation++);
+        const QString file = u"image"_s + num(m_media.size() + 1) + (it->format == u"jpeg" ? u".jpeg"_s : u".png"_s);
+        m_media.append(FileEntry{u"word/media/"_s + file, it->data});
+        m_relations += u"<Relationship Id=\""_s + relation
+                       + u"\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
+                         u"Target=\"media/"_s
+                       + file + u"\"/>"_s;
         const QString cx = num(std::max<qint64>(1, std::llround(size.width() * EmuPerCssPixel)));
         const QString cy = num(std::max<qint64>(1, std::llround(size.height() * EmuPerCssPixel)));
         const QString id = num(++m_drawings);
@@ -216,8 +210,7 @@ private:
             QString out;
             Context root;
             root.color = u"1f2430"_s;
-            children(doc.node(0), root, out);
-            flush(out);
+            children(doc.node(0), root, out); // (<body> a block: its end wrote the last paragraph)
             return out;
         }
 
@@ -231,8 +224,7 @@ private:
             double fontPt = 0; ///< 0: the default
             QString href;
             int heading = 0;
-            int quote = 0;
-            double leftMargin = 0; ///< CSS px, the blockquotes' around it
+            bool quote = false;
             QString align;
             bool pageBreak = false;
 
@@ -242,7 +234,7 @@ private:
             Context c;
             QString text;    ///< with \n for <br>
             QString picture; ///< a picture's name (text empty)
-            qreal width = 0, height = 0;
+            QSizeF size;     ///< a picture's (CSS px)
         };
         struct List {
             bool ordered = false;
@@ -262,7 +254,6 @@ private:
                     field = value.toString();
             };
             set(c.color, rule.color);
-            set(c.background, rule.background);
             set(c.blockBackground, rule.blockBackground);
             set(c.align, rule.align);
             if (rule.fontPt > 0)
@@ -294,8 +285,13 @@ private:
                     applyRule(rule, c);
             if (n.name == u"div" && classes.contains(u"math"_s))
                 c.align = u"center"_s;
-            if (n.name == u"h1" && classes.contains(u"title"_s))
-                c.fontPt = 22;
+        }
+
+        /// h1 … h6's level, 0 for any other tag.
+        static int headingLevel(QStringView t)
+        {
+            static const QStringList headings = {u"h1"_s, u"h2"_s, u"h3"_s, u"h4"_s, u"h5"_s, u"h6"_s};
+            return int(headings.indexOf(t)) + 1;
         }
 
         /// The tags with more than the rules' properties: links, headings, quotes.
@@ -306,13 +302,12 @@ private:
                 c.href = *n.attribute(u"href");
                 c.color = u"2c6aa3"_s;
                 c.flags |= Underline;
-            } else if (t.size() == 2 && t[0] == u'h' && t[1] >= u'1' && t[1] <= u'6') {
-                c.heading = t[1].unicode() - u'0';
+            } else if (const int level = headingLevel(t)) {
+                c.heading = level;
                 c.flags |= Bold;
             } else if (t == u"blockquote") {
                 c.color = u"535a6a"_s;
-                c.leftMargin += 18;
-                c.quote += 1;
+                c.quote = true; // (the paper HTML's quotes are one level: "> >" is one quote)
             }
         }
 
@@ -399,22 +394,20 @@ private:
 
         static QString paragraphStyle(const Context &c)
         {
-            if (c.heading >= 1 && c.heading <= 6)
+            if (c.heading > 0)
                 return u"Heading"_s + num(c.heading);
             if (c.has(Code))
                 return u"SourceCode"_s;
-            return c.quote > 0 ? u"Quote"_s : QString();
+            return c.quote ? u"Quote"_s : QString();
         }
 
-        /// A quote's or callout's indent (a list item's is its numbering's, code's none), capped as the
-        /// paper document caps it.
+        /// A quote's indent: the style sheet's 18 px margin (a list item's is its numbering's, code's
+        /// none).
         QString indent(const Context &c) const
         {
-            if (m_item.id != 0 || c.leftMargin <= 0 || c.has(Code))
+            if (m_item.id != 0 || !c.quote || c.has(Code))
                 return {};
-            const double maxMargin = w.m_document.textWidth() * PaperDocument::MaxIndentFraction;
-            return u"<w:ind w:left=\""_s + num(qint64(std::min(c.leftMargin, maxMargin) * TwipsPerCssPixel))
-                   + u"\"/>"_s;
+            return u"<w:ind w:left=\""_s + num(qint64(18 * TwipsPerCssPixel)) + u"\"/>"_s;
         }
 
         QString paragraphProperties(const Context &c) const
@@ -488,7 +481,7 @@ private:
 
         static QString runSize(const Context &c, bool heading)
         {
-            if (heading || c.fontPt <= 0 || c.fontPt >= 10.5)
+            if (heading || c.fontPt == 0) // (the style sheet's smaller sizes: 9 pt)
                 return {};
             return u"<w:sz w:val=\""_s + num(qRound(c.fontPt * 2)) + u"\"/>"_s;
         }
@@ -510,7 +503,7 @@ private:
         void writeRun(const Run &r, bool heading, QString &out)
         {
             if (!r.picture.isEmpty()) {
-                out += w.drawing(r.picture, r.width, r.height);
+                out += w.drawing(r.picture, r.size);
                 return;
             }
             const bool link = isExternalLink(r.c.href);
@@ -590,13 +583,13 @@ private:
             if (!m_runs.isEmpty() && m_runs.last().picture.isEmpty() && sameRun(m_runs.last().c, c))
                 m_runs.last().text += t;
             else
-                m_runs.append(Run{c, t, {}, 0, 0});
+                m_runs.append(Run{c, t, {}, {}});
         }
 
+        /// Do two pieces of a paragraph look alike in Word (one run)?
         static bool sameRun(const Context &a, const Context &b)
         {
-            return a.flags == b.flags && a.color == b.color && a.background == b.background && a.fontPt == b.fontPt
-                   && a.href == b.href;
+            return a.href == b.href && runProperties(a, false, false) == runProperties(b, false, false);
         }
 
         // --- the walk
@@ -636,23 +629,19 @@ private:
         void picture(const html::Node &n, const Context &c, QString &out)
         {
             openParagraph(out);
-            m_runs.append(Run{c,
-                              {},
-                              n.attribute(u"src").value_or(QString()),
-                              n.attribute(u"width").value_or(QString()).toDouble(),
-                              n.attribute(u"height").value_or(QString()).toDouble()});
+            const auto number = [&](QStringView name) { return n.attribute(name).value_or(QString()).toDouble(); };
+            m_runs.append(
+                    Run{c, {}, n.attribute(u"src").value_or(QString()), QSizeF(number(u"width"), number(u"height"))});
         }
 
         void horizontalRule(const html::Node &, const Context &, QString &out)
         {
-            flush(out);
             out += u"<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" "
                    u"w:color=\"BDB6A6\"/></w:pBdr></w:pPr></w:p>"_s;
         }
 
         void listElement(const html::Node &n, const Context &c, QString &out)
         {
-            flush(out);
             m_lists.push_back(
                     {.ordered = n.name == u"ol", .start = std::max(1, n.attribute(u"start").value_or(u"1"_s).toInt())});
             children(n, c, out);
@@ -667,17 +656,19 @@ private:
             flush(out);
             m_container = c;
             if (n.name == u"li")
-                startItem(c, out);
+                startItem(c);
             children(n, c, out);
             flush(out);
             m_container = saved;
         }
 
-        void startItem(const Context &c, QString &out)
+        /// An item's paragraph (blockElement has written the one before it) and its numbering.
+        void startItem(const Context &c)
         {
-            start(c, out);
+            m_block = c;
+            m_open = true;
             List &list = m_lists.back();
-            const int level = std::clamp(int(m_lists.size()) - 1, 0, PaperDocument::MaxListIndent - 1);
+            const int level = std::min(int(m_lists.size()) - 1, PaperDocument::MaxListIndent - 1);
             if (list.ordered && list.id == 0) {
                 list.id = FirstOrderedNum + int(w.m_ordered.size());
                 w.m_ordered.append({level, list.start});
@@ -885,7 +876,6 @@ private:
     QString m_relations;
     int m_nextRelation = 10;
     QHash<QString, QString> m_links;
-    QHash<QString, QString> m_pictureRelations;
     QList<FileEntry> m_media;
     int m_drawings = 0;
     struct OrderedList {

@@ -398,7 +398,34 @@ private Q_SLOTS:
                 << u"- [x] Kafelki ✅ 2026-11-02\n"_s << QByteArray("<w:color w:val=\"535A6A\"/>");
         // Line breaks, code's tabs and empty lines, a rule, a formula.
         QTest::newRow("line break") << u"Pierwsza  \nDruga\n"_s
-                                    << QByteArray("<w:t xml:space=\"preserve\">Pierwsza</w:t></w:r><w:r><w:br/></w:r>");
+                                    << QByteArray("<w:t xml:space=\"preserve\">Pierwsza</w:t></w:r><w:r><w:br/></w:r>"
+                                                  "<w:r><w:t xml:space=\"preserve\">Druga</w:t>");
+        // Quotes indented by their depth; runs split exactly where the look changes.
+        // Pieces of one look are one run (inline maths' spans inside a sentence's text).
+        QTest::newRow("maths in its sentence's run")
+                << u"Suma $2+2$ to cztery.\n"_s
+                << QByteArray("<w:p><w:r><w:t xml:space=\"preserve\">Suma 2 + 2 to cztery.</w:t></w:r></w:p>");
+        QTest::newRow("quote") << u"> Cytat\n"_s << QByteArray("<w:pStyle w:val=\"Quote\"/><w:ind w:left=\"270\"/>");
+        QTest::newRow("highlight") << u"Zażółć ==gęślą== jaźń\n"_s
+                                   << QByteArray(
+                                              "Zażółć </w:t></w:r><w:r><w:rPr><w:shd w:val=\"clear\" w:color=\"auto\" "
+                                              "w:fill=\"F9E2A6\"/></w:rPr><w:t xml:space=\"preserve\">gęślą</w:t></w:r>"
+                                              "<w:r><w:t xml:space=\"preserve\"> jaźń</w:t>");
+        QTest::newRow("bold between plain") << u"Zwykły **gruby** zwykły\n"_s
+                                            << QByteArray("Zwykły </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t "
+                                                          "xml:space=\"preserve\">gruby</w:t></w:r><w:r><w:t "
+                                                          "xml:space=\"preserve\"> zwykły</w:t>");
+        QTest::newRow("a heading's runs not bold") << u"treść\n"_s
+                                                   << QByteArray("<w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t "
+                                                                 "xml:space=\"preserve\">Łazienka</w:t>");
+        QTest::newRow("empty item") << u"- jeden\n-\n- trzy\n"_s
+                                    << QByteArray("jeden</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/>"
+                                                  "<w:numId w:val=\"1\"/></w:numPr></w:pPr></w:p><w:p>");
+        QTest::newRow("nested list")
+                << u"- jeden\n  - dwa\n"_s
+                << QByteArray("<w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t "
+                              "xml:space=\"preserve\">jeden</w:t></w:r></w:p><w:p><w:pPr><w:numPr>"
+                              "<w:ilvl w:val=\"1\"/>");
         QTest::newRow("tab in code") << u"```\n\tżółw();\n```\n"_s
                                      << QByteArray("<w:r><w:rStyle w:val=\"VerbatimChar\"/>"
                                                    "<w:sz w:val=\"18\"/></w:rPr><w:tab/></w:r>")
@@ -419,6 +446,43 @@ private Q_SLOTS:
         in.files = {iotest::text(u"Łazienka.md"_s, markdown)};
         const QByteArray document = docxParts(exportAs(u"docx"_s, in).files.first().data).value(u"word/document.xml"_s);
         QVERIFY2(document.contains(shown), document.constData());
+    }
+
+    void docxPictures()
+    {
+        // Each picture shown is a file of the package; text after a picture keeps its space.
+        ExportInput in;
+        in.files = {iotest::text(u"Płytki.md"_s, u"Przed ![[płytka.png]] po\n\n![[płytka.png]]\n"_s),
+                    iotest::bytes(u"płytka.png"_s, png(40, 20))};
+        const auto parts = docxParts(exportAs(u"docx"_s, in).files.first().data);
+        QVERIFY(parts.contains(u"word/media/image1.png"_s));
+        QVERIFY(parts.contains(u"word/media/image2.png"_s));
+        const QByteArray document = parts.value(u"word/document.xml"_s);
+        QCOMPARE(document.count("<w:drawing>"), 2);
+        QVERIFY2(document.contains("</w:drawing></w:r><w:r><w:t xml:space=\"preserve\"> po</w:t>"),
+                 document.constData());
+    }
+
+    void docxCodeLines()
+    {
+        // A code block's lines are paragraphs of its own, each one once.
+        ExportInput in;
+        in.files = {iotest::text(u"Kod.md"_s, u"```\nżółw\nkot\n```\n"_s)};
+        const QByteArray document = docxParts(exportAs(u"docx"_s, in).files.first().data).value(u"word/document.xml"_s);
+        QCOMPARE(document.count("<w:pStyle w:val=\"SourceCode\"/>"), 2);
+    }
+
+    void docxDeepListsStopAtWordsLastLevel()
+    {
+        // Ten levels of a list: the paper document's last level (8) holds the deeper ones.
+        QString markdown;
+        for (int level = 0; level < 10; ++level)
+            markdown += QString(level * 2, u' ') + u"- poziom "_s + QString::number(level) + u'\n';
+        ExportInput in;
+        in.files = {iotest::text(u"Lista.md"_s, markdown)};
+        const QByteArray document = docxParts(exportAs(u"docx"_s, in).files.first().data).value(u"word/document.xml"_s);
+        QVERIFY(document.contains("<w:ilvl w:val=\"7\"/>"));
+        QVERIFY(!document.contains("<w:ilvl w:val=\"8\"/>"));
     }
 
     void docxNotesStartOnNewPages()
@@ -606,7 +670,8 @@ private Q_SLOTS:
         QVERIFY(numbering.contains("☐") && numbering.contains("☑"));
         // The table with its header row.
         QVERIFY(document.contains("<w:tbl>"));
-        QVERIFY(document.contains("<w:tblHeader/>"));
+        QCOMPARE(document.count("<w:tblHeader/>"), 1); // the header row only, not the two below it
+        QVERIFY2(r.warnings.isEmpty(), qPrintable(r.warnings.join(u'\n')));
         QCOMPARE(document.count("<w:gridCol "), 2);
         // The link to the web; the page link is text.
         const QByteArray rels = parts.value(u"word/_rels/document.xml.rels"_s);
