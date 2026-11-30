@@ -5438,10 +5438,13 @@ among the text's roles (`tst_editor_typing` checks it is told) and changes with 
 block with a tick or being edited makes a `BlockPartMargin` (through `BlockRowData.marginTicks`,
 read only while the margin shows); a page draws its rule in `BlockEditor`, the journal stream one
 rule through every day (`JournalsView`). The page drawn by Atrament draws the same
-(`src/app/editor/atrament/pagemargin.cpp`: `PageView::MarginLook` from `AtramentView.marginLook`,
-`EditorAtramentPage`'s map of the editor's values; its journal stream's rule is `JournalView`'s),
-a click or a long press on a tick going back to the editor (`AtramentView.marginTickActivated`,
-`BlockEditor.openMarginTick`).
+(`src/app/editor/atrament/pagemargin.cpp`: `PageView::MarginLook` and `OutlineLook` from
+`AtramentView.marginLook` through lookmap.h's field tables, `EditorAtramentPage`'s map of the
+editor's values; its journal stream's rule is `JournalView`'s), a click or a long press on a tick
+going back to the editor (`AtramentView.marginTickActivated`, `BlockEditor.openMarginTick`). Its
+landing runs on the platform's clock, a timer asking for each next frame only while a tick lands
+(none with the window's reduced motion or a duration of 0); the state it keeps per row is dropped
+as rows leave the model (`tst_atrament_editor_margin`).
 
 **Linie** (`Theme.outlineLines`: Settings → Appearance → "Outline style" Lines, `--outline-style
 lines`; the outline mode only, not a document) draws the outline as a line with stations: bullets

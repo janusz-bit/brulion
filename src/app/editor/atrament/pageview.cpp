@@ -145,6 +145,14 @@ PageView::PageView(at::Context<PageView> &cx, BlockListModel *model, PageMetrics
                         v.m_handle.rowsRemoved(std::size_t(first), std::size_t(last - first + 1));
                     });
             }));
+    // Rows leaving the model: the margin forgets them (pagemargin.cpp).
+    m_connections.push_back(
+            QObject::connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, model,
+                             [update](const QModelIndex &parent, int first, int last) {
+                                 update([parent, first, last](PageView &v) { v.forgetRows(parent, first, last); });
+                             }));
+    m_connections.push_back(QObject::connect(model, &QAbstractItemModel::modelAboutToBeReset, model,
+                                             [update] { update([](PageView &v) { v.forgetTicks({}); }); }));
     m_connections.push_back(QObject::connect(
             model, &QAbstractItemModel::rowsMoved, model,
             [update](const QModelIndex &, int first, int last, const QModelIndex &, int destination) {
@@ -426,6 +434,8 @@ at::AnyElement PageView::render(at::Window &window, at::Context<PageView> &cx)
         mediaCardsFrame(); // (a journal day's: the last frame's cards, one frame late)
     mediaFrame(); // (the pictures and texts of the last frame forgotten, whether media rows show or not)
     m_selfId = cx.entityId();
+    m_app = &cx.app();
+    m_reducedMotion = window.appearance().reducedMotion; // (the margin's landing ticks)
     m_viewWidth = window.viewportSize().width;
     return m_embedding ? embeddedColumn() : pageColumn();
 }
@@ -568,11 +578,7 @@ at::AnyElement PageView::renderRow(std::size_t row)
     const at::EntityId menuSelf = m_selfId;
     const quint64 rowUid = index.data(BlockListModel::UidRole).toString().toULongLong();
     // The middle of the row's first line from its top (the margin's tick, Linie's station).
-    float firstLineCentre = m.rowPad + m.lineHeight / 2;
-    if (view == u"heading") {
-        const int level = std::clamp(index.data(BlockListModel::HeadingLevelRole).toInt(), 0, 6);
-        firstLineCentre = m.rowPad + std::round(m.headingSizes[level] * 1.3f) / 2;
-    }
+    const float firstLineCentre = firstLineCentreOf(index);
     auto line = [&] {
         at::Div d = at::div().id(id).pl(m.contentX).py(m.rowPad);
         if (m_controller && !m_controller->readOnly()) {
@@ -789,10 +795,8 @@ at::AnyElement PageView::renderRow(std::size_t row)
                                  .ariaHidden();
         if (numbered)
             std::move(bullet).child(at::text(u16View(number)));
-        else if (m_outlineLook.lines && !m.documentMode) // Linie: a ring, a parent's capsule station
-            std::move(bullet).child(linesBullet(index.data(BlockListModel::HasChildrenRole).toBool()));
-        else
-            std::move(bullet).child(at::div().size(6).rounded(3).bg(m_palette.muted));
+        else // (Linie: a ring, a parent's capsule station; pagemargin.cpp)
+            std::move(bullet).child(bulletDot(index));
         if (!m.documentMode && onBulletClick) {
             // The outline's bullet zooms into the block (BlockPartBullet; a document's is text).
             const at::EntityId bulletSelf = m_selfId;

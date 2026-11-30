@@ -185,10 +185,13 @@ public:
         float dotRing = 2;
         float labelGap = 5.5f; // between a label and its tick
         float labelSize = 11;
+        float labelLineHeight = 15; // a label's line (Theme.lineHeightPx of its size)
+        float labelAdvance = 0.6f;  // the mono face's advance, in ems (its labels laid out unseen)
+        float labelPad = 2;         // the hit area's room left of a label
         std::u16string labelFamily; // the mono face ("": the code family)
         float target = 24;          // a tick's hit area (a touch UI: the touch target)
-        float slide = 4;
-        int duration = 200;
+        float slide = 4;            // a landing tick's way in from the left
+        float duration = 200;       // its landing, ms (0, or the window's reduced motion: none)
         // The rule's centre in a view whose text column starts at `contentX`, its first level's text
         // `gutter` further in.
         float ruleX(float contentX, float gutter) const
@@ -364,6 +367,8 @@ public:
     // The middle of drawn row `row`'s tick on the new look's margin (pagemargin.cpp; nothing
     // without one).
     std::optional<atrament::Point> marginTickPoint(int row) const;
+    // The rows the margin keeps a tick's state of (tests: rows leaving the model are forgotten).
+    std::size_t marginRowsKnown() const { return m_margin.kinds.size(); }
     // Where the caret before offset `offset` of the edited field is (its middle, window px; nothing
     // when no block is edited or past its text): the self-tests click a word of the field there.
     std::optional<atrament::Point> editPoint(int offset) const;
@@ -574,14 +579,44 @@ private:
     MarginLook m_marginLook;
     OutlineLook m_outlineLook;
     bool m_journalToday = false;
-    // Per row: the kind of its tick the last frame drew ("" none), and when its tick landed (a
-    // landing in progress draws again until it ends).
-    std::unordered_map<quint64, QString> m_tickKinds;
-    std::unordered_map<quint64, std::chrono::steady_clock::time_point> m_tickLandings;
+    // Per row (by uid): the kind of the tick the last frame drew ("" none) and since when it lands
+    // (on the platform's clock); the timer of the landing's next frame. A row leaving the model (a
+    // removal, a reset) is forgotten (forgetTicks()).
+    struct MarginState {
+        std::unordered_map<quint64, QString> kinds;
+        std::unordered_map<quint64, std::chrono::steady_clock::time_point> landings;
+        atrament::Subscription wake;
+        bool waking = false;
+    };
+    MarginState m_margin;
+    bool m_reducedMotion = false; // the window's appearance (Appearance::reducedMotion)
     // The rule of a page (pageColumn); the margin's parts of row `row` (its tick, label and dot,
     // `firstLine` its first line's centre from the row's top); Linie's guide lines of a row.
     std::optional<atrament::AnyElement> marginRule() const;
+    float marginRuleX() const; // the rule's centre in the view
     void addMarginParts(atrament::Div &line, std::size_t row, const QModelIndex &index, float firstLine, bool edited);
+    void addTick(atrament::Div &line, std::size_t row, const QVariantList &ticks, float x, float firstLine,
+                 float landed, bool edited) const;
+    atrament::AnyElement tickMark(float x, float firstLine, std::u16string_view kind, float landed) const;
+    atrament::AnyElement tickLabel(const QString &label, float right, float firstLine, std::u16string_view kind,
+                                   float landed) const;
+    atrament::AnyElement tickTarget(std::size_t row, const QVariantList &ticks, float left, float right,
+                                    float firstLine) const;
+    atrament::AnyElement editDot(float x, float firstLine) const;
+    // How far the tick of row `uid` (of kind `kind` now) has landed, 0…1 (1: in its place); a
+    // landing in progress asks for its next frame (wakeForLanding()).
+    float tickLanded(quint64 uid, const QString &kind);
+    bool tickGained(quint64 uid, const QString &kind); // (the kind kept for the next frame)
+    bool withoutMotion() const;                        // the window's reduced motion, or a landing of no duration
+    void wakeForLanding();
+    // The rows of `uids` forgotten by the margin (none given: every row); model rows [first, last]
+    // of the top level (`parent` invalid) about to be removed forgotten.
+    void forgetTicks(const QList<quint64> &uids);
+    void forgetRows(const QModelIndex &parent, int first, int last);
+    // A row's first line's middle from its top (a heading's own line height); an outline list
+    // item's bullet: the round dot, with Linie a ring or a capsule station.
+    float firstLineCentreOf(const QModelIndex &index) const;
+    atrament::AnyElement bulletDot(const QModelIndex &index) const;
     void addOutlineLines(atrament::Div &line, const QModelIndex &index, float firstLine);
     // The bullet of an outline's list item drawn by Linie: a ring, a capsule station for a block
     // with children.

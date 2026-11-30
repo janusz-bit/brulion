@@ -21,9 +21,9 @@ namespace at = brulion::atrament;
 
 namespace {
 
-// A JetBrains Mono letter's advance in ems (every one of them: 600 of 1000 units) — a label's width
-// without laying it out, to leave out a label with no room left of its tick.
-constexpr float kMonoAdvance = 0.6f;
+// A landing tick's frames: one each refresh of the display (60 a second), asked for with a timer on
+// the platform's clock while it lands (as BSpinner's turns), none once it is in its place.
+constexpr std::chrono::milliseconds kLandingStep{16};
 
 // Exponential ease-out (Theme.easingEnter, Easing.OutQuint).
 float easeOut(float t)
@@ -37,9 +37,9 @@ QString tickText(const QVariant &tick, const QString &key)
     return tick.toMap().value(key).toString();
 }
 
-} // namespace
-
-at::Color PageView::MarginLook::tickColor(std::u16string_view kind) const
+// The colour of a tick's kind (blockmargin.h's names; any other: a reminder's).
+at::Color colorOfKind(std::u16string_view kind, at::Color reminder, at::Color overdue, at::Color agent,
+                      at::Color conflict)
 {
     if (kind == u"overdue")
         return overdue;
@@ -50,24 +50,23 @@ at::Color PageView::MarginLook::tickColor(std::u16string_view kind) const
     return reminder;
 }
 
+} // namespace
+
+at::Color PageView::MarginLook::tickColor(std::u16string_view kind) const
+{
+    return colorOfKind(kind, reminder, overdue, agent, conflict);
+}
+
 at::Color PageView::MarginLook::labelColor(std::u16string_view kind) const
 {
-    if (kind == u"overdue")
-        return overdueText;
-    if (kind == u"agent")
-        return agentText;
-    if (kind == u"conflict")
-        return conflictText;
-    return reminderText;
+    return colorOfKind(kind, reminderText, overdueText, agentText, conflictText);
 }
 
 void PageView::setMarginLook(const MarginLook &look, at::Context<PageView> &cx)
 {
     m_marginLook = look;
-    if (!look.shown) {
-        m_tickKinds.clear();
-        m_tickLandings.clear();
-    }
+    if (!look.shown)
+        forgetTicks({});
     cx.notify();
 }
 
@@ -90,9 +89,77 @@ std::optional<at::AnyElement> PageView::marginRule() const
     const MarginLook &l = m_marginLook;
     if (!l.shown)
         return std::nullopt;
-    const float x = l.ruleX(m_metrics.contentX, m_metrics.gutter);
+    const float x = marginRuleX();
     return at::AnyElement(
             at::div().absolute().left(x - l.ruleWidth / 2).top(0).bottom(0).w(l.ruleWidth).bg(l.rule).ariaHidden());
+}
+
+void PageView::forgetTicks(const QList<quint64> &uids)
+{
+    if (uids.isEmpty()) {
+        m_margin.kinds.clear();
+        m_margin.landings.clear();
+        return;
+    }
+    for (const quint64 uid : uids) {
+        m_margin.kinds.erase(uid);
+        m_margin.landings.erase(uid);
+    }
+}
+
+void PageView::forgetRows(const QModelIndex &parent, int first, int last)
+{
+    QList<quint64> uids;
+    for (int row = first; m_model && !parent.isValid() && row <= last; ++row)
+        uids.append(m_model->uidAt(row));
+    if (!uids.isEmpty())
+        forgetTicks(uids);
+}
+
+void PageView::wakeForLanding()
+{
+    if (m_margin.waking || !m_app)
+        return;
+    m_margin.waking = true;
+    const at::EntityId self = m_selfId;
+    m_margin.wake = m_app->setTimeout(kLandingStep, [self](at::App &a) {
+        a.updateEntity<PageView>(self, [](PageView &v, at::Context<PageView> &c) {
+            v.m_margin.waking = false;
+            c.notify();
+        });
+    });
+}
+
+bool PageView::withoutMotion() const
+{
+    return m_reducedMotion || m_marginLook.duration <= 0;
+}
+
+bool PageView::tickGained(quint64 uid, const QString &kind)
+{
+    // A row gains a tick when it had shown another kind (none) — not when it is first drawn.
+    const auto known = m_margin.kinds.find(uid);
+    const bool gained = known != m_margin.kinds.end() && known->second != kind && !kind.isEmpty();
+    m_margin.kinds[uid] = kind;
+    return gained;
+}
+
+float PageView::tickLanded(quint64 uid, const QString &kind)
+{
+    const auto now = m_app ? m_app->platform().now() : std::chrono::steady_clock::now();
+    const bool still = withoutMotion(); // in its place at once
+    if (tickGained(uid, kind) && !still)
+        m_margin.landings[uid] = now;
+    const auto landing = m_margin.landings.find(uid);
+    if (landing == m_margin.landings.end())
+        return 1;
+    const float t = std::chrono::duration<float, std::milli>(now - landing->second).count() / m_marginLook.duration;
+    if (t >= 1 || kind.isEmpty() || still) {
+        m_margin.landings.erase(landing);
+        return 1;
+    }
+    wakeForLanding();
+    return easeOut(t);
 }
 
 void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex &index, float firstLine, bool edited)
@@ -103,115 +170,123 @@ void PageView::addMarginParts(at::Div &line, std::size_t row, const QModelIndex 
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
     const QVariantList ticks = index.data(BlockListModel::MarginTicksRole).toList();
     const QString kind = ticks.isEmpty() ? QString() : tickText(ticks.first(), QStringLiteral("kind"));
-    // A tick lands when its row gains a state it had not shown (not when the row is first drawn).
-    const auto now = std::chrono::steady_clock::now();
-    if (const auto known = m_tickKinds.find(uid); known != m_tickKinds.end()) {
-        if (known->second != kind && !kind.isEmpty() && l.duration > 0)
-            m_tickLandings[uid] = now;
-    }
-    m_tickKinds[uid] = kind;
-    float landed = 1;
-    if (const auto landing = m_tickLandings.find(uid); landing != m_tickLandings.end()) {
-        const float t = std::chrono::duration<float, std::milli>(now - landing->second).count() / float(l.duration);
-        if (t >= 1 || kind.isEmpty())
-            m_tickLandings.erase(landing);
-        else
-            landed = easeOut(t);
-    }
-    const float x = l.ruleX(m_metrics.contentX, m_metrics.gutter);
-    if (!kind.isEmpty()) {
-        const std::u16string_view k = u16View(kind);
-        if (!edited) // (the edited row shows its dot instead)
-            std::move(line).child(at::div()
-                                          .absolute()
-                                          .left(x - l.tickWidth / 2 - l.slide * (1 - landed))
-                                          .top(std::round(firstLine - l.tickHeight / 2))
-                                          .w(l.tickWidth)
-                                          .h(l.tickHeight)
-                                          .rounded(std::min(l.tickRadius, l.tickHeight / 2))
-                                          .bg(l.tickColor(k))
-                                          .opacity(landed)
-                                          .ariaHidden());
-        // The label, right-aligned left of the tick (the desktop's), when it has the room.
-        const QString label = tickText(ticks.first(), QStringLiteral("label"));
-        const float labelRight = x - l.tickWidth / 2 - l.labelGap;
-        const float labelHeight = std::ceil(l.labelSize * 1.4f);
-        const bool labelShown =
-                l.labels && !label.isEmpty() && float(label.size()) * l.labelSize * kMonoAdvance <= labelRight;
-        if (labelShown)
-            std::move(line).child(at::div()
-                                          .absolute()
-                                          .left(0)
-                                          .top(std::round(firstLine - labelHeight / 2))
-                                          .w(labelRight)
-                                          .h(labelHeight)
-                                          .flexRow()
-                                          .itemsCenter()
-                                          .justifyEnd()
-                                          .overflowHidden()
-                                          .whitespaceNowrap()
-                                          .textSize(l.labelSize)
-                                          .lineHeight(labelHeight)
-                                          .fontFamily(l.labelFamily.empty() ? m_palette.codeFamily : l.labelFamily)
-                                          .textColor(l.labelColor(k))
-                                          .opacity(landed)
-                                          .ariaHidden()
-                                          .child(at::text(u16View(label))));
-        // What a click (a tap) opens, a finger held names: the tick, with its label; a button for
-        // screen readers named by every state of the block. (Left of the text column: the row's own
-        // click keeps the text.)
-        const QString names = marginTickNames(ticks);
-        const float tickLeft = x - std::max(l.target, l.tickWidth) / 2;
-        const float left = std::max(
-                0.0f, labelShown ? std::min(tickLeft, labelRight - float(label.size()) * l.labelSize * kMonoAdvance - 2)
-                                 : tickLeft);
-        const float right = std::min(tickLeft + std::max(l.target, l.tickWidth), m_metrics.contentX);
-        const at::EntityId self = m_selfId;
-        const QString link = tickText(ticks.first(), QStringLiteral("link"));
-        std::move(line).child(
-                at::div()
-                        .id(u"marginTick")
-                        .absolute()
-                        .left(left)
-                        .top(std::round(firstLine - l.target / 2))
-                        .w(std::max(0.0f, right - left))
-                        .h(l.target)
-                        .cursorPointer()
-                        .role(at::Role::Button)
-                        .ariaLabel(u16View(names))
-                        .onClick([self, row, kind, link](const at::ClickEvent &click, at::Window &, at::App &a) {
-                            a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
-                                if (v.onMarginTick)
-                                    v.onMarginTick(int(row), kind, link, false, click.up.position);
-                            });
-                        })
-                        .onLongPress([self, row, kind, link](at::Point p, at::Window &, at::App &a) {
-                            a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
-                                if (v.onMarginTick)
-                                    v.onMarginTick(int(row), kind, link, true, p);
-                            });
-                        }));
-        if (landed < 1)
-            // The landing goes on in the next frame.
-            std::move(line).child(
-                    at::canvas([](at::Rect, at::Window &w, at::App &) { w.refresh(); }).absolute().size(0));
-    }
-    if (edited) {
-        // The edited row: the coral dot, ringed in the page's colour over the rule.
-        const float size = l.dotSize + 2 * l.dotRing;
-        std::move(line).child(at::div()
-                                      .absolute()
-                                      .left(x - size / 2)
-                                      .top(std::round(firstLine - size / 2))
-                                      .size(size)
-                                      .rounded(size / 2)
-                                      .bg(l.ground)
-                                      .flexRow()
-                                      .itemsCenter()
-                                      .justifyCenter()
-                                      .ariaHidden()
-                                      .child(at::div().size(l.dotSize).rounded(l.dotSize / 2).bg(l.edit)));
-    }
+    const float landed = tickLanded(uid, kind);
+    const float x = marginRuleX();
+    if (!kind.isEmpty())
+        addTick(line, row, ticks, x, firstLine, landed, edited);
+    if (edited)
+        std::move(line).child(editDot(x, firstLine));
+}
+
+void PageView::addTick(at::Div &line, std::size_t row, const QVariantList &ticks, float x, float firstLine,
+                       float landed, bool edited) const
+{
+    const MarginLook &l = m_marginLook;
+    const QString kind = tickText(ticks.first(), QStringLiteral("kind"));
+    if (!edited) // (the edited row shows its dot instead)
+        std::move(line).child(tickMark(x, firstLine, u16View(kind), landed));
+    // The label, right-aligned left of the tick (the desktop's), when it has the room.
+    const QString label = tickText(ticks.first(), QStringLiteral("label"));
+    const float labelRight = x - l.tickWidth / 2 - l.labelGap;
+    const float labelWidth = float(label.size()) * l.labelSize * l.labelAdvance;
+    const bool labelShown = l.labels && labelWidth > 0 && labelWidth <= labelRight;
+    if (labelShown)
+        std::move(line).child(tickLabel(label, labelRight, firstLine, u16View(kind), landed));
+    // The hit area: the tick with its label, left of the text column (the row's own click keeps the
+    // text).
+    const float tickLeft = x - std::max(l.target, l.tickWidth) / 2;
+    const float left = labelShown ? std::min(tickLeft, labelRight - labelWidth - l.labelPad) : tickLeft;
+    const float right = std::min(tickLeft + std::max(l.target, l.tickWidth), m_metrics.contentX);
+    std::move(line).child(tickTarget(row, ticks, std::max(0.0f, left), right, firstLine));
+}
+
+at::AnyElement PageView::tickMark(float x, float firstLine, std::u16string_view kind, float landed) const
+{
+    const MarginLook &l = m_marginLook;
+    return at::div()
+            .absolute()
+            .left(x - l.tickWidth / 2 - l.slide * (1 - landed))
+            .top(std::round(firstLine - l.tickHeight / 2))
+            .w(l.tickWidth)
+            .h(l.tickHeight)
+            .rounded(std::min(l.tickRadius, l.tickHeight / 2))
+            .bg(l.tickColor(kind))
+            .opacity(landed)
+            .ariaHidden();
+}
+
+at::AnyElement PageView::tickLabel(const QString &label, float right, float firstLine, std::u16string_view kind,
+                                   float landed) const
+{
+    const MarginLook &l = m_marginLook;
+    return at::div()
+            .absolute()
+            .left(0)
+            .top(std::round(firstLine - l.labelLineHeight / 2))
+            .w(right)
+            .h(l.labelLineHeight)
+            .flexRow()
+            .itemsCenter()
+            .justifyEnd()
+            .overflowHidden()
+            .whitespaceNowrap()
+            .textSize(l.labelSize)
+            .lineHeight(l.labelLineHeight)
+            .fontFamily(l.labelFamily.empty() ? m_palette.codeFamily : l.labelFamily)
+            .textColor(l.labelColor(kind))
+            .opacity(landed)
+            .ariaHidden()
+            .child(at::text(u16View(label)));
+}
+
+at::AnyElement PageView::tickTarget(std::size_t row, const QVariantList &ticks, float left, float right,
+                                    float firstLine) const
+{
+    // What a click (a tap) opens, a finger held names: a button for screen readers named by every
+    // state of the block.
+    const MarginLook &l = m_marginLook;
+    const at::EntityId self = m_selfId;
+    const QString kind = tickText(ticks.first(), QStringLiteral("kind"));
+    const QString link = tickText(ticks.first(), QStringLiteral("link"));
+    const auto tell = [self, row, kind, link](at::App &a, bool named, at::Point p) {
+        a.updateEntity<PageView>(self, [&](PageView &v, at::Context<PageView> &) {
+            if (v.onMarginTick)
+                v.onMarginTick(int(row), kind, link, named, p);
+        });
+    };
+    return at::div()
+            .id(u"marginTick")
+            .absolute()
+            .left(left)
+            .top(std::round(firstLine - l.target / 2))
+            .w(std::max(0.0f, right - left))
+            .h(l.target)
+            .cursorPointer()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(marginTickNames(ticks)))
+            .onClick([tell](const at::ClickEvent &click, at::Window &, at::App &a) {
+                tell(a, false, click.up.position);
+            })
+            .onLongPress([tell](at::Point p, at::Window &, at::App &a) { tell(a, true, p); });
+}
+
+at::AnyElement PageView::editDot(float x, float firstLine) const
+{
+    // The edited row: the coral dot, ringed in the page's colour over the rule.
+    const MarginLook &l = m_marginLook;
+    const float size = l.dotSize + 2 * l.dotRing;
+    return at::div()
+            .absolute()
+            .left(x - size / 2)
+            .top(std::round(firstLine - size / 2))
+            .size(size)
+            .rounded(size / 2)
+            .bg(l.ground)
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .ariaHidden()
+            .child(at::div().size(l.dotSize).rounded(l.dotSize / 2).bg(l.edit));
 }
 
 void PageView::addOutlineLines(at::Div &line, const QModelIndex &index, float firstLine)
@@ -244,14 +319,35 @@ void PageView::addOutlineLines(at::Div &line, const QModelIndex &index, float fi
                                       .ariaHidden());
 }
 
+float PageView::marginRuleX() const
+{
+    return m_marginLook.ruleX(m_metrics.contentX, m_metrics.gutter);
+}
+
 std::optional<at::Point> PageView::marginTickPoint(int row) const
 {
-    const at::TextLayoutHandle *t = rowText(row);
-    if (!t || !m_marginLook.shown || m_model->index(row, 0).data(BlockListModel::MarginTicksRole).toList().isEmpty())
+    if (!m_marginLook.shown || m_model->marginTicksAt(row).isEmpty())
         return std::nullopt;
     // On the rule, level with the row's first line (addMarginParts()).
-    return at::Point{m_marginLook.ruleX(m_metrics.contentX, m_metrics.gutter),
-                     t->bounds().top() + m_metrics.lineHeight / 2};
+    const at::TextLayoutHandle *text = rowText(row);
+    const float firstLine = firstLineCentreOf(m_model->index(row, 0)) - m_metrics.rowPad;
+    return text ? std::optional(at::Point{marginRuleX(), text->bounds().top() + firstLine}) : std::nullopt;
+}
+
+float PageView::firstLineCentreOf(const QModelIndex &index) const
+{
+    const PageMetrics &m = m_metrics;
+    if (index.data(BlockListModel::ViewRole).toString() != u"heading")
+        return m.rowPad + m.lineHeight / 2;
+    const int level = std::clamp(index.data(BlockListModel::HeadingLevelRole).toInt(), 0, 6);
+    return m.rowPad + std::round(m.headingSizes[level] * 1.3f) / 2; // (renderRow's heading line)
+}
+
+at::AnyElement PageView::bulletDot(const QModelIndex &index) const
+{
+    if (m_outlineLook.lines && !m_metrics.documentMode)
+        return linesBullet(index.data(BlockListModel::HasChildrenRole).toBool());
+    return at::div().size(6).rounded(3).bg(m_palette.muted); // (the old look's dot)
 }
 
 at::AnyElement PageView::linesBullet(bool station) const
