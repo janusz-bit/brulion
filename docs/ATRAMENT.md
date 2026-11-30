@@ -3187,6 +3187,36 @@ window, the textarea mirroring the field's text around the caret (Gboard's autoc
 suggestions want it), drag and drop, IME on a real phone (Gboard in Chrome on Android) and in
 Firefox and Safari.
 
+### M5 in the browser: measuring the first visit of the app without Qt Quick (plan, 2026-11-30)
+
+M5's gate for the browser is a first visit under 6 MB (today 13.5 MB gzip for Qt for WebAssembly's
+Brulion; docs/PERFORMANCE.md "web first visit"). The gallery's 1.03 MB brotli is the framework,
+HarfBuzz and the fonts; the app adds what stays when Qt Quick, QML, Controls, Svg and Pdf are gone:
+Brulion's core (with QtCore and QtNetwork, which M5 keeps), Luau, the views and their models, the
+PDF renderer that replaces Qt Pdf, and what the browser needs of the platform (IndexedDB storage,
+files, notifications). Measured in four steps, each a number in docs/PERFORMANCE.md:
+
+1. **The core alone in wasm.** A probe program in the Qt for WebAssembly build
+   (`scripts/wasm-build.sh`'s Qt, no QtGui linked): the core libraries as the app links them, its
+   `main` opening the sample notebook (`demovault`), indexing it, rendering a page's blocks, running
+   a calculation and a Luau command — so the linker keeps what the app reaches, not every
+   library whole. Sizes raw / gzip / brotli, and `--profiling-funcs` for a breakdown by library
+   (QtCore, QtNetwork, the core's modules, Luau, ICU if QtCore brings it) with `wasm-objdump`'s
+   name section summed per compile unit.
+2. **The core and Atrament together**: the probe drawing the page through Atrament's PageView on
+   the web platform (the editor's Qt-free part, once M3/M4 have taken Qt out of it): the size of
+   the app's real UI over the core, and the first frame of a page on a first visit.
+3. **What leaves with Qt Quick**: the same breakdown of today's `brulion.wasm` (a build with
+   `--profiling-funcs`) by Qt module and by the QML compiled to C++ — the other side of the
+   ledger, so the gate's estimate is a sum of measured parts, not a guess.
+4. **The first visit**: `tests/atrament/web/atrament-web.mjs --bench` on the app's site (the same
+   20 Mbit/s, 40 ms, brotli and 4× CPU), the fonts subset to what the UI needs (the gallery's
+   0.55 MB of fonts is the second largest part), and the service worker's cache for repeat visits.
+
+The budget the steps are checked against: Atrament with HarfBuzz ≈ 0.5 MB brotli and the fonts
+≈ 0.55 MB (both measured), the rest — the core with QtCore and QtNetwork, Luau, the views, PDF —
+under 4.9 MB brotli; QtCore with its Unicode tables is expected to be its largest single part.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,
