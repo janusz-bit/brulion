@@ -136,13 +136,13 @@ public:
     explicit PageFrame(FPDF_PAGE page)
     {
         FS_RECTF box{};
-        if (page && FPDF_GetPageBoundingBox(page, &box)) {
+        if (FPDF_GetPageBoundingBox(page, &box)) {
             m_left = box.left;
             m_top = box.top;
             m_width = box.right - box.left;
             m_height = box.top - box.bottom;
         }
-        m_rotation = page ? FPDFPage_GetRotation(page) : 0;
+        m_rotation = FPDFPage_GetRotation(page);
     }
 
     /// (x, y) of user space on the page as shown: turned clockwise by the rotation's quarters.
@@ -398,12 +398,17 @@ private:
         top = -1;
         double y = 0;
         const PagePtr p = destinationTop(dest, y) ? pageAt(page) : nullptr;
-        const PageFrame frame(p.get());
-        if (p && frame.upright()) { // (turned by a quarter, the top would need the left too)
-            const double fraction = frame.map(frame.left(), y).y() / frame.shownHeight();
-            top = std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : -1;
-        }
+        if (p)
+            top = topOf(PageFrame(p.get()), y);
         return true;
+    }
+
+    /// A destination's top `y` (user space) as a fraction of the shown page's height; −1 on a page
+    /// turned by a quarter (the top would need the left too) and for none.
+    static qreal topOf(const PageFrame &frame, double y)
+    {
+        const double fraction = frame.map(frame.left(), y).y() / frame.shownHeight();
+        return frame.upright() && std::isfinite(fraction) ? std::clamp(fraction, 0.0, 1.0) : -1;
     }
 
     /// Where an action leads within this PDF: a GoTo's destination only (a GoToR's is in another
