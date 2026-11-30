@@ -4255,6 +4255,29 @@ view by view, before Qt Quick leaves the build. Applied to the release's 13.5 MB
 (≈ 4.3 MB brotli for the whole core with QtCore and QtNetwork) plus Atrament's 1.03 MB: the gate of
 6 MB holds with ≈ 1 MB to spare, before anything is loaded later (`io`'s imports, `caldav`).
 
+### HTML to Markdown without QTextDocument: M5's first step (2026-11-30)
+
+`bench_io` `htmlToMarkdown`, Release (Clang, `-DBRULION_BUILD_BENCHMARKS=ON`), the same machine,
+before (408defaa0: QTextDocument with the list splitter) and after (the own parser, io/htmldom, and
+TreeReader), runs interleaved on cores 2–5, medians of 3:
+
+| Input | Before | After | |
+|---|---|---|---|
+| 100 paragraphs | 3.6 ms | 2.3 ms | 1.6 × |
+| 1 000 paragraphs | 35 ms | 22 ms | 1.6 × |
+| 5 000 paragraphs (832 KB) | 190 ms | 113 ms | 1.7 × |
+| flat list, 1 000 items | 11 ms | 6.3 ms | 1.7 × |
+| flat list, 5 000 items | 56 ms | 31 ms | 1.8 × |
+| flat list, 20 000 items (980 KB) | 239 ms | 127 ms | 1.9 × |
+| nested list, 5 000 items | 67 ms | 37 ms | 1.8 × |
+| table, 1 000 rows | 29 ms | 11 ms | 2.6 × |
+| table, 5 000 rows | 160 ms | 57 ms | 2.8 × |
+
+Peak RSS of the bench process converting one input once (`time -f %M`, the bench's generated
+inputs included, the same in both): 5 000 paragraphs 91.3 → 54.4 MB, the 5 000-row table 64.7 →
+52.5 MB, the 20 000-item list 79.7 → 56.6 MB. Linear as before (`tst_io_robust`'s pathological
+HTML: all six inputs in 6.6 s under the Debug build; `tst_io_html` `longListIsLinear`).
+
 ### Atrament's views against M3 (2026-11-29)
 
 The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", behind Settings →

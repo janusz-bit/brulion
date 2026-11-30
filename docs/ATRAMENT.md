@@ -3929,6 +3929,45 @@ memory < 60 MB, a first browser visit < 6 MB):
   the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
   views and extensions (their last QML views, which keep M5 waiting as they kept M4).
 
+### M5, step 1: the rich text conversions without QTextDocument (built 2026-11-30, Win32 stream)
+
+The io module's HTML conversions — `htmlToMarkdown()` (the importers: Evernote, Trilium, OneNote,
+HTML files, other apps' rich text; the Web Clipper) and `htmlToPlainText()` — read HTML through
+QTextDocument (QtGui). They read it now with the module's own parser, QtCore only:
+
+* **`io/htmldom.h`**: HTML parsed into a tree as browsers parse it, never loading anything — a
+  tokenizer after HTML's (tags and attributes, comments, doctypes, CDATA, HTML 4's named and the
+  numeric character references, raw text in script / style / iframe / noscript…, the end of the
+  text inside a tag dropping the tag) and a tree builder with HTML's implicit ends (paragraphs,
+  list items, cells, rows, sections, headings), void elements, stray end tags ignored, a depth past
+  which tags are dropped and their text kept (a raw text element's text dropped with it). Linear
+  time, also for the pathological inputs (unclosed quotes and tags in their thousands, 100 000
+  nested elements).
+* **`TreeReader`** (htmlmarkdown.cpp) walks the tree into the Markdown writers — which take runs and
+  plain facts now, however they were read — or into plain text, as QTextDocument read the same
+  HTML: block elements end the block before them, text collapses as in HTML (not in `<pre>`),
+  inline elements and `style` attributes become the runs' styles, ordered lists count from
+  `start` and skip empty items, a `<p>` right inside a list item is the item's text, Qt's own
+  `<li class="checked">` is a task; and QTextDocument's joins the tests pin are kept (an image right
+  after a closed paragraph, text after a closed `<div>`, go into it).
+* **Gone with QTextDocument**: the list splitter that followed QTextHtmlParser to keep long lists
+  linear, the margins and nesting limit `prepare()` added for it; the HTML export's tint reads its
+  colour without QColor.
+
+Every io and clipper test passes with no expected Markdown changed (the splitter's own tests went
+with it; a property over 1 500 generated hostile documents checks that they convert and leak none
+of the conversion's markers). Measured (`bench_io` htmlToMarkdown, Release, medians of 3,
+docs/PERFORMANCE.md): 1.6–2.8 × faster (5 000 paragraphs, 832 KB: 190 → 113 ms; a 5 000-row table:
+160 → 57 ms; a 20 000-item list, 980 KB: 239 → 127 ms), the process's peak during one conversion
+lower (91 → 54 MB for the paragraphs).
+
+**What still needs QtGui in io**: only the paper documents — PDF and printing (`paperdoc`,
+`export_paper`: QTextDocument laid out and painted with QPainter / QPdfWriter) and DOCX (`docx.cpp`
+walks the same laid-out document for its pictures' sizes and fonts), and `paper.h`'s `QPageLayout`
+in the exporters' input. Next: DOCX written from the own tree (as TreeReader writes Markdown), the
+paper documents moved into a module of their own (the exporters registered by it, so io links
+QtCore and QtNetwork only), and PDF through the own renderer (M5's PDF step).
+
 ### M5, step 2: the editor's model without Qt Quick (design, lead, 2026-11-30)
 
 M5's browser step 2 (the core and Atrament's PageView in wasm, no Qt Quick) waits on the editor's
