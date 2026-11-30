@@ -33,7 +33,7 @@
 #include "streamselection.h"
 #include "suggestionmodel.h"
 #include "viewresultmodel.h"
-#include "vimsession.h"
+#include "vimsession_qml.h"
 
 #include <QJSEngine>
 #include <QtQml/qqmlregistration.h>
@@ -60,7 +60,7 @@ struct SourceInputRulesForeign {
 
 struct VimSessionForeign {
     Q_GADGET
-    QML_FOREIGN(brulion::editor::VimSession)
+    QML_FOREIGN(brulion::editor::QmlVimSession)
     QML_NAMED_ELEMENT(VimSession)
 };
 

@@ -1,6 +1,7 @@
 // VimSession — Vim keys for one block editor (docs/UI.md "Vim mode"; QML type VimSession of the
-// module Brulion, editorforeign.h): the engine of the core module vim over the editor's page
-// (VimPageBuffer) or, in source mode, its TextEdit (VimSourceBuffer). BlockEditor gives it the keys
+// module Brulion: QmlVimSession, vimsession_qml.h, which adds source mode's TextEdit): the engine
+// of the core module vim over the editor's page (VimPageBuffer) or, in source mode, the source's
+// text (VimSourceText: attachSource(), shown while setSourceShown()). BlockEditor gives it the keys
 // of its inline editors, its block selection and its source TextEdit before handling them itself;
 // what it shows (the mode, the command being typed, the command line, a message) are properties.
 //
@@ -12,11 +13,10 @@
 #pragma once
 
 #include "vimpagebuffer.h"
-#include "vimsourcebuffer.h"
+#include "vimsourcetext.h"
 
 #include <QObject>
 #include <QPointer>
-#include <QQuickItem> // (sourceEdit() converts the QPointer inline: the type must be complete)
 #include <QString>
 
 #include <memory>
@@ -31,8 +31,6 @@ class VimSession : public QObject {
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged FINAL)
     Q_PROPERTY(brulion::editor::PageController *controller READ controller WRITE setController NOTIFY controllerChanged
                        FINAL)
-    /// Source mode's TextEdit (SourceEditor sets it while it exists).
-    Q_PROPERTY(QQuickItem *sourceEdit READ sourceEdit WRITE setSourceEdit NOTIFY sourceEditChanged FINAL)
     /// Lines one screen shows (Ctrl+D / Ctrl+U: half of it).
     Q_PROPERTY(int pageLines READ pageLines WRITE setPageLines NOTIFY pageLinesChanged FINAL)
     /// "normal", "insert", "replace", "visual", "visualLine" ("" while off).
@@ -66,8 +64,11 @@ public:
     void setEnabled(bool on);
     PageController *controller() const { return m_controller; }
     void setController(PageController *controller);
-    QQuickItem *sourceEdit() const { return m_sourceEdit; }
-    void setSourceEdit(QQuickItem *edit);
+    /// Source mode's text as a Vim buffer (the QML editor's TextEdit; null: none), kept by the
+    /// caller while attached; shown: it exists now (the TextEdit is there), so source mode's keys
+    /// are its.
+    void attachSource(VimSourceText *source);
+    void setSourceShown(bool shown);
     int pageLines() const { return m_pageLines; }
     void setPageLines(int lines);
 
@@ -113,7 +114,6 @@ public:
     // Tests.
     vim::Engine *engine() { return m_engine.get(); }
     VimPageBuffer *pageBuffer() { return &m_page; }
-    VimSourceBuffer *sourceBuffer() { return &m_source; }
     /// The app's registers and searches (one for all editors).
     static vim::Shared *shared();
     /// The message for `m` with its argument and counts, in the UI's language.
@@ -122,7 +122,6 @@ public:
 Q_SIGNALS:
     void enabledChanged();
     void controllerChanged();
-    void sourceEditChanged();
     void pageLinesChanged();
     void stateChanged();
     /// Select [anchor → cursor) of `row`'s edit text in its inline editor (row -1: deselect).
@@ -143,10 +142,10 @@ private:
 
     bool m_enabled = false;
     QPointer<PageController> m_controller;
-    QPointer<QQuickItem> m_sourceEdit;
     int m_pageLines = 20;
     VimPageBuffer m_page;
-    VimSourceBuffer m_source;
+    VimSourceText *m_source = nullptr;
+    bool m_sourceShown = false;
     std::unique_ptr<vim::Engine> m_engine;
     QMetaObject::Connection m_sourceModeConnection;
     QMetaObject::Connection m_pathConnection;

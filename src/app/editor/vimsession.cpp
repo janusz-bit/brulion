@@ -5,7 +5,6 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
-#include <QQuickItem>
 
 using namespace Qt::StringLiterals;
 
@@ -39,13 +38,6 @@ VimSession::VimSession(QObject *parent) : QObject(parent), m_engine(std::make_un
     };
     m_page.onQuit = [this](bool force) { Q_EMIT quitRequested(force); };
     m_page.onView = [this](int &first, int &last) { return requestView(first, last); };
-    m_source.onMode = [this](vim::Mode) { publish(); };
-    m_source.onQuit = [this](bool force) { Q_EMIT quitRequested(force); };
-    m_source.onView = [this](int &first, int &last) { return requestView(first, last); };
-    m_source.onSave = [this] { return m_controller && m_controller->save(); };
-    m_source.onScroll = [this](int position, vim::ScrollTo where) {
-        Q_EMIT scrollRequested(-1, position, where == vim::ScrollTo::Top ? -1 : where == vim::ScrollTo::Bottom ? 1 : 0);
-    };
 }
 
 VimSession::~VimSession()
@@ -90,14 +82,34 @@ void VimSession::setController(PageController *controller)
     publish();
 }
 
-void VimSession::setSourceEdit(QQuickItem *edit)
+void VimSession::attachSource(VimSourceText *source)
 {
-    if (m_sourceEdit == edit)
+    if (m_source == source)
         return;
-    m_sourceEdit = edit;
-    m_source.setEdit(edit);
+    m_source = source;
+    if (source) {
+        source->onMode = [this](vim::Mode) { publish(); };
+        source->onQuit = [this](bool force) { Q_EMIT quitRequested(force); };
+        source->onView = [this](int &first, int &last) { return requestView(first, last); };
+        source->onSave = [this] { return m_controller && m_controller->save(); };
+        source->onScroll = [this](int position, vim::ScrollTo where) {
+            Q_EMIT scrollRequested(-1, position,
+                                   where == vim::ScrollTo::Top      ? -1
+                                   : where == vim::ScrollTo::Bottom ? 1
+                                                                    : 0);
+        };
+        source->setPageLines(m_pageLines);
+    }
     updateBuffer();
-    Q_EMIT sourceEditChanged();
+    publish();
+}
+
+void VimSession::setSourceShown(bool shown)
+{
+    if (m_sourceShown == shown)
+        return;
+    m_sourceShown = shown;
+    updateBuffer();
     publish();
 }
 
@@ -108,14 +120,15 @@ void VimSession::setPageLines(int lines)
         return;
     m_pageLines = lines;
     m_page.setPageLines(lines);
-    m_source.setPageLines(lines);
+    if (m_source)
+        m_source->setPageLines(lines);
     Q_EMIT pageLinesChanged();
 }
 
 vim::Buffer *VimSession::activeBuffer()
 {
-    if (m_controller && m_controller->sourceMode() && m_sourceEdit)
-        return &m_source;
+    if (m_controller && m_controller->sourceMode() && m_source && m_sourceShown)
+        return m_source;
     return &m_page;
 }
 
@@ -184,7 +197,7 @@ QString VimSession::recording() const
 
 QList<int> VimSession::blockSelection() const
 {
-    return m_enabled && m_engine->buffer() == &m_source ? m_source.blockSelection() : QList<int>();
+    return m_enabled && m_source && m_engine->buffer() == m_source ? m_source->blockSelection() : QList<int>();
 }
 
 QString VimSession::status() const
@@ -394,12 +407,12 @@ void VimSession::adoptTextSelection(int row, int from, int to)
 
 void VimSession::adoptSourceSelection(int from, int to)
 {
-    if (!m_enabled || !m_sourceEdit || from == to)
+    if (!m_enabled || !m_source || !m_sourceShown || from == to)
         return;
     updateBuffer();
     // (A text position is the source buffer's anchor.)
-    const vim::Position anchor = m_source.anchorPosition(QVariant(from));
-    const vim::Position cursor = m_source.anchorPosition(QVariant(std::max(from, to - 1)));
+    const vim::Position anchor = m_source->anchorPosition(QVariant(from));
+    const vim::Position cursor = m_source->anchorPosition(QVariant(std::max(from, to - 1)));
     m_engine->adoptSelection(anchor, cursor, false);
     publish();
 }

@@ -6,7 +6,7 @@
 // changed under it — goes alone).
 #pragma once
 
-#include "vim/vim.h"
+#include "vimsourcetext.h"
 
 #include <QList>
 #include <QPointer>
@@ -16,7 +16,7 @@ class QTextDocument;
 
 namespace brulion::editor {
 
-class VimSourceBuffer : public vim::Buffer {
+class VimSourceBuffer : public VimSourceText {
 public:
     VimSourceBuffer() = default;
 
@@ -25,13 +25,7 @@ public:
     QQuickItem *edit() const { return m_edit; }
     QTextDocument *document() const;
 
-    std::function<void(vim::Mode mode)> onMode;
-    std::function<void(bool force)> onQuit;
-    std::function<bool()> onSave;
-    std::function<void(int position, vim::ScrollTo where)> onScroll;
-    /// The text positions of the view's first and last lines (H M L); false when not known.
-    std::function<bool(int &first, int &last)> onView;
-    void setPageLines(int lines) { m_pageLines = std::max(1, lines); }
+    void setPageLines(int lines) override { m_pageLines = std::max(1, lines); }
     /// What > and < put in or take out: a tab, or the spaces the text indents with.
     QString indentUnit() const;
 
@@ -40,7 +34,7 @@ public:
     QString line(int i) const override;
     /// Vim's visual block while shown: the text positions [from, to) of each of its lines, one
     /// after another (SourceEditor draws them; the TextEdit selects nothing then).
-    QList<int> blockSelection() const { return m_block; }
+    QList<int> blockSelection() const override { return m_block; }
     vim::Position cursor() const override;
     void setCursor(vim::Position p) override;
     void showSelection(vim::Position anchor, vim::Position cursor, vim::SelectionShape shape) override;

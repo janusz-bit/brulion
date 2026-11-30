@@ -7,7 +7,7 @@
 #include "editorhost.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
-#include "vimsession.h"
+#include "vimsession_qml.h"
 
 #include "testtiming.h"
 
@@ -32,7 +32,7 @@ const QString Page = u"Notatki/Vim.md"_s;
 struct Editor {
     FakeEditorHost host;
     PageController page;
-    VimSession vim;
+    QmlVimSession vim; // (source mode's TextEdit too)
 
     explicit Editor(const QString &content, const QString &path = Page)
     {

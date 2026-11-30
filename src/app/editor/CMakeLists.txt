@@ -50,6 +50,8 @@ qt_add_library(brulion_editor_model STATIC
     pagecontroller.h pagecontroller.cpp pagecontroller_selection.cpp pagecontroller_properties.cpp
     pagecontroller_find.cpp pagecontroller_vim.cpp
     vimpagebuffer.h vimpagebuffer.cpp
+    vimsourcetext.h
+    vimsession.h vimsession.cpp
     notefind.h notefind.cpp
     lazyhtmlmimedata.h lazyhtmlmimedata.cpp
     streamselection.h streamselection.cpp
@@ -84,7 +86,7 @@ brulion_set_warnings(brulion_editor_model)
 qt_add_library(brulion_editor STATIC
     blockrowdata.h blockrowdata.cpp
     resultmodels_qml.h
-    vimsession.h vimsession.cpp vimsourcebuffer.h vimsourcebuffer.cpp
+    vimsession_qml.h vimsourcebuffer.h vimsourcebuffer.cpp
     markdownhighlighter.h markdownhighlighter.cpp
     richtextpills.h richtextpills.cpp
     richtextlinks.h richtextlinks.cpp
