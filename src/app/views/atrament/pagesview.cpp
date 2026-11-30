@@ -48,7 +48,6 @@ struct Columns {
     {
         return {std::round(rowWidth * 0.18f), 150, 64, std::round(rowWidth * 0.22f)};
     }
-    float fixed() const { return folder + modified + backlinks + tags; }
 };
 
 } // namespace
@@ -94,9 +93,7 @@ void PagesView::setLook(PagesLook look, at::Context<PagesView> &cx)
 PagesView::RowData PagesView::rowData(int row) const
 {
     RowData d;
-    if (!m_model || row < 0 || row >= m_model->rowCount())
-        return d;
-    const QModelIndex i = m_model->index(row, 0);
+    const QModelIndex i = m_model ? m_model->index(row, 0) : QModelIndex(); // (out of the rows: invalid, nothing)
     d.path = i.data(PageListModel::PathRole).toString();
     d.title = i.data(PageListModel::TitleRole).toString();
     d.folder = i.data(PageListModel::FolderRole).toString();
@@ -265,6 +262,7 @@ at::AnyElement PagesView::titleLine(int row, const RowData &d, at::Color match, 
             .relative()
             .flexRow()
             .itemsCenter()
+            .minW(0) // (a long title cut at its column, not pushing the others)
             .gap(8)
             .textSize(size)
             .fontMedium()

@@ -164,6 +164,38 @@ void TestAtramentPages::wideRowsDrawn()
     QVERIFY(h.part(0, PagesView::Part::Modified).left() >= folder0.right());
     QVERIFY(h.part(1, PagesView::Part::Row).top() >= h.part(0, PagesView::Part::Row).bottom() - 0.5f);
     QCOMPARE(h.part(0, PagesView::Part::Row).height(), h.pages().look().rowHeight);
+    // The title 8 px into the row (its icon first); the backlinks' digits at the column's right
+    // (16 px in); a thin line along the bottom of a row not current, none under the current one.
+    const at::Rect row0 = h.part(0, PagesView::Part::Row);
+    QCOMPARE(h.part(0, PagesView::Part::Title).left(), row0.left() + 8);
+    const at::Rect links = h.part(0, PagesView::Part::Backlinks);
+    float digit = -1;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && links.contains(g->bounds.center()))
+            digit = std::max(digit, g->bounds.right());
+    QVERIFY2(digit > links.right() - 20 && digit <= links.right() - 15, qPrintable(u"%1 in %2…%3"_s.arg(digit).arg(links.left()).arg(links.right())));
+    auto dividers = [&h](const at::Rect &r) {
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == h.pages().look().divider
+                && q->bounds.bottom() == r.bottom() && q->bounds.height() == 1)
+                ++n;
+        return n;
+    };
+    QCOMPARE(dividers(row0), 1);
+    h.view.update(h.app, [](PagesView &v, at::Context<PagesView> &cx) { v.revealRow(0, cx); });
+    h.tw.settle();
+    QCOMPARE(dividers(h.part(0, PagesView::Part::Row)), 0);
+    // A title longer than its column: cut there, no glyph past the folder's column.
+    h.model.item(1)->setData(u"Bardzo długi tytuł strony o remoncie łazienki, kuchni, salonu, sypialni i przedpokoju w starym bloku"_s,
+                             PageListModel::TitleRole);
+    h.tw.settle();
+    const at::Rect folder = h.part(1, PagesView::Part::Folder);
+    const at::Rect row1 = h.part(1, PagesView::Part::Row);
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+            g && g->bounds.center().y > row1.top() && g->bounds.center().y < row1.bottom() && g->bounds.left() < folder.left())
+            QVERIFY2(g->bounds.right() <= folder.left(), qPrintable(u"a glyph to %1, the folder at %2"_s.arg(g->bounds.right()).arg(folder.left())));
     // Scrolled to its end, the last page stays the bottom margin clear of the window's edge.
     Harness many;
     for (int i = 0; i < 40; ++i)
@@ -190,6 +222,14 @@ void TestAtramentPages::narrowRowsDrawn()
     QVERIFY2(dump.contains(u"listItem \"Zakupy yesterday\""_s), qPrintable(dump)); // (no folder, links nor tags: left out)
     QVERIFY(!h.pages().partBounds(0, PagesView::Part::Folder));
     QCOMPARE(h.part(0, PagesView::Part::Row).height(), h.pages().look().rowHeightTwoLine);
+    // The title 12 px into the row, no icon before it (the delegate shows only the page's own).
+    QCOMPARE(h.part(0, PagesView::Part::Title).left(), h.part(0, PagesView::Part::Row).left() + 12);
+    float first = 1e9;
+    const at::Rect title = h.part(0, PagesView::Part::Title);
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && title.contains(g->bounds.center()))
+            first = std::min(first, g->bounds.left());
+    QVERIFY2(first < title.left() + 4, qPrintable(u"the title's first glyph at %1, its line at %2"_s.arg(first).arg(title.left())));
 }
 
 // A click opens the page (Ctrl: its modifiers, OpenIn's new tab), a middle click in a new tab, a
@@ -238,6 +278,19 @@ void TestAtramentPages::keysMoveAndOpen()
     h.keys(u"up up up");
     QCOMPARE(h.pages().currentRow(), 0);
     QCOMPARE(h.actions.last(), u"up"_s);
+    h.keys(u"enter");
+    QCOMPARE(h.actions.last(), u"open newPane=false row=0"_s);
+    const qsizetype told = h.actions.size();
+    h.keys(u"shift-enter alt-enter");
+    QCOMPARE(h.actions.size(), told); // (not the list's)
+    // No pages: the keys move nothing.
+    Harness empty;
+    empty.model.clear();
+    empty.tw.settle();
+    empty.keys(u"down");
+    QCOMPARE(empty.pages().currentRow(), -1);
+    empty.keys(u"enter");
+    QVERIFY(!empty.actions.contains(u"open newPane=false row=-1"_s));
     QCOMPARE(h.actions.count(u"up"_s), 1);
     // The current row highlighted alone.
     QCOMPARE(h.pages().look().selected, PagesLook{}.selected);
@@ -279,6 +332,11 @@ void TestAtramentPages::rowsFollowTheModel()
     h.model.item(0)->setData(u"Ogród zimą"_s, PageListModel::TitleRole);
     h.tw.settle();
     QVERIFY2(h.dump().contains(u"Ogród zimą"_s), qPrintable(h.dump()));
+    // The current page the last, a row gone: the current one the new last.
+    h.view.update(h.app, [&h](PagesView &v, at::Context<PagesView> &cx) { v.revealRow(h.model.rowCount() - 1, cx); });
+    h.model.removeRow(h.model.rowCount() - 1);
+    h.tw.settle();
+    QCOMPARE(h.pages().currentRow(), h.model.rowCount() - 1);
     QCOMPARE(h.pages().rowData(-1).title, QString());
     QCOMPARE(h.pages().rowData(99).title, QString());
 }
