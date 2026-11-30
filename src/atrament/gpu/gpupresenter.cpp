@@ -6,9 +6,6 @@
 #include "webgpurenderer.h"
 #endif
 
-#if defined(__ANDROID__)
-#include <sys/system_properties.h>
-#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -82,17 +79,12 @@ void ask(const std::shared_ptr<GpuPresenter::State> &state)
 } // namespace
 
 // Asked for: BRULION_ATRAMENT_RENDERER=gpu; on Android (no environment for an app) the system
-// property debug.atrament.renderer=gpu (`adb shell setprop debug.atrament.renderer gpu`); in the
+// property debug.atrament.renderer=gpu (gpu/environment.h's setting) (`adb shell setprop debug.atrament.renderer gpu`); in the
 // browser a build with the renderer wants it unless the environment says cpu (the page's
 // ?renderer=cpu|gpu, given to Emscripten's ENV).
 bool GpuPresenter::requested()
 {
-#if defined(__ANDROID__)
-    char value[PROP_VALUE_MAX] = {};
-    if (__system_property_get("debug.atrament.renderer", value) > 0)
-        return std::strcmp(value, "gpu") == 0;
-#endif
-    const std::optional<std::string> renderer = environmentValue("BRULION_ATRAMENT_RENDERER");
+    const std::optional<std::string> renderer = setting("BRULION_ATRAMENT_RENDERER", "debug.atrament.renderer");
 #if defined(__EMSCRIPTEN__)
     return renderer != "cpu";
 #else

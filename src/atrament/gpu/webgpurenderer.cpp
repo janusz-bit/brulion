@@ -166,10 +166,11 @@ WGPUInstance createInstance()
 {
     WGPUInstanceDescriptor descriptor = WGPU_INSTANCE_DESCRIPTOR_INIT;
 #if defined(ATRAMENT_WGPU_NATIVE)
-    // BRULION_WEBGPU_BACKEND=vulkan|gl limits wgpu-native to one backend (tests, a driver to avoid).
+    // BRULION_WEBGPU_BACKEND=vulkan|gl (Android: debug.atrament.webgpu.backend) limits wgpu-native
+    // to one backend (tests, a driver to avoid, a build with OpenGL ES forced to it).
     WGPUInstanceExtras extras = {};
     extras.chain.sType = WGPUSType(WGPUSType_InstanceExtras);
-    if (const std::optional<std::string> backend = environmentValue("BRULION_WEBGPU_BACKEND")) {
+    if (const std::optional<std::string> backend = setting("BRULION_WEBGPU_BACKEND", "debug.atrament.webgpu.backend")) {
         const std::string_view b(*backend);
         extras.backends = b == "gl" ? WGPUInstanceBackend_GL : b == "vulkan" ? WGPUInstanceBackend_Vulkan : 0;
         descriptor.nextInChain = &extras.chain;
