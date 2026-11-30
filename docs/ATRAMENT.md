@@ -3150,6 +3150,29 @@ cost asked first; the rest below as each lands.
   element tree, layout and scene for the rows that did not change (the list's rows cached by key
   and their scene fragments replayed) is the first candidate.
 
+* **The web stream's asks** (2026-11-30; decisions, the first two to build after the
+  window of 2026-11-30 13:20):
+  * *Damage* — the browser's CPU path rasters and puts the whole window each frame (a key 21 ms
+    at 4× CPU). `Scene` gains `std::optional<Rect> damage` (device pixels; none: all of it), set
+    by the Window before `present()`: the union of the bounds (cut by their masks) of the
+    primitives in one frame and not in the other — new and gone, compared by value whatever
+    their order —, the whole window when the size or the scale changed, the atlas evicted a tile
+    (a tile's place may hold another glyph under the same values) or no frame came before. A
+    platform reads `scene.damage` and gives it to `RasterRenderer::render(…, damage)` and to its
+    put; the GPU path may ignore it. `PlatformWindow::present` keeps its signature. Tests: a
+    caret's blink damages the caret only, a hover a row, a scroll the list's box, a resize all.
+  * *Appearance* — built already (`Appearance::reducedMotion`, `dark`, from the platform); the
+    framework's animations following reduced motion are the manager's item.
+  * *Drop* — built (PlatformWindow's `dragEntered` / `dragMoved` / `dragLeft` / `dropped` with
+    `DragOffer` / `DragData`, `startDrag`, `dragEnded`; `Div::onDragOver` / `onDrop` /
+    `draggable`): the browser feeds them from its drag events, as Wayland's and X11's do.
+  * *Pinch* — a gesture, not the window's scale: a `PinchEvent {center, scale (relative),
+    phase}` input to the elements under its center (`Div::onPinch`); a zoom is the app's
+    setting. Ctrl and the wheel stay a wheel with `modifiers.ctrl` (the app maps it).
+  * *M5's step 2* — the editor's model (BlockListModel, PageController and what they use)
+    out of `brulion_editor` into a library on QtCore / QtGui only, so PageView links no Qt Quick;
+    the split is designed in "M5" before anyone moves a file.
+
 **M4's gate — the app runs with no QtGui / QtQuick loaded on Linux and Android — split**:
 * **The lead (core, shell)**: M3's end — every view of the default journey and the shell drawn by
   Atrament —, then an app entry without Qt Quick: `brulion` built with `BRULION_ATRAMENT_APP`,
