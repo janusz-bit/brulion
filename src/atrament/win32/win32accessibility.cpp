@@ -63,8 +63,15 @@ UiaPatterns patternsOf(const AccessibilityNode &node)
     p.invoke = clicks && !p.toggle;
     p.rangeValue = node.hasRange;
     p.value = !p.rangeValue && (node.role == Role::TextInput || !node.value.empty());
-    p.text = node.role == Role::TextInput;
+    p.text = node.role == Role::TextInput || node.role == Role::Text;
     return p;
+}
+
+std::u16string_view shownText(const AccessibilityNode &node)
+{
+    if (node.role == Role::Text)
+        return node.name;
+    return node.role == Role::TextInput ? node.value : std::u16string_view();
 }
 
 int toggleStateOf(const AccessibilityStates &states)
@@ -523,7 +530,9 @@ public:
     HRESULT STDMETHODCALLTYPE get_DocumentRange(ITextRangeProvider **out) override;
     HRESULT STDMETHODCALLTYPE get_SupportedTextSelection(SupportedTextSelection *out) override
     {
-        *out = SupportedTextSelection_Single;
+        // (A field's one selection; a text node has none.)
+        const AccessibilityNode *n = node();
+        *out = n && n->role == Role::TextInput ? SupportedTextSelection_Single : SupportedTextSelection_None;
         return S_OK;
     }
 
@@ -655,7 +664,7 @@ TextUnitKind unitKindOf(TextUnit unit)
 
 TextUnits unitsOf(const AccessibilityNode &n, const FontCollection &fonts)
 {
-    TextUnits u{n.value, {}, {}};
+    TextUnits u{shownText(n), {}, {}};
     if (n.textLayout)
         for (const TextLine &line : n.textLayout->lines())
             u.lineStarts.push_back(line.start);
@@ -790,7 +799,7 @@ public:
         if (!n)
             return kGoneText;
         const Range r = clamped(*n);
-        std::u16string hay(n->value.substr(std::size_t(r.start), std::size_t(r.length())));
+        std::u16string hay(shownText(*n).substr(std::size_t(r.start), std::size_t(r.length())));
         std::u16string needle(reinterpret_cast<const char16_t *>(text), text ? SysStringLen(text) : 0);
         if (needle.empty())
             return S_OK;
@@ -857,7 +866,7 @@ public:
             return kGoneText;
         const Range r = clamped(*n);
         const int length = maxLength < 0 ? r.length() : std::min(maxLength, r.length());
-        *out = bstr(n->value.substr(std::size_t(r.start), std::size_t(length)));
+        *out = bstr(shownText(*n).substr(std::size_t(r.start), std::size_t(length)));
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Move(TextUnit unit, int count, int *moved) override
@@ -936,7 +945,7 @@ private:
     const AccessibilityNode *node() const { return m_exposed->find(m_id); }
     Range clamped(const AccessibilityNode &n) const
     {
-        const int length = int(n.value.size());
+        const int length = int(shownText(n).size());
         const int start = std::clamp(m_range.start, 0, length);
         return {start, std::clamp(m_range.end, start, length)};
     }
@@ -980,6 +989,10 @@ HRESULT Node::GetSelection(SAFEARRAY **out)
     const AccessibilityNode *n = node();
     if (!n)
         return kGone;
+    if (n->role != Role::TextInput) {
+        *out = SafeArrayCreateVector(VT_UNKNOWN, 0, 0); // (no selection in a text node)
+        return S_OK;
+    }
     const Range r = n->selection.range();
     *out = unknownArray({static_cast<ITextRangeProvider *>(new TextRange(m_exposed, n->id, r))});
     return S_OK;
@@ -992,7 +1005,7 @@ HRESULT Node::GetVisibleRanges(SAFEARRAY **out)
     if (!n)
         return kGone;
     *out = unknownArray(
-            {static_cast<ITextRangeProvider *>(new TextRange(m_exposed, n->id, {0, int(n->value.size())}))});
+            {static_cast<ITextRangeProvider *>(new TextRange(m_exposed, n->id, {0, int(shownText(*n).size())}))});
     return S_OK;
 }
 
@@ -1020,7 +1033,7 @@ HRESULT Node::get_DocumentRange(ITextRangeProvider **out)
     const AccessibilityNode *n = node();
     if (!n)
         return kGone;
-    *out = new TextRange(m_exposed, n->id, {0, int(n->value.size())});
+    *out = new TextRange(m_exposed, n->id, {0, int(shownText(*n).size())});
     return S_OK;
 }
 

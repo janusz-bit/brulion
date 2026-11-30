@@ -242,9 +242,7 @@ every platform.
   (BRULION_ATRAMENT_RENDERER=webgl2) takes it at once; the web platform needed no change.
   Natively the same code runs on any GLES 3 context, which is how it is tested: on EGL's
   surfaceless platform, no browser. It adds 9.7 kB brotli to the page (JS 4.5, wasm 5.2).
-* **Not yet:** Win32 calling it on main (its stream's hook draws on the runner's WARP within 2
-  levels of the CPU renderer; the web and Android platforms call it on main since 2026-11-30),
-  WebGL2's context loss (`webglcontextlost`: a lost context makes `present` false, no retry) and
+* **Not yet:** WebGL2's context loss (`webglcontextlost`: a lost context makes `present` false, no retry) and
   real Firefox/Safari without WebGPU, Dawn measured (build cost, size: wgpu-native builds on every
   CI job and its Android build from source is 3.2 MB, so there was no need yet). The present's CPU
   is 0.2 ms in the window (above); the rest of a frame's time is the scene's and the editor's.
@@ -3919,7 +3917,9 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   ranges (characters as graphemes, words as the editor's, the layout's lines, paragraphs, the
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
-  events — a reader's caret follows the field's. Its ranges carry the text's attributes (font
+  events — a reader's caret follows the field's. A text node (a paragraph, a label) has it as
+  well, read-only and without a selection (`SupportedTextSelection_None`), so a reader's caret
+  reads a view's text by words and lines with its attributes. The ranges carry the text's attributes (font
   name, size in points, weight, italic, foreground colour, underline and strike-through:
   `GetAttributeValue`, mixed over runs that differ, and `FindAttribute`), and the Format unit is
   the runs of one look — all read from the core's `textAttributesAt()` (ui/accessibility.h: the
@@ -4548,7 +4548,7 @@ it costs, and what keeps the GPU from being its default:
 | Wayland | the default since 2026-11-30 (`=cpu` for the CPU; a GPU that would not start remembered a week in `~/.cache/brulion/atrament-gpu-unavailable`) | a scroll step 1.41 ms against the CPU's 3.21 (present 0.48 against 2.29; GPUI 1.74 / 0.59), the Intel iGPU and NVIDIA; `tst_atrament_wayland` presents through it | first frame +56 ms (the device and pipelines), RSS +5 MB (wgpu-native, the Vulkan driver) | done: `GpuPresenter(Preference::Gpu)`, `tst_atrament_wayland` gpuByDefaultOnHeadlessWeston (the GPU's frames with an adapter, the CPU's without); under headless sway (pixman) each window falls to the CPU (`tst_atrament_wayland_sway` green) |
 | web | the default since the hook (`?renderer=cpu` for the CPU) | headless Chromium on SwiftShader: a scroll frame 4.0 ms against the CPU's 7.1, a keystroke 3.1 against 21.3 (×4 CPU) | +26 kB brotli (emdawnwebgpu, the renderer, the shaders) | browsers without WebGPU fall to the CPU today: the WebGL2 renderer (in progress, `t3/atrament-webgl2`) between them |
 | Android | `debug.atrament.renderer=gpu` | the emulator's 31–33 checks with it (swangle: a software Vulkan, so no times worth reading); surface loss, background, a killed process, trim memory handled | wgpu-native static: +3.05 MB in the .so and in the APK (arm64 gallery: 8.55 MB with it, 5.50 without; the gate < 20 MB) | a real device (Pixel 9 Pro: Mali-G715, Vulkan 1.3 — frame times, memory, first frame, fling); minSdk 28 allows Vulkan 1.0-only or weak drivers on API 28–29 (Vulkan 1.1 is required only of devices launched with Android 10+): wgpu-native's GLES backend built in as the fallback (+454 KB in the .so: `BRULION_WGPU_BACKENDS=vulkan,gles scripts/wgpu-native-android.sh`, forced with `debug.atrament.webgpu.backend=gl`; draws on the emulator's GLES — swangle/ANGLE, 40/40 checks — after two fixes: the uniforms padded to 32 bytes, and a rejected frame no longer aborting the app (wgpu-native panics on any rejected submission: frames are encoded in an error scope and the presenter falls to the CPU)) or Vulkan 1.1 as the condition and the CPU as the rest; a list of known bad drivers; the inverted switch and a remembered `Failed` |
-| Win32 | `BRULION_ATRAMENT_RENDERER=gpu` (the Win32 stream's hook, on main with its next push) | windows-2022's WARP: one frame on the GPU, `PrintWindow(PW_RENDERFULLCONTENT)` within 2 levels of the CPU's; `atrament-gpu-check` 34 primitives in 8 batches | wgpu_native.dll 3.4–3.6 MB (D3D12 + WGSL only, `scripts/wgpu-native-windows.sh`) | a real GPU's frame times; a resize of the swap chain measured |
+| Win32 | `BRULION_ATRAMENT_RENDERER=gpu` (the Win32 stream's hook, on main since 2026-11-30) | windows-2022's WARP: one frame on the GPU, `PrintWindow(PW_RENDERFULLCONTENT)` within 2 levels of the CPU's; `atrament-gpu-check` 34 primitives in 8 batches | wgpu_native.dll 3.4–3.6 MB (D3D12 + WGSL only, `scripts/wgpu-native-windows.sh`) | a real GPU's frame times; a resize of the swap chain measured |
 
 Sources: docs/PERFORMANCE.md "Atrament's WebGPU renderer against its CPU renderer and GPUI" (Wayland),
 the web stream's `tests/atrament/web/atrament-web.mjs --gpu` (web), the Android stream's gallery

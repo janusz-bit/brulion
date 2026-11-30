@@ -420,7 +420,10 @@ TEST(patterns)
     AccessibilityNode label;
     label.role = Role::Text;
     label.name = u"Zażółć";
-    CHECK(patternsOf(label) == UiaPatterns{});
+    // A text node: its text by ranges (a reader's caret over a paragraph: attributes, units).
+    CHECK(patternsOf(label) == (UiaPatterns{false, false, false, false, true}));
+    CHECK(shownText(label) == u"Zażółć");
+    CHECK(shownText(field).empty()); // (a field's is its value)
     AccessibilityNode link;
     link.role = Role::Link;
     link.actions = actionBit(AccessibilityAction::Click);
@@ -2071,6 +2074,90 @@ TEST(uiAutomationTextAttributes)
     document->Release();
     text->Release();
     field->Release();
+    root->Release();
+}
+
+// A paragraph of plain text with a bold word: a text node, no field.
+struct Paragraph {
+    AnyElement render(Window &, Context<Paragraph> &)
+    {
+        TextStyleRefinement bold;
+        bold.fontWeight = FontWeight{FontWeight::Bold};
+        const std::vector<TextSpan> spans{TextSpan{Range{7, 12}, bold}};
+        return div()
+                .sizeFull()
+                .p(10)
+                .bg(rgb(0xffffff))
+                .textSize(16)
+                .fontFamily(u"Brulion Inter")
+                .child(div().w(260).child(Text(u"Zażółć gęślą jaźń").spans(spans)));
+    }
+};
+
+TEST(uiAutomationTextOfAParagraph)
+{
+    // A reader's caret over text that is not a field: the Text pattern of a text node — its text,
+    // its attributes, no selection.
+    LiveWindow<Paragraph> live({300, 120});
+    exposeToUiAutomation(*live.host, *live.window);
+    IRawElementProviderSimple *root = uiaRootProvider(*live.host);
+    CHECK(root != nullptr);
+    if (!root)
+        return;
+    CHECK(live.waitFor([&] { return !live.window->accessibilityTree().isEmpty(); }));
+    IRawElementProviderSimple *paragraph = nullptr;
+    for (IRawElementProviderSimple *n : walk(root)) {
+        if (!paragraph && controlTypeAt(n) == UIA_TextControlTypeId && nameOf(n) == u"Zażółć gęślą jaźń")
+            paragraph = n;
+        else
+            n->Release();
+    }
+    CHECK(paragraph != nullptr);
+    IUnknown *pattern = nullptr;
+    if (paragraph)
+        paragraph->GetPatternProvider(UIA_TextPatternId, &pattern);
+    ITextProvider *text = nullptr;
+    if (pattern) {
+        pattern->QueryInterface(IID_ITextProvider, reinterpret_cast<void **>(&text));
+        pattern->Release();
+    }
+    CHECK(text != nullptr);
+    if (!text) {
+        if (paragraph)
+            paragraph->Release();
+        root->Release();
+        return;
+    }
+    SupportedTextSelection supported{};
+    text->get_SupportedTextSelection(&supported);
+    CHECK_EQ(supported, SupportedTextSelection_None);
+    SAFEARRAY *selections = nullptr;
+    text->GetSelection(&selections);
+    CHECK(selections && selections->rgsabound[0].cElements == 0);
+    if (selections)
+        SafeArrayDestroy(selections);
+    ITextRangeProvider *document = nullptr;
+    text->get_DocumentRange(&document);
+    BSTR b = nullptr;
+    document->GetText(-1, &b);
+    CHECK(bstrText(b) == u"Zażółć gęślą jaźń");
+    VARIANT bold;
+    bold.vt = VT_I4;
+    bold.lVal = 700;
+    ITextRangeProvider *found = nullptr;
+    document->FindAttribute(UIA_FontWeightAttributeId, bold, FALSE, &found);
+    CHECK(found != nullptr);
+    if (found) {
+        found->GetText(-1, &b);
+        CHECK(bstrText(b) == u"gęślą");
+        found->Release();
+    }
+    VARIANT readOnly;
+    document->GetAttributeValue(UIA_IsReadOnlyAttributeId, &readOnly);
+    CHECK(readOnly.vt == VT_BOOL && readOnly.boolVal == VARIANT_TRUE);
+    document->Release();
+    text->Release();
+    paragraph->Release();
     root->Release();
 }
 

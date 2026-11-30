@@ -46,10 +46,13 @@ struct UiaPatterns {
     bool toggle = false;     // a checkbox, a switch
     bool value = false;      // a text input's text, or a value that is not a number
     bool rangeValue = false; // a slider, a progress bar
-    bool text = false;       // a text input: its text by ranges (TextPattern), for a reader's caret
+    bool text = false;       // a text input's or a text node's text by ranges (TextPattern): a reader's caret
     bool operator==(const UiaPatterns &) const = default;
 };
 UiaPatterns patternsOf(const AccessibilityNode &node);
+
+// The text TextPattern reads: a text input's value, a text node's text (its name); "" for others.
+std::u16string_view shownText(const AccessibilityNode &node);
 
 // ToggleState_Off / On / Indeterminate (0, 1, 2) of a checkable node.
 int toggleStateOf(const AccessibilityStates &states);
