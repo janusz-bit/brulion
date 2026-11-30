@@ -1312,6 +1312,32 @@ and the conversation's chat), this server carries the calls (`src/core/acp/apptu
   — during a turn its foreground service keeps it running with the screen off (docs/ANDROID.md "An
   AI agent on another computer").
 
+### Devices and their threads (design, 2026-11-30)
+
+docs/CODE.md "The user's devices and their threads": every device lists every other device of the
+user with its threads and agents, and acts on them. On the server (GET info's feature `devices`):
+
+* `GET devices` → `{devices: [RemoteDevice]}`: this host (`kind: computer`; `app: false` while its
+  app does not run) and every device that publishes through it, each `{id, name, kind, online,
+  lastSeen, lastActive, features, scopes}` — `scopes` what the asking device may do there.
+* `GET chats?device=<id>` and `POST chats/answer|send|start|stop|option|resume` with `"device"`: a
+  publishing device's conversations (its last publication) and requests for it; without `device`,
+  this host's app as before.
+* `POST devices/publish {revision, chats, detail?, active, lastActive, allow}` — a device that
+  cannot serve (a phone, the browser) sends its conversations, at most twice a second and every
+  60 s while its app runs; `allow` names which devices may see, steer or start there. Kept in
+  memory and in the notebook's device state (`devices/<id>.json`, the last one: a device asleep
+  still shows), at most 64 devices and the `chats` limits of today.
+* `GET devices/inbox?wait=25` → `{requests: [{id, method, body}]}` (the publishing device's reverse
+  channel: what others ask of it) and `POST devices/done {id, ok, error?}`; a request waits for its
+  `done` 25 s, then 504 `device_asleep`.
+* **Scopes** per paired device (`acp-remote.json`): `see`, `steer`, `start`; a device paired before
+  them has all three. `brulion-cli acp devices` lists them, `acp grant <device> see,steer` sets them,
+  `acp revoke <device> [--scope steer]` takes one back (or the device). A request beyond its scopes:
+  403 `scope` with the scope it needs.
+* A client of an older host (no feature `devices`) asks only `GET chats` as today; an older client
+  of a new host sees the host's own conversations only.
+
 ### Security notes
 
 * **An agent runs commands on this computer as the server's user**, whatever the device asks it:

@@ -560,6 +560,101 @@ other devices" → "The app's own conversations").
   "Starting the thread on nixos…", `threadStartedThere`), and the view follows it from the
   computer's page until the notebook's sync brings it.
 
+## The user's devices and their threads (design, 2026-11-30)
+
+The two sections above work one way: a device follows and steers what **a computer** runs. This
+design makes it any device toward any other of the user's: a computer follows and steers another
+computer's threads and a phone's, and the browser build does too. What it adds, in pieces, each
+tested before the next:
+
+**Terms.** A **device** is one Brulion app of the user: a computer, a phone, the browser build. A
+**host** is a device that serves (`brulion-cli acp serve`, which only a computer runs: docs/CLI.md "AI
+agents for other devices"). A device that cannot serve — a phone, the browser — **publishes**: it
+reaches out to the hosts it is paired with. Every device is a **client** of the hosts it is paired
+with, its own computer's host included (the app asks its own `acp serve` at 127.0.0.1 as any other).
+One list is made of what the hosts say, so a phone's threads reach a second computer through the
+first, and nothing needs a phone to accept a connection.
+
+1. **The list of devices** (core `acp/devices.h`, the contract `acp/appchats.h` extended; GET info's
+   feature `devices`):
+   * `GET devices` on a host: itself (`kind` computer, its app's state) and every device that
+     publishes through it — `RemoteDevice {id, name, kind (computer | phone | browser), online,
+     lastSeen, lastActive, features, scopes}`; `scopes` is what the asking device may do there
+     (below). The client keeps the last answer per host in the notebook's device state
+     (`devices/known`), so a host not reached still lists its devices with their last state.
+   * The app's list (`shell/devicethreads.h`, `DeviceThreads`): this device first, then each other
+     device once — by its id, whichever host lists it, the one that reached it last winning —, a
+     device known only from the notebook's offers (`agentHosts`, `hostoffer.h`) or seen in the
+     tailnet (tailscaled's peers, `tailscale::Status` extended past Self, probed at `GET
+     /acp/v1/info` on the default port) listed as **not paired** with a Pair action.
+   * An older host (v0.35.0: no feature `devices`) is one device, its threads from `GET chats` as
+     today; nothing else is asked of it.
+2. **Each device's threads and agents.** Its AI chat's conversations and Code mode's threads (a
+   `RemoteChat` with its `project`, `worktree`, `branch` and now `kind` chat | code, `changed` — the
+   files the last turn changed — and `updated`), and its agents (`GET chats` already names a
+   conversation's `partner`; a host's `chatPartners` with each agent's state: ready, running
+   (how many turns), signed out). A device's threads come from its host (`GET chats?device=<id>`;
+   for the host itself the parameter is left out, as v0.35.0's).
+3. **Publishing** (a phone, the browser): while the app runs, the device sends its conversations
+   to each host it is paired with (`POST devices/publish {revision, chats, detail?, active,
+   lastActive}` — the same `RemoteChats` shape a host's app gives, the publisher's own
+   `WorkspaceChats` in the role of `ChatControl::chatLive`), again whenever they change (at most
+   twice a second) and every 60 s; going to the background it says so (`active: false`); Android
+   keeps publishing while a turn runs (the foreground service that runs the model). The host keeps
+   the last publication in memory and on disk (its device state), so a device asleep still shows
+   its threads, marked by `lastSeen`.
+4. **Acting on another device's thread.** Answer a question, approve a plan or a file change, stop,
+   send (now, queued or steered), change the agent's options, resume held messages, start a thread
+   on one of its agents in its notebook or in one of its projects — the `chats/…` requests of
+   today with `device=<id>`. For the host itself they go to its app as today. For a publishing
+   device the host queues the request and the device takes it through a **reverse channel**: its
+   own long poll `GET devices/inbox?wait=25` (the request, an id), done by the device's
+   `WorkspaceChats` as if it were its own user's, acknowledged by `POST devices/done {id, ok,
+   error}`; the asking device's request waits for that (25 s, then 504 `device_asleep`, which the
+   app says: "Your phone did not answer — it may be asleep").
+5. **Access per device and scope.** A paired device's record on a host (`PairedDevice` in
+   `acp-remote.json`) gets `scopes`: **see** (its devices and threads), **steer** (answer, approve,
+   stop, send, options, resume), **start** (new threads on its agents). A device paired before has
+   all three (what it could do already). A publishing device's own threads have its own rules:
+   it publishes, with its threads, which devices may see, steer or start there (`allow`, its
+   Settings), and the host relays only what both allow. Settings → AI → Devices lists every device
+   with its three switches, Unpair per device (today only all at once), and the pairing of a new
+   one (code or tailnet). `brulion-cli acp devices` / `acp grant <device> see,steer` /
+   `acp revoke <device> [--scope steer]` do the same on a host.
+6. **Notifications on the device in use.** A question, a failure or an answer of another device's
+   thread is notified by the device the user used last (`lastActive`, published by each device and
+   given by its host; the app in front counts as in use), not by all of them; a device in the
+   background with no other device more recently used notifies as today.
+7. **Asleep and offline.** A device whose last publication or answer is under two minutes old is
+   **online**; one that said `active: false`, or whose host lost it in the last 24 hours, is
+   **asleep** — its threads as they were then, "last seen 14:02", a request to it waits as in 4.;
+   older, or a host not reached, is **offline** — its last threads greyed, nothing sent to it
+   (actions disabled with why). A host whose app does not run (503 today) is online without its
+   app's threads: "Brulion is not open on nixos".
+8. **No echoes.** A turn this device mirrors from another (`ChatTurn::remoteHost` set) is never
+   served onward as its own (`ChatControl::noteTurns`, `chats`), so two computers following each
+   other do not list each other's turns twice.
+
+**The app's model** (`DeviceThreads`, C++, tested without QML; the shell draws it in "Agents":
+docs/REDESIGN.md "Agents", the lead's): a list with a row per device and a row per thread under it,
+roles —
+`rowKind` (device | thread), `deviceId`, `deviceName`, `deviceKind` (computer | phone | browser),
+`thisDevice`, `connection` (online | asleep | offline | notPaired | appClosed), `lastSeen`, and per
+thread `path`, `title`, `threadKind` (chat | code), `project`, `branch`, `state` (running | queued |
+asking | waiting | failed | idle | ended), `waitingForYou` (a question, a plan or a file change to
+approve), `status` (what it does or asks, one line), `changedFiles`, `updated`, `agentName`,
+`canSteer`, `canStart`; with `runningCount` and `waitingCount` over every device (the rail's and the
+pill's violet dot and count) and a filter `activeOnly` (running and waiting threads of all devices:
+the tree's Agents section). A thread row opens the chat view as a remote turn does today (`watch()`,
+`ComputerChats` generalised from computers to devices).
+
+**Tests**: core (`tst_acp_devices`: the JSON of devices, scopes, publications and the inbox, bounds
+and malformed input), `acp serve` (`tst_cli_acp_host`: devices listed, a publication relayed,
+the inbox round trip, a request to a device asleep, scopes refused, an older client), the app
+(`tst_content_devicethreads` over a fake transport: the merged list, a v0.35.0 host, asleep and
+offline, notifications on the device in use, no echoes), and end to end two or three offscreen apps
+and an `acp serve` (a computer steering a "phone" app that publishes), then the Android emulator.
+
 ## The view
 
 `qml/code/CodeView.qml` (route `code`; its header's `CodeThreadTitle`, `CodeOpenIn`,
