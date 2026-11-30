@@ -45,6 +45,11 @@ if(EMSCRIPTEN)
 else()
     target_include_directories(brulion_atrament_webgpu SYSTEM PUBLIC ${BRULION_WEBGPU_INCLUDE_DIR})
     target_link_libraries(brulion_atrament_webgpu PUBLIC ${BRULION_WEBGPU_LIBRARY})
+    if(ANDROID)
+        # wgpu-native's OpenGL ES backend (scripts/wgpu-native-android.sh with
+        # BRULION_WGPU_BACKENDS=vulkan,gles) sizes the window's buffers: ANativeWindow_* of libandroid.
+        target_link_libraries(brulion_atrament_webgpu PUBLIC android)
+    endif()
     # wgpu-native and Dawn open the Vulkan loader with dlopen("libvulkan.so.1"), which searches
     # their own RUNPATH (not the program's): a program that links the loader itself (always, not
     # as needed) has it loaded already, found by its name wherever it lives (Nix's store).
