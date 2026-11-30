@@ -2661,8 +2661,15 @@ front, its first frame goes into the surface (1080 × 2400 px at 2.62 px/dp), a 
 draws it, the app comes back from the background drawn as it was and survives a trim of memory,
 nothing crashes. Measured there: the CPU renderer draws a whole frame of 1080 × 2400 in 67–230 ms
 (the emulator's CPU, every frame whole) — the GPU renderer (the GPU stream) and drawing only the
-damage are what makes it smooth. **Not yet**: the window insets (the status bar covers the top),
-the input method on the emulator's keyboard, accessibility, sharing.
+damage are what makes it smooth. Then the window's insets (`AtramentLayout`: the view padded by
+the system bars', the cutout's and the keyboard's insets — Android 15 draws edge to edge and no
+longer resizes for the keyboard) and the input method's path on the emulator: the gallery's debug
+`ImeProbe` makes Gboard's calls on the focused note's InputConnection in one batch edit, as Gboard
+does (the emulator's Gboard, told of a composition it did not start, finishes it between two
+broadcasts) — a word composed and committed with its space, a Backspace taking a word back into a
+composition, deletions around the caret — and InputMethodManager is told the selection once per
+batch and restarted for a new field (18 checks). **Not yet**: Gboard's own typing (its keys
+tapped; the phone), accessibility, sharing.
 
 ## Risks
 

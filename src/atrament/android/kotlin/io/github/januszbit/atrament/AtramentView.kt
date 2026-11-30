@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -49,8 +50,12 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        val at = IntArray(2)
+        getLocationOnScreen(at)
+        Log.i("Atrament", "surface ${width}x$height px at ${at[0]},${at[1]}")
         nativeSurface(handle, holder.surface, width, height, density)
+    }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = nativeSurface(handle, null, width, height, density)
 
@@ -107,11 +112,14 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
     // --- called by the native part
 
     @Suppress("unused")
-    private fun updateSelection(selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) =
+    private fun updateSelection(selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) {
+        Log.d("AtramentIme", "updateSelection $selStart,$selEnd composing $composingStart,$composingEnd")
         imm.updateSelection(this, selStart, selEnd, composingStart, composingEnd)
+    }
 
     @Suppress("unused")
     private fun fieldChanged(purpose: Int) {
+        Log.d("AtramentIme", "fieldChanged $purpose")
         imm.restartInput(this)
         if (purpose >= 0) {
             requestFocus()

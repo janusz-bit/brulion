@@ -4,21 +4,31 @@ package io.github.januszbit.atrament.gallery
 
 import android.app.Activity
 import android.content.ComponentCallbacks2
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import io.github.januszbit.atrament.AtramentLayout
 import io.github.januszbit.atrament.AtramentView
 
 class GalleryActivity : Activity() {
     private lateinit var view: AtramentView
+    private var probe: ImeProbe? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("atramentgallery")
         view = AtramentView(this)
-        setContentView(view)
+        // (The gallery's dark background behind the system bars.)
+        setContentView(AtramentLayout(this, view).apply { setBarsColor(0xFF151618.toInt()) })
         view.requestFocus()
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            probe = ImeProbe(view)
+            registerReceiver(probe, IntentFilter(ImeProbe.ACTION), RECEIVER_EXPORTED)
+        }
     }
 
     override fun onDestroy() {
+        probe?.let { unregisterReceiver(it) }
         view.release()
         super.onDestroy()
     }

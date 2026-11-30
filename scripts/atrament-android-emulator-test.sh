@@ -10,7 +10,7 @@
 # Usage: scripts/atrament-android-emulator-test.sh [apk]   (default build-atrament-android/atrament-gallery.apk)
 #
 # Environment: ANDROID_SDK_ROOT (default ~/.cache/brulion-android-sdk), ATRAMENT_EMULATOR_PORT
-# (default 5596), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
+# (default 5578: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
 # logcat), ATRAMENT_EMULATOR_KEEP=1 leaves the emulator running.
 set -euo pipefail
 
@@ -27,7 +27,7 @@ fi
 APK=$(readlink -m -- "${1:-$ROOT/build-atrament-android/atrament-gallery.apk}")
 [[ -f $APK ]] || die "no APK at $APK (scripts/atrament-android.sh builds it)"
 SDK=${ANDROID_SDK_ROOT:-$HOME/.cache/brulion-android-sdk}
-PORT=${ATRAMENT_EMULATOR_PORT:-5596}
+PORT=${ATRAMENT_EMULATOR_PORT:-5578}
 SERIAL=emulator-$PORT
 OUT=$(readlink -m -- "${ATRAMENT_EMULATOR_OUT:-$ROOT/build-atrament-android/emulator-test}")
 IMAGE='system-images;android-36;google_apis;x86_64'
@@ -84,6 +84,7 @@ check() { # <description> <command...>
   fi
 }
 running() { [[ -n $(adb shell pidof "$PKG" | tr -d '\r') ]]; }
+adb_log_has() { adb logcat -d -s AtramentIme:D | grep -F -- "$1" >/dev/null; }
 in_front() { adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*$PKG" >/dev/null; }
 first_frame() { adb logcat -d -s Atrament:I | grep "first frame" >/dev/null; }
 no_crash() { ! adb logcat -d -b all | grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|JNI DETECTED ERROR" >"$OUT/crash.txt"; }
@@ -126,11 +127,17 @@ shot start
 check "its first frame is drawn (many colours on screen)" many_colours start
 density=$(adb shell wm density | tr -d '\r' | awk '{print $NF}')
 scale=$(python3 -I -c "print($density / 160)")
-dp() { python3 -I -c "print(int($1 * $scale))"; }
+# Where the view is on screen (its last surface; below the status bar: the safe area).
+view_at() { adb logcat -d -s Atrament:I | grep -o 'surface [0-9x]* px at [0-9]*,[0-9]*' | tail -n1 | sed 's/.* at //'; }
+# A point of the view in dp as the screen's px: `x y`.
+at() { local o; o=$(view_at); python3 -I -c "print(int(${o%,*} + $1 * $scale), int(${o#*,} + $2 * $scale))"; }
+inset_top() { (($(view_at | cut -d, -f2) > 0)); }
 
 # The compact sidebar's second section (Controls): its row at 14 + 42 + 19 dp.
 info "A tap on a section"
-adb shell input tap "$(dp 24)" "$(dp 75)"
+check "the view sits below the status bar (the window's insets)" inset_top
+# shellcheck disable=SC2046 # (x and y)
+adb shell input tap $(at 24 75)
 sleep 2
 shot controls
 check "the tapped section is drawn" differ start controls
@@ -147,6 +154,36 @@ adb shell am send-trim-memory "$PKG" RUNNING_LOW >/dev/null 2>&1 || true
 adb shell am send-trim-memory "$PKG" BACKGROUND >/dev/null 2>&1 || true
 sleep 1
 check "a trim of memory survived" running
+
+info "The input method's calls on a field (AtramentInputConnection, JNI, the field)"
+echo "  input methods: $(adb shell ime list -s | tr -d '\r' | tr '\n' ' ')"
+# The note field of Controls (multiline: purpose 5), focused by a tap.
+# shellcheck disable=SC2046 # (x and y)
+adb shell input tap $(at 229 686)
+sleep 2
+# probe [steps]: the input method's calls through the gallery's ImeProbe (one batch edit), then
+# the field's state.
+probe() {
+  adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps "'${1:-}'" >/dev/null
+  sleep 0.7
+  adb logcat -d -s AtramentIme:I | grep 'field=' | tail -n1
+}
+has() { grep -F -- "$2" <<<"$1" >/dev/null; }
+state=$(probe)
+check "a tap on the note focuses it for the input method ($state)" has "$state" "field=5 text=[Jutro o 9 zadzwonić do Łucji."
+# Gboard's word: letters composed, the word and its space committed.
+state=$(probe "select:0:0;composing:z;composing:zaż;composing:zażółć;commit:zażółć :1")
+check "a word composed and committed, the caret after its space ($state)" has "$state" "text=[zażółć Jutro o 9 zadzwonić do Łucji.⏎Kupić: chleb, masło, żurek.] sel=7,7 before=[łć ] after=[Jut]"
+# Backspace into the word: the space deleted, the word taken back into a composition, changed.
+state=$(probe "delete:1:0;region:0:6;composing:gęś")
+check "a word taken back into a composition and changed ($state)" has "$state" "text=[gęśJutro o 9 zadzwonić do Łucji.⏎Kupić" 
+check "... the caret where it was ($state)" has "$state" "sel=3,3 before=[gęś] after=[Jut]"
+state=$(probe "finish;delete:3:1;commit:J:1")
+check "deleted around the caret, a letter committed ($state)" has "$state" "text=[Jutro o 9 zadzwonić do Łucji.⏎Kupić: chleb, masło, żurek.] sel=1,1"
+told() { adb logcat -d -s AtramentIme:D | grep -F "updateSelection $1" >/dev/null; }
+check "InputMethodManager told the selection after a batch" told "7,7 composing -1,-1"
+check "... and a composition's region" told "3,3 composing 0,3"
+check "the input method was restarted for the field (fieldChanged 5)" adb_log_has "fieldChanged 5"
 
 check "nothing crashed" no_crash
 adb logcat -d >"$OUT/logcat.txt"
