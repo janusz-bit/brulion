@@ -1983,10 +1983,11 @@ the theme's tokens and nothing visual is written into a view as a number:
   `PHONE`, run a second time on a phone (`…_phone`: `--touch`, 412 × 915 in place of its size) — a
   view becomes the default once both runs pass. First phone runs (2026-11-30): Tasks, the chat,
   the agenda (both widths), Search (its field tapped before ↓: on touch a recent search leaves the
-  keyboard to the results), every Settings group but Layout and AI agents, and the diff pass on the
-  phone as on the desktop (their `PHONE` set); not yet — Settings' Layout and AI agents (their
-  self-tests click where the desktop lays a control's options out — a check box, a slot, a
-  segment —; a part per option would find them at any width), Code mode's file viewer (the selection's bar, the drag over the
+  keyboard to the results), every Settings group but Layout, and the diff pass on the phone as on
+  the desktop (their `PHONE` set; AI agents' once its clicks waited for the row to stand still —
+  the groups above it still loading moved it, on CI's sanitizers too); not yet — Settings' Layout
+  (its self-test clicks where the desktop lays a control's options out — a check box, a slot —; a
+  part per option would find them at any width), Code mode's file viewer (the selection's bar, the drag over the
   numbers, the line menu: touch selects otherwise), the month and the week (a touch UI keeps their
   QML grids, which swipe between months and weeks — `gridSwipeNeeded`: the swipe is not
   Atrament's yet, so their self-test never starts). The bottom navigation's is a phone's only.
