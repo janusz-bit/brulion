@@ -1,0 +1,48 @@
+#pragma once
+// Atrament's accessibility tree as UI Automation sees it (docs/ATRAMENT.md "M4, Win32"; the tree:
+// ui/accessibility.h): each node a UIA fragment of the window's fragment root, its control type,
+// its patterns (Invoke, Toggle, Value, RangeValue) and its properties from the node — Narrator,
+// NVDA and JAWS read it, Windows' tools (Inspect, Accessibility Insights) show it.
+//
+//   Window &window = app.openWindow(*host, root);
+//   win32::exposeToUiAutomation(*host, window); // the tree is built once a client asks for it
+#include "base/geometry.h"
+#include "ui/accessibility.h"
+
+#include <cstdint>
+
+namespace brulion::atrament {
+class PlatformWindow;
+class Window;
+} // namespace brulion::atrament
+
+namespace brulion::atrament::win32 {
+
+// Answers UI Automation's WM_GETOBJECT for `host` (a Win32Platform window) with `window`'s tree,
+// turning its accessibility on when a client first asks; the frames' changes are raised as UIA
+// events from then on. `window` must outlive `host`'s use of it (until the App goes).
+void exposeToUiAutomation(PlatformWindow &host, Window &window);
+
+// --- the pure parts (tested without UI Automation)
+
+// UIA_*ControlTypeId of a role.
+long controlTypeOf(Role role);
+
+// The control patterns a node implements.
+struct UiaPatterns {
+    bool invoke = false;     // pressed (Click), when it does not toggle
+    bool toggle = false;     // a checkbox, a switch
+    bool value = false;      // a text input's text, or a value that is not a number
+    bool rangeValue = false; // a slider, a progress bar
+    bool operator==(const UiaPatterns &) const = default;
+};
+UiaPatterns patternsOf(const AccessibilityNode &node);
+
+// ToggleState_Off / On / Indeterminate (0, 1, 2) of a checkable node.
+int toggleStateOf(const AccessibilityStates &states);
+
+// A node's bounds (window logical px) on the screen (device px), the client area's top left at
+// `clientOrigin`.
+Rect screenBounds(Rect bounds, float scale, Point clientOrigin);
+
+} // namespace brulion::atrament::win32

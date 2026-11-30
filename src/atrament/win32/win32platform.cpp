@@ -3,6 +3,7 @@
 #include "raster/raster.h"
 #include "ui/taskqueue.h"
 #include "win32/win32input.h"
+#include "win32/win32window_p.h"
 
 #include <windows.h>
 
@@ -86,66 +87,6 @@ struct Win32Platform::State {
     void runDue() { queue.runDue(Clock::now()); }
 };
 
-// --- the window ---------------------------------------------------------------------------------
-
-class Win32Window final : public PlatformWindow {
-public:
-    Win32Window(Win32Platform &platform, const WindowOptions &options);
-    ~Win32Window() override;
-
-    Size contentSize() const override { return m_size; }
-    float scaleFactor() const override { return m_scale; }
-    Point mousePosition() const override { return m_mouse; }
-    Modifiers modifiers() const override { return keyboardModifiers(); }
-    bool isActive() const override { return m_active; }
-    void requestFrame() override;
-    void requestAnimationFrame() override;
-    void present(const Scene &scene, Atlas &atlas) override;
-    void setCursor(CursorStyle cursor) override;
-    void setTitle(std::u16string_view title) override;
-    void inputStateChanged() override;
-
-    HWND hwnd() const { return m_hwnd; }
-    bool closed() const { return m_closed; }
-    LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
-
-private:
-    bool send(const PlatformInput &input) { return m_callbacks.input && m_callbacks.input(input); }
-    void drawFrame();
-    void blit(HDC dc) const;
-    void sizeChanged(int width, int height);
-    void mouseMoved(LPARAM lParam);
-    void mouseButton(UINT message, WPARAM wParam, LPARAM lParam);
-    void wheel(WPARAM wParam, LPARAM lParam, bool horizontal);
-    bool keyDown(WPARAM wParam, LPARAM lParam);
-    bool keyUp(WPARAM wParam);
-    bool typed(char16_t unit);
-    InputHandler *inputHandler() const { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; }
-    bool composition(LPARAM lParam);
-    void placeCandidateWindow();
-
-    Win32Platform &m_platform;
-    HWND m_hwnd = nullptr;
-    Size m_size;
-    float m_scale = 1;
-    Point m_mouse{-1, -1};
-    bool m_active = false;
-    bool m_closed = false;
-    bool m_wantFrame = false;
-    bool m_framePosted = false;
-    bool m_tracking = false;
-    TimerId m_animation = 0;
-    std::optional<MouseButton> m_pressed;
-    ClickCounter m_clicks;
-    char16_t m_highSurrogate = 0;
-    CursorStyle m_cursor = CursorStyle::Arrow;
-    RasterRenderer m_renderer;
-    RasterTarget m_target;
-    std::vector<std::uint32_t> m_dib;
-    int m_dibWidth = 0;
-    int m_dibHeight = 0;
-};
-
 namespace {
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -196,6 +137,8 @@ Win32Window::~Win32Window()
     std::erase(s.windows, this);
     if (m_animation)
         m_platform.cancel(m_animation);
+    if (m_uia)
+        m_uia->detach();
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
     DestroyWindow(m_hwnd);
 }
@@ -447,10 +390,27 @@ bool Win32Window::composition(LPARAM lParam)
     return true;
 }
 
+Modifiers Win32Window::modifiers() const
+{
+    return keyboardModifiers();
+}
+
+void Win32Window::accessibilityChanged(const std::vector<AccessibilityEvent> &events)
+{
+    if (m_uia)
+        m_uia->changed(events);
+}
+
 LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message) {
     case kFrameMessage: drawFrame(); return 0;
+    case WM_GETOBJECT:
+        if (m_uia) {
+            if (const auto answer = m_uia->getObject(wParam, lParam))
+                return *answer;
+        }
+        break;
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(m_hwnd, &paint);

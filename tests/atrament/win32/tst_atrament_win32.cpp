@@ -8,6 +8,7 @@
 
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
+#include "win32/win32accessibility.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
 
@@ -15,6 +16,8 @@
 
 // (After windows.h, which it needs.)
 #include <imm.h>
+#include <ole2.h>
+#include <uiautomation.h>
 
 #include <algorithm>
 #include <atomic>
@@ -260,6 +263,84 @@ TEST(logicalPoints)
     CHECK_EQ(logicalPoint(-3, 9, 1).x, -3.0f);
 }
 
+// --- UI Automation: the pure parts ---------------------------------------------------------------
+
+TEST(controlTypes)
+{
+    const struct {
+        Role role;
+        long type;
+    } rows[] = {
+            {Role::Window, 50033},       {Role::Group, 50026},      {Role::Button, 50000},      {Role::CheckBox, 50002},
+            {Role::RadioButton, 50013},  {Role::Switch, 50000},     {Role::Link, 50005},        {Role::Text, 50020},
+            {Role::Heading, 50020},      {Role::TextInput, 50004},  {Role::List, 50008},        {Role::ListItem, 50007},
+            {Role::Image, 50006},        {Role::ScrollView, 50033}, {Role::TabList, 50018},     {Role::Tab, 50019},
+            {Role::MenuItem, 50011},     {Role::Separator, 50038},  {Role::ProgressBar, 50012}, {Role::Slider, 50015},
+            {Role::Dialog, 50032},       {Role::Table, 50036},      {Role::Row, 50029},         {Role::Cell, 50029},
+            {Role::ColumnHeader, 50035}, {Role::None, 50025}};
+    for (const auto &r : rows)
+        CHECK_EQ(controlTypeOf(r.role), r.type);
+}
+
+TEST(patterns)
+{
+    AccessibilityNode button;
+    button.role = Role::Button;
+    button.actions = actionBit(AccessibilityAction::Click) | actionBit(AccessibilityAction::Focus);
+    CHECK(patternsOf(button) == (UiaPatterns{true, false, false, false}));
+
+    AccessibilityNode box;
+    box.role = Role::CheckBox;
+    box.actions = actionBit(AccessibilityAction::Click);
+    box.states.checkable = true;
+    CHECK(patternsOf(box) == (UiaPatterns{false, true, false, false}));
+
+    AccessibilityNode field;
+    field.role = Role::TextInput;
+    field.states.editable = true;
+    field.actions = actionBit(AccessibilityAction::SetValue) | actionBit(AccessibilityAction::Focus);
+    CHECK(patternsOf(field) == (UiaPatterns{false, false, true, false}));
+    // An empty field still has a value: its text, "".
+    field.value = u"";
+    CHECK(patternsOf(field).value);
+
+    AccessibilityNode slider;
+    slider.role = Role::Slider;
+    slider.hasRange = true;
+    slider.value = u"40";
+    slider.actions = actionBit(AccessibilityAction::Increment) | actionBit(AccessibilityAction::SetValue);
+    CHECK(patternsOf(slider) == (UiaPatterns{false, false, false, true}));
+
+    AccessibilityNode label;
+    label.role = Role::Text;
+    label.name = u"Zażółć";
+    CHECK(patternsOf(label) == UiaPatterns{});
+    AccessibilityNode link;
+    link.role = Role::Link;
+    link.actions = actionBit(AccessibilityAction::Click);
+    link.value = u"https://example.org";
+    CHECK(patternsOf(link) == (UiaPatterns{true, false, true, false}));
+}
+
+TEST(toggleStates)
+{
+    AccessibilityStates s;
+    CHECK_EQ(toggleStateOf(s), 0);
+    s.checked = true;
+    CHECK_EQ(toggleStateOf(s), 1);
+    s.mixed = true;
+    CHECK_EQ(toggleStateOf(s), 2);
+}
+
+TEST(boundsOnTheScreen)
+{
+    const Rect r = screenBounds(Rect::fromXYWH(10, 20, 30, 40), 1.5f, {100, 200});
+    CHECK_EQ(r.origin.x, 115.0f);
+    CHECK_EQ(r.origin.y, 230.0f);
+    CHECK_EQ(r.size.width, 45.0f);
+    CHECK_EQ(r.size.height, 60.0f);
+}
+
 // --- the input method (IMM32's messages into the focused element) --------------------------------
 
 namespace {
@@ -429,6 +510,7 @@ struct Live {
     std::unique_ptr<PlatformWindow> host;
     std::unique_ptr<App> app;
     Entity<View> view;
+    Window *window = nullptr;
     HWND hwnd = nullptr;
 
     explicit Live(Size size)
@@ -441,7 +523,7 @@ struct Live {
             SKIP("no window (no desktop)");
         app = std::make_unique<App>(platform, loadFonts());
         view = app->newEntity<View>();
-        app->openWindow(*host, view);
+        window = &app->openWindow(*host, view);
         CHECK(waitFor([this] { return platform->framesPresented() >= 1; }));
     }
     ~Live() { app.reset(); }
@@ -739,6 +821,156 @@ TEST(inputMethodThroughTheWindow)
     CHECK(live.waitFor([&] { return !field().markedRange(); }, 2s));
     CHECK_EQ(field().text(), composing);
     ImmReleaseContext(live.hwnd, context);
+}
+
+namespace {
+
+// A form for a screen reader: a button, a checkbox, a field.
+struct Form {
+    int saved = 0;
+    bool done = false;
+    Entity<TextInput> field;
+    explicit Form(Context<Form> &cx)
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Tytuł", false, InputHandler::Purpose::Text, {}, u"Tytuł"}))
+    { }
+    AnyElement render(Window &, Context<Form> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .gap(8)
+                .p(10)
+                .bg(rgb(0xffffff))
+                .textSize(16)
+                .child(div().id(u"save")
+                               .p(4)
+                               .bg(rgb(0xdddddd))
+                               .child(text(u"Zapisz"))
+                               .onClick(cx.listener([](Form &f, const ClickEvent &, Window &, Context<Form> &fcx) {
+                                   ++f.saved;
+                                   fcx.notify();
+                               })))
+                .child(div().id(u"done")
+                               .p(4)
+                               .checked(done)
+                               .child(text(u"Gotowe"))
+                               .onClick(cx.listener([](Form &f, const ClickEvent &, Window &, Context<Form> &fcx) {
+                                   f.done = !f.done;
+                                   fcx.notify();
+                               })))
+                .child(div().w(200).child(field));
+    }
+};
+
+// What a UI Automation client sees of a window and does in it — on a thread of its own, as a
+// screen reader is a process of its own: the window's thread answers it from its loop.
+struct UiaClient {
+    std::vector<std::string> seen; // "<control type> <name>"
+    bool invoked = false, toggled = false, valueSet = false, available = true;
+    bool noPatterns = false; // (Wine 11's client: GetCurrentPattern is a stub)
+    std::atomic<bool> finished{false};
+
+    void run(HWND hwnd)
+    {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        IUIAutomation *uia = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation,
+                                    reinterpret_cast<void **>(&uia)))) {
+            available = false;
+            finished = true;
+            return;
+        }
+        IUIAutomationElement *root = nullptr;
+        IUIAutomationCondition *all = nullptr;
+        IUIAutomationElementArray *found = nullptr;
+        uia->ElementFromHandle(hwnd, &root);
+        uia->CreateTrueCondition(&all);
+        if (root && all)
+            root->FindAll(TreeScope_Descendants, all, &found);
+        int count = 0;
+        if (found)
+            found->get_Length(&count);
+        for (int i = 0; i < count; ++i) {
+            IUIAutomationElement *e = nullptr;
+            found->GetElement(i, &e);
+            BSTR name = nullptr;
+            CONTROLTYPEID type = 0;
+            e->get_CurrentName(&name);
+            e->get_CurrentControlType(&type);
+            std::string n;
+            for (UINT k = 0; name && k < SysStringLen(name); ++k)
+                n += name[k] < 0x80 ? char(name[k]) : '?';
+            seen.push_back(std::to_string(type) + " " + n);
+            IUnknown *pattern = nullptr;
+            if (type == UIA_ButtonControlTypeId && e->GetCurrentPattern(UIA_InvokePatternId, &pattern) == E_NOTIMPL)
+                noPatterns = true;
+            if (pattern)
+                pattern->Release();
+            pattern = nullptr;
+            if (type == UIA_ButtonControlTypeId && n == "Zapisz"
+                && SUCCEEDED(e->GetCurrentPattern(UIA_InvokePatternId, &pattern)) && pattern) {
+                invoked = SUCCEEDED(static_cast<IUIAutomationInvokePattern *>(pattern)->Invoke());
+                pattern->Release();
+            } else if (type == UIA_CheckBoxControlTypeId
+                       && SUCCEEDED(e->GetCurrentPattern(UIA_TogglePatternId, &pattern)) && pattern) {
+                toggled = SUCCEEDED(static_cast<IUIAutomationTogglePattern *>(pattern)->Toggle());
+                pattern->Release();
+            } else if (type == UIA_EditControlTypeId && SUCCEEDED(e->GetCurrentPattern(UIA_ValuePatternId, &pattern))
+                       && pattern) {
+                BSTR value = SysAllocString(L"Zażółć");
+                valueSet = SUCCEEDED(static_cast<IUIAutomationValuePattern *>(pattern)->SetValue(value));
+                SysFreeString(value);
+                pattern->Release();
+            }
+            SysFreeString(name);
+            e->Release();
+        }
+        if (found)
+            found->Release();
+        if (all)
+            all->Release();
+        if (root)
+            root->Release();
+        uia->Release();
+        CoUninitialize();
+        finished = true;
+    }
+};
+
+} // namespace
+
+TEST(uiAutomationReadsAndActs)
+{
+    Live<Form> live({300, 200});
+    exposeToUiAutomation(*live.host, *live.window);
+    UiaClient client;
+    std::thread reader([&] { client.run(live.hwnd); });
+    live.waitFor([&] { return client.finished.load(); }, 20s);
+    reader.join();
+    if (!client.available)
+        SKIP("no UI Automation client (CUIAutomation)");
+    std::string listed;
+    for (const std::string &s : client.seen)
+        listed += s + "; ";
+    std::printf("      UIA: %s\n", listed.c_str());
+    const auto has = [&](const std::string &s) {
+        return std::find(client.seen.begin(), client.seen.end(), s) != client.seen.end();
+    };
+    CHECK(has("50000 Zapisz"));
+    CHECK(has("50002 Gotowe"));
+    CHECK(has("50004 Tytu?"));
+    if (client.noPatterns) {
+        std::printf("      (the client gives no patterns: the actions are checked on Windows)\n");
+        return;
+    }
+    CHECK(client.invoked);
+    CHECK(client.toggled);
+    CHECK(client.valueSet);
+    const auto form = [&]() -> const Form & { return live.view.read(*live.app); };
+    CHECK(live.waitFor([&] { return form().saved == 1 && form().done; }, 5s));
+    CHECK_EQ(form().saved, 1);
+    CHECK(form().done);
+    CHECK(form().field.read(*live.app).text() == u"Zażółć");
 }
 
 TEST(tasksAndTimers)

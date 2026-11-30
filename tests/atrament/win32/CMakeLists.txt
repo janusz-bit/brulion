@@ -2,7 +2,7 @@
 # same test runs under Wine in the cross build (scripts/atrament-win32-cross.sh) and in the
 # Windows job.
 add_executable(tst_atrament_win32 tst_atrament_win32.cpp check.h)
-target_link_libraries(tst_atrament_win32 PRIVATE brulion_atrament_win32 imm32)
+target_link_libraries(tst_atrament_win32 PRIVATE brulion_atrament_win32 imm32 uuid)
 target_compile_definitions(tst_atrament_win32 PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 set_target_properties(tst_atrament_win32 PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 brulion_set_warning_flags(tst_atrament_win32)

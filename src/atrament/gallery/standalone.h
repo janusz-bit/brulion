@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -46,9 +47,11 @@ inline int optionValue(int argc, char **argv, const char *name, int fallback)
 }
 
 // Shows the gallery in a window of `platform` until it is closed, or for `--quit-after-frames`
-// frames (exit code 1 when they did not come within 30 s).
+// frames (exit code 1 when they did not come within 30 s). `opened` gets the window once it is
+// open (a platform's accessibility bridge, say).
 template<typename PlatformType>
-int runGallery(std::shared_ptr<PlatformType> platform, int argc, char **argv, const char *sourceFonts)
+int runGallery(std::shared_ptr<PlatformType> platform, int argc, char **argv, const char *sourceFonts,
+               const std::function<void(PlatformWindow &, Window &)> &opened = {})
 {
     // (The platform's window outlives the App: its Window detaches from it when the App goes.)
     std::unique_ptr<PlatformWindow> host = platform->openWindow({u"Atrament — galeria", {1100, 800}});
@@ -56,7 +59,9 @@ int runGallery(std::shared_ptr<PlatformType> platform, int argc, char **argv, co
     Entity<Gallery> root = app.newEntity<Gallery>();
     const int section = optionValue(argc, argv, "--section", 0);
     root.update(app, [section](Gallery &g, Context<Gallery> &) { g.section = section; });
-    app.openWindow(*host, root);
+    Window &window = app.openWindow(*host, root);
+    if (opened)
+        opened(*host, window);
     if (const int frames = optionValue(argc, argv, "--quit-after-frames", 0); frames > 0)
         return platform->runUntil([&] { return platform->framesPresented() >= frames; }, std::chrono::seconds(30)) ? 0
                                                                                                                    : 1;
