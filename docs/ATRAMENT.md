@@ -3459,7 +3459,12 @@ save), the activity's result handed to the view (`AtramentView.onActivityResult`
 kept readable and writable across restarts (`takePersistableUriPermission`), the answer —
 content:// URIs, none when cancelled — on the main thread. On the emulator the folder's and the
 file's pickers are DocumentsUI and Back answers with nothing chosen (37 checks). Choosing in
-DocumentsUI is the phone's check.
+DocumentsUI is the phone's check. M4's gate on Android is checked by the emulator test: the gallery's
+process maps no Qt library (318 libraries read from its `/proc/<pid>/maps`), and with
+`ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK>` the app's own — today an expected failure (it loads
+libQt6Gui, libQt6Quick and Controls 2) until the app's entry in Atrament (makeApp / openApp);
+`ATRAMENT_M4_GATE=enforce` makes it a failure then. The Android job prints each APK's size
+against M5's 20 MB.
 
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 

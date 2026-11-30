@@ -11,7 +11,8 @@
 #
 # Environment: ANDROID_SDK_ROOT (default ~/.cache/brulion-android-sdk), ATRAMENT_EMULATOR_PORT
 # (default 5576: adb finds emulators on 5554–5585 by itself), ATRAMENT_EMULATOR_OUT (default build-atrament-android/emulator-test: screenshots,
-# logcat), ATRAMENT_EMULATOR_RENDERER=gpu asks for the GPU renderer, ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
+# logcat), ATRAMENT_EMULATOR_RENDERER=gpu asks for the GPU renderer, ATRAMENT_M4_APP_APK=<apk>
+# checks M4's gate on Brulion itself (ATRAMENT_M4_GATE=enforce: a failure, else expected), ATRAMENT_EMULATOR_KEEP=1 keeps the emulator until build-atrament-android/emulator-test/keep is removed.
 set -euo pipefail
 
 SCRIPT=$(readlink -f -- "$0")
@@ -320,6 +321,41 @@ told() { adb logcat -d -s AtramentIme:D | grep -F "updateSelection $1" >/dev/nul
 check "InputMethodManager told the selection after a batch" told "7,7 composing -1,-1"
 check "... and a composition's region" told "3,3 composing 0,3"
 check "the input method was restarted for the field (fieldChanged 5)" adb_log_has "fieldChanged 5"
+
+info "M4's gate on Android: what the process loaded (no QtGui, no QtQuick)"
+# The libraries a running process mapped (the emulator's userdebug image: su reads its maps).
+loaded_libs() { # <package>
+  local pid
+  pid=$(adb shell pidof "$1" | tr -d '\r')
+  [[ -n $pid ]] || return 1
+  adb shell su 0 cat "/proc/$pid/maps" | grep -o '[^/ ]*\.so' | sort -u
+}
+adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
+sleep 2
+loaded_libs "$PKG" >"$OUT/gallery-libs.txt" || true
+no_qt_loaded() { [[ -s $OUT/gallery-libs.txt ]] && ! grep -q -i 'qt' "$OUT/gallery-libs.txt"; }
+check "the gallery's process loaded no Qt library ($(grep -c . "$OUT/gallery-libs.txt") libraries)" no_qt_loaded
+# ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK>: the app itself (M4's gate). Until the app's entry in
+# Atrament (makeApp / openApp) it loads QtGui and QtQuick: an expected failure, reported and not
+# counted, unless ATRAMENT_M4_GATE=enforce.
+if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
+  aapt2=$(find "$SDK/build-tools" -name aapt2 | sort | tail -n1)
+  APP_PKG=$("$aapt2" dump packagename "$ATRAMENT_M4_APP_APK" 2>/dev/null || true)
+  adb install -r "$ATRAMENT_M4_APP_APK" >/dev/null
+  adb shell monkey -p "$APP_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  sleep 15
+  loaded_libs "$APP_PKG" >"$OUT/app-libs.txt" || true
+  qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ')
+  if [[ ! -s $OUT/app-libs.txt ]]; then
+    check "the app ($APP_PKG) runs, its libraries read" false
+  elif [[ -z $qt_quick ]]; then
+    check "M4's gate: the app ($APP_PKG) loaded no QtGui / QtQuick" true
+  elif [[ ${ATRAMENT_M4_GATE:-expected} == enforce ]]; then
+    check "M4's gate: the app ($APP_PKG) loaded no QtGui / QtQuick (it loaded: $qt_quick)" false
+  else
+    printf '  \033[33mEXPECTED FAIL\033[0m M4'"'"'s gate: the app (%s) loaded %s— until makeApp/openApp\n' "$APP_PKG" "$qt_quick"
+  fi
+fi
 
 check "nothing crashed" no_crash
 timeout 30 "$SDK/platform-tools/adb" -s "$SERIAL" logcat -d >"$OUT/logcat.txt" 2>/dev/null || true # (a log for the reader only)
