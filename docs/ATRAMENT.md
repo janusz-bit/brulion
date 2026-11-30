@@ -2607,6 +2607,19 @@ Tested: the pure parts by `tst_atrament_android` on the desktop (a real `TextInp
 platform driven by Gboard's call sequences); on the emulator the APK starts, draws the gallery's
 frames (a screenshot's pixels), takes a tap and typed text, and its `.so` files hold no `libQt`.
 
+**Built** (2026-11-30): the pure parts (`androidinput`, `imeconnection`; `tst_atrament_android`,
+15 functions), AndroidPlatform and AndroidWindow, `jni.cpp`, `AtramentView` and
+`AtramentInputConnection` (Kotlin), the gallery's APK (`src/atrament/android/apk`,
+`scripts/atrament-android.sh [--check] [--install]`: 5.1 MB, debug, x86_64, the fonts included;
+`libatramentgallery.so` needs libandroid, liblog, libm, libdl and libc only). On the emulator
+(`scripts/atrament-android-emulator-test.sh`, API 36, a private AVD): the gallery starts and is in
+front, its first frame goes into the surface (1080 × 2400 px at 2.62 px/dp), a tap on a section
+draws it, the app comes back from the background drawn as it was and survives a trim of memory,
+nothing crashes. Measured there: the CPU renderer draws a whole frame of 1080 × 2400 in 67–230 ms
+(the emulator's CPU, every frame whole) — the GPU renderer (the GPU stream) and drawing only the
+damage are what makes it smooth. **Not yet**: the window insets (the status bar covers the top),
+the input method on the emulator's keyboard, accessibility, sharing.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,

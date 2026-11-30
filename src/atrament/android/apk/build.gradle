@@ -1,0 +1,74 @@
+// The gallery's APK (docs/ATRAMENT.md "M4, step 2"): the Android Gradle plugin of Qt's template
+// (its built-in Kotlin), AtramentView's Kotlin from src/atrament/android/kotlin, the native part
+// from CMakeLists.txt here, the gallery's fonts as assets. The build goes to ATRAMENT_ANDROID_BUILD
+// (scripts/atrament-android.sh), never into the source tree.
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.2.1'
+    }
+}
+
+apply plugin: 'com.android.application'
+
+def brulionRoot = file('../../../..')
+def out = file(System.getenv('ATRAMENT_ANDROID_BUILD') ?: "$brulionRoot/build-atrament-android")
+layout.buildDirectory = new File(out, 'gradle')
+def fontAssets = new File(out, 'assets')
+
+tasks.register('fontAssets', Copy) {
+    from(new File(brulionRoot, 'assets/fonts')) {
+        include 'ui/*.ttf', 'BrulionEmoji.ttf', 'BrulionMath.otf'
+    }
+    into new File(fontAssets, 'fonts')
+}
+
+android {
+    namespace = 'io.github.januszbit.atrament.gallery'
+    compileSdk = 36
+    ndkVersion = System.getenv('NDK_VERSION') ?: '27.2.12479018'
+
+    defaultConfig {
+        applicationId = 'io.github.januszbit.atrament.gallery'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1'
+        ndk {
+            abiFilters.addAll((System.getenv('ATRAMENT_ANDROID_ABIS') ?: 'x86_64 arm64-v8a').split(' '))
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release'
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            debuggable = true
+            jniDebuggable = false
+        }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            kotlin.srcDirs = ['../kotlin', 'kotlin']
+            assets.srcDirs = [fontAssets]
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file('CMakeLists.txt')
+            version = System.getenv('ATRAMENT_ANDROID_CMAKE') ?: '3.31.6'
+            buildStagingDirectory = new File(out, 'cxx')
+        }
+    }
+    packaging {
+        jniLibs.useLegacyPackaging = false
+    }
+}
+
+tasks.named('preBuild') { dependsOn 'fontAssets' }

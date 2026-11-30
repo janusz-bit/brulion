@@ -5,3 +5,15 @@
 brulion_add_atrament_module(android
     SOURCES androidinput.cpp androidinput.h imeconnection.cpp imeconnection.h
     DEPS ui)
+
+if(NOT ANDROID)
+    return()
+endif()
+# The platform over the NDK and AtramentView's natives: objects, so a program's shared library
+# keeps every JNI entry point (a static library's unreferenced objects would be left out). The
+# program defines what the view shows (androidcontent.h).
+add_library(brulion_atrament_android_ndk OBJECT androidplatform.cpp androidplatform.h jni.cpp androidcontent.h)
+target_link_libraries(brulion_atrament_android_ndk PUBLIC brulion_atrament_android android log)
+set_target_properties(brulion_atrament_android_ndk PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF
+    POSITION_INDEPENDENT_CODE ON)
+brulion_set_warning_flags(brulion_atrament_android_ndk)

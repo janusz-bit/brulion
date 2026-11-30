@@ -1,0 +1,15 @@
+// The gallery's APK: Atrament's own Android platform with no Qt (docs/ATRAMENT.md "M4, step 2").
+// Built by scripts/atrament-android.sh (the SDK and NDK of scripts/android-build.sh).
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'atrament-gallery'

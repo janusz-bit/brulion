@@ -13,10 +13,9 @@ struct KeyName {
 };
 // android.view.KeyEvent's key codes with names of their own.
 constexpr KeyName kKeyNames[] = {
-    { 66, u"enter" }, { 160, u"enter" }, { 111, u"escape" }, { 61, u"tab" }, { 67, u"backspace" },
-    { 112, u"delete" }, { 124, u"insert" }, { 122, u"home" }, { 123, u"end" }, { 92, u"pageup" },
-    { 93, u"pagedown" }, { 21, u"left" }, { 22, u"right" }, { 19, u"up" }, { 20, u"down" },
-    { 62, u"space" }, { 82, u"menu" }, { 4, u"back" },
+        {66, u"enter"},   {160, u"enter"}, {111, u"escape"}, {61, u"tab"},    {67, u"backspace"}, {112, u"delete"},
+        {124, u"insert"}, {122, u"home"},  {123, u"end"},    {92, u"pageup"}, {93, u"pagedown"},  {21, u"left"},
+        {22, u"right"},   {19, u"up"},     {20, u"down"},    {62, u"space"},  {82, u"menu"},      {4, u"back"},
 };
 constexpr int kKeyA = 29, kKeyZ = 54, kKeyF1 = 131, kKeyF12 = 142;
 
@@ -25,21 +24,21 @@ std::u16string utf16(char32_t c)
     if (c < 0x10000)
         return std::u16string(1, char16_t(c));
     const char32_t v = c - 0x10000;
-    return { char16_t(0xD800 + (v >> 10)), char16_t(0xDC00 + (v & 0x3FF)) };
+    return {char16_t(0xD800 + (v >> 10)), char16_t(0xDC00 + (v & 0x3FF))};
 }
 
-bool printable(char32_t c) { return c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && c < 0x110000; }
+bool printable(char32_t c)
+{
+    return c >= 0x20 && c != 0x7F && !(c >= 0x80 && c < 0xA0) && c < 0x110000;
+}
 
 PointerKind kindOf(int toolType)
 {
     switch (toolType) {
     case motion::ToolStylus:
-    case motion::ToolEraser:
-        return PointerKind::Pen;
-    case motion::ToolMouse:
-        return PointerKind::Mouse;
-    default:
-        return PointerKind::Touch;
+    case motion::ToolEraser: return PointerKind::Pen;
+    case motion::ToolMouse: return PointerKind::Mouse;
+    default: return PointerKind::Touch;
     }
 }
 
@@ -107,18 +106,18 @@ std::vector<PlatformInput> MotionRouter::press(const Motion &m, PointerKind kind
     m_kind = kind;
     m_pressed = kind == PointerKind::Mouse ? buttonOf(m.buttonState) : MouseButton::Left;
     m_clickCount = countClick(m.position, m.time);
-    return { MouseDownEvent { *m_pressed, m.position, modifiersFromMeta(m.metaState), m_clickCount, kind, m.time } };
+    return {MouseDownEvent{*m_pressed, m.position, modifiersFromMeta(m.metaState), m_clickCount, kind, m.time}};
 }
 
 std::vector<PlatformInput> MotionRouter::release(const Motion &m, bool cancelled)
 {
-    MouseUpEvent up { *m_pressed, m.position, modifiersFromMeta(m.metaState), m_clickCount, m_kind, m.time, cancelled };
+    MouseUpEvent up{*m_pressed, m.position, modifiersFromMeta(m.metaState), m_clickCount, m_kind, m.time, cancelled};
     m_pressed.reset();
     if (cancelled) {
         m_tapCount = 0;
         m_lastTap.reset();
     }
-    return { up };
+    return {up};
 }
 
 std::vector<PlatformInput> MotionRouter::route(const Motion &m)
@@ -137,7 +136,7 @@ std::vector<PlatformInput> MotionRouter::route(const Motion &m)
     case motion::Move:
         if (m_ignoring || !m_pressed)
             return {};
-        return { MouseMoveEvent { m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time } };
+        return {MouseMoveEvent{m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time}};
     case motion::Up:
         if (m_ignoring || !m_pressed) {
             m_ignoring = false;
@@ -151,14 +150,15 @@ std::vector<PlatformInput> MotionRouter::route(const Motion &m)
         return release(m, true);
     case motion::HoverEnter:
     case motion::HoverMove:
-        return { MouseMoveEvent { m.position, std::nullopt, modifiersFromMeta(m.metaState), kindOf(m.toolType), m.time } };
-    case motion::HoverExit:
-        return { MouseExitEvent { m.position, modifiersFromMeta(m.metaState) } };
+        return {MouseMoveEvent{m.position, std::nullopt, modifiersFromMeta(m.metaState), kindOf(m.toolType), m.time}};
+    case motion::HoverExit: return {MouseExitEvent{m.position, modifiersFromMeta(m.metaState)}};
     case motion::Scroll:
-        return { ScrollWheelEvent { m.position, { m.scroll.x * kWheelLine, -m.scroll.y * kWheelLine }, false,
-                TouchPhase::Moved, modifiersFromMeta(m.metaState) } };
-    default:
-        return {};
+        return {ScrollWheelEvent{m.position,
+                                 {m.scroll.x * kWheelLine, -m.scroll.y * kWheelLine},
+                                 false,
+                                 TouchPhase::Moved,
+                                 modifiersFromMeta(m.metaState)}};
+    default: return {};
     }
 }
 

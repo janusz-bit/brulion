@@ -23,7 +23,7 @@ std::shared_ptr<FontCollection> loadFonts()
         auto f = std::make_shared<FontCollection>();
         f->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionInter-Regular.ttf");
         f->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/BrulionEmoji.ttf");
-        f->setFallbackFamilies({ u"Brulion Emoji" });
+        f->setFallbackFamilies({u"Brulion Emoji"});
         return f;
     }();
     return fonts;
@@ -32,24 +32,25 @@ std::shared_ptr<FontCollection> loadFonts()
 struct Form {
     Entity<TextInput> field;
     Form(Context<Form> &cx)
-        : field(cx.newEntity<TextInput>(TextInputOptions { u"Notatka", true, InputHandler::Purpose::Multiline, {}, {} }))
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Notatka", true, InputHandler::Purpose::Multiline, {}, {}}))
+    { }
+    AnyElement render(Window &, Context<Form> &)
     {
+        return div().sizeFull().p(10).textSize(16).child(div().w(260).child(field));
     }
-    AnyElement render(Window &, Context<Form> &) { return div().sizeFull().p(10).textSize(16).child(div().w(260).child(field)); }
 };
 
 struct Harness {
     std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
-    App app { platform, loadFonts() };
-    TestWindow &tw = platform->newWindow({ 320, 200 });
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({320, 200});
     Entity<Form> form;
-    ImeConnection ime { [this] { return tw.inputHandler(); } };
-    Harness()
-        : form(app.newEntity<Form>())
+    ImeConnection ime{[this] { return tw.inputHandler(); }};
+    Harness() : form(app.newEntity<Form>())
     {
         app.openWindow(tw, form);
         tw.settle();
-        tw.simulateClick({ 20, 20 }); // focus the field
+        tw.simulateClick({20, 20}); // focus the field
         tw.settle();
     }
     const TextInput &input() { return form.read(app).field.read(app); }
@@ -63,7 +64,10 @@ struct Harness {
     }
 };
 
-QString q(const std::optional<std::u16string> &s) { return s ? QString::fromStdU16String(*s) : QStringLiteral("<none>"); }
+QString q(const std::optional<std::u16string> &s)
+{
+    return s ? QString::fromStdU16String(*s) : QStringLiteral("<none>");
+}
 
 } // namespace
 
@@ -78,25 +82,25 @@ private Q_SLOTS:
         h.ime.setComposingText(u"za", 1);
         h.ime.setComposingText(u"zaż", 1);
         QCOMPARE(h.text(), QStringLiteral("zaż"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 3 }));
-        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState { 3, 3, 0, 3 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 3}));
+        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState{3, 3, 0, 3}));
         h.ime.setComposingText(u"zażółć", 1);
         h.ime.commitText(u"zażółć", 1);
         h.ime.commitText(u" ", 1);
         QCOMPARE(h.text(), QStringLiteral("zażółć "));
         QVERIFY(!h.marked());
-        QCOMPARE(h.sel(), (InputHandler::Selection { 7, 7 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{7, 7}));
         // Autocorrect: the composed "gesla" committed as the word it meant, with its space.
         h.ime.setComposingText(u"gesla", 1);
         h.ime.commitText(u"gęślą ", 1);
         QCOMPARE(h.text(), QStringLiteral("zażółć gęślą "));
-        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState { 13, 13, -1, -1 }));
+        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState{13, 13, -1, -1}));
         // Gesture typing: the whole word at once, then finished.
         h.ime.setComposingText(u"jaźń", 1);
         h.ime.finishComposingText();
         QCOMPARE(h.text(), QStringLiteral("zażółć gęślą jaźń"));
         QVERIFY(!h.marked());
-        QCOMPARE(h.sel(), (InputHandler::Selection { 17, 17 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{17, 17}));
     }
 
     void gboardBackspacesIntoAWord()
@@ -109,18 +113,18 @@ private Q_SLOTS:
         h.ime.setComposingRegion(0, 6);
         h.ime.endBatchEdit();
         QCOMPARE(h.text(), QStringLiteral("zażółć"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 6 }));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 6, 6 })); // the caret stays where it was
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 6}));
+        QCOMPARE(h.sel(), (InputHandler::Selection{6, 6})); // the caret stays where it was
         h.ime.setComposingText(u"zażół", 1);
         QCOMPARE(h.text(), QStringLiteral("zażół"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 5 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 5}));
         h.ime.finishComposingText();
         QVERIFY(!h.marked());
         // A region around the caret, the caret kept in it; an empty or reversed one.
         h.ime.setSelection(2, 2);
         h.ime.setComposingRegion(5, 0);
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 5 }));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 2, 2 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 5}));
+        QCOMPARE(h.sel(), (InputHandler::Selection{2, 2}));
         h.ime.setComposingRegion(3, 3);
         QVERIFY(!h.marked());
         QCOMPARE(h.text(), QStringLiteral("zażół"));
@@ -134,12 +138,12 @@ private Q_SLOTS:
         h.ime.setComposingRegion(4, 6);
         h.ime.commitText(u"miała", 1);
         QCOMPARE(h.text(), QStringLiteral("Ala miała kota"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 9, 9 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{9, 9}));
         // A selection replaced by a composition.
         h.ime.setSelection(10, 14);
         h.ime.setComposingText(u"psa", 1);
         QCOMPARE(h.text(), QStringLiteral("Ala miała psa"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 10, 13 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{10, 13}));
     }
 
     void textAroundTheCaret()
@@ -163,8 +167,8 @@ private Q_SLOTS:
         QCOMPARE(QString::fromStdU16String(h.ime.extractedText(6)->text), QStringLiteral("Zażółć"));
         // A selection made backwards is still start ≤ end for the input method.
         h.ime.setSelection(12, 7);
-        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState { 7, 12, -1, -1 }));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 12, 7 }));
+        QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState{7, 12, -1, -1}));
+        QCOMPARE(h.sel(), (InputHandler::Selection{12, 7}));
         h.ime.selectAll();
         QCOMPARE(q(h.ime.selectedText()), QStringLiteral("Zażółć gęślą jaźń"));
     }
@@ -176,18 +180,18 @@ private Q_SLOTS:
         // ≤ 0: before the new text (0 at its start, -1 one before); > 0: after it (1 at its end).
         h.ime.commitText(u"XY", 0);
         QCOMPARE(h.text(), QStringLiteral("abXY"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 2, 2 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{2, 2}));
         h.ime.commitText(u"-", -1);
         QCOMPARE(h.text(), QStringLiteral("ab-XY"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 1, 1 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{1, 1}));
         h.ime.setSelection(5, 5);
         h.ime.commitText(u"!", 100); // past the end: at the end
-        QCOMPARE(h.sel(), (InputHandler::Selection { 6, 6 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{6, 6}));
         h.ime.setSelection(0, 0);
         h.ime.setComposingText(u"zż", 2);
         QCOMPARE(h.text(), QStringLiteral("zżab-XY!"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 2 }));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 3, 3 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 2}));
+        QCOMPARE(h.sel(), (InputHandler::Selection{3, 3}));
     }
 
     void deletionsAroundTheCaret()
@@ -197,7 +201,7 @@ private Q_SLOTS:
         h.ime.setSelection(6, 6);
         h.ime.deleteSurroundingText(2, 1);
         QCOMPARE(h.text(), QStringLiteral("ala kota"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 4, 4 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{4, 4}));
         // Past the ends: only what is there.
         h.ime.deleteSurroundingText(100, 0);
         QCOMPARE(h.text(), QStringLiteral("kota"));
@@ -205,7 +209,7 @@ private Q_SLOTS:
         h.ime.setSelection(1, 3);
         h.ime.deleteSurroundingText(1, 1);
         QCOMPARE(h.text(), QStringLiteral("ot"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 0, 2 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{0, 2}));
     }
 
     void deletionKeepsTheComposition()
@@ -215,27 +219,27 @@ private Q_SLOTS:
         h.ime.setComposingRegion(0, 3);
         h.ime.deleteSurroundingText(1, 0);
         QCOMPARE(h.text(), QStringLiteral("ala m"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 0, 3 }));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 5, 5 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{0, 3}));
+        QCOMPARE(h.sel(), (InputHandler::Selection{5, 5}));
         // A deletion before the composition moves it.
         h.ime.setComposingRegion(4, 5);
         h.ime.setSelection(4, 4);
         h.ime.deleteSurroundingText(2, 0);
         QCOMPARE(h.text(), QStringLiteral("alm"));
-        QCOMPARE(h.marked(), std::optional<Range>(Range { 2, 3 }));
+        QCOMPARE(h.marked(), std::optional<Range>(Range{2, 3}));
     }
 
     void surrogatePairs()
     {
         Harness h;
         h.type(u"a😀b");
-        h.ime.setSelection(3, 3); // after the emoji (two code units)
+        h.ime.setSelection(3, 3);                                     // after the emoji (two code units)
         QCOMPARE(q(h.ime.textBeforeCursor(1)), QStringLiteral("😀")); // never half of it
         h.ime.deleteSurroundingTextInCodePoints(1, 0);
         QCOMPARE(h.text(), QStringLiteral("ab"));
         h.type(u"😀");
         QCOMPARE(h.text(), QStringLiteral("a😀b"));
-        QCOMPARE(h.sel(), (InputHandler::Selection { 3, 3 }));
+        QCOMPARE(h.sel(), (InputHandler::Selection{3, 3}));
         // In code units: one unit of a pair takes the whole pair.
         h.ime.deleteSurroundingText(1, 0);
         QCOMPARE(h.text(), QStringLiteral("ab"));
@@ -267,18 +271,18 @@ private Q_SLOTS:
     void stateToldOncePerBatch()
     {
         Harness h;
-        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState { 0, 0, -1, -1 }));
+        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState{0, 0, -1, -1}));
         QVERIFY(!h.ime.stateToReport()); // the same: nothing new
         h.ime.beginBatchEdit();
         h.ime.setComposingText(u"k", 1);
         h.ime.setComposingText(u"ko", 1);
         QVERIFY(!h.ime.stateToReport()); // inside a batch
         h.ime.endBatchEdit();
-        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState { 2, 2, 0, 2 }));
+        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState{2, 2, 0, 2}));
         h.ime.endBatchEdit(); // one too many: harmless
         QVERIFY(!h.ime.inBatch());
         h.ime.forget(); // after a restartInput
-        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState { 2, 2, 0, 2 }));
+        QCOMPARE(h.ime.stateToReport(), std::optional<ImeState>(ImeState{2, 2, 0, 2}));
     }
 
     void noFieldNoConnection()
@@ -303,89 +307,95 @@ private Q_SLOTS:
     void fingerTaps()
     {
         MotionRouter r;
-        std::vector<PlatformInput> in = r.route({ motion::Down, motion::ToolFinger, 0, 0, { 10, 20 }, {}, EventTime(1000) });
+        std::vector<PlatformInput> in =
+                r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 20}, {}, EventTime(1000)});
         QCOMPARE(in.size(), std::size_t(1));
         const auto *down = std::get_if<MouseDownEvent>(&in[0]);
         QVERIFY(down);
         QCOMPARE(down->pointer, PointerKind::Touch);
-        QCOMPARE(down->position, (Point { 10, 20 }));
+        QCOMPARE(down->position, (Point{10, 20}));
         QCOMPARE(down->clickCount, 1);
         QCOMPARE(down->time, EventTime(1000));
-        in = r.route({ motion::Move, motion::ToolFinger, 0, 0, { 12, 22 }, {}, EventTime(1010) });
+        in = r.route({motion::Move, motion::ToolFinger, 0, 0, {12, 22}, {}, EventTime(1010)});
         const auto *move = std::get_if<MouseMoveEvent>(&in.at(0));
         QVERIFY(move);
         QCOMPARE(move->pressedButton, std::optional<MouseButton>(MouseButton::Left));
         QCOMPARE(move->pointer, PointerKind::Touch);
-        in = r.route({ motion::Up, motion::ToolFinger, 0, 0, { 12, 22 }, {}, EventTime(1050) });
+        in = r.route({motion::Up, motion::ToolFinger, 0, 0, {12, 22}, {}, EventTime(1050)});
         const auto *up = std::get_if<MouseUpEvent>(&in.at(0));
         QVERIFY(up);
         QVERIFY(!up->cancelled);
         // A second tap soon and near: a double click; a third: a triple; far away: one again.
-        r.route({ motion::Down, motion::ToolFinger, 0, 0, { 14, 20 }, {}, EventTime(1200) });
-        in = r.route({ motion::Up, motion::ToolFinger, 0, 0, { 14, 20 }, {}, EventTime(1250) });
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {14, 20}, {}, EventTime(1200)});
+        in = r.route({motion::Up, motion::ToolFinger, 0, 0, {14, 20}, {}, EventTime(1250)});
         QCOMPARE(std::get<MouseUpEvent>(in.at(0)).clickCount, 2);
-        in = r.route({ motion::Down, motion::ToolFinger, 0, 0, { 14, 21 }, {}, EventTime(1400) });
+        in = r.route({motion::Down, motion::ToolFinger, 0, 0, {14, 21}, {}, EventTime(1400)});
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 3);
-        r.route({ motion::Up, motion::ToolFinger, 0, 0, { 14, 21 }, {}, EventTime(1450) });
-        in = r.route({ motion::Down, motion::ToolFinger, 0, 0, { 200, 21 }, {}, EventTime(1500) });
+        r.route({motion::Up, motion::ToolFinger, 0, 0, {14, 21}, {}, EventTime(1450)});
+        in = r.route({motion::Down, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(1500)});
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 1);
-        r.route({ motion::Up, motion::ToolFinger, 0, 0, { 200, 21 }, {}, EventTime(1550) });
-        in = r.route({ motion::Down, motion::ToolFinger, 0, 0, { 200, 21 }, {}, EventTime(2500) }); // too late
+        r.route({motion::Up, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(1550)});
+        in = r.route({motion::Down, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(2500)}); // too late
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 1);
     }
 
     void aSecondFingerCancels()
     {
         MotionRouter r;
-        r.route({ motion::Down, motion::ToolFinger, 0, 0, { 10, 10 }, {}, EventTime(0) });
-        std::vector<PlatformInput> in = r.route({ motion::PointerDown, motion::ToolFinger, 0, 0, { 10, 10 }, {}, EventTime(5), 2 });
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(0)});
+        std::vector<PlatformInput> in =
+                r.route({motion::PointerDown, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(5), 2});
         QCOMPARE(in.size(), std::size_t(1));
         QVERIFY(std::get<MouseUpEvent>(in[0]).cancelled);
         // The rest of that gesture is nobody's.
-        QVERIFY(r.route({ motion::Move, motion::ToolFinger, 0, 0, { 30, 30 }, {}, EventTime(10), 2 }).empty());
-        QVERIFY(r.route({ motion::PointerUp, motion::ToolFinger, 0, 0, { 30, 30 }, {}, EventTime(15), 2 }).empty());
-        QVERIFY(r.route({ motion::Up, motion::ToolFinger, 0, 0, { 30, 30 }, {}, EventTime(20) }).empty());
+        QVERIFY(r.route({motion::Move, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(10), 2}).empty());
+        QVERIFY(r.route({motion::PointerUp, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(15), 2}).empty());
+        QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(20)}).empty());
         // The system takes the touch: cancelled too.
-        r.route({ motion::Down, motion::ToolFinger, 0, 0, { 10, 10 }, {}, EventTime(100) });
-        in = r.route({ motion::Cancel, motion::ToolFinger, 0, 0, { 10, 10 }, {}, EventTime(110) });
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(100)});
+        in = r.route({motion::Cancel, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(110)});
         QVERIFY(std::get<MouseUpEvent>(in.at(0)).cancelled);
-        QVERIFY(r.route({ motion::Up, motion::ToolFinger, 0, 0, { 10, 10 }, {}, EventTime(120) }).empty());
+        QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(120)}).empty());
     }
 
     void pensAndMice()
     {
         MotionRouter r;
-        std::vector<PlatformInput> in = r.route({ motion::Down, motion::ToolStylus, 0, 0, { 1, 2 }, {}, EventTime(0) });
+        std::vector<PlatformInput> in = r.route({motion::Down, motion::ToolStylus, 0, 0, {1, 2}, {}, EventTime(0)});
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).pointer, PointerKind::Pen);
-        r.route({ motion::Up, motion::ToolStylus, 0, 0, { 1, 2 }, {}, EventTime(10) });
+        r.route({motion::Up, motion::ToolStylus, 0, 0, {1, 2}, {}, EventTime(10)});
         // A mouse: its button from the button state, Ctrl from the meta state, hovering, leaving.
-        in = r.route({ motion::Down, motion::ToolMouse, motion::ButtonSecondary, meta::Ctrl, { 5, 5 }, {}, EventTime(100) });
+        in = r.route(
+                {motion::Down, motion::ToolMouse, motion::ButtonSecondary, meta::Ctrl, {5, 5}, {}, EventTime(100)});
         const auto &down = std::get<MouseDownEvent>(in.at(0));
         QCOMPARE(down.pointer, PointerKind::Mouse);
         QCOMPARE(down.button, MouseButton::Right);
         QVERIFY(down.modifiers.control);
-        in = r.route({ motion::Up, motion::ToolMouse, 0, 0, { 5, 5 }, {}, EventTime(150) });
+        in = r.route({motion::Up, motion::ToolMouse, 0, 0, {5, 5}, {}, EventTime(150)});
         QCOMPARE(std::get<MouseUpEvent>(in.at(0)).button, MouseButton::Right);
-        in = r.route({ motion::HoverMove, motion::ToolMouse, 0, 0, { 7, 8 }, {}, EventTime(200) });
+        in = r.route({motion::HoverMove, motion::ToolMouse, 0, 0, {7, 8}, {}, EventTime(200)});
         const auto &hover = std::get<MouseMoveEvent>(in.at(0));
         QVERIFY(!hover.pressedButton);
-        QCOMPARE(hover.position, (Point { 7, 8 }));
-        in = r.route({ motion::HoverExit, motion::ToolMouse, 0, 0, { 7, 8 }, {}, EventTime(210) });
+        QCOMPARE(hover.position, (Point{7, 8}));
+        in = r.route({motion::HoverExit, motion::ToolMouse, 0, 0, {7, 8}, {}, EventTime(210)});
         QVERIFY(std::holds_alternative<MouseExitEvent>(in.at(0)));
         // The wheel: up (AXIS_VSCROLL > 0) moves towards the start, right (AXIS_HSCROLL > 0) on.
-        in = r.route({ motion::Scroll, motion::ToolMouse, 0, 0, { 7, 8 }, { 0.5f, 1 }, EventTime(220) });
+        in = r.route({motion::Scroll, motion::ToolMouse, 0, 0, {7, 8}, {0.5f, 1}, EventTime(220)});
         const auto &wheel = std::get<ScrollWheelEvent>(in.at(0));
-        QCOMPARE(wheel.delta, (Point { 0.5f * kWheelLine, -kWheelLine }));
+        QCOMPARE(wheel.delta, (Point{0.5f * kWheelLine, -kWheelLine}));
         QVERIFY(!wheel.precise);
         // A second Down while pressed (a mouse's other button) changes nothing.
-        r.route({ motion::Down, motion::ToolMouse, motion::ButtonPrimary, 0, { 5, 5 }, {}, EventTime(300) });
-        QVERIFY(r.route({ motion::Down, motion::ToolMouse, motion::ButtonPrimary, 0, { 5, 5 }, {}, EventTime(301) }).empty());
-        QCOMPARE(std::get<MouseUpEvent>(r.route({ motion::Up, motion::ToolMouse, 0, 0, { 5, 5 }, {}, EventTime(302) }).at(0)).button,
+        r.route({motion::Down, motion::ToolMouse, motion::ButtonPrimary, 0, {5, 5}, {}, EventTime(300)});
+        QVERIFY(r.route({motion::Down, motion::ToolMouse, motion::ButtonPrimary, 0, {5, 5}, {}, EventTime(301)})
+                        .empty());
+        QCOMPARE(
+                std::get<MouseUpEvent>(r.route({motion::Up, motion::ToolMouse, 0, 0, {5, 5}, {}, EventTime(302)}).at(0))
+                        .button,
                 MouseButton::Left);
         // A move with nothing pressed and no hover: nothing.
-        QVERIFY(r.route({ motion::Move, motion::ToolFinger, 0, 0, { 5, 5 }, {}, EventTime(400) }).empty());
-        QVERIFY(r.route({ motion::Up, motion::ToolFinger, 0, 0, { 5, 5 }, {}, EventTime(410) }).empty());
-        QVERIFY(r.route({ 42, motion::ToolFinger, 0, 0, { 5, 5 }, {}, EventTime(420) }).empty()); // unknown
+        QVERIFY(r.route({motion::Move, motion::ToolFinger, 0, 0, {5, 5}, {}, EventTime(400)}).empty());
+        QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {5, 5}, {}, EventTime(410)}).empty());
+        QVERIFY(r.route({42, motion::ToolFinger, 0, 0, {5, 5}, {}, EventTime(420)}).empty()); // unknown
     }
 
     void keys_data()
@@ -426,7 +436,8 @@ private Q_SLOTS:
         QTest::newRow("back") << 4 << 0 << uint(0) << uint(0) << "back" << "";
         QTest::newRow("menu") << 82 << 0 << uint(0) << uint(0) << "menu" << "";
         QTest::newRow("minus") << 69 << 0 << uint('-') << uint('-') << "-" << "-";
-        QTest::newRow("an emoji key") << 0 << 0 << uint(0x1F600) << uint(0x1F600) << QStringLiteral("😀") << QStringLiteral("😀");
+        QTest::newRow("an emoji key") << 0 << 0 << uint(0x1F600) << uint(0x1F600)
+                                      << QStringLiteral("😀") << QStringLiteral("😀");
         QTest::newRow("nothing") << 0 << 0 << uint(0) << uint(0) << "" << "";
     }
     void keys()

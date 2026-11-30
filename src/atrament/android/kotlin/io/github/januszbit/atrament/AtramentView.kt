@@ -1,0 +1,150 @@
+// Atrament's own Android platform, its Java half (docs/ATRAMENT.md "M4, step 2"): a SurfaceView
+// whose native part (src/atrament/android/jni.cpp) draws Atrament's frames into its surface with
+// the CPU renderer and takes its touches, keys and input method. Everything on the main thread.
+package io.github.januszbit.atrament
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.ViewConfiguration
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+
+class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+    // InputHandler::Purpose's values; -1: no field takes text.
+    private companion object {
+        const val TEXT = 0
+        const val URL = 1
+        const val EMAIL = 2
+        const val NUMBER = 3
+        const val PASSWORD = 4
+        const val MULTILINE = 5
+    }
+
+    val handle: Long
+    private val density = resources.displayMetrics.density
+    private val imm = context.getSystemService(InputMethodManager::class.java)
+    private val clipboard = context.getSystemService(ClipboardManager::class.java)
+
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        holder.addCallback(this)
+        val config = ViewConfiguration.get(context)
+        handle = nativeCreate(context.assets, config.scaledTouchSlop / density,
+            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout())
+    }
+
+    fun release() = nativeDestroy(handle)
+
+    // A real memory signal (onTrimMemory from the activity), never a pause.
+    fun trimMemory() = nativeTrimMemory(handle)
+
+    override fun surfaceCreated(holder: SurfaceHolder) {}
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+        nativeSurface(handle, holder.surface, width, height, density)
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) = nativeSurface(handle, null, width, height, density)
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        nativeFocus(handle, hasWindowFocus)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean = motion(event)
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean = motion(event) || super.onGenericMotionEvent(event)
+
+    private fun motion(e: MotionEvent): Boolean {
+        val index = e.actionIndex
+        return nativeMotion(handle, e.actionMasked, e.getToolType(index), e.buttonState, e.metaState,
+            e.getX(0) / density, e.getY(0) / density,
+            e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL),
+            e.eventTime, e.pointerCount)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (event.action == KeyEvent.ACTION_MULTIPLE) return super.dispatchKeyEvent(event)
+        val handled = nativeKey(handle, down, event.keyCode, event.metaState, event.getUnicodeChar(0),
+            event.getUnicodeChar(event.metaState), event.repeatCount > 0)
+        return handled || super.dispatchKeyEvent(event)
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = nativeField(handle) >= 0
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val purpose = nativeField(handle)
+        if (purpose < 0) return null
+        outAttrs.inputType = when (purpose) {
+            URL -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            EMAIL -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            NUMBER -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            MULTILINE -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+        }
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            if (purpose == MULTILINE) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+        val selection = IntArray(2)
+        val text = nativeExtractedText(handle, 0, selection)
+        outAttrs.initialSelStart = selection[0]
+        outAttrs.initialSelEnd = selection[1]
+        if (text != null && Build.VERSION.SDK_INT >= 30) outAttrs.setInitialSurroundingText(text)
+        return AtramentInputConnection(this)
+    }
+
+    // --- called by the native part
+
+    @Suppress("unused")
+    private fun updateSelection(selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) =
+        imm.updateSelection(this, selStart, selEnd, composingStart, composingEnd)
+
+    @Suppress("unused")
+    private fun fieldChanged(purpose: Int) {
+        imm.restartInput(this)
+        if (purpose >= 0) {
+            requestFocus()
+            imm.showSoftInput(this, 0)
+        } else {
+            imm.hideSoftInputFromWindow(windowToken, 0)
+        }
+    }
+
+    @Suppress("unused")
+    private fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
+
+    @Suppress("unused")
+    private fun readClipboard(): String? = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)?.coerceToText(context)?.toString()
+
+    private external fun nativeCreate(assets: android.content.res.AssetManager, touchSlopDp: Float, doubleTapMs: Int,
+        longPressMs: Int): Long
+    private external fun nativeDestroy(handle: Long)
+    private external fun nativeSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int, density: Float)
+    private external fun nativeFocus(handle: Long, focused: Boolean)
+    private external fun nativeMotion(handle: Long, action: Int, toolType: Int, buttonState: Int, metaState: Int,
+        x: Float, y: Float, scrollX: Float, scrollY: Float, timeMs: Long, pointerCount: Int): Boolean
+    private external fun nativeKey(handle: Long, down: Boolean, keyCode: Int, metaState: Int, baseChar: Int,
+        typedChar: Int, repeat: Boolean): Boolean
+    private external fun nativeTrimMemory(handle: Long)
+    external fun nativeField(handle: Long): Int
+    external fun nativeCommitText(handle: Long, text: String, newCursorPosition: Int, composing: Boolean): Boolean
+    external fun nativeSetComposingRegion(handle: Long, start: Int, end: Int): Boolean
+    external fun nativeFinishComposing(handle: Long): Boolean
+    external fun nativeDeleteSurrounding(handle: Long, before: Int, after: Int, codePoints: Boolean): Boolean
+    external fun nativeSetSelection(handle: Long, start: Int, end: Int): Boolean
+    external fun nativeText(handle: Long, what: Int, length: Int): String?
+    external fun nativeExtractedText(handle: Long, hintMaxChars: Int, selection: IntArray): String?
+    external fun nativeBatch(handle: Long, begin: Boolean)
+}

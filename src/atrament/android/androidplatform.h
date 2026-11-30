@@ -1,0 +1,125 @@
+#pragma once
+// Atrament's own Android platform (docs/ATRAMENT.md "M4, step 2"), over the NDK, no Qt: everything
+// on the main thread — posted tasks and timers through its looper (an eventfd and a timerfd), a
+// frame at the Choreographer's vertical blank, the CPU renderer's pixels into the view's surface.
+// AtramentView (Kotlin) drives it through JNI (jni.cpp): the surface, the size, the input.
+#include "raster/raster.h"
+#include "ui/platform.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+
+struct ANativeWindow;
+struct ALooper;
+
+namespace brulion::atrament::droid {
+
+class AndroidWindow;
+
+class AndroidPlatform final : public Platform {
+public:
+    // On the main thread (its looper takes the platform's file descriptors).
+    AndroidPlatform();
+    ~AndroidPlatform() override;
+    AndroidPlatform(const AndroidPlatform &) = delete;
+    AndroidPlatform &operator=(const AndroidPlatform &) = delete;
+
+    // The view's window (one: an AtramentView is one window).
+    std::unique_ptr<PlatformWindow> openWindow(const WindowOptions &options) override;
+    void post(std::function<void()> task) override;
+    TimerId postDelayed(std::chrono::milliseconds delay, std::function<void()> task) override;
+    void cancel(TimerId timer) override;
+    std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
+    void writeClipboard(std::u16string_view text) override;
+    std::optional<std::u16string> readClipboard() override;
+    std::chrono::milliseconds doubleClickInterval() const override { return m_doubleTap; }
+    float touchSlop() const override { return m_touchSlop; }
+    std::chrono::milliseconds longPressInterval() const override { return m_longPress; }
+
+    // ViewConfiguration's values (in dp and ms), and the system's clipboard (ClipboardManager).
+    void setGestureValues(float touchSlopDp, std::chrono::milliseconds doubleTap, std::chrono::milliseconds longPress);
+    std::function<void(std::u16string_view)> clipboardWriter;
+    std::function<std::optional<std::u16string>()> clipboardReader;
+
+private:
+    static int onTasks(int fd, int events, void *data);
+    static int onTimer(int fd, int events, void *data);
+    void runTasks();
+    void runDueTimers();
+    void armTimer();
+
+    struct Timer {
+        std::chrono::steady_clock::time_point due;
+        std::function<void()> task;
+    };
+    ALooper *m_looper = nullptr;
+    int m_taskFd = -1;
+    int m_timerFd = -1;
+    std::vector<std::function<void()>> m_tasks;
+    std::map<TimerId, Timer> m_timers;
+    TimerId m_nextTimer = 1;
+    std::optional<std::u16string> m_ownClipboard; // without a system clipboard (tests)
+    float m_touchSlop = 8;
+    std::chrono::milliseconds m_doubleTap{300};
+    std::chrono::milliseconds m_longPress{400};
+};
+
+class AndroidWindow final : public PlatformWindow {
+public:
+    AndroidWindow() = default;
+    ~AndroidWindow() override;
+
+    Size contentSize() const override { return m_size; }
+    float scaleFactor() const override { return m_density; }
+    Point mousePosition() const override { return m_pointer; }
+    Modifiers modifiers() const override { return m_modifiers; }
+    bool isActive() const override { return m_active; }
+    void requestFrame() override;
+    void present(const Scene &scene, Atlas &atlas) override;
+    void setCursor(CursorStyle) override { }
+    void inputStateChanged() override
+    {
+        if (onInputStateChanged)
+            onInputStateChanged();
+    }
+
+    // The view's surface (null: gone — frames wait for the next), its size in device px and the
+    // display's density (device px per dp).
+    void setSurface(ANativeWindow *surface);
+    void setSize(int widthPx, int heightPx, float density);
+    void setActive(bool active);
+    // The view's input, already Atrament's; whether something took it.
+    bool deliver(const PlatformInput &input);
+    // Gives back what a redraw makes again (a real memory signal: onTrimMemory).
+    void trimMemory();
+
+    std::function<void()> onInputStateChanged;
+    int framesPresented() const { return m_frames; }
+
+private:
+    struct VsyncPending;
+    static void onVsync(long frameTimeNanos, void *data);
+    void frameNow();
+
+    ANativeWindow *m_surface = nullptr;
+    Size m_size{1, 1};
+    float m_density = 1;
+    int m_widthPx = 1;
+    int m_heightPx = 1;
+    bool m_active = true;
+    bool m_wantFrame = false;
+    bool m_vsyncPending = false;
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+    Point m_pointer;
+    Modifiers m_modifiers;
+    RasterRenderer m_renderer;
+    RasterTarget m_target;
+    int m_frames = 0;
+};
+
+} // namespace brulion::atrament::droid

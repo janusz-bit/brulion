@@ -15,8 +15,8 @@ namespace brulion::atrament::droid {
 
 // android.view.MotionEvent's masked actions, tool types and button states; KeyEvent's meta state.
 namespace motion {
-inline constexpr int Down = 0, Up = 1, Move = 2, Cancel = 3, PointerDown = 5, PointerUp = 6, HoverMove = 7,
-                     Scroll = 8, HoverEnter = 9, HoverExit = 10;
+inline constexpr int Down = 0, Up = 1, Move = 2, Cancel = 3, PointerDown = 5, PointerUp = 6, HoverMove = 7, Scroll = 8,
+                     HoverEnter = 9, HoverExit = 10;
 inline constexpr int ToolFinger = 1, ToolStylus = 2, ToolMouse = 3, ToolEraser = 4;
 inline constexpr int ButtonPrimary = 1, ButtonSecondary = 2, ButtonTertiary = 4, ButtonBack = 8, ButtonForward = 16,
                      ButtonStylusPrimary = 32, ButtonStylusSecondary = 64;
@@ -44,7 +44,7 @@ struct Motion {
     int metaState = 0;
     Point position;
     Point scroll;
-    EventTime time { 0 };
+    EventTime time{0};
     int pointerCount = 1;
 };
 
@@ -54,7 +54,7 @@ struct Motion {
 // ignored; taps soon after one another near the last count as double and triple clicks.
 class MotionRouter {
 public:
-    std::chrono::milliseconds doubleTapInterval { 300 };
+    std::chrono::milliseconds doubleTapInterval{300};
     float doubleTapSlop = 32; // dp
 
     std::vector<PlatformInput> route(const Motion &m);

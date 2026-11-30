@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The gallery's APK: Atrament's own Android platform, no Qt (docs/ATRAMENT.md "M4, step 2"). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Atrament — galeria" android:hasCode="true" android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <activity android:name=".GalleryActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|density|uiMode|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
