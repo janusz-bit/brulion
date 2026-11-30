@@ -14,7 +14,6 @@
 #include "text/text.h"
 #include "util/paths.h"
 
-#include <QColor>
 #include <QHash>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -179,20 +178,28 @@ QString codeBlockHtml(const QString &lang, const QString &code, const QString &i
     return u"<pre"_s + id + u"><code"_s + cls + u'>' + esc(code) + u"</code></pre>"_s;
 }
 
+/// A tint's colour as red, green and blue (0–255).
+struct Rgb {
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    QString hex() const { return u"#%1%2%3"_s.arg(red, 2, 16, u'0').arg(green, 2, 16, u'0').arg(blue, 2, 16, u'0'); }
+};
+
 /// The colour of a block's tint: the export's palette for the theme's names (as the stylesheet's
 /// links, callouts and dates), "#rrggbb" as written; nullopt for anything else.
-std::optional<QColor> tintColor(const QString &tint)
+std::optional<Rgb> tintColor(const QString &tint)
 {
-    static const QHash<QString, QColor> palette{
-            {u"accent"_s, QColor(0x2c, 0x6a, 0xa3)}, {u"success"_s, QColor(0x2a, 0x6e, 0x44)},
-            {u"danger"_s, QColor(0xb2, 0x3c, 0x31)}, {u"warning"_s, QColor(0xc2, 0x7c, 0x0e)},
-            {u"info"_s, QColor(0x2a, 0x7d, 0x9c)},   {u"neutral"_s, QColor(0x6b, 0x72, 0x80)}};
+    static const QHash<QString, Rgb> palette{{u"accent"_s, {0x2c, 0x6a, 0xa3}}, {u"success"_s, {0x2a, 0x6e, 0x44}},
+                                             {u"danger"_s, {0xb2, 0x3c, 0x31}}, {u"warning"_s, {0xc2, 0x7c, 0x0e}},
+                                             {u"info"_s, {0x2a, 0x7d, 0x9c}},   {u"neutral"_s, {0x6b, 0x72, 0x80}}};
     if (const auto it = palette.constFind(tint); it != palette.cend())
         return *it;
     static const QRegularExpression hex(u"^#[0-9a-fA-F]{6}$"_s);
-    if (hex.match(tint).hasMatch())
-        return QColor::fromString(tint);
-    return std::nullopt;
+    if (!hex.match(tint).hasMatch())
+        return std::nullopt;
+    const auto channel = [&](int at) { return QStringView(tint).sliced(at, 2).toInt(nullptr, 16); };
+    return Rgb{channel(1), channel(3), channel(5)};
 }
 
 } // namespace
@@ -629,14 +636,14 @@ QString HtmlRenderer::fenceHtml(const ParsedNote &note, int line, const QString 
 
 QString tintStyle(const markdown::TagStyle &style)
 {
-    const std::optional<QColor> color = tintColor(style.tint);
+    const std::optional<Rgb> color = tintColor(style.tint);
     if (!color || (!style.fill && !style.bar))
         return {};
     QStringList parts;
     if (style.fill)
-        parts << u"background-color:rgba(%1,%2,%3,0.14)"_s.arg(color->red()).arg(color->green()).arg(color->blue());
+        parts << u"background-color:rgba(%1,%2,%3,0.14)"_s.arg(color->red).arg(color->green).arg(color->blue);
     if (style.bar)
-        parts << u"border-left:3px solid "_s + color->name(QColor::HexRgb) << u"padding-left:.5em"_s;
+        parts << u"border-left:3px solid "_s + color->hex() << u"padding-left:.5em"_s;
     return u" style=\""_s + parts.join(u';') + u'"';
 }
 
