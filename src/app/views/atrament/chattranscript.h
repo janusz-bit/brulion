@@ -115,7 +115,7 @@ struct ChatLook {
     float notSentMaxWidth = 560;                          // the "not sent" rule's words
     float blockGap = 2;                                   // between blocks no blank line parts
     float listGap = 6, listIndent = 18, markerWidth = 14; // a list item's marker column, a level's indent
-    float quoteBar = 3, quoteIndent = 10;
+    float quoteIndent = 0; // a quote's text in from the bubble's (ChatView's shows it as a paragraph)
     float codePaddingY = 6, codeLineFactor = 1.45f, cellPaddingY = 4;
     float hairline = 1;                                              // rules, a table's lines, a bubble's frame
     float foundFrame = 2;                                            // a search's match's frame

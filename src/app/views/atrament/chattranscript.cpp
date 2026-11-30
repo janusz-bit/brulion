@@ -66,7 +66,6 @@ constexpr SizeField<ChatLook> kSizes[] = {{"lineHeightFactor", &ChatLook::lineHe
                                           {"listGap", &ChatLook::listGap},
                                           {"listIndent", &ChatLook::listIndent},
                                           {"markerWidth", &ChatLook::markerWidth},
-                                          {"quoteBar", &ChatLook::quoteBar},
                                           {"quoteIndent", &ChatLook::quoteIndent},
                                           {"codePaddingY", &ChatLook::codePaddingY},
                                           {"codeLineFactor", &ChatLook::codeLineFactor},
@@ -698,15 +697,11 @@ at::AnyElement ChatTranscriptView::listItem(int row, int index, const ChatBlock 
     return std::move(item).child(at::div().flex1().minW0().child(richText(row, index, b.text)));
 }
 
-// A quote (a callout too): a bar on its left, its text muted.
+// A quote (a callout too): as ChatView shows one today, a paragraph (in by `quoteIndent`, 0: the
+// design names it; no bar down its side).
 at::AnyElement ChatTranscriptView::quote(int row, int index, const ChatBlock &b)
 {
-    return at::div()
-            .borderL(m_look.quoteBar)
-            .borderColor(m_look.border)
-            .pl(m_look.quoteIndent)
-            .textColor(m_look.muted)
-            .child(richText(row, index, b.text));
+    return at::div().pl(m_look.quoteIndent).child(richText(row, index, b.text));
 }
 
 // A text of a message: its runs as the editor draws them, its links asking to be followed (a

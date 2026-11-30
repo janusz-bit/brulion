@@ -402,26 +402,25 @@ void TestAtramentChatTranscript::ruleDrawn()
     QCOMPARE(lines, 1);
 }
 
-// A quote: a bar of the border's colour on its left, its text muted beside it; a task item: its box
-// in its text, no bullet.
+// A quote: as ChatView shows one, a paragraph — no bar down its side, in by `quoteIndent` (0 today);
+// a task item: its box in its text, no bullet.
 void TestAtramentChatTranscript::quoteAndTask()
 {
     Harness h(700, 700, false);
     h.model.appendRow(message(u"assistant"_s, u"> Cytat z „Lalki”\n\n- [ ] kupić bułki"_s, 1));
     h.tw.settle();
     const ChatLook &look = h.chat().look();
-    QCOMPARE(h.framed(look.border, {0, 0, 0, 3}), 1);
-    const at::AccessibilityNode *cytat = h.node(at::Role::Text, u"Lalki");
-    QVERIFY(cytat);
-    const auto [c0, c1] = h.glyphs(cytat->bounds);
-    QVERIFY(c0 >= cytat->bounds.left());
-    int muted = 0;
     for (const at::Primitive &p : h.tw.lastScene()->primitives())
-        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == look.muted
-                                                                   && g->bounds.center().y < cytat->bounds.bottom()
-                                                                   && g->bounds.center().y > cytat->bounds.top())
-            ++muted;
-    QVERIFY2(muted > 10, qPrintable(QString::number(muted)));
+        if (const auto *q = std::get_if<at::Quad>(&p))
+            QVERIFY(!(q->borderWidths.left > 0 && q->borderWidths.top == 0 && q->borderWidths.right == 0));
+    const at::Rect cytat = h.bounds(at::Role::Text, u"Lalki");
+    QCOMPARE(cytat.left() - h.part(0, ChatTranscriptView::Part::Bubble).left(), look.tokens.space3 + look.quoteIndent);
+    Harness in(700, 700, false);
+    in.setLook({{u"quoteIndent"_s, 20}});
+    in.model.appendRow(message(u"assistant"_s, u"> Cytat z „Lalki”"_s, 1));
+    in.tw.settle();
+    QCOMPARE(in.bounds(at::Role::Text, u"Lalki").left() - in.part(0, ChatTranscriptView::Part::Bubble).left(),
+             in.chat().look().tokens.space3 + 20);
     const QString dump = h.dump();
     QVERIFY2(dump.contains(u"kupić bułki"_s) && !dump.contains(u"•"_s), qPrintable(dump));
 }
