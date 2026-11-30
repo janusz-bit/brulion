@@ -30,6 +30,7 @@ constexpr wchar_t kWakeClass[] = L"AtramentWake";
 constexpr UINT kFrameMessage = WM_APP + 1; // a window's frame asked for
 constexpr UINT kWakeMessage = WM_APP + 2;  // a task posted (to the message-only window)
 constexpr UINT_PTR kModalTimer = 1;        // the queue run inside a move or resize loop
+constexpr UINT_PTR kDueTimer = 2;          // the wake window's: the queue's next timer, under any loop
 
 float scaleOf(HWND hwnd)
 {
@@ -114,6 +115,19 @@ struct Win32Platform::State {
     Appearance appearance;
 
     void runDue() { queue.runDue(Clock::now()); }
+    // The due tasks, then a timer of the wake window's for the next one: whatever loop gets the
+    // thread's messages — this platform's, Qt's dispatcher for the app's QtCore code, a modal one
+    // (DoDragDrop, a dialog) — runs the queue's timers on time.
+    void runDueAndArm()
+    {
+        runDue();
+        const auto most = std::chrono::hours(1);
+        const std::chrono::milliseconds next = queue.untilNext(most, Clock::now());
+        if (next < most)
+            SetTimer(wake, kDueTimer, UINT(std::max<std::int64_t>(1, next.count())), nullptr);
+        else
+            KillTimer(wake, kDueTimer);
+    }
 };
 
 namespace {
@@ -132,11 +146,11 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
 LRESULT CALLBACK wakeProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
-    // (Posted tasks inside a modal loop — a menu, a message box — run here; the main loop runs them
-    // after each round.)
-    if (message == kWakeMessage) {
+    // (Posted tasks and due timers under any other loop — Qt's, a menu's, a message box's — run here;
+    // the platform's own loop runs them after each round too.)
+    if (message == kWakeMessage || (message == WM_TIMER && wParam == kDueTimer)) {
         if (auto *state = reinterpret_cast<Win32Platform::State *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)))
-            state->runDue();
+            state->runDueAndArm();
         return 0;
     }
     return DefWindowProcW(hwnd, message, wParam, lParam);
@@ -757,7 +771,9 @@ void Win32Platform::post(std::function<void()> task)
 
 TimerId Win32Platform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
 {
-    return m_state->queue.schedule(Clock::now(), delay, std::move(task));
+    const TimerId id = m_state->queue.schedule(Clock::now(), delay, std::move(task));
+    PostMessageW(m_state->wake, kWakeMessage, 0, 0); // (its timer set by the loop's thread)
+    return id;
 }
 
 void Win32Platform::cancel(TimerId timer)

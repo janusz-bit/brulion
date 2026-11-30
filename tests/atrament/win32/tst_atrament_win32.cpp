@@ -2866,6 +2866,35 @@ TEST(tasksAndTimers)
     CHECK_EQ(ran.size(), 3u);
 }
 
+TEST(timersUnderAnotherLoop)
+{
+    // A loop that is not the platform's — Qt's QEventDispatcherWin32 for the app's QtCore code, a
+    // modal one (DoDragDrop, a dialog) — only gets and dispatches the thread's messages: posted tasks
+    // and due timers run all the same.
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    std::vector<int> ran;
+    const auto start = std::chrono::steady_clock::now();
+    platform->post([&] { ran.push_back(1); });
+    platform->postDelayed(60ms, [&] {
+        ran.push_back(2);
+        // (A timer set from a timer's task, under the same foreign loop.)
+        platform->postDelayed(30ms, [&] { ran.push_back(3); });
+    });
+    const auto deadline = start + 3s;
+    while (ran.size() < 3 && std::chrono::steady_clock::now() < deadline) {
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_ALLINPUT);
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    CHECK(ran == (std::vector<int>{1, 2, 3}));
+    CHECK(std::chrono::steady_clock::now() - start >= 90ms);
+}
+
 TEST(clipboard)
 {
     auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
