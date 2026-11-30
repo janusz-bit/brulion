@@ -4183,6 +4183,45 @@ native libraries stored uncompressed, so an AAB on Play is smaller), the Win32 s
 web already has, with the CPU behind it until WebGL2 lands); Android after a real device and a
 decision on old Vulkan; Windows after a real GPU.
 
+### M5: QRhi out — what goes with the Qt host (inventory, GPU stream, 2026-11-30)
+
+The QRhi renderer exists for one case: Atrament drawn inside Qt Quick's own render pass (an
+`AtramentItem`'s `QSGRenderNode`, decision D12). When the Qt host goes (M5), nothing else needs
+it: every own platform presents through `GpuPresenter` (WebGPU on Vulkan, D3D12, Metal, GL; WebGL2
+in browsers without WebGPU), and the CPU renderer stays behind it. Measured on the same page, the
+standalone renderer is already the faster present (docs/PERFORMANCE.md). What leaves, what moves,
+and what has to be true first:
+
+* **Deleted with the host** (`src/atrament/qt/`, ≈ 1 400 lines of the GPU's part):
+  `qrhirenderer.{h,cpp}` (638 lines: pipelines, the atlases' and pictures' textures, the item's
+  transform and scissor), `offscreenrhi.{h,cpp}` (an offscreen QRhi for tests and the gallery's
+  `--screenshot --renderer gpu`), `shaders/*.vert|frag` (10 Vulkan GLSL files compiled by
+  `qt_add_shaders`; their formulas live on in `gpu/shaders/atrament.wgsl` and `atrament.glsl`),
+  the `QSGRenderNode` in `qthost.cpp`, and Qt Shader Tools as a build dependency.
+* **Tests that move, not go**: `tst_atrament_qt`'s GPU-against-CPU cases run the shared scenes of
+  `tests/atrament/gpucases.h`, which `tst_atrament_gpu` (WebGPU) and `tst_atrament_webgl2`
+  already run — nothing of the pixel coverage is lost; `tst_atrament_qt_item` (the item's
+  geometry, input, the render node) goes with the item. The QRhi backends it compared (Vulkan,
+  OpenGL, lavapipe, llvmpipe) map onto wgpu-native's (`BRULION_WEBGPU_BACKEND=vulkan|gl`) and
+  WebGL2's GLES 3 on EGL.
+* **Tools to retarget first** (so the deletion is only deletion): the gallery's headless
+  `--screenshot --renderer gpu` and its frame times draw through `WebGpuOffscreen` (gpu/webgpurenderer.h,
+  the same `GpuFrameBuilder`) instead of `OffscreenRhi`; `bench_atrament_window --host qt` stays
+  only as long as the Qt host does (its `wayland` and `wayland-gpu` variants are the measurement).
+* **Comments that name it**: `gpu/gpuframe.h`, `gpu/pagesync.h`, `gpu/CMakeLists.txt`,
+  `scene/scene.h`, `scene/vectorpath.h`, `tests/atrament/gpucases.h` ("the Qt host's QRhi one")
+  — reworded when it goes.
+* **What QRhi gave that the own platforms need from WebGPU** (all there): Windows (D3D11 in Qt →
+  D3D12 through wgpu-native, `scripts/wgpu-native-windows.sh`, checked on WARP), macOS (Metal:
+  wgpu-native's Metal backend, not built or tested yet — the one open platform), phones without
+  Vulkan (Qt's GLES → wgpu-native's GLES backend, +454 KB, its rejected frames now fall to the CPU
+  instead of aborting), the browser (Qt's WebGL → WebGPU, else WebGL2).
+* **Before**: the app no longer hosts Atrament in Qt Quick (the lead's M5 steps); the own
+  platforms' default renderer decided per platform ("M5: when the GPU renderer can be the
+  default" above: Wayland's patch with the Linux stream); macOS's Metal build and a check.
+* **Owner**: the GPU stream deletes the renderer, the shaders, `OffscreenRhi` and their tests, and
+  retargets the gallery's screenshot; the lead removes the item and the render node with the host.
+
 ### M4: the desktop's appearance on Linux
 
 `freedesktop/appearance.h` reads how the user set the desktop to look and move from
