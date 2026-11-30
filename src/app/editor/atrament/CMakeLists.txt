@@ -43,6 +43,10 @@ target_include_directories(brulion_editor_atrament PUBLIC ${CMAKE_CURRENT_SOURCE
 target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor_model brulion_atrament_ui Qt6::Core Qt6::Gui)
 brulion_set_warnings(brulion_editor_atrament)
 
+if(NOT TARGET brulion_atrament_qt)
+    return() # (a build without Qt Quick: PageView alone)
+endif()
+
 qt_add_library(brulion_editor_atrament_qt STATIC foreignhost.h foreignhost.cpp)
 target_include_directories(brulion_editor_atrament_qt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor_atrament_qt PUBLIC brulion_editor_atrament brulion_editor brulion_atrament_qt

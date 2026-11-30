@@ -5,8 +5,9 @@ brulion_add_atrament_module(web SOURCES webaccessibility.cpp webaccessibility.h 
 
 # `webplatform`: the platform itself — Emscripten's timers and the page's script (atramentweb.js,
 # linked into every program that uses it).
-# (Not in the Qt app's browser build, which shows Atrament through Qt: Atrament alone, scripts/atrament-cross.)
-if(EMSCRIPTEN AND NOT TARGET Qt6::Core)
+# (Not in the Qt app's browser build, which shows Atrament through Qt: Atrament alone,
+# scripts/atrament-cross — or beside QtCore in the page probe, BRULION_WEB_PAGE_PROBE.)
+if(EMSCRIPTEN AND (NOT TARGET Qt6::Core OR BRULION_WEB_PAGE_PROBE))
     brulion_add_atrament_module(webplatform SOURCES webplatform.cpp webplatform.h DEPS web raster gpupresent)
     target_link_options(brulion_atrament_webplatform INTERFACE
         "--js-library=${CMAKE_CURRENT_SOURCE_DIR}/atramentweb.js")

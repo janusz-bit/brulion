@@ -9,6 +9,7 @@
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --webgl2 [--shots DIR]  (the same, WebGL2)
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --bench [--loads 5] [--encoding br]
 //       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu|webgl2] [--out results.json]
+//       [--first-visit-only]   (another site with Atrament's web platform: the page probe's)
 //
 // --check (exit code 1 on a failure): the first frame drawn, a click choosing a section, keys typed
 // into a field (Polish letters, Backspace), an input method's composition (CDP's imeSetComposition:
@@ -50,6 +51,7 @@ function parseArgs(argv) {
     else if (k === '--out') a.out = resolve(v());
     else if (k === '--renderer') a.renderer = v();
     else if (k === '--timeout') a.timeout = Number(v());
+    else if (k === '--first-visit-only') a.firstVisitOnly = true;
     else throw new Error(`unknown option ${k}`);
   }
   if (!a.dist || (!a.check && !a.bench && !a.gpu && !a.webgl2))
@@ -678,6 +680,11 @@ async function bench(args, url) {
   console.log(`first visit (${args.encoding}${args.throttle ? `, ${args.throttle}` : ''}): first frame ` +
     `${result.first_visit.median_first_frame_ms} ms median (max ${result.first_visit.max_first_frame_ms}), ` +
     `${result.first_visit.transferred_bytes} bytes transferred`);
+  if (args.firstVisitOnly) {
+    // (A site that is not the gallery: no service worker, no gallery to scroll.)
+    if (args.out) writeFileSync(args.out, JSON.stringify(result, null, 2));
+    return true;
+  }
   result.repeat_visit = await repeatVisit(args, url);
   console.log(`repeat visit: first frame ${round(result.repeat_visit.first_frame_ms)} ms, ` +
     `${result.repeat_visit.transferred_bytes} bytes transferred, ${result.repeat_visit.from_service_worker} files from the service worker`);

@@ -86,6 +86,15 @@ endif()
 qt_extract_metatypes(brulion_editor_model)
 brulion_set_warnings(brulion_editor_model)
 
+# A build without Qt Quick (the browser's page probe, docs/ATRAMENT.md "M5 in the browser", step 2):
+# the model and the editor drawn by Atrament only.
+if(NOT TARGET Qt6::Quick)
+    if(TARGET brulion_atrament_ui)
+        add_subdirectory(atrament)
+    endif()
+    return()
+endif()
+
 qt_add_library(brulion_editor STATIC
     blockrowdata.h blockrowdata.cpp
     resultmodels_qml.h
