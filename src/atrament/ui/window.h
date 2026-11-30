@@ -74,6 +74,12 @@ public:
     Point mousePosition() const { return m_mouse; }
     Modifiers modifiers() const { return m_modifiers; }
     bool isActive() const { return m_platform && m_platform->isActive(); }
+    // The system's look and motion (ui/platform.h Appearance) and the insets its bars and cut-outs
+    // cover (logical px; a view pads its own bars by them, edge to edge), as the platform window
+    // told them: when the window opened and at each change (appearanceChanged, resized), which also
+    // draws a frame.
+    const Appearance &appearance() const { return m_appearance; }
+    Edges safeArea() const { return m_safeArea; }
 
     // Asks for a frame (coalesced).
     void refresh();
@@ -420,6 +426,8 @@ private:
     LayoutEngine m_layout;
     Size m_viewport;
     float m_scale = 1;
+    Appearance m_appearance;
+    Edges m_safeArea;
     Point m_mouse { -1e9f, -1e9f };
     Modifiers m_modifiers;
     std::vector<std::uint64_t> m_idStack;

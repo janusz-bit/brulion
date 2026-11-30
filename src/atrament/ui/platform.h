@@ -1,7 +1,8 @@
 #pragma once
 
 // The platform interface (docs/ATRAMENT.md "Architecture"): what Atrament needs from the system —
-// windows that take a frame and give input, a main-thread queue, timers, the clipboard, cursors.
+// windows that take a frame and give input, a main-thread queue, timers, the clipboard, cursors,
+// the window's appearance and safe area, the share sheet.
 // Implemented by the Qt host (src/atrament/qt, today), by the test platform (ui/testplatform.h) and
 // later by Wayland, Win32, Android and the browser directly.
 
@@ -77,6 +78,19 @@ public:
     virtual Purpose purpose() { return Purpose::Multiline; }
 };
 
+// How the user set the system to look and move: night mode, animations off (Android's "Remove
+// animations", the web's prefers-reduced-motion, Windows' animation effects), a contrast theme, the
+// text's scale (Android's fontScale, Windows' text size). Views read it through
+// Window::appearance(); for `reducedMotion` the core ends its own animations at once (a fling
+// stops where it would have, the spinner stands still).
+struct Appearance {
+    bool dark = false;
+    bool reducedMotion = false;
+    bool highContrast = false;
+    float textScale = 1;
+    friend bool operator==(const Appearance &, const Appearance &) = default;
+};
+
 class PlatformWindow {
 public:
     virtual ~PlatformWindow() = default;
@@ -97,6 +111,11 @@ public:
     virtual void present(const Scene &scene, Atlas &atlas) = 0;
     virtual void setCursor(CursorStyle cursor) = 0;
     virtual void setTitle(std::u16string_view) { }
+    // The system's look and motion for this window; a change calls `Callbacks::appearanceChanged`.
+    virtual Appearance appearance() const { return {}; }
+    // What of the window the system's bars, a display's cut-out or rounded corners cover (insets
+    // in logical px from each edge; zero: nothing). A change calls `Callbacks::resized`.
+    virtual Edges safeArea() const { return {}; }
 
     // Who draws the window's title bar and frame: the system (server-side decorations, the
     // default) or the app (client-side: on a compositor that draws none — GNOME, weston — the app's
@@ -127,6 +146,8 @@ public:
         std::function<void()> closed;
         // The focused element's input handler, or nullptr when no element takes text.
         std::function<InputHandler *()> inputHandler;
+        // appearance() changed (no resize: the window's size and safe area stay).
+        std::function<void()> appearanceChanged;
     };
     void setCallbacks(Callbacks callbacks) { m_callbacks = std::move(callbacks); }
     const Callbacks &callbacks() const { return m_callbacks; }
@@ -141,6 +162,22 @@ struct WindowOptions {
 };
 
 using TimerId = std::uint64_t;
+
+// How fast a fling may be (logical px/s): a slower release does not fling, a faster one flings as
+// the maximum would (ui/touch.h's FlingCurve). Android's ViewConfiguration (dp there) by default.
+struct FlingLimits {
+    float minVelocity = 50;
+    float maxVelocity = 8000;
+};
+
+// What the system's share sheet sends (Android's ACTION_SEND / ACTION_SEND_MULTIPLE chooser, the
+// web's navigator.share, Windows' DataTransferManager, the desktop portal).
+struct ShareRequest {
+    std::u16string title;           // the sheet's title ("Udostępnij notatkę")
+    std::u16string text;            // plain text, may be empty
+    std::vector<std::string> files; // UTF-8 paths of files to attach, may be empty
+    std::u16string mimeType;        // of the files ("text/markdown", "image/png"); empty: guessed
+};
 
 class Platform {
 public:
@@ -166,6 +203,11 @@ public:
     // A finger held still this long is a long press (Android's GestureDetector: 400 ms by default),
     // when the platform's input method selects a word in a focused field.
     virtual std::chrono::milliseconds longPressInterval() const { return std::chrono::milliseconds(400); }
+    // The fling's limits of the platform's own lists (Android: ViewConfiguration's scaled ones).
+    virtual FlingLimits flingLimits() const { return {}; }
+    // Shows the system's share sheet with `request`; false: the platform has none (the caller
+    // copies instead).
+    virtual bool share(const ShareRequest &) { return false; }
 };
 
 } // namespace brulion::atrament

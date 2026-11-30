@@ -210,6 +210,8 @@ private Q_SLOTS:
     void flingDistanceAndDeceleration();
     void touchStopsAFling();
     void edgeStopsAFling();
+    void reducedMotionEndsTheFling();
+    void flingLimitsFromThePlatform();
     void scrollIsNoClick();
     void tapsClick();
     void elementsLongPress();
@@ -282,6 +284,18 @@ void TestAtramentTouch::flingCurve()
     // Too slow is no fling; too fast is capped.
     QVERIFY(FlingCurve(30).isEmpty());
     QCOMPARE(FlingCurve(20000).distance(), FlingCurve(kMaxFlingVelocity).distance());
+    // The limits are Android's ViewConfiguration's unless a platform gives its own.
+    QCOMPARE(kMinFlingVelocity, FlingLimits{}.minVelocity);
+    QCOMPARE(kMaxFlingVelocity, FlingLimits{}.maxVelocity);
+    const FlingLimits narrow{1000, 2000};
+    QVERIFY(FlingCurve(999, narrow).isEmpty());
+    QVERIFY(!FlingCurve(1000, narrow).isEmpty());
+    QVERIFY(!FlingCurve(-1000, narrow).isEmpty());
+    QCOMPARE(FlingCurve(1500, narrow).distance(), FlingCurve(1500).distance());
+    QCOMPARE(FlingCurve(2500, narrow).distance(), FlingCurve(2000).distance());
+    QCOMPARE(FlingCurve(-2500, narrow).distance(), -FlingCurve(2000).distance());
+    QCOMPARE(FlingCurve(-2500, narrow).velocityAt(0), -2000.0f);
+    QVERIFY(!FlingCurve(30, FlingLimits{20, 8000}).isEmpty());
 }
 
 void TestAtramentTouch::slopThenFollowsTheFinger()
@@ -434,6 +448,64 @@ void TestAtramentTouch::edgeStopsAFling()
     h.tw.advance(400ms);
     QCOMPARE(offset(), 0.0f);
     QVERIFY(!h.window->flinging());
+}
+
+void TestAtramentTouch::reducedMotionEndsTheFling()
+{
+    Harness h;
+    Entity<Rows> rows = h.app.newEntity<Rows>();
+    h.open(rows);
+    auto offset = [&] { return rows.read(h.app).scroll.offset().y; };
+    std::vector<Window::TouchTrace> traces;
+    h.window->setTouchTrace([&](const Window::TouchTrace &t) { traces.push_back(t); });
+    // Animations off: the flick's release puts the list where its fling would have stopped, in the
+    // next frame (no glide, no frames of an animation after it).
+    h.tw.setAppearance(Appearance{false, true, false, 1});
+    h.tw.simulateTouchDrag({100, 280}, {100, 80}, 80ms, 8);
+    const float released = 192;
+    QVERIFY(!h.window->flinging());
+    QVERIFY(!h.tw.animationFrameRequested());
+    QVERIFY2(std::abs((offset() - released) - FlingCurve(2500).distance()) < 2, qPrintable(QString::number(offset())));
+    QCOMPARE(traces.back().kind, Window::TouchTrace::Kind::FlingEnd);
+    QCOMPARE(traces.back().frames, 1);
+    const float landed = offset();
+    h.tw.advance(1000ms);
+    QCOMPARE(offset(), landed);
+    QCOMPARE(rows.read(h.app).clicks, 0);
+    // Turned off while a list glides: its next frame ends the fling where it was going.
+    h.tw.setAppearance({});
+    h.tw.simulateTouchDrag({100, 280}, {100, 80}, 80ms, 8);
+    h.tw.advance(100ms);
+    QVERIFY(h.window->flinging());
+    QVERIFY(offset() < landed + released + FlingCurve(2500).distance() - 100);
+    h.tw.setAppearance(Appearance{false, true, false, 1});
+    QVERIFY(!h.window->flinging());
+    QVERIFY2(std::abs(offset() - (landed + released + FlingCurve(2500).distance())) < 2,
+             qPrintable(QString::number(offset())));
+}
+
+void TestAtramentTouch::flingLimitsFromThePlatform()
+{
+    Harness h;
+    Entity<Rows> rows = h.app.newEntity<Rows>();
+    h.open(rows);
+    auto offset = [&] { return rows.read(h.app).scroll.offset().y; };
+    // A platform whose flings start at 3000 px/s and stop growing at 4000.
+    h.platform->setFlingLimits(FlingLimits{3000, 4000});
+    QCOMPARE(h.platform->flingLimits().minVelocity, 3000.0f);
+    QCOMPARE(h.platform->flingLimits().maxVelocity, 4000.0f);
+    // 2500 px/s: below its minimum — no fling (on the default limits it is one).
+    h.tw.simulateTouchDrag({100, 280}, {100, 80}, 80ms, 8);
+    QVERIFY(!h.window->flinging());
+    QCOMPARE(offset(), 192.0f);
+    // 6250 px/s (200 px in 32 ms): capped at its maximum.
+    h.tw.simulateTouchDrag({100, 280}, {100, 80}, 32ms, 8);
+    QVERIFY(h.window->flinging());
+    const float released = offset();
+    h.tw.advance(3000ms);
+    QVERIFY(!h.window->flinging());
+    QVERIFY2(std::abs((offset() - released) - FlingCurve(4000).distance()) < 2,
+             qPrintable(QString::number(offset() - released)));
 }
 
 void TestAtramentTouch::scrollIsNoClick()

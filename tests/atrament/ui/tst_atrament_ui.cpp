@@ -315,6 +315,26 @@ struct Stateful {
     }
 };
 
+// The window's appearance and safe area as a view uses them: dark or light, its bar below the top
+// inset and above the bottom one (edge to edge: the background goes under the system's bars).
+struct Looks {
+    Appearance seen;
+    Edges insets;
+    AnyElement render(Window &w, Context<Looks> &)
+    {
+        seen = w.appearance();
+        insets = w.safeArea();
+        return div()
+                .sizeFull()
+                .flexCol()
+                .bg(seen.dark ? black() : white())
+                .pt(insets.top)
+                .child(div().wFull().h(10).bg(kRed))
+                .child(div().flex1())
+                .child(div().wFull().h(insets.bottom).flexShrink0().bg(kBlue));
+    }
+};
+
 } // namespace
 
 class TestAtramentUi : public QObject {
@@ -342,6 +362,10 @@ private Q_SLOTS:
     void elementStateFollowsElement();
     void steadyFrameAllocatesNothingNew();
     void imageFit();
+    void appearanceDrawsAFrame();
+    void safeAreaReachesViews();
+    void shareGoesToThePlatform();
+    void platformDefaultsChangeNothing();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -682,6 +706,11 @@ void TestAtramentUi::scaleFactorDoublesPixels()
     QVERIFY(near(h.tw.pixel(25, 50), kRed));
     QVERIFY(near(h.tw.pixel(85, 50), white()));
     QVERIFY(near(h.tw.pixel(105, 50), kGreen));
+    // Moved to a screen of another density: a frame at once, in its pixels.
+    h.tw.setScaleFactor(1);
+    QCOMPARE(h.tw.image().width, 200);
+    QVERIFY(near(h.tw.pixel(25, 25), kRed));
+    QVERIFY(near(h.tw.pixel(52, 25), kGreen));
 }
 
 void TestAtramentUi::elementStateFollowsElement()
@@ -731,6 +760,125 @@ void TestAtramentUi::imageFit()
     QCOMPARE(Img::fitRect({ 200, 200 }, box, ObjectFit::Cover), Rect::fromXYWH(0, -25, 100, 100));
     QCOMPARE(Img::fitRect({ 20, 10 }, box, ObjectFit::ScaleDown), Rect::fromXYWH(40, 20, 20, 10));
     QCOMPARE(Img::fitRect({ 20, 10 }, box, ObjectFit::Fill), box);
+}
+
+void TestAtramentUi::appearanceDrawsAFrame()
+{
+    // A platform that says nothing: light, motion, normal contrast, the text at its size.
+    QCOMPARE(Appearance{}, (Appearance{false, false, false, 1}));
+    Harness h({100, 100});
+    Entity<Looks> looks = h.app.newEntity<Looks>();
+    Window &w = h.open(looks);
+    QCOMPARE(w.appearance(), Appearance{});
+    QVERIFY(near(h.tw.pixel(50, 50), white()));
+    // The system goes dark (night mode, with large text and animations off): a frame at once, the
+    // view sees all of it.
+    const int frames = h.tw.framesPresented();
+    const Appearance night{true, true, true, 1.3f};
+    h.tw.setAppearance(night);
+    QCOMPARE(h.tw.framesPresented(), frames + 1);
+    QCOMPARE(w.appearance(), night);
+    QCOMPARE(looks.read(h.app).seen, night);
+    QVERIFY(near(h.tw.pixel(50, 50), black()));
+    // Each field on its own.
+    QVERIFY(!(night == Appearance{false, true, true, 1.3f}));
+    QVERIFY(!(night == Appearance{true, false, true, 1.3f}));
+    QVERIFY(!(night == Appearance{true, true, false, 1.3f}));
+    QVERIFY(!(night == Appearance{true, true, true, 1}));
+    h.tw.setAppearance({});
+    QCOMPARE(looks.read(h.app).seen, Appearance{});
+    QVERIFY(near(h.tw.pixel(50, 50), white()));
+    // A window opened on a dark system is dark from its first frame.
+    Harness dark({100, 100});
+    dark.tw.setAppearance(night);
+    Window &opened = dark.open(dark.app.newEntity<Looks>());
+    QCOMPARE(opened.appearance(), night);
+    QVERIFY(near(dark.tw.pixel(50, 50), black()));
+}
+
+void TestAtramentUi::safeAreaReachesViews()
+{
+    Harness h({100, 200});
+    Entity<Looks> looks = h.app.newEntity<Looks>();
+    Window &w = h.open(looks);
+    QCOMPARE(w.safeArea(), Edges{});
+    QVERIFY(near(h.tw.pixel(50, 5), kRed));
+    QVERIFY(near(h.tw.pixel(50, 195), white()));
+    // The status bar's 24 px and the navigation bar's 16 below: told as a resize, a frame at once.
+    const int frames = h.tw.framesPresented();
+    const Edges bars{24, 0, 16, 0};
+    h.tw.setSafeArea(bars);
+    QCOMPARE(h.tw.framesPresented(), frames + 1);
+    QCOMPARE(w.safeArea(), bars);
+    QCOMPARE(looks.read(h.app).insets, bars);
+    QVERIFY(near(h.tw.pixel(50, 5), white())); // the background under the status bar
+    QVERIFY(near(h.tw.pixel(50, 30), kRed));   // the bar below it
+    QVERIFY(near(h.tw.pixel(50, 190), kBlue)); // the pad over the navigation bar
+    QVERIFY(near(h.tw.pixel(50, 180), white()));
+    h.tw.setSafeArea({});
+    QCOMPARE(w.safeArea(), Edges{});
+    QVERIFY(near(h.tw.pixel(50, 5), kRed));
+    // A window opened under the bars is padded from its first frame.
+    Harness phone({100, 200});
+    phone.tw.setSafeArea(bars);
+    Window &opened = phone.open(phone.app.newEntity<Looks>());
+    QCOMPARE(opened.safeArea(), bars);
+    QVERIFY(near(phone.tw.pixel(50, 30), kRed));
+}
+
+void TestAtramentUi::shareGoesToThePlatform()
+{
+    Harness h;
+    QVERIFY(!h.platform->lastShare());
+    // The test platform has a share sheet: the request reaches it as it was made.
+    ShareRequest note;
+    note.title = u"Udostępnij notatkę";
+    note.text = u"Zażółć gęślą jaźń";
+    note.files = {"/notatki/dziennik/2026-11-30.md"};
+    note.mimeType = u"text/markdown";
+    QVERIFY(h.app.share(note));
+    QVERIFY(h.platform->lastShare());
+    QCOMPARE(QString::fromStdU16String(h.platform->lastShare()->title), QStringLiteral("Udostępnij notatkę"));
+    QCOMPARE(QString::fromStdU16String(h.platform->lastShare()->text), QStringLiteral("Zażółć gęślą jaźń"));
+    QCOMPARE(h.platform->lastShare()->files, std::vector<std::string>{"/notatki/dziennik/2026-11-30.md"});
+    QCOMPARE(QString::fromStdU16String(h.platform->lastShare()->mimeType), QStringLiteral("text/markdown"));
+    // One without a sheet says so (the caller copies instead); the request is still recorded.
+    h.platform->setShareSheet(false);
+    ShareRequest link;
+    link.text = u"https://example.org/ą";
+    QVERIFY(!h.app.share(link));
+    QCOMPARE(QString::fromStdU16String(h.platform->lastShare()->text), QStringLiteral("https://example.org/ą"));
+    QVERIFY(h.platform->lastShare()->files.empty());
+}
+
+void TestAtramentUi::platformDefaultsChangeNothing()
+{
+    // A platform and a window that override none of the additions: no share sheet, Android's fling
+    // limits, the default appearance, no safe area.
+    struct Bare final : Platform {
+        std::unique_ptr<PlatformWindow> openWindow(const WindowOptions &) override { return nullptr; }
+        void post(std::function<void()>) override { }
+        TimerId postDelayed(std::chrono::milliseconds, std::function<void()>) override { return 0; }
+        void cancel(TimerId) override { }
+        std::chrono::steady_clock::time_point now() const override { return {}; }
+        void writeClipboard(std::u16string_view) override { }
+        std::optional<std::u16string> readClipboard() override { return std::nullopt; }
+    } bare;
+    QVERIFY(!bare.share(ShareRequest{u"Udostępnij", u"ż", {}, {}}));
+    QCOMPARE(bare.flingLimits().minVelocity, 50.0f);
+    QCOMPARE(bare.flingLimits().maxVelocity, 8000.0f);
+    struct BareWindow final : PlatformWindow {
+        Size contentSize() const override { return {10, 10}; }
+        float scaleFactor() const override { return 1; }
+        Point mousePosition() const override { return {}; }
+        Modifiers modifiers() const override { return {}; }
+        bool isActive() const override { return true; }
+        void requestFrame() override { }
+        void present(const Scene &, Atlas &) override { }
+        void setCursor(CursorStyle) override { }
+    } window;
+    QCOMPARE(window.appearance(), Appearance{});
+    QCOMPARE(window.safeArea(), Edges{});
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)

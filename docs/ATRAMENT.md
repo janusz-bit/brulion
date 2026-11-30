@@ -86,6 +86,29 @@ typed element API instead), print support.
    hosts / platforms: qt (QQuickItem; now) · wayland · x11 · win32 · android · web (later)
 ```
 
+**The platform's appearance, safe area, sharing and fling limits (built 2026-11-30).** Additions to
+`ui/platform.h`, each defaulted, so a platform that gives none changes nothing:
+`PlatformWindow::appearance()` — `Appearance { dark, reducedMotion, highContrast, textScale }` —
+told through a callback of its own, `Callbacks::appearanceChanged` (not `resized`: none of the
+window's geometry changes, and a host tells either without the other); `PlatformWindow::safeArea()`
+— the insets (logical px) the system's bars and cut-outs cover — told through `resized`.
+`Window::appearance()` and `Window::safeArea()` give them to views as the platform told them (when
+the window opened and at each change, which draws a frame): a view pads its bars by the safe area
+(edge to edge) and takes the text scale through ThemeTokens. With `reducedMotion` the core's own animations end at
+once, at their end state: a fling puts its container where it would have stopped, in the next frame
+(the flick keeps its reach without the glide; one running when animations go off ends so too), and
+`paintSpinner` draws a still frame (the arc from the top). `Platform::flingLimits()` (`FlingLimits`:
+Android's 50 and 8000 px/s by default) is what `FlingCurve` starts and caps by;
+`Platform::share(const ShareRequest &)` (title, text, files, MIME type; `App::share`) shows the
+system's share sheet, false where there is none (the caller copies). The test platform sets each
+(`TestWindow::setAppearance`, `setSafeArea`; `TestPlatform::setFlingLimits`, `setShareSheet`,
+`lastShare`). The Qt host: dark from `QStyleHints::colorScheme()`, high contrast and reduced motion
+from `QStyleHints::accessibility()` (`contrastPreference`, Qt 6.10; `motionPreference`, Qt 6.12),
+followed through their change signals; the text scale 1 (the app's Theme scales its fonts itself);
+the safe area from `QWindow::safeAreaMargins()` (Qt 6.9) where it reaches over the item, followed
+through `safeAreaMarginsChanged` and the item's moves; no share sheet (the app's own AndroidBridge
+shares today); the default fling limits.
+
 ### A frame
 
 1. **Render.** The window's root view's `render()` returns an element tree; child views render
@@ -3069,7 +3092,8 @@ granted to the chosen app), as Brulion's `AndroidBridge::shareFile` (src/platfor
 starts the chooser. Second, the window's **safe area**: AtramentLayout pads the view today, so
 Atrament never draws under the system bars; an app that wants its background behind the bars
 (edge to edge with the content inset) needs `PlatformWindow::safeArea()` (insets in logical px,
-`Callbacks::resized` when they change) and `Window::safeArea()` for its views.
+`Callbacks::resized` when they change) and `Window::safeArea()` for its views. (Both built
+2026-11-30, with the window's appearance and the fling's limits: "Architecture".)
 
 The native audit of the gallery on the emulator (2026-11-30, impeccable's `audit.native.md` and
 `android.md`, ui-ux-pro-max's rules: 48 dp targets, insets, TalkBack, Back) found, besides what

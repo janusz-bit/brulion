@@ -6,6 +6,7 @@
 #include "ui/app.h"
 #include "ui/window.h"
 
+#include <QAccessibilityHints>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QCursor>
@@ -353,6 +354,25 @@ Keystroke keystrokeFromQt(int key, Qt::KeyboardModifiers modifiers, const QStrin
     return k;
 }
 
+Appearance appearanceFromQt(Qt::ColorScheme scheme, Qt::ContrastPreference contrast, Qt::MotionPreference motion)
+{
+    Appearance a;
+    a.dark = scheme == Qt::ColorScheme::Dark;
+    a.highContrast = contrast == Qt::ContrastPreference::HighContrast;
+    a.reducedMotion = motion == Qt::MotionPreference::ReducedMotion;
+    return a;
+}
+
+Edges safeAreaWithin(QMargins margins, QSizeF window, QRectF item)
+{
+    // How far a margin reaches past the item's edge into it, within the item.
+    const auto reach = [](qreal into, qreal extent) { return float(std::max(qreal(0), std::min(into, extent))); };
+    return {reach(margins.top() - item.top(), item.height()),
+            reach(item.right() - (window.width() - margins.right()), item.width()),
+            reach(item.bottom() - (window.height() - margins.bottom()), item.height()),
+            reach(margins.left() - item.left(), item.width())};
+}
+
 // --- QtPlatform
 
 QtPlatform::QtPlatform()
@@ -471,6 +491,13 @@ AtramentItem::AtramentItem(QQuickItem *parent)
     // Hosted children (qthost.h): their fingers' drags may become the window's scrolls.
     setFiltersChildMouseEvents(true);
     m_accessibility = std::make_unique<AtramentAccessibility>(this);
+    // The system's look and motion (appearance()): a change is told, and draws a frame.
+    const QStyleHints *hints = QGuiApplication::styleHints();
+    connect(hints, &QStyleHints::colorSchemeChanged, this, &AtramentItem::systemAppearanceChanged);
+    connect(hints->accessibility(), &QAccessibilityHints::contrastPreferenceChanged, this,
+            &AtramentItem::systemAppearanceChanged);
+    connect(hints->accessibility(), &QAccessibilityHints::motionPreferenceChanged, this,
+            &AtramentItem::systemAppearanceChanged);
     // Made with a parent in a window: its scene change came before this class was there.
     if (window())
         followWindow(window());
@@ -528,6 +555,33 @@ Size AtramentItem::contentSize() const
 float AtramentItem::scaleFactor() const
 {
     return window() ? float(window()->effectiveDevicePixelRatio()) : 1.0f;
+}
+
+Appearance AtramentItem::appearance() const
+{
+    const QStyleHints *hints = QGuiApplication::styleHints();
+    return appearanceFromQt(hints->colorScheme(), hints->accessibility()->contrastPreference(),
+                            hints->accessibility()->motionPreference());
+}
+
+Edges AtramentItem::safeArea() const
+{
+    const QQuickWindow *w = window();
+    if (!w)
+        return {};
+    return safeAreaWithin(w->safeAreaMargins(), QSizeF(w->size()), mapRectToScene(QRectF(0, 0, width(), height())));
+}
+
+void AtramentItem::systemAppearanceChanged()
+{
+    if (m_callbacks.appearanceChanged)
+        m_callbacks.appearanceChanged();
+}
+
+void AtramentItem::safeAreaChanged()
+{
+    if (m_callbacks.resized)
+        m_callbacks.resized();
 }
 
 Modifiers AtramentItem::modifiers() const
@@ -694,7 +748,10 @@ QSGNode *AtramentItem::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 void AtramentItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
-    if (newGeometry.size() != oldGeometry.size() && m_callbacks.resized)
+    // Not a new size, a move: it changes how far the window's safe-area margins reach into the item,
+    // where the window has any.
+    const bool underMargins = window() && !window()->safeAreaMargins().isNull();
+    if ((newGeometry.size() != oldGeometry.size() || underMargins) && m_callbacks.resized)
         m_callbacks.resized();
 }
 
@@ -714,11 +771,13 @@ void AtramentItem::followWindow(QQuickWindow *window)
 {
     QObject::disconnect(m_frameSwapped);
     QObject::disconnect(m_activeFocusChanged);
+    QObject::disconnect(m_safeAreaChanged);
     if (window) {
         m_frameSwapped = connect(window, &QQuickWindow::frameSwapped, this, &AtramentItem::checkGpuRenderer,
                                  Qt::QueuedConnection);
         m_activeFocusChanged =
                 connect(window, &QQuickWindow::activeFocusItemChanged, this, &AtramentItem::activeFocusItemChanged);
+        m_safeAreaChanged = connect(window, &QWindow::safeAreaMarginsChanged, this, &AtramentItem::safeAreaChanged);
     }
     activeFocusItemChanged();
 }

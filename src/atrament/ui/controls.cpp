@@ -352,7 +352,11 @@ void paintSpinner(Window &w, Point c, float size, Color color, std::chrono::stea
     VectorPath ring;
     ring.addEllipse(c, r, r);
     w.strokePath(ring, {}, line, color.fadedBy(0.22f));
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 850;
+    // Animations off (Appearance::reducedMotion): a still frame, the arc from the top.
+    const auto ms =
+            w.appearance().reducedMotion
+                    ? 0
+                    : std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 850;
     const double from = -std::numbers::pi / 2 + double(ms) / 850.0 * 2 * std::numbers::pi;
     const double to = from + 100.0 / 180.0 * std::numbers::pi;
     VectorPath arc;

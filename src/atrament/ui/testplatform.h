@@ -47,6 +47,8 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override { m_cursor = cursor; }
     void setTitle(std::u16string_view title) override { m_title = title; }
+    Appearance appearance() const override { return m_appearance; }
+    Edges safeArea() const override { return m_safeArea; }
     void inputStateChanged() override { ++m_inputStateChanges; }
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override;
 
@@ -64,6 +66,10 @@ public:
     void resize(Size size);
     void setScaleFactor(float scale);
     void setActive(bool active);
+    // The system's look changed (night mode, animations off…): told to the window, which draws.
+    void setAppearance(Appearance appearance);
+    // The system's bars cover these insets now: told as a resize.
+    void setSafeArea(Edges insets);
     // Rendering pixels costs time: tests of logic can turn it off (the scene is still built).
     void setRasterize(bool on) { m_rasterize = on; }
 
@@ -116,6 +122,8 @@ public:
 
 private:
     bool send(const PlatformInput &input);
+    // Calls the window's callback (if set) for a change of the platform's, then settles.
+    void tell(const std::function<void()> &callback);
     EventTime clockTime() const;
 
     TestPlatform &m_platform;
@@ -124,6 +132,8 @@ private:
     Point m_mouse { -1e9f, -1e9f };
     Modifiers m_modifiers;
     bool m_active = true;
+    Appearance m_appearance;
+    Edges m_safeArea;
     bool m_frameRequested = false;
     bool m_animationFrameRequested = false;
     PointerKind m_touchPointer = PointerKind::Touch;
@@ -154,6 +164,13 @@ public:
     std::chrono::steady_clock::time_point now() const override { return m_now; }
     void writeClipboard(std::u16string_view text) override { m_clipboard = std::u16string(text); }
     std::optional<std::u16string> readClipboard() override { return m_clipboard; }
+    FlingLimits flingLimits() const override { return m_flingLimits; }
+    void setFlingLimits(FlingLimits limits) { m_flingLimits = limits; }
+    // Records the request; returns whether the platform has a share sheet (setShareSheet, true at
+    // first).
+    bool share(const ShareRequest &request) override;
+    const std::optional<ShareRequest> &lastShare() const { return m_lastShare; }
+    void setShareSheet(bool available) { m_shareSheet = available; }
 
     // Runs posted tasks (and the tasks they post) without moving the clock.
     void runUntilParked();
@@ -171,6 +188,9 @@ private:
     std::map<TimerId, Timer> m_timers;
     TimerId m_nextTimer = 1;
     std::optional<std::u16string> m_clipboard;
+    FlingLimits m_flingLimits;
+    std::optional<ShareRequest> m_lastShare;
+    bool m_shareSheet = true;
     std::vector<std::unique_ptr<TestWindow>> m_windows;
 };
 

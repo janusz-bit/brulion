@@ -55,8 +55,11 @@
 
 #include <QEventPoint>
 #include <QImage>
+#include <QMargins>
 #include <QPointer>
 #include <QQuickItem>
+#include <QRectF>
+#include <QSizeF>
 
 #include <atomic>
 #include <functional>
@@ -90,6 +93,8 @@ public:
     // Android: ViewConfiguration.getLongPressTimeout(), when its GestureDetector — and through it
     // Qt's input context — takes a long press; elsewhere QStyleHints::mousePressAndHoldInterval.
     std::chrono::milliseconds longPressInterval() const override;
+    // share(): none (Platform's false) — the app's own AndroidBridge (src/platform/android) shares
+    // today, outside Atrament. flingLimits(): Android's defaults, which are ViewConfiguration's.
 
 private:
     QObject *m_context;
@@ -126,6 +131,11 @@ public:
     void requestAnimationFrame() override;
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
+    // From Qt's style hints (appearanceFromQt), followed through their change signals.
+    Appearance appearance() const override;
+    // The window's safe-area margins over the item (safeAreaWithin), followed through
+    // QWindow::safeAreaMarginsChanged and the item's own moves.
+    Edges safeArea() const override;
     void inputStateChanged() override;
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override;
 
@@ -205,7 +215,11 @@ private:
     void cancelHostedGrabbers(QPointerEvent *event, const QEventPoint &point);
     bool overHostedChild(Point p) const;
     void activeFocusItemChanged();
-    // The window's signals the item follows (frames swapped, the active focus item).
+    // QStyleHints' colour scheme or accessibility hints changed: told to the window.
+    void systemAppearanceChanged();
+    // The window's safe-area margins changed: told as a resize.
+    void safeAreaChanged();
+    // The window's signals the item follows (frames swapped, the active focus item, the safe area).
     void followWindow(QQuickWindow *window);
 
     App *m_app = nullptr;
@@ -254,6 +268,7 @@ private:
     HostedTouch m_hostedTouch;
     bool m_hostedFocus = false; // a hosted child has Qt's keyboard focus
     QMetaObject::Connection m_activeFocusChanged;
+    QMetaObject::Connection m_safeAreaChanged;
     std::unique_ptr<AtramentAccessibility> m_accessibility;
     // The input method's view of the focused field, as last told (inputStateChanged).
     struct ImeState {
@@ -272,5 +287,15 @@ private:
 
 // A key event as Atrament's keystroke ("ctrl-shift-a", keyChar the text it types).
 Keystroke keystrokeFromQt(int key, Qt::KeyboardModifiers modifiers, const QString &text);
+
+// The window's appearance from QStyleHints: dark from the colour scheme (unknown: light), high
+// contrast and reduced motion from its accessibility hints (contrastPreference since Qt 6.10,
+// motionPreference since 6.12; each as Qt's platform theme reports it). The text's scale stays 1:
+// the app's Theme scales its fonts itself (Theme.fontScale), and through ThemeTokens Atrament's.
+Appearance appearanceFromQt(Qt::ColorScheme scheme, Qt::ContrastPreference contrast, Qt::MotionPreference motion);
+// How far a window's safe-area margins (QWindow::safeAreaMargins, Qt 6.9) reach into an item at
+// `item` (window coordinates) in a window of `window`'s size: each edge's inset, zero where the
+// item is clear of the margin, at most the item's size.
+Edges safeAreaWithin(QMargins margins, QSizeF window, QRectF item);
 
 } // namespace brulion::atrament

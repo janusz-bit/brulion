@@ -70,20 +70,23 @@ void TestWindow::advance(std::chrono::milliseconds by)
     }
 }
 
+void TestWindow::tell(const std::function<void()> &callback)
+{
+    if (callback)
+        callback();
+    settle();
+}
+
 void TestWindow::resize(Size size)
 {
     m_size = size;
-    if (m_callbacks.resized)
-        m_callbacks.resized();
-    settle();
+    tell(m_callbacks.resized);
 }
 
 void TestWindow::setScaleFactor(float scale)
 {
     m_scale = scale;
-    if (m_callbacks.resized)
-        m_callbacks.resized();
-    settle();
+    tell(m_callbacks.resized);
 }
 
 void TestWindow::setActive(bool active)
@@ -92,6 +95,18 @@ void TestWindow::setActive(bool active)
     if (m_callbacks.activeChanged)
         m_callbacks.activeChanged(active);
     settle();
+}
+
+void TestWindow::setAppearance(Appearance appearance)
+{
+    m_appearance = appearance;
+    tell(m_callbacks.appearanceChanged);
+}
+
+void TestWindow::setSafeArea(Edges insets)
+{
+    m_safeArea = insets;
+    tell(m_callbacks.resized);
 }
 
 bool TestWindow::send(const PlatformInput &input)
@@ -308,6 +323,12 @@ TestWindow &TestPlatform::newWindow(Size size, float scale)
 {
     m_windows.push_back(std::make_unique<TestWindow>(*this, size, scale));
     return *m_windows.back();
+}
+
+bool TestPlatform::share(const ShareRequest &request)
+{
+    m_lastShare = request;
+    return m_shareSheet;
 }
 
 void TestPlatform::post(std::function<void()> task)

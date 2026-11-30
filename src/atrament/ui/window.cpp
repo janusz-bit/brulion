@@ -39,14 +39,24 @@ Window::Window(App &app, PlatformWindow &platform, AnyView root)
     PlatformWindow::Callbacks callbacks;
     callbacks.frame = [this] { draw(); };
     callbacks.input = [this](const PlatformInput &input) { return dispatchInput(input); };
-    callbacks.resized = [this] { refresh(); };
+    callbacks.resized = [this] {
+        m_safeArea = m_platform->safeArea();
+        refresh();
+    };
     callbacks.activeChanged = [this](bool) { refresh(); };
     callbacks.inputHandler = [this] { return inputHandler(); };
+    // (Taken at once: a fling's next step, before the frame's layout, ends it with animations off.)
+    callbacks.appearanceChanged = [this] {
+        m_appearance = m_platform->appearance();
+        refresh();
+    };
     m_platform->setCallbacks(std::move(callbacks));
     // The window keeps its root view alive (as GPUI's windows do): the handle that opened it may go.
     m_app.retain(m_root.id);
     m_viewport = m_platform->contentSize();
     m_scale = m_platform->scaleFactor();
+    m_safeArea = m_platform->safeArea();
+    m_appearance = m_platform->appearance();
     refresh();
 }
 

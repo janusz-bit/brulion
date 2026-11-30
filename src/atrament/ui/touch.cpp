@@ -131,10 +131,10 @@ double parameterAt(double u)
 
 } // namespace
 
-FlingCurve::FlingCurve(float velocity)
+FlingCurve::FlingCurve(float velocity, FlingLimits limits)
 {
-    const float speed = std::min(std::abs(velocity), kMaxFlingVelocity);
-    if (!(speed >= kMinFlingVelocity))
+    const float speed = std::min(std::abs(velocity), limits.maxVelocity);
+    if (!(speed >= limits.minVelocity))
         return;
     const float sign = velocity < 0 ? -1.0f : 1.0f;
     const double l = std::log(kInflexion * double(speed) / (kFriction * kPhysicalCoeff));
@@ -566,8 +566,9 @@ bool Window::touchUp(const MouseUpEvent &up)
 void Window::startFling(ScrollState *state, bool x, bool y, Point velocity)
 {
     m_fling = {};
-    const FlingCurve fx = x ? FlingCurve(velocity.x) : FlingCurve();
-    const FlingCurve fy = y ? FlingCurve(velocity.y) : FlingCurve();
+    const FlingLimits limits = m_app.platform().flingLimits();
+    const FlingCurve fx = x ? FlingCurve(velocity.x, limits) : FlingCurve();
+    const FlingCurve fy = y ? FlingCurve(velocity.y, limits) : FlingCurve();
     if (fx.isEmpty() && fy.isEmpty())
         return;
     m_fling.active = true;
@@ -575,7 +576,10 @@ void Window::startFling(ScrollState *state, bool x, bool y, Point velocity)
     m_fling.x = fx;
     m_fling.y = fy;
     m_fling.start = m_app.platform().now();
-    if (m_platform)
+    // Animations off: the next frame, asked for now, ends it where it goes (stepFling).
+    if (m_appearance.reducedMotion)
+        refresh();
+    else if (m_platform)
         m_platform->requestAnimationFrame();
 }
 
@@ -597,7 +601,11 @@ void Window::stepFling()
         stopFling();
         return;
     }
-    const double t = std::chrono::duration<double>(m_app.platform().now() - m_fling.start).count();
+    double t = std::chrono::duration<double>(m_app.platform().now() - m_fling.start).count();
+    // Animations off (Appearance::reducedMotion): no glide — at once where the fling stops, so a
+    // flick still reaches as far.
+    if (m_appearance.reducedMotion)
+        t = std::max(m_fling.x.duration(), m_fling.y.duration());
     const Point want{m_fling.x.positionAt(t), m_fling.y.positionAt(t)};
     // By what the curve moved since the last frame: the container may have moved otherwise too
     // (the wheel, a revealed caret).

@@ -144,6 +144,29 @@ struct Harness {
     }
 };
 
+// BSpinner (paintSpinner) on the platform's clock, 30 px across in the middle of 40 × 40.
+struct Spinning {
+    AnyElement render(Window &, Context<Spinning> &)
+    {
+        return div().sizeFull().bg(white()).child(canvas([](Rect b, Window &w, App &a) {
+                                                      paintSpinner(w, b.center(), 30, rgb(0x0000ff),
+                                                                   a.platform().now());
+                                                  }).sizeFull());
+    }
+};
+
+// The window's pixels as they are now.
+QByteArray snapshot(const TestWindow &tw)
+{
+    QByteArray bytes;
+    for (int y = 0; y < tw.image().height; ++y)
+        for (int x = 0; x < tw.image().width; ++x) {
+            const Pixel p = tw.pixel(x, y);
+            bytes.append(char(p.r)).append(char(p.g)).append(char(p.b)).append(char(p.a));
+        }
+    return bytes;
+}
+
 } // namespace
 
 class TestAtramentControls : public QObject {
@@ -164,6 +187,7 @@ private Q_SLOTS:
     void sliderKeys_data();
     void sliderKeys();
     void sliderShares();
+    void spinnerStandsStillWithReducedMotion();
 };
 
 void TestAtramentControls::switchToggles()
@@ -615,6 +639,34 @@ void TestAtramentControls::segmentKeys()
     QFETCH(int, selected);
     QFETCH(int, expected);
     QCOMPARE(segmentAfterKey(key.toStdU16String(), selected, 3), expected);
+}
+
+void TestAtramentControls::spinnerStandsStillWithReducedMotion()
+{
+    auto platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({40, 40}, 1);
+    Window &w = app.openWindow(tw, app.newEntity<Spinning>());
+    auto frameAfter = [&](std::chrono::milliseconds by) {
+        platform->advanceClock(by);
+        w.refresh();
+        tw.settle();
+        return snapshot(tw);
+    };
+    // It turns: a third of a turn later the arc is elsewhere, a whole turn later where it was.
+    const QByteArray first = frameAfter(std::chrono::milliseconds(850 * 1000));
+    QCOMPARE(frameAfter(std::chrono::milliseconds(283)) == first, false);
+    QCOMPARE(frameAfter(std::chrono::milliseconds(850 - 283)), first);
+    // Animations off: a still frame whatever the clock says — the arc from the top, clockwise.
+    tw.setAppearance(Appearance{false, true, false, 1});
+    const QByteArray still = frameAfter(std::chrono::milliseconds(283));
+    QCOMPARE(still, first);
+    QCOMPARE(frameAfter(std::chrono::milliseconds(100)), still);
+    QCOMPARE(frameAfter(std::chrono::milliseconds(517)), still);
+    const Pixel top = tw.pixel(20, 6);
+    const Pixel bottom = tw.pixel(20, 33);
+    QVERIFY2(top.b > 200 && top.r < 60, qPrintable(QString::number(top.r)));
+    QVERIFY2(bottom.r > 150, qPrintable(QString::number(bottom.r))); // the faint ring only
 }
 
 QTEST_MAIN(TestAtramentControls)

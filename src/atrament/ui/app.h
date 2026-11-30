@@ -260,6 +260,8 @@ public:
     void defer(std::function<void(App &)> f);
     void writeToClipboard(std::u16string_view text) { m_platform->writeClipboard(text); }
     std::optional<std::u16string> readFromClipboard() { return m_platform->readClipboard(); }
+    // The system's share sheet (Platform::share); false: none — copy instead.
+    bool share(const ShareRequest &request) { return m_platform->share(request); }
 
     // Every change to entities happens inside an update: effects run when the outermost ends.
     template<class F>

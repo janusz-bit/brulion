@@ -22,3 +22,8 @@ target_compile_definitions(tst_atrament_qt_input PRIVATE BRULION_SOURCE_DIR="${P
 brulion_add_test(tst_atrament_qt_touch SOURCES tst_atrament_qt_touch.cpp
     LIBS brulion_atrament_qt Qt6::Quick Qt6::GuiPrivate)
 target_compile_definitions(tst_atrament_qt_touch PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# The Qt host's side of the platform's hints: the appearance from QStyleHints, the safe area from
+# the window's margins over the item, no share sheet, the fling's limits.
+brulion_add_test(tst_atrament_qt_platform SOURCES tst_atrament_qt_platform.cpp
+    LIBS brulion_atrament_qt Qt6::Quick)
+target_compile_definitions(tst_atrament_qt_platform PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

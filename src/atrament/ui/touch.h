@@ -6,6 +6,7 @@
 // wait, the frames of a fling — is the window's (Window::dispatchTouch, ui/touch.cpp).
 
 #include "base/geometry.h"
+#include "ui/platform.h"
 
 #include <array>
 #include <chrono>
@@ -13,9 +14,10 @@
 namespace brulion::atrament {
 
 // Android's ViewConfiguration, in logical px (dp there): flings slower than the first do not
-// start, faster ones are capped at the second.
-inline constexpr float kMinFlingVelocity = 50;   // px/s
-inline constexpr float kMaxFlingVelocity = 8000; // px/s
+// start, faster ones are capped at the second — the default FlingLimits (a platform gives its own:
+// Platform::flingLimits).
+inline constexpr float kMinFlingVelocity = FlingLimits{}.minVelocity; // px/s
+inline constexpr float kMaxFlingVelocity = FlingLimits{}.maxVelocity; // px/s
 // A press inside a container that can scroll waits this long before the elements see it (Android's
 // tap timeout): a drag that starts sooner is a scroll they never hear of, a tap is a press and a
 // release at once.
@@ -54,7 +56,9 @@ private:
 class FlingCurve {
 public:
     FlingCurve() = default;
-    explicit FlingCurve(float velocity); // px/s, signed; |v| < kMinFlingVelocity gives no fling
+    // px/s, signed; slower than the limits' minimum gives no fling, faster than their maximum flings
+    // as the maximum does.
+    explicit FlingCurve(float velocity, FlingLimits limits = {});
     bool isEmpty() const { return m_duration <= 0; }
     float distance() const { return m_distance; }  // signed px
     double duration() const { return m_duration; } // seconds
