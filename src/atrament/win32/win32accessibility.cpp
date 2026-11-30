@@ -456,13 +456,17 @@ public:
     {
         if (LONG(lParam) != LONG(UiaRootObjectId) || !m_exposed->window)
             return std::nullopt;
-        if (!m_exposed->window->accessibilityEnabled())
-            m_exposed->window->setAccessibilityEnabled(true);
-        Node *root = new Node(m_exposed, 0);
-        const LRESULT answer = UiaReturnRawElementProvider(m_exposed->hwnd, wParam, lParam,
-                                                           static_cast<IRawElementProviderSimple *>(root));
-        root->Release();
+        auto *provider = static_cast<IRawElementProviderSimple *>(root());
+        const LRESULT answer = UiaReturnRawElementProvider(m_exposed->hwnd, wParam, lParam, provider);
+        provider->Release();
         return answer;
+    }
+
+    void *root() override
+    {
+        if (m_exposed->window && !m_exposed->window->accessibilityEnabled())
+            m_exposed->window->setAccessibilityEnabled(true);
+        return static_cast<IRawElementProviderSimple *>(new Node(m_exposed, 0));
     }
 
     void changed(const std::vector<AccessibilityEvent> &events) override
@@ -557,6 +561,13 @@ private:
 };
 
 } // namespace
+
+IRawElementProviderSimple *uiaRootProvider(PlatformWindow &host)
+{
+    auto *w = dynamic_cast<Win32Window *>(&host);
+    UiaBridge *bridge = w ? w->uiaBridge() : nullptr;
+    return bridge ? static_cast<IRawElementProviderSimple *>(bridge->root()) : nullptr;
+}
 
 void exposeToUiAutomation(PlatformWindow &host, Window &window)
 {

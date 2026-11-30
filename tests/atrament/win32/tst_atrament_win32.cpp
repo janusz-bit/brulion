@@ -1108,6 +1108,291 @@ struct UiaClient {
 
 } // namespace
 
+namespace {
+
+std::u16string bstrText(BSTR b)
+{
+    std::u16string s = b ? std::u16string(reinterpret_cast<const char16_t *>(b), SysStringLen(b)) : u"";
+    SysFreeString(b);
+    return s;
+}
+
+// A node's property as UI Automation asks for it.
+VARIANT property(IRawElementProviderSimple *p, PROPERTYID id)
+{
+    VARIANT v;
+    VariantInit(&v);
+    p->GetPropertyValue(id, &v);
+    return v;
+}
+std::u16string nameOf(IRawElementProviderSimple *p)
+{
+    VARIANT v = property(p, UIA_NamePropertyId);
+    return v.vt == VT_BSTR ? bstrText(v.bstrVal) : u"";
+}
+long controlTypeAt(IRawElementProviderSimple *p)
+{
+    VARIANT v = property(p, UIA_ControlTypePropertyId);
+    return v.vt == VT_I4 ? v.lVal : 0;
+}
+bool flagOf(IRawElementProviderSimple *p, PROPERTYID id)
+{
+    VARIANT v = property(p, id);
+    return v.vt == VT_BOOL && v.boolVal == VARIANT_TRUE;
+}
+
+IRawElementProviderSimple *simpleOf(IRawElementProviderFragment *f)
+{
+    IRawElementProviderSimple *s = nullptr;
+    if (f) {
+        f->QueryInterface(IID_IRawElementProviderSimple, reinterpret_cast<void **>(&s));
+        f->Release();
+    }
+    return s;
+}
+IRawElementProviderFragment *fragmentOf(IRawElementProviderSimple *s)
+{
+    IRawElementProviderFragment *f = nullptr;
+    s->QueryInterface(IID_IRawElementProviderFragment, reinterpret_cast<void **>(&f));
+    return f;
+}
+IRawElementProviderSimple *go(IRawElementProviderSimple *from, NavigateDirection d)
+{
+    IRawElementProviderFragment *f = fragmentOf(from);
+    IRawElementProviderFragment *to = nullptr;
+    if (f) {
+        f->Navigate(d, &to);
+        f->Release();
+    }
+    return simpleOf(to);
+}
+
+// Every node under `root` (pre-order), as UIA walks them: first child, next sibling.
+std::vector<IRawElementProviderSimple *> walk(IRawElementProviderSimple *root)
+{
+    std::vector<IRawElementProviderSimple *> all;
+    for (IRawElementProviderSimple *c = go(root, NavigateDirection_FirstChild); c;) {
+        all.push_back(c);
+        for (IRawElementProviderSimple *d : walk(c))
+            all.push_back(d);
+        c = go(c, NavigateDirection_NextSibling);
+    }
+    return all;
+}
+
+} // namespace
+
+TEST(uiAutomationProvidersInProcess)
+{
+    // The providers as UI Automation calls them, in this process (Wine's client stubs the patterns:
+    // here they are called directly, everywhere).
+    Live<Form> live({300, 200});
+    exposeToUiAutomation(*live.host, *live.window);
+    IRawElementProviderSimple *root = uiaRootProvider(*live.host);
+    CHECK(root != nullptr);
+    if (!root)
+        return;
+    CHECK(live.waitFor([&] { return !live.window->accessibilityTree().isEmpty(); }));
+    // The root: the window's pane, hosted by its HWND, no runtime id of its own, no parent.
+    CHECK_EQ(controlTypeAt(root), long(UIA_PaneControlTypeId));
+    IRawElementProviderSimple *host = nullptr;
+    CHECK_EQ(root->get_HostRawElementProvider(&host), S_OK);
+    CHECK(host != nullptr);
+    if (host)
+        host->Release();
+    ProviderOptions options{};
+    root->get_ProviderOptions(&options);
+    CHECK((options & ProviderOptions_ServerSideProvider) != 0);
+    IRawElementProviderFragment *rootFragment = fragmentOf(root);
+    SAFEARRAY *rootId = nullptr;
+    rootFragment->GetRuntimeId(&rootId);
+    CHECK(rootId == nullptr);
+    CHECK(go(root, NavigateDirection_Parent) == nullptr);
+    CHECK(go(root, NavigateDirection_NextSibling) == nullptr);
+
+    const std::vector<IRawElementProviderSimple *> nodes = walk(root);
+    IRawElementProviderSimple *save = nullptr, *done = nullptr, *field = nullptr;
+    for (IRawElementProviderSimple *n : nodes) {
+        const long type = controlTypeAt(n);
+        const std::u16string name = nameOf(n);
+        if (type == UIA_ButtonControlTypeId && name == u"Zapisz")
+            save = n;
+        else if (type == UIA_CheckBoxControlTypeId && name == u"Gotowe")
+            done = n;
+        else if (type == UIA_EditControlTypeId)
+            field = n;
+    }
+    CHECK(save && done && field);
+    if (!save || !done || !field)
+        return;
+    // Navigation agrees with itself: the last child's previous sibling, a child's parent.
+    IRawElementProviderSimple *last = go(root, NavigateDirection_LastChild);
+    CHECK(last != nullptr);
+    IRawElementProviderSimple *beforeLast = last ? go(last, NavigateDirection_PreviousSibling) : nullptr;
+    CHECK(beforeLast != nullptr);
+    IRawElementProviderSimple *first = go(root, NavigateDirection_FirstChild);
+    CHECK(first && go(first, NavigateDirection_PreviousSibling) == nullptr);
+    IRawElementProviderSimple *parent = go(save, NavigateDirection_Parent);
+    CHECK(parent != nullptr);
+    // Properties.
+    CHECK(flagOf(save, UIA_IsEnabledPropertyId));
+    CHECK(!flagOf(save, UIA_IsOffscreenPropertyId));
+    CHECK(!flagOf(save, UIA_IsPasswordPropertyId));
+    CHECK(flagOf(save, UIA_IsControlElementPropertyId));
+    CHECK(flagOf(save, UIA_IsContentElementPropertyId));
+    CHECK(flagOf(field, UIA_IsKeyboardFocusablePropertyId));
+    VARIANT framework = property(save, UIA_FrameworkIdPropertyId);
+    CHECK(framework.vt == VT_BSTR && bstrText(framework.bstrVal) == u"Atrament");
+    VARIANT automationId = property(save, UIA_AutomationIdPropertyId);
+    CHECK(automationId.vt == VT_BSTR && !bstrText(automationId.bstrVal).empty());
+    VARIANT help = property(save, UIA_HelpTextPropertyId);
+    CHECK(help.vt == VT_EMPTY); // (no description)
+    VARIANT unknown = property(save, UIA_ItemStatusPropertyId);
+    CHECK(unknown.vt == VT_EMPTY);
+    // A runtime id: UiaAppendRuntimeId and the node's id, two nodes' differ.
+    const auto runtimeId = [](IRawElementProviderSimple *p) {
+        std::vector<int> id;
+        IRawElementProviderFragment *f = fragmentOf(p);
+        SAFEARRAY *a = nullptr;
+        f->GetRuntimeId(&a);
+        f->Release();
+        for (LONG i = 0; a && i < LONG(a->rgsabound[0].cElements); ++i) {
+            int v = 0;
+            SafeArrayGetElement(a, &i, &v);
+            id.push_back(v);
+        }
+        if (a)
+            SafeArrayDestroy(a);
+        return id;
+    };
+    const std::vector<int> saveId = runtimeId(save), doneId = runtimeId(done);
+    CHECK_EQ(saveId.size(), 3u);
+    CHECK(!saveId.empty() && saveId[0] == UiaAppendRuntimeId);
+    CHECK(saveId != doneId);
+    // Bounds on the screen: the client area's origin plus the node's rectangle at the scale.
+    IRawElementProviderFragment *saveFragment = fragmentOf(save);
+    UiaRect bounds{};
+    saveFragment->get_BoundingRectangle(&bounds);
+    POINT origin{0, 0};
+    ClientToScreen(live.hwnd, &origin);
+    CHECK(bounds.left >= origin.x + 9 && bounds.top >= origin.y + 9);
+    CHECK(bounds.width > 20 && bounds.height > 10);
+    // Hit test and the fragment root.
+    IRawElementProviderFragmentRoot *fragmentRoot = nullptr;
+    root->QueryInterface(IID_IRawElementProviderFragmentRoot, reinterpret_cast<void **>(&fragmentRoot));
+    CHECK(fragmentRoot != nullptr);
+    IRawElementProviderFragmentRoot *notRoot = nullptr;
+    CHECK_EQ(save->QueryInterface(IID_IRawElementProviderFragmentRoot, reinterpret_cast<void **>(&notRoot)),
+             E_NOINTERFACE);
+    IRawElementProviderFragment *hit = nullptr;
+    fragmentRoot->ElementProviderFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2, &hit);
+    IRawElementProviderSimple *hitSimple = simpleOf(hit);
+    CHECK(hitSimple && (nameOf(hitSimple) == u"Zapisz" || nameOf(hitSimple) == u""));
+    IRawElementProviderFragmentRoot *ownRoot = nullptr;
+    saveFragment->get_FragmentRoot(&ownRoot);
+    CHECK(ownRoot != nullptr);
+    // Patterns: the button is invoked, not toggled; the checkbox toggles; the field has a value.
+    IUnknown *pattern = nullptr;
+    save->GetPatternProvider(UIA_TogglePatternId, &pattern);
+    CHECK(pattern == nullptr);
+    save->GetPatternProvider(UIA_ValuePatternId, &pattern);
+    CHECK(pattern == nullptr);
+    save->GetPatternProvider(UIA_RangeValuePatternId, &pattern);
+    CHECK(pattern == nullptr);
+    save->GetPatternProvider(UIA_InvokePatternId, &pattern);
+    CHECK(pattern != nullptr);
+    IInvokeProvider *invoke = nullptr;
+    if (pattern) {
+        pattern->QueryInterface(IID_IInvokeProvider, reinterpret_cast<void **>(&invoke));
+        pattern->Release();
+    }
+    CHECK(invoke != nullptr);
+    if (invoke) {
+        CHECK_EQ(invoke->Invoke(), S_OK);
+        invoke->Release();
+    }
+    IUnknown *togglePattern = nullptr;
+    done->GetPatternProvider(UIA_TogglePatternId, &togglePattern);
+    IToggleProvider *toggle = nullptr;
+    if (togglePattern) {
+        togglePattern->QueryInterface(IID_IToggleProvider, reinterpret_cast<void **>(&toggle));
+        togglePattern->Release();
+    }
+    CHECK(toggle != nullptr);
+    ToggleState state = ToggleState_Indeterminate;
+    if (toggle) {
+        toggle->get_ToggleState(&state);
+        CHECK_EQ(state, ToggleState_Off);
+        CHECK_EQ(toggle->Toggle(), S_OK);
+    }
+    IUnknown *valuePattern = nullptr;
+    field->GetPatternProvider(UIA_ValuePatternId, &valuePattern);
+    IValueProvider *value = nullptr;
+    if (valuePattern) {
+        valuePattern->QueryInterface(IID_IValueProvider, reinterpret_cast<void **>(&value));
+        valuePattern->Release();
+    }
+    CHECK(value != nullptr);
+    if (value) {
+        BOOL readOnly = TRUE;
+        value->get_IsReadOnly(&readOnly);
+        CHECK(!readOnly);
+        CHECK_EQ(value->SetValue(L"Zażółć"), S_OK);
+    }
+    // Actions run by the loop, not inside UIA's call.
+    const auto form = [&]() -> const Form & { return live.view.read(*live.app); };
+    CHECK_EQ(form().saved, 0);
+    CHECK(live.waitFor([&] { return form().saved == 1 && form().done; }, 5s));
+    CHECK(form().field.read(*live.app).text() == u"Zażółć");
+    live.waitFor([] { return false; }, 100ms);
+    if (toggle) {
+        toggle->get_ToggleState(&state);
+        CHECK_EQ(state, ToggleState_On);
+        toggle->Release();
+    }
+    if (value) {
+        BSTR text = nullptr;
+        value->get_Value(&text);
+        CHECK(bstrText(text) == u"Zażółć");
+    }
+    // Focus: the field's, after its click by SetFocus.
+    IRawElementProviderFragment *fieldFragment = fragmentOf(field);
+    CHECK_EQ(fieldFragment->SetFocus(), S_OK);
+    live.waitFor([] { return false; }, 100ms);
+    CHECK(flagOf(field, UIA_HasKeyboardFocusPropertyId));
+    IRawElementProviderFragment *focused = nullptr;
+    fragmentRoot->GetFocus(&focused);
+    IRawElementProviderSimple *focusedSimple = simpleOf(focused);
+    CHECK(focusedSimple && controlTypeAt(focusedSimple) == UIA_EditControlTypeId);
+    // A button cannot be given a value.
+    IRawElementProviderFragment *saveAgain = fragmentOf(save);
+    // The window gone: its providers answer UIA_E_ELEMENTNOTAVAILABLE.
+    live.app.reset();
+    live.host.reset();
+    VARIANT gone;
+    VariantInit(&gone);
+    CHECK_EQ(save->GetPropertyValue(UIA_NamePropertyId, &gone), HRESULT(0x80040201L));
+    UiaRect none{};
+    CHECK_EQ(saveAgain->get_BoundingRectangle(&none), HRESULT(0x80040201L));
+    IRawElementProviderFragment *nowhere = nullptr;
+    CHECK_EQ(saveAgain->Navigate(NavigateDirection_Parent, &nowhere), HRESULT(0x80040201L));
+    if (value) {
+        BSTR text = nullptr;
+        CHECK_EQ(value->get_Value(&text), HRESULT(0x80040201L));
+        value->Release();
+    }
+    for (IRawElementProviderSimple *p : {focusedSimple, hitSimple, parent, first, beforeLast, last})
+        if (p)
+            p->Release();
+    for (IRawElementProviderSimple *n : nodes)
+        n->Release();
+    for (IUnknown *u :
+         std::initializer_list<IUnknown *>{saveAgain, fieldFragment, ownRoot, fragmentRoot, saveFragment, rootFragment})
+        if (u)
+            u->Release();
+    root->Release();
+}
+
 TEST(uiAutomationReadsAndActs)
 {
     Live<Form> live({300, 200});

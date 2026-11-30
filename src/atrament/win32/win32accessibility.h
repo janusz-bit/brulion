@@ -11,6 +11,8 @@
 
 #include <cstdint>
 
+struct IRawElementProviderSimple;
+
 namespace brulion::atrament {
 class PlatformWindow;
 class Window;
@@ -22,6 +24,10 @@ namespace brulion::atrament::win32 {
 // turning its accessibility on when a client first asks; the frames' changes are raised as UIA
 // events from then on. `window` must outlive `host`'s use of it (until the App goes).
 void exposeToUiAutomation(PlatformWindow &host, Window &window);
+
+// The fragment root UI Automation is handed (its reference the caller's; null before
+// exposeToUiAutomation): what a client calls, for tests that call it in process.
+IRawElementProviderSimple *uiaRootProvider(PlatformWindow &host);
 
 // --- the pure parts (tested without UI Automation)
 

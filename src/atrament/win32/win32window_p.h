@@ -27,6 +27,9 @@ public:
     virtual void changed(const std::vector<AccessibilityEvent> &events) = 0;
     // The window goes: its providers are disconnected.
     virtual void detach() = 0;
+    // The fragment root's provider (an IRawElementProviderSimple, its reference the caller's), the
+    // tree turned on — what WM_GETOBJECT hands UI Automation.
+    virtual void *root() = 0;
 };
 
 class Win32Window final : public PlatformWindow {
@@ -54,6 +57,7 @@ public:
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
     // UI Automation's bridge (win32accessibility.cpp), once the window's tree is exposed.
     void setUiaBridge(std::unique_ptr<UiaBridge> bridge) { m_uia = std::move(bridge); }
+    UiaBridge *uiaBridge() const { return m_uia.get(); }
 
 private:
     bool send(const PlatformInput &input) { return m_callbacks.input && m_callbacks.input(input); }
