@@ -1,5 +1,7 @@
 #include "io/htmlmarkdown.h"
 
+#include "io/htmldom.h"
+
 #include "io/htmlmath_p.h"
 #include "io/htmlutil_p.h"
 #include "markdown/blockdocument.h"
@@ -1490,6 +1492,504 @@ private:
     QList<OutBlock> m_blocks;
 };
 
+// --- the own HTML tree's reader (M5: no QTextDocument) ----------------------------------------------
+//
+// Reads the prepared HTML (prepare(): images as brulion-img:N, checkboxes and code languages as
+// private-use characters, quotes as margins, marks as backgrounds) parsed by io/htmldom into the
+// writers' blocks and runs, as QTextDocument's reading of the same HTML gave them: block elements
+// end the block before them and start their own, text is collapsed as HTML collapses it (none in
+// <pre>), inline elements and their styles become the runs' styles.
+
+/// Plain text of the blocks TreeReader reads (htmlToPlainText()): each block a line (or lines),
+/// list items without markers, a table's cells each a line, images left out, as QTextDocument's
+/// toPlainText() gave it.
+class PlainSink {
+public:
+    void rule(int) { line(QString()); }
+    void heading(int, const QList<Run> &runs, int) { line(textOf(runs)); }
+    void paragraph(const QList<Run> &runs, int, bool, bool) { line(textOf(runs)); }
+    void listItem(const QList<Run> &runs, std::optional<qint64>, int, std::optional<bool>, int) { line(textOf(runs)); }
+    void codeLines(QString text, int, bool, bool)
+    {
+        // (A code block's language is no text of it.)
+        if (text.startsWith(QChar(LangOpen))) {
+            const qsizetype close = text.indexOf(QChar(LangClose));
+            if (close > 0)
+                text.remove(0, close + 1);
+        }
+        line(text);
+    }
+    void table(const QList<QList<std::optional<QList<QList<Run>>>>> &rows)
+    {
+        for (const auto &row : rows)
+            for (const auto &cell : row)
+                if (cell)
+                    for (const QList<Run> &paragraph : *cell)
+                        line(textOf(paragraph));
+    }
+
+    QString text() const { return m_lines.join(u'\n'); }
+
+private:
+    static QString textOf(const QList<Run> &runs)
+    {
+        QString out;
+        for (const Run &r : runs)
+            out += r.text;
+        return out;
+    }
+    void line(QString text)
+    {
+        text.replace(QChar::Nbsp, u' ').replace(QChar::LineSeparator, u'\n');
+        text.replace(QChar(UncheckedBox), u"[ ]"_s).replace(QChar(CheckedBox), u"[x]"_s);
+        m_lines.append(text);
+    }
+
+    QStringList m_lines;
+};
+
+template<typename Sink>
+class TreeReader {
+public:
+    TreeReader(const html::Document &doc, Sink &writer) : m_doc(doc), m_writer(writer) { }
+
+    void read()
+    {
+        walk(0, Style{}, 0);
+        flush();
+    }
+
+private:
+    enum class BlockKind : quint8 { Paragraph, Heading, Item };
+    struct List {
+        bool ordered = false;
+        qint64 next = 1;
+    };
+    struct Block {
+        BlockKind kind = BlockKind::Paragraph;
+        int level = 0; ///< a heading's
+        int quote = 0;
+        bool tightTop = true; ///< a <div>'s or a bare text's: no margins
+        bool tightBottom = true;
+        bool explicitEmpty = false;   ///< an element of its own: an empty one is a blank block
+        std::optional<qint64> number; ///< an ordered list item's
+        int list = -1;                ///< an item's list (index into m_lists)
+        int indent = 0;
+        QList<Run> runs;
+        // Ended by its end tag, but not yet followed by another block: QTextDocument puts an
+        // image after it into it, and text too after a <div> (no margins) — not after the others.
+        bool closed = false;
+        bool joinsText = false;
+    };
+    static Block blockOf(BlockKind kind, int quote, bool margins = false)
+    {
+        Block b;
+        b.kind = kind;
+        b.quote = quote;
+        b.tightTop = b.tightBottom = !margins;
+        return b;
+    }
+    // A table being read: rows of cells, each cell's paragraphs; m_cell its current paragraphs.
+    struct Table {
+        QList<QList<std::optional<QList<QList<Run>>>>> rows;
+    };
+
+    static bool isDropped(QStringView tag)
+    {
+        static const QStringList dropped = {u"script"_s,   u"style"_s,  u"noscript"_s, u"template"_s, u"iframe"_s,
+                                            u"object"_s,   u"embed"_s,  u"svg"_s,      u"math"_s,     u"canvas"_s,
+                                            u"video"_s,    u"audio"_s,  u"head"_s,     u"title"_s,    u"select"_s,
+                                            u"textarea"_s, u"button"_s, u"noframes"_s, u"noembed"_s};
+        return dropped.contains(tag);
+    }
+    static bool isParagraphLike(QStringView tag)
+    {
+        static const QStringList blocks = {u"p"_s,    u"div"_s,  u"center"_s,  u"dt"_s,   u"dd"_s,       u"dl"_s,
+                                           u"body"_s, u"html"_s, u"caption"_s, u"form"_s, u"fieldset"_s, u"legend"_s};
+        return blocks.contains(tag);
+    }
+
+    /// The style an inline element (and its `style` attribute) adds.
+    static Style styled(const html::Node &n, Style s)
+    {
+        const QString &t = n.name;
+        if (t == u"b" || t == u"strong" || t == u"th")
+            s.bold = true;
+        else if (t == u"i" || t == u"em" || t == u"cite" || t == u"dfn" || t == u"var")
+            s.italic = true;
+        else if (t == u"s" || t == u"strike" || t == u"del")
+            s.strike = true;
+        else if (t == u"code" || t == u"tt" || t == u"kbd" || t == u"samp")
+            s.code = true;
+        else if (t == u"a") {
+            if (const auto href = n.attribute(u"href"))
+                s.href = *href;
+        }
+        if (const auto css = n.attribute(u"style")) {
+            for (const QStringView decl : QStringView(*css).split(u';')) {
+                const qsizetype colon = decl.indexOf(u':');
+                if (colon < 0)
+                    continue;
+                const QString prop = decl.first(colon).trimmed().toString().toLower();
+                const QString value = decl.sliced(colon + 1).trimmed().toString().toLower();
+                if (prop == u"font-weight")
+                    s.bold = value == u"bold" || value == u"bolder" || value.toInt() >= 600;
+                else if (prop == u"font-style")
+                    s.italic = value == u"italic" || value == u"oblique";
+                else if (prop == u"text-decoration" || prop == u"text-decoration-line")
+                    s.strike = s.strike || value.contains(u"line-through");
+                else if (prop == u"font-family")
+                    s.code = s.code || std::ranges::any_of(value.split(u','), isMonospaceFamily);
+                else if (prop == u"background-color" || prop == u"background")
+                    s.highlight = !value.isEmpty() && value != u"transparent" && value != u"white" && value != u"#fff"
+                                  && value != u"#ffffff" && value != u"inherit" && value != u"none"
+                                  && !value.startsWith(u"rgba(0, 0, 0, 0") && !value.startsWith(u"rgba(255, 255, 255");
+            }
+        }
+        return s;
+    }
+
+    static Style codeStyle()
+    {
+        Style s;
+        s.code = true;
+        return s;
+    }
+
+    static int quoteOf(const html::Node &n, int quote)
+    {
+        return n.name == u"blockquote" ? std::min(quote + 1, 8) : quote;
+    }
+
+    /// What follows a closed block: into it (`join`), or into a new bare block.
+    void reopen(bool join)
+    {
+        if (!m_block.closed)
+            return;
+        if (join) {
+            m_block.closed = false;
+            return;
+        }
+        flush();
+        m_block = blockOf(BlockKind::Paragraph, m_quote);
+    }
+
+    void appendText(const QString &raw, const Style &style)
+    {
+        if (m_block.closed) {
+            if (std::ranges::all_of(
+                        raw, [](QChar c) { return c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\f'; }))
+                return;
+            reopen(m_block.joinsText);
+        }
+        QString t;
+        t.reserve(raw.size());
+        for (const QChar c : raw) {
+            const bool space = c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\f';
+            if (!space) {
+                t += c;
+                continue;
+            }
+            if (!t.isEmpty() && t.back() == u' ')
+                continue;
+            if (t.isEmpty() && atBlockStartOrSpace())
+                continue;
+            t += u' ';
+        }
+        appendRun(t, style);
+    }
+
+    bool atBlockStartOrSpace() const
+    {
+        for (auto it = m_block.runs.crbegin(); it != m_block.runs.crend(); ++it) {
+            if (it->image >= 0)
+                return false;
+            if (!it->text.isEmpty())
+                return it->text.back() == u' ' || it->text.back() == QChar::LineSeparator;
+        }
+        return true;
+    }
+
+    void appendRun(const QString &t, const Style &style)
+    {
+        if (t.isEmpty())
+            return;
+        if (!m_block.runs.isEmpty() && m_block.runs.last().image < 0 && m_block.runs.last().style == style)
+            m_block.runs.last().text += t;
+        else
+            m_block.runs.append(Run{style, t, -1});
+    }
+
+    static bool hasContent(const Block &b)
+    {
+        return std::ranges::any_of(b.runs, [](const Run &r) { return r.image >= 0 || !r.text.isEmpty(); });
+    }
+
+    static bool startsBlock(QStringView tag)
+    {
+        static const QStringList blocks = {u"p"_s,   u"div"_s,    u"ul"_s,         u"ol"_s,   u"li"_s,      u"table"_s,
+                                           u"pre"_s, u"h1"_s,     u"h2"_s,         u"h3"_s,   u"h4"_s,      u"h5"_s,
+                                           u"h6"_s,  u"hr"_s,     u"dl"_s,         u"dt"_s,   u"dd"_s,      u"menu"_s,
+                                           u"dir"_s, u"center"_s, u"blockquote"_s, u"form"_s, u"fieldset"_s};
+        return blocks.contains(tag);
+    }
+
+    /// The block read so far, to the writer (or the table cell being read).
+    void flush()
+    {
+        Block b = std::exchange(m_block, blockOf(BlockKind::Paragraph, m_quote));
+        const bool content = hasContent(b);
+        // (An empty list item is no item: QTextDocument numbers only those with something in.)
+        if (!content && (!b.explicitEmpty || b.kind == BlockKind::Item))
+            return;
+        if (b.kind == BlockKind::Item && b.list >= 0 && std::size_t(b.list) < m_lists.size()
+            && m_lists[std::size_t(b.list)].ordered)
+            b.number = m_lists[std::size_t(b.list)].next++;
+        if (b.kind == BlockKind::Heading) // (bold is implied there)
+            for (Run &r : b.runs)
+                r.style.bold = false;
+        if (m_cell) {
+            m_cell->append(std::move(b.runs));
+            return;
+        }
+        switch (b.kind) {
+        case BlockKind::Heading: m_writer.heading(b.level, std::move(b.runs), b.quote); break;
+        case BlockKind::Item: m_writer.listItem(std::move(b.runs), b.number, b.indent, std::nullopt, b.quote); break;
+        case BlockKind::Paragraph: m_writer.paragraph(std::move(b.runs), b.quote, b.tightTop, b.tightBottom); break;
+        }
+    }
+
+    void startBlock(Block b)
+    {
+        flush();
+        m_block = std::move(b);
+    }
+
+    /// After a block element's end tag: the block stays open to what QTextDocument would put in
+    /// it (see Block::closed); `joinsText` for a <div>'s.
+    void endBlock(bool joinsText = false)
+    {
+        m_block.closed = true;
+        m_block.joinsText = joinsText;
+    }
+
+    void walk(int index, const Style &style, int depth)
+    {
+        const html::Node &n = m_doc.node(index);
+        if (n.kind == html::Node::Kind::Text) {
+            if (m_pre)
+                m_preText += n.text;
+            else
+                appendText(n.text, style);
+            return;
+        }
+        const QString &t = n.name;
+        if (index != 0 && isDropped(t))
+            return;
+        if (depth > 200) // (the parser's depth keeps this shallow; a guard all the same)
+            return;
+        if (m_pre) {
+            if (t == u"br")
+                m_preText += u'\n';
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            return;
+        }
+        if (t == u"br") {
+            reopen(m_block.joinsText);
+            appendRun(QString(QChar::LineSeparator), style);
+            return;
+        }
+        if (t == u"img") {
+            reopen(true);
+            const QString src = n.attribute(u"src").value_or(QString());
+            const int image = src.startsWith(ImageScheme) ? QStringView(src).sliced(ImageScheme.size()).toInt() : -1;
+            m_block.runs.append(Run{style, QString(), image});
+            return;
+        }
+        if (t == u"hr") {
+            flush();
+            m_writer.rule(m_quote);
+            m_block = blockOf(BlockKind::Paragraph, m_quote);
+            return;
+        }
+        if (t == u"pre") {
+            flush();
+            m_pre = true;
+            m_preText.clear();
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            m_pre = false;
+            QString text = m_preText;
+            // (A line break right after <pre> is no line of it.)
+            if (text.startsWith(u"\r\n"))
+                text.remove(0, 2);
+            else if (text.startsWith(u'\n'))
+                text.remove(0, 1);
+            text.replace(u"\r\n"_s, u"\n"_s).replace(u'\r', u'\n').replace(QChar::Nbsp, u' ');
+            if (m_cell)
+                m_cell->append(QList<Run>{Run{codeStyle(), text.replace(u'\n', u' '), -1}});
+            else
+                m_writer.codeLines(text, m_quote, true, true);
+            m_block = blockOf(BlockKind::Paragraph, m_quote);
+            return;
+        }
+        if (t == u"table") {
+            table(index, style, depth);
+            return;
+        }
+        if (t == u"ul" || t == u"ol" || t == u"menu" || t == u"dir") {
+            flush();
+            List list;
+            list.ordered = t == u"ol";
+            list.next = n.attribute(u"start").value_or(u"1"_s).toLongLong();
+            m_lists.push_back(list);
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            m_lists.pop_back();
+            endBlock();
+            return;
+        }
+        if (t == u"li") {
+            Block item = blockOf(BlockKind::Item, m_quote);
+            item.indent = int(m_lists.size());
+            item.list = int(m_lists.size()) - 1;
+            startBlock(std::move(item));
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            flush(); // (numbered while its list is the one open)
+            endBlock();
+            return;
+        }
+        if (t.size() == 2 && t[0] == u'h' && t[1] >= u'1' && t[1] <= u'6') {
+            Block heading = blockOf(BlockKind::Heading, m_quote);
+            heading.level = t[1].unicode() - u'0';
+            startBlock(std::move(heading));
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            endBlock();
+            return;
+        }
+        if (t == u"blockquote") {
+            flush();
+            const int outer = m_quote;
+            m_quote = quoteOf(n, m_quote);
+            m_block = blockOf(BlockKind::Paragraph, m_quote, true);
+            for (const int c : n.children)
+                walk(c, style, depth + 1);
+            flush();
+            m_quote = outer;
+            m_block = blockOf(BlockKind::Paragraph, m_quote);
+            return;
+        }
+        if (index != 0 && isParagraphLike(t)) {
+            // A <p> or <div> right inside a list item with nothing yet: the item's own text.
+            if (m_block.kind == BlockKind::Item && !m_block.closed && !hasContent(m_block)) {
+                for (const int c : n.children)
+                    walk(c, styled(n, style), depth + 1);
+                return;
+            }
+            const bool margins = t == u"p";
+            Block paragraph = blockOf(BlockKind::Paragraph, m_quote, margins);
+            // (An element with no block inside it: an empty one is a blank block.)
+            paragraph.explicitEmpty =
+                    (t == u"p" || t == u"div") && std::ranges::none_of(n.children, [&](int c) {
+                        return m_doc.node(c).kind == html::Node::Kind::Element && startsBlock(m_doc.node(c).name);
+                    });
+            startBlock(std::move(paragraph));
+            for (const int c : n.children)
+                walk(c, styled(n, style), depth + 1);
+            endBlock(t == u"div" || t == u"center");
+            return;
+        }
+        const Style inner = index == 0 ? style : styled(n, style);
+        for (const int c : n.children)
+            walk(c, inner, depth + 1);
+    }
+
+    void table(int index, const Style &style, int depth)
+    {
+        flush();
+        Table table;
+        // Rows in order, whether in thead / tbody / tfoot or not.
+        std::vector<int> rows;
+        std::vector<int> stack{index};
+        while (!stack.empty()) {
+            const int i = stack.back();
+            stack.pop_back();
+            const html::Node &n = m_doc.node(i);
+            for (auto it = n.children.crbegin(); it != n.children.crend(); ++it) {
+                const html::Node &c = m_doc.node(*it);
+                if (c.isElement(u"tr"))
+                    rows.push_back(*it);
+                else if (c.isElement(u"thead") || c.isElement(u"tbody") || c.isElement(u"tfoot"))
+                    stack.push_back(*it);
+            }
+        }
+        std::ranges::sort(rows);
+        // Spans: cells covered by a rowspan from above, per column.
+        QList<int> coveredBelow;
+        for (const int r : rows) {
+            QList<std::optional<QList<QList<Run>>>> row;
+            qsizetype col = 0;
+            const auto skipCovered = [&] {
+                while (col < coveredBelow.size() && coveredBelow[col] > 0) {
+                    --coveredBelow[col];
+                    row.append(std::nullopt);
+                    ++col;
+                }
+            };
+            for (const int c : m_doc.node(r).children) {
+                const html::Node &cell = m_doc.node(c);
+                if (!cell.isElement(u"td") && !cell.isElement(u"th"))
+                    continue;
+                skipCovered();
+                QList<QList<Run>> paragraphs;
+                QList<QList<Run>> *saved = m_cell;
+                const Block savedBlock = std::exchange(m_block, blockOf(BlockKind::Paragraph, m_quote));
+                m_cell = &paragraphs;
+                for (const int k : cell.children)
+                    walk(k, styled(cell, style), depth + 1);
+                flush();
+                m_cell = saved;
+                m_block = savedBlock;
+                row.append(std::move(paragraphs));
+                const int colspan = std::clamp(cell.attribute(u"colspan").value_or(u"1"_s).toInt(), 1, 64);
+                const int rowspan = std::clamp(cell.attribute(u"rowspan").value_or(u"1"_s).toInt(), 1, 1000);
+                if (coveredBelow.size() < col + colspan)
+                    coveredBelow.resize(col + colspan);
+                coveredBelow[col] = rowspan - 1;
+                for (int k = 1; k < colspan; ++k) {
+                    row.append(std::nullopt);
+                    coveredBelow[col + k] = rowspan - 1;
+                }
+                col += colspan;
+            }
+            skipCovered();
+            table.rows.append(std::move(row));
+        }
+        if (m_cell) { // (a table in a cell: its text joins the cell's)
+            for (const auto &row : table.rows)
+                for (const auto &cell : row)
+                    if (cell)
+                        for (const auto &paragraph : *cell)
+                            m_cell->append(paragraph);
+        } else {
+            m_writer.table(table.rows);
+        }
+        m_block = blockOf(BlockKind::Paragraph, m_quote);
+    }
+
+    const html::Document &m_doc;
+    Sink &m_writer;
+    Block m_block;
+    int m_quote = 0;
+    std::vector<List> m_lists;
+    bool m_pre = false;
+    QString m_preText;
+    QList<QList<Run>> *m_cell = nullptr; ///< a table cell's paragraphs, while one is read
+};
+
 bool isAsciiPunctuation(QChar c)
 {
     const char16_t u = c.unicode();
@@ -2149,6 +2649,12 @@ QString detail::splitLongLists(const QString &html, int maxItems, int *parts)
 
 QString detail::htmlToPlainTextWithListLimit(const QString &html, int maxListItems)
 {
+    if (qEnvironmentVariable("BRULION_HTML_READER") == u"own") { // (M5's parity run: the own reader)
+        const html::Document tree = html::Document::parse(prepare(html, {}).html);
+        PlainSink sink;
+        TreeReader<PlainSink>(tree, sink).read();
+        return sink.text();
+    }
     SafeDocument doc;
     doc.setHtml(splitLongLists(prepare(html, {}).html, maxListItems));
     QString text = doc.toPlainText();
@@ -2166,6 +2672,17 @@ HtmlMarkdown detail::htmlToMarkdownWithListLimit(const QString &html, const Html
                                                  int maxListItems)
 {
     const Prepared prepared = prepare(html, options);
+    if (qEnvironmentVariable("BRULION_HTML_READER") == u"own") { // (M5's parity run: the own reader)
+        const html::Document tree = html::Document::parse(prepared.html);
+        BlockWriter writer(prepared.images, options);
+        TreeReader<BlockWriter>(tree, writer).read();
+        HtmlMarkdown out;
+        out.markdown = escapeTextFormulas(putFormulas(writer.markdown(), prepared.formulas));
+        if (options.mathFormulas)
+            out.markdown.remove(QChar(FormulaOpen)).remove(QChar(FormulaClose));
+        out.title = tree.title();
+        return out;
+    }
     const ListSplitter::Result split = ListSplitter(prepared.html).split(maxListItems);
     SafeDocument doc;
     doc.setHtml(split.html);

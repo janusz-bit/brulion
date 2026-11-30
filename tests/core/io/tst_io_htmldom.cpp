@@ -190,8 +190,10 @@ void TestHtmlDom::broken_data()
     QTest::addColumn<QString>("dump");
     QTest::newRow("lone <") << u"a < b <3 c"_s << u"\"a < b <3 c\""_s;
     QTest::newRow("< at the end") << u"a<"_s << u"\"a<\""_s;
-    QTest::newRow("unclosed tag") << u"a<b"_s << u"\"a<b\""_s;
-    QTest::newRow("unclosed attribute") << u"a<a href=\"x>b"_s << u"\"a<a href=\"x>b\""_s;
+    // (The end of the text inside a tag: the tag is dropped, as browsers drop it.)
+    QTest::newRow("unclosed tag") << u"a<b"_s << u"\"a\""_s;
+    QTest::newRow("unclosed attribute") << u"a<a href=\"x>b"_s << u"\"a\""_s;
+    QTest::newRow("unclosed end tag") << u"a</b"_s << u"\"a\""_s;
     QTest::newRow("stray end") << u"a</b>c</p>d"_s << u"\"acd\""_s;
     QTest::newRow("unclosed element") << u"<b>a<i>b"_s << u"b(\"a\" i(\"b\"))"_s;
     QTest::newRow("misnested") << u"<b>a<i>b</b>c</i>d"_s << u"b(\"a\" i(\"b\")) \"cd\""_s;

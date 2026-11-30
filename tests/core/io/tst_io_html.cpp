@@ -216,6 +216,7 @@ class TestIoHtml : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+
     void convert_data()
     {
         QTest::addColumn<QString>("html");

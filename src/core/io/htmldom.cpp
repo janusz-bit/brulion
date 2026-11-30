@@ -306,11 +306,11 @@ private:
                 text(m_html.sliced(lt + 9, stop - lt - 9), false);
                 return end < 0 ? n : end + 3;
             }
-            const qsizetype end = m_html.indexOf(u'>', lt + 2); // (a doctype, a bogus comment)
+            const qsizetype end = findChar(u'>', lt + 2); // (a doctype, a bogus comment)
             return end < 0 ? n : end + 1;
         }
         if (c == u'?') {
-            const qsizetype end = m_html.indexOf(u'>', lt + 2);
+            const qsizetype end = findChar(u'>', lt + 2);
             return end < 0 ? n : end + 1;
         }
         if (c == u'/') {
@@ -327,7 +327,7 @@ private:
 
     qsizetype bogusEnd(qsizetype lt)
     {
-        const qsizetype end = m_html.indexOf(u'>', lt + 2);
+        const qsizetype end = findChar(u'>', lt + 2);
         return end < 0 ? m_html.size() : end + 1;
     }
 
@@ -343,16 +343,16 @@ private:
     {
         qsizetype i = lt + 2;
         const QString name = tagName(i);
-        const qsizetype end = m_html.indexOf(u'>', i);
+        const qsizetype end = findChar(u'>', i);
         if (end < 0)
-            return -1;
+            return m_html.size(); // (as a start tag's)
         close(name);
         return end + 1;
     }
 
     /// Reads the attributes from `i` up to the tag's `>`; the index after it, -1 when the tag never
     /// ends (an unclosed quote or no `>`).
-    qsizetype attributes(qsizetype i, QList<Attribute> &out, bool &selfClosing) const
+    qsizetype attributes(qsizetype i, QList<Attribute> &out, bool &selfClosing)
     {
         const qsizetype n = m_html.size();
         while (true) {
@@ -377,7 +377,7 @@ private:
                 while (i < n && isSpace(m_html[i]))
                     ++i;
                 if (i < n && (m_html[i] == u'"' || m_html[i] == u'\'')) {
-                    const qsizetype close = m_html.indexOf(m_html[i], i + 1);
+                    const qsizetype close = findChar(m_html[i], i + 1);
                     if (close < 0)
                         return -1;
                     value = decodeCharacterReferences(m_html.sliced(i + 1, close - i - 1));
@@ -403,7 +403,7 @@ private:
         bool selfClosing = false;
         const qsizetype after = attributes(i, element.attributes, selfClosing);
         if (after < 0)
-            return -1;
+            return m_html.size(); // (the end inside a tag: the tag is no more, as in browsers)
         const QString name = element.name;
         implicitEnds(name);
         if (isVoidElement(name)) {
@@ -432,7 +432,7 @@ private:
             popTo(m_open.size() - 1);
             if (end < 0)
                 return m_html.size();
-            const qsizetype close = m_html.indexOf(u'>', end);
+            const qsizetype close = findChar(u'>', end);
             return close < 0 ? m_html.size() : close + 1;
         }
         const int node = depth() < m_maxDepth ? add(std::move(element)) : -1;
@@ -503,7 +503,21 @@ private:
             }
     }
 
+    /// `m_html.indexOf(c, from)`, remembering where a character is no more (unclosed quotes and
+    /// tags in their thousands: no rescan of the rest for each).
+    qsizetype findChar(QChar c, qsizetype from)
+    {
+        const auto known = m_noneFrom.constFind(c.unicode());
+        if (known != m_noneFrom.cend() && from >= *known)
+            return -1;
+        const qsizetype at = m_html.indexOf(c, from);
+        if (at < 0)
+            m_noneFrom[c.unicode()] = known == m_noneFrom.cend() ? from : std::min(*known, from);
+        return at;
+    }
+
     QStringView m_html;
+    QHash<char16_t, qsizetype> m_noneFrom; ///< see findChar()
     int m_maxDepth;
     Document m_doc;
     std::vector<Open> m_open;
