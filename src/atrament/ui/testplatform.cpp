@@ -386,6 +386,23 @@ bool TestPlatform::share(const ShareRequest &request)
     return m_shareSheet;
 }
 
+bool TestPlatform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)
+{
+    m_lastPick = request;
+    if (!m_filePicker)
+        return false;
+    m_pickDone = std::move(done);
+    return true;
+}
+
+void TestPlatform::answerPick(std::vector<std::string> chosen)
+{
+    if (!m_pickDone)
+        return;
+    post([done = std::move(m_pickDone), chosen = std::move(chosen)]() mutable { done(std::move(chosen)); });
+    m_pickDone = nullptr;
+}
+
 void TestPlatform::post(std::function<void()> task)
 {
     m_tasks.push_back(std::move(task));

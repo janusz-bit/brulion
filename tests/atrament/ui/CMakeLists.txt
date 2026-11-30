@@ -29,3 +29,4 @@ target_compile_definitions(tst_atrament_controls PRIVATE BRULION_SOURCE_DIR="${P
 brulion_add_test(tst_atrament_frametiming SOURCES tst_atrament_frametiming.cpp LIBS brulion_atrament_ui)
 # The platforms' queue of posted tasks and timers (taskqueue.h).
 brulion_add_test(tst_atrament_taskqueue SOURCES tst_atrament_taskqueue.cpp LIBS brulion_atrament_ui)
+brulion_add_test(tst_atrament_platform_services SOURCES tst_atrament_platform_services.cpp LIBS brulion_atrament_ui)

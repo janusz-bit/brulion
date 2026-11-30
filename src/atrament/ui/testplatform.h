@@ -215,6 +215,22 @@ public:
     bool share(const ShareRequest &request) override;
     const std::optional<ShareRequest> &lastShare() const { return m_lastShare; }
     void setShareSheet(bool available) { m_shareSheet = available; }
+    // The platform's decoder: what `decoder` returns (none set: no decoder, as the base); the
+    // function is called as the platform's would be, from any thread.
+    std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override
+    {
+        return m_decoder ? m_decoder(bytes, maxSide) : std::nullopt;
+    }
+    void setDecoder(std::function<std::optional<DecodedImage>(std::span<const std::uint8_t>, int)> decoder)
+    {
+        m_decoder = std::move(decoder);
+    }
+    // Records the request and keeps `done` for answerPick() (setFilePicker(false): no picker).
+    bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    const std::optional<FilePickRequest> &lastPick() const { return m_lastPick; }
+    void setFilePicker(bool available) { m_filePicker = available; }
+    // The user's choice in the picker shown last (empty: cancelled), posted as a platform does.
+    void answerPick(std::vector<std::string> chosen);
 
     // Runs posted tasks (and the tasks they post) without moving the clock.
     void runUntilParked();
@@ -237,6 +253,10 @@ private:
     std::optional<std::u16string> m_primary;
     std::optional<ShareRequest> m_lastShare;
     bool m_shareSheet = true;
+    std::function<std::optional<DecodedImage>(std::span<const std::uint8_t>, int)> m_decoder;
+    std::optional<FilePickRequest> m_lastPick;
+    std::function<void(std::vector<std::string>)> m_pickDone;
+    bool m_filePicker = true;
     std::vector<std::unique_ptr<TestWindow>> m_windows;
 };
 

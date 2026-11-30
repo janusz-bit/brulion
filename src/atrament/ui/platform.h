@@ -15,6 +15,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -239,6 +240,24 @@ struct ShareRequest {
     std::u16string mimeType;        // of the files ("text/markdown", "image/png"); empty: guessed
 };
 
+// A picture decoded by the platform's own decoders (Android's ImageDecoder, the browser's
+// createImageBitmap): premultiplied RGBA8 rows of `width` pixels, no padding.
+struct DecodedImage {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> pixels; // width × height × 4
+};
+
+// What the system's file picker is asked for (Android's Storage Access Framework, the web's
+// <input type=file>, the desktop portal's FileChooser, Windows' IFileDialog).
+struct FilePickRequest {
+    enum class Kind : std::uint8_t { OpenFile, OpenFiles, OpenFolder, SaveFile };
+    Kind kind = Kind::OpenFile;
+    std::u16string title;
+    std::vector<std::u16string> mimeTypes; // "image/*", "application/pdf"; empty: any
+    std::u16string suggestedName;          // SaveFile's
+};
+
 class Platform {
 public:
     virtual ~Platform() = default;
@@ -276,6 +295,28 @@ public:
     // Shows the system's share sheet with `request`; false: the platform has none (the caller
     // copies instead).
     virtual bool share(const ShareRequest &) { return false; }
+    // The picture in `bytes` (PNG, JPEG, WebP, GIF's first frame, HEIF…) decoded by the platform's
+    // own decoders — the contract every platform keeps:
+    //   * turned by its EXIF Orientation already (a phone's photo stands as taken: Android's
+    //     ImageDecoder does it, BitmapFactory does not, QImageReader with setAutoTransform(true));
+    //   * sRGB, premultiplied alpha, RGBA8;
+    //   * both sides scaled alike so the longer is at most `maxSide` px (0: as it is), never
+    //     enlarged;
+    //   * nullopt when the platform has no decoder, the format is unknown or the bytes are broken
+    //     (the caller decodes it itself or shows the picture's frame);
+    //   * safe from any thread at once (the picture cache decodes on its workers): no state shared
+    //     without a lock.
+    virtual std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> /*bytes*/, int /*maxSide*/)
+    {
+        return std::nullopt;
+    }
+    // Shows the system's file picker; `done` gets, later and on the main thread, what was chosen
+    // (UTF-8: paths, or URIs where the platform has no paths — Android's content://), empty when
+    // the picker was cancelled. False: the platform has no picker (`done` is never called).
+    virtual bool pickFiles(const FilePickRequest &, std::function<void(std::vector<std::string>)> /*done*/)
+    {
+        return false;
+    }
 };
 
 } // namespace brulion::atrament
