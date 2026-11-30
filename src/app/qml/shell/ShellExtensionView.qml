@@ -301,6 +301,19 @@ ListView {
         }
     }
 
+    // Dev: the self-test of a page's lines drawn by Atrament (ctest tst_extensionviews_qml_atrament).
+    property var selfTestValues: ({})
+    Loader {
+        id: atramentSelfTest
+        active: DevTools.editorScript === "extension-atrament-selftest" && !list.embedded && atramentLines.item !== null
+        onActiveChanged: {
+            if (!atramentSelfTest.active)
+                return
+            list.selfTestValues = { extensionView: list, model: list.lines, lines: atramentLines.item }
+            atramentSelfTest.setSource(Qt.resolvedUrl("../dev/ExtensionAtramentSelfTest.qml"), list.selfTestValues)
+        }
+    }
+
     model: list.usesAtrament ? null : lines
     TouchFlick.enabled: !list.embedded
     clip: !list.embedded

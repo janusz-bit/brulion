@@ -2973,7 +2973,12 @@ view passes its self-test on the desktop and the phone:
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's
    "Extension API" page in every language; the self-test `extension-atrament-selftest` with
    `--atrament-views` (the gym's Today: a set added and its stepper typed into, a tab, the
-   timer), and the measurements against the QML list (`docs/PERFORMANCE.md`).
+   timer), and the measurements against the QML list (`docs/PERFORMANCE.md`). **Built, the
+   self-test** (2026-11-30): `qml/dev/ExtensionAtramentSelfTest.qml` (ctest
+   `tst_extensionviews_qml_atrament` and its `_phone`; ShellExtensionView loads it) on the habits'
+   page — the header and pager drawn by Atrament with no delegate, › and the way back clicked, →
+   and Page Up, "Add habit" asking its form. Open: the gym's Today (a stepper typed into), the
+   types of the options, the measurements.
 
 ### M4: the core's part — what the own platforms need from it (lead's decisions, 2026-11-30)
 
