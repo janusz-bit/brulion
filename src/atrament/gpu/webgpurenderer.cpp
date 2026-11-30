@@ -737,23 +737,61 @@ void WebGpuRenderer::render(const GpuFrame &frame, Atlas &atlas, Atlas &pathAtla
 
 // ---- offscreen
 
-std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRenderer &renderer,
-                                                 const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas, Color clear,
-                                                 float opacity)
+struct WebGpuOffscreen::Handles {
+    Texture texture;
+    TextureView view;
+};
+
+WebGpuOffscreen::WebGpuOffscreen(WebGpuDevice &device, int width, int height)
+    : m_device(device)
+    , m_handles(std::make_unique<Handles>())
+    , m_width(width)
+    , m_height(height)
 {
-    WebGpuDevice::Handles &h = device.handles();
-    const int w = frame.width;
-    const int ht = frame.height;
-    if (w <= 0 || ht <= 0 || !renderer.isValid())
-        return std::nullopt;
+    if (width <= 0 || height <= 0)
+        return;
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
     td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
-    td.size = {std::uint32_t(w), std::uint32_t(ht), 1};
+    td.size = {std::uint32_t(width), std::uint32_t(height), 1};
     td.format = WGPUTextureFormat_RGBA8Unorm;
-    const Texture target(wgpuDeviceCreateTexture(h.device, &td));
-    const TextureView targetView(wgpuTextureCreateView(target.get(), nullptr));
-    renderer.render(frame, atlas, pathAtlas, targetView.get(), clear, opacity);
+    m_handles->texture = Texture(wgpuDeviceCreateTexture(device.handles().device, &td));
+    if (m_handles->texture)
+        m_handles->view = TextureView(wgpuTextureCreateView(m_handles->texture.get(), nullptr));
+}
 
+WebGpuOffscreen::~WebGpuOffscreen() = default;
+
+bool WebGpuOffscreen::isValid() const
+{
+    return bool(m_handles->view);
+}
+
+void *WebGpuOffscreen::view() const
+{
+    return m_handles->view.get();
+}
+
+void WebGpuOffscreen::finish()
+{
+    bool done = false;
+    WGPUQueueWorkDoneCallbackInfo callback = WGPU_QUEUE_WORK_DONE_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void *userdata1, void *) {
+        *static_cast<bool *>(userdata1) = true;
+    };
+    callback.userdata1 = &done;
+    WebGpuDevice::Handles &h = m_device.handles();
+    wgpuQueueOnSubmittedWorkDone(h.queue, callback);
+    h.waitUntil([&] { return done; });
+}
+
+std::optional<std::vector<Pixel>> WebGpuOffscreen::read()
+{
+    if (!isValid())
+        return std::nullopt;
+    WebGpuDevice::Handles &h = m_device.handles();
+    const int w = m_width;
+    const int ht = m_height;
     const std::uint32_t rowBytes = (std::uint32_t(w) * 4 + 255) & ~255u; // copies align rows to 256 bytes
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
     bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
@@ -761,7 +799,7 @@ std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRen
     const Buffer readback(wgpuDeviceCreateBuffer(h.device, &bd));
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(h.device, nullptr);
     WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-    source.texture = target.get();
+    source.texture = m_handles->texture.get();
     WGPUTexelCopyBufferInfo destination = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
     destination.buffer = readback.get();
     destination.layout.bytesPerRow = rowBytes;
@@ -796,6 +834,19 @@ std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRen
                     std::size_t(w) * 4);
     wgpuBufferUnmap(readback.get());
     return pixels;
+}
+
+std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRenderer &renderer,
+                                                 const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas, Color clear,
+                                                 float opacity)
+{
+    if (frame.width <= 0 || frame.height <= 0 || !renderer.isValid())
+        return std::nullopt;
+    WebGpuOffscreen target(device, frame.width, frame.height);
+    if (!target.isValid())
+        return std::nullopt;
+    renderer.render(frame, atlas, pathAtlas, target.view(), clear, opacity);
+    return target.read();
 }
 
 // ---- a window's surface

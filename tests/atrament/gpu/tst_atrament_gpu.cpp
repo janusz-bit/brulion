@@ -44,6 +44,7 @@ private Q_SLOTS:
     void oneTexelWideChange();
     void picturesUploadedOnce();
     void opacity();
+    void offscreenTargetKeepsTheLastFrame();
     void aCanvasOutsideTheBrowser();
     void backendChosenByTheEnvironment();
 
@@ -276,6 +277,30 @@ void TestAtramentGpu::opacity()
     WebGpuRenderer renderer(*m_device);
     GpuFrameBuilder builder;
     compareFrame(renderer, builder, scene, atlas, cpu, transparent(), Tolerance{3, 0, 3}, 0.5f);
+}
+
+// One offscreen target drawn into twice (a benchmark's frames without a window): it holds the
+// second frame, as the CPU draws it, once the GPU finished.
+void TestAtramentGpu::offscreenTargetKeepsTheLastFrame()
+{
+    Atlas atlas;
+    WebGpuRenderer renderer(*m_device);
+    GpuFrameBuilder builder;
+    WebGpuOffscreen target(*m_device, 120, 60);
+    QVERIFY(target.isValid());
+    Scene first;
+    first.insert(quad(Rect::fromXYWH(0, 0, 120, 60), rgb(0xcc3333)));
+    renderer.render(builder.build(first, atlas, 120, 60), atlas, builder.pathAtlas(), target.view(), white());
+    Scene second;
+    second.insert(quad(Rect::fromXYWH(10, 10, 60, 30), rgb(0x3366cc), Corners::all(6)));
+    renderer.render(builder.build(second, atlas, 120, 60), atlas, builder.pathAtlas(), target.view(), white());
+    target.finish();
+    const auto gpu = target.read();
+    QVERIFY(gpu);
+    RasterTarget cpu;
+    cpu.resize(120, 60);
+    RasterRenderer().render(second, atlas, cpu, white());
+    check(*gpu, cpu, m_backend, {}, m_maxDifference, QStringLiteral("atrament-gpu"));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentGpu)

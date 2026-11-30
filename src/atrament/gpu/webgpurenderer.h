@@ -95,6 +95,32 @@ std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRen
                                                  const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas,
                                                  Color clear, float opacity = 1);
 
+// A texture of `width` × `height` RGBA8 (premultiplied, as RasterTarget) that frames are drawn into
+// without a window: renderToPixels' target, and a benchmark's frames (a frame's CPU cost without a
+// surface's wait for the display).
+class WebGpuOffscreen {
+public:
+    WebGpuOffscreen(WebGpuDevice &device, int width, int height);
+    ~WebGpuOffscreen();
+    WebGpuOffscreen(const WebGpuOffscreen &) = delete;
+    WebGpuOffscreen &operator=(const WebGpuOffscreen &) = delete;
+
+    bool isValid() const;
+    void *view() const; // a WGPUTextureView for WebGpuRenderer::render
+    // Waits until the GPU finished what was submitted so far (not in the browser's main loop).
+    void finish();
+    // The texture's pixels (waits for the GPU); nullopt when it failed.
+    std::optional<std::vector<Pixel>> read();
+
+    struct Handles;
+
+private:
+    WebGpuDevice &m_device;
+    std::unique_ptr<Handles> m_handles;
+    int m_width = 0;
+    int m_height = 0;
+};
+
 class WebGpuSurface {
 public:
     // A surface on `native`; nullptr when the device cannot present to it.
