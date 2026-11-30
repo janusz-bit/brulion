@@ -54,6 +54,10 @@ public:
     // Frames presented through the GPU renderer (BRULION_ATRAMENT_RENDERER=gpu, where the build has
     // the WebGPU renderer and an adapter presents to this compositor; the others: the CPU's).
     int gpuFramesPresented() const { return m_gpuFrames; }
+    // The pointer's cursor last set over a window of ours (a cursor-shape-v1 shape, 0: hidden;
+    // nullopt: none yet), and whether the compositor takes shapes by name.
+    std::optional<std::uint32_t> cursorShape() const;
+    bool hasCursorShapes() const;
 
     struct Globals;
 

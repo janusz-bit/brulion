@@ -2926,6 +2926,12 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   the Ubuntu jobs have neither, and the tests skip there. `atrament_wayland_protocol()`
   (src/atrament/wayland/CMakeLists.txt) generates a protocol's client code, for the platform and
   for the tests.
+* **The cursor** (2026-11-30): cursor-shape-v1 — each CursorStyle by its name in the protocol
+  (`cursorShapeOf`: the arrow `default`, the I-beam `text`, the hand `pointer`, `grab` /
+  `grabbing`, the resizes, `not-allowed`, `wait`), set at the pointer's enter and whenever the
+  window's cursor changes while the pointer is over it; `None` unsets the pointer's surface. A
+  compositor without the protocol (weston, older GNOME) shows its own cursor: no cursor theme is
+  loaded (libwayland-cursor) — **not yet**.
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

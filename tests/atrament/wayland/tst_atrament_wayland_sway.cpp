@@ -5,6 +5,7 @@
 #include "ui/atrament.h"
 #include "wayland/waylandplatform.h"
 
+#include "cursor-shape-v1-client-protocol.h"
 #include "headlesssway.h"
 #include "testfonts.h"
 
@@ -24,7 +25,7 @@ QString q(std::u16string_view s)
     return QString::fromUtf16(s.data(), qsizetype(s.size()));
 }
 
-// A band that counts its clicks and a search field under it.
+// A band that counts its clicks, a search field under it, a box without a cursor under that.
 struct View {
     Entity<TextInput> search;
     int clicks = 0;
@@ -47,11 +48,13 @@ struct View {
                                .w(100)
                                .h(40)
                                .bg(rgb(0xff8000))
+                               .cursorPointer()
                                .onClick(cx.listener([](View &v, const ClickEvent &, Window &, Context<View> &c) {
                                    ++v.clicks;
                                    c.notify();
                                })))
-                .child(div().h(30).child(search));
+                .child(div().h(30).child(search))
+                .child(div().id(u"hidden").w(100).h(40).cursor(CursorStyle::None));
     }
 };
 
@@ -114,6 +117,7 @@ private Q_SLOTS:
     }
     void clicksReachTheElement();
     void typingThroughTheKeymap();
+    void cursorFollowsTheElement();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -145,6 +149,24 @@ void TestAtramentWaylandSway::typingThroughTheKeymap()
     f.seat->chord(KEY_LEFTCTRL, KEY_A);
     f.seat->tap(KEY_BACKSPACE);
     QVERIFY2(f.until([&] { return f.search().text().empty(); }), qPrintable(q(f.search().text())));
+}
+
+// The cursor's shape by name (cursor-shape-v1): the band's pointing hand, the field's I-beam, none
+// over the box under it, the arrow elsewhere — set as the pointer moves over them.
+void TestAtramentWaylandSway::cursorFollowsTheElement()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    QVERIFY(f.platform->hasCursorShapes());
+    const auto shown = [&](std::uint32_t shape) { return f.until([&] { return f.platform->cursorShape() == shape; }); };
+    f.seat->moveTo({50, 30});
+    QVERIFY(shown(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER));
+    f.seat->moveTo({200, 75});
+    QVERIFY(shown(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT));
+    f.seat->moveTo({50, 120}); // (10, 100, 100 × 40): no cursor
+    QVERIFY(shown(0));
+    f.seat->moveTo({600, 500});
+    QVERIFY(shown(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)

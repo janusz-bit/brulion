@@ -28,6 +28,10 @@ Keystroke keystrokeFromKeysym(std::uint32_t keysym, Modifiers modifiers, std::u1
 // A Linux button code (linux/input-event-codes.h BTN_*) as a mouse button; nullopt: none of ours.
 std::optional<MouseButton> buttonFromCode(std::uint32_t code);
 
+// A cursor style as a shape of cursor-shape-v1 (wp_cursor_shape_device_v1's enum); 0 for None:
+// no cursor (the pointer's surface unset).
+std::uint32_t cursorShapeOf(CursorStyle style);
+
 // A wl_pointer axis value (surface px; axis 0 vertical, 1 horizontal) as a wheel's delta.
 Point wheelDelta(int axis, double value);
 

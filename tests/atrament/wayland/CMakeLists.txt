@@ -25,4 +25,5 @@ brulion_add_test(tst_atrament_wayland_sway
     SOURCES tst_atrament_wayland_sway.cpp headlesssway.cpp headlesssway.h testfonts.h ${_seat_protocols}
     LIBS brulion_atrament_wayland PkgConfig::ATRAMENT_WAYLAND_TEST)
 target_compile_definitions(tst_atrament_wayland_sway PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-target_include_directories(tst_atrament_wayland_sway SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols)
+target_include_directories(tst_atrament_wayland_sway SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols
+    ${PROJECT_BINARY_DIR}/src/atrament/wayland/protocols)

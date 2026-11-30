@@ -38,6 +38,9 @@ endfunction()
 set(_wp ${_atrament_wayland_protocols})
 set(_protocols)
 atrament_wayland_protocol(_protocols ${_wp}/stable/xdg-shell/xdg-shell.xml)
+# The pointer's cursor by its name (cursor-shape-v1; its tablet tool's interface with it).
+atrament_wayland_protocol(_protocols ${_wp}/staging/cursor-shape/cursor-shape-v1.xml)
+atrament_wayland_protocol(_protocols ${_wp}/unstable/tablet/tablet-unstable-v2.xml)
 
 brulion_add_atrament_module(wayland
     SOURCES waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h

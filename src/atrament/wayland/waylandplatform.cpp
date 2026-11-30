@@ -1,5 +1,6 @@
 #include "wayland/waylandplatform.h"
 
+#include "cursor-shape-v1-client-protocol.h"
 #include "raster/raster.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
@@ -48,7 +49,8 @@ public:
     bool isActive() const override { return m_active; }
     void requestFrame() override;
     void present(const Scene &scene, Atlas &atlas) override;
-    void setCursor(CursorStyle) override { }
+    void setCursor(CursorStyle cursor) override;
+    CursorStyle cursor() const { return m_cursor; }
     void setTitle(std::u16string_view title) override
     {
         xdg_toplevel_set_title(m_toplevel, utf8FromUtf16(title).c_str());
@@ -99,6 +101,7 @@ private:
     bool m_wantFrame = false;
     bool m_active = false;
     bool m_closed = false;
+    CursorStyle m_cursor = CursorStyle::Arrow;
     std::vector<std::unique_ptr<Buffer>> m_buffers;
     RasterRenderer m_renderer;
     RasterTarget m_target;
@@ -121,6 +124,10 @@ struct WaylandPlatform::Globals {
     xdg_wm_base *wm = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
+    wp_cursor_shape_manager_v1 *cursorShapes = nullptr;
+    wp_cursor_shape_device_v1 *cursorDevice = nullptr;
+    std::uint32_t enterSerial = 0; // the pointer's last enter (a cursor is set for it)
+    std::optional<std::uint32_t> cursorShown;
     std::uint32_t attached = 0; // the seat's capabilities taken
     int wake = -1;
     bool lost = false;
@@ -153,6 +160,19 @@ struct WaylandPlatform::Globals {
                                      [surface](WaylandWindow *w) { return w->surface() == surface; });
         return it != windows.end() ? *it : nullptr;
     }
+    // The pointer's cursor over a window of ours: its shape by name, or none (hidden); what was
+    // asked for is kept for the tests (nothing without the protocol: the compositor's cursor).
+    void showCursor(CursorStyle style)
+    {
+        const std::uint32_t shape = cursorShapeOf(style);
+        if (shape == 0) {
+            wl_pointer_set_cursor(pointer, enterSerial, nullptr, 0, 0);
+            cursorShown = 0;
+        } else if (cursorDevice) {
+            wp_cursor_shape_device_v1_set_shape(cursorDevice, enterSerial, shape);
+            cursorShown = shape;
+        }
+    }
     bool alive(const WaylandWindow *w) const { return std::find(windows.begin(), windows.end(), w) != windows.end(); }
 };
 
@@ -177,10 +197,14 @@ Point pointOf(wl_fixed_t x, wl_fixed_t y)
 {
     return {float(wl_fixed_to_double(x)), float(wl_fixed_to_double(y))};
 }
-void pointerEnter(void *data, wl_pointer *, std::uint32_t, wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+void pointerEnter(void *data, wl_pointer *, std::uint32_t serial, wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
 {
     auto &g = *static_cast<Globals *>(data);
-    g.input.pointerEnter(g.windowOf(surface), pointOf(x, y));
+    WaylandWindow *w = g.windowOf(surface);
+    g.enterSerial = serial;
+    g.input.pointerEnter(w, pointOf(x, y));
+    if (w)
+        g.showCursor(w->cursor());
 }
 void pointerLeave(void *data, wl_pointer *, std::uint32_t, wl_surface *)
 {
@@ -254,6 +278,8 @@ void attachPointer(Globals &g, wl_seat *seat, bool added)
         return;
     g.pointer = wl_seat_get_pointer(seat);
     wl_pointer_add_listener(g.pointer, &kPointer, &g);
+    if (g.cursorShapes)
+        g.cursorDevice = wp_cursor_shape_manager_v1_get_pointer(g.cursorShapes, g.pointer);
 }
 void attachKeyboard(Globals &g, wl_seat *seat, bool added)
 {
@@ -285,6 +311,9 @@ void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const
         g.wm = static_cast<xdg_wm_base *>(
                 wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 2u)));
         xdg_wm_base_add_listener(g.wm, &kWm, &g);
+    } else if (std::strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
+        g.cursorShapes = static_cast<wp_cursor_shape_manager_v1 *>(
+                wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1));
     } else if (std::strcmp(interface, wl_seat_interface.name) == 0 && !g.seat) {
         g.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
         wl_seat_add_listener(g.seat, &kSeat, &g);
@@ -336,6 +365,8 @@ void release(T *object, void (*destroy)(T *))
 WaylandPlatform::~WaylandPlatform()
 {
     Globals &g = *m_globals;
+    release(g.cursorDevice, wp_cursor_shape_device_v1_destroy);
+    release(g.cursorShapes, wp_cursor_shape_manager_v1_destroy);
     release(g.pointer, wl_pointer_destroy);
     release(g.keyboard, wl_keyboard_destroy);
     release(g.seat, wl_seat_destroy);
@@ -446,6 +477,16 @@ bool WaylandPlatform::runUntil(const std::function<bool()> &done, std::chrono::m
     return true;
 }
 
+std::optional<std::uint32_t> WaylandPlatform::cursorShape() const
+{
+    return m_globals->cursorShown;
+}
+
+bool WaylandPlatform::hasCursorShapes() const
+{
+    return m_globals->cursorDevice;
+}
+
 int WaylandPlatform::run()
 {
     const Globals &g = *m_globals;
@@ -503,6 +544,14 @@ Point WaylandWindow::mousePosition() const
 Modifiers WaylandWindow::modifiers() const
 {
     return m_platform.m_globals->input.currentModifiers();
+}
+
+void WaylandWindow::setCursor(CursorStyle cursor)
+{
+    m_cursor = cursor;
+    Globals &g = *m_platform.m_globals;
+    if (g.input.pointerTarget() == this)
+        g.showCursor(cursor);
 }
 
 void WaylandWindow::requestFrame()

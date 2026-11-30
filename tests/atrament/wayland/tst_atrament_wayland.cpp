@@ -68,6 +68,7 @@ private Q_SLOTS:
     void keystrokes_data();
     void keystrokes();
     void buttons();
+    void cursorShapes();
     void wheel();
     void clickCounts();
     void pixelsIntoShm();
@@ -143,6 +144,29 @@ void TestAtramentWayland::buttons()
     QCOMPARE(buttonFromCode(BTN_EXTRA), MouseButton::Forward);
     QVERIFY(!buttonFromCode(BTN_TASK));
     QVERIFY(!buttonFromCode(0));
+}
+
+// Every cursor style as a shape of cursor-shape-v1 (its enum's values); None hides the cursor (0).
+void TestAtramentWayland::cursorShapes()
+{
+    const std::map<CursorStyle, std::uint32_t> expected{{CursorStyle::Arrow, 1},
+                                                        {CursorStyle::IBeam, 9},
+                                                        {CursorStyle::PointingHand, 4},
+                                                        {CursorStyle::Crosshair, 8},
+                                                        {CursorStyle::OpenHand, 16},
+                                                        {CursorStyle::ClosedHand, 17},
+                                                        {CursorStyle::ResizeLeftRight, 26},
+                                                        {CursorStyle::ResizeUpDown, 27},
+                                                        {CursorStyle::ResizeColumn, 30},
+                                                        {CursorStyle::ResizeRow, 31},
+                                                        {CursorStyle::NotAllowed, 15},
+                                                        {CursorStyle::Wait, 6},
+                                                        {CursorStyle::None, 0}};
+    for (std::uint8_t k = 0; k <= std::uint8_t(CursorStyle::None); ++k) {
+        const auto style = CursorStyle(k);
+        QVERIFY2(expected.contains(style), qPrintable(QString::number(k)));
+        QCOMPARE(cursorShapeOf(style), expected.at(style));
+    }
 }
 
 void TestAtramentWayland::wheel()
