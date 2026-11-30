@@ -47,7 +47,7 @@ struct View {
 
     explicit View(Context<View> &cx)
         : search(cx.newEntity<TextInput>(
-                  TextInputOptions{u"Szukaj…", false, InputHandler::Purpose::Text, {}, u"Szukaj"}))
+                  TextInputOptions{u"Szukaj…", false, InputHandler::Purpose::Search, {}, u"Szukaj"}))
         , note(cx.newEntity<TextInput>(
                   TextInputOptions{u"Napisz coś…", true, InputHandler::Purpose::Multiline, {}, u"Notatka"}))
     { }
@@ -191,7 +191,9 @@ void TestAtramentQtInput::enabledOnlyInAField()
     f.click(kSearch);
     QCOMPARE(f.query(Qt::ImEnabled).toBool(), true);
     QVERIFY(f.item->flags() & QQuickItem::ItemAcceptsInputMethod);
-    QCOMPARE(f.query(Qt::ImHints).toInt(), int(Qt::ImhNone));
+    // A search field: no word predictions (the keyboard gives each letter as typed, not a word
+    // composed until it is committed), as a QML search field's ImhNoPredictiveText.
+    QCOMPARE(f.query(Qt::ImHints).toInt(), int(Qt::ImhNoPredictiveText));
     // Qt's Android input context drops the keyboard's calls to a focus object without this property.
     QVERIFY(f.item->property("inputMethodHints").isValid());
     QCOMPARE(f.query(Qt::ImReadOnly).toBool(), false);

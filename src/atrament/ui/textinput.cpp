@@ -335,11 +335,7 @@ private:
         std::optional<Rect> inputBounds() override { return input() ? input()->bounds() : std::nullopt; }
         Purpose purpose() override
         {
-            if (!input())
-                return Purpose::Text;
-            return input()->isPassword()  ? Purpose::Password
-                   : input()->multiline() ? Purpose::Multiline
-                                          : Purpose::Text;
+            return input() ? input()->purpose() : Purpose::Text;
         }
     };
 

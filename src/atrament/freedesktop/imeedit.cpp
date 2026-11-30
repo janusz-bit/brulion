@@ -169,6 +169,7 @@ ContentType contentTypeOf(InputHandler::Purpose purpose)
     case InputHandler::Purpose::Number: return {0, number};
     case InputHandler::Purpose::Password: return {hiddenText | sensitiveData, password};
     case InputHandler::Purpose::Multiline: return {prose | multiline, normal};
+    case InputHandler::Purpose::Search: return {0, normal}; // (no completion: every letter as typed)
     case InputHandler::Purpose::Text: break;
     }
     return {prose, normal};

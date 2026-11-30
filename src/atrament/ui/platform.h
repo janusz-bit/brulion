@@ -76,8 +76,10 @@ public:
     // The element's own rectangle (window logical px): where a touch edits it, where a virtual
     // keyboard must not cover it.
     virtual std::optional<Rect> inputBounds() { return std::nullopt; }
-    // Hints for a virtual keyboard.
-    enum class Purpose : std::uint8_t { Text, Url, Email, Number, Password, Multiline };
+    // Hints for a virtual keyboard. Search: a field whose every letter counts as it is typed (a
+    // filter, a search) — no word predictions, so a keyboard does not hold a word back until it is
+    // committed; its action key says "search". (The values are the hosts' too: JNI, the web's JS.)
+    enum class Purpose : std::uint8_t { Text, Url, Email, Number, Password, Multiline, Search };
     virtual Purpose purpose() { return Purpose::Multiline; }
 };
 

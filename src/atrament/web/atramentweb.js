@@ -642,8 +642,9 @@ addToLibrary({
         W.canvas.focus({ preventScroll: true });
       return;
     }
-    // (InputHandler::Purpose: Text, Url, Email, Number, Password, Multiline.)
-    a.inputMode = ['text', 'url', 'email', 'decimal', 'text', 'text'][purpose] || 'text';
+    // (InputHandler::Purpose: Text, Url, Email, Number, Password, Multiline, Search.)
+    a.inputMode = ['text', 'url', 'email', 'decimal', 'text', 'text', 'search'][purpose] || 'text';
+    a.enterKeyHint = purpose === 6 ? 'search' : '';
     a.style.left = `${x}px`;
     a.style.top = `${y}px`;
     a.style.height = `${Math.max(1, height)}px`;

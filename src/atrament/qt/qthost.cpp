@@ -1088,6 +1088,7 @@ Qt::InputMethodHints AtramentItem::inputMethodHints() const
     case InputHandler::Purpose::Number: return Qt::ImhFormattedNumbersOnly;
     case InputHandler::Purpose::Password: return Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText;
     case InputHandler::Purpose::Multiline: return Qt::ImhMultiLine;
+    case InputHandler::Purpose::Search: return Qt::ImhNoPredictiveText;
     case InputHandler::Purpose::Text: break;
     }
     return Qt::ImhNone;

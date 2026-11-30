@@ -38,6 +38,7 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         const val NUMBER = 3
         const val PASSWORD = 4
         const val MULTILINE = 5
+        const val SEARCH = 6
     }
 
     val handle: Long
@@ -194,11 +195,17 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
             PASSWORD -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             MULTILINE -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            // (No suggestions: the keyboard gives each letter as typed, a filter follows it.)
+            SEARCH -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                 InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         }
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-            if (purpose == MULTILINE) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+            when (purpose) {
+                MULTILINE -> EditorInfo.IME_ACTION_NONE
+                SEARCH -> EditorInfo.IME_ACTION_SEARCH
+                else -> EditorInfo.IME_ACTION_DONE
+            }
         val selection = IntArray(2)
         val text = nativeExtractedText(handle, 0, selection)
         outAttrs.initialSelStart = selection[0]

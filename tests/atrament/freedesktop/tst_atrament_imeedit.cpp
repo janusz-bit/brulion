@@ -272,6 +272,7 @@ void TestAtramentImeEdit::contentTypes()
     QCOMPARE(contentTypeOf(P::Email), (ContentType{0x1, 6}));
     QCOMPARE(contentTypeOf(P::Number), (ContentType{0, 3}));
     QCOMPARE(contentTypeOf(P::Password), (ContentType{0xc0, 8}));
+    QCOMPARE(contentTypeOf(P::Search), (ContentType{0, 0})); // (no completion, no spell check)
 }
 
 // What makes a done empty: none of its parts (an empty preedit or commit string still counts).
