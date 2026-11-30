@@ -442,12 +442,7 @@ void TestAtramentX11::inputOnXvfb()
     QCOMPARE(f.host->mousePosition(), (Point{50, 30}));
     f.client->focus(f.xWindow());
     QVERIFY(f.until([&] { return f.host->isActive(); }));
-    f.client->click(200, 75);
-    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
-    // (Keys reach the focused element of the frame drawn: the one after the focus, as a person's
-    // keys do — the Window drops keys between a focus and its frame, docs/ATRAMENT.md.)
-    const int frames = f.platform->framesPresented();
-    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
+    f.client->click(200, 75); // (the keys right after: they wait for the field's frame)
     f.client->tap(KEY_Z);
     f.client->tap(KEY_A);
     f.client->chord(KEY_LEFTSHIFT, KEY_L);
@@ -508,8 +503,6 @@ void TestAtramentX11::copyAndPaste()
     // (The field's own text: what it copies.)
     Entity<TextInput> search = f.read().search;
     search.update(*f.app, [](TextInput &t, Context<TextInput> &tc) { t.setText(u"zażółć gęślą", tc); });
-    const int frames = f.platform->framesPresented();
-    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
     f.client->chord(KEY_LEFTCTRL, KEY_A);
     f.client->chord(KEY_LEFTCTRL, KEY_C);
     QVERIFY(f.until([&] { return f.platform->readClipboard() == u"zażółć gęślą"; }));
@@ -676,6 +669,7 @@ void TestAtramentX11::inputMethodOverIbus()
     f.client->focus(f.xWindow());
     f.client->click(200, 75);
     QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    // (The method is told of the field with the field's frame: its keys after that.)
     const int frames = f.platform->framesPresented();
     QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
     f.client->tap(KEY_X); // let through

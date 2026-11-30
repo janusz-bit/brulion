@@ -170,8 +170,7 @@ void TestAtramentWaylandSway::typingThroughTheKeymap()
     QVERIFY2(f.start(), f.sway.log().constData());
     if (!f.seat->setLayout("pl"))
         QSKIP("no XKB data to compile the Polish layout from (xkeyboard-config)");
-    f.seat->click({200, 75}); // into the field (10, 60, 1180 × 30)
-    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    f.seat->click({200, 75}); // into the field (10, 60, 1180 × 30); the keys right after it
     f.seat->tap(KEY_Z);
     f.seat->chord(KEY_RIGHTALT, KEY_A); // AltGr+a: ą
     f.seat->chord(KEY_LEFTSHIFT, KEY_L);
