@@ -3515,8 +3515,16 @@ its first frame 0.64 s after the navigation at 20 Mbit/s; with the CPU throttled
 step's frame 6.8 ms and a keystroke's 21 ms (median), every frame the whole window's CPU raster —
 WebAssembly SIMD (`-msimd128`) and `-O3` made them 4× and 9× faster than `-Os` without.
 
-**Not yet**: WebGPU / WebGL2 (the GPU stream's renderer: until then every frame is a whole-window
-CPU raster), damage (only the changed rectangle rastered and put), the pen, pinch zoom, a second
+**The GPU** (2026-11-30, with the GPU stream's GpuPresenter, gpu/gpupresenter.h): a `--webgpu`
+build (`scripts/atrament-web-build.sh --webgpu`, BRULION_ATRAMENT_WEBGPU_WEB: Emscripten's
+emdawnwebgpu port, +26 kB brotli) presents through it first — the device requested
+asynchronously at the first frame (the browser's promises; frames meanwhile only asked for again,
+nothing drawn into the canvas WebGPU will take), then every frame on the GPU; no WebGPU, a failure
+or the page's `?renderer=cpu` (`--renderer`, BRULION_ATRAMENT_RENDERER) leave the CPU renderer for
+good. `atrament-web.mjs --gpu` compares the two on every section in headless Chromium (WebGPU on
+SwiftShader's Vulkan): the GPU drew the frames, the pictures within 2 levels a channel.
+
+**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), damage (only the changed rectangle rastered and put), the pen, pinch zoom, a second
 window, the textarea mirroring the field's text around the caret (Gboard's autocorrect and
 suggestions want it), drag and drop, IME on a real phone (Gboard in Chrome on Android) and in
 Firefox and Safari.

@@ -1,5 +1,6 @@
 #include "web/webplatform.h"
 
+#include "gpu/gpupresenter.h"
 #include "raster/raster.h"
 #include "ui/window.h"
 #include "web/webaccessibility.h"
@@ -21,6 +22,8 @@ double atrament_web_height();
 double atrament_web_dpr();
 void atrament_web_request_frame();
 void atrament_web_present(const std::uint8_t *rgba, int width, int height);
+// A frame the GPU presented into the canvas (counted as the CPU's are).
+void atrament_web_gpu_presented();
 void atrament_web_set_cursor(const char *css);
 void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
@@ -70,6 +73,17 @@ public:
         const float scale = scaleFactor();
         const int w = std::max(1, int(std::ceil(size.width * scale)));
         const int h = std::max(1, int(std::ceil(size.height * scale)));
+        // The GPU first (gpu/gpupresenter.h); while its device is being requested nothing is drawn
+        // into the canvas it will take (a canvas with a 2D context gets no WebGPU one), only
+        // another frame asked for; without it (not built, ?renderer=cpu, no WebGPU) the CPU.
+        if (m_gpu.present(NativeSurface{NativeSurface::Canvas{"#atrament"}}, scene, atlas, w, h, white())) {
+            atrament_web_gpu_presented();
+            return;
+        }
+        if (m_gpu.status() == GpuPresenter::Status::Pending) {
+            requestFrame();
+            return;
+        }
         if (m_target.width != w || m_target.height != h)
             m_target.resize(w, h);
         // Cleared to opaque white, a frame stays opaque (source-over keeps alpha 255): its premultiplied
@@ -140,6 +154,7 @@ public:
 private:
     WebPlatform &m_platform;
     WebInput m_input;
+    GpuPresenter m_gpu;
     RasterRenderer m_renderer;
     RasterTarget m_target;
     CursorStyle m_cursor = CursorStyle::Arrow;

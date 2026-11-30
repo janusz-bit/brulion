@@ -3,8 +3,10 @@
 # builds Atrament alone (scripts/atrament-cross: no Qt, no app) into build-atrament-web/; the site is
 # its atrament/gallery/web/ (index.html, .js, .wasm, the fonts' .data), for any web server.
 #
-#   scripts/atrament-web-build.sh [--build-dir DIR] [--check] [--bench [bench options…]]
+#   scripts/atrament-web-build.sh [--build-dir DIR] [--webgpu] [--check] [--bench [bench options…]]
 #
+#   --webgpu  with the WebGPU renderer (gpu/, BRULION_ATRAMENT_WEBGPU_WEB: Emscripten's emdawnwebgpu
+#             port) into build-atrament-webgpu/; the page draws on the GPU unless ?renderer=cpu
 #   --check   then the checks in headless Chromium (tests/atrament/web/atrament-web.mjs --check)
 #   --bench   then the measurements (… --bench; the options after it go to the script)
 #
@@ -14,11 +16,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build='build-atrament-web'
+webgpu=OFF
 check=0
 bench=()
 while (($#)); do
     case "$1" in
     --build-dir) build=$2; shift 2 ;;
+    --webgpu) webgpu=ON; build='build-atrament-webgpu'; shift ;;
     --check) check=1; shift ;;
     --bench) shift; bench=(--bench "$@"); break ;;
     *) echo "atrament-web-build: unknown option $1" >&2; exit 2 ;;
@@ -32,7 +36,8 @@ EMSDK_QUIET=1 source "$EMSDK/emsdk_env.sh" >/dev/null
 flags=-msimd128
 if [[ ! -f $build/build.ninja ]]; then
     emcmake cmake -S scripts/atrament-cross -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DBRULION_WERROR=ON
+        -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags" -DBRULION_WERROR=ON \
+        -DBRULION_ATRAMENT_WEBGPU_WEB=$webgpu
 fi
 nice cmake --build "$build" -j"${JOBS:-8}" --target atrament-gallery-web
 site=$build/atrament/gallery/web

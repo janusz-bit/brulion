@@ -4128,6 +4128,15 @@ Measured on 2026-11-30 at load 7–9 (5 first visits; the frames of one run):
 | a keystroke's frame at 4× CPU, median / p95 | 21.1 / 22.5 ms | 4.9 / 7.5 ms |
 | wasm linear memory after both | 16.4 MB | 14.7 MB |
 
+On the GPU (a `--webgpu` build, the same day, load 10–13, WebGPU on SwiftShader's Vulkan in headless
+Chromium, 4× CPU, the page's own time for a frame — the GPU's work is submitted, not waited for):
+
+| frame, median / p95 | GPU (GpuPresenter) | CPU raster, same build (`?renderer=cpu`) |
+|---|---:|---:|
+| a scroll step | **4.0 / 6.2 ms** | 7.1 / 11.5 ms |
+| a keystroke | **3.1 / 5.1 ms** | 21.3 / 29.3 ms |
+| the first visit, brotli | 1.056 MB (+26 kB: emdawnwebgpu's bindings, the renderer, the shaders) | |
+
 The build's choice, at a similar load (10–13) and 4× CPU, frame median / p95 in ms:
 
 | build | wasm brotli | scroll step | keystroke |

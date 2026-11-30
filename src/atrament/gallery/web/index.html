@@ -21,11 +21,12 @@
 <button id="atrament-a11y-enable">Włącz obsługę czytnika ekranu</button>
 <canvas id="atrament" aria-label="Galeria Atramentu" translate="no"></canvas>
 <script>
-  // ?section=n → --section n (atrament-gallery-web's options).
+  // ?section=n and ?renderer=cpu|gpu → atrament-gallery-web's --section and --renderer.
+  const params = new URLSearchParams(location.search);
   var Module = { arguments: [] };
-  const section = new URLSearchParams(location.search).get('section');
-  if (section !== null)
-    Module.arguments.push('--section', section);
+  for (const name of ['section', 'renderer'])
+    if (params.get(name) !== null)
+      Module.arguments.push(`--${name}`, params.get(name));
 </script>
 <script src="atrament-gallery-web.js"></script>
 </body>

@@ -5,19 +5,24 @@
 // (scripts/atrament-web-build.sh).
 //
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --check [--shots DIR]
+//   node tests/atrament/web/atrament-web.mjs --dist DIR --gpu [--shots DIR]     (a --webgpu build)
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --bench [--loads 5] [--encoding br]
-//       [--throttle 20000,40] [--cpu-throttle 4] [--out results.json]
+//       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu] [--out results.json]
 //
 // --check (exit code 1 on a failure): the first frame drawn, a click choosing a section, keys typed
 // into a field (Polish letters, Backspace), an input method's composition (CDP's imeSetComposition:
 // compositionupdate / compositionend in the hidden textarea), Android-style `input` events
 // (insertText, deleteContentBackward), copy and paste through the page's clipboard events, the
 // wheel and a finger scrolling the long list.
+// --gpu: the GPU renderer (gpu/gpupresenter.h, WebGPU on SwiftShader) against the CPU renderer
+// (?renderer=cpu) on every section of the gallery: the GPU drew the frames, and the screenshots
+// differ by at most 2 levels per channel (the GPU renderer's tolerance against the CPU's).
 // --bench: the files' sizes raw / gzip / brotli; first visits (a fresh profile each, the network
 // emulated at --throttle kbit/s,RTT ms) until the first frame; then, at --cpu-throttle, the frames
 // of a scroll of the long list (wheel steps) and of typing: each frame's time (elements, layout,
 // scene, CPU raster, putImageData) as median / p95, and the module's linear memory after them.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -31,16 +36,18 @@ function parseArgs(argv) {
     if (k === '--dist') a.dist = resolve(v());
     else if (k === '--check') a.check = true;
     else if (k === '--bench') a.bench = true;
+    else if (k === '--gpu') a.gpu = true;
     else if (k === '--shots') a.shots = resolve(v());
     else if (k === '--loads') a.loads = Number(v());
     else if (k === '--encoding') a.encoding = v();
     else if (k === '--throttle') a.throttle = v();
     else if (k === '--cpu-throttle') a.cpuThrottle = Number(v());
     else if (k === '--out') a.out = resolve(v());
+    else if (k === '--renderer') a.renderer = v();
     else if (k === '--timeout') a.timeout = Number(v());
     else throw new Error(`unknown option ${k}`);
   }
-  if (!a.dist || (!a.check && !a.bench)) throw new Error('--dist and --check or --bench are required');
+  if (!a.dist || (!a.check && !a.bench && !a.gpu)) throw new Error('--dist and --check, --gpu or --bench are required');
   return a;
 }
 
@@ -48,8 +55,12 @@ const W = 1100, H = 800;
 // Where the gallery's controls section has its search field (at 1100 × 800).
 const SEARCH = [600, 602];
 
-async function openPage(url, profile, { throttle, cpuThrottle } = {}) {
-  const b = await launchChromium(profile, { args: [`--window-size=${W},${H}`, '--lang=pl-PL'] });
+// Chromium's WebGPU on SwiftShader's Vulkan (no GPU needed).
+const WEBGPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
+  '--use-webgpu-adapter=swiftshader'];
+
+async function openPage(url, profile, { throttle, cpuThrottle, webgpu } = {}) {
+  const b = await launchChromium(profile, { args: [`--window-size=${W},${H}`, '--lang=pl-PL', ...(webgpu ? WEBGPU_ARGS : [])] });
   const problems = [];
   b.cdp.on((msg) => {
     if (msg.method === 'Runtime.exceptionThrown') {
@@ -310,6 +321,93 @@ async function check(args, url) {
   return failures.length === 0;
 }
 
+// --- the GPU renderer against the CPU renderer -----------------------------------------------------
+
+// A screenshot's pixels: Chromium's PNG (8-bit RGB or RGBA, not interlaced) decoded.
+function decodePng(buf) {
+  let pos = 8, width = 0, height = 0, channels = 0;
+  const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos), type = buf.toString('ascii', pos + 4, pos + 8), data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      channels = { 2: 3, 6: 4 }[data[9]];
+      if (data[8] !== 8 || !channels || data[12] !== 0) throw new Error('unexpected PNG format');
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    }
+    pos += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels, out = Buffer.alloc(width * height * 4);
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= channels ? line[i - channels] : 0, b = prev[i], c = i >= channels ? prev[i - channels] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+      line[i] = (line[i] + pred) & 255;
+    }
+    for (let x = 0; x < width; x++)
+      for (let ch = 0; ch < 4; ch++)
+        out[(y * width + x) * 4 + ch] = ch < channels ? line[x * channels + ch] : 255;
+    prev = line;
+  }
+  return { width, height, data: out };
+}
+
+async function sectionShot(url, profile, section, renderer) {
+  const b = await openPage(`${url}?section=${section}${renderer ? `&renderer=${renderer}` : ''}`, profile, { webgpu: true });
+  try {
+    await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.frames > 0', 60, 'the first frame');
+    await settle(b.cdp, 500, 30);
+    await mouse(b.cdp, 'mouseMoved', W - 2, H - 2, { button: 'none' }); // no hover anywhere
+    await settle(b.cdp, 300, 10);
+    const gpuFrames = await evaluate(b.cdp, 'window.atramentWeb.gpuFrames || 0');
+    const r = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
+    return { gpuFrames, png: Buffer.from(r.data, 'base64'), problems: b.problems };
+  } finally {
+    await b.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
+async function gpuCheck(args, url) {
+  const failures = [];
+  const expect = (ok, what, detail = '') => {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? `  (${detail})` : ''}`);
+    if (!ok) failures.push(what);
+  };
+  for (const section of [0, 1, 2, 3]) {
+    const gpu = await sectionShot(url, join(tmpdir(), `atrament-web-gpu-${process.pid}`), section);
+    const cpu = await sectionShot(url, join(tmpdir(), `atrament-web-cpu-${process.pid}`), section, 'cpu');
+    if (args.shots) {
+      mkdirSync(args.shots, { recursive: true });
+      writeFileSync(join(args.shots, `section${section}-gpu.png`), gpu.png);
+      writeFileSync(join(args.shots, `section${section}-cpu.png`), cpu.png);
+    }
+    expect(gpu.gpuFrames > 0 && cpu.gpuFrames === 0, `section ${section}: the GPU drew it, ?renderer=cpu the CPU`,
+      `${gpu.gpuFrames} / ${cpu.gpuFrames} GPU frames`);
+    const a = decodePng(gpu.png), b = decodePng(cpu.png);
+    // (The footer — frame count and timings, different by design — left out: its last 30 px.)
+    let worst = 0, over = 0;
+    for (let i = 0; i < a.width * (a.height - 30) * 4; i += 4)
+      for (let ch = 0; ch < 3; ch++) {
+        const d = Math.abs(a.data[i + ch] - b.data[i + ch]);
+        worst = Math.max(worst, d);
+        if (d > 2) over++;
+      }
+    expect(over === 0, `section ${section}: GPU and CPU frames within 2 levels`,
+      `${over} channel values beyond, worst ${worst}`);
+    expect(gpu.problems.length === 0 && cpu.problems.length === 0, `section ${section}: no exception`,
+      [...gpu.problems, ...cpu.problems].join(' | ').slice(0, 200));
+  }
+  console.log(failures.length ? `${failures.length} check(s) failed` : 'all checks passed');
+  return failures.length === 0;
+}
+
 // --- measurements ---------------------------------------------------------------------------------
 
 const quantile = (xs, q) => {
@@ -352,7 +450,8 @@ async function firstVisit(args, url, n) {
 async function frameTimes(args, url) {
   const profile = join(tmpdir(), `atrament-web-frames-${process.pid}`);
   rmSync(profile, { recursive: true, force: true });
-  const b = await openPage(url, profile, { cpuThrottle: args.cpuThrottle });
+  const b = await openPage(args.renderer ? `${url}?renderer=${args.renderer}` : url, profile,
+    { cpuThrottle: args.cpuThrottle, webgpu: true });
   const { cdp } = b;
   const since = () => evaluate(cdp, 'window.atramentWeb.frameTimes.length');
   const times = (from) => evaluate(cdp, `window.atramentWeb.frameTimes.slice(${from})`);
@@ -416,6 +515,7 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 let ok = true;
 try {
   if (args.check) ok = (await check(args, url)) && ok;
+  if (args.gpu) ok = (await gpuCheck(args, url)) && ok;
   if (args.bench) ok = (await bench(args, url)) && ok;
 } finally {
   server.close();

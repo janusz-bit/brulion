@@ -382,6 +382,13 @@ addToLibrary({
       W.firstFrameAt = performance.now();
   },
 
+  atrament_web_gpu_presented: function () {
+    const W = AtramentWeb;
+    W.gpuFrames = (W.gpuFrames || 0) + 1;
+    if (!W.frames++)
+      W.firstFrameAt = performance.now();
+  },
+
   atrament_web_set_cursor__deps: ['$UTF8ToString'],
   atrament_web_set_cursor: function (css) {
     AtramentWeb.canvas.style.cursor = UTF8ToString(css);
