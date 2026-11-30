@@ -37,10 +37,30 @@ struct AppEntry::State {
 
 AppEntry::AppEntry() = default;
 AppEntry::AppEntry(AppEntry &&) noexcept = default;
-AppEntry &AppEntry::operator=(AppEntry &&) noexcept = default;
+
+AppEntry &AppEntry::operator=(AppEntry &&other) noexcept
+{
+    if (this != &other) {
+        release();
+        start = std::move(other.start);
+        app = std::move(other.app);
+        error = std::move(other.error);
+        state = std::move(other.state);
+    }
+    return *this;
+}
+
 AppEntry::~AppEntry()
 {
-    // (The root view's days hold controllers over the Workspace: the App goes first.)
+    release();
+}
+
+void AppEntry::release()
+{
+    // The order: the root's handle while its App lives (a handle tells its App when it goes), then
+    // the App with its views — the days' controllers over the Workspace —, then the Workspace.
+    if (state)
+        state->journal = {};
     app.reset();
     state.reset();
 }
@@ -147,12 +167,14 @@ namespace {
 // it — unless the view left the stream's start meanwhile (the user scrolled: theirs wins).
 void restoreWhenListed(AppEntry &entry, const JournalView::ViewState &place)
 {
+    // (The root by its id, not a handle: a handle kept here would outlive the App — the days' model
+    // and its connection go after it.)
     at::App *app = entry.app.get();
-    const at::Entity<JournalView> journal = entry.state->journal;
+    const at::EntityId journal = entry.state->journal.id();
     // (true: nothing more to do — restored, or the user moved first.)
     const auto restore = [app, journal, place] {
         bool done = false;
-        journal.update(*app, [&](JournalView &j, at::Context<JournalView> &cx) {
+        app->updateEntity<JournalView>(journal, [&](JournalView &j, at::Context<JournalView> &cx) {
             if (!j.viewState().date.isEmpty()) {
                 done = true;
             } else if (j.exactRowOfDate(place.date) >= 0) {
@@ -187,9 +209,13 @@ OpenedApp openApp(AppEntry &entry, at::PlatformWindow &window)
     // lists the notebook after it opened).
     if (const std::optional<JournalView::ViewState> place = placeOf(entry.start.savedState))
         restoreWhenListed(entry, *place);
+    // (Valid while the entry lives; the root by its id, as above.)
     at::App *app = entry.app.get();
-    const at::Entity<JournalView> journal = entry.state->journal;
-    return {&opened, [app, journal] { return stateText(journal.read(*app).viewState()); }};
+    const at::EntityId journal = entry.state->journal.id();
+    return {&opened, [app, journal] {
+                const JournalView *j = app->tryGet<JournalView>(journal);
+                return j ? stateText(j->viewState()) : std::string();
+            }};
 }
 
 } // namespace brulion::app

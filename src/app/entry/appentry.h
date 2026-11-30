@@ -54,6 +54,9 @@ struct AppEntry {
     std::string error; // why the notebook did not open (then nothing else is made)
     struct State;
     std::unique_ptr<State> state; // the Workspace, the models, the root view
+
+private:
+    void release(); // (in the order their references need)
 };
 AppEntry makeApp(std::shared_ptr<atrament::Platform> platform, AppStart start);
 
