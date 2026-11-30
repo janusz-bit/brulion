@@ -10,6 +10,18 @@ namespace brulion::atrament::freedesktop {
 
 using Clock = std::chrono::steady_clock;
 
+namespace {
+
+pollfd polled(int fd, short events)
+{
+    pollfd p{};
+    p.fd = fd;
+    p.events = events;
+    return p;
+}
+
+} // namespace
+
 EventLoop::EventLoop() : m_wake(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) { }
 
 EventLoop::~EventLoop()
@@ -64,35 +76,41 @@ int EventLoop::runWhileOpen(const std::function<bool(std::chrono::milliseconds)>
     return runUntil(round, allClosed, std::chrono::hours(24 * 365)) ? 0 : 1;
 }
 
-void EventLoop::watch(int fd, std::function<void()> readable)
+void EventLoop::watch(int fd, Side side, std::function<void()> ready)
 {
-    unwatch(fd);
-    m_watches.emplace_back(fd, std::move(readable));
+    unwatch(fd, side);
+    m_watches.push_back({fd, side, std::move(ready)});
+}
+
+void EventLoop::unwatch(int fd, Side side)
+{
+    std::erase_if(m_watches, [fd, side](const Watch &w) { return w.fd == fd && w.side == side; });
 }
 
 void EventLoop::unwatch(int fd)
 {
-    std::erase_if(m_watches, [fd](const auto &w) { return w.first == fd; });
+    std::erase_if(m_watches, [fd](const Watch &w) { return w.fd == fd; });
 }
 
 short EventLoop::round(int fd, std::chrono::milliseconds wait)
 {
-    std::vector<pollfd> fds{{fd, POLLIN, 0}, {m_wake, POLLIN, 0}};
-    for (const auto &[watched, readable] : m_watches)
-        fds.push_back({watched, POLLIN, 0});
+    std::vector<pollfd> fds{polled(fd, POLLIN), polled(m_wake, POLLIN)};
+    for (const Watch &w : m_watches)
+        fds.push_back(polled(w.fd, w.side == Writable ? POLLOUT : POLLIN));
     poll(fds.data(), nfds_t(fds.size()), int(untilNextTimer(wait).count()));
     std::uint64_t woken = 0;
     (void)!read(m_wake, &woken, sizeof woken); // (non-blocking: posted tasks wake the poll once)
-    // Readable, or ended (a closed writer, its data read: POLLHUP alone). A callback may watch or
-    // unwatch: each fd's callback looked up when its turn comes (one unwatched by an earlier
-    // callback of this round does not run — its fd may be closed already).
+    // Ready, or ended (a closed writer, its data read: POLLHUP alone), or failed. A callback may
+    // watch or unwatch: each watch's callback looked up when its turn comes (one unwatched by an
+    // earlier callback of this round does not run — its fd may be closed already).
     for (std::size_t i = 2; i < fds.size(); ++i) {
-        if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR)))
+        if (!(fds[i].revents & (fds[i].events | POLLHUP | POLLERR)))
             continue;
+        const Side side = fds[i].events == POLLOUT ? Writable : Readable;
         const auto w = std::find_if(m_watches.begin(), m_watches.end(),
-                                    [fd = fds[i].fd](const auto &x) { return x.first == fd; });
+                                    [fd = fds[i].fd, side](const Watch &x) { return x.fd == fd && x.side == side; });
         if (w != m_watches.end())
-            std::function<void()>(w->second)(); // (a copy: it may unwatch itself)
+            std::function<void()>(w->ready)(); // (a copy: it may unwatch itself)
     }
     return fds[0].revents;
 }

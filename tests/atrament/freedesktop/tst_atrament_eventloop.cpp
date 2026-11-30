@@ -8,6 +8,7 @@
 #include <QtTest>
 
 #include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <thread>
@@ -64,6 +65,17 @@ private Q_SLOTS:
         QCOMPARE(loop.round(display[0], 5000ms), short(0));
         QVERIFY(t.elapsed() < 2000);
         QCOMPARE(readable, 1);
+        // Watched again: the new callback instead of the old one.
+        int again = 0;
+        loop.watch(other[0], [&] {
+            char c;
+            QVERIFY(read(other[0], &c, 1) == 1);
+            ++again;
+        });
+        QVERIFY(write(other[1], "z", 1) == 1);
+        loop.round(display[0], 5000ms);
+        QCOMPARE(readable, 1);
+        QCOMPARE(again, 1);
         loop.unwatch(other[0]);
         QVERIFY(write(other[1], "y", 1) == 1);
         loop.round(display[0], 50ms);
@@ -116,6 +128,52 @@ private Q_SLOTS:
         loop.round(display[0], 5000ms);
         QCOMPARE(aCalls + bCalls, 1); // (whichever ran first took the other's away)
         for (int fd : {display[0], display[1], a[0], a[1], b[0], b[1]})
+            close(fd);
+    }
+
+    // An fd watched for room to write (a process's stdin, a socket's full buffer: Qt's write
+    // notifiers) beside its watch for reading: each runs when its own side is ready, and unwatching
+    // one side keeps the other.
+    void watchedForWriting()
+    {
+        EventLoop loop;
+        int display[2], s[2];
+        QCOMPARE(pipe(display), 0);
+        QCOMPARE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, s), 0);
+        int readable = 0, writable = 0;
+        loop.watch(s[0], [&] {
+            char in[8];
+            while (read(s[0], in, sizeof in) > 0) { }
+            ++readable;
+        });
+        loop.watch(s[0], EventLoop::Writable, [&] { ++writable; });
+        loop.round(display[0], 5000ms); // (room to write, nothing to read)
+        QCOMPARE(writable, 1);
+        QCOMPARE(readable, 0);
+        // Its buffer full: no room until the other end reads.
+        char block[4096] = {};
+        while (write(s[0], block, sizeof block) > 0) { }
+        loop.round(display[0], 50ms);
+        QCOMPARE(writable, 1);
+        QVERIFY(write(s[1], "ż", 2) == 2);
+        loop.round(display[0], 5000ms);
+        QCOMPARE(readable, 1);
+        QCOMPARE(writable, 1);
+        while (read(s[1], block, sizeof block) > 0) { }
+        loop.round(display[0], 5000ms);
+        QCOMPARE(writable, 2);
+        QCOMPARE(readable, 1);
+        // The writing side unwatched, the reading one stays.
+        loop.unwatch(s[0], EventLoop::Writable);
+        QVERIFY(write(s[1], "ł", 2) == 2);
+        loop.round(display[0], 5000ms);
+        QCOMPARE(writable, 2);
+        QCOMPARE(readable, 2);
+        loop.unwatch(s[0]);
+        QVERIFY(write(s[1], "ó", 2) == 2);
+        loop.round(display[0], 50ms);
+        QCOMPARE(readable, 2);
+        for (int fd : {display[0], display[1], s[0], s[1]})
             close(fd);
     }
 

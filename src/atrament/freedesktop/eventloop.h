@@ -28,9 +28,13 @@ public:
     // be posted; returns `fd`'s poll events (0: not ready; POLLERR / POLLHUP: lost). The platform
     // then reads and dispatches its events, and runDue() runs the posted tasks and due timers.
     short round(int fd, std::chrono::milliseconds wait);
-    // Another fd polled with the display's (a D-Bus connection's, a pipe's): `readable` runs when
-    // it is readable or ended (its writer closed), in the round; unwatch before closing it.
-    void watch(int fd, std::function<void()> readable);
+    // Another fd polled with the display's (a D-Bus connection's, a pipe's): `ready` runs in the
+    // round it is readable (Writable: has room to write), or ended or failed; unwatch before
+    // closing it. An fd's two sides are watched apart; unwatch(fd) takes both.
+    enum Side { Readable, Writable };
+    void watch(int fd, std::function<void()> readable) { watch(fd, Readable, std::move(readable)); }
+    void watch(int fd, Side side, std::function<void()> ready);
+    void unwatch(int fd, Side side);
     void unwatch(int fd);
 
     // How long until the nearest timer, at most `most`.
@@ -47,7 +51,12 @@ public:
 
 private:
     int m_wake = -1;
-    std::vector<std::pair<int, std::function<void()>>> m_watches;
+    struct Watch {
+        int fd;
+        Side side;
+        std::function<void()> ready;
+    };
+    std::vector<Watch> m_watches;
     TaskQueue m_queue; // (the tasks and timers: ui/taskqueue.h)
 };
 
