@@ -31,6 +31,21 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
         // logged as they change — what the same keyboard does in a native field, to compare.
         // `--es steps decode`: a PNG made here (300 × 200, its corner's 30 × 30 red) decoded by the
         // platform's decoder to at most 100 px, on a worker thread.
+        // `--es steps media`: a second of a 440 Hz tone (a WAV written here) through the platform's
+        // player and its probe.
+        if (intent.getStringExtra("steps") == "media") {
+            val file = java.io.File(context.cacheDir, "ton.wav")
+            val rate = 16000
+            val samples = ShortArray(rate) { (Math.sin(2 * Math.PI * 440 * it / rate) * 8000).toInt().toShort() }
+            val data = java.nio.ByteBuffer.allocate(44 + samples.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            data.put("RIFF".toByteArray()).putInt(36 + samples.size * 2).put("WAVEfmt ".toByteArray())
+                .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+                .put("data".toByteArray()).putInt(samples.size * 2)
+            samples.forEach { data.putShort(it) }
+            file.writeBytes(data.array())
+            view.nativeMediaProbe(view.handle, file.absolutePath)
+            return
+        }
         // `--es steps pick:<kind>`: Platform::pickFiles as the core asks it.
         intent.getStringExtra("steps")?.takeIf { it.startsWith("pick:") }?.let {
             Log.i("AtramentIme", "pick shown=" + view.nativePickProbe(view.handle, it.removePrefix("pick:").toInt()))

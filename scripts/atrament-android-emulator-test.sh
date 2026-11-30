@@ -232,6 +232,15 @@ decoded() { adb logcat -d -s AtramentIme:I | grep -F "decoded=$1" >/dev/null; }
 # (A PNG of 300 × 200 to at most 100 px: 100 × 67; its first pixel red, opaque.)
 check "a PNG decoded to its longer side's limit, its pixels RGBA" decoded "100x67 255,0,0,255"
 
+info "The platform's media player (Platform::openMedia / probeMedia: Android's MediaPlayer)"
+adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps media >/dev/null
+sleep 4
+media_log() { adb logcat -d -s Atrament:I | grep -E "media (state|probed)" >"$OUT/media.txt" || true; grep -E -- "$1" "$OUT/media.txt" >/dev/null; }
+check "a WAV's card from the probe: about a second, no picture" media_log "media probed (9[0-9]{2}|10[0-9]{2}) video 0"
+check "the player gets ready (state 1)" media_log "media state 1 at"
+check "... plays (state 2)" media_log "media state 2 at"
+check "... and ends (state 5) after its second" media_log "media state 5 at (9[0-9]{2}|1[0-9]{3})"
+
 info "The system's file picker (Platform::pickFiles: the Storage Access Framework)"
 documents_in_front() { adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*documentsui" >/dev/null; }
 picked() { adb logcat -d -s Atrament:I | grep -F "picked=$1" >/dev/null; }
