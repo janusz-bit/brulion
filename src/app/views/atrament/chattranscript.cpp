@@ -291,6 +291,9 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
             .sizeFull()
             .flexCol()
             .bg(m_look.background)
+            // (The day, the time, the captions in the UI's font, as ChatView's BText; the bubbles
+            // set the editor's.)
+            .when(!m_look.uiFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.uiFamily); })
             .trackFocus(m_focus)
             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 a.updateEntity<ChatTranscriptView>(id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) {
