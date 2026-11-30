@@ -411,11 +411,12 @@ void TestAtramentWayland::gpuWindowOnHeadlessWeston()
     QVERIFY2(platform, compositor.process.readAll().constData());
     auto shared = std::shared_ptr<WaylandPlatform>(platform.release());
     {
-        App app{shared, loadFonts()};
-        Entity<Probe> probe = app.newEntity<Probe>();
+        // (The platform's window first: the App's Window goes before it, as in the tests above.)
         WindowOptions options;
         options.size = {320, 200};
         std::unique_ptr<PlatformWindow> host = shared->openWindow(options);
+        App app{shared, loadFonts()};
+        Entity<Probe> probe = app.newEntity<Probe>();
         app.openWindow(*host, probe);
         QVERIFY(shared->runUntil([&] { return shared->framesPresented() >= 1; }, std::chrono::seconds(10)));
         // (Where a device exists, its window must present on the GPU: no silent CPU fallback.)
