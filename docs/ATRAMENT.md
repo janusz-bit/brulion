@@ -2911,6 +2911,46 @@ the theme's tokens and nothing visual is written into a view as a number:
       held under the pointer, run out once it left). Against BToast in the gallery's "feedback"
       section: the same pills, the same places. **Not yet**: the enter and leave animations
       (opacity, scale: Atrament's own animations come with M4's core).
+    * **Slice 5, the sidebar's tree (design, 2026-11-30)**: ShellSidebar's tree, its ListView
+      `sidebarTree` over FolderTreeModel's flat rows (a folder's children follow it, `depth`), drawn
+      as `views/atrament/pagetree.h` (`PageTreeView`, the kind `"pagetree"` over the model; it
+      reads the rows by their roles' names, as CodeLinesView does, so the views' library does not
+      link the shell's — M4's gate), hosted by `qml/shell/ShellSidebarAtramentTree.qml`
+      in the ListView's rows' place where Atrament's views are on: the header above it (the
+      notebook's name, the sections before the tree, the "Pages" header with its count, its "+"
+      and its drop on the root) and the footer below it (the sections after, the extensions'
+      panels) stay ShellSidebar's QML, and the tree scrolls by itself between them, as Tasks'
+      rows do under their header — one scroll for all of it when the sections are drawn too.
+      * *Rows* as ShellSidebar's: the indent (14 px a level, 18 on touch, 8 past the fourth), the
+        guides (`guideOnSunken`), a folder's chevron, the page's icon (`fileIcon`, an emoji of
+        the page's own), the title elided, the current route's row selected (`accentBg`, the
+        accent's text), hover; BListItem's dense height (26, 30 with the larger text, 44 on
+        touch). The new look from the tokens (DESIGN.md "Nocny 2": `bgPane`, 32-px rows, the
+        selected row Layer 3 with ink text, 18-px icons in ink faint) — the look's fields, not a
+        second view; off, today's 1:1.
+      * *Asked* (ShellSidebar does today's work): `open {path, newTab}` (a click, the middle
+        button), `toggle {path}` (a folder's click, Right / Left), `menu {path, x, y}` (the right
+        button, a long press, the Menu key, the "⋯" a touch row shows: QML opens its menu, built
+        as today, at the point), `delete {path}` (Delete); folding is the model's (`toggle(row)`,
+        which ShellSidebar calls), so the view holds no folder state of its own. The current row is told in the look
+        (`current`: the route's page) and revealed — scrolled into view as `reveal` does today,
+        the scroll kept when the model resets.
+      * *Drag to move* (a mouse's or a touchpad's, as today): the row's ghost under the pointer,
+        `impact {from, to}` asked as it moves over a folder (Workspace's `requestMoveImpact`,
+        the answer back in the look as the ghost's second line), a closed folder opened after
+        600 ms over it, the tree scrolled near its edges, Escape cancels, the drop asks
+        `move {from, to}`; a drop on the "Pages" header (the root) stays the header's.
+      * *Keyboard and screen readers*: the tree one Tab stop, ↑ / ↓ the current row, Enter opens,
+        → / ← fold; each row a list item named by its title, a folder described as an expanded or
+        collapsed folder (ShellSidebar's words), its level.
+      * *In steps*: (a) the rows, clicks, folding, the current row and its reveal, the keyboard,
+        the accessibility tree; (b) the menu asked; (c) the drag to move. Each step its tests
+        (`tst_atrament_pagetree` over a FolderTreeModel of a temporary notebook with Polish
+        names) and the self-test `tst_views_qml_atrament_pagetree` on the desktop and the phone
+        (in the drawer); compared with ShellSidebar by screenshots at 1280 × 800 and 412 × 915.
+      * *Not in slice 5*: the new design's counters (a folder's pages, a page's open tasks,
+        crimson when one is overdue) and its Agenci section at the foot (docs/REDESIGN.md) — after
+        the tree, with the sections drawn too.
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
