@@ -5,6 +5,7 @@
 #include "textfixtures.h"
 
 #include <QtTest>
+#include <QTemporaryDir>
 
 #include <hb.h>
 
@@ -34,6 +35,8 @@ private Q_SLOTS:
     void malformedData_data();
     void malformedData();
     void missingFile();
+    void fontFilesInAFolder();
+    void fontFilesInAFolderInNameOrder();
 };
 
 void TestAtramentTextFonts::faceInfo_data()
@@ -310,6 +313,54 @@ void TestAtramentTextFonts::missingFile()
     QVERIFY(fonts.addFontFile("").empty());
     QVERIFY(fonts.addFontFile(BRULION_SOURCE_DIR).empty()); // a directory
     QCOMPARE(fonts.faceCount(), std::size_t(0));
+}
+
+// A folder's .ttf and .otf files (in a folder with Polish letters), not its other files nor its
+// folders' fonts; a missing folder adds nothing.
+void TestAtramentTextFonts::fontFilesInAFolder()
+{
+    QTemporaryDir dir;
+    const QString root = dir.filePath(QStringLiteral(u"czcionki źdźbła"));
+    QVERIFY(QDir().mkpath(root + QStringLiteral("/ui")));
+    QVERIFY(QFile::copy(QString::fromStdString(textfixtures::fontPath("ui/BrulionInter-Regular.ttf")),
+                        root + QStringLiteral("/Inter.ttf")));
+    QVERIFY(QFile::copy(QString::fromStdString(textfixtures::fontPath("BrulionEmoji.ttf")), root + QStringLiteral("/Emoji.otf")));
+    QVERIFY(QFile::copy(QString::fromStdString(textfixtures::fontPath("ui/BrulionInter-Bold.ttf")),
+                        root + QStringLiteral("/ui/Bold.ttf")));
+    QFile other(root + QStringLiteral("/notatki.txt"));
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    other.write("nie font");
+    other.close();
+    QVERIFY(QFile::copy(QString::fromStdString(textfixtures::fontPath("ui/BrulionInter-Bold.ttf")),
+                        root + QStringLiteral("/Bold.woff"))); // (not a .ttf / .otf name)
+    FontCollection fonts;
+    QCOMPARE(fonts.addFontFilesIn(root.toStdString()).size(), std::size_t(2));
+    QCOMPARE(fonts.faceCount(), std::size_t(2));
+    QVERIFY(fonts.match(u"Brulion Emoji") != kNoFace);
+    QCOMPARE(fonts.faceInfo(fonts.match(u"Brulion Inter", FontWeight{700})).weight, FontWeight{400});
+    QVERIFY(fonts.addFontFilesIn(root.toStdString() + "/brak").empty());
+    QCOMPARE(fonts.faceCount(), std::size_t(2));
+}
+
+// Upper-case extensions and font collections (.ttc) count too; the files are added in the order of
+// their names, whatever the folder's listing gives — so the faces' ids, and which of two faces of
+// one family a match finds, are the same on every file system.
+void TestAtramentTextFonts::fontFilesInAFolderInNameOrder()
+{
+    QTemporaryDir dir;
+    const QString regular = QString::fromStdString(textfixtures::fontPath("ui/BrulionInter-Regular.ttf"));
+    const QString bold = QString::fromStdString(textfixtures::fontPath("ui/BrulionInter-Bold.ttf"));
+    const QString emoji = QString::fromStdString(textfixtures::fontPath("BrulionEmoji.ttf"));
+    // Created in another order than their names': c, a, b.
+    QVERIFY(QFile::copy(emoji, dir.filePath(QStringLiteral("c-emoji.TTF"))));
+    QVERIFY(QFile::copy(regular, dir.filePath(QStringLiteral("a-zwykły.Otf"))));
+    QVERIFY(QFile::copy(bold, dir.filePath(QStringLiteral("b-gruby.ttc"))));
+    FontCollection fonts;
+    const std::vector<FaceId> faces = fonts.addFontFilesIn(dir.path().toStdString());
+    QCOMPARE(faces.size(), std::size_t(3));
+    QCOMPARE(fonts.faceInfo(faces[0]).weight, FontWeight{400});
+    QCOMPARE(fonts.faceInfo(faces[1]).weight, FontWeight{700});
+    QCOMPARE(fonts.faceInfo(faces[2]).family, std::u16string(u"Brulion Emoji"));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentTextFonts)

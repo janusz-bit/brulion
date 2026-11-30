@@ -4,6 +4,7 @@
 #include <hb.h>
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
@@ -289,6 +290,37 @@ std::vector<FaceId> FontCollection::addFontData(std::shared_ptr<const std::vecto
     if (!added.empty()) {
         d->fallbackCache.clear();
         d->matchCache.clear(); // a new face may match better
+    }
+    return added;
+}
+
+namespace {
+
+// A font file's name: .ttf, .otf or .ttc (a collection), in any case.
+bool isFontFile(const std::filesystem::path &file)
+{
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".ttf" || ext == ".otf" || ext == ".ttc";
+}
+
+} // namespace
+
+std::vector<FaceId> FontCollection::addFontFilesIn(const std::string &utf8Dir)
+{
+    const std::filesystem::path dir(std::u8string_view(reinterpret_cast<const char8_t *>(utf8Dir.data()), utf8Dir.size()));
+    // In the order of their names: a folder's listing has none, and the faces' ids (which of one
+    // family's faces a match finds first) must not depend on the file system.
+    std::vector<std::u8string> files;
+    std::error_code error;
+    for (const auto &entry : std::filesystem::directory_iterator(dir, error))
+        if (isFontFile(entry.path()))
+            files.push_back(entry.path().u8string());
+    std::sort(files.begin(), files.end());
+    std::vector<FaceId> added;
+    for (const std::u8string &file : files) {
+        const std::vector<FaceId> faces = addFontFile(std::string(file.begin(), file.end()));
+        added.insert(added.end(), faces.begin(), faces.end());
     }
     return added;
 }

@@ -17,23 +17,17 @@
 
 namespace brulion::atrament::gallery {
 
-inline void addFontsIn(FontCollection &fonts, const std::filesystem::path &dir)
-{
-    std::error_code error;
-    for (const auto &entry : std::filesystem::directory_iterator(dir, error)) {
-        const std::string ext = entry.path().extension().string();
-        if (entry.is_regular_file() && (ext == ".ttf" || ext == ".otf"))
-            fonts.addFontFile(entry.path().string());
-    }
-}
-
 inline std::shared_ptr<FontCollection> loadFonts(const char *sourceFonts)
 {
     const char *env = std::getenv("BRULION_ATRAMENT_FONTS");
     const std::filesystem::path root = env && *env ? env : sourceFonts;
     auto fonts = std::make_shared<FontCollection>();
-    addFontsIn(*fonts, root / "ui");
-    addFontsIn(*fonts, root);
+    const auto utf8 = [](const std::filesystem::path &p) {
+        const std::u8string s = p.u8string();
+        return std::string(s.begin(), s.end());
+    };
+    fonts->addFontFilesIn(utf8(root / "ui"));
+    fonts->addFontFilesIn(utf8(root));
     fonts->setFallbackFamilies({u"Brulion Emoji", u"Brulion Math", u"Brulion Inter"});
     return fonts;
 }

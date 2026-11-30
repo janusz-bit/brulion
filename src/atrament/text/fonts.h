@@ -62,6 +62,9 @@ public:
     // Every face of a font file (a .ttc gives several). Empty when the bytes are not a font.
     std::vector<FaceId> addFontData(std::shared_ptr<const std::vector<std::uint8_t>> bytes);
     std::vector<FaceId> addFontFile(const std::string &utf8Path);
+    // The font files directly in a folder (.ttf, .otf, .ttc in any case; none when it is missing),
+    // added in the order of their names: their faces.
+    std::vector<FaceId> addFontFilesIn(const std::string &utf8Dir);
 
     std::size_t faceCount() const;
     const FaceInfo &faceInfo(FaceId face) const;
