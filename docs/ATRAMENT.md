@@ -216,12 +216,26 @@ every platform.
   (`tests/atrament/gpucases.h`, shared with `tst_atrament_qt`) plus atlas changes between frames
   and opacity: 19/19 within 2 levels per channel of the CPU renderer on NVIDIA and Intel Vulkan,
   lavapipe and llvmpipe OpenGL. `tst_atrament_wayland` presents a window through it on a headless
-  weston.
+  weston. `tst_atrament_webgl2` checks the WebGL2 renderer on the same scenes and the same frames
+  (`tests/atrament/gpu/framecases.h`: atlas changes, a one-texel dirty rectangle, a picture
+  uploaded once, opacity — shared with `tst_atrament_gpu`): 22/22 within 2 levels on a native
+  GLES 3.2 context through EGL (Mesa Intel, llvmpipe, NVIDIA); none: it skips. In the browser
+  `atrament-web.mjs --webgl2` (the web stream's harness): Chromium without WebGPU's flags, every
+  section of the gallery drawn by WebGL2 within 2 levels of the CPU renderer.
 * **Measured** (docs/PERFORMANCE.md "Atrament's WebGPU renderer"): a scroll step of the
   1 000-block page on Atrament's Wayland platform, present 2.11 → 0.59 ms and input to presented
   3.00 → 1.46 ms against the CPU renderer, GPUI's 0.46 and 1.33 ms in the same runs.
-* **Not yet:** WebGL2 for browsers without WebGPU (wgpu-native's GL backend covers native GL;
-  the browser's falls to emdawnwebgpu's WebGPU only), the Win32/Android/web platforms calling it
+* **WebGL2** (built 2026-11-30, `gpu/webgl2renderer.h`): the browsers without WebGPU. The same
+  `GpuFrame` on OpenGL ES 3.0, which WebGL2 is — one program per kind, one instanced draw per
+  batch, premultiplied source-over; `shaders/atrament.glsl` is `atrament.wgsl`'s port to GLSL
+  ES 3.00 line for line (kind and stage chosen by defines). The atlas pages and pictures are
+  mirrored by the same rules as the WebGPU renderer's (`gpu/pagesync.h`). In the browser's GPU
+  build the `GpuPresenter` takes it when the WebGPU device does not come (no `navigator.gpu`, no
+  adapter: said once on the console), on the same canvas; `?renderer=webgl2`
+  (BRULION_ATRAMENT_RENDERER=webgl2) takes it at once; the web platform needed no change.
+  Natively the same code runs on any GLES 3 context, which is how it is tested: on EGL's
+  surfaceless platform, no browser. It adds 9.7 kB brotli to the page (JS 4.5, wasm 5.2).
+* **Not yet:** the Win32/Android/web platforms calling it
   (their streams), Dawn measured (build cost, size: wgpu-native builds on every CI job and
   its Android build from source is 3.2 MB, so there was no need yet), the present's remaining CPU
   (0.75 M instructions a frame: wgpu's encoding and submission, the driver).
