@@ -4375,6 +4375,30 @@ present's UI-thread instructions 1.35 → 0.75 M a scroll step, the whole step's
 each present (15.3 ms). Starting the device costs ≈ 45 ms of the first frame (Vulkan's instance,
 the pipelines).
 
+Again in the afternoon, after the builder appended its instances inline into buffers kept between
+frames (`GpuFrameBuilder`, below) and with the lead's text patches not yet in (load 10–22, so the
+times are upper bounds; 5 rounds interleaved as above). Medians (min–max of the runs' medians):
+
+| scroll step, second pass | Atrament, CPU renderer | Atrament, WebGPU | GPUI |
+|---|---:|---:|---:|
+| input → presented, p50 / p95 | 3.21 / 7.36 ms | 1.41 (1.23–1.49) / 3.62 ms | 1.74 (1.18–3.79) / 7.79 ms |
+| present, p50 | 2.29 ms | 0.48 (0.43–0.58) ms | 0.59 (0.40–0.70) ms |
+| present's UI-thread instructions | 24.6 M | 0.66 M | — |
+| UI thread's instructions a step | 28.7 M | 4.81 M | 4.62 M |
+| a keystroke in block 500, p50 / p95 | 4.53 / 7.04 ms | 1.66 / 5.35 ms | 1.14 / 1.56 ms |
+| main() → first frame | 27.4 ms | 83.5 ms | 312 ms |
+| RSS after both passes | 70.6 MB | 75.9 MB | 91.5 MB |
+
+The present's parts, on its own without a window (`bench_atrament_page gpuFrames`: the page's 258
+scroll steps, 1 204 primitives in 6 batches a frame, RTX 5060 Vulkan): building the GpuFrame
+0.516 → 0.424 M instructions (0.065 → 0.03 ms) after the inline appends; wgpu's encoding and
+submission 0.12 M (0.07 ms). In the window on the Intel iGPU (one run, the surface's steps timed):
+acquiring the swap chain's texture 36 µs, building 31 µs, encoding and submitting 124 µs,
+presenting 15 µs — 0.2 ms, the targets' 0.3 ms met on a quiet machine; the rest of the encoding's
+time is wgpu-native's and the driver's submission, not instructions of ours. What is left between
+Atrament and GPUI is the scene (4.09 M instructions a step) and a keystroke's editor work — the
+lead's (text-layout patches −13 % of the scene's instructions, landing next).
+
 ### Atrament's journal stream: a long day laid out where it shows (2026-11-28)
 
 `tests/bench/bench_atrament_journal` (Release, Clang, the machine shared with two other builds —

@@ -220,11 +220,16 @@ every platform.
 * **Measured** (docs/PERFORMANCE.md "Atrament's WebGPU renderer"): a scroll step of the
   1 000-block page on Atrament's Wayland platform, present 2.11 → 0.59 ms and input to presented
   3.00 → 1.46 ms against the CPU renderer, GPUI's 0.46 and 1.33 ms in the same runs.
+  After the builder's inline appends (the afternoon's runs, load 10–22): present 0.48 ms
+  (0.66 M instructions, GPUI 0.59 ms), input to presented 1.41 ms (GPUI 1.74 ms), a keystroke
+  1.66 ms (GPUI 1.14 ms); `bench_atrament_page gpuFrames` measures the present's CPU without a
+  window (the builder 0.42 M instructions a frame, wgpu's encoding and submission 0.12 M).
 * **Not yet:** WebGL2 for browsers without WebGPU (wgpu-native's GL backend covers native GL;
-  the browser's falls to emdawnwebgpu's WebGPU only), the Win32/Android/web platforms calling it
-  (their streams), Dawn measured (build cost, size: wgpu-native builds on every CI job and
-  its Android build from source is 3.2 MB, so there was no need yet), the present's remaining CPU
-  (0.75 M instructions a frame: wgpu's encoding and submission, the driver).
+  the browser's falls to emdawnwebgpu's WebGPU only), Win32 calling it on main (its stream's hook
+  draws on the runner's WARP within 2 levels of the CPU renderer; the web and Android platforms
+  call it on main since 2026-11-30), Dawn measured (build cost, size: wgpu-native builds on every CI job and
+  its Android build from source is 3.2 MB, so there was no need yet). The present's CPU is
+  0.2 ms in the window (above); the rest of a frame's time is the scene's and the editor's.
 
 ### Views and entities
 
