@@ -3345,6 +3345,42 @@ The budget the steps are checked against: Atrament with HarfBuzz ≈ 0.5 MB brot
 ≈ 0.55 MB (both measured), the rest — the core with QtCore and QtNetwork, Luau, the views, PDF —
 under 4.9 MB brotli; QtCore with its Unicode tables is expected to be its largest single part.
 
+### M5: Qt Quick out (plan, lead, 2026-11-30)
+
+M4 ends with the app running on the own platforms with no QtGui / QtQuick loaded; M5 takes them
+out of the build, so a package no longer carries them (the gate's sizes: APK < 20 MB, start-up
+memory < 60 MB, a first browser visit < 6 MB):
+
+* **What leaves**: `Gui`, `Qml`, `Quick`, `QuickControls2` and `Svg` from `find_package` (and
+  `Multimedia`, whose players are QML: audio and video through the platform's own players, a
+  video's frames into pictures), the 334 QML files, qmlcachegen and `tst_qml_compiled`, the Qt Quick host
+  (`src/atrament/qt/`: kept as a build option for the gallery while anyone needs it, never in a
+  package), `brulion_app_qml`'s bridge types (`AppController`, `QmlCall`, the models' QVariant
+  API: the views reach the C++ directly since M4's entry).
+* **What stays**: QtCore and QtNetwork (the app's core is Qt-typed: D2's line is the framework),
+  the translations (`QTranslator` and its `.qm` files are QtCore's), QtTest.
+* **Replaced first, in this order**: (1) the core's QtGui users M4 moved behind the platform —
+  `QTextDocument` (rich text import and export in io: our own HTML reader over the importers'
+  needs), `QImage` (the picture cache's decoding: the platform's decoders on Android and the
+  web, stb_image-class decoders compiled in elsewhere), `QColor` (looks: Atrament's `Color`);
+  (2) PDF (`QtPdf`) through PDFium into a picture per page, as the picture cache serves images;
+  (3) SVG: `VectorIcon::parseSvg` grown from icons to the documents notes embed (the subset
+  browsers' `<img>` draws: no scripts, no external references) — anything beyond it shown as a
+  file's card; (4) the dialogs QML still opens (folder, colour and font pickers, the system's
+  share and file pickers): the platform's own (portals on Linux, the Storage Access Framework on
+  Android, `<input type=file>` on the web) behind `Platform`.
+* **The scene's cost before the cut** (the GPU stream's measures): the rows that did not change
+  keep their element tree, layout and scene fragment between frames (keyed by the list's row
+  key, replayed into the scene; "M4: the core's part" above) — built in M4 as the core's work,
+  measured again for M5's start-up memory.
+* **The check**: a CI job building with `BRULION_QT_QUICK=OFF` (configure fails on a QtGui
+  include anywhere but the Qt host), the APK's and the web build's sizes printed by their jobs
+  against the gate, start-up memory measured by `tests/bench` (RSS after the first frame of the
+  demo notebook's journal, desktop and the emulator).
+* **Owners**: the lead (the core's QtGui users, the option, the check), the GPU stream (no QRhi:
+  the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
+  views and extensions (their last QML views, which keep M5 waiting as they kept M4).
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,
