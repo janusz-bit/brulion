@@ -48,6 +48,7 @@ struct WeekLook {
     atrament::Color weekend = atrament::rgba(0xf3f1ec73);  // (Theme.bgSunken at 0.45)
     atrament::Color now = atrament::rgb(0xe03131);         // the current time's line
     atrament::Color focus = atrament::rgb(0x3b7dc0);
+    atrament::Color todayName = atrament::rgb(0x3b5bdb); // today's weekday name (Theme.accentText)
     float gutter = 50;       // the hours' labels (touch: 44)
     float hourHeight = 40;   // (touch: 44)
     float headerHeight = 46; // the days' heads (touch: 52)
@@ -56,6 +57,10 @@ struct WeekLook {
     float smallSize = 13;
     float tinySize = 11;
     float radiusSm = 6;
+    float disc = 24;       // a head's day number disc (touch: 28)
+    float numberSize = 15; // its number (Theme.textMd)
+    float headTop = 4;     // a head's room over the weekday's name
+    float headGap = 1;     // between the name and the disc
     ChipMap chips;
     QStringList weekdays; // the short names, Monday first
     std::u16string uiFamily;

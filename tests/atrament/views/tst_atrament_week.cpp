@@ -151,6 +151,7 @@ private Q_SLOTS:
     void lookAndParts();
     void laidOutAsTheQmlGrid();
     void swipeTurnsTheWeek();
+    void headsAsTheQmlGrid();
 };
 
 // Seven heads (today's named so) and columns side by side; three rows of all-day pills at most,
@@ -405,6 +406,27 @@ void TestAtramentWeek::swipeTurnsTheWeek()
     h.tw.simulateTap(column.center()); // (the day there, or the entry under the finger)
     QCOMPARE(h.actions.size(), before + 1);
     QCOMPARE(turns(), 2);
+}
+
+// A day's head as CalendarWeekGrid's: its weekday's short name over the day's disc (a column), in
+// one line also in a phone's narrow column (412 px: "CZW", never a letter a line).
+void TestAtramentWeek::headsAsTheQmlGrid()
+{
+    for (const float width : {900.0f, 412.0f}) {
+        Harness h({width, 700});
+        const at::Rect head = h.part(3, WeekView::Part::Head); // Thursday
+        std::vector<at::Rect> glyphs;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && head.contains(g->bounds.center())
+                && g->bounds.center().y < head.top() + h.week().look().headerHeight)
+                glyphs.push_back(g->bounds);
+        QCOMPARE(int(glyphs.size()), 3 + 2); // CZW 15
+        std::sort(glyphs.begin(), glyphs.end(), [](const at::Rect &a, const at::Rect &b) { return a.top() < b.top(); });
+        // The name's three letters on one line, the number's two under them.
+        QVERIFY2(std::abs(glyphs[0].center().y - glyphs[2].center().y) < 4, qPrintable(QString::number(width)));
+        QVERIFY2(glyphs[3].center().y > glyphs[2].center().y + 8, qPrintable(QString::number(width)));
+    }
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeek)

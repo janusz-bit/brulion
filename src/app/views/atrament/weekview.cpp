@@ -38,12 +38,21 @@ at::Color colorOf(const QString &name, at::Color fallback, float alpha)
     return c.isValid() ? at::Color{float(c.redF()), float(c.greenF()), float(c.blueF()), alpha} : fallback;
 }
 
-constexpr ColorField<WeekLook> kColors[] = {
-        {"background", &WeekLook::background}, {"text", &WeekLook::text},         {"muted", &WeekLook::muted},
-        {"faint", &WeekLook::faint},           {"grid", &WeekLook::grid},         {"border", &WeekLook::border},
-        {"today", &WeekLook::today},           {"onToday", &WeekLook::onToday},   {"selected", &WeekLook::selected},
-        {"onSelected", &WeekLook::onSelected}, {"selectedColumn", &WeekLook::selectedColumn},
-        {"weekend", &WeekLook::weekend},       {"now", &WeekLook::now},           {"focus", &WeekLook::focus}};
+constexpr ColorField<WeekLook> kColors[] = {{"background", &WeekLook::background},
+                                            {"text", &WeekLook::text},
+                                            {"muted", &WeekLook::muted},
+                                            {"faint", &WeekLook::faint},
+                                            {"grid", &WeekLook::grid},
+                                            {"border", &WeekLook::border},
+                                            {"today", &WeekLook::today},
+                                            {"onToday", &WeekLook::onToday},
+                                            {"selected", &WeekLook::selected},
+                                            {"onSelected", &WeekLook::onSelected},
+                                            {"selectedColumn", &WeekLook::selectedColumn},
+                                            {"weekend", &WeekLook::weekend},
+                                            {"now", &WeekLook::now},
+                                            {"focus", &WeekLook::focus},
+                                            {"todayName", &WeekLook::todayName}};
 constexpr SizeField<WeekLook> kSizes[] = {{"gutter", &WeekLook::gutter},
                                           {"hourHeight", &WeekLook::hourHeight},
                                           {"headerHeight", &WeekLook::headerHeight},
@@ -53,7 +62,11 @@ constexpr SizeField<WeekLook> kSizes[] = {{"gutter", &WeekLook::gutter},
                                           {"tinySize", &WeekLook::tinySize},
                                           {"radiusSm", &WeekLook::radiusSm},
                                           {"swipeLength", &WeekLook::swipeLength},
-                                          {"swipeShare", &WeekLook::swipeShare}};
+                                          {"swipeShare", &WeekLook::swipeShare},
+                                          {"disc", &WeekLook::disc},
+                                          {"numberSize", &WeekLook::numberSize},
+                                          {"headTop", &WeekLook::headTop},
+                                          {"headGap", &WeekLook::headGap}};
 
 } // namespace
 
@@ -229,26 +242,29 @@ at::AnyElement WeekView::head(int row, const DayData &d)
     const QString weekday = m_look.weekdays.value(d.dayOfWeek - 1).toUpper();
     const WeekView *self = this;
     const QString date = d.date;
-    at::Div column = at::div()
-                             .flex1()
-                             .minW0()
-                             .flexCol()
-                             .gap(2)
-                             .px(2)
-                             .child(at::div()
-                                            .flexRow()
-                                            .itemsCenter()
-                                            .justifyCenter()
-                                            .gap(6)
-                                            .h(m_look.headerHeight)
-                                            .child(at::div()
-                                                           .textSize(m_look.tinySize)
-                                                           .fontSemibold()
-                                                           .textColor(d.dayOfWeek >= 6 ? m_look.faint : m_look.muted)
-                                                           .child(at::text(u16View(weekday))))
-                                            .child(dayDisc({m_look.today, m_look.onToday, m_look.selected, m_look.onSelected,
-                                                            m_look.text, m_look.faint, 26, m_look.smallSize},
-                                                           d.day, d.isToday, d.isSelected)));
+    at::Div column =
+            at::div()
+                    .flex1()
+                    .minW0()
+                    .flexCol()
+                    .gap(2)
+                    .px(2)
+                    // (As CalendarWeekGrid's: the weekday's name over the day's disc.)
+                    .child(at::div()
+                                   .flexCol()
+                                   .itemsCenter()
+                                   .gap(m_look.headGap)
+                                   .pt(m_look.headTop)
+                                   .h(m_look.headerHeight)
+                                   .child(at::div()
+                                                  .textSize(m_look.tinySize)
+                                                  .fontSemibold()
+                                                  .whitespaceNowrap()
+                                                  .textColor(d.isToday ? m_look.todayName : m_look.muted)
+                                                  .child(at::text(u16View(weekday))))
+                                   .child(dayDisc({m_look.today, m_look.onToday, m_look.selected, m_look.onSelected,
+                                                   m_look.text, m_look.faint, m_look.disc, m_look.numberSize},
+                                                  d.day, d.isToday, d.isSelected)));
     const int rows = allDayRows();
     for (int k = 0; k < std::min(rows, int(d.allDay.size())); ++k)
         std::move(column).child(allDayPill(row, k, d));
