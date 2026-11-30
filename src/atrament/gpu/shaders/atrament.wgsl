@@ -9,6 +9,11 @@ struct Globals {
     scale: vec2f,
     offset: vec2f,
     opacity: f32,
+    // To 32 bytes, the buffer's size: a uniform's size a multiple of 16 where the device lacks
+    // BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED (OpenGL ES, WebGL: the Android emulator's GLES rejected
+    // the pipelines without it).
+    pad0: f32,
+    pad1: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;

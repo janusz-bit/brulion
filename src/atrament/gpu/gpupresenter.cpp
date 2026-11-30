@@ -61,6 +61,12 @@ namespace {
 void fail(GpuPresenter::State &s, const std::string &why)
 {
     s.status = GpuPresenter::Status::Failed;
+    // The window's GPU surface goes now: on GL it is an EGL surface on the native window, which
+    // keeps the CPU renderer's frames from showing (Android's ANativeWindow_lock drew nothing).
+    s.surface.reset();
+#if defined(ATRAMENT_HAS_WEBGL2)
+    s.webgl2Surface.reset();
+#endif
     gpuLog("atrament: the CPU renderer draws (no GPU renderer: " + why + ")");
 }
 
