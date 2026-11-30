@@ -471,3 +471,9 @@ brulion_add_test(tst_editor_journalday
 brulion_add_test(tst_editor_inputrules
     SOURCES tst_editor_inputrules.cpp
     LIBS brulion_editor brulion_core_markdown brulion_core_calc brulion_core_text)
+# The margin's ticks of the new look (BlockListModel's marginTicks, blockmargin.h): which states give
+# a tick, their labels in each language, the links a click opens, the role told as the text or the
+# day changes.
+brulion_add_test(tst_editor_margin
+    SOURCES tst_editor_margin.cpp
+    LIBS brulion_editor brulion_core_markdown brulion_core_dates)

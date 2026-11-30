@@ -106,4 +106,9 @@ int BlockRowData::tagTintMode() const
     return value(TagTintMode, "tagTintMode", &BlockRowData::tagTintModeChanged).toInt();
 }
 
+QVariantList BlockRowData::marginTicks() const
+{
+    return value(MarginTicks, "marginTicks", &BlockRowData::marginTicksChanged).toList();
+}
+
 } // namespace brulion::editor

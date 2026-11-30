@@ -48,6 +48,8 @@ class BlockRowData : public QObject {
     /// An extension's style of blocks by tag: the tint ("" none) and what shows (1 fill, 2 bar, 3 both).
     Q_PROPERTY(QString tagTint READ tagTint NOTIFY tagTintChanged FINAL)
     Q_PROPERTY(int tagTintMode READ tagTintMode NOTIFY tagTintModeChanged FINAL)
+    /// The margin's ticks (the new look's margin, blockmargin.h): [{ kind, label, description, link, alarm }].
+    Q_PROPERTY(QVariantList marginTicks READ marginTicks NOTIFY marginTicksChanged FINAL)
 
 public:
     explicit BlockRowData(QObject *parent = nullptr);
@@ -66,6 +68,7 @@ public:
     QVariantMap propertiesInfo() const;
     QString tagTint() const;
     int tagTintMode() const;
+    QVariantList marginTicks() const;
 
 Q_SIGNALS:
     void htmlChanged();
@@ -82,6 +85,7 @@ Q_SIGNALS:
     void propertiesInfoChanged();
     void tagTintChanged();
     void tagTintModeChanged();
+    void marginTicksChanged();
 
 private:
     enum Role {
@@ -99,6 +103,7 @@ private:
         RenderedText,
         TagTint,
         TagTintMode,
+        MarginTicks,
         RoleCount
     };
     /// The value of `role` on the delegate's model object (invalid without one); the first read

@@ -66,6 +66,9 @@
 //                spacing between blocks (a list item after a list item sits tight)
 //   noteModeOnly YAML frontmatter holding nothing but the note mode key `brulion` — such a row is
 //                not `visible` (the page header's mode toggle stands for it) unless edited
+//   marginTicks  the margin's ticks of the block in the new look (blockmargin.h: overdue, reminder;
+//                agent and conflict without a source yet): [{ kind, label, description, link,
+//                alarm }], most urgent first — of its text, today and the language
 // Blocks keep their uid, row and cached state through every change: operations and undo / redo
 // (BlockDocument::revert / reapply) report only the rows they add, remove, move or change, and
 // replaceContent() (a whole new text: another device, a paste of Markdown, source mode) gives the
@@ -167,6 +170,8 @@ public:
         /// (tagTintMode: 1 the background, 2 the bar at its left edge, 3 both; 0 none).
         TagTintRole,
         TagTintModeRole,
+        /// The margin's ticks (blockmargin.h; computed when read).
+        MarginTicksRole,
     };
 
     /// Nested embeds rendered inside a transclusion (deeper ones become a "depth" note).
@@ -199,6 +204,10 @@ public:
     Q_INVOKABLE int lineAt(int row) const;
     Q_INVOKABLE QString kindAt(int row) const;
     Q_INVOKABLE QString taskStatusAt(int row) const;
+    /// The `marginTicks` role of `row` (empty for an invalid row).
+    Q_INVOKABLE QVariantList marginTicksAt(int row) const;
+    /// What the ticks of `row` say: their descriptions joined, the most urgent first ("" none).
+    Q_INVOKABLE QString marginNamesAt(int row) const;
 
     // --- Document ----------------------------------------------------------------------------
     const markdown::BlockDocument &document() const { return m_doc; }

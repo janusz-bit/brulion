@@ -41,6 +41,7 @@ endif()
 # (PageView) needs only this. brulion_editor (the QML editor's items and bridges) links it.
 qt_add_library(brulion_editor_model STATIC
     blocktext.h blocktext.cpp
+    blockmargin.h blockmargin.cpp
     inputrules.h inputrules.cpp
     blockrender_p.h
     blocklistmodel.h blocklistmodel.cpp blocklistmodel_transclusions.cpp

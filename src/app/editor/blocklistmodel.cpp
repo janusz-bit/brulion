@@ -1,4 +1,5 @@
 #include "blocklistmodel.h"
+#include "blockmargin.h"
 #include "taskhelpers.h"
 
 #include "markdown/logbook.h"
@@ -77,7 +78,8 @@ const QList<int> TextRoles{Qt::DisplayRole,
                            BlockListModel::ListMarkerRole,
                            BlockListModel::NoteModeOnlyRole,
                            BlockListModel::TagTintRole,
-                           BlockListModel::TagTintModeRole};
+                           BlockListModel::TagTintModeRole,
+                           BlockListModel::MarginTicksRole};
 
 /// Where a selected row sits in the band of selected visible rows (selectionEdge role).
 enum SelectionEdge : quint8 { NoEdge, SingleEdge, FirstEdge, MiddleEdge, LastEdge };
@@ -568,6 +570,7 @@ QHash<int, QByteArray> BlockListModel::roleNames() const
             {ShownRole, "shown"},
             {TagTintRole, "tagTint"},
             {TagTintModeRole, "tagTintMode"},
+            {MarginTicksRole, "marginTicks"},
     };
     return names;
 }
@@ -2419,6 +2422,7 @@ QVariant BlockListModel::data(const QModelIndex &idx, int role) const
     case PrevKindRole: return st.prevKind;
     case NoteModeOnlyRole: (void)cachedShape(row); return stateFor(e.uid).noteModeOnly;
     case SelectionEdgeRole: return selectionEdgeName(st.selectionEdge);
+    case MarginTicksRole: return marginTicksVariant(marginTicksOf(e, cachedShape(row), m_today, m_locale));
     default: return {};
     }
 }
@@ -2475,6 +2479,16 @@ QString BlockListModel::kindAt(int row) const
 QString BlockListModel::taskStatusAt(int row) const
 {
     return docIndexOfRow(row) < 0 ? QString() : taskStatusName(cachedShape(row).task);
+}
+
+QVariantList BlockListModel::marginTicksAt(int row) const
+{
+    return docIndexOfRow(row) < 0 ? QVariantList() : data(index(row), MarginTicksRole).toList();
+}
+
+QString BlockListModel::marginNamesAt(int row) const
+{
+    return marginTickNames(marginTicksAt(row));
 }
 
 // --- View state ------------------------------------------------------------------------------
@@ -2703,7 +2717,8 @@ void BlockListModel::invalidateRendering()
     }
     if (!m_rows.isEmpty())
         Q_EMIT dataChanged(index(0), index(int(m_rows.size()) - 1),
-                           {HtmlRole, RenderedTextRole, EmbedsRole, OnlyEmbedsRole, TransclusionsRole, PropertiesRole});
+                           {HtmlRole, RenderedTextRole, EmbedsRole, OnlyEmbedsRole, TransclusionsRole, PropertiesRole,
+                            MarginTicksRole});
     emitRowsChanged(tableRows, {TableDataRole});
     emitRowsChanged(chartRows, {ChartDataRole});
 }
