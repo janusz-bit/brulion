@@ -35,6 +35,7 @@
 #include "tasksview.h"
 #include "weekview.h"
 
+#include <QQmlContext>
 #include <QQmlEngine>
 #endif
 
@@ -57,6 +58,16 @@ struct AtramentView::Views {
     virtual void setCurrentRow(int row) = 0;
     virtual void showRow(int row) = 0;
     virtual void setFooterHeight(float height) = 0;
+    // The parts of its rows still QML the last frame laid out (the chat's work logs and drawings)
+    // and their items' sizes told back; none for the other views.
+    struct HostedPart {
+        int row = -1;
+        int number = 0;
+        QString part;
+        at::Rect bounds;
+    };
+    virtual std::vector<HostedPart> hostedParts() const = 0;
+    virtual void setPartSize(int number, const QString &part, at::Size size) = 0;
 };
 
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
@@ -102,6 +113,20 @@ struct EntityViews final : AtramentView::Views {
         // (Only a view with a list footer keeps room for one: the chat's.)
         if constexpr (requires(View &v, at::Context<View> &cx) { v.setFooterHeight(height, cx); })
             entity.update(app, [height](View &v, at::Context<View> &cx) { v.setFooterHeight(height, cx); });
+    }
+    std::vector<HostedPart> hostedParts() const override
+    {
+        std::vector<HostedPart> out;
+        if constexpr (requires(const View &v) { v.hostedParts(); })
+            for (const auto &p : entity.read(app).hostedParts())
+                out.push_back({p.row, p.number, p.part, p.bounds});
+        return out;
+    }
+    void setPartSize([[maybe_unused]] int number, [[maybe_unused]] const QString &part,
+                     [[maybe_unused]] at::Size size) override
+    {
+        if constexpr (requires(View &v, at::Context<View> &cx) { v.setPartSize(number, part, size, cx); })
+            entity.update(app, [&](View &v, at::Context<View> &cx) { v.setPartSize(number, part, size, cx); });
     }
     void showRow(int row) override
     {
@@ -278,6 +303,64 @@ void AtramentView::tellViewFooterHeight()
 {
     if (m_views)
         m_views->setFooterHeight(m_footer ? float(m_footer->height()) : 0.0f);
+}
+
+// A view's parts still QML (`delegate`'s items, its required properties `row`, `number`, `part`):
+// one item a part painted, kept by number and part, put on its box after each frame, its size told
+// back as it changes; hidden while not painted, gone after kPartFrames frames without.
+void AtramentView::placeViewParts()
+{
+    if (!m_views || !m_delegate)
+        return;
+    constexpr std::uint64_t kPartFrames = 120;
+    ++m_viewFrame;
+    for (const Views::HostedPart &p : m_views->hostedParts()) {
+        ViewPart &slot = m_viewParts[{p.number, p.part}];
+        if (!slot.item)
+            slot.item = makeViewPart(p.row, p.number, p.part);
+        if (!slot.item)
+            continue;
+        slot.frame = m_viewFrame;
+        slot.item->setProperty("row", p.row);
+        slot.item->setPosition(QPointF(p.bounds.left(), p.bounds.top()));
+        slot.item->setWidth(p.bounds.width());
+        slot.item->setVisible(true);
+    }
+    for (auto it = m_viewParts.begin(); it != m_viewParts.end();) {
+        QQuickItem *item = it->second.item.data();
+        if (item && it->second.frame != m_viewFrame)
+            item->setVisible(false);
+        if (m_viewFrame - it->second.frame <= kPartFrames) {
+            ++it;
+            continue;
+        }
+        if (item)
+            item->deleteLater(); // (QML may still reach it this turn)
+        it = m_viewParts.erase(it);
+    }
+}
+
+QQuickItem *AtramentView::makeViewPart(int row, int number, const QString &part)
+{
+    QQmlContext *context = m_delegate->creationContext() ? m_delegate->creationContext() : qmlContext(this);
+    QObject *object = m_delegate->createWithInitialProperties(
+            {{u"row"_s, row}, {u"number"_s, number}, {u"part"_s, part}}, context);
+    auto *item = qobject_cast<QQuickItem *>(object);
+    if (!item) {
+        delete object;
+        qWarning() << "AtramentView: the view's delegate made no item for its part" << part;
+        return nullptr;
+    }
+    item->setParent(this);
+    item->setParentItem(this);
+    const auto tell = [this, item, number, part] {
+        if (m_views)
+            m_views->setPartSize(number, part, at::Size{float(item->implicitWidth()), float(item->implicitHeight())});
+    };
+    connect(item, &QQuickItem::implicitWidthChanged, this, tell);
+    connect(item, &QQuickItem::implicitHeightChanged, this, tell);
+    tell();
+    return item;
 }
 
 void AtramentView::placeViewFooter()

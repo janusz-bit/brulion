@@ -25,6 +25,8 @@ namespace brulion::views::atr {
 
 namespace {
 
+const std::vector<ChatBlock> kNoBlocks;
+
 // ChatView.qml's words (its translations; not lupdate's).
 QString chatWords(const char *text)
 {
@@ -177,6 +179,7 @@ void ChatTranscriptView::setLook(ChatLook look, at::Context<ChatTranscriptView> 
     if (look.conversation != m_look.conversation) {
         m_opened = false; // (another conversation: shown at its end)
         m_parsed.clear();
+        m_partSizes.clear();
         m_selection = {};
     }
     m_rows.restyle(m_look, std::move(look), cx);
@@ -215,6 +218,7 @@ void ChatTranscriptView::rowsWent()
     for (int r = 0; r < m_model->rowCount(); ++r)
         numbers.insert(m_model->index(r, 0).data(ChatMessageModel::NumberRole).toInt());
     std::erase_if(m_parsed, [&numbers](const auto &entry) { return !numbers.contains(entry.first); });
+    std::erase_if(m_partSizes, [&numbers](const auto &entry) { return !numbers.contains(entry.first.first); });
     if (m_selection.row >= m_model->rowCount())
         m_selection = {}; // (its message went)
 }
@@ -236,6 +240,7 @@ ChatTranscriptView::Message ChatTranscriptView::messageAt(int row) const
     m.sent = i.data(ChatMessageModel::SentRole).toBool();
     m.firstSent = i.data(ChatMessageModel::FirstSentRole).toBool();
     m.revealed = i.data(ChatMessageModel::RevealedRole).toBool();
+    m.drawings = !i.data(ChatMessageModel::SegmentsRole).toList().isEmpty();
     m.pictures = i.data(ChatMessageModel::PicturesRole).value<QList<QUrl>>();
     m.picturePaths = i.data(ChatMessageModel::PicturePathsRole).toStringList();
     return m;
@@ -271,6 +276,7 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
     m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin);
     m_links.clear();
     m_texts.clear();
+    m_hosted.clear();
     // (Its rows may come later — the model reads the page after it opened: the end kept for them.)
     if (!m_opened) {
         m_rows.list().scrollToEnd();
@@ -329,6 +335,37 @@ at::AnyElement ChatTranscriptView::footer(float lastGap)
             .child(at::div().h(std::max(0.0f, lastGap)));
 }
 
+// A part of a message still QML: a box of the size its item told, recorded where the frame laid it
+// out (AtramentView puts the item there); for screen readers none (the item's nodes are Qt Quick's).
+at::AnyElement ChatTranscriptView::hostedBox(int row, int number, const QString &part, float width)
+{
+    ChatTranscriptView *self = this;
+    return at::div()
+            .relative()
+            .w(std::max(0.0f, width))
+            .h(partSize(number, part).height)
+            .ariaHidden()
+            .child(at::canvas({})
+                           .onPrepaint([self, row, number, part](at::Rect b, at::Window &, at::App &) {
+                               self->m_hosted.push_back({row, number, part, b});
+                           })
+                           .absolute()
+                           .inset(0));
+}
+
+at::Size ChatTranscriptView::partSize(int number, const QString &part) const
+{
+    const auto it = m_partSizes.find({number, part});
+    return it != m_partSizes.end() ? it->second : at::Size{};
+}
+
+void ChatTranscriptView::setPartSize(int number, const QString &part, at::Size size,
+                                     at::Context<ChatTranscriptView> &cx)
+{
+    m_partSizes[{number, part}] = size;
+    cx.notify();
+}
+
 void ChatTranscriptView::setFooterHeight(float height, at::Context<ChatTranscriptView> &cx)
 {
     m_footerHeight = height; // (told when it changes: AtramentView's heightChanged)
@@ -352,6 +389,9 @@ at::AnyElement ChatTranscriptView::renderRow(std::size_t index)
         std::move(column).child(flaggedLine(row, m));
     if (!m.wakeFrom.isEmpty())
         std::move(column).child(wakeHeader(row, m));
+    // (An AI message's work log, ChatActivity, above its bubble: hosted, as tall as its item.)
+    if (!m.mine)
+        std::move(column).child(hostedBox(row, m.number, u"worklog"_s, std::min(m_rowWidth, m_look.workLogMaxWidth)));
     if (!folded)
         std::move(column).child(bubble(row, m));
     if (!m.time.isEmpty())
@@ -464,7 +504,13 @@ at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
     at::Div body = withHandlers(bubbleFrame(m), row, m);
     if (!m.pictures.isEmpty())
         std::move(body).child(pictures(m));
-    const std::vector<ChatBlock> &blocks = blocksOf(m);
+    // (A message with drawings: its content ChatSegments', hosted, as wide as it is.)
+    if (m.drawings) {
+        const float widest = bubbleMaxWidth(m_rowWidth, m.mine) - 2 * m_look.space3;
+        std::move(body).child(
+                hostedBox(row, m.number, u"drawings"_s, std::min(partSize(m.number, u"drawings"_s).width, widest)));
+    }
+    const std::vector<ChatBlock> &blocks = m.drawings ? kNoBlocks : blocksOf(m);
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         const float above = i == 0                 ? (m.pictures.isEmpty() ? 0 : m_look.space2)
                             : blocks[i - 1].spaced ? m_look.space2

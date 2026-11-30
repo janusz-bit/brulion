@@ -107,6 +107,7 @@ struct ChatLook {
     float space1 = 4, space2 = 8, space3 = 12;
     float sideMargin = 20; // Theme.space5 (narrow: space3)
     float iconSize = 14;   // Theme.iconSizeSm
+    float workLogMaxWidth = 640; // ChatView's: an answer's work log at most this wide
     bool touch = false;    // Theme.touchUi: a long press opens the menu
     std::u16string uiFamily;
     QString notSent;      // the words between the "not sent" rule's lines (the QML's: a plural, who answers)
@@ -148,6 +149,19 @@ public:
     // The rows the last frame drew; how often a message's blocks were parsed (a test's: a row's
     // time changed parses nothing again).
     int drawnRows() const { return m_parts.rows(); }
+    // A part of a message still QML (docs/ATRAMENT.md step 11): its row and number, its kind
+    // ("worklog": every AI message's, above its bubble; "drawings": the bubble's content when the
+    // message has the model's `segments`), where the last frame laid it out. AtramentView puts an
+    // item of its `delegate` there and tells its size back.
+    struct HostedPart {
+        int row = -1;
+        int number = 0;
+        QString part;
+        atrament::Rect bounds;
+    };
+    const std::vector<HostedPart> &hostedParts() const { return m_hosted; }
+    // The item's size of a message's part (the drawings' width: their natural one); 0: no room.
+    void setPartSize(int number, const QString &part, atrament::Size size, atrament::Context<ChatTranscriptView> &cx);
     // The selected text (chatSelectedText of the selected message; "" none).
     QString selectedText() const;
     int parses() const { return m_parses; }
@@ -161,6 +175,7 @@ private:
         bool sent = true, firstSent = false, revealed = false;
         QList<QUrl> pictures;     // shown above the text
         QStringList picturePaths; // theirs in the notebook (a click opens one)
+        bool drawings = false;    // the model's segments: its content is ChatSegments'
     };
     // A message's blocks, kept by its number while its Markdown and rendering stay.
     struct Parsed {
@@ -188,6 +203,8 @@ private:
     const std::vector<ChatBlock> &blocksOf(const Message &m);
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement footer(float lastGap);
+    atrament::AnyElement hostedBox(int row, int number, const QString &part, float width);
+    atrament::Size partSize(int number, const QString &part) const;
     atrament::AnyElement dayHeader(int row, const Message &m);
     atrament::AnyElement notSentRule() const;
     atrament::AnyElement flaggedLine(int row, const Message &m);
@@ -226,6 +243,8 @@ private:
     bool m_opened = false; // shown at its end once it had rows
     float m_rowWidth = 0;  // the last frame's: a message's row inside the side margins
     float m_footerHeight = 0;
+    std::map<std::pair<int, QString>, atrament::Size> m_partSizes; // by number and part, as told
+    std::vector<HostedPart> m_hosted;                              // the last frame's
     int m_parses = 0;
     std::unordered_map<int, Parsed> m_parsed;
     std::unordered_map<int, DrawnLink> m_links; // by row, the last frame's

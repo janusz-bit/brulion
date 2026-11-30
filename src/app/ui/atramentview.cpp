@@ -1289,6 +1289,7 @@ void AtramentView::placeHostedChildren()
     }
 #endif
     placeViewFooter();
+    placeViewParts();
 }
 
 // The database cell clicked, told once its row's delegate is made (the frame after the click; a row

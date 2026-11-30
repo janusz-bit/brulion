@@ -31,6 +31,62 @@ AtramentView {
         onLoaded: list.footer = footerLoader.item as Item
     }
 
+    /// The folder a Code mode thread's file links open in ("": none).
+    property string filesFolder
+
+    // A message's parts still QML (views/atrament/chattranscript.h's hosted parts; AtramentView
+    // makes one of these a part painted and puts it on its box): an answer's work log
+    // (ChatActivity, as ChatView's delegate shows it) and a message's drawings (ChatSegments).
+    delegate: Component {
+        Item {
+            id: hosted
+            required property int row
+            required property int number
+            required property string part
+            readonly property bool workLogPart: hosted.part === "worklog"
+            // (Its work log as ChatView's delegate reads it: kept on this device.)
+            readonly property var workLog: hosted.workLogPart && list.conversation !== ""
+                                           ? Workspace.chats.workLog(list.conversation, hosted.number, Workspace.chats.workLogSerial)
+                                           : list.noMap
+            readonly property list<var> workTools: AppController.routeList(hosted.workLog, "tools")
+            readonly property list<var> workPlan: AppController.routeList(hosted.workLog, "plan")
+            implicitWidth: hosted.workLogPart ? 0 : drawings.naturalWidth
+            implicitHeight: hosted.workLogPart ? (activity.item !== null ? (activity.item as Item).implicitHeight : 0)
+                                               : drawings.implicitHeight
+            Loader {
+                id: activity
+                width: hosted.width
+                active: hosted.workLogPart && (hosted.workTools.length > 0 || hosted.workPlan.length > 0)
+                sourceComponent: ChatActivity {
+                    objectName: "chatWorkLog"
+                    tools: hosted.workTools
+                    plan: hosted.workPlan
+                    seconds: AppController.routeInt(hosted.workLog, "seconds", 0)
+                    finished: true
+                    filesFolder: list.filesFolder
+                    onFileActivated: (path) => QmlCall.call2(list.chatView, "fileLinkActivated", path, 0)
+                }
+            }
+            ChatSegments {
+                id: drawings
+                objectName: "chatSegments"
+                width: hosted.width
+                visible: !hosted.workLogPart
+                segments: hosted.workLogPart ? list.noVars : list.segmentsOf(hosted.row)
+                english: DatesHelper.locale === "en"
+                selectable: true
+                onLinkActivated: (link) => QmlCall.call1(list.chatView, "followLink", link)
+            }
+        }
+    }
+    readonly property var noMap: ({})
+    readonly property list<var> noVars: []
+    /// The drawings' parts of the message at `row` (the model's segments).
+    function segmentsOf(row: int): list<var> {
+        const model = list.viewModel as ChatMessageModel
+        return model !== null ? model.segmentsAt(row) : list.noVars
+    }
+
     clip: true // (the footer scrolled out of the view)
     view: "chat"
     viewLook: ({

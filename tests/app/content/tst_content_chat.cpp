@@ -2212,6 +2212,10 @@ private Q_SLOTS:
         QCOMPARE(parts.at(1).toMap().value(u"code"_s).toString(), u"flowchart LR\n  A[Zamówienie] --> B[Wysyłka]"_s);
         QVERIFY(value(model, 1, "messageHtml").toString().contains(u"<pre"_s)); // (as before)
         QVERIFY(value(model, 2, "segments").toList().isEmpty());
+        // (The chat drawn by Atrament reads them by row: segmentsAt, [] for a bad row.)
+        QCOMPARE(model.segmentsAt(1), parts);
+        QVERIFY(model.segmentsAt(0).isEmpty());
+        QVERIFY(model.segmentsAt(-1).isEmpty() && model.segmentsAt(99).isEmpty());
         // The answer being written: its finished blocks in parts too.
         QCOMPARE(model.segments(u"```math\nx^2\n```"_s).size(), 1);
         QVERIFY(model.segments(u"Tylko tekst."_s).isEmpty());

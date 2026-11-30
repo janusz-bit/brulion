@@ -28,6 +28,8 @@ Item {
                                            + "  - kupić **chleb**\n  - zadzwonić do mamy\n\n"
                                            + "  | Kiedy | Co |\n  |---|---|\n  | 10:00 | dentysta |\n\n"
                                            + "  Szczegóły w [[Spis treści]].\n"
+                                           + "- 🧑 A wzór?\n  czas:: 2026-10-14 10:00\n"
+                                           + "- 🤖 Proszę:\n  czas:: 2026-10-14 10:01\n\n  ```math\n  x^2 + y^2\n  ```\n"
 
     property int failures: 0
     property int stepIndex: 0
@@ -71,18 +73,30 @@ Item {
             test.model.refreshNow()
         }
         if (test.at())
-            test.waitFor(test.model.count >= 2 && test.partRect(1, "bubble").height > 0)
+            test.waitFor(test.model.count >= 4 && test.partRect(1, "bubble").height > 0 && test.partRect(3, "bubble").height > 0
+                         && DevTest.findShown(test.list, "chatSegments") !== null)
         if (test.at()) {
             test._question = test.partRect(0, "bubble")
             test._other = test.partRect(1, "bubble")
             test.check(test._question.x > test._other.x && test._question.x + test._question.width > test._other.x + test._other.width,
                        "the question's bubble on the right, the answer's on the left: " + test._question.x + " / " + test._other.x)
             test.check(test._other.height > 4 * Theme.textBase, "the answer's blocks drawn: " + test._other.height + " px")
+            // The answer with a formula: its content ChatSegments (QML), put in its bubble.
+            test._other = test.partRect(3, "bubble")
+            const drawings = DevTest.findShown(test.list, "chatSegments") as Item
+            test.check(drawings !== null && drawings.height > 0, "the formula's answer hosts ChatSegments")
+            if (drawings !== null) {
+                test._question = drawings.mapToItem(test.list, 0, 0, drawings.width, drawings.height)
+                test.check(test._question.x >= test._other.x && test._question.y >= test._other.y
+                           && test._question.y + test._question.height <= test._other.y + test._other.height + 1,
+                           "ChatSegments inside its bubble: " + test._question.y + " in " + test._other.y + "+" + test._other.height)
+            }
             const footer = test.list.footer
             test.check(footer !== null && footer.visible && footer.y >= test._other.y + test._other.height - 1
                        && footer.x > 0 && footer.x + footer.width < test.list.width && footer.width > test.list.width / 2,
                        "the list's footer (QML) under the last message, as wide as a message: "
                        + (footer !== null ? footer.x + "," + footer.y + " " + footer.width : "none"))
+            test._other = test.partRect(1, "bubble")
             events.mouseClick(test.list, test._other.x + 24, test._other.y + 12, Qt.RightButton, Qt.NoModifier, -1)
         }
         if (test.at())

@@ -493,6 +493,11 @@ QString ChatMessageModel::textAt(int row) const
     return row >= 0 && row < m_rows.size() ? m_rows.at(row).text : QString();
 }
 
+QVariantList ChatMessageModel::segmentsAt(int row) const
+{
+    return row >= 0 && row < m_rows.size() ? m_rows.at(row).segments : QVariantList();
+}
+
 QString ChatMessageModel::questionBefore(int row) const
 {
     if (row <= 0 || row >= m_rows.size())

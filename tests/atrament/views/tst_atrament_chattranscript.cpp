@@ -219,6 +219,7 @@ private Q_SLOTS:
     void revealAndParts();
     void rowsAfterTheViewOpened();
     void bubblePaddingAndSpacing();
+    void tableInANarrowBubble();
     void emptyMessageBubble();
     void firstLinkOfMany();
     void footerReserved();
@@ -237,6 +238,9 @@ private Q_SLOTS:
     void selectionAcrossBlocks();
     void clickClearsTheSelection();
     void menuOnTheSelection();
+    void workLogHostedAboveTheBubble();
+    void drawingsHostedInTheBubble();
+    void hostedPartsOfRowsShownOnly();
     void lookFromItsMap();
 };
 
@@ -705,7 +709,7 @@ void TestAtramentChatTranscript::rowsAfterTheViewOpened()
 void TestAtramentChatTranscript::bubblePaddingAndSpacing()
 {
     Harness h(700, 700, false);
-    h.model.appendRow(message(u"assistant"_s, u"- pierwszy\n- drugi\n\nAkapit po przerwie"_s, 1));
+    h.model.appendRow(message(u"assistant"_s, u"- pierwszy\n- drugi\n\nAkapit po przerwie\n"_s, 1));
     h.tw.settle();
     const ChatLook &look = h.chat().look();
     const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
@@ -717,6 +721,28 @@ void TestAtramentChatTranscript::bubblePaddingAndSpacing()
     QCOMPARE(first->bounds.left() - bubble.left(), look.space3 + 14 + 6); // the marker's column, the gap
     QCOMPARE(second->bounds.top() - first->bounds.bottom(), 2.0f);
     QCOMPARE(para->bounds.top() - second->bounds.bottom(), look.space2);
+    // Under the last block only the padding.
+    QCOMPARE(bubble.bottom() - para->bounds.bottom(), look.space2 + 1);
+}
+
+// A table in a narrow bubble (its width the text's): the text after it on one line, under it only
+// the padding (the bubble's width found once, its blocks laid out at it).
+void TestAtramentChatTranscript::tableInANarrowBubble()
+{
+    Harness h(1280, 800, false);
+    h.model.appendRow(message(u"assistant"_s,
+                              u"Jutro masz trzy rzeczy:\n\n- kupić **chleb**\n- zadzwonić do mamy\n\n"
+                              u"| Kiedy | Co |\n|---|---|\n| 10:00 | dentysta |\n\nSzczegóły w [[Spis treści]]."_s,
+                              1));
+    h.tw.settle();
+    const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
+    const at::Rect last = h.bounds(at::Role::Text, u"Szczegóły");
+    QVERIFY(last.width() > 0);
+    QVERIFY2(bubble.bottom() - last.bottom() < h.chat().look().space2 + 2,
+             qPrintable(u"bubble %1..%2, its last text %3..%4"_s.arg(bubble.top())
+                                .arg(bubble.bottom())
+                                .arg(last.top())
+                                .arg(last.bottom())));
 }
 
 // An empty message (a picture's alone): a bubble as small as ChatView's, 24 px and the padding.
@@ -1131,6 +1157,96 @@ void TestAtramentChatTranscript::menuOnTheSelection()
     // Another message's menu: no selection of its.
     h.tw.simulateClick(h.part(1, ChatTranscriptView::Part::Bubble).center(), at::MouseButton::Right);
     QCOMPARE(h.lastArgs.value(u"selected"_s).toString(), QString());
+}
+
+// An AI message's work log is a part still QML: a box above its bubble of the size the host tells
+// (0 until told: no room), recorded with its row and number for the host to put its item on; the
+// user's messages have none.
+void TestAtramentChatTranscript::workLogHostedAboveTheBubble()
+{
+    Harness h;
+    const auto partOf = [&h](int number, const QString &kind) -> std::optional<at::Rect> {
+        for (const ChatTranscriptView::HostedPart &p : h.chat().hostedParts())
+            if (p.number == number && p.part == kind)
+                return p.bounds;
+        return std::nullopt;
+    };
+    QVERIFY(!partOf(1, u"worklog"_s)); // (the user's)
+    QVERIFY(partOf(2, u"worklog"_s));
+    QCOMPARE(partOf(2, u"worklog"_s)->height(), 0.0f);
+    const float bubbleTop = h.part(1, ChatTranscriptView::Part::Bubble).top();
+    h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
+        v.setPartSize(2, u"worklog"_s, {300, 50}, cx);
+    });
+    h.tw.settle();
+    const at::Rect log = *partOf(2, u"worklog"_s);
+    QCOMPARE(log.height(), 50.0f);
+    QCOMPARE(log.left(), h.chat().look().sideMargin);
+    QCOMPARE(log.width(), std::min(700 - 2 * h.chat().look().sideMargin, 640.0f));
+    QVERIFY(log.bottom() <= h.part(1, ChatTranscriptView::Part::Bubble).top());
+    QVERIFY(h.part(1, ChatTranscriptView::Part::Bubble).top() >= bubbleTop + 50);
+    // The user's message above it gone: the answer keeps its work log's size.
+    h.model.removeRow(0);
+    h.tw.settle();
+    QCOMPARE(partOf(2, u"worklog"_s)->height(), 50.0f);
+    // Another conversation: no size told yet (its message 2 is another message).
+    h.setLook({{u"conversation"_s, u"AI/Inna.md"_s}});
+    QCOMPARE(partOf(2, u"worklog"_s)->height(), 0.0f);
+    // (No list item of its own for screen readers: the item's nodes are Qt Quick's.)
+    QVERIFY(h.dump().contains(u"Plan na jutro"_s));
+}
+
+// A message with drawings (the model's `segments`): its bubble's content is a part still QML — no
+// blocks drawn —, as wide as the host tells (the bubble's padding around it, its maximum at most).
+void TestAtramentChatTranscript::drawingsHostedInTheBubble()
+{
+    Harness h(700, 700, false);
+    auto *chart = message(u"assistant"_s, u"Wykres:\n\n```chart\nbar\n```"_s, 1);
+    chart->setData(QVariantList{QVariantMap{{u"kind"_s, u"html"_s}}, QVariantMap{{u"kind"_s, u"chart"_s}}},
+                   ChatMessageModel::SegmentsRole);
+    h.model.appendRow(chart);
+    h.tw.settle();
+    QVERIFY(!h.dump().contains(u"Wykres"_s));
+    h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
+        v.setPartSize(1, u"drawings"_s, {320, 180}, cx);
+    });
+    h.tw.settle();
+    std::optional<at::Rect> drawings;
+    for (const ChatTranscriptView::HostedPart &p : h.chat().hostedParts())
+        if (p.part == u"drawings")
+            drawings = p.bounds;
+    QVERIFY(drawings);
+    QCOMPARE(drawings->width(), 320.0f);
+    QCOMPARE(drawings->height(), 180.0f);
+    const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
+    QCOMPARE(bubble.width(), 320 + 2 * h.chat().look().space3);
+    QCOMPARE(drawings->left(), bubble.left() + h.chat().look().space3);
+    // Wider than the bubble may be: the bubble's maximum.
+    h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
+        v.setPartSize(1, u"drawings"_s, {2000, 180}, cx);
+    });
+    h.tw.settle();
+    QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(),
+             std::min((700 - 2 * h.chat().look().sideMargin) * 0.92f, 720.0f));
+    for (const ChatTranscriptView::HostedPart &p : h.chat().hostedParts())
+        if (p.part == u"drawings")
+            QCOMPARE(p.bounds.width(),
+                     h.part(0, ChatTranscriptView::Part::Bubble).width() - 2 * h.chat().look().space3);
+}
+
+// Only the parts of rows the frame drew are recorded (the host makes items for them alone).
+void TestAtramentChatTranscript::hostedPartsOfRowsShownOnly()
+{
+    Harness h(700, 500, false);
+    for (int i = 1; i <= 40; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.setLook({{u"conversation"_s, u"AI/Rozmowa.md"_s}});
+    QVERIFY(!h.chat().hostedParts().empty());
+    for (const ChatTranscriptView::HostedPart &p : h.chat().hostedParts()) {
+        QVERIFY(h.chat().partBounds(p.row, ChatTranscriptView::Part::Row));
+        QCOMPARE(p.number, p.row + 1);
+    }
+    QVERIFY(int(h.chat().hostedParts().size()) < 20);
 }
 
 void TestAtramentChatTranscript::lookFromItsMap()

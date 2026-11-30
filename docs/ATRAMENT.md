@@ -2657,6 +2657,21 @@ the theme's tokens and nothing visual is written into a view as a number:
     bubble's place, parts of rows not shown not recorded); the self-test: a work log written into
     the device's state and a conversation with a chart — the work log above the answer, the chart
     in its bubble, a click on the work log folding it open.
+    **Built** (2026-11-30): `ChatTranscriptView::hostedParts()` / `setPartSize` (a box the item's
+    size, aria-hidden, recorded in prepaint; the drawings as wide as told, at most the bubble's
+    inside; sizes kept by number, forgotten with their message or another conversation; the work
+    log at most `workLogMaxWidth`, a look field), AtramentView's `placeViewParts` / `makeViewPart`
+    (atramentviews.cpp: an item of `delegate` with `row`, `number`, `part`, its implicit size told
+    back, hidden while not painted, deleted 120 frames after), ChatAtramentList's delegate
+    (ChatActivity from WorkspaceChats.workLog, ChatSegments from ChatMessageModel::segmentsAt).
+    Tests: workLogHostedAboveTheBubble, drawingsHostedInTheBubble, hostedPartsOfRowsShownOnly; the
+    self-test with a formula's answer (ChatSegments inside its bubble); the work log's own
+    self-test needs a turn's log on the device — not yet. On the way, comparing screenshots of the
+    two chats (desktop and phone) found a bubble taller than its text under a table: Atrament's
+    layout measured a shrink-to-fit column's height with its children at their own widths, so a
+    table of basis-0 cells narrower than the bubble wrapped there; the engine now lays such a
+    column out again at the width it found (as browsers do: `tst_atrament_layout`
+    fitContentItemWithBrittleCells, the chat's tableInANarrowBubble).
 
 ### After the three views
 

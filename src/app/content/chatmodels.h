@@ -120,6 +120,9 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     /// The Markdown of the message at `row` ("" for a bad row).
     Q_INVOKABLE QString textAt(int row) const;
+    /// The parts of the message at `row` when it has a drawing (its `segments` role), else [] (and
+    /// for a bad row): the chat drawn by Atrament hosts ChatSegments over them.
+    Q_INVOKABLE QVariantList segmentsAt(int row) const;
     /// The row of the message at the page's line `line` (its first line, or one under it), -1
     /// none: a search's match opens the conversation there.
     Q_INVOKABLE int rowOfLine(int line) const;

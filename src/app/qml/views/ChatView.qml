@@ -1980,6 +1980,12 @@ FocusScope {
                     }
                     Binding {
                         target: atramentMessages.item
+                        property: "filesFolder"
+                        value: root.codeThread ? root.filesFolder : ""
+                        when: atramentMessages.item !== null
+                    }
+                    Binding {
+                        target: atramentMessages.item
                         property: "foundLine"
                         value: root.foundLine
                         when: atramentMessages.item !== null

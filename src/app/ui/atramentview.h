@@ -12,13 +12,17 @@
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
-#include <QString>
+#include <QQuickItem>
 #include <QRectF>
+#include <QString>
 #include <QVariantMap>
 
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
 namespace brulion::atrament {
 class App;
@@ -675,6 +679,16 @@ private:
     void tellViewFooterHeight();
     void placeViewFooter();
     QMetaObject::Connection m_footerHeight;
+    // A view's parts of rows still QML (`delegate`'s items: the chat's work logs and drawings),
+    // by the message's number and the part, with the frame that last painted each.
+    struct ViewPart {
+        QPointer<QQuickItem> item;
+        std::uint64_t frame = 0;
+    };
+    void placeViewParts();
+    QQuickItem *makeViewPart(int row, int number, const QString &part);
+    std::map<std::pair<int, QString>, ViewPart> m_viewParts;
+    std::uint64_t m_viewFrame = 0;
     std::shared_ptr<Views> m_views;
     QPointer<QObject> m_viewModel;
     QVariantMap m_viewLook;

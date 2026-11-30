@@ -139,6 +139,9 @@ void TestAtramentChatBlocks::emptyAndMalformed()
 {
     QVERIFY(blocks(QString()).empty());
     QVERIFY(blocks(u"\n\n\n"_s).empty());
+    // A message's last line with its new line: no empty block after it.
+    QCOMPARE(int(blocks(u"Szczegóły w [[Spis treści]].\n"_s).size()), 1);
+    QCOMPARE(int(blocks(u"| a |\n|---|\n| 1 |\n\nSzczegóły.\n\n"_s).size()), 2);
     const std::vector<ChatBlock> b = blocks(u"```\nbez końca"_s);
     QCOMPARE(int(b.size()), 1);
     QVERIFY(b[0].kind == ChatBlockKind::Code);
