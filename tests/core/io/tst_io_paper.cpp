@@ -380,6 +380,41 @@ private Q_SLOTS:
         QVERIFY(!document.contains("w:fill=\"FF5582\""));
     }
 
+    void docxKeepsThePaperLook_data()
+    {
+        QTest::addColumn<QString>("markdown");
+        QTest::addColumn<QByteArray>("shown");
+        // The paper style sheet's colours and weights, as Word properties.
+        QTest::newRow("callout box") << u"> [!note] Uwaga\n> Zażółć gęślą jaźń\n"_s
+                                     << QByteArray("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F6F2E8\"/>");
+        QTest::newRow("callout title bold") << u"> [!note] Uwaga\n> treść\n"_s
+                                            << QByteArray("<w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">Uwaga");
+        QTest::newRow("scheduled") << u"- [ ] Malowanie ⏳ 2026-12-01\n"_s << QByteArray("<w:color w:val=\"6A4F93\"/>");
+        QTest::newRow("reminder") << u"Zadzwonić ⏰ 2026-11-04 09:00\n"_s << QByteArray("<w:color w:val=\"7A4F00\"/>");
+        QTest::newRow("recurrence") << u"- [ ] Śmieci 📅 2026-11-04 🔁 every week\n"_s
+                                    << QByteArray("<w:color w:val=\"2A6E44\"/>");
+        QTest::newRow("link to a note") << u"Zobacz [[Łazienka]]\n"_s << QByteArray("<w:color w:val=\"2C6AA3\"/>");
+        QTest::newRow("done task's date") << u"- [x] Kafelki ✅ 2026-11-02\n"_s
+                                          << QByteArray("<w:color w:val=\"535A6A\"/>");
+    }
+
+    void docxKeepsThePaperLook()
+    {
+        QFETCH(QString, markdown);
+        QFETCH(QByteArray, shown);
+        ExportInput in;
+        in.files = {iotest::text(u"Łazienka.md"_s, markdown)};
+        const QByteArray document = docxParts(exportAs(u"docx"_s, in).files.first().data).value(u"word/document.xml"_s);
+        QVERIFY2(document.contains(shown), document.constData());
+    }
+
+    void docxNotesStartOnNewPages()
+    {
+        const QByteArray document =
+                docxParts(exportAs(u"docx"_s, page()).files.first().data).value(u"word/document.xml"_s);
+        QCOMPARE(document.count("<w:pageBreakBefore/>"), 1); // the second of two notes
+    }
+
     void documentOfSeveralNotes()
     {
         detail::PaperDocument paper(detail::cleanExportInput(page()), paperLayout(PaperSize::A4));
