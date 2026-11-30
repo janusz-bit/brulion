@@ -140,6 +140,17 @@ void TestAtramentTags::rowsDrawn()
     QCOMPARE(h.part(0, TagListView::Part::Title).left(),
              h.part(0, TagListView::Part::Row).left() + 8 + h.tags().look().iconSize + h.tags().look().gap);
     QCOMPARE(h.part(1, TagListView::Part::Title).left(), h.part(0, TagListView::Part::Title).left()); // (not nested)
+    QCOMPARE(h.part(0, TagListView::Part::Row).left(), h.tags().look().sideMargin - 8);
+    // A name longer than the row: cut before the badge, no glyph past it.
+    h.model.item(2)->setData(u"zakupy/spożywcze/warzywa i owoce/sezonowe/lokalne z targu na rogu ulicy"_s, TagListModel::DisplayRole);
+    h.model.item(2)->setData(u"Bardzo długi tytuł strony, który nazywa ten tag i nie mieści się w wierszu"_s, TagListModel::PageTitleRole);
+    h.tw.settle();
+    const at::Rect badge = h.part(2, TagListView::Part::Badge);
+    const at::Rect row2 = h.part(2, TagListView::Part::Row);
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->bounds.center().y > row2.top()
+            && g->bounds.center().y < row2.bottom() && g->bounds.left() < badge.left() - 4)
+            QVERIFY2(g->bounds.right() <= badge.left(), qPrintable(u"a glyph to %1, the badge at %2"_s.arg(g->bounds.right()).arg(badge.left())));
 }
 
 // Sorted A–Z, not filtered: a nested tag by its last part, indented by its depth, no matches.
@@ -154,6 +165,15 @@ void TestAtramentTags::nestedByTheirLastPart()
 // current tag, Enter opens it, ↑ on the first goes back to the filter; no tags: nothing.
 void TestAtramentTags::clicksAndKeys()
 {
+    // The keys before any click: the list has them (nothing else in its window does); handled or
+    // not, as the window reports it.
+    Harness fresh;
+    QVERIFY(fresh.tw.simulateKeystrokes(u"down"));
+    QCOMPARE(fresh.tags().currentRow(), 0);
+    QVERIFY(!fresh.tw.simulateKeystrokes(u"shift-down"));
+    QVERIFY(!fresh.tw.simulateKeystrokes(u"x"));
+    QVERIFY(fresh.tw.simulateKeystrokes(u"enter"));
+    QVERIFY(!fresh.tw.simulateKeystrokes(u"shift-enter"));
     Harness h;
     h.tw.simulateClick(h.part(1, TagListView::Part::Title).center());
     QCOMPARE(h.actions.last(), u"open tag=praca/projekt"_s);
@@ -174,7 +194,8 @@ void TestAtramentTags::clicksAndKeys()
     Harness empty;
     empty.model.clear();
     empty.tw.settle();
-    empty.keys(u"down enter");
+    empty.keys(u"down");
+    QVERIFY(!empty.tw.simulateKeystrokes(u"enter")); // (no tag: not the list's)
     QCOMPARE(empty.tags().currentRow(), -1);
     QVERIFY(empty.actions.isEmpty());
 }

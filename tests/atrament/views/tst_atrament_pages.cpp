@@ -283,6 +283,11 @@ void TestAtramentPages::keysMoveAndOpen()
     const qsizetype told = h.actions.size();
     h.keys(u"shift-enter alt-enter");
     QCOMPARE(h.actions.size(), told); // (not the list's)
+    // Handled or not, as the window reports it: other keys and modifiers are not the list's.
+    QVERIFY(h.tw.simulateKeystrokes(u"down"));
+    QVERIFY(h.tw.simulateKeystrokes(u"enter"));
+    QVERIFY(!h.tw.simulateKeystrokes(u"shift-down"));
+    QVERIFY(!h.tw.simulateKeystrokes(u"x"));
     // No pages: the keys move nothing.
     Harness empty;
     empty.model.clear();
