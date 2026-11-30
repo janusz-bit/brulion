@@ -66,7 +66,7 @@ info "Starting the emulator ($AVD, $SERIAL)"
   -gpu swangle_indirect >"$OUT/emulator.log" 2>&1 &
 emulator_pid=$!
 cleanup() {
-  [[ -n ${logcat_pid:-} ]] && kill "$logcat_pid" 2>/dev/null
+  [[ -z ${logcat_pid:-} ]] || kill "$logcat_pid" 2>/dev/null || true
   adb emu kill >/dev/null 2>&1 || true
   sleep 3
   kill "$emulator_pid" 2>/dev/null || true

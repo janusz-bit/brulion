@@ -3636,7 +3636,10 @@ the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails
 (`QueueSubmitError`) and wgpu-native, with no error callback set, panics
 (`handle_error_fatal`) instead of the presenter falling back to the CPU renderer; the trace is
 with the GPU stream (an uncaptured-error and device-lost callback in WebGpuDevice, the submit's
-cause). Until then GL is no fallback on Android.
+cause). Fixed there (3f115bee: a rejected frame is not submitted, the CPU draws; 8bc7186d: the
+uniforms padded to 16 bytes, as OpenGL ES without unaligned bindings wants; a failed presenter
+lets go of its surface): with the GL backend the gallery's frames are the GPU's and the emulator
+test passes its 40 checks.
 
 **M5's "Multimedia leaves": the platform's players** (Android stream, 2026-11-30; approved by
 the lead, 2026-11-30, with (a)–(d): (a) frames shared, not copied — `currentFrame()` is a
