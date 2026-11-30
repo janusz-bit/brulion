@@ -51,7 +51,9 @@ DeviceDirectory::DeviceDirectory(QObject *parent)
     , m_now([] { return QDateTime::currentDateTimeUtc(); })
     , m_timer(new QTimer(this))
     , m_threads(new DeviceThreads(this))
+    , m_activeThreads(new ActiveThreads(this))
 {
+    m_activeThreads->setSourceModel(m_threads);
     m_timer->setInterval(ListIntervalMs);
     connect(m_timer, &QTimer::timeout, this, [this] {
         for (const Host &h : std::as_const(m_hosts))

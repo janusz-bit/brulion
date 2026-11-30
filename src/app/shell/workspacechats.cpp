@@ -6,6 +6,7 @@
 #include "chattools.h"
 #include "codeprojects.h"
 #include "computerchats.h"
+#include "devicedirectory.h"
 #include "remoteprojects.h"
 
 #include "workspace.h"
@@ -43,6 +44,7 @@
 #include <QLocale>
 #include <QMimeData>
 #include <QPointer>
+#include <QSet>
 
 #include <algorithm>
 #include <limits>
@@ -144,6 +146,9 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
     // A conversation's sub-conversations (an agent's tasks for other partners) are told which one
     // they come from: WorkspaceAgents gives their agents no tools that change the app, and none of
     // the chat's from MaxDepth levels down.
+    // This device's row of the user's devices: its own conversations, again as they change.
+    m_agents->devices()->setLocalChats([this] { return ownChats(); });
+    connect(this, &WorkspaceChats::stateChanged, m_agents->devices(), &DeviceDirectory::refresh);
     m_agents->setLineage([workspace](const QString &path) { return ChatLineage::depth(workspace, path); },
                          [workspace](const QString &path) { return !ChatLineage::writtenParent(workspace, path).isEmpty(); });
     connect(m_extensions, &WorkspaceExtensions::chatAnswered, this, &WorkspaceChats::answered);
@@ -566,6 +571,43 @@ bool WorkspaceChats::asking(const QString &path, int) const
     }
     return !path.isEmpty()
            && (!m_agents->questionOptions(path).isEmpty() || m_extensions->chatQuestionKind(path) == u"choose");
+}
+
+QList<acp::RemoteChat> WorkspaceChats::ownChats() const
+{
+    QList<acp::RemoteChat> out;
+    QSet<QString> seen;
+    const auto row = [this](const QString &path) {
+        acp::RemoteChat c;
+        c.path = path;
+        c.name = QFileInfo(path).completeBaseName();
+        c.partner = partnerOf(path);
+        c.partnerName = partnerLabel(c.partner);
+        return c;
+    };
+    for (const ChatTurn *t : std::as_const(m_turns)) {
+        if (!t->m_remoteHost.isEmpty() || (!t->m_running && !t->m_queued) || seen.contains(t->m_path))
+            continue;
+        seen.insert(t->m_path);
+        acp::RemoteChat c = row(t->m_path);
+        const bool asks = asking(t->m_path);
+        c.state = asks ? u"asking"_s : t->m_queued ? u"queued"_s : u"running"_s;
+        c.status = t->m_status;
+        if (asks)
+            c.question = questionText(t->m_path).section(u'\n', 0, 0);
+        out << c;
+    }
+    const QDateTime now = m_workspace ? m_workspace->now() : QDateTime::currentDateTime();
+    for (const auto &[path, at] : endedSince(now.addSecs(-60 * acp::RecentChatMinutes))) {
+        if (seen.contains(path))
+            continue;
+        seen.insert(path);
+        acp::RemoteChat c = row(path);
+        c.state = u"idle"_s;
+        c.ended = at.toUTC().toString(Qt::ISODate);
+        out << c;
+    }
+    return out;
 }
 
 QString WorkspaceChats::questionText(const QString &path, int) const
@@ -3312,6 +3354,7 @@ void WorkspaceChats::updateFollowing()
     for (const ChatTurn *t : std::as_const(m_turns))
         running = running || (t->m_running && !t->m_remoteHost.isEmpty());
     m_agents->computerChats()->setActive(appActive() || running);
+    m_agents->devices()->setActive(appActive());
 }
 
 QString WorkspaceChats::computerRunning(const QString &path) const

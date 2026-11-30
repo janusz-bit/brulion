@@ -50,6 +50,7 @@
 #include "attachmentindexer.h"
 #include "codeprojects.h"
 #include "codethreads.h"
+#include "devicethreads.h"
 #include "drawing/excalidrawmd.h"
 #include "editorhost.h"
 #include "notebook/indexcachekeeper.h"
@@ -171,6 +172,11 @@ class Workspace : public EditorHost, public QueryHost {
     Q_PROPERTY(brulion::shell::SemanticSearch *semantic READ semantic CONSTANT FINAL)
     /// The conversations with the AI assistant (pages in AI/; docs/UI.md "AI chat").
     Q_PROPERTY(brulion::shell::WorkspaceChats *chats READ chats CONSTANT FINAL)
+    /// The user's devices and their threads (devicethreads.h; docs/CODE.md "The user's devices and
+    /// their threads"): the shell's "Agents", and the running, queued and asking threads of every
+    /// device for the tree's Agents section.
+    Q_PROPERTY(brulion::shell::DeviceThreads *deviceThreads READ deviceThreads CONSTANT FINAL)
+    Q_PROPERTY(brulion::shell::ActiveThreads *activeThreads READ activeThreads CONSTANT FINAL)
     /// The editor's photos and scans from the camera (workspacecamera.h; docs/UI.md "Photo and scan").
     Q_PROPERTY(brulion::shell::WorkspaceCamera *camera READ camera CONSTANT FINAL)
     /// What the app told the user, and the way in for agents' and extensions' own notifications
@@ -283,6 +289,8 @@ public:
     /// The attachments' text cache (tests; default: <app cache>/attachment-text).
     void setAttachmentCacheDir(const QString &dir) { m_attachmentCacheDir = dir; }
     WorkspaceChats *chats() const { return m_chats; }
+    DeviceThreads *deviceThreads() const;
+    ActiveThreads *activeThreads() const;
     WorkspaceCamera *camera() const { return m_camera; }
     NotificationCenter *notifications() const { return m_notifications; }
     CodeProjects *projects() const { return m_projects; }
