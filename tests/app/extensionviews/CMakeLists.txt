@@ -11,7 +11,8 @@ endif()
 # runner of tests/atrament/views), on a desktop and on a phone. The habits': their header and pager,
 # the next month and the way back by clicks, → and Page Up, "Add habit" asking its form. The gym's
 # (switched on by the test): a workout started, a weight typed into its stepper, a set added and its
-# rest timer skipped, the Progress tab.
+# rest timer skipped, the Progress tab. The flashcards' (switched on too): the review by "Study",
+# Space, 3, Escape.
 if(TARGET brulion AND TARGET brulion_extensionviews_atrament AND COMMAND brulion_atrament_selftest
    AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN)
     brulion_atrament_selftest(tst_extensionviews_qml_atrament PHONE
@@ -19,5 +20,8 @@ if(TARGET brulion AND TARGET brulion_extensionviews_atrament AND COMMAND brulion
             --size 1000x800 --now "2026-10-14 10:00")
     brulion_atrament_selftest(tst_extensionviews_qml_atrament_gym PHONE
         ARGS --demo --route gym --editor-script extension-atrament-selftest --atrament-views
+            --size 1000x800 --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_extensionviews_qml_atrament_flashcards PHONE
+        ARGS --demo --route flashcards --editor-script extension-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
 endif()

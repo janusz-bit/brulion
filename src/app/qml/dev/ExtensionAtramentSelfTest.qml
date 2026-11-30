@@ -14,7 +14,10 @@ import Brulion
 // (and its way back), the way back clicked, → and Page Up through the view, the header's "Add
 // habit" asking its form. The gym's (`--route gym`, the gym switched on by the test): "Start a
 // workout" and its plan chosen, the first exercise's weight typed into its stepper and written,
-// "Add set" starting the rest timer, its Skip, the Progress tab.
+// "Add set" starting the rest timer, its Skip, the Progress tab. The flashcards' (`--route
+// flashcards`, switched on by the test): "Study" opening the review, Space showing the answer, 3
+// grading it (Good) and the next card shown, Escape back to the decks (the route's key: the view
+// leaves it to the page).
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -42,6 +45,8 @@ Item {
     readonly property int steppersRow: 5
     readonly property int setButtonsRow: 6
     readonly property string journal: Workspace.journalPath(DatesHelper.today)
+    /// The review's lines before the answer shows (it adds a divider and the answer).
+    property int reviewLines: 0
 
     DevEvents { id: events }
 
@@ -72,8 +77,48 @@ Item {
     function runSteps(): void {
         if (test.model.extension === "silownia")
             test.gymSteps()
+        else if (test.model.extension === "fiszki")
+            test.flashcardSteps()
         else
             test.habitSteps()
+    }
+
+    function flashcardSteps(): void {
+        if (test.at()) {
+            AppSettings.flashcardsEnabled = true
+            test.waitFor(test.partRect(test.headerRow, "control0").height > 0 && test.model.view === "decks")
+        }
+        if (test.at()) {
+            test.check(test.partRect(test.tabsRow, "control0").height > 0, "the flashcards' header and tabs are drawn by Atrament")
+            test.click(test.headerRow, "control0")
+        }
+        if (test.at())
+            test.waitFor(test.model.view === "review" && test.model.count > 4)
+        if (test.at()) {
+            test.check(test.model.view === "review", "the header's “Study” opens the review")
+            test.reviewLines = test.model.count
+            test.click(test.headerRow, "line") // (the view takes the keys)
+        }
+        if (test.at())
+            test.waitFor(test.lines.activeFocus)
+        if (test.at())
+            events.keyClick(Qt.Key_Space, Qt.NoModifier, -1)
+        if (test.at())
+            test.waitFor(test.model.count === test.reviewLines + 2)
+        if (test.at()) {
+            test.check(test.model.count === test.reviewLines + 2, "Space shows the answer")
+            events.keyClick(Qt.Key_3, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(test.model.count === test.reviewLines)
+        if (test.at()) {
+            test.check(test.model.count === test.reviewLines, "3 grades it Good: the next card, its answer hidden")
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(test.model.view === "decks")
+        if (test.at())
+            test.check(test.model.view === "decks", "Escape goes back to the decks")
     }
     function planOption(): Item {
         return DevTest.findItem(T.Overlay.overlay, "extensionQuestionOption")

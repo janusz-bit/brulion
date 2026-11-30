@@ -3167,6 +3167,9 @@ view passes its self-test on the desktop and the phone:
    and `_phone`, the gym switched on by the test): "Start a workout" and the dialog's plan clicked,
    the first exercise's weight typed into its stepper (a click, Ctrl+A, 90, Enter) and written to
    its line, "+ set" starting the rest timer drawn on the page, its Skip, the Progress tab. **The
+   flashcards'** (`tst_extensionviews_qml_atrament_flashcards`, `_phone`): "Study" opening the
+   review, Space showing the answer, 3 grading it and the next card shown, Escape back to the
+   decks (the route's key, left by the view to the page). **The
    measurements** (2026-11-30, docs/PERFORMANCE.md "Atrament's extension views"): a 900-line view's
    first frame 7 ms, a scroll step 0.5 ms (0.9 with the CPU renderer), a tap 12 ms — the Luau
    render's. Open: the types of the options; the QML list's frames over the same model.
