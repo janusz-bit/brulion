@@ -7,3 +7,11 @@ brulion_add_test(tst_atrament_eventloop SOURCES tst_atrament_eventloop.cpp LIBS 
 # test only).
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 brulion_add_test(tst_atrament_appearance SOURCES tst_atrament_appearance.cpp LIBS brulion_atrament_freedesktop Qt6::DBus)
+# Atrament's tree over AT-SPI, read by pyatspi on a private accessibility bus (where libdbus is).
+if(TARGET brulion_atrament_freedesktop)
+    get_target_property(_atspi_sources brulion_atrament_freedesktop SOURCES)
+    if("atspi.cpp" IN_LIST _atspi_sources)
+        brulion_add_test(tst_atrament_atspi SOURCES tst_atrament_atspi.cpp LIBS brulion_atrament_freedesktop)
+        target_compile_definitions(tst_atrament_atspi PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    endif()
+endif()

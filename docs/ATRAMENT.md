@@ -3513,11 +3513,37 @@ screencopy and driven by a virtual keyboard — the platform's part, 11/20 (acce
 
 | Dimension | Score | Key finding (owner) |
 |---|---|---|
-| Accessibility | 1 | No AT-SPI tree on the own platforms (AccessKit: this stream, next). Tab moves no visible focus in the gallery (focus traversal and a focus-visible ring: the lead). Reduced motion is read (portal) but not followed yet (the lead). |
+| Accessibility | 1 | No AT-SPI tree on the own platforms then (done since: "M4: AT-SPI", the gallery read whole by pyatspi). Tab moves no visible focus in the gallery (focus traversal and a focus-visible ring: the lead). Reduced motion is read (portal) but not followed yet (the lead). |
 | Performance | 2 | The CPU renderer draws a whole 1200 × 900 frame in 30–67 ms (the GPU stream; damage-only redraws). |
 | Appearance | 2 | The gallery is dark only; the desktop's colour scheme is read but not followed (the lead). |
 | Platform conformance | 3 | The compositor's frames where it draws them, cursors by role, crisp at 1.5, fcitx5 composes; no title bar of the app's own on GNOME / weston yet (the lead's shell), no primary selection nor drag and drop (this stream). |
 | Adaptivity | 3 | Resizes, maximizes, follows a scale changed while shown; one finger only (gestures: later). |
+
+### M4: AT-SPI (screen readers on Linux)
+
+`freedesktop/atspi.h` puts each window's accessibility tree (ui/accessibility.h) on the
+accessibility bus as AT-SPI 2 — what Orca reads and Accerciser and pyatspi show — for the Wayland
+and X11 platforms alike, with libdbus (no AccessKit: the Win32 and Android bridges speak their
+systems' own protocols too). The application's root (org.a11y.atspi.Application) is embedded by
+the registry (Socket.Embed; no registry: nothing exposed); each node is an object
+`/org/a11y/atspi/accessible/<window>_<node>` with the interfaces its role needs — Accessible
+(children, role, states, a heading's level), Component (window coordinates: Wayland has no
+others; the hit test; GrabFocus), Action ("click"), Text (a field's text, the caret), Value (a
+slider's range, set) — answered from tables of one function per method and per property. A
+frame's changes become signals: the focus (StateChanged "focused" and Focus), "checked", the name
+and the value changed, children added and removed. `LoopPlatform::exposeAccessibility(host,
+window, appName)` connects at the first window (the bridge's fd watched by the loop) and the
+platform windows forward their frames' changes; both galleries expose themselves.
+
+Tested by `tst_atrament_atspi`: the roles (every one, a password field, a switch), the states,
+the paths (and malformed ones), the interfaces, the signals; and on a private session bus with
+at-spi2-core's launcher and registry, pyatspi (the dev shell's) reading a window of the test
+platform as Orca would — application, frame, heading (level 1), button, check box, entry, slider
+with their states; a click and a focus from pyatspi reaching the elements, a caret set in the
+field, the slider's value read (40, 0–100, step 5) and set (75), Properties.GetAll, the hit test —
+and hearing the focus move. `atrament-gallery-x11` on Xvfb read whole by pyatspi (by hand).
+**Not yet**: text attributes and character extents, selections in lists, the relation set, Orca
+itself on a real desktop.
 
 ### M4: X11
 

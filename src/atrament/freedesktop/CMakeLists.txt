@@ -20,7 +20,10 @@ brulion_add_atrament_module(freedesktop
 # The desktop's appearance from xdg-desktop-portal's settings, where libdbus is found (else the
 # defaults: appearance.h).
 pkg_check_modules(ATRAMENT_DBUS QUIET IMPORTED_TARGET dbus-1)
+# The same libdbus speaks AT-SPI on the accessibility bus (atspi.h): ATRAMENT_ATSPI for the
+# platforms that expose their windows' trees.
 if(ATRAMENT_DBUS_FOUND)
+    target_sources(brulion_atrament_freedesktop PRIVATE atspi.cpp atspi.h)
     target_link_libraries(brulion_atrament_freedesktop PRIVATE PkgConfig::ATRAMENT_DBUS)
-    target_compile_definitions(brulion_atrament_freedesktop PRIVATE ATRAMENT_DBUS)
+    target_compile_definitions(brulion_atrament_freedesktop PRIVATE ATRAMENT_DBUS PUBLIC ATRAMENT_ATSPI)
 endif()

@@ -182,6 +182,20 @@
             "fortify"
             "fortify3"
           ];
+          # AT-SPI for Atrament's Linux platforms' tests (tests/atrament/freedesktop/tst_atrament_atspi):
+          # pyatspi as Orca reads the tree, at-spi2-core's bus launcher and registry.
+          BRULION_PYATSPI_PYTHON = "${
+            pkgs.python3.withPackages (ps: [
+              ps.pyatspi
+              ps.pygobject3
+            ])
+          }/bin/python3";
+          BRULION_ATSPI_CORE = pkgs.at-spi2-core;
+          GI_TYPELIB_PATH = lib.makeSearchPath "lib/girepository-1.0" [
+            pkgs.at-spi2-core
+            pkgs.gobject-introspection
+            pkgs.glib
+          ];
           shellHook = ''
             export CMAKE_GENERATOR=Ninja
             export CMAKE_CXX_COMPILER_LAUNCHER=ccache
