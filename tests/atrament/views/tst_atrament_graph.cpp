@@ -125,6 +125,7 @@ private Q_SLOTS:
     void fingerSelectsThenOpens();
     void nodeDraggedAndBackgroundPanned();
     void wheelZoomsAtThePointer();
+    void pinchZoomsAtItsCentre();
     void commands();
     void keys();
     void lookFromItsMap();
@@ -224,6 +225,26 @@ void TestAtramentGraph::wheelZoomsAtThePointer()
 }
 
 // GraphView.qml's commands: zoomBy, panBy, centerOn, fitAll, select.
+// Two fingers: each step's scale zooms the camera around the pinch's centre (the world point under
+// it stays there); the camera then the user's (no fitting any more).
+void TestAtramentGraph::pinchZoomsAtItsCentre()
+{
+    Harness h(true);
+    const graphframe::Camera before = h.graph().camera();
+    const QPointF centre(300, 200);
+    const QPointF world = before.toWorld(centre, QSizeF(800, 600));
+    h.tw.simulatePinch({300, 200}, 1, at::TouchPhase::Started);
+    h.tw.simulatePinch({300, 200}, 1.5f, at::TouchPhase::Moved);
+    h.tw.simulatePinch({300, 200}, 1.2f, at::TouchPhase::Moved);
+    h.tw.simulatePinch({300, 200}, 1, at::TouchPhase::Ended);
+    h.tw.settle();
+    const graphframe::Camera after = h.graph().camera();
+    QVERIFY(std::abs(after.zoom - before.zoom * 1.8) < 1e-3);
+    const QPointF still = after.toScreen(world.x(), world.y(), QSizeF(800, 600));
+    QVERIFY(std::abs(still.x() - 300) < 0.5 && std::abs(still.y() - 200) < 0.5);
+    QVERIFY(h.actions.contains(u"moved"_s));
+}
+
 void TestAtramentGraph::commands()
 {
     Harness h;

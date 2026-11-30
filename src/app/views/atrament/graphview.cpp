@@ -139,6 +139,14 @@ at::AnyElement LinkGraphView::render(at::Window &window, at::Context<LinkGraphVi
                 update(a, [&](LinkGraphView &v, at::Context<LinkGraphView> &c) { v.wheel(e, c); });
                 w.stopPropagation();
             })
+            // Two fingers (a touchpad's zoom gesture): the camera zoomed at their centre, step by step.
+            .onPinch([update](const at::PinchEvent &e, at::Window &w, at::App &a) {
+                update(a, [&](LinkGraphView &v, at::Context<LinkGraphView> &c) {
+                    v.zoomBy(e.scale, v.local(e.position));
+                    c.notify();
+                });
+                w.stopPropagation();
+            })
             .onKeyDown([update](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 update(a, [&](LinkGraphView &v, at::Context<LinkGraphView> &c) {
                     if (v.keyDown(e.keystroke, c))

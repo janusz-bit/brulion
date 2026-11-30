@@ -2997,9 +2997,10 @@ phone, compared before it lands).
    "centerOn", "fitAll", "resetView", "select"). Tested by `tests/atrament/views/tst_atrament_graph`
    (10 functions) with `tst_planning_graph` pinning GraphItem through the move, and the self-test
    `graph-atrament-selftest` (ctest `tst_views_qml_atrament_graph` and `_graph_phone`). Screenshots
-   of GraphItem's and Atrament's at 1280×800 and 412×915: the same picture. Not yet: two fingers'
-   pinch (Atrament's touch has one finger — a need of the core), the camera's animation (fitAll and
-   centerOn jump), the card following a node while the layout moves.
+   of GraphItem's and Atrament's at 1280×800 and 412×915: the same picture. Two fingers' pinch
+   (2026-11-30, the core's PinchEvent): each step zooms at the pinch's centre — where a platform
+   sends pinches (Android's, the own ones; not the Qt host yet). Not yet: the camera's animation
+   (fitAll and centerOn jump), the card following a node while the layout moves.
 4. **Pictures** (2026-11-30; `src/app/views/atrament/pictureview.h`, `qml/content/ContentPictureAtrament.qml`):
    ContentPictureView's picture is Atrament's (`AtramentView { view: "picture" }`, model-less: the
    look's map brings the path, the URL, the header's size, SVG or drawing, the mode, the places a

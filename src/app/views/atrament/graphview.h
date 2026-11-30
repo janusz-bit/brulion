@@ -6,7 +6,8 @@
 // a node is highlighted; the local centre's and the highlighted node's rings; the labels placed
 // without overlapping. Gestures: the mouse over a node highlights it, a click opens it; a finger's
 // first tap selects, the second opens; a node dragged moves it (the simulation follows); the
-// background dragged pans; the wheel zooms at the pointer (a touchpad's scroll pans).
+// background dragged pans; the wheel zooms at the pointer (a touchpad's scroll pans); two fingers'
+// pinch zooms at their centre.
 //
 // What it asks of its host (GraphView.qml) goes to `onAction(action, args)`:
 //
