@@ -643,9 +643,6 @@ void TestAtramentX11::dragAndDropBetweenClients()
     QVERIFY(f.start());
     OtherClient other;
     QVERIFY(other.open(f.server.display));
-    const std::uint32_t x = 500;
-    xcb_configure_window(f.client->c, X11Platform::xWindowOf(*other.host), XCB_CONFIG_WINDOW_X, &x);
-    xcb_flush(f.client->c);
     const auto both = [&](const std::function<bool()> &done) {
         QElapsedTimer t;
         t.start();
@@ -657,7 +654,16 @@ void TestAtramentX11::dragAndDropBetweenClients()
         }
         return true;
     };
+    // Moved beside ours once the server has the other's window (drawn: its connection's requests
+    // done — a configure from this connection could come first, fail, and leave it over ours).
     QVERIFY(both([&] { return other.platform->framesPresented() > 0; }));
+    const std::uint32_t otherWindow = X11Platform::xWindowOf(*other.host);
+    const std::uint32_t x = 500;
+    xcb_configure_window(f.client->c, otherWindow, XCB_CONFIG_WINDOW_X, &x);
+    xcb_get_geometry_reply_t *g =
+            xcb_get_geometry_reply(f.client->c, xcb_get_geometry(f.client->c, otherWindow), nullptr);
+    QVERIFY(g && g->x == 500); // (the same connection: answered after the configure)
+    std::free(g);
     DragLog ours;
     DragLog theirs;
     ours.answer = DropAction::None;
