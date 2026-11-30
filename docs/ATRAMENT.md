@@ -2741,7 +2741,18 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   only while a field that takes text (not a password) is focused, `VK_PROCESSKEY` is the IME's.
   TSF input methods reach it through Windows' IMM32 bridge.
 
-The pure parts are their own functions (`win32input.h`): virtual keys to Keystrokes, the
+* **UI Automation** (`win32accessibility.h`): `exposeToUiAutomation(host, window)` answers
+  `WM_GETOBJECT` with the window's tree (turned on when a client first asks): a provider per node
+  with the control type of its role, its name, help text, states and heading level, navigation,
+  bounds on the screen, hit test and focus, the Invoke, Toggle, Value and RangeValue patterns
+  (the node's actions, run by the loop), and UIA events from each frame's changes while a client
+  listens. The gallery exposes its tree.
+* **Windows' appearance**: dark apps, a contrast theme and animations off (`SystemAppearance`,
+  read again on `WM_SETTINGCHANGE`); the title bar follows dark apps
+  (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Views cannot see it yet: the platform interface has no
+  appearance (the lead's to add).
+
+The pure parts are their own functions (`win32input.h`, `win32accessibility.h`): virtual keys to Keystrokes, the
 modifiers, button messages, wheel deltas, the click counter, pixels into a DIB, cursors, the
 composition into an InputHandler and the candidate rectangle. `atrament-gallery-win32` shows the
 gallery with no Qt (`gallery/standalone.h`: one main for every own platform; the platform's window
@@ -2753,7 +2764,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 25 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 32 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -2765,8 +2776,7 @@ program whose PE import table names no Qt DLL. Both the golden made under Wine (
 MSVC's frame agree within the goldens' tolerance.
 
 **Not yet**: TSF directly (`ITfThreadMgr` and a text store: reconversion, the touch keyboard's
-suggestions), UI Automation (the accessibility tree as UIA providers — AccessKit's Windows
-adapter or our own), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
+suggestions), UIA's text pattern (a field's text ranges for a screen reader's caret), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
 (`WM_POINTER`), drag and drop, a layered window's own decorations, the app itself on it.
 
 ## Risks
