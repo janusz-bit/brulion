@@ -120,6 +120,7 @@ private Q_SLOTS:
     void typingThroughTheKeymap();
     void cursorFollowsTheElement();
     void fractionalScale();
+    void scaleChangesWhileShown();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -185,9 +186,32 @@ void TestAtramentWaylandSway::fractionalScale()
     QCOMPARE(pixels[20 * stride + 20], 0xffff8000u);  // the band: (10, 10, 100 × 40) → (15, 15, 150 × 60)
     QCOMPARE(pixels[20 * stride + 170], 0xffffffffu); // beside it
     QCOMPARE(pixels[70 * stride + 160], 0xffff8000u);
+    // On the screen too (the viewport): the band at 1.5 × its place and size, whatever the buffer.
+    const QImage screen = f.seat->screenshot();
+    QCOMPARE(screen.size(), QSize(1200, 900));
+    QCOMPARE(screen.pixel(20, 20) & 0xffffff, 0xff8000u);
+    QCOMPARE(screen.pixel(160, 70) & 0xffffff, 0xff8000u);
+    QCOMPARE(screen.pixel(170, 20) & 0xffffff, 0xffffffu);
+    QCOMPARE(screen.pixel(160, 80) & 0xffffff, 0xffffffu);
     f.seat->click({150, 60}); // output px: logical (100, 40), on the band
     QVERIFY(f.until([&] { return f.read().clicks == 1; }));
     QCOMPARE(f.host->mousePosition(), (Point{100, 40}));
+}
+
+// The output's scale changed while the window is shown (1.5 → 2): it is drawn again at the new
+// one, a 600 × 450 window in a 1200 × 900 buffer, the band twice its size on the screen.
+void TestAtramentWaylandSway::scaleChangesWhileShown()
+{
+    Fixture f;
+    QVERIFY2(f.start(1.5), f.sway.log().constData());
+    QVERIFY(f.until([&] { return f.host->scaleFactor() == 1.5f; }));
+    QVERIFY(f.sway.command(u"output HEADLESS-1 scale 2"_s));
+    QVERIFY(f.until([&] { return f.host->scaleFactor() == 2 && f.host->contentSize() == Size{600, 450}; }));
+    QVERIFY(f.until([&] {
+        const QImage screen = f.seat->screenshot();
+        return (screen.pixel(210, 90) & 0xffffff) == 0xff8000u && (screen.pixel(230, 90) & 0xffffff) == 0xffffffu;
+    }));
+    QCOMPARE(f.platform->lastBufferStride(), 1200 * 4);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)

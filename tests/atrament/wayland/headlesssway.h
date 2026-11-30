@@ -13,6 +13,7 @@
 //   seat.click({50, 20});                         // output px (the window fills the output)
 //   platform->runUntil([&] { return …; }, 5s);
 #include <QByteArray>
+#include <QImage>
 #include <QPointF>
 #include <QProcess>
 #include <QString>
@@ -36,6 +37,8 @@ public:
     // (a window alone fills the output); false when it did not come up in time.
     bool start(int width = 1200, int height = 900, double scale = 1);
     QByteArray socket() const { return m_socket; }
+    // A command to the running compositor (swaymsg: `output HEADLESS-1 scale 2`); false: refused.
+    bool command(const QString &command);
     QByteArray log();
 
 private:
@@ -77,6 +80,10 @@ public:
     void commitString(const QString &text);
     void deleteSurrounding(int beforeBytes, int afterBytes);
     void commitIm();
+
+    // What the output shows now (wlr-screencopy, without the cursor), in output px; null when the
+    // compositor cannot copy it.
+    QImage screenshot();
 
     // Sends what is queued and reads what came (a round trip to the compositor).
     void sync();

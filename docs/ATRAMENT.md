@@ -2938,8 +2938,10 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   the surface is on, wl_output 2, set as the buffer's scale); `bufferGeometry` gives the buffer's
   device px (a fraction's rounded half away from zero), the Window paints at `scaleFactor()`.
   Tested: the geometry's rows (1, 1.25, 1.5, 2, 3, nonsense scales), on sway at 1.5 (800 × 600
-  logical in a 1200 × 900 buffer, the band at 1.5 × its place, a click on it in logical px) and on
-  weston at 2 (wl_compositor 5, no fractions: the output's scale).
+  logical in a 1200 × 900 buffer, the band at 1.5 × its place in the buffer and on the screen — the
+  test bed's screencopy of the output, wlr-screencopy —, a click on it in logical px; the output
+  changed to 2 while shown: drawn again at it) and on weston at 2 (wl_compositor 5, no fractions:
+  the output's scale).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

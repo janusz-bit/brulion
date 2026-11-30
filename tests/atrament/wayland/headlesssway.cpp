@@ -2,6 +2,7 @@
 
 #include "input-method-unstable-v2-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
+#include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 
 #include <wayland-client.h>
@@ -103,6 +104,19 @@ bool HeadlessSway::start(int width, int height, double scale)
     return !m_socket.isEmpty();
 }
 
+bool HeadlessSway::command(const QString &command)
+{
+    const QStringList ipc = QDir(m_runtime.path()).entryList({u"sway-ipc.*.sock"_s}, QDir::System);
+    if (ipc.isEmpty())
+        return false;
+    QProcess swaymsg;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(u"SWAYSOCK"_s, m_runtime.filePath(ipc.constFirst()));
+    swaymsg.setProcessEnvironment(env);
+    swaymsg.start(QStandardPaths::findExecutable(u"swaymsg"_s), {command});
+    return swaymsg.waitForFinished(10000) && swaymsg.exitCode() == 0;
+}
+
 QByteArray HeadlessSway::log()
 {
     return m_process.readAll();
@@ -117,6 +131,9 @@ struct VirtualSeat::State {
     zwlr_virtual_pointer_manager_v1 *pointerManager = nullptr;
     zwp_virtual_keyboard_manager_v1 *keyboardManager = nullptr;
     zwp_input_method_manager_v2 *imManager = nullptr;
+    zwlr_screencopy_manager_v1 *screencopy = nullptr;
+    wl_shm *shm = nullptr;
+    wl_output *output = nullptr;
     zwlr_virtual_pointer_v1 *pointer = nullptr;
     zwp_virtual_keyboard_v1 *keyboard = nullptr;
     zwp_input_method_v2 *im = nullptr;
@@ -153,6 +170,13 @@ void global(void *data, wl_registry *registry, std::uint32_t name, const char *i
     else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
         s.keyboardManager = static_cast<zwp_virtual_keyboard_manager_v1 *>(
                 wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1));
+    else if (std::strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0)
+        s.screencopy = static_cast<zwlr_screencopy_manager_v1 *>(
+                wl_registry_bind(registry, name, &zwlr_screencopy_manager_v1_interface, 1));
+    else if (std::strcmp(interface, wl_shm_interface.name) == 0)
+        s.shm = static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    else if (std::strcmp(interface, wl_output_interface.name) == 0 && !s.output)
+        s.output = static_cast<wl_output *>(wl_registry_bind(registry, name, &wl_output_interface, 1));
     else if (std::strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0)
         s.imManager = static_cast<zwp_input_method_manager_v2 *>(
                 wl_registry_bind(registry, name, &zwp_input_method_manager_v2_interface, 1));
@@ -348,6 +372,73 @@ int VirtualSeat::surroundingAnchor() const
 int VirtualSeat::imDone() const
 {
     return m->done;
+}
+
+namespace {
+
+// A copy of the output in progress: the buffer the compositor asks for, then ready or failed.
+struct Capture {
+    std::uint32_t format = 0;
+    int width = 0;
+    int height = 0;
+    int stride = 0;
+    bool yInvert = false;
+    bool offered = false;
+    bool done = false;
+    bool failed = false;
+};
+const zwlr_screencopy_frame_v1_listener kFrame{
+        [](void *data, zwlr_screencopy_frame_v1 *, std::uint32_t format, std::uint32_t w, std::uint32_t h,
+           std::uint32_t stride) {
+            auto &c = *static_cast<Capture *>(data);
+            c = {format, int(w), int(h), int(stride), false, true, false, false};
+        },
+        [](void *data, zwlr_screencopy_frame_v1 *, std::uint32_t flags) {
+            static_cast<Capture *>(data)->yInvert = flags & ZWLR_SCREENCOPY_FRAME_V1_FLAGS_Y_INVERT;
+        },
+        [](void *data, zwlr_screencopy_frame_v1 *, std::uint32_t, std::uint32_t, std::uint32_t) {
+            static_cast<Capture *>(data)->done = true;
+        },
+        [](void *data, zwlr_screencopy_frame_v1 *) { static_cast<Capture *>(data)->failed = true; },
+        [](void *, zwlr_screencopy_frame_v1 *, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {},
+        [](void *, zwlr_screencopy_frame_v1 *, std::uint32_t, std::uint32_t, std::uint32_t) {},
+        [](void *, zwlr_screencopy_frame_v1 *) {},
+};
+
+} // namespace
+
+QImage VirtualSeat::screenshot()
+{
+    if (!m->screencopy || !m->shm || !m->output)
+        return {};
+    Capture c;
+    zwlr_screencopy_frame_v1 *frame = zwlr_screencopy_manager_v1_capture_output(m->screencopy, 0, m->output);
+    zwlr_screencopy_frame_v1_add_listener(frame, &kFrame, &c);
+    sync();
+    QImage image;
+    const int fd = c.offered ? memfd_create("screencopy", MFD_CLOEXEC) : -1;
+    const std::size_t bytes = std::size_t(c.stride) * std::size_t(c.height);
+    void *data = fd >= 0 && ftruncate(fd, off_t(bytes)) == 0
+                         ? mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+                         : MAP_FAILED;
+    if (data != MAP_FAILED) {
+        wl_shm_pool *pool = wl_shm_create_pool(m->shm, fd, std::int32_t(bytes));
+        wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, c.width, c.height, c.stride, c.format);
+        zwlr_screencopy_frame_v1_copy(frame, buffer);
+        while (!c.done && !c.failed && wl_display_dispatch(m->display) >= 0) { }
+        // (ARGB8888 or XRGB8888: native words 0xAARRGGBB, the alpha not used.)
+        if (c.done)
+            image = QImage(static_cast<const uchar *>(data), c.width, c.height, c.stride, QImage::Format_RGB32).copy();
+        if (c.yInvert)
+            image.flip(Qt::Vertical);
+        wl_buffer_destroy(buffer);
+        wl_shm_pool_destroy(pool);
+        munmap(data, bytes);
+    }
+    if (fd >= 0)
+        close(fd);
+    zwlr_screencopy_frame_v1_destroy(frame);
+    return image;
 }
 
 void VirtualSeat::preedit(const QString &text, int cursorBegin, int cursorEnd)

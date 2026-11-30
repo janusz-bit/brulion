@@ -779,8 +779,7 @@ void WaylandWindow::present(const Scene &scene, Atlas &atlas)
     const int h = geometry.height;
     // (The surface's scale, committed with the frame either renderer presents.)
     if (geometry.viewport)
-        wp_viewport_set_destination(m_viewport, std::max(1, int(std::ceil(m_size.width))),
-                                    std::max(1, int(std::ceil(m_size.height))));
+        wp_viewport_set_destination(m_viewport, geometry.logicalWidth, geometry.logicalHeight);
     else
         wl_surface_set_buffer_scale(m_surface, geometry.bufferScale);
 #if defined(ATRAMENT_WAYLAND_WEBGPU)

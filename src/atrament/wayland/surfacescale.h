@@ -23,12 +23,14 @@ struct SurfaceScale {
 
 // The buffer for a surface of `logical` size at `scale`: its size in device px (a fraction's
 // rounded half away from zero, as the protocol asks), the scale set on it (1 with a viewport) and
-// whether the viewport maps it onto the logical size.
+// whether a viewport maps it onto the logical size (whole px: the viewport's destination).
 struct BufferGeometry {
     int width = 1;
     int height = 1;
     int bufferScale = 1;
     bool viewport = false;
+    int logicalWidth = 1;
+    int logicalHeight = 1;
     bool operator==(const BufferGeometry &) const = default;
 };
 BufferGeometry bufferGeometry(Size logical, SurfaceScale scale);

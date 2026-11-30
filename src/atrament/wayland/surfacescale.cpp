@@ -22,6 +22,8 @@ BufferGeometry bufferGeometry(Size logical, SurfaceScale scale)
     g.height = scaled(logical.height, scale.per120);
     g.viewport = scale.fractional;
     g.bufferScale = scale.fractional ? 1 : int(scale.per120 / 120);
+    g.logicalWidth = scaled(logical.width, 120);
+    g.logicalHeight = scaled(logical.height, 120);
     return g;
 }
 
