@@ -28,6 +28,8 @@ BPalette {
     placeholderText: qsTr("Type a command…")
     emptyTitle: qsTr("No matching commands")
     defaultIcon: "command"
+    itemGroup: qsTr("Commands")
+    scope: qsTr("Commands")
 
     onRowActivated: (row) => control.commandIdActivated(control.itemString(row, "id"))
 }

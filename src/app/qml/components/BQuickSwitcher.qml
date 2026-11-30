@@ -50,6 +50,9 @@ BPalette {
     placeholderText: qsTr("Go to page…")
     emptyTitle: qsTr("No pages found")
     defaultIcon: "file-text"
+    itemGroup: qsTr("Pages")
+    scope: qsTr("Pages")
+    commandsHint: commandPrefix ? qsTr("commands only") : ""
     readonly property string _trimmedQuery: Js.trim(query)
     readonly property bool _offerCreate: allowCreate && _trimmedQuery !== "" && !hasTitle(_trimmedQuery)
     readonly property bool _offerSearch: offerSearch && _trimmedQuery !== ""
@@ -57,9 +60,10 @@ BPalette {
                   ? [_createRow, _searchRow]
                   : _offerCreate ? [_createRow] : _offerSearch ? [_searchRow] : []
     readonly property var _createRow: ({ title: qsTr("Create page “%1”").arg(_trimmedQuery), icon: "plus", kind: "create",
-                                         name: _trimmedQuery })
+                                         name: _trimmedQuery, group: _commandsGroup })
     readonly property var _searchRow: ({ title: qsTr("Search the notes for “%1”").arg(_trimmedQuery), icon: "search",
-                                         kind: "search", text: _trimmedQuery })
+                                         kind: "search", text: _trimmedQuery, group: _commandsGroup })
+    readonly property string _commandsGroup: qsTr("Commands")
 
     onRowActivated: (row) => {
         const kind = control.isExtra(row) ? control.itemString(row, "kind") : ""

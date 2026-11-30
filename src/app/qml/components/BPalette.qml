@@ -23,6 +23,12 @@ import Brulion
 // its rows one line high (a subtitle after the title: BListItem.subtitleInline), over a scrim that
 // makes the page recede (Theme.scrimModal); compact: full screen with a back button, two-line rows
 // and the dimming Theme.scrim. A list that scrolls shows its scroll bar from the start.
+//
+// Drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or `--atrament-views`;
+// docs/ATRAMENT.md, the shell's slice 4): the popup stays (its scrim, place, transitions, Escape),
+// its content is BPaletteAtrament's — loaded by file name where Atrament is built —, the field
+// below kept hidden as the query's store (disabled: neither the keyboard nor an input method ever
+// reaches it, Atrament's own field takes them).
 T.Popup {
     id: control
 
@@ -32,12 +38,27 @@ T.Popup {
     property string emptyTitle: qsTr("No results")
     property string emptyDescription
     property string defaultIcon
+    // "Nowy wygląd" (drawn by Atrament; docs/REDESIGN.md "Search and the palette"): the group of an
+    // item without its own `group` (the rows under their groups' heads), what the field searches
+    // and the keys that open it at its end, the footer's ">" hint ("" without one).
+    property string itemGroup
+    property string scope
+    property string scopeKeys
+    property string commandsHint
     property int maxResults: 60
     property bool closeOnActivate: true
     property alias query: field.text
     property int currentIndex: 0
     /// The rows shown: the matches, then extraResults.
     readonly property int resultCount: filter.count
+    /// The filter (BPaletteAtrament's model).
+    readonly property PaletteFilter filterModel: filter
+    /// Atrament draws the content (its height told: atramentHeight). Only with `--atrament-views`
+    /// for now: Settings' viewsAtrament once Atrament's field can ask for no predictive text
+    /// (InputHandler::Purpose::Search), or a phone's keyboard would hold back what is typed until a
+    /// word is committed (docs/ATRAMENT.md, the shell's slice 4).
+    readonly property bool usesAtrament: DeviceInfo.atrament && DevTools.atramentViews
+    property real atramentHeight: 0
 
     signal itemActivated(var item)
     /// Row `row` was activated (just before itemActivated): read its item's fields with
@@ -125,14 +146,17 @@ T.Popup {
     readonly property real topEdge: fullScreen ? 0 : Math.round(overlayHeight * 0.12)
     padding: 0
 
-    implicitHeight: searchRow.implicitHeight + 1 + _listHeight
-                    + (filter.count === 0 ? 150 : 0) + (hints.visible ? hints.implicitHeight : 0)
+    implicitHeight: usesAtrament ? atramentHeight
+                                 : searchRow.implicitHeight + 1 + _listHeight
+                                   + (filter.count === 0 ? 150 : 0) + (hints.visible ? hints.implicitHeight : 0)
 
     /// Floating: the most the list may take — 420 px, and what the popup's own limits (72 % of
     /// the window, above the on-screen keyboard) leave under the search row and the key hints.
     readonly property real _listRoom: Math.min(420, overlayHeight * 0.72 - _chromeHeight,
                                                overlayHeight - KeyboardInsets.overlap - topEdge - Theme.space2 - _chromeHeight)
     readonly property real _chromeHeight: searchRow.implicitHeight + 1 + (hints.visible ? hints.implicitHeight : 0)
+    /// Atrament's search row, its hairline and its hints (BPaletteAtrament's listRoom).
+    readonly property real _atramentChrome: (Theme.touchUi ? 56 : 52) + 1 + (Theme.touchUi ? 0 : 34)
     /// The list's height (with its 6 + 6 px margins): all of it when it fits, else as many whole
     /// rows as fit in _listRoom — the rows' real heights (larger text, two-line rows), at least
     /// one. Each row created measures again (_rowsCreated: itemAtIndex() is not notifiable, and
@@ -178,163 +202,213 @@ T.Popup {
         field.text = ""
         currentIndex = 0
     }
-    onOpened: field.forceActiveFocus(Qt.PopupFocusReason)
+    onOpened: control.takeKeyboard()
+    /// The keyboard to the field (Atrament's content when it draws it).
+    function takeKeyboard(): void {
+        const drawn = atramentContent.item as Item
+        if (drawn)
+            drawn.forceActiveFocus(Qt.PopupFocusReason)
+        else
+            field.forceActiveFocus(Qt.PopupFocusReason)
+    }
+    // Open, the field keeps the keyboard: a view finishing its making under the palette (the
+    // journal's day, just after start) takes it otherwise, and what is typed goes there.
+    Connections {
+        target: atramentContent.item as Item
+        enabled: control.usesAtrament
+        function onActiveFocusChanged(): void {
+            const drawn = atramentContent.item as Item
+            if (control.opened && drawn !== null && !drawn.activeFocus)
+                keyboardBack.restart()
+        }
+    }
+    Later {
+        id: keyboardBack
+        onTriggered: if (control.opened) control.takeKeyboard()
+    }
 
-    contentItem: ColumnLayout {
-        spacing: 0
-
-        RowLayout {
-            id: searchRow
-            Layout.fillWidth: true
-            Layout.leftMargin: control.fullScreen ? 4 : Theme.space3
-            Layout.rightMargin: Theme.space2
-            Layout.topMargin: control.fullScreen ? (control.parent && control.parent.SafeArea ? control.parent.SafeArea.margins.top : 0) : 0
-            spacing: 4
-
-            BIconButton {
-                visible: control.fullScreen
-                iconName: "arrow-left"
-                label: qsTr("Close")
-                onClicked: control.close()
+    contentItem: Item {
+        implicitHeight: qmlContent.implicitHeight
+        // Atrament's content (BPaletteAtrament), over the hidden QML one.
+        Loader {
+            id: atramentContent
+            anchors.fill: parent
+            active: control.usesAtrament
+            source: active ? "BPaletteAtrament.qml" : ""
+            onLoaded: {
+                QmlCall.set(atramentContent.item, "palette", control)
+                const drawn = atramentContent.item as Item
+                if (control.opened && drawn)
+                    drawn.forceActiveFocus(Qt.PopupFocusReason)
             }
-            BIcon {
-                visible: !control.fullScreen
-                name: "search"
-                size: Theme.iconSizeLg
-                color: Theme.fgFaint
+            Binding {
+                target: atramentContent.item
+                property: "listRoom"
+                value: Math.min(420, control.overlayHeight * 0.72 - control._atramentChrome,
+                                control.overlayHeight - KeyboardInsets.overlap - control.topEdge - Theme.space2 - control._atramentChrome)
+                when: atramentContent.item !== null
             }
-            BTextField {
-                id: field
+        }
+        ColumnLayout {
+            id: qmlContent
+            anchors.fill: parent
+            visible: !control.usesAtrament
+            spacing: 0
+
+            RowLayout {
+                id: searchRow
                 Layout.fillWidth: true
-                implicitHeight: Theme.touchUi ? 56 : 52
-                placeholderText: control.placeholderText
-                font.pixelSize: Theme.textMd
-                clearable: true
-                inputMethodHints: Qt.ImhNoPredictiveText
-                background: Item {}
-                Accessible.role: Accessible.EditableText
-                Keys.onUpPressed: control.move(-1)
-                Keys.onDownPressed: control.move(1)
-                Keys.onPressed: (event) => {
-                    const key = event.key
-                    const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
-                    const page = Math.max(1, Math.floor(list.height / 44))
-                    if (key === Qt.Key_PageDown)
-                        control.move(page)
-                    else if (key === Qt.Key_PageUp)
-                        control.move(-page)
-                    else if (ctrl && (key === Qt.Key_N || key === Qt.Key_J))
-                        control.move(1)
-                    else if (ctrl && (key === Qt.Key_P || key === Qt.Key_K))
-                        control.move(-1)
-                    else
-                        return
-                    event.accepted = true
+                Layout.leftMargin: control.fullScreen ? 4 : Theme.space3
+                Layout.rightMargin: Theme.space2
+                Layout.topMargin: control.fullScreen ? (control.parent && control.parent.SafeArea ? control.parent.SafeArea.margins.top : 0) : 0
+                spacing: 4
+
+                BIconButton {
+                    visible: control.fullScreen
+                    iconName: "arrow-left"
+                    label: qsTr("Close")
+                    onClicked: control.close()
                 }
-                onAccepted: control.activate(control.currentIndex)
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 1
-            color: Theme.border
-        }
-
-        ListView {
-            id: list
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.preferredHeight: control._listHeight
-            visible: filter.count > 0
-            clip: true
-            topMargin: 6
-            bottomMargin: 6
-            leftMargin: 6
-            rightMargin: 6
-            model: filter.rows
-            currentIndex: control.currentIndex
-            boundsBehavior: Flickable.StopAtBounds
-            highlightMoveDuration: 0
-            // A list that scrolls says so from the start (its last row may sit at the edge).
-            T.ScrollBar.vertical: BScrollBar {
-                policy: list.contentHeight + list.topMargin + list.bottomMargin > list.height + 1
-                        ? T.ScrollBar.AlwaysOn : T.ScrollBar.AsNeeded
-            }
-
-            delegate: BListItem {
-                id: row
-                required property int index
-                required text
-                required titleMarkup
-                required subtitle
-                required iconName
-                required iconEmoji
-                required property string shortcut
-                width: list.width - 12
-                selected: index === control.currentIndex
-                // Floating: one-line rows, the subtitle after the title (an even rhythm);
-                // full screen (phones): two lines.
-                subtitleInline: !control.fullScreen
-                focusPolicy: Qt.NoFocus
-                trailing: BKbd {
-                    sequence: row.shortcut
-                    small: true
+                BIcon {
+                    visible: !control.fullScreen
+                    name: "search"
+                    size: Theme.iconSizeLg
+                    color: Theme.fgFaint
                 }
-                onHoveredChanged: if (hovered) control.currentIndex = row.index
-                onClicked: control.activate(row.index)
-                Component.onCompleted: ++control._rowsCreated
+                BTextField {
+                    id: field
+                    enabled: !control.usesAtrament
+                    Layout.fillWidth: true
+                    implicitHeight: Theme.touchUi ? 56 : 52
+                    placeholderText: control.placeholderText
+                    font.pixelSize: Theme.textMd
+                    clearable: true
+                    inputMethodHints: Qt.ImhNoPredictiveText
+                    background: Item {}
+                    Accessible.role: Accessible.EditableText
+                    Keys.onUpPressed: control.move(-1)
+                    Keys.onDownPressed: control.move(1)
+                    Keys.onPressed: (event) => {
+                        const key = event.key
+                        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+                        const page = Math.max(1, Math.floor(list.height / 44))
+                        if (key === Qt.Key_PageDown)
+                            control.move(page)
+                        else if (key === Qt.Key_PageUp)
+                            control.move(-page)
+                        else if (ctrl && (key === Qt.Key_N || key === Qt.Key_J))
+                            control.move(1)
+                        else if (ctrl && (key === Qt.Key_P || key === Qt.Key_K))
+                            control.move(-1)
+                        else
+                            return
+                        event.accepted = true
+                    }
+                    onAccepted: control.activate(control.currentIndex)
+                }
             }
-        }
 
-        BEmptyState {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.fillHeight: control.fullScreen
-            Layout.topMargin: Theme.space5
-            Layout.bottomMargin: Theme.space5
-            visible: filter.count === 0
-            compact: true
-            iconName: "search"
-            title: control.emptyTitle
-            description: control.emptyDescription
-        }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Theme.border
+            }
 
-        Item {
-            Layout.fillHeight: true
-            visible: control.fullScreen && filter.count > 0
-        }
+            ListView {
+                id: list
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: control._listHeight
+                visible: filter.count > 0
+                clip: true
+                topMargin: 6
+                bottomMargin: 6
+                leftMargin: 6
+                rightMargin: 6
+                model: filter.rows
+                currentIndex: control.currentIndex
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 0
+                // A list that scrolls says so from the start (its last row may sit at the edge).
+                T.ScrollBar.vertical: BScrollBar {
+                    policy: list.contentHeight + list.topMargin + list.bottomMargin > list.height + 1
+                            ? T.ScrollBar.AlwaysOn : T.ScrollBar.AsNeeded
+                }
 
-        // The key hints on the panel's own surface, under a hairline.
-        Item {
-            id: hints
-            Layout.fillWidth: true
-            visible: !Theme.touchUi
-            implicitHeight: 34
-            Rectangle { width: parent.width; height: 1; color: Theme.border }
+                delegate: BListItem {
+                    id: row
+                    required property int index
+                    required text
+                    required titleMarkup
+                    required subtitle
+                    required iconName
+                    required iconEmoji
+                    required property string shortcut
+                    width: list.width - 12
+                    selected: index === control.currentIndex
+                    // Floating: one-line rows, the subtitle after the title (an even rhythm);
+                    // full screen (phones): two lines.
+                    subtitleInline: !control.fullScreen
+                    focusPolicy: Qt.NoFocus
+                    trailing: BKbd {
+                        sequence: row.shortcut
+                        small: true
+                    }
+                    onHoveredChanged: if (hovered) control.currentIndex = row.index
+                    onClicked: control.activate(row.index)
+                    Component.onCompleted: ++control._rowsCreated
+                }
+            }
 
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                x: Theme.space4
-                spacing: Theme.space4
-                Repeater {
-                    model: control._hints
-                    delegate: Row {
-                        id: hint
-                        required property string keys
-                        required property string text
-                        spacing: 5
-                        BKbd {
-                            anchors.verticalCenter: parent.verticalCenter
-                            sequence: hint.keys
-                            small: true
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            textFormat: Text.PlainText
-                            text: hint.text
-                            font.family: Theme.fontUi
-                            font.pixelSize: Theme.textXs
-                            color: Theme.fgMuted
+            BEmptyState {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.fillHeight: control.fullScreen
+                Layout.topMargin: Theme.space5
+                Layout.bottomMargin: Theme.space5
+                visible: filter.count === 0
+                compact: true
+                iconName: "search"
+                title: control.emptyTitle
+                description: control.emptyDescription
+            }
+
+            Item {
+                Layout.fillHeight: true
+                visible: control.fullScreen && filter.count > 0
+            }
+
+            // The key hints on the panel's own surface, under a hairline.
+            Item {
+                id: hints
+                Layout.fillWidth: true
+                visible: !Theme.touchUi
+                implicitHeight: 34
+                Rectangle { width: parent.width; height: 1; color: Theme.border }
+
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: Theme.space4
+                    spacing: Theme.space4
+                    Repeater {
+                        model: control._hints
+                        delegate: Row {
+                            id: hint
+                            required property string keys
+                            required property string text
+                            spacing: 5
+                            BKbd {
+                                anchors.verticalCenter: parent.verticalCenter
+                                sequence: hint.keys
+                                small: true
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: hint.text
+                                font.family: Theme.fontUi
+                                font.pixelSize: Theme.textXs
+                                color: Theme.fgMuted
+                            }
                         }
                     }
                 }
