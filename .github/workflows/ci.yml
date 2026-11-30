@@ -53,7 +53,12 @@ jobs:
     name: Nix (${{ matrix.system }})
     if: github.event_name != 'push' || github.ref_type == 'tag' || contains(join(github.event.commits.*.message, ' '), '[ci]')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 150
+    # The job compiles the whole app twice by design — the package (no tests) and checks.tests
+    # (the app with every test) — on the runner's 4 cores, then runs the suite (~15 min). x86_64
+    # took 113, 126 and 147 min on 2026-11-28/29 and passed 150 on 2026-11-30 (02:10 → 04:40, at
+    # test 626 of 667): the build grows with the code (5 283 ninja steps) and the runners' speed
+    # varies by a third (the same unchanged Qt/FFmpeg step took 8 and 12 min). No test hung.
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
