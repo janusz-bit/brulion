@@ -127,6 +127,7 @@ private:
     float rowHeight(const PaletteRow &row) const;
     const QString &groupOf(const PaletteRow &row) const;
     bool startsGroup(std::size_t index) const;
+    int groupSize(std::size_t from) const;
     float rowRoom(std::size_t index) const;
     int rowsPerPage() const;
 

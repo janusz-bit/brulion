@@ -261,6 +261,15 @@ bool PaletteView::startsGroup(std::size_t index) const
     return m_look.newLook && !group.isEmpty() && (index == 0 || groupOf(m_rows[index - 1]) != group);
 }
 
+// The rows under the head before row `from`: it and those after it in its group, up to the next head.
+int PaletteView::groupSize(std::size_t from) const
+{
+    std::size_t end = from + 1;
+    while (end < m_rows.size() && !startsGroup(end))
+        ++end;
+    return int(end - from);
+}
+
 // What a row takes of the list: its height, and its group's head before a group's first row (the
 // new look).
 float PaletteView::rowRoom(std::size_t index) const
@@ -517,6 +526,7 @@ at::AnyElement PaletteView::groupHead(const QString &group, int count) const
             .role(at::Role::Heading)
             .ariaLevel(2)
             .ariaLabel(u16View(group))
+            .ariaDescription(u16View(QString::number(count)))
             .child(at::text(u16View(group)))
             .child(at::div().textColor(m_look.faint).ariaHidden().child(at::text(u16View(QString::number(count)))));
 }
@@ -529,12 +539,8 @@ at::AnyElement PaletteView::results()
             at::div().wFull().flexShrink(0).flexCol().p(kListMargin); // (as tall as its rows: the scroll's content)
     for (int i = 0; i < int(m_rows.size()); ++i) {
         const PaletteRow &row = m_rows[std::size_t(i)];
-        if (startsGroup(std::size_t(i))) {
-            const QString &group = groupOf(row);
-            const int count = int(std::count_if(m_rows.begin() + i, m_rows.end(),
-                                                [&](const PaletteRow &r) { return groupOf(r) == group; }));
-            std::move(list).child(groupHead(group, count));
-        }
+        if (startsGroup(std::size_t(i)))
+            std::move(list).child(groupHead(groupOf(row), groupSize(std::size_t(i))));
         std::move(list).child(rowElement(i, row));
     }
     return at::div()
