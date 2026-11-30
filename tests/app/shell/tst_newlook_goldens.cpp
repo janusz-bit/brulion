@@ -1,7 +1,8 @@
 // Golden screenshots of the new look (docs/REDESIGN.md "Stage 5", DESIGN.md "Nocny 2"): the real
 // app (BRULION_BIN) with the sample notebook and `--new-look` takes a screenshot of the journal, a
 // page and Settings → Appearance on the desktop and the phone, light and dark, and of Settings and
-// Tasks drawn by Atrament (`--atrament-views`, the default where it is built); each is compared,
+// Tasks drawn by Atrament (`--atrament-views`, the default where it is built; Tasks also in the old
+// look, which stays as it was while the new one is a setting); each is compared,
 // shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
 // what the look is — the layers, the colours, where things are — and drops what differs between
 // machines (the font rasteriser's hinting, a caret's blink): a token or layout change fails, a
@@ -124,6 +125,13 @@ void TestNewLookGoldens::shot_data()
     // interface's language and the chips in one row on a phone; the graph's labels inside the view.
     QTest::addRow("pages-phone-light-atrament") << u"allPages"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     QTest::addRow("graph-desktop-dark-atrament") << u"graph"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    // Tasks in the old look too (`--old-look`: the shot without `--new-look`): it stays as it was
+    // while the new look is a setting (docs/REDESIGN.md "The streams": a view's goldens in both looks).
+    const QStringList oldLook{u"--old-look"_s};
+    QTest::addRow("tasks-desktop-dark-atrament-oldlook")
+            << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament + oldLook;
+    QTest::addRow("tasks-phone-light-atrament-oldlook")
+            << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament + oldLook;
     // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too.
     // Known difference: it sets the note in the UI font (Inter) — the editor's font setting, and so
     // the new look's Literata, does not reach it yet (the Atrament lead's M2 work). These two
@@ -154,9 +162,13 @@ void TestNewLookGoldens::shot()
     app.setProcessEnvironment(env);
     app.setProcessChannelMode(QProcess::MergedChannels);
     const int delay = 1500 * std::max(1, BRULION_TEST_SLOWDOWN / 5);
-    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s, u"--new-look"_s,
-                                 u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s, u"--reduced-motion"_s,
-                                 u"--delay"_s, QString::number(delay), u"--screenshot"_s, full}
+    // (`--old-look`, the test's own: the shot of the old look, without `--new-look`.)
+    const bool oldLook = extra.removeAll(u"--old-look"_s) > 0;
+    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
+                                 + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
+                                 + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s,
+                                               u"--reduced-motion"_s, u"--delay"_s, QString::number(delay),
+                                               u"--screenshot"_s, full}
                                  + extra);
     QVERIFY2(app.waitForStarted(), qPrintable(app.errorString()));
     const bool ended = app.waitForFinished(120000 * BRULION_TEST_SLOWDOWN);

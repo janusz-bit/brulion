@@ -11,7 +11,9 @@ import Brulion
 // its header), a task's box ticking the task off in its file and again opening it, a right-click
 // opening the task's status menu, a section's header folding it, an "Add date" chip's quick date
 // menu giving a task its due date, ↓ making the first task current,
-// Space ticking it off (the task at its place current then), Enter opening its page.
+// Space ticking it off (the task at its place current then), Enter opening its page; in the new look
+// on a phone (`--new-look --touch`) a swipe left on a task and its "Tomorrow" (the date in its file)
+// and "Delete" (the task gone from it).
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -37,6 +39,7 @@ Item {
     property string section: ""
     property rect _rect: Qt.rect(0, 0, 0, 0)
     property list<string> fileLines: []
+    property string deletedLine: ""
 
     DevEvents { id: events }
     MapHolder { id: rowInfo }
@@ -121,6 +124,46 @@ Item {
     function lineHas(part: string): bool {
         test.fileLines = Js.split(Workspace.readFile(test.taskPath), "\n")
         return test.taskLine >= 0 && test.taskLine < test.fileLines.length && Js.indexOf(test.fileLines[test.taskLine], part) >= 0
+    }
+    /// The new look on a phone: a row's swipe left reveals its actions (docs/REDESIGN.md "Screens →
+    /// Tasks"), run by `--new-look` on touch (ctest tst_views_qml_atrament_newlook_phone).
+    readonly property bool swipes: Theme.newLook && Theme.touchUi
+    function lineHasTomorrow(): bool {
+        return test.lineHas(DatesHelper.addDays(DatesHelper.today, 1))
+    }
+    /// The first open task whose line has no date of tomorrow (−1: none).
+    function openTaskNotTomorrow(): int {
+        for (let r = 0; r < test.model.rowCount(); ++r) {
+            if (test.rowType(r) !== "task" || test.rowText(r, "status") !== "todo")
+                continue
+            rowInfo.map = test.model.get(r)
+            test.taskPath = AppController.routeText(rowInfo.map, "path")
+            test.taskLine = AppController.routeInt(rowInfo.map, "line", -1)
+            if (!test.lineHasTomorrow())
+                return r
+        }
+        return -1
+    }
+    /// A finger across `row` to the left, one stage a step: 0 down near its end, 1 moved, 2 lifted.
+    function swipeLeft(row: int, stage: int): void {
+        const r = test.partRect(row, "row")
+        const x = r.x + r.width - 40
+        const y = r.y + r.height / 2
+        if (stage === 0)
+            events.touchPress(test.list, x, y)
+        else if (stage === 1)
+            for (let i = 1; i <= 8; ++i)
+                events.touchMove(test.list, x - 20 * i, y)
+        else
+            events.touchRelease(test.list, x - 160, y)
+    }
+    /// A finger's tap on a part of `row`.
+    function tap(row: int, part: string): void {
+        const r = test.partRect(row, part)
+        const x = r.x + r.width / 2
+        const y = r.y + r.height / 2
+        events.touchPress(test.list, x, y)
+        events.touchRelease(test.list, x, y)
     }
     function menuOpen(): bool {
         const menu = QmlCall.object(test.tasksView, "atramentMenu")
@@ -227,6 +270,51 @@ Item {
             test.waitFor(test.lineHas("📅"))
         if (test.at())
             test.check(test.lineHas("📅"), "a date picked there is the task's due date in its file: " + test.fileLines[test.taskLine])
+        // ---- A swipe (the new look on a phone): "Tomorrow", then "Delete" ------------------------------
+        if (test.swipes && test.at()) {
+            test.taskRow = test.openTaskNotTomorrow()
+            test.check(test.taskRow >= 0, "an open task without tomorrow's date: row " + test.taskRow)
+            rowInfo.map = test.model.get(test.taskRow)
+            test.taskPath = AppController.routeText(rowInfo.map, "path")
+            test.taskLine = AppController.routeInt(rowInfo.map, "line", -1)
+            test.taskText = AppController.routeText(rowInfo.map, "text")
+            test.waitFor(test.shown(test.taskRow, "row"))
+        }
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 0)
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 1)
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 2)
+        if (test.swipes && test.at())
+            test.waitFor(test.partRect(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "tomorrow").width > 0)
+        if (test.swipes && test.at()) {
+            test.check(test._rect.width > 0, "a swipe left reveals \"Tomorrow\" and \"Delete\"")
+            test.tap(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "tomorrow")
+        }
+        if (test.swipes && test.at())
+            test.waitFor(test.lineHas(DatesHelper.addDays(DatesHelper.today, 1)))
+        if (test.swipes && test.at()) {
+            test.check(test.lineHas(DatesHelper.addDays(DatesHelper.today, 1)),
+                       "\"Tomorrow\" gives the task tomorrow's date in its file: " + test.fileLines[test.taskLine])
+            test.deletedLine = test.fileLines[test.taskLine]
+            test.waitFor(test.shown(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "row"))
+        }
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 0)
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 1)
+        if (test.swipes && test.at())
+            test.swipeLeft(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), 2)
+        if (test.swipes && test.at())
+            test.waitFor(test.partRect(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "delete").width > 0)
+        if (test.swipes && test.at())
+            test.tap(test.model.rowOfKey(test.taskPath + ":" + test.taskLine), "delete")
+        if (test.swipes && test.at())
+            test.waitFor(Js.indexOf(Workspace.readFile(test.taskPath), test.deletedLine) < 0)
+        if (test.swipes && test.at())
+            test.check(test.deletedLine !== "" && Js.indexOf(Workspace.readFile(test.taskPath), test.deletedLine) < 0,
+                       "\"Delete\" deletes the task from its file: " + test.deletedLine)
         // ---- Keys ---------------------------------------------------------------------------------
         if (test.at()) {
             test.list.forceActiveFocus()

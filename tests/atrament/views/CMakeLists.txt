@@ -95,6 +95,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament PHONE
         ARGS --demo --route tasks --editor-script tasks-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # The same in the new look (`--new-look`, docs/REDESIGN.md "Screens → Tasks"); on the phone also a
+    # task's swipe left and its "Tomorrow" and "Delete".
+    brulion_atrament_selftest(tst_views_qml_atrament_newlook PHONE
+        ARGS --demo --route tasks --editor-script tasks-atrament-selftest --atrament-views --new-look
+            --size 1000x800 --now "2026-10-14 10:00")
     # The Search view's results drawn by Atrament (qml/dev/SearchAtramentSelfTest.qml): a query typed,
     # ↓ in the field, a result clicked.
     brulion_atrament_selftest(tst_views_qml_atrament_search PHONE
