@@ -8,13 +8,15 @@
 
 namespace brulion::atrament::freedesktop {
 
-SystemAppearance appearanceFrom(std::optional<std::uint32_t> colorScheme, std::optional<std::uint32_t> contrast,
-                                std::optional<bool> enableAnimations)
+Appearance appearanceFrom(std::optional<std::uint32_t> colorScheme, std::optional<std::uint32_t> contrast,
+                          std::optional<bool> enableAnimations, std::optional<double> textScalingFactor)
 {
-    SystemAppearance a;
+    Appearance a;
     a.dark = colorScheme == 1u;
     a.highContrast = contrast == 1u;
     a.reducedMotion = enableAnimations == false;
+    if (textScalingFactor && *textScalingFactor >= 0.5 && *textScalingFactor <= 4)
+        a.textScale = float(*textScalingFactor);
     return a;
 }
 
@@ -53,7 +55,7 @@ std::optional<T> readOne(DBusConnection *bus, const char *space, const char *key
 
 } // namespace
 
-SystemAppearance readPortalAppearance(const std::string &address)
+Appearance readPortalAppearance(const std::string &address)
 {
     DBusConnection *bus = openSessionBus(address);
     if (!bus)
@@ -64,14 +66,16 @@ SystemAppearance readPortalAppearance(const std::string &address)
             readOne<std::uint32_t>(bus, "org.freedesktop.appearance", "contrast", DBUS_TYPE_UINT32);
     const std::optional<dbus_bool_t> animations =
             readOne<dbus_bool_t>(bus, "org.gnome.desktop.interface", "enable-animations", DBUS_TYPE_BOOLEAN);
+    const std::optional<double> scale =
+            readOne<double>(bus, "org.gnome.desktop.interface", "text-scaling-factor", DBUS_TYPE_DOUBLE);
     dbus_connection_close(bus);
     dbus_connection_unref(bus);
-    return appearanceFrom(scheme, contrast, animations ? std::optional<bool>(*animations != 0) : std::nullopt);
+    return appearanceFrom(scheme, contrast, animations ? std::optional<bool>(*animations != 0) : std::nullopt, scale);
 }
 
 #else
 
-SystemAppearance readPortalAppearance(const std::string &)
+Appearance readPortalAppearance(const std::string &)
 {
     return {};
 }

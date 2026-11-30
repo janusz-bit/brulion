@@ -20,6 +20,7 @@
 #include <map>
 #include <thread>
 
+using namespace brulion::atrament;
 using namespace brulion::atrament::freedesktop;
 using namespace Qt::StringLiterals;
 
@@ -68,9 +69,9 @@ struct Bus {
 
 // Reads the appearance on another thread while this one serves the portal's calls (its event
 // loop running).
-SystemAppearance readServed(const QString &address)
+Appearance readServed(const QString &address)
 {
-    SystemAppearance a;
+    Appearance a;
     std::atomic<bool> done = false;
     std::thread reader([&] {
         a = readPortalAppearance(address.toStdString());
@@ -91,10 +92,13 @@ class TestAtramentAppearance : public QObject {
 private Q_SLOTS:
     void mapped()
     {
-        QCOMPARE(appearanceFrom(std::nullopt, std::nullopt, std::nullopt), SystemAppearance{});
-        QCOMPARE(appearanceFrom(1u, 1u, false), (SystemAppearance{true, true, true}));
-        QCOMPARE(appearanceFrom(2u, 0u, true), SystemAppearance{});                   // (2: prefers light)
-        QCOMPARE(appearanceFrom(0u, std::nullopt, std::nullopt), SystemAppearance{}); // (0: no preference)
+        QCOMPARE(appearanceFrom(std::nullopt, std::nullopt, std::nullopt), Appearance{});
+        QCOMPARE(appearanceFrom(1u, 1u, false), (Appearance{true, true, true, 1}));
+        QCOMPARE(appearanceFrom(std::nullopt, std::nullopt, std::nullopt, 1.25).textScale, 1.25f);
+        QCOMPARE(appearanceFrom(std::nullopt, std::nullopt, std::nullopt, 0.1).textScale, 1.0f); // (nonsense)
+        QCOMPARE(appearanceFrom(std::nullopt, std::nullopt, std::nullopt, 9.0).textScale, 1.0f);
+        QCOMPARE(appearanceFrom(2u, 0u, true), Appearance{});                   // (2: prefers light)
+        QCOMPARE(appearanceFrom(0u, std::nullopt, std::nullopt), Appearance{}); // (0: no preference)
     }
 
     void readFromThePortal()
@@ -111,14 +115,16 @@ private Q_SLOTS:
         portal.values[{u"org.freedesktop.appearance"_s, u"color-scheme"_s}] = QVariant::fromValue(1u);
         portal.values[{u"org.freedesktop.appearance"_s, u"contrast"_s}] = QVariant::fromValue(1u);
         portal.values[{u"org.gnome.desktop.interface"_s, u"enable-animations"_s}] = false;
-        QCOMPARE(readServed(bus.address), (SystemAppearance{true, true, true}));
+        portal.values[{u"org.gnome.desktop.interface"_s, u"text-scaling-factor"_s}] = 1.5;
+        QCOMPARE(readServed(bus.address), (Appearance{true, true, true, 1.5f}));
         // A portal without the contrast nor GNOME's key (an older or another desktop's): the rest.
         portal.values.erase({u"org.freedesktop.appearance"_s, u"contrast"_s});
         portal.values.erase({u"org.gnome.desktop.interface"_s, u"enable-animations"_s});
-        QCOMPARE(readServed(bus.address), (SystemAppearance{true, false, false}));
+        portal.values.erase({u"org.gnome.desktop.interface"_s, u"text-scaling-factor"_s});
+        QCOMPARE(readServed(bus.address), (Appearance{true, false, false}));
         // A value of another type: not taken.
         portal.values[{u"org.freedesktop.appearance"_s, u"color-scheme"_s}] = u"dark"_s;
-        QCOMPARE(readServed(bus.address), SystemAppearance{});
+        QCOMPARE(readServed(bus.address), Appearance{});
         c.unregisterService(u"org.freedesktop.portal.Desktop"_s);
         QDBusConnection::disconnectFromBus(u"portal"_s);
     }
@@ -128,8 +134,8 @@ private Q_SLOTS:
         Bus bus;
         if (!bus.start())
             QSKIP("no dbus-daemon on PATH");
-        QCOMPARE(readPortalAppearance(bus.address.toStdString()), SystemAppearance{});
-        QCOMPARE(readPortalAppearance("unix:path=/nonexistent/bus"), SystemAppearance{});
+        QCOMPARE(readPortalAppearance(bus.address.toStdString()), Appearance{});
+        QCOMPARE(readPortalAppearance("unix:path=/nonexistent/bus"), Appearance{});
     }
 };
 

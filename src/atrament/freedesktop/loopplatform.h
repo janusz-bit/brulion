@@ -42,9 +42,9 @@ public:
         return EventLoop::runUntil([this](std::chrono::milliseconds wait) { return round(wait); }, done, timeout);
     }
 
-    // How the desktop is set to look and move (xdg-desktop-portal's settings, read once): for
-    // the views to follow — dark, high contrast, no animations.
-    const SystemAppearance &appearance()
+    // How the desktop is set to look and move (xdg-desktop-portal's settings, read at the first
+    // ask): what the platform's windows give as their appearance().
+    const Appearance &systemAppearance() const
     {
         if (!m_appearance)
             m_appearance = readPortalAppearance();
@@ -91,7 +91,7 @@ protected:
 
 private:
     EventLoop m_loop;
-    std::optional<SystemAppearance> m_appearance;
+    mutable std::optional<Appearance> m_appearance;
 #if defined(ATRAMENT_ATSPI)
     std::unique_ptr<AtspiBridge> m_atspi;
 #endif

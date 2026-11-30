@@ -58,6 +58,7 @@ public:
     void setCursor(CursorStyle cursor) override;
     void setTitle(std::u16string_view title) override;
     void inputStateChanged() override;
+    Appearance appearance() const override { return m_platform.systemAppearance(); }
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
     {
         m_platform.accessibilityChanged(*this, events);

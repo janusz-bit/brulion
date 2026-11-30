@@ -3497,13 +3497,14 @@ memory < 60 MB, a first browser visit < 6 MB):
 `freedesktop/appearance.h` reads how the user set the desktop to look and move from
 xdg-desktop-portal's Settings on the session bus, as GTK, Qt and Electron do:
 `org.freedesktop.appearance` `color-scheme` (1: prefers dark) and `contrast` (1: high), and
-`org.gnome.desktop.interface` `enable-animations` (false: reduced motion) — the same
-`SystemAppearance` as Win32's. `LoopPlatform::appearance()` gives it to both Linux platforms
-(read once; libdbus where the build finds it, the defaults otherwise). Tested by
-`tst_atrament_appearance`: the mapping, and a fake portal on a private bus (dark, high contrast,
-animations off; a portal with only the colour scheme; a value of another type; no portal).
-**Not yet**: the portal's SettingChanged (a change while running), and the views following it —
-a `Platform::appearance()` in `ui/platform.h` for Win32, Linux and Android alike is the lead's.
+`org.gnome.desktop.interface` `enable-animations` (false: reduced motion) and
+`text-scaling-factor` — the core's `Appearance` (ui/platform.h), which the Wayland and X11 windows
+give as their `appearance()` and views read through `Window::appearance()` (the lead's decision:
+no second one on the platform). Read at the first ask (libdbus where the build finds it, the
+defaults otherwise). Tested by `tst_atrament_appearance`: the mapping (a text scale too, nonsense
+ones ignored), and a fake portal on a private bus (dark, high contrast, animations off, 1.5 × the
+text; a portal with only the colour scheme; a value of another type; no portal). **Not yet**: the
+portal's SettingChanged (a change while running: `Callbacks::appearanceChanged`).
 
 ### M4: the gallery on Linux, audited (2026-11-30)
 
@@ -3589,10 +3590,8 @@ its own): created, focused with the field, told its text and caret, "x" let thro
 with a preedit and committed as "ż", "q" given back — "xżq" in the field. **Not yet**: checked with
 fcitx5 or IBus themselves on X (fcitx5 on Xvfb kept its own keymap; by hand on a real session).
 
-**For the lead** (found by both platforms' tests): `Window::dispatchKey` takes the focus path from
-the rendered frame, so keys that arrive between a `focus()` (a click on a field) and the next frame
-are dropped — the tests wait for that frame before typing. A synthetic typist (xdotool, an
-input method's burst) right after a click loses its first keys.
+The keys that once came between a `focus()` and its frame (the tests waited for that frame) wait
+for the frame now in the core (324747ec): the X11 and sway tests type right after the click.
 
 ## Risks
 
