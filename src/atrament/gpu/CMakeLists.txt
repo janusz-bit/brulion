@@ -9,8 +9,11 @@ brulion_add_atrament_module(gpu
 # Emscripten's emdawnwebgpu port in the browser; natively wgpu-native (the dev shell's, nixpkgs'
 # wgpu-native) or Dawn (libwebgpu_dawn), found as BRULION_WEBGPU_INCLUDE_DIR and
 # BRULION_WEBGPU_LIBRARY. None: no renderer (the platforms draw with the CPU renderer).
+# (In the browser behind BRULION_ATRAMENT_WEBGPU_WEB until the web platform uses it: the
+# emdawnwebgpu port fetches Dawn's browser bindings when first built.)
+option(BRULION_ATRAMENT_WEBGPU_WEB "Build Atrament's WebGPU renderer in the browser build (emdawnwebgpu)" OFF)
 if(EMSCRIPTEN)
-    set(_webgpu_found ON)
+    set(_webgpu_found ${BRULION_ATRAMENT_WEBGPU_WEB})
 else()
     find_path(BRULION_WEBGPU_INCLUDE_DIR webgpu/webgpu.h)
     find_library(BRULION_WEBGPU_LIBRARY NAMES wgpu_native webgpu_dawn)

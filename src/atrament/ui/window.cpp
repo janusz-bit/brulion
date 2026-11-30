@@ -93,12 +93,10 @@ bool Window::drewEntity(EntityId id) const
 }
 
 namespace {
-// The profiler's record of a frame (ui/frametiming.h), while tracing is on.
+// The profiler's record of a frame (ui/frametiming.h; it keeps it while tracing is on).
 void recordFrame(FrameTiming &timing, std::uint64_t frame, FrameTiming::Clock::time_point built,
                  FrameTiming::Clock::time_point presented, std::size_t primitives)
 {
-    if (!frameTimingEnabled())
-        return;
     timing.frame = frame;
     if (timing.laidOut == FrameTiming::Clock::time_point {}) // (an empty root)
         timing.laidOut = timing.prepainted = built;

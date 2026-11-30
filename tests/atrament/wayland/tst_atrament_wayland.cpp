@@ -6,6 +6,9 @@
 #include "ui/atrament.h"
 #include "wayland/waylandinput.h"
 #include "wayland/waylandplatform.h"
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+#include "gpu/webgpurenderer.h"
+#endif
 
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -527,6 +530,8 @@ void TestAtramentWayland::gpuWindowOnHeadlessWeston()
 #else
     if (QStandardPaths::findExecutable(u"weston"_s).isEmpty())
         QSKIP("no weston on PATH (nix shell nixpkgs#weston)");
+    if (!WebGpuDevice::create())
+        QSKIP("no WebGPU adapter here");
     HeadlessWeston compositor;
     compositor.glRenderer = true;
     QVERIFY2(compositor.start(), compositor.process.readAll().constData());
@@ -542,10 +547,8 @@ void TestAtramentWayland::gpuWindowOnHeadlessWeston()
         std::unique_ptr<PlatformWindow> host = shared->openWindow(options);
         app.openWindow(*host, probe);
         QVERIFY(shared->runUntil([&] { return shared->framesPresented() >= 1; }, std::chrono::seconds(10)));
-        if (shared->gpuFramesPresented() == 0) {
-            qunsetenv("BRULION_ATRAMENT_RENDERER");
-            QSKIP("no WebGPU adapter can present to this compositor (the CPU renderer drew)");
-        }
+        // (Where a device exists, its window must present on the GPU: no silent CPU fallback.)
+        QCOMPARE(shared->gpuFramesPresented(), 1);
         for (int k = 0; k < 4; ++k) {
             const int before = shared->framesPresented();
             probe.update(app, [](Probe &p, Context<Probe> &c) {
