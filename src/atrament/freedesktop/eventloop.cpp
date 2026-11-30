@@ -83,11 +83,17 @@ short EventLoop::round(int fd, std::chrono::milliseconds wait)
     poll(fds.data(), nfds_t(fds.size()), int(untilNextTimer(wait).count()));
     std::uint64_t woken = 0;
     (void)!read(m_wake, &woken, sizeof woken); // (non-blocking: posted tasks wake the poll once)
-    // (A copy: a callback may watch or unwatch.)
-    const auto watches = m_watches;
-    for (std::size_t i = 2; i < fds.size(); ++i)
-        if (fds[i].revents & POLLIN)
-            watches[i - 2].second();
+    // Readable, or ended (a closed writer, its data read: POLLHUP alone). A callback may watch or
+    // unwatch: each fd's callback looked up when its turn comes (one unwatched by an earlier
+    // callback of this round does not run — its fd may be closed already).
+    for (std::size_t i = 2; i < fds.size(); ++i) {
+        if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR)))
+            continue;
+        const auto w = std::find_if(m_watches.begin(), m_watches.end(),
+                                    [fd = fds[i].fd](const auto &x) { return x.first == fd; });
+        if (w != m_watches.end())
+            std::function<void()>(w->second)(); // (a copy: it may unwatch itself)
+    }
     return fds[0].revents;
 }
 

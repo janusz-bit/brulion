@@ -72,6 +72,53 @@ private Q_SLOTS:
             close(fd);
     }
 
+    // A watched pipe whose writer closes after its data was read: the end alone (POLLHUP, no
+    // POLLIN) runs the callback too — a drop's read waits for it.
+    void watchedFdsEnd()
+    {
+        EventLoop loop;
+        int display[2], other[2];
+        QCOMPARE(pipe(display), 0);
+        QCOMPARE(pipe(other), 0);
+        int calls = 0;
+        loop.watch(other[0], [&] { ++calls; });
+        close(other[1]);
+        QElapsedTimer t;
+        t.start();
+        loop.round(display[0], 5000ms);
+        QVERIFY(t.elapsed() < 2000);
+        QCOMPARE(calls, 1);
+        loop.unwatch(other[0]);
+        for (int fd : {display[0], display[1], other[0]})
+            close(fd);
+    }
+
+    // A callback that unwatches another fd readable in the same round: that one's callback does
+    // not run (its fd may be closed, and reused).
+    void unwatchedInTheRound()
+    {
+        EventLoop loop;
+        int display[2], a[2], b[2];
+        QCOMPARE(pipe(display), 0);
+        QCOMPARE(pipe(a), 0);
+        QCOMPARE(pipe(b), 0);
+        int aCalls = 0, bCalls = 0;
+        loop.watch(a[0], [&] {
+            ++aCalls;
+            loop.unwatch(b[0]);
+        });
+        loop.watch(b[0], [&] {
+            ++bCalls;
+            loop.unwatch(a[0]);
+        });
+        QVERIFY(write(a[1], "x", 1) == 1);
+        QVERIFY(write(b[1], "y", 1) == 1);
+        loop.round(display[0], 5000ms);
+        QCOMPARE(aCalls + bCalls, 1); // (whichever ran first took the other's away)
+        for (int fd : {display[0], display[1], a[0], a[1], b[0], b[1]})
+            close(fd);
+    }
+
     void timersInOrderAndCancelled()
     {
         EventLoop loop;

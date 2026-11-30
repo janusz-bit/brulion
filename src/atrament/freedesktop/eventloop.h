@@ -28,8 +28,8 @@ public:
     // be posted; returns `fd`'s poll events (0: not ready; POLLERR / POLLHUP: lost). The platform
     // then reads and dispatches its events, and runDue() runs the posted tasks and due timers.
     short round(int fd, std::chrono::milliseconds wait);
-    // Another fd polled with the display's (a D-Bus connection's): `readable` runs when it is, in
-    // the round; unwatch before closing it.
+    // Another fd polled with the display's (a D-Bus connection's, a pipe's): `readable` runs when
+    // it is readable or ended (its writer closed), in the round; unwatch before closing it.
     void watch(int fd, std::function<void()> readable);
     void unwatch(int fd);
 
