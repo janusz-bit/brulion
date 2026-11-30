@@ -2824,6 +2824,14 @@ and each comes with the test platform's and the Qt host's side, so it is no dead
   first, the rest after); until then a QML view keeps Qt Quick loaded, so the gate waits for them.
 The order: the shell and the entry first on Linux (the desktop the project is built on), Android
 next.
+**The app's entry** (agreed with the Android stream; the mirror of `android/androidcontent.h`):
+`std::unique_ptr<atrament::App> brulion::app::makeApp(std::shared_ptr<atrament::Platform>,
+const AppStart &)` and `OpenedApp brulion::app::openApp(atrament::App &, atrament::PlatformWindow &)`
+returning `{atrament::Window *window; std::function<std::string()> saveState}`, in an app module
+free of platform code: `AppStart` holds the notebook's path, the data and config folders, the
+locale, a font loader (the APK's assets through a callback) and `savedState` — the app's own
+string (its route, scroll, a draft) the platform keeps across a process's death (Android's
+`onSaveInstanceState`) and gives back; Linux's entry gives none unless a session is restored.
 
 
 ### M4, step 1: Wayland without Qt (designed and built 2026-11-28)
