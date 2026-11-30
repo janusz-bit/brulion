@@ -29,6 +29,17 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // `--es steps edittext`: Android's own EditText in a dialog, its text and composing region
         // logged as they change — what the same keyboard does in a native field, to compare.
+        // `--es steps decode`: a PNG made here (300 × 200, its corner's 30 × 30 red) decoded by the
+        // platform's decoder to at most 100 px, on a worker thread.
+        if (intent.getStringExtra("steps") == "decode") {
+            val bitmap = android.graphics.Bitmap.createBitmap(300, 200, android.graphics.Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            for (y in 0 until 30) for (x in 0 until 30) bitmap.setPixel(x, y, android.graphics.Color.RED)
+            val png = java.io.ByteArrayOutputStream()
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png)
+            Log.i("AtramentIme", "decoded=" + view.nativeDecodeProbe(view.handle, png.toByteArray(), 100))
+            return
+        }
         if (intent.getStringExtra("steps") == "edittext") {
             showEditText(context)
             return

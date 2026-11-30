@@ -15,7 +15,7 @@ endif()
 add_library(brulion_atrament_android_ndk OBJECT androidplatform.cpp androidplatform.h jni.cpp androidcontent.h)
 # (The GPU renderer through gpu/'s GpuPresenter, always built: it draws only when the build has
 # WebGPU and debug.atrament.renderer=gpu asks for it, else the CPU renderer draws.)
-target_link_libraries(brulion_atrament_android_ndk PUBLIC brulion_atrament_android brulion_atrament_gpupresent android log)
+target_link_libraries(brulion_atrament_android_ndk PUBLIC brulion_atrament_android brulion_atrament_gpupresent android jnigraphics log)
 set_target_properties(brulion_atrament_android_ndk PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF
     POSITION_INDEPENDENT_CODE ON)
 brulion_set_warning_flags(brulion_atrament_android_ndk)

@@ -203,6 +203,13 @@ adb shell am send-trim-memory "$PKG" BACKGROUND >/dev/null 2>&1 || true
 sleep 1
 check "a trim of memory survived" running
 
+info "The platform's image decoder (Platform::decodeImage: Android's ImageDecoder, on a worker thread)"
+adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps decode >/dev/null
+sleep 1
+decoded() { adb logcat -d -s AtramentIme:I | grep -F "decoded=$1" >/dev/null; }
+# (A PNG of 300 × 200 to at most 100 px: 100 × 67; its first pixel red, opaque.)
+check "a PNG decoded to its longer side's limit, its pixels RGBA" decoded "100x67 255,0,0,255"
+
 info "The system's look and motion reach the window (Appearance)"
 appearance_has() { adb logcat -d -s Atrament:I | grep "appearance: $1" >/dev/null; }
 adb shell settings put system font_scale 1.3

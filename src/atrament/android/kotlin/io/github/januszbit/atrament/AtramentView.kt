@@ -270,6 +270,8 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     external fun nativeText(handle: Long, what: Int, length: Int): String?
     external fun nativeExtractedText(handle: Long, hintMaxChars: Int, selection: IntArray): String?
     external fun nativeBatch(handle: Long, begin: Boolean)
+    // (The emulator test's: AndroidPlatform::decodeImage on a worker thread.)
+    external fun nativeDecodeProbe(handle: Long, bytes: ByteArray, maxSide: Int): String
     private external fun nativeA11yEnabled(handle: Long, on: Boolean)
     external fun nativeA11yNode(handle: Long, virtualId: Int, ints: IntArray, floats: FloatArray): Array<String>?
     external fun nativeA11yHit(handle: Long, xPx: Float, yPx: Float): Int

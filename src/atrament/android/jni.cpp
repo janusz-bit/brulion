@@ -8,12 +8,16 @@
 #include "android/imeconnection.h"
 
 #include <android/asset_manager_jni.h>
+#include <android/bitmap.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::droid;
@@ -21,6 +25,8 @@ using namespace brulion::atrament::droid;
 namespace {
 
 JavaVM *g_vm = nullptr;
+jclass g_images = nullptr;    // io.github.januszbit.atrament.AtramentImages (a global reference)
+jmethodID g_decode = nullptr; // its decode(byte[], int): Bitmap
 
 JNIEnv *env()
 {
@@ -28,6 +34,25 @@ JNIEnv *env()
     g_vm->GetEnv(reinterpret_cast<void **>(&e), JNI_VERSION_1_6);
     return e;
 }
+
+// The JNIEnv of whatever thread calls (a picture cache's worker is attached for the call).
+struct ThreadEnv {
+    JNIEnv *e = nullptr;
+    bool attached = false;
+    ThreadEnv()
+    {
+        if (g_vm->GetEnv(reinterpret_cast<void **>(&e), JNI_VERSION_1_6) != JNI_OK) {
+            attached = g_vm->AttachCurrentThread(&e, nullptr) == JNI_OK;
+            if (!attached)
+                e = nullptr;
+        }
+    }
+    ~ThreadEnv()
+    {
+        if (attached)
+            g_vm->DetachCurrentThread();
+    }
+};
 
 std::u16string fromJava(JNIEnv *e, jstring s)
 {
@@ -109,11 +134,58 @@ Host *host(jlong handle)
 
 } // namespace
 
+namespace brulion::atrament::droid {
+
+std::optional<DecodedImage> AndroidPlatform::decodeImage(std::span<const std::uint8_t> bytes, int maxSide)
+{
+    ThreadEnv te;
+    JNIEnv *e = te.e;
+    if (!e || !g_images || !g_decode || bytes.empty())
+        return std::nullopt;
+    jbyteArray array = e->NewByteArray(jsize(bytes.size()));
+    e->SetByteArrayRegion(array, 0, jsize(bytes.size()), reinterpret_cast<const jbyte *>(bytes.data()));
+    jobject bitmap = e->CallStaticObjectMethod(g_images, g_decode, array, jint(maxSide));
+    e->DeleteLocalRef(array);
+    if (e->ExceptionCheck())
+        e->ExceptionClear();
+    if (!bitmap)
+        return std::nullopt;
+    std::optional<DecodedImage> out;
+    AndroidBitmapInfo info{};
+    void *pixels = nullptr;
+    if (AndroidBitmap_getInfo(e, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS
+        && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888
+        && AndroidBitmap_lockPixels(e, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+        // (An ARGB_8888 bitmap's memory is RGBA, premultiplied — the renderers' own order.)
+        DecodedImage d{int(info.width), int(info.height), {}};
+        d.pixels.resize(std::size_t(info.width) * info.height * 4);
+        const auto *src = static_cast<const std::uint8_t *>(pixels);
+        for (std::uint32_t y = 0; y < info.height; ++y)
+            std::memcpy(&d.pixels[std::size_t(y) * info.width * 4], src + std::size_t(y) * info.stride,
+                        std::size_t(info.width) * 4);
+        AndroidBitmap_unlockPixels(e, bitmap);
+        out = std::move(d);
+    }
+    e->DeleteLocalRef(bitmap);
+    return out;
+}
+
+} // namespace brulion::atrament::droid
+
 extern "C" {
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *)
 {
     g_vm = vm;
+    // (Found here, with the app's class loader: a worker thread's FindClass sees the system's only.)
+    if (JNIEnv *e = env()) {
+        if (jclass c = e->FindClass("io/github/januszbit/atrament/AtramentImages")) {
+            g_images = static_cast<jclass>(e->NewGlobalRef(c));
+            g_decode = e->GetStaticMethodID(c, "decode", "([BI)Landroid/graphics/Bitmap;");
+        }
+        if (e->ExceptionCheck())
+            e->ExceptionClear();
+    }
     return JNI_VERSION_1_6;
 }
 
@@ -449,6 +521,26 @@ JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_native
     const std::optional<AccessibilityActionRequest> r =
             actionRequest(action, t, selectionStart, selectionEnd, progress);
     return node && r && h->window->performAccessibilityAction(node->id, *r);
+}
+
+// For the emulator test: `bytes` decoded by the platform on a thread of its own (the picture
+// cache's way), its longer side at most `maxSide`: "WxH r,g,b,a" of its first pixel, or "none".
+JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeDecodeProbe(JNIEnv *e, jobject,
+                                                                                           jlong handle,
+                                                                                           jbyteArray bytes,
+                                                                                           jint maxSide)
+{
+    std::vector<std::uint8_t> data(std::size_t(e->GetArrayLength(bytes)));
+    e->GetByteArrayRegion(bytes, 0, jsize(data.size()), reinterpret_cast<jbyte *>(data.data()));
+    std::optional<DecodedImage> d;
+    std::thread worker([&] { d = host(handle)->platform->decodeImage(data, maxSide); });
+    worker.join();
+    if (!d)
+        return e->NewStringUTF("none");
+    char text[64];
+    std::snprintf(text, sizeof text, "%dx%d %d,%d,%d,%d", d->width, d->height, d->pixels[0], d->pixels[1], d->pixels[2],
+                  d->pixels[3]);
+    return e->NewStringUTF(text);
 }
 
 } // extern "C"

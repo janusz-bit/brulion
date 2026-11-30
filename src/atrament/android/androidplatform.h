@@ -50,6 +50,8 @@ public:
     // The system's share sheet (AtramentView's chooser); false without one.
     bool share(const ShareRequest &request) override { return sharer && sharer(request); }
     std::function<bool(const ShareRequest &)> sharer;
+    // Android's ImageDecoder through JNI (AtramentImages.decode), from any thread.
+    std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
     std::function<void(std::u16string_view)> clipboardWriter;
     std::function<std::optional<std::u16string>()> clipboardReader;
 

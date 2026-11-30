@@ -3447,6 +3447,13 @@ tree stays built half a minute after the last service leaves (UI Automator conne
 and nothing is sent to Android while none listens. The safe area stays AtramentLayout's padding
 until a view draws behind the bars; the minimum hit size waits for the lead's core part.
 
+**M5's part on Android** (2026-11-30): the picture decoders behind `Platform::decodeImage` (the
+hook: `ui/platform.h`, added for M5) — Android's ImageDecoder (PNG, JPEG, WebP, GIF's first frame,
+HEIF, AVIF where the device has it) into a software bitmap at the asked side, its premultiplied
+RGBA rows copied out through `AndroidBitmap_lockPixels`; called from any thread (the class and
+method found in `JNI_OnLoad`, with the app's class loader; a worker attached for the call). On the
+emulator a PNG of 300 × 200 comes out 100 × 67 from a worker thread, its pixels RGBA.
+
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 
 Atrament's own Windows platform: `src/atrament/win32/` (module `win32`, built on Windows only; no
