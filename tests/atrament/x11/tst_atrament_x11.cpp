@@ -252,12 +252,12 @@ struct OtherApplication {
         return w;
     }
     // The clipboard's UTF-8 text, as xclip -o reads it (empty: none).
-    QString read()
+    QString read(const char *selection = "CLIPBOARD")
     {
         xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
         const xcb_window_t w = window(c);
         const xcb_atom_t property = atom(c, "OTHER");
-        xcb_convert_selection(c, w, atom(c, "CLIPBOARD"), atom(c, "UTF8_STRING"), property, XCB_CURRENT_TIME);
+        xcb_convert_selection(c, w, atom(c, selection), atom(c, "UTF8_STRING"), property, XCB_CURRENT_TIME);
         xcb_flush(c);
         QString text;
         while (xcb_generic_event_t *e = xcb_wait_for_event(c)) {
@@ -279,11 +279,11 @@ struct OtherApplication {
         return text;
     }
     // Owns the clipboard with `text` and answers UTF8_STRING requests until `stop`.
-    void copy(const QString &text, std::atomic<bool> &owning)
+    void copy(const QString &text, std::atomic<bool> &owning, const char *selection = "CLIPBOARD")
     {
         xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
         const xcb_window_t w = window(c);
-        const xcb_atom_t clipboard = atom(c, "CLIPBOARD");
+        const xcb_atom_t clipboard = atom(c, selection);
         xcb_set_selection_owner(c, w, clipboard, XCB_CURRENT_TIME);
         xcb_flush(c);
         owning = true;
@@ -373,6 +373,7 @@ private Q_SLOTS:
     void cursorOnXvfb();
     void closedByTheWindowManager();
     void copyAndPaste();
+    void primarySelection();
     void windowManagerRequests();
     void inputMethodOverIbus();
     void galleryWithoutQt();
@@ -539,6 +540,42 @@ void TestAtramentX11::closedByTheWindowManager()
     f.client->askToClose(f.xWindow());
     QVERIFY(f.until([&] { return closed; }));
     QCOMPARE(f.platform->run(), 0);
+}
+
+// The primary selection is X's PRIMARY, apart from the clipboard: what the app selects another
+// application reads, what another selects the app reads.
+void TestAtramentX11::primarySelection()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    f.client->click(200, 75); // (an input's time for the ownership)
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    f.platform->writePrimarySelection(u"pół");
+    f.platform->writeClipboard(u"schowek");
+    OtherApplication other{f.server.display};
+    const auto read = [&](const char *selection) {
+        QString text;
+        std::atomic<bool> done = false;
+        std::thread reader([&] {
+            text = other.read(selection);
+            done = true;
+        });
+        f.until([&] { return done.load(); });
+        reader.join();
+        return text;
+    };
+    QCOMPARE(read("PRIMARY"), u"pół"_s);
+    QCOMPARE(read("CLIPBOARD"), u"schowek"_s);
+    std::atomic<bool> owning = false;
+    std::thread owner([&] { other.copy(u"jaźń"_s, owning, "PRIMARY"); });
+    QVERIFY(f.until([&] { return owning.load(); }));
+    const bool read2 = f.until([&] { return f.platform->readPrimarySelection() == u"jaźń"; });
+    other.stop = true;
+    owner.join();
+    QVERIFY(read2);
+    QCOMPARE(f.platform->readClipboard(), std::optional<std::u16string>(u"schowek")); // (untouched)
 }
 
 // A client-side title bar's requests to the window manager (EWMH): a move and a resize from the

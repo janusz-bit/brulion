@@ -3575,8 +3575,10 @@ a window of its own and answers TARGETS, UTF8_STRING, text/plain;charset=utf-8 a
 a paste converts it into a property of that window and reads it, the server's other events kept
 for the loop meanwhile; while this process owns it, its own text. Tested on Xvfb with another
 application on a thread of its own: the field's Ctrl+C read back, its Ctrl+V of the other's copy
-("zażółć gęślą", "jaźń"). Found by valgrind: an event sent is 32 bytes and SelectionNotify's
-struct has 24 — sent from a zeroed 32-byte buffer. **Not yet**: PRIMARY (the middle click), INCR
+("zażółć gęślą", "jaźń"). The primary selection (`writePrimarySelection` /
+`readPrimarySelection`, the core's) is PRIMARY the same way, apart from the clipboard (tested both
+ways with another application). Found by valgrind: an event sent is 32 bytes and SelectionNotify's
+struct has 24 — sent from a zeroed 32-byte buffer. **Not yet**: INCR
 (text above a request's size), XIM, drag and drop, MIT-SHM, the
 window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
 changing while running.

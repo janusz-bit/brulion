@@ -350,12 +350,22 @@ std::unique_ptr<PlatformWindow> X11Platform::openWindow(const WindowOptions &opt
 
 void X11Platform::writeClipboard(std::u16string_view text)
 {
-    m->selections.write(text, m->inputTime);
+    m->selections.write(Selections::Which::Clipboard, text, m->inputTime);
 }
 
 std::optional<std::u16string> X11Platform::readClipboard()
 {
-    return m->selections.read(std::chrono::milliseconds(1000), m->deferred);
+    return m->selections.read(Selections::Which::Clipboard, std::chrono::milliseconds(1000), m->deferred);
+}
+
+void X11Platform::writePrimarySelection(std::u16string_view text)
+{
+    m->selections.write(Selections::Which::Primary, text, m->inputTime);
+}
+
+std::optional<std::u16string> X11Platform::readPrimarySelection()
+{
+    return m->selections.read(Selections::Which::Primary, std::chrono::milliseconds(1000), m->deferred);
 }
 
 bool X11Platform::hasInputMethod() const

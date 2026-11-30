@@ -35,6 +35,9 @@ public:
     // The CLIPBOARD selection (x11clipboard.h).
     void writeClipboard(std::u16string_view text) override;
     std::optional<std::u16string> readClipboard() override;
+    // The PRIMARY selection (the same, for what is selected and the middle button).
+    void writePrimarySelection(std::u16string_view text) override;
+    std::optional<std::u16string> readPrimarySelection() override;
 
     // For tests: frames presented, the X window of a platform window, the cursor last set (its
     // theme name; empty: hidden).
