@@ -69,8 +69,6 @@ private:
     WaylandPlatform();
     bool round(std::chrono::milliseconds wait);
     void readEvents(short revents);
-    void runDue();
-    std::chrono::milliseconds untilNextTimer(std::chrono::milliseconds most) const;
 
     std::unique_ptr<Globals> m_globals;
     int m_frames = 0;

@@ -1,0 +1,38 @@
+#pragma once
+// The main loop of Atrament's own Linux platforms (Wayland, X11): ui's TaskQueue on the steady
+// clock (tasks posted from any thread wake the poll through an eventfd, timers cancelled by id),
+// and a display connection's file descriptor polled with them — the platform reads its events when it is
+// readable. One loop per platform; everything but post() runs on the thread that runs it.
+#include "ui/platform.h"
+#include "ui/taskqueue.h"
+
+#include <chrono>
+#include <functional>
+
+namespace brulion::atrament::freedesktop {
+
+class EventLoop {
+public:
+    EventLoop();
+    ~EventLoop();
+    EventLoop(const EventLoop &) = delete;
+    EventLoop &operator=(const EventLoop &) = delete;
+
+    void post(std::function<void()> task); // (any thread)
+    TimerId postDelayed(std::chrono::milliseconds delay, std::function<void()> task);
+    void cancel(TimerId timer);
+
+    // Waits at most `wait` (less when a timer is due sooner) for `fd` to be readable or a task to
+    // be posted; returns `fd`'s poll events (0: not ready; POLLERR / POLLHUP: lost). The platform
+    // then reads and dispatches its events, and runDue() runs the posted tasks and due timers.
+    short round(int fd, std::chrono::milliseconds wait);
+    // How long until the nearest timer, at most `most`.
+    std::chrono::milliseconds untilNextTimer(std::chrono::milliseconds most) const;
+    void runDue();
+
+private:
+    int m_wake = -1;
+    TaskQueue m_queue; // (the tasks and timers: ui/taskqueue.h)
+};
+
+} // namespace brulion::atrament::freedesktop

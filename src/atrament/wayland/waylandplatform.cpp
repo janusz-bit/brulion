@@ -14,6 +14,7 @@
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
 #endif
+#include "freedesktop/eventloop.h"
 #include "freedesktop/xkbinput.h"
 #include "wayland/waylandtextinput.h"
 #include "xdg-shell-client-protocol.h"
@@ -22,7 +23,6 @@
 
 #include <fcntl.h>
 #include <poll.h>
-#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -32,9 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <map>
-#include <mutex>
 #include <vector>
 
 namespace brulion::atrament::wayland {
@@ -187,21 +185,12 @@ struct WaylandPlatform::Globals {
     std::uint32_t enterSerial = 0; // the pointer's last enter (a cursor is set for it)
     std::optional<std::uint32_t> cursorShown;
     std::uint32_t attached = 0; // the seat's capabilities taken
-    int wake = -1;
+    EventLoop loop;             // tasks, timers and the display's fd
     bool lost = false;
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
     std::unique_ptr<WebGpuDevice> gpu; // the windows' GPU device (made by the first one to need it)
     bool gpuTried = false;
 #endif
-
-    std::mutex mutex; // (post() from any thread)
-    std::deque<std::function<void()>> posted;
-    struct Timer {
-        Clock::time_point due;
-        std::function<void()> task;
-    };
-    std::map<TimerId, Timer> timers;
-    TimerId nextTimer = 1;
 
     std::vector<WaylandWindow *> windows;
     // The largest scale of these outputs (1 when none): a window's on a compositor that says
@@ -216,12 +205,6 @@ struct WaylandPlatform::Globals {
     }
     InputRouter input;
 
-    TimerId schedule(std::chrono::milliseconds delay, std::function<void()> task)
-    {
-        const TimerId id = nextTimer++;
-        timers.emplace(id, Timer{Clock::now() + delay, std::move(task)});
-        return id;
-    }
     WaylandWindow *windowOf(wl_surface *surface) const
     {
         WaylandWindow *const *w = findIf(windows, [surface](WaylandWindow *x) { return x->surface() == surface; });
@@ -526,13 +509,12 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
     std::unique_ptr<WaylandPlatform> p(new WaylandPlatform);
     Globals &g = *p->m_globals;
     g.display = display;
-    g.wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     g.input.send = [](InputRouter::Target t, const PlatformInput &e) { static_cast<WaylandWindow *>(t)->send(e); };
     g.input.activate = [](InputRouter::Target t, bool active) { static_cast<WaylandWindow *>(t)->setActive(active); };
     g.input.schedule = [&g](std::chrono::milliseconds delay, std::function<void()> task) {
-        return g.schedule(delay, std::move(task));
+        return g.loop.postDelayed(delay, std::move(task));
     };
-    g.input.cancel = [&g](TimerId id) { g.timers.erase(id); };
+    g.input.cancel = [&g](TimerId id) { g.loop.cancel(id); };
     g.registry = wl_display_get_registry(display);
     wl_registry_add_listener(g.registry, &kRegistry, &g);
     wl_display_roundtrip(display);
@@ -584,7 +566,6 @@ WaylandPlatform::~WaylandPlatform()
     release(g.shm, wl_shm_destroy);
     release(g.compositor, wl_compositor_destroy);
     release(g.registry, wl_registry_destroy);
-    close(g.wake);
     wl_display_disconnect(g.display);
 }
 
@@ -595,57 +576,17 @@ std::unique_ptr<PlatformWindow> WaylandPlatform::openWindow(const WindowOptions 
 
 void WaylandPlatform::post(std::function<void()> task)
 {
-    {
-        const std::lock_guard lock(m_globals->mutex);
-        m_globals->posted.push_back(std::move(task));
-    }
-    const std::uint64_t one = 1;
-    (void)!write(m_globals->wake, &one, sizeof one);
+    m_globals->loop.post(std::move(task));
 }
 
 TimerId WaylandPlatform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
 {
-    return m_globals->schedule(delay, std::move(task));
+    return m_globals->loop.postDelayed(delay, std::move(task));
 }
 
 void WaylandPlatform::cancel(TimerId timer)
 {
-    m_globals->timers.erase(timer);
-}
-
-std::chrono::milliseconds WaylandPlatform::untilNextTimer(std::chrono::milliseconds most) const
-{
-    std::chrono::milliseconds wait = most;
-    const auto now = Clock::now();
-    for (const auto &[id, t] : m_globals->timers)
-        wait = std::min(wait, std::max(std::chrono::milliseconds(0),
-                                       std::chrono::ceil<std::chrono::milliseconds>(t.due - now)));
-    return wait;
-}
-
-void WaylandPlatform::runDue()
-{
-    Globals &g = *m_globals;
-    std::deque<std::function<void()>> tasks;
-    {
-        const std::lock_guard lock(g.mutex);
-        tasks.swap(g.posted);
-    }
-    for (auto &task : tasks)
-        task();
-    const auto now = Clock::now();
-    std::vector<TimerId> due;
-    for (const auto &[id, t] : g.timers)
-        if (t.due <= now)
-            due.push_back(id);
-    for (const TimerId id : due) {
-        const auto it = g.timers.find(id);
-        if (it == g.timers.end())
-            continue; // (cancelled by one before it)
-        const std::function<void()> task = std::move(it->second.task);
-        g.timers.erase(it);
-        task();
-    }
+    m_globals->loop.cancel(timer);
 }
 
 bool WaylandPlatform::round(std::chrono::milliseconds wait)
@@ -654,13 +595,9 @@ bool WaylandPlatform::round(std::chrono::milliseconds wait)
     while (wl_display_prepare_read(g.display) != 0)
         wl_display_dispatch_pending(g.display);
     wl_display_flush(g.display); // (a full socket: what is left goes in the next round)
-    pollfd fds[2] = {{wl_display_get_fd(g.display), POLLIN, 0}, {g.wake, POLLIN, 0}};
-    poll(fds, 2, int(untilNextTimer(wait).count()));
-    readEvents(fds[0].revents);
-    std::uint64_t woken = 0;
-    (void)!read(g.wake, &woken, sizeof woken); // (non-blocking: posted tasks wake the poll once)
+    readEvents(g.loop.round(wl_display_get_fd(g.display), wait));
     wl_display_dispatch_pending(g.display);
-    runDue();
+    g.loop.runDue();
     wl_display_flush(g.display);
     return !g.lost;
 }

@@ -1,0 +1,76 @@
+// The main loop of Atrament's own Linux platforms (src/atrament/freedesktop/eventloop.h): a task
+// posted from another thread wakes a round at once, timers run when due in their order and not
+// when cancelled (one cancelling another), the wait is cut to the nearest timer, a readable fd is
+// reported.
+#include "freedesktop/eventloop.h"
+
+#include <QElapsedTimer>
+#include <QtTest>
+
+#include <poll.h>
+#include <unistd.h>
+
+#include <thread>
+#include <vector>
+
+using namespace brulion::atrament;
+using namespace brulion::atrament::freedesktop;
+using namespace std::chrono_literals;
+
+class TestAtramentEventLoop : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void postedFromAnotherThreadWakes()
+    {
+        EventLoop loop;
+        int fds[2];
+        QCOMPARE(pipe(fds), 0);
+        int ran = 0;
+        std::thread poster([&] {
+            std::this_thread::sleep_for(50ms);
+            loop.post([&] { ++ran; });
+        });
+        QElapsedTimer t;
+        t.start();
+        QCOMPARE(loop.round(fds[0], 5000ms), short(0)); // (woken by the post, the fd not ready)
+        poster.join();
+        QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+        QCOMPARE(ran, 0); // (posted tasks run in runDue)
+        loop.runDue();
+        QCOMPARE(ran, 1);
+        // A readable fd is reported.
+        QVERIFY(write(fds[1], "x", 1) == 1);
+        QVERIFY(loop.round(fds[0], 1000ms) & POLLIN);
+        close(fds[0]);
+        close(fds[1]);
+    }
+
+    void timersInOrderAndCancelled()
+    {
+        EventLoop loop;
+        std::vector<int> order;
+        loop.postDelayed(30ms, [&] { order.push_back(2); });
+        loop.postDelayed(10ms, [&] { order.push_back(1); });
+        const TimerId cancelled = loop.postDelayed(5ms, [&] { order.push_back(99); });
+        loop.cancel(cancelled);
+        // The nearest timer cuts the wait.
+        QVERIFY(loop.untilNextTimer(1000ms) <= 10ms);
+        QCOMPARE(loop.untilNextTimer(0ms), 0ms);
+        std::this_thread::sleep_for(15ms);
+        loop.runDue();
+        QCOMPARE(order, std::vector<int>{1});
+        std::this_thread::sleep_for(25ms);
+        loop.runDue();
+        QCOMPARE(order, (std::vector<int>{1, 2}));
+        QCOMPARE(loop.untilNextTimer(500ms), 500ms); // (none left)
+        // Two due in the same round, the first cancelling the second: it does not run.
+        TimerId victim = 0;
+        loop.postDelayed(0ms, [&] { loop.cancel(victim); });
+        victim = loop.postDelayed(0ms, [&] { order.push_back(3); });
+        loop.runDue();
+        QCOMPARE(order, (std::vector<int>{1, 2}));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestAtramentEventLoop)
+#include "tst_atrament_eventloop.moc"
