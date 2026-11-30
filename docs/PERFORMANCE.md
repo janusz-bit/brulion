@@ -4399,6 +4399,24 @@ time is wgpu-native's and the driver's submission, not instructions of ours. Wha
 Atrament and GPUI is the scene (4.09 M instructions a step) and a keystroke's editor work — the
 lead's (text-layout patches −13 % of the scene's instructions, landing next).
 
+**WebGL2 in the browser** (2026-11-30, `gpu/webgl2renderer.h`, the browsers without WebGPU): the
+gallery's `--webgpu` build measured by the web stream's `atrament-web.mjs --bench --renderer
+cpu|gpu|webgl2` in headless Chromium at 4× CPU, the page's own time for a frame (WebGPU on
+SwiftShader's Vulkan; WebGL2 without WebGPU's flags, on headless Chromium's own GL), 3
+interleaved rounds, load 9–15 on 16 cores (medians of the runs' medians and p95s, the slowest run
+in brackets: the spread is the shared machine):
+
+| frame at 4× CPU, median / p95 | CPU raster | WebGPU | WebGL2 |
+|---|---:|---:|---:|
+| a scroll step of the long list | 7.0 / 9.3 ms (7.4 / 11.1) | 4.0 / 11.6 ms (4.4 / 13.4) | **3.7 / 6.1 ms** (13.3 / 37.8) |
+| a keystroke | 22.3 / 31.5 ms (24.7 / 34.9) | 3.3 / 6.4 ms (7.2 / 15.5) | **2.9 / 4.6 ms** (7.6 / 19.6) |
+
+Size: the WebGL2 renderer, its shaders and Emscripten's GL layer add 9.7 kB brotli to the GPU
+build (`.js` 28.4 → 32.9 kB, `.wasm` 480.3 → 485.6 kB, against the same build of origin/main).
+WebGL2's frame is as cheap as WebGPU's on the page's side (one `glDrawArraysInstanced` and a
+handful of attribute pointers per batch against a render pass's encoding); on a real GPU neither
+waits for the GPU inside the frame.
+
 ### Atrament's journal stream: a long day laid out where it shows (2026-11-28)
 
 `tests/bench/bench_atrament_journal` (Release, Clang, the machine shared with two other builds —
