@@ -204,6 +204,10 @@ private Q_SLOTS:
     void snapshotDescribesTheTree();
     void nodeIdsRoundTrip();
     void galleryFontsAndOptions();
+    void mirrorIsTheTextAroundTheCaret();
+    void mirrorEditsReplaceTheirRange();
+    void mirrorCompositionOverAWord();
+    void mirrorSentinelIsBackspace();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -494,9 +498,10 @@ void TestAtramentWeb::compositionMarksThenCommits()
     Harness h;
     h.focusField();
     h.input.commit(u"Ala ");
-    // compositionupdate: the composed text is marked in the field.
-    h.input.compose(u"z");
-    h.input.compose(u"ża");
+    // compositionupdate's text, the textarea holding it at the caret: marked in the field.
+    TextMirror m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" Ala z", 6, 6, std::u16string_view(u"z"));
+    h.input.mirrorEdited(TextMirror{-1, u" Ala z", 6, 6}, u" Ala ża", 7, 7, std::u16string_view(u"ża"));
     QCOMPARE(h.text(), std::u16string(u"Ala ża"));
     QCOMPARE(h.marked(), std::optional(Range{4, 6}));
     // compositionend: committed where it was.
@@ -510,13 +515,16 @@ void TestAtramentWeb::compositionCancelledLeavesNothing()
 {
     Harness h;
     h.focusField();
-    h.input.compose(u"gęś");
+    const TextMirror m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" gęś", 4, 4, std::u16string_view(u"gęś"));
+    QCOMPARE(h.marked(), std::optional(Range{0, 3}));
     h.input.commit(u"");
     QCOMPARE(h.text(), std::u16string());
     QCOMPARE(h.marked(), std::optional<Range>());
     // With no field focused, nothing breaks and nothing is typed.
     Harness none;
-    none.input.compose(u"x");
+    none.input.mirrorEdited(TextMirror{}, u"x", 1, 1, std::u16string_view(u"x"));
+    none.input.mirrorEdited(TextMirror{}, u"x", 1, 1, std::nullopt);
     none.input.commit(u"x");
     QVERIFY(!none.input.deleteBackward());
     QCOMPARE(none.text(), std::u16string());
@@ -526,10 +534,12 @@ void TestAtramentWeb::androidTextAndBackspace()
 {
     Harness h;
     h.focusField();
-    // Gboard in Chrome: keydown 229, then `input` events (insertText, deleteContentBackward).
-    h.input.commit(u"Zażółć");
+    // Gboard in Chrome: keydown 229, then `input` events the mirror turns into the field's edits.
+    TextMirror m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" Zażółć", 7, 7, std::nullopt);
     QCOMPARE(h.text(), std::u16string(u"Zażółć"));
-    QVERIFY(h.input.deleteBackward());
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" Zażół", 6, 6, std::nullopt); // deleteContentBackward
     QCOMPARE(h.text(), std::u16string(u"Zażół"));
 }
 
@@ -666,6 +676,120 @@ void TestAtramentWeb::galleryFontsAndOptions()
     QCOMPARE(gallery::optionValue(4, argv, "--frames", 7), 7); // no value after it
     QCOMPARE(gallery::optionValue(4, argv, "--other", 5), 5);
     QCOMPARE(gallery::optionValue(1, argv, "--section", 1), 1);
+}
+
+// The hidden textarea mirrors the field around its caret (what Gboard reads for autocorrect and
+// suggestions); its edits come back as the field's ranges.
+void TestAtramentWeb::mirrorIsTheTextAroundTheCaret()
+{
+    Harness h;
+    h.focusField();
+    h.input.commit(u"Zażółć gęślą jaźń");
+    h.tw.inputHandler()->setSelection({6, 6});
+    TextMirror m = h.input.mirror(4);
+    // Up to 4 code units on each side, the caret inside (the field's start not in it: no sentinel).
+    QCOMPARE(m.text, std::u16string(u"żółć gęś"));
+    QCOMPARE(m.base, 2);
+    QCOMPARE(m.anchor, 4);
+    QCOMPARE(m.focus, 4);
+    h.tw.inputHandler()->setSelection({0, 0});
+    m = h.input.mirror(4);
+    QCOMPARE(m.text, std::u16string(u" Zażó"));
+    QCOMPARE(m.base, -1); // a sentinel space before the field's start: a Backspace there is an edit
+    QCOMPARE(m.focus, 1);
+    // A selection mirrors as one.
+    h.tw.inputHandler()->setSelection({7, 12});
+    m = h.input.mirror(100);
+    QCOMPARE(m.text, std::u16string(u" Zażółć gęślą jaźń"));
+    QCOMPARE(m.anchor, 8);
+    QCOMPARE(m.focus, 13);
+    // No field: nothing.
+    Harness none;
+    QCOMPARE(none.input.mirror(4).text, std::u16string());
+}
+
+void TestAtramentWeb::mirrorEditsReplaceTheirRange()
+{
+    Harness h;
+    h.focusField();
+    h.input.commit(u"Ala ma kot ");
+    TextMirror m = h.input.mirror(100);
+    // An autocorrect: "kot" → "kota" (Gboard's insertReplacementText), the caret after the space.
+    h.input.mirrorEdited(m, u" Ala ma kota ", 13, 13, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"Ala ma kota "));
+    QCOMPARE(h.tw.inputHandler()->selection()->focus, 12);
+    // A word deleted backwards (deleteWordBackward): "kota " → "".
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" Ala ma ", 8, 8, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"Ala ma "));
+    // The same letter again ("ma" → "maa"): the edit is one letter, inserted after the others.
+    h.input.commit(u"ma");
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, m.text + u"a", int(m.text.size()) + 1, int(m.text.size()) + 1, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"Ala ma maa"));
+    // The first letter deleted: the caret at the field's very start.
+    h.tw.inputHandler()->setSelection({1, 1});
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" la ma maa", 1, 1, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"la ma maa"));
+    QCOMPARE(*h.tw.inputHandler()->selection(), (InputHandler::Selection{0, 0}));
+    // A mirror from the field's middle (no sentinel): its first letter is the field's, no Backspace.
+    h.tw.inputHandler()->setSelection({3, 3});
+    m = h.input.mirror(2);
+    QCOMPARE(m.base, 1);
+    QCOMPARE(m.text, std::u16string(u"a ma"));
+    h.input.mirrorEdited(m, u"A ma", 1, 1, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"lA ma maa"));
+    h.input.commit(u"");
+    // Nothing changed: nothing happens.
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, m.text, m.focus, m.focus, std::nullopt);
+    QCOMPARE(h.text(), std::u16string(u"lA ma maa"));
+}
+
+void TestAtramentWeb::mirrorCompositionOverAWord()
+{
+    Harness h;
+    h.focusField();
+    h.input.commit(u"Mam kot");
+    // Gboard makes the word before the caret its composition and extends it: "kot" → "kota".
+    TextMirror m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u" Mam kota", 9, 9, std::u16string_view(u"kota"));
+    QCOMPARE(h.text(), std::u16string(u"Mam kota"));
+    QCOMPARE(h.marked(), std::optional(Range{4, 8}));
+    // It goes on composing in the field ("kotał" — the mirror as the textarea now holds it).
+    m = TextMirror{-1, u" Mam kota", 9, 9};
+    h.input.mirrorEdited(m, u" Mam kotał", 10, 10, std::u16string_view(u"kotał"));
+    QCOMPARE(h.text(), std::u16string(u"Mam kotał"));
+    QCOMPARE(h.marked(), std::optional(Range{4, 9}));
+    // A new word composed at the caret after a space.
+    h.input.commit(u"kotał");
+    h.input.commit(u" ");
+    m = h.input.mirror(100);
+    h.input.mirrorEdited(m, m.text + u"ż", int(m.text.size()) + 1, int(m.text.size()) + 1, std::u16string_view(u"ż"));
+    QCOMPARE(h.text(), std::u16string(u"Mam kotał ż"));
+    QCOMPARE(h.marked(), std::optional(Range{10, 11}));
+}
+
+void TestAtramentWeb::mirrorSentinelIsBackspace()
+{
+    Harness h;
+    std::vector<std::u16string> keys;
+    h.focusField();
+    h.input.commit(u"ab");
+    h.tw.inputHandler()->setSelection({0, 0});
+    const auto send = h.input.send;
+    h.input.send = [&](const PlatformInput &in) {
+        if (const auto *k = std::get_if<KeyDownEvent>(&in))
+            keys.push_back(k->keystroke.toString());
+        return send(in);
+    };
+    // The sentinel deleted (Backspace at the field's start, which the editor turns into joining
+    // blocks): a Backspace keystroke, the field's text untouched by the mirror.
+    const TextMirror m = h.input.mirror(100);
+    h.input.mirrorEdited(m, u"ab", 0, 0, std::nullopt);
+    QCOMPARE(keys, std::vector<std::u16string>{u"backspace"});
+    QCOMPARE(h.text(), std::u16string(u"ab"));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

@@ -1,5 +1,7 @@
 #include "web/webinput.h"
 
+#include "base/textdiff.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -265,12 +267,6 @@ bool WebInput::key(bool down, std::u16string_view key, std::u16string_view code,
     return deliver(KeyDownEvent{*k, repeat});
 }
 
-void WebInput::compose(std::u16string_view text)
-{
-    if (InputHandler *h = handler ? handler() : nullptr)
-        h->replaceAndMarkText(std::nullopt, text, std::nullopt);
-}
-
 void WebInput::commit(std::u16string_view text)
 {
     InputHandler *h = handler ? handler() : nullptr;
@@ -290,6 +286,55 @@ bool WebInput::paste(std::u16string_view text)
     Modifiers control;
     control.control = true;
     return stroke(Keystroke{control, u"v", {}});
+}
+
+TextMirror WebInput::mirror(int radius) const
+{
+    InputHandler *h = handler ? handler() : nullptr;
+    if (!h)
+        return {};
+    const InputHandler::Selection sel = h->selection().value_or(InputHandler::Selection{});
+    const Range around = sel.range();
+    const int from = std::max(0, around.start - radius);
+    const int to = std::min(h->textLength(), around.end + radius);
+    TextMirror m;
+    m.base = from;
+    m.text = h->textForRange({from, to});
+    if (from == 0) {
+        m.text.insert(m.text.begin(), u' ');
+        m.base = -1;
+    }
+    m.anchor = sel.anchor - m.base;
+    m.focus = sel.focus - m.base;
+    return m;
+}
+
+void WebInput::mirrorEdited(const TextMirror &before, std::u16string_view after, int selectionStart, int selectionEnd,
+                            std::optional<std::u16string_view> composition)
+{
+    InputHandler *h = handler ? handler() : nullptr;
+    if (!h)
+        return;
+    const int sentinel = before.base < 0 ? 1 : 0; // (a mirror from the start has base -1, never 0)
+    const int length = int(before.text.size());
+    if (composition) {
+        // The composition ends at the caret; what it covers of `before` is what it replaced.
+        const int delta = int(after.size()) - length;
+        const int start = std::clamp(selectionEnd - int(composition->size()), sentinel, length);
+        const int end = std::clamp(selectionEnd - delta, start, length);
+        h->replaceAndMarkText(Range{before.base + start, before.base + end}, *composition, std::nullopt);
+        return;
+    }
+    const TextDifference d = textDifference(before.text, after);
+    if (d.isEmpty())
+        return;
+    if (int(d.from) < sentinel) {
+        deleteBackward(); // the sentinel: Backspace at the field's start
+        return;
+    }
+    h->replaceText(Range{before.base + int(d.from), before.base + int(d.to)}, d.inserted);
+    const int n = h->textLength();
+    h->setSelection({std::clamp(before.base + selectionStart, 0, n), std::clamp(before.base + selectionEnd, 0, n)});
 }
 
 bool WebInput::stroke(const Keystroke &k)

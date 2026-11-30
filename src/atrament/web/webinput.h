@@ -46,6 +46,18 @@ constexpr std::string_view nameAt(const std::string_view (&names)[N], std::size_
 // The CSS `cursor` of a cursor style.
 std::string_view cssCursor(CursorStyle cursor);
 
+// The focused field's text around its caret as the hidden textarea holds it, for an input method's
+// context (Gboard's autocorrect and suggestions read it): `text` is the field's text from `base`
+// (a sentinel space first when that is the field's start: `base` -1, so a Backspace there is an
+// edit too), the selection's ends as offsets in `text`.
+struct TextMirror {
+    int base = 0;
+    std::u16string text;
+    int anchor = 0;
+    int focus = 0;
+    bool operator==(const TextMirror &) const = default;
+};
+
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };
 
@@ -66,14 +78,23 @@ public:
     bool wheel(Point position, double dx, double dy, int deltaMode, unsigned mask, Size viewport);
     bool key(bool down, std::u16string_view key, std::u16string_view code, unsigned mask, bool repeat);
 
-    // The hidden textarea: compositionupdate's text marked in the field; compositionend's (or an
-    // `input` event's insertText) committed where the composition, else the selection, is.
-    void compose(std::u16string_view text);
+    // A composition's end: its text committed where it was marked, else at the selection.
     void commit(std::u16string_view text);
-    // An `input` event's deleteContentBackward (Android's keyboards send no key): Backspace.
+    // Backspace as a keystroke (the mirror's sentinel deleted: at the field's start).
     bool deleteBackward();
     // A `paste` event's text: the clipboard, then ctrl-v.
     bool paste(std::u16string_view text);
+
+    // The textarea's mirror of the focused field: at most `radius` code units on each side of the
+    // selection; empty with no field.
+    TextMirror mirror(int radius) const;
+    // The textarea changed from `before` to `after`, its selection now [selectionStart,
+    // selectionEnd]: outside a composition the edit (what differs) replaces its range of the field
+    // and the caret follows; inside one `composition` is the whole composed text, ending at the
+    // selection, marked where it was (a word the input method took back included); the sentinel
+    // deleted is Backspace.
+    void mirrorEdited(const TextMirror &before, std::u16string_view after, int selectionStart, int selectionEnd,
+                      std::optional<std::u16string_view> composition);
 
     Point pointer() const { return m_pointer; }
     Modifiers modifiers() const { return m_modifiers; }

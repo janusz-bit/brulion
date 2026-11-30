@@ -4,8 +4,9 @@
 // shows its keyboard for it), hands the DOM's events to the C++ side as numbers and UTF-16 strings,
 // and shows the frames the CPU renderer drew with putImageData.
 //
-// The textarea holds one space and nothing else: Android's keyboards (keydown 229, then `input`
-// events) delete with deleteContentBackward only when there is something before the caret.
+// The textarea mirrors the focused field's text around the caret (WebInput::mirror: what Gboard
+// reads for autocorrect and suggestions), with a sentinel space at the field's start so a Backspace
+// there is an edit too; its edits go back as the field's ranges (WebInput::mirrorEdited).
 addToLibrary({
   $AtramentWeb: {
     canvas: null,
@@ -20,7 +21,6 @@ addToLibrary({
     firstFrameAt: null,
     scale: null, // device px per CSS px of the canvas (its ResizeObserver), null: devicePixelRatio
     frameTimes: [],
-    sentinel: ' ',
 
     mods(e) {
       return (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0) |
@@ -55,10 +55,18 @@ addToLibrary({
         _free(p);
       }
     },
-    resetArea() {
-      const a = AtramentWeb.area;
-      a.value = AtramentWeb.sentinel;
-      a.setSelectionRange(a.value.length, a.value.length);
+    // The field's mirror as last given (atrament_web_mirror) or edited here.
+    mirror: { base: 0, text: '' },
+    composing: false,
+    composition: '',
+    // The textarea changed: the field follows (its mirror then comes back, set where it differs).
+    mirrorEdited(composing) {
+      const W = AtramentWeb, a = W.area;
+      const after = a.value;
+      W.withString(W.mirror.text, (bp, bn) => W.withString(after, (ap, an) => W.withString(W.composition,
+          (cp, cn) => _atrament_web_mirror_edited(bp, bn, W.mirror.base, ap, an, a.selectionStart, a.selectionEnd,
+              composing ? 1 : 0, cp, cn))));
+      W.mirror.text = after;
     },
     text(kind, s) {
       return AtramentWeb.withString(s || '', (p, n) => _atrament_web_text(kind, p, n));
@@ -232,21 +240,27 @@ addToLibrary({
         el.addEventListener('focus', () => _atrament_web_focus(1));
         el.addEventListener('blur', () => _atrament_web_focus(0));
       }
-      a.addEventListener('compositionupdate', (e) => W.text(1, e.data));
+      a.addEventListener('compositionstart', () => {
+        W.composing = true;
+        W.composition = '';
+      });
+      a.addEventListener('compositionupdate', (e) => {
+        W.composition = e.data || '';
+      });
       a.addEventListener('compositionend', (e) => {
-        W.text(2, e.data);
-        W.resetArea();
+        W.composing = false;
+        W.composition = '';
+        W.text(2, e.data); // committed where it was composed
+        W.mirror.text = a.value;
       });
       a.addEventListener('input', (e) => {
-        if (e.isComposing || /Composition/.test(e.inputType || ''))
+        if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+          W.text(4, ''); // Enter: the field's own (a line, or a submit)
           return;
-        if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText')
-          W.text(0, e.data || '');
-        else if (e.inputType === 'deleteContentBackward')
-          W.text(3, '');
-        else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')
-          W.text(4, '');
-        W.resetArea();
+        }
+        if (!W.composing && /Composition/.test(e.inputType || ''))
+          return; // (the composition's commit: compositionend did it)
+        W.mirrorEdited(W.composing || e.isComposing);
       });
       const copy = (e) => {
         e.clipboardData.setData('text/plain', W.clipboard);
@@ -303,7 +317,6 @@ addToLibrary({
         'opacity:0;resize:none;overflow:hidden;font-size:16px;caret-color:transparent;pointer-events:none;';
     document.body.appendChild(a);
     W.area = a;
-    W.resetArea();
     W.listen();
     window.atramentWeb = W; // (tests and measurements)
   },
@@ -407,6 +420,20 @@ addToLibrary({
     // Outside a `copy` event (a menu's Copy): the async API, where the page may use it.
     if (navigator.clipboard && navigator.clipboard.writeText)
       navigator.clipboard.writeText(s).catch(() => {});
+  },
+
+  atrament_web_mirror__deps: ['$UTF16ToString'],
+  atrament_web_mirror: function (text, length, base, anchor, focus) {
+    const W = AtramentWeb, a = W.area;
+    const value = UTF16ToString(text, length * 2);
+    W.mirror = { base, text: value };
+    if (W.composing)
+      return; // (an input method's composition owns the textarea until it ends)
+    const start = Math.min(anchor, focus), end = Math.max(anchor, focus);
+    if (a.value !== value)
+      a.value = value;
+    if (a.selectionStart !== start || a.selectionEnd !== end)
+      a.setSelectionRange(start, end, anchor > focus ? 'backward' : 'forward');
   },
 
   atrament_web_text_input: function (on, x, y, width, height, purpose) {

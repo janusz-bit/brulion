@@ -205,6 +205,23 @@ async function check(args, url) {
       await settle(cdp, 150);
       expect((await focusedText(cdp)) === 'Zażół gęś', 'the composition is committed', JSON.stringify(await focusedText(cdp)));
 
+      // The textarea mirrors the field around the caret (what Gboard reads), after a sentinel space.
+      const area = await evaluate(cdp, "[document.activeElement.value, document.activeElement.selectionStart]");
+      expect(area[0] === ' Zażół gęś' && area[1] === 10, 'the textarea mirrors the field around the caret',
+        JSON.stringify(area));
+      // An autocorrect: the input method replaces the word before the caret ("gęś" → "gęsi").
+      await cdp.send('Input.imeSetComposition', { text: 'gęsi', selectionStart: 4, selectionEnd: 4,
+        replacementStart: 7, replacementEnd: 10 });
+      await cdp.send('Input.insertText', { text: 'gęsi' });
+      await settle(cdp, 150);
+      expect((await focusedText(cdp)) === 'Zażół gęsi', 'an autocorrect replaces the word in the field',
+        JSON.stringify(await focusedText(cdp)));
+      // And back ("gęsi" → "gęś"), as the next checks expect.
+      await cdp.send('Input.imeSetComposition', { text: 'gęś', selectionStart: 3, selectionEnd: 3,
+        replacementStart: 7, replacementEnd: 11 });
+      await cdp.send('Input.insertText', { text: 'gęś' });
+      await settle(cdp, 150);
+
       // Android's keyboards in Chrome: keydown 229, then `input` events.
       await evaluate(cdp, `(() => {
         const a = document.activeElement;

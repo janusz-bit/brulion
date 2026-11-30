@@ -29,6 +29,8 @@ void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
 // The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
 void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
+// The textarea's mirror of the focused field (WebInput::mirror): its text, base, selection.
+void atrament_web_mirror(const char16_t *text, int length, int base, int anchor, int focus);
 // The hidden DOM: offered (the enable button shown), then mirroring a snapshot (domSnapshot).
 void atrament_web_a11y_offer();
 void atrament_web_a11y_update(const char16_t *snapshot, int length);
@@ -40,6 +42,8 @@ namespace {
 
 class WebWindow;
 WebPlatform *g_platform = nullptr;
+// How much of the field the textarea mirrors on each side of the caret (code units).
+constexpr int kMirrorRadius = 256;
 WebWindow *g_window = nullptr;
 
 class WebWindow final : public PlatformWindow {
@@ -111,6 +115,9 @@ public:
         const Range caret = h->selection().value_or(InputHandler::Selection{}).range();
         const Rect at = h->boundsForRange({caret.end, caret.end}).value_or(h->inputBounds().value_or(Rect{}));
         atrament_web_text_input(1, at.left(), at.top(), at.width(), at.height(), int(h->purpose()));
+        // (Its context for the input method: Gboard reads the words around the caret.)
+        const TextMirror m = m_input.mirror(kMirrorRadius);
+        atrament_web_mirror(m.text.data(), int(m.text.size()), m.base, m.anchor, m.focus);
     }
 
     void accessibilityChanged(const std::vector<AccessibilityEvent> &) override
@@ -290,8 +297,28 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_key(int down, const char16_t *key, int key
                                     repeat != 0);
 }
 
-// The textarea: 0 text typed (insertText), 1 composition update, 2 composition end, 3 Backspace
-// (deleteContentBackward), 4 Enter (insertLineBreak), 5 paste.
+// The textarea mirroring the focused field changed from `before` (at `base`) to `after`, its
+// selection [selectionStart, selectionEnd]; `composing`: an input method's composition, `composition`
+// its whole text (WebInput::mirrorEdited).
+EMSCRIPTEN_KEEPALIVE void atrament_web_mirror_edited(const char16_t *before, int beforeLength, int base,
+                                                     const char16_t *after, int afterLength, int selectionStart,
+                                                     int selectionEnd, int composing, const char16_t *composition,
+                                                     int compositionLength)
+{
+    if (!g_window)
+        return;
+    brulion::atrament::web::TextMirror m;
+    m.base = base;
+    m.text = std::u16string(view(before, beforeLength));
+    std::optional<std::u16string_view> composed;
+    if (composing)
+        composed = view(composition, compositionLength);
+    g_window->input().mirrorEdited(m, view(after, afterLength), selectionStart, selectionEnd, composed);
+    g_window->textChanged();
+}
+
+// The textarea: 2 a composition's end (its text committed), 4 Enter (insertLineBreak), 5 paste.
+// (Typing, compositions and deletions are mirror edits: atrament_web_mirror_edited.)
 EMSCRIPTEN_KEEPALIVE int atrament_web_text(int kind, const char16_t *text, int length)
 {
     if (!g_window)
@@ -300,10 +327,7 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_text(int kind, const char16_t *text, int l
     const std::u16string_view t = view(text, length);
     int handled = 1;
     switch (kind) {
-    case 0:
     case 2: in.commit(t); break;
-    case 1: in.compose(t); break;
-    case 3: handled = in.deleteBackward(); break;
     case 4:
         handled = in.key(true, u"Enter", u"Enter", 0, false);
         in.key(false, u"Enter", u"Enter", 0, false);

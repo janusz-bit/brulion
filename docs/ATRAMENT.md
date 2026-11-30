@@ -3528,11 +3528,19 @@ through `scripts/atrament-cross`, the Qt-free build the Win32 platform shares). 
 **Text and the keyboard.** A hidden `<textarea>` takes the keyboard while an element takes text
 (`inputStateChanged`: placed at the caret, so the input method's candidate window and a phone's
 keyboard know where, with an `inputmode` from the element's purpose); otherwise the focusable canvas
-has it. A key that types is the keydown's (its default prevented, so the textarea stays empty); the
-input method's keys (`isComposing`, keyCode 229) are left to it: `compositionupdate` marks its text,
-`compositionend` commits it. Android's keyboards in Chrome send no keys but `input` events
-(`insertText`, `deleteContentBackward`, `insertLineBreak`); the textarea holds one space, so a
-Backspace at the start of a field still arrives. **The clipboard**: ctrl-c lets the app copy (into
+has it. It mirrors the field's text around the caret (`WebInput::mirror`: up to 256 code units on
+each side, the selection as the textarea's; a sentinel space before the field's start, so a
+Backspace there is an edit — Backspace as a key, which an editor joins blocks with): the context
+Gboard's autocorrect and suggestions read. Its edits come back as the field's (`mirrorEdited`):
+what differs from the mirror replaces its range of the field, the caret follows; inside a
+composition, the composed text (compositionupdate's `data`, ending at the caret) is marked over what
+it covers — a word the input method took back included —, and compositionend commits it. The mirror
+is set again after each frame where it differs, never during a composition. A key that types on a
+desktop keyboard is the keydown's (its default prevented); the input method's keys (`isComposing`,
+keyCode 229) are left to it, and Android's keyboards in Chrome (no keys, only `input` events) edit
+the mirror like any other.
+
+**The clipboard**: ctrl-c lets the app copy (into
 the platform's clipboard), then the browser's `copy` event takes that text (and
 `navigator.clipboard.writeText` where the page may, for a menu's Copy); ctrl-v waits for the `paste`
 event, whose text becomes the platform's clipboard before the app gets ctrl-v — the browser gives a
@@ -3565,8 +3573,10 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 25 checks): the first frame, a click choosing a section, keys typing Polish letters,
-Backspace, a composition (`Input.imeSetComposition`) shown then committed, Android's `input` events,
+--check` (CDP; 27 checks): the first frame, a click choosing a section, keys typing Polish letters,
+Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
+and an autocorrect replacing a word in it (a composition over a replacement range), Android's
+`input` events,
 ctrl-a ctrl-c and the `copy` event's text, a `paste` event, the keyboard back on the textarea after the
 page's focus left and came back (and a composition through it), the canvas at its device pixels
 when zoomed, the wheel and a finger scrolling the
@@ -3589,10 +3599,12 @@ or the page's `?renderer=cpu` (`--renderer`, BRULION_ATRAMENT_RENDERER) leave th
 good. `atrament-web.mjs --gpu` compares the two on every section in headless Chromium (WebGPU on
 SwiftShader's Vulkan): the GPU drew the frames, the pictures within 2 levels a channel.
 
-**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), damage (only the changed rectangle rastered and put), the pen, pinch zoom, a second
-window, the textarea mirroring the field's text around the caret (Gboard's autocorrect and
-suggestions want it), drag and drop, IME on a real phone (Gboard in Chrome on Android) and in
-Firefox and Safari.
+**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), damage (only the changed
+rectangle rastered and put; the Window knows it — an API of the framework's), the pen, pinch zoom
+(a zoom of the window's: the framework's), a second window, drag and drop (a drop API in
+`ui/platform.h`), fonts fetched when first needed (the gallery shows every face at once; the app's
+rarer faces could wait), and on real devices: Gboard's autocorrect and gesture typing on the
+mirror in Chrome on Android, Firefox's and Safari's input methods.
 
 ### M5 in the browser: measuring the first visit of the app without Qt Quick (plan, 2026-11-30)
 
