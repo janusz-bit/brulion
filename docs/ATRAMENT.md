@@ -3372,6 +3372,13 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
   events — a reader's caret follows the field's.
+* **Drag and drop** (`win32dragdrop.h`): OLE's. Each window registers a drop target: what is
+  dragged over it is offered to `Callbacks::dragEntered` / `dragMoved` as its MIME types
+  (`CF_UNICODETEXT` as text/plain, `CF_HDROP` as text/uri-list) and the actions the source allows
+  (DROPEFFECT copy, move, link), the element's choice told back as the effect where the source
+  allows it; the drop reads the data (the text; the files as UTF-8 paths) into `dropped`.
+  `startDrag` drags the app's data out (`DoDragDrop` with a data object of its text and files)
+  during the press that began it.
 * **Windows' appearance**: dark apps, a contrast theme, animations off and the text size (core's `Appearance`,
   read again on `WM_SETTINGCHANGE`); the title bar follows dark apps
   (`DWMWA_USE_IMMERSIVE_DARK_MODE`); the views get it through `PlatformWindow::appearance()` and
@@ -3389,7 +3396,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 43 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 45 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -3419,7 +3426,8 @@ renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
 real Windows), reconversion's and display attributes (the composition's own underlines), text attributes in
-UIA's ranges (fonts, colours: a plain field's are the field's), drag and drop, a layered
+UIA's ranges (fonts, colours: a plain field's are the field's), a drag out tested with a real
+drop (OLE's modal loop needs a mouse held down: the drag out is built, not run in a test), a layered
 window's own decorations, the app itself on it.
 
 ### M4: Wayland in full

@@ -10,6 +10,7 @@
 // (After windows.h, which it needs.)
 #include <dwmapi.h>
 #include <imm.h>
+#include <ole2.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -167,6 +168,12 @@ Win32Window::Win32Window(Win32Platform &platform, const WindowOptions &options)
                     origin.y + LONG(std::ceil(bounds.bottom() * m_scale))};
     };
     m_tsf = std::make_unique<TsfDocument>(std::move(tsf));
+    DropTargetHost drop;
+    drop.hwnd = m_hwnd;
+    drop.scale = [this] { return m_scale; };
+    drop.callbacks = [this]() -> const Callbacks & { return m_callbacks; };
+    m_dropTarget = makeDropTarget(std::move(drop));
+    RegisterDragDrop(m_hwnd, m_dropTarget);
     darkTitleBar(m_hwnd, s.appearance.dark);
     ShowWindow(m_hwnd, SW_SHOWNORMAL);
 }
@@ -181,6 +188,9 @@ Win32Window::~Win32Window()
         m_uia->detach();
     m_tsf.reset();
     m_gpu.reset();
+    RevokeDragDrop(m_hwnd);
+    if (m_dropTarget)
+        m_dropTarget->Release();
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
     DestroyWindow(m_hwnd);
 }
@@ -443,6 +453,17 @@ bool Win32Window::composition(LPARAM lParam)
     return true;
 }
 
+bool Win32Window::startDrag(const DragData &data, DropActions allowed)
+{
+    // (Inside the press that began it: OLE's modal loop runs until the drop or Escape.)
+    if (!(GetKeyState(VK_LBUTTON) & 0x8000) && !(GetKeyState(VK_RBUTTON) & 0x8000))
+        return false;
+    ReleaseCapture();
+    m_pressed.reset();
+    dragOut(data, allowed);
+    return true;
+}
+
 Appearance Win32Window::appearance() const
 {
     return m_platform.appearance();
@@ -669,12 +690,15 @@ Win32Platform::~Win32Platform()
 {
     if (m_state->wake)
         DestroyWindow(m_state->wake);
+    OleUninitialize();
 }
 
 std::unique_ptr<Win32Platform> Win32Platform::create()
 {
     // (Already set by a manifest or an earlier call: kept.)
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // (OLE on this, the UI thread: drag and drop, and the apartment TSF and UIA expect.)
+    OleInitialize(nullptr);
     std::unique_ptr<Win32Platform> platform(new Win32Platform());
     State &s = *platform->m_state;
     s.instance = GetModuleHandleW(nullptr);
@@ -831,6 +855,15 @@ int Win32Platform::run()
             },
             std::chrono::hours(24 * 365));
     return s.quit ? s.quitCode : allClosed ? 0 : 1;
+}
+
+IDropTarget *Win32Platform::dropTargetOf(const PlatformWindow &window)
+{
+    const auto *w = dynamic_cast<const Win32Window *>(&window);
+    IDropTarget *target = w ? w->dropTarget() : nullptr;
+    if (target)
+        target->AddRef();
+    return target;
 }
 
 int Win32Platform::gpuFramesPresented(const PlatformWindow &window)

@@ -18,6 +18,8 @@
 #include <optional>
 #include <string>
 
+struct IDropTarget;
+
 namespace brulion::atrament::win32 {
 
 class Win32Window;
@@ -53,6 +55,8 @@ public:
 
     // A window's HWND (for tests and for what Atrament does not wrap).
     static void *handleOf(const PlatformWindow &window);
+    // For tests: a window's OLE drop target (its reference the caller's).
+    static IDropTarget *dropTargetOf(const PlatformWindow &window);
     // For tests: the frames a window presented through the GPU renderer.
     static int gpuFramesPresented(const PlatformWindow &window);
     // For tests: frames presented by every window.

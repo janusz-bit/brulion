@@ -11,6 +11,7 @@
 #include "ui/controls.h"
 #include "ui/testplatform.h"
 #include "win32/win32accessibility.h"
+#include "win32/win32dragdrop.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
 #include "win32/win32tsf.h"
@@ -299,6 +300,25 @@ TEST(pointers)
     CHECK(madeFromTouchOrPen(0xFF515780));
     CHECK(!madeFromTouchOrPen(0));
     CHECK(!madeFromTouchOrPen(0xFF515600));
+}
+
+TEST(dropEffects)
+{
+    CHECK_EQ(actionsOfEffect(DROPEFFECT_NONE), DropActions(0));
+    CHECK_EQ(actionsOfEffect(DROPEFFECT_COPY | DROPEFFECT_MOVE), dropActions({DropAction::Copy, DropAction::Move}));
+    CHECK_EQ(actionsOfEffect(DROPEFFECT_LINK | DROPEFFECT_SCROLL), dropActions({DropAction::Link}));
+    CHECK_EQ(effectOf(DropAction::Copy), std::uint32_t(DROPEFFECT_COPY));
+    CHECK_EQ(effectOf(DropAction::Move), std::uint32_t(DROPEFFECT_MOVE));
+    CHECK_EQ(effectOf(DropAction::Link), std::uint32_t(DROPEFFECT_LINK));
+    CHECK_EQ(effectOf(DropAction::None), std::uint32_t(DROPEFFECT_NONE));
+    // The element's choice where the source allows it, else no.
+    CHECK_EQ(effectFor(DropAction::Move, DROPEFFECT_COPY | DROPEFFECT_MOVE), std::uint32_t(DROPEFFECT_MOVE));
+    CHECK_EQ(effectFor(DropAction::Move, DROPEFFECT_COPY), std::uint32_t(DROPEFFECT_NONE));
+    CHECK_EQ(effectFor(DropAction::None, DROPEFFECT_COPY), std::uint32_t(DROPEFFECT_NONE));
+    // Paths: UTF-8 both ways, Polish and an emoji.
+    const std::u16string path = u"C:\\Notatki\\Zażółć 😀.md";
+    CHECK_EQ(utf16Of(utf8Of(path)), path);
+    CHECK_EQ(utf8Of(u"ą"), std::string("\xc4\x85"));
 }
 
 TEST(logicalPoints)
@@ -1922,6 +1942,84 @@ TEST(appearanceFollowsWindowsSettings)
         RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme");
     SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
     CHECK_EQ(live.host->appearance().dark, wasDark);
+}
+
+TEST(dragAndDropThroughOle)
+{
+    // What OLE does with a drop over the window: the data object's offer, the moves, the drop —
+    // into the window's callbacks; the app's own data object (startDrag's) carries text and files.
+    LiveWindow<Sample> live({240, 80});
+    DragData sent;
+    sent.texts.push_back({"text/plain", u"Zażółć gęślą jaźń"});
+    sent.files = {utf8Of(u"C:\\Notatki\\dziennik.md"), utf8Of(u"C:\\Notatki\\łąka 😀.png")};
+    IDataObject *object = makeDataObject(sent);
+    const DragOffer offer = offerOf(object, DROPEFFECT_COPY | DROPEFFECT_MOVE);
+    CHECK(std::find(offer.mimeTypes.begin(), offer.mimeTypes.end(), "text/plain") != offer.mimeTypes.end());
+    CHECK(std::find(offer.mimeTypes.begin(), offer.mimeTypes.end(), "text/uri-list") != offer.mimeTypes.end());
+    CHECK_EQ(offer.allowed, dropActions({DropAction::Copy, DropAction::Move}));
+    const DragData read = dataOf(object);
+    CHECK_EQ(read.texts.size(), 1u);
+    if (!read.texts.empty())
+        CHECK(read.texts[0].second == u"Zażółć gęślą jaźń");
+    CHECK(read.files == sent.files);
+
+    // The window's drop target, its callbacks replaced by a recorder.
+    std::vector<std::string> events;
+    Point last;
+    DragData dropped;
+    PlatformWindow::Callbacks callbacks = live.host->callbacks();
+    callbacks.dragEntered = [&](Point p, const DragOffer &o) {
+        events.push_back("entered " + std::to_string(o.mimeTypes.size()));
+        last = p;
+        return DropAction::Copy;
+    };
+    callbacks.dragMoved = [&](Point p) {
+        events.push_back("moved");
+        last = p;
+        return p.x < 100 ? DropAction::Move : DropAction::None;
+    };
+    callbacks.dragLeft = [&] { events.push_back("left"); };
+    callbacks.dropped = [&](Point p, const DragData &d, DropAction a) {
+        events.push_back(a == DropAction::Move ? "dropped move" : "dropped other");
+        last = p;
+        dropped = d;
+        return true;
+    };
+    live.host->setCallbacks(callbacks);
+    IDropTarget *target = Win32Platform::dropTargetOf(*live.host);
+    CHECK(target != nullptr);
+    if (target) {
+        const float s = live.host->scaleFactor();
+        POINT client{LONG(std::lround(20 * s)), LONG(std::lround(10 * s))};
+        ClientToScreen(live.hwnd, &client);
+        POINTL at{client.x, client.y};
+        DWORD effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        CHECK_EQ(target->DragEnter(object, MK_LBUTTON, at, &effect), S_OK);
+        CHECK_EQ(effect, DWORD(DROPEFFECT_COPY));
+        CHECK(std::abs(last.x - 20) < 0.01f && std::abs(last.y - 10) < 0.01f);
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        CHECK_EQ(target->DragOver(MK_LBUTTON, at, &effect), S_OK);
+        CHECK_EQ(effect, DWORD(DROPEFFECT_MOVE));
+        // Over a part that refuses it.
+        POINTL away{at.x + LONG(std::lround(150 * s)), at.y}; // (not "far": a macro of windows.h)
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        target->DragOver(MK_LBUTTON, away, &effect);
+        CHECK_EQ(effect, DWORD(DROPEFFECT_NONE));
+        CHECK_EQ(target->DragLeave(), S_OK);
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        target->DragEnter(object, MK_LBUTTON, at, &effect);
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        target->DragOver(MK_LBUTTON, at, &effect);
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        CHECK_EQ(target->Drop(object, MK_LBUTTON, at, &effect), S_OK);
+        CHECK_EQ(effect, DWORD(DROPEFFECT_MOVE));
+        target->Release();
+    }
+    CHECK(events
+          == (std::vector<std::string>{"entered 2", "moved", "moved", "left", "entered 2", "moved", "dropped move"}));
+    CHECK(dropped.files == sent.files);
+    CHECK(!dropped.texts.empty() && dropped.texts[0].second == u"Zażółć gęślą jaźń");
+    object->Release();
 }
 
 TEST(tasksAndTimers)

@@ -5,6 +5,7 @@
 #include "raster/raster.h"
 #include "ui/accessibility.h"
 #include "ui/platform.h"
+#include "win32/win32dragdrop.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
 #include "win32/win32tsf.h"
@@ -49,6 +50,7 @@ public:
     void setCursor(CursorStyle cursor) override;
     void setTitle(std::u16string_view title) override;
     void inputStateChanged() override;
+    bool startDrag(const DragData &data, DropActions allowed) override;
     Appearance appearance() const override;
     void appearanceChangedTo(const Appearance &now);
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override;
@@ -62,6 +64,7 @@ public:
     void setUiaBridge(std::unique_ptr<UiaBridge> bridge) { m_uia = std::move(bridge); }
     UiaBridge *uiaBridge() const { return m_uia.get(); }
     int gpuFrames() const { return m_gpu.framesPresented(); }
+    IDropTarget *dropTarget() const { return m_dropTarget; }
 
 private:
     bool send(const PlatformInput &input) { return m_callbacks.input && m_callbacks.input(input); }
@@ -102,7 +105,8 @@ private:
     int m_dibHeight = 0;
     std::unique_ptr<UiaBridge> m_uia;
     std::unique_ptr<TsfDocument> m_tsf;
-    GpuPresenter m_gpu; // (frames on the GPU when asked for and possible; the DIB otherwise)
+    IDropTarget *m_dropTarget = nullptr; // (registered with OLE for the window)
+    GpuPresenter m_gpu;                  // (frames on the GPU when asked for and possible; the DIB otherwise)
 };
 
 } // namespace brulion::atrament::win32
