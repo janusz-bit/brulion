@@ -4,6 +4,7 @@
 // view in a window that is configured, presents frames into its buffers and gets its frame
 // callbacks, its loop running posted tasks and timers.
 #include "ui/atrament.h"
+#include "wayland/surfacescale.h"
 #include "wayland/waylandinput.h"
 #include "wayland/waylandplatform.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
@@ -33,6 +34,10 @@ using namespace brulion::atrament;
 using namespace brulion::atrament::wayland;
 using brulion::atrament::wayland::test::loadFonts;
 using namespace Qt::StringLiterals;
+
+Q_DECLARE_METATYPE(brulion::atrament::Size)
+Q_DECLARE_METATYPE(brulion::atrament::wayland::SurfaceScale)
+Q_DECLARE_METATYPE(brulion::atrament::wayland::BufferGeometry)
 
 namespace {
 
@@ -69,6 +74,8 @@ private Q_SLOTS:
     void keystrokes();
     void buttons();
     void cursorShapes();
+    void bufferGeometries_data();
+    void bufferGeometries();
     void wheel();
     void clickCounts();
     void pixelsIntoShm();
@@ -80,6 +87,7 @@ private Q_SLOTS:
     void noCompositor();
     void windowOnHeadlessWeston();
     void gpuWindowOnHeadlessWeston();
+    void outputScaleOnWeston();
     void galleryWithoutQt();
 };
 
@@ -167,6 +175,44 @@ void TestAtramentWayland::cursorShapes()
         QVERIFY2(expected.contains(style), qPrintable(QString::number(k)));
         QCOMPARE(cursorShapeOf(style), expected.at(style));
     }
+}
+
+void TestAtramentWayland::bufferGeometries_data()
+{
+    QTest::addColumn<Size>("logical");
+    QTest::addColumn<SurfaceScale>("scale");
+    QTest::addColumn<BufferGeometry>("expected");
+    QTest::newRow("1") << Size{800, 600} << SurfaceScale{} << BufferGeometry{800, 600, 1, false};
+    QTest::newRow("1.5: a viewport") << Size{800, 600} << SurfaceScale::fromFraction(180)
+                                     << BufferGeometry{1200, 900, 1, true};
+    QTest::newRow("1.25 rounded half away from zero")
+            << Size{333, 3} << SurfaceScale::fromFraction(150) << BufferGeometry{416, 4, 1, true};
+    QTest::newRow("a fraction of 1") << Size{640, 480} << SurfaceScale::fromFraction(120)
+                                     << BufferGeometry{640, 480, 1, true};
+    QTest::newRow("2 as a whole: the buffer's scale")
+            << Size{800, 600} << SurfaceScale::fromInteger(2) << BufferGeometry{1600, 1200, 2, false};
+    QTest::newRow("3") << Size{10, 20} << SurfaceScale::fromInteger(3) << BufferGeometry{30, 60, 3, false};
+    QTest::newRow("a part of a px: a whole one")
+            << Size{99.5f, 0.2f} << SurfaceScale{} << BufferGeometry{100, 1, 1, false};
+    QTest::newRow("empty: one px") << Size{0, 0} << SurfaceScale::fromFraction(240) << BufferGeometry{1, 1, 1, true};
+    // A compositor's nonsense: no scale is 1.
+    QTest::newRow("a fraction of 0") << Size{50, 50} << SurfaceScale::fromFraction(0)
+                                     << BufferGeometry{50, 50, 1, true};
+    QTest::newRow("a scale of 0") << Size{50, 50} << SurfaceScale::fromInteger(0) << BufferGeometry{50, 50, 1, false};
+    QTest::newRow("a scale below 0") << Size{50, 50} << SurfaceScale::fromInteger(-2)
+                                     << BufferGeometry{50, 50, 1, false};
+}
+
+void TestAtramentWayland::bufferGeometries()
+{
+    QFETCH(Size, logical);
+    QFETCH(SurfaceScale, scale);
+    QFETCH(BufferGeometry, expected);
+    const BufferGeometry got = bufferGeometry(logical, scale);
+    QVERIFY2(got == expected, qPrintable(u"%1×%2 at %3, viewport %4"_s.arg(got.width)
+                                                 .arg(got.height)
+                                                 .arg(got.bufferScale)
+                                                 .arg(got.viewport)));
 }
 
 void TestAtramentWayland::wheel()
@@ -438,7 +484,7 @@ struct HeadlessWeston {
     QString socket = u"atrament-test-%1"_s.arg(QCoreApplication::applicationPid());
     QProcess process;
     bool glRenderer = false;
-    bool start()
+    bool start(const QStringList &extra = {})
     {
         const QString weston = QStandardPaths::findExecutable(u"weston"_s);
         if (weston.isEmpty() || !runtime.isValid())
@@ -454,7 +500,7 @@ struct HeadlessWeston {
                                  u"--height=900"_s, u"--idle-time=0"_s, u"--no-config"_s};
         if (glRenderer) // (linux-dmabuf: what a GPU client's Vulkan or EGL presents through)
             arguments << u"--renderer=gl"_s;
-        process.start(weston, arguments);
+        process.start(weston, arguments + extra);
         if (!process.waitForStarted())
             return false;
         QElapsedTimer t;
@@ -585,6 +631,33 @@ void TestAtramentWayland::gpuWindowOnHeadlessWeston()
     }
     qunsetenv("BRULION_ATRAMENT_RENDERER");
 #endif
+}
+
+// An output of scale 2 on a compositor without fractional scales nor preferred_buffer_scale
+// (weston: wl_compositor 5): the window on it draws a buffer of twice its size, set as the buffer's
+// scale — the band 2 × as many px.
+void TestAtramentWayland::outputScaleOnWeston()
+{
+    if (QStandardPaths::findExecutable(u"weston"_s).isEmpty())
+        QSKIP("no weston on PATH (nix shell nixpkgs#weston)");
+    HeadlessWeston compositor;
+    QVERIFY2(compositor.start({u"--scale=2"_s}), compositor.process.readAll().constData());
+    auto shared =
+            std::shared_ptr<WaylandPlatform>(WaylandPlatform::connect(compositor.socket.toLocal8Bit().constData()));
+    QVERIFY(shared);
+    std::unique_ptr<PlatformWindow> host = shared->openWindow({u"Skala 2", {320, 200}});
+    {
+        App app{shared, loadFonts()};
+        Entity<Probe> probe = app.newEntity<Probe>();
+        app.openWindow(*host, probe);
+        QVERIFY(shared->runUntil([&] { return host->scaleFactor() == 2 && shared->lastBufferStride() == 640 * 4; },
+                                 std::chrono::seconds(10)));
+        QCOMPARE(host->contentSize(), (Size{320, 200}));
+        const std::uint32_t *pixels = shared->lastBuffer();
+        const int stride = shared->lastBufferStride() / 4;
+        QCOMPARE(pixels[70 * stride + 190], 0xffff8000u); // the band: 100 × 40 logical, 200 × 80 px
+        QCOMPARE(pixels[90 * stride + 190], 0xff2060c0u);
+    }
 }
 
 // The gallery as its own program with no Qt library: on the compositor it draws its first frame and

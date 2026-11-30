@@ -2932,6 +2932,14 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   window's cursor changes while the pointer is over it; `None` unsets the pointer's surface. A
   compositor without the protocol (weston, older GNOME) shows its own cursor: no cursor theme is
   loaded (libwayland-cursor) — **not yet**.
+* **The scale** (2026-11-30): `surfacescale.h` — the compositor's preferred scale as a fraction
+  in 120ths (wp_fractional_scale_v1, the buffer shown through a wp_viewport at the logical size) or
+  a whole number (wl_surface 6's `preferred_buffer_scale`, else the largest scale of the outputs
+  the surface is on, wl_output 2, set as the buffer's scale); `bufferGeometry` gives the buffer's
+  device px (a fraction's rounded half away from zero), the Window paints at `scaleFactor()`.
+  Tested: the geometry's rows (1, 1.25, 1.5, 2, 3, nonsense scales), on sway at 1.5 (800 × 600
+  logical in a 1200 × 900 buffer, the band at 1.5 × its place, a click on it in logical px) and on
+  weston at 2 (wl_compositor 5, no fractions: the output's scale).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

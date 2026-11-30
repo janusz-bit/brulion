@@ -1,7 +1,10 @@
 #include "wayland/waylandplatform.h"
 
 #include "cursor-shape-v1-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
 #include "raster/raster.h"
+#include "viewporter-client-protocol.h"
+#include "wayland/surfacescale.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
 #endif
@@ -43,7 +46,7 @@ public:
     ~WaylandWindow() override;
 
     Size contentSize() const override { return m_size; }
-    float scaleFactor() const override { return 1; }
+    float scaleFactor() const override { return m_scale.factor(); }
     Point mousePosition() const override;
     Modifiers modifiers() const override;
     bool isActive() const override { return m_active; }
@@ -57,6 +60,11 @@ public:
     }
 
     wl_surface *surface() const { return m_surface; }
+    // The scale the compositor prefers for this surface changed (a fraction, or a whole one from
+    // wl_surface 6 or the outputs it is on): the next frame is drawn at it.
+    void setScale(SurfaceScale scale);
+    // An output's scale changed: a window on it without a scale of the compositor's own follows.
+    void outputsChanged();
     void send(const PlatformInput &input)
     {
         if (m_callbacks.input)
@@ -97,6 +105,11 @@ private:
     wl_callback *m_frameCallback = nullptr;
     Size m_size;
     Size m_pending;
+    SurfaceScale m_scale;
+    wp_viewport *m_viewport = nullptr;
+    wp_fractional_scale_v1 *m_fractional = nullptr;
+    bool m_preferredScale = false;      // wl_surface 6's preferred_buffer_scale came
+    std::vector<wl_output *> m_outputs; // the outputs it is on (wl_surface.enter / leave)
     bool m_configured = false;
     bool m_wantFrame = false;
     bool m_active = false;
@@ -124,6 +137,14 @@ struct WaylandPlatform::Globals {
     xdg_wm_base *wm = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
+    wp_fractional_scale_manager_v1 *fractionalScales = nullptr;
+    wp_viewporter *viewporter = nullptr;
+    struct Output {
+        wl_output *output = nullptr;
+        std::uint32_t name = 0;
+        std::int32_t scale = 1;
+    };
+    std::vector<Output> outputs;
     wp_cursor_shape_manager_v1 *cursorShapes = nullptr;
     wp_cursor_shape_device_v1 *cursorDevice = nullptr;
     std::uint32_t enterSerial = 0; // the pointer's last enter (a cursor is set for it)
@@ -146,6 +167,16 @@ struct WaylandPlatform::Globals {
     TimerId nextTimer = 1;
 
     std::vector<WaylandWindow *> windows;
+    // The largest scale of these outputs (1 when none): a window's on a compositor that says
+    // nothing else.
+    std::int32_t scaleOf(const std::vector<wl_output *> &on) const
+    {
+        std::int32_t scale = 1;
+        for (const Output &o : outputs)
+            if (std::find(on.begin(), on.end(), o.output) != on.end())
+                scale = std::max(scale, o.scale);
+        return scale;
+    }
     InputRouter input;
 
     TimerId schedule(std::chrono::milliseconds delay, std::function<void()> task)
@@ -183,7 +214,16 @@ using Globals = WaylandPlatform::Globals;
 // The registry: the globals step 1 uses.
 void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const char *interface,
                     std::uint32_t version);
-void registryRemove(void *, wl_registry *, std::uint32_t) { }
+void registryRemove(void *data, wl_registry *, std::uint32_t name)
+{
+    auto &g = *static_cast<Globals *>(data);
+    const auto it = std::find_if(g.outputs.begin(), g.outputs.end(),
+                                 [name](const Globals::Output &o) { return o.name == name; });
+    if (it == g.outputs.end())
+        return;
+    wl_output_destroy(it->output);
+    g.outputs.erase(it);
+}
 const wl_registry_listener kRegistry{registryGlobal, registryRemove};
 
 void wmPing(void *, xdg_wm_base *wm, std::uint32_t serial)
@@ -191,6 +231,26 @@ void wmPing(void *, xdg_wm_base *wm, std::uint32_t serial)
     xdg_wm_base_pong(wm, serial);
 }
 const xdg_wm_base_listener kWm{wmPing};
+
+// An output's scale (wl_output 2), its windows told once its description is done.
+void outputScale(void *data, wl_output *output, std::int32_t factor)
+{
+    auto &g = *static_cast<Globals *>(data);
+    for (Globals::Output &o : g.outputs)
+        if (o.output == output)
+            o.scale = factor;
+}
+void outputDone(void *data, wl_output *)
+{
+    for (WaylandWindow *w : static_cast<Globals *>(data)->windows)
+        w->outputsChanged();
+}
+void outputGeometry(void *, wl_output *, std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t,
+                    const char *, const char *, std::int32_t)
+{ }
+void outputMode(void *, wl_output *, std::uint32_t, std::int32_t, std::int32_t, std::int32_t) { }
+void outputText(void *, wl_output *, const char *) { }
+const wl_output_listener kOutput{outputGeometry, outputMode, outputDone, outputScale, outputText, outputText};
 
 // --- the pointer and the keyboard: their arguments into the router
 Point pointOf(wl_fixed_t x, wl_fixed_t y)
@@ -299,25 +359,64 @@ void seatCapabilities(void *data, wl_seat *seat, std::uint32_t caps)
 void seatName(void *, wl_seat *, const char *) { }
 const wl_seat_listener kSeat{seatCapabilities, seatName};
 
+// A global bound at the newest version this code knows (or the compositor's, if older).
+template<class T>
+T *bindGlobal(wl_registry *registry, std::uint32_t name, const wl_interface &interface, std::uint32_t version,
+              std::uint32_t newest)
+{
+    return static_cast<T *>(wl_registry_bind(registry, name, &interface, std::min(version, newest)));
+}
+
+// The globals the platform uses, each with how it is bound (one at most of each, the seat's first).
+struct Binder {
+    const wl_interface *interface;
+    void (*bind)(Globals &g, wl_registry *registry, std::uint32_t name, std::uint32_t version);
+};
+const Binder kBinders[] = {
+        {&wl_compositor_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.compositor = bindGlobal<wl_compositor>(r, n, wl_compositor_interface, v, 6);
+         }},
+        {&wl_shm_interface, [](Globals &g, wl_registry *r, std::uint32_t n,
+                               std::uint32_t v) { g.shm = bindGlobal<wl_shm>(r, n, wl_shm_interface, v, 1); }},
+        {&xdg_wm_base_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.wm = bindGlobal<xdg_wm_base>(r, n, xdg_wm_base_interface, v, 2);
+             xdg_wm_base_add_listener(g.wm, &kWm, &g);
+         }},
+        {&wp_fractional_scale_manager_v1_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.fractionalScales =
+                     bindGlobal<wp_fractional_scale_manager_v1>(r, n, wp_fractional_scale_manager_v1_interface, v, 1);
+         }},
+        {&wp_viewporter_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.viewporter = bindGlobal<wp_viewporter>(r, n, wp_viewporter_interface, v, 1);
+         }},
+        {&wl_output_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             auto *output = bindGlobal<wl_output>(r, n, wl_output_interface, v, 2);
+             g.outputs.push_back({output, n, 1});
+             wl_output_add_listener(output, &kOutput, &g);
+         }},
+        {&wp_cursor_shape_manager_v1_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.cursorShapes = bindGlobal<wp_cursor_shape_manager_v1>(r, n, wp_cursor_shape_manager_v1_interface, v, 1);
+         }},
+        {&wl_seat_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             if (g.seat)
+                 return;
+             g.seat = bindGlobal<wl_seat>(r, n, wl_seat_interface, v, 5);
+             wl_seat_add_listener(g.seat, &kSeat, &g);
+         }},
+};
+
 void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t version)
 {
-    auto &g = *static_cast<Globals *>(data);
-    if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
-        g.compositor = static_cast<wl_compositor *>(
-                wl_registry_bind(registry, name, &wl_compositor_interface, std::min(version, 4u)));
-    } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
-        g.shm = static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
-    } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
-        g.wm = static_cast<xdg_wm_base *>(
-                wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 2u)));
-        xdg_wm_base_add_listener(g.wm, &kWm, &g);
-    } else if (std::strcmp(interface, wp_cursor_shape_manager_v1_interface.name) == 0) {
-        g.cursorShapes = static_cast<wp_cursor_shape_manager_v1 *>(
-                wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1));
-    } else if (std::strcmp(interface, wl_seat_interface.name) == 0 && !g.seat) {
-        g.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
-        wl_seat_add_listener(g.seat, &kSeat, &g);
-    }
+    for (const Binder &b : kBinders)
+        if (std::strcmp(interface, b.interface->name) == 0)
+            return b.bind(*static_cast<Globals *>(data), registry, name, version);
 }
 
 } // namespace
@@ -371,6 +470,10 @@ WaylandPlatform::~WaylandPlatform()
     release(g.keyboard, wl_keyboard_destroy);
     release(g.seat, wl_seat_destroy);
     release(g.wm, xdg_wm_base_destroy);
+    for (const Globals::Output &o : g.outputs)
+        wl_output_destroy(o.output);
+    release(g.viewporter, wp_viewporter_destroy);
+    release(g.fractionalScales, wp_fractional_scale_manager_v1_destroy);
     release(g.shm, wl_shm_destroy);
     release(g.compositor, wl_compositor_destroy);
     release(g.registry, wl_registry_destroy);
@@ -516,6 +619,34 @@ WaylandWindow::WaylandWindow(WaylandPlatform &platform, const WindowOptions &opt
                                                         [](void *, xdg_toplevel *, wl_array *) { }};
     xdg_toplevel_add_listener(m_toplevel, &toplevelListener, this);
     xdg_toplevel_set_app_id(m_toplevel, "brulion-atrament");
+    // The scale: a fraction where the compositor gives one (and a viewport shows the buffer at the
+    // logical size), else wl_surface 6's preferred_buffer_scale or the outputs' it is on.
+    static const wl_surface_listener surfaceEvents{[](void *data, wl_surface *, wl_output *output) {
+                                                       static_cast<WaylandWindow *>(data)->m_outputs.push_back(output);
+                                                       static_cast<WaylandWindow *>(data)->outputsChanged();
+                                                   },
+                                                   [](void *data, wl_surface *, wl_output *output) {
+                                                       std::erase(static_cast<WaylandWindow *>(data)->m_outputs,
+                                                                  output);
+                                                       static_cast<WaylandWindow *>(data)->outputsChanged();
+                                                   },
+                                                   [](void *data, wl_surface *, std::int32_t factor) {
+                                                       auto *w = static_cast<WaylandWindow *>(data);
+                                                       w->m_preferredScale = true;
+                                                       if (!w->m_fractional)
+                                                           w->setScale(SurfaceScale::fromInteger(factor));
+                                                   },
+                                                   [](void *, wl_surface *, std::uint32_t) {}};
+    wl_surface_add_listener(m_surface, &surfaceEvents, this);
+    if (g.fractionalScales && g.viewporter) {
+        m_viewport = wp_viewporter_get_viewport(g.viewporter, m_surface);
+        m_fractional = wp_fractional_scale_manager_v1_get_fractional_scale(g.fractionalScales, m_surface);
+        static const wp_fractional_scale_v1_listener fractionEvents{
+                [](void *data, wp_fractional_scale_v1 *, std::uint32_t per120) {
+                    static_cast<WaylandWindow *>(data)->setScale(SurfaceScale::fromFraction(per120));
+                }};
+        wp_fractional_scale_v1_add_listener(m_fractional, &fractionEvents, this);
+    }
     setTitle(options.title);
     wl_surface_commit(m_surface); // (no buffer: asks for the first configure)
     g.windows.push_back(this);
@@ -530,6 +661,8 @@ WaylandWindow::~WaylandWindow()
         wl_callback_destroy(m_frameCallback);
     for (auto &b : m_buffers)
         destroyBuffer(*b);
+    release(m_fractional, wp_fractional_scale_v1_destroy);
+    release(m_viewport, wp_viewport_destroy);
     xdg_toplevel_destroy(m_toplevel);
     xdg_surface_destroy(m_xdgSurface);
     wl_surface_destroy(m_surface);
@@ -552,6 +685,22 @@ void WaylandWindow::setCursor(CursorStyle cursor)
     Globals &g = *m_platform.m_globals;
     if (g.input.pointerTarget() == this)
         g.showCursor(cursor);
+}
+
+void WaylandWindow::setScale(SurfaceScale scale)
+{
+    if (scale == m_scale)
+        return;
+    m_scale = scale;
+    if (m_callbacks.resized)
+        m_callbacks.resized();
+    requestFrame();
+}
+
+void WaylandWindow::outputsChanged()
+{
+    if (!m_fractional && !m_preferredScale)
+        setScale(SurfaceScale::fromInteger(m_platform.m_globals->scaleOf(m_outputs)));
 }
 
 void WaylandWindow::requestFrame()
@@ -625,8 +774,15 @@ bool WaylandWindow::presentWithGpu(const Scene &scene, Atlas &atlas, int width, 
 
 void WaylandWindow::present(const Scene &scene, Atlas &atlas)
 {
-    const int w = std::max(1, int(std::ceil(m_size.width)));
-    const int h = std::max(1, int(std::ceil(m_size.height)));
+    const BufferGeometry geometry = bufferGeometry(m_size, m_scale);
+    const int w = geometry.width;
+    const int h = geometry.height;
+    // (The surface's scale, committed with the frame either renderer presents.)
+    if (geometry.viewport)
+        wp_viewport_set_destination(m_viewport, std::max(1, int(std::ceil(m_size.width))),
+                                    std::max(1, int(std::ceil(m_size.height))));
+    else
+        wl_surface_set_buffer_scale(m_surface, geometry.bufferScale);
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
     if (presentWithGpu(scene, atlas, w, h))
         return;

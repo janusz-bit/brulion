@@ -41,9 +41,12 @@ atrament_wayland_protocol(_protocols ${_wp}/stable/xdg-shell/xdg-shell.xml)
 # The pointer's cursor by its name (cursor-shape-v1; its tablet tool's interface with it).
 atrament_wayland_protocol(_protocols ${_wp}/staging/cursor-shape/cursor-shape-v1.xml)
 atrament_wayland_protocol(_protocols ${_wp}/unstable/tablet/tablet-unstable-v2.xml)
+# A fractional scale (wp_fractional_scale_v1) shown through a viewport (wp_viewporter).
+atrament_wayland_protocol(_protocols ${_wp}/staging/fractional-scale/fractional-scale-v1.xml)
+atrament_wayland_protocol(_protocols ${_wp}/stable/viewporter/viewporter.xml)
 
 brulion_add_atrament_module(wayland
-    SOURCES waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
+    SOURCES surfacescale.cpp surfacescale.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
             ${_protocols}
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_WAYLAND)

@@ -70,9 +70,10 @@ struct Fixture {
     Window *window = nullptr;
     std::unique_ptr<VirtualSeat> seat;
 
-    bool start()
+    // The output's scale (1.5: a window of 800 × 600 logical px on its 1200 × 900).
+    bool start(double scale = 1)
     {
-        if (!sway.start())
+        if (!sway.start(1200, 900, scale))
             return false;
         platform = std::shared_ptr<WaylandPlatform>(WaylandPlatform::connect(sway.socket().constData()));
         if (!platform)
@@ -86,8 +87,8 @@ struct Fixture {
         return seat->ok()
                && platform->runUntil(
                        [&] {
-                           return host->contentSize() == Size{1200, 900} && platform->framesPresented() > 0
-                                  && host->isActive();
+                           return host->contentSize() == Size{float(1200 / scale), float(900 / scale)}
+                                  && platform->framesPresented() > 0 && host->isActive();
                        },
                        kWait);
     }
@@ -118,6 +119,7 @@ private Q_SLOTS:
     void clicksReachTheElement();
     void typingThroughTheKeymap();
     void cursorFollowsTheElement();
+    void fractionalScale();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -167,6 +169,25 @@ void TestAtramentWaylandSway::cursorFollowsTheElement()
     QVERIFY(shown(0));
     f.seat->moveTo({600, 500});
     QVERIFY(shown(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT));
+}
+
+// An output at 1.5 (wp_fractional_scale_v1): the window is 800 × 600 logical px drawn into a
+// buffer of 1200 × 900 shown through a viewport — the band at 1.5 × its place and size — and the
+// pointer's surface coordinates are logical: a click on the band is its own.
+void TestAtramentWaylandSway::fractionalScale()
+{
+    Fixture f;
+    QVERIFY2(f.start(1.5), f.sway.log().constData());
+    QVERIFY(f.until([&] { return f.host->scaleFactor() == 1.5f && f.platform->lastBufferStride() == 1200 * 4; }));
+    QCOMPARE(f.host->contentSize(), (Size{800, 600}));
+    const std::uint32_t *pixels = f.platform->lastBuffer();
+    const int stride = f.platform->lastBufferStride() / 4;
+    QCOMPARE(pixels[20 * stride + 20], 0xffff8000u);  // the band: (10, 10, 100 × 40) → (15, 15, 150 × 60)
+    QCOMPARE(pixels[20 * stride + 170], 0xffffffffu); // beside it
+    QCOMPARE(pixels[70 * stride + 160], 0xffff8000u);
+    f.seat->click({150, 60}); // output px: logical (100, 40), on the band
+    QVERIFY(f.until([&] { return f.read().clicks == 1; }));
+    QCOMPARE(f.host->mousePosition(), (Point{100, 40}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)
