@@ -3,6 +3,7 @@
 // Shared by Atrament's Qt host tests: a test pattern, Brulion's bundled fonts, and a view with the
 // kinds of things Brulion's views paint.
 
+#include "gpucases.h"
 #include "text/fonts.h"
 #include "ui/atrament.h"
 
@@ -15,26 +16,9 @@ namespace qtfixtures {
 
 using namespace brulion::atrament;
 
-inline Pixel px(int r, int g, int b, int a)
-{
-    return {std::uint8_t(r), std::uint8_t(g), std::uint8_t(b), std::uint8_t(a)};
-}
-
-// A premultiplied test pattern: hues across, alpha falling down.
-inline std::vector<Pixel> pattern(int w, int h)
-{
-    std::vector<Pixel> pixels;
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const int a = 255 - y * 160 / std::max(1, h - 1);
-            const int r = (x * 255 / std::max(1, w - 1)) * a / 255;
-            const int g = ((x + y) % 3 == 0 ? 255 : 40) * a / 255;
-            const int b = (255 - x * 255 / std::max(1, w - 1)) * a / 255;
-            pixels.push_back(px(r, g, b, a));
-        }
-    }
-    return pixels;
-}
+// (The test pattern and px() are the GPU cases', tests/atrament/gpucases.h.)
+using gpucases::pattern;
+using gpucases::px;
 
 inline std::shared_ptr<FontCollection> loadFonts()
 {

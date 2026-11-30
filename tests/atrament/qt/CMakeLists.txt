@@ -4,8 +4,9 @@
 # Fonts come from the source tree (assets/fonts).
 find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 foreach(_test tst_atrament_qt tst_atrament_qt_item)
-    brulion_add_test(${_test} SOURCES ${_test}.cpp qtfixtures.h
+    brulion_add_test(${_test} SOURCES ${_test}.cpp qtfixtures.h ../gpucases.h
         LIBS brulion_atrament_qt brulion_atrament_raster Qt6::GuiPrivate Qt6::Quick)
+    target_include_directories(${_test} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
     target_compile_definitions(${_test} PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endforeach()
 # The Qt host's accessibility bridge, through Qt's own QAccessible API (an offscreen window).
