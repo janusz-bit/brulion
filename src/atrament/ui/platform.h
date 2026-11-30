@@ -147,6 +147,9 @@ public:
     // Shows a frame (called from inside `Callbacks::frame`). A GPU renderer mirrors the atlas's
     // pages as textures and marks them clean once it has copied what changed.
     virtual void present(const Scene &scene, Atlas &atlas) = 0;
+    // Whether present() draws only `scene.damage()` (the pixels changed since the frame presented
+    // before): the Window works it out only for a platform that does (the browser's CPU path).
+    virtual bool usesDamage() const { return false; }
     virtual void setCursor(CursorStyle cursor) = 0;
     virtual void setTitle(std::u16string_view) { }
     // The system's look and motion for this window; a change calls `Callbacks::appearanceChanged`.

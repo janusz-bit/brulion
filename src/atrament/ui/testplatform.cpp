@@ -33,6 +33,8 @@ void TestWindow::accessibilityChanged(const std::vector<AccessibilityEvent> &eve
 {
     for (const AccessibilityEvent &e : events)
         m_accessEvents.push_back({e.type, e.node, e.parent, e.changed, std::u16string(e.oldText)});
+    if (onAccessibilityChanged)
+        onAccessibilityChanged();
 }
 
 void TestWindow::draw()

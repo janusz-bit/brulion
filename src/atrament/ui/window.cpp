@@ -192,40 +192,62 @@ void Window::draw()
         if (m_fling.active)
             m_platform->requestAnimationFrame();
 
-        // Element state nobody asked for in this frame is gone with its element.
-        for (auto it = m_states.begin(); it != m_states.end();) {
-            if (it->second->lastFrame != m_frameCount)
-                it = m_states.erase(it);
-            else
-                ++it;
-        }
+        dropStaleStates();
         m_app.textSystem().endFrame();
         if (m_frameCount % 64 == 0)
             m_app.atlas().collectGarbage(256);
-
-        m_stats.primitives = frame.scene.size();
-        m_stats.layoutNodes = m_layout.nodeCount();
-        m_stats.hitboxes = frame.hitboxes.size();
-        m_stats.arenaBytes = frame.arena.used();
-        const auto built = std::chrono::steady_clock::now();
-        m_stats.buildMicros = std::chrono::duration<double, std::micro>(built - started).count();
-        updateCursor();
-        m_platform->present(frame.scene, m_app.atlas());
-        const auto presented = std::chrono::steady_clock::now();
-        m_stats.presentMicros = std::chrono::duration<double, std::micro>(presented - built).count();
-        recordFrame(timing, m_frameCount, built, presented, frame.scene.size());
-        m_platform->inputStateChanged();
-        if (m_accessibilityEnabled && m_platform) {
-            // The previous frame's tree is intact until the next frame starts.
-            diffAccessibilityTrees(m_frames[1 - buildIndex].accessibility, frame.accessibility, m_accessEvents);
-            if (!m_accessEvents.empty()) {
-                // A bridge answering questions in the call must not start a frame inside this one.
-                m_drawing = true;
-                m_platform->accessibilityChanged(m_accessEvents);
-                m_drawing = false;
-            }
-        }
+        presentFrame(frame, m_frames[1 - buildIndex], timing, started);
     });
+}
+
+// Element state nobody asked for in this frame is gone with its element.
+void Window::dropStaleStates()
+{
+    std::erase_if(m_states, [frame = m_frameCount](const auto &state) { return state.second->lastFrame != frame; });
+}
+
+// The frame built shown: its numbers, the cursor, its damage on `previous` (for a platform that
+// draws only that), the platform's present, the profiler's record, the accessibility tree's
+// changes since `previous`.
+void Window::presentFrame(Frame &frame, const Frame &previous, FrameTiming &timing,
+                          std::chrono::steady_clock::time_point started)
+{
+    m_stats.primitives = frame.scene.size();
+    m_stats.layoutNodes = m_layout.nodeCount();
+    m_stats.hitboxes = frame.hitboxes.size();
+    m_stats.arenaBytes = frame.arena.used();
+    const auto built = std::chrono::steady_clock::now();
+    m_stats.buildMicros = std::chrono::duration<double, std::micro>(built - started).count();
+    updateCursor();
+    if (m_platform->usesDamage())
+        frame.scene.setDamage(damageSince(previous.scene, frame.scene));
+    m_platform->present(frame.scene, m_app.atlas());
+    const auto presented = std::chrono::steady_clock::now();
+    m_stats.presentMicros = std::chrono::duration<double, std::micro>(presented - built).count();
+    recordFrame(timing, m_frameCount, built, presented, frame.scene.size());
+    m_platform->inputStateChanged();
+    if (m_accessibilityEnabled) {
+        // The previous frame's tree is intact until the next frame starts.
+        diffAccessibilityTrees(previous.accessibility, frame.accessibility, m_accessEvents);
+        if (!m_accessEvents.empty()) {
+            // A bridge answering questions in the call must not start a frame inside this one.
+            m_drawing = true;
+            m_platform->accessibilityChanged(m_accessEvents);
+            m_drawing = false;
+        }
+    }
+}
+
+// The pixels `scene` changes on `previous`, the frame presented before it; none (all of them) for
+// the first frame and after the size or the scale changed.
+std::optional<Rect> Window::damageSince(const Scene &previous, const Scene &scene)
+{
+    const bool same = m_damageScale == m_scale && m_damageViewport == m_viewport;
+    m_damageScale = m_scale;
+    m_damageViewport = m_viewport;
+    if (!same)
+        return std::nullopt;
+    return sceneDamage(previous, scene);
 }
 
 // --- accessibility

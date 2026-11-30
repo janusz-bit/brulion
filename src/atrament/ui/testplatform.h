@@ -69,6 +69,8 @@ public:
     // Drawn by advance() at the next step of the virtual clock, not by settle().
     void requestAnimationFrame() override { m_animationFrameRequested = true; }
     void present(const Scene &scene, Atlas &atlas) override;
+    // (Its scenes carry their damage, for the tests: lastScene()->damage().)
+    bool usesDamage() const override { return true; }
     void setCursor(CursorStyle cursor) override { m_cursor = cursor; }
     void setTitle(std::u16string_view title) override { m_title = title; }
     Appearance appearance() const override { return m_appearance; }
@@ -143,6 +145,9 @@ public:
         std::u16string oldText;
     };
     std::vector<RecordedAccessibilityEvent> takeAccessibilityEvents() { return std::exchange(m_accessEvents, {}); }
+    // Called inside accessibilityChanged(), as a bridge answering a screen reader there would be
+    // (a test's: a frame asked for in the call).
+    std::function<void()> onAccessibilityChanged;
 
 private:
     bool send(const PlatformInput &input);

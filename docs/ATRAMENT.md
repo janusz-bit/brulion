@@ -3156,11 +3156,22 @@ cost asked first; the rest below as each lands.
     at 4× CPU). `Scene` gains `std::optional<Rect> damage` (device pixels; none: all of it), set
     by the Window before `present()`: the union of the bounds (cut by their masks) of the
     primitives in one frame and not in the other — new and gone, compared by value whatever
-    their order —, the whole window when the size or the scale changed, the atlas evicted a tile
-    (a tile's place may hold another glyph under the same values) or no frame came before. A
-    platform reads `scene.damage` and gives it to `RasterRenderer::render(…, damage)` and to its
-    put; the GPU path may ignore it. `PlatformWindow::present` keeps its signature. Tests: a
-    caret's blink damages the caret only, a hover a row, a scroll the list's box, a resize all.
+    their order —, the whole window when the size or the scale changed or no frame came before
+    (an atlas tile two consecutive frames share holds the same glyph: eviction takes only tiles
+    unused for long, so it needs no rule). A platform reads `scene.damage()` and gives it to
+    `RasterRenderer::render(…, damage)` and to its put; the GPU path may ignore it.
+    `PlatformWindow::present` keeps its signature. **Built** (2026-11-30): `sceneDamage(before,
+    after)` in scene/ (each primitive kind compared by all its values — a picture by its image
+    object —, matched through a hash of its kind and bounds), worked out by the Window only for a
+    platform whose `PlatformWindow::usesDamage()` says it draws only the damage (false by default:
+    no cost for the others; the test window's true). The damage is the change on the frame
+    presented last: a platform drawing into several buffers in turn adds the damages since that
+    buffer was drawn (its age). On the way `Window::draw` was split (its tail as
+    `presentFrame`, `dropStaleStates`): CRAP 14 → 9. Tests: `tst_atrament_scene` (the same scene,
+    a changed or moved primitive, any order, new and gone ones cut by their masks, every kind),
+    `tst_atrament_ui` (damageOfAFrame: none first, a box's in device pixels, nothing when nothing
+    changed, none after a resize and a new scale; and the cursor and the accessibility call the
+    split moved: cursorFollowsAFrameUnderAStillPointer, noFrameInsideTheAccessibilityCall).
   * *Appearance* — built already (`Appearance::reducedMotion`, `dark`, from the platform); the
     framework's animations following reduced motion are the manager's item.
   * *Drop* — built (PlatformWindow's `dragEntered` / `dragMoved` / `dragLeft` / `dropped` with

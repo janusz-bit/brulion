@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <functional>
+#include <unordered_map>
 
 namespace brulion::atrament {
 
@@ -21,6 +23,7 @@ std::shared_ptr<ImageData> ImageData::make(int width, int height, std::vector<Pi
 void Scene::clear()
 {
     m_primitives.clear();
+    m_damage.reset();
 }
 
 void Scene::insert(Primitive p)
@@ -41,14 +44,57 @@ Rect primitiveBounds(const Primitive &p)
             p);
 }
 
+namespace {
+
+// What a primitive can touch on screen: its bounds cut by its mask.
+Rect visibleBounds(const Primitive &p)
+{
+    const ContentMask &mask = std::visit([](const auto &prim) -> const ContentMask & { return prim.mask; }, p);
+    return primitiveBounds(p).intersected(mask.bounds);
+}
+
+// Equal primitives hash alike (their kind and bounds; equality settles the rest).
+std::size_t primitiveHash(const Primitive &p)
+{
+    const Rect b = primitiveBounds(p);
+    std::size_t h = p.index();
+    for (const float v : {b.left(), b.top(), b.width(), b.height()})
+        h = h * 1000003u ^ std::hash<float>{}(v);
+    return h;
+}
+
+} // namespace
+
 Rect Scene::bounds() const
 {
     Rect total;
-    for (const Primitive &p : m_primitives) {
-        const ContentMask &mask = std::visit([](const auto &prim) -> const ContentMask & { return prim.mask; }, p);
-        total = total.united(primitiveBounds(p).intersected(mask.bounds));
-    }
+    for (const Primitive &p : m_primitives)
+        total = total.united(visibleBounds(p));
     return total;
+}
+
+Rect sceneDamage(const Scene &before, const Scene &after)
+{
+    const std::vector<Primitive> &earlier = before.primitives();
+    std::unordered_multimap<std::size_t, std::size_t> byHash;
+    byHash.reserve(earlier.size());
+    for (std::size_t i = 0; i < earlier.size(); ++i)
+        byHash.emplace(primitiveHash(earlier[i]), i);
+    std::vector<bool> matched(earlier.size(), false);
+    Rect damage;
+    for (const Primitive &p : after.primitives()) {
+        const auto [first, last] = byHash.equal_range(primitiveHash(p));
+        const auto same =
+                std::find_if(first, last, [&](const auto &e) { return !matched[e.second] && earlier[e.second] == p; });
+        if (same != last)
+            matched[same->second] = true;
+        else
+            damage = damage.united(visibleBounds(p));
+    }
+    for (std::size_t i = 0; i < earlier.size(); ++i)
+        if (!matched[i])
+            damage = damage.united(visibleBounds(earlier[i]));
+    return damage;
 }
 
 void PathBuilder::moveTo(Point p)

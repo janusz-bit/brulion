@@ -571,6 +571,9 @@ private Q_SLOTS:
     void safeAreaReachesViews();
     void shareGoesToThePlatform();
     void platformDefaultsChangeNothing();
+    void damageOfAFrame();
+    void cursorFollowsAFrameUnderAStillPointer();
+    void noFrameInsideTheAccessibilityCall();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -1347,6 +1350,99 @@ void TestAtramentUi::platformDefaultsChangeNothing()
     } window;
     QCOMPARE(window.appearance(), Appearance{});
     QCOMPARE(window.safeArea(), Edges{});
+}
+
+// The pixels a frame changes on the one presented before (Scene::damage, for a platform that draws
+// only those): none for the first frame and after a resize or a new scale, a box's when only it
+// changed (in device pixels), nothing when nothing did.
+namespace {
+struct TwoBoxes {
+    bool lit = false;
+    explicit TwoBoxes(Context<TwoBoxes> &) { }
+    AnyElement render(Window &, Context<TwoBoxes> &)
+    {
+        return div()
+                .sizeFull()
+                .bg(rgb(0xffffff))
+                .child(div().absolute().left(10).top(10).size(20).bg(rgb(0x00ff00)))
+                .child(div().absolute()
+                               .left(50)
+                               .top(10)
+                               .size(20)
+                               .bg(lit ? rgb(0xff0000) : rgb(0x0000ff))
+                               .when(lit, [](Div &&d) { return std::move(d).cursorPointer().ariaLabel(u"lit"); }));
+    }
+};
+} // namespace
+
+void TestAtramentUi::damageOfAFrame()
+{
+    Harness h({100, 50}, 2);
+    Entity<TwoBoxes> boxes = h.app.newEntity<TwoBoxes>();
+    h.app.openWindow(h.tw, boxes);
+    h.tw.settle();
+    QVERIFY(!h.tw.lastScene()->damage()); // (the first frame: all of it)
+    boxes.update(h.app, [](TwoBoxes &b, Context<TwoBoxes> &cx) {
+        b.lit = true;
+        cx.notify();
+    });
+    h.tw.settle();
+    QCOMPARE(h.tw.lastScene()->damage(), std::optional<Rect>(Rect{{100, 20}, {40, 40}}));
+    h.app.windows().front()->refresh();
+    h.tw.settle();
+    QCOMPARE(h.tw.lastScene()->damage(), std::optional<Rect>(Rect{}));
+    h.tw.resize({120, 50});
+    h.tw.settle();
+    QVERIFY(!h.tw.lastScene()->damage());
+    h.tw.setScaleFactor(1);
+    h.tw.settle();
+    QVERIFY(!h.tw.lastScene()->damage());
+    // (The test window's pixels stay the whole frame's.)
+    QVERIFY(h.tw.pixel(55, 15) == (Pixel{255, 0, 0, 255}));
+}
+
+// The element under a pointer that has not moved changes its cursor in a new frame: the platform's
+// cursor follows (each frame's).
+void TestAtramentUi::cursorFollowsAFrameUnderAStillPointer()
+{
+    Harness h({100, 50});
+    Entity<TwoBoxes> boxes = h.app.newEntity<TwoBoxes>();
+    h.app.openWindow(h.tw, boxes);
+    h.tw.settle();
+    h.tw.simulateMouseMove({60, 20});
+    QCOMPARE(h.tw.cursor(), CursorStyle::Arrow);
+    boxes.update(h.app, [](TwoBoxes &b, Context<TwoBoxes> &cx) {
+        b.lit = true; // (lit: a pointing hand over it)
+        cx.notify();
+    });
+    h.tw.settle();
+    QCOMPARE(h.tw.cursor(), CursorStyle::PointingHand);
+}
+
+// A frame asked for while the Window tells the platform of the accessibility tree's changes (a
+// bridge answering a screen reader in the call) is not built inside that frame.
+void TestAtramentUi::noFrameInsideTheAccessibilityCall()
+{
+    Harness h({100, 50});
+    Entity<TwoBoxes> boxes = h.app.newEntity<TwoBoxes>();
+    Window &w = h.app.openWindow(h.tw, boxes);
+    w.setAccessibilityEnabled(true);
+    h.tw.settle();
+    int inside = 0;
+    const int before = h.tw.framesPresented();
+    h.tw.onAccessibilityChanged = [&] {
+        const int frames = h.tw.framesPresented();
+        w.draw();
+        inside += h.tw.framesPresented() - frames;
+    };
+    boxes.update(h.app, [](TwoBoxes &b, Context<TwoBoxes> &cx) {
+        b.lit = true;
+        cx.notify();
+    });
+    h.tw.settle();
+    h.tw.onAccessibilityChanged = {};
+    QVERIFY(h.tw.framesPresented() > before);
+    QCOMPARE(inside, 0);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)

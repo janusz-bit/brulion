@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct Background {
     static Background solid(Color c) { return { Kind::Solid, c, c, 180 }; }
     static Background linear(float angleDegrees, Color from, Color to) { return { Kind::LinearGradient, from, to, angleDegrees }; }
     bool isTransparent() const { return color.isTransparent() && (kind == Kind::Solid || color2.isTransparent()); }
+    bool operator==(const Background &) const = default;
 };
 
 struct Quad {
@@ -47,6 +49,7 @@ struct Quad {
     Color borderColor;
     Edges borderWidths;
     Corners cornerRadii;
+    bool operator==(const Quad &) const = default;
 };
 
 // A blurred rounded rectangle — box-shadow's shape after offset and spread are applied to
@@ -57,6 +60,7 @@ struct Shadow {
     Corners cornerRadii;
     Color color;
     float blurRadius = 0;
+    bool operator==(const Shadow &) const = default;
 };
 
 // Coverage from an Alpha atlas tile, tinted. `bounds` is in whole device pixels, the tile's size.
@@ -65,6 +69,7 @@ struct MonochromeSprite {
     ContentMask mask;
     Color color;
     AtlasTile tile;
+    bool operator==(const MonochromeSprite &) const = default;
 };
 
 // Premultiplied colour from a Color atlas tile, scaled into `bounds`.
@@ -74,6 +79,7 @@ struct ColorSprite {
     AtlasTile tile;
     float opacity = 1;
     bool grayscale = false;
+    bool operator==(const ColorSprite &) const = default;
 };
 
 // A decoded picture, premultiplied RGBA8, shared by every frame that shows it.
@@ -96,6 +102,8 @@ struct Picture {
     Rect source;
     float opacity = 1;
     bool grayscale = false;
+    // (The same image object: another with the same pixels is another picture.)
+    bool operator==(const Picture &) const = default;
 };
 
 // A filled polygon (non-zero), possibly of several contours. Points in device pixels.
@@ -105,6 +113,7 @@ struct PathPrimitive {
     Rect bounds; // of all points
     std::vector<Point> points;
     std::vector<std::uint32_t> contourEnds; // index one past each contour's last point
+    bool operator==(const PathPrimitive &) const = default;
 };
 
 struct Underline {
@@ -113,6 +122,7 @@ struct Underline {
     Color color;
     float thickness = 1;
     bool wavy = false;
+    bool operator==(const Underline &) const = default;
 };
 
 using Primitive = std::variant<Quad, Shadow, MonochromeSprite, ColorSprite, Picture, PathPrimitive, Underline>;
@@ -129,8 +139,14 @@ public:
     // The union of every primitive's visible bounds.
     Rect bounds() const;
 
+    // The pixels that differ from the frame presented before it (device px; none: all of them),
+    // the Window's (sceneDamage) for a platform that draws only those.
+    std::optional<Rect> damage() const { return m_damage; }
+    void setDamage(std::optional<Rect> damage) { m_damage = damage; }
+
 private:
     std::vector<Primitive> m_primitives;
+    std::optional<Rect> m_damage;
 };
 
 // Builds a PathPrimitive: moveTo/lineTo/curves in device pixels, flattened to lines.
@@ -155,5 +171,10 @@ private:
 
 // The bounds a primitive can touch, before its mask.
 Rect primitiveBounds(const Primitive &p);
+
+// The pixels two frames' scenes differ in: the union of the visible bounds (cut by their masks) of
+// the primitives in one and not in the other — compared by value, whatever their order; empty
+// when they are the same.
+Rect sceneDamage(const Scene &before, const Scene &after);
 
 } // namespace brulion::atrament

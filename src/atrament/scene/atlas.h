@@ -32,6 +32,7 @@ struct AtlasTile {
     int width = 0;
     int height = 0;
     bool isEmpty() const { return width <= 0 || height <= 0; }
+    bool operator==(const AtlasTile &) const = default;
 };
 
 // A bitmap to put into the atlas: A8 (`bytesPerPixel` 1) or premultiplied RGBA8 (4).

@@ -31,6 +31,7 @@
 #include "ui/style.h"
 #include "ui/touch.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,6 +42,8 @@
 #include <vector>
 
 namespace brulion::atrament {
+
+struct FrameTiming;
 
 struct GlyphImage;
 
@@ -432,6 +435,10 @@ private:
     // first, the topmost of equally near ones (0: none).
     HitboxId nearestGrownHit(const Frame &frame, Point position, std::size_t floor) const;
     void updateCursor();
+    void dropStaleStates();
+    void presentFrame(Frame &frame, const Frame &previous, FrameTiming &timing,
+                      std::chrono::steady_clock::time_point started);
+    std::optional<Rect> damageSince(const Scene &previous, const Scene &scene);
     bool dispatchMouse(const PlatformInput &input);
     // --- touch (ui/touch.cpp)
     bool isTouchInput(const PlatformInput &input) const;
@@ -471,6 +478,9 @@ private:
     LayoutEngine m_layout;
     Size m_viewport;
     float m_scale = 1;
+    // The viewport and scale of the frame presented last with its damage (none: no frame yet).
+    Size m_damageViewport;
+    float m_damageScale = 0;
     Appearance m_appearance;
     Edges m_safeArea;
     Point m_mouse { -1e9f, -1e9f };

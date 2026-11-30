@@ -43,6 +43,11 @@ private Q_SLOTS:
     void atlasRejectsWrongFormat();
     void pathBounds();
     void sceneBoundsUnderMask();
+    void damageOfTheSameSceneIsNone();
+    void damageOfAChangedPrimitive();
+    void damageWhateverTheOrder();
+    void damageOfNewAndGonePrimitivesCutByTheirMasks();
+    void damageOfEveryKind();
 };
 
 void TestAtramentScene::atlasInsertsOnce()
@@ -226,6 +231,104 @@ void TestAtramentScene::sceneBoundsUnderMask()
     const Rect b = scene.bounds();
     QCOMPARE(b.left(), 10.0f);
     QVERIFY(b.right() > 210 + 6);
+}
+
+// --- Damage: the pixels two frames' scenes differ in (Window's Scene::damage) -------------------
+
+namespace {
+Quad quad(Rect bounds, Color colour, Rect mask = Rect{{0, 0}, {1000, 1000}})
+{
+    Quad q;
+    q.bounds = bounds;
+    q.mask = ContentMask{mask};
+    q.background = Background::solid(colour);
+    return q;
+}
+Scene sceneOf(std::initializer_list<Primitive> primitives)
+{
+    Scene s;
+    for (const Primitive &p : primitives)
+        s.insert(p);
+    return s;
+}
+} // namespace
+
+void TestAtramentScene::damageOfTheSameSceneIsNone()
+{
+    const Scene a = sceneOf({quad({{0, 0}, {10, 10}}, rgb(0xff0000)), quad({{20, 0}, {10, 10}}, rgb(0x00ff00))});
+    const Scene b = sceneOf({quad({{0, 0}, {10, 10}}, rgb(0xff0000)), quad({{20, 0}, {10, 10}}, rgb(0x00ff00))});
+    QVERIFY(sceneDamage(a, b).isEmpty());
+    QVERIFY(sceneDamage(Scene{}, Scene{}).isEmpty());
+    // A scene cleared for the next frame has no damage until the Window gives it its own.
+    Scene c = a;
+    c.setDamage(Rect{{0, 0}, {5, 5}});
+    c.clear();
+    QVERIFY(!c.damage() && c.isEmpty());
+}
+
+// A primitive changed (its colour): its bounds, nothing else.
+void TestAtramentScene::damageOfAChangedPrimitive()
+{
+    const Scene a = sceneOf({quad({{0, 0}, {10, 10}}, rgb(0xff0000)), quad({{20, 5}, {10, 10}}, rgb(0x00ff00))});
+    const Scene b = sceneOf({quad({{0, 0}, {10, 10}}, rgb(0xff0000)), quad({{20, 5}, {10, 10}}, rgb(0x0000ff))});
+    QCOMPARE(sceneDamage(a, b), (Rect{{20, 5}, {10, 10}}));
+    // Moved: where it was and where it is.
+    const Scene c = sceneOf({quad({{0, 0}, {10, 10}}, rgb(0xff0000)), quad({{40, 5}, {10, 10}}, rgb(0x00ff00))});
+    QCOMPARE(sceneDamage(a, c), (Rect{{20, 5}, {30, 10}}));
+}
+
+// The same primitives in another order: nothing (the batches' order is the renderer's).
+void TestAtramentScene::damageWhateverTheOrder()
+{
+    const Quad red = quad({{0, 0}, {10, 10}}, rgb(0xff0000));
+    const Quad green = quad({{20, 0}, {10, 10}}, rgb(0x00ff00));
+    QVERIFY(sceneDamage(sceneOf({red, green, red}), sceneOf({red, red, green})).isEmpty());
+    // A second copy is one more, not the same one.
+    QCOMPARE(sceneDamage(sceneOf({red}), sceneOf({red, red})), red.bounds);
+}
+
+// A new primitive and a gone one: their visible parts (cut by their masks), the union.
+void TestAtramentScene::damageOfNewAndGonePrimitivesCutByTheirMasks()
+{
+    const Quad kept = quad({{0, 0}, {10, 10}}, rgb(0xff0000));
+    const Quad gone = quad({{100, 100}, {50, 50}}, rgb(0x00ff00), {{100, 100}, {20, 20}});
+    const Quad added = quad({{200, 0}, {10, 10}}, rgb(0x0000ff));
+    QCOMPARE(sceneDamage(sceneOf({kept, gone}), sceneOf({kept, added})), (Rect{{100, 0}, {110, 120}}));
+    QCOMPARE(sceneDamage(sceneOf({kept}), sceneOf({kept, added})), added.bounds);
+    QCOMPARE(sceneDamage(sceneOf({kept, gone}), sceneOf({kept})), (Rect{{100, 100}, {20, 20}}));
+    QCOMPARE(sceneDamage(sceneOf({gone, kept}), sceneOf({kept})), (Rect{{100, 100}, {20, 20}})); // (the first gone)
+}
+
+// Every kind compared by all its values: one value changed is a change.
+void TestAtramentScene::damageOfEveryKind()
+{
+    const ContentMask all{{{0, 0}, {1000, 1000}}};
+    Shadow shadow{{{10, 10}, {20, 20}}, all, {}, rgb(0), 4};
+    MonochromeSprite glyph{{{40, 0}, {8, 12}}, all, rgb(0x101010), AtlasTile{0, AtlasKind::Alpha, 1, 2, 8, 12}};
+    ColorSprite emoji{{{60, 0}, {16, 16}}, all, AtlasTile{0, AtlasKind::Color, 3, 4, 16, 16}};
+    Picture picture{{{80, 0}, {16, 16}}, all, {}, ImageData::make(1, 1, {Pixel{1, 2, 3, 255}}), {}};
+    PathPrimitive path{all, rgb(0x202020), {{100, 0}, {10, 10}}, {{100, 0}, {110, 0}, {105, 10}}, {3}};
+    Underline underline{{{120, 10}, {30, 2}}, all, rgb(0x303030)};
+    const Scene before = sceneOf({shadow, glyph, emoji, picture, path, underline});
+    QVERIFY(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, path, underline})).isEmpty());
+    Shadow blurred = shadow;
+    blurred.blurRadius = 6;
+    QVERIFY(!sceneDamage(before, sceneOf({blurred, glyph, emoji, picture, path, underline})).isEmpty());
+    MonochromeSprite other = glyph;
+    other.tile.x = 9; // (another glyph's tile, the same place)
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, other, emoji, picture, path, underline})), glyph.bounds);
+    ColorSprite faded = emoji;
+    faded.opacity = 0.5f;
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, faded, picture, path, underline})), emoji.bounds);
+    Picture another = picture;
+    another.image = ImageData::make(1, 1, {Pixel{1, 2, 3, 255}}); // (another image, the same pixels)
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, another, path, underline})), picture.bounds);
+    PathPrimitive moved = path;
+    moved.points[2] = {106, 10};
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, moved, underline})), path.bounds);
+    Underline wavy = underline;
+    wavy.wavy = true;
+    QCOMPARE(sceneDamage(before, sceneOf({shadow, glyph, emoji, picture, path, wavy})), underline.bounds);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentScene)
