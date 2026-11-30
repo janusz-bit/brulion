@@ -161,6 +161,9 @@ public:
     /// The first visible item under `root` (invisible ones and their children skipped) named
     /// `name`, or null.
     Q_INVOKABLE QQuickItem *findShown(QQuickItem *root, const QString &name) const;
+    /// `rect` of `item` (in its coordinates) lies in its window and inside every clipping ancestor
+    /// (a Flickable's viewport, a clipped list): nothing scrolled or clipped away covers it.
+    Q_INVOKABLE bool inSight(QQuickItem *item, const QRectF &rect) const;
     /// The first visible rendered rich text under `root` (invisible items and their children
     /// skipped): a Text or TextEdit whose textFormat is RichText, with linkAt(); null for none.
     Q_INVOKABLE QQuickItem *findRendered(QQuickItem *root) const;

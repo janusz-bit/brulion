@@ -71,37 +71,45 @@ Item {
         test.partRect(test.rowOf(key), "control")
         const y = test._rect.y
         const height = test._rect.height
-        if (height > 0) {
+        if (height > 0 && DevTest.inSight(test.group, test._rect)) {
             test._top = test.group.mapToItem(null, 0, y)
             const top = test._top.y
             test._bottom = test.group.mapToItem(null, 0, y + height)
             const bottom = test._bottom.y
-            // (Clear of the window's edges: the status bar lies over its bottom.)
+            // (Clear of the window's edges: the status bar lies over its bottom. Still: where it
+            // was at the last look — the groups above it may still be loading and push it down.)
+            const still = top === test._lastTop
+            test._lastTop = top
             if (top >= 40 && bottom <= test.Window.height - 40)
-                return true
+                return still
         }
+        test._lastTop = -1
         test.group.viewRevealRow(test.rowOf(key))
         return false
+    }
+    property real _lastTop: -1
+    /// A click at `share` of the width of the row's part once the row is shown and still — in the
+    /// same step as that look, so nothing moves in between (a waitFor's condition).
+    function clickWhenShown(key: string, part: string, share: real): bool {
+        if (!test.shown(key))
+            return false
+        test.clickAt(test.rowOf(key), part, share)
+        return true
     }
     function runSteps(): void {
         if (test.at())
             test.waitFor(test.group.contentHeight > 0 && test.shown("aiProvider"))
-        if (test.at()) {
+        if (test.at())
             test.check(Math.abs(test.group.height - test.group.contentHeight) < 1, "the AI group is as tall as its rows: " + test.group.height)
-            // (The second segment: OpenAI-compatible.)
-            const count = AppController.localAi.available ? 3 : 2
-            test.clickAt(test.rowOf("aiProvider"), "control", 1.5 / count)
-        }
+        // (The second segment: OpenAI-compatible.)
+        if (test.at())
+            test.waitFor(test.clickWhenShown("aiProvider", "control", 1.5 / (AppController.localAi.available ? 3 : 2)))
         if (test.at())
             test.waitFor(AppSettings.aiProvider === "openai")
         if (test.at())
             test.check(AppSettings.aiProvider === "openai", "the OpenAI-compatible provider: " + AppSettings.aiProvider)
         if (test.at())
-            test.waitFor(test.shown("aiModel"))
-        if (test.at()) {
-            test.partRect(test.rowOf("aiModel"), "control")
-            events.mouseClick(test.group, test._rect.x + test._rect.width / 2, test._rect.y + test._rect.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
-        }
+            test.waitFor(test.clickWhenShown("aiModel", "control", 0.5))
         if (test.at())
             test.waitFor(test.group.viewCurrentRow() === test.rowOf("aiModel"))
         if (test.at()) {
@@ -116,11 +124,9 @@ Item {
             test.waitFor(AppSettings.aiModel === "qwen")
         if (test.at())
             test.check(AppSettings.aiModel === "qwen", "a model's name typed and saved: " + AppSettings.aiModel)
+        // (The last of three segments: Never.)
         if (test.at())
-            test.waitFor(test.shown("aiChatNotify"))
-        if (test.at())
-            // (The last of three segments: Never.)
-            test.clickAt(test.rowOf("aiChatNotify"), "control", 5 / 6)
+            test.waitFor(test.clickWhenShown("aiChatNotify", "control", 5 / 6))
         if (test.at())
             test.waitFor(AppSettings.aiChatNotify === "never")
         if (test.at())

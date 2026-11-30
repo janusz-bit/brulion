@@ -381,6 +381,19 @@ QQuickItem *DevTest::findShown(QQuickItem *root, const QString &name) const
     return firstWhere(root, namedAs(name), shownItem);
 }
 
+bool DevTest::inSight(QQuickItem *item, const QRectF &rect) const
+{
+    if (!item || !item->window() || rect.isEmpty())
+        return false;
+    const QRectF scene = item->mapRectToScene(rect);
+    if (!QRectF(QPointF(0, 0), item->window()->size()).contains(scene))
+        return false;
+    for (QQuickItem *a = item->parentItem(); a; a = a->parentItem())
+        if (a->clip() && !a->mapRectToScene(a->boundingRect()).contains(scene))
+            return false;
+    return true;
+}
+
 QQuickItem *DevTest::findRendered(QQuickItem *root) const
 {
     return firstWhere(

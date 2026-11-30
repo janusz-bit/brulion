@@ -72,17 +72,30 @@ Item {
         test.partRect(test.rowOf(key), "control")
         const y = test._rect.y
         const height = test._rect.height
-        if (height > 0) {
+        if (height > 0 && DevTest.inSight(test.group, test._rect)) {
             test._top = test.group.mapToItem(null, 0, y)
             const top = test._top.y
             test._bottom = test.group.mapToItem(null, 0, y + height)
             const bottom = test._bottom.y
-            // (Clear of the window's edges: the status bar lies over its bottom.)
+            // (Clear of the window's edges: the status bar lies over its bottom. Still: where it
+            // was at the last look — the groups above it may still be loading and push it down.)
+            const still = top === test._lastTop
+            test._lastTop = top
             if (top >= 40 && bottom <= test.Window.height - 40)
-                return true
+                return still
         }
+        test._lastTop = -1
         test.group.viewRevealRow(test.rowOf(key))
         return false
+    }
+    property real _lastTop: -1
+    /// A click at `share` of the width of the row's part once the row is shown and still — in the
+    /// same step as that look, so nothing moves in between (a waitFor's condition).
+    function clickWhenShown(key: string, part: string, share: real): bool {
+        if (!test.shown(key))
+            return false
+        test.clickAt(test.rowOf(key), part, share)
+        return true
     }
     function runSteps(): void {
         if (test.at())
