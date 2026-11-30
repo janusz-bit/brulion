@@ -90,12 +90,12 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --now "2026-10-14 10:00")
     # All pages drawn by Atrament (qml/dev/AllPagesAtramentSelfTest.qml): the pages drawn, ↓ from the
     # filter into the list, ↓, a page clicked.
-    brulion_atrament_selftest(tst_views_qml_atrament_pages
+    brulion_atrament_selftest(tst_views_qml_atrament_pages PHONE
         ARGS --demo --route allPages --editor-script pages-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
     # The tag list drawn by Atrament (qml/dev/TagsAtramentSelfTest.qml): the tags drawn, ↓ from the
     # filter into the list, ↓, a tag clicked.
-    brulion_atrament_selftest(tst_views_qml_atrament_tags
+    brulion_atrament_selftest(tst_views_qml_atrament_tags PHONE
         ARGS --demo --route tags --editor-script tags-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
