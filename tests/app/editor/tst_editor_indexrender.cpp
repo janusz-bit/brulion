@@ -143,7 +143,7 @@ private Q_SLOTS:
         QSignalSpy changed(f.model(), &QAbstractItemModel::dataChanged);
         QVERIFY(f.change(u"Nowa strona.md"_s, u"- nowa, świeża\n"_s));
         QVERIFY(changes(changed, *f.model())
-                        .contains(u"0-2:html,renderedText,embeds,onlyEmbeds,transclusions,properties"_s));
+                        .contains(u"0-2:html,renderedText,embeds,onlyEmbeds,transclusions,properties,marginTicks"_s));
         QVERIFY(f.html(0) != unresolved);
         QCOMPARE(f.html(1), resolved);
         // A rename: the old name no longer resolves.
