@@ -310,7 +310,7 @@ declare b: {
         -- b.ui.pager("November 2026", { previous = { label = …, params = { month = "2026-10" } }, next = …, reset = … })
         pager: (title: string, options: { [string]: any }?) -> Node,
         open: (label: string, view: string, params: { [string]: any }?, options: { [string]: any }?) -> Node,
-        run: (label: string, command: string) -> Node,
+        run: (label: string, command: string, options: { icon: string? }?) -> Node,
         input: (spec: { [string]: any }) -> Node,
         select: (spec: { [string]: any }) -> Node,
         slider: (spec: { [string]: any }) -> Node,

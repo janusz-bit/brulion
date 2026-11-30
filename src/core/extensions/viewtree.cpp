@@ -220,11 +220,17 @@ const QHash<QString, ControlReader> &controlReaders()
              }},
             {u"text"_s, [](const QVariantMap &n) -> Control { return textNode(n); }},
             {u"link"_s, [](const QVariantMap &n) -> Control { return linkNode(n); }},
-            {u"button"_s, [](const QVariantMap &n) -> Control { return Button{textAt(n, u"label"_s), actionOf(n), lookOf(n)}; }},
+            {u"button"_s,
+             [](const QVariantMap &n) -> Control { return Button{textAt(n, u"label"_s), actionOf(n), lookOf(n)}; }},
             {u"open"_s, [](const QVariantMap &n) -> Control { return openNode(n); }},
-            {u"run"_s, [](const QVariantMap &n) -> Control { return Run{textAt(n, u"label"_s), {textAt(n, u"command"_s)}}; }},
+            {u"run"_s,
+             [](const QVariantMap &n) -> Control {
+                 return Run{textAt(n, u"label"_s), {textAt(n, u"command"_s)}, textAt(n, u"icon"_s)};
+             }},
             {u"menu"_s,
-             [](const QVariantMap &n) -> Control { return MenuButton{textAt(n, u"label"_s), menuNamed(n.value(u"items"_s))}; }},
+             [](const QVariantMap &n) -> Control {
+                 return MenuButton{textAt(n, u"label"_s), menuNamed(n.value(u"items"_s))};
+             }},
             {u"input"_s,
              [](const QVariantMap &n) -> Control {
                  return Input{textAt(n, u"value"_s),        textAt(n, u"placeholder"_s),  textAt(n, u"label"_s),
@@ -234,9 +240,13 @@ const QHash<QString, ControlReader> &controlReaders()
             {u"select"_s, [](const QVariantMap &n) -> Control { return selectNode(n); }},
             {u"slider"_s, [](const QVariantMap &n) -> Control { return sliderNode(n); }},
             {u"date"_s,
-             [](const QVariantMap &n) -> Control { return DateField{textAt(n, u"value"_s), textAt(n, u"label"_s), actionOf(n)}; }},
+             [](const QVariantMap &n) -> Control {
+                 return DateField{textAt(n, u"value"_s), textAt(n, u"label"_s), actionOf(n)};
+             }},
             {u"toggle"_s,
-             [](const QVariantMap &n) -> Control { return Toggle{n.value(u"on"_s).toBool(), textAt(n, u"label"_s), actionOf(n)}; }},
+             [](const QVariantMap &n) -> Control {
+                 return Toggle{n.value(u"on"_s).toBool(), textAt(n, u"label"_s), actionOf(n)};
+             }},
             {u"progress"_s, [](const QVariantMap &n) -> Control { return progressNode(n); }},
     };
     return kReaders;

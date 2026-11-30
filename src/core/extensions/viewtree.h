@@ -147,6 +147,7 @@ struct Open {
 struct Run {
     QString label;
     RunCommand target;
+    QString icon; ///< beside its label ("": none — a page's header gives it "play")
 };
 /// b.ui.menu: a "⋯" whose menu lists `items`; `label` names it.
 struct MenuButton {

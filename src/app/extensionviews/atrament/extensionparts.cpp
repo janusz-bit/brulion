@@ -31,7 +31,7 @@ std::pair<QString, QString> buttonWordsOf(const vt::Control &c)
     if (const auto *o = std::get_if<vt::Open>(&c))
         return {o->label, o->look.icon};
     if (const auto *r = std::get_if<vt::Run>(&c))
-        return {r->label, u"play"_s};
+        return {r->label, r->icon.isEmpty() ? u"play"_s : r->icon};
     return {};
 }
 

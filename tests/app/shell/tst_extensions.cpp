@@ -100,7 +100,8 @@ const QString kParts =
         u"---\ntags: [extension]\n---\n```luau\n"
         "b.view(\"czesci\", function(params)\n"
         "    return b.ui.column({\n"
-        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\") }),\n"
+        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\", { icon = "
+        "\"timer\" }) }),\n"
         "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view "
         "= \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
         "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = "
@@ -1266,6 +1267,9 @@ private Q_SLOTS:
         QCOMPARE(line(0, ExtensionViewModel::TextRole).toString(), u"Siłownia"_s);
         QCOMPARE(line(0, ExtensionViewModel::HintRole).toString(), u"Treningi"_s);
         QCOMPARE(controlKinds(controlsOf(model, 0)), QStringList{u"run"_s});
+        const ExtensionControlsModel *button = controlsOf(model, 0);
+        QCOMPARE(button->data(button->index(0), ExtensionControlsModel::IconRole).toString(),
+                 u"timer"_s); // (the run's own)
         const QVariantList tabs = line(1, ExtensionViewModel::ItemsRole).toList();
         QCOMPARE(tabs.size(), 2);
         QVERIFY(tabs[0].toMap().value(u"selected"_s).toBool()); // the view drawn

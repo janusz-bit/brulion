@@ -548,7 +548,7 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Open &o)
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Run &r)
 {
     return at::div().flexRow().justifyCenter().child(
-            smallButton(row, -1, r.label, {}, SmallAction::Tap, {}, ButtonStyle::Primary, m_look.controlHeight));
+            smallButton(row, -1, r.label, r.icon, SmallAction::Tap, {}, ButtonStyle::Primary, m_look.controlHeight));
 }
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::MenuButton &m)
 {
@@ -1085,7 +1085,7 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Run &r)
 {
-    return smallButton(row, index, r.label, {}, SmallAction::Tap, {}, ButtonStyle::Primary);
+    return smallButton(row, index, r.label, r.icon, SmallAction::Tap, {}, ButtonStyle::Primary);
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::MenuButton &m)
 {

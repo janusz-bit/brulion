@@ -157,7 +157,13 @@ function ui.open(label, view, params, options)
     end
     return node
 end
-function ui.run(label, command) return { type = "run", label = label, command = command } end
+function ui.run(label, command, options)
+    local node = { type = "run", label = label, command = command }
+    if type(options) == "table" then
+        node.icon = options.icon
+    end
+    return node
+end
 -- The controls that take what is typed or chosen (docs/EXTENSIONS.md "Views"): each calls its action
 -- with its args and the new `value`.
 local function spec(value, name)

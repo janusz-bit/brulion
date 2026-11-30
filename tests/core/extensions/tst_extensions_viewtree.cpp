@@ -168,7 +168,7 @@ private Q_SLOTS:
             b.ui.button("Bez akcji"),
             b.ui.open("Lista", "lista", { tag = "książki" }),
             b.ui.open("Wróć", "", {}, { icon = "arrow-left", key = "escape" }),
-            b.ui.run("Zacznij", "start"),
+            b.ui.run("Zacznij", "start", { icon = "plus" }),
             b.ui.link("Przysiad", "Siad", 12),
             b.ui.link("Bez linii"),
         })"_s);
@@ -196,6 +196,7 @@ private Q_SLOTS:
         QVERIFY(back.styled);
         QCOMPARE(back.target.view, QString());
         QCOMPARE(back.look.key, u"escape"_s);
+        QCOMPARE(as<vt::Run>(lines[4]).icon, u"plus"_s); // (its own icon)
         const auto target = vt::targetOf(lines[4].content);
         QVERIFY(target && std::holds_alternative<vt::RunCommand>(*target));
         QCOMPARE(std::get<vt::RunCommand>(*target).command, u"start"_s);

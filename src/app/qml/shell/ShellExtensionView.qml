@@ -567,6 +567,7 @@ ListView {
                 id: runLine
                 required property int index
                 required property string lineText
+                required property string lineIcon
                 contentHeight: runButton.implicitHeight
                 BButton {
                     id: runButton
@@ -574,7 +575,8 @@ ListView {
                     x: runLine.contentX + (runLine.contentWidth - width) / 2
                     y: runLine.topPad
                     text: runLine.lineText
-                    // (No icon: "play" read as playing media — "Add habit" is no recording.)
+                    // (Its own icon only: "play" read as playing media — "Add habit" is no recording.)
+                    iconName: runLine.lineIcon
                     variant: "primary"
                     onClicked: list.lines.activate(runLine.index)
                 }
@@ -1933,7 +1935,9 @@ ListView {
                                     id: runControl
                                     required property int controlIndex
                                     required property string controlText
+                                    required property string controlIcon
                                     text: runControl.controlText
+                                    iconName: runControl.controlIcon
                                     size: "small"
                                     variant: "primary"
                                     onClicked: list.lines.activateControl(row.index, runControl.controlIndex, 0)
