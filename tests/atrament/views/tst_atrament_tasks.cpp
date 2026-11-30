@@ -1049,9 +1049,17 @@ void TestAtramentTasks::newLookRowsAct()
     h.tw.settle();
     QCOMPARE(quadsIn(h, other, look.hover).size(), std::size_t(1));
 
-    // A subtask indented; "Add date" on a dateless task only.
+    // A subtask indented, without where it is written (its task's, above it); "Add date" on a
+    // dateless task only.
     QVERIFY(h.part(h.rowOf(u"Kupić fugę"_s), TasksView::Part::Box).left()
             > h.part(h.rowOf(u"Remont"_s), TasksView::Part::Box).left() + 10);
+    QCOMPARE(h.part(h.rowOf(u"Kupić fugę"_s), TasksView::Part::Where).width(), 0.0f);
+    QVERIFY(h.part(h.rowOf(u"Remont"_s), TasksView::Part::Where).width() > 0);
+    // A header says whether its section is folded; a chip shows its icon.
+    QVERIFY(h.node(at::Role::Heading, u"Overdue")->states.expanded);
+    QVERIFY(!h.node(at::Role::Heading, u"Done")->states.expanded);
+    const at::Rect due = h.part(task, TasksView::Part::Chip);
+    QVERIFY(firstX(h, due, [](const at::Primitive &p) { return std::holds_alternative<at::PathPrimitive>(p); }) < due.left() + 10);
     QVERIFY(h.part(h.rowOf(u"Przejrzeć notatki"_s), TasksView::Part::AddDate).width() > 0);
     QCOMPARE(h.part(task, TasksView::Part::AddDate).width(), 0.0f);
     // The chevron before a header's words on a desktop.
