@@ -3505,6 +3505,20 @@ animations off; a portal with only the colour scheme; a value of another type; n
 **Not yet**: the portal's SettingChanged (a change while running), and the views following it —
 a `Platform::appearance()` in `ui/platform.h` for Win32, Linux and Android alike is the lead's.
 
+### M4: the gallery on Linux, audited (2026-11-30)
+
+The design skills' native audit (impeccable `audit`, its five dimensions) of
+`atrament-gallery-wayland` on headless sway at scales 1 and 1.5, its four sections captured by
+screencopy and driven by a virtual keyboard — the platform's part, 11/20 (acceptable):
+
+| Dimension | Score | Key finding (owner) |
+|---|---|---|
+| Accessibility | 1 | No AT-SPI tree on the own platforms (AccessKit: this stream, next). Tab moves no visible focus in the gallery (focus traversal and a focus-visible ring: the lead). Reduced motion is read (portal) but not followed yet (the lead). |
+| Performance | 2 | The CPU renderer draws a whole 1200 × 900 frame in 30–67 ms (the GPU stream; damage-only redraws). |
+| Appearance | 2 | The gallery is dark only; the desktop's colour scheme is read but not followed (the lead). |
+| Platform conformance | 3 | The compositor's frames where it draws them, cursors by role, crisp at 1.5, fcitx5 composes; no title bar of the app's own on GNOME / weston yet (the lead's shell), no primary selection nor drag and drop (this stream). |
+| Adaptivity | 3 | Resizes, maximizes, follows a scale changed while shown; one finger only (gestures: later). |
+
 ### M4: X11
 
 `src/atrament/x11/` (module `x11`: xcb, xcb-xkb, xcb-cursor, xkbcommon-x11; no Qt) for the
