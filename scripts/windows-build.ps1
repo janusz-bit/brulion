@@ -526,6 +526,10 @@ function Invoke-Packaged([string] $Dir, [string] $Label) {
         Info "$Label`: brulion.exe --selftest-shell (offscreen)"
         # (Not $dir: PowerShell names are case-insensitive, that is the parameter $Dir.)
         foreach ($old in $ProfileDirs) { if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
+        # The shell's self-test checks the QML shell, so its views are QML's, as in ctest
+        # (tests/CMakeLists.txt gives every test BRULION_TEST_QML_VIEWS): with the views drawn by
+        # Atrament by default it finds none of the QML items it looks for.
+        $env:BRULION_TEST_QML_VIEWS = '1'
         # brulion.exe is a GUI program (no console): started directly, with its output captured
         # (UTF-8) and its exit code. The environment is this process's, as changed above.
         $start = [Diagnostics.ProcessStartInfo]::new($exe)
