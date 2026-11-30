@@ -3,6 +3,9 @@
 // view forgets them as it renders the next frame. Self-tests and tests click there.
 #pragma once
 
+#include <algorithm>
+#include <iterator>
+
 #include "ui/atrament.h"
 
 #include <QHash>
@@ -89,6 +92,15 @@ Part partByName(const QString &name, std::initializer_list<std::pair<QString, Pa
         if (n == name)
             return part;
     return fallback;
+}
+
+// The part named `name` in `names`, a table in the order of the view's Part enum (its first name
+// Part's first value); `fallback` for any other name.
+template<class Part, std::size_t N>
+Part partInOrder(const QString &name, const QStringView (&names)[N], Part fallback)
+{
+    const auto it = std::find(std::begin(names), std::end(names), name);
+    return it != std::end(names) ? Part(it - std::begin(names)) : fallback;
 }
 
 } // namespace brulion::views::atr

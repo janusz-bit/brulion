@@ -15,19 +15,35 @@ AtramentView {
     property Item nav
     property list<var> navItems: []
     property real navBottomInset: 0
+    /// The capsule's geometry, ShellBottomNav's (the new look's nav pill: 60 px, 12 px off the sides
+    /// and above the gesture inset).
+    property real navCapsuleHeight: 56
+    property real navSideMargin: 14
+    property real navBottomMargin: 6
 
     view: "bottomnav"
     viewLook: ({
         background: Theme.bg,
-        elevated: Theme.bgElevated,
+        elevated: Theme.newLook ? Theme.bgSunken : Theme.bgElevated, // (the nav pill on Layer 2)
         borderSubtle: Theme.borderSubtle,
         accentBg: Theme.accentBg,
         accentText: Theme.accentText,
-        muted: Theme.fgMuted,
+        muted: Theme.newLook ? Theme.fgFaint : Theme.fgMuted,
         pressed: Theme.bgPressed,
         hover: Theme.bgHover,
         badge: Theme.accentSolid,
         onBadge: Theme.fgOnAccent,
+        // The new look's nav pill (DESIGN.md): every item named, the current one on Layer 4 in ink.
+        named: Theme.newLook,
+        nameSize: 11,
+        // (Layer 4: the new look's palette gives it as `border` — #26262b at night, #d8dde4 on paper,
+        // DESIGN.md's layers; bgElevated2 is white on paper.)
+        current: Theme.border,
+        currentText: Theme.fg,
+        hairline: Theme.newLook ? 0 : 1,
+        capsuleHeight: bar.navCapsuleHeight,
+        sideMargin: bar.navSideMargin,
+        bottomMargin: bar.navBottomMargin,
         theme: Theme.atramentTokens,
         label: qsTranslate("ShellBottomNav", "Navigation"), // (ShellBottomNav's own name of the bar)
         bottomInset: bar.navBottomInset,

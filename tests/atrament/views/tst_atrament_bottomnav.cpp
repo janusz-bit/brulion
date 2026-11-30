@@ -145,6 +145,8 @@ private Q_SLOTS:
     void longNameElidedInItsPill();
     void uiFontFromTheTokens();
     void partsByName();
+    void namedPillAsNavPill();
+    void namedLookFromItsMap();
 };
 
 // The capsule held off the screen's sides and the window's bottom by its margins, as tall as its
@@ -356,6 +358,57 @@ void TestAtramentBottomNav::partsByName()
     QCOMPARE(BottomNavView::partNamed(u"capsule"_s), BottomNavView::Part::Capsule);
     QCOMPARE(BottomNavView::partNamed(u"badge"_s), BottomNavView::Part::Badge);
     QCOMPARE(BottomNavView::partNamed(u"item"_s), BottomNavView::Part::Item);
+    QCOMPARE(BottomNavView::partNamed(u"name"_s), BottomNavView::Part::Name);
+    QCOMPARE(BottomNavView::partNamed(u"anything"_s), BottomNavView::Part::Item);
+}
+
+// The new look's nav pill (DESIGN.md "Nav pill"): every item its icon over its name, the items
+// sharing the capsule evenly, the current one a capsule of its own colour (Layer 4) with its icon
+// and name in its text colour (ink) — not the accent pill; the others' names in the muted colour.
+void TestAtramentBottomNav::namedPillAsNavPill()
+{
+    QVariantMap look = testLook(fiveViews(u"tasks"_s));
+    look.insert(u"named"_s, true);
+    look.insert(u"nameSize"_s, 11);
+    look.insert(u"capsuleHeight"_s, 60);
+    look.insert(u"current"_s, QColor(u"#00ffff"_s));
+    look.insert(u"currentText"_s, QColor(u"#8800ff"_s));
+    Harness h(look);
+    for (int i = 0; i < 5; ++i) {
+        const at::Rect name = h.nav().partBounds(i, BottomNavView::Part::Name).value_or(at::Rect{});
+        QVERIFY2(name.height() > 0, qPrintable(QString::number(i)));
+        QVERIFY2(name.top() > h.part(i).top() + 8, qPrintable(QString::number(name.top()))); // (under the icon)
+        QVERIFY(name.bottom() <= h.part(i).bottom());
+    }
+    // The icon and its name 2 px apart, the two centred in the item.
+    const at::Rect name0 = h.nav().partBounds(0, BottomNavView::Part::Name).value_or(at::Rect{});
+    const float iconSize = BottomNavLook().tokens.iconSize;
+    QCOMPARE(name0.top(), h.part(0).top() + (h.part(0).height() - (iconSize + 2 + name0.height())) / 2 + iconSize + 2);
+    // Shared evenly: the current one as wide as the others.
+    QCOMPARE(h.part(3).width(), h.part(0).width());
+    QVERIFY(h.part(0).width() >= 48);
+    QCOMPARE(h.capsule().height(), 60.0f);
+    // The current one's ground, not the accent's.
+    const at::Rect current = h.part(3);
+    QVERIFY(near(h.tw.pixel(int(current.left() + 3), int(current.center().y)), at::rgb(0x00ffff)));
+    int currentGlyphs = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == at::rgb(0x8800ff))
+            ++currentGlyphs;
+    QVERIFY(currentGlyphs >= 7); // ("Zadania")
+}
+
+void TestAtramentBottomNav::namedLookFromItsMap()
+{
+    const BottomNavLook look = BottomNavLook::fromMap({{u"named"_s, true},
+                                                       {u"nameSize"_s, 11},
+                                                       {u"current"_s, QColor(u"#26262b"_s)},
+                                                       {u"currentText"_s, QColor(u"#ffffff"_s)}});
+    QVERIFY(look.named);
+    QCOMPARE(look.nameSize, 11.0f);
+    QVERIFY(look.current == at::rgb(0x26262b));
+    QVERIFY(look.currentText == at::rgb(0xffffff));
+    QVERIFY(!BottomNavLook::fromMap({}).named);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentBottomNav)

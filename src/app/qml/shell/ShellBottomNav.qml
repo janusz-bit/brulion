@@ -78,10 +78,11 @@ Rectangle {
 
     // The capsule's geometry (one place for every item).
     /// Its height, its distance from the screen's sides and from what lies below it.
-    readonly property int capsuleHeight: 56
-    readonly property int sideMargin: 14
+    /// (The new look's nav pill, DESIGN.md: 60 px, 12 px off the sides and above the gesture inset.)
+    readonly property int capsuleHeight: Theme.newLook ? 60 : 56
+    readonly property int sideMargin: Theme.newLook ? 12 : 14
     readonly property int topMargin: 2
-    readonly property int bottomMargin: 6
+    readonly property int bottomMargin: Theme.newLook ? 12 : 6
     /// The items' room inside the capsule (the items 46 px high: touch targets).
     readonly property int innerPadding: 5
     /// The smallest item: a touch target (Material's 48 px).
@@ -154,6 +155,24 @@ Rectangle {
             value: nav.bottomInset
             when: atramentBar.item !== null
         }
+        Binding {
+            target: atramentBar.item
+            property: "navCapsuleHeight"
+            value: nav.capsuleHeight
+            when: atramentBar.item !== null
+        }
+        Binding {
+            target: atramentBar.item
+            property: "navSideMargin"
+            value: nav.sideMargin
+            when: atramentBar.item !== null
+        }
+        Binding {
+            target: atramentBar.item
+            property: "navBottomMargin"
+            value: nav.bottomMargin
+            when: atramentBar.item !== null
+        }
     }
     readonly property list<var> atramentItems: nav.usesAtrament ? nav.viewItems(0) : nav.noRows
     function openView(id: string, current: bool): void {
@@ -187,10 +206,11 @@ Rectangle {
         focusPolicy: Qt.StrongFocus
         hoverEnabled: !Theme.touchUi
         Layout.fillHeight: true
-        Layout.fillWidth: !tab.current
+        // (The new look: every item named and as wide as the others.)
+        Layout.fillWidth: !tab.current || Theme.newLook
         Layout.minimumWidth: nav.minItemWidth
         /// The width asked of the layout, animated: the pill grows and the others make room.
-        property real wantedWidth: tab.current ? tab.pillWidth : nav.minItemWidth
+        property real wantedWidth: tab.current && !Theme.newLook ? tab.pillWidth : nav.minItemWidth
         Behavior on wantedWidth { NumberAnimation { duration: Theme.duration; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
         Layout.preferredWidth: tab.wantedWidth
         Accessible.role: Accessible.PageTab
@@ -208,16 +228,27 @@ Rectangle {
             font.weight: Theme.weightSemiBold
         }
 
+        /// The icon's and the name's colour: the current one's (the accent; the new look: ink), else
+        /// muted (the new look: faint), the pointer over it ink.
+        readonly property color inkColor: tab.current ? (Theme.newLook ? Theme.fg : Theme.accentText)
+                                          : tab.pressed || tab.hovered ? Theme.fg
+                                          : Theme.newLook ? Theme.fgFaint : Theme.fgMuted
+
         contentItem: Item {
-            Row {
+            // The icon beside the current one's name (today), or over every item's name (the new
+            // look's nav pill, DESIGN.md: an 11-px name).
+            Grid {
                 id: content
                 anchors.centerIn: parent
-                spacing: 8
+                columns: Theme.newLook ? 1 : 2
+                rowSpacing: 2
+                columnSpacing: 8
+                horizontalItemAlignment: Grid.AlignHCenter
+                verticalItemAlignment: Grid.AlignVCenter
                 BIcon {
-                    anchors.verticalCenter: parent.verticalCenter
                     name: tab.glyph !== "" ? tab.glyph : nav.iconOf(tab.itemId)
                     size: Theme.iconSize
-                    color: tab.current ? Theme.accentText : tab.pressed || tab.hovered ? Theme.fg : Theme.fgMuted
+                    color: tab.inkColor
                     // The flashcards to study now, at the icon's corner.
                     BBadge {
                         objectName: "bottomNavBadge"
@@ -231,21 +262,22 @@ Rectangle {
                     }
                 }
                 BText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: tab.current
-                    width: Math.min(implicitWidth, Math.max(0, tab.width - Theme.iconSize - 8 - 2 * 12))
+                    visible: tab.current || Theme.newLook
+                    width: Theme.newLook ? Math.min(implicitWidth, Math.max(0, tab.width - 8))
+                                         : Math.min(implicitWidth, Math.max(0, tab.width - Theme.iconSize - 8 - 2 * 12))
                     elide: Text.ElideRight
                     text: tab.title
-                    font.pixelSize: Theme.textSm
-                    font.weight: Theme.weightSemiBold
-                    color: Theme.accentText
+                    font.pixelSize: Theme.newLook ? 11 : Theme.textSm
+                    font.weight: tab.current ? Theme.weightSemiBold : Theme.weightNormal
+                    color: tab.inkColor
                 }
             }
         }
         background: Rectangle {
             radius: height / 2
             antialiasing: true
-            color: tab.current ? Theme.accentBg
+            // (The new look's current item on Layer 4: the palette's `border`, DESIGN.md's layers.)
+            color: tab.current ? (Theme.newLook ? Theme.border : Theme.accentBg)
                  : tab.pressed ? Theme.bgPressed : tab.hovered ? Theme.bgHover : "transparent"
             Behavior on color { ColorAnimation { duration: Theme.durationFast } }
             BFocusRing {
@@ -285,9 +317,10 @@ Rectangle {
         height: nav.capsuleHeight
         radius: height / 2
         antialiasing: true
-        // (bgElevated: the accent's text keeps 4.5:1 on its tint there, ThemePalette.)
-        color: Theme.bgElevated
-        border.width: 1
+        // (bgElevated: the accent's text keeps 4.5:1 on its tint there, ThemePalette. The new look's
+        // nav pill: Layer 2, no edge.)
+        color: Theme.newLook ? Theme.bgSunken : Theme.bgElevated
+        border.width: Theme.newLook ? 0 : 1
         border.color: Theme.borderSubtle
 
         RowLayout {

@@ -24,7 +24,9 @@ constexpr ColorField<BottomNavLook> kColors[] = {{"background", &BottomNavLook::
                                                  {"pressed", &BottomNavLook::pressed},
                                                  {"hover", &BottomNavLook::hover},
                                                  {"badge", &BottomNavLook::badge},
-                                                 {"onBadge", &BottomNavLook::onBadge}};
+                                                 {"onBadge", &BottomNavLook::onBadge},
+                                                 {"current", &BottomNavLook::current},
+                                                 {"currentText", &BottomNavLook::currentText}};
 constexpr SizeField<BottomNavLook> kSizes[] = {{"capsuleHeight", &BottomNavLook::capsuleHeight},
                                                {"sideMargin", &BottomNavLook::sideMargin},
                                                {"topMargin", &BottomNavLook::topMargin},
@@ -39,7 +41,11 @@ constexpr SizeField<BottomNavLook> kSizes[] = {{"capsuleHeight", &BottomNavLook:
                                                {"badgeHeight", &BottomNavLook::badgeHeight},
                                                {"badgeTouchHeight", &BottomNavLook::badgeTouchHeight},
                                                {"badgePaddingX", &BottomNavLook::badgePaddingX},
-                                               {"badgeOffset", &BottomNavLook::badgeOffset}};
+                                               {"badgeOffset", &BottomNavLook::badgeOffset},
+                                               {"nameSize", &BottomNavLook::nameSize}};
+constexpr FlagField<BottomNavLook> kFlags[] = {{"named", &BottomNavLook::named}};
+// The parts' names, in Part's order.
+constexpr QStringView kPartNames[] = {u"capsule", u"item", u"badge", u"name"};
 
 } // namespace
 
@@ -57,14 +63,14 @@ BottomNavItem BottomNavItem::fromMap(const QVariantMap &item)
 
 BottomNavLook BottomNavLook::fromMap(const QVariantMap &look)
 {
-    return barLook(look, kColors, kSizes);
+    return withFieldsFrom(barLook(look, kColors, kSizes), look, kFlags, [](const QVariant &v) { return v.toBool(); });
 }
 
 BottomNavView::BottomNavView(at::Context<BottomNavView> &, QObject *) { }
 
 BottomNavView::Part BottomNavView::partNamed(const QString &name)
 {
-    return partByName(name, {{u"capsule"_s, Part::Capsule}, {u"badge"_s, Part::Badge}}, Part::Item);
+    return partInOrder(name, kPartNames, Part::Item);
 }
 
 void BottomNavView::setLook(BottomNavLook look, at::Context<BottomNavView> &cx)
@@ -115,46 +121,23 @@ at::AnyElement BottomNavView::render(at::Window &, at::Context<BottomNavView> &)
                     m_look.tokens);
 }
 
-// An item: the current one a pill of its icon and name (as wide as they are), the others their
-// icon, sharing the rest; pressed or hovered tinted. A tap asks to open its view or run its button.
+// An item: in the new look its icon over its name (namedItem), else the current one a pill of
+// its icon and name, the others their icon (pillItem); pressed or hovered tinted (not the current
+// one). A tap asks to open its view or run its button.
 at::AnyElement BottomNavView::itemElement(int index, const BottomNavItem &item)
 {
     const BottomNavView *self = this;
     const bool current = item.current;
-    const at::Color iconColor = current ? m_look.accentText : m_look.muted;
-    at::Div content = at::div().relative().minW0().flexRow().itemsCenter().justifyCenter().gap(m_look.iconGap);
-    at::Div icon = at::div().relative().child(editor::atr::iconElement(item.icon, m_look.tokens.iconSize, iconColor));
-    if (item.badge > 0)
-        std::move(icon).child(badge(index, item.badge));
-    std::move(content).child(std::move(icon));
-    if (current)
-        // (A column: the text as wide as its box, so a name too long ends with "…" there.)
-        std::move(content).child(at::div()
-                                         .minW0()
-                                         .flexCol()
-                                         .textSize(m_look.tokens.textSm)
-                                         .fontSemibold()
-                                         .textColor(m_look.accentText)
-                                         .whitespaceNowrap()
-                                         .lineClamp(1)
-                                         .child(at::text(u16View(item.title))));
     const QString action = item.extension.isEmpty() ? u"open"_s : u"activate"_s;
     const QVariantMap args = item.extension.isEmpty()
                                      ? QVariantMap{{u"id"_s, item.id}, {u"current"_s, current}}
                                      : QVariantMap{{u"extension"_s, item.extension}, {u"id"_s, item.id}};
     const at::Color hover = m_look.hover;
     const at::Color pressed = m_look.pressed;
-    return at::div()
+    return (m_look.named ? namedItem(index, item) : pillItem(index, item))
             .id(at::ElementId::number(std::uint64_t(index)))
             .relative()
-            .flexRow()
-            .itemsCenter()
-            .justifyCenter()
             .minW(m_look.minItemWidth)
-            // (The pill as wide as its icon and name, shrinking to what the others leave at their
-            // smallest: its name elides.)
-            .when(current, [this](at::Div &&d) { return std::move(d).px(m_look.pillPaddingX).bg(m_look.accentBg); })
-            .when(!current, [](at::Div &&d) { return std::move(d).flex1(); })
             .roundedFull()
             .when(!current,
                   [hover, pressed](at::Div &&d) {
@@ -167,8 +150,72 @@ at::AnyElement BottomNavView::itemElement(int index, const BottomNavItem &item)
             .selected(current)
             .cursorPointer()
             .onClick([self, action, args](const at::ClickEvent &, at::Window &, at::App &) { self->act(action, args); })
-            .child(std::move(content))
             .child(m_parts.tracker(index, Part::Item));
+}
+
+// The item's icon in `colour`, with its badge.
+at::Div BottomNavView::iconWithBadge(int index, const BottomNavItem &item, at::Color colour)
+{
+    at::Div icon = at::div().relative().child(editor::atr::iconElement(item.icon, m_look.tokens.iconSize, colour));
+    if (item.badge > 0)
+        std::move(icon).child(badge(index, item.badge));
+    return icon;
+}
+
+// Today's item: the current one a pill of its icon and name (as wide as they are, shrinking to
+// what the others leave at their smallest: its name elides), the others their icon, sharing the
+// rest.
+at::Div BottomNavView::pillItem(int index, const BottomNavItem &item)
+{
+    const bool current = item.current;
+    at::Div content = at::div().relative().minW0().flexRow().itemsCenter().justifyCenter().gap(m_look.iconGap);
+    std::move(content).child(iconWithBadge(index, item, current ? m_look.accentText : m_look.muted));
+    if (current)
+        // (A column: the text as wide as its box, so a name too long ends with "…" there.)
+        std::move(content).child(at::div()
+                                         .minW0()
+                                         .flexCol()
+                                         .textSize(m_look.tokens.textSm)
+                                         .fontSemibold()
+                                         .textColor(m_look.accentText)
+                                         .whitespaceNowrap()
+                                         .lineClamp(1)
+                                         .child(at::text(u16View(item.title))));
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .justifyCenter()
+            .when(current, [this](at::Div &&d) { return std::move(d).px(m_look.pillPaddingX).bg(m_look.accentBg); })
+            .when(!current, [](at::Div &&d) { return std::move(d).flex1(); })
+            .child(std::move(content));
+}
+
+// The new look's item (DESIGN.md "Nav pill"): its icon over its name, every item sharing the
+// capsule; the current one a capsule of `current` with its icon and name in `currentText`.
+at::Div BottomNavView::namedItem(int index, const BottomNavItem &item)
+{
+    const bool current = item.current;
+    const at::Color colour = current ? m_look.currentText : m_look.muted;
+    return at::div()
+            .flex1()
+            .minW0()
+            .flexCol()
+            .itemsCenter()
+            .justifyCenter()
+            .gap(2)
+            .when(current, [this](at::Div &&d) { return std::move(d).bg(m_look.current); })
+            .child(iconWithBadge(index, item, colour))
+            .child(at::div()
+                           .relative()
+                           .minW0()
+                           .flexCol()
+                           .textSize(m_look.nameSize)
+                           .textColor(colour)
+                           .when(current, [](at::Div &&d) { return std::move(d).fontSemibold(); })
+                           .whitespaceNowrap()
+                           .lineClamp(1)
+                           .child(at::text(u16View(item.title)))
+                           .child(m_parts.tracker(index, Part::Name)));
 }
 
 // A count at the icon's top right corner (BBadge's accent variant: a pill as tall as BBadge on

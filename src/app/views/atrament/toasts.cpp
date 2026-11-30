@@ -79,8 +79,7 @@ ToastsView::ToastsView(at::Context<ToastsView> &, QObject *) { }
 
 ToastsView::Part ToastsView::partNamed(const QString &name)
 {
-    const auto it = std::find(std::begin(kPartNames), std::end(kPartNames), name);
-    return it != std::end(kPartNames) ? Part(it - std::begin(kPartNames)) : Part::Toast;
+    return partInOrder(name, kPartNames, Part::Toast);
 }
 
 void ToastsView::setLook(ToastsLook look, at::Context<ToastsView> &cx)

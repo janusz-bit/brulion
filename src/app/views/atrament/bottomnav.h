@@ -50,6 +50,12 @@ struct BottomNavLook {
     atrament::Color hover = atrament::rgba(0x8c959f1f);     // Theme.bgHover
     atrament::Color badge = atrament::rgb(0x3b5bdb);        // Theme.accentSolid: a badge's ground
     atrament::Color onBadge = atrament::rgb(0xffffff);      // Theme.fgOnAccent: its count
+    // The new look's nav pill (DESIGN.md "Nav pill"): every item its icon over its `nameSize` name,
+    // the current one a capsule of `current` (Layer 4) with its icon and name in `currentText` (ink).
+    bool named = false;
+    float nameSize = 11;
+    atrament::Color current = atrament::rgb(0xd8dde4);     // Theme.bgElevated2 (Layer 4)
+    atrament::Color currentText = atrament::rgb(0x1f2328); // Theme.fg (ink)
     float capsuleHeight = 56, sideMargin = 14, topMargin = 2, bottomMargin = 6;
     float innerPadding = 5, itemGap = 2, minItemWidth = 48; // a touch target (Material's 48)
     float pillPaddingX = 14, iconGap = 8;
@@ -67,7 +73,7 @@ struct BottomNavLook {
 class BottomNavView {
 public:
     using Look = BottomNavLook;
-    enum class Part { Capsule, Item, Badge };
+    enum class Part { Capsule, Item, Badge, Name };
     static Part partNamed(const QString &name);
 
     BottomNavView(atrament::Context<BottomNavView> &cx, QObject *model);
@@ -90,6 +96,9 @@ public:
 
 private:
     atrament::AnyElement itemElement(int index, const BottomNavItem &item);
+    atrament::Div pillItem(int index, const BottomNavItem &item);
+    atrament::Div namedItem(int index, const BottomNavItem &item);
+    atrament::Div iconWithBadge(int index, const BottomNavItem &item, atrament::Color colour);
     atrament::AnyElement badge(int index, int count);
     void act(const QString &action, const QVariantMap &args) const;
 
