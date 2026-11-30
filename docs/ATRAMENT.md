@@ -2673,6 +2673,29 @@ the theme's tokens and nothing visual is written into a view as a number:
     column out again at the width it found (as browsers do: `tst_atrament_layout`
     fitContentItemWithBrittleCells, the chat's tableInANarrowBubble).
 
+12. **The shell** (design, 2026-11-30; "After the three views" 4; M4's gate needs it): the window's
+    frame around the views — `AppShell.qml` with its rail (`ShellRail`), sidebar (`ShellSidebar`:
+    the notebook's tree), top bar (`ShellTopBar`), tabs (`ShellTabBar`, `ShellTabPane`), status bar
+    (`ShellStatusBar`), the phone's bottom navigation (`ShellBottomNav`) and drawer
+    (`ShellContextDrawer`), the toasts, the command palette, the side panel —, drawn by Atrament in
+    slices behind `viewsAtrament`, each its own self-test on the desktop and on the phone, the
+    shell's QML staying for what is not drawn yet:
+    * **Slices, smallest first**: (1) the bottom navigation (the phone's floating capsule: its
+      views, the extensions' buttons that fit, the current one an accent pill with its name; a
+      model-less kind `"bottomnav"`, its items in the look, `open {id}` asked), (2) the rail and the
+      status bar, (3) the toasts (a queue drawn over the views, their action and timeout), (4) the
+      top bar and the tabs, (5) the sidebar's tree (a measured list over the page tree's model,
+      folding, drag to move, the context menu asked), (6) the command palette (a TextInput over
+      the palette's model), (7) the root: AppShell's layout as one Atrament view whose views are
+      hosted QML items (a view's rectangle, as the chat's footer is placed) until each is
+      Atrament's — the window's root then the app entry's (M4: `makeApp` / `openApp`).
+    * **Looks from the tokens** from the first slice ("Looks from the theme's tokens"): the shell is
+      where the design remake shows first.
+    * **Fidelity**: each slice compared with its QML by screenshots at 1280 × 800 and 412 × 915
+      (touch) before it is done; the design skills' critique and audit (native for the phone) on
+      them.
+
+
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
