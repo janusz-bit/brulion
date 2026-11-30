@@ -123,12 +123,13 @@ class TestIoExport : public QObject {
 private Q_SLOTS:
     void registry()
     {
-        // io alone: no paper documents (their library registers them).
+        // io alone: DOCX (QtCore) but no PDF (the paper library registers it).
         QStringList core;
         for (const Exporter *e : exporters())
             core.append(e->id());
-        QCOMPARE(core, QStringList({u"markdown-zip"_s, u"obsidian-zip"_s, u"logseq-zip"_s, u"html-site"_s,
-                                    u"html-single"_s, u"pandoc"_s, u"json"_s, u"ics"_s, u"opml"_s, u"tasks-csv"_s}));
+        QCOMPARE(core,
+                 QStringList({u"markdown-zip"_s, u"obsidian-zip"_s, u"logseq-zip"_s, u"html-site"_s, u"html-single"_s,
+                              u"docx"_s, u"pandoc"_s, u"json"_s, u"ics"_s, u"opml"_s, u"tasks-csv"_s}));
         // Registered (twice: once), in their place.
         registerPaperExporters();
         registerPaperExporters();

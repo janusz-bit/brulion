@@ -1,4 +1,4 @@
-// The paper document (paperdoc_p.h) as an Office Open XML word processing document, written by
+// The paper HTML (paperhtml_p.h) as an Office Open XML word processing document, written by
 // Brulion (no Pandoc, no LibreOffice): a ZIP with word/document.xml (paragraphs; headings as the
 // "heading 1…6" styles, code as "Source Code", quotes as "Quote"; lists with numbering — bullets,
 // numbers that start where the note's do, checkboxes ☐ / ☑ of tasks; bold, italic, strikeout,
@@ -9,7 +9,7 @@
 // than nine are the ninth. Internal to the io module.
 #pragma once
 
-#include "io/paper.h"
+#include "io/papersize.h"
 
 #include <QByteArray>
 #include <QDateTime>

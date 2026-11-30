@@ -33,4 +33,13 @@ PaperSize paperSizeFromId(QStringView id)
     return id.compare(u"letter", Qt::CaseInsensitive) == 0 ? PaperSize::Letter : PaperSize::A4;
 }
 
+QSizeF paperTextArea(PaperSize size)
+{
+    // (A4: 210 × 297 mm; Letter: 8.5 × 11 in.)
+    const QSizeF page = size == PaperSize::Letter ? QSizeF(215.9, 279.4) : QSizeF(210, 297);
+    constexpr qreal margins = 2 * 20;
+    const auto css = [](qreal millimetres) { return millimetres / 25.4 * 96; };
+    return {css(page.width() - margins), css(page.height() - margins)};
+}
+
 } // namespace brulion::io

@@ -23,6 +23,10 @@ std::unique_ptr<Exporter> makeIcsExporter();
 std::unique_ptr<Exporter> makeOpmlExporter();
 std::unique_ptr<Exporter> makeTasksCsvExporter();
 
+/// "<name>-<date><extension>" like the other exporters, without parsing the notes again (the
+/// paper documents' names).
+QString paperFileName(const ExportInput &input, const QString &extension);
+
 /// runExport()'s cleaning of the input (paths normalised, ignored and duplicate files dropped).
 ExportInput cleanExportInput(const ExportInput &input);
 

@@ -1,7 +1,6 @@
 // Paper exporters (io/paper.h): PDF painted by Qt's PDF writer (fonts embedded, the page size of
-// ExportInput::paperSize) and DOCX written by Brulion (docx_p.h) — both from the paper document
-// (paperdoc_p.h) — and printNotes() for the app's printer.
-#include "io/docx_p.h"
+// ExportInput::paperSize) from the paper document (paperdoc_p.h), and printNotes() for the app's
+// printer; the QImage picture preparer the DOCX export (export_docx.cpp, brulion_core_io) uses too.
 #include "io/exporters_p.h"
 #include "io/exportutil_p.h"
 #include "io/messages_p.h"
@@ -37,15 +36,6 @@ int printNotes(const ExportInput &input, QPagedPaintDevice *device, QStringList 
 namespace detail {
 
 namespace {
-
-/// "<name>-<date><extension>" like the other exporters, without parsing the notes again.
-QString paperFileName(const ExportInput &input, const QString &extension)
-{
-    ExportInput named;
-    named.vaultName = input.vaultName;
-    named.now = input.now;
-    return ExportVault(named).fileName({}, extension);
-}
 
 bool haveFonts(ExportResult &result)
 {
@@ -88,40 +78,11 @@ public:
     }
 };
 
-class DocxExporter final : public Exporter {
-public:
-    QString id() const override { return u"docx"_s; }
-    QString name() const override { return IoMessages::tr("Word document (DOCX)"); }
-    QString fileExtension() const override { return u".docx"_s; }
-
-    ExportResult run(const ExportInput &input) const override
-    {
-        ExportResult r;
-        if (!haveFonts(r))
-            return r;
-        const PaperSize paper = paperSizeFromId(input.paperSize);
-        // (The paper HTML only: Word lays the document out, no QTextDocument is made.)
-        const PaperHtml document(input, paperTextArea(paperLayout(paper)), picturePreparer());
-        r.warnings += document.warnings();
-        const QByteArray docx =
-                writeDocx(document, {.title = document.title(), .created = input.now, .paper = paper}, &r.warnings);
-        r.files.append(ExportedFile{paperFileName(input, u".docx"_s),
-                                    u"application/vnd.openxmlformats-officedocument.wordprocessingml.document"_s,
-                                    docx});
-        return r;
-    }
-};
-
 } // namespace
 
 std::unique_ptr<Exporter> makePdfExporter()
 {
     return std::make_unique<PdfExporter>();
-}
-
-std::unique_ptr<Exporter> makeDocxExporter()
-{
-    return std::make_unique<DocxExporter>();
 }
 
 } // namespace detail
@@ -131,7 +92,6 @@ void registerPaperExporters()
     // (QImage's preparer for the paper documents' pictures: the same one at every call.)
     setPicturePreparer(detail::qimagePicturePreparer());
     detail::registerExporter(detail::makePdfExporter(), u"html-single");
-    detail::registerExporter(detail::makeDocxExporter(), u"pdf");
 }
 
 } // namespace brulion::io

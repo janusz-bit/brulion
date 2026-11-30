@@ -31,8 +31,8 @@ struct Registry {
     Registry()
     {
         for (auto *make : {makeMarkdownZipExporter, makeObsidianZipExporter, makeLogseqZipExporter,
-                           makeHtmlSiteExporter, makeHtmlSingleExporter, makePandocExporter, makeJsonExporter,
-                           makeIcsExporter, makeOpmlExporter, makeTasksCsvExporter}) {
+                           makeHtmlSiteExporter, makeHtmlSingleExporter, makeDocxExporter, makePandocExporter,
+                           makeJsonExporter, makeIcsExporter, makeOpmlExporter, makeTasksCsvExporter}) {
             owned.push_back(make());
             list.append(owned.back().get());
         }

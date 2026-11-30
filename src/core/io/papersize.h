@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QLocale>
+#include <QSizeF>
 #include <QString>
 #include <QStringView>
 
@@ -21,5 +22,9 @@ QString paperSizeId(PaperSize size);
 
 /// The size an id names ("a4", "letter", case-insensitive); A4 for anything else.
 PaperSize paperSizeFromId(QStringView id);
+
+/// The paper documents' text area on a portrait page of `size` (20 mm margins), in CSS px (1/96
+/// inch): what pictures and tables are fitted to.
+QSizeF paperTextArea(PaperSize size);
 
 } // namespace brulion::io
