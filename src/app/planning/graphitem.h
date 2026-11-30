@@ -31,6 +31,7 @@
 // view while the layout unfolds, until the user moves the camera.
 #pragma once
 
+#include "graphframe.h"
 #include "graphgeometry.h"
 #include "graphmodel.h"
 
@@ -195,11 +196,7 @@ public:
     void buildMesh(geometry::MeshChunks &out, qreal dpr) const;
 
     /// A label to draw: the node, its box (screen coordinates) and whether it is dimmed.
-    struct PlacedLabel {
-        int node = -1;
-        QRectF rect;
-        bool dimmed = false;
-    };
+    using PlacedLabel = graphframe::PlacedLabel;
     /// The labels of a frame of `size` (both renderers; `sparse`: only the highlighted and the
     /// focused node).
     std::vector<PlacedLabel> labelsFor(QSizeF size, bool sparse = false);
@@ -262,22 +259,9 @@ private:
         double cy = 0;
         double zoom = 1;
     };
-    /// The highlight among the first `n` nodes (highlightFor()).
-    struct Highlight {
-        int hl = -1;            ///< the hovered, else the selected node; -1 none
-        std::vector<char> hood; ///< hl and its neighbours; empty without a highlight (nothing dimmed)
-        int focus = -1;         ///< the local graph's centre; -1 none
-    };
-    /// Screen positions and visibility of the nodes, the highlight and its neighbourhood.
-    struct Frame {
-        int n = 0;
-        std::vector<QPointF> pos;
-        std::vector<char> visible;
-        int hl = -1;
-        std::vector<char> hood;
-        bool dimming = false;
-        int focus = -1;
-    };
+    /// Screen positions and visibility of the nodes, the highlight and its neighbourhood
+    /// (graphframe.h: the rule every renderer of the graph shares).
+    using Frame = graphframe::Frame;
     struct LabelText {
         QString text; ///< elided
         QSizeF size;
@@ -299,8 +283,8 @@ private:
     void meshChanged();
     QSGNode *updateImageNode(QSGNode *old, QQuickWindow *window);
     QSGNode *updateSceneNode(QSGNode *old, QQuickWindow *window);
-    Highlight highlightFor(int n) const;
     Frame frameFor(QSizeF size) const;
+    graphframe::Camera camera() const { return {m_cx, m_cy, m_zoom}; }
     std::vector<PlacedLabel> labelsFor(const Frame &frame, bool sparse);
     /// A node's label text and its size, cached (the reference lasts until the next new label).
     const LabelText &labelText(int node);

@@ -21,6 +21,9 @@
 
 namespace brulion::planning {
 
+using graphframe::discRadius;
+using graphframe::edgeWidthAt;
+
 namespace {
 
 constexpr double kFitMargin = 36;
@@ -28,12 +31,6 @@ constexpr double kMaxFitZoom = 2.2;
 constexpr int kAntialiasNodeLimit = 900;
 constexpr double kLabelMaxWidth = 220;
 constexpr int kAntialiasEdgeLimit = 2500;
-/// An edge's width at zoom `z`: never thinner than 1 px, so the links stay visible when the
-/// whole graph is zoomed out (0.6 px faded into the background).
-double edgeWidthAt(double z)
-{
-    return std::clamp(z * 1.1, 1.0, 2.0);
-}
 constexpr double kSpriteMaxRadius = 24;
 constexpr int kMaxSprites = 600;
 /// Throttled repaints of a moving layout (software renderer): at least this far apart, at most
@@ -55,11 +52,6 @@ double distance(QPointF a, QPointF b)
     return std::hypot(a.x() - b.x(), a.y() - b.y());
 }
 
-/// A node's disc radius on screen at `zoom`: never below 1.6 px.
-double discRadius(const GraphModel::Node &node, double zoom)
-{
-    return std::max(1.6, node.radius * zoom);
-}
 
 /// The software renderer's node: a QPainter frame as a texture (the texture owned here).
 class GraphImageNode : public QSGNode {
@@ -275,12 +267,12 @@ QPointF GraphItem::highlightedPosition() const
 
 QPointF GraphItem::toScreen(double x, double y) const
 {
-    return {(x - m_cx) * m_zoom + width() / 2, (y - m_cy) * m_zoom + height() / 2};
+    return camera().toScreen(x, y, size());
 }
 
 QPointF GraphItem::toWorld(QPointF s) const
 {
-    return {(s.x() - width() / 2) / m_zoom + m_cx, (s.y() - height() / 2) / m_zoom + m_cy};
+    return camera().toWorld(s, size());
 }
 
 void GraphItem::stopCameraAnimation()
@@ -517,26 +509,8 @@ void GraphItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeome
 
 int GraphItem::nodeIndexAt(QPointF pos) const
 {
-    if (!m_model || m_model->settling()) // nothing is drawn yet
-        return -1;
-    const auto &nodes = m_model->nodes();
-    const auto &xs = m_model->xs();
-    const auto &ys = m_model->ys();
-    const double slack = m_touchMode ? 20 : 5; // px around the drawn disc
-    int best = -1;
-    double bestD = 0;
-    for (int i = 0; i < nodes.size() && size_t(i) < xs.size() && size_t(i) < ys.size(); ++i) {
-        if (!std::isfinite(xs[size_t(i)]) || !std::isfinite(ys[size_t(i)]))
-            continue;
-        const QPointF s = toScreen(xs[size_t(i)], ys[size_t(i)]);
-        const double r = discRadius(nodes.at(i), m_zoom);
-        const double dist = distance(s, pos);
-        if (dist <= r + slack && (best < 0 || dist - r < bestD)) {
-            best = i;
-            bestD = dist - r;
-        }
-    }
-    return best;
+    // (px around the drawn disc: a finger's more)
+    return m_model ? graphframe::nodeAt(*m_model, camera(), size(), pos, m_touchMode ? 20 : 5) : -1;
 }
 
 QString GraphItem::nodeAt(qreal x, qreal y) const
@@ -806,53 +780,9 @@ const GraphItem::LabelText &GraphItem::labelText(int node)
     return *it;
 }
 
-GraphItem::Highlight GraphItem::highlightFor(int n) const
-{
-    Highlight h;
-    if (const int hl = m_hovered >= 0 ? m_hovered : m_selected; hl >= 0 && hl < n) {
-        h.hl = hl;
-        h.hood.assign(size_t(n), 0);
-        h.hood[size_t(hl)] = 1;
-        for (const int j : m_model->adjacency().at(hl)) {
-            if (j < n)
-                h.hood[size_t(j)] = 1;
-        }
-    }
-    const int focus = m_model->focusPath().isEmpty() ? -1 : m_model->indexOf(m_model->focusPath());
-    h.focus = focus < n ? focus : -1;
-    return h;
-}
-
 GraphItem::Frame GraphItem::frameFor(QSizeF size) const
 {
-    Frame f;
-    if (!m_model)
-        return f;
-    const auto &nodes = m_model->nodes();
-    const auto &xs = m_model->xs();
-    const auto &ys = m_model->ys();
-    f.n = int(std::min({size_t(nodes.size()), xs.size(), ys.size()}));
-    const double w = size.width();
-    const double h = size.height();
-    const double z = m_zoom;
-    f.pos.resize(size_t(f.n));
-    f.visible.assign(size_t(f.n), 0);
-    const double margin = 40;
-    for (int i = 0; i < f.n; ++i) {
-        const QPointF p((xs[size_t(i)] - m_cx) * z + w / 2, (ys[size_t(i)] - m_cy) * z + h / 2);
-        f.pos[size_t(i)] = p;
-        if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
-            continue;
-        const double r = discRadius(nodes.at(i), z);
-        f.visible[size_t(i)] =
-                p.x() + r >= -margin && p.x() - r <= w + margin && p.y() + r >= -margin && p.y() - r <= h + margin;
-    }
-    auto [hl, hood, focus] = highlightFor(f.n);
-    f.hl = hl;
-    f.hood = std::move(hood);
-    f.dimming = !f.hood.empty();
-    f.focus = focus;
-    return f;
+    return m_model ? graphframe::frameOf(*m_model, camera(), size, m_hovered, m_selected) : Frame{};
 }
 
 std::vector<GraphItem::PlacedLabel> GraphItem::labelsFor(QSizeF size, bool sparse)
@@ -862,88 +792,9 @@ std::vector<GraphItem::PlacedLabel> GraphItem::labelsFor(QSizeF size, bool spars
 
 std::vector<GraphItem::PlacedLabel> GraphItem::labelsFor(const Frame &f, bool sparse)
 {
-    std::vector<PlacedLabel> out;
-    if (!m_model || f.n == 0 || m_model->settling())
-        return out;
-    const auto &nodes = m_model->nodes();
-    const double z = m_zoom;
-    const int hl = f.hl;
-    const int focus = f.focus;
-    // Everything visible at sufficient zoom; otherwise the highlighted neighbourhood, the local
-    // centre and the best connected nodes. Sparse (a slow moving frame): only the highlighted
-    // node and the local centre.
-    const bool all = z >= m_labelZoom && !sparse;
-    std::vector<int> candidates;
-    if (sparse) {
-        if (hl >= 0 && f.visible[size_t(hl)])
-            candidates.push_back(hl);
-        if (focus >= 0 && f.visible[size_t(focus)])
-            candidates.push_back(focus);
-    } else if (all) {
-        for (int i = 0; i < f.n; ++i) {
-            if (f.visible[size_t(i)])
-                candidates.push_back(i);
-        }
-    } else {
-        std::vector<int> byDegree;
-        if (z >= m_labelZoom * 0.2) {
-            for (int i = 0; i < f.n; ++i) {
-                if (f.visible[size_t(i)] && nodes.at(i).degree > 0)
-                    byDegree.push_back(i);
-            }
-            // The hubs first: a few when far away, more when closer.
-            const size_t top = std::min<size_t>(byDegree.size(), z >= m_labelZoom * 0.7    ? 40
-                                                                 : z >= m_labelZoom * 0.45 ? 14
-                                                                                           : 8);
-            std::partial_sort(byDegree.begin(), byDegree.begin() + qsizetype(top), byDegree.end(),
-                              [&](int a, int b) { return nodes.at(a).degree > nodes.at(b).degree; });
-            byDegree.resize(top);
-        }
-        if (f.dimming) {
-            for (int i = 0; i < f.n; ++i) {
-                if (f.hood[size_t(i)] && f.visible[size_t(i)])
-                    candidates.push_back(i);
-            }
-        }
-        if (focus >= 0 && f.visible[size_t(focus)])
-            candidates.push_back(focus);
-        candidates.insert(candidates.end(), byDegree.begin(), byDegree.end());
-    }
-    const auto priority = [&](int i) {
-        if (i == hl)
-            return 0;
-        if (i == focus)
-            return 1;
-        if (f.dimming && f.hood[size_t(i)])
-            return 2;
-        return 3;
-    };
-    std::ranges::stable_sort(candidates, [&](int a, int b) {
-        const int pa = priority(a), pb = priority(b);
-        if (pa != pb)
-            return pa < pb;
-        return nodes.at(a).degree > nodes.at(b).degree;
-    });
-    candidates.erase(std::ranges::unique(candidates).begin(), candidates.end());
-
-    std::vector<geometry::LabelCandidate> ordered;
-    ordered.reserve(candidates.size());
-    for (const int i : candidates) {
-        ordered.push_back({.node = i,
-                           .centre = f.pos[size_t(i)],
-                           .radius = discRadius(nodes.at(i), z),
-                           .text = labelText(i).size,
-                           .always = i == hl});
-    }
-    const QList<QRectF> rects = geometry::placeLabels(ordered, MaxLabels);
-    for (size_t k = 0; k < ordered.size(); ++k) {
-        const QRectF &rect = rects.at(qsizetype(k));
-        if (rect.isNull())
-            continue;
-        const int i = ordered[k].node;
-        out.push_back({i, rect, f.dimming && !f.hood[size_t(i)]});
-    }
-    return out;
+    if (!m_model)
+        return {};
+    return graphframe::labelsOf(*m_model, f, m_zoom, m_labelZoom, sparse, [this](int node) { return labelText(node).size; });
 }
 
 // ---- painting (the software renderer, tests) ---------------------------------------------------
@@ -1157,7 +1008,7 @@ void GraphItem::buildMesh(geometry::MeshChunks &out, qreal dpr) const
     const double px = 1.0 / z;             // one logical pixel in world units
     const double fringe = 1.0 / (dpr * z); // one device pixel
     const auto at = [&](int i) { return QPointF(xs[size_t(i)], ys[size_t(i)]); };
-    const auto [hl, hood, focus] = highlightFor(n);
+    const auto [hl, hood, focus] = graphframe::highlightOf(*m_model, n, m_hovered, m_selected);
     const bool dimming = !hood.empty();
 
     // Edges, then the highlighted node's (stronger, on top).

@@ -18,6 +18,7 @@ qt_add_library(brulion_planning STATIC
     forcelayout.h forcelayout.cpp
     graphsimulation.h graphsimulation.cpp
     graphgeometry.h graphgeometry.cpp
+    graphframe.h graphframe.cpp
     graphscene.h graphscene.cpp
     graphmodel.h graphmodel.cpp
     graphitem.h graphitem.cpp
