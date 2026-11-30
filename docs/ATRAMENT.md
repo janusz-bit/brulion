@@ -3604,10 +3604,9 @@ files, notifications). Measured in four steps, each a number in docs/PERFORMANCE
 1. **The core alone in wasm** (done 2026-11-30, `scripts/web-core-probe.sh`; docs/PERFORMANCE.md
    "The core in the browser without Qt Quick": every function kept, 6.09 MB brotli with QtGui,
    ≈ 4.3 MB without what M5 takes out — the bound, before the linker drops what the app does
-   not reach). Next, the lower side: the probe's `main` opening the sample notebook, indexing it,
-   rendering a page's blocks, running a calculation and a Luau command — so the linker keeps
-   what the app reaches, not every library whole — broken down the same way
-   (`scripts/wasm-size-by-library.py`).
+   not reach). The lower side (`brulion-core-probe-reached`: a small notebook opened, indexed,
+   its blocks rendered, a calculation, a Luau command — what the linker keeps when the app
+   reaches it): 4.37 MB brotli with QtGui's start, ≈ 2.5 MB without what M5 takes out.
 2. **The core and Atrament together**: the probe drawing the page through Atrament's PageView on
    the web platform (the editor's Qt-free part, once M3/M4 have taken Qt out of it): the size of
    the app's real UI over the core, and the first frame of a page on a first visit.

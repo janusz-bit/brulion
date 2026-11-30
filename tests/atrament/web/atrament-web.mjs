@@ -6,8 +6,9 @@
 //
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --check [--shots DIR]
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --gpu [--shots DIR]     (a --webgpu build)
+//   node tests/atrament/web/atrament-web.mjs --dist DIR --webgl2 [--shots DIR]  (the same, WebGL2)
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --bench [--loads 5] [--encoding br]
-//       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu] [--out results.json]
+//       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu|webgl2] [--out results.json]
 //
 // --check (exit code 1 on a failure): the first frame drawn, a click choosing a section, keys typed
 // into a field (Polish letters, Backspace), an input method's composition (CDP's imeSetComposition:
@@ -17,6 +18,8 @@
 // --gpu: the GPU renderer (gpu/gpupresenter.h, WebGPU on SwiftShader) against the CPU renderer
 // (?renderer=cpu) on every section of the gallery: the GPU drew the frames, and the screenshots
 // differ by at most 2 levels per channel (the GPU renderer's tolerance against the CPU's).
+// --webgl2: the same through the GPU stream's WebGL2 fallback (?renderer=webgl2, Chromium without
+// WebGPU's flags).
 // --bench: the files' sizes raw / gzip / brotli; first visits (a fresh profile each, the network
 // emulated at --throttle kbit/s,RTT ms) until the first frame; then, at --cpu-throttle, the frames
 // of a scroll of the long list (wheel steps) and of typing: each frame's time (elements, layout,
@@ -37,6 +40,7 @@ function parseArgs(argv) {
     else if (k === '--check') a.check = true;
     else if (k === '--bench') a.bench = true;
     else if (k === '--gpu') a.gpu = true;
+    else if (k === '--webgl2') a.webgl2 = true;
     else if (k === '--shots') a.shots = resolve(v());
     else if (k === '--loads') a.loads = Number(v());
     else if (k === '--encoding') a.encoding = v();
@@ -47,7 +51,8 @@ function parseArgs(argv) {
     else if (k === '--timeout') a.timeout = Number(v());
     else throw new Error(`unknown option ${k}`);
   }
-  if (!a.dist || (!a.check && !a.bench && !a.gpu)) throw new Error('--dist and --check, --gpu or --bench are required');
+  if (!a.dist || (!a.check && !a.bench && !a.gpu && !a.webgl2))
+    throw new Error('--dist and --check, --gpu, --webgl2 or --bench are required');
   return a;
 }
 
@@ -358,8 +363,8 @@ function decodePng(buf) {
   return { width, height, data: out };
 }
 
-async function sectionShot(url, profile, section, renderer) {
-  const b = await openPage(`${url}?section=${section}${renderer ? `&renderer=${renderer}` : ''}`, profile, { webgpu: true });
+async function sectionShot(url, profile, section, renderer, webgpu = true) {
+  const b = await openPage(`${url}?section=${section}${renderer ? `&renderer=${renderer}` : ''}`, profile, { webgpu });
   try {
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.frames > 0', 60, 'the first frame');
     await settle(b.cdp, 500, 30);
@@ -374,18 +379,20 @@ async function sectionShot(url, profile, section, renderer) {
   }
 }
 
-async function gpuCheck(args, url) {
+// `renderer`: the page's ?renderer for the GPU side (null: its default, WebGPU); `webgpu`: Chromium
+// with WebGPU's flags.
+async function gpuCheck(args, url, { renderer = null, webgpu = true } = {}) {
   const failures = [];
   const expect = (ok, what, detail = '') => {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? `  (${detail})` : ''}`);
     if (!ok) failures.push(what);
   };
   for (const section of [0, 1, 2, 3]) {
-    const gpu = await sectionShot(url, join(tmpdir(), `atrament-web-gpu-${process.pid}`), section);
-    const cpu = await sectionShot(url, join(tmpdir(), `atrament-web-cpu-${process.pid}`), section, 'cpu');
+    const gpu = await sectionShot(url, join(tmpdir(), `atrament-web-gpu-${process.pid}`), section, renderer, webgpu);
+    const cpu = await sectionShot(url, join(tmpdir(), `atrament-web-cpu-${process.pid}`), section, 'cpu', webgpu);
     if (args.shots) {
       mkdirSync(args.shots, { recursive: true });
-      writeFileSync(join(args.shots, `section${section}-gpu.png`), gpu.png);
+      writeFileSync(join(args.shots, `section${section}-${renderer || 'gpu'}.png`), gpu.png);
       writeFileSync(join(args.shots, `section${section}-cpu.png`), cpu.png);
     }
     expect(gpu.gpuFrames > 0 && cpu.gpuFrames === 0, `section ${section}: the GPU drew it, ?renderer=cpu the CPU`,
@@ -451,7 +458,7 @@ async function frameTimes(args, url) {
   const profile = join(tmpdir(), `atrament-web-frames-${process.pid}`);
   rmSync(profile, { recursive: true, force: true });
   const b = await openPage(args.renderer ? `${url}?renderer=${args.renderer}` : url, profile,
-    { cpuThrottle: args.cpuThrottle, webgpu: true });
+    { cpuThrottle: args.cpuThrottle, webgpu: args.renderer !== 'webgl2' });
   const { cdp } = b;
   const since = () => evaluate(cdp, 'window.atramentWeb.frameTimes.length');
   const times = (from) => evaluate(cdp, `window.atramentWeb.frameTimes.slice(${from})`);
@@ -516,6 +523,7 @@ let ok = true;
 try {
   if (args.check) ok = (await check(args, url)) && ok;
   if (args.gpu) ok = (await gpuCheck(args, url)) && ok;
+  if (args.webgl2) ok = (await gpuCheck(args, url, { renderer: 'webgl2', webgpu: false })) && ok;
   if (args.bench) ok = (await bench(args, url)) && ok;
 } finally {
   server.close();

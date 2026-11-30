@@ -13,3 +13,10 @@ target_link_libraries(brulion-core-probe PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,$
 target_link_options(brulion-core-probe PRIVATE --profiling-funcs -sALLOW_MEMORY_GROWTH=1
     -sERROR_ON_UNDEFINED_SYMBOLS=0 -Wl,--no-gc-sections)
 brulion_set_warnings(brulion-core-probe)
+
+# The lower side: the core as the app reaches it at a notebook's opening (reached.cpp); the linker
+# drops what is not reached, as in the app.
+qt_add_executable(brulion-core-probe-reached reached.cpp)
+target_link_libraries(brulion-core-probe-reached PRIVATE brulion_core)
+target_link_options(brulion-core-probe-reached PRIVATE --profiling-funcs -sALLOW_MEMORY_GROWTH=1)
+brulion_set_warnings(brulion-core-probe-reached)

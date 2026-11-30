@@ -4184,7 +4184,26 @@ the static library that defined them (the name section of a `--profiling-funcs` 
 | what M5 takes out: QtGui, QtSvg, FreeType, Qt's HarfBuzz, libjpeg, libpng and the rest | 4.90 MB |
 | Luau, zstd, miniz, BearSSL, qrcodegen | 0.51 MB |
 | libc, libc++, Emscripten's runtime | 0.81 MB |
-| the probe linked as an app would be, keeping only what its `main()` reaches (Qt's start alone) | 3.69 MB brotli |
+| the probe with an empty `main()`, linked as an app (Qt's start alone) | 3.69 MB brotli |
+
+The lower side, `brulion-core-probe-reached` (`tests/bench/web/coreprobe/reached.cpp`, the same
+script): the core as a notebook's opening reaches it — a small Polish notebook written, opened and
+indexed, every block of its pages rendered by `InlineRenderer::renderBlock`, a calculation with
+units, an extension's Luau command — the linker dropping the rest, as in the app:
+
+| reached by a notebook's opening | |
+|---|---:|
+| the module without names: raw / gzip / brotli | 16.8 / 5.88 / **4.37 MB** |
+| its code | 9.48 MB |
+| of which Brulion's core | ≈ 1.9 MB — `extensions` 0.54, `markdown` 0.43, `index` 0.40, `vault` 0.24, `calc` 0.10, `notebook` 0.06, `dates` 0.05 … |
+| Luau | 0.42 MB |
+| QtCore (with PCRE2, zlib) | 2.14 MB |
+| what M5 takes out: QtGui and its start (FreeType, Qt's HarfBuzz, libjpeg, libpng, Qt Svg) | 4.10 MB |
+
+Without what M5 takes out, ≈ 5.4 MB of the 9.5 MB of code stay — **≈ 2.5 MB brotli** in
+proportion: what the core that a notebook's opening reaches costs a first visit. Against it,
+QtGui's start alone (an empty `QCoreApplication` linked with QtGui) is 3.69 MB brotli: the core
+the app reaches adds 0.7 MB to it.
 
 What it says, as bounds: the core with QtCore and QtNetwork, every function kept and what M5
 takes out left out, is ≈ 11.4 MB of code — about **4.3 MB brotli** in proportion; with Atrament's

@@ -42,9 +42,13 @@ if [[ ! -f $build/build.ninja ]]; then
         -DCMAKE_BUILD_TYPE=MinSizeRel -DQT_HOST_PATH="$QT_HOST" -DBRULION_BUILD_APP=OFF \
         -DBRULION_ATRAMENT=OFF -DBRULION_WEB_CORE_PROBE=ON >&2
 fi
-nice cmake --build "$build" --target brulion-core-probe -j"${JOBS:-8}" >&2
-wasm=$(find "$build" -name brulion-core-probe.wasm | head -1)
-# (Measured without its names: what a release ships.)
-python3 -I scripts/wasm-size-by-library.py "$wasm" --libs "$build" "$QT_WASM/lib" --stripped "$build/stripped.wasm"
-echo "brulion-core-probe.wasm without names: $(stat -c%s "$build/stripped.wasm") B raw," \
-    "$(gzip -9c "$build/stripped.wasm" | wc -c) B gzip, $(brotli -c -q 11 "$build/stripped.wasm" | wc -c) B brotli"
+nice cmake --build "$build" --target brulion-core-probe brulion-core-probe-reached -j"${JOBS:-8}" >&2
+# Both probes: every function kept (the upper bound), and what a notebook's opening reaches (the
+# lower), each measured without its names (what a release ships).
+for probe in brulion-core-probe brulion-core-probe-reached; do
+    wasm=$(find "$build" -name "$probe.wasm" | head -1)
+    echo "== $probe"
+    python3 -I scripts/wasm-size-by-library.py "$wasm" --libs "$build" "$QT_WASM/lib" --stripped "$build/$probe-stripped.wasm"
+    echo "$probe.wasm without names: $(stat -c%s "$build/$probe-stripped.wasm") B raw," \
+        "$(gzip -9c "$build/$probe-stripped.wasm" | wc -c) B gzip, $(brotli -c -q 11 "$build/$probe-stripped.wasm" | wc -c) B brotli"
+done
