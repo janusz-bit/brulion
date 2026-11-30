@@ -5,6 +5,11 @@ target_compile_definitions(tst_atrament_editing PRIVATE BRULION_SOURCE_DIR="${PR
 # The journal stream as one list (journalview.h): days of a days' model over FakeEditorHost.
 brulion_add_test(tst_atrament_journal SOURCES tst_atrament_journal.cpp LIBS brulion_editor_atrament)
 target_compile_definitions(tst_atrament_journal PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# The new look's margin and Linie (pagemargin.cpp): the rule on a page and through the stream, the
+# ticks' colours, places, labels, clicks and landing (reduced motion: none), the margin off moving
+# nothing, Linie's rings, stations and guide lines, rows leaving the model forgotten.
+brulion_add_test(tst_atrament_editor_margin SOURCES tst_atrament_editor_margin.cpp LIBS brulion_editor_atrament)
+target_compile_definitions(tst_atrament_editor_margin PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 # Charts, Mermaid diagrams, formulas and page icons drawn by Atrament (diagramrows.cpp, mathrows.cpp).
 brulion_add_test(tst_atrament_diagrams SOURCES tst_atrament_diagrams.cpp LIBS brulion_editor_atrament)
 target_compile_definitions(tst_atrament_diagrams PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
