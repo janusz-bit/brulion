@@ -349,8 +349,8 @@ public:
     FrameStats lastFrameStats() const { return m_stats; }
 
 private:
-    // A glyph's sprite at whole device pixels (ix, iy) of its pen, cut to the content mask.
-    void insertGlyph(const GlyphImage &image, float ix, float iy, Color color);
+    // A glyph's sprite at whole device pixels (ix, iy) of its pen, cut to `mask` (deviceMask()).
+    void insertGlyph(const GlyphImage &image, float ix, float iy, Color color, const ContentMask &mask);
     struct Hitbox {
         Rect bounds; // clipped by the content mask
         HitboxBehavior behavior = HitboxBehavior::Normal;

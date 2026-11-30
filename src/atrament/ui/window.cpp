@@ -1083,16 +1083,15 @@ void Window::paintGlyph(FaceId face, std::uint32_t glyph, float fontSize, Point 
     const std::optional<GlyphImage> image
             = m_app.textSystem().glyph(m_app.atlas(), face, glyph, fontSize * m_scale, subpixel);
     if (image)
-        insertGlyph(*image, ix, iy, color);
+        insertGlyph(*image, ix, iy, color, deviceMask());
 }
 
-void Window::insertGlyph(const GlyphImage &image, float ix, float iy, Color color)
+void Window::insertGlyph(const GlyphImage &image, float ix, float iy, Color color, const ContentMask &mask)
 {
     if (image.tile.isEmpty())
         return;
     const Rect bounds = Rect::fromXYWH(ix + float(image.left), iy + float(image.top), float(image.tile.width),
             float(image.tile.height));
-    const ContentMask mask = deviceMask();
     if (!bounds.intersects(mask.bounds))
         return;
     if (image.color) {
@@ -1193,21 +1192,23 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
         cache.frame = atlas.frame();
         cache.glyphs.assign(glyphs.size(), {});
     }
+    // Runs of one style on a line: glyphs, then decorations.
+    struct Segment {
+        std::uint32_t style;
+        float x0;
+        float x1;
+        FaceId face;
+        float fontSize;
+        float shift; // the run's baseline shift (decorations follow a raised or lowered run)
+    };
+    std::vector<Segment> segments; // one line's, the vector kept for the next
+    const ContentMask glyphMask = deviceMask(); // the same for every glyph: nothing here clips
     for (const TextLine &line : layout.lines()) {
         const float top = origin.y + line.top;
         if (top > mask.bottom() || top + line.height < mask.top())
             continue; // off screen: a long paragraph in a scrolled list
         const std::uint32_t end = line.firstGlyph + line.glyphCount;
 
-        // Runs of one style on this line: glyphs, then decorations.
-        struct Segment {
-            std::uint32_t style;
-            float x0;
-            float x1;
-            FaceId face;
-            float fontSize;
-            float shift; // the run's baseline shift (decorations follow a raised or lowered run)
-        };
         // The baseline shift of the run a cluster is in.
         const std::vector<LaidOutRun> &runs = layout.runs();
         auto shiftAt = [&runs](int cluster) {
@@ -1215,7 +1216,7 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
                     [](int c, const LaidOutRun &r) { return c < r.end; });
             return it == runs.end() ? 0.0f : it->baselineShift;
         };
-        std::vector<Segment> segments;
+        segments.clear();
         for (std::uint32_t i = line.firstGlyph; i < end; ++i) {
             const PositionedGlyph &g = glyphs[i];
             const float x = g.position.x;
@@ -1247,7 +1248,7 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
                 painted = { image->tile, image->left, image->top, std::int8_t(subpixel), image->color };
             }
             insertGlyph(GlyphImage { painted.tile, painted.left, painted.top, painted.color }, ix, iy,
-                    styleOf(g.styleIndex).color);
+                    styleOf(g.styleIndex).color, glyphMask);
         }
         for (const Segment &s : segments) {
             const TextPaintStyle &style = styleOf(s.style);
