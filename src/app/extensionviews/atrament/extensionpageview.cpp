@@ -58,6 +58,7 @@ const views::atr::ColorField<ExtensionPageLook> kColors[] = {
         {"buttonBorderHover", &ExtensionPageLook::buttonBorderHover},
         {"switchOff", &ExtensionPageLook::switchOff},
         {"switchKnob", &ExtensionPageLook::switchKnob},
+        {"skippedBg", &ExtensionPageLook::skippedBg},
 };
 const views::atr::SizeField<ExtensionPageLook> kSizes[] = {
         {"textSize", &ExtensionPageLook::textSize},
@@ -68,6 +69,7 @@ const views::atr::SizeField<ExtensionPageLook> kSizes[] = {
         {"lineHeight", &ExtensionPageLook::lineHeight},
         {"tightLineHeight", &ExtensionPageLook::tightLineHeight},
         {"radius", &ExtensionPageLook::radius},
+        {"smallRadius", &ExtensionPageLook::smallRadius},
         {"cardRadius", &ExtensionPageLook::cardRadius},
         {"controlHeight", &ExtensionPageLook::controlHeight},
         {"iconSize", &ExtensionPageLook::iconSize},
@@ -144,6 +146,10 @@ ExtensionPageLook ExtensionPageLook::fromMap(const QVariantMap &look)
 {
     ExtensionPageLook l = views::atr::lookFrom(look, kColors, kSizes);
     l.touch = look.value(u"touch"_s).toBool();
+    l.dark = look.value(u"dark"_s).toBool();
+    l.today = look.value(u"today"_s).toString();
+    l.weekStart = std::clamp(look.value(u"weekStart"_s, 1).toInt(), 1, 7);
+    l.weekdays = look.value(u"weekdays"_s).toStringList();
     l.label = look.value(u"label"_s).toString();
     l.box = {views::atr::colorAt(look, u"boxOpen"_s, l.box.open), views::atr::colorAt(look, u"boxClosed"_s, l.box.closed),
              views::atr::colorAt(look, u"boxMark"_s, l.box.mark)};
@@ -182,6 +188,8 @@ ExtensionPageView::~ExtensionPageView() = default;
 
 void ExtensionPageView::setLook(ExtensionPageLook look, at::Context<ExtensionPageView> &cx)
 {
+    m_chartColors.reset(); // (the charts' palette from the new colours)
+    m_charts.clear();
     m_rows.restyle(m_look, std::move(look), cx);
 }
 

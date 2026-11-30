@@ -2907,7 +2907,13 @@ view passes its self-test on the desktop and the phone:
    model's calls are made after the event or the drawing that asked for them (the model draws the
    view again).
 4. **Pictures and charts**: table, chart (the editor's `DiagramElement`), heat map, month,
-   pictures (the editor's picture cache).
+   pictures (the editor's picture cache). **Built** (2026-11-30; `extensioncharts.cpp`) but for the
+   pictures: a table's head and rows in their columns' shares (cells and column headers for screen
+   readers), a chart laid out by `chart::layoutChart` at the line's width in ChartView's palette
+   and described, a heat map's cells by level (each named by what it says), a month's days in
+   their weeks from the notebook's first day (`viewLook`'s `weekStart`, `weekdays`, `today`),
+   tapped, their menus on a right-click or a long press. Checked against the QML list on the
+   gym's volume and the habits.
 5. **Pages of their own**: `header`, `tabs`, `timer` in `b.ui` and in both drawers; the gym, the
    flashcards and the habits moved onto them, their routes the generic `ExtensionRouteView`.
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as

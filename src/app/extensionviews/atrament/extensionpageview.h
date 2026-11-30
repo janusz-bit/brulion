@@ -32,6 +32,8 @@
 #include "taskbox.h"
 #include "ui/atrament.h"
 #include "ui/textinput.h"
+#include "chart/chart.h"
+#include "diagrampaint.h"
 
 #include <QPointer>
 #include <QString>
@@ -78,6 +80,7 @@ struct ExtensionPageLook {
     atrament::Color buttonBorderHover = atrament::rgb(0x6e7781);   // hovered: Theme.borderControl
     atrament::Color switchOff = atrament::rgb(0x6e7781);           // a switch off: Theme.borderControl
     atrament::Color switchKnob = atrament::rgb(0xffffff);          // Theme.switchThumb
+    atrament::Color skippedBg = atrament::rgba(0x8c959f26);        // a skipped day's: Theme.chipDoneBg
     views::atr::TaskBoxInk box{atrament::rgb(0x8c959f), atrament::rgb(0x3b5bdb), atrament::rgb(0xffffff)};
     float textSize = 14;      // Theme.textBase
     float smallSize = 12;     // Theme.textSm
@@ -87,6 +90,7 @@ struct ExtensionPageLook {
     float lineHeight = 1.5f;       // Theme.lineHeight
     float tightLineHeight = 1.25f; // headings, numbers: Theme.lineHeightTight
     float radius = 8;         // Theme.radius
+    float smallRadius = 7;    // a day's cell: Theme.radiusSm
     float cardRadius = 12;    // Theme.radiusLg
     float controlHeight = 32; // Theme.controlHeight (Theme.touchTarget on touch screens)
     float iconSize = 16;          // Theme.iconSizeSm
@@ -97,6 +101,10 @@ struct ExtensionPageLook {
     float inset = 16;         // the lines' margin on each side
     float maximumWidth = 720; // the lines' widest (centred beyond)
     bool touch = false;       // Theme.touchUi: a finger's sizes, no key captions
+    bool dark = false;        // Theme.dark (a chart's palette)
+    QString today;            // "YYYY-MM-DD" (DatesHelper.today: a month's ringed day)
+    int weekStart = 1;        // the week's first day, 1 Monday … 7 Sunday (DatesHelper.weekStart)
+    QStringList weekdays;     // the days' short names from it (DatesHelper.weekdayNamesFrom)
     QString label;            // the list's name for screen readers
     std::u16string uiFamily;
 
@@ -179,6 +187,25 @@ private:
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Run &r);
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::MenuButton &m);
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Row &r);
+    // (extensioncharts.cpp)
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::TableHead &h);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::TableRow &r);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Chart &c);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::HeatmapHead &h);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::HeatmapRow &r);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Month &m);
+    atrament::AnyElement tableLine(const QStringList &cells, bool head, bool inCard) const;
+    struct HeatColumns {
+        float label = 0, note = 0, step = 25;
+    };
+    HeatColumns heatColumns(int columns, bool notes, bool inCard) const;
+    atrament::AnyElement dayCell(int row, const extensions::ui::Day &d, float side) const;
+    struct DayInk {
+        atrament::Color fill, number;
+    };
+    DayInk dayInk(extensions::ui::DayState state, bool today) const;
+    static std::pair<chart::Spec, chart::Data> chartOf(const extensions::ui::Chart &c);
+    std::shared_ptr<const editor::atr::DiagramColors> chartColors() const;
     template<class Kind>
     atrament::AnyElement lineOf(int, bool, const Kind &kind)
     {
@@ -290,6 +317,23 @@ private:
     bool m_keyboardFocus = false; // the keyboard moved the focus last (its ring shows)
     std::map<QString, markdown::RenderedText> m_rendered; // Markdown's runs by their rich text
     std::map<std::pair<int, int>, Field> m_fields;        // the text fields and steppers' numbers
+    // A chart line's scenes by the widths it was laid out at, while its numbers stay.
+    struct ChartScenes {
+        chart::Spec spec;
+        chart::Data data;
+        std::map<float, std::shared_ptr<const diagram::Scene>> byWidth;
+    };
+    std::map<int, ChartScenes> m_charts;
+    // How a chart is laid out: the fonts' app, its family and size, the numbers' locale, the line's width.
+    struct ChartLayout {
+        atrament::App *app = nullptr;
+        std::u16string family;
+        float fontSize = 12;
+        calc::CalcLocale locale = calc::CalcLocale::Polish;
+        float lineWidth = 0;
+    };
+    static std::shared_ptr<const diagram::Scene> chartScene(ChartScenes &scenes, const ChartLayout &layout, float width);
+    std::shared_ptr<const editor::atr::DiagramColors> m_chartColors; // from the look
     std::pair<int, int> m_editing{-1, -1};                // the field typed into in the last frame
     // A slider being dragged: the value under the finger until it is let go.
     struct Slide {

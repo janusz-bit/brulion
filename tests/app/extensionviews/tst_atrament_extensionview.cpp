@@ -83,6 +83,13 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "            b.ui.date({ value = \"2026-11-21\", label = \"Dzień\", action = \"field\", args = { what = \"day\" } }),\n"
                         "            b.ui.toggle(walked, \"walk\", nil, { label = \"Spacer\" }),\n"
                         "        }),\n"
+                        "        b.ui.table({ \"Ćwiczenie\", \"Seria\", \"kg\" }, { { \"Siad\", \"5×5\", \"100\" } }),\n"
+                        "        b.ui.chart({ kind = \"bar\", title = \"Ciężar\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, 82.5 } } } }),\n"
+                        "        b.ui.heatmap({ columns = { \"1\", \"2\", \"3\" }, label = \"Objętość\", rows = { { label = \"Nogi\", values = { 0, 5, 10 }, note = \"10\" } } }),\n"
+                        "        b.ui.month({ month = \"2026-11\", label = \"Listopad\", days = {\n"
+                        "            [\"2026-11-03\"] = { state = \"done\", action = \"field\", args = { what = \"day3\" }, menu = { { label = \"Dziennik\", journal = \"2026-11-03\" } } },\n"
+                        "            [\"2026-11-04\"] = { state = \"missed\" },\n"
+                        "        } }),\n"
                         "    })\n"
                         "end, {\n"
                         "    tick = function(a) said = a.what end,\n"
@@ -95,7 +102,7 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "```\n"_s;
 
 // The view's lines by their place.
-enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine };
+enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine };
 
 } // namespace
 
@@ -169,7 +176,7 @@ private Q_SLOTS:
 
         m_platform = std::make_shared<at::TestPlatform>();
         m_app = std::make_unique<at::App>(m_platform, loadFonts());
-        m_tw = &m_platform->newWindow({720, 1600}, 1); // (every line of the view on screen)
+        m_tw = &m_platform->newWindow({720, 2400}, 1); // (every line of the view on screen)
         m_tw->setRasterize(false); // (the scene is what these tests read: no pixels needed)
         m_view = m_app->newEntity<ExtensionPageView>(m_model.get());
         m_view.update(*m_app, [this](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
@@ -177,7 +184,11 @@ private Q_SLOTS:
                 args.insert(u"action"_s, action);
                 m_asked << args;
             };
-            QVariantMap look{{u"label"_s, u"Widok"_s}, {u"card"_s, QColor(0xf0, 0xf0, 0xff)}};
+            QVariantMap look{{u"label"_s, u"Widok"_s},
+                             {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
+                             {u"today"_s, u"2026-11-30"_s},
+                             {u"weekStart"_s, 1},
+                             {u"weekdays"_s, QStringList{u"pn"_s, u"wt"_s, u"śr"_s, u"cz"_s, u"pt"_s, u"so"_s, u"nd"_s}}};
             v.setLook(ExtensionPageLook::fromMap(look), cx);
         });
         m_app->openWindow(*m_tw, m_view);
@@ -198,7 +209,7 @@ private Q_SLOTS:
 
     void everyLineIsDrawn()
     {
-        QCOMPARE(m_model->rowCount(), FieldsLine + 1);
+        QCOMPARE(m_model->rowCount(), MonthLine + 1);
         QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
         // What a screen reader is told of each line.
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
@@ -434,6 +445,50 @@ private Q_SLOTS:
         QTRY_VERIFY(said().startsWith(u"said: level="_s));
         const double chosen = said().mid(12).toDouble();
         QCOMPARE(std::fmod(chosen, 2.5), 0.0);
+
+        // On touch screens a small button stands in a finger's target: a tap just above its frame
+        // is still its own.
+        m_view.update(*m_app, [](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+            ExtensionPageLook look = v.look();
+            look.touch = true;
+            look.controlHeight = 44;
+            v.setLook(look, cx);
+        });
+        m_tw->settle();
+        const at::Rect weather = *m_view.read(*m_app).partBounds(FieldsLine, Weather);
+        QVERIFY(m_tw->simulateClick({weather.center().x, weather.top() - 3}));
+        QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"menu"_s);
+        QCOMPARE(m_asked.last().value(u"control"_s).toInt(), int(Weather));
+    }
+
+    void tablesChartsHeatMapsAndMonths()
+    {
+        // A table's head and row as their cells, a chart as a picture described, a heat map's
+        // cells named by what they say, a month's days in their weeks.
+        QVERIFY2(node(at::Role::ColumnHeader, u"Ćwiczenie"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Cell, u"5×5"), qPrintable(dump()));
+        const at::AccessibilityNode *chart = node(at::Role::Image, u"Bar chart");
+        QVERIFY2(chart || dump().contains(u"image"_s), qPrintable(dump()));
+        QVERIFY(m_view.read(*m_app).partBounds(ChartLine, ExtensionPageView::kLine)->height() > 100);
+        QVERIFY2(node(at::Role::Row, u"Nogi: 10"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Cell, u"10"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Table, u"Listopad"), qPrintable(dump()));
+        const at::AccessibilityNode *day = node(at::Role::Button, u"2026-11-03: done");
+        QVERIFY2(day, qPrintable(dump()));
+        QVERIFY2(node(at::Role::Cell, u"2026-11-04: missed"), qPrintable(dump()));
+        // November 2026 begins on a Sunday: the 1st is the first week's last cell, the 2nd starts
+        // the second week (Monday first).
+        QVERIFY(day->bounds.left() < node(at::Role::Cell, u"2026-11-01: nothing due")->bounds.left());
+        // A day tapped: its action; its menu asked of the host on a right-click.
+        QVERIFY(m_tw->simulateClick(day->bounds.center()));
+        QCOMPARE(said(), u"said: day3=nil"_s); // (a day gives its args, no value)
+        m_tw->settle();
+        const at::AccessibilityNode *again = node(at::Role::Button, u"2026-11-03: done");
+        QVERIFY(again);
+        m_tw->simulateClick(again->bounds.center(), at::MouseButton::Right);
+        QCOMPARE(m_asked.size(), 1);
+        QCOMPARE(m_asked[0].value(u"date"_s).toString(), u"2026-11-03"_s);
+        QCOMPARE(m_model->menuLabels(MonthLine, -1, u"2026-11-03"_s), QStringList{u"Dziennik"_s});
     }
 
     void menusAreAskedOfTheHost()
