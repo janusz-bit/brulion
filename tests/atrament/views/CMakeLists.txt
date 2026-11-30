@@ -30,6 +30,8 @@ brulion_add_test(tst_atrament_chatblocks SOURCES tst_atrament_chatblocks.cpp LIB
 brulion_add_test(tst_atrament_lookmap SOURCES tst_atrament_lookmap.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_bottomnav SOURCES tst_atrament_bottomnav.cpp LIBS brulion_views_atrament Qt6::Gui)
 brulion_add_test(tst_atrament_statusbar SOURCES tst_atrament_statusbar.cpp LIBS brulion_views_atrament Qt6::Gui)
+brulion_add_test(tst_atrament_toasts SOURCES tst_atrament_toasts.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_toasts PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_statusbar PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_bottomnav PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_chattranscript SOURCES tst_atrament_chattranscript.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -104,6 +106,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     # the sync state at the start, the palette's key at the end; clicks on them (wide windows only).
     brulion_atrament_selftest(tst_views_qml_atrament_statusbar
         ARGS --demo --route journals --editor-script statusbar-atrament-selftest --atrament-views
+            --size 1280x800 --now "2026-10-14 10:00")
+    # The toasts drawn by Atrament (qml/dev/ToastsAtramentSelfTest.qml): two shown, the newest at the
+    # bottom; Undo pressed, the other closed, the keyboard kept; a timer held under the pointer.
+    brulion_atrament_selftest(tst_views_qml_atrament_toasts PHONE
+        ARGS --demo --route journals --editor-script toasts-atrament-selftest --atrament-views
             --size 1280x800 --now "2026-10-14 10:00")
     # The AI chat's messages drawn by Atrament (qml/dev/ChatAtramentSelfTest.qml): a conversation
     # written into the demo, its bubbles on their sides, a message's menu at the pointer, a link followed.

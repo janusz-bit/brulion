@@ -204,6 +204,9 @@ public:
     Q_INVOKABLE int indexOf(int toastId) const;
     /// The id of row `row`; 0 out of range.
     Q_INVOKABLE int idAt(int row) const;
+    /// The toasts as maps {id, text, kind, actionText}, newest first (the view drawn by Atrament's:
+    /// views/atrament/toasts.h). `revision` only makes a binding read them again.
+    Q_INVOKABLE QVariantList toastMaps(int revision) const;
 
 Q_SIGNALS:
     void countChanged();

@@ -17,7 +17,10 @@ import Brulion
 // "error"; actionText: the button ("" for none; pressing it dismisses the toast and emits
 // actionTriggered(id)); timeout: ms, < 0 the default (4 s, 7 s with an action), 0 = until closed.
 // Hovering a toast pauses its timer. dismiss(id), clear(). toastShown(id, text, kind) tells about
-// each one shown (the remote control's state.lastToasts).
+// each one shown (the remote control's state.lastToasts). With Atrament's views on (Settings →
+// Editor, AppSettings.viewsAtrament, or `--atrament-views`) BToastHostAtrament draws them
+// (docs/ATRAMENT.md step 12, the shell's slice 3): this host keeps the model, the timers, the
+// signals.
 Item {
     id: host
 
@@ -29,6 +32,30 @@ Item {
     property bool atTop: false
     property real topMargin: Theme.space2
     property int _nextId: 1
+    /// Every change of the model (the view drawn by Atrament reads the toasts again).
+    property int _revision: 0
+    /// The toast the pointer is over (its timer paused; 0: none) — the view drawn by Atrament's.
+    property int _hoveredId: 0
+    readonly property list<var> noToasts: []
+    /// The toasts shown now.
+    final readonly property int toastCount: toastModel.count
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    readonly property list<var> atramentToasts: host.usesAtrament ? toastModel.toastMaps(host._revision) : host.noToasts
+    /// What the toasts drawn by Atrament ask: a toast's action, its close button, the pointer over it.
+    function atramentAction(action: string, args: var): void {
+        // (The map through a MapHolder, every value read before any call.)
+        actionInfo.map = args
+        const id = 0 + AppController.routeInt(actionInfo.map, "id", 0)
+        const on = AppController.routeInt(actionInfo.map, "on", 0) !== 0
+        const hovered = 0 + host._hoveredId
+        if (action === "action")
+            host._trigger(id)
+        else if (action === "close")
+            host.dismiss(id)
+        else if (action === "hover")
+            host._hoveredId = on ? id : (hovered === id ? 0 : hovered)
+    }
+    MapHolder { id: actionInfo }
 
     signal toastShown(int toastId, string text, string kind)
     /// The action button of toast `toastId` was pressed (the toast is gone from the screen already).
@@ -41,6 +68,7 @@ Item {
         const id = _nextId++
         const k = kind !== "" ? kind : "info"
         toastModel.prepend(id, text, k, actionText, timeout >= 0 ? timeout : (actionText !== "" ? 7000 : defaultTimeout))
+        host._revision += 1
         while (toastModel.count > (atTop ? 1 : maxVisible))
             _remove(toastModel.count - 1)
         // Qt 6.8+: polite live-region style announcement.
@@ -63,6 +91,7 @@ Item {
     function _remove(index: int): void {
         const id = toastModel.idAt(index)
         toastModel.removeAt(index)
+        host._revision += 1
         toastRemoved(id)
     }
 
@@ -72,6 +101,7 @@ Item {
         if (i < 0)
             return
         toastModel.removeAt(i)
+        host._revision += 1
         actionTriggered(toastId)
         toastRemoved(toastId)
     }
@@ -86,8 +116,47 @@ Item {
             host._remove(toastModel.count - 1)
     }
 
+    // The toasts drawn by Atrament: the view where the list would be, as tall as its stack; their
+    // timers here (paused while the pointer is over one).
+    Loader {
+        id: atramentLoader
+        active: host.usesAtrament
+        source: active ? "BToastHostAtrament.qml" : ""
+        x: (host.width - width) / 2
+        y: host.atTop ? host.topMargin : host.height - host.bottomMargin - height
+        width: Theme.compact ? host.width - 2 * Theme.space3 : Math.min(480, host.width - 2 * Theme.space4)
+        height: atramentLoader.item !== null ? (atramentLoader.item as AtramentView).contentHeight : 0
+        onLoaded: QmlCall.set(atramentLoader.item, "host", host)
+        Binding {
+            target: atramentLoader.item
+            property: "hostToasts"
+            value: host.atramentToasts
+            when: atramentLoader.item !== null
+        }
+        Binding {
+            target: atramentLoader.item
+            property: "hostAtTop"
+            value: host.atTop
+            when: atramentLoader.item !== null
+        }
+    }
+    Repeater {
+        model: host.usesAtrament ? toastModel : null
+        delegate: Item {
+            id: timed
+            required property int toastId
+            required property int timeout
+            Timer {
+                interval: Math.max(1, timed.timeout)
+                running: timed.timeout > 0 && host._hoveredId !== timed.toastId
+                onTriggered: host.dismiss(timed.toastId)
+            }
+        }
+    }
+
     ListView {
         id: list
+        visible: !host.usesAtrament
         anchors.horizontalCenter: parent.horizontalCenter
         y: host.atTop ? host.topMargin : parent.height - host.bottomMargin - height
         width: Theme.compact ? parent.width - 2 * Theme.space3 : Math.min(480, parent.width - 2 * Theme.space4)
@@ -100,7 +169,7 @@ Item {
         keyNavigationEnabled: false
         spacing: Theme.space2
         verticalLayoutDirection: host.atTop ? ListView.TopToBottom : ListView.BottomToTop
-        model: toastModel
+        model: host.usesAtrament ? null : toastModel
 
         delegate: Item {
             id: wrapper

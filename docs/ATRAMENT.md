@@ -2874,7 +2874,7 @@ the theme's tokens and nothing visual is written into a view as a number:
       settings' caps had it too; both fixed in `keycaps.h`, its frame 2 px at the bottom as BKbd's). **Not yet**: an extension item's tooltip on hover (Atrament has
       no tooltips yet; its words reach screen readers), the extension buttons as Tab stops with
       the focus ring and Enter / Space (the bar is no Tab stop: `activeFocusOnTab: false`).
-    * **Slice 3, the toasts (design, 2026-11-30)**: BToastHost's stack as
+    * **Slice 3, the toasts (built, 2026-11-30)**: BToastHost's stack as
       `views/atrament/toasts.h` (`ToastsView`, the model-less kind `"toasts"`), hosted by
       `qml/components/BToastHostAtrament.qml` in the ListView's place where Atrament's views are on.
       The host keeps what it has — the ToastListModel, each toast's timer (paused while hovered),
@@ -2886,12 +2886,20 @@ the theme's tokens and nothing visual is written into a view as a number:
       asks: `action {id}`, `close {id}`, `hover {id, on}` (the host pauses that timer). The view is
       as large as the stack, not the window (its height told, the host sizes and places it), so the
       pointer and the hover over everything else are the views'; a press leaves the keyboard where
-      it was (`focusOnPress: false`): a toast never takes it. For screen readers each toast an
-      alert with its words (the host's polite announcement stays), its buttons buttons. Tests: the
-      pills' sizes and order (bottom up, at top), the kinds' icons and colours, the wrap, a click's
-      action and close, hover, the accessibility tree; the self-test at 1280 × 800 and on a phone
-      (a toast with an action shown, its button pressed, the next one's close). **Not yet**: the
-      enter and leave animations (opacity, scale: Atrament's own animations come with M4's core).
+      it was (`focusOnPress: false`): a toast never takes it. For screen readers each toast a group
+      named by its words (Atrament has no alert role; the host's polite announcement stays the
+      announcement), its buttons buttons. As built: the kinds a table (icon, colour), a toast's id
+      told back as the words it came as (`ToastListModel::toastMaps`, the host's routeInt reads
+      them), BToast's 46 px with its close button (its least 44 is under its content). Tests:
+      `tst_atrament_toasts` (14: the order bottom up and at the top, the pill's width part by part
+      measured against the words, the 480 cap and compact, each kind's icon and colour, the wrap to
+      four lines, the buttons' clicks, hover, the height told once changed, the parts of a toast
+      gone, the accessibility tree), `tst_ui_models::toastMaps`; the self-test
+      `tst_views_qml_atrament_toasts` and its phone run (two toasts, the newest at the bottom; Undo
+      pressed — the host's actionTriggered — leaving the keyboard; the other one closed; a timer
+      held under the pointer, run out once it left). Against BToast in the gallery's "feedback"
+      section: the same pills, the same places. **Not yet**: the enter and leave animations
+      (opacity, scale: Atrament's own animations come with M4's core).
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
@@ -3304,9 +3312,12 @@ cost asked first; the rest below as each lands.
   takes presses (`Hitbox::takesPress`, `Div::takesPresses`: a click, mouse-down or drag listener,
   a focusable or a scrolling element, one that blocks the mouse); over a hover-only or a
   cursor-only one or over nothing the host ignores it, Qt Quick hands it to the items under, and
-  its release goes there too (the item keeps no pressed button for it). A finger stays the item's
-  whole (`tst_atrament_ui::pressTakenOnlyWhereSomethingTakesIt`,
-  `tst_atrament_qt_input::pressOverNothingGoesThrough`).
+  its release goes there too (the item keeps no pressed button for it). A toast's pill takes no
+  press either, as BToast (a Control lets them through to what is under it; only its buttons take
+  them). A finger stays the item's whole
+  (`tst_atrament_ui::pressTakenOnlyWhereSomethingTakesIt`,
+  `tst_atrament_qt_input::pressOverNothingGoesThrough`,
+  `tst_atrament_toasts::pressOnAPillGoesThrough`).
 
 **M4's gate — the app runs with no QtGui / QtQuick loaded on Linux and Android — split**:
 * **The lead (core, shell)**: M3's end — every view of the default journey and the shell drawn by

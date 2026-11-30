@@ -285,6 +285,24 @@ private Q_SLOTS:
         f.setExtras({});
         QCOMPARE(changes, 3);
     }
+
+    void toastMaps()
+    {
+        // BToastHost's toasts for the view drawn by Atrament (views/atrament/toasts.h): newest
+        // first, each {id, text, kind, actionText}.
+        brulion::ui::ToastListModel model;
+        model.prepend(1, u"Zsynchronizowano"_s, u"success"_s, QString(), 4000);
+        model.prepend(2, u"Przeniesiono do kosza „Zakupy”"_s, u"info"_s, u"Cofnij"_s, 7000);
+        const QVariantList maps = model.toastMaps(0);
+        QCOMPARE(maps.size(), 2);
+        QCOMPARE(maps.at(0).toMap(), (QVariantMap{{u"id"_s, 2},
+                                                  {u"text"_s, u"Przeniesiono do kosza „Zakupy”"_s},
+                                                  {u"kind"_s, u"info"_s},
+                                                  {u"actionText"_s, u"Cofnij"_s}}));
+        QCOMPARE(maps.at(1).toMap().value(u"id"_s).toInt(), 1);
+        model.removeAt(0);
+        QCOMPARE(model.toastMaps(1).size(), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestUiModels)

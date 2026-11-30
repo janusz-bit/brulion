@@ -9,7 +9,7 @@
 // ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` — an extension's view,
 // ExtensionPageView over the shell's ExtensionViewModel —, the model-less
 // `"bottomnav"` (the phone's bottom navigation, its height told), `"statusbar"` (the status bar
-// along wide windows' bottom),
+// along wide windows' bottom), `"toasts"` (BToastHost's stack, its height told),
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
 // their look from `viewLook` and
@@ -21,6 +21,8 @@
 #include "agendaview.h"
 #include "bottomnav.h"
 #include "calendarmodel.h"
+#include "canvasboardview.h"
+#include "canvaseditor.h"
 #include "chatmodels.h"
 #include "chattranscript.h"
 #include "codefiledocument.h"
@@ -30,11 +32,9 @@
 #include "diffview.h"
 #include "graphmodel.h"
 #include "graphview.h"
+#include "mediascreenview.h"
 #include "monthview.h"
 #include "pagelistmodel.h"
-#include "canvasboardview.h"
-#include "canvaseditor.h"
-#include "mediascreenview.h"
 #include "pagesview.h"
 #include "pdfpagesview.h"
 #include "pdfviewmodel.h"
@@ -48,6 +48,7 @@
 #include "tagsview.h"
 #include "tasklistmodel.h"
 #include "tasksview.h"
+#include "toasts.h"
 #include "weekview.h"
 #ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
 #include "extensionpageview.h"
@@ -228,6 +229,7 @@ void configure(views::CodeLinesView &, QQmlEngine *) { }
 void configure(views::ChatTranscriptView &, QQmlEngine *) { }
 void configure(views::BottomNavView &, QQmlEngine *) { }
 void configure(views::StatusBarView &, QQmlEngine *) { }
+void configure(views::ToastsView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -290,6 +292,7 @@ const Kind kKinds[] = {
         {u"settings", &makeAlone<views::SettingsView>},
         {u"bottomnav", &makeAlone<views::BottomNavView>},
         {u"statusbar", &makeAlone<views::StatusBarView>},
+        {u"toasts", &makeAlone<views::ToastsView>},
         {u"diff", &makeAlone<views::DiffView>},
         {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
         {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},

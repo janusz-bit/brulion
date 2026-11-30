@@ -454,4 +454,13 @@ int ToastListModel::idAt(int row) const
     return row >= 0 && row < m_toasts.size() ? m_toasts.at(row).id : 0;
 }
 
+QVariantList ToastListModel::toastMaps(int) const
+{
+    QVariantList out;
+    std::ranges::transform(m_toasts, std::back_inserter(out), [](const Toast &t) -> QVariant {
+        return QVariantMap{{u"id"_s, t.id}, {u"text"_s, t.text}, {u"kind"_s, t.kind}, {u"actionText"_s, t.actionText}};
+    });
+    return out;
+}
+
 } // namespace brulion::ui
