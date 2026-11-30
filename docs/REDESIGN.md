@@ -106,10 +106,13 @@ critique.md`, its P-tags).
 * The quick-add field; the filters as **one row** of chips scrolling sideways with a fading edge,
   or folded into "Filtry (2)" on the phone (P2 wrapping); sections **Zaległe** (crimson, first),
   Dziś, Jutro, W tym tygodniu, Później, each with its count and fold.
-* A row: the box (17 px drawn, 44 px target), the text in the UI font with links and tags, the
-  chips (due, priority — **not red**: priority is an arrow icon in ink, "Wysoki" in amber text —,
-  reminder, recurrence), where it is written in meta. The chips never cut a word: the text wraps,
-  the chips move to the next line as a whole.
+* A row: the box (17 px drawn, 44 px target), the text in the editor's font (Literata by default:
+  what the user wrote, DESIGN.md's Three Voices) with links and tags, the chips (due, priority —
+  **not red, not amber**: an arrow icon and "Wysoki" in ink, amber being the reminders' —,
+  reminder, recurrence), where it is written in meta. An overdue chip keeps its word ("wt 13 paź,
+  zaległe"), so colour is never the only cue. The chips never cut a word: the text wraps, the chips
+  move to the next line as a whole. A section's date range names the month at both ends ("pt 16
+  paź – nd 18 paź").
 * Phone: a swipe left reveals "Jutro" and "Usuń" (crimson only for Usuń); a long press the status
   menu. Desktop: the selected task's details in the inspector (its page's block, the dates, the
   history), so the list keeps its width.
