@@ -210,10 +210,13 @@ bool isRemoteChatPath(const QString &path);
 enum class SendMode { Now, Queue, Steer };
 
 /// GET chats?since=&wait=&path=: an answer at once when the host's revision is past `since` (-1:
-/// always at once), else when it changes, `waitSeconds` (≤ RemoteWaitSeconds) at most.
+/// always at once), else when it changes, `waitSeconds` (≤ RemoteWaitSeconds) at most. `device`: a
+/// device that publishes through the host (acp/devices.h; "" the host's own app) — the chats/… POSTs
+/// name it with "device" in their body.
 void fetchRemoteChats(sync::HttpTransport *transport, const QUrl &base, const QString &token, qint64 since,
                       int waitSeconds, const QString &path,
-                      std::function<void(const RemoteChats &chats, const RemoteError &error)> done);
+                      std::function<void(const RemoteChats &chats, const RemoteError &error)> done,
+                      const QString &device = QString());
 /// GET chats/page?path=: the conversation's page there.
 void fetchRemoteChatPage(sync::HttpTransport *transport, const QUrl &base, const QString &token, const QString &path,
                          std::function<void(const QString &text, const RemoteError &error)> done);
