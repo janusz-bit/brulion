@@ -14,6 +14,8 @@ import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -33,6 +35,13 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
     private val density = resources.displayMetrics.density
     private val imm = context.getSystemService(InputMethodManager::class.java)
     private val clipboard = context.getSystemService(ClipboardManager::class.java)
+    private val accessibilityManager = context.getSystemService(AccessibilityManager::class.java)
+    private val accessibility = AtramentAccessibility(this)
+    // The semantic tree is built only while an accessibility service listens (ui/accessibility.h):
+    // TalkBack, Switch Access, UI Automator.
+    private val accessibilityListener = AccessibilityManager.AccessibilityStateChangeListener { on ->
+        nativeA11yEnabled(handle, on)
+    }
 
     init {
         isFocusable = true
@@ -41,9 +50,24 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
         val config = ViewConfiguration.get(context)
         handle = nativeCreate(context.assets, config.scaledTouchSlop / density,
             ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout())
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        accessibilityManager.addAccessibilityStateChangeListener(accessibilityListener)
+        nativeA11yEnabled(handle, accessibilityManager.isEnabled)
     }
 
-    fun release() = nativeDestroy(handle)
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = accessibility
+
+    // A finger exploring by touch (TalkBack): the virtual view under it is announced.
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (!accessibilityManager.isTouchExplorationEnabled) return super.dispatchHoverEvent(event)
+        return accessibility.hover(event.x, event.y, event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) ||
+            super.dispatchHoverEvent(event)
+    }
+
+    fun release() {
+        accessibilityManager.removeAccessibilityStateChangeListener(accessibilityListener)
+        nativeDestroy(handle)
+    }
 
     // A real memory signal (onTrimMemory from the activity), never a pause.
     fun trimMemory() = nativeTrimMemory(handle)
@@ -130,6 +154,10 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
     }
 
     @Suppress("unused")
+    private fun accessibilityEvent(type: Int, virtualViewId: Int, contentChangeTypes: Int) =
+        accessibility.send(type, virtualViewId, contentChangeTypes)
+
+    @Suppress("unused")
     private fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
 
     @Suppress("unused")
@@ -155,4 +183,9 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
     external fun nativeText(handle: Long, what: Int, length: Int): String?
     external fun nativeExtractedText(handle: Long, hintMaxChars: Int, selection: IntArray): String?
     external fun nativeBatch(handle: Long, begin: Boolean)
+    private external fun nativeA11yEnabled(handle: Long, on: Boolean)
+    external fun nativeA11yNode(handle: Long, virtualId: Int, ints: IntArray, floats: FloatArray): Array<String>?
+    external fun nativeA11yHit(handle: Long, xPx: Float, yPx: Float): Int
+    external fun nativeA11yPerform(handle: Long, virtualId: Int, action: Int, text: String, selectionStart: Int,
+        selectionEnd: Int, progress: Float): Boolean
 }

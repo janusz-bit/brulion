@@ -3,7 +3,7 @@
 # are built everywhere, so the desktop's tests run them; the platform over the NDK (ALooper,
 # AChoreographer, ANativeWindow) and its JNI only for Android.
 brulion_add_atrament_module(android
-    SOURCES androidinput.cpp androidinput.h imeconnection.cpp imeconnection.h
+    SOURCES androidinput.cpp androidinput.h imeconnection.cpp imeconnection.h androidaccessibility.cpp androidaccessibility.h
     DEPS ui)
 
 if(NOT ANDROID)

@@ -87,6 +87,11 @@ public:
         if (onInputStateChanged)
             onInputStateChanged();
     }
+    void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
+    {
+        if (onAccessibilityChanged)
+            onAccessibilityChanged(events);
+    }
 
     // The view's surface (null: gone — frames wait for the next), its size in device px and the
     // display's density (device px per dp).
@@ -99,6 +104,7 @@ public:
     void trimMemory();
 
     std::function<void()> onInputStateChanged;
+    std::function<void(const std::vector<AccessibilityEvent> &)> onAccessibilityChanged;
     int framesPresented() const { return m_frames; }
 
 private:

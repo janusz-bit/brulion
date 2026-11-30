@@ -1,6 +1,7 @@
 // AtramentView's native half (docs/ATRAMENT.md "M4, step 2"): io.github.januszbit.atrament.
 // AtramentView (src/atrament/android/kotlin) calls these on the main thread, with the handle
 // nativeCreate gave; they call back the view's updateSelection, fieldChanged and clipboard methods.
+#include "android/androidaccessibility.h"
 #include "android/androidcontent.h"
 #include "android/androidinput.h"
 #include "android/androidplatform.h"
@@ -50,6 +51,8 @@ struct Host {
     jmethodID fieldChanged = nullptr;
     jmethodID writeClipboard = nullptr;
     jmethodID readClipboard = nullptr;
+    jmethodID accessibilityEvent = nullptr;
+    VirtualIds ids; // the semantic tree's nodes as Android's virtual views
     std::shared_ptr<AndroidPlatform> platform;
     std::unique_ptr<PlatformWindow> platformWindow; // an AndroidWindow
     std::unique_ptr<App> app;
@@ -113,6 +116,7 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
     h->fieldChanged = e->GetMethodID(cls, "fieldChanged", "(I)V");
     h->writeClipboard = e->GetMethodID(cls, "writeClipboard", "(Ljava/lang/String;)V");
     h->readClipboard = e->GetMethodID(cls, "readClipboard", "()Ljava/lang/String;");
+    h->accessibilityEvent = e->GetMethodID(cls, "accessibilityEvent", "(III)V");
     h->platform = std::make_shared<AndroidPlatform>();
     h->platform->setGestureValues(touchSlopDp, std::chrono::milliseconds(doubleTapMs),
                                   std::chrono::milliseconds(longPressMs));
@@ -134,6 +138,13 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
     };
     h->platformWindow = h->platform->openWindow({});
     h->surface().onInputStateChanged = [h] { h->inputStateChanged(); };
+    h->surface().onAccessibilityChanged = [h](const std::vector<AccessibilityEvent> &events) {
+        if (!h->window)
+            return;
+        JNIEnv *e2 = env();
+        for (const AndroidEvent &a : androidEvents(events, h->window->accessibilityTree(), h->ids))
+            e2->CallVoidMethod(h->view, h->accessibilityEvent, a.type, a.id, a.contentChangeTypes);
+    };
     h->app = makeAndroidApp(h->platform, AAssetManager_fromJava(e, assets));
     h->window = &openAndroidContent(*h->app, *h->platformWindow);
     return reinterpret_cast<jlong>(h);
@@ -291,6 +302,102 @@ JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeBatc
     }
     h->ime.endBatchEdit();
     h->reportState();
+}
+
+// --- accessibility (AtramentAccessibility)
+
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yEnabled(JNIEnv *, jobject, jlong handle,
+                                                                                        jboolean on)
+{
+    Host *h = host(handle);
+    if (h->window)
+        h->window->setAccessibilityEnabled(on);
+}
+
+namespace {
+
+const AccessibilityNode *nodeFor(Host *h, jint virtualId)
+{
+    if (!h->window)
+        return nullptr;
+    const AccessibilityTree &tree = h->window->accessibilityTree();
+    if (virtualId == a11y::HostId)
+        return tree.root();
+    const std::optional<AccessNodeId> id = h->ids.nodeOf(virtualId);
+    return id ? tree.find(*id) : nullptr;
+}
+
+int flagsOf(const NodeInfo &i)
+{
+    const bool bits[] = {i.clickable, i.focusable, i.focused,    i.checkable, i.checked, i.enabled, i.editable,
+                         i.multiline, i.password,  i.scrollable, i.selected,  i.heading, i.visible};
+    int flags = 0;
+    for (std::size_t k = 0; k < std::size(bits); ++k)
+        flags |= bits[k] ? 1 << k : 0;
+    return flags;
+}
+
+} // namespace
+
+// The node's info: `ints` gets [parent, flags, selection start, end, row count, row index, the
+// number of actions, the actions…, the number of children, the children…], `floats` [left, top,
+// right, bottom (view px), has a range, min, max, current]; the strings [class, text, content
+// description, hint, tooltip]. Null: no such node.
+JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yNode(
+        JNIEnv *e, jobject, jlong handle, jint virtualId, jintArray ints, jfloatArray floats)
+{
+    Host *h = host(handle);
+    const AccessibilityNode *node = nodeFor(h, virtualId);
+    if (!node)
+        return nullptr;
+    const NodeInfo i = nodeInfo(h->window->accessibilityTree(), *node, h->surface().scaleFactor(), h->ids);
+    std::vector<jint> packed{i.parent, flagsOf(i), i.selectionStart, i.selectionEnd, i.rowCount, i.rowIndex};
+    packed.push_back(jint(i.actions.size()));
+    packed.insert(packed.end(), i.actions.begin(), i.actions.end());
+    packed.push_back(jint(i.children.size()));
+    packed.insert(packed.end(), i.children.begin(), i.children.end());
+    const jsize room = e->GetArrayLength(ints);
+    if (jsize(packed.size()) > room) {
+        // (More children than the array holds: the first ones.)
+        packed.resize(std::size_t(room));
+    }
+    e->SetIntArrayRegion(ints, 0, jsize(packed.size()), packed.data());
+    const jfloat f[8] = {i.bounds.left(),          i.bounds.top(), i.bounds.right(), i.bounds.bottom(),
+                         i.hasRange ? 1.0f : 0.0f, i.rangeMin,     i.rangeMax,       i.rangeCurrent};
+    e->SetFloatArrayRegion(floats, 0, 8, f);
+    jobjectArray strings = e->NewObjectArray(5, e->FindClass("java/lang/String"), nullptr);
+    const std::u16string *texts[] = {&i.className, &i.text, &i.contentDescription, &i.hint, &i.tooltip};
+    for (jsize k = 0; k < 5; ++k) {
+        jstring s = toJava(e, *texts[k]);
+        e->SetObjectArrayElement(strings, k, s);
+        e->DeleteLocalRef(s);
+    }
+    return strings;
+}
+
+// The deepest node under a point (view px) as a virtual view; the view itself when none.
+JNIEXPORT jint JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yHit(JNIEnv *, jobject, jlong handle,
+                                                                                    jfloat x, jfloat y)
+{
+    Host *h = host(handle);
+    if (!h->window)
+        return a11y::HostId;
+    const AccessibilityTree &tree = h->window->accessibilityTree();
+    const float scale = h->surface().scaleFactor();
+    const AccessibilityNode *n = tree.hitTest({x / scale, y / scale});
+    return n ? h->ids.idOf(n->id, n == tree.root()) : a11y::HostId;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yPerform(
+        JNIEnv *e, jobject, jlong handle, jint virtualId, jint action, jstring text, jint selectionStart,
+        jint selectionEnd, jfloat progress)
+{
+    Host *h = host(handle);
+    const AccessibilityNode *node = nodeFor(h, virtualId);
+    const std::u16string t = fromJava(e, text);
+    const std::optional<AccessibilityActionRequest> r =
+            actionRequest(action, t, selectionStart, selectionEnd, progress);
+    return node && r && h->window->performAccessibilityAction(node->id, *r);
 }
 
 } // extern "C"

@@ -2668,8 +2668,16 @@ longer resizes for the keyboard) and the input method's path on the emulator: th
 does (the emulator's Gboard, told of a composition it did not start, finishes it between two
 broadcasts) — a word composed and committed with its space, a Backspace taking a word back into a
 composition, deletions around the caret — and InputMethodManager is told the selection once per
-batch and restarted for a new field (18 checks). **Not yet**: Gboard's own typing (its keys
-tapped; the phone), accessibility, sharing.
+batch and restarted for a new field (18 checks). Then the semantic tree as virtual views
+(`androidaccessibility.{h,cpp}`, pure, `tst_atrament_android_accessibility`: a node's class —
+Button, Switch, SeekBar, EditText, TextView with heading… —, its text or content description, a
+text input's name as its hint, its states, actions, range, list rows and bounds in the view's px;
+ids that stay the same for a node's life; Android's actions as Atrament's requests; a frame's
+changes as AccessibilityEvents) under the Kotlin `AtramentAccessibility` (an
+AccessibilityNodeProvider: TalkBack's accessibility focus kept there, touch exploration's hover
+events from a hit test), the tree built only while an accessibility service listens. On the
+emulator UI Automator reads it as TalkBack would (24 checks). **Not yet**: Gboard's own typing (its
+keys tapped) and TalkBack's speech (neither on the emulator's image: the phone), sharing.
 
 ## Risks
 

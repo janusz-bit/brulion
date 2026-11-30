@@ -143,6 +143,20 @@ shot controls
 check "the tapped section is drawn" differ start controls
 check "still in front after the tap" in_front
 
+info "The semantic tree as virtual views (UI Automator reads them as TalkBack does)"
+# The first dump turns accessibility on (the tree is built from the next frame), the second reads it.
+dump() { adb shell uiautomator dump /sdcard/atrament.xml >/dev/null 2>&1; adb shell cat /sdcard/atrament.xml >"$OUT/tree.xml"; }
+dump
+sleep 2
+dump
+in_tree() { grep -o "<node [^>]*$1[^>]*" "$OUT/tree.xml" >/dev/null; }
+check "the heading Kontrolki" in_tree 'text="Kontrolki" [^>]*class="android.widget.TextView"'
+check "the button Zapisz, clickable" in_tree 'text="Zapisz" [^>]*class="android.widget.Button"[^>]*clickable="true"'
+check "the switch, checkable and checked" in_tree 'class="android.widget.Switch"[^>]*checkable="true" checked="true"'
+check "the slider" in_tree 'class="android.widget.SeekBar"'
+check "the note's text in an EditText" in_tree 'text="Jutro o 9 zadzwonić do Łucji.'
+check "bounds on the screen, below the status bar" in_tree 'text="Zapisz" [^>]*bounds="\[[0-9]*,[1-9][0-9]*\]'
+
 info "Back and forth: the background and the foreground"
 adb shell input keyevent KEYCODE_HOME
 sleep 2
