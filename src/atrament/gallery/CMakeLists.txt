@@ -70,6 +70,11 @@ set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 REQUIRED COMPONENTS GuiPrivate QuickPrivate)
 qt_add_executable(atrament-gallery main.cpp)
 target_link_libraries(atrament-gallery PRIVATE brulion_atrament_gallery Qt6::Quick)
+# (--screenshot --renderer gpu: the standalone WebGPU renderer, where the build has it.)
+if(TARGET brulion_atrament_webgpu)
+    target_link_libraries(atrament-gallery PRIVATE brulion_atrament_webgpu)
+    target_compile_definitions(atrament-gallery PRIVATE BRULION_GALLERY_WEBGPU)
+endif()
 file(GLOB _atrament_gallery_fonts CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/assets/fonts/ui/*.ttf)
 qt_add_resources(atrament-gallery atrament_gallery_fonts
     PREFIX /atrament/fonts/ui

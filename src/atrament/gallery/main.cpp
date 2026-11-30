@@ -5,15 +5,19 @@
 //   atrament-gallery --screenshot out.png [--size 1280x800] [--scale 2] [--section 1]
 //                    [--hover x,y] [--frames n] [--renderer cpu|gpu] [--backend vulkan|opengl]
 //
-// --screenshot draws headless: with the CPU renderer (the default), or with the GPU renderer into
-// an offscreen QRhi (Vulkan unless --backend opengl), and prints the mean frame times.
+// --screenshot draws headless: with the CPU renderer (the default), or with the standalone GPU
+// renderer into an offscreen texture (gpu/webgpurenderer.h's WebGpuOffscreen: wgpu-native's Vulkan
+// unless --backend opengl; the renderer the own platforms present with), and prints the mean frame
+// times.
 // --grab shows the window, waits for n frames and saves what Qt Quick drew (the render node of the
 // GPU renderer, or the CPU renderer's texture) — run it under a virtual display (xvfb-run).
 //                    [--accessibility]   (prints the frame's semantic tree)
 
 #include "gallery.h"
 #include "galleryfonts.h"
-#include "offscreenrhi.h"
+#if defined(BRULION_GALLERY_WEBGPU)
+#include "gpu/webgpurenderer.h"
+#endif
 #include "qthost.h"
 #include "ui/testplatform.h"
 
@@ -44,7 +48,7 @@ bool savePixels(const QString &file, const Pixel *pixels, int w, int h)
 }
 
 int screenshot(const QString &file, Size size, float scale, int section, std::optional<Point> hover, int frames,
-               bool gpu, OffscreenRhi::Backend backend, bool accessibility)
+               bool gpu, const QString &backend, bool accessibility)
 {
     auto platform = std::make_shared<TestPlatform>();
     App app(platform, gallery::loadFonts(kFontFolders));
@@ -53,23 +57,38 @@ int screenshot(const QString &file, Size size, float scale, int section, std::op
     root.update(app, [section](gallery::Gallery &g, Context<gallery::Gallery> &) { g.section = section; });
     Window &w = app.openWindow(tw, root);
     w.setAccessibilityEnabled(accessibility);
-    std::unique_ptr<OffscreenRhi> rhi;
+#if defined(BRULION_GALLERY_WEBGPU)
+    std::unique_ptr<WebGpuDevice> device;
     if (gpu) {
-        QString error;
-        rhi = OffscreenRhi::create(backend, &error);
-        if (!rhi) {
-            QTextStream(stderr) << "no QRhi: " << error << '\n';
+        qputenv("BRULION_WEBGPU_BACKEND", backend == QLatin1String("opengl") ? "gl" : "vulkan");
+        std::string error;
+        device = WebGpuDevice::create(&error);
+        if (!device) {
+            QTextStream(stderr) << "no WebGPU device: " << QString::fromStdString(error) << '\n';
             return 1;
         }
         tw.setRasterize(false);
     }
+#else
+    if (gpu) {
+        QTextStream(stderr) << "--renderer gpu: this build has no WebGPU renderer (wgpu-native)\n";
+        return 1;
+    }
+#endif
     tw.settle();
     if (hover)
         tw.simulateMouseMove(*hover);
     const int width = int(std::ceil(size.width * scale));
     const int height = int(std::ceil(size.height * scale));
     GpuFrameBuilder builder;
-    QRhiRenderer renderer;
+#if defined(BRULION_GALLERY_WEBGPU)
+    std::unique_ptr<WebGpuRenderer> renderer;
+    std::unique_ptr<WebGpuOffscreen> target;
+    if (device) {
+        renderer = std::make_unique<WebGpuRenderer>(*device);
+        target = std::make_unique<WebGpuOffscreen>(*device, width, height);
+    }
+#endif
     std::vector<Pixel> pixels;
     // Several frames: the footer shows the previous frame's statistics, and the caches warm up.
     // Timings are the means of the frames after the first (whose uploads fill the textures).
@@ -86,24 +105,30 @@ int screenshot(const QString &file, Size size, float scale, int section, std::op
         }
         if (!gpu)
             continue;
+#if defined(BRULION_GALLERY_WEBGPU)
         const auto t0 = std::chrono::steady_clock::now();
-        renderer.setFrame(std::make_shared<const GpuFrame>(builder.build(*tw.lastScene(), app.atlas(), width, height)));
-        renderer.syncAtlas(QRhiRenderer::AtlasSlot::Atlas, app.atlas());
-        renderer.syncAtlas(QRhiRenderer::AtlasSlot::Paths, builder.pathAtlas());
+        const GpuFrame frame = builder.build(*tw.lastScene(), app.atlas(), width, height);
         const auto t1 = std::chrono::steady_clock::now();
-        const bool last = i == frames - 1;
-        std::optional<std::vector<Pixel>> image = rhi->render(renderer, gallery::theme().background, last);
+        renderer->render(frame, app.atlas(), builder.pathAtlas(), target->view(), gallery::theme().background);
+        target->finish();
         const auto t2 = std::chrono::steady_clock::now();
-        if (!image) {
-            QTextStream(stderr) << "the GPU renderer cannot draw on " << rhi->description() << '\n';
+        if (!renderer->isValid()) {
+            QTextStream(stderr) << "the GPU renderer cannot draw on " << QString::fromStdString(device->adapterName())
+                                << '\n';
             return 1;
         }
+        const bool last = i == frames - 1;
         if (counted && !last) {
             instances += std::chrono::duration<double, std::micro>(t1 - t0).count();
             gpuFrame += std::chrono::duration<double, std::micro>(t2 - t1).count();
         }
-        if (last)
+        if (last) {
+            std::optional<std::vector<Pixel>> image = target->read();
+            if (!image)
+                return 1;
             pixels = std::move(*image);
+        }
+#endif
     }
     if (accessibility) {
         const std::u16string tree = w.accessibilityTree().dump();
@@ -121,10 +146,13 @@ int screenshot(const QString &file, Size size, float scale, int section, std::op
     }
     if (!savePixels(file, pixels.data(), width, height))
         return 1;
+#if defined(BRULION_GALLERY_WEBGPU)
     const int gpuTimed = std::max(1, timed - 1); // the last frame read the pixels back: not timed
-    out << ", GPU (" << rhi->description() << "): instances " << instances / gpuTimed / 1000.0
-        << " ms, record + submit + wait " << gpuFrame / gpuTimed / 1000.0 << " ms (mean of " << gpuTimed << "); "
-        << renderer.stats().batches << " draw calls for " << renderer.stats().instances << " instances\n";
+    out << ", GPU (" << QString::fromStdString(device->adapterName() + ", " + device->backendName())
+        << "): instances " << instances / gpuTimed / 1000.0 << " ms, record + submit + wait "
+        << gpuFrame / gpuTimed / 1000.0 << " ms (mean of " << gpuTimed << "); " << renderer->stats().batches
+        << " draw calls for " << renderer->stats().instances << " instances\n";
+#endif
     return 0;
 }
 
@@ -171,9 +199,7 @@ int main(int argc, char **argv)
             const QStringList xy = parser.value(hoverOption).split(QLatin1Char(','));
             hover = Point{xy.value(0).toFloat(), xy.value(1).toFloat()};
         }
-        const OffscreenRhi::Backend backend = parser.value(backendOption) == QLatin1String("opengl")
-                                                      ? OffscreenRhi::Backend::OpenGL
-                                                      : OffscreenRhi::Backend::Vulkan;
+        const QString backend = parser.value(backendOption);
         return screenshot(parser.value(screenshotOption), size, parser.value(scaleOption).toFloat(), section, hover,
                           frames, renderer == QLatin1String("gpu"), backend, parser.isSet(accessibilityOption));
     }

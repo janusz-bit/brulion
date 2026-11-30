@@ -4439,7 +4439,10 @@ and what has to be true first:
   WebGL2's GLES 3 on EGL.
 * **Tools to retarget first** (so the deletion is only deletion): the gallery's headless
   `--screenshot --renderer gpu` and its frame times draw through `WebGpuOffscreen` (gpu/webgpurenderer.h,
-  the same `GpuFrameBuilder`) instead of `OffscreenRhi`; `bench_atrament_window --host qt` stays
+  the same `GpuFrameBuilder`) instead of `OffscreenRhi` — done 2026-11-30 (`--backend
+  vulkan|opengl` picks wgpu-native's backend; section 1 on NVIDIA's Vulkan and GL differs from
+  the CPU's screenshot only in the footer's timings), so `OffscreenRhi` has no user left but
+  `tst_atrament_qt`; `bench_atrament_window --host qt` stays
   only as long as the Qt host does (its `wayland` and `wayland-gpu` variants are the measurement).
 * **Comments that name it**: `gpu/gpuframe.h`, `gpu/pagesync.h`, `gpu/CMakeLists.txt`,
   `scene/scene.h`, `scene/vectorpath.h`, `tests/atrament/gpucases.h` ("the Qt host's QRhi one")
