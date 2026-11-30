@@ -254,6 +254,19 @@ struct OutlineWalk {
     }
 };
 
+/// The file opened by PDFium (null: `error` says why), with `password` when it asks for one — as
+/// the user's or the owner's; a PDF protected by its owner's alone opens without. (The lock held.)
+DocumentPtr loadDocument(FileSource &source, const QString &password, unsigned long &error)
+{
+    DocumentPtr doc(FPDF_LoadCustomDocument(source.access(), nullptr));
+    error = doc ? FPDF_ERR_SUCCESS : FPDF_GetLastError();
+    if (error != FPDF_ERR_PASSWORD || password.isEmpty() || password.size() > MaxPdfPasswordLength)
+        return doc;
+    doc.reset(FPDF_LoadCustomDocument(source.access(), password.toUtf8().constData()));
+    error = doc ? FPDF_ERR_SUCCESS : FPDF_GetLastError();
+    return doc;
+}
+
 class PdfiumReader final : public PdfReader {
 public:
     PdfiumReader(std::unique_ptr<FileSource> source, DocumentPtr doc, int pages)
@@ -514,13 +527,8 @@ std::unique_ptr<PdfReader> PdfReader::open(const QString &file, PdfInfo *info, c
         return nullptr;
     }
     const PdfiumLock lock;
-    DocumentPtr doc(FPDF_LoadCustomDocument(source->access(), nullptr));
-    unsigned long error = doc ? FPDF_ERR_SUCCESS : FPDF_GetLastError();
-    if (error == FPDF_ERR_PASSWORD && !password.isEmpty() && password.size() <= MaxPdfPasswordLength) {
-        // (Only when it asks for one: as the user's or the owner's password.)
-        doc.reset(FPDF_LoadCustomDocument(source->access(), password.toUtf8().constData()));
-        error = doc ? FPDF_ERR_SUCCESS : FPDF_GetLastError();
-    }
+    unsigned long error = FPDF_ERR_SUCCESS;
+    DocumentPtr doc = loadDocument(*source, password, error);
     const int pages = doc ? FPDF_GetPageCount(doc.get()) : 0;
     if (pages <= 0) {
         out.locked = error == FPDF_ERR_PASSWORD;

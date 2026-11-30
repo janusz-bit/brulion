@@ -285,6 +285,45 @@ QByteArray linkedPdf()
     return pdfOf(objects);
 }
 
+/// A PDF whose outline and page 1's links lead in every way a destination can (PDFium's backend
+/// reads them all; docs/ATRAMENT.md "M5's PDF step"): three A4 pages, page 3 turned by /Rotate 90.
+///   outline "FitH" → 2 at 421 pt from the bottom; "FitBH" → 2 at 632; "FitR" → 2, its top 210;
+///           "XYZ null" → 2 without a top; "Obrócona" → 3 (turned: no top); "GoToR" → another
+///           file's page; "URI" → an address (no page); one without a title or a target (left out)
+///   links   /FitH → 2 at 421 (y 700), /A GoTo /FitR → 2 (y 600), /A GoToR (500) and
+///           /A << /S /Named >> (400) never
+QByteArray destinationsPdf()
+{
+    const auto link = [](int bottom, const QByteArray &action) {
+        return "<< /Type /Annot /Subtype /Link /Rect [55 " + QByteArray::number(bottom) + " 320 "
+               + QByteArray::number(bottom + 30) + "] /Border [0 0 0] " + action + " >>";
+    };
+    const QByteArray other = "/F (inny.pdf) /D [1 /Fit]";
+    const QList<QByteArray> objects{
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [15 0 R 16 0 R 17 0 R 18 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 90 >>",
+            // 6 the outline, 7–14 its entries
+            "<< /Type /Outlines /First 7 0 R /Last 14 0 R /Count 8 >>",
+            "<< /Title (FitH) /Parent 6 0 R /Next 8 0 R /Dest [4 0 R /FitH 421] >>",
+            "<< /Title (FitBH) /Parent 6 0 R /Prev 7 0 R /Next 9 0 R /Dest [4 0 R /FitBH 632] >>",
+            "<< /Title (FitR) /Parent 6 0 R /Prev 8 0 R /Next 10 0 R /Dest [4 0 R /FitR 0 100 595 210] >>",
+            "<< /Title (XYZ null) /Parent 6 0 R /Prev 9 0 R /Next 11 0 R /Dest [4 0 R /XYZ 0 null null] >>",
+            "<< /Title (Obr\\363cona) /Parent 6 0 R /Prev 10 0 R /Next 12 0 R /Dest [5 0 R /XYZ 100 700 null] >>",
+            "<< /Title (GoToR) /Parent 6 0 R /Prev 11 0 R /Next 13 0 R /A << /S /GoToR " + other + " >> >>",
+            "<< /Title (URI) /Parent 6 0 R /Prev 12 0 R /Next 14 0 R /A << /S /URI /URI (https://example.org) >> >>",
+            "<< /Parent 6 0 R /Prev 13 0 R >>",
+            // 15–18 the links of page 1
+            link(700, "/Dest [4 0 R /FitH 421]"),
+            link(600, "/A << /S /GoTo /D [4 0 R /FitR 0 100 595 210] >>"),
+            link(500, "/A << /S /GoToR " + other + " >>"),
+            link(400, "/A << /S /Named /N /NextPage >>"),
+    };
+    return pdfOf(objects);
+}
+
 /// A PDF whose outline loops: two entries each other's /Next, the first its own /First child.
 QByteArray loopingOutlinePdf()
 {
@@ -339,6 +378,7 @@ private Q_SLOTS:
     void selectRange();
     void outline();
     void loopingOutline();
+    void destinationViews();
     void links();
     void annotationDrawn();
     void password_data();
@@ -1035,6 +1075,44 @@ void TestPdfPages::loopingOutline()
     QVERIFY(timer.elapsed() < 10000 * BRULION_TEST_SLOWDOWN);
     for (const PdfOutlineItem &item : items)
         QVERIFY(item.level < MaxPdfOutlineDepth);
+}
+
+void TestPdfPages::destinationViews()
+{
+    // Every way of naming a destination's top (PDFium's backend; the others read fewer of them).
+    if (pdfBackendName() != u"PDFium"_s)
+        QSKIP("destination views are checked with PDFium");
+    const QString path = m_dir.filePath(u"cele.pdf"_s);
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(destinationsPdf());
+    }
+    const std::unique_ptr<PdfReader> reader = PdfReader::open(path);
+    QVERIFY(reader);
+    const QList<PdfOutlineItem> items = reader->outline();
+    const QStringList titles{u"FitH"_s, u"FitBH"_s, u"FitR"_s, u"XYZ null"_s, u"Obrócona"_s, u"GoToR"_s, u"URI"_s};
+    const QList<int> pages{2, 2, 2, 2, 3, 0, 0};
+    const QList<qreal> tops{0.5, 210.0 / 842, 632.0 / 842, -1, -1, -1, -1};
+    QCOMPARE(items.size(), titles.size());
+    for (qsizetype i = 0; i < items.size(); ++i) {
+        QCOMPARE(items.at(i).title, titles.at(i));
+        QCOMPARE(items.at(i).level, 0);
+        QCOMPARE(items.at(i).page, pages.at(i));
+        QVERIFY2(qAbs(items.at(i).top - tops.at(i)) < 0.002, qPrintable(QString::number(items.at(i).top)));
+    }
+    const QList<PdfLink> links = reader->links(1);
+    QCOMPARE(links.size(), 2);
+    QCOMPARE(links.at(0).rect, QRectF(55, 842 - 730, 265, 30));
+    QCOMPARE(links.at(0).page, 2);
+    QVERIFY(qAbs(links.at(0).top - 0.5) < 0.002);
+    QCOMPARE(links.at(1).page, 2);
+    QVERIFY(qAbs(links.at(1).top - 632.0 / 842) < 0.002);
+    QVERIFY(links.at(1).url.isEmpty());
+    // The turned page: shown 842 × 595, nothing on it.
+    QCOMPARE(reader->pageSize(3), QSizeF(842, 595));
+    QVERIFY(reader->links(3).isEmpty());
+    QVERIFY(reader->pageText(3).isEmpty());
 }
 
 void TestPdfPages::links()
