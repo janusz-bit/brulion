@@ -47,9 +47,16 @@ std::unique_ptr<App> makeAndroidApp(std::shared_ptr<Platform> platform, AAssetMa
     return std::make_unique<App>(std::move(platform), std::move(fonts));
 }
 
-Window &openAndroidContent(App &app, PlatformWindow &window)
+// (The gallery's state: the section shown, as its number.)
+AndroidContent openAndroidContent(App &app, PlatformWindow &window, std::string_view savedState)
 {
-    return app.openWindow(window, app.newEntity<gallery::Gallery>());
+    Entity<gallery::Gallery> root = app.newEntity<gallery::Gallery>();
+    if (!savedState.empty() && savedState.front() >= '0' && savedState.front() <= '3') {
+        const int section = savedState.front() - '0';
+        root.update(app, [section](gallery::Gallery &g, Context<gallery::Gallery> &) { g.section = section; });
+    }
+    Window &w = app.openWindow(window, root);
+    return {&w, [&app, root] { return std::to_string(root.read(app).section); }};
 }
 
 } // namespace brulion::atrament::droid

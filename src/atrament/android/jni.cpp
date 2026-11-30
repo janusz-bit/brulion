@@ -39,6 +39,16 @@ std::u16string fromJava(JNIEnv *e, jstring s)
     return out;
 }
 
+std::string fromJavaUtf8(JNIEnv *e, jstring s)
+{
+    if (!s)
+        return {};
+    const char *chars = e->GetStringUTFChars(s, nullptr);
+    std::string out = chars ? chars : "";
+    e->ReleaseStringUTFChars(s, chars);
+    return out;
+}
+
 jstring toJava(JNIEnv *e, std::u16string_view s)
 {
     return e->NewString(reinterpret_cast<const jchar *>(s.data()), jsize(s.size()));
@@ -59,7 +69,8 @@ struct Host {
     Window *window = nullptr;
     MotionRouter motion;
     ImeConnection ime{[this] { return handler(); }};
-    std::uint64_t field = 0; // the focused field the input method knows (0: none)
+    std::uint64_t field = 0;                // the focused field the input method knows (0: none)
+    std::function<std::string()> saveState; // the program's state, for onSaveInstanceState
 
     AndroidWindow &surface() { return static_cast<AndroidWindow &>(*platformWindow); }
     InputHandler *handler() { return window ? window->inputHandler() : nullptr; }
@@ -107,7 +118,8 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *)
 
 JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCreate(JNIEnv *e, jobject view,
                                                                                     jobject assets, jfloat touchSlopDp,
-                                                                                    jint doubleTapMs, jint longPressMs)
+                                                                                    jint doubleTapMs, jint longPressMs,
+                                                                                    jstring savedState)
 {
     auto *h = new Host;
     h->view = e->NewGlobalRef(view);
@@ -146,7 +158,9 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
             e2->CallVoidMethod(h->view, h->accessibilityEvent, a.type, a.id, a.contentChangeTypes);
     };
     h->app = makeAndroidApp(h->platform, AAssetManager_fromJava(e, assets));
-    h->window = &openAndroidContent(*h->app, *h->platformWindow);
+    const AndroidContent content = openAndroidContent(*h->app, *h->platformWindow, fromJavaUtf8(e, savedState));
+    h->window = content.window;
+    h->saveState = content.saveState;
     return reinterpret_cast<jlong>(h);
 }
 
@@ -201,6 +215,14 @@ JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_native
     if (down)
         return host(handle)->surface().deliver(KeyDownEvent{k, bool(repeat)});
     return host(handle)->surface().deliver(KeyUpEvent{k});
+}
+
+// What the program wants back after its process ends in the background (null: nothing).
+JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeSaveState(JNIEnv *e, jobject,
+                                                                                         jlong handle)
+{
+    Host *h = host(handle);
+    return h->saveState ? e->NewStringUTF(h->saveState().c_str()) : nullptr;
 }
 
 JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeTrimMemory(JNIEnv *, jobject, jlong handle)

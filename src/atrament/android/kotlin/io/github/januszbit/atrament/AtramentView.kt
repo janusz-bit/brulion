@@ -23,7 +23,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 
-class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
+// `savedState`: what saveState() gave before Android ended the process in the background (null the
+// first time): the program's view comes back as it was.
+class AtramentView(context: Context, savedState: String? = null) : SurfaceView(context), SurfaceHolder.Callback {
     // InputHandler::Purpose's values; -1: no field takes text.
     private companion object {
         const val TEXT = 0
@@ -52,7 +54,7 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
         holder.addCallback(this)
         val config = ViewConfiguration.get(context)
         handle = nativeCreate(context.assets, config.scaledTouchSlop / density,
-            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout())
+            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout(), savedState)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         accessibilityManager.addAccessibilityStateChangeListener(accessibilityListener)
         nativeA11yEnabled(handle, accessibilityManager.isEnabled)
@@ -101,6 +103,9 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
 
     // A real memory signal (onTrimMemory from the activity), never a pause.
     fun trimMemory() = nativeTrimMemory(handle)
+
+    // The program's state for onSaveInstanceState (null: none).
+    fun saveState(): String? = nativeSaveState(handle)
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
 
@@ -195,7 +200,8 @@ class AtramentView(context: Context) : SurfaceView(context), SurfaceHolder.Callb
         ?.getItemAt(0)?.coerceToText(context)?.toString()
 
     private external fun nativeCreate(assets: android.content.res.AssetManager, touchSlopDp: Float, doubleTapMs: Int,
-        longPressMs: Int): Long
+        longPressMs: Int, savedState: String?): Long
+    private external fun nativeSaveState(handle: Long): String?
     private external fun nativeDestroy(handle: Long)
     private external fun nativeSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int, density: Float)
     private external fun nativeFocus(handle: Long, focused: Boolean)

@@ -92,6 +92,7 @@ check() { # <description> <command...>
 }
 running() { [[ -n $(adb shell pidof "$PKG" | tr -d '\r') ]]; }
 adb_log_has() { adb logcat -d -s AtramentIme:D | grep -F -- "$1" >/dev/null; }
+not_running() { ! running; }
 in_front() { adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*$PKG" >/dev/null; }
 first_frame() { adb logcat -d -s Atrament:I | grep "first frame" >/dev/null; }
 no_crash() { ! adb logcat -d -b all | grep -E "FATAL EXCEPTION|Fatal signal|UnsatisfiedLinkError|JNI DETECTED ERROR" >"$OUT/crash.txt"; }
@@ -193,6 +194,17 @@ adb shell am send-trim-memory "$PKG" RUNNING_LOW >/dev/null 2>&1 || true
 adb shell am send-trim-memory "$PKG" BACKGROUND >/dev/null 2>&1 || true
 sleep 1
 check "a trim of memory survived" running
+
+info "The process ended in the background, then started again (its saved state)"
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell am kill "$PKG"
+sleep 2
+check "the process ended in the background" not_running
+adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
+sleep 4
+shot restored
+check "back as it was: the same section, from its saved state" same controls restored
 
 info "The input method's calls on a field (AtramentInputConnection, JNI, the field)"
 echo "  input methods: $(adb shell ime list -s | tr -d '\r' | tr '\n' ' ')"

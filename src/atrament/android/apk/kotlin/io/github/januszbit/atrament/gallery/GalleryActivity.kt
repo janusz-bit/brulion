@@ -11,13 +11,17 @@ import io.github.januszbit.atrament.AtramentLayout
 import io.github.januszbit.atrament.AtramentView
 
 class GalleryActivity : Activity() {
+    private companion object {
+        const val STATE = "atrament.state"
+    }
+
     private lateinit var view: AtramentView
     private var probe: ImeProbe? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         System.loadLibrary("atramentgallery")
-        view = AtramentView(this)
+        view = AtramentView(this, savedInstanceState?.getString(STATE))
         // (The gallery's dark background behind the system bars.)
         setContentView(AtramentLayout(this, view).apply { setBarsColor(0xFF151618.toInt()) })
         view.requestFocus()
@@ -25,6 +29,12 @@ class GalleryActivity : Activity() {
             probe = ImeProbe(view)
             registerReceiver(probe, IntentFilter(ImeProbe.ACTION), RECEIVER_EXPORTED)
         }
+    }
+
+    // Android may end the process in the background: the gallery comes back as it was.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        view.saveState()?.let { outState.putString(STATE, it) }
     }
 
     override fun onDestroy() {

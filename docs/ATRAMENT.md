@@ -2835,7 +2835,10 @@ NDK calls: `ANativeWindow_fromSurface`, `AChoreographer` for the frame, `ALooper
   handler's `Purpose` (text, URL, email, number, password, multiline: the IME's action and caps).
 * **Lifecycle**: the surface's loss draws nothing and frees no state; `onTrimMemory` gives back
   only on a real signal (`TRIM_MEMORY_BACKGROUND` and above: the atlas's pages, the renderer's
-  target), never on a pause — "smoothness over memory".
+  target), never on a pause — "smoothness over memory". A process ended in the background comes
+  back as it was: the program's state as text (`androidcontent.h`: `openAndroidContent` takes
+  `savedState`, returns `saveState`), kept by the activity's `onSaveInstanceState` (the gallery:
+  its section; checked on the emulator with `am kill` in the background).
 * **Next, in this order**: window insets (the system bars and the keyboard as the window's safe
   area; the focused field kept above the keyboard), the accessibility tree as an
   `AccessibilityNodeProvider` (ui/accessibility.h's nodes, their actions back as Atrament's), the
