@@ -1693,6 +1693,37 @@ scrolling, `tst_atrament_editor`) before the next:
      board's ScrollHandle, the column under the card found again at each step), and every column is
      as tall as the tallest, so a card drops anywhere along it (boardScrolledAtItsEdge). Not yet: a
      card's drag in the browser build and with a finger on a real phone.
+     **The block around the view** (2026-11-30, M3's views stream): a view's block is Atrament's from
+     the start — when it fails and when nothing matches too —, drawn as
+     QueryBlockView draws it with DatabaseView inside: the query block's frame, header ("Query",
+     "Base" or "Dataview"; a click edits the query) and filters as chips (`queryFrame`, shared with
+     the plain queries, and `queryLine`, the row with the selection's band, the block's menu and a
+     finger's long press), then the view's header (a base's view by its name, else the layout's kind;
+     "3 rows", "3 of 40 rows"), its notice (`databaseNotice`: the error in the danger colour, a base's
+     problems, the model's notice, "Nothing matches this view.") and the layout once it has rows (a
+     board and a calendar always). Tested by `tst_atrament_databases` (blockHeaderDrawn,
+     failedViewDrawn, emptyViewDrawn). **Its menus** (2026-11-30): the view's header has a base's views
+     (more than one) and Columns as icon buttons, a column's header sorts at a click (ascending,
+     descending, none: `sortBy`, written into the query) and asks for its menu at a right click or a
+     finger held, a status's or priority's cell asks for its menu under the cell (a click or Enter,
+     the cursor kept on it) — `onDatabaseMenu(row, menu, args, at)` → AtramentView's
+     `databaseMenuRequested` → EditorAtramentPage's `DatabaseMenus` (the menus taken out of
+     DatabaseView.qml, which uses the same component) over `databaseModel(row)`, a status chosen
+     written and reported as the cells' edits. Only a calendar's day click (adding a row) still hands
+     a view to QML. Tested by `tst_atrament_databases` (statusMenuAsked, headerSortsAndAsksMenu,
+     headerToolsAskMenus), `tst_atrament_media` databaseTableDrawn and AtramentSelfTest's
+     databaseMenus (a click on the status cell opens the menu, Done written into the task's file).
+     **A new row** (2026-11-30; `databaseadd.cpp`): "+" in the view's header (not a board's), a
+     board column's "+" ("New in “płytki”") and a calendar's day double-clicked open one field for
+     the new row's title under the view (`m_viewAdding`: the view, the column, the day): Enter makes
+     the row (ViewResultModel::addRow — a page in the view's folder with its tag and the column's or
+     day's value, or a task), Escape or an empty title drop it, the field left for a block or a cell
+     makes it; a row that cannot be made is told as an edit's error. A Dataview calendar's day (its
+     pages in a menu) is the one click still handing a view to QML. Tested by
+     `tst_atrament_databases` (newRowAdded, newRowDropped, newRowOnADay), `tst_atrament_media`
+     databaseCalendarDrawn; on the way a task added to the page showing the view crashed in
+     ViewResultModel::addRow (a QStringBuilder returned from a lambda, pointing at its local
+     string: `tst_editor_queryresults` newTaskOnThisPage). Next: .base embeds.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's

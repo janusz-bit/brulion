@@ -134,10 +134,7 @@ Item {
         root.editColumn = column
         root.editType = type
         if (type === "status" || type === "priority") {
-            choiceMenu.row = row
-            choiceMenu.column = column
-            choiceMenu.status = type === "status"
-            choiceMenu.popup()
+            menus.openChoice(row, column, type === "status", null, 0, 0)
             return
         }
         results.hold(cellEditor)
@@ -369,7 +366,7 @@ Item {
                     iconName: "chevron-down"
                     label: qsTr("Views of this base")
                     focusPolicy: Qt.NoFocus
-                    onClicked: viewsMenu.popup(this, 0, height)
+                    onClicked: menus.openViews(this, 0, height)
                 }
                 // A calendar's month.
                 BIconButton {
@@ -416,7 +413,7 @@ Item {
                     iconName: "columns-2"
                     label: qsTr("Columns")
                     focusPolicy: Qt.NoFocus
-                    onClicked: columnsMenu.popup(this, 0, height)
+                    onClicked: menus.openColumns(this, 0, height)
                 }
             }
         }
@@ -473,122 +470,15 @@ Item {
     }
 
     // ---- menus -----------------------------------------------------------------------------------------
-    BMenu {
-        id: viewsMenu
-        Instantiator {
-            model: results.viewEntries
-            delegate: BMenuItem {
-                required property string name
-                required property int view
-                text: name
-                checkable: true
-                checked: view === results.viewIndex
-                onTriggered: results.viewIndex = view
-            }
-            onObjectAdded: (index, object) => viewsMenu.insertItem(index, object as Item)
-            onObjectRemoved: (index, object) => viewsMenu.removeItem(object as Item)
-        }
-    }
-
-    BMenu {
-        id: columnsMenu
-        BMenu {
-            id: addColumnMenu
-            title: qsTr("Add column")
-            iconName: "plus"
-            Instantiator {
-                model: root.suggestions()
-                delegate: BMenuItem {
-                    required property string modelData
-                    text: modelData
-                    onTriggered: results.addColumn(modelData)
-                }
-                onObjectAdded: (index, object) => addColumnMenu.insertItem(index, object as Item)
-                onObjectRemoved: (index, object) => addColumnMenu.removeItem(object as Item)
-            }
-            BMenuSeparator {}
-            BMenuItem {
-                text: qsTr("Other…")
-                onTriggered: columnField.open()
-            }
-        }
-        BMenu {
-            id: hideColumnMenu
-            title: qsTr("Hide column")
-            iconName: "eye-off"
-            Instantiator {
-                model: results.columnModel
-                delegate: BMenuItem {
-                    required property string label
-                    required property int number
-                    text: label
-                    onTriggered: results.hideColumn(number)
-                }
-                onObjectAdded: (index, object) => hideColumnMenu.insertItem(index, object as Item)
-                onObjectRemoved: (index, object) => hideColumnMenu.removeItem(object as Item)
-            }
-        }
-        BMenuItem {
-            text: qsTr("Remove the sort")
-            iconName: "arrow-down"
-            onTriggered: results.sortBy(-1, false)
-        }
-    }
-
-    /// The menu of a column's header: sort, move, hide.
-    BMenu {
-        id: headerMenu
-        property int column: -1
-        BMenuItem { text: qsTr("Sort ascending"); iconName: "arrow-up"; onTriggered: results.sortBy(headerMenu.column, false) }
-        BMenuItem { text: qsTr("Sort descending"); iconName: "arrow-down"; onTriggered: results.sortBy(headerMenu.column, true) }
-        BMenuSeparator {}
-        BMenuItem { text: qsTr("Move left"); iconName: "chevron-left"; onTriggered: results.moveColumn(headerMenu.column, headerMenu.column - 1) }
-        BMenuItem { text: qsTr("Move right"); iconName: "chevron-right"; onTriggered: results.moveColumn(headerMenu.column, headerMenu.column + 1) }
-        BMenuSeparator {}
-        BMenuItem { text: qsTr("Hide column"); iconName: "eye-off"; onTriggered: results.hideColumn(headerMenu.column) }
-    }
-
-    /// A task's status or priority.
-    BMenu {
-        id: choiceMenu
-        property int row: -1
-        property int column: -1
-        property bool status: true
-        onClosed: { root.editRow = -1; root.editColumn = -1 }
-        function choose(value: string): void {
-            answer.map = results.editCell(choiceMenu.row, choiceMenu.column, value)
+    DatabaseMenus {
+        id: menus
+        results: results
+        language: root.language
+        onChoiceChosen: (row, column, value) => {
+            answer.map = results.editCell(row, column, value)
             root.report()
         }
-        BMenuItem { visible: choiceMenu.status; text: qsTr("To do"); onTriggered: choiceMenu.choose("todo") }
-        BMenuItem { visible: choiceMenu.status; text: qsTr("In progress"); onTriggered: choiceMenu.choose("doing") }
-        BMenuItem { visible: choiceMenu.status; text: qsTr("Done"); onTriggered: choiceMenu.choose("done") }
-        BMenuItem { visible: choiceMenu.status; text: qsTr("Deferred"); onTriggered: choiceMenu.choose("deferred") }
-        BMenuItem { visible: choiceMenu.status; text: qsTr("Cancelled"); onTriggered: choiceMenu.choose("cancelled") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("Highest"); onTriggered: choiceMenu.choose("highest") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("High"); onTriggered: choiceMenu.choose("high") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("Medium"); onTriggered: choiceMenu.choose("medium") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("Normal"); onTriggered: choiceMenu.choose("") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("Low"); onTriggered: choiceMenu.choose("low") }
-        BMenuItem { visible: !choiceMenu.status; text: qsTr("Lowest"); onTriggered: choiceMenu.choose("lowest") }
-    }
-
-    /// A column's name typed ("koszt", "Brutto = koszt * 1.23").
-    BDialog {
-        id: columnField
-        title: qsTr("Add column")
-        acceptText: qsTr("Add")
-        acceptEnabled: Js.trim(columnName.text) !== ""
-        initialFocusItem: columnName
-        onAccepted: results.addColumn(columnName.text)
-        onOpened: columnName.text = ""
-        BTextField {
-            id: columnName
-            objectName: "viewColumnName"
-            Layout.fillWidth: true
-            placeholderText: root.language === "base" ? qsTr("A property, e.g. status or formula.total") : qsTr("A property, or Label = expression")
-            accessibleName: placeholderText
-            onAccepted: columnField.accept()
-        }
+        onChoiceClosed: { root.editRow = -1; root.editColumn = -1 }
     }
 
     // ---- the cell editor (one, over the cell being edited) ------------------------------------------------
@@ -781,11 +671,6 @@ Item {
             return root.noRows
         return results.dayRows(d)
     }
-    function suggestions(): list<string> {
-        if (results.revision < 0)
-            return root.noCells
-        return results.columnSuggestions()
-    }
     function detailsOf(row: int): list<string> {
         if (results.revision < 0)
             return root.noCells
@@ -872,12 +757,12 @@ Item {
                     enabled: results.canChangeView
                     acceptedButtons: Qt.RightButton
                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-                    onTapped: { headerMenu.column = headerCell.number; headerMenu.popup() }
+                    onTapped: menus.openHeader(headerCell.number, null, 0, 0)
                 }
                 TapHandler {
                     enabled: results.canChangeView && Theme.touchUi
                     acceptedDevices: PointerDevice.TouchScreen
-                    onLongPressed: { headerMenu.column = headerCell.number; headerMenu.popup() }
+                    onLongPressed: menus.openHeader(headerCell.number, null, 0, 0)
                 }
             }
         }

@@ -1338,8 +1338,8 @@ void TestAtramentMedia::databaseTableDrawn()
     h.page.update(h.app, [&asked](PageView &v, at::Context<PageView> &) {
         v.onDatabaseCell = [&asked](int r, int vr, int c) { asked = {r, vr, c}; };
     });
-    // A task's text gets Atrament's own cursor (its edits: tst_atrament_databases), its status the
-    // QML view's menu: the view handed over with the cell.
+    // A task's text gets Atrament's own cursor (its edits: tst_atrament_databases), its status its
+    // menu (DatabaseMenus, asked for): nothing handed to the QML view.
     h.tw.simulateClick(chleb->bounds.center());
     QCOMPARE(asked, (std::array<int, 3>{-1, -2, -2}));
     QCOMPARE(h.view().viewState().cells.cursorRow, chlebRow);
@@ -1352,10 +1352,15 @@ void TestAtramentMedia::databaseTableDrawn()
     QVERIFY(status >= 0);
     const std::optional<at::Point> statusCell = h.view().databaseCellPoint(row, chlebRow, status);
     QVERIFY(statusCell);
+    QStringList menus;
+    h.page.update(h.app, [&menus](PageView &v, at::Context<PageView> &) {
+        v.onDatabaseMenu = [&menus](int, const QString &menu, const QVariantMap &, at::Point) { menus.append(menu); };
+    });
     h.tw.simulateClick(*statusCell);
-    QCOMPARE(asked, (std::array<int, 3>{row, chlebRow, status}));
-    QVERIFY(!h.view().drawsRow(std::size_t(row)));
-    // A click on its header: the table the QML view's, no cell told.
+    QCOMPARE(asked, (std::array<int, 3>{-1, -2, -2}));
+    QCOMPARE(menus, (QStringList{u"choice"_s}));
+    QVERIFY(h.view().drawsRow(std::size_t(row)));
+    // A click on its header: the table sorted by it, still Atrament's, nothing handed over.
     Harness header(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
                    [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); }, {800, 700},
                    AllKinds | PageView::Databases);
@@ -1370,11 +1375,21 @@ void TestAtramentMedia::databaseTableDrawn()
     header.page.update(header.app, [&asked](PageView &v, at::Context<PageView> &) {
         v.onDatabaseCell = [&asked](int r, int vr, int c) { asked = {r, vr, c}; };
     });
-    const at::AccessibilityNode *label = header.node(at::Role::ColumnHeader, u"");
+    // (A column it sorts by.)
+    QAbstractItemModel *headerColumns = header.view().databaseModel(0)->columnModel();
+    const QHash<int, QByteArray> headerRoles = headerColumns->roleNames();
+    QString sortable;
+    for (int c = 0; c < headerColumns->rowCount() && sortable.isEmpty(); ++c)
+        if (!headerColumns->index(c, 0).data(headerRoles.key("sortKey")).toString().isEmpty())
+            sortable = headerColumns->index(c, 0).data(headerRoles.key("label")).toString();
+    QVERIFY(!sortable.isEmpty());
+    const at::AccessibilityNode *label = header.node(at::Role::ColumnHeader, sortable.toStdU16String());
     QVERIFY2(label, qPrintable(str(header.window().accessibilityTree().dump())));
     header.tw.simulateClick(label->bounds.center());
-    QCOMPARE(asked, (std::array<int, 3>{0, -1, -1}));
-    QVERIFY(!header.view().drawsRow(0));
+    header.tw.settle();
+    QCOMPARE(asked, (std::array<int, 3>{-1, -2, -2}));
+    QVERIFY(header.view().drawsRow(0));
+    QVERIFY2(header.model()->editTextAt(0).contains(u"sort:"_s), qPrintable(header.model()->editTextAt(0)));
     // Without Databases: the QML view's from the start.
     Harness off(u"```query\ntype:tasks tag:zakupy view:table\n```\n"_s,
                 [](FakeEditorHost &host) { host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s); });
@@ -1480,8 +1495,8 @@ void TestAtramentMedia::databaseGalleryDrawn()
 }
 
 // A `view:calendar`: the month's title, its 42 days, the rows on their dates as pills drawn by
-// Atrament; a pill's click opens its row, the arrows move the month, a day's click hands the
-// calendar to the QML view.
+// Atrament; a pill's click opens its row, the arrows move the month, a day double-clicked opens
+// the new row's field for it.
 void TestAtramentMedia::databaseCalendarDrawn()
 {
     Harness h(u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s,
@@ -1514,8 +1529,12 @@ void TestAtramentMedia::databaseCalendarDrawn()
     h.tw.settle();
     const at::AccessibilityNode *day = h.node(at::Role::Cell, model->dayDate(10).toStdU16String());
     QVERIFY(day);
-    h.tw.simulateClick({day->bounds.center().x, day->bounds.bottom() - 4});
-    QCOMPARE(asked, 0);
+    // A day double-clicked: the new row's field for it (tst_atrament_databases), nothing handed over.
+    h.tw.simulateClick({day->bounds.center().x, day->bounds.bottom() - 4}, at::MouseButton::Left, {}, 2);
+    h.tw.settle();
+    QCOMPARE(asked, -1);
+    QVERIFY(h.node(at::Role::TextInput, u"New task"));
+    QVERIFY(h.view().drawsRow(0));
 }
 
 // A ```base block (Obsidian Bases) runs as a base and is drawn by Atrament as its view's table.

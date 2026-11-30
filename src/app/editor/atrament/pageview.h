@@ -953,6 +953,10 @@ public:
     // A database view's table drawn by Atrament clicked: the row is handed to the QML view (its
     // DatabaseView edits it) until it leaves the view; `viewRow`, `column`: the cell (−1: none).
     std::function<void(int row, int viewRow, int column)> onDatabaseCell;
+    // A database view's menu asked for (DatabaseMenus.qml), opening at `at` (window logical px):
+    // "views" (a base's views), "columns", "header" (`column`), "choice" (`row`, `column`,
+    // `status`: a task's status, else its priority).
+    std::function<void(int row, const QString &menu, const QVariantMap &args, atrament::Point at)> onDatabaseMenu;
     // The ViewResultModel of database row `row` (made when it is first asked for; nullptr: none).
     ViewResultModel *databaseModel(int row) const;
     // Where the last frame that drew database row `row`'s table drew the cell of its view's row
@@ -1112,14 +1116,27 @@ private:
     std::vector<QString> m_mediaShown, m_mediaShownLast; // the cards' files this frame and the last
     atrament::AnyElement transclusionsPart(std::size_t row, quint64 uid, const QVariantList &transclusions);
     atrament::AnyElement queryRow(std::size_t row, const QModelIndex &index, float textX);
+    atrament::Div queryFrame(std::size_t row, const QModelIndex &index, float textX, const QString &label,
+                             const QString &name, const QString &count);
+    atrament::AnyElement queryLine(std::size_t row, const QModelIndex &index, quint64 uid, atrament::Div &&frame);
+    atrament::Div editsQuery(atrament::Div &&d, std::size_t row) const;
+    atrament::Div queryHeader(std::size_t row, const QString &label, const QString &count) const;
+    std::optional<atrament::Div> queryChips(std::size_t row, const QVariantMap &query) const;
+    atrament::Div queryChip(const QString &text, bool tag) const;
+    atrament::Div withSelectionEdge(atrament::Div &&line, const QString &edge) const;
+    atrament::Div blockGestures(atrament::Div &&line, std::size_t row) const;
     atrament::AnyElement databaseRow(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseHeader(QAbstractItemModel *columns, float columnWidth);
-    atrament::AnyElement databaseList(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseGallery(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseBoard(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseCalendar(std::size_t row, const QModelIndex &index, float textX);
-    atrament::AnyElement databaseFrame(std::size_t row, quint64 uid, float textX, const QString &name,
-                                       atrament::AnyElement inside);
+    atrament::AnyElement databaseHead(std::size_t row, const ViewResultModel &model);
+    atrament::Div databaseToolBox(const QString &icon, const QString &label, const QString &id) const;
+    atrament::AnyElement databaseTool(std::size_t row, const QString &icon, const QString &label, const QString &menu);
+    void askDatabaseMenu(int row, const QString &menu, const QVariantMap &args, atrament::Point at) const;
+    atrament::AnyElement databaseLayout(std::size_t row, const QModelIndex &index);
+    atrament::AnyElement databaseHeader(std::size_t row, const ViewResultModel &model, float columnWidth);
+    atrament::AnyElement databaseList(std::size_t row, const QModelIndex &index);
+    atrament::AnyElement databaseGallery(std::size_t row, const QModelIndex &index);
+    atrament::AnyElement databaseBoard(std::size_t row, const QModelIndex &index);
+    atrament::AnyElement databaseCalendar(std::size_t row, const QModelIndex &index);
+    atrament::AnyElement databaseFrame(std::size_t row, quint64 uid, const QString &name, atrament::AnyElement inside);
     // Where a card is drawn: a gallery, a board's column `group` (its press a drag), the drag's ghost.
     enum class CardIn { Gallery, Board, Ghost };
     atrament::AnyElement databaseCard(std::size_t row, quint64 uid, int r, float width, CardIn in, int group = -1);
@@ -1196,7 +1213,7 @@ private:
                                       float columnWidth);
     std::optional<atrament::Div> databaseSummaries(QAbstractItemModel *columns, float columnWidth);
     bool heldElsewhere(ViewResultModel *model, quint64 uid) const;
-    QString closeViewInput(atrament::App &app);
+    static QString closeInput(atrament::Entity<atrament::TextInput> &input, atrament::App &app);
     void tellDatabaseEdited(const QVariantMap &answer);
     ViewResultModel *cursorModel();
     bool cursorCommand(const atrament::Keystroke &k, ViewResultModel *model, atrament::Context<PageView> &cx);
@@ -1217,6 +1234,21 @@ private:
     void clampViewCells(quint64 uid, ViewResultModel *model);
     bool viewCellKey(const atrament::Keystroke &key, atrament::Context<PageView> &cx);
     bool viewFieldKey(const atrament::Keystroke &key, atrament::Context<PageView> &cx);
+    // A new row's title typed under a view (databaseadd.cpp; DatabaseView's addRow field): the view's
+    // block, the board's column or the calendar's day it goes into (−1: none).
+    struct ViewAdding {
+        quint64 uid = 0; // 0: no field
+        int group = -1;
+        int day = -1;
+    } m_viewAdding;
+    std::optional<atrament::Entity<atrament::TextInput>> m_viewAddInput;
+    atrament::Subscription m_viewAddSubmitted;
+    void startViewAdding(int row, int group, int day, atrament::Context<PageView> &cx);
+    void dayClicked(std::size_t row, quint64 uid, int day, const atrament::ClickEvent &click,
+                    atrament::Context<PageView> &cx);
+    void finishViewAdding(bool commit, atrament::Context<PageView> &cx);
+    std::optional<atrament::AnyElement> viewAddField(quint64 uid);
+    atrament::AnyElement databaseAddTool(std::size_t row, const ViewResultModel &model);
     // `ask(view, cx)` of PageView `page`; true (handled): the event goes no further.
     template<class Ask>
     static void stopWhenHandled(atrament::Window &w, atrament::App &app, atrament::EntityId page, const Ask &ask)

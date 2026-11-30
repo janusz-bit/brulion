@@ -1,9 +1,10 @@
 // A database view's table edited by Atrament (docs/ATRAMENT.md "Database views", step (e);
 // databasecells.cpp): a ```query with `view:table` over a notebook's pages with properties — a
-// cell's value typed and written, Esc, Tab and the arrows, a checkbox, a status handed to QML, the
+// cell's value typed and written, Esc, Tab and the arrows, a checkbox, a status's menu asked for, the
 // cursor's keys, the rectangle and its TSV, a typed character, Ctrl+A, the answers told.
 #include "blocklistmodel.h"
 #include "databasecells.h"
+#include "databasetexts.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
@@ -15,6 +16,7 @@
 #include <QGuiApplication>
 #include <QTest>
 
+#include <cmath>
 #include <memory>
 
 using namespace brulion;
@@ -71,6 +73,8 @@ struct Harness {
     QStringList handed;  // "row viewRow column" handed to QML
     QStringList notices; // "level: text"
     QStringList opened;  // the rows opened (onQueryAnswer's answers' actions)
+    QStringList menus;   // "row menu key=value…" of each menu asked for
+    at::Point menuAt;    // where the last one opens
 
     explicit Harness(const QString &content = Query, bool tables = false) : tw(platform->newWindow({800, 700}, 1))
     {
@@ -97,6 +101,13 @@ struct Harness {
                                        .arg(a.value(u"title"_s).toString(), a.value(u"error"_s).toString()));
             };
             v.onDatabaseCell = [this](int r, int vr, int c) { handed.append(u"%1 %2 %3"_s.arg(r).arg(vr).arg(c)); };
+            v.onDatabaseMenu = [this](int r, const QString &menu, const QVariantMap &args, at::Point p) {
+                QString told = u"%1 %2"_s.arg(r).arg(menu);
+                for (auto it = args.begin(); it != args.end(); ++it)
+                    told += u" %1=%2"_s.arg(it.key(), it.value().toString());
+                menus.append(told);
+                menuAt = p;
+            };
         });
         app.openWindow(tw, page);
         window().setAccessibilityEnabled(true);
@@ -160,6 +171,11 @@ struct Harness {
         tw.simulateClick(b->center(), at::MouseButton::Left, modifiers);
         tw.settle();
     }
+    void type(std::u16string_view text)
+    {
+        tw.simulateTyping(text);
+        tw.settle();
+    }
     void keys(std::u16string_view k)
     {
         tw.simulateKeystrokes(k);
@@ -190,6 +206,24 @@ struct Harness {
         return input ? str(input->read(app).text()) : QString();
     }
     QString file(const QString &path) { return host.file(path); }
+    QString tree() { return str(window().accessibilityTree().dump()); }
+    QString source() { return model()->editTextAt(row); } // (the view's block as the page has it now)
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos)
+                return n;
+        return nullptr;
+    }
+    // The view's block drawn by Atrament (whatever its results).
+    bool waitBlock(const std::function<bool()> &done)
+    {
+        for (int i = 0; i < 300 && !(view().drawsRow(std::size_t(row)) && done()); ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            tw.settle();
+        }
+        return view().drawsRow(std::size_t(row)) && done();
+    }
     QString clipboard() { return QGuiApplication::clipboard()->text(); }
 };
 
@@ -225,7 +259,12 @@ private Q_SLOTS:
     void escapeLeavesItUnwritten();
     void tabAndArrowsMoveTheEdit();
     void checkboxToggled();
-    void statusHandedToQml();
+    void statusMenuAsked();
+    void headerSortsAndAsksMenu();
+    void headerToolsAskMenus();
+    void newRowAdded();
+    void newRowDropped();
+    void newRowOnADay();
     void cursorKeys();
     void rectangleCopiedAsTsv();
     void typedCharacterEdits();
@@ -244,6 +283,15 @@ private Q_SLOTS:
     void cardDragTakesItsEvents();
     void cardDragEndsAnEdit();
     void calendarDayShowsThreePills();
+    void noticeTexts_data();
+    void noticeTexts();
+    void countTexts_data();
+    void countTexts();
+    void titlesAndLabels();
+    void blockHeaderDrawn();
+    void selectedBlockOnTheBand();
+    void failedViewDrawn();
+    void emptyViewDrawn();
 };
 
 void TestAtramentDatabases::fieldBesideSteps_data()
@@ -462,8 +510,8 @@ void TestAtramentDatabases::checkboxToggled()
     QVERIFY2(h.cursorOn(dom, Gotowe, false), qPrintable(h.state()));
 }
 
-// A task's status (its menu): the view handed to QML with the cell.
-void TestAtramentDatabases::statusHandedToQml()
+// A task's status (its menu): asked for under the cell, the cursor on it, the view still Atrament's.
+void TestAtramentDatabases::statusMenuAsked()
 {
     Harness h(u"```query\ntype:tasks tag:zakupy view:table columns:text,status\n```\n"_s);
     h.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s);
@@ -478,9 +526,79 @@ void TestAtramentDatabases::statusHandedToQml()
     h.keys(u"right");
     QCOMPARE(h.cells().cursorColumn, 1);
     h.click(0, 1);
-    QCOMPARE(h.handed, (QStringList{u"%1 0 1"_s.arg(h.row)}));
-    QVERIFY(!h.view().drawsRow(std::size_t(h.row)));
-    QCOMPARE(h.cells().row, -1);
+    QCOMPARE(h.menus, (QStringList{u"0 choice column=1 row=0 status=true"_s}));
+    const at::Rect cell = *h.cellAt(0, 1);
+    QCOMPARE(h.menuAt.x, cell.left());
+    QCOMPARE(h.menuAt.y, cell.bottom());
+    QVERIFY(h.handed.isEmpty());
+    QVERIFY(h.view().drawsRow(std::size_t(h.row)));
+    QVERIFY(h.cursorOn(0, 1, false));
+    // Enter on it: the menu again.
+    h.keys(u"enter");
+    QCOMPARE(h.menus.size(), 2);
+    QCOMPARE(h.menus.last(), u"0 choice column=1 row=0 status=true"_s);
+    // A priority: its menu.
+    Harness p(u"```query\ntype:tasks tag:zakupy view:table columns:text,priority\n```\n"_s);
+    p.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s);
+    p.results()->refresh();
+    p.waitRefreshed([&p] { return p.results() && p.results()->rowCount() == 1; });
+    QVERIFY(p.waitDrawn());
+    p.click(0, 1);
+    QCOMPARE(p.menus, (QStringList{u"0 choice column=1 row=0 status=false"_s}));
+}
+
+// A column's header: a click sorts by it (ascending, descending, unsorted again), a right click asks
+// for its menu; the view stays Atrament's.
+void TestAtramentDatabases::headerSortsAndAsksMenu()
+{
+    Harness h(u"```query\ntype:pages tag:projekt view:table\ncolumns:title,koszt\n```\n"_s);
+    QVERIFY(h.waitDrawn());
+    auto koszt = [&h] { return h.node(at::Role::ColumnHeader, u"koszt"); };
+    QVERIFY2(koszt(), qPrintable(h.tree()));
+    h.tw.simulateClick(koszt()->bounds.center());
+    h.tw.settle();
+    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"koszt ↑") != nullptr; });
+    QVERIFY2(h.node(at::Role::ColumnHeader, u"koszt ↑"), qPrintable(h.tree() + u"\n"_s + h.source()));
+    QVERIFY2(h.source().contains(u"sort:koszt"_s), qPrintable(h.source()));
+    QVERIFY(h.rowOf(u"Ogród"_s) == 0); // (50, 70, 100)
+    h.tw.simulateClick(koszt()->bounds.center());
+    h.tw.settle();
+    h.waitRefreshed([&h] { return h.node(at::Role::ColumnHeader, u"koszt ↓") != nullptr; });
+    QVERIFY2(h.node(at::Role::ColumnHeader, u"koszt ↓"), qPrintable(h.tree() + u"\n"_s + h.source()));
+    QVERIFY(h.rowOf(u"Dom"_s) == 0);
+    h.tw.simulateClick(koszt()->bounds.center());
+    h.tw.settle();
+    h.waitRefreshed([&h] { return !h.source().contains(u"sort:"_s); });
+    QVERIFY2(!h.source().contains(u"sort:"_s), qPrintable(h.source()));
+    h.tw.simulateClick(koszt()->bounds.center(), at::MouseButton::Right);
+    h.tw.settle();
+    QCOMPARE(h.menus, (QStringList{u"%1 header column=1"_s.arg(h.row)}));
+    QVERIFY(h.handed.isEmpty());
+    QVERIFY(h.view().drawsRow(std::size_t(h.row)));
+}
+
+// The view's header: "Columns" asks for the columns' menu under it; a base with more than one view
+// "Views of this base"; one view: no such button.
+void TestAtramentDatabases::headerToolsAskMenus()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    QVERIFY(!h.node(at::Role::Button, u"Views of this base"));
+    const at::AccessibilityNode *columns = h.node(at::Role::Button, u"Columns");
+    QVERIFY2(columns, qPrintable(h.tree()));
+    h.tw.simulateClick(columns->bounds.center());
+    h.tw.settle();
+    QCOMPARE(h.menus, (QStringList{u"%1 columns"_s.arg(h.row)}));
+    QCOMPARE(h.menuAt.x, columns->bounds.left());
+    QCOMPARE(h.menuAt.y, columns->bounds.bottom());
+    Harness base(u"```base\nfilters: file.hasTag(\"projekt\")\nviews:\n  - type: table\n    name: Wszystkie\n"
+                 "  - type: board\n    name: Etapy\n    groupBy: etap\n```\n"_s);
+    QVERIFY(base.waitBlock([&base] { return base.results()->ready(); }));
+    const at::AccessibilityNode *views = base.node(at::Role::Button, u"Views of this base");
+    QVERIFY2(views, qPrintable(base.tree()));
+    base.tw.simulateClick(views->bounds.center());
+    base.tw.settle();
+    QCOMPARE(base.menus, (QStringList{u"%1 views"_s.arg(base.row)}));
 }
 
 // The cursor without an edit: the arrows, Tab, Home / End move it to any cell, the keys the page's
@@ -1035,6 +1153,318 @@ void TestAtramentDatabases::calendarDayShowsThreePills()
     for (const QString &title : {u"Mleko"_s, u"Chleb"_s, u"Masło"_s, u"Sól"_s, u"Pieprz"_s, u"Cukier"_s})
         QVERIFY2(h.window().accessibilityTree().dump().find(title.toStdU16String()) != std::u16string::npos,
                  qPrintable(title));
+}
+
+// What the view's notice says (DatabaseView's noticeText), in its order of precedence.
+void TestAtramentDatabases::noticeTexts_data()
+{
+    QTest::addColumn<bool>("ready");
+    QTest::addColumn<bool>("ok");
+    QTest::addColumn<QString>("error");
+    QTest::addColumn<QStringList>("problems");
+    QTest::addColumn<QString>("notice");
+    QTest::addColumn<bool>("empty");
+    QTest::addColumn<bool>("complete");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<bool>("isError");
+    const QStringList none;
+    const QStringList two{u"Nieznana właściwość „ilość”"_s, u"Zły filtr"_s};
+    QTest::newRow("not run") << false << false << u"błąd"_s << two << u"uwaga"_s << true << true << QString() << false;
+    QTest::newRow("its error") << true << false << u"Nieznany filtr „kolor”"_s << two << QString() << true << true
+                               << u"Nieznany filtr „kolor”"_s << true;
+    QTest::newRow("failed, no error") << true << false << QString() << none << QString() << false << true
+                                      << u"This view cannot be shown."_s << true;
+    QTest::newRow("problems and the notice") << true << true << QString() << two << u"Mapa jako tabela"_s << false << true
+                                             << u"Nieznana właściwość „ilość”\nZły filtr\nMapa jako tabela"_s << false;
+    QTest::newRow("problems") << true << true << QString() << two << QString() << true << true
+                              << u"Nieznana właściwość „ilość”\nZły filtr"_s << false;
+    QTest::newRow("the notice") << true << true << QString() << none << u"Mapa jako tabela"_s << true << true
+                                << u"Mapa jako tabela"_s << false;
+    QTest::newRow("nothing matches") << true << true << QString() << none << QString() << true << true
+                                     << u"Nothing matches this view."_s << false;
+    QTest::newRow("still indexed") << true << true << QString() << none << QString() << true << false
+                                   << u"Nothing yet — the notebook is still being indexed."_s << false;
+    QTest::newRow("rows shown") << true << true << QString() << none << QString() << false << false << QString() << false;
+}
+
+void TestAtramentDatabases::noticeTexts()
+{
+    QFETCH(bool, ready);
+    QFETCH(bool, ok);
+    QFETCH(QString, error);
+    QFETCH(QStringList, problems);
+    QFETCH(QString, notice);
+    QFETCH(bool, empty);
+    QFETCH(bool, complete);
+    QFETCH(QString, text);
+    QFETCH(bool, isError);
+    const DatabaseNotice n = databaseNotice({ready, ok, error, problems, notice, empty, complete});
+    QCOMPARE(n.text, text);
+    QCOMPARE(n.error, isError);
+}
+
+// How many rows the view's header says (DatabaseView.countText).
+void TestAtramentDatabases::countTexts_data()
+{
+    QTest::addColumn<bool>("ok");
+    QTest::addColumn<int>("shown");
+    QTest::addColumn<int>("total");
+    QTest::addColumn<bool>("tasks");
+    QTest::addColumn<bool>("calendar");
+    QTest::addColumn<QString>("text");
+    QTest::newRow("rows") << true << 3 << 3 << false << false << u"3 row(s)"_s;
+    QTest::newRow("tasks") << true << 2 << 2 << true << false << u"2 task(s)"_s;
+    QTest::newRow("limited") << true << 3 << 40 << false << false << u"3 row(s) of 40"_s;
+    QTest::newRow("fewer in total: not limited") << true << 3 << 2 << false << false << u"3 row(s)"_s;
+    QTest::newRow("a calendar's month") << true << 3 << 40 << true << true << u"3 task(s)"_s;
+    QTest::newRow("failed") << false << 3 << 3 << false << false << QString();
+}
+
+void TestAtramentDatabases::countTexts()
+{
+    QFETCH(bool, ok);
+    QFETCH(int, shown);
+    QFETCH(int, total);
+    QFETCH(bool, tasks);
+    QFETCH(bool, calendar);
+    QFETCH(QString, text);
+    QCOMPARE(databaseCount({ok, shown, total, tasks, calendar}), text);
+}
+
+// The header's title and the block's label.
+void TestAtramentDatabases::titlesAndLabels()
+{
+    const QStringList names{u"Wszystkie"_s, u"Etapy"_s};
+    QCOMPARE(databaseTitle(names, 1, u"board"_s), u"Etapy"_s);
+    QCOMPARE(databaseTitle(names, 2, u"board"_s), u"Board"_s);
+    QCOMPARE(databaseTitle(names, -1, u"gallery"_s), u"Gallery"_s);
+    QCOMPARE(databaseTitle({}, 0, u"calendar"_s), u"Calendar"_s);
+    QCOMPARE(databaseTitle({}, 0, u"list"_s), u"List"_s);
+    QCOMPARE(databaseTitle({}, 0, u"table"_s), u"Table"_s);
+    QCOMPARE(databaseTitle({}, 0, u"cokolwiek"_s), u"Table"_s);
+    QCOMPARE(queryBlockLabel(u"base"_s), u"Base"_s);
+    QCOMPARE(queryBlockLabel(u"dataview"_s), u"Dataview"_s);
+    QCOMPARE(queryBlockLabel(u"query"_s), u"Query"_s);
+}
+
+// The block around the view (QueryBlockView's and DatabaseView's headers): "Query" with its filters
+// as chips, a click there editing the query; the view's kind and how many rows it shows.
+void TestAtramentDatabases::blockHeaderDrawn()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    const QString tree = h.tree();
+    QVERIFY2(tree.contains(u"group \"Query\""_s), qPrintable(tree));
+    QVERIFY2(tree.contains(u"tag: projekt"_s) && tree.contains(u"type: pages"_s), qPrintable(tree));
+    QVERIFY2(tree.contains(u"\"Table\""_s) && tree.contains(u"\"3 row(s)\""_s), qPrintable(tree));
+    const at::AccessibilityNode *edit = h.node(at::Role::Button, u"Query");
+    QVERIFY2(edit, qPrintable(tree));
+    h.tw.simulateClick(edit->bounds.center());
+    h.tw.settle();
+    QVERIFY(h.model()->index(h.row).data(BlockListModel::IsEditingRole).toBool());
+    // A base block says so.
+    Harness base(u"```base\nfilters: file.hasTag(\"projekt\")\nviews:\n  - type: table\n    name: Wszystkie\n```\n"_s);
+    QVERIFY(base.waitBlock([&base] { return base.results()->ready(); }));
+    QVERIFY2(base.tree().contains(u"group \"Base\""_s), qPrintable(base.tree()));
+    QVERIFY2(base.tree().contains(u"\"Wszystkie\""_s), qPrintable(base.tree())); // (the view's name)
+}
+
+// A view's block selected lies on the page's band, with the ring around it alone, its left edge
+// with others (BlockDelegate's band); a right click on it asks for the block's menu.
+void TestAtramentDatabases::selectedBlockOnTheBand()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    const PageView::SelectionLook look;
+    auto quadsOf = [&h](at::Color colour) {
+        std::vector<at::Quad> quads;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const at::Quad *q = std::get_if<at::Quad>(&p); q && q->background.color == colour)
+                quads.push_back(*q);
+        return quads;
+    };
+    QVERIFY(quadsOf(look.band).empty());
+    const at::Rect row = *h.view().rowBounds(h.row);
+    h.controller.selectRange(h.row, h.row);
+    h.tw.settle();
+    std::vector<at::Quad> band = quadsOf(look.band);
+    QCOMPARE(band.size(), std::size_t(1));
+    QCOMPARE(band[0].bounds.top(), row.top());
+    QVERIFY(std::abs(band[0].bounds.height() - row.height()) <= 2); // (its ring's width aside)
+    QCOMPARE(band[0].borderColor, look.ring.fadedBy(0.65f));
+    QVERIFY(band[0].cornerRadii.topLeft > 0 && band[0].cornerRadii.bottomLeft > 0);
+    // The view's block and the paragraph under it: the band's top and bottom rounded at the ends.
+    h.controller.selectRange(h.row - 1, h.row);
+    h.tw.settle();
+    band = quadsOf(look.band);
+    QVERIFY(band.size() >= 1);
+    bool viewsEdge = false;
+    for (const at::Quad &q : band)
+        if (q.bounds.top() == row.top()) {
+            viewsEdge = true;
+            QCOMPARE(q.borderColor, look.ring.fadedBy(0.4f));
+            QCOMPARE(q.cornerRadii.topLeft, 0.0f);
+            QVERIFY(q.cornerRadii.bottomLeft > 0); // (the last of the selection)
+        }
+    QVERIFY(viewsEdge);
+    h.controller.selectRange(h.row, h.row + 1);
+    h.tw.settle();
+    for (const at::Quad &q : quadsOf(look.band))
+        if (q.bounds.top() == row.top()) {
+            QVERIFY(q.cornerRadii.topLeft > 0); // (the first)
+            QCOMPARE(q.cornerRadii.bottomLeft, 0.0f);
+        }
+    // The block's menu at a right click.
+    QList<int> menus;
+    h.page.update(h.app, [&menus](PageView &v, at::Context<PageView> &) {
+        v.onBlockMenu = [&menus](int r, at::Point) { menus.append(r); };
+    });
+    h.controller.selectRange(-1, -1);
+    h.tw.settle();
+    const at::AccessibilityNode *title = h.node(at::Role::Text, u"3 row(s)");
+    QVERIFY2(title, qPrintable(h.tree()));
+    h.tw.simulateClick(title->bounds.center(), at::MouseButton::Right);
+    h.tw.settle();
+    QCOMPARE(menus, (QList<int>{h.row}));
+}
+
+// A view that cannot run: the block Atrament's, the error under its header.
+void TestAtramentDatabases::failedViewDrawn()
+{
+    Harness h(u"```query\ntype:pages kolor:zielony view:table\n```\n"_s);
+    QVERIFY(h.waitBlock([&h] { return h.results()->ready(); }));
+    QVERIFY(!h.results()->ok());
+    QVERIFY(!h.results()->error().isEmpty());
+    QVERIFY2(h.tree().contains(h.results()->error()), qPrintable(h.tree()));
+    for (const ForeignFrame &f : h.view().foreignFrames())
+        QVERIFY(f.kind != ForeignFrame::Kind::Row);
+}
+
+// Nothing matches: the block Atrament's, saying so.
+void TestAtramentDatabases::emptyViewDrawn()
+{
+    Harness h(u"```query\ntype:pages tag:nieistniejący view:board group:etap\n```\n"_s);
+    QVERIFY(h.waitBlock([&h] { return h.results()->ready(); }));
+    QVERIFY(h.results()->ok());
+    QVERIFY2(h.tree().contains(u"Nothing matches this view."_s), qPrintable(h.tree()));
+    QVERIFY2(h.tree().contains(u"\"Board\""_s) && h.tree().contains(u"\"0 row(s)\""_s), qPrintable(h.tree()));
+}
+
+// "+" in the view's header: a field for the new row's title under the view, with the keys; Enter
+// makes the page (in the view's folder, with its tag), the field gone, the view Atrament's.
+void TestAtramentDatabases::newRowAdded()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    h.controller.selectRange(0, 0); // (blocks selected: no longer, the keys the field's)
+    h.tw.settle();
+    const at::AccessibilityNode *plus = h.node(at::Role::Button, u"New page");
+    QVERIFY2(plus, qPrintable(h.tree()));
+    h.tw.simulateClick(plus->bounds.center());
+    h.tw.settle();
+    const at::AccessibilityNode *field = h.node(at::Role::TextInput, u"Title of the new page");
+    QVERIFY2(field, qPrintable(h.tree()));
+    QVERIFY(field->states.focused);
+    QCOMPARE(h.controller.selectionCount(), 0);
+    h.type(u"Garaż");
+    h.keys(u"enter");
+    QVERIFY2(h.host.file(u"Garaż.md"_s).contains(u"projekt"_s), qPrintable(h.host.file(u"Garaż.md"_s)));
+    QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    QVERIFY(h.answers.isEmpty());
+    h.waitRefreshed([&h] { return h.rowOf(u"Garaż"_s) >= 0; });
+    QVERIFY(h.rowOf(u"Garaż"_s) >= 0);
+    QVERIFY(h.view().drawsRow(std::size_t(h.row)));
+    // A task view: "New task", the task written.
+    Harness t(u"Zakupy\n\n```query\ntype:tasks tag:zakupy view:table\n```\n"_s);
+    t.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy\n"_s);
+    t.results()->refresh();
+    t.waitRefreshed([&t] { return t.results() && t.results()->rowCount() == 1; });
+    const at::AccessibilityNode *task = t.node(at::Role::Button, u"New task");
+    QVERIFY2(task, qPrintable(t.tree()));
+    t.tw.simulateClick(task->bounds.center());
+    t.tw.settle();
+    QVERIFY2(t.node(at::Role::TextInput, u"New task"), qPrintable(t.tree()));
+    t.type(u"Ser");
+    t.keys(u"enter");
+    // (Written into this page: saved, the view has it.)
+    QVERIFY(t.controller.save());
+    QVERIFY2(t.file(PagePath).contains(u"- [ ] Ser #zakupy"_s), qPrintable(t.file(PagePath)));
+    t.results()->refresh();
+    t.waitRefreshed([&t] { return t.results()->rowCount() == 2; });
+    QCOMPARE(t.results()->rowCount(), 2);
+}
+
+// Escape drops the new row, an empty title makes none; the field left for a block makes it.
+void TestAtramentDatabases::newRowDropped()
+{
+    Harness h;
+    QVERIFY(h.waitDrawn());
+    h.tw.simulateClick(h.node(at::Role::Button, u"New page")->bounds.center());
+    h.tw.settle();
+    h.type(u"Szopa");
+    h.keys(u"escape");
+    QVERIFY(h.host.file(u"Szopa.md"_s).isEmpty());
+    QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    h.tw.simulateClick(h.node(at::Role::Button, u"New page")->bounds.center());
+    h.tw.settle();
+    h.keys(u"enter");
+    QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    QCOMPARE(h.results()->rowCount(), 3);
+    // A word being composed, then Enter: the word is the title.
+    h.tw.simulateClick(h.node(at::Role::Button, u"New page")->bounds.center());
+    h.tw.settle();
+    h.tw.simulateComposition(u"Piwnica");
+    h.keys(u"enter");
+    QVERIFY2(h.host.file(u"Piwnica.md"_s).contains(u"projekt"_s), qPrintable(h.host.file(u"Piwnica.md"_s)));
+    // The field left for a block (the paragraph under the view edited): its title made into the row.
+    h.tw.simulateClick(h.node(at::Role::Button, u"New page")->bounds.center());
+    h.tw.settle();
+    h.type(u"Strych");
+    h.controller.startEditing(h.model()->rowCount() - 1, 0);
+    h.tw.settle();
+    QVERIFY2(h.host.file(u"Strych.md"_s).contains(u"projekt"_s), qPrintable(h.host.file(u"Strych.md"_s)));
+    QVERIFY(!h.node(at::Role::TextInput, u"Title of the new page"));
+    // A board: no "+" in its header; its columns have their own, the column's value given.
+    Harness board(Board);
+    QVERIFY(board.waitCards());
+    QVERIFY(!board.node(at::Role::Button, u"New page"));
+    const at::AccessibilityNode *column = board.node(at::Role::Button, u"New in “płytki”");
+    QVERIFY2(column, qPrintable(board.tree()));
+    board.tw.simulateClick(column->bounds.center());
+    board.tw.settle();
+    board.type(u"Wanna");
+    board.keys(u"enter");
+    QVERIFY2(board.host.file(u"Wanna.md"_s).contains(u"etap: płytki"_s), qPrintable(board.host.file(u"Wanna.md"_s)));
+}
+
+// A calendar's day double-clicked beside its pills: the new row's field for that day, the row dated;
+// a single click: nothing.
+void TestAtramentDatabases::newRowOnADay()
+{
+    Harness h(u"```query\ntype:tasks tag:zakupy view:calendar\n```\n"_s);
+    h.host.setFile(u"Lista.md"_s, u"- [ ] Mleko #zakupy 📅 2026-11-10\n"_s);
+    h.results()->refresh();
+    QVERIFY(h.waitCards());
+    int day = -1;
+    for (int d = 0; d < 42; ++d)
+        day = h.results()->dayDate(d) == u"2026-11-20"_s ? d : day;
+    QVERIFY(day >= 0);
+    const at::Rect b = *h.view().databaseDayBounds(h.row, day);
+    h.tw.simulateClick({b.center().x, b.bottom() - 4});
+    h.tw.settle();
+    QVERIFY(!h.node(at::Role::TextInput, u"New task"));
+    h.tw.simulateClick({b.center().x, b.bottom() - 4}, at::MouseButton::Left, {}, 2);
+    h.tw.settle();
+    QVERIFY(h.handed.isEmpty());
+    QVERIFY2(h.node(at::Role::TextInput, u"New task"), qPrintable(h.tree()));
+    h.type(u"Sól");
+    h.keys(u"enter");
+    // (The task written into this page, dated: saved, it is the day's row.)
+    QVERIFY(h.controller.save());
+    QVERIFY2(h.file(PagePath).contains(u"Sól"_s) && h.file(PagePath).contains(u"2026-11-20"_s), qPrintable(h.file(PagePath)));
+    h.results()->refresh();
+    h.waitRefreshed([&h, day] { return h.results()->dayRows(day).size() == 1; });
+    QCOMPARE(h.results()->dayRows(day).size(), 1);
 }
 
 QTEST_MAIN(TestAtramentDatabases)
