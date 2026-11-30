@@ -180,6 +180,40 @@ struct Regions {
     }
 };
 
+// A focusable field, a section with its details (and more in them) and a row of buttons, as many
+// as asked for.
+struct Nest {
+    bool section = true;
+    bool more = false;
+    int many = 0;
+    FocusHandle focus;
+
+    explicit Nest(Context<Nest> &cx) : focus(cx.newFocusHandle()) { }
+
+    AnyElement render(Window &, Context<Nest> &)
+    {
+        ArenaVector<AnyElement> buttons;
+        for (int i = 0; i < many; ++i)
+            buttons.push_back(div().id(ElementId(u"b", std::uint64_t(i)))
+                                      .w(10)
+                                      .h(4)
+                                      .flexShrink0()
+                                      .onClick([](const ClickEvent &, Window &, App &) { })
+                                      .child(u"Przycisk"));
+        AnyElement details = div().id(u"details")
+                                     .h(40)
+                                     .ariaLabel(u"Szczegóły")
+                                     .child(more ? AnyElement(div().id(u"more").h(20).ariaLabel(u"Więcej")) : empty());
+        return div()
+                .sizeFull()
+                .flexCol()
+                .child(div().id(u"field").h(20).trackFocus(focus).ariaLabel(u"Pole"))
+                .child(section ? AnyElement(div().id(u"section").h(60).ariaLabel(u"Sekcja").child(std::move(details)))
+                               : empty())
+                .child(div().id(u"buttons").h(100).flexRow().flexWrap().ariaLabel(u"Przyciski").children(buttons));
+    }
+};
+
 struct Recorded {
     QAccessible::Event type;
     QAccessible::Role role = QAccessible::NoRole;
@@ -272,6 +306,7 @@ private Q_SLOTS:
     void tabSelectionAsChecked();
     void tableInterfaces();
     void liveRegionsPanesAndValueTexts();
+    void structureAndFocusEvents();
 };
 
 void TestAtramentQtAccessibility::initTestCase()
@@ -546,7 +581,18 @@ void TestAtramentQtAccessibility::tabSelectionAsChecked()
     for (const Recorded &r : g_events)
         checkedChange = checkedChange || (r.type == QAccessible::StateChanged && r.changed.checked);
     QVERIFY(checkedChange);
+    // Elsewhere a selection is a selection: no checked state changes with it.
     AtramentAccessibility::setSelectionAsChecked(false);
+    g_events.clear();
+    first->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
+    QCOMPARE(view.read(app).section, 0);
+    bool selectedChange = false;
+    checkedChange = false;
+    for (const Recorded &r : g_events) {
+        selectedChange = selectedChange || (r.type == QAccessible::StateChanged && r.changed.selected);
+        checkedChange = checkedChange || (r.type == QAccessible::StateChanged && r.changed.checked);
+    }
+    QVERIFY(selectedChange && !checkedChange);
     item.reset();
 }
 
@@ -673,6 +719,84 @@ void TestAtramentQtAccessibility::liveRegionsPanesAndValueTexts()
 
     // Nothing changed: nothing said.
     update([](Regions &) { });
+    QVERIFY(g_events.empty());
+    item.reset();
+}
+
+// What an assistive technology hears of a structure that changes: nothing under a node it never
+// saw, the topmost of a part that went (the interfaces inside it let go quietly), 64 new nodes one
+// by one and then their parent's reorder; the focus only while the item has it, the item's own when
+// nothing is focused; nothing from a bridge without a window.
+void TestAtramentQtAccessibility::structureAndFocusEvents()
+{
+    std::shared_ptr<QtPlatform> platform = std::make_shared<QtPlatform>();
+    App app{platform, loadFonts()};
+    Entity<Nest> view = app.newEntity<Nest>();
+    QQuickWindow window;
+    window.resize(320, 300);
+    auto item = std::make_unique<AtramentItem>(window.contentItem());
+    item->setSize(QSizeF(320, 300));
+    item->attach(app, AnyView{view.id(), &renderView<Nest>});
+    auto update = [&](auto f) {
+        g_events.clear();
+        view.update(app, [&f](Nest &n, Context<Nest> &cx) {
+            f(n);
+            cx.notify();
+        });
+        item->atramentWindow()->draw();
+    };
+    QAccessibleInterface *root = QAccessible::queryAccessibleInterface(item.get());
+    QVERIFY(root);
+    QAccessibleInterface *section = childOf(root, QAccessible::Grouping, u"Sekcja"_s);
+    QAccessibleInterface *buttons = childOf(root, QAccessible::Grouping, u"Przyciski"_s);
+    QVERIFY(section && buttons);
+
+    // Under the details, never asked for: nothing told.
+    update([](Nest &n) { n.more = true; });
+    QCOMPARE(countEvents(QAccessible::ObjectCreated), 0);
+    QAccessibleInterface *details = section->child(0);
+    QVERIFY(details && details->child(0));
+    const QAccessible::Id moreId = QAccessible::uniqueId(details->child(0));
+    QCOMPARE(details->child(0)->text(QAccessible::Name), u"Więcej"_s);
+    // The section goes: it is told, what was in it goes quietly.
+    update([](Nest &n) { n.section = false; });
+    QCOMPARE(countEvents(QAccessible::ObjectDestroyed), 1);
+    QCOMPARE(countEvents(QAccessible::ObjectDestroyed, u"Sekcja"_s), 1);
+    QCoreApplication::processEvents();
+    QVERIFY(!QAccessible::accessibleInterface(moreId));
+
+    // 70 buttons at once: 64 told one by one, then the row's reorder.
+    update([](Nest &n) { n.many = 70; });
+    QCOMPARE(countEvents(QAccessible::ObjectCreated), 64);
+    QCOMPARE(countEvents(QAccessible::ObjectReorder), 1);
+    QCOMPARE(buttons->childCount(), 70);
+
+    // The focus: not told while the item has none; then the field's, then the item's own.
+    QAccessibleInterface *field = childOf(root, QAccessible::Grouping, u"Pole"_s);
+    QVERIFY(field);
+    g_events.clear();
+    field->actionInterface()->doAction(QAccessibleActionInterface::setFocusAction());
+    QCOMPARE(countEvents(QAccessible::Focus), 0);
+    item->atramentWindow()->blur();
+    item->atramentWindow()->draw();
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    item->forceActiveFocus();
+    g_events.clear();
+    field->actionInterface()->doAction(QAccessibleActionInterface::setFocusAction());
+    QCOMPARE(countEvents(QAccessible::Focus, u"Pole"_s), 1);
+    g_events.clear();
+    item->atramentWindow()->blur();
+    item->atramentWindow()->draw();
+    int itemFocus = 0;
+    for (const Recorded &r : g_events)
+        itemFocus += r.type == QAccessible::Focus && r.id == QAccessible::uniqueId(root);
+    QCOMPARE(itemFocus, 1);
+
+    // A bridge whose item has no window says nothing.
+    AtramentItem lone;
+    g_events.clear();
+    lone.accessibility()->treeChanged({AccessibilityEvent{AccessibilityEvent::Type::TreeReset, 1, 0, {}, {}}});
     QVERIFY(g_events.empty());
     item.reset();
 }

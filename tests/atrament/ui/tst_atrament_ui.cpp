@@ -154,6 +154,76 @@ struct Keys {
     }
 };
 
+// Two siblings: one listens to keys of its own (or handles an action), the other has the focus —
+// keys reach the focused one's path only, never its sibling's listeners.
+enum class SiblingListens { KeyDown, KeyUp, CaptureKeyDown, Action };
+
+struct Siblings {
+    SiblingListens listens;
+    FocusHandle focus;
+    int heard = 0, focusedHeard = 0;
+    Siblings(Context<Siblings> &cx, SiblingListens l) : listens(l), focus(cx.newFocusHandle()) { }
+    AnyElement render(Window &, Context<Siblings> &cx)
+    {
+        Div other = div().id(u"other").w(100).h(40);
+        switch (listens) {
+        case SiblingListens::KeyDown:
+            std::move(other).onKeyDown(
+                    cx.listener([](Siblings &s, const KeyDownEvent &, Window &, Context<Siblings> &) { ++s.heard; }));
+            break;
+        case SiblingListens::KeyUp:
+            std::move(other).onKeyUp(
+                    cx.listener([](Siblings &s, const KeyUpEvent &, Window &, Context<Siblings> &) { ++s.heard; }));
+            break;
+        case SiblingListens::CaptureKeyDown:
+            std::move(other).captureKeyDown(
+                    cx.listener([](Siblings &s, const KeyDownEvent &, Window &, Context<Siblings> &) { ++s.heard; }));
+            break;
+        case SiblingListens::Action:
+            std::move(other).onAction(u"lista::nowa",
+                                      cx.listener([](Siblings &s, Window &, Context<Siblings> &) { ++s.heard; }));
+            break;
+        }
+        return div()
+                .sizeFull()
+                .flexCol()
+                .child(std::move(other))
+                .child(div().id(u"field").w(100).h(40).trackFocus(focus).onKeyDown(cx.listener(
+                        [](Siblings &s, const KeyDownEvent &, Window &, Context<Siblings> &) { ++s.focusedHeard; })));
+    }
+};
+
+// A key context of its own around the focused field (nothing else on it): its bindings apply there,
+// not to a field outside it.
+struct ContextAround {
+    FocusHandle inside, outside;
+    int added = 0;
+    explicit ContextAround(Context<ContextAround> &cx) : inside(cx.newFocusHandle()), outside(cx.newFocusHandle()) { }
+    AnyElement render(Window &, Context<ContextAround> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .onAction(u"lista::nowa",
+                          cx.listener([](ContextAround &c, Window &, Context<ContextAround> &) { ++c.added; }))
+                .child(div().keyContext(u"Lista").child(div().id(u"in").w(100).h(30).trackFocus(inside)))
+                .child(div().id(u"out").w(100).h(30).trackFocus(outside));
+    }
+};
+
+// A faded box and the box after it, which is not.
+struct Faded {
+    AnyElement render(Window &, Context<Faded> &)
+    {
+        return div()
+                .sizeFull()
+                .bg(white())
+                .flexRow()
+                .child(div().w(40).h(40).opacity(0.5f).child(div().w(40).h(40).bg(kRed)))
+                .child(div().w(40).h(40).bg(kBlue));
+    }
+};
+
 // An editor around a field: the outer element sees the keys first (captureKeyDown) and keeps
 // Enter from the field; every other key reaches the field's own listener.
 struct Capture {
@@ -337,6 +407,8 @@ struct Looks {
 
 } // namespace
 
+Q_DECLARE_METATYPE(SiblingListens)
+
 class TestAtramentUi : public QObject {
     Q_OBJECT
 
@@ -354,6 +426,10 @@ private Q_SLOTS:
     void keysFocusAndBindings();
     void keySequences();
     void captureSeesKeysFirst();
+    void siblingsKeepTheirKeys_data();
+    void siblingsKeepTheirKeys();
+    void contextAroundTheFocus();
+    void opacityFadesItsBoxOnly();
     void inputHandlerTyping();
     void wheelScrolls();
     void uniformListIsVirtual();
@@ -597,6 +673,55 @@ void TestAtramentUi::keySequences()
     // A broken-off sequence: ctrl-k then x — x is handled on its own.
     h.tw.simulateKeystrokes(u"ctrl-k x ctrl-k ctrl-s");
     QCOMPARE(actions(), (std::vector<std::u16string> { u"save", u"save" }));
+}
+
+void TestAtramentUi::siblingsKeepTheirKeys_data()
+{
+    QTest::addColumn<SiblingListens>("listens");
+    QTest::newRow("key down") << SiblingListens::KeyDown;
+    QTest::newRow("key up") << SiblingListens::KeyUp;
+    QTest::newRow("capture") << SiblingListens::CaptureKeyDown;
+    QTest::newRow("action") << SiblingListens::Action;
+}
+
+void TestAtramentUi::siblingsKeepTheirKeys()
+{
+    QFETCH(SiblingListens, listens);
+    Harness h;
+    h.app.keymap().bind(u"ctrl-n", u"lista::nowa");
+    Entity<Siblings> view = h.app.newEntity<Siblings>(listens);
+    Window &w = h.open(view);
+    view.read(h.app).focus.focus(w);
+    h.tw.settle();
+    h.tw.simulateKeystrokes(u"x ctrl-n");
+    QCOMPARE(view.read(h.app).focusedHeard, 2);
+    QCOMPARE(view.read(h.app).heard, 0);
+}
+
+void TestAtramentUi::contextAroundTheFocus()
+{
+    Harness h;
+    h.app.keymap().bind(u"ctrl-n", u"lista::nowa", u"Lista");
+    Entity<ContextAround> view = h.app.newEntity<ContextAround>();
+    Window &w = h.open(view);
+    view.read(h.app).inside.focus(w);
+    h.tw.settle();
+    h.tw.simulateKeystrokes(u"ctrl-n");
+    QCOMPARE(view.read(h.app).added, 1);
+    view.read(h.app).outside.focus(w);
+    h.tw.settle();
+    h.tw.simulateKeystrokes(u"ctrl-n");
+    QCOMPARE(view.read(h.app).added, 1);
+}
+
+void TestAtramentUi::opacityFadesItsBoxOnly()
+{
+    Harness h;
+    h.open(h.app.newEntity<Faded>());
+    const Pixel faded = h.tw.pixel(20, 20);
+    QVERIFY2(faded.r > 240 && faded.g > 110 && faded.g < 145 && faded.b > 110 && faded.b < 145,
+             describe(faded).constData());
+    QVERIFY2(near(h.tw.pixel(60, 20), kBlue), describe(h.tw.pixel(60, 20)).constData());
 }
 
 void TestAtramentUi::captureSeesKeysFirst()

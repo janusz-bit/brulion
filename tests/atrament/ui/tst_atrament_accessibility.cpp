@@ -220,6 +220,7 @@ enum class FieldFrame { None, Border, Background, AfterAButton, BorderColourOnly
 struct Field {
     FieldFrame frame;
     Entity<TextInput> input;
+    float shift = 0; // the frame moved down
 
     Field(Context<Field> &cx, FieldFrame f, TextInputOptions options)
         : frame(f), input(cx.newEntity<TextInput>(std::move(options)))
@@ -227,7 +228,7 @@ struct Field {
 
     AnyElement render(Window &, Context<Field> &)
     {
-        Div box = div().id(u"frame").w(200).h(40).px(12).py(9).flexRow().itemsCenter();
+        Div box = div().id(u"frame").w(200).h(40).mt(shift).px(12).py(9).flexRow().itemsCenter();
         if (frame == FieldFrame::Border)
             std::move(box).border(1).borderColor(rgb(0x8c959f));
         if (frame == FieldFrame::Background || frame == FieldFrame::AfterAButton)
@@ -246,6 +247,33 @@ struct Field {
         if (frame == FieldFrame::BesideABox)
             std::move(box).child(div().w(20).h(20).flexShrink0().bg(rgb(0xd27bff)));
         return div().sizeFull().p(8).child(std::move(box).child(input));
+    }
+};
+
+// A node whose role and description change.
+struct Changing {
+    Role role = Role::Group;
+    std::u16string description = u"Pole wyboru";
+    AnyElement render(Window &, Context<Changing> &)
+    {
+        return div().sizeFull().child(
+                div().id(u"n").w(100).h(20).role(role).ariaLabel(u"Pole").ariaDescription(description));
+    }
+};
+
+// A scroll view along one axis whose content is `extra` px longer than it.
+struct Overflowing {
+    bool horizontal;
+    float extra;
+    Overflowing(Context<Overflowing> &, bool h, float e) : horizontal(h), extra(e) { }
+    AnyElement render(Window &, Context<Overflowing> &)
+    {
+        Div view = div().id(u"s").w(100).h(40);
+        if (horizontal)
+            std::move(view).flexRow().overflowXScroll().child(div().w(100 + extra).h(20).flexShrink0());
+        else
+            std::move(view).flexCol().overflowYScroll().child(div().w(50).h(40 + extra).flexShrink0());
+        return div().sizeFull().child(std::move(view));
     }
 };
 
@@ -300,6 +328,10 @@ private Q_SLOTS:
     void valueTexts();
     void textInputField_data();
     void textInputField();
+    void roleAndDescriptionChanges();
+    void focusedNodeFollowed();
+    void scrollPages_data();
+    void scrollPages();
 };
 
 void TestAtramentAccessibility::nothingBuiltWhenDisabled()
@@ -955,6 +987,86 @@ void TestAtramentAccessibility::textInputField()
     QCOMPARE(tree.hitTest(input->textOrigin + Point{2, 2}), input);
     // The frame's padding is the field's for a screen reader's touch (where it is the field's box).
     QCOMPARE(tree.hitTest({box.right() - 2, box.top() + 2}) == input, framed);
+}
+
+void TestAtramentAccessibility::roleAndDescriptionChanges()
+{
+    Harness h;
+    Entity<Changing> view = h.app.newEntity<Changing>();
+    Window &w = h.open(view);
+    const AccessNodeId id = findNode(w.accessibilityTree(), Role::Group, u"Pole")->id;
+    h.tw.takeAccessibilityEvents();
+    change(h, view, [](Changing &c) { c.role = Role::Heading; });
+    auto events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::RoleChanged, id), 1);
+    QCOMPARE(events.size(), std::size_t(1));
+    change(h, view, [](Changing &c) { c.description = u"Wybierz, co pokazać"; });
+    events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::DescriptionChanged, id), 1);
+    QCOMPARE(events.size(), std::size_t(1));
+}
+
+// The focused node's place is followed (a screen reader's focus frame), whose else is not; a tree
+// turned on with something focused starts with its focus.
+void TestAtramentAccessibility::focusedNodeFollowed()
+{
+    Harness h;
+    Entity<Field> view = h.app.newEntity<Field>(
+            FieldFrame::Border, TextInputOptions{u"Szukaj", false, InputHandler::Purpose::Text, {}, u"Szukaj"});
+    Window &w = h.open(view, false);
+    view.read(h.app).input.read(h.app).focusHandle().focus(w);
+    h.tw.settle();
+    w.setAccessibilityEnabled(true);
+    h.tw.settle();
+    const AccessNodeId input = findNode(w.accessibilityTree(), Role::TextInput)->id;
+    auto events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(events.size(), std::size_t(2));
+    QCOMPARE(events[0].type, AccessibilityEvent::Type::TreeReset);
+    QCOMPARE(events[1].type, AccessibilityEvent::Type::Focus);
+    QCOMPARE(events[1].node, input);
+    // Moved: told; not moved: nothing.
+    change(h, view, [](Field &f) { f.shift = 12; });
+    events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::BoundsChanged, input), 1);
+    QCOMPARE(w.accessibilityTree().find(input)->bounds, Rect::fromXYWH(8, 20, 200, 40));
+    w.refresh();
+    h.tw.settle();
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::BoundsChanged), 0);
+    // Not focused: its moves are not told.
+    w.blur();
+    h.tw.settle();
+    h.tw.takeAccessibilityEvents();
+    change(h, view, [](Field &f) { f.shift = 0; });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::BoundsChanged), 0);
+}
+
+void TestAtramentAccessibility::scrollPages_data()
+{
+    QTest::addColumn<bool>("horizontal");
+    QTest::addColumn<float>("extra");
+    QTest::addColumn<bool>("pages");
+    QTest::newRow("down, fits") << false << 0.0f << false;
+    QTest::newRow("down, a pixel more") << false << 1.0f << true;
+    QTest::newRow("down, much more") << false << 300.0f << true;
+    QTest::newRow("across, fits") << true << 0.0f << false;
+    QTest::newRow("across, a pixel more") << true << 1.0f << true;
+}
+
+// A scroll view pages (forward, backward) when there is more to see along its axis, by a pixel even.
+void TestAtramentAccessibility::scrollPages()
+{
+    QFETCH(bool, horizontal);
+    QFETCH(float, extra);
+    QFETCH(bool, pages);
+    Harness h;
+    Entity<Overflowing> view = h.app.newEntity<Overflowing>(horizontal, extra);
+    Window &w = h.open(view);
+    const AccessibilityNode *s = findNode(w.accessibilityTree(), Role::ScrollView);
+    QVERIFY2(s, qPrintable(q(w.accessibilityTree().dump())));
+    QCOMPARE(s->scrollX, horizontal);
+    QCOMPARE(s->scrollY, !horizontal);
+    QCOMPARE(bool(s->actions & actionBit(AccessibilityAction::ScrollForward)), pages);
+    QCOMPARE(bool(s->actions & actionBit(AccessibilityAction::ScrollBackward)), pages);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentAccessibility)
