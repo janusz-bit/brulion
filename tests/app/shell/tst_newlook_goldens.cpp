@@ -121,6 +121,9 @@ void TestNewLookGoldens::shot_data()
     QTest::addRow("tasks-desktop-dark-atrament") << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     QTest::addRow("tasks-phone-light-atrament") << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too.
+    // Known difference: it sets the note in the UI font (Inter) — the editor's font setting, and so
+    // the new look's Literata, does not reach it yet (the Atrament lead's M2 work). These two
+    // goldens are written with Inter; when it reads the editor's font they are written again.
     const QStringList atramentEditor{u"--atrament-editor"_s};
     QTest::addRow("page-desktop-dark-atrament-editor")
             << page << desktop + QStringList{u"--theme"_s, u"dark"_s} + atramentEditor;
