@@ -176,13 +176,31 @@ constexpr float kMinBlur = 0.01f;
 
 // ---- Building ------------------------------------------------------------------------------------
 
+// A batch's instances as bytes: appended with their size known when compiled (an inline copy, no
+// zeroing), the storage grown by doubling and kept from frame to frame (GpuFrameBuilder's spare).
+struct InstanceBytes {
+    std::vector<std::byte> storage; // its size is the capacity; [0, size) is used
+    std::size_t size = 0;
+
+    template<typename T>
+    void append(const T &instance)
+    {
+        if (size + sizeof(T) > storage.size())
+            storage.resize(std::max(storage.size() * 2, size + sizeof(T) * 64));
+        std::memcpy(storage.data() + size, &instance, sizeof(T));
+        size += sizeof(T);
+    }
+};
+
 class Writer {
 public:
-    Writer(GpuFrame &frame, const Atlas &atlas, Atlas &paths, CoverageRasterizer &rasterizer)
+    Writer(GpuFrame &frame, const Atlas &atlas, Atlas &paths, CoverageRasterizer &rasterizer,
+           std::vector<std::vector<std::byte>> &spare)
         : m_frame(frame)
         , m_atlas(atlas)
         , m_paths(paths)
         , m_rasterizer(rasterizer)
+        , m_spare(spare)
         , m_full{0, 0, frame.width, frame.height}
     { }
 
@@ -197,7 +215,7 @@ private:
     struct Pending {
         GpuBatch batch;
         IRect bounds;
-        std::vector<std::byte> bytes;
+        InstanceBytes bytes;
     };
 
     template<typename T>
@@ -207,14 +225,17 @@ private:
         const IRect r{int(instance.rect[0]), int(instance.rect[1]), int(instance.rect[2]), int(instance.rect[3])};
         Pending *into = joinable(kind, texture, r);
         if (!into) {
-            m_pending.push_back(Pending{GpuBatch{kind, texture, 0, 0}, r, {}});
+            InstanceBytes bytes;
+            if (!m_spare.empty()) {
+                bytes.storage = std::move(m_spare.back());
+                m_spare.pop_back();
+            }
+            m_pending.push_back(Pending{GpuBatch{kind, texture, 0, 0}, r, std::move(bytes)});
             into = &m_pending.back();
         }
         into->bounds = {std::min(into->bounds.x0, r.x0), std::min(into->bounds.y0, r.y0),
                         std::max(into->bounds.x1, r.x1), std::max(into->bounds.y1, r.y1)};
-        const std::size_t at = into->bytes.size();
-        into->bytes.resize(at + sizeof(T));
-        std::memcpy(into->bytes.data() + at, &instance, sizeof(T));
+        into->bytes.append(instance);
         ++into->batch.count;
         ++m_frame.primitives;
     }
@@ -247,12 +268,14 @@ public:
     {
         std::size_t total = 0;
         for (const Pending &p : m_pending)
-            total += p.bytes.size();
+            total += p.bytes.size;
         m_frame.instances.reserve(total);
         for (Pending &p : m_pending) {
             p.batch.offset = m_frame.instances.size();
-            m_frame.instances.insert(m_frame.instances.end(), p.bytes.begin(), p.bytes.end());
+            m_frame.instances.insert(m_frame.instances.end(), p.bytes.storage.begin(),
+                                     p.bytes.storage.begin() + std::ptrdiff_t(p.bytes.size));
             m_frame.batches.push_back(p.batch);
+            m_spare.push_back(std::move(p.bytes.storage));
         }
         m_pending.clear();
     }
@@ -540,6 +563,7 @@ private:
     const Atlas &m_atlas;
     Atlas &m_paths;
     CoverageRasterizer &m_rasterizer;
+    std::vector<std::vector<std::byte>> &m_spare;
     IRect m_full;
 };
 
@@ -567,7 +591,7 @@ GpuFrame GpuFrameBuilder::build(const Scene &scene, const Atlas &atlas, int widt
     if (frame.width == 0 || frame.height == 0)
         return frame;
     m_paths.beginFrame();
-    Writer writer(frame, atlas, m_paths, m_rasterizer);
+    Writer writer(frame, atlas, m_paths, m_rasterizer, m_spare);
     const IRect target{0, 0, frame.width, frame.height};
     for (const Primitive &p : scene.primitives()) {
         const ContentMask &mask = std::visit([](const auto &prim) -> const ContentMask & { return prim.mask; }, p);

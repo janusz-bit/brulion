@@ -135,6 +135,8 @@ private:
     Atlas m_paths;
     CoverageRasterizer m_rasterizer;
     std::uint64_t m_frames = 0;
+    // The batches' instance buffers of the last frame, cleared (their capacity kept for the next).
+    std::vector<std::vector<std::byte>> m_spare;
 };
 
 } // namespace brulion::atrament
