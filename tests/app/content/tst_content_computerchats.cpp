@@ -13,6 +13,7 @@
 // held there after Stop shown and resumed there.
 #include "chatmodels.h"
 #include "codeprojects.h"
+#include "chatcontrol.h"
 #include "computerchats.h"
 #include "devicethreads.h"
 #include "workspace.h"
@@ -216,6 +217,20 @@ private Q_SLOTS:
         QVERIFY2(rows.contains(u"device nixos"_s), qPrintable(rows.join(u", "_s)));
         QVERIFY2(rows.contains(u"thread nixos"_s), qPrintable(rows.join(u", "_s)));
         QCOMPARE(ws->activeThreads()->rowCount(), 1);
+
+        // No echo: this app shares its own conversations (chatLive), never the computer's it mirrors.
+        shell::ChatControl control(ws.get());
+        QJsonObject live;
+        bool answered = false;
+        shell::ChatControl::Reply reply;
+        reply.ok = [&](const QJsonObject &o) {
+            live = o;
+            answered = true;
+        };
+        reply.fail = [&](const QString &, const QString &, const QJsonObject &) { answered = true; };
+        control.handle(u"chatLive"_s, {}, {}, reply);
+        QTRY_VERIFY(answered);
+        QVERIFY2(acp::RemoteChats::fromJson(live)->chats.isEmpty(), QJsonDocument(live).toJson().constData());
     }
 
     void followedAndSteered()
