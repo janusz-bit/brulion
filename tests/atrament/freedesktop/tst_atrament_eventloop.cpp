@@ -75,6 +75,17 @@ private Q_SLOTS:
     void timersInOrderAndCancelled()
     {
         EventLoop loop;
+        // Nothing posted, no timer: a round waits the time it was given.
+        {
+            int fds[2];
+            QCOMPARE(pipe(fds), 0);
+            QElapsedTimer quiet;
+            quiet.start();
+            loop.round(fds[0], 100ms);
+            QVERIFY2(quiet.elapsed() >= 90, qPrintable(QString::number(quiet.elapsed())));
+            close(fds[0]);
+            close(fds[1]);
+        }
         std::vector<int> order;
         loop.postDelayed(30ms, [&] { order.push_back(2); });
         loop.postDelayed(10ms, [&] { order.push_back(1); });

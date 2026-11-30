@@ -97,6 +97,7 @@ mode, name = sys.argv[1], sys.argv[2]
 app = application(name)
 if mode == "tree":
     walk(app, 0)
+    print("app-parent=" + app.parent.getRoleName())
     if len(sys.argv) > 3 and sys.argv[3]:
         find(app, sys.argv[3]).queryAction().doAction(0)
         print("clicked")

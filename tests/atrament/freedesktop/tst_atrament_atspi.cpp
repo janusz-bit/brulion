@@ -325,7 +325,10 @@ void TestAtramentAtspi::readByPyatspi()
     QVERIFY2(tree.contains(u"\n  frame|"_s), qPrintable(tree));
     QVERIFY2(tree.contains(u"heading|Ustawienia|"_s), qPrintable(tree));
     QVERIFY2(tree.contains(u"button|Zapisz|"_s), qPrintable(tree));
-    QVERIFY2(tree.contains(u"check box|Synchronizacja|"_s), qPrintable(tree));
+    // (Its states, both of AT-SPI's words: enabled 8 … checkable 41.)
+    QVERIFY2(tree.contains(u"check box|Synchronizacja|24,25,30,41,8\n"_s), qPrintable(tree));
+    // The registry embedded the application under the desktop.
+    QVERIFY2(tree.contains(u"app-parent=desktop frame"_s), qPrintable(tree));
     QVERIFY2(tree.contains(u"entry|Notatka|"_s), qPrintable(tree));
     QVERIFY2(tree.contains(u"clicked"_s), qPrintable(tree));
     QCOMPARE(form.read(app).saved, 1);
