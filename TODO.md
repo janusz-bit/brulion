@@ -64,6 +64,17 @@ done in the repository simply disappears from the list.
   front, behind the home screen and with the screen off — a screenshot then refused as not on
   screen); untried on a real phone (asleep for long, a screenshot over a mobile network) and with
   `services.brulion-acp`.
+* **The AI threads and agents of the user's other Brulions, from any device** — today one
+  direction works: the phone runs threads on a computer's agents through `brulion-cli acp serve`
+  and follows and steers the turns the desktop app runs (docs/CODE.md "Threads on the phone", "The
+  computer's own turns on the phone"; docs/CLI.md "AI agents for other devices"). Missing: the same
+  between any two of the user's devices, in every direction — a computer controlling the threads
+  and agents of another computer's Brulion and of the phone's, the browser version as well —, with
+  one list of those devices (the notebook's devices, the tailnet's), each one's threads (the AI chat
+  and Code mode) and agents with their state; starting a thread on another device's agent, in that
+  device's notebook or project; answering its questions, approving its plans and file changes,
+  stopping it, queueing and steering messages; its notifications on the device in use; pairing and
+  revoking per device and per scope (see, steer, start); and what a device asleep or offline shows.
 * **The AI chat and the writing assistant: what is still to check** — on a real phone: a photo
   from the phone's camera app for a message (the emulator's camera and the app's process ended
   while it is in front are checked: `scripts/android-emulator-test.sh --camera`) and dictation with
