@@ -17,7 +17,7 @@
 
 namespace brulion::io::detail {
 
-class PaperDocument;
+class PaperHtml;
 
 struct DocxOptions {
     QString title;
@@ -29,6 +29,6 @@ struct DocxOptions {
 /// Word's limit of a table's columns.
 inline constexpr int MaxDocxColumns = 63;
 
-QByteArray writeDocx(const PaperDocument &document, const DocxOptions &options, QStringList *warnings);
+QByteArray writeDocx(const PaperHtml &document, const DocxOptions &options, QStringList *warnings);
 
 } // namespace brulion::io::detail

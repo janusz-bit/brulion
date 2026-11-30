@@ -3,7 +3,7 @@
 #include "io/htmldom.h"
 
 #include "io/messages_p.h"
-#include "io/paperdoc_p.h"
+#include "io/paperhtml_p.h"
 #include "io/zip.h"
 
 #include <algorithm>
@@ -114,7 +114,7 @@ constexpr Rule ClassRules[] = {
 
 class Writer {
 public:
-    Writer(const PaperDocument &document, const DocxOptions &options, QStringList *warnings)
+    Writer(const PaperHtml &document, const DocxOptions &options, QStringList *warnings)
         : m_document(document), m_options(options), m_warnings(warnings)
     { }
 
@@ -197,7 +197,7 @@ private:
 
     // ---- Content: the paper document's HTML as Word paragraphs ---------------------------------
     //
-    // PaperDocument::html() read with the own parser (io/htmldom.h; M5: no QTextDocument walked)
+    // PaperHtml::html() read with the own parser (io/htmldom.h; M5: no QTextDocument walked)
     // and the paper style sheet's rules (paperdoc.cpp's styleSheet()) applied here: paragraph
     // styles, numbering, run properties, pictures and tables as the export tests pin them.
     class TreeBody {
@@ -668,7 +668,7 @@ private:
             m_block = c;
             m_open = true;
             List &list = m_lists.back();
-            const int level = std::min(int(m_lists.size()) - 1, PaperDocument::MaxListIndent - 1);
+            const int level = std::min(int(m_lists.size()) - 1, PaperHtml::MaxListIndent - 1);
             if (list.ordered && list.id == 0) {
                 list.id = FirstOrderedNum + int(w.m_ordered.size());
                 w.m_ordered.append({level, list.start});
@@ -870,7 +870,7 @@ private:
         return out + u"</w:numbering>"_s;
     }
 
-    const PaperDocument &m_document;
+    const PaperHtml &m_document;
     const DocxOptions &m_options;
     QStringList *m_warnings;
     QString m_relations;
@@ -887,7 +887,7 @@ private:
 
 } // namespace
 
-QByteArray writeDocx(const PaperDocument &document, const DocxOptions &options, QStringList *warnings)
+QByteArray writeDocx(const PaperHtml &document, const DocxOptions &options, QStringList *warnings)
 {
     return Writer(document, options, warnings).run();
 }

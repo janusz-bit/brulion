@@ -61,6 +61,8 @@ brulion_add_core_module(io
         export_pandoc.cpp
         export_data.cpp
         papersize.h papersize.cpp
+        paperpicture.h paperpicture.cpp
+        paperhtml_p.h paperhtml.cpp
     DEPS util text dates markdown index notebook dataview drawing diagram calc chart canvas)
 target_link_libraries(brulion_core_io PRIVATE brulion_miniz)
 

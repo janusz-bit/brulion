@@ -100,7 +100,8 @@ public:
         if (!haveFonts(r))
             return r;
         const PaperSize paper = paperSizeFromId(input.paperSize);
-        PaperDocument document(input, paperLayout(paper));
+        // (The paper HTML only: Word lays the document out, no QTextDocument is made.)
+        const PaperHtml document(input, paperTextArea(paperLayout(paper)), picturePreparer());
         r.warnings += document.warnings();
         const QByteArray docx =
                 writeDocx(document, {.title = document.title(), .created = input.now, .paper = paper}, &r.warnings);
@@ -127,6 +128,8 @@ std::unique_ptr<Exporter> makeDocxExporter()
 
 void registerPaperExporters()
 {
+    // (QImage's preparer for the paper documents' pictures: the same one at every call.)
+    setPicturePreparer(detail::qimagePicturePreparer());
     detail::registerExporter(detail::makePdfExporter(), u"html-single");
     detail::registerExporter(detail::makeDocxExporter(), u"pdf");
 }

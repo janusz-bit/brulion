@@ -1,27 +1,18 @@
-// The paper document behind the PDF and DOCX exporters and printNotes() (io/paper.h): the HTML
-// document export ("html-single") of the notes made into a QTextDocument for paper. Internal to
-// the io module.
+// The paper document behind the PDF exporter and printNotes() (io/paper.h): the paper HTML
+// (paperhtml_p.h: the notes' single HTML export adapted for paper, its pictures prepared) made into
+// a QTextDocument laid out and painted on pages. Internal to the io module.
 //
-// The HTML (our own renderer's, every note text escaped) is adapted first, on its exact tags:
-//   <input type="checkbox" …>   ☐ / ☑, then the list item's checkbox marker (QTextBlockFormat)
-//   <figure class="mermaid">    the diagram's SVG as a picture (its <style> of dark colours
-//                               dropped); the diagram's source as code when it cannot be drawn
-//   <svg>…</svg>                other inline SVG (charts…) as a picture, or left out (a warning)
-//   <img src="data:…">          the picture decoded (image/* only) and scaled to the text width
-//                               and page height; a picture from the internet without a copy is
-//                               its address as a link ("Picture: …"), a broken one its text
-//   <a href="#…|data:…">        links inside the document and to embedded attachments become
-//                               text in the link colour (http, https, mailto stay links)
-//   <mark> <del> <audio> <video> what QTextDocument understands
-//   <table>                     borders; one larger than MaxTableRows / MaxTableCells keeps its
-//                               first rows
-// The document loads only those pictures (loadResource: never a file, the app's resources or the
-// network). Its one note: the TOC and the notebook's heading are left out, a first heading that
-// repeats the title too; several: each note after the first starts a page.
+// Its pictures are QImage's (qimagePicturePreparer(): what the app's paper documents have always
+// held — decoded, turned by EXIF, scaled to MaxPictureSide, re-encoded when neither PNG nor JPEG, an
+// SVG rasterized at twice its size); the document loads only those (loadResource: never a file,
+// the app's resources or the network). Task checkboxes become the list items' markers, list
+// indents and margins are capped.
 #pragma once
 
 #include "io/exporter.h"
 #include "io/paper.h"
+#include "io/paperhtml_p.h"
+#include "io/paperpicture.h"
 
 #include <QHash>
 #include <QImage>
@@ -36,7 +27,7 @@ class QTextDocument;
 
 namespace brulion::io::detail {
 
-/// A picture of the paper document.
+/// A picture of the paper document: the prepared one and the image painted.
 struct PaperPicture {
     QImage image;
     /// What the DOCX embeds: PNG or JPEG bytes (the attachment's own when it is one of those).
@@ -47,14 +38,15 @@ struct PaperPicture {
     QString alt;
 };
 
+/// QImage's picture preparer (registerPaperExporters() sets it for io's paper documents).
+PicturePreparer qimagePicturePreparer();
+
 class PaperDocument {
 public:
-    /// The most rows and cells of one table on paper (larger tables keep their first rows: Qt
-    /// lays a table out across pages in time that grows with the square of its rows).
-    static constexpr int MaxTableRows = 1500;
-    static constexpr int MaxTableCells = 10000;
+    static constexpr int MaxTableRows = PaperHtml::MaxTableRows;
+    static constexpr int MaxTableCells = PaperHtml::MaxTableCells;
     /// The deepest list level and the widest indentation (a fraction of the text width).
-    static constexpr int MaxListIndent = 8;
+    static constexpr int MaxListIndent = PaperHtml::MaxListIndent;
     static constexpr qreal MaxIndentFraction = 0.35;
     /// The largest side of a picture kept for paper, in pixels (larger ones are scaled down).
     static constexpr int MaxPictureSide = 2400;
@@ -66,15 +58,14 @@ public:
     PaperDocument &operator=(const PaperDocument &) = delete;
 
     QTextDocument *document() const;
-    /// The HTML the document was made of (the export's, adapted for paper: pictures as
-    /// brulion-picture:N, checkboxes as the items' first characters) — what DOCX is written from.
-    const QString &html() const { return m_html; }
+    /// The paper HTML the document was made of.
+    const PaperHtml &paperHtml() const { return *m_html; }
     /// The pictures by their resource names ("brulion-picture:1"…).
     const QHash<QString, PaperPicture> &pictures() const { return m_pictures; }
-    const QStringList &warnings() const { return m_warnings; }
+    const QStringList &warnings() const { return m_html->warnings(); }
     /// The note's title (one note), else the notebook's name.
-    QString title() const { return m_title; }
-    int noteCount() const { return m_notes; }
+    QString title() const { return m_html->title(); }
+    int noteCount() const { return m_html->noteCount(); }
     const QPageLayout &layout() const { return m_layout; }
     /// The text width of the layout in CSS pixels.
     qreal textWidth() const;
@@ -84,20 +75,16 @@ public:
     int paint(QPagedPaintDevice *device);
 
 private:
-    QString adapt(QString body);
-    QString pictureHtml(const QString &src, const QString &alt);
-    QString svgPicture(const QString &svg, const QString &alt);
-    QString addPicture(QImage image, QByteArray data, QString format, const QString &alt);
     void finish();
 
     QPageLayout m_layout;
+    std::unique_ptr<PaperHtml> m_html;
     QHash<QString, PaperPicture> m_pictures; // outlives m_document, which loads them
     std::unique_ptr<QTextDocument> m_document;
-    QString m_html;
-    QStringList m_warnings;
-    QString m_title;
-    int m_notes = 0;
 };
+
+/// The text area of `layout` in CSS pixels (1/96 inch).
+QSizeF paperTextArea(const QPageLayout &layout);
 
 /// The page size of a paper size.
 QPageSize pageSizeOf(PaperSize size);
