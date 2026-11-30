@@ -820,18 +820,21 @@ namespace {
 // The chained source struct naming the window, filled from the platform's handles (each kind of
 // handle its own struct, kept alive by the caller for the surface's creation).
 struct SurfaceSources {
+#if !defined(__EMSCRIPTEN__)
     WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
     WGPUSurfaceSourceWindowsHWND win32 = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
     WGPUSurfaceSourceAndroidNativeWindow android = WGPU_SURFACE_SOURCE_ANDROID_NATIVE_WINDOW_INIT;
-#if defined(__EMSCRIPTEN__)
+#else
     WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
 #endif
 
-    // Null: a handle this build cannot present to (a canvas outside the browser).
+    // Null: a handle this build cannot present to (a canvas outside the browser, a native window
+    // inside it).
     WGPUChainedStruct *chain(const NativeSurface &native)
     {
         return std::visit([this](const auto &handle) { return of(handle); }, native.handle);
     }
+#if !defined(__EMSCRIPTEN__)
     WGPUChainedStruct *of(const NativeSurface::Wayland &w)
     {
         wayland.display = w.display;
@@ -849,15 +852,19 @@ struct SurfaceSources {
         android.window = a.window;
         return &android.chain;
     }
-    WGPUChainedStruct *of([[maybe_unused]] const NativeSurface::Canvas &c)
+    WGPUChainedStruct *of(const NativeSurface::Canvas &) { return nullptr; }
+#else
+    template<typename Native>
+    WGPUChainedStruct *of(const Native &)
     {
-#if defined(__EMSCRIPTEN__)
+        return nullptr;
+    }
+    WGPUChainedStruct *of(const NativeSurface::Canvas &c)
+    {
         canvas.selector = view(c.selector);
         return &canvas.chain;
-#else
-        return nullptr;
-#endif
     }
+#endif
 };
 
 template<typename T>
