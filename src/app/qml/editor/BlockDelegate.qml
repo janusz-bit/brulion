@@ -304,15 +304,17 @@ Item {
     // its ancestors. Document: list items only (paragraphs and headings have none), at the marker
     // centre of each ancestor list level — the bulletX of that level, so never through the row's
     // own marker.
+    // Linie (the new look's outline style, editor.outlineLines): 3-px lines in the page's line
+    // colour, centred on the markers, the parent's from under its capsule station.
     Repeater {
         model: !block.shown ? 0 : !block.doc || block.listItem ? block.depth : 0
         delegate: Rectangle {
             required property int index
             objectName: "guideLine"
-            x: Math.round(block.markerX(index))
-            width: 1
+            x: Math.round(block.markerX(index) - (width - 1) / 2)
+            width: block.editor.guideLineWidth
             height: block.height
-            color: Theme.guide
+            color: !block.editor.outlineLines ? Theme.guide : block.editor.journalToday ? Theme.accent : Theme.fgFaint
         }
     }
     // From this bullet (a document's marker: bullet, number or checkbox) down to its (visible)
@@ -320,12 +322,14 @@ Item {
     Rectangle {
         objectName: "parentGuide"
         visible: block.shown && block.listItem && block.hasChildren && !block.collapsed
-        x: Math.round(block.bulletX)
-        // (Under a document's task box: half its size and 3 px below its centre.)
-        y: Math.round(block.firstLineCenter + (block.doc && block.isTask ? block.taskBoxSize / 2 + 3 : 9))
-        width: 1
+        x: Math.round(block.bulletX - (width - 1) / 2)
+        // (Under a document's task box: half its size and 3 px below its centre. Linie: from the
+        // station's bottom.)
+        y: Math.round(block.firstLineCenter + (block.doc && block.isTask ? block.taskBoxSize / 2 + 3
+                                               : block.editor.outlineLines ? block.editor.linesStation / 2 : 9))
+        width: block.editor.guideLineWidth
         height: Math.max(0, block.height - y)
-        color: Theme.guide
+        color: !block.editor.outlineLines ? Theme.guide : block.editor.journalToday ? Theme.accent : Theme.fgFaint
     }
 
     // The parts below that only some blocks have — the fold arrow, the bullet, an ordered list
@@ -376,6 +380,23 @@ Item {
         x: block.levelX - width - gap
         y: block.firstLineCenter - block.editor.firstLineCenter(0)
         sourceComponent: BlockParts.part("Number")
+    }
+
+    // ---- The margin (the new look: BlockEditor.marginShown) ----------------------------------------
+    /// The block's ticks (BlockListModel's marginTicks: read only while the margin shows).
+    readonly property list<var> marginTicks: editor.marginShown && shown ? rowData.marginTicks : noItems
+    /// Its most urgent state ("" none): the tick drawn.
+    readonly property string marginKind: marginTicks.length > 0 ? BlockViews.textAt(marginTicks[0], "kind") : ""
+    /// The block gained a tick while shown (not when it was made): the tick lands (BlockPartMargin).
+    property bool marginLands: false
+    onMarginKindChanged: marginLands = marginKind !== ""
+    // Made only for a block with a tick or being edited (its dot).
+    Loader {
+        active: block.shown && block.editor.marginShown && (block.marginTicks.length > 0 || block.editing)
+        z: 2
+        width: block.contentLeft
+        height: block.height
+        sourceComponent: BlockParts.part("Margin")
     }
 
     // ---- Task checkbox ---------------------------------------------------------------------------

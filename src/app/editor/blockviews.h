@@ -129,6 +129,9 @@ public:
     Q_INVOKABLE QString valueText(const QVariant &value) const;
     /// valueText() of `map[key]` ("" when the map has no such key).
     Q_INVOKABLE QString textAt(const QVariantMap &map, const QString &key) const;
+    /// textAt(`key`) of every map of `maps` that has one, joined with `separator` (the margin's
+    /// ticks named: their descriptions).
+    Q_INVOKABLE QString joinedTexts(const QVariantList &maps, const QString &key, const QString &separator) const;
     /// What is typed in a list's field, split on commas outside [[…]] and quotes; trimmed, no
     /// empty items.
     Q_INVOKABLE QStringList splitListItems(const QString &text) const;

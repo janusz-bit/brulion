@@ -396,6 +396,8 @@ FocusScope {
         // editor (the touch toolbar is docked on the stream's frame, not in the day).
         Component.onCompleted: day.fitEditorHeight()
         autoHeight: true
+        // (Linie's guide lines: coral in today.)
+        journalToday: day.isToday
         scroller: day.scroller
         toolbarHost: day.toolbarHost
         stream: day.stream

@@ -342,6 +342,17 @@ QString BlockViews::textAt(const QVariantMap &map, const QString &key) const
     return valueText(map.value(key));
 }
 
+QString BlockViews::joinedTexts(const QVariantList &maps, const QString &key, const QString &separator) const
+{
+    QStringList texts;
+    for (const QVariant &map : maps) {
+        const QString text = textAt(map.toMap(), key);
+        if (!text.isEmpty())
+            texts.append(text);
+    }
+    return texts.join(separator);
+}
+
 QStringList BlockViews::splitListItems(const QString &text) const
 {
     QStringList out;

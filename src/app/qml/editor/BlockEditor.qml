@@ -164,6 +164,67 @@ FocusScope {
     readonly property real taskBoxWidth: Theme.touchUi ? 26 : 24
     readonly property real contentX: Math.max(horizontalPadding, (width - maxTextWidth) / 2)
     readonly property real contentWidth: Math.max(120, Math.min(maxTextWidth, width - 2 * horizontalPadding))
+
+    // ---- The margin and Linie (the new look: DESIGN.md "The margin", "Outline style") ------------
+    /// The live margin left of the text: a full-height rule, each block's tick level with its first
+    /// line (BlockPartMargin; BlockListModel's marginTicks), the edited block's dot. The new look's
+    /// only; focus mode hides it, reading mode keeps it. A page draws its rule here, a journal
+    /// stream through all its days (JournalsView), the page drawn by Atrament its own.
+    readonly property bool marginShown: Theme.newLook && !AppSettings.focusMode
+    /// The rule's centre: `marginGap` left of the text of the outline's first level (22 px left of
+    /// its bullets), at least `marginEdge` from the editor's edge; on a phone at that edge.
+    readonly property real marginGap: 38
+    readonly property real marginEdge: 10
+    readonly property real marginRuleX: Theme.compact ? marginEdge : Math.max(marginEdge, contentX + gutter - marginGap)
+    /// The rule's width (thinner on the phone).
+    readonly property real marginRuleWidth: Theme.touchUi ? 1 : 1.5
+    /// A tick: 11 × 3 px, 2-px rounding; the edited block's dot 9 px, ringed in the page's colour.
+    readonly property real marginTickWidth: 11
+    readonly property real marginTickHeight: 3
+    readonly property real marginTickRadius: 2
+    readonly property real marginDotSize: 9
+    readonly property real marginDotRing: 2
+    /// The meta labels beside the ticks ("17:30", "−1 d": the desktop's; a phone names a tick on a
+    /// long press) and their gap to the tick.
+    readonly property bool marginLabels: !Theme.touchUi
+    readonly property real marginLabelGap: 5.5
+    /// A tick that appears on a block already shown slides this far in from the left as it fades in
+    /// (Theme.duration; none with Theme.reducedMotion).
+    readonly property real marginSlide: 4
+    /// The outline style "Linie" (Theme.outlineLines; the outline only, not a document): bullets as
+    /// rings, a block with children a capsule station, the indent guides 3-px lines in the page's
+    /// line colour — coral in the journal's today (`journalToday`, ContentJournalDay), ink faint
+    /// elsewhere.
+    readonly property bool outlineLines: Theme.outlineLines && !documentMode
+    property bool journalToday: false
+    /// The indent guides' width (their colour: Theme.guide; with Linie Theme.accent in today,
+    /// Theme.fgFaint elsewhere — each part reads Theme's itself).
+    readonly property real guideLineWidth: outlineLines ? 3 : 1
+    readonly property real linesRing: 9
+    readonly property real linesRingStroke: 2
+    readonly property real linesStation: 16
+    /// A tick of the margin clicked (BlockPartMargin, the Atrament page's): what it marks opens as
+    /// its chip opens it — an overdue task's due date menu, a reminder's dialog. (Agent and conflict
+    /// ticks have nothing to open yet: no source gives them.)
+    function openMarginTick(row: int, kind: string, link: string, item: Item, x: real, y: real): void {
+        if (!controller || row < 0 || row >= controller.blocks.count || link === "")
+            return
+        if (kind === "reminder")
+            activateLink(row, link)
+        else if (kind === "overdue" && !openDateMenu(row, link, item, x, y))
+            startEditing(row, -1)
+    }
+    /// What `ticks` (a block's marginTicks) say — a long press names them, their accessible name —:
+    /// their descriptions, the most urgent first.
+    function marginNames(ticks: list<var>): string {
+        return BlockViews.joinedTexts(ticks, "description", "; ")
+    }
+    /// marginNames() of the ticks of `row` (the page drawn by Atrament).
+    function marginNamesAt(row: int): string {
+        if (!controller || row < 0 || row >= controller.blocks.count)
+            return ""
+        return controller.blocks.marginNamesAt(row)
+    }
     /// Where the caret/selection lives: the inline editor (TextEdit) being typed in.
     final property InlineEditor activeEditor: null
     /// activeEditor = `input` (an InlineEditor, or null; see updateCompletion()).
@@ -2943,6 +3004,20 @@ FocusScope {
         mergeDialog.open()
     }
     // ---- The blocks --------------------------------------------------------------------------
+
+    // The margin's rule of a page, under its rows (marginShown): over the editor's whole height. A
+    // journal day's is the stream's (one line through every day), the page drawn by Atrament draws
+    // its own, source mode has none.
+    Rectangle {
+        objectName: "marginRule"
+        visible: editor.marginShown && !editor.autoHeight && !editor.usesAtrament && !editor.usesPageItem
+                 && editor.controller !== null && !editor.controller.sourceMode
+        x: editor.marginRuleX - width / 2
+        y: list.y
+        width: editor.marginRuleWidth
+        height: list.height
+        color: Theme.marginRule
+    }
 
     ListView {
         id: list

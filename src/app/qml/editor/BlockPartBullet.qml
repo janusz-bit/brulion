@@ -26,12 +26,28 @@ Item {
     }
     Rectangle {
         // The same round bullet at every depth (a document too: nesting shows in the indent).
+        visible: !bullet.lines
         x: bullet.dotX - width / 2
         anchors.verticalCenter: parent.verticalCenter
         width: 6
         height: width
         radius: width / 2
         color: bullet.block.closedTask ? Theme.fgFaint : bulletHover.hovered && !bullet.block.doc ? Theme.fg : Theme.fgMuted
+    }
+    // Linie (BlockEditor.outlineLines): a ring on the page's line, a block with children a capsule
+    // station; filled with the page's colour over the guide line.
+    readonly property bool lines: bullet.block.editor.outlineLines && !bullet.block.doc
+    Rectangle {
+        objectName: "bulletRing"
+        visible: bullet.lines
+        x: Math.round(bullet.dotX - width / 2)
+        y: Math.round((bullet.height - height) / 2)
+        width: bullet.block.editor.linesRing
+        height: bullet.block.hasChildren ? bullet.block.editor.linesStation : width
+        radius: width / 2
+        color: Theme.bg
+        border.width: bullet.block.editor.linesRingStroke
+        border.color: bulletHover.hovered ? Theme.fg : bullet.block.editor.journalToday ? Theme.accent : Theme.fgFaint
     }
     HoverHandler {
         id: bulletHover
