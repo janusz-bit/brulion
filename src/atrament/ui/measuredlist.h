@@ -183,6 +183,13 @@ public:
     }
     // The next frame shows the list's very top, its header too (a page opened anew).
     void scrollToTop() { jumpTo(0, 0, true); }
+    // The next frame shows the list's very end, its footer too, and it stays there while rows are
+    // measured or added — until a scroll moves it (a chat opened at its last message).
+    void scrollToEnd()
+    {
+        m_state->scrollTo.reset(); // (the last ask wins)
+        m_state->atEnd = true;
+    }
     // The next frame puts the view's top `into` px below the top of `row` (< 0: above it): a scroll
     // by rows, which no estimate of the rows around changes (scrollBy clamps to the last frame's
     // estimated height).

@@ -139,6 +139,7 @@ private Q_SLOTS:
     void anchorKeepsTheScreenStill();
     void hiddenRowsAreSkipped();
     void endOfTheList();
+    void scrollToEnd();
     void newWidthMeasuresAgain();
     void scrollToRow_data();
     void scrollToRow();
@@ -321,6 +322,46 @@ void TestAtramentList::endOfTheList()
     small.tw.simulateScroll({50, 50}, {0, 100});
     QCOMPARE(few.read(small.app).handle.scroll().offset.y, 0.0f);
     QVERIFY(near(small.tw.pixel(50, 10), kGreen));
+}
+
+// scrollToEnd: the next frame shows the last row at the bottom (estimates too large, never measured
+// before), and it stays there while rows are added — until a scroll moves it (a chat opened at its
+// last message).
+void TestAtramentList::scrollToEnd()
+{
+    Harness h({100, 200});
+    Entity<Blocks> blocks = h.app.newEntity<Blocks>(300, 200.0f);
+    blocks.update(h.app, [](Blocks &b, Context<Blocks> &) { b.marked = 299; });
+    h.open(blocks);
+    blocks.update(h.app, [](Blocks &b, Context<Blocks> &cx) {
+        b.handle.scrollToRow(5); // (the last ask wins)
+        b.handle.scrollToEnd();
+        cx.notify();
+    });
+    h.tw.settle();
+    QVERIFY(near(h.tw.pixel(50, 199), kRed)); // row 299 (60 px) at the bottom
+    QVERIFY(near(h.tw.pixel(50, 141), kRed));
+    QCOMPARE(blocks.read(h.app).handle.scroll().offset.y + 200, blocks.read(h.app).heights.total());
+    // A row added: the new last one at the bottom.
+    blocks.update(h.app, [](Blocks &b, Context<Blocks> &cx) {
+        b.heights.insert(300, 1, 200.0f);
+        b.marked = 300; // (300 % 3 == 0: 20 px)
+        cx.notify();
+    });
+    h.tw.settle();
+    QVERIFY(near(h.tw.pixel(50, 199), kRed));
+    QVERIFY(near(h.tw.pixel(50, 181), kRed));
+    QVERIFY(!near(h.tw.pixel(50, 179), kRed));
+    // Scrolled up, a row added moves nothing.
+    h.tw.simulateScroll({50, 50}, {0, -100});
+    h.tw.settle();
+    const float y = blocks.read(h.app).handle.scroll().offset.y;
+    blocks.update(h.app, [](Blocks &b, Context<Blocks> &cx) {
+        b.heights.insert(301, 1, 200.0f);
+        cx.notify();
+    });
+    h.tw.settle();
+    QCOMPARE(blocks.read(h.app).handle.scroll().offset.y, y);
 }
 
 void TestAtramentList::newWidthMeasuresAgain()
