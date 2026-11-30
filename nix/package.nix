@@ -11,6 +11,7 @@
   pkg-config,
   qt6,
   kdePackages,
+  pdfium,
   appstream,
   desktop-file-utils,
   tzdata,
@@ -109,7 +110,7 @@ stdenv.mkDerivation (finalAttrs: {
     ninja
     qt6.wrapQtAppsHook
     qt6.qttools
-    # poppler-qt6 is found through pkg-config (src/platform/CMakeLists.txt).
+    # Hunspell is found through pkg-config (cmake/BrulionHunspell.cmake).
     pkg-config
   ];
 
@@ -120,10 +121,11 @@ stdenv.mkDerivation (finalAttrs: {
     # Qt's own Polish texts (dialog buttons, file dialogs): bundled into the app as resources
     # (also found by the dev shell, which takes its inputs from here).
     qt6.qttranslations
-    # PDF pages as a drawing's backdrop (src/platform/pdfpages_poppler.cpp): nixpkgs has Qt PDF only
-    # inside QtWebEngine (+615 MiB); poppler-qt6 adds some 26 MiB (docs/PERFORMANCE.md "Drawing
-    # backdrops: PDF renderers and what they cost").
-    kdePackages.poppler
+    # PDF pages (the viewer, thumbnails, a drawing's backdrop): PDFium's C API
+    # (src/platform/pdfpages_pdfium.cpp, found by its PDFiumConfig.cmake) — nixpkgs has Qt PDF only
+    # inside QtWebEngine (+615 MiB); poppler-qt6 (+26 MiB) stays the dev shell's fallback
+    # (flake.nix; docs/PERFORMANCE.md "Drawing backdrops: PDF renderers and what they cost").
+    pdfium
     # Spell checking in the editor (src/platform/spell_hunspell.cpp, docs/UI.md "Spell checking");
     # the dictionaries are found through BRULION_SPELL_DICTIONARY_DIRS below.
     hunspell

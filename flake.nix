@@ -125,6 +125,9 @@
               gdb
               wgpu-native # webgpu.h + libwgpu_native: Atrament's standalone WebGPU renderer (src/atrament/gpu)
               wgpu-native.dev
+              # poppler-qt6: the PDF backend a build of this shell takes with
+              # -DBRULION_PDF_BACKEND=poppler (the package's own is PDFium: nix/package.nix).
+              kdePackages.poppler
               llama-cpp-vulkan # embedbench on the GPU (scripts/semantic/embedbench, docs/SEMANTIC.md); the app builds its own (3rdparty/llama)
               qt6.qttools
               nixfmt
