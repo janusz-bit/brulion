@@ -174,12 +174,15 @@ void ExtensionPageView::enterLater(int row, int control)
     });
 }
 
-// − / + (or ↑ / ↓ in the number): what is typed first, then a step from the number shown.
+// − / + (or ↑ / ↓ in the number): what is typed first, then a step from it — the number then shows
+// the step's value, also while it keeps the focus (the next step goes on from there).
 void ExtensionPageView::step(int row, int control, int direction)
 {
-    later([row, control, direction, text = fieldText(row, control)](shell::ExtensionViewModel &m) {
+    later([self = this, row, control, direction, text = fieldText(row, control)](shell::ExtensionViewModel &m) {
         m.enterValue(row, control, text);
-        m.activateControl(row, control, m.stepped(row, control, direction));
+        const double next = m.stepped(row, control, direction);
+        m.activateControl(row, control, next);
+        self->setFieldText(row, control, self->formatNumber(next));
     });
 }
 
