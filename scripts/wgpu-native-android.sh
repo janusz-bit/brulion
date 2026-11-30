@@ -5,6 +5,9 @@
 # unit, opt-level s: 3.2 MB for arm64-v8a where the official build is 7.2 MB.
 #
 #   scripts/wgpu-native-android.sh [abi…]          (default: arm64-v8a x86_64)
+#   BRULION_WGPU_BACKENDS=vulkan,gles scripts/wgpu-native-android.sh arm64-v8a
+#                                                  (OpenGL ES too, for devices whose Vulkan is
+#                                                   missing or weak: into <version>-gles/)
 #
 # Writes $BRULION_WGPU_NATIVE_DIR (default ~/.cache/brulion-wgpu-native)/<version>/<abi>/
 #   include/webgpu/webgpu.h, include/webgpu/wgpu.h, lib/libwgpu_native.a, lib/libwgpu_native.so
@@ -15,8 +18,13 @@
 set -euo pipefail
 version=v29.0.1.1
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-out="${BRULION_WGPU_NATIVE_DIR:-$HOME/.cache/brulion-wgpu-native}/$version"
-src="$out/src"
+backends="${BRULION_WGPU_BACKENDS:-vulkan}"
+[[ "$backends" =~ ^[a-z]+(,[a-z]+)*$ ]] || { echo "wgpu-native-android: backends as vulkan,gles" >&2; exit 2; }
+base="${BRULION_WGPU_NATIVE_DIR:-$HOME/.cache/brulion-wgpu-native}"
+# The default (Vulkan only) in <version>/, other sets in <version>-<the others>/; one source tree.
+suffix="$(tr ',' '\n' <<<"$backends" | grep -vx vulkan | paste -sd- || true)"
+out="$base/$version${suffix:+-$suffix}"
+src="$base/$version/src"
 ndk="${ANDROID_NDK_HOME:-$HOME/.cache/brulion-android-sdk/ndk/27.2.12479018}"
 abis=("$@")
 [[ ${#abis[@]} -gt 0 ]] || abis=(arm64-v8a x86_64)
@@ -41,7 +49,7 @@ for abi in "${abis[@]}"; do
     export ANDROID_NDK_HOME='$ndk'
     CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
       CARGO_PROFILE_RELEASE_STRIP=true \
-      cargo ndk -t '$abi' -P 26 build --release --no-default-features --features wgsl,vulkan
+      cargo ndk -t '$abi' -P 26 build --release --no-default-features --features wgsl,$backends
     mkdir -p '$dest/lib' '$dest/include/webgpu'
     cp target/$t/release/libwgpu_native.a target/$t/release/libwgpu_native.so '$dest/lib/'
     cp ffi/webgpu-headers/webgpu.h ffi/wgpu.h '$dest/include/webgpu/'
