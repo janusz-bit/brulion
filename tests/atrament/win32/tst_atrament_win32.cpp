@@ -2053,13 +2053,95 @@ TEST(dragAndDropThroughOle)
         effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
         CHECK_EQ(target->Drop(object, MK_LBUTTON, at, &effect), S_OK);
         CHECK_EQ(effect, DWORD(DROPEFFECT_MOVE));
+        // Dropped as soon as it entered (no move between): the entering's choice.
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        target->DragEnter(object, MK_LBUTTON, at, &effect);
+        effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        CHECK_EQ(target->Drop(object, MK_LBUTTON, at, &effect), S_OK);
+        CHECK_EQ(effect, DWORD(DROPEFFECT_COPY));
         target->Release();
     }
     CHECK(events
-          == (std::vector<std::string>{"entered 2", "moved", "moved", "left", "entered 2", "moved", "dropped move"}));
+          == (std::vector<std::string>{"entered 2", "moved", "moved", "left", "entered 2", "moved", "dropped move",
+                                       "entered 2", "dropped other"}));
     CHECK(dropped.files == sent.files);
     CHECK(!dropped.texts.empty() && dropped.texts[0].second == u"Zażółć gęślą jaźń");
     object->Release();
+}
+
+TEST(dragOutDropsIntoAWindow)
+{
+    // A real drag out: startDrag's modal loop (DoDragDrop) driven by real mouse input — a press, a
+    // move over a window, a release — and dropped on that window's own drop target.
+    LiveWindow<Sample> live({240, 80});
+    std::vector<std::string> events;
+    DragData dropped;
+    PlatformWindow::Callbacks callbacks = live.host->callbacks();
+    callbacks.dragEntered = [&](Point, const DragOffer &) {
+        events.push_back("entered");
+        return DropAction::Copy;
+    };
+    callbacks.dragMoved = [&](Point) {
+        if (events.back() != "moved")
+            events.push_back("moved");
+        return DropAction::Copy;
+    };
+    callbacks.dragLeft = [&] { events.push_back("left"); };
+    callbacks.dropped = [&](Point, const DragData &d, DropAction a) {
+        events.push_back(a == DropAction::Copy ? "dropped copy" : "dropped other");
+        dropped = d;
+        return true;
+    };
+    live.host->setCallbacks(callbacks);
+    POINT start{20, 20}, end{120, 40};
+    ClientToScreen(live.hwnd, &start);
+    ClientToScreen(live.hwnd, &end);
+    SetForegroundWindow(live.hwnd);
+    SetCursorPos(start.x, start.y);
+    const auto send = [](DWORD flags) {
+        INPUT in{};
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = flags;
+        return SendInput(1, &in, sizeof(INPUT)) == 1;
+    };
+    if (!send(MOUSEEVENTF_LEFTDOWN))
+        SKIP("no real mouse input");
+    // (The hand that moves it: on a thread of its own while the drag's loop runs here.)
+    std::thread hand([&] {
+        std::this_thread::sleep_for(300ms);
+        for (int step = 1; step <= 10; ++step) {
+            SetCursorPos(start.x + (end.x - start.x) * step / 10, start.y + (end.y - start.y) * step / 10);
+            INPUT move{};
+            move.type = INPUT_MOUSE;
+            move.mi.dwFlags = MOUSEEVENTF_MOVE;
+            SendInput(1, &move, sizeof(INPUT));
+            std::this_thread::sleep_for(40ms);
+        }
+        std::this_thread::sleep_for(200ms);
+        INPUT up{};
+        up.type = INPUT_MOUSE;
+        up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(1, &up, sizeof(INPUT));
+    });
+    // (The press reaches the window first, as a drag begins inside one: startDrag's path.)
+    live.waitFor([] { return false; }, 100ms);
+    DragData sent;
+    sent.texts.push_back({"text/plain", u"Zażółć gęślą jaźń"});
+    sent.files = {utf8Of(u"C:\\Notatki\\łąka.md")};
+    const bool started = live.host->startDrag(sent, dropActions({DropAction::Copy, DropAction::Move}));
+    hand.join();
+    if (events.empty())
+        SKIP("the mouse input reached no drag loop (no interactive desktop)");
+    std::string seen;
+    for (const std::string &e : events)
+        seen += e + "; ";
+    std::printf("      drag out: %s\n", seen.c_str());
+    CHECK(started);
+    CHECK(!events.empty() && events.front() == "entered");
+    CHECK(std::find(events.begin(), events.end(), "moved") != events.end());
+    CHECK(!events.empty() && events.back() == "dropped copy");
+    CHECK(dropped.files == sent.files);
+    CHECK(!dropped.texts.empty() && dropped.texts[0].second == u"Zażółć gęślą jaźń");
 }
 
 namespace {

@@ -3866,7 +3866,9 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   (DROPEFFECT copy, move, link), the element's choice told back as the effect where the source
   allows it; the drop reads the data (the text; the files as UTF-8 paths) into `dropped`.
   `startDrag` drags the app's data out (`DoDragDrop` with a data object of its text and files)
-  during the press that began it.
+  during the press that began it — tested with real mouse input (`SendInput`: a press, moves, a
+  release) dropping into a window's own target; a drop straight after entering takes the
+  entering's choice.
 * **M5's hook** (`win32system.h`): `Platform::decodeImage` decodes with WIC (any thread: COM
   initialised for a worker that has none) — the frame scaled so its longer side fits (never
   enlarged), turned as its EXIF Orientation says (`IWICBitmapFlipRotator`; JPEG's App1 IFD,
@@ -3927,8 +3929,7 @@ renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
 real Windows), reconversion's and display attributes (the composition's own underlines), text attributes in
-UIA's ranges (fonts, colours: a plain field's are the field's), a drag out tested with a real
-drop (OLE's modal loop needs a mouse held down: the drag out is built, not run in a test), a layered
+UIA's ranges (fonts, colours: a plain field's are the field's), a layered
 window's own decorations, the app itself on it.
 
 ### M4: Wayland in full

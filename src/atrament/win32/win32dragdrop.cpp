@@ -268,9 +268,9 @@ public:
     {
         m_allowed = *effect;
         const auto &cb = m_host.callbacks();
-        const DropAction chosen =
-                cb.dragEntered ? cb.dragEntered(point(at), offerOf(object, *effect)) : DropAction::None;
-        *effect = effectFor(chosen, m_allowed);
+        // (The entering's choice until a move makes another: a drop may come before any move.)
+        m_chosen = cb.dragEntered ? cb.dragEntered(point(at), offerOf(object, *effect)) : DropAction::None;
+        *effect = effectFor(m_chosen, m_allowed);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL at, DWORD *effect) override
