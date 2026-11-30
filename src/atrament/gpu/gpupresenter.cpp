@@ -96,7 +96,8 @@ void ask(const std::shared_ptr<GpuPresenter::State> &state)
 } // namespace
 
 // Asked for: BRULION_ATRAMENT_RENDERER=gpu; on Android (no environment for an app) the system
-// property debug.atrament.renderer=gpu (gpu/environment.h's setting) (`adb shell setprop debug.atrament.renderer gpu`); in the
+// property debug.atrament.renderer=gpu (`adb shell setprop debug.atrament.renderer gpu`; both
+// through gpu/environment.h's setting); in the
 // browser a build with the renderer wants it unless the environment says cpu (the page's
 // ?renderer=cpu|gpu, given to Emscripten's ENV).
 bool GpuPresenter::requested()
@@ -115,8 +116,7 @@ namespace {
 // ?renderer=webgl2: WebGL2 even where WebGPU is (tests, measurements).
 bool webgl2Asked()
 {
-    const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
-    return renderer && std::strcmp(renderer, "webgl2") == 0;
+    return setting("BRULION_ATRAMENT_RENDERER", "debug.atrament.renderer") == "webgl2";
 }
 
 // A frame through the canvas's WebGL2 context, made at the first one.
