@@ -288,6 +288,27 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND EXISTS "${_brulion_qt_qml_root
                 ENVIRONMENT "${_playground_env}"
                 TIMEOUT ${_playground_timeout} FAIL_REGULAR_EXPRESSION "TypeError;ReferenceError;Binding loop detected;SELFTEST FAIL")
         endforeach()
+        # The new look's margin (`--editor-script margintest --new-look`, qml/dev/MarginSelfTest.qml):
+        # an overdue task's and a reminder's ticks (none on a plain block), their colours, the
+        # desktop's label, the rule; a click / tap on a tick opening its due date's menu, its
+        # reminder's dialog; the edited block's dot, a typed reminder's tick — on the QML editor (a
+        # desktop, a phone) and on the page drawn by Atrament.
+        set(_margin_atrament "")
+        if(TARGET brulion_editor_atrament)
+            set(_margin_atrament "tst_editor_qml_margin_atrament|1280x800|--atrament-editor")
+        endif()
+        foreach(_margin "tst_editor_qml_margin|1280x800|" "tst_editor_qml_margin_touch|412x915|--touch" ${_margin_atrament})
+            string(REPLACE "|" ";" _margin "${_margin}")
+            list(GET _margin 0 _margin_test)
+            list(GET _margin 1 _margin_size)
+            list(GET _margin 2 _margin_extra)
+            add_test(NAME ${_margin_test}
+                COMMAND brulion --editor --editor-script margintest --new-look --no-single-instance
+                    --size ${_margin_size} ${_margin_extra} --now "2026-10-15 10:00" --locale pl)
+            set_tests_properties(${_margin_test} PROPERTIES
+                ENVIRONMENT "${_playground_env}"
+                TIMEOUT ${_playground_timeout} FAIL_REGULAR_EXPRESSION "TypeError;ReferenceError;Binding loop detected;SELFTEST FAIL")
+        endforeach()
         # "/Scan document" (`--editor-script scantest`, qml/dev/ScanSelfTest.qml): typed with real
         # keys, the sample photo's corners found, a corner dragged with the mouse / a finger, Done,
         # Save — one PDF embedded at the caret —, a second scan asked about and thrown away.

@@ -30,7 +30,9 @@ import Brulion
 // path parts of [[Folder/Page]] links with real input (LinkPartsSelfTest.qml) and exits, `linkparts`
 // / `linkparts-menu` show them (a part hovered / a folder part's menu); `propstest` checks the
 // page properties panel with real input (PropertiesSelfTest.qml) and exits; `readingtest` checks
-// reading mode with real input (ReadingSelfTest.qml) and exits; `scantest` checks "/Scan document"
+// reading mode with real input (ReadingSelfTest.qml) and exits; `margin` shows it on a page (screenshots), `margintest` (with --new-look)
+// checks the new look's margin — its ticks, a click on them, the edited block's dot — on either
+// editor (MarginSelfTest.qml) and exits; `scantest` checks "/Scan document"
 // with real input — the corners, Done, Save, a scan thrown away (ScanSelfTest.qml) — and exits; `atramenttest` runs the outline and
 // keys parts of `selftest` against the page drawn by Atrament (AtramentSelfTest.qml) and exits; `atramenttabletest`
 // runs `tabletest`'s checks against a table drawn by Atrament (AtramentTableSelfTest.qml) and exits; `spelltest` checks spell
@@ -386,6 +388,17 @@ ApplicationWindow {
             host: host
         }
     }
+    // ---- The new look's margin (`--editor-script margintest --new-look`) ---------------------------
+    Loader {
+        id: marginTestLoader
+        active: false
+        sourceComponent: MarginSelfTest {
+            appWindow: window
+            editor: editor
+            page: page
+            host: host
+        }
+    }
     // ---- Reading mode (`--editor-script readingtest`) --------------------------------------------
     Loader {
         id: readingTestLoader
@@ -568,6 +581,9 @@ ApplicationWindow {
             break
         case "readingtest":
             (readingTestLoader.item as ReadingSelfTest).steps()
+            break
+        case "margintest":
+            (marginTestLoader.item as MarginSelfTest).steps()
             break
         case "scantest":
             (scanTestLoader.item as ScanSelfTest).steps()
@@ -4318,6 +4334,9 @@ ApplicationWindow {
         case "properties-phone":
             editor.listView.positionViewAtBeginning()
             break
+        case "margin":
+            page.startEditing(page.blocks.count - 1, -1)
+            break
         case "link-flash":
             editor.activateLink(window.scriptRow, "page:Wyjazd%20w%20Tatry#%5E" + window.scriptText)
             break
@@ -4442,6 +4461,9 @@ ApplicationWindow {
         case "readingtest":
             readingTestLoader.active = true
             break
+        case "margintest":
+            marginTestLoader.active = true
+            break
         case "scantest":
             scanTestLoader.active = true
             break
@@ -4462,6 +4484,24 @@ ApplicationWindow {
                 + "- Notatki w [[Projekty/Zażółć gęślą jaźń/Notatki]] i [[Nowy dział/Plan]]\n"
                 + "- Z tekstem: [[Firma/Adam cośtam|Adam]]\n")
             page.path = "Części linków.md"
+            scriptLater.run(name)
+            break
+        }
+        case "margin": {
+            // The new look's margin (with --new-look; Linie with --outline-style lines): an overdue
+            // task, reminders today, tomorrow and within the week, a block with children, the last
+            // block edited (its dot) — screenshots.
+            host.setFile("Remont łazienki.md", "# Remont łazienki\n\n"
+                + "- Budżet: 12 000 zł\n"
+                + "- Ekipa zaczyna o 9:00, kończy o 17:00\n"
+                + "  - W soboty tylko do 14:00\n"
+                + "- [ ] Zamówić płytki do łazienki 📅 2026-10-14\n"
+                + "- [ ] Odebrać listwy z marketu 📅 2026-10-19 ⏰ 2026-10-19 16:00\n"
+                + "- Spotkanie z ekipą remontową ⏰ 2026-10-15 17:30\n"
+                + "- Zadzwonić do mamy ⏰! 2026-10-16 18:00\n"
+                + "- [x] Wybrać kolor ścian 📅 2026-10-07 ✅ 2026-10-07\n"
+                + "- Zapytać ekipę o kolor fugi\n")
+            page.path = "Remont łazienki.md"
             scriptLater.run(name)
             break
         }
