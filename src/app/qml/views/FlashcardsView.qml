@@ -28,16 +28,6 @@ FocusScope {
     property string tab: "decks"
     property string deck: ""
     property string group: "tag"
-    readonly property list<var> tabs: [
-        { value: "decks", text: qsTr("Decks"), icon: "layers" },
-        { value: "review", text: qsTr("Review"), icon: "play" },
-        { value: "stats", text: qsTr("Statistics"), icon: "chart-column" }
-    ]
-    readonly property list<var> groups: [
-        { value: "tag", text: qsTr("Tags"), icon: "tags" },
-        { value: "page", text: qsTr("Pages"), icon: "file-text" },
-        { value: "folder", text: qsTr("Folders"), icon: "folder" }
-    ]
 
     function applyRoute(): void {
         const tab = AppController.routeText(root.route, "tab")
@@ -54,17 +44,6 @@ FocusScope {
         AppController.navigate({ view: "flashcards", tab: tab, deck: deck, group: root.group })
     }
     /// The deck's name as the header shows it: "#flashcards/geografia", a page's name, a folder's.
-    function deckLabel(deck: string): string {
-        if (deck === "" || deck === "all")
-            return qsTr("All cards")
-        if (Js.startsWith(deck, "tag:"))
-            return "#" + Js.sliceFrom(deck, 4)
-        if (Js.startsWith(deck, "page:"))
-            return Js.sliceFrom(deck, 5)
-        if (Js.startsWith(deck, "folder:"))
-            return Js.sliceFrom(deck, 7) !== "" ? Js.sliceFrom(deck, 7) : qsTr("Top folder")
-        return deck
-    }
 
     // (Another tab or deck: the keys — Space, 1–4, U — go to the view's buttons again, also after
     // a tap on the header's tabs took the focus.)
@@ -118,123 +97,20 @@ FocusScope {
         maximumWidth: root.maximumWidth
         Accessible.name: root.tab === "review" ? qsTr("Review") : root.tab === "stats" ? qsTr("Statistics") : root.tab === "notes" ? qsTr("Notes to review") : qsTr("Decks")
 
+        // (Its header, its tabs, the decks' grouping and the deck a review is about are the
+        // flashcards' views' own: b.ui.header, b.ui.tabs, drawn on their page — place "page".)
         header: Item {
             width: lines.width
-            height: headerColumn.y + headerColumn.height + Theme.space3
-
-            Column {
-                id: headerColumn
+            height: errorText.visible ? errorText.y + errorText.height + Theme.space3 : Theme.space3
+            BText {
+                id: errorText
                 x: lines.inset
                 y: Theme.narrow ? Theme.space3 : Theme.space5
                 width: lines.lineWidth
-                spacing: Theme.space3
-
-                Item {
-                    width: parent.width
-                    height: Math.max(titleText.height + 2 + summaryText.height, studyButton.height)
-
-                    BText {
-                        id: titleText
-                        width: studyButton.x - Theme.space3
-                        text: qsTr("Flashcards")
-                        variant: "heading"
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-                    BText {
-                        id: summaryText
-                        objectName: "flashcardsSummary"
-                        y: titleText.height + 2
-                        width: studyButton.x - Theme.space3
-                        variant: "muted"
-                        elide: Text.ElideRight
-                        text: root.extensions.flashcardsDue > 0
-                              ? qsTr("%n card(s) to study now", "", root.extensions.flashcardsDue)
-                              : qsTr("Cards from your notes, repeated just before you would forget them")
-                    }
-                    BButton {
-                        id: studyButton
-                        objectName: "flashcardsStudy"
-                        visible: root.tab !== "review"
-                        x: parent.width - width
-                        y: (parent.height - height) / 2
-                        text: Theme.narrow ? "" : qsTr("Study")
-                        iconName: "play"
-                        variant: "primary"
-                        Accessible.name: qsTr("Study")
-                        onClicked: root.show("review", root.tab === "stats" ? root.deck : "")
-                    }
-                }
-
-                BSegmented {
-                    id: tabBar
-                    objectName: "flashcardsTabs"
-                    model: root.tabs
-                    currentValue: root.tab === "notes" ? "decks" : root.tab // the notes are one of the decks' entries
-                    accessibleName: qsTr("Flashcards' views")
-                    onActivated: (value) => root.show("" + value, "" + value === "decks" ? "" : root.deck)
-                }
-
-                BSegmented {
-                    objectName: "flashcardsGroups"
-                    visible: root.tab === "decks"
-                    model: root.groups
-                    currentValue: root.group
-                    accessibleName: qsTr("Decks by")
-                    onActivated: (value) => AppController.navigate({ view: "flashcards", tab: "decks", group: "" + value })
-                }
-
-                // The deck of the review or the statistics, and a way back to every card.
-                Item {
-                    objectName: "flashcardsDeck"
-                    visible: root.tab !== "decks" && root.deck !== ""
-                    width: parent.width
-                    height: visible ? deckChip.height : 0
-                    Rectangle {
-                        id: deckChip
-                        width: Math.min(parent.width, deckRow.implicitWidth + Theme.space3 + Theme.space1)
-                        height: Math.max(deckLabelText.implicitHeight + Theme.space2, clearDeck.height)
-                        radius: height / 2
-                        color: Theme.accentBg
-                        Row {
-                            id: deckRow
-                            x: Theme.space3
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.space1
-                            BIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: "layers"
-                                size: Theme.iconSizeSm
-                                color: Theme.accent
-                            }
-                            BText {
-                                id: deckLabelText
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: Math.min(implicitWidth, deckChip.parent.width - 3 * Theme.space6)
-                                text: root.deckLabel(root.deck)
-                                variant: "label"
-                                elide: Text.ElideRight
-                            }
-                            BIconButton {
-                                id: clearDeck
-                                objectName: "flashcardsAllCards"
-                                anchors.verticalCenter: parent.verticalCenter
-                                size: "small"
-                                label: qsTr("All cards")
-                                iconName: "x"
-                                onClicked: root.show(root.tab, "")
-                            }
-                        }
-                    }
-                }
-
-                BText {
-                    visible: cards.error !== ""
-                    width: parent.width
-                    text: qsTr("The view could not be drawn: %1").arg(cards.error)
-                    color: Theme.danger
-                    wrapMode: Text.Wrap
-                }
+                visible: cards.error !== ""
+                text: qsTr("The view could not be drawn: %1").arg(cards.error)
+                color: Theme.danger
+                wrapMode: Text.Wrap
             }
         }
     }

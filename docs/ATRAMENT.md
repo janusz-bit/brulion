@@ -2930,9 +2930,11 @@ view passes its self-test on the desktop and the phone:
    gym moved** (2026-11-30): its views begin with its header, tabs and timer on its page
    (`params.shown` "page": `ExtensionView.place`, which every host sets — a route "page", a
    ```` ```view ```` block "block", the side panel "panel", the sidebar "sidebar"), GymView.qml keeps
-   the route, the "gym is off" state and its error line only. Next: the flashcards (their decks'
-   grouping as a second tabs line — a tab's own `selected` —, the number to study in the header's
-   line) and the habits (the month's ‹ › row).
+   the route, the "gym is off" state and its error line only. **The flashcards moved** too: their
+   header (the cards to study now, "Study" opening the review), their tabs, the decks' grouping
+   (a second tabs line, each tab its own `selected`) and the deck a review or the statistics are
+   about with "All cards" are fiszki.luau's on its page; FlashcardsView.qml keeps the route, Escape
+   and the "off" state. Next: the habits (the month's ‹ › row).
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
    tall as their lines.
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's

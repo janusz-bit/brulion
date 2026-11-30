@@ -144,6 +144,17 @@ local STATE_WORDS: { [string]: number } = {
 -- The interface's words: the app's language (b.uiLang).
 local INTERFACE = {
     pl = {
+        tabDecks = "Talie",
+        tabReview = "Powtórka",
+        tabStats = "Statystyki",
+        groupTags = "Tagi",
+        groupPages = "Strony",
+        groupFolders = "Foldery",
+        decksBy = "Talie według",
+        pageTabs = "Widoki fiszek",
+        pageSummary = "Fiszki z Twoich notatek, powtarzane tuż przed zapomnieniem",
+        toStudyNow = { "%d fiszka do nauki teraz", "%d fiszki do nauki teraz", "%d fiszek do nauki teraz" },
+        topFolder = "Główny folder",
         title = "Fiszki",
         allCards = "Wszystkie fiszki",
         due = "Do powtórki",
@@ -228,6 +239,17 @@ local INTERFACE = {
         showSkipped = "Pokaż pominięte",
     },
     en = {
+        tabDecks = "Decks",
+        tabReview = "Review",
+        tabStats = "Statistics",
+        groupTags = "Tags",
+        groupPages = "Pages",
+        groupFolders = "Folders",
+        decksBy = "Decks by",
+        pageTabs = "Flashcards' views",
+        pageSummary = "Cards from your notes, repeated just before you would forget them",
+        toStudyNow = { "%d card to study now", "%d cards to study now" },
+        topFolder = "Top folder",
         title = "Flashcards",
         allCards = "All cards",
         due = "Due",
@@ -312,6 +334,17 @@ local INTERFACE = {
         showSkipped = "Show the skipped notes",
     },
     de = {
+        tabDecks = "Stapel",
+        tabReview = "Wiederholung",
+        tabStats = "Statistiken",
+        groupTags = "Tags",
+        groupPages = "Seiten",
+        groupFolders = "Ordner",
+        decksBy = "Stapel nach",
+        pageTabs = "Ansichten der Karteikarten",
+        pageSummary = "Karten aus deinen Notizen, wiederholt kurz bevor du sie vergessen würdest",
+        toStudyNow = { "%d Karte jetzt zu lernen", "%d Karten jetzt zu lernen" },
+        topFolder = "Oberster Ordner",
         title = "Karteikarten",
         allCards = "Alle Karten",
         due = "Fällig",
@@ -3642,10 +3675,72 @@ local function statsView(params: { [string]: any }): Node
     return b.ui.column(nodes)
 end
 
-b.view("decks", decksView, nil, { icon = "layers" })
-b.view("review", reviewView, reviewActions, { icon = "layers" })
-b.view("stats", statsView, nil, { icon = "chart-column" })
-b.view("notes", notesView, noteActions, { icon = "file-text" })
+-- The deck a page is about, as its header says it: "#tag", a page's name, a folder (the top one's
+-- own words), "" every card.
+local function deckLabel(deck: string): string
+    local i = ui()
+    if deck == "" or deck == "all" then
+        return i.allCards
+    elseif deck:sub(1, 4) == "tag:" then
+        return "#" .. deck:sub(5)
+    elseif deck:sub(1, 5) == "page:" then
+        return deck:sub(6)
+    elseif deck:sub(1, 7) == "folder:" then
+        return if deck:sub(8) == "" then i.topFolder else deck:sub(8)
+    end
+    return deck
+end
+
+-- On its own page (the flashcards' route: params.shown == "page") a view begins with the
+-- flashcards' header — the cards to study now, "Study" —, their tabs, the decks' grouping on the
+-- decks, and the deck a review or the statistics are about with "All cards"; in a ```view block or
+-- a panel it is itself.
+local function page(tab: string, render: (params: { [string]: any }) -> any)
+    return function(params: { [string]: any })
+        local view = render(params)
+        if params.shown ~= "page" then
+            return view
+        end
+        local i = ui()
+        local st = settingsOf(params)
+        local n = countsOf(st, collect(st), "", nowMinutes())
+        local toStudy = n.due + n.new
+        local deck = if type(params.deck) == "string" then params.deck else ""
+        local group = if params.group == "page" or params.group == "folder" then params.group else "tag"
+        local nodes = {
+            b.ui.header(i.title, {
+                text = if toStudy > 0 then string.format(pluralForm(toStudy, i.toStudyNow), toStudy) else i.pageSummary,
+                button = if tab == "review" then nil
+                    else b.ui.open(i.study, "review", { deck = if tab == "stats" then deck else "", group = group },
+                        { icon = "play", primary = true }),
+            }),
+            b.ui.tabs({
+                { label = i.tabDecks, view = "decks", params = { group = group }, icon = "layers" },
+                { label = i.tabReview, view = "review", params = { deck = deck, group = group }, icon = "play" },
+                { label = i.tabStats, view = "stats", params = { deck = deck, group = group }, icon = "chart-column" },
+            }, { selected = if tab == "notes" then "decks" else tab, label = i.pageTabs }),
+        }
+        if tab == "decks" then
+            table.insert(nodes, b.ui.tabs({
+                { label = i.groupTags, view = "decks", params = { group = "tag" }, icon = "tags", selected = group == "tag" },
+                { label = i.groupPages, view = "decks", params = { group = "page" }, icon = "file-text", selected = group == "page" },
+                { label = i.groupFolders, view = "decks", params = { group = "folder" }, icon = "folder", selected = group == "folder" },
+            }, { label = i.decksBy }))
+        elseif deck ~= "" then
+            table.insert(nodes, b.ui.row({
+                b.ui.text(deckLabel(deck), { icon = "layers" }),
+                b.ui.open(i.allCards, tab, { group = group }),
+            }))
+        end
+        table.insert(nodes, view)
+        return b.ui.column(nodes)
+    end
+end
+
+b.view("decks", page("decks", decksView), nil, { icon = "layers" })
+b.view("review", page("review", reviewView), reviewActions, { icon = "layers" })
+b.view("stats", page("stats", statsView), nil, { icon = "chart-column" })
+b.view("notes", page("notes", notesView), noteActions, { icon = "file-text" })
 
 -- ---- commands (the app's badge, brulion-cli card …, tests) ------------------------------------
 
