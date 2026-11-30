@@ -3,6 +3,7 @@
 // distance and deceleration, a finger stopping it, taps and long presses (a field's selection),
 // a drag that scrolled clicking nothing, a mouse that does not scroll, a pen that does; the
 // velocity tracker and Android's fling curve on their own; a list keeping its focused row.
+#include "gallery.h"
 #include "text/fonts.h"
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
@@ -212,6 +213,7 @@ private Q_SLOTS:
     void edgeStopsAFling();
     void reducedMotionEndsTheFling();
     void flingLimitsFromThePlatform();
+    void galleryLongListFlings();
     void scrollIsNoClick();
     void tapsClick();
     void elementsLongPress();
@@ -871,6 +873,26 @@ void TestAtramentTouch::scrollOnlyPress()
     QVERIFY(!form.read(still.app).field.read(still.app).focusHandle().isFocused(*still.window));
     still.tw.simulateTouchUp({30, 75});
     QVERIFY(!form.read(still.app).field.read(still.app).focusHandle().isFocused(*still.window));
+}
+
+// The gallery's long list (a list in a section that scrolls too) flung by a finger inside it: the
+// list scrolls and flies on after the release. (The web stream's finding, 2026-11-30, pressed at
+// y = 650: 2 px under the list, on the section, which has nothing to scroll — no fling, rightly.)
+void TestAtramentTouch::galleryLongListFlings()
+{
+    Harness h({1100, 800});
+    Entity<gallery::Gallery> g = h.app.newEntity<gallery::Gallery>();
+    g.update(h.app, [](gallery::Gallery &v, Context<gallery::Gallery> &) { v.section = 2; });
+    h.open(g);
+    h.tw.simulateTouchDrag({600, 600}, {600, 300}, 48ms, 6);
+    QVERIFY(h.window->flinging());
+    int frames = 0;
+    for (int i = 0; i < 100 && h.window->flinging(); ++i, ++frames)
+        h.tw.advance(16ms);
+    QVERIFY2(frames > 5, qPrintable(QString::number(frames)));
+    // Under the list, on the section that fits the window: nothing scrolls, nothing flies.
+    h.tw.simulateTouchDrag({600, 660}, {600, 360}, 48ms, 6);
+    QVERIFY(!h.window->flinging());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentTouch)
