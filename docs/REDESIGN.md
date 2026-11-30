@@ -53,7 +53,7 @@ the detailed mockups of the key screens (`design/remake/detail/`).
 * **Status bar** (26 px, Layer 0, meta type): the sync dot and words · the next alarm and its
   countdown (amber) · the running agent (violet) — each a button to its place — · right: the view's
   position and counts, the palette's key caps.
-* **Focus mode** (F8): only the sheet and the margin's ticks.
+* **Focus mode** (F8): only the sheet (the margin hides too, as DESIGN.md says).
 
 ### Tablet (600–900 px, touch)
 
@@ -262,10 +262,11 @@ Each flow names its taps; the target is fewer than today, with no dead end.
 4. **Linie** as Settings → Appearance → "Styl konspektu" (`AppSettings.outlineStyle`, key
    `ui/outlineStyle`, `dots` | `lines`, `--outline-style`; `Theme.outlineLines`, only in the new
    look): bullets as rings, guide lines, capsule stations, in both editors. Built.
-5. **Tests:** golden screenshots of the journal, a page and Settings → Appearance in both looks on
-   the desktop and the phone (`tests/app/shell/screenshots.sh` shots `newlook-*`, compared by
-   `tst_shell_newlook_goldens` within a tolerance), `tst_ui_themepalette` for the looks' contrast,
-   the margin's ticks in the editors' tests.
+5. **Tests:** golden screenshots of the journal, a page (also in Linie) and Settings → Appearance
+   in both looks on the desktop and the phone, and of views drawn by Atrament
+   (`tests/app/shell/tst_newlook_goldens.cpp`, goldens in `tests/data/goldens/newlook`, shrunk to an
+   eighth and compared within a tolerance), `tst_ui_themepalette` for the looks' contrast,
+   `tst_editor_margin` and the editors' margin self-tests (`tst_editor_qml_margin*`). Built.
 6. **Docs:** `docs/UI.md` "Look & feel" (the new look beside the old until it is the default), the
    guide notebooks' "Wygląd" pages (pl, en, de), this file kept current.
 

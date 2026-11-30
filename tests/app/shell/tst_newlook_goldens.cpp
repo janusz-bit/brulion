@@ -120,6 +120,12 @@ void TestNewLookGoldens::shot_data()
             << appearance << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     QTest::addRow("tasks-desktop-dark-atrament") << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     QTest::addRow("tasks-phone-light-atrament") << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too.
+    const QStringList atramentEditor{u"--atrament-editor"_s};
+    QTest::addRow("page-desktop-dark-atrament-editor")
+            << page << desktop + QStringList{u"--theme"_s, u"dark"_s} + atramentEditor;
+    QTest::addRow("journals-phone-light-lines-atrament-editor")
+            << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s} + atramentEditor;
 }
 
 void TestNewLookGoldens::shot()
