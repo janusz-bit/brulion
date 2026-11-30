@@ -3590,6 +3590,12 @@ its own): created, focused with the field, told its text and caret, "x" let thro
 with a preedit and committed as "ż", "q" given back — "xżq" in the field. **Not yet**: checked with
 fcitx5 or IBus themselves on X (fcitx5 on Xvfb kept its own keymap; by hand on a real session).
 
+The frame is the window manager's (`decorations()` Server); a client-side title bar's requests go
+to it as EWMH and ICCCM have them: `startMove` / `startResize(edge)` as _NET_WM_MOVERESIZE from the
+press's place on the screen (the press's implicit grab released), `setMaximized` as _NET_WM_STATE,
+`minimize` as WM_CHANGE_STATE; the manager's _NET_WM_STATE on the window is `isMaximized()` (a
+change lays the view out again). Tested with the test's client as the manager hears them.
+
 The keys that once came between a `focus()` and its frame (the tests waited for that frame) wait
 for the frame now in the core (324747ec): the X11 and sway tests type right after the click.
 

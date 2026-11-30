@@ -31,6 +31,10 @@ struct CursorNames {
 };
 std::optional<CursorNames> cursorNames(CursorStyle style);
 
+// _NET_WM_MOVERESIZE's direction for a resize from an edge (top-left 0, clockwise to left 7), or
+// for a move (nullopt: 8).
+std::uint32_t moveResizeDirection(std::optional<PlatformWindow::ResizeEdge> edge);
+
 // The scale of the screen's Xft.dpi in its RESOURCE_MANAGER resources (96 dpi: 1; none or
 // nonsense: 1), as GTK and Qt read it.
 float scaleFromResources(std::string_view resources);

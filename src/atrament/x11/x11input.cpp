@@ -52,6 +52,14 @@ std::optional<CursorNames> cursorNames(CursorStyle style)
     return kNames[std::size_t(style)];
 }
 
+std::uint32_t moveResizeDirection(std::optional<PlatformWindow::ResizeEdge> edge)
+{
+    // In ResizeEdge's order: Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight.
+    static constexpr std::uint32_t kDirections[] = {1, 5, 7, 3, 0, 2, 6, 4};
+    static_assert(std::size(kDirections) == std::size_t(PlatformWindow::ResizeEdge::BottomRight) + 1);
+    return edge ? kDirections[std::size_t(*edge)] : 8;
+}
+
 float scaleFromResources(std::string_view resources)
 {
     constexpr std::string_view key = "Xft.dpi:";

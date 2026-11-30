@@ -26,11 +26,14 @@
 #include <sys/prctl.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include <linux/input-event-codes.h>
@@ -174,6 +177,38 @@ struct Client {
             std::memcpy(&value, xcb_get_image_data(r), 4);
         std::free(r);
         return value & 0xffffff;
+    }
+    xcb_atom_t atom(const char *name)
+    {
+        xcb_intern_atom_reply_t *r =
+                xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, std::uint16_t(std::strlen(name)), name), nullptr);
+        const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+        std::free(r);
+        return a;
+    }
+    // As a window manager: hears the client messages sent to the root window.
+    void listenAsManager()
+    {
+        const std::uint32_t mask = XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
+        xcb_change_window_attributes(c, screen->root, XCB_CW_EVENT_MASK, &mask);
+        xcb_flush(c);
+    }
+    // The next client message of `type` the manager heard (its five words), within the wait.
+    std::optional<std::array<std::uint32_t, 5>> heard(xcb_atom_t type,
+                                                      const std::function<bool(const std::function<bool()> &)> &until)
+    {
+        std::optional<std::array<std::uint32_t, 5>> got;
+        until([&] {
+            while (xcb_generic_event_t *e = xcb_poll_for_event(c)) {
+                const auto *m = reinterpret_cast<xcb_client_message_event_t *>(e);
+                if ((e->response_type & 0x7f) == XCB_CLIENT_MESSAGE && m->type == type && !got)
+                    got = std::array<std::uint32_t, 5>{m->data.data32[0], m->data.data32[1], m->data.data32[2],
+                                                       m->data.data32[3], m->data.data32[4]};
+                std::free(e);
+            }
+            return got.has_value();
+        });
+        return got;
     }
     // The window manager's close (WM_DELETE_WINDOW).
     void askToClose(std::uint32_t window)
@@ -329,6 +364,7 @@ private Q_SLOTS:
     void buttons();
     void wheel();
     void cursors();
+    void moveResizeDirections();
     void scales_data();
     void scales();
     void noServer();
@@ -337,6 +373,7 @@ private Q_SLOTS:
     void cursorOnXvfb();
     void closedByTheWindowManager();
     void copyAndPaste();
+    void windowManagerRequests();
     void inputMethodOverIbus();
     void galleryWithoutQt();
 };
@@ -360,6 +397,21 @@ void TestAtramentX11::wheel()
     QCOMPARE(wheelStep(7), (WheelStep{1, 40}));
     for (std::uint8_t b : {0, 1, 3, 8, 9})
         QVERIFY(!wheelStep(b));
+}
+
+// EWMH's directions: a move 8, the edges clockwise from the top-left corner (0) to the left (7).
+void TestAtramentX11::moveResizeDirections()
+{
+    using E = PlatformWindow::ResizeEdge;
+    QCOMPARE(moveResizeDirection(std::nullopt), 8u);
+    QCOMPARE(moveResizeDirection(E::TopLeft), 0u);
+    QCOMPARE(moveResizeDirection(E::Top), 1u);
+    QCOMPARE(moveResizeDirection(E::TopRight), 2u);
+    QCOMPARE(moveResizeDirection(E::Right), 3u);
+    QCOMPARE(moveResizeDirection(E::BottomRight), 4u);
+    QCOMPARE(moveResizeDirection(E::Bottom), 5u);
+    QCOMPARE(moveResizeDirection(E::BottomLeft), 6u);
+    QCOMPARE(moveResizeDirection(E::Left), 7u);
 }
 
 // Every style has its theme's CSS name and X's old one; None is the invisible cursor.
@@ -487,6 +539,53 @@ void TestAtramentX11::closedByTheWindowManager()
     f.client->askToClose(f.xWindow());
     QVERIFY(f.until([&] { return closed; }));
     QCOMPARE(f.platform->run(), 0);
+}
+
+// A client-side title bar's requests to the window manager (EWMH): a move and a resize from the
+// press's place on the screen (_NET_WM_MOVERESIZE), maximize (_NET_WM_STATE), minimize
+// (WM_CHANGE_STATE) — heard by the test as a manager hears them; the manager's maximized state
+// set on the window is the window's.
+void TestAtramentX11::windowManagerRequests()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    QCOMPARE(f.host->decorations(), PlatformWindow::Decorations::Server);
+    Client &wm = *f.client;
+    wm.listenAsManager();
+    const auto until = [&](const std::function<bool()> &done) { return f.until(done); };
+    // A press on the window (its place on the screen: the window at 0, 0), then the move.
+    wm.moveTo(120, 40);
+    wm.fake(XCB_BUTTON_PRESS, 1);
+    QVERIFY(f.until([&] { return f.host->mousePosition() == Point{120, 40}; }));
+    f.platform->runUntil([] { return false; }, std::chrono::milliseconds(50)); // (the press read)
+    f.host->startMove();
+    QCOMPARE(wm.heard(wm.atom("_NET_WM_MOVERESIZE"), until),
+             (std::optional<std::array<std::uint32_t, 5>>{{120, 40, 8, 1, 1}}));
+    f.host->startResize(PlatformWindow::ResizeEdge::BottomRight);
+    QCOMPARE(wm.heard(wm.atom("_NET_WM_MOVERESIZE"), until),
+             (std::optional<std::array<std::uint32_t, 5>>{{120, 40, 4, 1, 1}}));
+    wm.fake(XCB_BUTTON_RELEASE, 1);
+    const xcb_atom_t vert = wm.atom("_NET_WM_STATE_MAXIMIZED_VERT");
+    const xcb_atom_t horz = wm.atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    f.host->setMaximized(true);
+    QCOMPARE(wm.heard(wm.atom("_NET_WM_STATE"), until),
+             (std::optional<std::array<std::uint32_t, 5>>{{1, vert, horz, 1, 0}}));
+    f.host->minimize();
+    QCOMPARE(wm.heard(wm.atom("WM_CHANGE_STATE"), until),
+             (std::optional<std::array<std::uint32_t, 5>>{{3, 0, 0, 0, 0}}));
+    // The manager maximizes it: the window says so (and its view lays out again); then restores it.
+    QVERIFY(!f.host->isMaximized());
+    const xcb_atom_t state[] = {vert, horz};
+    xcb_change_property(wm.c, XCB_PROP_MODE_REPLACE, f.xWindow(), wm.atom("_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 2,
+                        state);
+    xcb_flush(wm.c);
+    QVERIFY(f.until([&] { return f.host->isMaximized(); }));
+    xcb_change_property(wm.c, XCB_PROP_MODE_REPLACE, f.xWindow(), wm.atom("_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1,
+                        state);
+    xcb_flush(wm.c);
+    QVERIFY(f.until([&] { return !f.host->isMaximized(); }));
 }
 
 // The clipboard is the CLIPBOARD selection: what the field copies another application reads, and

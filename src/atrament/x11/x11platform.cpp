@@ -59,6 +59,15 @@ public:
     void setTitle(std::u16string_view title) override;
     void inputStateChanged() override;
     Appearance appearance() const override { return m_platform.systemAppearance(); }
+    // The window manager's frame (X's managers draw one); its move and resize from a client-side
+    // title bar as EWMH asks (_NET_WM_MOVERESIZE), minimize (WM_CHANGE_STATE), maximize
+    // (_NET_WM_STATE).
+    void startMove() override { moveResize(std::nullopt); }
+    void startResize(ResizeEdge edge) override { moveResize(edge); }
+    void minimize() override;
+    void setMaximized(bool maximized) override;
+    bool isMaximized() const override { return m_maximized; }
+    void stateChanged();
     void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
     {
         m_platform.accessibilityChanged(*this, events);
@@ -103,6 +112,9 @@ private:
     std::vector<std::uint32_t> m_pixels;
     freedesktop::Surrounding m_sentSurrounding{"\x01", -1, -1}; // (none sent yet)
     Rect screenRect(Rect r) const;
+    void moveResize(std::optional<ResizeEdge> edge);
+    void toRoot(xcb_atom_t type, std::array<std::uint32_t, 5> data);
+    bool m_maximized = false;
     void tellCaret(InputHandler &h);
 };
 
@@ -118,6 +130,14 @@ struct X11Platform::State {
     xcb_atom_t wmDelete = 0;
     xcb_atom_t netWmName = 0;
     xcb_atom_t utf8String = 0;
+    xcb_atom_t netWmState = 0;
+    xcb_atom_t netWmStateMaxVert = 0;
+    xcb_atom_t netWmStateMaxHorz = 0;
+    xcb_atom_t netWmMoveResize = 0;
+    xcb_atom_t wmChangeState = 0;
+    std::int16_t pressRootX = 0; // where the last button went down on the screen (a move names it)
+    std::int16_t pressRootY = 0;
+    std::uint8_t pressButton = 1;
     float scale = 1;
     std::uint16_t keyState = 0;                   // the modifiers of the last key event
     xcb_timestamp_t inputTime = XCB_CURRENT_TIME; // the last key's or button's (a copy names it)
@@ -252,6 +272,11 @@ std::unique_ptr<X11Platform> X11Platform::connect(const char *name)
     s.wmDelete = s.atom("WM_DELETE_WINDOW");
     s.netWmName = s.atom("_NET_WM_NAME");
     s.utf8String = s.atom("UTF8_STRING");
+    s.netWmState = s.atom("_NET_WM_STATE");
+    s.netWmStateMaxVert = s.atom("_NET_WM_STATE_MAXIMIZED_VERT");
+    s.netWmStateMaxHorz = s.atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    s.netWmMoveResize = s.atom("_NET_WM_MOVERESIZE");
+    s.wmChangeState = s.atom("WM_CHANGE_STATE");
     s.scale = screenScale(c, s.screen->root);
     if (xcb_cursor_context_new(c, s.screen, &s.cursors) < 0)
         s.cursors = nullptr;
@@ -420,6 +445,11 @@ void onButton(State &s, const xcb_generic_event_t *e)
 {
     const auto &x = as<xcb_button_press_event_t>(e);
     s.inputTime = x.time;
+    if ((e->response_type & 0x7f) == XCB_BUTTON_PRESS) {
+        s.pressRootX = x.root_x;
+        s.pressRootY = x.root_y;
+        s.pressButton = x.detail;
+    }
     const bool pressed = (e->response_type & 0x7f) == XCB_BUTTON_PRESS;
     s.input.pointerMotion(pointOf(x.event_x, x.event_y, s.scale));
     if (const std::optional<WheelStep> step = wheelStep(x.detail)) {
@@ -468,6 +498,13 @@ void onFocusOut(State &s, const xcb_generic_event_t *e)
     if (x.detail != XCB_NOTIFY_DETAIL_POINTER && s.input.keyboardTarget() == s.windowOf(x.event))
         s.input.keyboardLeave();
 }
+// The window manager changed the window's state (maximized or not).
+void onProperty(State &s, const xcb_generic_event_t *e)
+{
+    const auto &x = as<xcb_property_notify_event_t>(e);
+    if (X11Window *w = s.windowOf(x.window); w && x.atom == s.netWmState)
+        w->stateChanged();
+}
 void onMapping(State &s, const xcb_generic_event_t *)
 {
     s.loadKeymap();
@@ -490,6 +527,7 @@ const std::array<Handler, 35> kHandlers = [] {
     h[XCB_FOCUS_IN] = onFocusIn;
     h[XCB_FOCUS_OUT] = onFocusOut;
     h[XCB_MAPPING_NOTIFY] = onMapping;
+    h[XCB_PROPERTY_NOTIFY] = onProperty;
     return h;
 }();
 
@@ -525,7 +563,7 @@ X11Window::X11Window(X11Platform &platform, const WindowOptions &options) : m_pl
                                             | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS
                                             | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION
                                             | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW
-                                            | XCB_EVENT_MASK_FOCUS_CHANGE};
+                                            | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE};
     xcb_create_window(c, XCB_COPY_FROM_PARENT, m_window, s.screen->root, 0, 0, std::uint16_t(m_width),
                       std::uint16_t(m_height), 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, s.screen->root_visual,
                       XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, values);
@@ -626,6 +664,62 @@ Rect X11Window::screenRect(Rect r) const
     std::free(t);
     const float k = s.scale;
     return {{origin.x + r.origin.x * k, origin.y + r.origin.y * k}, {r.size.width * k, r.size.height * k}};
+}
+
+// A client message to the root window, as the window manager takes them (EWMH, ICCCM).
+void X11Window::toRoot(xcb_atom_t type, std::array<std::uint32_t, 5> data)
+{
+    const State &s = *m_platform.m;
+    xcb_client_message_event_t e{};
+    e.response_type = XCB_CLIENT_MESSAGE;
+    e.format = 32;
+    e.window = m_window;
+    e.type = type;
+    std::copy(data.begin(), data.end(), e.data.data32);
+    xcb_send_event(s.connection, 0, s.screen->root,
+                   XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                   reinterpret_cast<const char *>(&e));
+    xcb_flush(s.connection);
+}
+
+void X11Window::moveResize(std::optional<ResizeEdge> edge)
+{
+    const State &s = *m_platform.m;
+    // (The press's implicit grab released: the manager takes the pointer.)
+    xcb_ungrab_pointer(s.connection, XCB_CURRENT_TIME);
+    toRoot(s.netWmMoveResize, {std::uint32_t(std::int32_t(s.pressRootX)), std::uint32_t(std::int32_t(s.pressRootY)),
+                               moveResizeDirection(edge), s.pressButton, 1});
+}
+
+void X11Window::minimize()
+{
+    toRoot(m_platform.m->wmChangeState, {3, 0, 0, 0, 0}); // (IconicState)
+}
+
+void X11Window::setMaximized(bool maximized)
+{
+    const State &s = *m_platform.m;
+    toRoot(s.netWmState, {maximized ? 1u : 0u, s.netWmStateMaxVert, s.netWmStateMaxHorz, 1, 0});
+}
+
+void X11Window::stateChanged()
+{
+    const State &s = *m_platform.m;
+    xcb_get_property_reply_t *r = xcb_get_property_reply(
+            s.connection, xcb_get_property(s.connection, 0, m_window, s.netWmState, XCB_ATOM_ATOM, 0, 64), nullptr);
+    std::vector<xcb_atom_t> atoms;
+    if (r && r->format == 32) {
+        const auto *a = static_cast<const xcb_atom_t *>(xcb_get_property_value(r));
+        atoms.assign(a, a + xcb_get_property_value_length(r) / 4);
+    }
+    std::free(r);
+    const auto has = [&](xcb_atom_t a) { return std::find(atoms.begin(), atoms.end(), a) != atoms.end(); };
+    const bool maximized = has(s.netWmStateMaxVert) && has(s.netWmStateMaxHorz);
+    if (maximized == m_maximized)
+        return;
+    m_maximized = maximized;
+    if (m_callbacks.resized)
+        m_callbacks.resized();
 }
 
 void X11Window::requestFrame()
