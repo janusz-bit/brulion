@@ -1723,7 +1723,21 @@ scrolling, `tst_atrament_editor`) before the next:
      `tst_atrament_databases` (newRowAdded, newRowDropped, newRowOnADay), `tst_atrament_media`
      databaseCalendarDrawn; on the way a task added to the page showing the view crashed in
      ViewResultModel::addRow (a QStringBuilder returned from a lambda, pointing at its local
-     string: `tst_editor_queryresults` newTaskOnThisPage). Next: .base embeds.
+     string: `tst_editor_queryresults` newTaskOnThisPage).
+     **Embedded bases** (designed 2026-11-30): `![[Zakupy.base]]` (`#Widok` its view) in a block's
+     text is EmbedView's DatabaseView over the .base file — the last foreign row a page has. A view
+     is then no longer one per block: the views are keyed by a **view key** — the block's uid for a
+     ```query / ```base block, `embedViewKey(uid, k)` for the block's k-th embed — and each
+     Media::View keeps its place (the block's uid, the embed's index: −1 for the block itself), so
+     the cells' cursor, the cards' drag and the new row's field (all keyed by the view) find their
+     row through the place, not the block's uid. The view's model is made from its source: a block's
+     text and language, or an embed's base path, view name and this page (`thisPath`); the layouts,
+     the header, the notice and the field are the block's, drawn in the embed's place in the row's
+     embeds column (no query header: EmbedView shows the view's own). What a view asks of the host
+     carries the embed's index (`onDatabaseMenu`'s `embed`, AtramentView.databaseModel(row, embed)),
+     so the menus act on its model. Tests: `tst_atrament_databases` over a page embedding a base of
+     the notebook's projects (drawn, its cells edited, a card dragged, "+", the menus' embed index),
+     the self-test's base step.
    **Not yet** (the QML delegate's rows): Obsidian bases and database views (`view:`, ```base) —
    the design above. Nor: BIcon's icons
    for files' chips and the transclusions' headers (Atrament's own glyphs there), an animation's
@@ -2659,6 +2673,16 @@ phone, compared before it lands).
    self-test `pages-atrament-selftest` (qml/dev/AllPagesAtramentSelfTest.qml, ctest
    `tst_views_qml_atrament_pages`). Not yet: a page's own icon (BPageIcon: an emoji or a Lucide name
    from Workspace.pageIconOf), the column headers drawn by Atrament.
+2. **Tags** (2026-11-30; `src/app/views/atrament/tagsview.h`, `qml/content/TagsAtramentList.qml`):
+   TagsView's list of every tag is Atrament's (`view: "tags"` over TagListModel) under its filter and
+   sort (QML): a tag is its "#" (Theme.tagFg), its name with the filter's matches — sorted A–Z and not
+   filtered, a nested tag by its last part, indented by its depth —, "N notes" and "→ Page" when it
+   names a page of another title, its count as a badge and the overview's button (a finger's 36 px
+   target). A click opens the tag's page, the button its overview, ↓ from the filter / ↑ / ↓ /
+   Enter as All pages (`listcursor.h`: the current row, one rule for both lists). Tested by
+   `tests/atrament/views/tst_atrament_tags` (10 functions) and the self-test `tags-atrament-selftest`
+   (ctest `tst_views_qml_atrament_tags`). Not yet: the tag overview's route ("tag": its tagged
+   blocks rendered as the editor's).
 
 ### Extension views (stream 8)
 

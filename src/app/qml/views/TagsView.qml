@@ -47,6 +47,11 @@ FocusScope {
         return Js.indexOf(s, "<") >= 0 ? TextHelper.escapeHtml(s) : s
     }
 
+    /// The tag list drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): TagsAtramentList in the ListView's place
+    /// (docs/ATRAMENT.md "Views of the notebook").
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+
     focus: true
 
     Rectangle {
@@ -78,6 +83,32 @@ FocusScope {
             function openAt(row: int): void {
                 AppController.openTag(AppController.routeText(tags.get(row), "tag"))
             }
+            property var selfTestValues: ({})
+            /// The ListView (its rows unless they are Atrament's) — self-tests.
+            readonly property ListView listView: tagList
+            /// What a tag drawn by Atrament asks (views/atrament/tagsview.h's actions).
+            MapHolder { id: actionInfo }
+            function atramentAction(action: string, args: var): void {
+                actionInfo.map = args
+                const key = "" + AppController.routeText(actionInfo.map, "tag")
+                if (action === "open")
+                    AppController.openTag(key)
+                else if (action === "overview")
+                    AppController.navigate({ view: "tag", tag: key, overview: true })
+                else if (action === "up")
+                    filterField.forceActiveFocus()
+            }
+            /// ↓ from the filter: the first tag current, the keyboard the list's.
+            function enterList(): void {
+                const drawn = atramentTags.item as Item
+                if (root.usesAtrament && drawn !== null) {
+                    QmlCall.call1(drawn, "viewRevealRow", 0)
+                    drawn.forceActiveFocus()
+                } else {
+                    tagList.currentIndex = 0
+                    tagList.forceActiveFocus()
+                }
+            }
 
             TagListModel {
                 id: tags
@@ -100,10 +131,7 @@ FocusScope {
                         Layout.fillWidth: true
                         placeholderText: qsTr("Filter tags…")
                         debounce: 100
-                        Keys.onDownPressed: {
-                            tagList.currentIndex = 0
-                            tagList.forceActiveFocus()
-                        }
+                        Keys.onDownPressed: all.enterList()
                         onAccepted: if (tags.count > 0) all.openAt(0)
                     }
                     BSegmented {
@@ -126,13 +154,51 @@ FocusScope {
                     color: Theme.fgFaint
                 }
 
+                // Dev: the self-test of the tags drawn by Atrament (ctest tst_views_qml_atrament_tags).
+                Loader {
+                    id: atramentSelfTest
+                    active: DevTools.editorScript === "tags-atrament-selftest" && atramentTags.item !== null
+                    onActiveChanged: {
+                        if (!atramentSelfTest.active)
+                            return
+                        all.selfTestValues = { tagsView: all, model: tags, list: atramentTags.item }
+                        atramentSelfTest.setSource(Qt.resolvedUrl("../dev/TagsAtramentSelfTest.qml"), all.selfTestValues)
+                    }
+                }
+                // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament
+                // is built; the ListView below stays, without rows, for its empty state.
+                Loader {
+                    id: atramentTags
+                    active: root.usesAtrament
+                    visible: active && tags.count > 0
+                    Layout.fillWidth: true
+                    Layout.fillHeight: visible
+                    source: active ? "../content/TagsAtramentList.qml" : ""
+                    onLoaded: {
+                        QmlCall.set(atramentTags.item, "tagsView", all)
+                        QmlCall.set(atramentTags.item, "viewModel", tags)
+                    }
+                    Binding {
+                        target: atramentTags.item
+                        property: "sideMargin"
+                        value: root.sideMargin
+                        when: atramentTags.item !== null
+                    }
+                    Binding {
+                        target: atramentTags.item
+                        property: "nested"
+                        value: tags.sortKey === "name" && !all.filtering
+                        when: atramentTags.item !== null
+                    }
+                }
                 ListView {
                     id: tagList
                     TouchFlick.enabled: true
+                    visible: !atramentTags.visible
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
-                    model: tags
+                    model: root.usesAtrament ? null : tags
                     currentIndex: -1
                     keyNavigationEnabled: true
                     reuseItems: true
