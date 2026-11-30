@@ -787,6 +787,7 @@ Rectangle {
                         // A view that shows nothing for this page (an empty column) leaves its section out.
                         visible: sidebarModel.count > 0 || sidebarModel.error !== ""
                         ExtensionView {
+                            place: "sidebar"
                             id: sidebarModel
                             extensions: Workspace.extensions
                             extension: extensionSection.extensionId

@@ -6581,7 +6581,8 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
     check(app->commands() && app->commands()->run(u"go.gym"_s), "the palette's Gym opens the view");
     check(waitFor([&] { return app->currentView() == u"gym"; }, 3000), "the Gym view shows");
     QQuickItem *start = nullptr;
-    check(waitFor([&] { return (start = named(u"gymStart"_s)) != nullptr; }, 3000), "it has “Start a workout”");
+    check(waitFor([&] { return (start = named(u"extensionHeaderButton"_s)) != nullptr; }, 3000),
+          "it has “Start a workout” (the view's header: b.ui.header)");
     settle(400);
     if (start && touch)
         tapOrClick(window, pointIn(start), touch);
@@ -6608,7 +6609,7 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
         tapOrClick(window, pointIn(addSet), touch);
     check(waitFor([&] { return line() == u"- [ ] [[Przysiad samotestu]] 4×5"_s; }, 3000), "“+ set” adds a set to that line");
     check(waitFor([&] { return ws->extensions()->restRemaining() > 0; }, 2000), "and starts the rest timer");
-    check(waitFor([&] { return named(u"gymRest"_s) != nullptr; }, 2000), "the timer shows in the view");
+    check(waitFor([&] { return named(u"extensionTimerStop"_s) != nullptr; }, 2000), "the timer shows in the view (b.ui.timer)");
 
     // Numbers typed into the steppers (the card's lines: check, link, sets | weight, reps |
     // "+ set", "− set").
@@ -6674,7 +6675,7 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
     QQuickItem *gymView = nullptr;
     check(waitFor(
                   [&] {
-                      QQuickItem *header = named(u"gymTabs"_s);
+                      QQuickItem *header = named(u"extensionTabs"_s);
                       gymView = header ? enclosingOfType(header, "GymView") : nullptr;
                       return gymView != nullptr && app->currentRoute().value(u"tab"_s).toString() == u"volume";
                   },

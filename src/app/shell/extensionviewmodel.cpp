@@ -829,10 +829,21 @@ void ExtensionViewModel::render(bool reshape)
     Q_EMIT renderedChanged();
 }
 
+void ExtensionViewModel::setPlace(const QString &place)
+{
+    if (m_place == place)
+        return;
+    m_place = place;
+    Q_EMIT placeChanged();
+    scheduleRefresh();
+}
+
 QVariantMap ExtensionViewModel::renderParams() const
 {
-    // A block's or a panel's note joins the params (its own keys win).
+    // Where it is drawn, and a block's or a panel's note, join the params (its own keys win).
     QVariantMap params = m_params;
+    if (!m_place.isEmpty() && !params.contains(u"shown"_s))
+        params.insert(u"shown"_s, m_place);
     if (!m_extensions || m_notePath.isEmpty())
         return params;
     const QVariantMap note = m_extensions->noteParams(m_notePath);

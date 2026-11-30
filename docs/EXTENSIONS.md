@@ -603,7 +603,10 @@ wide there, a slider 240, a progress bar 200), or on a line of their own — a c
 which they then fill, without a row's card.
 
 A view shows at most 2000 lines; nodes it does not know are left out. `params` are the route's
-other keys — what an `open` node passed, `{}` from the palette; `view`, `extension`, `name` and
+other keys — what an `open` node passed, `{}` from the palette —, and `params.shown` says where the
+view is drawn: `"page"` (its own page: its route, or a built-in's page), `"block"` (a
+```` ```view ```` block), `"panel"` or `"sidebar"` — a view can begin its page with `b.ui.header`
+and `b.ui.tabs` there only (the gym's do); `view`, `extension`, `name` and
 `title` are the route's own and never reach `render`. A view drawn beside a note or in it (a
 panel, a ```` ```view ```` block: below) gets that note's `page`, `path` and `date` (a daily
 note's) too.

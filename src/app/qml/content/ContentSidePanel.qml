@@ -225,6 +225,7 @@ Item {
                     Layout.fillWidth: true
                     title: AppController.routeText(extensionSection.modelData, "title")
                     ExtensionView {
+                        place: "panel"
                         id: panelModel
                         objectName: "sidePanelExtensionModel"
                         extensions: Workspace.extensions

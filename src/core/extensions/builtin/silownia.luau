@@ -106,6 +106,15 @@ local WRITTEN = {
 -- The interface's words: the app's language (b.uiLang).
 local INTERFACE = {
     pl = {
+        pageTitle = "Siłownia",
+        pageSummary = "Treningi w dzienniku, plany, postęp, masa ciała",
+        startWorkout = "Zacznij trening",
+        tabToday = "Dziś",
+        tabProgress = "Postęp",
+        tabVolume = "Objętość",
+        tabWeight = "Waga",
+        pageTabs = "Widoki siłowni",
+        skip = "Pomiń",
         start = "Siłownia: zacznij trening",
         addSet = "Siłownia: dodaj serię",
         tidy = "Siłownia: popraw zapis serii",
@@ -235,6 +244,15 @@ local INTERFACE = {
         details = "Szczegóły",
     },
     en = {
+        pageTitle = "Gym",
+        pageSummary = "Workouts in your journal, plans, progress, body weight",
+        startWorkout = "Start a workout",
+        tabToday = "Today",
+        tabProgress = "Progress",
+        tabVolume = "Volume",
+        tabWeight = "Weight",
+        pageTabs = "Gym views",
+        skip = "Skip",
         start = "Gym: start a workout",
         addSet = "Gym: add a set",
         tidy = "Gym: tidy the sets",
@@ -364,6 +382,15 @@ local INTERFACE = {
         details = "Details",
     },
     de = {
+        pageTitle = "Training",
+        pageSummary = "Trainings im Journal, Pläne, Fortschritt, Körpergewicht",
+        startWorkout = "Training starten",
+        tabToday = "Heute",
+        tabProgress = "Fortschritt",
+        tabVolume = "Volumen",
+        tabWeight = "Gewicht",
+        pageTabs = "Trainingsansichten",
+        skip = "Überspringen",
         start = "Training: Training starten",
         addSet = "Training: Satz hinzufügen",
         tidy = "Training: Sätze aufräumen",
@@ -2333,13 +2360,35 @@ local function exercisesView()
     return b.ui.column(items)
 end
 
-b.view("progress", function(params)
+-- On its own page (the gym's route: params.shown == "page") a view begins with the gym's header —
+-- "Start a workout" —, its tabs and the rest timer; in a ```view block or a panel it is itself.
+local function page(tab: string, render: (params: { [string]: any }) -> any)
+    return function(params: { [string]: any })
+        local view = render(params)
+        if params.shown ~= "page" then
+            return view
+        end
+        return b.ui.column({
+            b.ui.header(T.pageTitle, { text = T.pageSummary, button = b.ui.run(T.startWorkout, "start") }),
+            b.ui.tabs({
+                { label = T.tabToday, view = "today", icon = "dumbbell" },
+                { label = T.tabProgress, view = "progress", icon = "chart-column" },
+                { label = T.tabVolume, view = "volume", icon = "grid-3x3" },
+                { label = T.tabWeight, view = "weight", icon = "weight" },
+            }, { selected = tab, label = T.pageTabs }),
+            b.ui.timer({ stop = T.skip }),
+            view,
+        })
+    end
+end
+
+b.view("progress", page("progress", function(params)
     local exercise = params.exercise
     if type(exercise) == "string" and exercise ~= "" then
         return progressView(exercise)
     end
     return exercisesView()
-end)
+end))
 
 -- Today's workout on a phone: tick an exercise, change the last set's weight and reps, add or
 -- remove a set (adding one starts the rest timer). Every action rewrites one line (replaceBlock).
@@ -2418,7 +2467,7 @@ local function editLine(args: { [string]: any }, change: (Entry) -> ())
     b.replaceBlock(args.ref :: string, formatEntry(entry), if task == "" then nil else task)
 end
 
-b.view("today", function(params) return todayView() end, {
+b.view("today", page("today", function(params) return todayView() end), {
     toggle = function(args)
         local task = args.task :: string
         local done = task == "x" or task == "X" or task == "" -- a plain line counts as done
@@ -2568,7 +2617,7 @@ local function volumeView(params: { [string]: any })
     return b.ui.column(items)
 end
 
-b.view("volume", volumeView, {
+b.view("volume", page("volume", volumeView), {
     weeks = function(args)
         volumeState.weeks = math.clamp(math.floor(tonumber(args.value) or 12), 2, 104)
     end,
@@ -2658,7 +2707,7 @@ local function weightView(params: { [string]: any })
     return b.ui.column(items)
 end
 
-b.view("weight", weightView, {
+b.view("weight", page("weight", weightView), {
     add = function(args)
         local weight, weightUnit, fat, notes = parseWeighing(tostring(args.value or ""))
         if weight == nil or weight > 2000 then
@@ -2810,7 +2859,7 @@ local catalogActions = {
     end,
 }
 
-b.view("catalog", catalogView, catalogActions, { label = T.catalogView, icon = "search" })
+b.view("catalog", page("catalog", catalogView), catalogActions, { label = T.catalogView, icon = "search" })
 
 -- One exercise of the catalog: its muscles, equipment, kind and level, its instructions, its
 -- page (made from the catalog when missing) and its sessions in the journal.
@@ -2889,4 +2938,4 @@ local function exerciseView(params: { [string]: any })
     return b.ui.column(items)
 end
 
-b.view("exercise", exerciseView, catalogActions)
+b.view("exercise", page("exercise", exerciseView), catalogActions)

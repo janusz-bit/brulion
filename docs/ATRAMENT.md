@@ -2926,8 +2926,13 @@ view passes its self-test on the desktop and the phone:
    the tabs' items with the raised one, `selectedTab`, `activateTab`; the extension's timer as
    `timerRemaining` … with `timerChanged` every second, `stopTimer`), ShellExtensionView's delegates
    (the gym's header, BSegmented, its rest banner) and Atrament's (`extensionparts.cpp`: the header
-   on the accent's button, the core's segmented choice, the timer's card with its ghost Skip). Next:
-   the built-ins moved onto them.
+   on the accent's button, the core's segmented choice, the timer's card with its ghost Skip). **The
+   gym moved** (2026-11-30): its views begin with its header, tabs and timer on its page
+   (`params.shown` "page": `ExtensionView.place`, which every host sets — a route "page", a
+   ```` ```view ```` block "block", the side panel "panel", the sidebar "sidebar"), GymView.qml keeps
+   the route, the "gym is off" state and its error line only. Next: the flashcards (their decks'
+   grouping as a second tabs line — a tab's own `selected` —, the number to study in the header's
+   line) and the habits (the month's ‹ › row).
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
    tall as their lines.
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's

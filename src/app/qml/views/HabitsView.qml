@@ -93,6 +93,8 @@ FocusScope {
     }
 
     ExtensionView {
+
+        place: "page"
         id: habits
         objectName: "habitsModel"
         extensions: root.extensions

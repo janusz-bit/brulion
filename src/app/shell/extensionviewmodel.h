@@ -139,6 +139,9 @@ class ExtensionViewModel : public QAbstractListModel {
     /// The note the view is drawn beside or in (a ```view block's page, the side panel's): its
     /// `page`, `path` and `date` (a daily note's) join the params, unless they set them.
     Q_PROPERTY(QString notePath READ notePath WRITE setNotePath NOTIFY notePathChanged FINAL)
+    /// Where the view is drawn — "page" (its route), "block" (a ```view block), "panel", "sidebar" —:
+    /// its params get it as `shown` (docs/EXTENSIONS.md "Views"), unless they set it.
+    Q_PROPERTY(QString place READ place WRITE setPlace NOTIFY placeChanged FINAL)
     /// False: nothing is drawn again (a block off the screen, a hidden page or panel); a change
     /// meanwhile draws it when it is live again.
     Q_PROPERTY(bool live READ live WRITE setLive NOTIFY liveChanged FINAL)
@@ -214,6 +217,8 @@ public:
     QString notePath() const { return m_notePath; }
     void setNotePath(const QString &path);
     bool live() const { return m_live; }
+    QString place() const { return m_place; }
+    void setPlace(const QString &place);
     void setLive(bool live);
     QString extensionState() const { return m_extensionState; }
     int count() const { return int(m_lines.size()); }
@@ -336,6 +341,7 @@ Q_SIGNALS:
     void sourceChanged();
     void notePathChanged();
     void liveChanged();
+    void placeChanged();
     void timerChanged();
     /// A link of the view, a menu's page: the page to open (its name, a [[link]] target), at the
     /// 0-based `line` when ≥ 0 (the node's 1-based line).
@@ -419,6 +425,7 @@ private:
     QTimer m_refreshTimer;
     QString m_source, m_sourceProblem, m_notePath, m_extensionState;
     bool m_live = true;
+    QString m_place;
     bool m_stale = false; // asked to draw while not live
 };
 

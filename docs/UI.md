@@ -920,9 +920,11 @@ Settings → **Extensions** (`AppSettings.gymEnabled`, off by default; the view 
 on" button) —, a bottom-bar tab to choose, the palette's "Gym" `go.gym`, the icon `dumbbell`): the
 built-in gym extension (docs/EXTENSIONS.md, docs/SYNTAX.md §5 "Gym") through its views, drawn by
 `ShellExtensionView`; the route's other keys are the view's params (`ExtensionView.setRouteParams`),
-and a view the extension opens is a route of the gym (`tabRoute`). The header: the title, **Start a
-workout**, the tabs **Today · Progress · Volume · Weight** (`BSegmented`, objectName `gymTabs`: on a
-phone they keep their labels, their icons go first), the rest timer's banner.
+and a view the extension opens is a route of the gym (`tabRoute`). Its views draw on this page
+(`ExtensionView.place` "page": their params' `shown`) the gym's own header — the title, **Start a
+workout** — (`b.ui.header`), the tabs **Today · Progress · Volume · Weight** (`b.ui.tabs`: on a
+phone they keep their labels, their icons go first) and the rest timer (`b.ui.timer`); the same
+views in a ```` ```view ```` block or a panel are themselves only.
 
 * **Today** (view `today`): every exercise line of today's `#trening` blocks as a card
   (`b.ui.card`) of the same three lines in every card, however long its texts — the tasks'

@@ -35,6 +35,8 @@ Rectangle {
     border.color: root.block.editing ? Theme.alpha(Theme.focusRing, 0.5) : Theme.borderSubtle
 
     ExtensionView {
+
+        place: "block"
         id: lines
         objectName: "viewBlockModel"
         extensions: Workspace.extensions
