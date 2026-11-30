@@ -26,7 +26,7 @@
 // of a scroll of the long list (wheel steps) and of typing: each frame's time (elements, layout,
 // scene, CPU raster, putImageData) as median / p95, and the module's linear memory after them.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -303,6 +303,25 @@ async function check(args, url) {
     }
     await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false });
     rmSync(chosen, { recursive: true, force: true });
+    // The browser's image decoders (Platform::decodeImageAsync): a PNG with alpha decoded to
+    // premultiplied RGBA, scaled to fit maxSide, broken bytes answering nothing.
+    const decode = async (bytes, maxSide) => {
+      await evaluate(cdp, `window.atramentWeb.decodeForTest(new Uint8Array(${JSON.stringify([...bytes])}), ${maxSide})`);
+      return waitFor(cdp, 'window.atramentWeb.testDecoded', 10, 'the decoded picture');
+    };
+    // 4 × 2: opaque red, half-transparent blue (straight 0,0,200,128), the rest opaque white.
+    const px = [];
+    for (let i = 0; i < 8; i++)
+      px.push(...(i === 0 ? [255, 0, 0, 255] : i === 1 ? [0, 0, 200, 128] : [255, 255, 255, 255]));
+    const png = encodePng(4, 2, px);
+    const full = await decode(png, 0);
+    expect(full.width === 4 && full.height === 2 && JSON.stringify(full.pixels.slice(0, 8)) === '[255,0,0,255,0,0,100,128]',
+      'a PNG decoded by the browser, premultiplied', JSON.stringify([full.width, full.height, full.pixels.slice(0, 8)]));
+    const small = await decode(png, 2);
+    expect(small.width === 2 && small.height === 1, 'scaled to fit maxSide, both sides alike', `${small.width} × ${small.height}`);
+    const broken = await decode(Buffer.from('to nie jest obraz'), 0);
+    expect(broken.width === 0 && broken.pixels === null, 'broken bytes: nothing decoded');
+
     // Saving has no file input: no picker.
     expect(await evaluate(cdp, "window.atramentWeb.pickForTest(3, '')") === 0, 'no picker for saving');
 
@@ -427,6 +446,27 @@ async function check(args, url) {
 }
 
 // --- the GPU renderer against the CPU renderer -----------------------------------------------------
+
+// A PNG of `width` × `height` straight RGBA pixels (8-bit, filter 0): a picture for the decoder.
+function encodePng(width, height, rgba) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const rows = [];
+  for (let y = 0; y < height; y++)
+    rows.push(Buffer.from([0]), Buffer.from(rgba.slice(y * width * 4, (y + 1) * width * 4)));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
 
 // A screenshot's pixels: Chromium's PNG (8-bit RGB or RGBA, not interlaced) decoded.
 function decodePng(buf) {

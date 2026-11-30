@@ -213,6 +213,7 @@ private Q_SLOTS:
     void touchpadPinchFromCtrlWheel();
     void twoFingersPinch();
     void fileInputFromAPickRequest();
+    void decodedSizeAndPremultiplied();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -913,6 +914,20 @@ void TestAtramentWeb::fileInputFromAPickRequest()
     // Saving has no file input (the browser saves by downloading): no picker.
     r.kind = FilePickRequest::Kind::SaveFile;
     QVERIFY(!fileInputOptions(r));
+}
+
+void TestAtramentWeb::decodedSizeAndPremultiplied()
+{
+    // The longer side at most maxSide, both scaled alike, never enlarged; 0: as it is.
+    QCOMPARE(fitWithin(4000, 3000, 1000), (std::pair{1000, 750}));
+    QCOMPARE(fitWithin(3000, 4000, 1000), (std::pair{750, 1000}));
+    QCOMPARE(fitWithin(800, 600, 1000), (std::pair{800, 600}));
+    QCOMPARE(fitWithin(800, 600, 0), (std::pair{800, 600}));
+    QCOMPARE(fitWithin(5000, 1, 100), (std::pair{100, 1})); // a sliver keeps a pixel
+    // ImageData's straight RGBA as the hook's premultiplied RGBA.
+    std::vector<std::uint8_t> px{255, 128, 0, 255, 200, 100, 50, 128, 10, 20, 30, 0};
+    premultiply(px);
+    QCOMPARE(px, (std::vector<std::uint8_t>{255, 128, 0, 255, 100, 50, 25, 128, 0, 0, 0, 0}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

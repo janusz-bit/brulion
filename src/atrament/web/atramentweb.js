@@ -52,6 +52,18 @@ addToLibrary({
       AtramentWeb.testPicked = null;
       return AtramentWeb.withString(mime || '', (p, n) => _atrament_web_pick_for_test(kind, p, n));
     },
+    // decodeImageAsync for the tests: its answer lands in testDecoded.
+    decodeForTest(bytes, maxSide) {
+      const W = AtramentWeb;
+      W.testDecoded = null;
+      const p = _malloc(bytes.length);
+      HEAPU8.set(bytes, p);
+      try {
+        _atrament_web_decode_for_test(p, bytes.length, maxSide);
+      } finally {
+        _free(p);
+      }
+    },
     // A file of the module's file system as text (tests).
     readFile(path) {
       return FS.readFile(path, { encoding: 'utf8' });
@@ -447,6 +459,54 @@ addToLibrary({
     }, { once: true });
     input.addEventListener('cancel', () => answer([]), { once: true });
     input.click();
+  },
+
+  // WebPlatform::decodeImageAsync: the bytes copied out at once (the caller's for the call only),
+  // decoded by createImageBitmap (its EXIF orientation applied, scaled to fit maxSide, sRGB), else
+  // by an <img>, drawn on an OffscreenCanvas (or a canvas) and read back as ImageData (straight
+  // RGBA, which C++ premultiplies); a broken or unknown picture answers no pixels.
+  atrament_web_decode__deps: ['malloc', 'free'],
+  atrament_web_decode: function (id, bytes, length, maxSide) {
+    const blob = new Blob([HEAPU8.slice(bytes, bytes + length)]);
+    const fit = (w, h) => {
+      const longer = Math.max(w, h);
+      if (!maxSide || longer <= maxSide)
+        return [w, h];
+      const k = maxSide / longer;
+      return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+    };
+    const viaImg = () => new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not a picture')); };
+      img.src = url;
+    });
+    const source = typeof createImageBitmap === 'function'
+      ? createImageBitmap(blob, { imageOrientation: 'from-image', premultiplyAlpha: 'none', colorSpaceConversion: 'default' })
+      : viaImg();
+    source.then((picture) => {
+      const [w, h] = fit(picture.width, picture.height);
+      const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(w, h)
+                                                           : Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const ctx = canvas.getContext('2d', { colorSpace: 'srgb' });
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(picture, 0, 0, w, h);
+      if (picture.close)
+        picture.close();
+      const data = ctx.getImageData(0, 0, w, h).data;
+      const p = _malloc(data.length);
+      HEAPU8.set(data, p);
+      try {
+        _atrament_web_decoded(id, w, h, p);
+      } finally {
+        _free(p);
+      }
+    }).catch(() => _atrament_web_decoded(id, 0, 0, 0));
+  },
+
+  atrament_web_test_decoded: function (width, height, rgba) {
+    AtramentWeb.testDecoded = { width, height, pixels: rgba ? Array.from(HEAPU8.slice(rgba, rgba + width * height * 4)) : null };
   },
 
   atrament_web_test_picked__deps: ['$UTF8ToString'],

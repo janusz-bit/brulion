@@ -30,6 +30,10 @@ void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
 // The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
 void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
+// Decodes the bytes (copied by the page) at most maxSide px long; the answer comes to
+// atrament_web_decoded.
+void atrament_web_decode(int id, const std::uint8_t *bytes, int length, int maxSide);
+void atrament_web_test_decoded(int width, int height, const std::uint8_t *rgba);
 // Shows a file input (webinput.h FileInputOptions); its answer comes to atrament_web_picked.
 void atrament_web_pick(int id, const char16_t *accept, int acceptLength, int multiple, int directory);
 // The page's media queries as AppearanceBits (webinput.h).
@@ -255,6 +259,27 @@ void WebPlatform::bridgeAccessibility(Window &window)
         g_window->bridge(window);
 }
 
+void WebPlatform::decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
+                                   std::function<void(std::optional<DecodedImage>)> done)
+{
+    const int id = m_nextDecode++;
+    m_decodes[id] = std::move(done);
+    atrament_web_decode(id, bytes.data(), int(bytes.size()), maxSide); // (the page copies the bytes)
+}
+
+void WebPlatform::decoded(int id, int width, int height, const std::uint8_t *rgba)
+{
+    auto decode = m_decodes.extract(id);
+    if (!decode)
+        return;
+    std::optional<DecodedImage> image;
+    if (rgba && width > 0 && height > 0) {
+        image = DecodedImage{width, height, {rgba, rgba + std::size_t(width) * std::size_t(height) * 4}};
+        premultiply(image->pixels);
+    }
+    decode.mapped()(std::move(image));
+}
+
 bool WebPlatform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)
 {
     const std::optional<FileInputOptions> input = fileInputOptions(request);
@@ -310,6 +335,25 @@ EMSCRIPTEN_KEEPALIVE void atrament_web_resized()
 {
     if (g_window)
         g_window->resized();
+}
+
+// A decode's answer (WebPlatform::decodeImageAsync): ImageData's straight RGBA, or none.
+EMSCRIPTEN_KEEPALIVE void atrament_web_decoded(int id, int width, int height, const std::uint8_t *rgba)
+{
+    if (brulion::atrament::web::g_platform)
+        brulion::atrament::web::g_platform->decoded(id, width, height, rgba);
+}
+
+// For the page's tests (atramentWeb.decodeForTest): decodeImageAsync of the bytes, its answer
+// handed back (premultiplied) to the page.
+EMSCRIPTEN_KEEPALIVE void atrament_web_decode_for_test(const std::uint8_t *bytes, int length, int maxSide)
+{
+    if (!brulion::atrament::web::g_platform)
+        return;
+    brulion::atrament::web::g_platform->decodeImageAsync(
+            {bytes, std::size_t(std::max(0, length))}, maxSide, [](std::optional<brulion::atrament::DecodedImage> d) {
+                atrament_web_test_decoded(d ? d->width : 0, d ? d->height : 0, d ? d->pixels.data() : nullptr);
+            });
 }
 
 // A file input's answer (WebPlatform::pickFiles): the paths it wrote, separated by newlines; empty

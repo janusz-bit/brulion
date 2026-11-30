@@ -13,6 +13,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace brulion::atrament::web {
 
@@ -94,6 +96,12 @@ struct FileInputOptions {
     bool directory = false;
 };
 std::optional<FileInputOptions> fileInputOptions(const FilePickRequest &request);
+
+// A picture's size for the decoders' contract (Platform::decodeImage): both sides scaled alike so
+// the longer is at most `maxSide` (0: as it is), never enlarged, at least a pixel each.
+std::pair<int, int> fitWithin(int width, int height, int maxSide);
+// ImageData's straight RGBA premultiplied in place (the decoders' contract).
+void premultiply(std::vector<std::uint8_t> &rgba);
 
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };

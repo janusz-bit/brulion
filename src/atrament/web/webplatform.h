@@ -46,6 +46,12 @@ public:
     // /picked/<n>/ (a page's files have no paths), those paths to `done`; empty when cancelled. No
     // SaveFile (the browser saves by downloading): false.
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    // The browser's decoders (createImageBitmap, else an <img>'s decode()): always asynchronous;
+    // the synchronous decodeImage has none (nullopt).
+    void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
+                          std::function<void(std::optional<DecodedImage>)> done) override;
+    // (For the page: a decode's answer, straight RGBA from ImageData; no pixels: not decoded.)
+    void decoded(int id, int width, int height, const std::uint8_t *rgba);
     // (For the page: a pick's answer, its paths separated by newlines.)
     void picked(int id, std::string_view paths);
     std::optional<std::u16string> readClipboard() override { return m_clipboard; }
@@ -67,6 +73,8 @@ private:
     };
     std::map<TimerId, Timer> m_timers;
     std::map<int, std::function<void(std::vector<std::string>)>> m_picks;
+    std::map<int, std::function<void(std::optional<DecodedImage>)>> m_decodes;
+    int m_nextDecode = 1;
     int m_nextPick = 1;
     TimerId m_nextTimer = 1;
     std::optional<std::u16string> m_clipboard;

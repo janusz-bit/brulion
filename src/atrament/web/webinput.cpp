@@ -179,6 +179,24 @@ std::optional<FileInputOptions> fileInputOptions(const FilePickRequest &request)
     return o;
 }
 
+std::pair<int, int> fitWithin(int width, int height, int maxSide)
+{
+    const int longer = std::max(width, height);
+    if (maxSide <= 0 || longer <= maxSide)
+        return {width, height};
+    const double k = double(maxSide) / longer;
+    return {std::max(1, int(std::lround(width * k))), std::max(1, int(std::lround(height * k)))};
+}
+
+void premultiply(std::vector<std::uint8_t> &rgba)
+{
+    for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
+        const unsigned a = rgba[i + 3];
+        for (std::size_t c = 0; c < 3; ++c)
+            rgba[i + c] = std::uint8_t((rgba[i + c] * a + 127) / 255);
+    }
+}
+
 Appearance appearanceFromMask(unsigned mask)
 {
     Appearance a;
