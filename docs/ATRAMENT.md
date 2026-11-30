@@ -3607,14 +3607,18 @@ files, notifications). Measured in four steps, each a number in docs/PERFORMANCE
    not reach). The lower side (`brulion-core-probe-reached`: a small notebook opened, indexed,
    its blocks rendered, a calculation, a Luau command — what the linker keeps when the app
    reaches it): 4.37 MB brotli with QtGui's start, ≈ 2.5 MB without what M5 takes out.
-2. **The core and Atrament together**: the probe drawing the page through Atrament's PageView on
+2. **The core and Atrament together** (waits: the editor's model — `BlockListModel`,
+   `PageController` in `brulion_editor` — is in a library that links Qt Quick for its items, and
+   PageView with it; measured once the lead separates them, M4/M5): the probe drawing the page through Atrament's PageView on
    the web platform (the editor's Qt-free part, once M3/M4 have taken Qt out of it): the size of
    the app's real UI over the core, and the first frame of a page on a first visit.
 3. **What leaves with Qt Quick** (done 2026-11-30; docs/PERFORMANCE.md "Today's browser app by Qt
    module": ≈ 64 % of today's code, the compiled QML alone 46 %): the same breakdown of today's
    `brulion.wasm` (a build with `--profiling-funcs`) by Qt module and by the QML compiled to C++ —
    the other side of the ledger, so the gate's estimate is a sum of measured parts, not a guess.
-4. **The first visit**: `tests/atrament/web/atrament-web.mjs --bench` on the app's site (the same
+4. **The first visit** (reported by the Web workflow since 2026-11-30: its step "First visit
+   against M5's gate", `scripts/web-first-visit-size.sh` on today's site and on Atrament's
+   gallery, in the job's summary): `tests/atrament/web/atrament-web.mjs --bench` on the app's site (the same
    20 Mbit/s, 40 ms, brotli and 4× CPU), the fonts subset to what the UI needs (the gallery's
    0.55 MB of fonts is the second largest part), and the service worker's cache for repeat visits.
 

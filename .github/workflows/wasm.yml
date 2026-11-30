@@ -22,6 +22,8 @@ on:
       - cmake/**
       - CMakeLists.txt
       - scripts/wasm-build.sh
+      - scripts/atrament-web-build.sh
+      - scripts/web-first-visit-size.sh
       - scripts/wasm-smoke.mjs
       - scripts/web-test-server.py
       - scripts/web-test.sh
@@ -90,10 +92,11 @@ jobs:
 
       # qsb (Qt Shader Tools: the shaders of Atrament's GPU renderer) links Qt Gui, which needs
       # EGL, OpenGL, GLX, xkbcommon, fontconfig and D-Bus — the runner image lacks libEGL.so.1.
+      # (brotli: the sizes below, compressed as a server sends them.)
       - name: Libraries of the host Qt's qsb
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libegl1 libopengl0 libglx0 \
+          sudo apt-get install -y -qq --no-install-recommends brotli libegl1 libopengl0 libglx0 \
             libxkbcommon0 libfontconfig1 libfreetype6 libdbus-1-3 libx11-6
 
       - name: Build (installs emsdk and Qt when not cached)
@@ -109,6 +112,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # Keep the cached emsdk small: the downloaded archives are already unpacked.
           rm -rf ~/.cache/brulion-emsdk/emsdk/downloads
+
+      # M5's gate for the browser (docs/ATRAMENT.md "M5 in the browser": a first visit under 6 MB):
+      # today's site and Atrament's gallery without Qt (scripts/atrament-web-build.sh, the same
+      # emsdk), each site's files compressed as a server sends them. Reports only: the app is over
+      # the gate until Qt Quick has left the build.
+      - name: First visit against M5's gate (6 MB)
+        run: |
+          set -o pipefail
+          scripts/atrament-web-build.sh > "$RUNNER_TEMP/atrament-web.log" 2>&1 ||
+            { tail -40 "$RUNNER_TEMP/atrament-web.log"; exit 1; }
+          {
+            scripts/web-first-visit-size.sh "Brulion (Qt for WebAssembly)" dist-wasm
+            scripts/web-first-visit-size.sh "Atrament's gallery (no Qt)" build-atrament-web/atrament/gallery/web
+          } | tee "$RUNNER_TEMP/gate.txt"
+          {
+            echo "### First visit against M5's gate"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/gate.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Headless Chrome (preinstalled) under a base path (/brulion/): the app starts, its emoji and
       # symbols draw (no empty boxes: the bundled fallback fonts), hostile extensions are stopped by
