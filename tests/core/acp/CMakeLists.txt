@@ -26,3 +26,8 @@ brulion_add_test(tst_acp_appchats SOURCES tst_acp_appchats.cpp LIBS brulion_core
 # A terminal of a project's thread on another computer (remoteterminal.h): the output the host keeps
 # as a window of offsets (a reader behind it told where it starts), the open request and the sizes.
 brulion_add_test(tst_acp_remoteterminal SOURCES tst_acp_remoteterminal.cpp LIBS brulion_core_acp)
+# The user's devices and their threads (devices.h): scopes and what each request needs, a device's
+# connection by when it was heard of, the JSON of devices, publications and inbox requests both ways
+# (odd ones dropped, bounds), and the device's requests (the list, a publication, the inbox's poll,
+# done or refused).
+brulion_add_test(tst_acp_devices SOURCES tst_acp_devices.cpp LIBS brulion_core_acp)

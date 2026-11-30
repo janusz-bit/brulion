@@ -7,6 +7,7 @@
 // 409 busy) and answers that are not the API's; the agent's options and held messages of a detail,
 // pictures sent with a message (bounded, their names only file names), chats/option and chats/resume.
 #include "acp/appchats.h"
+#include "fakehost.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -21,45 +22,7 @@ using namespace brulion::acp;
 
 namespace {
 
-/// A host the test answers: every request waits in `pending` until answered.
-class FakeHost : public sync::HttpTransport {
-public:
-    struct Pending {
-        sync::HttpRequest request;
-        sync::HttpCallback done;
-        QString endpoint() const
-        {
-            const QString path = request.url.path();
-            const qsizetype at = path.indexOf(u"/acp/v1/"_s);
-            return at < 0 ? path : path.mid(at + 8);
-        }
-        QJsonObject body() const { return QJsonDocument::fromJson(request.body).object(); }
-        QUrlQuery query() const { return QUrlQuery(request.url); }
-    };
-    QList<Pending> pending;
-
-    void send(const sync::HttpRequest &request, sync::HttpCallback done) override
-    {
-        pending.append({request, std::move(done)});
-    }
-    Pending take()
-    {
-        Q_ASSERT(!pending.isEmpty());
-        return pending.takeFirst();
-    }
-    static sync::HttpResponse json(int status, const QJsonObject &o)
-    {
-        sync::HttpResponse r;
-        r.status = status;
-        r.body = QJsonDocument(o).toJson(QJsonDocument::Compact);
-        r.headers.insert("content-type"_ba, "application/json"_ba);
-        return r;
-    }
-    static sync::HttpResponse error(int status, const QString &code, const QString &message)
-    {
-        return json(status, QJsonObject{{u"error"_s, QJsonObject{{u"code"_s, code}, {u"message"_s, message}}}});
-    }
-};
+using test::FakeHost;
 
 const QUrl Base(u"http://nixos.tail1ea20e.ts.net:8790"_s);
 const QString Path = u"AI/2026-11-26 Popraw testy żółwia.md"_s;
