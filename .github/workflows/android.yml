@@ -222,6 +222,20 @@ jobs:
             for f in dist-android/*; do
               echo "| $(basename "$f") | $(du -h "$f" | cut -f1) | \`$(sha256sum "$f" | cut -d' ' -f1)\` |"
             done
+            # M5's gate (docs/ATRAMENT.md "M5: Qt Quick out"): an APK under 20 MB once Qt Quick is out
+            # of the build. Printed, not enforced, until M5 ends.
+            echo
+            echo "**M5's size gate** (APK < 20 MB, docs/ATRAMENT.md \"M5: Qt Quick out\"):"
+            echo
+            for f in dist-android/*.apk; do
+              [ -e "$f" ] || continue
+              bytes=$(stat -c %s "$f")
+              mb=$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1048576 }')
+              if [ "$bytes" -lt $((20 * 1048576)) ]; then verdict="under the gate"; else
+                verdict="$(awk -v b="$bytes" 'BEGIN { printf "%.1f MB over", b / 1048576 - 20 }')"; fi
+              echo "- $(basename "$f"): $mb MB — $verdict"
+              echo "M5 size gate: $(basename "$f") $mb MB ($verdict)" >&2
+            done
             if [ "$SIGNING" = throwaway ]; then
               echo
               echo "> [!WARNING]"
