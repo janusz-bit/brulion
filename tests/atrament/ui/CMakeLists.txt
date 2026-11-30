@@ -25,3 +25,5 @@ target_compile_definitions(tst_atrament_scrollbars PRIVATE BRULION_SOURCE_DIR="$
 # slider's drag and steps, what screen readers are told and can do.
 brulion_add_test(tst_atrament_controls SOURCES tst_atrament_controls.cpp LIBS brulion_atrament_ui)
 target_compile_definitions(tst_atrament_controls PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# The frame profiler: each frame's phases and present, collected while tracing is on.
+brulion_add_test(tst_atrament_frametiming SOURCES tst_atrament_frametiming.cpp LIBS brulion_atrament_ui)

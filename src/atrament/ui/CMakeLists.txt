@@ -8,6 +8,7 @@ brulion_add_atrament_module(ui
         edgescroll.cpp edgescroll.h
         element.cpp element.h
         events.cpp events.h
+        frametiming.cpp frametiming.h
         keymap.cpp keymap.h
         list.cpp list.h
         measuredlist.cpp measuredlist.h

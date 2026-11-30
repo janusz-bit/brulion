@@ -1,6 +1,7 @@
 #include "ui/window.h"
 
 #include "text/textsystem.h"
+#include "ui/frametiming.h"
 #include "ui/div.h"
 
 #include <algorithm>
@@ -97,6 +98,9 @@ void Window::draw()
         return;
     m_refreshRequested = false;
     const auto started = std::chrono::steady_clock::now();
+    FrameTiming timing; // (the profiler's record: ui/frametiming.h)
+    timing.window = this;
+    timing.start = started;
     m_app.update([&] {
         // A fling moves its container to where it is at this frame's time.
         if (m_fling.active)
@@ -129,8 +133,10 @@ void Window::draw()
             AnyElement root = ViewElement(m_root);
             if (!root.isEmpty()) {
                 root.layoutAsRoot(m_viewport, *this, m_app);
+                timing.laidOut = std::chrono::steady_clock::now();
                 root.prepaintAt({}, *this, m_app);
                 computeHitTest(frame, m_mouse);
+                timing.prepainted = std::chrono::steady_clock::now();
                 if (m_accessibilityEnabled)
                     beginAccessibilityNode(Role::Window, Rect{{}, m_viewport}, 0x77696e646f77ull);
                 root.paint(*this, m_app);
@@ -167,8 +173,18 @@ void Window::draw()
         m_stats.buildMicros = std::chrono::duration<double, std::micro>(built - started).count();
         updateCursor();
         m_platform->present(frame.scene, m_app.atlas());
-        m_stats.presentMicros
-                = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - built).count();
+        const auto presented = std::chrono::steady_clock::now();
+        m_stats.presentMicros = std::chrono::duration<double, std::micro>(presented - built).count();
+        if (frameTimingEnabled()) {
+            timing.frame = m_frameCount;
+            if (timing.laidOut == FrameTiming::Clock::time_point{}) // (an empty root)
+                timing.laidOut = timing.prepainted = built;
+            timing.painted = built;
+            timing.presentStart = built;
+            timing.presentEnd = presented;
+            timing.primitives = frame.scene.size();
+            recordFrameTiming(timing);
+        }
         m_platform->inputStateChanged();
         if (m_accessibilityEnabled && m_platform) {
             // The previous frame's tree is intact until the next frame starts.
