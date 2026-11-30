@@ -51,7 +51,7 @@ public:
     struct Selection {
         int anchor = 0;
         int focus = 0;
-        Range range() const { return { std::min(anchor, focus), std::max(anchor, focus) }; }
+        Range range() const { return {std::min(anchor, focus), std::max(anchor, focus)}; }
         bool operator==(const Selection &) const = default;
     };
     virtual std::optional<Selection> selection() = 0;
@@ -62,8 +62,7 @@ public:
     // Replaces `range` (as above) with composing text, marked; `selectedWithinMarked` places the
     // caret / selection inside it (nullopt: at its end).
     virtual void replaceAndMarkText(std::optional<Range> range, std::u16string_view text,
-            std::optional<Range> selectedWithinMarked)
-            = 0;
+                                    std::optional<Range> selectedWithinMarked) = 0;
     virtual void unmarkText() = 0;
     virtual void setSelection(Selection selection) = 0;
     // Where a range is on screen (window logical px), for the candidate window.
@@ -82,7 +81,7 @@ class PlatformWindow {
 public:
     virtual ~PlatformWindow() = default;
 
-    virtual Size contentSize() const = 0; // logical px
+    virtual Size contentSize() const = 0;  // logical px
     virtual float scaleFactor() const = 0; // device px per logical px
     virtual Point mousePosition() const = 0;
     virtual Modifiers modifiers() const = 0;
@@ -98,6 +97,20 @@ public:
     virtual void present(const Scene &scene, Atlas &atlas) = 0;
     virtual void setCursor(CursorStyle cursor) = 0;
     virtual void setTitle(std::u16string_view) { }
+
+    // Who draws the window's title bar and frame: the system (server-side decorations, the
+    // default) or the app (client-side: on a compositor that draws none — GNOME, weston — the app's
+    // root view draws its title bar and drags it with the calls below). A change is a resize.
+    enum class Decorations : std::uint8_t { Server, Client };
+    virtual Decorations decorations() const { return Decorations::Server; }
+    // An interactive move or resize the system carries out, started by the press being handled (a
+    // client-side title bar's or edge's); nothing where the system decorates.
+    enum class ResizeEdge : std::uint8_t { Top, Bottom, Left, Right, TopLeft, TopRight, BottomLeft, BottomRight };
+    virtual void startMove() { }
+    virtual void startResize(ResizeEdge) { }
+    virtual void minimize() { }
+    virtual void setMaximized(bool) { }
+    virtual bool isMaximized() const { return false; }
     // The focused element's text input state changed (its selection, its marked text, whether it
     // takes text at all): the input method should ask again.
     virtual void inputStateChanged() { }
@@ -124,7 +137,7 @@ protected:
 
 struct WindowOptions {
     std::u16string title;
-    Size size { 1024, 768 };
+    Size size{1024, 768};
 };
 
 using TimerId = std::uint64_t;
