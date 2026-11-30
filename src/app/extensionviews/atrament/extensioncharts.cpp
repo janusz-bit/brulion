@@ -24,7 +24,10 @@ namespace brulion::extensionviews::atr {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ShellExtensionView", text);
+}
 
 QString hexOf(at::Color c)
 {
@@ -51,7 +54,9 @@ at::AnyElement ExtensionPageView::tableLine(const QStringList &cells, bool head,
                            .textSize(m_look.smallSize)
                            .textColor(head ? m_look.muted : m_look.fg)
                            .role(at::Role::Row)
-                           .when(head, [this](at::Div &&d) { return std::move(d).pb(4).borderB(1).borderColor(m_look.cardBorder); });
+                           .when(head, [this](at::Div &&d) {
+                               return std::move(d).pb(4).borderB(1).borderColor(m_look.cardBorder);
+                           });
     for (qsizetype i = 0; i < cells.size(); ++i) {
         std::move(line).child(at::div()
                                       .w(std::floor(room * (i == 1 ? 0.37f : 0.21f)))
@@ -66,8 +71,14 @@ at::AnyElement ExtensionPageView::tableLine(const QStringList &cells, bool head,
     return line;
 }
 
-at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::TableHead &h) { return tableLine(h.cells, true, inCard); }
-at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::TableRow &r) { return tableLine(r.cells, false, inCard); }
+at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::TableHead &h)
+{
+    return tableLine(h.cells, true, inCard);
+}
+at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::TableRow &r)
+{
+    return tableLine(r.cells, false, inCard);
+}
 
 // ---- Charts -------------------------------------------------------------------------------------
 
@@ -98,11 +109,13 @@ std::shared_ptr<const editor::atr::DiagramColors> ExtensionPageView::chartColors
     t.border = hexOf(m_look.border);
     t.accent = hexOf(m_look.accent);
     t.dark = m_look.dark;
-    return std::make_shared<const editor::atr::DiagramColors>(editor::atr::DiagramColors::from(diagram::themedPalette(t)));
+    return std::make_shared<const editor::atr::DiagramColors>(
+            editor::atr::DiagramColors::from(diagram::themedPalette(t)));
 }
 
 // The chart's scene at `width` (the line's when it is not known yet), kept for a few widths.
-std::shared_ptr<const diagram::Scene> ExtensionPageView::chartScene(ChartScenes &scenes, const ChartLayout &layout, float width)
+std::shared_ptr<const diagram::Scene> ExtensionPageView::chartScene(ChartScenes &scenes, const ChartLayout &layout,
+                                                                    float width)
 {
     const float w = std::round(width > 0 ? width : layout.lineWidth > 0 ? layout.lineWidth : 640);
     if (const auto it = scenes.byWidth.find(w); it != scenes.byWidth.end())
@@ -126,7 +139,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Chart &
     if (!m_chartColors)
         m_chartColors = chartColors();
     // (The axis' numbers as the view's: a decimal comma where the model writes one.)
-    const calc::CalcLocale locale = formatNumber(0.5).contains(u',') ? calc::CalcLocale::Polish : calc::CalcLocale::English;
+    const calc::CalcLocale locale =
+            formatNumber(0.5).contains(u',') ? calc::CalcLocale::Polish : calc::CalcLocale::English;
     const std::u16string family = m_look.uiFamily.empty() ? std::u16string(u"Brulion Inter") : m_look.uiFamily;
     ChartScenes &kept = m_charts[row];
     if (kept.spec.type != spec.type || kept.spec.title != spec.title || !(kept.data == data)) {
@@ -135,7 +149,9 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Chart &
     ChartScenes *scenes = &kept;
     // (Laid out at the line's width — as ChartView is —, whatever width a first layout asks with.)
     const ChartLayout layout{m_app, family, m_look.smallSize, locale, lineWidth(inCard)};
-    editor::atr::DiagramElement::SceneAt sceneAt = [scenes, layout](float width) { return chartScene(*scenes, layout, width); };
+    editor::atr::DiagramElement::SceneAt sceneAt = [scenes, layout](float width) {
+        return chartScene(*scenes, layout, width);
+    };
     return at::div()
             .wFull()
             .pb(8)
@@ -172,7 +188,8 @@ at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::HeatmapHead
     for (int i = 0; i <= last; ++i) {
         const bool named = (last - i) % every == 0;
         std::move(names).child(at::div().w(c.step).flexCol().itemsCenter().child(
-                named ? at::AnyElement(at::div().whitespaceNowrap().child(at::text(u16View(h.columns[i])))) : at::AnyElement{}));
+                named ? at::AnyElement(at::div().whitespaceNowrap().child(at::text(u16View(h.columns[i]))))
+                      : at::AnyElement{}));
     }
     return at::div()
             .wFull()
@@ -255,20 +272,25 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Heatmap
                         .relative()
                         .size(cell)
                         .rounded(std::min(4.0f, cell / 4))
-                        .bg(empty ? m_look.sunken : m_look.accent.fadedBy(kShares[std::size_t(std::clamp(h.level, 0, 4))]))
+                        .bg(empty ? m_look.sunken
+                                  : m_look.accent.fadedBy(kShares[std::size_t(std::clamp(h.level, 0, 4))]))
                         .when(empty || tipped,
-                              [&](at::Div &&d) { return std::move(d).border(1).borderColor(tipped ? m_look.fg : m_look.cardBorder); })
+                              [&](at::Div &&d) {
+                                  return std::move(d).border(1).borderColor(tipped ? m_look.fg : m_look.cardBorder);
+                              })
                         .role(at::Role::Cell)
                         .ariaLabel(u16View(h.text))
                         .onHover([id, row, column](bool on, at::Window &, at::App &a) {
-                            a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
-                                v.hoverHeat(row, column, on, cx);
-                            });
+                            a.updateEntity<ExtensionPageView>(
+                                    id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+                                        v.hoverHeat(row, column, on, cx);
+                                    });
                         })
                         .onClick([id, row, column](const at::ClickEvent &, at::Window &w, at::App &a) {
-                            a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
-                                v.tapHeat(row, column, cx);
-                            });
+                            a.updateEntity<ExtensionPageView>(
+                                    id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+                                        v.tapHeat(row, column, cx);
+                                    });
                             w.stopPropagation();
                         })
                         .child(tracker(row, column)));
@@ -282,7 +304,13 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Heatmap
             .pb(3)
             .role(at::Role::Row)
             .ariaLabel(u16View(name))
-            .child(at::div().w(c.label).minW0().lineClamp(1).textSize(m_look.smallSize).ariaHidden().child(at::text(u16View(r.label))))
+            .child(at::div()
+                           .w(c.label)
+                           .minW0()
+                           .lineClamp(1)
+                           .textSize(m_look.smallSize)
+                           .ariaHidden()
+                           .child(at::text(u16View(r.label))))
             .child(std::move(cells))
             .when(r.notes, [&](at::Div &&d) {
                 return std::move(d).child(at::div()
@@ -318,13 +346,14 @@ ExtensionPageView::DayInk ExtensionPageView::dayInk(vt::DayState state, bool tod
     using S = vt::DayState;
     using C = at::Color ExtensionPageLook::*;
     // In the order of vt::DayState: rest, outside, future, due, done, skipped, missed.
-    static constexpr std::array<std::pair<C, C>, 7> kInks{{{nullptr, &ExtensionPageLook::muted},
-                                                           {nullptr, &ExtensionPageLook::faint},
-                                                           {nullptr, &ExtensionPageLook::faint},
-                                                           {nullptr, &ExtensionPageLook::fg},
-                                                           {&ExtensionPageLook::successBg, &ExtensionPageLook::successText},
-                                                           {&ExtensionPageLook::skippedBg, &ExtensionPageLook::muted},
-                                                           {&ExtensionPageLook::dangerBg, &ExtensionPageLook::dangerText}}};
+    static constexpr std::array<std::pair<C, C>, 7> kInks{
+            {{nullptr, &ExtensionPageLook::muted},
+             {nullptr, &ExtensionPageLook::faint},
+             {nullptr, &ExtensionPageLook::faint},
+             {nullptr, &ExtensionPageLook::fg},
+             {&ExtensionPageLook::successBg, &ExtensionPageLook::successText},
+             {&ExtensionPageLook::skippedBg, &ExtensionPageLook::muted},
+             {&ExtensionPageLook::dangerBg, &ExtensionPageLook::dangerText}}};
     const auto [fill, number] = kInks[std::size_t(state)];
     const bool plain = today && state != S::Done && state != S::Missed;
     return {fill ? m_look.*fill : at::transparent(), plain ? m_look.fg : m_look.*number};
@@ -356,11 +385,12 @@ at::AnyElement ExtensionPageView::dayCell(int row, const vt::Day &d, float side)
             .ariaLabel(u16View(date + u": "_s + tr(kDayWords[std::size_t(d.state)])))
             .when(tappable,
                   [self, row, date](at::Div &&x) {
-                      return std::move(x).cursorPointer().onClick([self, row, date](const at::ClickEvent &, at::Window &w, at::App &) {
-                          if (self->m_model)
-                              self->m_model->activateDay(row, date);
-                          w.stopPropagation();
-                      });
+                      return std::move(x).cursorPointer().onClick(
+                              [self, row, date](const at::ClickEvent &, at::Window &w, at::App &) {
+                                  if (self->m_model)
+                                      self->m_model->activateDay(row, date);
+                                  w.stopPropagation();
+                              });
                   })
             .when(!d.menu.isEmpty(),
                   [self, row, date](at::Div &&x) {
@@ -370,7 +400,9 @@ at::AnyElement ExtensionPageView::dayCell(int row, const vt::Day &d, float side)
                                                self->askMenu(row, -1, date, e.position);
                                                w.stopPropagation();
                                            })
-                              .onLongPress([self, row, date](at::Point p, at::Window &, at::App &) { self->askMenu(row, -1, date, p); });
+                              .onLongPress([self, row, date](at::Point p, at::Window &, at::App &) {
+                                  self->askMenu(row, -1, date, p);
+                              });
                   })
             .child(at::text(u16View(QString::number(d.day))));
 }
@@ -385,7 +417,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Month &m)
     const int offset = (first - m_look.weekStart + 7) % 7;
     at::Div heads = at::div().flexRow().gap(gap).textSize(m_look.captionSize).textColor(m_look.muted).ariaHidden();
     for (int i = 0; i < 7; ++i)
-        std::move(heads).child(at::div().w(side).flexCol().itemsCenter().child(at::text(u16View(m_look.weekdays.value(i)))));
+        std::move(heads).child(
+                at::div().w(side).flexCol().itemsCenter().child(at::text(u16View(m_look.weekdays.value(i)))));
     // (Each week a row of the table for a screen reader.)
     at::Div weeks = at::div().flexCol().gap(gap);
     at::Div week = at::div().flexRow().gap(gap).role(at::Role::Row);

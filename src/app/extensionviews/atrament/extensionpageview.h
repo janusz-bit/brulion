@@ -2,11 +2,11 @@
 // drawn by Atrament", docs/ATRAMENT.md "Extension views (stream 8)"), in place of
 // ShellExtensionView.qml's ListView: the typed lines of an ExtensionViewModel
 // (extensions/viewtree.h, read through ExtensionViewModel::typedLine) in a measured list — headings,
-// texts with their icons and tones, empty states, Markdown (the model's blocks as rendered spans), numbers side by side, dividers, links,
-// buttons (a key, primary, a tone, a second line), opens, runs, "⋯" menus, progress bars, and rows of
-// controls (checks — the tasks' box —, texts, links, buttons, menus, progress bars); a card's lines
-// each draw their part of the card. Lines of the kinds it does not draw yet are one line saying so
-// (docs/ATRAMENT.md, the step that brings them).
+// texts with their icons and tones, empty states, Markdown (the model's blocks as rendered spans), numbers side by
+// side, dividers, links, buttons (a key, primary, a tone, a second line), opens, runs, "⋯" menus, progress bars, and
+// rows of controls (checks — the tasks' box —, texts, links, buttons, menus, progress bars); a card's lines each draw
+// their part of the card. Lines of the kinds it does not draw yet are one line saying so (docs/ATRAMENT.md, the step
+// that brings them).
 //
 // A tap goes to the model itself (activate, activateControl, activateKey: the extension's action, a
 // page, another view — the model's signals, as for the QML list); only what opens over the page is
@@ -27,16 +27,16 @@
 // named by its label, a link a link.
 #pragma once
 
-#include "extensionviewmodel.h"
+#include "chart/chart.h"
+#include "diagrampaint.h"
 #include "extensions/viewtree.h"
+#include "extensionviewmodel.h"
 #include "modelrows.h"
 #include "partrecorder.h"
 #include "renderedspans.h"
 #include "taskbox.h"
 #include "ui/atrament.h"
 #include "ui/textinput.h"
-#include "chart/chart.h"
-#include "diagrampaint.h"
 
 #include <QPointer>
 #include <QString>
@@ -53,63 +53,63 @@ namespace brulion::extensionviews::atr {
 
 // ShellExtensionView.qml's look (Theme): its colours by name, its sizes.
 struct ExtensionPageLook {
-    editor::atr::PagePalette text;                                 // Markdown's runs
-    atrament::Color fg = atrament::rgb(0x1f2328);                  // Theme.fg
-    atrament::Color muted = atrament::rgb(0x6e7781);               // Theme.fgMuted
-    atrament::Color faint = atrament::rgb(0x8c959f);               // Theme.fgFaint
-    atrament::Color link = atrament::rgb(0x3b5bdb);                // Theme.link
-    atrament::Color accent = atrament::rgb(0x3b5bdb);              // Theme.accent
-    atrament::Color accentSolid = atrament::rgb(0x3b5bdb);         // a primary button's: Theme.accentSolid
-    atrament::Color accentBg = atrament::rgba(0x3b5bdb1f);         // Theme.accentBg
-    atrament::Color onAccent = atrament::rgb(0xffffff);            // Theme.fgOnAccent
-    atrament::Color background = atrament::rgb(0xffffff);          // Theme.bg
-    atrament::Color card = atrament::rgb(0xffffff);                // Theme.bgElevated
-    atrament::Color cardBorder = atrament::rgb(0xeaeef2);          // Theme.borderSubtle
-    atrament::Color border = atrament::rgb(0xd0d7de);              // Theme.border
-    atrament::Color focusRing = atrament::rgb(0x3b5bdb);           // Theme.focusRing
-    atrament::Color hover = atrament::rgba(0x8c959f1f);            // Theme.bgHover
-    atrament::Color pressed = atrament::rgba(0x8c959f33);          // Theme.bgPressed
-    atrament::Color sunken = atrament::rgb(0xf0f2f4);              // Theme.bgSunken
-    atrament::Color successText = atrament::rgb(0x1a7f37);         // Theme.successText
-    atrament::Color successBg = atrament::rgba(0x1a7f3726);        // Theme.successBg
-    atrament::Color dangerText = atrament::rgb(0xcf222e);          // Theme.dangerText
-    atrament::Color dangerBg = atrament::rgba(0xcf222e1f);         // Theme.dangerBg
-    atrament::Color warningText = atrament::rgb(0x9a6700);         // Theme.warningText
-    atrament::Color warningBg = atrament::rgba(0x9a670026);        // Theme.warningBg
-    atrament::Color infoText = atrament::rgb(0x0969da);            // Theme.infoText
-    atrament::Color infoBg = atrament::rgba(0x0969da1f);           // Theme.infoBg
-    atrament::Color track = atrament::rgba(0x1f232814);            // a progress bar's: Theme.fg at 8 % (10 % dark)
-    atrament::Color buttonBorder = atrament::rgb(0x8c959f);        // a small button's frame: Theme.borderStrong
-    atrament::Color buttonBorderHover = atrament::rgb(0x6e7781);   // hovered: Theme.borderControl
-    atrament::Color switchOff = atrament::rgb(0x6e7781);           // a switch off: Theme.borderControl
-    atrament::Color switchKnob = atrament::rgb(0xffffff);          // Theme.switchThumb
-    atrament::Color skippedBg = atrament::rgba(0x8c959f26);        // a skipped day's: Theme.chipDoneBg
+    editor::atr::PagePalette text;                               // Markdown's runs
+    atrament::Color fg = atrament::rgb(0x1f2328);                // Theme.fg
+    atrament::Color muted = atrament::rgb(0x6e7781);             // Theme.fgMuted
+    atrament::Color faint = atrament::rgb(0x8c959f);             // Theme.fgFaint
+    atrament::Color link = atrament::rgb(0x3b5bdb);              // Theme.link
+    atrament::Color accent = atrament::rgb(0x3b5bdb);            // Theme.accent
+    atrament::Color accentSolid = atrament::rgb(0x3b5bdb);       // a primary button's: Theme.accentSolid
+    atrament::Color accentBg = atrament::rgba(0x3b5bdb1f);       // Theme.accentBg
+    atrament::Color onAccent = atrament::rgb(0xffffff);          // Theme.fgOnAccent
+    atrament::Color background = atrament::rgb(0xffffff);        // Theme.bg
+    atrament::Color card = atrament::rgb(0xffffff);              // Theme.bgElevated
+    atrament::Color cardBorder = atrament::rgb(0xeaeef2);        // Theme.borderSubtle
+    atrament::Color border = atrament::rgb(0xd0d7de);            // Theme.border
+    atrament::Color focusRing = atrament::rgb(0x3b5bdb);         // Theme.focusRing
+    atrament::Color hover = atrament::rgba(0x8c959f1f);          // Theme.bgHover
+    atrament::Color pressed = atrament::rgba(0x8c959f33);        // Theme.bgPressed
+    atrament::Color sunken = atrament::rgb(0xf0f2f4);            // Theme.bgSunken
+    atrament::Color successText = atrament::rgb(0x1a7f37);       // Theme.successText
+    atrament::Color successBg = atrament::rgba(0x1a7f3726);      // Theme.successBg
+    atrament::Color dangerText = atrament::rgb(0xcf222e);        // Theme.dangerText
+    atrament::Color dangerBg = atrament::rgba(0xcf222e1f);       // Theme.dangerBg
+    atrament::Color warningText = atrament::rgb(0x9a6700);       // Theme.warningText
+    atrament::Color warningBg = atrament::rgba(0x9a670026);      // Theme.warningBg
+    atrament::Color infoText = atrament::rgb(0x0969da);          // Theme.infoText
+    atrament::Color infoBg = atrament::rgba(0x0969da1f);         // Theme.infoBg
+    atrament::Color track = atrament::rgba(0x1f232814);          // a progress bar's: Theme.fg at 8 % (10 % dark)
+    atrament::Color buttonBorder = atrament::rgb(0x8c959f);      // a small button's frame: Theme.borderStrong
+    atrament::Color buttonBorderHover = atrament::rgb(0x6e7781); // hovered: Theme.borderControl
+    atrament::Color switchOff = atrament::rgb(0x6e7781);         // a switch off: Theme.borderControl
+    atrament::Color switchKnob = atrament::rgb(0xffffff);        // Theme.switchThumb
+    atrament::Color skippedBg = atrament::rgba(0x8c959f26);      // a skipped day's: Theme.chipDoneBg
     views::atr::TaskBoxInk box{atrament::rgb(0x8c959f), atrament::rgb(0x3b5bdb), atrament::rgb(0xffffff)};
-    float textSize = 14;      // Theme.textBase
-    float smallSize = 12;     // Theme.textSm
-    float captionSize = 11;   // Theme.textXs
-    float titleSize = 16;     // Theme.textLg
-    float headingSize = 18;   // a heading line's
+    float textSize = 14;           // Theme.textBase
+    float smallSize = 12;          // Theme.textSm
+    float captionSize = 11;        // Theme.textXs
+    float titleSize = 16;          // Theme.textLg
+    float headingSize = 18;        // a heading line's
     float lineHeight = 1.5f;       // Theme.lineHeight
     float tightLineHeight = 1.25f; // headings, numbers: Theme.lineHeightTight
-    float radius = 8;         // Theme.radius
-    float smallRadius = 7;    // a day's cell: Theme.radiusSm
-    float cardRadius = 12;    // Theme.radiusLg
-    float controlHeight = 32; // Theme.controlHeight (Theme.touchTarget on touch screens)
-    float iconSize = 16;          // Theme.iconSizeSm
-    float menuIconSize = 16;      // a "⋯"'s: Theme.iconSize
-    float smallButtonHeight = 28; // a small button's: Theme.controlHeightSm
-    float spacing = 8;        // between lines
-    float cardPad = 16;       // inside a card (Theme.space4; Theme.space3 when narrow)
-    float inset = 16;         // the lines' margin on each side
-    float maximumWidth = 720; // the lines' widest (centred beyond)
-    bool touch = false;       // Theme.touchUi: a finger's sizes, no key captions
-    bool dark = false;        // Theme.dark (a chart's palette)
-    bool reducedMotion = false; // Theme.reducedMotion: a spinner's slower turn (BSpinner's)
-    QString today;            // "YYYY-MM-DD" (DatesHelper.today: a month's ringed day)
-    int weekStart = 1;        // the week's first day, 1 Monday … 7 Sunday (DatesHelper.weekStart)
-    QStringList weekdays;     // the days' short names from it (DatesHelper.weekdayNamesFrom)
-    QString label;            // the list's name for screen readers
+    float radius = 8;              // Theme.radius
+    float smallRadius = 7;         // a day's cell: Theme.radiusSm
+    float cardRadius = 12;         // Theme.radiusLg
+    float controlHeight = 32;      // Theme.controlHeight (Theme.touchTarget on touch screens)
+    float iconSize = 16;           // Theme.iconSizeSm
+    float menuIconSize = 16;       // a "⋯"'s: Theme.iconSize
+    float smallButtonHeight = 28;  // a small button's: Theme.controlHeightSm
+    float spacing = 8;             // between lines
+    float cardPad = 16;            // inside a card (Theme.space4; Theme.space3 when narrow)
+    float inset = 16;              // the lines' margin on each side
+    float maximumWidth = 720;      // the lines' widest (centred beyond)
+    bool touch = false;            // Theme.touchUi: a finger's sizes, no key captions
+    bool dark = false;             // Theme.dark (a chart's palette)
+    bool reducedMotion = false;    // Theme.reducedMotion: a spinner's slower turn (BSpinner's)
+    QString today;                 // "YYYY-MM-DD" (DatesHelper.today: a month's ringed day)
+    int weekStart = 1;             // the week's first day, 1 Monday … 7 Sunday (DatesHelper.weekStart)
+    QStringList weekdays;          // the days' short names from it (DatesHelper.weekdayNamesFrom)
+    QString label;                 // the list's name for screen readers
     std::u16string uiFamily;
 
     // From AtramentView.viewLook: the fields above by name (colours as QColor or names), `box` as
@@ -222,13 +222,14 @@ private:
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Pictures &p);
     void followPictures(atrament::Context<ExtensionPageView> &cx);
     void keepTurning(atrament::Context<ExtensionPageView> &cx);
-    atrament::AnyElement pictureBox(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &shown,
-                                    float width, float height);
+    atrament::AnyElement pictureBox(const extensions::ui::Picture &p,
+                                    const shell::ExtensionViewModel::PictureShown &shown, float width, float height);
     atrament::AnyElement boxMessage(const QString &text) const;
     atrament::AnyElement pictureTile(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &s,
                                      float width, float height);
     static QString pictureName(const extensions::ui::Picture &p);
-    static QString pictureProblem(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &shown);
+    static QString pictureProblem(const extensions::ui::Picture &p,
+                                  const shell::ExtensionViewModel::PictureShown &shown);
     atrament::AnyElement spinnerElement() const;
     struct DayInk {
         atrament::Color fill, number;
@@ -264,9 +265,10 @@ private:
                                      ButtonStyle style = ButtonStyle::Secondary, float height = 0);
     void smallTap(int row, int control, SmallAction action, const atrament::ClickEvent &click) const;
     void askDate(int row, int control) const;
-    atrament::AnyElement paintedButton(int row, int control, const QString &label, const QString &icon, SmallAction action,
-                                       const QString &name, ButtonStyle style, float height);
-    atrament::AnyElement touchTarget(atrament::AnyElement button, float height, int row, int control, SmallAction action) const;
+    atrament::AnyElement paintedButton(int row, int control, const QString &label, const QString &icon,
+                                       SmallAction action, const QString &name, ButtonStyle style, float height);
+    atrament::AnyElement touchTarget(atrament::AnyElement button, float height, int row, int control,
+                                     SmallAction action) const;
     atrament::Div buttonWords(const QString &label, const extensions::ui::ButtonLook &look, atrament::Color ink,
                               const QString &caption) const;
     atrament::Point menuPoint(const atrament::ClickEvent &click, int row, int control) const;
@@ -307,7 +309,8 @@ private:
     void later(std::function<void(shell::ExtensionViewModel &)> f) const;
     atrament::AnyElement stepButton(int row, int index, const QString &icon, const QString &name, int direction) const;
     atrament::AnyElement submitButton(int row, int index, const QString &label);
-    atrament::Div inputFrame(int row, int index, const atrament::Entity<atrament::TextInput> &input, bool multiline) const;
+    atrament::Div inputFrame(int row, int index, const atrament::Entity<atrament::TextInput> &input,
+                             bool multiline) const;
     atrament::Div buttonPaint(atrament::Div d, bool bare, bool normal, atrament::Color surface, bool enabled) const;
     void keepFields(atrament::Window &window, atrament::Context<ExtensionPageView> &cx);
     QString fieldText(int row, int control) const;
@@ -349,8 +352,8 @@ private:
     bool m_keyboardFocus = false; // the keyboard moved the focus last (its ring shows)
     float m_scale = 1;            // the window's (pictures decoded in device pixels)
     bool m_picturesFollowed = false;
-    int m_pictureSubscription = 0;  // the picture cache's "a picture came"
-    atrament::Subscription m_turn;  // the next frame while a picture loads
+    int m_pictureSubscription = 0;                        // the picture cache's "a picture came"
+    atrament::Subscription m_turn;                        // the next frame while a picture loads
     std::map<QString, markdown::RenderedText> m_rendered; // Markdown's runs by their rich text
     std::map<std::pair<int, int>, Field> m_fields;        // the text fields and steppers' numbers
     // A chart line's scenes by the widths it was laid out at, while its numbers stay.
@@ -368,9 +371,10 @@ private:
         calc::CalcLocale locale = calc::CalcLocale::Polish;
         float lineWidth = 0;
     };
-    static std::shared_ptr<const diagram::Scene> chartScene(ChartScenes &scenes, const ChartLayout &layout, float width);
+    static std::shared_ptr<const diagram::Scene> chartScene(ChartScenes &scenes, const ChartLayout &layout,
+                                                            float width);
     std::shared_ptr<const editor::atr::DiagramColors> m_chartColors; // from the look
-    std::pair<int, int> m_editing{-1, -1};                // the field typed into in the last frame
+    std::pair<int, int> m_editing{-1, -1};                           // the field typed into in the last frame
     // A slider being dragged: the value under the finger until it is let go.
     struct Slide {
         int row = -1;

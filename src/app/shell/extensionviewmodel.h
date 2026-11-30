@@ -3,13 +3,13 @@
 // "Extension views"): the node tree of b.view's render function (b.ui: column, row, card, heading,
 // text, markdown, link, button, check, stepper, input, select, slider, date, toggle, progress,
 // stats, divider, menu, month, chart, table, heatmap, pictures, empty, open, run) parsed into typed lines by
-// extensions::ui::parseView (extensions/viewtree.h: the tree Atrament's drawer reads too), a row's controls in a model of
-// their own; the roles are those lines' fields. A card's lines stay lines of the flat list, each with its part of the card (lineCard: "first", "middle",
-// "last", "only"; "" outside cards). It renders again when its extension, view or params change, after
-// Workspace.extensions.changed() (a command or an action finished) and when the index changed (a note written anywhere:
-// coalesced) — and at once after an action of its own controls. The same view drawn again with lines of the same kinds
-// changes them in place (dataChanged): the delegates stay, so a number being typed into a stepper keeps its field and
-// the on-screen keyboard.
+// extensions::ui::parseView (extensions/viewtree.h: the tree Atrament's drawer reads too), a row's controls in a model
+// of their own; the roles are those lines' fields. A card's lines stay lines of the flat list, each with its part of
+// the card (lineCard: "first", "middle", "last", "only"; "" outside cards). It renders again when its extension, view
+// or params change, after Workspace.extensions.changed() (a command or an action finished) and when the index changed
+// (a note written anywhere: coalesced) — and at once after an action of its own controls. The same view drawn again
+// with lines of the same kinds changes them in place (dataChanged): the delegates stay, so a number being typed into a
+// stepper keeps its field and the on-screen keyboard.
 //
 //   ExtensionView { id: today; extensions: Workspace.extensions; extension: "silownia"; view: "today" }
 //   Repeater { model: today; delegate: … lineType, lineText, controls … }
@@ -17,14 +17,13 @@
 //
 // Lines (role lineType): header (lineText its title, lineHint its line, its button the controls of
 // lineControls), tabs (lineItems: { value — its index —, text, view, icon, selected }; activateTab()), timer (lineText
-// its button's words; the `timer` property what it shows; stopTimer()), heading, text (lineIcon, lineTone), empty (lineTitle + lineText, lineIcon),
-// markdown (lineHtml: the text rendered as a note's blocks — InlineRenderer's escaped rich text —,
-// lineSize "large" | "small" | "", lineAlign "center" | "", lineMuted), stats (lineItems: { label,
-// value, tone } each), divider, link, open, run, button (lineKey, linePrimary, lineTone, lineHint,
-// lineIcon), menu (a "⋯": menuLabels() / activateMenuItem()), row (controls — a lone input, select,
-// slider, date, toggle or progress bar is a row of its own, `lineBare`: no card), month
-// (lineMonth "2026-11", lineDays — a map per day of the month { date, day, state, tappable, menu } —
-// and lineTitle its label; activateDay(), a day's menu), chart (chartData + chartSource for
+// its button's words; the `timer` property what it shows; stopTimer()), heading, text (lineIcon, lineTone), empty
+// (lineTitle + lineText, lineIcon), markdown (lineHtml: the text rendered as a note's blocks — InlineRenderer's escaped
+// rich text —, lineSize "large" | "small" | "", lineAlign "center" | "", lineMuted), stats (lineItems: { label, value,
+// tone } each), divider, link, open, run, button (lineKey, linePrimary, lineTone, lineHint, lineIcon), menu (a "⋯":
+// menuLabels() / activateMenuItem()), row (controls — a lone input, select, slider, date, toggle or progress bar is a
+// row of its own, `lineBare`: no card), month (lineMonth "2026-11", lineDays — a map per day of the month { date, day,
+// state, tappable, menu } — and lineTitle its label; activateDay(), a day's menu), chart (chartData + chartSource for
 // ChartView), tableHead / tableRow (cells), pictures (lineItems: { src, alt, caption, web, host,
 // state — "ready" (url) | "loading" | "ask" (a picture from the internet that waits for
 // showPictures()) | "failed" (error) | "missing" (no such picture in the notebook) —; lineTitle its
@@ -240,13 +239,15 @@ public:
         int below = 0;
     };
     static QList<MarkdownBlock> markdownBlocks(const QString &markdown, const markdown::RenderContext &context);
-    static std::optional<MarkdownBlock> markdownBlock(const markdown::BlockEntry &b, const markdown::InlineRenderer &renderer);
+    static std::optional<MarkdownBlock> markdownBlock(const markdown::BlockEntry &b,
+                                                      const markdown::InlineRenderer &renderer);
     /// The blocks as one rich text (lineHtml).
     static QString markdownHtml(const QList<MarkdownBlock> &blocks);
     /// The blocks of the Markdown line `row` (null: it is none).
     const QList<MarkdownBlock> *markdownAt(int row) const
     {
-        return row >= 0 && row < m_lines.size() && std::holds_alternative<extensions::ui::Markdown>(m_lines[row].view.content)
+        return row >= 0 && row < m_lines.size()
+                               && std::holds_alternative<extensions::ui::Markdown>(m_lines[row].view.content)
                        ? &m_lines[row].blocks
                        : nullptr;
     }

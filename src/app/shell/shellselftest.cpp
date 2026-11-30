@@ -6609,7 +6609,8 @@ void checkGym(QQuickWindow *window, AppController *app, const Check &check)
         tapOrClick(window, pointIn(addSet), touch);
     check(waitFor([&] { return line() == u"- [ ] [[Przysiad samotestu]] 4×5"_s; }, 3000), "“+ set” adds a set to that line");
     check(waitFor([&] { return ws->extensions()->restRemaining() > 0; }, 2000), "and starts the rest timer");
-    check(waitFor([&] { return named(u"extensionTimerStop"_s) != nullptr; }, 2000), "the timer shows in the view (b.ui.timer)");
+    check(waitFor([&] { return named(u"extensionTimerStop"_s) != nullptr; }, 2000),
+          "the timer shows in the view (b.ui.timer)");
 
     // Numbers typed into the steppers (the card's lines: check, link, sets | weight, reps |
     // "+ set", "− set").

@@ -6,18 +6,18 @@
 #include "extensionviewmodel.h"
 #include "workspaceextensions.h"
 
+#include "editorhost.h"
 #include "index/vaultindex.h"
 #include "pageicons.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 #include "util/paths.h"
 #include "vault/vault.h"
-#include "editorhost.h"
 
 #include <QColor>
-#include <QImage>
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -47,7 +47,10 @@ std::shared_ptr<at::FontCollection> loadFonts()
     return fonts;
 }
 
-QString str(std::u16string_view s) { return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size())); }
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
 
 // What shows the view's pictures in place of the Workspace: the notebook's files under `dir`, the
 // pictures from the internet "ask" until loadWebPicture() makes one "loading".
@@ -85,66 +88,103 @@ public:
 
 // The view of the tests: a word for what each action got in its last line.
 const QString kPage = u"Rozszerzenia/Widok.md"_s;
-const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
-                        "local said = \"\"\n"
-                        "local weight, level, walked = 80, 5, false\n"
-                        "b.view(\"v\", function(params)\n"
-                        "    return b.ui.column({\n"
-                        "        b.ui.heading(\"Dziś\"),\n"
-                        "        b.ui.text(\"Seria 5 dni\", { icon = \"flame\", tone = \"success\" }),\n"
-                        "        b.ui.stats({ { label = \"Serie\", value = 3 }, { label = \"Kg\", value = 82.5, tone = \"accent\" } }),\n"
-                        "        b.ui.card({\n"
-                        "            b.ui.row({\n"
-                        "                b.ui.check(false, \"tick\", { what = \"check\" }, { label = \"Medytacja\", menu = { { label = \"Pomiń\", action = \"tick\", args = { what = \"menu\" } } } }),\n"
-                        "                b.ui.text(\"Medytacja\"),\n"
-                        "                b.ui.link(\"Siad\", \"Przysiad\"),\n"
-                        "                b.ui.button(\"Dobrze\", \"tick\", { what = \"good\" }, { key = \"g\", hint = \"4 d\" }),\n"
-                        "                b.ui.button(\"Zwykły\", \"tick\", { what = \"plain\" }),\n"
-                        "            }),\n"
-                        "            b.ui.divider(),\n"
-                        "            b.ui.progress(3, 4, \"3 z 4\"),\n"
-                        "        }),\n"
-                        "        b.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { icon = \"list\" }),\n"
-                        "        b.ui.run(\"Zacznij\", \"start\"),\n"
-                        "        b.ui.menu({ { label = \"Strona\", page = \"Siad\" } }, \"Więcej\"),\n"
-                        "        b.ui.text(`said: {said}`),\n"
-                        "        b.ui.markdown(\"**Następne:** [[Książki]]\\n\\n- jeden\\n- dwa\", { size = \"large\" }),\n"
-                        "        b.ui.empty(\"Pusto\", \"Nic tu nie ma.\", \"inbox\"),\n"
-                        "        b.ui.button(\"Usuń\", \"tick\", { what = \"danger\" }, { tone = \"danger\" }),\n"
-                        "        b.ui.row({\n"
-                        "            b.ui.input({ placeholder = \"Co?\", label = \"Notatka\", action = \"field\", args = { what = \"note\" } }),\n"
-                        "            b.ui.stepper({ value = weight, step = 2.5, unit = \"kg\", action = \"weigh\" }),\n"
-                        "            b.ui.select({ options = { { label = \"Słońce\", value = \"sun\" }, \"Deszcz\" }, value = \"sun\", label = \"Pogoda\", action = \"field\", args = { what = \"weather\" } }),\n"
-                        "            b.ui.slider({ value = level, min = 0, max = 10, step = 2.5, label = \"Poziom\", action = \"level\" }),\n"
-                        "            b.ui.date({ value = \"2026-11-21\", label = \"Dzień\", action = \"field\", args = { what = \"day\" } }),\n"
-                        "            b.ui.toggle(walked, \"walk\", nil, { label = \"Spacer\" }),\n"
-                        "            b.ui.select({ options = {}, label = \"Pusto\", action = \"field\" }),\n"
-                        "        }),\n"
-                        "        b.ui.table({ \"Ćwiczenie\", \"Seria\", \"kg\" }, { { \"Siad\", \"5×5\", \"100\" } }),\n"
-                        "        b.ui.chart({ kind = \"bar\", title = \"Ciężar\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, 82.5 } } } }),\n"
-                        "        b.ui.heatmap({ columns = { \"1\", \"2\", \"3\" }, label = \"Objętość\", rows = { { label = \"Nogi\", values = { 0, 5, 10 }, note = \"10\" } } }),\n"
-                        "        b.ui.month({ month = \"2026-11\", label = \"Listopad\", days = {\n"
-                        "            [\"2026-11-03\"] = { state = \"done\", action = \"field\", args = { what = \"day3\" }, menu = { { label = \"Dziennik\", journal = \"2026-11-03\" } } },\n"
-                        "            [\"2026-11-04\"] = { state = \"missed\" },\n"
-                        "        } }),\n"
-                        "        b.ui.pictures({ { src = \"assets/kot.png\", alt = \"Kot\", caption = \"Mruczek\" }, \"https:\" .. \"//example.org/pies.png\" }, { label = \"Zwierzęta\" }),\n"
-                        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Odpocznij\", \"rest\") }),\n"
-                        "        b.ui.tabs({ { label = \"Ten\", view = \"v\", icon = \"dumbbell\" }, { label = \"Lista\", view = \"lista\", params = { a = 1 } } }, { label = \"Widoki\" }),\n"
-                        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
-                        "    })\n"
-                        "end, {\n"
-                        "    tick = function(a) said = a.what end,\n"
-                        "    field = function(a) said = `{a.what}={a.value}` end,\n"
-                        "    weigh = function(a) weight = a.value; said = `weight={a.value}` end,\n"
-                        "    level = function(a) level = a.value; said = `level={a.value}` end,\n"
-                        "    walk = function(a) walked = a.value; said = `walk={a.value}` end,\n"
-                        "})\n"
-                        "b.command(\"start\", function() said = \"start\" end)\n"
-                        "b.command(\"rest\", function() b.timer(60, { label = \"Przerwa\" }) end)\n"
-                        "```\n"_s;
+const QString kSource =
+        u"---\ntags: [extension]\n---\n```luau\n"
+        "local said = \"\"\n"
+        "local weight, level, walked = 80, 5, false\n"
+        "b.view(\"v\", function(params)\n"
+        "    return b.ui.column({\n"
+        "        b.ui.heading(\"Dziś\"),\n"
+        "        b.ui.text(\"Seria 5 dni\", { icon = \"flame\", tone = \"success\" }),\n"
+        "        b.ui.stats({ { label = \"Serie\", value = 3 }, { label = \"Kg\", value = 82.5, tone = \"accent\" } "
+        "}),\n"
+        "        b.ui.card({\n"
+        "            b.ui.row({\n"
+        "                b.ui.check(false, \"tick\", { what = \"check\" }, { label = \"Medytacja\", menu = { { label = "
+        "\"Pomiń\", action = \"tick\", args = { what = \"menu\" } } } }),\n"
+        "                b.ui.text(\"Medytacja\"),\n"
+        "                b.ui.link(\"Siad\", \"Przysiad\"),\n"
+        "                b.ui.button(\"Dobrze\", \"tick\", { what = \"good\" }, { key = \"g\", hint = \"4 d\" }),\n"
+        "                b.ui.button(\"Zwykły\", \"tick\", { what = \"plain\" }),\n"
+        "            }),\n"
+        "            b.ui.divider(),\n"
+        "            b.ui.progress(3, 4, \"3 z 4\"),\n"
+        "        }),\n"
+        "        b.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { icon = \"list\" }),\n"
+        "        b.ui.run(\"Zacznij\", \"start\"),\n"
+        "        b.ui.menu({ { label = \"Strona\", page = \"Siad\" } }, \"Więcej\"),\n"
+        "        b.ui.text(`said: {said}`),\n"
+        "        b.ui.markdown(\"**Następne:** [[Książki]]\\n\\n- jeden\\n- dwa\", { size = \"large\" }),\n"
+        "        b.ui.empty(\"Pusto\", \"Nic tu nie ma.\", \"inbox\"),\n"
+        "        b.ui.button(\"Usuń\", \"tick\", { what = \"danger\" }, { tone = \"danger\" }),\n"
+        "        b.ui.row({\n"
+        "            b.ui.input({ placeholder = \"Co?\", label = \"Notatka\", action = \"field\", args = { what = "
+        "\"note\" } }),\n"
+        "            b.ui.stepper({ value = weight, step = 2.5, unit = \"kg\", action = \"weigh\" }),\n"
+        "            b.ui.select({ options = { { label = \"Słońce\", value = \"sun\" }, \"Deszcz\" }, value = \"sun\", "
+        "label = \"Pogoda\", action = \"field\", args = { what = \"weather\" } }),\n"
+        "            b.ui.slider({ value = level, min = 0, max = 10, step = 2.5, label = \"Poziom\", action = "
+        "\"level\" }),\n"
+        "            b.ui.date({ value = \"2026-11-21\", label = \"Dzień\", action = \"field\", args = { what = "
+        "\"day\" } }),\n"
+        "            b.ui.toggle(walked, \"walk\", nil, { label = \"Spacer\" }),\n"
+        "            b.ui.select({ options = {}, label = \"Pusto\", action = \"field\" }),\n"
+        "        }),\n"
+        "        b.ui.table({ \"Ćwiczenie\", \"Seria\", \"kg\" }, { { \"Siad\", \"5×5\", \"100\" } }),\n"
+        "        b.ui.chart({ kind = \"bar\", title = \"Ciężar\", labels = { \"pn\", \"wt\" }, series = { { name = "
+        "\"kg\", values = { 80, 82.5 } } } }),\n"
+        "        b.ui.heatmap({ columns = { \"1\", \"2\", \"3\" }, label = \"Objętość\", rows = { { label = \"Nogi\", "
+        "values = { 0, 5, 10 }, note = \"10\" } } }),\n"
+        "        b.ui.month({ month = \"2026-11\", label = \"Listopad\", days = {\n"
+        "            [\"2026-11-03\"] = { state = \"done\", action = \"field\", args = { what = \"day3\" }, menu = { { "
+        "label = \"Dziennik\", journal = \"2026-11-03\" } } },\n"
+        "            [\"2026-11-04\"] = { state = \"missed\" },\n"
+        "        } }),\n"
+        "        b.ui.pictures({ { src = \"assets/kot.png\", alt = \"Kot\", caption = \"Mruczek\" }, \"https:\" .. "
+        "\"//example.org/pies.png\" }, { label = \"Zwierzęta\" }),\n"
+        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Odpocznij\", \"rest\") }),\n"
+        "        b.ui.tabs({ { label = \"Ten\", view = \"v\", icon = \"dumbbell\" }, { label = \"Lista\", view = "
+        "\"lista\", params = { a = 1 } } }, { label = \"Widoki\" }),\n"
+        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
+        "    })\n"
+        "end, {\n"
+        "    tick = function(a) said = a.what end,\n"
+        "    field = function(a) said = `{a.what}={a.value}` end,\n"
+        "    weigh = function(a) weight = a.value; said = `weight={a.value}` end,\n"
+        "    level = function(a) level = a.value; said = `level={a.value}` end,\n"
+        "    walk = function(a) walked = a.value; said = `walk={a.value}` end,\n"
+        "})\n"
+        "b.command(\"start\", function() said = \"start\" end)\n"
+        "b.command(\"rest\", function() b.timer(60, { label = \"Przerwa\" }) end)\n"
+        "```\n"_s;
 
 // The view's lines by their place.
-enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine, PicturesLine, HeaderLine, TabsLine, TimerLine };
+enum LineAt {
+    HeadingLine,
+    StreakLine,
+    StatsLine,
+    RowLine,
+    DividerLine,
+    ProgressLine,
+    OpenLine,
+    RunLine,
+    MenuLine,
+    SaidLine,
+    MarkdownLine,
+    EmptyLine,
+    DangerLine,
+    FieldsLine,
+    TableHeadLine,
+    TableRowLine,
+    ChartLine,
+    HeatHeadLine,
+    HeatRowLine,
+    MonthLine,
+    PicturesLine,
+    HeaderLine,
+    TabsLine,
+    TimerLine
+};
 
 } // namespace
 
@@ -238,18 +278,19 @@ private Q_SLOTS:
         m_platform = std::make_shared<at::TestPlatform>();
         m_app = std::make_unique<at::App>(m_platform, loadFonts());
         m_tw = &m_platform->newWindow({720, 3000}, 1); // (every line of the view on screen)
-        m_tw->setRasterize(false); // (the scene is what these tests read: no pixels needed)
+        m_tw->setRasterize(false);                     // (the scene is what these tests read: no pixels needed)
         m_view = m_app->newEntity<ExtensionPageView>(m_model.get());
         m_view.update(*m_app, [this](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
             v.onAction = [this](const QString &action, QVariantMap args) {
                 args.insert(u"action"_s, action);
                 m_asked << args;
             };
-            QVariantMap look{{u"label"_s, u"Widok"_s},
-                             {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
-                             {u"today"_s, u"2026-11-30"_s},
-                             {u"weekStart"_s, 1},
-                             {u"weekdays"_s, QStringList{u"pn"_s, u"wt"_s, u"śr"_s, u"cz"_s, u"pt"_s, u"so"_s, u"nd"_s}}};
+            QVariantMap look{
+                    {u"label"_s, u"Widok"_s},
+                    {u"card"_s, QColor(0xf0, 0xf0, 0xff)},
+                    {u"today"_s, u"2026-11-30"_s},
+                    {u"weekStart"_s, 1},
+                    {u"weekdays"_s, QStringList{u"pn"_s, u"wt"_s, u"śr"_s, u"cz"_s, u"pt"_s, u"so"_s, u"nd"_s}}};
             v.setLook(ExtensionPageLook::fromMap(look), cx);
         });
         m_app->openWindow(*m_tw, m_view);
@@ -297,7 +338,8 @@ private Q_SLOTS:
         const at::Rect danger = *m_view.read(*m_app).partBounds(DangerLine, 0);
         bool tinted = false;
         for (const at::Primitive &p : m_tw->lastScene()->primitives())
-            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == tint && q->bounds.contains(danger.center()))
+            if (const auto *q = std::get_if<at::Quad>(&p);
+                q && q->background.color == tint && q->bounds.contains(danger.center()))
                 tinted = true;
         QVERIFY(tinted);
         QVERIFY(m_tw->simulateClick(danger.center()));
@@ -316,7 +358,8 @@ private Q_SLOTS:
         QVERIFY(window().performAccessibilityAction(link->id, at::AccessibilityAction::Click));
         QCOMPARE(m_asked.size(), 1);
         QCOMPARE(m_asked[0].value(u"action"_s).toString(), u"link"_s);
-        QVERIFY2(m_asked[0].value(u"url"_s).toString().contains(u"Ksi"_s), qPrintable(m_asked[0].value(u"url"_s).toString()));
+        QVERIFY2(m_asked[0].value(u"url"_s).toString().contains(u"Ksi"_s),
+                 qPrintable(m_asked[0].value(u"url"_s).toString()));
         // The blocks: a paragraph and two list items, each drawn.
         const QList<ExtensionViewModel::MarkdownBlock> *blocks = m_model->markdownAt(MarkdownLine);
         QVERIFY(blocks);

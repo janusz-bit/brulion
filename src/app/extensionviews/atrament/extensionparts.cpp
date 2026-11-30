@@ -18,7 +18,10 @@ namespace brulion::extensionviews::atr {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ShellExtensionView", text);
+}
 
 // A header's button's words and icon (a run's "play" when it names none).
 std::pair<QString, QString> buttonWordsOf(const vt::Control &c)
@@ -63,8 +66,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Header &h)
         return line;
     const auto [label, icon] = buttonWordsOf(*h.button);
     const QString shown = m_look.touch && !icon.isEmpty() ? QString() : label;
-    return std::move(line).child(smallButton(row, 0, shown, icon, SmallAction::Tap, label, ButtonStyle::Primary,
-                                             m_look.controlHeight));
+    return std::move(line).child(
+            smallButton(row, 0, shown, icon, SmallAction::Tap, label, ButtonStyle::Primary, m_look.controlHeight));
 }
 
 // The tabs: the extension's views as segments (BSegmented), the view drawn raised; a tab opens its
@@ -89,21 +92,22 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Tabs &t)
     const ExtensionPageView *self = this;
     const float iconSize = m_look.iconSize;
     const at::Color ink = m_look.fg;
-    return at::div().flexRow().child(focusable(
-            at::segmented(
-                    u"tabs", words, m_model ? m_model->selectedTab(row) : -1, u16View(t.label),
-                    [self, row](int index, at::Window &, at::App &) {
-                        if (self->m_model)
-                            self->m_model->activateTab(row, index);
-                    },
-                    look,
-                    [icons, iconSize, ink](int index) -> at::AnyElement {
-                        const QString &icon = icons[std::size_t(index)];
-                        return icon.isEmpty() ? at::AnyElement{} : editor::atr::iconElement(icon, iconSize, ink);
-                    }),
-            row, 0)
-                                               .relative()
-                                               .child(tracker(row, 0)));
+    return at::div().flexRow().child(
+            focusable(at::segmented(
+                              u"tabs", words, m_model ? m_model->selectedTab(row) : -1, u16View(t.label),
+                              [self, row](int index, at::Window &, at::App &) {
+                                  if (self->m_model)
+                                      self->m_model->activateTab(row, index);
+                              },
+                              look,
+                              [icons, iconSize, ink](int index) -> at::AnyElement {
+                                  const QString &icon = icons[std::size_t(index)];
+                                  return icon.isEmpty() ? at::AnyElement{}
+                                                        : editor::atr::iconElement(icon, iconSize, ink);
+                              }),
+                      row, 0)
+                    .relative()
+                    .child(tracker(row, 0)));
 }
 
 // The extension's running timer: its icon, its label and the time left, its button that stops it
@@ -143,8 +147,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Timer &t)
                                           .lineClamp(1)
                                           .ariaHidden()
                                           .child(at::text(u16View(label + u" · "_s + left))))
-                           .child(smallButton(row, 0, t.stop.isEmpty() ? tr("Skip") : t.stop, {}, SmallAction::StopTimer, {},
-                                              ButtonStyle::Ghost)))
+                           .child(smallButton(row, 0, t.stop.isEmpty() ? tr("Skip") : t.stop, {},
+                                              SmallAction::StopTimer, {}, ButtonStyle::Ghost)))
             .child(at::div()
                            .wFull()
                            .h(6)

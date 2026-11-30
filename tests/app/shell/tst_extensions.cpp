@@ -96,17 +96,20 @@ const QString kFields = u"---\ntags: [extension]\n---\n```luau\n"
                         "```\n"_s;
 
 // A page's own parts (b.ui.header, tabs, timer) as the model gives them.
-const QString kParts = u"---\ntags: [extension]\n---\n```luau\n"
-                       "b.view(\"czesci\", function(params)\n"
-                       "    return b.ui.column({\n"
-                       "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\") }),\n"
-                       "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view = \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
-                       "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = \"Strony\", view = \"czesci\", params = { group = \"page\" }, selected = true } }),\n"
-                       "        b.ui.timer({ stop = \"Pomiń\" }),\n"
-                       "    })\n"
-                       "end)\n"
-                       "b.command(\"przerwa\", function(ctx) b.timer(90, { label = \"Przerwa\" }) end)\n"
-                       "```\n"_s;
+const QString kParts =
+        u"---\ntags: [extension]\n---\n```luau\n"
+        "b.view(\"czesci\", function(params)\n"
+        "    return b.ui.column({\n"
+        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\") }),\n"
+        "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view "
+        "= \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
+        "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = "
+        "\"Strony\", view = \"czesci\", params = { group = \"page\" }, selected = true } }),\n"
+        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
+        "    })\n"
+        "end)\n"
+        "b.command(\"przerwa\", function(ctx) b.timer(90, { label = \"Przerwa\" }) end)\n"
+        "```\n"_s;
 
 const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "local marks = { [\"dziś\"] = \"skipped\" }\n"

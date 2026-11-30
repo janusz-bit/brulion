@@ -435,8 +435,10 @@ std::optional<Tabs> tabsNode(const QVariantMap &node)
         const QVariantMap item = v.toMap();
         if (textAt(item, u"label"_s).isEmpty() || textAt(item, u"view"_s).isEmpty())
             continue;
-        tabs.items << Tab{textAt(item, u"label"_s), textAt(item, u"icon"_s),
-                          {textAt(item, u"view"_s), item.value(u"params"_s).toMap()}, item.value(u"selected"_s).toBool()};
+        tabs.items << Tab{textAt(item, u"label"_s),
+                          textAt(item, u"icon"_s),
+                          {textAt(item, u"view"_s), item.value(u"params"_s).toMap()},
+                          item.value(u"selected"_s).toBool()};
         if (tabs.items.size() >= kMaxTabs)
             break;
     }
@@ -610,14 +612,13 @@ QList<Line> parseView(const QVariantMap &root)
 namespace {
 
 // Each kind's word in the order of its variant.
-constexpr std::array kLineKinds{QStringView(u"heading"),     QStringView(u"text"),       QStringView(u"empty"),
-                                QStringView(u"markdown"),    QStringView(u"stats"),      QStringView(u"divider"),
-                                QStringView(u"link"),        QStringView(u"button"),     QStringView(u"open"),
-                                QStringView(u"run"),         QStringView(u"menu"),       QStringView(u"row"),
-                                QStringView(u"month"),       QStringView(u"chart"),      QStringView(u"tableHead"),
-                                QStringView(u"tableRow"),    QStringView(u"heatmapHead"), QStringView(u"heatmapRow"),
-                                QStringView(u"pictures"),    QStringView(u"header"),     QStringView(u"tabs"),
-                                QStringView(u"timer")};
+constexpr std::array kLineKinds{
+        QStringView(u"heading"),     QStringView(u"text"),       QStringView(u"empty"),     QStringView(u"markdown"),
+        QStringView(u"stats"),       QStringView(u"divider"),    QStringView(u"link"),      QStringView(u"button"),
+        QStringView(u"open"),        QStringView(u"run"),        QStringView(u"menu"),      QStringView(u"row"),
+        QStringView(u"month"),       QStringView(u"chart"),      QStringView(u"tableHead"), QStringView(u"tableRow"),
+        QStringView(u"heatmapHead"), QStringView(u"heatmapRow"), QStringView(u"pictures"),  QStringView(u"header"),
+        QStringView(u"tabs"),        QStringView(u"timer")};
 static_assert(kLineKinds.size() == std::variant_size_v<LineContent>);
 constexpr std::array kControlKinds{QStringView(u"check"),  QStringView(u"stepper"), QStringView(u"text"),
                                    QStringView(u"link"),   QStringView(u"button"),  QStringView(u"open"),

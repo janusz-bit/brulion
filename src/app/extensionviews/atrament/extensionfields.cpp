@@ -22,9 +22,12 @@ namespace brulion::extensionviews::atr {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ShellExtensionView", text);
+}
 
-constexpr float kInputWidth = 260;  // a text field in a row
+constexpr float kInputWidth = 260; // a text field in a row
 
 // `f` on the view entity `id` (a listener's way to its view: it holds no pointer to change it by).
 template<class F>
@@ -66,8 +69,10 @@ std::optional<ExtensionPageView::FieldWords> ExtensionPageView::fieldWords(const
         return FieldWords{input->value, input->placeholder, input->label.isEmpty() ? input->placeholder : input->label,
                           input->multiline};
     if (const auto *stepper = std::get_if<vt::Stepper>(&c))
-        return FieldWords{formatNumber(stepper->value), {},
-                          stepper->unit.isEmpty() ? tr("Number") : tr("Number (%1)").arg(stepper->unit), false};
+        return FieldWords{formatNumber(stepper->value),
+                          {},
+                          stepper->unit.isEmpty() ? tr("Number") : tr("Number (%1)").arg(stepper->unit),
+                          false};
     return std::nullopt;
 }
 
@@ -81,7 +86,8 @@ bool ExtensionPageView::keepField(int row, int control, const FieldWords &words,
     const at::TextInput &current = f.input.read(cx.app());
     const bool editing = current.focusHandle().isFocused(window);
     const bool text = !editing && f.shown != words.text;
-    if (text || current.options().placeholder != u16View(words.placeholder) || current.options().label != u16View(words.label)) {
+    if (text || current.options().placeholder != u16View(words.placeholder)
+        || current.options().label != u16View(words.label)) {
         f.input.update(cx.app(), [&](at::TextInput &t, at::Context<at::TextInput> &c) {
             t.setPlaceholder(u16View(words.placeholder), c);
             if (t.options().label != u16View(words.label))
@@ -94,7 +100,8 @@ bool ExtensionPageView::keepField(int row, int control, const FieldWords &words,
     return editing;
 }
 
-ExtensionPageView::Field &ExtensionPageView::field(int row, int control, bool multiline, at::Context<ExtensionPageView> &cx)
+ExtensionPageView::Field &ExtensionPageView::field(int row, int control, bool multiline,
+                                                   at::Context<ExtensionPageView> &cx)
 {
     Field &f = m_fields[{row, control}];
     if (!f.input || f.input.read(cx.app()).multiline() != multiline) {
@@ -105,9 +112,8 @@ ExtensionPageView::Field &ExtensionPageView::field(int row, int control, bool mu
         f.input = cx.newEntity<at::TextInput>(std::move(options));
         f.shown.clear();
         f.submitted = cx.subscribe<at::TextInput::Submitted>(
-                f.input, [row, control](ExtensionPageView &v, const at::TextInput::Submitted &, at::Context<ExtensionPageView> &) {
-                    v.submitField(row, control);
-                });
+                f.input, [row, control](ExtensionPageView &v, const at::TextInput::Submitted &,
+                                        at::Context<ExtensionPageView> &) { v.submitField(row, control); });
     }
     return f;
 }
@@ -123,7 +129,8 @@ void ExtensionPageView::setFieldText(int row, int control, const QString &text)
     const auto it = m_fields.find({row, control});
     if (it == m_fields.end() || !m_app)
         return;
-    it->second.input.update(*m_app, [&](at::TextInput &t, at::Context<at::TextInput> &c) { t.setText(u16View(text), c); });
+    it->second.input.update(*m_app,
+                            [&](at::TextInput &t, at::Context<at::TextInput> &c) { t.setText(u16View(text), c); });
 }
 
 // Enter in a text field (Ctrl+Enter in one of several lines), its button: its text to its action —
@@ -162,7 +169,9 @@ void ExtensionPageView::later(std::function<void(shell::ExtensionViewModel &)> f
 // A stepper's typed number to its action.
 void ExtensionPageView::enterLater(int row, int control)
 {
-    later([row, control, text = fieldText(row, control)](shell::ExtensionViewModel &m) { m.enterValue(row, control, text); });
+    later([row, control, text = fieldText(row, control)](shell::ExtensionViewModel &m) {
+        m.enterValue(row, control, text);
+    });
 }
 
 // − / + (or ↑ / ↓ in the number): what is typed first, then a step from the number shown.
@@ -201,7 +210,9 @@ void ExtensionPageView::commitSlide()
         return;
     const double value = vt::snapped(*slider, s->value);
     if (value != slider->value)
-        later([row = s->row, control = s->control, value](shell::ExtensionViewModel &m) { m.activateControl(row, control, value); });
+        later([row = s->row, control = s->control, value](shell::ExtensionViewModel &m) {
+            m.activateControl(row, control, value);
+        });
 }
 
 const vt::Control *ExtensionPageView::controlAt(int row, int control) const
@@ -224,8 +235,13 @@ at::AnyElement ExtensionPageView::caption(const QString &text) const
     if (text.isEmpty())
         return {};
     // (Its field is named by it: a screen reader hears it once, as the field's name.)
-    return at::div().textSize(m_look.smallSize).textColor(m_look.muted).lineClamp(1).whitespaceNowrap().ariaHidden().child(
-            at::text(u16View(text)));
+    return at::div()
+            .textSize(m_look.smallSize)
+            .textColor(m_look.muted)
+            .lineClamp(1)
+            .whitespaceNowrap()
+            .ariaHidden()
+            .child(at::text(u16View(text)));
 }
 
 // BTextField's frame around what is typed: its surface, a frame that darkens on hover, the focus
@@ -249,7 +265,8 @@ at::Div ExtensionPageView::fieldFrame(at::Div content, const at::FocusHandle &fo
 // its own for Tab and its part (its field's control + kSubmit).
 at::AnyElement ExtensionPageView::submitButton(int row, int index, const QString &label)
 {
-    return smallButton(row, index + kSubmit, label.isEmpty() ? tr("Add") : label, {}, SmallAction::Submit, {}, ButtonStyle::Primary);
+    return smallButton(row, index + kSubmit, label.isEmpty() ? tr("Add") : label, {}, SmallAction::Submit, {},
+                       ButtonStyle::Primary);
 }
 
 // What is typed, in BTextField's frame: one line as tall as a control, or several (Ctrl+Enter gives
@@ -259,8 +276,10 @@ at::Div ExtensionPageView::inputFrame(int row, int index, const at::Entity<at::T
     at::Div frame = fieldFrame(at::div().flex1().minW0().px(10).child(input), input.read(*m_app).focusHandle());
     if (!multiline)
         return std::move(frame).h(m_look.controlHeight).flexCol().justifyCenter();
-    return std::move(frame).minH(1.5f * m_look.controlHeight).py(6).onKeyDown(
-            [id = m_id, row, index](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+    return std::move(frame)
+            .minH(1.5f * m_look.controlHeight)
+            .py(6)
+            .onKeyDown([id = m_id, row, index](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 if (e.keystroke.toString() != u"ctrl-enter")
                     return;
                 withView(a, id, [row, index](ExtensionPageView &v) { v.submitField(row, index); });
@@ -281,12 +300,19 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
                            .child(inputFrame(row, index, it->second.input, in.multiline))
                            .child(submitButton(row, index, in.submit));
     at::Div aligned = in.multiline ? std::move(line).itemsEnd() : std::move(line).itemsCenter(); // (never onto itself)
-    at::Div field = at::div().relative().flexCol().gap(4).child(caption(in.label)).child(std::move(aligned)).child(tracker(row, index));
+    at::Div field = at::div()
+                            .relative()
+                            .flexCol()
+                            .gap(4)
+                            .child(caption(in.label))
+                            .child(std::move(aligned))
+                            .child(tracker(row, index));
     return place.alone ? std::move(field).wFull() : std::move(field).w(kInputWidth).flexShrink(1).minW0();
 }
 
 // A stepper's − or +: an icon button that steps it (its name says the number it steps from).
-at::AnyElement ExtensionPageView::stepButton(int row, int index, const QString &icon, const QString &name, int direction) const
+at::AnyElement ExtensionPageView::stepButton(int row, int index, const QString &icon, const QString &name,
+                                             int direction) const
 {
     return at::div()
             .size(m_look.touch ? m_look.controlHeight : m_look.smallButtonHeight)
@@ -383,11 +409,12 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
     look.knob = m_look.switchKnob;
     look.textSize = m_look.textSize;
     look.touch = m_look.touch;
-    return focusable(at::switchControl(
-                             u"toggle", t.on, u16View(t.label),
-                             [self, row, index](bool on, at::Window &, at::App &) { self->tap(row, index, on ? 1 : 0); },
-                             look),
-                     row, index)
+    return focusable(
+                   at::switchControl(
+                           u"toggle", t.on, u16View(t.label),
+                           [self, row, index](bool on, at::Window &, at::App &) { self->tap(row, index, on ? 1 : 0); },
+                           look),
+                   row, index)
             .relative()
             .when(m_look.touch, [this](at::Div &&d) { return std::move(d).minH(m_look.controlHeight); })
             .when(place.alone, [](at::Div &&d) { return std::move(d).wFull(); })
@@ -403,15 +430,18 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
     look.rail = m_look.track;
     look.fill = m_look.accent;
     look.touch = m_look.touch;
-    const QString shown = s.unit.isEmpty() ? formatNumber(vt::snapped(s, value)) : formatNumber(vt::snapped(s, value)) + u' ' + s.unit;
+    const QString shown = s.unit.isEmpty() ? formatNumber(vt::snapped(s, value))
+                                           : formatNumber(vt::snapped(s, value)) + u' ' + s.unit;
     const at::EntityId id = m_id;
-    at::Div track = at::slider(u"slider", float(value), float(s.min), float(s.max), float(s.step), u16View(s.label),
-                               [id, row, index](float to, at::Window &, at::App &a) {
-                                   a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
-                                       v.slideTo(row, index, double(to), c);
-                                   });
-                               },
-                               look)
+    at::Div track = at::slider(
+                            u"slider", float(value), float(s.min), float(s.max), float(s.step), u16View(s.label),
+                            [id, row, index](float to, at::Window &, at::App &a) {
+                                a.updateEntity<ExtensionPageView>(
+                                        id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
+                                            v.slideTo(row, index, double(to), c);
+                                        });
+                            },
+                            look)
                             .flex1()
                             .ariaValue(u16View(shown)); // ("82,5 kg", as it shows)
     return at::div()

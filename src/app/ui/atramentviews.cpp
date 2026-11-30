@@ -271,7 +271,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>},
                        {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>},
 #ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
-                       {u"extension", &make<brulion::extensionviews::atr::ExtensionPageView, brulion::shell::ExtensionViewModel>},
+        {u"extension", &make<brulion::extensionviews::atr::ExtensionPageView, brulion::shell::ExtensionViewModel>},
 #endif
 };
 

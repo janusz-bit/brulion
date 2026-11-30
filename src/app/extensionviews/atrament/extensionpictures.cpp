@@ -26,7 +26,10 @@ namespace brulion::extensionviews::atr {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ShellExtensionView", text);
+}
 
 constexpr float kGap = 8;
 constexpr float kMaxBox = 360; // a box's height at most
@@ -42,7 +45,8 @@ void ExtensionPageView::followPictures(at::Context<ExtensionPageView> &cx)
     at::App *app = &cx.app();
     const at::EntityId id = cx.entityId();
     m_pictureSubscription = editor::atr::PictureCache::shared()->subscribe([app, id] {
-        app->updateEntity<ExtensionPageView>(id, [](ExtensionPageView &, at::Context<ExtensionPageView> &c) { c.notify(); });
+        app->updateEntity<ExtensionPageView>(
+                id, [](ExtensionPageView &, at::Context<ExtensionPageView> &c) { c.notify(); });
     });
 }
 
@@ -83,7 +87,8 @@ at::AnyElement ExtensionPageView::pictureBox(const vt::Picture &p, const shell::
     if (shown.state != u"ready")
         return boxMessage(pictureProblem(p, shown));
     const int side = editor::atr::PictureCache::sideFor(width - 2, height - 2, m_scale);
-    const editor::atr::PictureCache::Result r = editor::atr::PictureCache::shared()->picture(p.src, QUrl(shown.url), side);
+    const editor::atr::PictureCache::Result r =
+            editor::atr::PictureCache::shared()->picture(p.src, QUrl(shown.url), side);
     if (r.image)
         return at::img(r.image)
                 .objectFit(at::ObjectFit::Contain)
@@ -103,9 +108,11 @@ at::AnyElement ExtensionPageView::boxMessage(const QString &text) const
 // BSpinner: once around in 850 ms, in 2400 with reduced motion (drawn at a clock slowed so much).
 at::AnyElement ExtensionPageView::spinnerElement() const
 {
-    return at::canvas([size = m_look.iconSize + 4, colour = m_look.muted, calm = m_look.reducedMotion](at::Rect b, at::Window &w, at::App &a) {
+    return at::canvas([size = m_look.iconSize + 4, colour = m_look.muted,
+                       calm = m_look.reducedMotion](at::Rect b, at::Window &w, at::App &a) {
                const std::chrono::steady_clock::time_point now = a.platform().now();
-               const auto shown = calm ? std::chrono::steady_clock::time_point(now.time_since_epoch() * 850 / 2400) : now;
+               const auto shown =
+                       calm ? std::chrono::steady_clock::time_point(now.time_since_epoch() * 850 / 2400) : now;
                at::paintSpinner(w, b.center(), size, colour, shown);
            })
             .size(m_look.iconSize + 4);
@@ -126,31 +133,37 @@ QString ExtensionPageView::pictureName(const vt::Picture &p)
 at::AnyElement ExtensionPageView::pictureTile(const vt::Picture &p, const shell::ExtensionViewModel::PictureShown &s,
                                               float width, float height)
 {
-    at::Div tile = at::div()
-                           .w(width)
-                           .flexCol()
-                           .gap(4)
-                           .role(at::Role::Image)
-                           .ariaLabel(u16View(pictureName(p)))
-                           .ariaDescription(u16View(s.state == u"loading" ? QCoreApplication::translate("BSpinner", "Loading")
-                                                                           : pictureProblem(p, s)))
-                           .child(at::div()
-                                          .w(width)
-                                          .h(height)
-                                          .rounded(m_look.cardRadius)
-                                          .bg(m_look.sunken)
-                                          .border(1)
-                                          .borderColor(m_look.cardBorder)
-                                          .overflowHidden()
-                                          .flexCol()
-                                          .itemsCenter()
-                                          .justifyCenter()
-                                          .ariaHidden()
-                                          .child(pictureBox(p, s, width, height)));
+    at::Div tile =
+            at::div()
+                    .w(width)
+                    .flexCol()
+                    .gap(4)
+                    .role(at::Role::Image)
+                    .ariaLabel(u16View(pictureName(p)))
+                    .ariaDescription(u16View(s.state == u"loading" ? QCoreApplication::translate("BSpinner", "Loading")
+                                                                   : pictureProblem(p, s)))
+                    .child(at::div()
+                                   .w(width)
+                                   .h(height)
+                                   .rounded(m_look.cardRadius)
+                                   .bg(m_look.sunken)
+                                   .border(1)
+                                   .borderColor(m_look.cardBorder)
+                                   .overflowHidden()
+                                   .flexCol()
+                                   .itemsCenter()
+                                   .justifyCenter()
+                                   .ariaHidden()
+                                   .child(pictureBox(p, s, width, height)));
     if (p.caption.isEmpty())
         return tile;
-    return std::move(tile).child(
-            at::div().textSize(m_look.smallSize).textColor(m_look.muted).textCenter().lineClamp(1).ariaHidden().child(at::text(u16View(p.caption))));
+    return std::move(tile).child(at::div()
+                                         .textSize(m_look.smallSize)
+                                         .textColor(m_look.muted)
+                                         .textCenter()
+                                         .lineClamp(1)
+                                         .ariaHidden()
+                                         .child(at::text(u16View(p.caption))));
 }
 
 // A pictures line: its caption, its pictures two to a line on a phone and up to four on a wider
@@ -165,8 +178,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Picture
     const float height = std::min(kMaxBox, std::round(width * 2 / 3));
     at::Div tiles = at::div().wFull().flexRow().flexWrap().gap(kGap);
     for (int i = 0; i < count; ++i)
-        std::move(tiles).child(pictureTile(pictures.items[i], shown ? shown->value(i) : shell::ExtensionViewModel::PictureShown{},
-                                           width, height));
+        std::move(tiles).child(pictureTile(
+                pictures.items[i], shown ? shown->value(i) : shell::ExtensionViewModel::PictureShown{}, width, height));
     const QString waiting = m_model ? m_model->picturesWaitingAt(row) : QString();
     return at::div()
             .wFull()

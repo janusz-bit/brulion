@@ -303,8 +303,9 @@ struct Timer {
 };
 inline constexpr int kMaxTabs = 8;
 
-using LineContent = std::variant<Heading, Text, Empty, Markdown, Stats, Divider, Link, Button, Open, Run, MenuButton, Row,
-                                 Month, Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures, Header, Tabs, Timer>;
+using LineContent =
+        std::variant<Heading, Text, Empty, Markdown, Stats, Divider, Link, Button, Open, Run, MenuButton, Row, Month,
+                     Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures, Header, Tabs, Timer>;
 struct Line {
     LineContent content;
     CardPart card = CardPart::None;

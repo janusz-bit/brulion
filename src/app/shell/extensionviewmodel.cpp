@@ -80,15 +80,16 @@ QList<ExtensionViewModel::MarkdownBlock> ExtensionViewModel::markdownBlocks(cons
 // or front matter as their text (code without its fences), a rule, else its words — a heading in
 // bold, a list item after its bullet or number —; indented by its depth, room after it (10 after a
 // blank line, 2 after a list item, else 6).
-std::optional<ExtensionViewModel::MarkdownBlock> ExtensionViewModel::markdownBlock(const markdown::BlockEntry &b,
-                                                                                    const markdown::InlineRenderer &renderer)
+std::optional<ExtensionViewModel::MarkdownBlock>
+ExtensionViewModel::markdownBlock(const markdown::BlockEntry &b, const markdown::InlineRenderer &renderer)
 {
     static const QRegularExpression ordered(u"^\\s*(\\d{1,9}[.)])"_s);
     const int indent = b.depth * 18;
     const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
-    if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html || b.kind == BlockKind::Frontmatter)
-        return MarkdownBlock{MarkdownBlock::Preformatted, b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body,
-                             indent, below};
+    if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html
+        || b.kind == BlockKind::Frontmatter)
+        return MarkdownBlock{MarkdownBlock::Preformatted,
+                             b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body, indent, below};
     if (b.kind == BlockKind::Rule)
         return MarkdownBlock{MarkdownBlock::Rule, {}, 0, 0};
     QString html = renderer.renderBlock(b.body, b.kind);
@@ -119,7 +120,9 @@ QString ExtensionViewModel::markdownHtml(const QList<MarkdownBlock> &blocks)
             break;
         case MarkdownBlock::Rule: out += u"<hr/>"_s; break;
         case MarkdownBlock::Words:
-            out += u"<p style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</p>"_s.arg(b.below).arg(b.indent).arg(b.html);
+            out += u"<p style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</p>"_s.arg(b.below)
+                           .arg(b.indent)
+                           .arg(b.html);
             break;
         }
     }
@@ -219,7 +222,10 @@ QVariantList tabsFor(const vt::Tabs &tabs, int selected)
     QVariantList out;
     for (qsizetype i = 0; i < tabs.items.size(); ++i) {
         const vt::Tab &t = tabs.items[i];
-        out << QVariantMap{{u"value"_s, int(i)}, {u"text"_s, t.label}, {u"view"_s, t.target.view}, {u"icon"_s, t.icon},
+        out << QVariantMap{{u"value"_s, int(i)},
+                           {u"text"_s, t.label},
+                           {u"view"_s, t.target.view},
+                           {u"icon"_s, t.icon},
                            {u"selected"_s, i == selected}};
     }
     return out;
@@ -639,7 +645,10 @@ QHash<int, QByteArray> ExtensionViewModel::roleNames() const
             {StyledRole, "lineStyled"},       {BareRole, "lineBare"}};
 }
 
-WorkspaceExtensions *ExtensionViewModel::extensions() const { return m_extensions; }
+WorkspaceExtensions *ExtensionViewModel::extensions() const
+{
+    return m_extensions;
+}
 
 void ExtensionViewModel::setExtensions(WorkspaceExtensions *extensions)
 {

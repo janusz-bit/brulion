@@ -11,8 +11,8 @@
 
 #include <algorithm>
 #include <array>
-#include <type_traits>
 #include <cmath>
+#include <type_traits>
 
 using namespace Qt::StringLiterals;
 namespace at = brulion::atrament;
@@ -23,9 +23,12 @@ namespace brulion::extensionviews::atr {
 
 namespace {
 
-QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ShellExtensionView", text);
+}
 
-constexpr float kGap = 8;    // between a row's controls (Theme.space2)
+constexpr float kGap = 8;     // between a row's controls (Theme.space2)
 constexpr float kRowPad = 12; // inside a row's own card (Theme.space3)
 
 // The look's colours and sizes by name (AtramentView.viewLook: ShellExtensionView's Theme tokens).
@@ -93,12 +96,13 @@ ButtonInk buttonInk(const ExtensionPageLook &l, const vt::ButtonLook &b)
         return {l.onAccent, l.accentSolid, l.accentSolid};
     // Each tone's ink and tint, in the order of vt::Tone (None: the words' colour on the card).
     using C = at::Color ExtensionPageLook::*;
-    static constexpr std::array<std::pair<C, C>, 6> kTones{{{&ExtensionPageLook::fg, &ExtensionPageLook::card},
-                                                            {&ExtensionPageLook::successText, &ExtensionPageLook::successBg},
-                                                            {&ExtensionPageLook::dangerText, &ExtensionPageLook::dangerBg},
-                                                            {&ExtensionPageLook::accent, &ExtensionPageLook::accentBg},
-                                                            {&ExtensionPageLook::warningText, &ExtensionPageLook::warningBg},
-                                                            {&ExtensionPageLook::infoText, &ExtensionPageLook::infoBg}}};
+    static constexpr std::array<std::pair<C, C>, 6> kTones{
+            {{&ExtensionPageLook::fg, &ExtensionPageLook::card},
+             {&ExtensionPageLook::successText, &ExtensionPageLook::successBg},
+             {&ExtensionPageLook::dangerText, &ExtensionPageLook::dangerBg},
+             {&ExtensionPageLook::accent, &ExtensionPageLook::accentBg},
+             {&ExtensionPageLook::warningText, &ExtensionPageLook::warningBg},
+             {&ExtensionPageLook::infoText, &ExtensionPageLook::infoBg}}};
     const auto [ink, tint] = kTones[std::size_t(b.tone)];
     return {l.*ink, l.*tint, b.tone == vt::Tone::None ? l.border : (l.*ink).fadedBy(0.35f)};
 }
@@ -118,11 +122,12 @@ QString keyCaption(const QString &key, bool touch)
 {
     if (touch || key.isEmpty())
         return {};
-    static const QHash<QString, const char *> kCaptions{{u"space"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Space")},
-                                                       {u"enter"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Enter")},
-                                                       {u"escape"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Esc")},
-                                                       {u"backspace"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Backspace")},
-                                                       {u"ctrl+z"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Ctrl+Z")}};
+    static const QHash<QString, const char *> kCaptions{
+            {u"space"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Space")},
+            {u"enter"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Enter")},
+            {u"escape"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Esc")},
+            {u"backspace"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Backspace")},
+            {u"ctrl+z"_s, QT_TRANSLATE_NOOP("ShellExtensionView", "Ctrl+Z")}};
     const char *caption = kCaptions.value(key);
     return caption ? tr(caption) : key.toUpper();
 }
@@ -136,8 +141,14 @@ struct CheckLook {
 constexpr std::array<CheckLook, 3> kCheckLooks{{{QT_TRANSLATE_NOOP("ShellExtensionView", "not done"), u"todo"},
                                                 {QT_TRANSLATE_NOOP("ShellExtensionView", "done"), u"done"},
                                                 {QT_TRANSLATE_NOOP("ShellExtensionView", "skipped"), u"cancelled"}}};
-QString checkStateWords(vt::CheckState state) { return tr(kCheckLooks[std::size_t(state)].words); }
-QString boxStatus(vt::CheckState state) { return QString::fromUtf16(kCheckLooks[std::size_t(state)].box); }
+QString checkStateWords(vt::CheckState state)
+{
+    return tr(kCheckLooks[std::size_t(state)].words);
+}
+QString boxStatus(vt::CheckState state)
+{
+    return QString::fromUtf16(kCheckLooks[std::size_t(state)].box);
+}
 
 } // namespace
 
@@ -153,7 +164,8 @@ ExtensionPageLook ExtensionPageLook::fromMap(const QVariantMap &look)
     l.weekStart = std::clamp(look.value(u"weekStart"_s, 1).toInt(), 1, 7);
     l.weekdays = look.value(u"weekdays"_s).toStringList();
     l.label = look.value(u"label"_s).toString();
-    l.box = {views::atr::colorAt(look, u"boxOpen"_s, l.box.open), views::atr::colorAt(look, u"boxClosed"_s, l.box.closed),
+    l.box = {views::atr::colorAt(look, u"boxOpen"_s, l.box.open),
+             views::atr::colorAt(look, u"boxClosed"_s, l.box.closed),
              views::atr::colorAt(look, u"boxMark"_s, l.box.mark)};
     l.text.text = l.fg;
     l.text.muted = l.muted;
@@ -222,20 +234,22 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
             .onMouseUp(at::MouseButton::Left,
                        [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
                            // A slider let go: its value to its action.
-                           a.updateEntity<ExtensionPageView>(id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
-                               v.m_pointerHeld = false;
-                               v.commitSlide();
-                           });
+                           a.updateEntity<ExtensionPageView>(
+                                   id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
+                                       v.m_pointerHeld = false;
+                                       v.commitSlide();
+                                   });
                        })
             .onMouseDown(at::MouseButton::Left,
                          [id](const at::MouseDownEvent &, at::Window &, at::App &a) {
                              // A press: no ring until the keyboard moves the focus again (and a
                              // slider's value waits for the release).
-                             a.updateEntity<ExtensionPageView>(id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
-                                 v.m_pointerHeld = true;
-                                 if (std::exchange(v.m_keyboardFocus, false))
-                                     c.notify();
-                             });
+                             a.updateEntity<ExtensionPageView>(
+                                     id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
+                                         v.m_pointerHeld = true;
+                                         if (std::exchange(v.m_keyboardFocus, false))
+                                             c.notify();
+                                     });
                          })
             .bg(m_look.background)
             .textSize(m_look.textSize)
@@ -315,8 +329,8 @@ bool reachable(const Variant &v)
 {
     return std::visit(
             [](const auto &k) {
-                return kOneOf<std::decay_t<decltype(k)>, vt::Link, vt::Button, vt::Open, vt::Run, vt::MenuButton, vt::Check,
-                              vt::Input, vt::Stepper, vt::Select, vt::Slider, vt::DateField, vt::Toggle>;
+                return kOneOf<std::decay_t<decltype(k)>, vt::Link, vt::Button, vt::Open, vt::Run, vt::MenuButton,
+                              vt::Check, vt::Input, vt::Stepper, vt::Select, vt::Slider, vt::DateField, vt::Toggle>;
             },
             v);
 }
@@ -360,7 +374,8 @@ std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
 }
 
 // The place in `order` of the thing that has the focus (−1: none of them).
-std::ptrdiff_t ExtensionPageView::focusedIn(const std::vector<std::pair<int, int>> &order, const at::Window &window) const
+std::ptrdiff_t ExtensionPageView::focusedIn(const std::vector<std::pair<int, int>> &order,
+                                            const at::Window &window) const
 {
     for (std::size_t i = 0; i < order.size(); ++i) {
         const at::FocusHandle *handle = drawnFocus(order[i]);
@@ -486,12 +501,30 @@ at::AnyElement ExtensionPageView::content(int row, const vt::LineContent &line, 
 
 // Each kind of line drawn (a line's link or button keeps its own width at the line's start, a run's
 // is centred, a "⋯" at the line's end).
-at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::Heading &h) { return heading(h, inCard); }
-at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Text &t) { return textLine(t); }
-at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Empty &e) { return empty(e); }
-at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Markdown &m) { return markdown(row, m); }
-at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Stats &s) { return stats(s); }
-at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Divider &) { return divider(); }
+at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::Heading &h)
+{
+    return heading(h, inCard);
+}
+at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Text &t)
+{
+    return textLine(t);
+}
+at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Empty &e)
+{
+    return empty(e);
+}
+at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Markdown &m)
+{
+    return markdown(row, m);
+}
+at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Stats &s)
+{
+    return stats(s);
+}
+at::AnyElement ExtensionPageView::lineOf(int, bool, const vt::Divider &)
+{
+    return divider();
+}
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Link &l)
 {
     return at::div().flexRow().child(linkText(row, -1, l.label.isEmpty() ? l.target.page : l.label));
@@ -513,7 +546,10 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::MenuButton &m)
 {
     return at::div().flexRow().justifyEnd().child(menuButton(row, -1, m.label));
 }
-at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Row &r) { return this->row(row, r, inCard); }
+at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::Row &r)
+{
+    return this->row(row, r, inCard);
+}
 
 at::AnyElement ExtensionPageView::heading(const vt::Heading &h, bool inCard) const
 {
@@ -541,13 +577,8 @@ at::AnyElement ExtensionPageView::textLine(const vt::Text &t) const
                   [&](at::Div &&d) {
                       const float line = m_look.textSize * m_look.lineHeight;
                       return std::move(d).child(
-                              at::div()
-                                      .flexShrink0()
-                                      .h(line)
-                                      .flexCol()
-                                      .justifyCenter()
-                                      .child(editor::atr::iconElement(t.icon, m_look.iconSize,
-                                                                      t.tone == vt::Tone::None ? m_look.muted : colour)));
+                              at::div().flexShrink0().h(line).flexCol().justifyCenter().child(editor::atr::iconElement(
+                                      t.icon, m_look.iconSize, t.tone == vt::Tone::None ? m_look.muted : colour)));
                   })
             .child(at::div().flex1().minW0().child(at::text(u16View(t.text))));
 }
@@ -556,41 +587,36 @@ at::AnyElement ExtensionPageView::empty(const vt::Empty &e) const
 {
     // BEmptyState: its icon (the gym's dumbbell without one) in a 64-px round badge, the title, the
     // sentence, centred, 12 px apart (and 4 more under the badge).
-    return at::div()
-            .wFull()
-            .flexCol()
-            .itemsCenter()
-            .pt(16)
-            .pb(16)
-            .child(at::div()
-                           .wFull()
-                           .maxW(440)
-                           .flexCol()
-                           .itemsCenter()
-                           .gap(12)
-                           .textCenter()
-                           .child(at::div()
-                                          .size(64)
-                                          .mb(4)
-                                          .roundedFull()
-                                          .bg(m_look.sunken)
-                                          .border(1)
-                                          .borderColor(m_look.cardBorder)
-                                          .flexCol()
-                                          .itemsCenter()
-                                          .justifyCenter()
-                                          .ariaHidden()
-                                          .child(editor::atr::iconElement(e.icon.isEmpty() ? u"dumbbell"_s : e.icon, 28,
-                                                                          m_look.faint)))
-                           .child(at::div()
-                                          .role(at::Role::Heading)
-                                          .ariaLevel(2)
-                                          .textSize(m_look.titleSize)
-                                          .fontSemibold()
-                                          .child(at::text(u16View(e.title))))
-                           .when(!e.text.isEmpty(), [&](at::Div &&d) {
-                               return std::move(d).child(at::div().textColor(m_look.muted).child(at::text(u16View(e.text))));
-                           }));
+    return at::div().wFull().flexCol().itemsCenter().pt(16).pb(16).child(
+            at::div()
+                    .wFull()
+                    .maxW(440)
+                    .flexCol()
+                    .itemsCenter()
+                    .gap(12)
+                    .textCenter()
+                    .child(at::div()
+                                   .size(64)
+                                   .mb(4)
+                                   .roundedFull()
+                                   .bg(m_look.sunken)
+                                   .border(1)
+                                   .borderColor(m_look.cardBorder)
+                                   .flexCol()
+                                   .itemsCenter()
+                                   .justifyCenter()
+                                   .ariaHidden()
+                                   .child(editor::atr::iconElement(e.icon.isEmpty() ? u"dumbbell"_s : e.icon, 28,
+                                                                   m_look.faint)))
+                    .child(at::div()
+                                   .role(at::Role::Heading)
+                                   .ariaLevel(2)
+                                   .textSize(m_look.titleSize)
+                                   .fontSemibold()
+                                   .child(at::text(u16View(e.title))))
+                    .when(!e.text.isEmpty(), [&](at::Div &&d) {
+                        return std::move(d).child(at::div().textColor(m_look.muted).child(at::text(u16View(e.text))));
+                    }));
 }
 
 // One block of a Markdown line, indented by its depth with its room after it: a rule, code or a
@@ -600,9 +626,13 @@ at::AnyElement ExtensionPageView::markdownBlock(const shell::ExtensionViewModel:
     using Kind = shell::ExtensionViewModel::MarkdownBlock::Kind;
     at::Div block = at::div().wFull().ml(float(b.indent)).mb(float(b.below));
     if (b.kind == Kind::Rule)
-        return std::move(block).h(12).flexCol().justifyCenter().ariaHidden().child(at::div().wFull().h(1).bg(m_look.cardBorder));
+        return std::move(block).h(12).flexCol().justifyCenter().ariaHidden().child(
+                at::div().wFull().h(1).bg(m_look.cardBorder));
     if (b.kind == Kind::Preformatted)
-        return std::move(block).fontFamily(m_look.text.codeFamily).textSize(m_look.smallSize).child(at::text(u16View(b.html)));
+        return std::move(block)
+                .fontFamily(m_look.text.codeFamily)
+                .textSize(m_look.smallSize)
+                .child(at::text(u16View(b.html)));
     const ExtensionPageView *self = this;
     const markdown::RenderedText &rt = renderedText(b.html);
     at::Text words = at::text(u16View(rt.text)).spans(editor::atr::renderedSpans(rt, m_look.text));
@@ -704,7 +734,8 @@ at::AnyElement ExtensionPageView::statTile(const vt::Stat &stat) const
 
 at::AnyElement ExtensionPageView::divider() const
 {
-    return at::div().wFull().h(12).flexCol().justifyCenter().ariaHidden().child(at::div().wFull().h(1).bg(m_look.cardBorder));
+    return at::div().wFull().h(12).flexCol().justifyCenter().ariaHidden().child(
+            at::div().wFull().h(1).bg(m_look.cardBorder));
 }
 
 at::AnyElement ExtensionPageView::linkText(int row, int control, const QString &label)
@@ -732,7 +763,8 @@ at::AnyElement ExtensionPageView::linkText(int row, int control, const QString &
 }
 
 // A button's first line: its icon, its words (one line), its key's caption (fainter).
-at::Div ExtensionPageView::buttonWords(const QString &label, const vt::ButtonLook &look, at::Color ink, const QString &caption) const
+at::Div ExtensionPageView::buttonWords(const QString &label, const vt::ButtonLook &look, at::Color ink,
+                                       const QString &caption) const
 {
     return at::div()
             .flexRow()
@@ -740,7 +772,9 @@ at::Div ExtensionPageView::buttonWords(const QString &label, const vt::ButtonLoo
             .justifyCenter()
             .gap(8)
             .when(!look.icon.isEmpty(),
-                  [&](at::Div &&d) { return std::move(d).child(editor::atr::iconElement(look.icon, m_look.iconSize, ink)); })
+                  [&](at::Div &&d) {
+                      return std::move(d).child(editor::atr::iconElement(look.icon, m_look.iconSize, ink));
+                  })
             .child(at::div().minW0().lineClamp(1).fontSemibold().child(at::text(u16View(label))))
             .when(!caption.isEmpty(), [&](at::Div &&d) {
                 return std::move(d).child(at::div()
@@ -779,7 +813,9 @@ at::AnyElement ExtensionPageView::button(int row, int control, const QString &la
             .role(at::Role::Button)
             .ariaLabel(u16View(name))
             .when(!caption.isEmpty(),
-                  [&caption](at::Div &&d) { return std::move(d).ariaDescription(u16View(tr("Shortcut: %1").arg(caption))); })
+                  [&caption](at::Div &&d) {
+                      return std::move(d).ariaDescription(u16View(tr("Shortcut: %1").arg(caption)));
+                  })
             .onClick([self, row, control](const at::ClickEvent &, at::Window &w, at::App &) {
                 self->tap(row, control);
                 w.stopPropagation();
@@ -805,35 +841,39 @@ at::Div ExtensionPageView::buttonPaint(at::Div d, bool bare, bool normal, at::Co
     // (One hover: the surface, and a framed one's frame; none while it does nothing.)
     const std::optional<at::Color> frameHover = bare ? std::nullopt : std::optional(m_look.buttonBorderHover);
     at::Div painted = std::move(d) // (a new Div: a Div moved onto itself loses what it holds)
-                .px((normal ? 14 : 10) - (bare ? 0 : 1))
-                .rounded(m_look.radius)
-                .bg(surface)
-                .when(enabled, [&](at::Div &&x) {
-                    return std::move(x)
-                            .cursorPointer()
-                            .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
-                                s.background = at::Background::solid(c);
-                                if (frameHover)
-                                    s.borderColor = *frameHover;
-                            })
-                            .active([c = over(m_look.pressed, surface)](at::Style &s) { s.background = at::Background::solid(c); });
-                });
+                              .px((normal ? 14 : 10) - (bare ? 0 : 1))
+                              .rounded(m_look.radius)
+                              .bg(surface)
+                              .when(enabled, [&](at::Div &&x) {
+                                  return std::move(x)
+                                          .cursorPointer()
+                                          .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
+                                              s.background = at::Background::solid(c);
+                                              if (frameHover)
+                                                  s.borderColor = *frameHover;
+                                          })
+                                          .active([c = over(m_look.pressed, surface)](at::Style &s) {
+                                              s.background = at::Background::solid(c);
+                                          });
+                              });
     return bare ? std::move(painted) : std::move(painted).border(1).borderColor(m_look.buttonBorder);
 }
 
 at::AnyElement ExtensionPageView::smallButton(int row, int control, const QString &label, const QString &icon,
                                               SmallAction action, const QString &name, ButtonStyle style, float height)
 {
-    return touchTarget(paintedButton(row, control, label, icon, action, name, style, height), height, row, control, action);
+    return touchTarget(paintedButton(row, control, label, icon, action, name, style, height), height, row, control,
+                       action);
 }
 
 at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QString &label, const QString &icon,
-                                                SmallAction action, const QString &name, ButtonStyle style, float height)
+                                                SmallAction action, const QString &name, ButtonStyle style,
+                                                float height)
 {
     const ExtensionPageView *self = this;
     const bool enabled = action != SmallAction::None;
     const bool primary = style == ButtonStyle::Primary;
-    const auto [surface, ink] = primary                        ? std::pair{m_look.accentSolid, m_look.onAccent}
+    const auto [surface, ink] = primary                       ? std::pair{m_look.accentSolid, m_look.onAccent}
                                 : style == ButtonStyle::Ghost ? std::pair{at::transparent(), m_look.fg}
                                                               : std::pair{m_look.card, m_look.fg};
     const bool framed = style == ButtonStyle::Secondary;
@@ -865,7 +905,8 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
 
 // On touch screens a small button stands in a finger's target, as tall as a control (BButton's hit
 // area around its frame): a tap beside its frame within it is the button's too.
-at::AnyElement ExtensionPageView::touchTarget(at::AnyElement button, float height, int row, int control, SmallAction action) const
+at::AnyElement ExtensionPageView::touchTarget(at::AnyElement button, float height, int row, int control,
+                                              SmallAction action) const
 {
     const float room = m_look.controlHeight - (height > 0 ? height : m_look.smallButtonHeight);
     if (!m_look.touch || room <= 0 || action == SmallAction::None)
@@ -894,9 +935,10 @@ void ExtensionPageView::smallTap(int row, int control, SmallAction action, const
     case SmallAction::StopTimer: m_model->stopTimer(); break;
     case SmallAction::Pictures: m_model->showPictures(row); break;
     case SmallAction::Submit:
-        m_app->updateEntity<ExtensionPageView>(m_id, [row, control](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
-            v.submitField(row, control - kSubmit);
-        });
+        m_app->updateEntity<ExtensionPageView>(m_id,
+                                               [row, control](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
+                                                   v.submitField(row, control - kSubmit);
+                                               });
         break;
     case SmallAction::None: break;
     }
@@ -993,26 +1035,38 @@ at::AnyElement ExtensionPageView::control(int row, int index, const vt::Control 
 }
 
 // Each kind of control drawn in a row, centred on the row's control height.
-at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Check &c) { return check(row, index, c); }
+at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Check &c)
+{
+    return check(row, index, c);
+}
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Text &t)
 {
     return at::div().minH(m_look.controlHeight).flexCol().justifyCenter().child(textLine(t)).child(tracker(row, index));
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Link &l)
 {
-    return at::div().minH(m_look.controlHeight).flexCol().justifyCenter().child(
-            linkText(row, index, l.label.isEmpty() ? l.target.page : l.label));
+    return at::div()
+            .minH(m_look.controlHeight)
+            .flexCol()
+            .justifyCenter()
+            .child(linkText(row, index, l.label.isEmpty() ? l.target.page : l.label));
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, const vt::Button &b)
 {
     // (A button with no look of its own is BButton's small one.)
-    const bool styled = b.look.primary || b.look.tone != vt::Tone::None || !b.look.hint.isEmpty() || !b.look.key.isEmpty();
-    return styled ? button(row, index, b.label, b.look, buttonWidth(b.look, place)) : smallButton(row, index, b.label, b.look.icon);
+    const bool styled =
+            b.look.primary || b.look.tone != vt::Tone::None || !b.look.hint.isEmpty() || !b.look.key.isEmpty();
+    return styled ? button(row, index, b.label, b.look, buttonWidth(b.look, place))
+                  : smallButton(row, index, b.label, b.look.icon);
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, const vt::Open &o)
 {
     return o.styled ? button(row, index, o.label, o.look, buttonWidth(o.look, place))
-                    : at::div().minH(m_look.controlHeight).flexCol().justifyCenter().child(linkText(row, index, o.label));
+                    : at::div()
+                              .minH(m_look.controlHeight)
+                              .flexCol()
+                              .justifyCenter()
+                              .child(linkText(row, index, o.label));
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Run &r)
 {
@@ -1069,7 +1123,8 @@ at::AnyElement ExtensionPageView::check(int row, int index, const vt::Check &c)
                                  [self, row, index](at::Div &&d) {
                                      return std::move(d)
                                              .onMouseDown(at::MouseButton::Right,
-                                                          [self, row, index](const at::MouseDownEvent &e, at::Window &w, at::App &) {
+                                                          [self, row, index](const at::MouseDownEvent &e, at::Window &w,
+                                                                             at::App &) {
                                                               self->askMenu(row, index, QString(), e.position);
                                                               w.stopPropagation();
                                                           })
@@ -1077,13 +1132,15 @@ at::AnyElement ExtensionPageView::check(int row, int index, const vt::Check &c)
                                                  self->askMenu(row, index, QString(), p);
                                              })
                                              // (The keyboard's: the Menu key, Shift+F10, under the box.)
-                                             .onKeyDown([self, row, index](const at::KeyDownEvent &e, at::Window &w, at::App &) {
+                                             .onKeyDown([self, row, index](const at::KeyDownEvent &e, at::Window &w,
+                                                                           at::App &) {
                                                  const std::u16string k = e.keystroke.toString();
                                                  if (k != u"menu" && k != u"shift-f10")
                                                      return;
                                                  at::ClickEvent keyboard;
                                                  keyboard.isKeyboard = true;
-                                                 self->askMenu(row, index, QString(), self->menuPoint(keyboard, row, index));
+                                                 self->askMenu(row, index, QString(),
+                                                               self->menuPoint(keyboard, row, index));
                                                  w.stopPropagation();
                                              });
                                  }))
@@ -1126,7 +1183,10 @@ at::AnyElement ExtensionPageView::progress(const vt::Progress &p) const
 at::AnyElement ExtensionPageView::notYet(const QString &kind) const
 {
     // (A kind a later step draws: docs/ATRAMENT.md "Extension views (stream 8)".)
-    return at::div().textSize(m_look.smallSize).textColor(m_look.faint).child(at::text(u16View(u"⟨"_s + kind + u"⟩"_s)));
+    return at::div()
+            .textSize(m_look.smallSize)
+            .textColor(m_look.faint)
+            .child(at::text(u16View(u"⟨"_s + kind + u"⟩"_s)));
 }
 
 } // namespace brulion::extensionviews::atr
