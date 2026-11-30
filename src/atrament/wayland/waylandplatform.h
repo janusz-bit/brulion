@@ -59,6 +59,8 @@ public:
     // nullopt: none yet), and whether the compositor takes shapes by name.
     std::optional<std::uint32_t> cursorShape() const;
     bool hasCursorShapes() const;
+    // Whether the input method (text-input-v3) is enabled for a focused field now.
+    bool inputMethodEnabled() const;
 
     struct Globals;
 

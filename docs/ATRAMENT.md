@@ -2952,6 +2952,19 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   than a chunk, a writer that stops writing), and on sway the field's Ctrl+C read by `wl-paste`
   and `wl-copy`'s text pasted by Ctrl+V — Polish letters both ways (wl-clipboard is in the dev
   shell). **Not yet**: the primary selection (middle click), drag and drop.
+* **The input method** (2026-11-30): zwp_text_input_v3 (`waylandtextinput.h`), enabled while the
+  window it entered has a focused element with an InputHandler, disabled when none has; its state
+  — the surrounding text, the caret's rectangle, the content type of the field's purpose — sent
+  when it differs from what was sent (the Window reports its input state every frame). At each
+  `done` the edits are applied by `imeedit.h` in the protocol's order: the old preedit removed,
+  the text around the selection deleted (UTF-8 bytes counted against the field's UTF-16), the
+  commit over the selection, the new preedit marked with its caret; then the state once. Tested:
+  `tst_atrament_wayland_ime` on a real TextInput (offsets, commits, preedits, autocorrect,
+  deletions at the edges, 10 000 bytes cut to the protocol's 4000) and on sway the test bed's
+  input method (input-method-v2, as fcitx5 is one): enabled with the field's focus, a preedit
+  "żó" shown marked, "żółw" committed and told back in bytes, "w" autocorrected to "ć", disabled
+  when the field is gone. **Not yet**: the candidate popup's position checked on a compositor,
+  text-input-v3's version 2 (actions, the language).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

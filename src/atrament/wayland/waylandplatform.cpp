@@ -3,6 +3,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "raster/raster.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "wayland/findif.h"
 #include "wayland/surfacescale.h"
@@ -11,6 +12,7 @@
 #include "gpu/webgpurenderer.h"
 #endif
 #include "wayland/waylandinput.h"
+#include "wayland/waylandtextinput.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <wayland-client.h>
@@ -55,6 +57,7 @@ public:
     void requestFrame() override;
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
+    void inputStateChanged() override;
     CursorStyle cursor() const { return m_cursor; }
     void setTitle(std::u16string_view title) override
     {
@@ -139,6 +142,8 @@ struct WaylandPlatform::Globals {
     xdg_wm_base *wm = nullptr;
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
+    zwp_text_input_manager_v3 *textInputs = nullptr;
+    TextInputV3 textInput;
     wl_data_device_manager *dataManager = nullptr;
     Clipboard clipboard;
     std::uint32_t inputSerial = 0; // the latest key, button or keyboard enter (a copy names it)
@@ -418,6 +423,10 @@ const Binder kBinders[] = {
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.cursorShapes = bindGlobal<wp_cursor_shape_manager_v1>(r, n, wp_cursor_shape_manager_v1_interface, v, 1);
          }},
+        {&zwp_text_input_manager_v3_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.textInputs = bindGlobal<zwp_text_input_manager_v3>(r, n, zwp_text_input_manager_v3_interface, v, 1);
+         }},
         {&wl_data_device_manager_interface,
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.dataManager = bindGlobal<wl_data_device_manager>(r, n, wl_data_device_manager_interface, v, 3);
@@ -464,6 +473,12 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
     wl_display_roundtrip(display);
     wl_display_roundtrip(display); // (the seat's capabilities, the keymap)
     g.clipboard.attach(display, g.dataManager, g.seat);
+    g.textInput.windowOf = [&g](wl_surface *surface) -> TextInputV3::Target { return g.windowOf(surface); };
+    g.textInput.handlerOf = [](TextInputV3::Target t) -> InputHandler * {
+        const auto &callbacks = static_cast<WaylandWindow *>(t)->callbacks();
+        return callbacks.inputHandler ? callbacks.inputHandler() : nullptr;
+    };
+    g.textInput.attach(display, g.textInputs, g.seat);
     if (!g.compositor || !g.shm || !g.wm)
         return nullptr;
     return p;
@@ -489,6 +504,8 @@ WaylandPlatform::~WaylandPlatform()
     release(g.pointer, wl_pointer_destroy);
     release(g.keyboard, wl_keyboard_destroy);
     g.clipboard.detach();
+    g.textInput.detach();
+    release(g.textInputs, zwp_text_input_manager_v3_destroy);
     release(g.dataManager, wl_data_device_manager_destroy);
     release(g.seat, wl_seat_destroy);
     release(g.wm, xdg_wm_base_destroy);
@@ -617,6 +634,11 @@ std::optional<std::uint32_t> WaylandPlatform::cursorShape() const
     return m_globals->cursorShown;
 }
 
+bool WaylandPlatform::inputMethodEnabled() const
+{
+    return m_globals->textInput.enabled();
+}
+
 bool WaylandPlatform::hasCursorShapes() const
 {
     return m_globals->cursorDevice;
@@ -689,6 +711,7 @@ WaylandWindow::~WaylandWindow()
     Globals &g = *m_platform.m_globals;
     std::erase(g.windows, this);
     g.input.forget(this);
+    g.textInput.forget(this);
     if (m_frameCallback)
         wl_callback_destroy(m_frameCallback);
     for (auto &b : m_buffers)
@@ -733,6 +756,11 @@ void WaylandWindow::outputsChanged()
 {
     if (!m_fractional && !m_preferredScale)
         setScale(SurfaceScale::fromInteger(m_platform.m_globals->scaleOf(m_outputs)));
+}
+
+void WaylandWindow::inputStateChanged()
+{
+    m_platform.m_globals->textInput.update(this);
 }
 
 void WaylandWindow::requestFrame()

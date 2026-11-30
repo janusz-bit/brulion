@@ -29,6 +29,7 @@ QString q(std::u16string_view s)
 struct View {
     Entity<TextInput> search;
     int clicks = 0;
+    bool searching = true; // the field shown
 
     explicit View(Context<View> &cx)
         : search(cx.newEntity<TextInput>(
@@ -53,7 +54,7 @@ struct View {
                                    ++v.clicks;
                                    c.notify();
                                })))
-                .child(div().h(30).child(search))
+                .child(div().h(30).when(searching, [&](Div &&d) -> Div && { return std::move(d).child(search); }))
                 .child(div().id(u"hidden").w(100).h(40).cursor(CursorStyle::None));
     }
 };
@@ -141,6 +142,7 @@ private Q_SLOTS:
     void fractionalScale();
     void scaleChangesWhileShown();
     void copyAndPaste();
+    void inputMethodComposesPolish();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -256,6 +258,52 @@ void TestAtramentWaylandSway::copyAndPaste()
     f.seat->chord(KEY_LEFTCTRL, KEY_A);
     f.seat->chord(KEY_LEFTCTRL, KEY_V);
     QVERIFY2(f.until([&] { return f.search().text() == u"gęślą jaźń"; }), qPrintable(q(f.search().text())));
+}
+
+// An input method (the test bed's, input-method-v2, as fcitx5 is one) composing in the field
+// through text-input-v3: enabled once the field has the focus, told the surrounding text; its
+// preedit shown marked, then committed; an autocorrection deleting a letter before the caret and
+// committing another; disabled once nothing takes text.
+void TestAtramentWaylandSway::inputMethodComposesPolish()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    const auto im = [&](const std::function<bool()> &done) {
+        return f.until([&] {
+            f.seat->sync();
+            return done();
+        });
+    };
+    f.seat->click({200, 75});
+    QVERIFY(im([&] { return f.seat->imActive(); }));
+    QVERIFY(f.platform->inputMethodEnabled());
+    QCOMPARE(f.seat->surroundingText(), QString());
+    // The preedit: shown in the field, marked, the caret after its first letter.
+    f.seat->preedit(u"żó"_s, 2, 2);
+    f.seat->commitIm();
+    QVERIFY2(f.until([&] { return f.search().text() == u"żó"; }), qPrintable(q(f.search().text())));
+    QCOMPARE(f.search().markedRange(), (std::optional<Range>{Range{0, 2}}));
+    // Committed (longer than the preedit was): the text once, nothing marked, the input method
+    // told where the caret is (bytes).
+    f.seat->commitString(u"żółw"_s);
+    f.seat->commitIm();
+    QVERIFY2(im([&] { return f.seat->surroundingText() == u"żółw"; }), qPrintable(f.seat->surroundingText()));
+    QCOMPARE(f.search().text(), u"żółw");
+    QVERIFY(!f.search().markedRange());
+    QCOMPARE(f.seat->surroundingCursor(), 7);
+    // An autocorrection: the "w" before the caret replaced.
+    f.seat->deleteSurrounding(1, 0);
+    f.seat->commitString(u"ć"_s);
+    f.seat->commitIm();
+    QVERIFY2(im([&] { return f.seat->surroundingText() == u"żółć"; }), qPrintable(f.seat->surroundingText()));
+    QCOMPARE(f.search().text(), u"żółć");
+    // Nothing takes text (the field gone): disabled.
+    f.view.update(*f.app, [](View &v, Context<View> &c) {
+        v.searching = false;
+        c.notify();
+    });
+    QVERIFY(im([&] { return !f.seat->imActive(); }));
+    QVERIFY(!f.platform->inputMethodEnabled());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)
