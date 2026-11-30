@@ -2771,6 +2771,61 @@ view passes its self-test on the desktop and the phone:
    `--atrament-views` (the gym's Today: a set added and its stepper typed into, a tab, the
    timer), and the measurements against the QML list (`docs/PERFORMANCE.md`).
 
+### M4: the core's part — what the own platforms need from it (lead's decisions, 2026-11-30)
+
+The platform streams asked (Android's native audit, the web's, Windows' appearance, the GPU's
+measures); each is an addition — a defaulted virtual, a field, a builder — so no platform breaks,
+and each comes with the test platform's and the Qt host's side, so it is no dead code:
+
+* **The window's appearance** — night mode, reduced motion, high contrast, the text's scale (Android's
+  `fontScale` and nonlinear scale, Windows' text size, the web's `prefers-*`): `struct Appearance
+  { bool dark; bool reducedMotion; bool highContrast; float textScale = 1; }`,
+  `PlatformWindow::appearance()` and `Callbacks::appearanceChanged`, `Window::appearance()` for
+  views (a change draws a frame). Views take the text scale through ThemeTokens (Theme's
+  `fontScale` already scales the QML's; standalone, the app multiplies its text tokens by it);
+  reduced motion stops the fling's and the spinner's animations at their end state.
+* **Touch targets** — Android's 48 dp, others' 24: `Platform::minimumHitSize()` (0 by default: no
+  change), by which a pressable element's hitbox and its accessibility bounds grow around its
+  drawn box (centred, never over a neighbour's own drawn box: the growth stops halfway), as
+  Material's minimum interactive size; the drawing stays. ThemeTokens' `touchTarget` stays the
+  design's (what an element is drawn as), this is the platform's floor.
+* **Accessibility**: `Div::ariaLive(Live::Polite | Assertive)` → `AccessibilityNode::live` (a change
+  of its name or text announced: Android `setLiveRegion`, the web's `aria-live`, AT-SPI's
+  `live` attribute through AccessKit); `Div::ariaValueText(…)` → `valueText` (a slider's "100 %":
+  Android's state description, `aria-valuetext`; the slider control sets it); `Div::paneTitle(…)`
+  → `paneTitle` (a view that replaces the content announces it: `setAccessibilityPaneTitle`,
+  a region's label); a text input's node bounds its field's padded box, its placeholder its hint.
+* **Sharing**: `Platform::share(const ShareRequest &)` as the Android stream wrote it (title, text,
+  files, MIME type; false: none, the caller copies), the Qt host's over the app's AndroidBridge.
+* **The safe area**: `PlatformWindow::safeArea()` (insets in logical px, `Callbacks::resized` on a
+  change) and `Window::safeArea()`; a view pads its bars by it (edge to edge).
+* **The fling's limits**: `Platform::flingLimits()` (the minimum and maximum velocity; Android's
+  `ViewConfiguration` scaled ones), `ui/touch.h`'s 50 and 8000 its defaults.
+* **The scene's cost** (GPU's measure: 4.4 M instructions a scroll step against GPUI's 4.6 M whole
+  step): the lead takes the stream's measures and proposals into the core's own work — a frame's
+  element tree, layout and scene for the rows that did not change (the list's rows cached by key
+  and their scene fragments replayed) is the first candidate.
+
+**M4's gate — the app runs with no QtGui / QtQuick loaded on Linux and Android — split**:
+* **The lead (core, shell)**: M3's end — every view of the default journey and the shell drawn by
+  Atrament —, then an app entry without Qt Quick: `brulion` built with `BRULION_ATRAMENT_APP`,
+  its root view Atrament's (the shell), the app's C++ (Workspace, the models) reached directly,
+  not through QML; QtCore stays (the app's core is Qt-typed: D2's line is the framework, not the
+  app); the core's QtGui users (`QTextDocument` in io, `QImage` in the picture cache, `QColor` in
+  looks) replaced or moved behind the platform.
+* **Linux (stream 3)**: the app's window, input, IME, clipboard, drag and drop, decorations and
+  accessibility (AccessKit) on Wayland and X11 under that entry; the gate's check on Linux: the
+  process's maps hold no `libQt6Gui`/`libQt6Quick` (a test reading `/proc/self/maps`).
+* **Android (stream 5)**: the same entry as a GameActivity's native library with its own
+  `InputConnection`, AccessibilityNodeProvider, insets and lifecycle, the APK without Qt Quick's
+  libraries; the gate's check there (the loaded libraries on the emulator).
+* **GPU (stream 2)**: the renderer under both, no QRhi.
+* **Views (stream 7) and extensions (stream 8)**: their views drawn by Atrament (the journey's
+  first, the rest after); until then a QML view keeps Qt Quick loaded, so the gate waits for them.
+The order: the shell and the entry first on Linux (the desktop the project is built on), Android
+next.
+
+
 ### M4, step 1: Wayland without Qt (designed and built 2026-11-28)
 
 The first platform of Atrament's own: `src/atrament/wayland/` (module `wayland`, built where
