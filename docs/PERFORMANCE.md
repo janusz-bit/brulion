@@ -4195,6 +4195,34 @@ could load later, and QtGui's start, which keeps 2.3 MB of QtGui in even a progr
 (the 3.69 MB of the empty probe): M5 removing QtGui removes that too. Steps 2–4 (the core with
 Atrament's PageView, today's `brulion.wasm` by module, the app's first visit) follow.
 
+### Today's browser app by Qt module: what M5 takes out (2026-11-30)
+
+Step 3 of docs/ATRAMENT.md "M5 in the browser": today's `brulion.wasm` (`scripts/wasm-build.sh`,
+MinSizeRel, the app at `fae18be9d`) linked with `--profiling-funcs` (`LDFLAGS`, build dir
+`build-wasm-prof`) and summed by `scripts/wasm-size-by-library.py`, compiled QML told apart by its
+functions' names (`QmlCacheGeneratedCode`). With names the module is larger than the release
+(65.0 MB of code, 30.6 MB gzip against the release's 13.5 MB): the shares are what this measures.
+
+| part of the code | share |
+|---|---:|
+| **compiled QML** (qmlcachegen's C++ of the 334 QML files) | **46.1 %** |
+| Qt Gui | 5.2 % |
+| Qt Qml (the engine) | 4.5 % |
+| Qt Quick | 4.4 % |
+| Qt Quick Templates 2, QmlModels, Shapes, Layouts, OpenGL | 2.4 % |
+| FreeType, libjpeg, libpng, Qt Svg | 1.7 % |
+| **what M5 takes out, together** | **≈ 64 %** |
+| Brulion's own C++ (`brulion::`: core, shell, editor, views, Atrament) | 18.2 % |
+| QtCore, QtNetwork, PCRE2 | 4.5 % |
+| the standard library, Luau, HarfBuzz and the rest | ≈ 13 % |
+
+What it says: two thirds of today's browser download is what M5 removes, and the largest part of it
+is not Qt's libraries but the QML compiled to C++ — the views moving to Atrament take that out
+view by view, before Qt Quick leaves the build. Applied to the release's 13.5 MB gzip, the rest is
+≈ 4.9 MB gzip (≈ 3.5 MB brotli at the ratio measured for the core), in line with step 1's bound
+(≈ 4.3 MB brotli for the whole core with QtCore and QtNetwork) plus Atrament's 1.03 MB: the gate of
+6 MB holds with ≈ 1 MB to spare, before anything is loaded later (`io`'s imports, `caldav`).
+
 ### Atrament's views against M3 (2026-11-29)
 
 The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", behind Settings →
