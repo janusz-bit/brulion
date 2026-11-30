@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <vector>
 
@@ -149,7 +150,9 @@ private:
     RasterRenderer m_renderer;
     RasterTarget m_target;
     bool presentWithGpu(const Scene &scene, Atlas &atlas, int width, int height);
-    GpuPresenter m_gpu; // (BRULION_ATRAMENT_RENDERER=gpu: the frames on the GPU)
+    // The frames on the GPU unless BRULION_ATRAMENT_RENDERER=cpu (or a GPU that would not start
+    // is remembered): the CPU renderer's when the GPU cannot present.
+    GpuPresenter m_gpu{GpuPresenter::Preference::Gpu};
 };
 
 // --- the platform's state ----------------------------------------------------------------------
@@ -513,12 +516,30 @@ void registryGlobal(void *data, wl_registry *registry, std::uint32_t name, const
 
 WaylandPlatform::WaylandPlatform() : m_globals(std::make_unique<Globals>()) { }
 
+namespace {
+
+// Where a GPU that would not start is remembered (gpu/unavailablememory.h): $XDG_CACHE_HOME, else
+// ~/.cache, /brulion/.
+std::filesystem::path gpuUnavailableMemoryPath()
+{
+    const char *cache = std::getenv("XDG_CACHE_HOME");
+    if (cache && *cache)
+        return std::filesystem::path(cache) / "brulion" / "atrament-gpu-unavailable";
+    const char *home = std::getenv("HOME");
+    if (home && *home)
+        return std::filesystem::path(home) / ".cache" / "brulion" / "atrament-gpu-unavailable";
+    return {};
+}
+
+} // namespace
+
 std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
 {
     wl_display *display = wl_display_connect(name);
     if (!display)
         return nullptr;
     std::unique_ptr<WaylandPlatform> p(new WaylandPlatform);
+    GpuPresenter::setUnavailableMemory(gpuUnavailableMemoryPath());
     Globals &g = *p->m_globals;
     g.loop = &p->loop();
     g.display = display;
@@ -842,7 +863,7 @@ void WaylandWindow::drawNow()
 // with the commit the GPU's present makes.
 bool WaylandWindow::presentWithGpu(const Scene &scene, Atlas &atlas, int width, int height)
 {
-    if (GpuPresenter::requested() && !m_frameCallback) {
+    if (m_gpu.wanted() && !m_frameCallback) {
         m_frameCallback = wl_surface_frame(m_surface);
         static const wl_callback_listener frameListener{frameDone};
         wl_callback_add_listener(m_frameCallback, &frameListener, this);

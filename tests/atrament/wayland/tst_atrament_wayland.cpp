@@ -74,6 +74,15 @@ struct Probe {
 class TestAtramentWayland : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    // The platform draws on the GPU by default: these tests read shm buffers and count them, so the
+    // CPU renderer is pinned (the GPU's tests ask for it); the GPU's failures are remembered in a
+    // cache of the test's own.
+    void initTestCase()
+    {
+        QVERIFY(m_cache.isValid());
+        qputenv("XDG_CACHE_HOME", m_cache.path().toLocal8Bit());
+        qputenv("BRULION_ATRAMENT_RENDERER", "cpu");
+    }
     void cursorShapes();
     void decorationModes();
     void toplevelStatesParsed();
@@ -87,9 +96,13 @@ private Q_SLOTS:
     void noCompositor();
     void windowOnHeadlessWeston();
     void gpuWindowOnHeadlessWeston();
+    void gpuByDefaultOnHeadlessWeston();
     void outputScaleOnWeston();
     void clientDecorationsOnWeston();
     void galleryWithoutQt();
+
+private:
+    QTemporaryDir m_cache;
 };
 
 // Every cursor style as a shape of cursor-shape-v1 (its enum's values); None hides the cursor (0).
@@ -432,8 +445,53 @@ void TestAtramentWayland::gpuWindowOnHeadlessWeston()
         QCOMPARE(shared->gpuFramesPresented(), shared->framesPresented());
         QCOMPARE(shared->buffersMade(), 0); // (no shm buffer: every frame was the GPU's)
     }
-    qunsetenv("BRULION_ATRAMENT_RENDERER");
+    qputenv("BRULION_ATRAMENT_RENDERER", "cpu");
 #endif
+}
+
+// Nothing said (no BRULION_ATRAMENT_RENDERER): where an adapter is, every frame is the GPU's; where
+// none is, the CPU renderer's in shm buffers — the window is drawn either way.
+void TestAtramentWayland::gpuByDefaultOnHeadlessWeston()
+{
+    if (QStandardPaths::findExecutable(u"weston"_s).isEmpty())
+        QSKIP("no weston on PATH (nix shell nixpkgs#weston)");
+    // (Asked before the window: a second device made beside a window's swap chain may wait.)
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+    const bool adapter = bool(WebGpuDevice::create());
+#else
+    const bool adapter = false;
+#endif
+    HeadlessWeston compositor;
+    compositor.glRenderer = true;
+    QVERIFY2(compositor.start(), compositor.process.readAll().constData());
+    qunsetenv("BRULION_ATRAMENT_RENDERER");
+    std::unique_ptr<WaylandPlatform> platform = WaylandPlatform::connect(compositor.socket.toLocal8Bit().constData());
+    QVERIFY2(platform, compositor.process.readAll().constData());
+    auto shared = std::shared_ptr<WaylandPlatform>(platform.release());
+    {
+        // (The platform's window first: the App's Window goes before it, as in the tests above.)
+        WindowOptions options;
+        options.size = {320, 200};
+        std::unique_ptr<PlatformWindow> host = shared->openWindow(options);
+        App app{shared, loadFonts()};
+        Entity<Probe> probe = app.newEntity<Probe>();
+        app.openWindow(*host, probe);
+        QVERIFY(shared->runUntil([&] { return shared->framesPresented() >= 1; }, std::chrono::seconds(10)));
+        const int before = shared->framesPresented();
+        probe.update(app, [](Probe &p, Context<Probe> &c) {
+            ++p.clicks;
+            c.notify();
+        });
+        QVERIFY(shared->runUntil([&] { return shared->framesPresented() > before; }, std::chrono::seconds(10)));
+        if (adapter) {
+            QCOMPARE(shared->gpuFramesPresented(), shared->framesPresented());
+            QCOMPARE(shared->buffersMade(), 0);
+        } else {
+            QCOMPARE(shared->gpuFramesPresented(), 0);
+            QVERIFY(shared->buffersMade() > 0);
+        }
+    }
+    qputenv("BRULION_ATRAMENT_RENDERER", "cpu");
 }
 
 // An output of scale 2 on a compositor without fractional scales nor preferred_buffer_scale
