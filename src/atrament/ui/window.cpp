@@ -1030,7 +1030,8 @@ bool Window::dispatchInput(const PlatformInput &input)
         // Fingers and pens go through the touch gesture; any other press or a wheel ends a fling.
         if (isTouchInput(input))
             return dispatchTouch(input);
-        if (std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<ScrollWheelEvent>(input))
+        if (std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<ScrollWheelEvent>(input)
+            || std::holds_alternative<PinchEvent>(input))
             stopFling();
         return dispatchMouse(input);
     });

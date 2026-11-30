@@ -71,6 +71,7 @@ public:
     using MouseUpListener = Fn<void(const MouseUpEvent &, Window &, App &)>;
     using MouseMoveListener = Fn<void(const MouseMoveEvent &, Window &, App &)>;
     using ScrollListener = Fn<void(const ScrollWheelEvent &, Window &, App &)>;
+    using PinchListener = Fn<void(const PinchEvent &, Window &, App &)>;
     using KeyDownListener = Fn<void(const KeyDownEvent &, Window &, App &)>;
     using KeyUpListener = Fn<void(const KeyUpEvent &, Window &, App &)>;
     using ActionListener = Fn<void(Window &, App &)>;
@@ -114,6 +115,8 @@ public:
     Div &&onMouseUp(MouseButton button, MouseUpListener f) &&;
     Div &&onMouseMove(MouseMoveListener f) &&;
     Div &&onScrollWheel(ScrollListener f) &&;
+    // A pinch around a point over it (innermost first; stopPropagation() keeps it from the rest).
+    Div &&onPinch(PinchListener f) &&;
     Div &&onHover(HoverListener f) &&;
     // A finger or a pen held still on it for the long-press time (Window::onLongPress): its press is
     // cancelled, no click follows.
@@ -289,6 +292,7 @@ private:
     ArenaVector<MouseUpEntry> m_mouseUp;
     ArenaVector<MouseMoveListener> m_mouseMove;
     ArenaVector<ScrollListener> m_scroll;
+    ArenaVector<PinchListener> m_pinch;
     ArenaVector<HoverListener> m_hoverListeners;
     ArenaVector<LongPressListener> m_longPress;
     Window::DragOverListener m_dragOver;
@@ -300,7 +304,9 @@ private:
     };
     Draggable *m_draggable = nullptr; // in the frame arena
     void registerDragAndDrop(Window &window);
+    void registerPinch(Window &window);
     static void startPlatformDrag(const Draggable &drag, Window &window);
+    bool listensToPresses() const;
     bool listensToPointer() const; // a click's, a press's, a move's, a scroll's, a hover's, a long press's
     bool styledByPointer() const;  // a cursor, a hover's or a press's style
     bool takesDrags() const;       // a finger's drag claimed, a drop target, a draggable

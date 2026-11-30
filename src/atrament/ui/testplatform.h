@@ -106,6 +106,8 @@ public:
     // Move, press and release.
     bool simulateClick(Point p, MouseButton button = MouseButton::Left, Modifiers modifiers = {}, int clickCount = 1);
     bool simulateScroll(Point p, Point delta, Modifiers modifiers = {});
+    // A pinch's step around `p` (its scale relative to the step before).
+    bool simulatePinch(Point p, float scale, TouchPhase phase, Modifiers modifiers = {});
     // "ctrl-a backspace": a key down and up for each, keyChar from the key where it types one.
     bool simulateKeystrokes(std::u16string_view keystrokes);
     // Text typed key by key (one key down per code point, with its character as keyChar).

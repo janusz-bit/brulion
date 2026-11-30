@@ -123,8 +123,8 @@ Point positionOf(const PlatformInput &input)
 bool isMouseEvent(const PlatformInput &input)
 {
     return std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<MouseUpEvent>(input)
-            || std::holds_alternative<MouseMoveEvent>(input) || std::holds_alternative<MouseExitEvent>(input)
-            || std::holds_alternative<ScrollWheelEvent>(input);
+           || std::holds_alternative<MouseMoveEvent>(input) || std::holds_alternative<MouseExitEvent>(input)
+           || std::holds_alternative<ScrollWheelEvent>(input) || std::holds_alternative<PinchEvent>(input);
 }
 
 bool isKeyEvent(const PlatformInput &input)

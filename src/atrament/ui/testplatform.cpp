@@ -215,6 +215,12 @@ bool TestWindow::simulateScroll(Point p, Point delta, Modifiers modifiers)
     return send(e);
 }
 
+bool TestWindow::simulatePinch(Point p, float scale, TouchPhase phase, Modifiers modifiers)
+{
+    m_mouse = p;
+    return send(PinchEvent{p, scale, phase, modifiers});
+}
+
 EventTime TestWindow::clockTime() const
 {
     return std::chrono::duration_cast<EventTime>(m_platform.now().time_since_epoch());

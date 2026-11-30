@@ -574,6 +574,7 @@ private Q_SLOTS:
     void damageOfAFrame();
     void cursorFollowsAFrameUnderAStillPointer();
     void noFrameInsideTheAccessibilityCall();
+    void pinchToTheElementUnderItsCenter();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -1443,6 +1444,65 @@ void TestAtramentUi::noFrameInsideTheAccessibilityCall()
     h.tw.onAccessibilityChanged = {};
     QVERIFY(h.tw.framesPresented() > before);
     QCOMPARE(inside, 0);
+}
+
+// A pinch (two fingers, a touchpad's) goes to the elements under its center, innermost first, as a
+// wheel does: each step's scale relative to the one before, its phase; one stopping it keeps it
+// from those around it; outside them nobody hears it.
+namespace {
+struct Pinched {
+    QList<float> inner, outer;
+    QList<TouchPhase> phases;
+    bool stop = false;
+    explicit Pinched(Context<Pinched> &) { }
+    AnyElement render(Window &, Context<Pinched> &cx)
+    {
+        const EntityId id = cx.entityId();
+        return div().sizeFull().child(
+                div().absolute()
+                        .left(10)
+                        .top(10)
+                        .size(60)
+                        .onPinch([id](const PinchEvent &e, Window &, App &a) {
+                            a.updateEntity<Pinched>(id,
+                                                    [&e](Pinched &p, Context<Pinched> &) { p.outer.append(e.scale); });
+                        })
+                        .child(div().absolute().left(10).top(10).size(20).onPinch(
+                                [id](const PinchEvent &e, Window &w, App &a) {
+                                    a.updateEntity<Pinched>(id, [&](Pinched &p, Context<Pinched> &) {
+                                        p.inner.append(e.scale);
+                                        p.phases.append(e.phase);
+                                        if (p.stop)
+                                            w.stopPropagation();
+                                    });
+                                })));
+    }
+};
+} // namespace
+
+void TestAtramentUi::pinchToTheElementUnderItsCenter()
+{
+    Harness h({100, 100});
+    Entity<Pinched> view = h.app.newEntity<Pinched>();
+    h.open(view);
+    h.tw.simulatePinch({30, 30}, 1.0f, TouchPhase::Started);
+    h.tw.simulatePinch({30, 30}, 1.25f, TouchPhase::Moved);
+    h.tw.simulatePinch({30, 30}, 1.0f, TouchPhase::Ended);
+    QCOMPARE(view.read(h.app).inner, (QList<float>{1.0f, 1.25f, 1.0f}));
+    QCOMPARE(view.read(h.app).phases, (QList<TouchPhase>{TouchPhase::Started, TouchPhase::Moved, TouchPhase::Ended}));
+    QCOMPARE(view.read(h.app).outer, (QList<float>{1.0f, 1.25f, 1.0f}));
+    // Over the outer box only.
+    h.tw.simulatePinch({60, 60}, 0.5f, TouchPhase::Moved);
+    QCOMPARE(view.read(h.app).inner.size(), 3);
+    QCOMPARE(view.read(h.app).outer.last(), 0.5f);
+    // Stopped by the inner one: the outer hears nothing.
+    view.update(h.app, [](Pinched &p, Context<Pinched> &) { p.stop = true; });
+    h.tw.simulatePinch({30, 30}, 2.0f, TouchPhase::Moved);
+    QCOMPARE(view.read(h.app).inner.last(), 2.0f);
+    QCOMPARE(view.read(h.app).outer.last(), 0.5f);
+    // Outside both: nobody.
+    h.tw.simulatePinch({90, 90}, 3.0f, TouchPhase::Moved);
+    QCOMPARE(view.read(h.app).outer.last(), 0.5f);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)

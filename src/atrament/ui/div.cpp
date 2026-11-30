@@ -73,6 +73,12 @@ Div &&Div::onScrollWheel(ScrollListener f) &&
     return std::move(*this);
 }
 
+Div &&Div::onPinch(PinchListener f) &&
+{
+    m_pinch.push_back(f);
+    return std::move(*this);
+}
+
 Div &&Div::onHover(HoverListener f) &&
 {
     m_hoverListeners.push_back(f);
@@ -490,10 +496,26 @@ bool Div::isPressable() const
     return !m_click.empty() && !isDisabled();
 }
 
+namespace {
+
+// Whether any of the lists holds something.
+template<class... Lists>
+bool anyNonEmpty(const Lists &...lists)
+{
+    return (!lists.empty() || ...);
+}
+
+} // namespace
+
+// A press's listeners: a click, a button's down or up, a long press.
+bool Div::listensToPresses() const
+{
+    return anyNonEmpty(m_click, m_mouseDown, m_mouseUp, m_longPress);
+}
+
 bool Div::listensToPointer() const
 {
-    return !m_click.empty() || !m_mouseDown.empty() || !m_mouseUp.empty() || !m_mouseMove.empty() || !m_scroll.empty()
-           || !m_hoverListeners.empty() || !m_longPress.empty();
+    return listensToPresses() || anyNonEmpty(m_mouseMove, m_scroll, m_hoverListeners, m_pinch);
 }
 
 bool Div::styledByPointer() const
@@ -606,6 +628,7 @@ void Div::paint(Rect bounds, Window &window, App &app)
         window.pushDispatchNode(m_focus.id(), m_keyContext);
     registerMouseListeners(window);
     registerDragAndDrop(window);
+    registerPinch(window);
     registerKeyListeners(window);
     const AccessibilityScope access = beginAccessibility(bounds, window);
     paintChildren(bounds, window, app);
@@ -633,8 +656,7 @@ void Div::paintBox(Rect bounds, Window &window) const
 // key listeners or actions.
 bool Div::hasDispatchNode() const
 {
-    return bool(m_focus) || !m_keyContext.empty() || !m_keyDown.empty() || !m_keyUp.empty() || !m_captureKeyDown.empty()
-           || !m_actions.empty();
+    return bool(m_focus) || anyNonEmpty(m_keyContext, m_keyDown, m_keyUp, m_captureKeyDown, m_actions);
 }
 
 // The children inside its clip (overflow other than visible) with its text style.
@@ -952,6 +974,22 @@ void Div::registerMouseListeners(Window &window)
             }
         });
     }
+}
+
+// A pinch around a point over it: its listeners, innermost first (as a wheel's).
+void Div::registerPinch(Window &window)
+{
+    if (m_pinch.empty() || !m_hitbox)
+        return;
+    const HitboxId hitbox = m_hitbox;
+    const Div *self = this;
+    window.onMouseEvent([self, hitbox](const PlatformInput &input, DispatchPhase phase, Window &w, App &app) {
+        const auto *pinch = std::get_if<PinchEvent>(&input);
+        if (!pinch || phase != DispatchPhase::Bubble || !w.isHovered(hitbox))
+            return;
+        for (const PinchListener &l : self->m_pinch)
+            l(*pinch, w, app);
+    });
 }
 
 void Div::registerKeyListeners(Window &window)
