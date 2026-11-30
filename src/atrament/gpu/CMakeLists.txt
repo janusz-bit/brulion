@@ -58,3 +58,9 @@ else()
 endif()
 target_link_libraries(brulion_atrament_gpupresent PRIVATE brulion_atrament_webgpu)
 target_compile_definitions(brulion_atrament_gpupresent PRIVATE ATRAMENT_HAS_WEBGPU)
+# The renderer against the CPU renderer on this machine's adapter, without Qt (the platforms' own
+# builds: CI's Win32 runner with WARP, Android, the Nix sandbox).
+add_executable(atrament-gpu-check gpucheck.cpp)
+target_link_libraries(atrament-gpu-check PRIVATE brulion_atrament_webgpu brulion_atrament_raster)
+set_target_properties(atrament-gpu-check PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+brulion_set_warning_flags(atrament-gpu-check)
