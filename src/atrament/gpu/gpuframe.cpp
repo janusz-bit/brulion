@@ -282,6 +282,47 @@ public:
     std::size_t batchCount() const { return m_pending.size(); }
 
 private:
+    // The quad's fill (a gradient's second colour and line) and border colour; false when none of
+    // them shows.
+    static bool setQuadPaint(GpuQuadInstance &g, const Quad &q, const Edges &widths)
+    {
+        const Premul fill = premul(q.background.color);
+        Premul fill2 = fill;
+        set4(g.gradient, 0, 0, 0, 0);
+        if (q.background.kind == Background::Kind::LinearGradient) {
+            fill2 = premul(q.background.color2);
+            setGradient(g.gradient, q.bounds, q.background.angle);
+        }
+        Premul border = premul(q.borderColor);
+        const bool hasBorder = border.a > 0 && !widths.isZero();
+        if (!hasBorder)
+            border = {};
+        setColor(g.fill, fill);
+        setColor(g.fill2, fill2);
+        setColor(g.border, border);
+        return hasBorder || fill.a > 0 || fill2.a > 0;
+    }
+
+    // The rounded box (limited to near the target) and, with a border, the box inside it.
+    void setQuadShape(GpuQuadInstance &g, const Quad &q, const Edges &widths, bool hasBorder) const
+    {
+        const Corners radii = clampRadii(q.cornerRadii, q.bounds.size);
+        const float maxWidth = std::max(std::max(widths.top, widths.right), std::max(widths.bottom, widths.left));
+        const Rect geometry = limitTo(q.bounds, m_full, radii.max() + maxWidth + 2);
+        setBox(g.outer, geometry);
+        setRadii(g.outerRadii, radii);
+        if (!hasBorder)
+            return;
+        const Rect innerRect = geometry.inset(widths);
+        const Corners innerRadii = clampRadii(Corners{radii.topLeft - std::max(widths.top, widths.left),
+                                                      radii.topRight - std::max(widths.top, widths.right),
+                                                      radii.bottomRight - std::max(widths.bottom, widths.right),
+                                                      radii.bottomLeft - std::max(widths.bottom, widths.left)},
+                                              innerRect.size);
+        setBox(g.inner, innerRect);
+        setRadii(g.innerRadii, innerRadii);
+    }
+
     void draw(const Quad &q, const IRect &clip)
     {
         if (q.bounds.isEmpty())
@@ -290,39 +331,11 @@ private:
         if (region.isEmpty())
             return;
         GpuQuadInstance g{};
-        const Premul fill = premul(q.background.color);
-        Premul fill2 = fill;
-        set4(g.gradient, 0, 0, 0, 0);
-        if (q.background.kind == Background::Kind::LinearGradient) {
-            fill2 = premul(q.background.color2);
-            setGradient(g.gradient, q.bounds, q.background.angle);
-        }
         const Edges widths = clampWidths(q.borderWidths);
-        Premul border = premul(q.borderColor);
-        const bool hasBorder = border.a > 0 && !widths.isZero();
-        if (!hasBorder)
-            border = {};
-        if (!hasBorder && !(fill.a > 0) && !(fill2.a > 0))
+        if (!setQuadPaint(g, q, widths))
             return;
-        const Corners radii = clampRadii(q.cornerRadii, q.bounds.size);
-        const float maxWidth = std::max(std::max(widths.top, widths.right), std::max(widths.bottom, widths.left));
-        const Rect geometry = limitTo(q.bounds, m_full, radii.max() + maxWidth + 2);
-        const Rect innerRect = geometry.inset(widths);
-        const Corners innerRadii = clampRadii(Corners{radii.topLeft - std::max(widths.top, widths.left),
-                                                      radii.topRight - std::max(widths.top, widths.right),
-                                                      radii.bottomRight - std::max(widths.bottom, widths.right),
-                                                      radii.bottomLeft - std::max(widths.bottom, widths.left)},
-                                              innerRect.size);
         setRect(g.rect, region);
-        setBox(g.outer, geometry);
-        setRadii(g.outerRadii, radii);
-        if (hasBorder) {
-            setBox(g.inner, innerRect);
-            setRadii(g.innerRadii, innerRadii);
-        }
-        setColor(g.fill, fill);
-        setColor(g.fill2, fill2);
-        setColor(g.border, border);
+        setQuadShape(g, q, widths, g.border[3] > 0);
         emit(GpuKind::Quad, {}, g);
     }
 
@@ -455,72 +468,93 @@ private:
             m_frame.pictures.push_back(p.image);
     }
 
-    void draw(const PathPrimitive &p, const IRect &clip)
+    // A path's points relative to its tile's origin, far ones clamped (as the CPU renderer's).
+    struct PathFrame {
+        float ox = 0;
+        float oy = 0;
+        Point operator()(const Point &pt) const
+        {
+            constexpr float kFar = 1e7f;
+            return Point{std::clamp(pt.x - ox, -kFar, kFar), std::clamp(pt.y - oy, -kFar, kFar)};
+        }
+    };
+
+    // Each contour's [begin, end) as the CPU renderer reads them (ends clamped, the rest one more
+    // contour).
+    template<typename F>
+    static void forEachContour(const PathPrimitive &p, F &&contour)
     {
         const std::size_t n = p.points.size();
-        if (n < 3)
+        std::size_t start = 0;
+        for (const std::uint32_t e : p.contourEnds) {
+            const std::size_t end = std::clamp<std::size_t>(e, start, n);
+            contour(start, end);
+            start = end;
+        }
+        if (start < n)
+            contour(start, n);
+    }
+
+    // The path atlas's key: the tile's size and every contour's local points.
+    static std::uint64_t pathKey(const PathPrimitive &p, const PathFrame &local, int w, int h)
+    {
+        std::uint64_t key = hashCombine(hashValue(w), std::uint64_t(h));
+        forEachContour(p, [&](std::size_t begin, std::size_t end) {
+            key = hashCombine(key, end - begin);
+            for (std::size_t i = begin; i < end; ++i) {
+                const Point l = local(p.points[i]);
+                key = hashFloat(l.y, hashFloat(l.x, key));
+            }
+        });
+        return key;
+    }
+
+    // The path's coverage in a w × h tile.
+    AtlasBitmap rasterizePath(const PathPrimitive &p, const PathFrame &local, int w, int h)
+    {
+        m_rasterizer.reset(w, h);
+        forEachContour(p, [&](std::size_t begin, std::size_t end) {
+            if (end < begin + 2)
+                return;
+            m_rasterizer.moveTo(local(p.points[begin]));
+            for (std::size_t i = begin + 1; i < end; ++i)
+                m_rasterizer.lineTo(local(p.points[i]));
+            m_rasterizer.close();
+        });
+        AtlasBitmap bitmap;
+        bitmap.width = w;
+        bitmap.height = h;
+        bitmap.bytesPerPixel = 1;
+        bitmap.pixels.resize(std::size_t(w) * std::size_t(h));
+        m_rasterizer.accumulate(bitmap.pixels.data(), w);
+        return bitmap;
+    }
+
+    static bool finitePoints(const PathPrimitive &p)
+    {
+        return std::all_of(p.points.begin(), p.points.end(),
+                           [](const Point &pt) { return std::isfinite(pt.x) && std::isfinite(pt.y); });
+    }
+
+    void draw(const PathPrimitive &p, const IRect &clip)
+    {
+        if (p.points.size() < 3)
             return;
         const Premul color = premul(p.color);
         if (!(color.a > 0))
             return;
         const IRect region = pixelsCovering(p.bounds, clip);
-        if (region.isEmpty())
+        if (region.isEmpty() || !finitePoints(p))
             return;
-        for (const Point &pt : p.points) {
-            if (!std::isfinite(pt.x) || !std::isfinite(pt.y))
-                return;
-        }
         // The coverage of the whole path within the target, whatever its mask: a tile shared by
         // every frame that draws the same path at the same subpixel offset.
         const IRect tileRegion = pixelsCovering(p.bounds, m_full);
         const int w = tileRegion.x1 - tileRegion.x0;
         const int h = tileRegion.y1 - tileRegion.y0;
-        constexpr float kFar = 1e7f;
-        const float ox = float(tileRegion.x0);
-        const float oy = float(tileRegion.y0);
-        const auto local = [&](const Point &pt) {
-            return Point{std::clamp(pt.x - ox, -kFar, kFar), std::clamp(pt.y - oy, -kFar, kFar)};
-        };
-        // The contours as the CPU renderer reads them (ends clamped, the rest one more contour).
-        std::uint64_t key = hashCombine(hashValue(w), std::uint64_t(h));
-        std::size_t start = 0;
-        const auto hashContour = [&](std::size_t end) {
-            key = hashCombine(key, end - start);
-            for (std::size_t i = start; i < end; ++i) {
-                const Point l = local(p.points[i]);
-                key = hashFloat(l.y, hashFloat(l.x, key));
-            }
-            start = end;
-        };
-        for (const std::uint32_t e : p.contourEnds)
-            hashContour(std::clamp<std::size_t>(e, start, n));
-        if (start < n)
-            hashContour(n);
-        const std::optional<AtlasTile> tile =
-                m_paths.getOrInsert(key, AtlasKind::Alpha, [&]() -> std::optional<AtlasBitmap> {
-                    m_rasterizer.reset(w, h);
-                    std::size_t begin = 0;
-                    const auto contour = [&](std::size_t end) {
-                        if (end >= begin + 2) {
-                            m_rasterizer.moveTo(local(p.points[begin]));
-                            for (std::size_t i = begin + 1; i < end; ++i)
-                                m_rasterizer.lineTo(local(p.points[i]));
-                            m_rasterizer.close();
-                        }
-                        begin = end;
-                    };
-                    for (const std::uint32_t e : p.contourEnds)
-                        contour(std::clamp<std::size_t>(e, begin, n));
-                    if (begin < n)
-                        contour(n);
-                    AtlasBitmap bitmap;
-                    bitmap.width = w;
-                    bitmap.height = h;
-                    bitmap.bytesPerPixel = 1;
-                    bitmap.pixels.resize(std::size_t(w) * std::size_t(h));
-                    m_rasterizer.accumulate(bitmap.pixels.data(), w);
-                    return bitmap;
-                });
+        const PathFrame local{float(tileRegion.x0), float(tileRegion.y0)};
+        const std::optional<AtlasTile> tile = m_paths.getOrInsert(
+                pathKey(p, local, w, h), AtlasKind::Alpha,
+                [&]() -> std::optional<AtlasBitmap> { return rasterizePath(p, local, w, h); });
         if (!tile || tile->isEmpty())
             return;
         sprite(GpuTexture{GpuTexture::Source::PathAtlas, tile->page, 0}, region, std::int64_t(tileRegion.x0) - tile->x,
