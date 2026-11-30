@@ -3372,10 +3372,10 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
   events — a reader's caret follows the field's.
-* **Windows' appearance**: dark apps, a contrast theme and animations off (`SystemAppearance`,
+* **Windows' appearance**: dark apps, a contrast theme, animations off and the text size (core's `Appearance`,
   read again on `WM_SETTINGCHANGE`); the title bar follows dark apps
-  (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Views cannot see it yet: the platform interface has no
-  appearance (the lead's to add).
+  (`DWMWA_USE_IMMERSIVE_DARK_MODE`); the views get it through `PlatformWindow::appearance()` and
+  `Callbacks::appearanceChanged`, told once a change.
 
 The pure parts are their own functions (`win32input.h`, `win32accessibility.h`): virtual keys to Keystrokes, the
 modifiers, button messages, wheel deltas, the click counter, pixels into a DIB, cursors, the

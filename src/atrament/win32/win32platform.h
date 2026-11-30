@@ -47,9 +47,9 @@ public:
     bool runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout);
 
     // How the user set Windows to look and move (read again when Windows says a setting changed;
-    // `appearanceChanged` is told then). A window's title bar follows its `dark`.
-    SystemAppearance appearance() const;
-    std::function<void()> appearanceChanged;
+    // each window's Callbacks::appearanceChanged is told then). A window's title bar follows its
+    // `dark`; PlatformWindow::appearance() gives the same.
+    Appearance appearance() const;
 
     // A window's HWND (for tests and for what Atrament does not wrap).
     static void *handleOf(const PlatformWindow &window);

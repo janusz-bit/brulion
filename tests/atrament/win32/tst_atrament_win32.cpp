@@ -262,16 +262,29 @@ TEST(cursors)
 
 TEST(appearance)
 {
-    // Nothing set: light, animated.
-    CHECK(appearanceFrom(std::nullopt, 0, true) == SystemAppearance{});
-    CHECK(appearanceFrom(1u, 0, true) == SystemAppearance{});
-    CHECK(appearanceFrom(0u, 0, true) == (SystemAppearance{true, false, false}));
+    const auto a = [](bool dark, bool reducedMotion, bool highContrast, float textScale = 1) {
+        Appearance x;
+        x.dark = dark;
+        x.reducedMotion = reducedMotion;
+        x.highContrast = highContrast;
+        x.textScale = textScale;
+        return x;
+    };
+    // Nothing set: light, animated, text at 100 %.
+    CHECK(appearanceFrom(std::nullopt, 0, true, std::nullopt) == Appearance{});
+    CHECK(appearanceFrom(1u, 0, true, 100u) == Appearance{});
+    CHECK(appearanceFrom(0u, 0, true, std::nullopt) == a(true, false, false));
     // Animations off: reduced motion.
-    CHECK(appearanceFrom(1u, 0, false) == (SystemAppearance{false, false, true}));
+    CHECK(appearanceFrom(1u, 0, false, std::nullopt) == a(false, true, false));
     // A contrast theme: its own colours (not dark), whatever the apps' setting; other flags alone
     // (HCF_AVAILABLE) are not one.
-    CHECK(appearanceFrom(0u, HCF_HIGHCONTRASTON | HCF_AVAILABLE, true) == (SystemAppearance{false, true, false}));
-    CHECK(appearanceFrom(0u, HCF_AVAILABLE, true) == (SystemAppearance{true, false, false}));
+    CHECK(appearanceFrom(0u, HCF_HIGHCONTRASTON | HCF_AVAILABLE, true, std::nullopt) == a(false, false, true));
+    CHECK(appearanceFrom(0u, HCF_AVAILABLE, true, std::nullopt) == a(true, false, false));
+    // "Make text bigger" (Accessibility → Text size: 100–225 %), clamped.
+    CHECK(appearanceFrom(1u, 0, true, 150u) == a(false, false, false, 1.5f));
+    CHECK(appearanceFrom(1u, 0, true, 225u) == a(false, false, false, 2.25f));
+    CHECK(appearanceFrom(1u, 0, true, 400u) == a(false, false, false, 2.25f));
+    CHECK(appearanceFrom(1u, 0, true, 50u) == a(false, false, false, 1));
 }
 
 TEST(pointers)
@@ -1871,7 +1884,8 @@ TEST(uiAutomationReadsAndActs)
 
 TEST(appearanceFollowsWindowsSettings)
 {
-    // Dark apps turned on in Settings: Windows writes the value and tells the windows.
+    // Dark apps turned on in Settings: Windows writes the value and tells the windows; the window
+    // gives the new appearance (PlatformWindow::appearance) and calls appearanceChanged once.
     LiveWindow<Sample> live({240, 80});
     const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
     DWORD before = 1, size = sizeof before;
@@ -1882,12 +1896,20 @@ TEST(appearanceFollowsWindowsSettings)
         RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", REG_DWORD, &light, sizeof light);
     };
     int told = 0;
-    live.platform->appearanceChanged = [&told] { ++told; };
-    const bool wasDark = live.platform->appearance().dark;
+    auto callbacks = live.host->callbacks();
+    const auto frameworks = callbacks.appearanceChanged;
+    callbacks.appearanceChanged = [&told, frameworks] {
+        ++told;
+        if (frameworks)
+            frameworks();
+    };
+    live.host->setCallbacks(callbacks);
+    const bool wasDark = live.host->appearance().dark;
     setLight(wasDark ? 1 : 0);
     SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
-    const bool contrast = live.platform->appearance().highContrast;
+    const bool contrast = live.host->appearance().highContrast;
     if (!contrast) {
+        CHECK_EQ(live.host->appearance().dark, !wasDark);
         CHECK_EQ(live.platform->appearance().dark, !wasDark);
         CHECK_EQ(told, 1);
     }
@@ -1899,7 +1921,7 @@ TEST(appearanceFollowsWindowsSettings)
     else
         RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme");
     SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
-    CHECK_EQ(live.platform->appearance().dark, wasDark);
+    CHECK_EQ(live.host->appearance().dark, wasDark);
 }
 
 TEST(tasksAndTimers)

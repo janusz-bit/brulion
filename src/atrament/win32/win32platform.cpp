@@ -73,20 +73,22 @@ std::u16string compositionString(HIMC context, DWORD which)
     return text;
 }
 
-SystemAppearance readAppearance()
+Appearance readAppearance()
 {
-    DWORD light = 1;
-    DWORD size = sizeof light;
-    const bool set =
-            RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size)
-            == ERROR_SUCCESS;
+    const auto dword = [](const wchar_t *key, const wchar_t *name) -> std::optional<std::uint32_t> {
+        DWORD value = 0;
+        DWORD size = sizeof value;
+        if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS)
+            return std::nullopt;
+        return value;
+    };
     HIGHCONTRASTW contrast{sizeof contrast, 0, nullptr};
     SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0);
     BOOL animation = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
-    return appearanceFrom(set ? std::optional<std::uint32_t>(light) : std::nullopt, contrast.dwFlags,
-                          animation != FALSE);
+    return appearanceFrom(
+            dword(L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme"),
+            contrast.dwFlags, animation != FALSE, dword(L"Software\\Microsoft\\Accessibility", L"TextScaleFactor"));
 }
 
 // The title bar dark or light (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 10 20H1 and later).
@@ -107,7 +109,7 @@ struct Win32Platform::State {
     std::vector<Win32Window *> windows;
     bool quit = false;
     int quitCode = 0;
-    SystemAppearance appearance;
+    Appearance appearance;
 
     void runDue() { queue.runDue(Clock::now()); }
 };
@@ -441,6 +443,18 @@ bool Win32Window::composition(LPARAM lParam)
     return true;
 }
 
+Appearance Win32Window::appearance() const
+{
+    return m_platform.appearance();
+}
+
+void Win32Window::appearanceChangedTo(const Appearance &now)
+{
+    darkTitleBar(m_hwnd, now.dark);
+    if (m_callbacks.appearanceChanged)
+        m_callbacks.appearanceChanged();
+}
+
 Modifiers Win32Window::modifiers() const
 {
     return keyboardModifiers();
@@ -690,21 +704,19 @@ std::unique_ptr<Win32Platform> Win32Platform::create()
     return platform;
 }
 
-SystemAppearance Win32Platform::appearance() const
+Appearance Win32Platform::appearance() const
 {
     return m_state->appearance;
 }
 
 void Win32Platform::settingsChanged()
 {
-    const SystemAppearance now = readAppearance();
+    const Appearance now = readAppearance();
     if (now == m_state->appearance)
         return;
     m_state->appearance = now;
     for (Win32Window *w : m_state->windows)
-        darkTitleBar(w->hwnd(), now.dark);
-    if (appearanceChanged)
-        appearanceChanged();
+        w->appearanceChangedTo(now);
 }
 
 std::unique_ptr<PlatformWindow> Win32Platform::openWindow(const WindowOptions &options)

@@ -209,13 +209,14 @@ bool madeFromTouchOrPen(std::uintptr_t extraInfo)
     return (extraInfo & 0xFFFFFF00u) == 0xFF515700u;
 }
 
-SystemAppearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
-                                bool clientAreaAnimation)
+Appearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
+                          bool clientAreaAnimation, std::optional<std::uint32_t> textScaleFactor)
 {
-    SystemAppearance a;
+    Appearance a;
     a.highContrast = (highContrastFlags & HCF_HIGHCONTRASTON) != 0;
     a.dark = !a.highContrast && appsUseLightTheme == 0u;
     a.reducedMotion = !clientAreaAnimation;
+    a.textScale = float(std::clamp(textScaleFactor.value_or(100u), 100u, 225u)) / 100;
     return a;
 }
 
