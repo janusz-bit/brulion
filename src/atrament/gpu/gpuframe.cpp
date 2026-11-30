@@ -192,20 +192,73 @@ public:
     }
 
 private:
+    // The batches in painter's order, each with its instances and the pixels they reach, until
+    // finish() lays them out in the frame.
+    struct Pending {
+        GpuBatch batch;
+        IRect bounds;
+        std::vector<std::byte> bytes;
+    };
+
     template<typename T>
     void emit(GpuKind kind, GpuTexture texture, const T &instance)
     {
         static_assert(sizeof(T) % 16 == 0);
-        if (m_frame.batches.empty() || m_frame.batches.back().kind != kind
-            || !(m_frame.batches.back().texture == texture))
-            m_frame.batches.push_back(GpuBatch{kind, texture, m_frame.instances.size(), 0});
-        const std::size_t at = m_frame.instances.size();
-        m_frame.instances.resize(at + sizeof(T));
-        std::memcpy(m_frame.instances.data() + at, &instance, sizeof(T));
-        ++m_frame.batches.back().count;
+        const IRect r{int(instance.rect[0]), int(instance.rect[1]), int(instance.rect[2]), int(instance.rect[3])};
+        Pending *into = joinable(kind, texture, r);
+        if (!into) {
+            m_pending.push_back(Pending{GpuBatch{kind, texture, 0, 0}, r, {}});
+            into = &m_pending.back();
+        }
+        into->bounds = {std::min(into->bounds.x0, r.x0), std::min(into->bounds.y0, r.y0),
+                        std::max(into->bounds.x1, r.x1), std::max(into->bounds.y1, r.y1)};
+        const std::size_t at = into->bytes.size();
+        into->bytes.resize(at + sizeof(T));
+        std::memcpy(into->bytes.data() + at, &instance, sizeof(T));
+        ++into->batch.count;
         ++m_frame.primitives;
     }
 
+    // The latest batch of this kind and texture that the pixels `r` may join: none of the batches
+    // drawn after it reaches them (painter's order only matters where pixels overlap). A page's
+    // rows — a highlight under its glyphs, row after row — become one batch of quads and one of
+    // glyphs instead of two a row.
+    Pending *joinable(GpuKind kind, const GpuTexture &texture, const IRect &r)
+    {
+        constexpr int kLookback = 64; // (the batches looked back over: a frame has a few dozen)
+        int looked = 0;
+        for (auto it = m_pending.rbegin(); it != m_pending.rend() && looked < kLookback; ++it, ++looked) {
+            if (it->batch.kind == kind && it->batch.texture == texture)
+                return &*it;
+            if (overlaps(it->bounds, r))
+                return nullptr;
+        }
+        return nullptr;
+    }
+
+    static bool overlaps(const IRect &a, const IRect &b)
+    {
+        return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    }
+
+public:
+    // The batches into the frame: their instances one after another, each batch's at its offset.
+    void finish()
+    {
+        std::size_t total = 0;
+        for (const Pending &p : m_pending)
+            total += p.bytes.size();
+        m_frame.instances.reserve(total);
+        for (Pending &p : m_pending) {
+            p.batch.offset = m_frame.instances.size();
+            m_frame.instances.insert(m_frame.instances.end(), p.bytes.begin(), p.bytes.end());
+            m_frame.batches.push_back(p.batch);
+        }
+        m_pending.clear();
+    }
+    std::size_t batchCount() const { return m_pending.size(); }
+
+private:
     void draw(const Quad &q, const IRect &clip)
     {
         if (q.bounds.isEmpty())
@@ -372,10 +425,10 @@ private:
         const Rect source = p.source.isEmpty() ? whole : p.source;
         const IRect limits{floorIn(source.left(), 0, data->width), floorIn(source.top(), 0, data->height),
                            ceilIn(source.right(), 0, data->width), ceilIn(source.bottom(), 0, data->height)};
-        const std::size_t batches = m_frame.batches.size();
+        const std::size_t batches = batchCount();
         image(GpuTexture{GpuTexture::Source::Picture, 0, data->id}, p.bounds, p.cornerRadii, limits, source, p.opacity,
               p.grayscale, clip);
-        if (m_frame.batches.size() != batches)
+        if (batchCount() != batches)
             m_frame.pictures.push_back(p.image);
     }
 
@@ -483,6 +536,7 @@ private:
     }
 
     GpuFrame &m_frame;
+    std::vector<Pending> m_pending;
     const Atlas &m_atlas;
     Atlas &m_paths;
     CoverageRasterizer &m_rasterizer;
@@ -513,7 +567,6 @@ GpuFrame GpuFrameBuilder::build(const Scene &scene, const Atlas &atlas, int widt
     if (frame.width == 0 || frame.height == 0)
         return frame;
     m_paths.beginFrame();
-    frame.instances.reserve(scene.size() * sizeof(GpuSpriteInstance));
     Writer writer(frame, atlas, m_paths, m_rasterizer);
     const IRect target{0, 0, frame.width, frame.height};
     for (const Primitive &p : scene.primitives()) {
@@ -522,6 +575,7 @@ GpuFrame GpuFrameBuilder::build(const Scene &scene, const Atlas &atlas, int widt
         if (!visible.isEmpty())
             writer.add(p, visible);
     }
+    writer.finish();
     // Paths not drawn for a while leave the path atlas (pages left empty are packed again).
     if (++m_frames % 64 == 0)
         m_paths.collectGarbage(128);

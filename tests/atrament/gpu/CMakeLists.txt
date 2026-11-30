@@ -1,3 +1,7 @@
+# GpuFrameBuilder's batches (no GPU: everywhere, CI included).
+brulion_add_test(tst_atrament_gpuframe SOURCES tst_atrament_gpuframe.cpp ../gpucases.h
+    LIBS brulion_atrament_gpu brulion_atrament_raster Qt6::Gui)
+target_include_directories(tst_atrament_gpuframe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # The standalone WebGPU renderer against the CPU renderer (tests/atrament/gpucases.h's scenes),
 # where Atrament has it (a webgpu.h implementation found: src/atrament/gpu/CMakeLists.txt).
 if(TARGET brulion_atrament_webgpu)
