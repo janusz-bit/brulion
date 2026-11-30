@@ -56,6 +56,8 @@ ViewResultModel *PageView::databaseModel(int row) const
     const QString language = index.data(BlockListModel::QueryRole).toMap().value(u"view"_s).toString();
     Media::View &v = m_media->views[uid];
     v.frame = m_frame;
+    v.block = uid;
+    v.embed = -1;
     if (!v.model) {
         v.model = std::make_unique<ViewResultModel>();
         ViewResultModel *model = v.model.get();
@@ -110,7 +112,7 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
     clampViewCells(uid, model); // (its rows gone: the cell cursor kept on the last, or ended)
     const QString label = queryBlockLabel(model->language());
     at::Div frame = queryFrame(row, index, textX, label, label, QString());
-    std::move(frame).child(databaseHead(row, *model));
+    std::move(frame).child(databaseHead(uid, *model));
     const DatabaseNotice notice = databaseNotice(factsOf(*model));
     if (!notice.text.isEmpty())
         std::move(frame).child(at::div()
@@ -118,7 +120,7 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
                                        .textColor(notice.error ? m_mediaLook.danger : m_mediaLook.faint)
                                        .child(at::text(u16View(notice.text))));
     if (showsLayout(*model))
-        std::move(frame).child(databaseLayout(row, index));
+        std::move(frame).child(databaseLayout(row, uid));
     if (std::optional<at::AnyElement> field = viewAddField(uid))
         std::move(frame).child(std::move(*field));
     return queryLine(row, index, uid, std::move(frame));
@@ -126,7 +128,7 @@ at::AnyElement PageView::databaseRow(std::size_t row, const QModelIndex &index, 
 
 // The view's header (DatabaseView's): the base's view by its name, else the layout's kind; how many
 // rows it shows ("3 of 40 rows" when limited, not a calendar's).
-at::AnyElement PageView::databaseHead(std::size_t row, const ViewResultModel &model)
+at::AnyElement PageView::databaseHead(quint64 key, const ViewResultModel &model)
 {
     const QStringList names = model.viewNames();
     at::Div head = at::div()
@@ -141,11 +143,11 @@ at::AnyElement PageView::databaseHead(std::size_t row, const ViewResultModel &mo
                            .child(at::div().flex1().minW(0).overflowHidden().whitespaceNowrap().textColor(m_mediaLook.faint).child(
                                    at::text(u16View(databaseCount(countOf(model))))));
     if (model.canAddRow() && model.kind() != u"board")
-        std::move(head).child(databaseAddTool(row, model));
+        std::move(head).child(databaseAddTool(key, model));
     if (names.size() > 1)
-        std::move(head).child(databaseTool(row, u"chevron-down"_s, translated("DatabaseView", "Views of this base"), u"views"_s));
+        std::move(head).child(databaseTool(key, u"chevron-down"_s, translated("DatabaseView", "Views of this base"), u"views"_s));
     if (model.canChangeView() && model.ok())
-        std::move(head).child(databaseTool(row, u"columns-2"_s, translated("DatabaseView", "Columns"), u"columns"_s));
+        std::move(head).child(databaseTool(key, u"columns-2"_s, translated("DatabaseView", "Columns"), u"columns"_s));
     return std::move(head);
 }
 
@@ -168,47 +170,52 @@ at::Div PageView::databaseToolBox(const QString &icon, const QString &label, con
 }
 
 // A tool of the view's header opening one of its menus under it.
-at::AnyElement PageView::databaseTool(std::size_t row, const QString &icon, const QString &label, const QString &menu)
+at::AnyElement PageView::databaseTool(quint64 key, const QString &icon, const QString &label, const QString &menu)
 {
     const PageView *self = this;
     auto bounds = std::make_shared<at::Rect>();
     return databaseToolBox(icon, label, menu)
-            .onClick([self, row, menu, bounds](const at::ClickEvent &, at::Window &, at::App &) {
-                self->askDatabaseMenu(int(row), menu, {}, at::Point{bounds->left(), bounds->bottom()});
+            .onClick([self, key, menu, bounds](const at::ClickEvent &, at::Window &, at::App &) {
+                self->askDatabaseMenu(key, menu, {}, at::Point{bounds->left(), bounds->bottom()});
             })
             .child(at::canvas([bounds](at::Rect b, at::Window &, at::App &) { *bounds = b; }).absolute().inset(0));
 }
 
-void PageView::askDatabaseMenu(int row, const QString &menu, const QVariantMap &args, at::Point at) const
+// A view's menu asked of the host, for the view's block row (an embedded base: its embed's index
+// told too, `embed`, so the host's menus act on that view's model).
+void PageView::askDatabaseMenu(quint64 key, const QString &menu, QVariantMap args, at::Point at) const
 {
-    if (onDatabaseMenu)
-        onDatabaseMenu(row, menu, args, at);
+    if (!onDatabaseMenu)
+        return;
+    if (const int embed = embedOfView(key); embed >= 0)
+        args.insert(u"embed"_s, embed);
+    onDatabaseMenu(rowOfView(key), menu, args, at);
 }
 
 // The table: its header, its rows, its summaries; a click hands it to the QML view. A list: its
 // rows' lines.
-at::AnyElement PageView::databaseLayout(std::size_t row, const QModelIndex &index)
+at::AnyElement PageView::databaseLayout(std::size_t row, quint64 key)
 {
-    ViewResultModel *model = databaseModel(int(row));
-    using Layout = at::AnyElement (PageView::*)(std::size_t, const QModelIndex &);
+    ViewResultModel *model = viewModel(key);
+    using Layout = at::AnyElement (PageView::*)(std::size_t, quint64);
     static const std::pair<QStringView, Layout> layouts[] = {{u"list", &PageView::databaseList},
                                                              {u"gallery", &PageView::databaseGallery},
                                                              {u"board", &PageView::databaseBoard},
                                                              {u"calendar", &PageView::databaseCalendar}};
     for (const auto &[kind, layout] : layouts)
         if (model->kind() == kind)
-            return (this->*layout)(row, index);
+            return (this->*layout)(row, key);
     QAbstractItemModel *columns = model->columnModel();
     const int columnCount = columns->rowCount();
     const MediaLook &look = m_mediaLook;
     const float columnWidth = 160;
-    at::Div table = at::div().flexCol().minW(columnWidth * float(columnCount)).child(databaseHeader(row, *model, columnWidth));
+    at::Div table = at::div().flexCol().minW(columnWidth * float(columnCount)).child(databaseHeader(key, *model, columnWidth));
     for (int r = 0; r < model->rowCount(); ++r)
-        std::move(table).child(databaseCells(row, r, model->data(model->index(r), ViewResultModel::CellsRole).toStringList(),
+        std::move(table).child(databaseCells(key, r, model->data(model->index(r), ViewResultModel::CellsRole).toStringList(),
                                              columnCount, columnWidth));
     if (std::optional<at::Div> summaries = databaseSummaries(columns, columnWidth))
         std::move(table).child(std::move(*summaries));
-    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const quint64 uid = key;
     const at::EntityId selfId = m_selfId;
     return at::div()
             .id(at::ElementId::number(uid))
@@ -237,11 +244,11 @@ at::AnyElement PageView::databaseLayout(std::size_t row, const QModelIndex &inde
 
 // A list (DatabaseView's listComponent): each shown row's line, one line; a click opens the row
 // (on this page: the editor scrolls to it, onQueryAnswer).
-at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index)
+at::AnyElement PageView::databaseList(std::size_t row, quint64 key)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(key);
     const MediaLook &look = m_mediaLook;
-    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const quint64 uid = key;
     Media::View &v = m_media->views[uid];
     if (v.cells.empty())
         v.cells.resize(1);
@@ -259,8 +266,8 @@ at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index)
                                       .hover([hover = look.hover](at::Style &s) { s.background = at::Background::solid(hover); })
                                       .cursorPointer()
                                       .role(at::Role::ListItem)
-                                      .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
-                                          if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                      .onClick([self, row, uid, r](const at::ClickEvent &, at::Window &, at::App &) {
+                                          if (ViewResultModel *m = self->viewModel(uid)) {
                                               const QVariantMap answer = m->open(r);
                                               if (self->onQueryAnswer)
                                                   self->onQueryAnswer(int(row), answer);
@@ -272,11 +279,11 @@ at::AnyElement PageView::databaseList(std::size_t row, const QModelIndex &index)
 }
 
 // A gallery (DatabaseView's cards): each shown row a card wrapped across the column.
-at::AnyElement PageView::databaseGallery(std::size_t row, const QModelIndex &index)
+at::AnyElement PageView::databaseGallery(std::size_t row, quint64 key)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(key);
     const MediaLook &look = m_mediaLook;
-    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const quint64 uid = key;
     at::Div cards = at::div().flexRow().flexWrap().gap(look.spacing).p(look.spacing);
     const QList<int> shown = model->shownRows();
     for (qsizetype k = 0; k < shown.size(); ++k)
@@ -286,11 +293,11 @@ at::AnyElement PageView::databaseGallery(std::size_t row, const QModelIndex &ind
 
 // A board: a column per group (its label and count) with its rows' cards, sideways scrolled; a
 // card dragged hands the board to the QML view (which moves it between the columns).
-at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index)
+at::AnyElement PageView::databaseBoard(std::size_t row, quint64 key)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(key);
     const MediaLook &look = m_mediaLook;
-    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const quint64 uid = key;
     // (Every column as tall as the tallest: a card is dropped anywhere along its column.)
     at::Div columns = at::div().flexRow().gap(look.spacing).p(look.spacing);
     Media::View &view = m_media->views[uid];
@@ -321,9 +328,9 @@ at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index
                                        .when(model->canAddRow(), [&](at::Div &&d) {
                                            return std::move(d).child(databaseToolBox(u"plus"_s, translated("DatabaseView", "New in “%1”").arg(model->groupLabel(g)),
                                                                                      u"add:"_s + QString::number(g))
-                                                                             .onClick([selfId = m_selfId, row, g](const at::ClickEvent &, at::Window &w, at::App &a) {
+                                                                             .onClick([selfId = m_selfId, uid, g](const at::ClickEvent &, at::Window &w, at::App &a) {
                                                                                  a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &c) {
-                                                                                     v.startViewAdding(int(row), g, -1, c);
+                                                                                     v.startViewAdding(uid, g, -1, c);
                                                                                  });
                                                                                  w.stopPropagation();
                                                                              }));
@@ -340,11 +347,11 @@ at::AnyElement PageView::databaseBoard(std::size_t row, const QModelIndex &index
 // pills (three, then "+N"); a pill's click opens its row, a day's (other than a pill) opens the new
 // row's field for that day at a double click (a Dataview calendar's: the QML view's, which lists the
 // day's pages).
-at::AnyElement PageView::databaseCalendar(std::size_t row, const QModelIndex &index)
+at::AnyElement PageView::databaseCalendar(std::size_t row, quint64 key)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(key);
     const MediaLook &look = m_mediaLook;
-    const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    const quint64 uid = key;
     PageView *self = this;
     auto arrow = [&](const QString &icon, const QString &words, int months) {
         return at::div()
@@ -357,8 +364,8 @@ at::AnyElement PageView::databaseCalendar(std::size_t row, const QModelIndex &in
                 .cursorPointer()
                 .role(at::Role::Button)
                 .ariaLabel(u16View(words))
-                .onClick([self, row, months](const at::ClickEvent &, at::Window &, at::App &) {
-                    if (ViewResultModel *m = self->databaseModel(int(row)))
+                .onClick([self, uid, months](const at::ClickEvent &, at::Window &, at::App &) {
+                    if (ViewResultModel *m = self->viewModel(uid))
                         m->moveMonth(months);
                 })
                 .child(at::text(u16View(icon)));
@@ -390,7 +397,7 @@ at::AnyElement PageView::databaseCalendar(std::size_t row, const QModelIndex &in
 // rest), tinted while a dragged pill is over it; a double click beside the pills adds a row to the day.
 at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(uid);
     const MediaLook &look = m_mediaLook;
     const at::EntityId selfId = m_selfId;
     const QList<int> rows = model->dayRows(d);
@@ -433,18 +440,18 @@ at::AnyElement PageView::databaseDay(std::size_t row, quint64 uid, int d)
 // Dataview calendar's day (read-only, its pages in a menu) is the QML view's.
 void PageView::dayClicked(std::size_t row, quint64 uid, int day, const at::ClickEvent &click, at::Context<PageView> &cx)
 {
-    ViewResultModel *m = databaseModel(int(row));
+    ViewResultModel *m = viewModel(uid);
     if (!m || !m->canAddRow())
         handDatabaseToQml(row, uid, cx);
     else if (click.clickCount() >= 2 || click.isKeyboard || click.fromAccessibility)
-        startViewAdding(int(row), -1, day, cx);
+        startViewAdding(uid, -1, day, cx);
 }
 
 // A calendar's row as a pill named by its first cell (a task's words, a page's title); a click
 // opens it, a press drags it to another day (databasedrag.cpp); `ghost`: the dragged one's copy.
 at::AnyElement PageView::databasePill(std::size_t row, quint64 uid, int r, bool ghost)
 {
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(uid);
     const MediaLook &look = m_mediaLook;
     const QModelIndex at = model->index(r);
     const QString first = at.data(ViewResultModel::TextsRole).toStringList().value(0);
@@ -465,8 +472,8 @@ at::AnyElement PageView::databasePill(std::size_t row, quint64 uid, int r, bool 
                                  .cursorPointer()
                                  .role(at::Role::Button)
                                  .ariaLabel(u16View(title))
-                                 .onClick([self, row, r](const at::ClickEvent &, at::Window &w, at::App &) {
-                                     if (ViewResultModel *m = self->databaseModel(int(row))) {
+                                 .onClick([self, row, uid, r](const at::ClickEvent &, at::Window &w, at::App &) {
+                                     if (ViewResultModel *m = self->viewModel(uid)) {
                                          const QVariantMap answer = m->open(r);
                                          if (self->onQueryAnswer)
                                              self->onQueryAnswer(int(row), answer);
@@ -508,8 +515,8 @@ at::Div PageView::cardActions(at::Div &&card, std::size_t row, quint64 uid, int 
                         .id(at::ElementId(u"card", quint64(r)))
                         .cursorPointer()
                         .role(at::Role::ListItem)
-                        .onClick([self, row, r](const at::ClickEvent &, at::Window &, at::App &) {
-                            if (ViewResultModel *m = self->databaseModel(int(row))) {
+                        .onClick([self, row, uid, r](const at::ClickEvent &, at::Window &, at::App &) {
+                            if (ViewResultModel *m = self->viewModel(uid)) {
                                 const QVariantMap answer = m->open(r);
                                 if (self->onQueryAnswer)
                                     self->onQueryAnswer(int(row), answer);
@@ -527,7 +534,7 @@ at::Div PageView::cardActions(at::Div &&card, std::size_t row, quint64 uid, int 
 at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float width, CardIn in, int group)
 {
     const bool gallery = in == CardIn::Gallery;
-    ViewResultModel *model = databaseModel(int(row));
+    ViewResultModel *model = viewModel(uid);
     const MediaLook &look = m_mediaLook;
     Media::View &v = m_media->views[uid];
     if (v.cells.size() <= std::size_t(r))
@@ -566,7 +573,7 @@ at::AnyElement PageView::databaseCard(std::size_t row, quint64 uid, int r, float
 // A cell: its rendered text — or the field editing it —, its place in the cursor's rectangle
 // (databasecells.cpp: selected for screen readers, tinted when it is several cells, the cursor's
 // ring); a click edits it, Shift+click stretches the rectangle.
-at::AnyElement PageView::databaseCell(std::size_t row, quint64 uid, ViewCell cell, const markdown::RenderedText &text,
+at::AnyElement PageView::databaseCell(quint64 uid, ViewCell cell, const markdown::RenderedText &text,
                                       float columnWidth)
 {
     const ViewCellMark mark = viewCellMark(uid, cell);
@@ -582,9 +589,9 @@ at::AnyElement PageView::databaseCell(std::size_t row, quint64 uid, ViewCell cel
                         .selected(mark.picked)
                         .when(mark.tinted, [this](at::Div &&e) { return std::move(e).bg(m_tableLook.picked); })
                         .when(mark.edited, [this](at::Div &&e) { return std::move(e).bg(m_tableLook.input); })
-                        .onClick([selfId, row, uid, cell](const at::ClickEvent &click, at::Window &, at::App &a) {
+                        .onClick([selfId, uid, cell](const at::ClickEvent &click, at::Window &, at::App &a) {
                             a.updateEntity<PageView>(selfId, [&](PageView &pv, at::Context<PageView> &cx) {
-                                pv.viewCellClicked(row, uid, cell, click, cx);
+                                pv.viewCellClicked(uid, cell, click, cx);
                             });
                         });
     if (mark.edited)
@@ -630,10 +637,15 @@ void PageView::handDatabaseToQml(std::size_t row, quint64 uid, at::Context<PageV
 
 std::optional<at::Rect> PageView::databaseCellBounds(int row, int viewRow, int column) const
 {
-    if (!m_media || !m_model)
-        return std::nullopt;
     // (A row out of the model: uid 0, no view's.)
-    const auto it = m_media->views.find(m_model->uidAt(row));
+    return m_model ? viewCellBounds(m_model->uidAt(row), viewRow, column) : std::nullopt;
+}
+
+std::optional<at::Rect> PageView::viewCellBounds(quint64 key, int viewRow, int column) const
+{
+    if (!m_media)
+        return std::nullopt;
+    const auto it = m_media->views.find(key);
     return it != m_media->views.end() ? it->second.cellBounds(viewRow, column) : std::nullopt;
 }
 
@@ -659,7 +671,7 @@ at::AnyElement PageView::databaseCover(const QString &picture, const QString &co
 // The columns' labels, the sorted one's arrow; where the view can change (DatabaseView's header
 // cells), a click sorts by the column — ascending, descending, unsorted again —, a right click or a
 // finger held asks for its menu.
-at::AnyElement PageView::databaseHeader(std::size_t row, const ViewResultModel &model, float columnWidth)
+at::AnyElement PageView::databaseHeader(quint64 uid, const ViewResultModel &model, float columnWidth)
 {
     const MediaLook &look = m_mediaLook;
     QAbstractItemModel *columns = model.columnModel();
@@ -672,8 +684,8 @@ at::AnyElement PageView::databaseHeader(std::size_t row, const ViewResultModel &
         const int number = columnField(columns, c, "number").toInt();
         const bool sorts = changes && !columnField(columns, c, "sortKey").toString().isEmpty();
         const QString label = columnField(columns, c, "label").toString() + (sorted > 0 ? u" ↑"_s : sorted < 0 ? u" ↓"_s : QString());
-        auto menu = [self, row, number](at::Point p) {
-            self->askDatabaseMenu(int(row), u"header"_s, {{u"column"_s, number}}, p);
+        auto menu = [self, uid, number](at::Point p) {
+            self->askDatabaseMenu(uid, u"header"_s, {{u"column"_s, number}}, p);
         };
         at::Div cell = at::div()
                                .id(at::ElementId(u"head", quint64(c)))
@@ -685,8 +697,8 @@ at::AnyElement PageView::databaseHeader(std::size_t row, const ViewResultModel &
                                .ariaLabel(u16View(label))
                                .child(at::text(u16View(label)).maxLines(1));
         if (sorts)
-            std::move(cell).cursorPointer().onClick([self, row, number, sorted](const at::ClickEvent &, at::Window &w, at::App &) {
-                if (ViewResultModel *m = self->databaseModel(int(row)))
+            std::move(cell).cursorPointer().onClick([self, uid, number, sorted](const at::ClickEvent &, at::Window &w, at::App &) {
+                if (ViewResultModel *m = self->viewModel(uid))
                     m->sortBy(sorted < 0 ? -1 : number, sorted > 0);
                 w.stopPropagation();
             });
@@ -705,16 +717,16 @@ at::AnyElement PageView::databaseHeader(std::size_t row, const ViewResultModel &
 
 // A row's cells as rendered text (three lines at most); a click on one hands the table to the QML
 // view, which edits it.
-at::AnyElement PageView::databaseCells(std::size_t row, int viewRow, const QStringList &cells, int columns, float columnWidth)
+at::AnyElement PageView::databaseCells(quint64 uid, int viewRow, const QStringList &cells, int columns,
+                                       float columnWidth)
 {
     const MediaLook &look = m_mediaLook;
-    const quint64 uid = m_model->index(int(row), 0).data(BlockListModel::UidRole).toString().toULongLong();
     Media::View &v = m_media->views[uid];
     if (v.cells.size() <= std::size_t(viewRow))
         v.cells.resize(std::size_t(viewRow) + 1);
     at::Div line = at::div().relative().flexRow().borderB(1).borderColor(look.frame).role(at::Role::Row);
     for (int c = 0; c < columns; ++c)
-        std::move(line).child(databaseCell(row, uid, {viewRow, c},
+        std::move(line).child(databaseCell(uid, {viewRow, c},
                                            *renderedOnce(v.cells[std::size_t(viewRow)], std::size_t(c), cells.value(c)),
                                            columnWidth));
     // (Where it is drawn: databaseCellBounds.)

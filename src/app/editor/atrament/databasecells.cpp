@@ -203,9 +203,9 @@ PageView::ViewState PageView::viewState() const
     const ViewDragState &d = m_viewDrag;
     ViewState state;
     // (A block gone, or none: uid 0, row −1.)
-    if (const int row = m_model->rowOfUid(s.uid); row >= 0)
+    if (const int row = rowOfView(s.uid); row >= 0)
         state.cells = {row, s.anchor.row, s.anchor.column, s.cursor.row, s.cursor.column, s.editing};
-    if (const int row = m_model->rowOfUid(d.uid); row >= 0)
+    if (const int row = rowOfView(d.uid); row >= 0)
         state.drag = {row, d.viewRow, d.from, d.moving ? d.target : -1, d.moving};
     return state;
 }
@@ -218,6 +218,32 @@ quint64 PageView::openViewUid() const
 ViewResultModel *PageView::viewModel(quint64 uid) const
 {
     return m_media ? modelOf(m_media->views, uid) : nullptr;
+}
+
+quint64 PageView::viewKeyOf(quint64 block, int embed)
+{
+    // (An embed's key mixed from the block's and its index: never the block's own, never 0.)
+    return embed < 0 ? block : (block ^ (0x9E3779B97F4A7C15ull * quint64(embed + 1))) | (quint64(1) << 63);
+}
+
+bool PageView::drawsView(quint64 key) const
+{
+    const int row = rowOfView(key);
+    if (row < 0)
+        return false;
+    const auto it = m_media->views.find(key);
+    // (A block's view: drawsDatabase; an embedded one: its row drawn, the view not the QML one's.)
+    if (it == m_media->views.end() || it->second.embed < 0)
+        return drawsDatabase(row);
+    return drawsRow(row) && !it->second.qml;
+}
+
+int PageView::rowOfView(quint64 key) const
+{
+    if (!m_model)
+        return -1;
+    const auto it = m_media ? m_media->views.find(key) : decltype(m_media->views)::iterator{};
+    return m_model->rowOfUid(m_media && it != m_media->views.end() && it->second.block ? it->second.block : key);
 }
 
 ViewGrid PageView::viewGrid(ViewResultModel *model) const
@@ -242,7 +268,7 @@ PageView::ViewCellMark PageView::viewCellMark(quint64 uid, ViewCell cell) const
     return mark;
 }
 
-void PageView::viewCellClicked(std::size_t row, quint64 uid, ViewCell cell, const at::ClickEvent &click,
+void PageView::viewCellClicked(quint64 uid, ViewCell cell, const at::ClickEvent &click,
                                at::Context<PageView> &cx)
 {
     // Shift+click: the rectangle's end (its anchor the cursor's).
@@ -251,24 +277,23 @@ void PageView::viewCellClicked(std::size_t row, quint64 uid, ViewCell cell, cons
         m_viewCellState.cursor = cell;
         cx.notify();
     } else if (ViewResultModel *model = viewModel(uid)) { // (drawn: its model there)
-        activateViewCell(int(row), *model, cell, nullptr, cx);
+        activateViewCell(uid, *model, cell, nullptr, cx);
     }
 }
 
 // A click, Enter or a typed character (`typed`) on a cell: its field edited, a checkbox toggled, a
 // status's or priority's menu asked for under the cell (the cursor on it); a cell that cannot be
 // edited only gets the cursor.
-void PageView::activateViewCell(int row, ViewResultModel &model, ViewCell cell, const QString *typed,
+void PageView::activateViewCell(quint64 uid, ViewResultModel &model, ViewCell cell, const QString *typed,
                                 at::Context<PageView> &cx)
 {
-    const quint64 uid = m_model->uidAt(row);
     finishViewEdit(true, cx); // (another cell's edit written first)
     const QString type = model.columnType(cell.column);
     const bool editable = model.cellEditable(cell.row, cell.column);
     takeViewCursor(uid, cell, cx);
     if (editable && isMenuType(type)) {
-        const std::optional<at::Rect> b = databaseCellBounds(row, cell.row, cell.column);
-        askDatabaseMenu(row, u"choice"_s,
+        const std::optional<at::Rect> b = viewCellBounds(uid, cell.row, cell.column);
+        askDatabaseMenu(uid, u"choice"_s,
                         {{u"row"_s, cell.row}, {u"column"_s, cell.column}, {u"status"_s, type == u"status"}},
                         b ? at::Point{b->left(), b->bottom()} : at::Point{});
         return;
@@ -366,8 +391,23 @@ void PageView::finishViewEdit(bool commit, at::Context<PageView> &cx)
 
 void PageView::tellDatabaseEdited(const QVariantMap &answer)
 {
+    tellViewEdited(m_viewCellState.uid, answer);
+}
+
+// An edit of the view `key` told to the host for its block's row (an embedded base's: its embed's
+// index in the answer, `embed`, so the toast's Undo acts on that view's model).
+void PageView::tellViewEdited(quint64 key, QVariantMap answer)
+{
+    if (const int embed = embedOfView(key); embed >= 0)
+        answer.insert(u"embed"_s, embed);
     if (onDatabaseEdited)
-        onDatabaseEdited(m_model->rowOfUid(m_viewCellState.uid), answer);
+        onDatabaseEdited(rowOfView(key), answer);
+}
+
+int PageView::embedOfView(quint64 key) const
+{
+    const auto it = m_media ? m_media->views.find(key) : decltype(m_media->views)::iterator{};
+    return m_media && it != m_media->views.end() ? it->second.embed : -1;
 }
 
 // Tab, the arrows in the field: its text written, the next cell that opens a field edited; Tab
@@ -432,8 +472,7 @@ void PageView::clampViewCells(quint64 uid, ViewResultModel *model)
 // gone, or the QML view's).
 ViewResultModel *PageView::cursorModel()
 {
-    const int row = m_model->rowOfUid(m_viewCellState.uid);
-    ViewResultModel *model = row >= 0 && drawsDatabase(row) ? viewModel(m_viewCellState.uid) : nullptr;
+    ViewResultModel *model = drawsView(m_viewCellState.uid) ? viewModel(m_viewCellState.uid) : nullptr;
     if (!model)
         m_viewCellState = {};
     return model;
@@ -453,7 +492,7 @@ bool PageView::cursorCommand(const at::Keystroke &k, ViewResultModel *model, at:
     ViewCellState &s = m_viewCellState;
     switch (cursorKeyOf(k, model->columnType(s.cursor.column) == u"checkbox")) {
     case CursorKey::End: endViewCells(cx); return true;
-    case CursorKey::Activate: activateViewCell(m_model->rowOfUid(s.uid), *model, s.cursor, nullptr, cx); return true;
+    case CursorKey::Activate: activateViewCell(s.uid, *model, s.cursor, nullptr, cx); return true;
     case CursorKey::All:
         s.anchor = {0, 0};
         s.cursor = {model->rowCount() - 1, model->columnModel()->rowCount() - 1};
@@ -489,7 +528,7 @@ bool PageView::cursorTyped(const at::Keystroke &k, ViewResultModel *model, at::C
     const ViewCellState &s = m_viewCellState;
     if (opensField(*model, s.cursor.row, s.cursor.column)) {
         const QString typed = qstr(k.keyChar);
-        activateViewCell(m_model->rowOfUid(s.uid), *model, s.cursor, &typed, cx);
+        activateViewCell(s.uid, *model, s.cursor, &typed, cx);
     }
     return true;
 }

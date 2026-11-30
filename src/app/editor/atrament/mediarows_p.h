@@ -199,6 +199,10 @@ struct PageView::Media {
     // Database views' rows by uid, kept while drawn (databaserows.cpp): the block's ViewResultModel
     // and its cells' rendered text by row.
     struct View {
+        // Its place: the block (its uid) and, for an embedded base, the embed's index in the
+        // block's text (−1: the block itself — a ```query or ```base block).
+        quint64 block = 0;
+        int embed = -1;
         std::unique_ptr<ViewResultModel> model;
         std::vector<QMetaObject::Connection> connections;
         std::uint64_t frame = 0;

@@ -216,8 +216,7 @@ void PageView::endCardDrag(bool drop, at::Context<PageView> &cx)
         return;
     const QVariantMap answer =
             d.from >= 0 ? model.moveRow(d.viewRow, d.from, d.target) : model.moveRowToDay(d.viewRow, d.target);
-    if (onDatabaseEdited)
-        onDatabaseEdited(m_model->rowOfUid(d.uid), answer);
+    tellViewEdited(d.uid, answer);
 }
 
 // Esc while a card is dragged: it goes back, nothing written.

@@ -14,9 +14,9 @@ namespace brulion::editor::atr {
 namespace at = brulion::atrament;
 using namespace Qt::StringLiterals;
 
-void PageView::startViewAdding(int row, int group, int day, at::Context<PageView> &cx)
+void PageView::startViewAdding(quint64 key, int group, int day, at::Context<PageView> &cx)
 {
-    ViewResultModel *model = databaseModel(row);
+    ViewResultModel *model = viewModel(key);
     if (!model || !model->canAddRow())
         return;
     endViewCells(cx); // (another view's new row's field: its title made into its row)
@@ -24,7 +24,7 @@ void PageView::startViewAdding(int row, int group, int day, at::Context<PageView
         m_controller->setSelectedRow(-1);
         m_controller->stopEditing();
     }
-    m_viewAdding = {m_model->uidAt(row), group, day};
+    m_viewAdding = {key, group, day};
     if (!m_viewAddInput) {
         at::TextInputOptions options;
         options.caretColor = m_editCaret;
@@ -60,12 +60,12 @@ void PageView::finishViewAdding(bool commit, at::Context<PageView> &cx)
     m_viewAdding = {};
     cx.notify();
     const QString title = closeInput(*m_viewAddInput, cx.app()).trimmed();
-    const int row = m_model->rowOfUid(adding.uid);
+    const int row = rowOfView(adding.uid);
     ViewResultModel *model = row >= 0 ? viewModel(adding.uid) : nullptr;
     if (!commit || title.isEmpty() || !model)
         return;
-    if (!model->addRow(title, adding.group, adding.day).value(u"ok"_s).toBool() && onDatabaseEdited)
-        onDatabaseEdited(row, {{u"ok"_s, false}, {u"error"_s, translated("DatabaseView", "The new row could not be made.")}});
+    if (!model->addRow(title, adding.group, adding.day).value(u"ok"_s).toBool())
+        tellViewEdited(adding.uid, {{u"ok"_s, false}, {u"error"_s, translated("DatabaseView", "The new row could not be made.")}});
 }
 
 // The field under the view `uid` while it takes a new row's title: Enter (the field's Submitted, a
@@ -95,13 +95,13 @@ std::optional<at::AnyElement> PageView::viewAddField(quint64 uid)
 }
 
 // "+" of the view's header (not a board's: its columns have their own): a new task or page.
-at::AnyElement PageView::databaseAddTool(std::size_t row, const ViewResultModel &model)
+at::AnyElement PageView::databaseAddTool(quint64 key, const ViewResultModel &model)
 {
     const at::EntityId selfId = m_selfId;
     const QString label = model.type() == u"tasks" ? translated("DatabaseView", "New task")
                                                   : translated("DatabaseView", "New page");
-    return databaseToolBox(u"plus"_s, label, u"addRow"_s).onClick([selfId, row](const at::ClickEvent &, at::Window &, at::App &a) {
-        a.updateEntity<PageView>(selfId, [row](PageView &v, at::Context<PageView> &c) { v.startViewAdding(int(row), -1, -1, c); });
+    return databaseToolBox(u"plus"_s, label, u"addRow"_s).onClick([selfId, key](const at::ClickEvent &, at::Window &, at::App &a) {
+        a.updateEntity<PageView>(selfId, [key](PageView &v, at::Context<PageView> &c) { v.startViewAdding(key, -1, -1, c); });
     });
 }
 
