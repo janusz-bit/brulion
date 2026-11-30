@@ -51,6 +51,8 @@ class TaskListModel;
 
 namespace brulion::views::atr {
 
+struct ChipColors; // lookmap.h
+
 // TasksView.qml's look (Theme): the text's palette and fonts, the rows' and chips' colours.
 struct TasksLook {
     editor::atr::PagePalette text;
@@ -179,11 +181,16 @@ private:
     // where it is written; a finger's swipe on a row and the actions it reveals.
     atrament::AnyElement newHeaderRow(int row, const RowData &d);
     atrament::Div metaText(const QString &text, atrament::Color color) const;
+    static QString headerName(const RowData &d);
+    float headerInset() const;
+    atrament::Div withUiFont(atrament::Div e) const;
     atrament::AnyElement newTaskRow(int row, const RowData &d);
     atrament::Div withRowSwipe(atrament::Div outer, int row, const RowData &d);
     atrament::Div newRowContent(int row, const RowData &d);
+    atrament::Div newFlow(int row, const RowData &d);
     atrament::AnyElement newTaskBox(int row, const RowData &d);
     atrament::AnyElement newChip(int row, const QString &text, bool danger, const QString &kind, const RowData &d);
+    ChipColors chipColors(const QString &kind, bool danger) const;
     atrament::AnyElement withChipActions(atrament::Div pill, int row, const QString &text, const QString &kind,
                                          const RowData &d);
     atrament::AnyElement whereElement(int row, const RowData &d);

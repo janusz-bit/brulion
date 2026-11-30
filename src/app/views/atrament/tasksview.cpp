@@ -350,8 +350,6 @@ at::AnyElement TasksView::taskText(int row, const RowData &d)
             .textSize(m_look.textSize)
             .lineHeight(m_look.lineHeight)
             .textColor(d.closed() ? m_look.faint : m_look.text.text)
-            .when(m_look.newLook && !m_look.textFamily.empty(),
-                  [this](at::Div &&e) { return std::move(e).fontFamily(m_look.textFamily); })
             .when(d.status == u"cancelled", [](at::Div &&e) { return std::move(e).lineThrough(); })
             .child(std::move(text))
             .child(tracker(row, Part::Text));
@@ -446,12 +444,9 @@ at::AnyElement TasksView::newHeaderRow(int row, const RowData &d)
     const QString section = d.section;
     const bool overdue = section == u"overdue";
     const at::Color meta = overdue ? m_look.danger : m_look.faint;
-    // (For screen readers: its label, count and days.)
-    const QString name = d.sectionLabel + u"  "_s + QString::number(d.sectionCount)
-                         + (d.sectionRange.isEmpty() ? QString() : u", "_s + d.sectionRange);
     at::AnyElement chevron =
             editor::atr::iconElement(d.collapsed ? u"chevron-right"_s : u"chevron-down"_s, 14, meta);
-    return at::div()
+    return withUiFont(at::div())
             .id(at::ElementId::number(qHash(u"header:"_s + d.section)))
             .relative()
             .flexRow()
@@ -459,16 +454,14 @@ at::AnyElement TasksView::newHeaderRow(int row, const RowData &d)
             .gap(8)
             .h(34)
             .mt(8)
-            // (On touch level with the box in its target.)
-            .px(m_look.sideMargin + (m_look.touch ? (m_look.boxTarget - m_look.boxSize) / 2 : 0))
+            .px(headerInset())
             .textSize(m_look.headerSize)
             .fontMedium()
             .textColor(overdue ? m_look.danger : m_look.header)
-            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
             .cursorPointer()
             .role(at::Role::Heading)
             .ariaLevel(2)
-            .ariaLabel(u16View(name))
+            .ariaLabel(u16View(headerName(d)))
             .expanded(!d.collapsed)
             .onClick([self, section](const at::ClickEvent &, at::Window &, at::App &) {
                 self->act(u"toggleSection"_s, {{u"section"_s, section}});
@@ -480,6 +473,27 @@ at::AnyElement TasksView::newHeaderRow(int row, const RowData &d)
             .when(!d.sectionRange.isEmpty(),
                   [&](at::Div &&e) { return std::move(e).child(metaText(d.sectionRange, meta).mlAuto()); })
             .child(tracker(row, Part::Row));
+}
+
+// A header's name for screen readers: its label, count and days.
+QString TasksView::headerName(const RowData &d)
+{
+    const QString name = d.sectionLabel + u"  "_s + QString::number(d.sectionCount);
+    return d.sectionRange.isEmpty() ? name : name + u", "_s + d.sectionRange;
+}
+
+// A header's inset: the rows' margin, on touch level with the box in its target.
+float TasksView::headerInset() const
+{
+    return m_look.sideMargin + (m_look.touch ? (m_look.boxTarget - m_look.boxSize) / 2 : 0);
+}
+
+// `e` in the UI's family (the look's, when it gives one).
+at::Div TasksView::withUiFont(at::Div e) const
+{
+    if (!m_look.uiFamily.empty())
+        std::move(e).fontFamily(m_look.uiFamily);
+    return e;
 }
 
 // Numbers and days in meta (DESIGN.md: the mono face, regular).
@@ -564,17 +578,7 @@ at::Div TasksView::newRowContent(int row, const RowData &d)
 {
     const bool current = row == m_current;
     const float offset = swipeOffset(row);
-    at::Div flow = at::div().flex1().minW(0).flexRow().flexWrap().itemsCenter().gapX(6).gapY(4).child(taskText(row, d));
-    std::vector<Chip> all = chipsOf(d);
-    if (const QString p = priorityLabel(d.priorityName); !p.isEmpty())
-        all.push_back({p, false, u"priority"_s});
-    for (const Chip &c : all)
-        std::move(flow).child(newChip(row, c.text, c.danger, c.kind, d));
-    if (!d.closed() && d.due.isEmpty() && d.scheduled.isEmpty())
-        std::move(flow).child(addDateChip(row, d));
     const bool where = d.depth == 0;
-    if (where && m_narrow)
-        std::move(flow).child(whereElement(row, d));
     return at::div()
             .relative()
             .flexRow()
@@ -592,8 +596,28 @@ at::Div TasksView::newRowContent(int row, const RowData &d)
                     s.background = at::Background::solid(look);
             })
             .child(newTaskBox(row, d))
-            .child(std::move(flow))
+            .child(newFlow(row, d))
             .when(where && !m_narrow, [&](at::Div &&e) { return std::move(e).child(whereElement(row, d)); });
+}
+
+// The text and its chips in one wrapping flow (the text in the look's family: the editor's), and
+// "Add date" on an open task without a date; on a narrow view where it is written after them.
+at::Div TasksView::newFlow(int row, const RowData &d)
+{
+    at::Div flow = at::div().flex1().minW(0).flexRow().flexWrap().itemsCenter().gapX(6).gapY(4);
+    if (!m_look.textFamily.empty())
+        std::move(flow).fontFamily(m_look.textFamily);
+    std::move(flow).child(taskText(row, d));
+    std::vector<Chip> all = chipsOf(d);
+    if (const QString p = priorityLabel(d.priorityName); !p.isEmpty())
+        all.push_back({p, false, u"priority"_s});
+    for (const Chip &c : all)
+        std::move(flow).child(newChip(row, c.text, c.danger, c.kind, d));
+    if (!d.closed() && d.due.isEmpty() && d.scheduled.isEmpty())
+        std::move(flow).child(addDateChip(row, d));
+    if (d.depth == 0 && m_narrow)
+        std::move(flow).child(whereElement(row, d));
+    return flow;
 }
 
 // The task's box: 17 px (DESIGN.md), crimson while it is overdue; on touch inside a 44-px target.
@@ -638,11 +662,10 @@ at::AnyElement TasksView::newTaskBox(int row, const RowData &d)
 // right-click or a long press, the subtasks' folds them.
 at::AnyElement TasksView::newChip(int row, const QString &text, bool danger, const QString &kind, const RowData &d)
 {
-    const bool reminder = kind == u"reminder";
-    const bool priority = kind == u"priority";
-    const at::Color ink = danger ? m_look.danger : reminder ? m_look.reminder : priority ? m_look.ink : m_look.chipText;
+    const ChipColors colours = chipColors(kind, danger);
+    const at::Color ink = colours.text;
     const QString icon = chipIcon(kind, d);
-    at::Div pill = at::div()
+    at::Div pill = withUiFont(at::div())
                            .relative()
                            .h(22)
                            .flexRow()
@@ -654,14 +677,24 @@ at::AnyElement TasksView::newChip(int row, const QString &text, bool danger, con
                            .whitespaceNowrap()
                            .flexShrink0()
                            .textSize(m_look.chipSize)
-                           .fontWeight(priority ? at::FontWeight::SemiBold : at::FontWeight::Medium)
-                           .bg(danger ? m_look.dangerChip : reminder ? m_look.reminderChip : m_look.chip)
+                           .fontWeight(kind == u"priority" ? at::FontWeight::SemiBold : at::FontWeight::Medium)
+                           .bg(colours.background)
                            .textColor(ink)
-                           .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
                            .when(!icon.isEmpty(),
                                  [&](at::Div &&e) { return std::move(e).child(editor::atr::iconElement(icon, 13, ink)); })
                            .child(at::text(u16View(text)));
     return withChipActions(std::move(pill), row, text, kind, d);
+}
+
+// A chip's colours in the new look: crimson when it warns (overdue, a wait), a reminder's amber, the
+// priority's ink, the others neutral.
+ChipColors TasksView::chipColors(const QString &kind, bool danger) const
+{
+    if (danger)
+        return {m_look.dangerChip, m_look.danger};
+    if (kind == u"reminder")
+        return {m_look.reminderChip, m_look.reminder};
+    return {m_look.chip, kind == u"priority" ? m_look.ink : m_look.chipText};
 }
 
 // A chip's clicks (both looks): one that shows a token opens its menu on a right-click or a long
@@ -701,7 +734,7 @@ at::AnyElement TasksView::withChipActions(at::Div pill, int row, const QString &
 // on a wide view (right-aligned in its column), after the chips on a narrow one.
 at::AnyElement TasksView::whereElement(int row, const RowData &d)
 {
-    at::Div where = at::div()
+    at::Div where = withUiFont(at::div())
                             .relative()
                             .h(22)
                             .flexRow()
@@ -711,7 +744,6 @@ at::AnyElement TasksView::whereElement(int row, const RowData &d)
                             .textColor(m_look.faint)
                             .whitespaceNowrap()
                             .overflowHidden()
-                            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
                             .child(editor::atr::iconElement(d.isJournal ? u"calendar-days"_s : u"file-text"_s, 13, m_look.faint))
                             .child(at::text(u16View(whereLabel(d))).maxLines(1))
                             .child(tracker(row, Part::Where));
@@ -743,7 +775,7 @@ at::AnyElement TasksView::swipeAction(int row, Part part, const QString &word, c
     const bool danger = part == Part::Delete;
     const at::Color ink = danger ? m_look.onDanger : m_look.ink;
     const QString action = danger ? u"delete"_s : u"tomorrow"_s;
-    return at::div()
+    return withUiFont(at::div())
             .relative()
             .w(m_look.actionWidth)
             .flexCol()
@@ -755,7 +787,6 @@ at::AnyElement TasksView::swipeAction(int row, Part part, const QString &word, c
             .textColor(ink)
             .textSize(m_look.headerSize)
             .fontSemibold()
-            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(word))
