@@ -2965,6 +2965,18 @@ the theme's tokens and nothing visual is written into a view as a number:
       * *Not in slice 5*: the new design's counters (a folder's pages, a page's open tasks,
         crimson when one is overdue) and its Agenci section at the foot (docs/REDESIGN.md) — after
         the tree, with the sections drawn too.
+      * **Built, step (a)** (2026-11-30): `PageTreeView` and its kind `"pagetree"`; FolderTreeModel's
+        role `pageIcon` (Workspace::pageIconOf, renewed with the properties); ShellSidebar's ListView
+        gives its one row to `ShellSidebarAtramentTree.qml` with `--atrament-views` only — not
+        `viewsAtrament`, which is on by default, until the menu and the drag are in (its
+        height the list's less its header and footer, at least eight rows), its BListItem rows
+        otherwise; `atramentAction` does what the rows do. Shared with the other list views:
+        lookmap's `QStringField`, `ListCursor` following its model from its constructor, `listRoot`,
+        `rolesByName`. Tests: `tst_atrament_pagetree` (22), `tst_shell_workspace::
+        folderTreePageIcons`, the self-test `tst_views_qml_atrament_pagetree` (no current row on the
+        journals; a folder opened and closed by clicks, a page opened and made the current row; ↑,
+        ↓, Enter). **Not yet**: the menu (b), the drag (c), the self-test on the phone's drawer, the
+        screenshots against ShellSidebar.
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own

@@ -57,6 +57,12 @@ float PageTreeLook::indent(int depth) const
     return float(std::min(depth, 4)) * step + float(std::max(depth - 4, 0)) * deepStep;
 }
 
+PageTreeView::Part PageTreeView::partNamed(const QString &name)
+{
+    return partByName(name, {{u"icon"_s, Part::Icon}, {u"title"_s, Part::Title}, {u"subtitle"_s, Part::Subtitle}},
+                      Part::Row);
+}
+
 PageTreeView::PageTreeView(at::Context<PageTreeView> &cx, QAbstractItemModel *model)
     : m_cursor(cx, &PageTreeView::m_cursor, model, m_look.rowHeight), m_roles(rolesByName(model))
 { }

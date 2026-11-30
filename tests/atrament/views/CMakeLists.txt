@@ -122,6 +122,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_toasts PHONE
         ARGS --demo --route journals --editor-script toasts-atrament-selftest --atrament-views
             --size 1280x800 --now "2026-10-14 10:00")
+    # The sidebar's page tree drawn by Atrament (qml/dev/SidebarTreeAtramentSelfTest.qml): today's
+    # journal the current row; a folder opened and closed by clicks, a page opened; ↑, ↓ and Enter.
+    brulion_atrament_selftest(tst_views_qml_atrament_pagetree
+        ARGS --demo --route journals --editor-script sidebar-tree-atrament-selftest --atrament-views
+            --size 1280x800 --now "2026-10-14 10:00")
     # The AI chat's messages drawn by Atrament (qml/dev/ChatAtramentSelfTest.qml): a conversation
     # written into the demo, its bubbles on their sides, a message's menu at the pointer, a link followed.
     brulion_atrament_selftest(tst_views_qml_atrament_chat PHONE

@@ -9,7 +9,8 @@
 // ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` — an extension's view,
 // ExtensionPageView over the shell's ExtensionViewModel —, the model-less
 // `"bottomnav"` (the phone's bottom navigation, its height told), `"statusbar"` (the status bar
-// along wide windows' bottom), `"toasts"` (BToastHost's stack, its height told),
+// along wide windows' bottom), `"toasts"` (BToastHost's stack, its height told), `"pagetree"` (the
+// sidebar's tree: PageTreeView over FolderTreeModel's rows),
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
 // their look from `viewLook` and
@@ -38,6 +39,7 @@
 #include "monthview.h"
 #include "pagelistmodel.h"
 #include "pagesview.h"
+#include "pagetree.h"
 #include "pdfpagesview.h"
 #include "pdfviewmodel.h"
 #include "pictureview.h"
@@ -233,6 +235,10 @@ void configure(views::ChatTranscriptView &, QQmlEngine *) { }
 void configure(views::BottomNavView &, QQmlEngine *) { }
 void configure(views::StatusBarView &, QQmlEngine *) { }
 void configure(views::ToastsView &, QQmlEngine *) { }
+void configure(views::PageTreeView &v, QQmlEngine *engine)
+{
+    v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatShort);
+}
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -297,6 +303,7 @@ const Kind kKinds[] = {
         {u"bottomnav", &makeAlone<views::BottomNavView>},
         {u"statusbar", &makeAlone<views::StatusBarView>},
         {u"toasts", &makeAlone<views::ToastsView>},
+        {u"pagetree", &make<views::PageTreeView, QAbstractItemModel>},
         {u"diff", &makeAlone<views::DiffView>},
         {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
         {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},

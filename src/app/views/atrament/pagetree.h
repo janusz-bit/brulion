@@ -73,6 +73,8 @@ class PageTreeView {
 public:
     using Look = PageTreeLook;
     enum class Part { Row, Icon, Title, Subtitle };
+    // A part by its name ("icon", "title", "subtitle"; anything else: the row).
+    static Part partNamed(const QString &name);
 
     PageTreeView(atrament::Context<PageTreeView> &cx, QAbstractItemModel *model);
     ~PageTreeView();

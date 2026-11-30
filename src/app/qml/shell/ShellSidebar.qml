@@ -60,6 +60,35 @@ Rectangle {
     property bool recentOpen: flag(AppSettings.value("ui/sidebar/recent", true))
     property bool pagesOpen: flag(AppSettings.value("ui/sidebar/pages", true))
     /// The sections Favorites and Recent, unless hidden (Settings → Appearance → Layout).
+    /// The tree's rows drawn by Atrament (`--atrament-views` only, where Atrament is built, until
+    /// its menu and its drag are in: viewsAtrament then): ShellSidebarAtramentTree in the ListView's
+    /// one row (docs/ATRAMENT.md "the shell's slice 5").
+    readonly property bool usesAtrament: DeviceInfo.atrament && DevTools.atramentViews
+    /// The ListView's one row where Atrament draws the tree.
+    ListModel {
+        id: atramentTreeRows
+        ListElement { slot: 0 }
+    }
+    /// What a row drawn by Atrament asks (views/atrament/pagetree.h's actions): what the BListItem
+    /// rows do.
+    MapHolder { id: atramentInfo }
+    function atramentAction(action: string, args: var): void {
+        // (The map through a MapHolder, every value read into a plain value before any call:
+        // compiled QML reads nothing a call could have changed.)
+        atramentInfo.map = args
+        const path = "" + AppController.routeText(atramentInfo.map, "path")
+        const newTab = AppController.routeFlag(atramentInfo.map, "newTab") === true
+        if (action === "open") {
+            if (newTab && OpenIn.tabs)
+                sidebar.openPage(path, "tab")
+            else
+                sidebar.openPageHere(path)
+        } else if (action === "toggle") {
+            tree.toggle(tree.indexOf(path))
+        } else if (action === "delete") {
+            sidebar.deleteRequested(path)
+        }
+    }
     readonly property bool favoritesShown: AppSettings.sidebarHidden.indexOf("favorites") < 0
     readonly property bool recentShown: AppSettings.sidebarHidden.indexOf("recent") < 0
     /// The sections above the tree (the list's header) and below it (its footer), in the order of
@@ -523,7 +552,7 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            model: sidebar.pagesOpen ? tree : null
+            model: sidebar.pagesOpen ? (sidebar.usesAtrament ? atramentTreeRows : tree) : null
             leftMargin: Theme.space1
             rightMargin: Theme.space1
             keyNavigationEnabled: true
@@ -621,140 +650,175 @@ Rectangle {
                 }
             }
 
-            delegate: BListItem {
-                id: row
-                objectName: "treeRow"
-                required property int index
-                required property string title
-                required property string path
-                required property bool isDir
-                required property int depth
-                required property bool expanded
-                required property bool hasChildren
-                required property string fileIcon
-                required property string special
-                required property string journalDate
-                /// A row dragged over this folder would land in it.
-                readonly property bool dropHere: sidebar.dragging && sidebar.dropValid && !sidebar.dropOnRoot
-                                                 && isDir && sidebar.dropFolder === path
+            // The rows: ShellSidebar's BListItems, or one row the Atrament tree fills where Atrament's
+            // views are on (usesAtrament: ShellSidebarAtramentTree, the tree scrolling by itself
+            // between the header and the footer).
+            delegate: sidebar.usesAtrament ? atramentTreeRow : treeRow
 
-                width: list.width - list.leftMargin - list.rightMargin
-                dense: true
-                leftPadding: sidebar.rowInset + sidebar.indent(depth)
-                // Daily notes by their date ("Wed, Oct 14"), not by their file name, in the language
-                // shown: DatesHelper.locale read for real (a method call alone is not tracked).
-                // The notebook's own folders under their default names ("journals", "templates",
-                // as Logseq names them) in the interface's language; a name the person chose stays.
-                text: journalDate !== "" ? (DatesHelper.locale !== "" ? DatesHelper.formatShort(journalDate) : journalDate)
-                      : special === "journals" && title === "journals" ? qsTr("Journal")
-                      : isDir && depth === 0 && title === "templates" ? qsTr("Templates")
-                      : title
-                // An empty folder opens too (folder-open) and says why nothing appears under it.
-                subtitle: isDir && expanded && !hasChildren ? qsTr("Empty folder") : ""
-                /// A page's own icon (docs/UI.md "Page icon and cover"), following its edits.
-                readonly property var pageIcon: !isDir && Workspace.propertiesRevision >= 0 ? Workspace.pageIconOf(path) : ({})
-                readonly property string pageIconKind: AppController.routeText(pageIcon, "kind")
-                readonly property string pageIconName: AppController.routeText(pageIcon, "name")
-                iconName: special === "journals" ? fileIcon
-                          : isDir && hasChildren ? (expanded ? "chevron-down" : "chevron-right")
-                          : pageIconKind === "app" ? pageIconName : fileIcon
-                iconEmoji: pageIconKind === "emoji" ? pageIconName : ""
-                iconColor: special === "journals" ? Theme.accent : Theme.fgFaint
-                selected: !isDir && sidebar.currentPath === path
-                opacity: sidebar.dragging && sidebar.dragPath === path ? 0.5 : 1
-                Accessible.description: isDir ? (expanded ? qsTr("expanded folder") : qsTr("collapsed folder")) : ""
-                // Touch screens: the row's actions behind a visible button too (press-and-hold
-                // stays). Created only there.
-                trailing: Theme.touchUi ? moreLoader : null
+            Component {
+                id: treeRow
 
-                // Indent guides: a 1-px line under each ancestor's chevron, over the row's full
-                // height (rows touch, so the lines run on), below the row's background (z -1 in a
-                // Control). The selected row's pill covers them (its tint is translucent: none
-                // drawn there).
-                Repeater {
-                    model: row.selected ? 0 : row.depth
-                    delegate: Rectangle {
-                        required property int index
-                        z: -2
-                        x: Math.round(sidebar.rowInset + sidebar.indent(index) + Theme.iconSize / 2)
-                        width: 1
-                        height: row.height
-                        color: Theme.guideOnSunken
+                    BListItem {
+                    id: row
+                    objectName: "treeRow"
+                    required property int index
+                    required property string title
+                    required property string path
+                    required property bool isDir
+                    required property int depth
+                    required property bool expanded
+                    required property bool hasChildren
+                    required property string fileIcon
+                    required property string special
+                    required property string journalDate
+                    /// A row dragged over this folder would land in it.
+                    readonly property bool dropHere: sidebar.dragging && sidebar.dropValid && !sidebar.dropOnRoot
+                                                     && isDir && sidebar.dropFolder === path
+
+                    width: list.width - list.leftMargin - list.rightMargin
+                    dense: true
+                    leftPadding: sidebar.rowInset + sidebar.indent(depth)
+                    // Daily notes by their date ("Wed, Oct 14"), not by their file name, in the language
+                    // shown: DatesHelper.locale read for real (a method call alone is not tracked).
+                    // The notebook's own folders under their default names ("journals", "templates",
+                    // as Logseq names them) in the interface's language; a name the person chose stays.
+                    text: journalDate !== "" ? (DatesHelper.locale !== "" ? DatesHelper.formatShort(journalDate) : journalDate)
+                          : special === "journals" && title === "journals" ? qsTr("Journal")
+                          : isDir && depth === 0 && title === "templates" ? qsTr("Templates")
+                          : title
+                    // An empty folder opens too (folder-open) and says why nothing appears under it.
+                    subtitle: isDir && expanded && !hasChildren ? qsTr("Empty folder") : ""
+                    /// A page's own icon (docs/UI.md "Page icon and cover"), following its edits.
+                    readonly property var pageIcon: !isDir && Workspace.propertiesRevision >= 0 ? Workspace.pageIconOf(path) : ({})
+                    readonly property string pageIconKind: AppController.routeText(pageIcon, "kind")
+                    readonly property string pageIconName: AppController.routeText(pageIcon, "name")
+                    iconName: special === "journals" ? fileIcon
+                              : isDir && hasChildren ? (expanded ? "chevron-down" : "chevron-right")
+                              : pageIconKind === "app" ? pageIconName : fileIcon
+                    iconEmoji: pageIconKind === "emoji" ? pageIconName : ""
+                    iconColor: special === "journals" ? Theme.accent : Theme.fgFaint
+                    selected: !isDir && sidebar.currentPath === path
+                    opacity: sidebar.dragging && sidebar.dragPath === path ? 0.5 : 1
+                    Accessible.description: isDir ? (expanded ? qsTr("expanded folder") : qsTr("collapsed folder")) : ""
+                    // Touch screens: the row's actions behind a visible button too (press-and-hold
+                    // stays). Created only there.
+                    trailing: Theme.touchUi ? moreLoader : null
+
+                    // Indent guides: a 1-px line under each ancestor's chevron, over the row's full
+                    // height (rows touch, so the lines run on), below the row's background (z -1 in a
+                    // Control). The selected row's pill covers them (its tint is translucent: none
+                    // drawn there).
+                    Repeater {
+                        model: row.selected ? 0 : row.depth
+                        delegate: Rectangle {
+                            required property int index
+                            z: -2
+                            x: Math.round(sidebar.rowInset + sidebar.indent(index) + Theme.iconSize / 2)
+                            width: 1
+                            height: row.height
+                            color: Theme.guideOnSunken
+                        }
+                    }
+
+                    // A row back in the pool (reuseItems) is hidden until it is reused: the list
+                    // leaves it where it was, under the rows laid out since (a folder closed above it),
+                    // where it still counted as shown.
+                    ListView.onPooled: visible = false
+                    ListView.onReused: visible = true
+                    onClicked: {
+                        if (row.isDir)
+                            tree.toggle(row.index)
+                        else
+                            sidebar.openPageHere(row.path)
+                    }
+                    onPressAndHold: sidebar.showContextMenu(row, path, isDir)
+                    TapHandler {
+                        // A middle click on a page: in a new tab.
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        acceptedButtons: Qt.MiddleButton
+                        enabled: OpenIn.tabs && !row.isDir
+                        onTapped: sidebar.openPage(row.path, "tab")
+                    }
+                    Keys.onRightPressed: if (isDir && !expanded) tree.toggle(index)
+                    Keys.onLeftPressed: if (isDir && expanded) tree.toggle(index)
+                    Keys.onMenuPressed: sidebar.showContextMenu(row, path, isDir)
+                    Keys.onDeletePressed: sidebar.deleteRequested(path)
+                    // The context menu on a right-click. Only for devices with buttons: a finger has
+                    // none, so Qt hands touch points to a TapHandler whatever its acceptedButtons —
+                    // every tap on a phone opened the (modal) menu, which then swallowed the release,
+                    // and the folder never expanded nor the page opened. Touch has press-and-hold.
+                    TapHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                        acceptedButtons: Qt.RightButton
+                        onTapped: sidebar.showContextMenu(row, row.path, row.isDir)
+                    }
+                    // Dragging to another folder: a mouse or a touchpad only — a finger flicks the
+                    // list and holds for the menu (the drawer's edge swipe too). It takes the pointer
+                    // from the list (no flick) and keeps it.
+                    DragHandler {
+                        id: rowDrag
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        acceptedButtons: Qt.LeftButton
+                        target: null
+                        dragThreshold: 6
+                        grabPermissions: PointerHandler.CanTakeOverFromAnything
+                        onActiveChanged: if (rowDrag.active) sidebar.beginDrag(row.path, row.isDir, row.text)
+                    }
+
+                    Loader {
+                        id: moreLoader
+                        active: Theme.touchUi
+                        visible: active
+                        sourceComponent: BIconButton {
+                            id: moreButton
+                            objectName: "treeRowMore"
+                            iconName: "ellipsis"
+                            // Quieter than the row's title (one on every row): faint like the
+                            // row's icon (≥ 4.5:1 on bgSunken), the text colour while pressed.
+                            iconColor: moreButton.down ? Theme.fg : Theme.fgFaint
+                            label: qsTr("More: %1").arg(row.text)
+                            size: "small"
+                            showToolTip: false
+                            onClicked: sidebar.showContextMenu(row, row.path, row.isDir)
+                        }
+                    }
+                    // Where a dragged row would land.
+                    Loader {
+                        anchors.fill: parent
+                        active: row.dropHere
+                        sourceComponent: Rectangle {
+                            radius: Theme.radius
+                            color: Theme.accentBg
+                            opacity: 0.6
+                            border.width: 2
+                            border.color: Theme.accent
+                        }
                     }
                 }
+            }
 
-                // A row back in the pool (reuseItems) is hidden until it is reused: the list
-                // leaves it where it was, under the rows laid out since (a folder closed above it),
-                // where it still counted as shown.
-                ListView.onPooled: visible = false
-                ListView.onReused: visible = true
-                onClicked: {
-                    if (row.isDir)
-                        tree.toggle(row.index)
-                    else
-                        sidebar.openPageHere(row.path)
-                }
-                onPressAndHold: sidebar.showContextMenu(row, path, isDir)
-                TapHandler {
-                    // A middle click on a page: in a new tab.
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    acceptedButtons: Qt.MiddleButton
-                    enabled: OpenIn.tabs && !row.isDir
-                    onTapped: sidebar.openPage(row.path, "tab")
-                }
-                Keys.onRightPressed: if (isDir && !expanded) tree.toggle(index)
-                Keys.onLeftPressed: if (isDir && expanded) tree.toggle(index)
-                Keys.onMenuPressed: sidebar.showContextMenu(row, path, isDir)
-                Keys.onDeletePressed: sidebar.deleteRequested(path)
-                // The context menu on a right-click. Only for devices with buttons: a finger has
-                // none, so Qt hands touch points to a TapHandler whatever its acceptedButtons —
-                // every tap on a phone opened the (modal) menu, which then swallowed the release,
-                // and the folder never expanded nor the page opened. Touch has press-and-hold.
-                TapHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-                    acceptedButtons: Qt.RightButton
-                    onTapped: sidebar.showContextMenu(row, row.path, row.isDir)
-                }
-                // Dragging to another folder: a mouse or a touchpad only — a finger flicks the
-                // list and holds for the menu (the drawer's edge swipe too). It takes the pointer
-                // from the list (no flick) and keeps it.
-                DragHandler {
-                    id: rowDrag
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    acceptedButtons: Qt.LeftButton
-                    target: null
-                    dragThreshold: 6
-                    grabPermissions: PointerHandler.CanTakeOverFromAnything
-                    onActiveChanged: if (rowDrag.active) sidebar.beginDrag(row.path, row.isDir, row.text)
-                }
-
-                Loader {
-                    id: moreLoader
-                    active: Theme.touchUi
-                    visible: active
-                    sourceComponent: BIconButton {
-                        id: moreButton
-                        objectName: "treeRowMore"
-                        iconName: "ellipsis"
-                        // Quieter than the row's title (one on every row): faint like the
-                        // row's icon (≥ 4.5:1 on bgSunken), the text colour while pressed.
-                        iconColor: moreButton.down ? Theme.fg : Theme.fgFaint
-                        label: qsTr("More: %1").arg(row.text)
-                        size: "small"
-                        showToolTip: false
-                        onClicked: sidebar.showContextMenu(row, row.path, row.isDir)
-                    }
-                }
-                // Where a dragged row would land.
-                Loader {
-                    anchors.fill: parent
-                    active: row.dropHere
-                    sourceComponent: Rectangle {
-                        radius: Theme.radius
-                        color: Theme.accentBg
-                        opacity: 0.6
-                        border.width: 2
-                        border.color: Theme.accent
+            Component {
+                id: atramentTreeRow
+                Item {
+                    width: list.width - list.leftMargin - list.rightMargin
+                    // The list's room under its header and over its footer (at least eight rows).
+                    height: Math.max(8 * Theme.listItemHeightDense,
+                                     list.height - (list.headerItem ? list.headerItem.height : 0)
+                                     - (list.footerItem ? list.footerItem.height : 0))
+                    Loader {
+                        id: atramentTree
+                        anchors.fill: parent
+                        source: "ShellSidebarAtramentTree.qml"
+                        onLoaded: {
+                            QmlCall.set(atramentTree.item, "sidebar", sidebar)
+                            QmlCall.set(atramentTree.item, "viewModel", tree)
+                        }
+                        Binding {
+                            target: atramentTree.item
+                            property: "currentPath"
+                            value: sidebar.currentPath
+                            when: atramentTree.item !== null
+                        }
                     }
                 }
             }

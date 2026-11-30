@@ -249,6 +249,7 @@ private Q_SLOTS:
     void longTitleOnOneLine();
     void keysTakenOrLeft();
     void noModelNoRows();
+    void partsByName();
 };
 
 // ShellSidebar.indent: 14 px a level (18 on touch), 8 past the fourth.
@@ -595,6 +596,16 @@ void TestAtramentPageTree::noModelNoRows()
     tw.settle();
     QCOMPARE(view.read(app).drawnRows(), 0);
     QCOMPARE(view.read(app).rowData(0).path, QString());
+}
+
+// The parts by their names (the self-tests' AtramentView.partRect).
+void TestAtramentPageTree::partsByName()
+{
+    QCOMPARE(PageTreeView::partNamed(u"icon"_s), PageTreeView::Part::Icon);
+    QCOMPARE(PageTreeView::partNamed(u"title"_s), PageTreeView::Part::Title);
+    QCOMPARE(PageTreeView::partNamed(u"subtitle"_s), PageTreeView::Part::Subtitle);
+    QCOMPARE(PageTreeView::partNamed(u"row"_s), PageTreeView::Part::Row);
+    QCOMPARE(PageTreeView::partNamed(u"anything"_s), PageTreeView::Part::Row);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentPageTree)
