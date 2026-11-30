@@ -258,6 +258,48 @@ struct FilePickRequest {
     std::u16string suggestedName;          // SaveFile's
 };
 
+// A player of the platform's own (Android's MediaPlayer, the browser's <audio>/<video>, the
+// desktop's GStreamer or Media Foundation): audio, and video whose frames come as pictures
+// (docs/ATRAMENT.md "M5: Qt Quick out"). Its contract, for every platform:
+//   * callbacks on the main thread, and none after the player is destroyed (a frame decoded on
+//     another thread that lands after the destructor is dropped);
+//   * frames shared, not copied (a 1080p RGBA frame is 8 MB): currentFrame() hands the player's
+//     latest, which the renderer keeps while it uploads — decodeImage's contract otherwise
+//     (sRGB, premultiplied RGBA8, turned upright);
+//   * frames decoded only while setFramesWanted(true) (a view that shows them).
+class MediaPlayer {
+public:
+    enum class State : std::uint8_t { Loading, Ready, Playing, Buffering, Paused, Ended, Failed };
+    struct Callbacks {
+        std::function<void()> stateChanged; // state(), duration() known, an error
+        std::function<void()> frameReady;   // a new frame for currentFrame()
+    };
+    virtual ~MediaPlayer() = default;
+    virtual void setCallbacks(Callbacks callbacks) = 0;
+    virtual State state() const = 0;
+    virtual std::string error() const { return {}; }
+    virtual void play() = 0;
+    virtual void pause() = 0;
+    virtual void seek(std::chrono::milliseconds position) = 0;
+    virtual std::chrono::milliseconds position() const = 0;
+    virtual std::chrono::milliseconds duration() const = 0; // 0: unknown (a stream)
+    virtual void setVolume(float) { }                         // 0..1
+    virtual void setRate(float) { }                           // 1, 1.5, 2
+    virtual float rate() const { return 1; }
+    virtual void setFramesWanted(bool) { }
+    virtual Size videoSize() const { return {}; } // the video's own pixels; empty: audio
+    virtual std::shared_ptr<const DecodedImage> currentFrame() const { return nullptr; }
+};
+
+// A file's card before anything plays: its length, whether it has a picture, the video's size and
+// its poster (the first frame; none for audio).
+struct MediaInfo {
+    std::chrono::milliseconds duration{0};
+    bool hasVideo = false;
+    Size size;
+    std::shared_ptr<const DecodedImage> poster;
+};
+
 class Platform {
 public:
     virtual ~Platform() = default;
@@ -319,6 +361,15 @@ public:
                                   std::function<void(std::optional<DecodedImage>)> done)
     {
         post([done = std::move(done), image = decodeImage(bytes, maxSide)]() mutable { done(std::move(image)); });
+    }
+    // A player for `source` (UTF-8: a path, a content:// URI, an https URL); nullptr: no player here
+    // (the view shows the file's card).
+    virtual std::unique_ptr<MediaPlayer> openMedia(const std::string & /*source*/) { return nullptr; }
+    // The card's information about `source`, `done` later on the main thread (nullopt: unreadable);
+    // false: the platform cannot tell (`done` is never called).
+    virtual bool probeMedia(const std::string & /*source*/, std::function<void(std::optional<MediaInfo>)> /*done*/)
+    {
+        return false;
     }
     // Shows the system's file picker; `done` gets, later and on the main thread, what was chosen
     // (UTF-8: paths, or URIs where the platform has no paths — Android's content://), empty when

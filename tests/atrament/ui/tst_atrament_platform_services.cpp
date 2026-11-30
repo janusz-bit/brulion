@@ -37,6 +37,8 @@ private Q_SLOTS:
         bool called = false;
         QVERIFY(!p.pickFiles({}, [&](std::vector<std::string>) { called = true; }));
         QVERIFY(!called);
+        QVERIFY(!p.openMedia("film.mp4"));
+        QVERIFY(!p.probeMedia("film.mp4", [&](std::optional<MediaInfo>) { called = true; }));
     }
 
     void theTestPlatformsDecoder()
@@ -145,6 +147,101 @@ private Q_SLOTS:
         // No picker on this platform.
         p.setFilePicker(false);
         QVERIFY(!p.pickFiles({}, [](std::vector<std::string>) { }));
+    }
+
+    // The test platform's player on its virtual clock: its states told later on the main thread,
+    // the position moved by the clock and the rate, the end at its duration, a seek and a pause.
+    void aPlayersStatesAndPosition()
+    {
+        using namespace std::chrono_literals;
+        using S = MediaPlayer::State;
+        TestPlatform p;
+        TestMediaPlayer player(p, 10s, {1920, 1080});
+        std::vector<S> told;
+        player.setCallbacks({[&] { told.push_back(player.state()); }, {}});
+        QCOMPARE(player.state(), S::Loading);
+        player.play(); // (not before it is ready)
+        QCOMPARE(player.state(), S::Loading);
+        player.setState(S::Ready);
+        QVERIFY(told.empty()); // later, never inside the call
+        p.runUntilParked();
+        QCOMPARE(told, std::vector<S>{S::Ready});
+        QCOMPARE(player.videoSize(), (Size{1920, 1080})); // the video's own pixels
+        player.play();
+        p.advanceClock(2s);
+        QCOMPARE(player.position(), 2000ms);
+        player.setRate(2);
+        p.advanceClock(1s);
+        QCOMPARE(player.position(), 4000ms);
+        player.pause();
+        p.advanceClock(5s);
+        QCOMPARE(player.position(), 4000ms);
+        player.seek(8s);
+        player.play();
+        p.advanceClock(1s); // 2 s of the file at 2×: its end
+        p.runUntilParked();
+        QCOMPARE(player.state(), S::Ended);
+        QCOMPARE(player.position(), 10000ms);
+        QCOMPARE(told.back(), S::Ended);
+        player.setState(S::Failed, "cannot play");
+        QCOMPARE(player.error(), std::string("cannot play"));
+    }
+
+    // Frames shared, not copied, and decoded only while a view wants them.
+    void framesOnlyWhileWanted()
+    {
+        TestPlatform p;
+        TestMediaPlayer player(p, std::chrono::seconds(1), {2, 1});
+        int ready = 0;
+        player.setCallbacks({{}, [&] { ++ready; }});
+        auto frame = std::make_shared<const DecodedImage>(DecodedImage{2, 1, std::vector<std::uint8_t>(8, 200)});
+        player.pushFrame(frame);
+        p.runUntilParked();
+        QCOMPARE(ready, 0);
+        QVERIFY(!player.currentFrame());
+        player.setFramesWanted(true);
+        player.pushFrame(frame);
+        p.runUntilParked();
+        QCOMPARE(ready, 1);
+        QCOMPARE(player.currentFrame().get(), frame.get()); // the same frame, no copy
+    }
+
+    // Nothing is called back after the player is gone, a frame decoded just before included.
+    void nothingAfterThePlayerIsGone()
+    {
+        TestPlatform p;
+        int calls = 0;
+        {
+            auto player = std::make_unique<TestMediaPlayer>(p, std::chrono::seconds(1), Size{1, 1});
+            player->setCallbacks({[&] { ++calls; }, [&] { ++calls; }});
+            player->setFramesWanted(true);
+            player->setState(MediaPlayer::State::Ready);
+            player->pushFrame(std::make_shared<const DecodedImage>(DecodedImage{1, 1, {0, 0, 0, 255}}));
+        }
+        p.runUntilParked();
+        p.advanceClock(std::chrono::seconds(2));
+        QCOMPARE(calls, 0);
+    }
+
+    void theTestPlatformsPlayersAndProbe()
+    {
+        TestPlatform p;
+        p.setMediaPlayers([&p](const std::string &source) -> std::unique_ptr<MediaPlayer> {
+            if (source.ends_with(".mp3"))
+                return std::make_unique<TestMediaPlayer>(p, std::chrono::seconds(180), Size{});
+            return nullptr;
+        });
+        QVERIFY(p.openMedia("Nagrania/notatka głosowa.mp3"));
+        QVERIFY(!p.openMedia("dokument.pdf"));
+        p.setMediaProbe([](const std::string &) -> std::optional<MediaInfo> {
+            return MediaInfo{std::chrono::milliseconds(90000), true, {1280, 720}, nullptr};
+        });
+        std::optional<MediaInfo> info;
+        QVERIFY(p.probeMedia("film.mp4", [&](std::optional<MediaInfo> i) { info = i; }));
+        QVERIFY(!info);
+        p.runUntilParked();
+        QVERIFY(info && info->hasVideo);
+        QCOMPARE(info->size, (Size{1280, 720}));
     }
 };
 
