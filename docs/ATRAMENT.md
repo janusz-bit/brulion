@@ -3733,7 +3733,7 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 30 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 32 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
 and an autocorrect replacing a word in it (a composition over a replacement range), Android's
 `input` events,
@@ -3759,8 +3759,13 @@ or the page's `?renderer=cpu` (`--renderer`, BRULION_ATRAMENT_RENDERER) leave th
 good. `atrament-web.mjs --gpu` compares the two on every section in headless Chromium (WebGPU on
 SwiftShader's Vulkan): the GPU drew the frames, the pictures within 2 levels a channel.
 
-**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), the pen, pinch zoom
-(a zoom of the window's: the framework's), a second window, drag and drop (a drop API in
+**Pinch** (the core's PinchEvent): a touchpad's pinch, which browsers send as ctrl+wheel in small
+fractional pixel steps (`isTouchpadPinch`; a mouse's ctrl+wheel in whole notches stays a wheel),
+steps of `exp(−deltaY / 100)` ended after 150 ms without one, the page's own zoom prevented; two
+fingers on the canvas, their distance's ratio from step to step around their middle, the first
+finger's touch cancelled (no drag, no tap) and nothing more until every finger is up.
+
+**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), the pen, a second window, drag and drop (a drop API in
 `ui/platform.h`), fonts fetched when first needed (the gallery shows every face at once; the app's
 rarer faces could wait), and on real devices: Gboard's autocorrect and gesture typing on the
 mirror in Chrome on Android, Firefox's and Safari's input methods.

@@ -79,6 +79,12 @@ struct PixelRect {
 // nothing changed.
 std::optional<PixelRect> putRect(std::optional<Rect> damage, int width, int height, bool resized);
 
+// A wheel event that is a touchpad's pinch: browsers send it as ctrl+wheel in pixels with small,
+// fractional deltas (a mouse's ctrl+wheel comes in whole notches or lines and stays a wheel).
+bool isTouchpadPinch(unsigned mask, int deltaMode, double deltaY);
+// The scale of one pinch step from its wheel delta (fingers apart: deltaY < 0, larger).
+float pinchScale(double deltaY);
+
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };
 
@@ -98,6 +104,14 @@ public:
     bool touch(TouchAction action, Point position, double time);
     bool wheel(Point position, double dx, double dy, int deltaMode, unsigned mask, Size viewport);
     bool key(bool down, std::u16string_view key, std::u16string_view code, unsigned mask, bool repeat);
+
+    // A pinch (ui/events.h PinchEvent): a touchpad's ctrl+wheel steps until pinchEnd() (the page
+    // ends it after a pause); two fingers at `a` and `b` (the first finger's touch cancelled), to
+    // fingersUp().
+    bool pinchWheel(Point position, double deltaY, unsigned mask);
+    void pinchEnd();
+    bool fingers(Point a, Point b, double time);
+    void fingersUp() { pinchEnd(); }
 
     // A composition's end: its text committed where it was marked, else at the selection.
     void commit(std::u16string_view text);
@@ -124,8 +138,14 @@ private:
     bool deliver(const PlatformInput &input) const { return send && send(input); }
     bool stroke(const Keystroke &keystroke);
 
+    bool pinchStep(TouchPhase phase, Point center, float scale);
+
     Point m_pointer;
     Modifiers m_modifiers;
+    bool m_touching = false;
+    bool m_pinching = false;
+    Point m_pinchCenter;
+    float m_pinchDistance = 0;
     std::optional<MouseButton> m_pressed;
 };
 

@@ -310,10 +310,38 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_pointer(int touch, int action, double x, d
                  : in.mouse(MouseAction(action), at, button, detail, unsigned(mask), time);
 }
 
+// A wheel event; 2 when it was a touchpad's pinch (the page then ends it after a pause:
+// atrament_web_pinch_end), else whether something handled it.
 EMSCRIPTEN_KEEPALIVE int atrament_web_wheel(double x, double y, double dx, double dy, int mode, int mask)
 {
-    return g_window
-           && g_window->input().wheel(Point{float(x), float(y)}, dx, dy, mode, unsigned(mask), g_window->contentSize());
+    if (!g_window)
+        return 0;
+    brulion::atrament::web::WebInput &in = g_window->input();
+    const Point at{float(x), float(y)};
+    if (brulion::atrament::web::isTouchpadPinch(unsigned(mask), mode, dy)) {
+        in.pinchWheel(at, dy, unsigned(mask));
+        return 2;
+    }
+    return in.wheel(at, dx, dy, mode, unsigned(mask), g_window->contentSize());
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_pinch_end()
+{
+    if (g_window)
+        g_window->input().pinchEnd();
+}
+
+// Two fingers on the canvas (a pinch), and their lifting.
+EMSCRIPTEN_KEEPALIVE void atrament_web_fingers(double ax, double ay, double bx, double by, double time)
+{
+    if (g_window)
+        g_window->input().fingers(Point{float(ax), float(ay)}, Point{float(bx), float(by)}, time);
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_fingers_up()
+{
+    if (g_window)
+        g_window->input().fingersUp();
 }
 
 EMSCRIPTEN_KEEPALIVE int atrament_web_key(int down, const char16_t *key, int keyLength, const char16_t *code,

@@ -314,6 +314,27 @@ async function check(args, url) {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
     await settle(cdp, 300);
 
+    // A touchpad's pinch (ctrl+wheel in small fractional steps) is Atrament's, not the page's zoom;
+    // two fingers on the list pinch (Atrament's PinchEvent) instead of scrolling it.
+    await evaluate(cdp, `window.__wheels = []; window.addEventListener('wheel', (e) => __wheels.push(e.defaultPrevented))`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 400, deltaX: 0, deltaY: -3.5, modifiers: 2 });
+    await settle(cdp, 300);
+    expect(JSON.stringify(await evaluate(cdp, '__wheels')) === '[true]', "a touchpad's pinch is not the page's zoom",
+      JSON.stringify(await evaluate(cdp, '__wheels')));
+    await mouse(cdp, 'mouseMoved', 600, 400, { button: 'none' });
+    await settle(cdp, 300);
+    const before2 = await pixels(cdp, 240, 120, 820, 560);
+    const two = (a, b) => [{ x: 600, y: a, id: 1 }, { x: 700, y: b, id: 2 }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: two(500, 500) });
+    for (let d = 0; d <= 200; d += 40)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: two(500 - d, 500 - d) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await settle(cdp, 500);
+    // (The hover follows where the fingers were: the mouse back where it was, the same rows.)
+    await mouse(cdp, 'mouseMoved', 600, 400, { button: 'none' });
+    await settle(cdp, 300);
+    expect((await pixels(cdp, 240, 120, 820, 560)).hash === before2.hash, 'two fingers pinch, not scroll the list');
+
     // A flick on the long list (y 600 → 300, inside it) glides on after the finger is up; with
     // reduced motion the core ends it at once, where it would have gone.
     const flick = async () => {

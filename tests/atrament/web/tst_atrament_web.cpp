@@ -210,6 +210,8 @@ private Q_SLOTS:
     void mirrorSentinelIsBackspace();
     void appearanceFromMediaQueries();
     void damageToPut();
+    void touchpadPinchFromCtrlWheel();
+    void twoFingersPinch();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -820,6 +822,69 @@ void TestAtramentWeb::damageToPut()
     QCOMPARE(putRect(Rect::fromXYWH(-5, -5, 10, 10), 1100, 800, false), std::optional(PixelRect{0, 0, 5, 5}));
     // Wholly outside: nothing.
     QCOMPARE(putRect(Rect::fromXYWH(2000, 10, 5, 5), 1100, 800, false), std::optional<PixelRect>());
+}
+
+void TestAtramentWeb::touchpadPinchFromCtrlWheel()
+{
+    // A touchpad's pinch comes as ctrl+wheel with small, fractional pixel deltas; a mouse's
+    // ctrl+wheel in whole notches (100 px, or lines) stays a wheel.
+    QVERIFY(isTouchpadPinch(ModCtrl, 0, 3.5));
+    QVERIFY(isTouchpadPinch(ModCtrl, 0, -12.25));
+    QVERIFY(!isTouchpadPinch(ModCtrl, 0, 100));
+    QVERIFY(!isTouchpadPinch(ModCtrl, 0, -120));
+    QVERIFY(!isTouchpadPinch(ModCtrl, 1, 0.5));
+    QVERIFY(!isTouchpadPinch(0, 0, 3.5));
+    QCOMPARE(pinchScale(0), 1.0f);
+    QVERIFY(pinchScale(-10) > 1.0f); // fingers apart (deltaY < 0): larger
+    QVERIFY(pinchScale(10) < 1.0f);
+    QVERIFY(qAbs(pinchScale(10) * pinchScale(-10) - 1.0f) < 1e-5f); // symmetric
+
+    Harness h;
+    std::vector<PlatformInput> seen;
+    h.input.send = [&](const PlatformInput &in) {
+        seen.push_back(in);
+        return true;
+    };
+    h.input.pinchWheel({300, 200}, -10, ModCtrl);
+    h.input.pinchWheel({300, 200}, -10, ModCtrl);
+    h.input.pinchEnd();
+    h.input.pinchEnd(); // (again: nothing)
+    QCOMPARE(seen.size(), std::size_t(4));
+    QCOMPARE(std::get<PinchEvent>(seen[0]).phase, TouchPhase::Started);
+    QCOMPARE(std::get<PinchEvent>(seen[0]).scale, 1.0f);
+    QCOMPARE(std::get<PinchEvent>(seen[1]).phase, TouchPhase::Moved);
+    QCOMPARE(std::get<PinchEvent>(seen[1]).scale, pinchScale(-10));
+    QCOMPARE(std::get<PinchEvent>(seen[1]).position, (Point{300, 200}));
+    QCOMPARE(std::get<PinchEvent>(seen[2]).phase, TouchPhase::Moved);
+    QCOMPARE(std::get<PinchEvent>(seen[3]).phase, TouchPhase::Ended);
+    QCOMPARE(std::get<PinchEvent>(seen[3]).scale, 1.0f);
+}
+
+void TestAtramentWeb::twoFingersPinch()
+{
+    Harness h;
+    std::vector<PlatformInput> seen;
+    h.input.send = [&](const PlatformInput &in) {
+        seen.push_back(in);
+        return true;
+    };
+    // One finger down, then a second: the first one's touch is cancelled, the pinch starts at
+    // their middle; spreading them to twice the distance is a scale of 2 in steps.
+    h.input.touch(TouchAction::Start, {100, 100}, 10);
+    h.input.fingers({100, 100}, {200, 100}, 20);
+    h.input.fingers({75, 100}, {225, 100}, 30);
+    h.input.fingers({50, 100}, {250, 100}, 40);
+    h.input.fingersUp();
+    QCOMPARE(seen.size(), std::size_t(6));
+    QVERIFY(std::get<MouseUpEvent>(seen[1]).cancelled);
+    QCOMPARE(std::get<PinchEvent>(seen[2]).phase, TouchPhase::Started);
+    QCOMPARE(std::get<PinchEvent>(seen[2]).position, (Point{150, 100}));
+    QCOMPARE(std::get<PinchEvent>(seen[3]).scale, 1.5f);
+    QCOMPARE(std::get<PinchEvent>(seen[4]).scale * std::get<PinchEvent>(seen[3]).scale, 2.0f);
+    QCOMPARE(std::get<PinchEvent>(seen[5]).phase, TouchPhase::Ended);
+    // Lifting the fingers without a pinch going: nothing.
+    h.input.fingersUp();
+    QCOMPARE(seen.size(), std::size_t(6));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

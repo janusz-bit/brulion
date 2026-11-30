@@ -155,6 +155,17 @@ std::optional<PixelRect> putRect(std::optional<Rect> damage, int width, int heig
     return PixelRect{int(r.left()), int(r.top()), int(r.width()), int(r.height())};
 }
 
+bool isTouchpadPinch(unsigned mask, int deltaMode, double deltaY)
+{
+    const bool fractional = deltaY != std::trunc(deltaY);
+    return modifiersFromMask(mask).control && deltaMode == 0 && (fractional || std::abs(deltaY) < 50);
+}
+
+float pinchScale(double deltaY)
+{
+    return float(std::exp(-deltaY / 100));
+}
+
 Appearance appearanceFromMask(unsigned mask)
 {
     Appearance a;
@@ -242,6 +253,7 @@ bool WebInput::mouse(MouseAction action, Point position, int button, int detail,
 bool WebInput::touch(TouchAction action, Point position, double time)
 {
     m_pointer = position;
+    m_touching = action == TouchAction::Start || action == TouchAction::Move;
     const EventTime t = eventTime(time);
     if (action == TouchAction::Move)
         return deliver(MouseMoveEvent{position, MouseButton::Left, m_modifiers, PointerKind::Touch, t});
@@ -305,6 +317,51 @@ bool WebInput::paste(std::u16string_view text)
     Modifiers control;
     control.control = true;
     return stroke(Keystroke{control, u"v", {}});
+}
+
+bool WebInput::pinchStep(TouchPhase phase, Point center, float scale)
+{
+    m_pinchCenter = center;
+    PinchEvent e;
+    e.position = center;
+    e.scale = scale;
+    e.phase = phase;
+    e.modifiers = m_modifiers;
+    return deliver(e);
+}
+
+bool WebInput::pinchWheel(Point position, double deltaY, unsigned mask)
+{
+    m_modifiers = modifiersFromMask(mask);
+    if (!m_pinching) {
+        m_pinching = true;
+        pinchStep(TouchPhase::Started, position, 1);
+    }
+    return pinchStep(TouchPhase::Moved, position, pinchScale(deltaY));
+}
+
+void WebInput::pinchEnd()
+{
+    if (!m_pinching)
+        return;
+    m_pinching = false;
+    pinchStep(TouchPhase::Ended, m_pinchCenter, 1);
+}
+
+bool WebInput::fingers(Point a, Point b, double time)
+{
+    const Point center{(a.x + b.x) / 2, (a.y + b.y) / 2};
+    const float distance = std::hypot(b.x - a.x, b.y - a.y);
+    if (!m_pinching) {
+        if (m_touching)
+            touch(TouchAction::Cancel, m_pointer, time); // the first finger's drag or tap: no more
+        m_pinching = true;
+        m_pinchDistance = distance;
+        return pinchStep(TouchPhase::Started, center, 1);
+    }
+    const float scale = m_pinchDistance > 0 ? distance / m_pinchDistance : 1;
+    m_pinchDistance = distance;
+    return pinchStep(TouchPhase::Moved, center, scale);
 }
 
 TextMirror WebInput::mirror(int radius) const

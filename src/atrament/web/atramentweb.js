@@ -221,11 +221,31 @@ addToLibrary({
       c.addEventListener('contextmenu', (e) => e.preventDefault());
       c.addEventListener('wheel', (e) => {
         const [x, y] = W.at(e);
-        if (_atrament_web_wheel(x, y, e.deltaX, e.deltaY, e.deltaMode, W.mods(e)))
-          e.preventDefault();
+        const handled = _atrament_web_wheel(x, y, e.deltaX, e.deltaY, e.deltaMode, W.mods(e));
+        if (handled)
+          e.preventDefault(); // (a pinch: not the page's zoom)
+        if (handled === 2) {
+          clearTimeout(W.pinchTimer);
+          W.pinchTimer = setTimeout(() => _atrament_web_pinch_end(), 150);
+        }
       }, passive);
       const touch = (action) => (e) => {
         e.preventDefault(); // no mouse events after it, no scrolling of the page
+        // Two fingers: a pinch until they are lifted (the first finger's touch cancelled).
+        if (e.touches.length >= 2 && action <= 1) {
+          const [a, b] = [W.at(e.touches[0]), W.at(e.touches[1])];
+          W.pinching = true;
+          W.touchId = null;
+          _atrament_web_fingers(a[0], a[1], b[0], b[1], e.timeStamp);
+          return;
+        }
+        if (W.pinching) {
+          if (e.touches.length < 2) {
+            _atrament_web_fingers_up();
+            W.pinching = e.touches.length > 0; // (until every finger is up: no stray drag)
+          }
+          return;
+        }
         const t = [...e.changedTouches].find((t) => action === 0 ? W.touchId === null : t.identifier === W.touchId);
         if (!t)
           return;
