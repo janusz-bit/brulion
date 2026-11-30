@@ -3579,6 +3579,63 @@ the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails
 with the GPU stream (an uncaptured-error and device-lost callback in WebGpuDevice, the submit's
 cause). Until then GL is no fallback on Android.
 
+**Proposed for M5's "Multimedia leaves" (Android stream, 2026-11-30; waits for the lead's
+approval — nothing built yet)**: the platform's own players behind a hook shaped as
+`decodeImage` is (a defaulted virtual, the test platform's side):
+
+```cpp
+// A player of the platform's own (Android's MediaPlayer, the browser's <audio>/<video>, the
+// desktop's GStreamer or Media Foundation): audio, and video whose frames come as pictures.
+class MediaPlayer {
+public:
+    enum class State : std::uint8_t { Loading, Ready, Playing, Buffering, Paused, Ended, Failed };
+    struct Callbacks {                       // on the main thread
+        std::function<void()> stateChanged;   // state(), duration() known, an error
+        std::function<void()> frameReady;     // a new video frame for currentFrame()
+    };
+    virtual ~MediaPlayer() = default;
+    virtual void setCallbacks(Callbacks) = 0;
+    virtual State state() const = 0;
+    virtual std::string error() const { return {}; }
+    virtual void play() = 0;
+    virtual void pause() = 0;
+    virtual void seek(std::chrono::milliseconds) = 0;
+    virtual std::chrono::milliseconds position() const = 0;
+    virtual std::chrono::milliseconds duration() const = 0; // 0: unknown (a stream)
+    virtual void setVolume(float) {}                           // 0..1
+    virtual void setRate(float) {}                             // 1, 1.5, 2 (the bar's cycle)
+    virtual float rate() const { return 1; }
+    // Frames decoded only while the view shows them (no picture work for a video in the background).
+    virtual void setFramesWanted(bool) {}
+    virtual Size videoSize() const { return {}; }              // device px; empty: audio
+    virtual std::optional<DecodedImage> currentFrame() { return std::nullopt; } // decodeImage's contract
+};
+// `source` (UTF-8: a path, a content:// URI, an https URL); nullptr: no player here (the view
+// shows the file's card).
+virtual std::unique_ptr<MediaPlayer> Platform::openMedia(const std::string &source) { return nullptr; }
+// A file's card before anything plays: its length, whether it has a picture, its size and its
+// poster (the first frame; empty for audio) — `done` later on the main thread, nullopt: unreadable.
+struct MediaInfo {
+    std::chrono::milliseconds duration{0};
+    bool hasVideo = false;
+    Size size;
+    std::optional<DecodedImage> poster;
+};
+virtual bool Platform::probeMedia(const std::string &source, std::function<void(std::optional<MediaInfo>)> done)
+{
+    return false;
+}
+```
+
+Android's side: `android.media.MediaPlayer`, a video's frames through an `ImageReader`'s surface
+(RGBA_8888) as `currentFrame()`, the position read at the Choreographer's frames. The media view
+(controls, the bar, the frame drawn as a picture, the file's card without a player) is the views
+stream's (3af879a8; editor/atrament/mediasource.h, views/atrament/mediascreenview.h), which asked
+for: buffering apart from playing (the spinner), the rate (1× / 1.5× / 2×), the file's card from a
+probe (length, picture or sound, size, poster — today a second, muted player, MediaProber), the
+failed state ("Cannot be played here"), frames only while shown; a fragment's start and end
+(`#t=83,90`) it keeps itself with seek and position; no audio tracks nor subtitles.
+
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 
 Atrament's own Windows platform: `src/atrament/win32/` (module `win32`, built on Windows only; no
