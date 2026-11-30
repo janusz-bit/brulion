@@ -47,6 +47,9 @@ struct UiaPatterns {
     bool value = false;      // a text input's text, or a value that is not a number
     bool rangeValue = false; // a slider, a progress bar
     bool text = false;       // a text input's or a text node's text by ranges (TextPattern): a reader's caret
+    bool expandCollapse = false; // a node that expands (a "more" button, a folded section)
+    bool selectionItem = false;  // a node that can be selected (a tab, a list's row)
+    bool scroll = false;         // a node whose content scrolls
     bool operator==(const UiaPatterns &) const = default;
 };
 UiaPatterns patternsOf(const AccessibilityNode &node);
@@ -56,6 +59,27 @@ std::u16string_view shownText(const AccessibilityNode &node);
 
 // ToggleState_Off / On / Indeterminate (0, 1, 2) of a checkable node.
 int toggleStateOf(const AccessibilityStates &states);
+
+// ExpandCollapseState_Collapsed / Expanded (0, 1) of an expandable node.
+int expandCollapseStateOf(const AccessibilityStates &states);
+
+// UIA_ScrollPatternNoScroll (mingw-w64's headers have none).
+constexpr double kNoScroll = -1;
+
+// One axis of a scrolling node as the Scroll pattern tells it: the percent scrolled (0–100;
+// kNoScroll when it does not scroll along it) and the part shown in percent
+// of the content (100 when it does not).
+struct ScrollAxis {
+    bool scrollable = false;
+    double percent = kNoScroll;
+    double viewSize = 100;
+};
+ScrollAxis scrollAxisOf(const AccessibilityNode &node, bool horizontal);
+// The content offset at those percents (kNoScroll: that axis where it is).
+Point scrollOffsetFor(const AccessibilityNode &node, double horizontalPercent, double verticalPercent);
+// How far one of Scroll's amounts (ScrollAmount_*) moves along an axis showing `viewport` px: a
+// page, a tenth of one, or nothing; negative for a decrement.
+float scrollStep(int amount, float viewport);
 
 // A node's UIA runtime id: UiaAppendRuntimeId (its window's id first), then the node's id in two
 // 31-bit parts (non-negative ints; ids beyond 62 bits share them).

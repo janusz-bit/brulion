@@ -429,6 +429,52 @@ TEST(patterns)
     link.actions = actionBit(AccessibilityAction::Click);
     link.value = u"https://example.org";
     CHECK(patternsOf(link) == (UiaPatterns{true, false, true, false}));
+
+    // Expanding, being selected, scrolling: ExpandCollapse, SelectionItem, Scroll.
+    AccessibilityNode more;
+    more.role = Role::Button;
+    more.actions = actionBit(AccessibilityAction::Click);
+    more.states.expandable = true;
+    CHECK(patternsOf(more).expandCollapse && patternsOf(more).invoke);
+    AccessibilityNode tab;
+    tab.role = Role::Tab;
+    tab.states.selectable = true;
+    CHECK(patternsOf(tab).selectionItem && !patternsOf(tab).expandCollapse);
+    AccessibilityNode pane;
+    pane.scrolls = true;
+    CHECK(patternsOf(pane).scroll && !patternsOf(button).scroll);
+}
+
+TEST(expandSelectScrollValues)
+{
+    AccessibilityStates s;
+    s.expandable = true;
+    CHECK_EQ(expandCollapseStateOf(s), int(ExpandCollapseState_Collapsed));
+    s.expanded = true;
+    CHECK_EQ(expandCollapseStateOf(s), int(ExpandCollapseState_Expanded));
+
+    // A pane scrolling down only: 300 px of 1 000 shown, scrolled 350 of its 700.
+    AccessibilityNode pane;
+    pane.scrolls = pane.scrollY = true;
+    pane.scrollContent = {200, 1000};
+    pane.scrollViewport = Rect::fromXYWH(0, 0, 200, 300);
+    pane.scrollOffset = {0, 350};
+    const ScrollAxis down = scrollAxisOf(pane, false);
+    CHECK(down.scrollable);
+    CHECK(std::abs(down.percent - 50) < 1e-9);
+    CHECK(std::abs(down.viewSize - 30) < 1e-9);
+    const ScrollAxis across = scrollAxisOf(pane, true);
+    CHECK(!across.scrollable);
+    CHECK_EQ(across.percent, double(kNoScroll));
+    CHECK_EQ(across.viewSize, 100.0);
+    // A percent to an offset; NoScroll keeps an axis where it is.
+    CHECK(scrollOffsetFor(pane, kNoScroll, 100) == (Point{0, 700}));
+    CHECK(scrollOffsetFor(pane, kNoScroll, 0) == (Point{0, 0}));
+    CHECK(scrollOffsetFor(pane, 50, kNoScroll) == (Point{0, 350}));
+    // Scroll's amounts: a page (the viewport), a tenth of it, nothing.
+    CHECK_EQ(scrollStep(ScrollAmount_LargeIncrement, 300), 300.0f);
+    CHECK_EQ(scrollStep(ScrollAmount_SmallDecrement, 300), -30.0f);
+    CHECK_EQ(scrollStep(ScrollAmount_NoAmount, 300), 0.0f);
 }
 
 TEST(toggleStates)
@@ -2206,6 +2252,159 @@ TEST(uiAutomationTextOfAParagraph)
     document->Release();
     text->Release();
     paragraph->Release();
+    root->Release();
+}
+
+// A "more" button that expands, two tabs, a list that scrolls.
+struct Panels {
+    bool open = false;
+    int tab = 0;
+    AnyElement render(Window &, Context<Panels> &cx)
+    {
+        std::vector<AnyElement> rows;
+        for (int i = 0; i < 30; ++i)
+            rows.push_back(
+                    div().h(20).flexShrink0().child(text(u"wiersz " + std::u16string(1, char16_t(u'a' + i % 26)))));
+        const auto tabButton = [&](int i, std::u16string_view name) {
+            return div()
+                    .id(i == 0 ? u"t0" : u"t1")
+                    .role(Role::Tab)
+                    .selected(tab == i)
+                    .p(4)
+                    .onClick(cx.listener([i](Panels &p, const ClickEvent &, Window &, Context<Panels> &c) {
+                        p.tab = i;
+                        c.notify();
+                    }))
+                    .child(text(std::u16string(name)));
+        };
+        return div()
+                .sizeFull()
+                .flexCol()
+                .gap(4)
+                .p(8)
+                .bg(rgb(0xffffff))
+                .textSize(14)
+                .fontFamily(u"Brulion Inter")
+                .child(div().id(u"more")
+                               .p(4)
+                               .expanded(open)
+                               .onClick(cx.listener([](Panels &p, const ClickEvent &, Window &, Context<Panels> &c) {
+                                   p.open = !p.open;
+                                   c.notify();
+                               }))
+                               .child(text(u"Więcej")))
+                .child(div().flexRow()
+                               .gap(4)
+                               .role(Role::TabList)
+                               .child(tabButton(0, u"Dziennik"))
+                               .child(tabButton(1, u"Zadania")))
+                .child(div().id(u"rows").h(100).flexCol().overflowYScroll().children(std::move(rows)));
+    }
+};
+
+TEST(uiAutomationExpandSelectScroll)
+{
+    // A reader expands a button, selects a tab and scrolls a list through the patterns.
+    LiveWindow<Panels> live({300, 220});
+    exposeToUiAutomation(*live.host, *live.window);
+    IRawElementProviderSimple *root = uiaRootProvider(*live.host);
+    CHECK(root != nullptr);
+    if (!root)
+        return;
+    CHECK(live.waitFor([&] { return !live.window->accessibilityTree().isEmpty(); }));
+    IRawElementProviderSimple *more = nullptr, *tab = nullptr, *pane = nullptr;
+    for (IRawElementProviderSimple *n : walk(root)) {
+        const long type = controlTypeAt(n);
+        if (!more && type == UIA_ButtonControlTypeId && nameOf(n) == u"Więcej")
+            more = n;
+        else if (!tab && type == UIA_TabItemControlTypeId && nameOf(n) == u"Zadania")
+            tab = n;
+        else if (!pane) {
+            IUnknown *scroll = nullptr;
+            n->GetPatternProvider(UIA_ScrollPatternId, &scroll);
+            if (scroll) {
+                scroll->Release();
+                pane = n;
+            } else {
+                n->Release();
+            }
+        } else {
+            n->Release();
+        }
+    }
+    CHECK(more && tab && pane);
+    const auto pattern = [](IRawElementProviderSimple *n, PATTERNID id, REFIID iid) -> void * {
+        IUnknown *u = nullptr;
+        void *out = nullptr;
+        if (n)
+            n->GetPatternProvider(id, &u);
+        if (u) {
+            u->QueryInterface(iid, &out);
+            u->Release();
+        }
+        return out;
+    };
+    if (auto *ec = static_cast<IExpandCollapseProvider *>(
+                pattern(more, UIA_ExpandCollapsePatternId, IID_IExpandCollapseProvider))) {
+        ExpandCollapseState state{};
+        ec->get_ExpandCollapseState(&state);
+        CHECK_EQ(state, ExpandCollapseState_Collapsed);
+        CHECK_EQ(ec->Expand(), S_OK);
+        CHECK(live.waitFor([&] { return live.view.read(*live.app).open; }));
+        live.waitFor([] { return false; }, 50ms);
+        ec->get_ExpandCollapseState(&state);
+        CHECK_EQ(state, ExpandCollapseState_Expanded);
+        CHECK_EQ(ec->Expand(), S_OK); // (already: stays expanded)
+        live.waitFor([] { return false; }, 50ms);
+        CHECK(live.view.read(*live.app).open);
+        ec->Release();
+    } else {
+        CHECK(!"no ExpandCollapse pattern");
+    }
+    if (auto *si = static_cast<ISelectionItemProvider *>(
+                pattern(tab, UIA_SelectionItemPatternId, IID_ISelectionItemProvider))) {
+        BOOL selected = TRUE;
+        si->get_IsSelected(&selected);
+        CHECK(!selected);
+        CHECK_EQ(si->Select(), S_OK);
+        CHECK(live.waitFor([&] { return live.view.read(*live.app).tab == 1; }));
+        live.waitFor([] { return false; }, 50ms);
+        si->get_IsSelected(&selected);
+        CHECK(selected);
+        IRawElementProviderSimple *container = nullptr;
+        si->get_SelectionContainer(&container);
+        CHECK(container && controlTypeAt(container) == UIA_TabControlTypeId);
+        if (container)
+            container->Release();
+        si->Release();
+    } else {
+        CHECK(!"no SelectionItem pattern");
+    }
+    if (auto *sc = static_cast<IScrollProvider *>(pattern(pane, UIA_ScrollPatternId, IID_IScrollProvider))) {
+        BOOL vertical = FALSE, horizontal = TRUE;
+        sc->get_VerticallyScrollable(&vertical);
+        sc->get_HorizontallyScrollable(&horizontal);
+        CHECK(vertical && !horizontal);
+        double percent = -2, view = 0;
+        sc->get_VerticalScrollPercent(&percent);
+        sc->get_VerticalViewSize(&view);
+        CHECK_EQ(percent, 0.0);
+        CHECK(view > 10 && view < 50); // 100 px of 600
+        CHECK_EQ(sc->SetScrollPercent(kNoScroll, 100), S_OK);
+        live.waitFor([] { return false; }, 100ms);
+        sc->get_VerticalScrollPercent(&percent);
+        CHECK(std::abs(percent - 100) < 0.5);
+        CHECK_EQ(sc->Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement), S_OK);
+        live.waitFor([] { return false; }, 100ms);
+        sc->get_VerticalScrollPercent(&percent);
+        CHECK(percent > 50 && percent < 100);
+        sc->Release();
+    } else {
+        CHECK(!"no Scroll pattern");
+    }
+    for (IRawElementProviderSimple *n : {more, tab, pane})
+        if (n)
+            n->Release();
     root->Release();
 }
 

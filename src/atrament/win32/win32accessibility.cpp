@@ -64,7 +64,49 @@ UiaPatterns patternsOf(const AccessibilityNode &node)
     p.rangeValue = node.hasRange;
     p.value = !p.rangeValue && (node.role == Role::TextInput || !node.value.empty());
     p.text = node.role == Role::TextInput || node.role == Role::Text;
+    p.expandCollapse = node.states.expandable;
+    p.selectionItem = node.states.selectable;
+    p.scroll = node.scrolls;
     return p;
+}
+
+int expandCollapseStateOf(const AccessibilityStates &states)
+{
+    return states.expanded ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
+}
+
+ScrollAxis scrollAxisOf(const AccessibilityNode &node, bool horizontal)
+{
+    const bool along = node.scrolls && (horizontal ? node.scrollX : node.scrollY);
+    const float content = horizontal ? node.scrollContent.width : node.scrollContent.height;
+    const float shown = horizontal ? node.scrollViewport.width() : node.scrollViewport.height();
+    if (!along || content <= shown)
+        return {};
+    const float offset = horizontal ? node.scrollOffset.x : node.scrollOffset.y;
+    return {true, std::clamp(double(offset) / double(content - shown) * 100, 0.0, 100.0),
+            double(shown) / double(content) * 100};
+}
+
+Point scrollOffsetFor(const AccessibilityNode &node, double horizontalPercent, double verticalPercent)
+{
+    const auto axis = [](double percent, float now, float content, float shown) {
+        if (percent == kNoScroll)
+            return now;
+        return float(std::clamp(percent, 0.0, 100.0) / 100 * std::max(0.0f, content - shown));
+    };
+    return {axis(horizontalPercent, node.scrollOffset.x, node.scrollContent.width, node.scrollViewport.width()),
+            axis(verticalPercent, node.scrollOffset.y, node.scrollContent.height, node.scrollViewport.height())};
+}
+
+float scrollStep(int amount, float viewport)
+{
+    switch (amount) {
+    case ScrollAmount_LargeIncrement: return viewport;
+    case ScrollAmount_LargeDecrement: return -viewport;
+    case ScrollAmount_SmallIncrement: return viewport / 10;
+    case ScrollAmount_SmallDecrement: return -viewport / 10;
+    default: return 0;
+    }
 }
 
 std::u16string_view shownText(const AccessibilityNode &node)
@@ -310,7 +352,10 @@ class Node final : public IRawElementProviderSimple,
                    public IToggleProvider,
                    public IValueProvider,
                    public IRangeValueProvider,
-                   public ITextProvider2 {
+                   public ITextProvider2,
+                   public IExpandCollapseProvider,
+                   public ISelectionItemProvider,
+                   public IScrollProvider {
 public:
     // `id` 0: the window's root, whatever node it is in a frame.
     Node(std::shared_ptr<Exposed> exposed, AccessNodeId id) : m_exposed(std::move(exposed)), m_id(id) { }
@@ -346,6 +391,12 @@ public:
             *out = static_cast<IRangeValueProvider *>(this);
         else if (iid == __uuidof(ITextProvider) || iid == __uuidof(ITextProvider2))
             *out = static_cast<ITextProvider2 *>(this);
+        else if (iid == __uuidof(IExpandCollapseProvider))
+            *out = static_cast<IExpandCollapseProvider *>(this);
+        else if (iid == __uuidof(ISelectionItemProvider))
+            *out = static_cast<ISelectionItemProvider *>(this);
+        else if (iid == __uuidof(IScrollProvider))
+            *out = static_cast<IScrollProvider *>(this);
         else
             return E_NOINTERFACE;
         AddRef();
@@ -384,6 +435,12 @@ public:
             provider = static_cast<IRangeValueProvider *>(this);
         else if ((pattern == UIA_TextPatternId || pattern == UIA_TextPattern2Id) && p.text)
             provider = static_cast<ITextProvider2 *>(this);
+        else if (pattern == UIA_ExpandCollapsePatternId && p.expandCollapse)
+            provider = static_cast<IExpandCollapseProvider *>(this);
+        else if (pattern == UIA_SelectionItemPatternId && p.selectionItem)
+            provider = static_cast<ISelectionItemProvider *>(this);
+        else if (pattern == UIA_ScrollPatternId && p.scroll)
+            provider = static_cast<IScrollProvider *>(this);
         if (provider) {
             AddRef();
             *out = provider;
@@ -469,6 +526,97 @@ public:
         if (!n)
             return kGone;
         *out = ToggleState(toggleStateOf(n->states));
+        return S_OK;
+    }
+
+    // --- IExpandCollapseProvider: the node's click expands and collapses it
+    HRESULT STDMETHODCALLTYPE Expand() override { return clickUnless(&AccessibilityStates::expanded, true); }
+    HRESULT STDMETHODCALLTYPE Collapse() override { return clickUnless(&AccessibilityStates::expanded, false); }
+    HRESULT STDMETHODCALLTYPE get_ExpandCollapseState(ExpandCollapseState *out) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        *out = ExpandCollapseState(expandCollapseStateOf(n->states));
+        return S_OK;
+    }
+
+    // --- ISelectionItemProvider: the node's click selects it (one selection in its container)
+    HRESULT STDMETHODCALLTYPE Select() override { return clickUnless(&AccessibilityStates::selected, true); }
+    HRESULT STDMETHODCALLTYPE AddToSelection() override { return Select(); }
+    HRESULT STDMETHODCALLTYPE RemoveFromSelection() override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        return n->states.selected ? UIA_E_INVALIDOPERATION : S_OK; // (one is always selected)
+    }
+    HRESULT STDMETHODCALLTYPE get_IsSelected(BOOL *out) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        *out = n->states.selected;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple **out) override
+    {
+        *out = nullptr;
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        const AccessibilityTree *t = m_exposed->tree();
+        *out = static_cast<IRawElementProviderSimple *>(Node::make(m_exposed, t ? t->parentOf(*n) : nullptr));
+        return S_OK;
+    }
+
+    // --- IScrollProvider: the node's content offset (the core's ScrollTo)
+    HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount horizontal, ScrollAmount vertical) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        const Point now = n->scrollOffset;
+        return scrollTo(*n, {now.x + scrollStep(horizontal, n->scrollViewport.width()),
+                             now.y + scrollStep(vertical, n->scrollViewport.height())});
+    }
+    HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontal, double vertical) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        return scrollTo(*n, scrollOffsetFor(*n, horizontal, vertical));
+    }
+    HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double *out) override
+    {
+        return axis(out, true, &ScrollAxis::percent);
+    }
+    HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double *out) override
+    {
+        return axis(out, false, &ScrollAxis::percent);
+    }
+    HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double *out) override
+    {
+        return axis(out, true, &ScrollAxis::viewSize);
+    }
+    HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double *out) override
+    {
+        return axis(out, false, &ScrollAxis::viewSize);
+    }
+    HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL *out) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        *out = scrollAxisOf(*n, true).scrollable;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL *out) override
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        *out = scrollAxisOf(*n, false).scrollable;
         return S_OK;
     }
 
@@ -566,6 +714,30 @@ private:
         AccessibilityActionRequest request;
         request.action = action;
         perform(m_exposed, n->id, request, std::move(text));
+        return S_OK;
+    }
+    // A click when the state is not yet `wanted` (Expand when collapsed, Select when not selected).
+    HRESULT clickUnless(bool AccessibilityStates::*state, bool wanted)
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        return n->states.*state == wanted ? S_OK : act(AccessibilityAction::Click);
+    }
+    HRESULT scrollTo(const AccessibilityNode &n, Point offset)
+    {
+        AccessibilityActionRequest request;
+        request.action = AccessibilityAction::ScrollTo;
+        request.offset = offset;
+        perform(m_exposed, n.id, request);
+        return S_OK;
+    }
+    HRESULT axis(double *out, bool horizontal, double ScrollAxis::*field) const
+    {
+        const AccessibilityNode *n = node();
+        if (!n)
+            return kGone;
+        *out = scrollAxisOf(*n, horizontal).*field;
         return S_OK;
     }
     HRESULT range(double *out, float AccessibilityRange::*field) const
@@ -1128,6 +1300,20 @@ private:
                 });
             break;
         case Type::StateChanged:
+            if (n && e.changed.expanded)
+                withProvider(n, [n](IRawElementProviderSimple *p) {
+                    VARIANT before, after;
+                    VariantInit(&before);
+                    VariantInit(&after);
+                    after.vt = VT_I4;
+                    after.lVal = expandCollapseStateOf(n->states);
+                    UiaRaiseAutomationPropertyChangedEvent(p, UIA_ExpandCollapseExpandCollapseStatePropertyId, before,
+                                                           after);
+                });
+            if (n && e.changed.selected && n->states.selected)
+                withProvider(n, [](IRawElementProviderSimple *p) {
+                    UiaRaiseAutomationEvent(p, UIA_SelectionItem_ElementSelectedEventId);
+                });
             if (n && (e.changed.checked || e.changed.mixed))
                 withProvider(n, [n](IRawElementProviderSimple *p) {
                     VARIANT before, after;
@@ -1136,6 +1322,22 @@ private:
                     after.vt = VT_I4;
                     after.lVal = toggleStateOf(n->states);
                     UiaRaiseAutomationPropertyChangedEvent(p, UIA_ToggleToggleStatePropertyId, before, after);
+                });
+            break;
+        case Type::ScrollChanged:
+            if (n)
+                withProvider(n, [n](IRawElementProviderSimple *p) {
+                    for (const bool horizontal : {true, false}) {
+                        VARIANT before, after;
+                        VariantInit(&before);
+                        VariantInit(&after);
+                        after.vt = VT_R8;
+                        after.dblVal = scrollAxisOf(*n, horizontal).percent;
+                        UiaRaiseAutomationPropertyChangedEvent(p,
+                                                               horizontal ? UIA_ScrollHorizontalScrollPercentPropertyId
+                                                                          : UIA_ScrollVerticalScrollPercentPropertyId,
+                                                               before, after);
+                    }
                 });
             break;
         case Type::Added:

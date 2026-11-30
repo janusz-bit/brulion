@@ -3912,8 +3912,11 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   `WM_GETOBJECT` with the window's tree (turned on when a client first asks): a provider per node
   with the control type of its role, its name, help text, states and heading level, navigation,
   bounds on the screen, hit test and focus, the Invoke, Toggle, Value and RangeValue patterns
-  (the node's actions, run by the loop), and UIA events from each frame's changes while a client
-  listens. The gallery exposes its tree. A text input has the Text pattern too: its text by
+  (the node's actions, run by the loop), ExpandCollapse (an expandable node: its click expands and
+  collapses it), SelectionItem (a selectable one — a tab, a list's row: its click selects it; its
+  container the node around it) and Scroll (a scrolling node: percents and view sizes per axis,
+  `Scroll` by pages and tenths, `SetScrollPercent` — the core's ScrollTo), and UIA events from each
+  frame's changes while a client listens (expanded, selected and scrolled among them). The gallery exposes its tree. A text input has the Text pattern too: its text by
   ranges (characters as graphemes, words as the editor's, the layout's lines, paragraphs, the
   document), the selection as a range, moving and expanding by units, a search, the ranges'
   rectangles on the screen, a range selected; text and selection changes raised as UIA's text
