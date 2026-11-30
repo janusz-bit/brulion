@@ -6,6 +6,7 @@
 // messages, posted tasks and timers, the clipboard, the gallery's program with no Qt.
 #include "check.h"
 
+#include "gpu/gpupresenter.h"
 #include "ui/atrament.h"
 #include "ui/controls.h"
 #include "ui/testplatform.h"
@@ -923,6 +924,21 @@ TEST(frameOnTheScreen)
     CHECK(expected.has_value());
     if (expected)
         CHECK(difference(cpu, *expected) <= 2);
+}
+
+TEST(gpuAskedForWithoutOne)
+{
+    // BRULION_ATRAMENT_RENDERER=gpu where no GPU renderer is (this build has no WebGPU; a runner may
+    // have no adapter): the window still shows the CPU renderer's frame.
+    _putenv_s("BRULION_ATRAMENT_RENDERER", "gpu");
+    {
+        LiveWindow<Sample> live({240, 80});
+        const Shot shown = grab(live.hwnd);
+        if (GpuPresenter::requested())
+            std::printf("      (the GPU renderer is built in: its frame is compared too)\n");
+        CHECK(difference(shown, drawnByCpu<Sample>(live.host->contentSize(), live.host->scaleFactor())) <= 2);
+    }
+    _putenv_s("BRULION_ATRAMENT_RENDERER", "");
 }
 
 TEST(resized)

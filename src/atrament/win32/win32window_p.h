@@ -1,6 +1,7 @@
 #pragma once
 // The Win32 platform's window (win32platform.cpp), for the parts of the platform in other files:
 // UI Automation's bridge (win32accessibility.cpp). Private to src/atrament/win32.
+#include "gpu/gpupresenter.h"
 #include "raster/raster.h"
 #include "ui/accessibility.h"
 #include "ui/platform.h"
@@ -96,6 +97,7 @@ private:
     int m_dibHeight = 0;
     std::unique_ptr<UiaBridge> m_uia;
     std::unique_ptr<TsfDocument> m_tsf;
+    GpuPresenter m_gpu; // (frames on the GPU when asked for and possible; the DIB otherwise)
 };
 
 } // namespace brulion::atrament::win32
