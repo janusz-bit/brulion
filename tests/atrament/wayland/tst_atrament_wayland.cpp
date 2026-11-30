@@ -18,6 +18,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <sys/prctl.h>
+
+#include <csignal>
+
 #include <map>
 #include <vector>
 
@@ -429,6 +433,9 @@ struct HeadlessWeston {
         env.insert(u"XDG_RUNTIME_DIR"_s, runtime.path());
         process.setProcessEnvironment(env);
         process.setProcessChannelMode(QProcess::MergedChannels);
+        // The compositor dies with the test, however the test ends (a timeout's SIGKILL too, which
+        // runs no destructor): an orphaned headless weston stays forever otherwise.
+        process.setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGKILL); });
         QStringList arguments = {u"--backend=headless"_s, u"--socket="_s + socket, u"--width=1200"_s,
                                  u"--height=900"_s, u"--idle-time=0"_s, u"--no-config"_s};
         if (glRenderer) // (linux-dmabuf: what a GPU client's Vulkan or EGL presents through)
