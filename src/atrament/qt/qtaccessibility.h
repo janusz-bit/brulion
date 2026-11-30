@@ -79,6 +79,30 @@ private:
     void releaseLater(AccessNodeId id, AccessNodeId parent, bool notify);
     void releaseAll();
 
+    // --- a frame's changes (treeChanged) as Qt's events
+    // The root's or a node an assistive technology has seen.
+    bool isKnown(AccessNodeId id) const;
+    // Additions, removals, the focus, a new tree and announcements first; returns how many nodes
+    // came (`told`: the parents that said their children changed).
+    int structureChanged(const std::vector<AccessibilityEvent> &events, std::vector<AccessNodeId> &told);
+    void focusChanged(AccessNodeId node);
+    void nodeAdded(const AccessibilityEvent &e, std::vector<AccessNodeId> &told, int &added);
+    void nodeRemoved(const AccessibilityEvent &e, std::vector<AccessNodeId> &told);
+    // A live region's new words, as QAccessibleAnnouncementEvent with its politeness.
+    void announce(AccessNodeId id);
+    // A pane's title appeared or changed: NameChanged (Qt has no pane event).
+    void paneChanged(AccessNodeId id);
+    // A seen node's name, description, role, value, selection, states, scrolling, place, children.
+    void nodeChanged(const AccessibilityEvent &e, const std::vector<AccessNodeId> &told, int added);
+    // The interface an event of a node goes to: the node's, if seen (the item's for the root's
+    // children); nullptr: none.
+    QAccessibleInterface *eventInterface(const AccessibilityEvent &e) const;
+    void valueChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode *n);
+    void selectionChanged(QAccessibleInterface *iface, const AccessibilityNode *n);
+    void statesChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode *n);
+    // Interfaces of nodes gone without an event of their own let go quietly.
+    void releaseGone();
+
     std::unordered_map<AccessNodeId, QAccessible::Id> m_interfaces;
     std::vector<QAccessible::Id> m_released; // deleted when the event loop runs again
     bool m_drawing = false;

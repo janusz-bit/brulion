@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -115,6 +116,47 @@ bool has(const AccessibilityNode &n, AccessibilityAction a)
 std::u16string_view textOf(const AccessibilityNode &n)
 {
     return n.role == Role::TextInput ? n.value : n.name;
+}
+
+// Its name, else its pane's title (Qt has no pane: a region named by its title).
+std::u16string_view nameOf(const AccessibilityNode &n)
+{
+    return n.name.empty() ? n.paneTitle : n.name;
+}
+
+// Its value as words: its own words (a slider's "40 %"), its text, else its number.
+QString valueTextOf(const AccessibilityNode &n)
+{
+    if (!n.valueText.empty())
+        return toQString(n.valueText);
+    if (!n.value.empty())
+        return toQString(n.value);
+    return n.hasRange ? QString::number(double(n.range.value)) : QString();
+}
+
+void send(QAccessibleEvent &&e)
+{
+    QAccessible::updateAccessibility(&e);
+}
+
+// The events that are one Qt event of their node.
+struct SimpleEvent {
+    AccessibilityEvent::Type type;
+    QAccessible::Event qt;
+};
+constexpr SimpleEvent kSimpleEvents[] = {
+        {AccessibilityEvent::Type::NameChanged, QAccessible::NameChanged},
+        {AccessibilityEvent::Type::DescriptionChanged, QAccessible::DescriptionChanged},
+        {AccessibilityEvent::Type::RoleChanged, QAccessible::RoleChanged},
+        {AccessibilityEvent::Type::ScrollChanged, QAccessible::ScrollingPositionChanged},
+        {AccessibilityEvent::Type::BoundsChanged, QAccessible::LocationChanged},
+};
+
+// Its Qt event when it is a simple one (InvalidEvent: not).
+QAccessible::Event simpleEvent(AccessibilityEvent::Type type)
+{
+    const auto it = std::ranges::find(kSimpleEvents, type, &SimpleEvent::type);
+    return it == std::end(kSimpleEvents) ? QAccessible::InvalidEvent : it->qt;
 }
 
 // Something around the node can scroll it into view (its content is larger than it).
@@ -409,13 +451,10 @@ public:
             return t == QAccessible::Name ? m_lastName : QString();
         switch (t) {
         case QAccessible::Name:
-            m_lastName = toQString(n->name); // shared, not copied: what a removed node says
+            m_lastName = toQString(nameOf(*n)); // shared, not copied: what a removed node says
             return m_lastName;
         case QAccessible::Description: return toQString(n->description);
-        case QAccessible::Value:
-            if (!n->value.empty())
-                return toQString(n->value);
-            return n->hasRange ? QString::number(double(n->range.value)) : QString();
+        case QAccessible::Value: return valueTextOf(*n);
         default: return {};
         }
     }
@@ -1209,94 +1248,159 @@ void AtramentAccessibility::treeChanged(const std::vector<AccessibilityEvent> &e
 {
     if (!m_window)
         return;
-    const AccessibilityTree &tree = m_window->accessibilityTree();
-    const AccessibilityNode *root = tree.root();
-    auto known = [&](AccessNodeId id) { return (root && root->id == id) || m_interfaces.count(id) > 0; };
-    auto send = [](QAccessibleEvent &&e) { QAccessible::updateAccessibility(&e); };
-    using Type = AccessibilityEvent::Type;
-
     // Parents whose children changed by additions or removals already said so.
     std::vector<AccessNodeId> told;
+    const int added = structureChanged(events, told);
+    for (const AccessibilityEvent &e : events)
+        nodeChanged(e, told, added);
+    releaseGone();
+}
+
+bool AtramentAccessibility::isKnown(AccessNodeId id) const
+{
+    const AccessibilityNode *root = m_window->accessibilityTree().root();
+    return (root && root->id == id) || m_interfaces.count(id) > 0;
+}
+
+int AtramentAccessibility::structureChanged(const std::vector<AccessibilityEvent> &events,
+                                            std::vector<AccessNodeId> &told)
+{
+    using Type = AccessibilityEvent::Type;
     int added = 0;
     for (const AccessibilityEvent &e : events) {
         switch (e.type) {
         case Type::TreeReset: send(QAccessibleEvent(m_item, QAccessible::ObjectReorder)); break;
-        case Type::Focus:
-            if (!m_item->hasActiveFocus())
-                break;
-            if (QAccessibleInterface *iface = e.node ? interfaceFor(e.node) : nullptr)
-                send(QAccessibleEvent(iface, QAccessible::Focus));
-            else
-                send(QAccessibleEvent(m_item, QAccessible::Focus));
-            break;
-        case Type::Added:
-            // Only what an assistive technology could have seen around it.
-            if (!known(e.parent))
-                break;
-            told.push_back(e.parent);
-            if (++added > 64)
-                break; // a whole new view: the reorder below covers it
-            if (QAccessibleInterface *iface = interfaceFor(e.node)) {
-                send(QAccessibleEvent(iface, QAccessible::ObjectCreated));
-                send(QAccessibleEvent(iface, QAccessible::ObjectShow));
-            }
-            break;
-        case Type::Removed:
-            if (known(e.node)) {
-                told.push_back(e.parent);
-                releaseLater(e.node, e.parent, true);
-            }
-            break;
+        case Type::Focus: focusChanged(e.node); break;
+        case Type::Added: nodeAdded(e, told, added); break;
+        case Type::Removed: nodeRemoved(e, told); break;
+        case Type::LiveChanged: announce(e.node); break;
+        case Type::PaneChanged: paneChanged(e.node); break;
         default: break;
         }
     }
-    for (const AccessibilityEvent &e : events) {
-        QAccessibleInterface *iface = existingInterface(e.node);
-        if (!iface && root && e.node == root->id && e.type == Type::ChildrenChanged)
-            iface = QAccessible::queryAccessibleInterface(m_item);
-        if (!iface)
-            continue;
-        const AccessibilityNode *n = tree.find(e.node);
-        switch (e.type) {
-        case Type::NameChanged: send(QAccessibleEvent(iface, QAccessible::NameChanged)); break;
-        case Type::DescriptionChanged: send(QAccessibleEvent(iface, QAccessible::DescriptionChanged)); break;
-        case Type::RoleChanged: send(QAccessibleEvent(iface, QAccessible::RoleChanged)); break;
-        case Type::ValueChanged:
-            if (n && n->role == Role::TextInput) {
-                const TextChange c = textChange(e.oldText, n->value);
-                if (!c.removed.isEmpty() || !c.inserted.isEmpty())
-                    send(QAccessibleTextUpdateEvent(iface, c.position, c.removed, c.inserted));
-            } else if (n && n->hasRange) {
-                send(QAccessibleValueChangeEvent(iface, double(n->range.value)));
-            } else if (n) {
-                send(QAccessibleValueChangeEvent(iface, toQString(n->value)));
-            }
-            break;
-        case Type::SelectionChanged:
-            if (n) {
-                send(QAccessibleTextCursorEvent(iface, n->selection.focus));
-                const Range r = n->selection.range();
-                send(QAccessibleTextSelectionEvent(iface, r.start, r.end));
-            }
-            break;
-        case Type::StateChanged: {
-            AccessibilityStates changed = e.changed;
-            if (n && changed.selected && selectionShownAsChecked(*n))
-                changed.checked = true;
-            for (const QAccessible::State &s : splitStates(changed))
-                send(QAccessibleStateChangeEvent(iface, s));
-            break;
-        }
-        case Type::ScrollChanged: send(QAccessibleEvent(iface, QAccessible::ScrollingPositionChanged)); break;
-        case Type::BoundsChanged: send(QAccessibleEvent(iface, QAccessible::LocationChanged)); break;
-        case Type::ChildrenChanged:
-            if (std::find(told.begin(), told.end(), e.node) == told.end() || added > 64)
-                send(QAccessibleEvent(iface, QAccessible::ObjectReorder));
-            break;
-        default: break;
-        }
+    return added;
+}
+
+void AtramentAccessibility::focusChanged(AccessNodeId node)
+{
+    if (!m_item->hasActiveFocus())
+        return;
+    if (QAccessibleInterface *iface = node ? interfaceFor(node) : nullptr)
+        send(QAccessibleEvent(iface, QAccessible::Focus));
+    else
+        send(QAccessibleEvent(m_item, QAccessible::Focus));
+}
+
+void AtramentAccessibility::nodeAdded(const AccessibilityEvent &e, std::vector<AccessNodeId> &told, int &added)
+{
+    // Only what an assistive technology could have seen around it.
+    if (!isKnown(e.parent))
+        return;
+    told.push_back(e.parent);
+    if (++added > 64)
+        return; // a whole new view: the reorder covers it
+    if (QAccessibleInterface *iface = interfaceFor(e.node)) {
+        send(QAccessibleEvent(iface, QAccessible::ObjectCreated));
+        send(QAccessibleEvent(iface, QAccessible::ObjectShow));
     }
+}
+
+void AtramentAccessibility::nodeRemoved(const AccessibilityEvent &e, std::vector<AccessNodeId> &told)
+{
+    if (!isKnown(e.node))
+        return;
+    told.push_back(e.parent);
+    releaseLater(e.node, e.parent, true);
+}
+
+void AtramentAccessibility::announce(AccessNodeId id)
+{
+    const AccessibilityTree &tree = m_window->accessibilityTree();
+    if (const AccessibilityNode *n = tree.find(id)) { // (always: the event is of this tree)
+        QAccessibleAnnouncementEvent a(interfaceFor(id), toQString(spokenText(tree, *n)));
+        a.setPoliteness(n->live == Live::Assertive ? QAccessible::AnnouncementPoliteness::Assertive
+                                                   : QAccessible::AnnouncementPoliteness::Polite);
+        QAccessible::updateAccessibility(&a);
+    }
+}
+
+void AtramentAccessibility::paneChanged(AccessNodeId id)
+{
+    // Qt has no pane: its name (the title, without a name of its own) changed, as a region's label.
+    if (QAccessibleInterface *iface = interfaceFor(id))
+        send(QAccessibleEvent(iface, QAccessible::NameChanged));
+}
+
+void AtramentAccessibility::nodeChanged(const AccessibilityEvent &e, const std::vector<AccessNodeId> &told, int added)
+{
+    using Type = AccessibilityEvent::Type;
+    QAccessibleInterface *iface = eventInterface(e);
+    if (!iface)
+        return;
+    if (const QAccessible::Event simple = simpleEvent(e.type); simple != QAccessible::InvalidEvent) {
+        send(QAccessibleEvent(iface, simple));
+        return;
+    }
+    const AccessibilityNode *n = m_window->accessibilityTree().find(e.node);
+    switch (e.type) {
+    case Type::ValueChanged: valueChanged(iface, e, n); break;
+    case Type::SelectionChanged: selectionChanged(iface, n); break;
+    case Type::StateChanged: statesChanged(iface, e, n); break;
+    case Type::ChildrenChanged:
+        // (Unless an addition or a removal said so, or so many came that each was not told.)
+        if (std::find(told.begin(), told.end(), e.node) == told.end() || added > 64)
+            send(QAccessibleEvent(iface, QAccessible::ObjectReorder));
+        break;
+    default: break;
+    }
+}
+
+QAccessibleInterface *AtramentAccessibility::eventInterface(const AccessibilityEvent &e) const
+{
+    if (QAccessibleInterface *iface = existingInterface(e.node))
+        return iface;
+    const AccessibilityNode *root = m_window->accessibilityTree().root();
+    const bool rootChildren = root && e.node == root->id && e.type == AccessibilityEvent::Type::ChildrenChanged;
+    return rootChildren ? QAccessible::queryAccessibleInterface(m_item) : nullptr;
+}
+
+void AtramentAccessibility::valueChanged(QAccessibleInterface *iface, const AccessibilityEvent &e,
+                                         const AccessibilityNode *n)
+{
+    if (n && n->role == Role::TextInput) {
+        const TextChange c = textChange(e.oldText, n->value);
+        if (!c.removed.isEmpty() || !c.inserted.isEmpty())
+            send(QAccessibleTextUpdateEvent(iface, c.position, c.removed, c.inserted));
+    } else if (n && n->hasRange) {
+        send(QAccessibleValueChangeEvent(iface, double(n->range.value)));
+    } else if (n) {
+        send(QAccessibleValueChangeEvent(iface, toQString(n->value)));
+    }
+}
+
+void AtramentAccessibility::selectionChanged(QAccessibleInterface *iface, const AccessibilityNode *n)
+{
+    if (!n)
+        return;
+    send(QAccessibleTextCursorEvent(iface, n->selection.focus));
+    const Range r = n->selection.range();
+    send(QAccessibleTextSelectionEvent(iface, r.start, r.end));
+}
+
+void AtramentAccessibility::statesChanged(QAccessibleInterface *iface, const AccessibilityEvent &e,
+                                          const AccessibilityNode *n)
+{
+    AccessibilityStates changed = e.changed;
+    if (n && changed.selected && selectionShownAsChecked(*n))
+        changed.checked = true;
+    for (const QAccessible::State &s : splitStates(changed))
+        send(QAccessibleStateChangeEvent(iface, s));
+}
+
+void AtramentAccessibility::releaseGone()
+{
     // Interfaces of nodes that went with a part already reported (or unreported) go quietly.
+    const AccessibilityTree &tree = m_window->accessibilityTree();
     std::vector<AccessNodeId> gone;
     for (const auto &[id, qid] : m_interfaces) {
         if (!tree.find(id))

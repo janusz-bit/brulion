@@ -17,6 +17,7 @@
 #include <string>
 
 using namespace brulion::atrament;
+using namespace Qt::StringLiterals;
 
 namespace {
 
@@ -135,6 +136,46 @@ struct Grid {
     }
 };
 
+// A live status line, a section's pane with its title, a slider's value in words and a search
+// field in its frame (300 × 40 at (10, 108)).
+struct Regions {
+    std::u16string status = u"Zapisano 0 razy";
+    Live live = Live::Assertive;
+    std::u16string pane = u"Dziennik";
+    Entity<TextInput> search;
+
+    explicit Regions(Context<Regions> &cx)
+        : search(cx.newEntity<TextInput>(
+                  TextInputOptions{u"Szukaj w notatkach…", false, InputHandler::Purpose::Text, {}, u"Szukaj"}))
+    { }
+
+    AnyElement render(Window &, Context<Regions> &)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(10)
+                .gap(6)
+                .child(div().id(u"status").h(20).ariaLive(live).child(status))
+                .child(div().id(u"pane").h(40).paneTitle(pane).child(u"Treść sekcji"))
+                .child(div().id(u"level")
+                               .h(20)
+                               .role(Role::Slider)
+                               .ariaLabel(u"Głośność")
+                               .rangeValue(40, 0, 100, 10)
+                               .ariaValueText(u"40 %"))
+                .child(div().id(u"frame")
+                               .h(40)
+                               .px(12)
+                               .py(9)
+                               .border(1)
+                               .borderColor(rgb(0x8c959f))
+                               .flexRow()
+                               .itemsCenter()
+                               .child(search));
+    }
+};
+
 struct Recorded {
     QAccessible::Event type;
     QAccessible::Role role = QAccessible::NoRole;
@@ -142,12 +183,14 @@ struct Recorded {
     QString inserted;
     QAccessible::Id id = 0;
     QAccessible::State changed;
+    QString message; // an announcement's
+    QAccessible::AnnouncementPoliteness politeness = QAccessible::AnnouncementPoliteness::Polite;
 };
 std::vector<Recorded> g_events;
 
 void recordEvent(QAccessibleEvent *event)
 {
-    Recorded r{event->type(), QAccessible::NoRole, {}, {}, event->uniqueId(), {}};
+    Recorded r{event->type(), QAccessible::NoRole, {}, {}, event->uniqueId(), {}, {}, {}};
     if (QAccessibleInterface *iface = event->accessibleInterface()) {
         r.role = iface->role();
         r.name = iface->text(QAccessible::Name);
@@ -156,7 +199,20 @@ void recordEvent(QAccessibleEvent *event)
         r.inserted = static_cast<QAccessibleTextUpdateEvent *>(event)->textInserted();
     if (event->type() == QAccessible::StateChanged)
         r.changed = static_cast<QAccessibleStateChangeEvent *>(event)->changedStates();
+    if (event->type() == QAccessible::Announcement) {
+        const auto *a = static_cast<QAccessibleAnnouncementEvent *>(event);
+        r.message = a->message();
+        r.politeness = a->politeness();
+    }
     g_events.push_back(r);
+}
+
+int countAnnouncements(const QString &message, QAccessible::AnnouncementPoliteness politeness)
+{
+    int n = 0;
+    for (const Recorded &r : g_events)
+        n += r.type == QAccessible::Announcement && r.message == message && r.politeness == politeness;
+    return n;
 }
 
 int countEvents(QAccessible::Event type, const QString &name = {})
@@ -211,6 +267,7 @@ private Q_SLOTS:
     void listViewport();
     void tabSelectionAsChecked();
     void tableInterfaces();
+    void liveRegionsPanesAndValueTexts();
 };
 
 void TestAtramentQtAccessibility::initTestCase()
@@ -539,6 +596,65 @@ void TestAtramentQtAccessibility::tableInterfaces()
     QVERIFY(!table->child(0)->tableInterface());
     QVERIFY(!table->tableCellInterface());
     delete item;
+}
+
+void TestAtramentQtAccessibility::liveRegionsPanesAndValueTexts()
+{
+    std::shared_ptr<QtPlatform> platform = std::make_shared<QtPlatform>();
+    App app{platform, loadFonts()};
+    Entity<Regions> view = app.newEntity<Regions>();
+    QQuickWindow window;
+    window.resize(320, 300);
+    auto item = std::make_unique<AtramentItem>(window.contentItem());
+    item->setSize(QSizeF(320, 300));
+    item->attach(app, AnyView{view.id(), &renderView<Regions>});
+    QAccessibleInterface *root = QAccessible::queryAccessibleInterface(item.get());
+    QVERIFY(root);
+    auto update = [&](auto f) {
+        g_events.clear();
+        view.update(app, [&f](Regions &r, Context<Regions> &cx) {
+            f(r);
+            cx.notify();
+        });
+        item->atramentWindow()->draw();
+    };
+
+    // A pane is named by its title (Qt has no pane: a region's label).
+    QAccessibleInterface *pane = childOf(root, QAccessible::Grouping, u"Dziennik"_s);
+    QVERIFY(pane);
+    // A slider's value is its words; its number stays the value interface's.
+    QAccessibleInterface *slider = childOf(root, QAccessible::Slider, u"Głośność"_s);
+    QVERIFY(slider);
+    QCOMPARE(slider->text(QAccessible::Value), u"40 %"_s);
+    QVERIFY(slider->valueInterface());
+    QCOMPARE(slider->valueInterface()->currentValue().toDouble(), 40.0);
+    // A field's rectangle is its frame's, padding and border included.
+    QAccessibleInterface *field = childOf(root, QAccessible::EditableText, u"Szukaj"_s);
+    QVERIFY(field);
+    QCOMPARE(field->text(QAccessible::Description), u"Szukaj w notatkach…"_s);
+    QCOMPARE(field->rect().size(), QSize(300, 40));
+    QCOMPARE(field->rect().topLeft() - root->rect().topLeft(), QPoint(10, 108));
+
+    // The live status changes: its new text announced, at once (assertive).
+    update([](Regions &r) { r.status = u"Zapisano 1 raz — łódź"; });
+    QCOMPARE(countEvents(QAccessible::Announcement), 1);
+    QCOMPARE(countAnnouncements(u"Zapisano 1 raz — łódź"_s, QAccessible::AnnouncementPoliteness::Assertive), 1);
+    // Politely when polite.
+    update([](Regions &r) { r.live = Live::Polite; });
+    QCOMPARE(countEvents(QAccessible::Announcement), 0); // (the same text)
+    update([](Regions &r) { r.status = u"Zapisano 2 razy"; });
+    QCOMPARE(countAnnouncements(u"Zapisano 2 razy"_s, QAccessible::AnnouncementPoliteness::Polite), 1);
+
+    // The pane's title changes: its name did (the closest Qt has to a pane's appearing).
+    update([](Regions &r) { r.pane = u"Zadania na środę"; });
+    QCOMPARE(countEvents(QAccessible::NameChanged, u"Zadania na środę"_s), 1);
+    QCOMPARE(pane->text(QAccessible::Name), u"Zadania na środę"_s);
+    QCOMPARE(countEvents(QAccessible::Announcement), 0);
+
+    // Nothing changed: nothing said.
+    update([](Regions &) { });
+    QVERIFY(g_events.empty());
+    item.reset();
 }
 
 QTEST_MAIN(TestAtramentQtAccessibility)
