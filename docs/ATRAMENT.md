@@ -4002,8 +4002,27 @@ application on a thread of its own: the field's Ctrl+C read back, its Ctrl+V of 
 ("zażółć gęślą", "jaźń"). The primary selection (`writePrimarySelection` /
 `readPrimarySelection`, the core's) is PRIMARY the same way, apart from the clipboard (tested both
 ways with another application). Found by valgrind: an event sent is 32 bytes and SelectionNotify's
-struct has 24 — sent from a zeroed 32-byte buffer. **Not yet**: INCR
-(text above a request's size), XIM, drag and drop, MIT-SHM, the
+struct has 24 — sent from a zeroed 32-byte buffer.
+
+Drag and drop (`xdnd.h`) is XDND version 5, both ends, its messages' words in `xdndmessages.h`
+(pure, tested without a server). Each window of ours is XdndAware. Into a window: XdndEnter's types
+(the first three, or the source's XdndTypeList) as names, at each XdndPosition the window's
+`dragEntered` (the first) or `dragMoved` with the point in the window (the root's translated, in
+logical px) and the action the source asks for, copy always allowed as XDND has it; the answer as
+XdndStatus (refused: nothing it could read, or an action not allowed). At XdndDrop the types a
+drop reads (`freedesktop/mimedata.h`, shared with Wayland) are converted from XdndSelection one
+after another as the loop's events bring them (two seconds at most), then the window's `dropped`
+and XdndFinished with the action. Out of a window: `startDrag` during a press owns XdndSelection,
+sets XdndTypeList, grabs the pointer; at each motion the deepest XdndAware window under it (through
+a window manager's frames) gets Enter / Position (one at a time: the next after its Status) /
+Leave, at the release Drop when it accepted (else Leave); the conversions are answered with the
+drag's payloads (and TARGETS); XdndFinished ends the drag with its action (before version 5: the
+one it accepted), a refusal or two seconds without an answer with none. Tested on Xvfb: two
+clients side by side (the drag entering its own window, refused, leaving it, entering the other
+with the four types, moved, dropped: Polish text and a file read, Copy told to the source) and a
+drag dropped in its own window (Move asked, Copy and Move allowed). **Not yet**: XdndActionList and
+XdndActionAsk, XdndProxy, the drag's cursor and its icon window. **Not yet** elsewhere: INCR
+(text above a request's size), XIM, MIT-SHM, the
 window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
 changing while running.
 

@@ -44,6 +44,11 @@ public:
     int framesPresented() const { return m_frames; }
     static std::uint32_t xWindowOf(const PlatformWindow &window);
     std::string cursorShown() const { return m_cursorShown; }
+    // For tests: the pointer's buttons held, whether this process's drag goes on, the action its
+    // target performed.
+    int buttonsDown() const;
+    bool dragging() const;
+    DropActions dragActionChosen() const;
     // Whether an input method answered (IBus's portal on the session bus).
     bool hasInputMethod() const;
 

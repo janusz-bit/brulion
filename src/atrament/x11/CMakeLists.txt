@@ -11,6 +11,6 @@ if(NOT ATRAMENT_X11_FOUND)
     return()
 endif()
 brulion_add_atrament_module(x11
-    SOURCES x11clipboard.cpp x11clipboard.h x11input.cpp x11input.h x11platform.cpp x11platform.h
+    SOURCES x11clipboard.cpp x11clipboard.h x11input.cpp x11input.h x11platform.cpp x11platform.h xdnd.cpp xdnd.h xdndmessages.cpp xdndmessages.h
     DEPS ui raster freedesktop
     LIBS PkgConfig::ATRAMENT_X11)

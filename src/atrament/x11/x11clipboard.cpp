@@ -1,5 +1,7 @@
 #include "x11/x11clipboard.h"
 
+#include "x11/xcbatoms.h"
+
 #include "freedesktop/xkbinput.h"
 
 #include <poll.h>
@@ -12,36 +14,18 @@ namespace brulion::atrament::x11 {
 using freedesktop::utf16FromUtf8;
 using freedesktop::utf8FromUtf16;
 
-namespace {
-
-xcb_atom_t intern(xcb_connection_t *c, const char *name)
-{
-    xcb_intern_atom_reply_t *r =
-            xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, std::uint16_t(std::strlen(name)), name), nullptr);
-    const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
-    std::free(r);
-    return a;
-}
-
-std::uint8_t typeOf(const xcb_generic_event_t *e)
-{
-    return e->response_type & 0x7f;
-}
-
-} // namespace
-
 void Selections::attach(xcb_connection_t *connection, xcb_window_t root)
 {
     m_c = connection;
     m_window = xcb_generate_id(m_c);
     xcb_create_window(m_c, XCB_COPY_FROM_PARENT, m_window, root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_ONLY,
                       XCB_COPY_FROM_PARENT, 0, nullptr);
-    m_selections[0] = intern(m_c, "CLIPBOARD");
+    m_selections[0] = internAtom(m_c, "CLIPBOARD");
     m_selections[1] = XCB_ATOM_PRIMARY;
-    m_targets = intern(m_c, "TARGETS");
-    m_utf8 = intern(m_c, "UTF8_STRING");
-    m_textPlainUtf8 = intern(m_c, "text/plain;charset=utf-8");
-    m_property = intern(m_c, "ATRAMENT_SELECTION");
+    m_targets = internAtom(m_c, "TARGETS");
+    m_utf8 = internAtom(m_c, "UTF8_STRING");
+    m_textPlainUtf8 = internAtom(m_c, "text/plain;charset=utf-8");
+    m_property = internAtom(m_c, "ATRAMENT_SELECTION");
 }
 
 void Selections::detach()
@@ -68,7 +52,7 @@ void Selections::write(Which which, std::u16string_view text, xcb_timestamp_t ti
 
 bool Selections::handle(const xcb_generic_event_t *e)
 {
-    switch (typeOf(e)) {
+    switch (eventType(e)) {
     case XCB_SELECTION_REQUEST: answer(*reinterpret_cast<const xcb_selection_request_event_t *>(e)); return true;
     case XCB_SELECTION_CLEAR:
         if (const auto i = indexOf(reinterpret_cast<const xcb_selection_clear_event_t *>(e)->selection))
@@ -128,7 +112,7 @@ std::optional<bool> Selections::awaitConversion(std::chrono::steady_clock::time_
     for (;;) {
         while (xcb_generic_event_t *e = xcb_poll_for_event(m_c)) {
             const auto *n = reinterpret_cast<const xcb_selection_notify_event_t *>(e);
-            if (typeOf(e) == XCB_SELECTION_NOTIFY && n->requestor == m_window) {
+            if (eventType(e) == XCB_SELECTION_NOTIFY && n->requestor == m_window) {
                 const bool converted = n->property != XCB_ATOM_NONE;
                 std::free(e);
                 return converted;

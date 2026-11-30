@@ -8,6 +8,8 @@
 #include "freedesktop/xkbinput.h"
 #include "raster/raster.h"
 #include "x11/x11clipboard.h"
+#include "x11/xcbatoms.h"
+#include "x11/xdnd.h"
 #include "x11/x11input.h"
 
 #include <xcb/xcb.h>
@@ -63,6 +65,7 @@ public:
     // The window manager's frame (X's managers draw one); its move and resize from a client-side
     // title bar as EWMH asks (_NET_WM_MOVERESIZE), minimize (WM_CHANGE_STATE), maximize
     // (_NET_WM_STATE).
+    bool startDrag(const DragData &data, DropActions allowed) override;
     void startMove() override { moveResize(std::nullopt); }
     void startResize(ResizeEdge edge) override { moveResize(edge); }
     void minimize() override;
@@ -143,6 +146,8 @@ struct X11Platform::State {
     std::uint16_t keyState = 0;                   // the modifiers of the last key event
     xcb_timestamp_t inputTime = XCB_CURRENT_TIME; // the last key's or button's (a copy names it)
     Selections selections;
+    Xdnd xdnd;           // drag and drop (xdnd.h)
+    int buttonsDown = 0; // (a drag starts only during a press)
 #if defined(ATRAMENT_ATSPI)
     std::unique_ptr<IbusContext> ibus; // the input method (IBus's portal: IBus, fcitx5)
     bool ibusFocused = false;          // a field of ours has it
@@ -167,14 +172,7 @@ struct X11Platform::State {
         return it != windows.end() ? *it : nullptr;
     }
     bool alive(const X11Window *w) const { return std::find(windows.begin(), windows.end(), w) != windows.end(); }
-    xcb_atom_t atom(const char *name) const
-    {
-        xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(
-                connection, xcb_intern_atom(connection, 0, std::uint16_t(std::strlen(name)), name), nullptr);
-        const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
-        std::free(r);
-        return a;
-    }
+    xcb_atom_t atom(const char *name) const { return internAtom(connection, name); }
     // The keyboard's keymap from the server (XKB), given to the router as its text.
     void loadKeymap()
     {
@@ -283,6 +281,8 @@ std::unique_ptr<X11Platform> X11Platform::connect(const char *name)
         s.cursors = nullptr;
     s.invisible = makeInvisibleCursor(c, s.screen->root);
     s.selections.attach(c, s.screen->root);
+    s.xdnd.attach(c, s.screen->root, &p->loop(), s.scale);
+    s.xdnd.windowOf = [&s](xcb_window_t id) -> PlatformWindow * { return s.windowOf(id); };
     if (!xkb_x11_setup_xkb_extension(c, XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION,
                                      XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, nullptr, nullptr, nullptr, nullptr))
         return nullptr;
@@ -315,6 +315,7 @@ X11Platform::~X11Platform()
         xcb_free_cursor(s.connection, s.invisible);
     if (s.cursors)
         xcb_cursor_context_free(s.cursors);
+    s.xdnd.detach();
     s.selections.detach();
     for (xcb_generic_event_t *e : s.deferred)
         std::free(e);
@@ -361,6 +362,21 @@ std::optional<std::u16string> X11Platform::readClipboard()
 void X11Platform::writePrimarySelection(std::u16string_view text)
 {
     m->selections.write(Selections::Which::Primary, text, m->inputTime);
+}
+
+int X11Platform::buttonsDown() const
+{
+    return m->buttonsDown;
+}
+
+bool X11Platform::dragging() const
+{
+    return m->xdnd.dragging();
+}
+
+DropActions X11Platform::dragActionChosen() const
+{
+    return m->xdnd.sourceActionChosen();
 }
 
 std::optional<std::u16string> X11Platform::readPrimarySelection()
@@ -456,17 +472,18 @@ void onButton(State &s, const xcb_generic_event_t *e)
 {
     const auto &x = as<xcb_button_press_event_t>(e);
     s.inputTime = x.time;
-    if ((e->response_type & 0x7f) == XCB_BUTTON_PRESS) {
+    if (eventType(e) == XCB_BUTTON_PRESS) {
         s.pressRootX = x.root_x;
         s.pressRootY = x.root_y;
         s.pressButton = x.detail;
     }
-    const bool pressed = (e->response_type & 0x7f) == XCB_BUTTON_PRESS;
+    const bool pressed = eventType(e) == XCB_BUTTON_PRESS;
     s.input.pointerMotion(pointOf(x.event_x, x.event_y, s.scale));
     if (const std::optional<WheelStep> step = wheelStep(x.detail)) {
         if (pressed)
             s.input.pointerAxis(step->axis, step->value);
     } else if (const std::uint32_t code = evdevButton(x.detail)) {
+        s.buttonsDown = std::max(0, s.buttonsDown + (pressed ? 1 : -1));
         s.input.pointerButton(code, pressed);
     }
 }
@@ -492,7 +509,7 @@ void onKey(State &s, const xcb_generic_event_t *e)
         s.keyState = x.state;
         s.input.modifiers(x.state & 0xff, 0, 0, (x.state >> 13) & 3);
     }
-    const bool pressed = (e->response_type & 0x7f) == XCB_KEY_PRESS;
+    const bool pressed = eventType(e) == XCB_KEY_PRESS;
     if (!toInputMethod(s, x.detail - 8, x.state, !pressed))
         s.input.key(x.detail - 8, pressed);
 }
@@ -547,9 +564,9 @@ const std::array<Handler, 35> kHandlers = [] {
 void X11Platform::dispatch(void *event)
 {
     const auto *e = static_cast<const xcb_generic_event_t *>(event);
-    if (m->selections.handle(e))
+    if (m->xdnd.handle(e) || m->selections.handle(e))
         return;
-    const std::size_t type = e->response_type & 0x7f;
+    const std::size_t type = eventType(e);
     if (type < kHandlers.size() && kHandlers[type])
         kHandlers[type](*m, e);
 }
@@ -585,6 +602,7 @@ X11Window::X11Window(X11Platform &platform, const WindowOptions &options) : m_pl
     setTitle(options.title);
     m_gc = xcb_generate_id(c);
     xcb_create_gc(c, m_gc, m_window, 0, nullptr);
+    s.xdnd.markAware(m_window);
     xcb_map_window(c, m_window);
     xcb_flush(c);
     s.windows.push_back(this);
@@ -598,6 +616,12 @@ X11Window::~X11Window()
     xcb_free_gc(s.connection, m_gc);
     xcb_destroy_window(s.connection, m_window);
     xcb_flush(s.connection);
+}
+
+bool X11Window::startDrag(const DragData &data, DropActions allowed)
+{
+    State &s = *m_platform.m;
+    return s.buttonsDown > 0 && s.xdnd.start(data, allowed, m_window, s.inputTime);
 }
 
 float X11Window::scaleFactor() const

@@ -8,6 +8,9 @@
 #include "ui/atrament.h"
 #include "x11/x11input.h"
 #include "x11/x11platform.h"
+#include "x11/xdndmessages.h"
+
+#include "../freedesktop/dragtest.h"
 
 #include "../freedesktop/testbus.h"
 
@@ -44,6 +47,7 @@
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::x11;
+using namespace brulion::atrament::test;
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -360,6 +364,38 @@ struct Fixture {
     bool until(const std::function<bool()> &done) { return platform->runUntil(done, kWait); }
 };
 
+// Another client on the same server (its own connection, platform and app) with the same view.
+struct OtherClient {
+    std::shared_ptr<X11Platform> platform;
+    std::unique_ptr<PlatformWindow> host;
+    std::unique_ptr<App> app;
+    Entity<View> view;
+    bool open(const QByteArray &display)
+    {
+        platform = std::shared_ptr<X11Platform>(X11Platform::connect(display.constData()));
+        if (!platform)
+            return false;
+        host = platform->openWindow({u"Atrament — drugi klient", {400, 300}});
+        app = std::make_unique<App>(platform, loadFonts());
+        view = app->newEntity<View>();
+        app->openWindow(*host, view);
+        return true;
+    }
+    ~OtherClient()
+    {
+        view = {};
+        app.reset();
+        host.reset();
+    }
+};
+
+// One round of a platform's loop (at most 10 ms).
+void oneRound(X11Platform &p)
+{
+    int rounds = 0;
+    p.runUntil([&] { return rounds++ > 0; }, std::chrono::milliseconds(10));
+}
+
 } // namespace
 
 class TestAtramentX11 : public QObject {
@@ -378,6 +414,10 @@ private Q_SLOTS:
     void closedByTheWindowManager();
     void copyAndPaste();
     void primarySelection();
+    void xdndMessages();
+    void dragAndDropBetweenClients();
+    void dragAndDropWithinTheWindow();
+    void dropRefused();
     void windowManagerRequests();
     void inputMethodOverIbus();
     void galleryWithoutQt();
@@ -544,6 +584,168 @@ void TestAtramentX11::closedByTheWindowManager()
     f.client->askToClose(f.xWindow());
     QVERIFY(f.until([&] { return closed; }));
     QCOMPARE(f.platform->run(), 0);
+}
+
+// XDND's messages written and read back: the version and the more-types bit of an enter, its
+// first three types, a position off the screen's top left, a refusal's action, a finish.
+void TestAtramentX11::xdndMessages()
+{
+    const XdndWords enter = enterWords({0x1234, 5, true, {11, 12, 13, 14}});
+    QCOMPARE(enter[0], 0x1234u);
+    QCOMPARE(enter[1], (5u << 24) | 1u);
+    QCOMPARE((std::vector<std::uint32_t>(enter.begin() + 2, enter.end())), (std::vector<std::uint32_t>{11, 12, 13}));
+    const XdndEnter e = enterOf(enter);
+    QCOMPARE(e.source, 0x1234u);
+    QCOMPARE(e.version, 5u);
+    QVERIFY(e.moreTypes);
+    QCOMPARE(e.types, (std::vector<std::uint32_t>{11, 12, 13}));
+    const XdndEnter few = enterOf(enterWords({7, 3, false, {21}}));
+    QCOMPARE(few.version, 3u);
+    QVERIFY(!few.moreTypes);
+    QCOMPARE(few.types, std::vector<std::uint32_t>{21}); // (the empty slots are no types)
+
+    const XdndPosition p = positionOf(positionWords({9, -5, 1200, 777, 42}));
+    QCOMPARE(p.source, 9u);
+    QCOMPARE(p.rootX, std::int16_t(-5));
+    QCOMPARE(p.rootY, std::int16_t(1200));
+    QCOMPARE(p.time, 777u);
+    QCOMPARE(p.action, 42u);
+    QCOMPARE(positionWords({9, 2, 3, 0, 0})[2], (2u << 16) | 3u);
+
+    const XdndWords accepts = statusWords({5, true, 42});
+    QCOMPARE(accepts, (XdndWords{5, 3, 0, 0, 42})); // (accepts, every position wanted: no rectangle)
+    QCOMPARE(statusOf(accepts).accepts, true);
+    QCOMPARE(statusOf(accepts).action, 42u);
+    QCOMPARE(statusOf(accepts).target, 5u);
+    const XdndWords refuses = statusWords({5, false, 42});
+    QCOMPARE(refuses, (XdndWords{5, 2, 0, 0, 0})); // (no action when refused)
+    QCOMPARE(statusOf(refuses).action, 0u);
+
+    QCOMPARE(dropWords(8, 99), (XdndWords{8, 0, 99, 0, 0}));
+    QCOMPARE(leaveWords(8), (XdndWords{8, 0, 0, 0, 0}));
+    const XdndFinished taken = finishedOf(finishedWords({6, true, 43}));
+    QCOMPARE(taken.target, 6u);
+    QVERIFY(taken.taken);
+    QCOMPARE(taken.action, 43u);
+    QCOMPARE(finishedWords({6, false, 43}), (XdndWords{6, 0, 0, 0, 0}));
+    QCOMPARE(finishedOf(XdndWords{6, 0, 43, 0, 0}).action, 0u);
+}
+
+// A drag between two clients on Xvfb (two platforms, their windows side by side): started by a
+// press in the first window, over its own window (refused there), then over the other's — the
+// types and the actions at the enter, the point as it moves — and dropped there: the text and the
+// file converted from XdndSelection, the action the other chose told to the source.
+void TestAtramentX11::dragAndDropBetweenClients()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    OtherClient other;
+    QVERIFY(other.open(f.server.display));
+    const std::uint32_t x = 500;
+    xcb_configure_window(f.client->c, X11Platform::xWindowOf(*other.host), XCB_CONFIG_WINDOW_X, &x);
+    xcb_flush(f.client->c);
+    const auto both = [&](const std::function<bool()> &done) {
+        QElapsedTimer t;
+        t.start();
+        while (!done()) {
+            if (t.elapsed() > 10000)
+                return false;
+            oneRound(*f.platform);
+            oneRound(*other.platform);
+        }
+        return true;
+    };
+    QVERIFY(both([&] { return other.platform->framesPresented() > 0; }));
+    DragLog ours;
+    DragLog theirs;
+    ours.answer = DropAction::None;
+    logDrags(*f.host, ours);
+    logDrags(*other.host, theirs);
+    const DropActions copyOrMove = dropActions({DropAction::Copy, DropAction::Move});
+    QVERIFY(!f.host->startDrag(draggedPolish(), copyOrMove)); // (no button down)
+
+    f.client->moveTo(100, 100);
+    f.client->fake(XCB_BUTTON_PRESS, 1);
+    QVERIFY(both([&] { return f.platform->buttonsDown() == 1; }));
+    QVERIFY(f.host->startDrag(draggedPolish(), copyOrMove));
+    f.client->moveTo(110, 100);
+    QVERIFY(both([&] { return ours.entered == 1; })); // (its own window first)
+    f.client->moveTo(600, 150);
+    QVERIFY(both([&] { return theirs.entered == 1 && ours.left == 1; }));
+    QCOMPARE(qtList(theirs.offer.mimeTypes), (QStringList{u"text/plain;charset=utf-8"_s, u"UTF8_STRING"_s,
+                                                          u"text/plain"_s, u"text/uri-list"_s}));
+    QCOMPARE(theirs.offer.allowed, DropActions(DropAction::Copy)); // (the source asks for copy)
+    QCOMPARE(theirs.at, (Point{100, 150}));
+    f.client->moveTo(650, 200);
+    QVERIFY(both([&] { return theirs.moved >= 1 && theirs.at == Point{150, 200}; }));
+    f.client->fake(XCB_BUTTON_RELEASE, 1);
+    QVERIFY(both([&] { return theirs.dropped == 1; }));
+    QCOMPARE(theirs.action, DropAction::Copy);
+    QCOMPARE(theirs.at, (Point{150, 200}));
+    QCOMPARE(theirs.data.texts.size(), std::size_t(2));
+    QCOMPARE(QString::fromStdString(theirs.data.texts[0].first), u"text/plain"_s);
+    QCOMPARE(QString::fromStdU16String(theirs.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
+    QCOMPARE(qtList(theirs.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
+    QCOMPARE(ours.dropped, 0);
+    QVERIFY(both([&] { return !f.platform->dragging(); }));
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    QCOMPARE(f.platform->buttonsDown(), 0);
+}
+
+// A drag dropped in the window it started from (its own messages and conversions).
+void TestAtramentX11::dragAndDropWithinTheWindow()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    DragLog log;
+    log.answer = DropAction::Move;
+    logDrags(*f.host, log);
+    f.client->moveTo(100, 100);
+    f.client->fake(XCB_BUTTON_PRESS, 1);
+    QVERIFY(f.until([&] { return f.platform->buttonsDown() == 1; }));
+    QVERIFY(f.host->startDrag(draggedPolish(), dropActions({DropAction::Move})));
+    f.client->moveTo(300, 200);
+    QVERIFY(f.until([&] { return log.entered == 1 && log.at == Point{300, 200}; }));
+    QCOMPARE(log.offer.allowed, dropActions({DropAction::Copy, DropAction::Move}));
+    f.client->fake(XCB_BUTTON_RELEASE, 1);
+    QVERIFY(f.until([&] { return log.dropped == 1; }));
+    QCOMPARE(log.action, DropAction::Move);
+    QCOMPARE(QString::fromStdU16String(log.data.texts[0].second), u"przeciągnięty tekst: żółć"_s);
+    QCOMPARE(qtList(log.data.files), QStringList{u"/tmp/zażółć gęślą.txt"_s});
+    QVERIFY(f.until([&] { return !f.platform->dragging(); }));
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Move));
+}
+
+// A drop the element does not take: XdndFinished says so, the drag ends with no action (after one
+// it took, which ended with copy).
+void TestAtramentX11::dropRefused()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    DragLog log;
+    logDrags(*f.host, log);
+    const auto dragOnce = [&](int y) {
+        f.client->moveTo(100, 100);
+        f.client->fake(XCB_BUTTON_PRESS, 1);
+        QVERIFY(f.until([&] { return f.platform->buttonsDown() == 1; }));
+        QVERIFY(f.host->startDrag(draggedPolish(), dropActions({DropAction::Copy})));
+        f.client->moveTo(300, y);
+        QVERIFY(f.until([&] { return log.at == Point{300, float(y)}; }));
+        const int dropped = log.dropped;
+        f.client->fake(XCB_BUTTON_RELEASE, 1);
+        QVERIFY(f.until([&] { return log.dropped == dropped + 1 && !f.platform->dragging(); }));
+    };
+    dragOnce(200);
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(DropAction::Copy));
+    log.take = false;
+    dragOnce(210);
+    QCOMPARE(f.platform->dragActionChosen(), DropActions(0));
 }
 
 // The primary selection is X's PRIMARY, apart from the clipboard: what the app selects another
