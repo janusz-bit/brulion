@@ -48,7 +48,7 @@ bool savePixels(const QString &file, const Pixel *pixels, int w, int h)
 }
 
 int screenshot(const QString &file, Size size, float scale, int section, std::optional<Point> hover, int frames,
-               bool gpu, const QString &backend, bool accessibility)
+               bool gpu, [[maybe_unused]] const QString &backend, bool accessibility)
 {
     auto platform = std::make_shared<TestPlatform>();
     App app(platform, gallery::loadFonts(kFontFolders));
@@ -92,7 +92,8 @@ int screenshot(const QString &file, Size size, float scale, int section, std::op
     std::vector<Pixel> pixels;
     // Several frames: the footer shows the previous frame's statistics, and the caches warm up.
     // Timings are the means of the frames after the first (whose uploads fill the textures).
-    double build = 0, present = 0, instances = 0, gpuFrame = 0;
+    double build = 0, present = 0;
+    [[maybe_unused]] double instances = 0, gpuFrame = 0; // (the GPU's, where the build has WebGPU)
     int timed = 0;
     for (int i = 0; i < frames; ++i) {
         w.refresh();
