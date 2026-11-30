@@ -4023,7 +4023,13 @@ memory < 60 MB, a first browser visit < 6 MB):
   demo notebook's journal, desktop and the emulator).
 * **Owners**: the lead (the core's QtGui users, the option, the check), the GPU stream (no QRhi:
   the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
-  views and extensions (their last QML views, which keep M5 waiting as they kept M4).
+  views and extensions (their last QML views, which keep M5 waiting as they kept M4). Assigned
+  2026-11-30 (the manager's proposal, the lead's approval): **(2) PDF through PDFium** — the views
+  stream (the PDF viewer is its view), after the canvas; **(3) SVG documents** — the web stream,
+  after its decoder and picker in the browser: one SVG reader for icons and documents
+  (`scene/svgreader_p.h`, VectorIcon's reading parts moved there without a change), then
+  `SvgDocument` (its paint, transforms, `supported()` false → the file's card), small commits; a
+  change to an existing API (VectorIcon's) stays the lead's to approve.
 
 ### M5, step 1: the rich text conversions without QTextDocument (built 2026-11-30, Win32 stream)
 
