@@ -3077,13 +3077,23 @@ cost asked first; the rest below as each lands.
   `decorations()` is `Client`* — a core control, `titleBar(title, buttons)` in `controls.h`: a
   drag area calling `PlatformWindow::startMove`, the corners and edges `startResize`, double-click
   to maximize, the buttons the platform asks for (GNOME's: close at the right), its height the
-  theme's; the shell's root draws it (step 12's last slice), the gallery first; *PRIMARY* —
+  theme's; the shell's root draws it (step 12's last slice), the gallery first (**built**:
+  `titleBar(id, title, buttons, maximized, onClose, words, look)` and `windowEdges(content,
+  width, corner)`, the buttons as `PlatformWindow::titleBarButtons()` lays them out — GNOME's
+  `gtk-decoration-layout` by the Linux platform —, the words for screen readers the app's
+  `TitleBarWords`; corners without diagonal cursors yet); *PRIMARY* —
   `Platform::writePrimarySelection(text)` and `readPrimarySelection()` (no-ops by default; Wayland's
   primary-selection protocol, X11's PRIMARY): a text input writes its selection there as it
-  changes and pastes it on a middle click; *drag and drop* — `Div::onDrop(mimeTypes, listener)`
-  and `Div::onDragOver` (the drop's MIME types, its text or files, the point), `Div::draggable(data)`
-  with `Platform::startDrag(DragData)`, the platform window's `dragEntered` / `dragMoved` /
-  `dropped` callbacks hit-tested as the pointer is; the test platform simulates both ends.
+  changes and pastes it on a middle click (**built**: `TextInput::selectionMoved`, `pastePrimary`;
+  a password's never written); *drag and drop* — while a drag moves the platform knows only the
+  offer's MIME types (Wayland's `wl_data_offer`, XDND's types before XdndDrop), the data comes
+  with the drop: `DragOffer {mimeTypes, allowed}`, `DragData {texts by MIME type, files as UTF-8
+  paths}`, `DropAction` (None, Copy, Move, Link; `DropActions` their bits); the platform window's
+  callbacks `dragEntered(point, offer)` / `dragMoved(point)` return the action the element under
+  the point would take, `dragLeft()`, `dropped(point, data, action)` whether it was taken;
+  `Div::onDragOver(offer → action)`, `Div::onDrop(data → taken)`, `Div::draggable(data, allowed)`
+  starting `PlatformWindow::startDrag` once a mouse press moves past the slop; the test platform
+  simulates both ends (the signatures on `t3/atrament-core-dnd` first, for the Linux platform).
 * **The scene's cost** (GPU's measure: 4.4 M instructions a scroll step against GPUI's 4.6 M whole
   step): the lead takes the stream's measures and proposals into the core's own work — a frame's
   element tree, layout and scene for the rows that did not change (the list's rows cached by key
