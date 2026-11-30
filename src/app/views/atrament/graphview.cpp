@@ -43,7 +43,7 @@ at::Point point(QPointF p)
     return {float(p.x()), float(p.y())};
 }
 
-constexpr FlagField<GraphLook> kFlags[] = {{"touch", &GraphLook::touch}};
+constexpr FlagField<GraphLook> kFlags[] = {{"touch", &GraphLook::touch}, {"newLook", &GraphLook::newLook}};
 
 } // namespace
 
@@ -285,7 +285,7 @@ void LinkGraphView::paintLabels(at::Window &window, at::App &app, const gf::Fram
     const std::vector<gf::PlacedLabel> labels = gf::labelsOf(*m_model, f, m_camera.zoom, m_look.labelZoom, false, [&](int node) {
         const at::Size s = labelLayout(app, node)->size();
         return QSizeF(s.width, s.height); // (placeLabels adds the box's room)
-    });
+    }, m_look.newLook ? QRectF(QPointF(0, 0), size()) : QRectF()); // (the new look: never cut at the edge)
     for (const gf::PlacedLabel &l : labels) {
         const at::Rect box = at::Rect::fromXYWH(m_bounds.left() + float(l.rect.left()), m_bounds.top() + float(l.rect.top()),
                                                 float(l.rect.width()), float(l.rect.height()));

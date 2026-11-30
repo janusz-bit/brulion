@@ -137,6 +137,9 @@ private Q_SLOTS:
     void clicksOpenAndMenus();
     void keysMoveAndOpen();
     void foldersAbovePages();
+    void shownFolders_data();
+    void shownFolders();
+    void systemFoldersNamedInTheNewLook();
     void rowsFollowTheModel();
     void lookFromItsMap();
 };
@@ -321,6 +324,48 @@ void TestAtramentPages::foldersAbovePages()
     // None: no heading.
     Harness none;
     QVERIFY(!none.dump().contains(u"Folders"_s));
+}
+
+// The new look (docs/REDESIGN.md "All pages, Tags, Graph"): a folder's path shown with its first
+// segment's name in the interface's language where the look names it — the notebook's own folders
+// ("journals", "templates"); deeper segments and other folders as they are.
+void TestAtramentPages::shownFolders_data()
+{
+    QTest::addColumn<QString>("folder");
+    QTest::addColumn<QString>("shown");
+    QTest::newRow("journals") << u"journals"_s << u"Dziennik"_s;
+    QTest::newRow("templates") << u"templates"_s << u"Szablony"_s;
+    QTest::newRow("under templates") << u"templates/zadania"_s << u"Szablony/zadania"_s;
+    QTest::newRow("another") << u"Projekty"_s << u"Projekty"_s;
+    QTest::newRow("deeper journals") << u"Projekty/journals"_s << u"Projekty/journals"_s;
+    QTest::newRow("a prefix only") << u"journalsy"_s << u"journalsy"_s;
+    QTest::newRow("root") << QString() << QString();
+}
+void TestAtramentPages::shownFolders()
+{
+    QFETCH(QString, folder);
+    QFETCH(QString, shown);
+    const QVariantMap names{{u"journals"_s, u"Dziennik"_s}, {u"templates"_s, u"Szablony"_s}};
+    QCOMPARE(shownFolder(folder, names), shown);
+}
+
+// Drawn: the subfolders' rows and the pages' folder column with those names (the look's
+// `folderNames`); without them (the old look) the folders' own names.
+void TestAtramentPages::systemFoldersNamedInTheNewLook()
+{
+    Harness h(true, folders());
+    QVERIFY(h.node(at::Role::ListItem, u"journals, 30 page(s)"));
+    h.view.update(h.app, [](PagesView &v, at::Context<PagesView> &cx) {
+        PagesLook look = v.look();
+        look.folderNames = {{u"journals"_s, u"Dziennik"_s}};
+        v.setLook(look, cx);
+    });
+    h.tw.settle();
+    QVERIFY2(h.node(at::Role::ListItem, u"Dziennik, 30 page(s)"), qPrintable(h.dump()));
+    QVERIFY(!h.node(at::Role::ListItem, u"journals, 30 page(s)"));
+    QVERIFY2(h.dump().contains(u"Dziennik"_s), qPrintable(h.dump()));
+    // (The daily note's row: its folder column says Dziennik.)
+    QVERIFY(h.pages().rowData(2).folder == u"journals"_s); // (the model's own path stays)
 }
 
 // Rows inserted, removed and changed in the model: drawn as it says.

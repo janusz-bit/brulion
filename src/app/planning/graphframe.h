@@ -109,7 +109,8 @@ inline constexpr int MaxLabels = 260;
 // neighbourhood, the local centre and the best connected nodes (more of them as the camera comes
 // closer), never overlapping (except the highlighted one), at most MaxLabels; `sparse` (a slow
 // moving frame): the highlighted and the focused node only. `textSize(node)`: its label's size.
+/// `inside` (not empty: the new look's view rect): labels moved inside it (geometry::placeLabels).
 std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &frame, double zoom, double labelZoom, bool sparse,
-                                  const std::function<QSizeF(int node)> &textSize);
+                                  const std::function<QSizeF(int node)> &textSize, const QRectF &inside = {});
 
 } // namespace brulion::planning::graphframe

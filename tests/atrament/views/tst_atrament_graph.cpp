@@ -128,6 +128,7 @@ private Q_SLOTS:
     void pinchZoomsAtItsCentre();
     void commands();
     void keys();
+    void newLookLabelsInsideTheView();
     void lookFromItsMap();
 };
 
@@ -243,6 +244,29 @@ void TestAtramentGraph::pinchZoomsAtItsCentre()
     const QPointF still = after.toScreen(world.x(), world.y(), QSizeF(800, 600));
     QVERIFY(std::abs(still.x() - 300) < 0.5 && std::abs(still.y() - 200) < 0.5);
     QVERIFY(h.actions.contains(u"moved"_s));
+}
+
+// The new look: no label runs out of the view (the graph panned so nodes sit at its edge); the old
+// look lets them run out as GraphItem does.
+void TestAtramentGraph::newLookLabelsInsideTheView()
+{
+    for (const bool newLook : {false, true}) {
+        Harness h;
+        h.view.update(h.app, [newLook](LinkGraphView &v, at::Context<LinkGraphView> &cx) {
+            GraphLook look = v.look();
+            look.newLook = newLook;
+            look.labelZoom = 0.01f; // (every label shown)
+            v.setLook(look, cx);
+        });
+        // The camera so far right that the nodes stand at the view's right edge.
+        const at::Rect first = *h.graph().nodeBounds(0);
+        h.command(u"panBy"_s, {{u"dx"_s, 800 - first.center().x}, {u"dy"_s, 0}});
+        bool outside = false;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == h.graph().look().labelBackground)
+                outside = outside || q->bounds.right() > 800.5f;
+        QCOMPARE(outside, !newLook);
+    }
 }
 
 void TestAtramentGraph::commands()

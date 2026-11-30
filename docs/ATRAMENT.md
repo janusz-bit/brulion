@@ -3019,7 +3019,12 @@ phone, compared before it lands).
    and menus, the keys, the folders, the model's changes, the bottom margin, the look's map) and the
    self-test `pages-atrament-selftest` (qml/dev/AllPagesAtramentSelfTest.qml, ctest
    `tst_views_qml_atrament_pages`). Not yet: a page's own icon (BPageIcon: an emoji or a Lucide name
-   from Workspace.pageIconOf), the column headers drawn by Atrament.
+   from Workspace.pageIconOf), the column headers drawn by Atrament. The new look (2026-11-30,
+   `Theme.newLook`; docs/REDESIGN.md "All pages, Tags, Graph"): the notebook's own folders under
+   their default names ("journals", "templates") named in the interface's language in the folder
+   rows and the folder column (the look's `folderNames`, `shownFolder()`, the sidebar's rule), and on
+   a narrow view the filter on its own line over one row of chips scrolling sideways; goldens
+   `pages-phone-light-atrament`, `graph-desktop-dark-atrament` (with the graph's labels below).
 2. **Tags** (2026-11-30; `src/app/views/atrament/tagsview.h`, `qml/content/TagsAtramentList.qml`):
    TagsView's list of every tag is Atrament's (`view: "tags"` over TagListModel) under its filter and
    sort (QML): a tag is its "#" (Theme.tagFg), its name with the filter's matches — sorted A–Z and not
@@ -3050,7 +3055,9 @@ phone, compared before it lands).
    `graph-atrament-selftest` (ctest `tst_views_qml_atrament_graph` and `_graph_phone`). Screenshots
    of GraphItem's and Atrament's at 1280×800 and 412×915: the same picture. Two fingers' pinch
    (2026-11-30, the core's PinchEvent): each step zooms at the pinch's centre — where a platform
-   sends pinches (Android's, the own ones; not the Qt host yet). Not yet: the camera's animation
+   sends pinches (Android's, the own ones; not the Qt host yet). The new look moves the labels
+   inside the view (never cut at the edge: `geometry::placeLabels(…, inside)`, each place clamped
+   before the overlap test). Not yet: the camera's animation
    (fitAll and centerOn jump), the card following a node while the layout moves.
 4. **Pictures** (2026-11-30; `src/app/views/atrament/pictureview.h`, `qml/content/ContentPictureAtrament.qml`):
    ContentPictureView's picture is Atrament's (`AtramentView { view: "picture" }`, model-less: the

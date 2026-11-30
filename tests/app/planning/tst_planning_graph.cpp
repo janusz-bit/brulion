@@ -1491,6 +1491,39 @@ private Q_SLOTS:
                 << QList<QPointF>{{nan, 0}, {0, 0}} << QList<bool>{false, false} << 5.0 << 260 << QList<int>{-1, 0};
     }
 
+    // The new look (docs/REDESIGN.md "All pages, Tags, Graph": labels never cut at the edge): with
+    // the view's rect given, a label at its edge is moved inside it — and two labels moved to the
+    // same edge still never overlap.
+    void placeLabelsInsideTheView()
+    {
+        const QRectF view(0, 0, 400, 300);
+        std::vector<geometry::LabelCandidate> candidates;
+        const auto add = [&](QPointF centre, double width) {
+            geometry::LabelCandidate c;
+            c.node = int(candidates.size());
+            c.centre = centre;
+            c.radius = 5;
+            c.text = QSizeF(width, 13);
+            candidates.push_back(c);
+        };
+        add(QPointF(395, 150), 120); // at the right edge: its label would run 57 px out
+        add(QPointF(200, 296), 60);  // at the bottom: below it no room
+        add(QPointF(-3, 20), 80);    // its centre outside on the left
+        add(QPointF(393, 160), 120); // next to the first, both pushed to the right edge
+        const QList<QRectF> rects = geometry::placeLabels(candidates, 260, view);
+        for (qsizetype k = 0; k < rects.size(); ++k) {
+            const QRectF &r = rects.at(k);
+            if (r.isNull())
+                continue;
+            QVERIFY2(view.contains(r), qPrintable(u"%1: %2 %3 %4 %5"_s.arg(k).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())));
+            for (qsizetype j = 0; j < k; ++j)
+                QVERIFY(rects.at(j).isNull() || !rects.at(j).intersects(r));
+        }
+        QVERIFY(!rects.at(0).isNull() && !rects.at(1).isNull() && !rects.at(2).isNull());
+        // Without the rect: as before (the first label out of the view).
+        QVERIFY(!view.contains(geometry::placeLabels(candidates, 260).at(0)));
+    }
+
     void placeLabels()
     {
         QFETCH(QList<QPointF>, centres);

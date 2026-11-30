@@ -48,6 +48,9 @@ FocusScope {
     /// No highlighted matches (a daily note's title).
     readonly property list<var> noMatches: []
     readonly property bool wide: width >= 760
+    /// The new look on a narrow view: the filter alone on its line, the chips in one row scrolling
+    /// sideways (never wrapped into a second row).
+    readonly property bool chipsInOneRow: Theme.newLook && !root.wide
     readonly property int maximumWidth: 1100
     /// Side margin of the rows (and the toolbar and column headers above them).
     readonly property real rowMargin: wide ? Math.max(Theme.space6, (width - maximumWidth) / 2) : Theme.space2
@@ -218,15 +221,41 @@ FocusScope {
         spacing: Theme.space2
 
         // ---- Filter, sort, journals, new page --------------------------------------------------------
-        Flow {
+        // The new look on a narrow view (docs/REDESIGN.md "All pages, Tags, Graph": filters in one
+        // row): the filter on its own line, the chips in one row scrolling sideways.
+        Item {
+            id: filterSlot
+            visible: root.chipsInOneRow
             Layout.fillWidth: true
             Layout.leftMargin: root.toolbarMargin
             Layout.rightMargin: root.toolbarMargin
+            implicitHeight: root.chipsInOneRow ? filterField.height : 0
+        }
+        Flickable {
+            id: chipScroller
+            objectName: "allPagesChips"
+            Layout.fillWidth: true
+            Layout.leftMargin: root.chipsInOneRow ? 0 : root.toolbarMargin
+            Layout.rightMargin: root.chipsInOneRow ? 0 : root.toolbarMargin
+            Layout.preferredHeight: toolbarFlow.height
+            contentWidth: root.chipsInOneRow ? toolbarFlow.childrenRect.width + 2 * root.toolbarMargin : width
+            contentHeight: toolbarFlow.height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: root.chipsInOneRow
+            clip: root.chipsInOneRow
+        Flow {
+            id: toolbarFlow
+            x: root.chipsInOneRow ? root.toolbarMargin : 0
+            // (One row: as wide as its chips need; else wrapped at the view's width.)
+            width: root.chipsInOneRow ? 100000 : chipScroller.width
             spacing: Theme.space2
 
             BSearchField {
                 id: filterField
-                width: root.wide ? Math.min(360, root.toolbarWidth * 0.45) : root.toolbarWidth
+                parent: root.chipsInOneRow ? filterSlot : toolbarFlow
+                width: root.chipsInOneRow ? filterSlot.width
+                     : root.wide ? Math.min(360, root.toolbarWidth * 0.45) : root.toolbarWidth
                 placeholderText: root.folder !== "" ? qsTr("Filter pages in %1…").arg(root.folder) : qsTr("Filter pages…")
                 debounce: 120
                 Keys.onDownPressed: root.enterList()
@@ -281,6 +310,7 @@ FocusScope {
                 text: qsTr("New page")
                 onClicked: newPage.openIn(root.folder)
             }
+        }
         }
 
         BText {

@@ -34,6 +34,7 @@ AtramentView {
         fitTop: canvas.fitTop,
         fitBottom: Theme.narrow ? Theme.space12 : Theme.space10,
         touch: Theme.touchUi,
+        newLook: Theme.newLook,
         uiFamily: Theme.fontUi
     })
     Accessible.role: Accessible.Graphic

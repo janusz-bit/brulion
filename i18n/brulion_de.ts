@@ -114,6 +114,16 @@
         <source>Pages</source>
         <translation>Seiten</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/content/AllPagesAtramentList.qml" line="52"/>
+        <source>Journal</source>
+        <translation>Journal</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/content/AllPagesAtramentList.qml" line="52"/>
+        <source>Templates</source>
+        <translation>Vorlagen</translation>
+    </message>
 </context>
 <context>
     <name>AllPagesView</name>

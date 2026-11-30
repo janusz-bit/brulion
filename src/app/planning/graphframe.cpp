@@ -187,7 +187,7 @@ void orderCandidates(const GraphModel &model, const Frame &f, std::vector<int> &
 } // namespace
 
 std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &f, double zoom, double labelZoom, bool sparse,
-                                  const std::function<QSizeF(int node)> &textSize)
+                                  const std::function<QSizeF(int node)> &textSize, const QRectF &inside)
 {
     std::vector<PlacedLabel> out;
     if (f.n == 0 || model.settling())
@@ -203,7 +203,7 @@ std::vector<PlacedLabel> labelsOf(const GraphModel &model, const Frame &f, doubl
                            .radius = discRadius(nodes.at(i), zoom),
                            .text = textSize(i),
                            .always = i == f.hl});
-    const QList<QRectF> rects = geometry::placeLabels(ordered, MaxLabels);
+    const QList<QRectF> rects = geometry::placeLabels(ordered, MaxLabels, inside);
     for (size_t k = 0; k < ordered.size(); ++k) {
         const QRectF &rect = rects.at(qsizetype(k));
         if (!rect.isNull())

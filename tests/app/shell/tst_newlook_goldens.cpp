@@ -120,6 +120,10 @@ void TestNewLookGoldens::shot_data()
             << appearance << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     QTest::addRow("tasks-desktop-dark-atrament") << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     QTest::addRow("tasks-phone-light-atrament") << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    // Stream 7's views (docs/REDESIGN.md "All pages, Tags, Graph"): the system folders in the
+    // interface's language and the chips in one row on a phone; the graph's labels inside the view.
+    QTest::addRow("pages-phone-light-atrament") << u"allPages"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    QTest::addRow("graph-desktop-dark-atrament") << u"graph"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too.
     // Known difference: it sets the note in the UI font (Inter) — the editor's font setting, and so
     // the new look's Literata, does not reach it yet (the Atrament lead's M2 work). These two

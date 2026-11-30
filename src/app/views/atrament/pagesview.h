@@ -38,6 +38,10 @@
 
 namespace brulion::views::atr {
 
+// `folder` (a vault path) as shown: its first segment named by `names` where it has a name there
+// (the notebook's own folders in the interface's language), the rest as it is. Pure.
+QString shownFolder(const QString &folder, const QVariantMap &names);
+
 // AllPagesView.qml's look (Theme), its layout and the folder's subfolders.
 struct PagesLook {
     atrament::Color background = atrament::rgb(0xffffff);
@@ -61,10 +65,13 @@ struct PagesLook {
     bool wide = true;
     QVariantList folders; // the folder's subfolders: {path, name, pages}
     QString journalsFolder; // its subfolder's icon a calendar
+    // The new look: the notebook's own folders by their path in the interface's language
+    // ({"journals": "Dziennik", "templates": "Szablony"}; empty: shown as they are).
+    QVariantMap folderNames;
     std::u16string uiFamily;
 
     // From AtramentView.viewLook: its fields by name (the colours, the sizes, wide, folders,
-    // journalsFolder, uiFamily).
+    // journalsFolder, folderNames, uiFamily).
     static PagesLook fromMap(const QVariantMap &look);
 };
 
@@ -106,7 +113,7 @@ public:
     // "#a #b" of a page's tags.
     static QString tagsText(const QStringList &tags);
     // A narrow row's details: the folder, the change, "N links", the tags, the empty ones left out.
-    static QString detailsText(const RowData &d);
+    static QString detailsText(const RowData &d, const QVariantMap &folderNames = {});
 
 private:
     atrament::AnyElement renderRow(std::size_t row);

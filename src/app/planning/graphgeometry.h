@@ -85,6 +85,8 @@ struct LabelCandidate {
 /// GraphItem's label rule: a box of text + (6, 2) px below the node, else above, right, left —
 /// the first that overlaps no label placed before (on a 64-px grid); `always` takes the first.
 /// At most `maxLabels`. One rect per candidate, in candidate order (a null rect: not placed).
-QList<QRectF> placeLabels(const std::vector<LabelCandidate> &ordered, int maxLabels);
+/// `inside` (not empty: the new look's view): each of those places moved inside it first, so no
+/// label is cut at the view's edge.
+QList<QRectF> placeLabels(const std::vector<LabelCandidate> &ordered, int maxLabels, const QRectF &inside = {});
 
 } // namespace brulion::planning::geometry

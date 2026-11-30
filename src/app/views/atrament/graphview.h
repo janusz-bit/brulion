@@ -58,6 +58,7 @@ struct GraphLook {
     float fitTop = 0;       // px kept clear of the toolbar
     float fitBottom = 0;    // of the zoom buttons
     bool touch = false;
+    bool newLook = false; // Theme.newLook: labels moved inside the view (docs/REDESIGN.md)
     std::u16string uiFamily;
 
     static GraphLook fromMap(const QVariantMap &look);

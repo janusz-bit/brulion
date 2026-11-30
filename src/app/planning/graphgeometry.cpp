@@ -249,8 +249,16 @@ void appendRoundedRect(MeshChunks &out, const QRectF &rect, double radius, QRgb 
     fanWithFringe(m, base, quint16(points));
 }
 
-QList<QRectF> placeLabels(const std::vector<LabelCandidate> &ordered, int maxLabels)
+QList<QRectF> placeLabels(const std::vector<LabelCandidate> &ordered, int maxLabels, const QRectF &inside)
 {
+    // (A place moved inside the view, keeping its size: its left and top edges clamped.)
+    const auto within = [&inside](QRectF r) {
+        if (inside.isEmpty())
+            return r;
+        r.moveLeft(std::clamp(r.left(), inside.left(), std::max(inside.left(), inside.right() - r.width())));
+        r.moveTop(std::clamp(r.top(), inside.top(), std::max(inside.top(), inside.bottom() - r.height())));
+        return r;
+    };
     QList<QRectF> out(qsizetype(ordered.size()));
     QHash<quint64, QList<QRectF>> grid;
     const auto cellKey = [](int cx, int cy) { return (quint64(quint32(cx)) << 32) | quint32(cy); };
@@ -285,9 +293,10 @@ QList<QRectF> placeLabels(const std::vector<LabelCandidate> &ordered, int maxLab
         const double lw = c.text.width() + 6;
         const double lh = c.text.height() + 2;
         // Below the node; if taken, above, right, left.
-        const QRectF options[] = {
-                QRectF(p.x() - lw / 2, p.y() + r + 2, lw, lh), QRectF(p.x() - lw / 2, p.y() - r - 2 - lh, lw, lh),
-                QRectF(p.x() + r + 3, p.y() - lh / 2, lw, lh), QRectF(p.x() - r - 3 - lw, p.y() - lh / 2, lw, lh)};
+        const QRectF options[] = {within(QRectF(p.x() - lw / 2, p.y() + r + 2, lw, lh)),
+                                  within(QRectF(p.x() - lw / 2, p.y() - r - 2 - lh, lw, lh)),
+                                  within(QRectF(p.x() + r + 3, p.y() - lh / 2, lw, lh)),
+                                  within(QRectF(p.x() - r - 3 - lw, p.y() - lh / 2, lw, lh))};
         const auto spot = std::ranges::find_if(options, [&](const QRectF &o) { return c.always || !overlaps(o); });
         if (spot == std::end(options))
             continue;

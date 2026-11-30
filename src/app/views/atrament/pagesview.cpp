@@ -52,12 +52,23 @@ struct Columns {
 
 } // namespace
 
+QString shownFolder(const QString &folder, const QVariantMap &names)
+{
+    const qsizetype slash = folder.indexOf(u'/');
+    const QString first = slash < 0 ? folder : folder.left(slash);
+    const auto it = names.constFind(first);
+    if (first.isEmpty() || it == names.cend())
+        return folder;
+    return it->toString() + (slash < 0 ? QString() : folder.mid(slash));
+}
+
 PagesLook PagesLook::fromMap(const QVariantMap &map)
 {
     PagesLook look = lookFrom(map, kColors, kSizes);
     look.wide = map.value(u"wide"_s, true).toBool();
     look.folders = map.value(u"folders"_s).toList();
     look.journalsFolder = map.value(u"journalsFolder"_s).toString();
+    look.folderNames = map.value(u"folderNames"_s).toMap();
     return look;
 }
 
@@ -105,9 +116,9 @@ QString PagesView::tagsText(const QStringList &tags)
     return tags.isEmpty() ? QString() : u"#"_s + tags.join(u" #"_s);
 }
 
-QString PagesView::detailsText(const RowData &d)
+QString PagesView::detailsText(const RowData &d, const QVariantMap &folderNames)
 {
-    QStringList parts{d.folder, d.modified, d.backlinks > 0 ? viewWords("%n link(s)", d.backlinks) : QString(),
+    QStringList parts{shownFolder(d.folder, folderNames), d.modified, d.backlinks > 0 ? viewWords("%n link(s)", d.backlinks) : QString(),
                       tagsText(d.tags)};
     parts.removeAll(QString());
     return parts.join(u" · "_s);
@@ -222,7 +233,7 @@ at::AnyElement PagesView::wideColumns(int row, const RowData &d, at::Color match
             .itemsCenter()
             .wFull()
             .child(at::div().flex1().minW(0).px(8).child(titleLine(row, d, match, m_look.textSize, true)))
-            .child(column(row, Part::Folder, c.folder, d.folder, m_look.muted))
+            .child(column(row, Part::Folder, c.folder, shownFolder(d.folder, m_look.folderNames), m_look.muted))
             .child(column(row, Part::Modified, c.modified, d.modified, m_look.muted))
             .child(column(row, Part::Backlinks, c.backlinks, d.backlinks > 0 ? QString::number(d.backlinks) : u"–"_s,
                           d.backlinks > 0 ? m_look.text : m_look.faint, true))
@@ -244,7 +255,7 @@ at::AnyElement PagesView::narrowLines(int row, const RowData &d, at::Color match
                            .flexCol()
                            .lineClamp(1)
                            .whitespaceNowrap()
-                           .child(at::text(u16View(detailsText(d)))));
+                           .child(at::text(u16View(detailsText(d, m_look.folderNames)))));
 }
 
 // The page's icon (a daily note's calendar; wide only, as the delegate's fallback) and title with
@@ -308,7 +319,9 @@ at::AnyElement PagesView::folders()
 at::AnyElement PagesView::folderRow(const QVariantMap &folder)
 {
     const QString path = folder.value(u"path"_s).toString();
-    const QString name = folder.value(u"name"_s).toString();
+    // (The notebook's own folders in the interface's language in the new look.)
+    const QString named = shownFolder(path, m_look.folderNames);
+    const QString name = named == path ? folder.value(u"name"_s).toString() : named;
     const int pages = folder.value(u"pages"_s).toInt();
     const PagesView *self = this;
     auto menu = [self, path](at::Point p) {
