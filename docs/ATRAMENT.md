@@ -3851,6 +3851,12 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
   bridges: renderedtextitem, pageitem, journaldayitem, hostedrow, blockviews, editorinput, the
   result models) links it. The model library does not link Qt Quick or QML, so a QQuick or QQml
   include in it fails to compile — the line kept by the build, not by review.
+* **The pure parts on the line** (found 2026-11-30 by following the model's includes, not only
+  its direct Qt Quick ones): BlockListModel uses `tableCellLines` (a pure function, in
+  `blockviews.h` beside the QML items of the block views) and `RenderedTextRef` (a gadget, in
+  `renderedtextitem.h` beside the QQuickItem that paints it). The function moves to blocktext.h
+  (the editor's pure helpers), the gadget to a header of its own (`renderedtextref.h`, the item's
+  header including it) — the first commit, before any file moves.
 * **The files on the line**, each split before it moves: `pagecontroller_properties.cpp` and
   `blockrowdata.cpp` read QML's arrays (`QJSValue`) — that conversion goes to the bridge
   (`QVariantList` in the model's API); `queryresultmodel` and `viewresultmodel` are
@@ -3863,9 +3869,10 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
   host's builds add, so the browser's and the own platforms' builds link no Qt Quick.
 * **The check**: `tst_editor_model` (a few of the model's existing tests built against
   `brulion_editor_model` alone) and the web probe (`scripts/web-core-probe.sh`) linking PageView.
-* **Order and owner**: the lead, after the window of 2026-11-30 13:20, in three commits — the
-  library with the files that move as they are, the four on the line split, PageView's link —
-  each with the whole editor's tests; the web stream builds step 2 on it.
+* **Order and owner**: the lead, after the window of 2026-11-30 13:20, in four commits — the two
+  pure types out of their item headers, the library with the files that move as they are, the
+  four on the line split, PageView's link — each with the whole editor's tests; the web stream
+  builds step 2 on it.
 
 ### M4: the desktop's appearance on Linux
 
