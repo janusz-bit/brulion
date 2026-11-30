@@ -11,7 +11,10 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
+
+#include "testbus.h"
 
 #include <sys/prctl.h>
 
@@ -44,17 +47,21 @@ public:
     }
 };
 
-// A session bus of its own (gone with the test).
+// A session bus of its own (gone with the test), with no services to activate (testbus.h).
 struct Bus {
     QProcess daemon;
     QString address;
+    QTemporaryDir dir;
     bool start()
     {
         const QString exe = QStandardPaths::findExecutable(u"dbus-daemon"_s);
-        if (exe.isEmpty())
+        if (exe.isEmpty() || !dir.isValid())
+            return false;
+        const QStringList arguments = test::privateBusArguments(QDir(dir.path()));
+        if (arguments.isEmpty())
             return false;
         daemon.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
-        daemon.start(exe, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
+        daemon.start(exe, arguments);
         if (!daemon.waitForStarted() || !daemon.waitForReadyRead(10000))
             return false;
         address = QString::fromUtf8(daemon.readLine()).trimmed();
