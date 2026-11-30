@@ -7,6 +7,41 @@
 
 namespace brulion::planning::graphframe {
 
+Camera fitCamera(QRectF b, QSizeF size, const Fit &fit)
+{
+    constexpr double kMargin = 36;
+    constexpr double kMaxFitZoom = 2.2;
+    // Labels hang below the nodes: a little extra room at the bottom.
+    const double availW = std::max(40.0, size.width() - 2 * kMargin);
+    const double availH = std::max(40.0, size.height() - fit.top - fit.bottom - 14);
+    const double z = std::min(availW / std::max(1.0, b.width()), availH / std::max(1.0, b.height()));
+    // clamp(z, minZoom, min(maxZoom, 2.2)), also defined for a minZoom above 2.2.
+    const double zoom = std::max(fit.minZoom, std::min({z, fit.maxZoom, kMaxFitZoom}));
+    // The free area's centre is (top - bottom) / 2 px below the view's centre.
+    return {b.center().x(), b.center().y() - (fit.top - fit.bottom - 14) / 2 / zoom, zoom};
+}
+
+Camera zoomedAt(const Camera &camera, double zoom, QPointF world, QPointF screen, QSizeF size, const Fit &fit)
+{
+    Camera c = camera;
+    c.zoom = std::clamp(zoom, fit.minZoom, fit.maxZoom);
+    c.cx = world.x() - (screen.x() - size.width() / 2) / c.zoom;
+    c.cy = world.y() - (screen.y() - size.height() / 2) / c.zoom;
+    return c;
+}
+
+double wheelFactor(int steps)
+{
+    return std::pow(1.0018, double(steps));
+}
+
+Tap tapOf(int pressed, int selected, bool touch)
+{
+    if (pressed < 0)
+        return Tap::Clear;
+    return touch && pressed != selected ? Tap::Select : Tap::Open;
+}
+
 double discRadius(const GraphModel::Node &node, double zoom)
 {
     return std::max(1.6, node.radius * zoom);

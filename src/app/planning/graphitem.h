@@ -285,6 +285,7 @@ private:
     QSGNode *updateSceneNode(QSGNode *old, QQuickWindow *window);
     Frame frameFor(QSizeF size) const;
     graphframe::Camera camera() const { return {m_cx, m_cy, m_zoom}; }
+    graphframe::Fit fit() const { return {m_fitTop, m_fitBottom, m_minZoom, m_maxZoom}; }
     std::vector<PlacedLabel> labelsFor(const Frame &frame, bool sparse);
     /// A node's label text and its size, cached (the reference lasts until the next new label).
     const LabelText &labelText(int node);

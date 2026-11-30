@@ -26,8 +26,6 @@ using graphframe::edgeWidthAt;
 
 namespace {
 
-constexpr double kFitMargin = 36;
-constexpr double kMaxFitZoom = 2.2;
 constexpr int kAntialiasNodeLimit = 900;
 constexpr double kLabelMaxWidth = 220;
 constexpr int kAntialiasEdgeLimit = 2500;
@@ -307,15 +305,8 @@ void GraphItem::animateCamera(CameraPose to, bool animated)
 
 GraphItem::CameraPose GraphItem::fitCamera() const
 {
-    const QRectF b = m_model ? m_model->bounds() : QRectF();
-    // Labels hang below the nodes: a little extra room at the bottom.
-    const double availW = std::max(40.0, width() - 2 * kFitMargin);
-    const double availH = std::max(40.0, height() - m_fitTop - m_fitBottom - 14);
-    const double fit = std::min(availW / std::max(1.0, b.width()), availH / std::max(1.0, b.height()));
-    // clamp(fit, minZoom, min(maxZoom, kMaxFitZoom)), also defined for a minZoom above kMaxFitZoom.
-    const double zoom = std::max(m_minZoom, std::min({fit, m_maxZoom, kMaxFitZoom}));
-    // The free area's centre is (m_fitTop - m_fitBottom) / 2 px below the item's centre.
-    return {b.center().x(), b.center().y() - (m_fitTop - m_fitBottom - 14) / 2 / zoom, zoom};
+    const graphframe::Camera c = graphframe::fitCamera(m_model ? m_model->bounds() : QRectF(), size(), fit());
+    return {c.cx, c.cy, c.zoom};
 }
 
 void GraphItem::applyAutoFit()
@@ -369,9 +360,10 @@ void GraphItem::zoomBy(qreal factor, qreal x, qreal y)
 
 void GraphItem::zoomAt(double zoom, QPointF world, QPointF screen)
 {
-    m_zoom = std::clamp(zoom, m_minZoom, m_maxZoom);
-    m_cx = world.x() - (screen.x() - width() / 2) / m_zoom;
-    m_cy = world.y() - (screen.y() - height() / 2) / m_zoom;
+    const graphframe::Camera c = graphframe::zoomedAt(camera(), zoom, world, screen, size(), fit());
+    m_zoom = c.zoom;
+    m_cx = c.cx;
+    m_cy = c.cy;
     userMoved();
     viewMoved();
 }
@@ -510,7 +502,7 @@ void GraphItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeome
 int GraphItem::nodeIndexAt(QPointF pos) const
 {
     // (px around the drawn disc: a finger's more)
-    return m_model ? graphframe::nodeAt(*m_model, camera(), size(), pos, m_touchMode ? 20 : 5) : -1;
+    return m_model ? graphframe::nodeAt(*m_model, camera(), size(), pos, graphframe::hitSlack(m_touchMode)) : -1;
 }
 
 QString GraphItem::nodeAt(qreal x, qreal y) const
@@ -575,8 +567,7 @@ void GraphItem::pressAt(QPointF pos)
 void GraphItem::moveTo(QPointF pos)
 {
     if (m_gesture == Gesture::Pending) {
-        const double threshold = m_touchMode ? 10 : 4;
-        if (distance(pos, m_pressPos) < threshold)
+        if (distance(pos, m_pressPos) < graphframe::dragThreshold(m_touchMode))
             return;
         if (m_pressNode >= 0 && m_model) {
             m_gesture = Gesture::DragNode;
@@ -605,22 +596,21 @@ void GraphItem::moveTo(QPointF pos)
 void GraphItem::releaseAt()
 {
     if (m_gesture == Gesture::Pending) {
-        if (m_pressNode >= 0 && m_model) {
-            const QString id = m_model->nodes().at(m_pressNode).id;
-            if (m_touchMode) {
-                if (m_selected == m_pressNode) {
-                    Q_EMIT nodeActivated(id);
-                } else {
-                    setSelected(m_pressNode);
-                    Q_EMIT nodeTapped(id);
-                }
-            } else {
+        const QString id = m_pressNode >= 0 && m_model ? m_model->nodes().at(m_pressNode).id : QString();
+        switch (graphframe::tapOf(m_model ? m_pressNode : -1, m_selected, m_touchMode)) {
+        case graphframe::Tap::Open:
+            if (!m_touchMode)
                 setSelected(m_pressNode);
-                Q_EMIT nodeActivated(id);
-            }
-        } else {
+            Q_EMIT nodeActivated(id);
+            break;
+        case graphframe::Tap::Select:
+            setSelected(m_pressNode);
+            Q_EMIT nodeTapped(id);
+            break;
+        case graphframe::Tap::Clear:
             setSelected(-1);
             Q_EMIT backgroundTapped();
+            break;
         }
     }
     endGesture();
@@ -691,7 +681,7 @@ void GraphItem::wheelEvent(QWheelEvent *event)
             event->ignore();
             return;
         }
-        zoomBy(std::pow(1.0018, double(steps)), event->position().x(), event->position().y());
+        zoomBy(graphframe::wheelFactor(steps), event->position().x(), event->position().y());
     }
     event->accept();
 }

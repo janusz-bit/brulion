@@ -30,6 +30,32 @@ struct Camera {
     }
 };
 
+// The camera that shows `bounds` (the nodes' world box) whole in `size` inside the margins (`top`,
+// `bottom`: px kept clear of a toolbar and the zoom buttons; 36 px at the sides), its zoom within
+// [minZoom, min(maxZoom, 2.2)].
+struct Fit {
+    double top = 0;
+    double bottom = 0;
+    double minZoom = 0.05;
+    double maxZoom = 6;
+};
+Camera fitCamera(QRectF bounds, QSizeF size, const Fit &fit);
+// The camera zoomed to `zoom` (clamped to the fit's range) keeping the world point `world` at the
+// screen point `screen`.
+Camera zoomedAt(const Camera &camera, double zoom, QPointF world, QPointF screen, QSizeF size, const Fit &fit);
+// A wheel's `steps` (eighths of a degree, as Qt's angleDelta) as a zoom factor.
+double wheelFactor(int steps);
+
+// What a press released where it was (no drag) does: on a node with the mouse, open it (selected);
+// with a finger, select it first and open it on a second tap; on the background, clear the
+// selection.
+enum class Tap { Open, Select, Clear };
+Tap tapOf(int pressed, int selected, bool touch);
+// How far a press moves before it is a drag (a finger's farther).
+inline double dragThreshold(bool touch) { return touch ? 10 : 4; }
+// The slack around a disc for hits (a finger's wider).
+inline double hitSlack(bool touch) { return touch ? 20 : 5; }
+
 // A node's disc radius on screen at `zoom`: never below 1.6 px.
 double discRadius(const GraphModel::Node &node, double zoom);
 // An edge's width at `zoom`: never thinner than 1 px (the links stay visible zoomed out), at most 2.
