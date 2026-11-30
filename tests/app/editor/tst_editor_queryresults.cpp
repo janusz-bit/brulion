@@ -747,6 +747,29 @@ private Q_SLOTS:
 
     // A result's macro shows what the host computed for the item's note ("…" until then), as the
     // editor shows it; a new value renders only the rows that show a macro again.
+    // A task view's new row on the page that shows it: the task appended to this page (one edit of the
+    // page, its other lines kept).
+    void newTaskOnThisPage()
+    {
+        const QString query = u"type:tasks tag:remont view:table"_s;
+        Fixture f(query);
+        ViewResultModel view;
+        view.setRefreshDelay(0);
+        view.setController(&f.page);
+        view.setBlockRow(2);
+        view.setSource(query);
+        view.refresh();
+        QVERIFY2(view.ok(), qPrintable(view.error()));
+        QVERIFY(view.canAddRow());
+        const QVariantMap answer = view.addRow(u"Kupić farbę ąę"_s, -1, -1);
+        QVERIFY2(answer.value(u"ok"_s).toBool(), qPrintable(answer.value(u"error"_s).toString()));
+        QCOMPARE(answer.value(u"path"_s).toString(), Page);
+        QVERIFY(f.page.save());
+        const QString content = f.host.file(Page);
+        QVERIFY2(content.startsWith(u"- [ ] Pomalować ścianę #remont 📅 2026-10-14\n- Notatka\n"_s), qPrintable(content));
+        QVERIFY2(content.contains(u"- [ ] Kupić farbę ąę #remont"_s), qPrintable(content));
+    }
+
     void macrosInResults()
     {
         Fixture f(u"type:tasks tag:trening"_s);

@@ -1056,7 +1056,8 @@ QVariantMap ViewResultModel::addRow(const QString &title, int group, int day)
     const QDate d = day >= 0 ? QDate::fromString(dayDate(day), Qt::ISODate) : QDate();
     if (m_view->newRow.task) {
         const VaultPath page = m_view->newRow.taskPage;
-        const auto append = [&](const QString &content) {
+        // (A QString, not the QStringBuilder `out + …` would be: that one would still point at `out`.)
+        const auto append = [&](const QString &content) -> QString {
             const QString eol = content.contains(u"\r\n") ? u"\r\n"_s : u"\n"_s;
             QString out = content;
             if (!out.isEmpty() && !out.endsWith(u'\n'))
