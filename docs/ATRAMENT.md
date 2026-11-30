@@ -1868,6 +1868,33 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
   `list()`'s heights (`ModelRows`), each row's element keyed by the task's `key` (path:line), so
   the anchor row stays put when rows above it change (as the journal stream's days do).
 
+### Looks from the theme's tokens (plan, 2026-11-30)
+
+The design and UX remake (its own stream, `t3/design-remake`) will hand over tokens and a
+specification; once the user accepts its direction, views move to Atrament straight into the new
+look. So that a new design is a change of tokens, not of each view's code, a view's look comes from
+the theme's tokens and nothing visual is written into a view as a number:
+
+* **`ThemeTokens`** (lookmap.h, the lead's): Theme.qml's tokens as every view reads them — the
+  spacing scale (`space1`…`space6`), the radii (`radiusXs`…`radiusXl`), the text sizes and their
+  line heights, the control's height and the touch target, the icon sizes, the UI, editor and mono
+  families, `touch` and `narrow` — parsed once from the look's `theme` map (each view's host
+  QML gives `Theme.tokens`, one map, instead of copying the tokens it needs), the defaults today's
+  "Nocny". Each look holds its `ThemeTokens` and only its own colour roles.
+* **No literal sizes in a view**: a padding, a gap, a radius, a size is a token or a named field of
+  the view's look that says what it is (`quoteIndent`, `bubbleShare`, `picturesMaxWidth`) with the
+  current value as its default — read from the look's map when the design names it. Structure stays
+  code (row order, which part is a column); numbers do not. Today 146 literal sizes sit in
+  `src/app/views/atrament/*.cpp`.
+* **Colours** stay the look's roles by name (Theme's), as now; a new role is added to the look and
+  to its host's map together.
+* **Order**: ThemeTokens and the `theme` map first (one commit, the views unchanged: their looks'
+  defaults equal the tokens'), then one view per commit replacing its literals by tokens — the
+  tests unchanged prove nothing moved —, the chat first (the lead's), Settings, then the others.
+  The design stream adds tokens only by adding (new fields, defaults equal to today's look); a
+  change of an existing token's API goes through the lead.
+
+
 ### Rows
 
 * **Tasks** (step 1): a section header (label, count, the fold chevron) and a task row — the
