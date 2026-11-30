@@ -3357,7 +3357,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 34 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 36 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -3367,6 +3367,19 @@ the window's context and completed, tasks and timers (another thread, a cancelle
 clipboard with Polish text, `WM_CLOSE` ending `run()`, and the gallery's four sections run as a
 program whose PE import table names no Qt DLL. Both the golden made under Wine (mingw-w64) and
 MSVC's frame agree within the goldens' tolerance.
+
+**M4's gate on Windows.** The gate names Linux and Android (the app with no QtGui / QtQuick
+loaded); Windows' part of it is the same measure: `atrament-gallery-win32` runs with no Qt DLL
+imported (its PE import table: `user32`, `gdi32`, `imm32`, `dwmapi`, `advapi32`, `ole32`,
+`oleaut32`, `uiautomationcore`, `kernel32` and the C++ runtime — checked by `galleryWithoutQt` in every
+Windows run) and draws, types, reads aloud and composes as above. The app itself on the platform
+waits for M3 (no QML in its journey) and for its entry, as on Linux: a `main` that makes a
+Win32Platform instead of the Qt host, the views the shell needs drawn by Atrament.
+
+**The GPU renderer on Win32**: the GPU stream's `GpuPresenter` (WebGPU through wgpu-native,
+D3D12) is the window's first choice once it is on main — `present()` hands it the HWND and the
+scene, and the DIB path stays for when it cannot be had (no adapter: GitHub's runners have only
+WARP), behind `BRULION_ATRAMENT_RENDERER=gpu` until it is measured.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
 real Windows), reconversion's and display attributes (the composition's own underlines), UIA's text

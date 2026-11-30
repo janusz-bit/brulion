@@ -7,6 +7,7 @@
 #include "check.h"
 
 #include "ui/atrament.h"
+#include "ui/controls.h"
 #include "ui/testplatform.h"
 #include "win32/win32accessibility.h"
 #include "win32/win32input.h"
@@ -347,6 +348,16 @@ TEST(toggleStates)
     CHECK_EQ(toggleStateOf(s), 1);
     s.mixed = true;
     CHECK_EQ(toggleStateOf(s), 2);
+}
+
+TEST(runtimeIds)
+{
+    using Id = std::array<int, 3>;
+    CHECK(runtimeIdOf(5) == (Id{UiaAppendRuntimeId, 5, 0}));
+    // The 31st bit and above: the second part.
+    CHECK(runtimeIdOf((AccessNodeId(1) << 31) | 5) == (Id{UiaAppendRuntimeId, 5, 1}));
+    CHECK(runtimeIdOf(AccessNodeId(1) << 40) == (Id{UiaAppendRuntimeId, 0, 1 << 9}));
+    CHECK(runtimeIdOf(~AccessNodeId(0)) == (Id{UiaAppendRuntimeId, 0x7fffffff, 0x7fffffff}));
 }
 
 TEST(boundsOnTheScreen)
@@ -998,6 +1009,7 @@ namespace {
 struct Form {
     int saved = 0;
     bool done = false;
+    float volume = 30;
     Entity<TextInput> field;
     explicit Form(Context<Form> &cx)
         : field(cx.newEntity<TextInput>(TextInputOptions{u"Tytuł", false, InputHandler::Purpose::Text, {}, u"Tytuł"}))
@@ -1027,7 +1039,12 @@ struct Form {
                                    f.done = !f.done;
                                    fcx.notify();
                                })))
-                .child(div().w(200).child(field));
+                .child(div().w(200).child(field))
+                .child(slider(u"volume", volume, 0, 100, 5, u"Głośność",
+                              cx.listener([](Form &f, float value, Window &, Context<Form> &fcx) {
+                                  f.volume = value;
+                                  fcx.notify();
+                              })));
     }
 };
 
@@ -1275,8 +1292,21 @@ TEST(uiAutomationProvidersInProcess)
     saveFragment->get_BoundingRectangle(&bounds);
     POINT origin{0, 0};
     ClientToScreen(live.hwnd, &origin);
-    CHECK(bounds.left >= origin.x + 9 && bounds.top >= origin.y + 9);
-    CHECK(bounds.width > 20 && bounds.height > 10);
+    {
+        const AccessibilityTree &tree = live.window->accessibilityTree();
+        const AccessibilityNode *node = nullptr;
+        for (const AccessibilityNode *n : tree.nodes())
+            if (n->role == Role::Button && n->name == u"Zapisz")
+                node = n;
+        CHECK(node != nullptr);
+        const float k = live.host->scaleFactor();
+        if (node) {
+            CHECK_EQ(bounds.left, double(origin.x + node->bounds.origin.x * k));
+            CHECK_EQ(bounds.top, double(origin.y + node->bounds.origin.y * k));
+            CHECK_EQ(bounds.width, double(node->bounds.size.width * k));
+            CHECK_EQ(bounds.height, double(node->bounds.size.height * k));
+        }
+    }
     // Hit test and the fragment root.
     IRawElementProviderFragmentRoot *fragmentRoot = nullptr;
     root->QueryInterface(IID_IRawElementProviderFragmentRoot, reinterpret_cast<void **>(&fragmentRoot));
@@ -1339,12 +1369,58 @@ TEST(uiAutomationProvidersInProcess)
         CHECK(!readOnly);
         CHECK_EQ(value->SetValue(L"Zażółć"), S_OK);
     }
+    // The slider: its range, a step, a value set.
+    IRawElementProviderSimple *volume = nullptr;
+    for (IRawElementProviderSimple *n : nodes)
+        if (controlTypeAt(n) == UIA_SliderControlTypeId)
+            volume = n;
+    CHECK(volume != nullptr);
+    IRangeValueProvider *range = nullptr;
+    if (volume) {
+        CHECK_EQ(nameOf(volume), std::u16string(u"Głośność"));
+        IUnknown *rangePattern = nullptr;
+        volume->GetPatternProvider(UIA_RangeValuePatternId, &rangePattern);
+        if (rangePattern) {
+            rangePattern->QueryInterface(IID_IRangeValueProvider, reinterpret_cast<void **>(&range));
+            rangePattern->Release();
+        }
+        IUnknown *none = nullptr;
+        volume->GetPatternProvider(UIA_ValuePatternId, &none);
+        CHECK(none == nullptr); // (a number: RangeValue, not Value)
+        volume->GetPatternProvider(UIA_InvokePatternId, &none);
+        CHECK(none == nullptr);
+    }
+    CHECK(range != nullptr);
+    if (range) {
+        double v = -1, lo = -1, hi = -1, smallStep = -1, largeStep = -1; // (not "small": a macro of rpcndr.h)
+        BOOL readOnly = TRUE;
+        range->get_Value(&v);
+        range->get_Minimum(&lo);
+        range->get_Maximum(&hi);
+        range->get_SmallChange(&smallStep);
+        range->get_LargeChange(&largeStep);
+        range->get_IsReadOnly(&readOnly);
+        CHECK_EQ(v, 30.0);
+        CHECK_EQ(lo, 0.0);
+        CHECK_EQ(hi, 100.0);
+        CHECK_EQ(smallStep, 5.0);
+        CHECK_EQ(largeStep, 50.0);
+        CHECK(!readOnly);
+        CHECK_EQ(range->SetValue(40.0), S_OK);
+    }
     // Actions run by the loop, not inside UIA's call.
     const auto form = [&]() -> const Form & { return live.view.read(*live.app); };
     CHECK_EQ(form().saved, 0);
     CHECK(live.waitFor([&] { return form().saved == 1 && form().done; }, 5s));
     CHECK(form().field.read(*live.app).text() == u"Zażółć");
+    CHECK(live.waitFor([&] { return form().volume == 40; }, 5s));
     live.waitFor([] { return false; }, 100ms);
+    if (range) {
+        double v = -1;
+        range->get_Value(&v);
+        CHECK_EQ(v, 40.0);
+        range->Release();
+    }
     if (toggle) {
         toggle->get_ToggleState(&state);
         CHECK_EQ(state, ToggleState_On);

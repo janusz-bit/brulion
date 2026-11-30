@@ -68,6 +68,11 @@ int toggleStateOf(const AccessibilityStates &states)
     return states.checked ? ToggleState_On : ToggleState_Off;
 }
 
+std::array<int, 3> runtimeIdOf(AccessNodeId id)
+{
+    return {UiaAppendRuntimeId, int(id & 0x7fffffff), int((id >> 31) & 0x7fffffff)};
+}
+
 Rect screenBounds(Rect bounds, float scale, Point clientOrigin)
 {
     return Rect::fromXYWH(clientOrigin.x + bounds.origin.x * scale, clientOrigin.y + bounds.origin.y * scale,
@@ -229,7 +234,7 @@ public:
         *out = nullptr;
         if (m_id == 0)
             return S_OK; // (the root's is its HWND's)
-        int id[3] = {UiaAppendRuntimeId, int(m_id & 0x7fffffff), int((m_id >> 31) & 0x7fffffff)};
+        std::array<int, 3> id = runtimeIdOf(m_id);
         SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 3);
         for (LONG i = 0; i < 3; ++i)
             SafeArrayPutElement(array, &i, &id[i]);

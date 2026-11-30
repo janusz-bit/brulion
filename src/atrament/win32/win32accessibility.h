@@ -9,6 +9,7 @@
 #include "base/geometry.h"
 #include "ui/accessibility.h"
 
+#include <array>
 #include <cstdint>
 
 struct IRawElementProviderSimple;
@@ -46,6 +47,10 @@ UiaPatterns patternsOf(const AccessibilityNode &node);
 
 // ToggleState_Off / On / Indeterminate (0, 1, 2) of a checkable node.
 int toggleStateOf(const AccessibilityStates &states);
+
+// A node's UIA runtime id: UiaAppendRuntimeId (its window's id first), then the node's id in two
+// 31-bit parts (non-negative ints; ids beyond 62 bits share them).
+std::array<int, 3> runtimeIdOf(AccessNodeId id);
 
 // A node's bounds (window logical px) on the screen (device px), the client area's top left at
 // `clientOrigin`.
