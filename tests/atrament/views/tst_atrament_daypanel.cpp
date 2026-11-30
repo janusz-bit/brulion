@@ -134,6 +134,8 @@ private Q_SLOTS:
     void overdueFolds();
     void partsByName();
     void edgesAndLook();
+    void newLookToday();
+    void newLookClicksAndAnotherDay();
 };
 
 // Today: "Dzisiaj" over its date, "Open journal" (it has one), "Add task", "Add reminder", the
@@ -262,6 +264,131 @@ void TestAtramentDayPanel::edgesAndLook()
     at::App app{std::make_shared<at::TestPlatform>(), loadFonts()};
     at::Entity<DayPanelView> none = app.newEntity<DayPanelView>(static_cast<QAbstractItemModel *>(nullptr));
     QCOMPARE(none.read(app).dayData().date, QString());
+}
+
+
+// ---- The new look (AgendaLook::newLook; DESIGN.md "Inspector", the mockup's day panel) -----------
+
+namespace {
+
+const ChipColors kNeutral{at::rgb(0xe3e7ec), at::rgb(0x4c5361)};
+const ChipColors kOverdue{at::rgb(0xf6dde3), at::rgb(0xc01f43)};
+const ChipColors kAmber{at::rgb(0xf6e7c8), at::rgb(0x8f5c00)};
+
+void newLook(Harness &h)
+{
+    h.view.update(h.app, [](DayPanelView &v, at::Context<DayPanelView> &cx) {
+        AgendaLook look = v.look();
+        look.newLook = true;
+        look.today = at::rgb(0xb8461c); // (coral: the primary action)
+        look.chips[u"neutral"_s] = kNeutral;
+        look.chips[u"overdue"_s] = kOverdue;
+        look.chips[u"reminder"_s] = kAmber;
+        v.setLook(look, cx);
+    });
+    h.tw.settle();
+}
+
+int spritesIn(Harness &h, at::Rect in, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == color && in.contains(g->bounds.center()))
+            ++n;
+    return n;
+}
+
+int quadsIn(Harness &h, at::Rect in, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == color && in.contains(q->bounds.center()))
+            ++n;
+    return n;
+}
+
+} // namespace
+
+// Today in the new look: its date as the heading with "dzisiaj" in meta (today's colour) and its
+// week; Overdue first — its label, count and chevron crimson —, five of its tasks (their boxes
+// crimson) and "All 7"; the plan in the new rows (an overdue task's chip crimson, a reminder's time
+// amber); the journal's row; "Reminder" and "Task" (the coral one) at the foot.
+void TestAtramentDayPanel::newLookToday()
+{
+    Harness h;
+    QVariantList plan = h.model.entries.value(u"2026-10-14"_s);
+    QVariantMap ringing = plan[1].toMap();
+    ringing.insert(u"variant"_s, u"reminder"_s);
+    plan[1] = ringing;
+    h.model.entries.insert(u"2026-10-14"_s, plan);
+    newLook(h);
+    const AgendaLook &look = h.panel().look();
+    const QString dump = h.dump();
+    for (const QString &text : {u"Środa, 2026-10-14"_s, u"Week 42"_s, u"Overdue  7"_s, u"Plan of the day  2"_s, u"Journal"_s,
+                                u"Open journal"_s, u"Task"_s, u"Reminder"_s, u"All 7 overdue in Tasks"_s,
+                                u"Kupić fugę, Due, Remont"_s, u"18:00, Zadzwonić, Reminder, Remont"_s})
+        QVERIFY2(dump.contains(text), qPrintable(text + u" in "_s + dump));
+    QVERIFY(!dump.contains(u"Add task"_s));
+    QVERIFY(!dump.contains(u"No entry for this day yet."_s));
+    QCOMPARE(spritesIn(h, at::Rect::fromXYWH(0, 0, 360, 60), look.todayText), int(u"dzisiaj"_s.size()));
+    const at::Rect overdue = h.part(DayPanelView::Part::OverdueHeader);
+    QCOMPARE(spritesIn(h, overdue, kOverdue.text), int(u"Overdue7"_s.size()));
+    QVERIFY(h.part(DayPanelView::Part::Overdue, 0).top() > overdue.bottom() - 0.5f);
+    QVERIFY(h.panel().partBounds(0, {DayPanelView::Part::Overdue, 4}));
+    QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::Overdue, 5}));
+    QVERIFY(h.part(DayPanelView::Part::PlanHeader).top() > h.part(DayPanelView::Part::AllOverdue).bottom() - 0.5f);
+    QVERIFY(h.part(DayPanelView::Part::Entry, 0).top() > h.part(DayPanelView::Part::PlanHeader).bottom() - 0.5f);
+    QCOMPARE(spritesIn(h, h.part(DayPanelView::Part::Entry, 1), kAmber.text), int(u"18:00"_s.size() + u"Reminder"_s.size()));
+    // The journal's row after the plan, the actions at the panel's foot side by side: "Task" coral.
+    const at::Rect journal = h.part(DayPanelView::Part::Action, 0);
+    const at::Rect task = h.part(DayPanelView::Part::Action, 1), reminder = h.part(DayPanelView::Part::Action, 2);
+    QVERIFY(journal.top() > h.part(DayPanelView::Part::Entry, 1).bottom());
+    QVERIFY(reminder.right() <= task.left() && std::abs(task.top() - reminder.top()) < 0.5f);
+    QVERIFY2(task.bottom() > 800 - 40 - look.buttonHeight, qPrintable(QString::number(task.bottom())));
+    QCOMPARE(quadsIn(h, task, look.today), 1);
+    QCOMPARE(quadsIn(h, reminder, kNeutral.background), 1);
+    // The overdue tasks' boxes framed crimson (their variant overdue).
+    QVariantList overdueTasks;
+    for (int n = 0; n < 7; ++n)
+        overdueTasks.append(entry(u"Zaległe %1"_s.arg(n), {{u"isTask"_s, true}, {u"variant"_s, u"overdue"_s}, {u"kind"_s, u"due"_s}}));
+    h.model.overdue = overdueTasks;
+    h.select(u"2026-10-14"_s);
+    int framed = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->borderColor == kOverdue.text)
+            ++framed;
+    QCOMPARE(framed, 5);
+}
+
+// The new look's clicks: the journal's row, "Task", "Reminder" ask with the day's date; the
+// overdue label folds its tasks; another day without a journal says so and offers to write one.
+void TestAtramentDayPanel::newLookClicksAndAnotherDay()
+{
+    Harness h;
+    newLook(h);
+    for (int k = 0; k < 3; ++k)
+        h.tw.simulateClick(h.part(DayPanelView::Part::Action, k).center());
+    h.tw.simulateClick(h.part(DayPanelView::Part::Box, 0).center());
+    QCOMPARE(h.actions, (QStringList{u"journal date=2026-10-14"_s, u"addTask date=2026-10-14"_s,
+                                     u"addReminder date=2026-10-14"_s, u"toggle entry=Kupić fugę"_s}));
+    h.tw.simulateClick(h.part(DayPanelView::Part::OverdueHeader).center());
+    QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::Overdue, 0}));
+    QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::AllOverdue}));
+    h.tw.simulateClick(h.part(DayPanelView::Part::OverdueHeader).center());
+    QVERIFY(h.panel().partBounds(0, {DayPanelView::Part::Overdue, 0}));
+    h.select(u"2026-10-16"_s);
+    const QString dump = h.dump();
+    for (const QString &text : {u"Write in journal"_s, u"No entry for this day yet."_s, u"Plan of the day  0"_s, u"Nothing planned"_s})
+        QVERIFY2(dump.contains(text), qPrintable(text + u" in "_s + dump));
+    QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::OverdueHeader}));
+    QCOMPARE(spritesIn(h, at::Rect::fromXYWH(0, 0, 360, 60), h.panel().look().faint), int(u"16paź"_s.size() + u"Week42"_s.size()));
+    // A tall day: the actions after the plan, not over it.
+    QVariantList many;
+    for (int n = 0; n < 20; ++n)
+        many.append(entry(u"Wpis %1"_s.arg(n), {{u"kind"_s, u"reminder"_s}, {u"time"_s, u"09:00"_s}}));
+    h.model.entries.insert(u"2026-10-16"_s, many);
+    h.select(u"2026-10-16"_s);
+    QVERIFY(h.part(DayPanelView::Part::Action, 1).top() > h.part(DayPanelView::Part::Entry, 19).bottom());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentDayPanel)

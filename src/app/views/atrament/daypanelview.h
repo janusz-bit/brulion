@@ -14,6 +14,7 @@
 #include "agendaview.h"
 #include "modelrows.h"
 #include "partrecorder.h"
+#include "planningrow.h"
 #include "ui/atrament.h"
 
 #include <QPointer>
@@ -77,6 +78,17 @@ private:
     atrament::AnyElement plan(const DayData &d);
     atrament::AnyElement tracker(Part part) { return m_parts.tracker(0, part, part.kind == Part::Panel); }
     QString subtitle(const AgendaEntry &e, bool withDate) const;
+    // The new look (AgendaLook::newLook; DESIGN.md "Inspector", the mockup's day panel): the date
+    // with its relative words in meta and its week, Overdue (crimson) and the plan as the new look's
+    // rows, the journal's row, the day's two actions at the foot.
+    atrament::AnyElement newBody(const DayData &d, float height);
+    atrament::AnyElement newHeading(const DayData &d);
+    atrament::AnyElement newLabel(const QString &words, int count, std::optional<bool> expanded, Part part,
+                                  atrament::Color color);
+    atrament::AnyElement newJournal(const DayData &d);
+    atrament::AnyElement newButton(int index, const QString &words, const QString &asked, const QString &date, bool primary);
+    EntryRows rowsOf(Part::Kind entry, Part::Kind box, bool withDate);
+    atrament::AnyElement allOverdue(const DayData &d);
     void act(const QString &action, const QVariantMap &args) const;
 
     QPointer<QAbstractItemModel> m_model;
