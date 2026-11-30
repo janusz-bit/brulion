@@ -2,7 +2,7 @@
 // docs/UI.md "PDF viewer"): the file opened off the GUI thread, the pages laid out exactly
 // (PdfPageLayout), the pages near the viewport as a list model (PdfVisiblePages: rows inserted and
 // removed at its edges, so the QML Repeater keeps its delegates and their pictures), zoom anchored
-// at a point, the page under 40 % of the view's height, the pictures' URLs (PdfViewImageProvider)
+// at a point, the page under 40 % of the view's height, the pictures' URLs (pdfpicture.h; the QML provider "pdfview")
 // with a memory cap, and the search.
 //
 // Memory (docs/PERFORMANCE.md "PDF viewer"): a page's base picture is drawn at

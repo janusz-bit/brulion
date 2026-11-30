@@ -4134,7 +4134,11 @@ memory < 60 MB, a first browser visit < 6 MB):
   `QTextDocument` (rich text import and export in io: our own HTML reader over the importers'
   needs), `QImage` (the picture cache's decoding: the platform's decoders on Android and the
   web, stb_image-class decoders compiled in elsewhere), `QColor` (looks: Atrament's `Color`);
-  (2) PDF (`QtPdf`) through PDFium into a picture per page, as the picture cache serves images;
+  (2) PDF (`QtPdf`) through PDFium into a picture per page, as the picture cache serves images —
+  its first part built 2026-11-30 (the gate's edge E2): the pictures by id without Qt Quick
+  (`src/app/pdf/pdfpicture.h`: the id, the pixels, the drawing) in `brulion_pdfview`, which no
+  longer links Qt Quick; the QML provider "pdfview" alone in `brulion_pdfview_qml`, linked only by
+  the Qt Quick app;
   (3) SVG: `VectorIcon::parseSvg` grown from icons to the documents notes embed (the subset
   browsers' `<img>` draws: no scripts, no external references) — anything beyond it shown as a
   file's card; (4) the dialogs QML still opens (folder, colour and font pickers, the system's

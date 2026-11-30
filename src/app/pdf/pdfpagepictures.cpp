@@ -2,7 +2,7 @@
 
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
-#include "pdfviewimageprovider.h"
+#include "pdfpicture.h"
 
 #include <QCoreApplication>
 
@@ -51,10 +51,10 @@ QImage PdfPagePictures::picture(const QString &slot, const QUrl &url, QSize pixe
     Slot &s = m_slots[slot];
     if (s.key == key || s.pending == key)
         return s.image;
-    const PdfViewImageProvider::Request request = PdfViewImageProvider::parse(idOf(url));
+    const PdfPictureRequest request = parsePictureId(idOf(url));
     QSize full;
     QRect clip;
-    if (!platform::pdfAvailable() || !PdfViewImageProvider::pixels(request, pixels, &full, &clip))
+    if (!platform::pdfAvailable() || !picturePixels(request, pixels, &full, &clip))
         return s.image;
     if (s.cancelled)
         s.cancelled->store(true);
@@ -62,7 +62,7 @@ QImage PdfPagePictures::picture(const QString &slot, const QUrl &url, QSize pixe
     s.cancelled = std::make_shared<std::atomic_bool>(false);
     PdfRenderPool::start(
             [request, full, clip, cancelled = s.cancelled, alive = std::weak_ptr<bool>(m_alive), self = this, slot, key] {
-                const QImage image = PdfViewImageProvider::renderPicture(request, full, clip, *cancelled);
+                const QImage image = renderPicture(request, full, clip, *cancelled);
                 if (cancelled->load())
                     return;
                 // (On the GUI thread, where `alive` is let go: `self` is there while it is.)

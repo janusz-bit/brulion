@@ -5,7 +5,7 @@
 # viewer) and qml/editor/PdfEmbedTile.qml (an embed's thumbnail in a block). Included before the
 # shell's area (sorted): Workspace links brulion_pdfview for its PdfThumbnails.
 add_subdirectory(pdf)
-target_link_libraries(brulion PRIVATE brulion_pdfview)
+target_link_libraries(brulion PRIVATE brulion_pdfview brulion_pdfview_qml)
 # The generated QML type registration includes the PDF headers by file name.
 target_include_directories(brulion PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/pdf)
 target_sources(brulion PRIVATE pdf/pdfqml.h)

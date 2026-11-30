@@ -14,7 +14,7 @@
 #include "pdfpagepictures.h"
 #include "pdfpages.h"
 #include "pdfrenderpool.h"
-#include "pdfviewimageprovider.h"
+#include "pdfpicture.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -35,7 +35,6 @@
 using namespace Qt::StringLiterals;
 using brulion::pdfview::PdfPagePictures;
 using brulion::pdfview::PdfReaderPool;
-using brulion::pdfview::PdfViewImageProvider;
 using brulion::pdfview::PdfViewModel;
 using brulion::pdfview::PdfVisiblePages;
 using Status = PdfViewModel::Status;
@@ -869,7 +868,7 @@ private Q_SLOTS:
         const QSize half = logical.toSize();
         QCOMPARE(pictures.picture(u"1/base"_s, url, half).size(), pixels);
         QVERIFY(!pictures.current(u"1/base"_s, url, half));
-        // (Its height from the width's ratio, rounded: PdfViewImageProvider::pixels.)
+        // (Its height from the width's ratio, rounded: picturePixels.)
         QTRY_COMPARE(pictures.picture(u"1/base"_s, url, half).width(), half.width());
         QVERIFY(std::abs(pictures.picture(u"1/base"_s, url, half).height() - half.height()) <= 1);
         // A second page, then only it kept.
@@ -929,34 +928,34 @@ private Q_SLOTS:
     {
         QFETCH(QString, id);
         QFETCH(bool, valid);
-        QCOMPARE(PdfViewImageProvider::parse(id).valid, valid);
+        QCOMPARE(brulion::pdfview::parsePictureId(id).valid, valid);
     }
 
     void providerPixels()
     {
         // The page at the screen's ratio (2: the requested size is twice the logical one).
-        PdfViewImageProvider::Request page = PdfViewImageProvider::parse(u"/n/a.pdf?page=1&v=x&w=400&h=566"_s);
+        brulion::pdfview::PdfPictureRequest page = brulion::pdfview::parsePictureId(u"/n/a.pdf?page=1&v=x&w=400&h=566"_s);
         QSize full;
         QRect clip;
-        QVERIFY(PdfViewImageProvider::pixels(page, QSize(800, 1132), &full, &clip));
+        QVERIFY(brulion::pdfview::picturePixels(page, QSize(800, 1132), &full, &clip));
         QCOMPARE(full, QSize(800, 1132));
         QVERIFY(clip.isNull());
         // A detail picture: the page's full size from the clip's ratio.
-        PdfViewImageProvider::Request detail =
-                PdfViewImageProvider::parse(u"/n/a.pdf?page=1&v=x&w=4000&h=5660&clip=640,1280,800,600"_s);
-        QVERIFY(PdfViewImageProvider::pixels(detail, QSize(1600, 1200), &full, &clip));
+        brulion::pdfview::PdfPictureRequest detail =
+                brulion::pdfview::parsePictureId(u"/n/a.pdf?page=1&v=x&w=4000&h=5660&clip=640,1280,800,600"_s);
+        QVERIFY(brulion::pdfview::picturePixels(detail, QSize(1600, 1200), &full, &clip));
         QCOMPARE(full, QSize(8000, 11320));
         QCOMPARE(clip, QRect(1280, 2560, 1600, 1200));
         // Longer than MaxPdfFullSide: drawn at that size, the clip scaled with it.
-        PdfViewImageProvider::Request huge =
-                PdfViewImageProvider::parse(u"/n/a.pdf?page=1&v=x&w=40000&h=40000&clip=0,0,1000,1000"_s);
-        QVERIFY(PdfViewImageProvider::pixels(huge, QSize(1000, 1000), &full, &clip));
+        brulion::pdfview::PdfPictureRequest huge =
+                brulion::pdfview::parsePictureId(u"/n/a.pdf?page=1&v=x&w=40000&h=40000&clip=0,0,1000,1000"_s);
+        QVERIFY(brulion::pdfview::picturePixels(huge, QSize(1000, 1000), &full, &clip));
         QCOMPARE(full.width(), brulion::platform::MaxPdfFullSide);
         QVERIFY(clip.width() < 1000);
         // More than MaxPdfClipPixels in one picture: refused.
-        PdfViewImageProvider::Request big = PdfViewImageProvider::parse(u"/n/a.pdf?page=1&v=x&w=5000&h=5000"_s);
-        QVERIFY(!PdfViewImageProvider::pixels(big, QSize(5000, 5000), &full, &clip));
-        QVERIFY(!PdfViewImageProvider::pixels(PdfViewImageProvider::Request(), QSize(10, 10), &full, &clip));
+        brulion::pdfview::PdfPictureRequest big = brulion::pdfview::parsePictureId(u"/n/a.pdf?page=1&v=x&w=5000&h=5000"_s);
+        QVERIFY(!brulion::pdfview::picturePixels(big, QSize(5000, 5000), &full, &clip));
+        QVERIFY(!brulion::pdfview::picturePixels(brulion::pdfview::PdfPictureRequest(), QSize(10, 10), &full, &clip));
     }
 };
 

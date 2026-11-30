@@ -1,7 +1,7 @@
 // PdfPagePictures — the PDF viewer's page pictures for a renderer other than Qt Quick's Image (the
 // pages drawn by Atrament: docs/ATRAMENT.md "Views of the notebook", PDF): what the image provider
 // "pdfview" gives an Image for PdfViewModel's URLs (a page's base picture, its detail picture),
-// asked for by the same URL and drawn the same way (PdfViewImageProvider::renderPicture on
+// asked for by the same URL and drawn the same way (pdfpicture.h renderPicture on
 // PdfRenderPool's threads, a page before a detail picture), kept per slot while it is shown.
 //
 //   const QImage image = pictures.picture(u"3/base"_s, model.pageUrl(3), QSize(w, h) * ratio);
@@ -9,7 +9,7 @@
 //   // until the new one is there
 //   pictures.keep(slotsShown); // the others dropped, their drawing cancelled
 //
-// A URL that is not the provider's, or one it would not draw (PdfViewImageProvider::pixels): no
+// A URL that is not the provider's, or one it would not draw (pdfpicture.h picturePixels): no
 // picture, nothing asked. Without a renderer (the browser): nothing is ever drawn.
 #pragma once
 
