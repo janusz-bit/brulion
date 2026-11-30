@@ -394,8 +394,21 @@ private Q_SLOTS:
         QTest::newRow("recurrence") << u"- [ ] Śmieci 📅 2026-11-04 🔁 every week\n"_s
                                     << QByteArray("<w:color w:val=\"2A6E44\"/>");
         QTest::newRow("link to a note") << u"Zobacz [[Łazienka]]\n"_s << QByteArray("<w:color w:val=\"2C6AA3\"/>");
-        QTest::newRow("done task's date") << u"- [x] Kafelki ✅ 2026-11-02\n"_s
-                                          << QByteArray("<w:color w:val=\"535A6A\"/>");
+        QTest::newRow("done task's date")
+                << u"- [x] Kafelki ✅ 2026-11-02\n"_s << QByteArray("<w:color w:val=\"535A6A\"/>");
+        // Line breaks, code's tabs and empty lines, a rule, a formula.
+        QTest::newRow("line break") << u"Pierwsza  \nDruga\n"_s
+                                    << QByteArray("<w:t xml:space=\"preserve\">Pierwsza</w:t></w:r><w:r><w:br/></w:r>");
+        QTest::newRow("tab in code") << u"```\n\tżółw();\n```\n"_s
+                                     << QByteArray("<w:r><w:rStyle w:val=\"VerbatimChar\"/>"
+                                                   "<w:sz w:val=\"18\"/></w:rPr><w:tab/></w:r>")
+                                                .replace("<w:r><w:rStyle", "<w:r><w:rPr><w:rStyle");
+        QTest::newRow("empty line in code") << u"```\nżółw\n\nkot\n```\n"_s
+                                            << QByteArray("<w:p><w:pPr><w:pStyle w:val=\"SourceCode\"/></w:pPr></w:p>");
+        QTest::newRow("rule") << u"Przed\n\n---\n\nPo\n"_s
+                              << QByteArray("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" "
+                                            "w:color=\"BDB6A6\"/></w:pBdr>");
+        QTest::newRow("formula centred") << u"```math\nx^2 + y^2\n```\n"_s << QByteArray("<w:jc w:val=\"center\"/>");
     }
 
     void docxKeepsThePaperLook()

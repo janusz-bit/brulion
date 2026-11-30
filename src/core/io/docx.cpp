@@ -333,22 +333,18 @@ private:
             }
         }
 
-        /// A CSS colour of the paper HTML as hex: #rrggbb, or rgba(r,g,b,a) over the white page —
-        /// Word has no transparency (alpha in Qt's whole 1/255 steps: the colours as before).
-        /// "" for anything else.
+        /// A colour of the paper HTML's (#rrggbb, or rgba(r,g,b,a): a tag's tint, a highlight) as
+        /// hex, over the white page — Word has no transparency (alpha in Qt's whole 1/255 steps: the
+        /// colours QTextDocument gave).
         static QString cssHex(const QString &value)
         {
-            if (value.startsWith(u'#') && value.size() == 7)
+            if (value.startsWith(u'#'))
                 return value.mid(1);
-            if (!value.startsWith(u"rgba(") || !value.endsWith(u')'))
-                return {};
-            const QStringList parts = value.mid(5, value.size() - 6).split(u',');
-            if (parts.size() != 4)
-                return {};
-            const double a = int(std::clamp(parts[3].trimmed().toDouble(), 0.0, 1.0) * 255) / 255.0;
+            const QStringList parts = value.mid(5, value.size() - 6).split(u','); // rgba(…)
+            const double a = int(std::clamp(parts.value(3).trimmed().toDouble(), 0.0, 1.0) * 255) / 255.0;
             QString flat;
             for (int k = 0; k < 3; ++k) {
-                const int channel = std::clamp(parts[k].trimmed().toInt(), 0, 255);
+                const int channel = std::clamp(parts.value(k).trimmed().toInt(), 0, 255);
                 flat += u"%1"_s.arg(qRound(255 - (255 - channel) * a), 2, 16, u'0');
             }
             return flat;
@@ -362,8 +358,6 @@ private:
                                                u"body"_s,       u"html"_s, u"figure"_s, u"figcaption"_s};
             return blocks.contains(t);
         }
-
-        static bool isHidden(QStringView t) { return t == u"script" || t == u"style" || t == u"head" || t == u"title"; }
 
         // --- paragraphs
 
@@ -619,8 +613,6 @@ private:
             if (n.kind == html::Node::Kind::Text)
                 return text(n.text, c, out);
             const QString &t = n.name;
-            if (isHidden(t))
-                return;
             const bool block = isBlock(t);
             apply(n, c, block);
             using Handler = void (TreeBody::*)(const html::Node &, const Context &, QString &);
@@ -668,7 +660,7 @@ private:
             flush(out);
         }
 
-        /// A block of its own (li: an item of the innermost list).
+        /// A block of its own (li: an item of the innermost list; the paper HTML has no other).
         void blockElement(const html::Node &n, const Context &c, QString &out)
         {
             const Context saved = m_container;
@@ -684,8 +676,6 @@ private:
         void startItem(const Context &c, QString &out)
         {
             start(c, out);
-            if (m_lists.empty())
-                return;
             List &list = m_lists.back();
             const int level = std::clamp(int(m_lists.size()) - 1, 0, PaperDocument::MaxListIndent - 1);
             if (list.ordered && list.id == 0) {
@@ -695,7 +685,7 @@ private:
             m_item = {list.ordered ? list.id : BulletNum, level};
         }
 
-        // --- tables (the paper HTML's: a header row in <thead>, cells without spans)
+        // --- tables (the paper HTML's: <thead> with the header row, <tbody>, cells without spans)
 
         struct Rows {
             std::vector<int> rows;
@@ -712,8 +702,6 @@ private:
             };
             for (const int ch : t.children) {
                 const html::Node &part = m_doc->node(ch);
-                if (part.isElement(u"tr"))
-                    add(ch);
                 for (const int row : part.children)
                     if ((part.isElement(u"thead") || part.isElement(u"tbody")) && m_doc->node(row).isElement(u"tr")) {
                         add(row);
@@ -741,8 +729,6 @@ private:
                 w.m_warnings->append(IoMessages::tr("A table has more columns than Word allows: only its first %1 are "
                                                     "in the document.")
                                              .arg(MaxDocxColumns));
-            if (shown <= 0)
-                return;
             const qint64 columnWidth = std::max<qint64>(1, qint64(w.m_document.textWidth() * TwipsPerCssPixel) / shown);
             const QString border = u"w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BDB6A6\""_s;
             out += u"<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top "_s + border
