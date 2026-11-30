@@ -1,6 +1,7 @@
 #include "gpupresenter.h"
 
 #include "gpu/environment.h"
+#include "gpu/unavailablememory.h"
 
 #if defined(ATRAMENT_HAS_WEBGPU)
 #include "webgpurenderer.h"
@@ -16,6 +17,28 @@
 #include <vector>
 
 namespace brulion::atrament {
+
+namespace {
+
+std::filesystem::path &unavailableMemoryPath()
+{
+    static std::filesystem::path path;
+    return path;
+}
+
+// A GPU that would not start remembered (a Gpu default then draws on the CPU at once).
+[[maybe_unused]] bool rememberedUnavailable()
+{
+    const std::filesystem::path &path = unavailableMemoryPath();
+    return !path.empty() && GpuUnavailableMemory(path).remembered(std::chrono::system_clock::now());
+}
+
+} // namespace
+
+void GpuPresenter::setUnavailableMemory(std::filesystem::path path)
+{
+    unavailableMemoryPath() = std::move(path);
+}
 
 #if defined(ATRAMENT_HAS_WEBGPU)
 
@@ -87,6 +110,13 @@ void ask(const std::shared_ptr<GpuPresenter::State> &state)
         d.device = std::move(device);
         d.error = std::move(error);
         d.done = true;
+        if (const std::filesystem::path &path = unavailableMemoryPath(); !path.empty()) {
+            const GpuUnavailableMemory memory(path);
+            if (d.device)
+                memory.forget();
+            else
+                memory.remember(d.error, std::chrono::system_clock::now());
+        }
         for (const auto &w : std::exchange(d.waiting, {}))
             if (auto s = w.lock())
                 deliver(*s, d);
@@ -108,7 +138,9 @@ bool GpuPresenter::requested(Preference byDefault)
 #endif
     if (renderer == "cpu")
         return false;
-    return renderer == "gpu" || renderer == "webgl2" || byDefault == Preference::Gpu;
+    if (renderer == "gpu" || renderer == "webgl2")
+        return true;
+    return byDefault == Preference::Gpu && !rememberedUnavailable();
 }
 
 #if defined(ATRAMENT_HAS_WEBGL2)

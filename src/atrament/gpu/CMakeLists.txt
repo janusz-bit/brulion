@@ -56,7 +56,7 @@ endif()
 
 # The platforms' hook (gpupresenter.h): always built; with the WebGPU renderer where it is.
 brulion_add_atrament_module(gpupresent
-    SOURCES gpupresenter.cpp gpupresenter.h
+    SOURCES gpupresenter.cpp gpupresenter.h unavailablememory.cpp unavailablememory.h
     DEPS scene)
 if(NOT _webgpu_found)
     message(STATUS "Atrament: no webgpu.h implementation (wgpu-native or Dawn): no standalone GPU renderer")

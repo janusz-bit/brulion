@@ -27,6 +27,7 @@
 #include "scene/atlas.h"
 #include "scene/scene.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <variant>
@@ -69,6 +70,11 @@ public:
     static bool requested(Preference byDefault = Preference::Cpu);
     // requested() with this presenter's default (a platform asks for frame callbacks with it).
     bool wanted() const;
+
+    // Where the process remembers a GPU that would not start (gpu/unavailablememory.h: a file in
+    // the platform's cache; empty: nothing remembered). With it, a Gpu default within a week of a
+    // failure draws on the CPU at once; a device made forgets it.
+    static void setUnavailableMemory(std::filesystem::path path);
 
     // Off: not asked for (or not built in); Pending: the device is being requested (in the
     // browser its promises are in flight — draw nothing into a canvas the GPU will take);
