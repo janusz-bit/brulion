@@ -575,6 +575,7 @@ private Q_SLOTS:
     void cursorFollowsAFrameUnderAStillPointer();
     void noFrameInsideTheAccessibilityCall();
     void pinchToTheElementUnderItsCenter();
+    void fingersPinchingLeaveNoHover();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -1503,6 +1504,42 @@ void TestAtramentUi::pinchToTheElementUnderItsCenter()
     // Outside both: nobody.
     h.tw.simulatePinch({90, 90}, 3.0f, TouchPhase::Moved);
     QCOMPARE(view.read(h.app).outer.last(), 0.5f);
+}
+
+// Two fingers' pinch leaves no hover where it ended (a finger is over nothing, as after a tap); a
+// touchpad's leaves it under the pointer, which is there.
+namespace {
+struct HoverBox {
+    explicit HoverBox(Context<HoverBox> &) { }
+    AnyElement render(Window &, Context<HoverBox> &)
+    {
+        return div()
+                .sizeFull()
+                .bg(rgb(0xffffff))
+                .child(div().absolute()
+                               .left(10)
+                               .top(10)
+                               .size(40)
+                               .bg(rgb(0x0000ff))
+                               .hover([](Style &st) { st.background = Background::solid(rgb(0xff0000)); })
+                               .onPinch([](const PinchEvent &, Window &, App &) {}));
+    }
+};
+} // namespace
+
+void TestAtramentUi::fingersPinchingLeaveNoHover()
+{
+    Harness h({100, 100});
+    Entity<HoverBox> view = h.app.newEntity<HoverBox>();
+    h.open(view);
+    h.tw.simulatePinch({30, 30}, 1.0f, TouchPhase::Started);
+    h.tw.simulatePinch({30, 30}, 1.5f, TouchPhase::Moved);
+    h.tw.simulatePinch({30, 30}, 1.0f, TouchPhase::Ended);
+    h.tw.settle();
+    QVERIFY(h.tw.pixel(30, 30) == (Pixel{0, 0, 255, 255}));
+    h.tw.simulatePinch({30, 30}, 1.5f, TouchPhase::Moved, {}, PointerKind::Mouse); // (a touchpad's)
+    h.tw.settle();
+    QVERIFY(h.tw.pixel(30, 30) == (Pixel{255, 0, 0, 255}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)

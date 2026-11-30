@@ -113,11 +113,13 @@ struct ScrollWheelEvent {
 // center, logical px), each step's `scale` relative to the step before (1 at its start and end), as
 // it starts, moves and ends. A gesture, not a zoom: what it scales is the element's choice (the
 // app's zoom setting; docs/ATRAMENT.md "The web stream's asks"). Ctrl and the wheel stay a wheel.
+// Fingers' (`Touch`) leave no hover behind; a touchpad's (`Mouse`) leaves it under the pointer.
 struct PinchEvent {
     Point position;
     float scale = 1;
     TouchPhase phase = TouchPhase::Moved;
     Modifiers modifiers;
+    PointerKind pointer = PointerKind::Touch;
 };
 
 struct KeyDownEvent {

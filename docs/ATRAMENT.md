@@ -3182,7 +3182,9 @@ cost asked first; the rest below as each lands.
     (`Div::onPinch`, innermost first, stopped as a wheel is; a pinch ends a fling); a zoom is the
     app's setting. Ctrl and the wheel stay a wheel with `modifiers.ctrl` (the app maps it).
     **Built** (2026-11-30): the event, `onPinch` (registered beside the mouse's listeners, not in
-    them), `TestWindow::simulatePinch`; `tst_atrament_ui` (pinchToTheElementUnderItsCenter). The
+    them), `TestWindow::simulatePinch`; `tst_atrament_ui` (pinchToTheElementUnderItsCenter,
+    fingersPinchingLeaveNoHover: fingers' leave no hover where they ended, a touchpad's — its
+    `pointer` Mouse — leaves it under the pointer), `tst_atrament_touch` (pinchEndsAFling). The
     platforms feed it from their gestures: the browser's ctrl+wheel from a touchpad and two
     fingers, Android's ScaleGestureDetector, Qt's ZoomNativeGesture.
   * *M5's step 2* — the editor's model (BlockListModel, PageController and what they use)

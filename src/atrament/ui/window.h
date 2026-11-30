@@ -442,6 +442,7 @@ private:
     bool dispatchMouse(const PlatformInput &input);
     // --- touch (ui/touch.cpp)
     bool isTouchInput(const PlatformInput &input) const;
+    bool dispatchPinch(const PinchEvent &pinch);
     bool dispatchTouch(const PlatformInput &input);
     bool touchDown(const MouseDownEvent &down);
     bool touchMove(const MouseMoveEvent &move);

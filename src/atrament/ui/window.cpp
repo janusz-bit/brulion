@@ -1015,6 +1015,16 @@ bool Window::dispatchMouse(const PlatformInput &input)
     return !f.hitTest.empty() || !m_propagate;
 }
 
+// A pinch's step to the elements under its center; it ends a fling, and fingers' leave no hover.
+bool Window::dispatchPinch(const PinchEvent &pinch)
+{
+    stopFling();
+    const bool taken = dispatchMouse(pinch);
+    if (pinch.pointer != PointerKind::Mouse)
+        dispatchMouse(MouseExitEvent{pinch.position, pinch.modifiers});
+    return taken;
+}
+
 bool Window::dispatchInput(const PlatformInput &input)
 {
     if (!m_platform)
@@ -1030,8 +1040,9 @@ bool Window::dispatchInput(const PlatformInput &input)
         // Fingers and pens go through the touch gesture; any other press or a wheel ends a fling.
         if (isTouchInput(input))
             return dispatchTouch(input);
-        if (std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<ScrollWheelEvent>(input)
-            || std::holds_alternative<PinchEvent>(input))
+        if (const auto *pinch = std::get_if<PinchEvent>(&input))
+            return dispatchPinch(*pinch);
+        if (std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<ScrollWheelEvent>(input))
             stopFling();
         return dispatchMouse(input);
     });

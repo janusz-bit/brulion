@@ -214,6 +214,7 @@ private Q_SLOTS:
     void reducedMotionEndsTheFling();
     void flingLimitsFromThePlatform();
     void galleryLongListFlings();
+    void pinchEndsAFling();
     void scrollIsNoClick();
     void tapsClick();
     void elementsLongPress();
@@ -892,6 +893,18 @@ void TestAtramentTouch::galleryLongListFlings()
     QVERIFY2(frames > 5, qPrintable(QString::number(frames)));
     // Under the list, on the section that fits the window: nothing scrolls, nothing flies.
     h.tw.simulateTouchDrag({600, 660}, {600, 360}, 48ms, 6);
+    QVERIFY(!h.window->flinging());
+}
+
+// A pinch's step stops a fling where it is (two fingers taking over the content).
+void TestAtramentTouch::pinchEndsAFling()
+{
+    Harness h;
+    Entity<Rows> rows = h.app.newEntity<Rows>();
+    h.open(rows);
+    h.tw.simulateTouchDrag({100, 280}, {100, 80}, 80ms, 8);
+    QVERIFY(h.window->flinging());
+    h.tw.simulatePinch({100, 150}, 1.0f, TouchPhase::Started);
     QVERIFY(!h.window->flinging());
 }
 
