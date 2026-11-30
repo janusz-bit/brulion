@@ -194,6 +194,18 @@ void AndroidWindow::setActive(bool active)
         m_callbacks.activeChanged(active);
 }
 
+void AndroidWindow::setAppearance(const Appearance &appearance)
+{
+    if (appearance == m_appearance)
+        return;
+    m_appearance = appearance;
+    __android_log_print(ANDROID_LOG_INFO, "Atrament", "appearance: dark %d, reduced motion %d, text scale %.2f",
+                        int(appearance.dark), int(appearance.reducedMotion), double(appearance.textScale));
+    if (m_callbacks.appearanceChanged)
+        m_callbacks.appearanceChanged();
+    requestFrame();
+}
+
 bool AndroidWindow::deliver(const PlatformInput &input)
 {
     if (const auto *move = std::get_if<MouseMoveEvent>(&input))

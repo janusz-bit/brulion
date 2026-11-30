@@ -20,6 +20,8 @@ inline constexpr int ActionFocus = 1, ActionClearFocus = 2, ActionSelect = 4, Ac
                      ActionAccessibilityFocus = 64, ActionClearAccessibilityFocus = 128, ActionScrollForward = 4096,
                      ActionScrollBackward = 8192, ActionSetSelection = 131072, ActionSetText = 2097152,
                      ActionShowOnScreen = 0x01020036, ActionSetProgress = 0x0102003d;
+inline constexpr int EventWindowStateChanged = 32, ChangePaneTitle = 8;
+inline constexpr int LiveNone = 0, LivePolite = 1, LiveAssertive = 2; // View.ACCESSIBILITY_LIVE_REGION_*
 inline constexpr int EventViewClicked = 1, EventViewSelected = 4, EventViewFocused = 8, EventViewTextChanged = 16,
                      EventWindowContentChanged = 2048, EventViewScrolled = 4096, EventViewTextSelectionChanged = 8192;
 inline constexpr int ChangeUndefined = 0, ChangeSubtree = 1, ChangeText = 2, ChangeContentDescription = 4,
@@ -64,6 +66,8 @@ struct NodeInfo {
     int columnCount = -1;            // a tab list's tabs (one row of them)
     int columnIndex = -1;            // a tab's place among them
     std::u16string stateDescription; // a slider's or progress bar's value as text ("100 %")
+    int liveRegion = a11y::LiveNone; // a live region's politeness
+    std::u16string paneTitle;        // a pane's title (setPaneTitle)
 };
 
 NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, float density, VirtualIds &ids);

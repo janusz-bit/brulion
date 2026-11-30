@@ -62,6 +62,7 @@ struct Host {
     jmethodID writeClipboard = nullptr;
     jmethodID readClipboard = nullptr;
     jmethodID accessibilityEvent = nullptr;
+    jmethodID share = nullptr;
     VirtualIds ids; // the semantic tree's nodes as Android's virtual views
     std::shared_ptr<AndroidPlatform> platform;
     std::unique_ptr<PlatformWindow> platformWindow; // an AndroidWindow
@@ -116,10 +117,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *)
     return JNI_VERSION_1_6;
 }
 
-JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCreate(JNIEnv *e, jobject view,
-                                                                                    jobject assets, jfloat touchSlopDp,
-                                                                                    jint doubleTapMs, jint longPressMs,
-                                                                                    jstring savedState)
+JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCreate(
+        JNIEnv *e, jobject view, jobject assets, jfloat touchSlopDp, jint doubleTapMs, jint longPressMs,
+        jfloat minFlingDp, jfloat maxFlingDp, jstring savedState)
 {
     auto *h = new Host;
     h->view = e->NewGlobalRef(view);
@@ -129,10 +129,29 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
     h->writeClipboard = e->GetMethodID(cls, "writeClipboard", "(Ljava/lang/String;)V");
     h->readClipboard = e->GetMethodID(cls, "readClipboard", "()Ljava/lang/String;");
     h->accessibilityEvent = e->GetMethodID(cls, "accessibilityEvent", "(III)V");
+    h->share = e->GetMethodID(cls, "share",
+                              "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Z");
     h->platform = std::make_shared<AndroidPlatform>();
     h->platform->setGestureValues(touchSlopDp, std::chrono::milliseconds(doubleTapMs),
                                   std::chrono::milliseconds(longPressMs));
     h->motion.doubleTapInterval = std::chrono::milliseconds(doubleTapMs);
+    h->platform->setFlingLimits({minFlingDp, maxFlingDp});
+    h->platform->sharer = [h](const ShareRequest &r) {
+        JNIEnv *e2 = env();
+        jobjectArray files = e2->NewObjectArray(jsize(r.files.size()), e2->FindClass("java/lang/String"), nullptr);
+        for (std::size_t k = 0; k < r.files.size(); ++k) {
+            jstring f = e2->NewStringUTF(r.files[k].c_str());
+            e2->SetObjectArrayElement(files, jsize(k), f);
+            e2->DeleteLocalRef(f);
+        }
+        jstring title = toJava(e2, r.title);
+        jstring text = toJava(e2, r.text);
+        jstring mime = toJava(e2, r.mimeType);
+        const bool shown = e2->CallBooleanMethod(h->view, h->share, title, text, files, mime);
+        for (jobject o : {jobject(title), jobject(text), jobject(mime), jobject(files)})
+            e2->DeleteLocalRef(o);
+        return shown;
+    };
     h->platform->clipboardWriter = [h](std::u16string_view text) {
         JNIEnv *e2 = env();
         jstring s = toJava(e2, text);
@@ -183,6 +202,13 @@ JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeSurf
     h->surface().setSurface(w);
     if (w)
         ANativeWindow_release(w); // (the window holds its own reference)
+}
+
+// The system's look and motion: night mode, animations off, high contrast, the font's scale.
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeAppearance(
+        JNIEnv *, jobject, jlong handle, jboolean dark, jboolean reducedMotion, jboolean highContrast, jfloat textScale)
+{
+    host(handle)->surface().setAppearance({bool(dark), bool(reducedMotion), bool(highContrast), textScale});
 }
 
 JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeFocus(JNIEnv *, jobject, jlong handle,
@@ -362,9 +388,9 @@ int flagsOf(const NodeInfo &i)
 } // namespace
 
 // The node's info: `ints` gets [parent, flags, selection start, end, row count, row index, column
-// count, column index, the number of actions, the actions…, the number of children, the
+// count, column index, live region, the number of actions, the actions…, the number of children, the
 // children…], `floats` [left, top, right, bottom (view px), has a range, min, max, current]; the
-// strings [class, text, content description, hint, tooltip, state description]. Null: no such node.
+// strings [class, text, content description, hint, tooltip, state description, pane title]. Null: no such node.
 JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeA11yNode(
         JNIEnv *e, jobject, jlong handle, jint virtualId, jintArray ints, jfloatArray floats)
 {
@@ -373,8 +399,8 @@ JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_na
     if (!node)
         return nullptr;
     const NodeInfo i = nodeInfo(h->window->accessibilityTree(), *node, h->surface().scaleFactor(), h->ids);
-    std::vector<jint> packed{i.parent,   flagsOf(i), i.selectionStart, i.selectionEnd,
-                             i.rowCount, i.rowIndex, i.columnCount,    i.columnIndex};
+    std::vector<jint> packed{i.parent,   flagsOf(i),    i.selectionStart, i.selectionEnd, i.rowCount,
+                             i.rowIndex, i.columnCount, i.columnIndex,    i.liveRegion};
     packed.push_back(jint(i.actions.size()));
     packed.insert(packed.end(), i.actions.begin(), i.actions.end());
     packed.push_back(jint(i.children.size()));
@@ -388,8 +414,8 @@ JNIEXPORT jobjectArray JNICALL Java_io_github_januszbit_atrament_AtramentView_na
     const jfloat f[8] = {i.bounds.left(),          i.bounds.top(), i.bounds.right(), i.bounds.bottom(),
                          i.hasRange ? 1.0f : 0.0f, i.rangeMin,     i.rangeMax,       i.rangeCurrent};
     e->SetFloatArrayRegion(floats, 0, 8, f);
-    const std::u16string *texts[] = {&i.className, &i.text,    &i.contentDescription,
-                                     &i.hint,      &i.tooltip, &i.stateDescription};
+    const std::u16string *texts[] = {&i.className,        &i.text,     &i.contentDescription, &i.hint, &i.tooltip,
+                                     &i.stateDescription, &i.paneTitle};
     const jsize count = jsize(std::size(texts));
     jobjectArray strings = e->NewObjectArray(count, e->FindClass("java/lang/String"), nullptr);
     for (jsize k = 0; k < count; ++k) {

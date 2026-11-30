@@ -5,7 +5,10 @@ package io.github.januszbit.atrament
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.animation.ValueAnimator
 import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
 import android.app.Activity
 import android.os.Build
 import android.window.OnBackInvokedCallback
@@ -43,9 +46,13 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     private val accessibilityManager = context.getSystemService(AccessibilityManager::class.java)
     private val accessibility = AtramentAccessibility(this)
     // The semantic tree is built only while an accessibility service listens (ui/accessibility.h):
-    // TalkBack, Switch Access, UI Automator.
+    // TalkBack, Switch Access, UI Automator. Turned off only after half a minute without one: a
+    // service that connects for a moment and again (UI Automator's every dump, TalkBack restarted)
+    // finds the tree there instead of an empty one before the next frame.
+    private val accessibilityOff = Runnable { if (!accessibilityManager.isEnabled) nativeA11yEnabled(handle, false) }
     private val accessibilityListener = AccessibilityManager.AccessibilityStateChangeListener { on ->
-        nativeA11yEnabled(handle, on)
+        removeCallbacks(accessibilityOff)
+        if (on) nativeA11yEnabled(handle, true) else postDelayed(accessibilityOff, 30_000)
     }
 
     init {
@@ -54,10 +61,38 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         holder.addCallback(this)
         val config = ViewConfiguration.get(context)
         handle = nativeCreate(context.assets, config.scaledTouchSlop / density,
-            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout(), savedState)
+            ViewConfiguration.getDoubleTapTimeout(), ViewConfiguration.getLongPressTimeout(),
+            config.scaledMinimumFlingVelocity / density, config.scaledMaximumFlingVelocity / density, savedState)
+        sendAppearance()
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         accessibilityManager.addAccessibilityStateChangeListener(accessibilityListener)
         nativeA11yEnabled(handle, accessibilityManager.isEnabled)
+    }
+
+    // The system's look and motion: night mode, animations off (Remove animations), the font's
+    // size; again whenever the configuration changes (the activity keeps itself across them).
+    private fun sendAppearance() {
+        val c = resources.configuration
+        nativeAppearance(handle, c.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
+            !ValueAnimator.areAnimatorsEnabled(), false, c.fontScale)
+    }
+
+    // Animations turned off or on (Remove animations) change no configuration: their scale's own
+    // listener (Android 13+; before, the next configuration change tells it).
+    private val durationScale: Any? = if (Build.VERSION.SDK_INT >= 33)
+        ValueAnimator.DurationScaleChangeListener { sendAppearance() } else null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (Build.VERSION.SDK_INT >= 33)
+            ValueAnimator.registerDurationScaleChangeListener(durationScale as ValueAnimator.DurationScaleChangeListener)
+        sendAppearance()
+        registerBack()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        sendAppearance()
     }
 
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = accessibility
@@ -83,8 +118,7 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         if (activity.isTaskRoot) activity.moveTaskToBack(false) else activity.finish()
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
+    private fun registerBack() {
         if (Build.VERSION.SDK_INT >= 33)
             findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback as OnBackInvokedCallback)
@@ -92,11 +126,14 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
 
     override fun onDetachedFromWindow() {
         if (Build.VERSION.SDK_INT >= 33)
+            ValueAnimator.unregisterDurationScaleChangeListener(durationScale as ValueAnimator.DurationScaleChangeListener)
+        if (Build.VERSION.SDK_INT >= 33)
             findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(backCallback as OnBackInvokedCallback)
         super.onDetachedFromWindow()
     }
 
     fun release() {
+        removeCallbacks(accessibilityOff)
         accessibilityManager.removeAccessibilityStateChangeListener(accessibilityListener)
         nativeDestroy(handle)
     }
@@ -192,6 +229,18 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     private fun accessibilityEvent(type: Int, virtualViewId: Int, contentChangeTypes: Int) =
         accessibility.send(type, virtualViewId, contentChangeTypes)
 
+    // The system's share sheet for text (files need a content provider of the app's: not yet).
+    @Suppress("unused")
+    private fun share(title: String, text: String, files: Array<String>, mimeType: String): Boolean {
+        if (files.isNotEmpty() || text.isEmpty()) return false
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        if (title.isNotEmpty()) send.putExtra(Intent.EXTRA_TITLE, title)
+        val chooser = Intent.createChooser(send, title.ifEmpty { null })
+        if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+        return true
+    }
+
     @Suppress("unused")
     private fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
 
@@ -200,7 +249,9 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         ?.getItemAt(0)?.coerceToText(context)?.toString()
 
     private external fun nativeCreate(assets: android.content.res.AssetManager, touchSlopDp: Float, doubleTapMs: Int,
-        longPressMs: Int, savedState: String?): Long
+        longPressMs: Int, minFlingDp: Float, maxFlingDp: Float, savedState: String?): Long
+    private external fun nativeAppearance(handle: Long, dark: Boolean, reducedMotion: Boolean, highContrast: Boolean,
+        textScale: Float)
     private external fun nativeSaveState(handle: Long): String?
     private external fun nativeDestroy(handle: Long)
     private external fun nativeSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int, density: Float)

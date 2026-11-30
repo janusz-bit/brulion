@@ -173,9 +173,9 @@ private Q_SLOTS:
         Harness h;
         const AccessibilityNode *slider = h.find(Role::Slider);
         NodeInfo i = h.info(*slider);
-        // (Its value text when the element gives one: Atrament's slider gives its number only —
-        // TalkBack then reads RangeInfo; "100 %" needs a value text in the core.)
-        QCOMPARE(q(i.stateDescription), q(slider->value));
+        // Its value's words ("100 %"), the core's valueText.
+        QVERIFY(!slider->valueText.empty());
+        QCOMPARE(q(i.stateDescription), q(slider->valueText));
 
         const AccessibilityNode *sections = h.find(Role::TabList, u"Sekcje");
         QVERIFY(sections);
@@ -191,6 +191,50 @@ private Q_SLOTS:
         for (const AccessibilityNode *n : h.tree().nodes())
             if (n->role == Role::Button && n->states.checkable)
                 QCOMPARE(q(h.info(*n).className), QStringLiteral("android.widget.ToggleButton"));
+    }
+
+    // A live region and a pane, built on the test platform: their politeness, their title, and
+    // the events that tell TalkBack (a live region's change, a pane's title).
+    void liveRegionsAndPanes()
+    {
+        struct Status {
+            AnyElement render(Window &, Context<Status> &)
+            {
+                return div()
+                        .sizeFull()
+                        .paneTitle(u"Kontrolki")
+                        .child(div().ariaLive(Live::Polite).child(u"Zapisano 0 razy"));
+            }
+        };
+        auto platform = std::make_shared<TestPlatform>();
+        App app{platform, loadFonts()};
+        TestWindow &tw = platform->newWindow({300, 200}, 2.0f);
+        tw.setRasterize(false);
+        auto root = app.newEntity<Status>();
+        Window &w = app.openWindow(tw, root);
+        w.setAccessibilityEnabled(true);
+        tw.settle();
+        VirtualIds ids;
+        const AccessibilityNode *live = nullptr;
+        const AccessibilityNode *pane = nullptr;
+        for (const AccessibilityNode *n : w.accessibilityTree().nodes()) {
+            if (n->live != Live::Off)
+                live = n;
+            if (!n->paneTitle.empty())
+                pane = n;
+        }
+        QVERIFY(live && pane);
+        QCOMPARE(nodeInfo(w.accessibilityTree(), *live, 2.0f, ids).liveRegion, a11y::LivePolite);
+        QCOMPARE(q(nodeInfo(w.accessibilityTree(), *pane, 2.0f, ids).paneTitle), QStringLiteral("Kontrolki"));
+        using T = AccessibilityEvent::Type;
+        const std::vector<AndroidEvent> out =
+                androidEvents({ev(T::LiveChanged, live->id), ev(T::PaneChanged, pane->id)}, w.accessibilityTree(), ids);
+        QCOMPARE(out.size(), std::size_t(2));
+        QCOMPARE(out[0].type, a11y::EventWindowContentChanged);
+        QCOMPARE(out[0].contentChangeTypes, a11y::ChangeText);
+        QCOMPARE(out[0].id, ids.idOf(live->id, live == w.accessibilityTree().root()));
+        QCOMPARE(out[1].type, a11y::EventWindowStateChanged);
+        QCOMPARE(out[1].contentChangeTypes, a11y::ChangePaneTitle);
     }
 
     void clippedToTheScrollingArea()

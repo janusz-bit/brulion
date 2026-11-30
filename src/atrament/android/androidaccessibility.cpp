@@ -155,6 +155,7 @@ void addTexts(const AccessibilityNode &node, NodeInfo &i)
         i.contentDescription = node.name;
     }
     i.tooltip = node.description;
+    i.paneTitle = node.paneTitle;
 }
 
 void addStates(const AccessibilityNode &node, NodeInfo &i)
@@ -173,6 +174,9 @@ void addStates(const AccessibilityNode &node, NodeInfo &i)
     i.selected = s.selected;
     i.heading = node.role == Role::Heading;
     i.visible = !s.offscreen && !i.bounds.isEmpty();
+    i.liveRegion = node.live == Live::Assertive ? a11y::LiveAssertive
+                   : node.live == Live::Polite  ? a11y::LivePolite
+                                                : a11y::LiveNone;
 }
 
 // A slider's or progress bar's range and its value's text; a list's rows, a row's place.
@@ -183,7 +187,7 @@ void addRanges(const AccessibilityTree &tree, const AccessibilityNode &node, Nod
         i.rangeMin = node.range.min;
         i.rangeMax = node.range.max;
         i.rangeCurrent = node.range.value;
-        i.stateDescription = node.value;
+        i.stateDescription = node.valueText.empty() ? node.value : node.valueText;
     }
     addCollectionInfo(tree, node, i);
     if (node.role == Role::List)
@@ -256,6 +260,9 @@ constexpr EventPair kEvents[] = {
         {EventType::ChildrenChanged, a11y::EventWindowContentChanged, a11y::ChangeSubtree},
         {EventType::RoleChanged, a11y::EventWindowContentChanged, a11y::ChangeUndefined},
         {EventType::BoundsChanged, a11y::EventWindowContentChanged, a11y::ChangeUndefined},
+        // (A live region's change is told as its text's: Android announces a live region's changes.)
+        {EventType::LiveChanged, a11y::EventWindowContentChanged, a11y::ChangeText},
+        {EventType::PaneChanged, a11y::EventWindowStateChanged, a11y::ChangePaneTitle},
 };
 
 // The events about another node than their own, or about none.
