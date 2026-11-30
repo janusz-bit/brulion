@@ -119,7 +119,8 @@ Item {
         border.color: card.selected ? Theme.accent : card.frameColor
         clip: true
         Image {
-            visible: card.isGroup && card.background !== ""
+            // (Drawn by Atrament with the frame: under the edges.)
+            visible: card.isGroup && card.background !== "" && !card.frameDrawn
             anchors.fill: parent
             autoTransform: true // a photo stored sideways, upright by its EXIF orientation
             source: visible && card.cards ? card.cards.pictureUrl(card.background) : ""

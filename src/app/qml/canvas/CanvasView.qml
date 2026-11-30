@@ -568,7 +568,10 @@ FocusScope {
                 active: root.usesAtrament
                 visible: active && root.status === ""
                 source: active ? "CanvasAtramentBoard.qml" : ""
-                onLoaded: QmlCall.set(atramentBoard.item, "viewModel", board)
+                onLoaded: {
+                    QmlCall.set(atramentBoard.item, "cards", cards)
+                    QmlCall.set(atramentBoard.item, "viewModel", board)
+                }
             }
             // Dev: the self-test of the board drawn by Atrament (ctest tst_views_qml_atrament_canvas).
             Loader {

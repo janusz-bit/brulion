@@ -3077,18 +3077,21 @@ phone, compared before it lands).
    (`canvasboard::snappedFrame`: a 1.5 px border is 1 or 2 by side) —, each edge from its SVG path
    data (`parseSvgPathData`) in canvas units under the camera (`PathTransform`: widths scaled with
    it) — the selection's ring, the curve with round caps in its colour (`canvas::colorHex`) or the
-   faint line, its arrowheads filled. Drawing only (`enabled: false`): the board keeps every
-   gesture; the cards, a group's label and background picture, the edges' labels and an edge being
-   dragged out stay QML (CanvasEdge's Repeater empty, a group's QML frame transparent). Tested by
+   faint line, its arrowheads filled; a group's background picture (its URL from CanvasCards, the
+   look's `cards`; the editor's PictureCache: covering, fitted — "ratio" — or tiled at its own
+   pixels — "repeat" —, at 0.85, clipped to the frame) over the frame and under the edges, as in
+   QML. Drawing only (`enabled: false`): the board keeps every gesture; the cards, a group's label,
+   the edges' labels and an edge being dragged out stay QML (CanvasEdge's Repeater empty, a group's
+   QML frame transparent and its picture not shown). Tested by
    `tests/atrament/views/tst_atrament_canvasboard` (the widths, the snapped frames, a group and an
-   edge on the camera, selected, following the zoom, the look) and the self-test
+   edge on the camera, selected, following the zoom, a colourless group, a group's background
+   picture, the look) and the self-test
    `canvas-atrament-selftest` (ctest `tst_views_qml_atrament_canvas` and `_canvas_phone` on the
    demo's "Plan remontu.canvas": its group and edges drawn, no QML edge, the group following the
    zoom). Screenshots of the QML and Atrament boards at 1000×700 light and dark and 412×915: first
    the group's border smeared (1.5 px antialiased where Qt draws 2) and its sides 1 px off — now
    snapped as Qt does: the phone 3 pixels apart, the desktop the rounded corners' smoothing (and
-   the status bar, Atrament's since the lead's step). Not yet: a group's background picture under
-   the edges (it is QML, over them), the cards.
+   the status bar, Atrament's since the lead's step). Not yet: the cards.
 
 ### Extension views (stream 8)
 

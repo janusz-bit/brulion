@@ -4,12 +4,16 @@
 // CanvasCard.qml's group frame and CanvasEdge.qml draw them — on the board's camera, an edge's
 // colour, the accent while selected, the group's tint — and following the camera.
 #include "canvasboardview.h"
+#include "canvascards.h"
 #include "canvaseditor.h"
+#include "fakeeditorhost.h"
 
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 
+#include <QBuffer>
 #include <QGuiApplication>
+#include <QImage>
 #include <QTest>
 
 #include <cmath>
@@ -96,6 +100,7 @@ private Q_SLOTS:
     void edgeSelectedInTheAccent();
     void followsTheCamera();
     void groupWithoutColour();
+    void groupBackgroundPicture();
     void lookFromItsMap();
 };
 
@@ -207,6 +212,37 @@ void TestAtramentCanvasBoard::groupWithoutColour()
     const at::Rect group = *h.drawn().partBounds(0, CanvasBoardView::Part::Group);
     const at::Pixel inside = h.tw.pixel(int(group.center().x), int(group.center().y));
     QVERIFY2(inside.r > 90 && inside.r < 140, qPrintable(QString::number(inside.r))); // (black at 0.55 over white)
+}
+
+// A group's background picture under the edges (CanvasCard.qml's Image, now Atrament's): covering
+// the frame at 0.85, clipped to it.
+void TestAtramentCanvasBoard::groupBackgroundPicture()
+{
+    editor::FakeEditorHost host;
+    QImage red(64, 48, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    red.save(&buffer, "PNG");
+    const QString path = host.saveAttachment(u"tło.png"_s, png);
+    canvasview::CanvasCards cards;
+    cards.setHost(&host);
+    Harness h;
+    h.board.load(u"{\"nodes\":[{\"id\":\"g\",\"type\":\"group\",\"x\":0,\"y\":0,\"width\":400,\"height\":300,"
+                 "\"background\":\"%1\"}],\"edges\":[]}"_s.arg(path).toUtf8());
+    CanvasBoardLook look;
+    look.cards = &cards;
+    h.view.update(h.app, [&look](CanvasBoardView &v, at::Context<CanvasBoardView> &cx) { v.setLook(look, cx); });
+    const auto groupCentre = [&h] {
+        QCoreApplication::processEvents();
+        const std::optional<at::Rect> g = h.drawn().partBounds(0, CanvasBoardView::Part::Group);
+        return g ? h.tw.pixel(int(g->center().x), int(g->center().y)) : at::Pixel{};
+    };
+    QTRY_VERIFY(groupCentre().r > 200 && groupCentre().g < 90);
+    // Clipped to the frame: nothing red just outside it.
+    const at::Rect g = *h.drawn().partBounds(0, CanvasBoardView::Part::Group);
+    QVERIFY(h.tw.pixel(int(g.left()) - 3, int(g.center().y)).g > 200);
 }
 
 void TestAtramentCanvasBoard::lookFromItsMap()

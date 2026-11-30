@@ -19,11 +19,16 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
 namespace brulion::canvasview {
+class CanvasCards;
 class CanvasEditor;
+}
+namespace brulion::editor::atr {
+class PictureCache;
 }
 
 namespace brulion::views::atr {
@@ -51,6 +56,7 @@ struct CanvasBoardLook {
     atrament::Color sunken = atrament::rgb(0xf3f1ec);           // Theme.bgSunken
     float radius = 14;                                          // Theme.radiusLg
     bool dark = false;                                          // Theme.dark (the presets' shades)
+    QPointer<canvasview::CanvasCards> cards; // a group's background picture's URL (its pictureUrl)
 
     static CanvasBoardLook fromMap(const QVariantMap &look);
 };
@@ -89,11 +95,14 @@ private:
     void paintGroups(atrament::Window &window, const atrament::PathTransform &t);
     void paintEdges(atrament::Window &window, const atrament::PathTransform &t);
     atrament::Color tinted(const QString &canvasColor, atrament::Color fallback) const;
+    void paintBackground(atrament::Window &window, atrament::Rect frame, const QString &path, const QString &style);
 
     QPointer<canvasview::CanvasEditor> m_board;
     std::vector<QMetaObject::Connection> m_connections;
     CanvasBoardLook m_look;
     std::vector<Drawn> m_groups, m_edges;
+    std::shared_ptr<editor::atr::PictureCache> m_pictures;
+    int m_subscription = 0;
 };
 
 } // namespace brulion::views::atr

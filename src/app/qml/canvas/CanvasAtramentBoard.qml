@@ -11,6 +11,8 @@ import Brulion
 AtramentView {
     id: layer
 
+    /// The canvas's CanvasCards (a group's background picture's URL).
+    property QtObject cards
     view: "canvasboard"
     enabled: false // (the board takes every gesture)
     viewLook: ({
@@ -19,7 +21,8 @@ AtramentView {
         strongBorder: Theme.borderStrong,
         sunken: Theme.bgSunken,
         radius: Theme.radiusLg,
-        dark: Theme.dark
+        dark: Theme.dark,
+        cards: layer.cards
     })
     Accessible.ignored: true
 }

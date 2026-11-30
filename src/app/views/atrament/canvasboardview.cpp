@@ -1,6 +1,8 @@
 #include "canvasboardview.h"
 
 #include "canvas/geometry.h"
+#include "canvascards.h"
+#include "picturecache.h"
 #include "canvaseditor.h"
 #include "canvasmodels.h"
 #include "scene/vectoricon.h"
@@ -72,19 +74,22 @@ CanvasBoardLook CanvasBoardLook::fromMap(const QVariantMap &map)
 {
     CanvasBoardLook look = lookFields(map, kColors, kSizes);
     look.dark = map.value(u"dark"_s).toBool();
+    look.cards = qobject_cast<canvasview::CanvasCards *>(map.value(u"cards"_s).value<QObject *>());
     return look;
 }
 
 CanvasBoardView::CanvasBoardView(at::Context<CanvasBoardView> &cx, CanvasEditor *board)
     : m_board(board)
+    , m_pictures(editor::atr::PictureCache::shared())
 {
-    if (!board)
-        return;
     at::App *app = &cx.app();
     const at::EntityId id = cx.entityId();
     auto redraw = [app, id] {
         app->updateEntity<CanvasBoardView>(id, [](CanvasBoardView &, at::Context<CanvasBoardView> &c) { c.notify(); });
     };
+    m_subscription = m_pictures->subscribe(redraw); // (a group's background picture decoded)
+    if (!board)
+        return;
     // (The cards' and edges' lists in view follow the content, the view and the selection: these
     // three redraw it.)
     for (const auto signal : {&CanvasEditor::contentChanged, &CanvasEditor::viewChanged, &CanvasEditor::selectionChanged})
@@ -93,6 +98,7 @@ CanvasBoardView::CanvasBoardView(at::Context<CanvasBoardView> &cx, CanvasEditor 
 
 CanvasBoardView::~CanvasBoardView()
 {
+    m_pictures->unsubscribe(m_subscription);
     for (const QMetaObject::Connection &c : m_connections)
         QObject::disconnect(c);
 }
@@ -168,8 +174,42 @@ void CanvasBoardView::paintGroups(at::Window &window, const at::PathTransform &t
         window.paintQuad(frame, at::Background::solid(tinted ? tint.fadedBy(0.08f) : m_look.sunken.fadedBy(0.55f)),
                          border, selected ? m_look.accent : tinted ? tint : m_look.strongBorder,
                          at::Corners::all(m_look.radius * t.scale));
+        const QString background = nodes->data(i, CanvasNodeModel::BackgroundRole).toString();
+        if (!background.isEmpty())
+            paintBackground(window, frame, background, nodes->data(i, CanvasNodeModel::BackgroundStyleRole).toString());
         m_groups.push_back({row, frame});
     }
+}
+
+// A group's background picture (CanvasCard.qml's Image in its frame, clipped to it, at 0.85): "repeat"
+// tiled at its own pixels (canvas units), "ratio" fitted whole, else covering the frame; decoded at
+// about the size shown (its own pixels for tiles).
+void CanvasBoardView::paintBackground(at::Window &window, at::Rect frame, const QString &path, const QString &style)
+{
+    const QUrl url = m_look.cards ? m_look.cards->pictureUrl(path) : QUrl();
+    if (!url.isValid())
+        return;
+    const bool repeat = style == u"repeat";
+    const int side = repeat ? editor::atr::PictureCache::MaxSide
+                            : editor::atr::PictureCache::sideFor(frame.width() * 1.5f, frame.height() * 1.5f, window.scaleFactor());
+    const editor::atr::PictureCache::Result r = m_pictures->picture(u"canvas-group:"_s + path, url, side);
+    if (!r.image)
+        return;
+    window.pushContentMask(frame);
+    if (repeat) {
+        // (A tile is the picture's own pixels in canvas units: the world's scale.)
+        const float zoom = float(m_board ? m_board->zoom() : 1);
+        const QSize own = r.natural.isValid() ? r.natural : QSize(r.image->width, r.image->height);
+        const float w = std::max(1.0f, float(own.width()) * zoom), h = std::max(1.0f, float(own.height()) * zoom);
+        for (float y = frame.top(); y < frame.bottom(); y += h)
+            for (float x = frame.left(); x < frame.right(); x += w)
+                window.paintPicture(at::Rect::fromXYWH(x, y, w, h), {}, r.image, 0.85f);
+    } else {
+        const at::Size image{float(r.image->width), float(r.image->height)};
+        window.paintPicture(at::Img::fitRect(image, frame, style == u"ratio" ? at::ObjectFit::Contain : at::ObjectFit::Cover),
+                            {}, r.image, 0.85f);
+    }
+    window.popContentMask();
 }
 
 // An edge (CanvasEdge.qml): the selection's ring under it, the curve with round caps, the
