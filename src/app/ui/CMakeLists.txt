@@ -116,26 +116,37 @@ target_link_libraries(brulion_ui_scroll PUBLIC Qt6::Core Qt6::Quick)
 qt_extract_metatypes(brulion_ui_scroll)
 brulion_set_warnings(brulion_ui_scroll)
 
-# brulion_ui_memory — what keeps the app's memory bounded by what the screen shows
-# (docs/PERFORMANCE.md "Pictures and memory"): NearView (nearview.h), the attached type that tells
-# an item whether it is in or near its window's view — a picture holds its pixels only there —;
-# PictureDecode (picturedecode.h), the size a picture is decoded at for the place that shows it;
-# MemoryKeeper (memorykeeper.h), which hands freed memory back to the system once the app is quiet
-# (platform/processmemory.h); MemoryPolicy (memorypolicy.h), which says what is kept for speed and
-# lets go of everything hidden once the app is away (docs/PERFORMANCE.md "Memory: only what is in
-# use"). Qt Quick's public API only; a static library so that tests/app/memory
-# drives them with a window without the app; registered as "NearView", "PictureDecode" and
-# "MemoryPolicy" by qmlforeign.h, the keeper and the policy are made by main().
+# brulion_ui_memory — what keeps the app's memory bounded (docs/PERFORMANCE.md "Pictures and
+# memory"): PictureDecode (picturedecode.h), the size a picture is decoded at for the place that
+# shows it; MemoryKeeper (memorykeeper.h), which hands freed memory back to the system once the app
+# is quiet (platform/processmemory.h); MemoryPolicy (memorypolicy.h), which says what is kept for
+# speed and lets go of everything hidden once the app is away (docs/PERFORMANCE.md "Memory: only
+# what is in use"), told of the app's windows by its host (memoryhost.h). No Qt Quick: the app's
+# entry without it (docs/ATRAMENT.md "The app's entry") links it.
+# brulion_ui_memory_quick — the Qt Quick side: NearView (nearview.h), the attached type that tells
+# an item whether it is in or near its window's view — a picture holds its pixels only there —, and
+# QuickMemoryHost (quickmemoryhost.h), the policy's host in the Qt Quick app (the application's
+# state, its windows, the QML engine). Static libraries so that tests/app/memory drives them
+# without the app; registered as "NearView", "PictureDecode" and "MemoryPolicy" by qmlforeign.h,
+# the keeper, the policy and its host are made by main().
 qt_add_library(brulion_ui_memory STATIC
-    nearview.h nearview.cpp
     picturedecode.h picturedecode.cpp
     memorykeeper.h memorykeeper.cpp
+    memoryhost.h
     memorypolicy.h memorypolicy.cpp
 )
 target_include_directories(brulion_ui_memory PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(brulion_ui_memory PUBLIC Qt6::Core Qt6::Gui Qt6::Quick PRIVATE brulion_platform)
+target_link_libraries(brulion_ui_memory PUBLIC Qt6::Core Qt6::Gui PRIVATE brulion_platform)
 qt_extract_metatypes(brulion_ui_memory)
 brulion_set_warnings(brulion_ui_memory)
+qt_add_library(brulion_ui_memory_quick STATIC
+    nearview.h nearview.cpp
+    quickmemoryhost.h quickmemoryhost.cpp
+)
+target_include_directories(brulion_ui_memory_quick PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(brulion_ui_memory_quick PUBLIC brulion_ui_memory Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
+qt_extract_metatypes(brulion_ui_memory_quick)
+brulion_set_warnings(brulion_ui_memory_quick)
 
 # brulion_ui_viewport — ViewportObservers (viewportobservers.h): once a frame the empty texts of a
 # window stop observing its viewport, so that a scroll step no longer walks the item tree down to

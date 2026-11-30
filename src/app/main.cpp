@@ -10,6 +10,7 @@
 #include "ui/keyboardsources.h"
 #include "ui/memorykeeper.h" // freed memory goes back to the system once the app is quiet (MemoryKeeper)
 #include "ui/memorypolicy.h" // what is kept for speed, and let go of while the app is away (MemoryPolicy)
+#include "ui/quickmemoryhost.h" // the policy's host in the Qt Quick app: its windows and engine
 #include "ui/qmlshutdown.h" // the QML gone before the engine and the application object at quit
 #include "ui/smoothscroll.h" // the wheel and the scroll bars scroll like a web browser (SmoothScroll)
 #include "ui/viewportobservers.h" // empty texts stop making every scroll step walk the page
@@ -442,12 +443,6 @@ int main(int argc, char *argv[])
     QObject::connect(androidBridge, &brulion::platform::AndroidBridge::lowOnMemory, memoryPolicy,
                      &brulion::ui::MemoryPolicy::lowOnMemory);
 #endif
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    // A hidden window (the tray, minimised) gives up its scene graph and its graphics context too:
-    // tried on X11 and Wayland with Mesa (docs/PERFORMANCE.md "Memory: only what is in use");
-    // elsewhere only with BRULION_RELEASE_GRAPHICS=1 until it was tried there.
-    memoryPolicy->setReleasesGraphics(true);
-#endif
     // Qt Quick opens file: URLs itself: a URL property naming a file of another machine (on Windows
     // a connection to it) is emptied, unless it is the open notebook's (localnetwork.h). Installed
     // in the app's one QML engine (every window and self-test lives in it); before the controller,
@@ -467,7 +462,15 @@ int main(int argc, char *argv[])
     engine.setNetworkAccessManagerFactory(&networkFactory);
 #endif
     engine.addUrlInterceptor(&fileUrlGuard);
-    memoryPolicy->setEngine(&engine);
+    // The policy's host: the application's state, its windows, the engine's garbage (memoryhost.h).
+    auto memoryHost = std::make_unique<brulion::ui::QuickMemoryHost>(&engine);
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    // A hidden window (the tray, minimised) gives up its scene graph and its graphics context too:
+    // tried on X11 and Wayland with Mesa (docs/PERFORMANCE.md "Memory: only what is in use");
+    // elsewhere only with BRULION_RELEASE_GRAPHICS=1 until it was tried there.
+    memoryHost->setReleasesGraphics(true);
+#endif
+    memoryPolicy->setHost(std::move(memoryHost));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     // image://drawing/…: the previews of drawings in the light or the dark theme (Workspace::drawingUrl).

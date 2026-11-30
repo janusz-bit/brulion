@@ -10,16 +10,20 @@ if(TARGET brulion_ui_memory)
     brulion_add_test(tst_memory_keeper
         SOURCES tst_memory_keeper.cpp
         LIBS brulion_ui_memory brulion_platform)
+    # MemoryPolicy over a host (memoryhost.h): QtCore only, a fake host.
+    brulion_add_test(tst_memory_host
+        SOURCES tst_memory_host.cpp
+        LIBS brulion_ui_memory brulion_platform)
     if(EXISTS "${_brulion_qt_qml_root}/QtQuick")
         brulion_add_test(tst_near_view
             SOURCES tst_near_view.cpp
-            LIBS brulion_ui_memory brulion_platform Qt6::Qml Qt6::Quick)
+            LIBS brulion_ui_memory_quick brulion_platform Qt6::Qml Qt6::Quick)
         set_tests_properties(tst_near_view PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH}"
             TIMEOUT 120)
         brulion_add_test(tst_memory_policy
             SOURCES tst_memory_policy.cpp
-            LIBS brulion_ui_memory brulion_platform Qt6::Qml Qt6::Quick)
+            LIBS brulion_ui_memory_quick brulion_platform Qt6::Qml Qt6::Quick)
         # (Its waits are multiplied by BRULION_TEST_SLOWDOWN: under the sanitizers it takes ~120 s.)
         set_tests_properties(tst_memory_policy PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH}"

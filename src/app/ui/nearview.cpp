@@ -1,5 +1,7 @@
 #include "nearview.h"
 
+#include "memorykeeper.h"
+
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QGuiApplication>
@@ -414,6 +416,8 @@ void NearView::setNear(bool near)
         ++g_releases;
         if (const std::function<void()> &hook = releasedHook())
             hook();
+        else if (MemoryKeeper *keeper = MemoryKeeper::existing())
+            keeper->released(); // (the pixels let go: the keeper hands the memory back once quiet)
     }
 }
 

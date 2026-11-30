@@ -1,6 +1,5 @@
 #include "memorykeeper.h"
 
-#include "nearview.h"
 #include "processmemory.h"
 
 #include <QCoreApplication>
@@ -20,22 +19,32 @@ Q_LOGGING_CATEGORY(lcMemory, "brulion.memory", QtInfoMsg)
 
 } // namespace
 
-MemoryKeeper *MemoryKeeper::instance()
+namespace {
+
+QPointer<MemoryKeeper> &theKeeper()
 {
     static QPointer<MemoryKeeper> keeper;
+    return keeper;
+}
+
+} // namespace
+
+MemoryKeeper *MemoryKeeper::existing()
+{
+    return theKeeper();
+}
+
+MemoryKeeper *MemoryKeeper::instance()
+{
+    QPointer<MemoryKeeper> &keeper = theKeeper();
     if (!keeper && QCoreApplication::instance()) {
         keeper = new MemoryKeeper(QCoreApplication::instance());
-        // Pictures out of reach of the view let go of their pixels.
-        NearView::setReleased([] {
-            if (keeper)
-                keeper->released();
-        });
         // In the background (a phone's home screen, another app in front): what is free goes back
         // at once — the system counts it against the app.
         if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
             connect(gui, &QGuiApplication::applicationStateChanged, keeper, [](Qt::ApplicationState state) {
-                if (keeper && state != Qt::ApplicationActive)
-                    keeper->releaseNow();
+                if (MemoryKeeper *made = theKeeper(); made && state != Qt::ApplicationActive)
+                    made->releaseNow();
             });
         }
     }

@@ -4,15 +4,7 @@
 #include "processmemory.h"
 
 #include <QCoreApplication>
-#include <QEvent>
-#include <QGuiApplication>
 #include <QLoggingCategory>
-#include <QMetaProperty>
-#include <QPixmapCache>
-#include <QQmlEngine>
-#include <QQuickItem>
-#include <QQuickWindow>
-#include <QWindow>
 
 #include <algorithm>
 #include <utility>
@@ -26,36 +18,6 @@ Q_LOGGING_CATEGORY(lcMemory, "brulion.memory", QtInfoMsg)
 /// The deletions letGo() started (views and popups: deleteLater) run before the engine and the
 /// windows are asked for what they held.
 constexpr int kReleaseDelayMs = 250;
-
-/// Makes every Shape under `item` build its nodes again. Qt Quick's Shape (6.12) keeps pointers to
-/// the nodes it made and makes a path's nodes only when the path changes: once its window's scene
-/// graph was released it draws nothing when the window is shown again (the notebook's round mark
-/// lost its fill), and at its next change it would delete the released nodes once more. A Shape
-/// starts over when its renderer is another one: asked for another renderer, polished, and asked
-/// for its own again. (The software renderer has one node it fills every time: nothing to do, and
-/// nothing changes there.)
-void rebuildShapes(QQuickItem *item)
-{
-    if (!item)
-        return;
-    if (item->inherits("QQuickShape")) {
-        const QMetaObject *meta = item->metaObject();
-        const int index = meta->indexOfProperty("preferredRendererType");
-        if (index >= 0) {
-            const QMetaProperty property = meta->property(index);
-            const QVariant own = property.read(item);
-            // (QQuickShape::RendererType: GeometryRenderer 1, CurveRenderer 4.)
-            const int other = own.toInt() == 4 ? 1 : 4;
-            if (property.write(item, other)) {
-                item->ensurePolished();
-                property.write(item, own);
-            }
-        }
-    }
-    const QList<QQuickItem *> children = item->childItems();
-    for (QQuickItem *child : children)
-        rebuildShapes(child);
-}
 
 } // namespace
 
@@ -78,7 +40,6 @@ MemoryPolicy::MemoryPolicy(QObject *parent) : QObject(parent)
     connect(&m_releaseTimer, &QTimer::timeout, this, &MemoryPolicy::release);
     m_idleTimer.setSingleShot(true);
     connect(&m_idleTimer, &QTimer::timeout, this, &MemoryPolicy::idleCheck);
-    setReleasesGraphics(false); // (BRULION_RELEASE_GRAPHICS=1 turns it on by itself)
     bool viewOk = false;
     if (const int viewMs = qEnvironmentVariableIntValue("BRULION_HIDDEN_VIEW_MS", &viewOk); viewOk && viewMs >= 0)
         m_hiddenViewMs = viewMs;
@@ -146,32 +107,26 @@ void MemoryPolicy::setHiddenViewMs(int ms)
     Q_EMIT limitsChanged();
 }
 
-void MemoryPolicy::setEngine(QQmlEngine *engine)
+void MemoryPolicy::setHost(std::unique_ptr<MemoryHost> host)
 {
-    m_engine = engine;
-}
-
-void MemoryPolicy::setReleasesGraphics(bool on)
-{
-    // (The environment has the last word: to try it where it is off, to rule it out where it is on.)
-    const QString asked = qEnvironmentVariable("BRULION_RELEASE_GRAPHICS");
-    m_releasesGraphics = asked == QLatin1String("1") || (on && asked != QLatin1String("0"));
+    m_host = std::move(host);
+    if (!m_host)
+        return;
+    m_host->changed = [this] { evaluate(); };
+    m_host->used = [this] { used(); };
+    evaluate();
 }
 
 void MemoryPolicy::follow()
 {
-    auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance());
-    if (!gui || switchedOff())
+    if (switchedOff())
         return;
-    connect(gui, &QGuiApplication::applicationStateChanged, this, &MemoryPolicy::evaluate);
-    // The desktop's low-memory word, asked now and then (Android tells: lowOnMemory()).
+    // The desktop's low-memory word, asked now and then (Android tells: lowOnMemory()). The app's
+    // presence and the user's actions come from the host (setHost).
     m_lowCheck.setInterval(30000);
     m_lowCheck.setTimerType(Qt::VeryCoarseTimer);
     connect(&m_lowCheck, &QTimer::timeout, this, &MemoryPolicy::checkSystemMemory);
     m_lowCheck.start();
-    // A window shown or hidden (minimised, sent to the tray, covered on a phone) tells nobody but
-    // itself: its Expose events are the application's.
-    gui->installEventFilter(this);
     evaluate();
 }
 
@@ -182,28 +137,6 @@ void MemoryPolicy::setFollowsApplication(bool follows)
     m_follows = follows;
     if (follows)
         evaluate();
-}
-
-bool MemoryPolicy::eventFilter(QObject *watched, QEvent *event)
-{
-    switch (event->type()) {
-    case QEvent::Expose:
-        if (m_follows && watched->isWindowType())
-            QMetaObject::invokeMethod(this, &MemoryPolicy::evaluate, Qt::QueuedConnection);
-        break;
-    // The user does something (as a window gets it: once an event, whatever handles it).
-    case QEvent::KeyPress:
-    case QEvent::MouseButtonPress:
-    case QEvent::Wheel:
-    case QEvent::TouchBegin:
-    case QEvent::TouchEnd:
-    case QEvent::TabletPress:
-        if (watched->isWindowType())
-            used();
-        break;
-    default: break;
-    }
-    return false;
 }
 
 void MemoryPolicy::setIdleMs(int ms)
@@ -246,21 +179,11 @@ void MemoryPolicy::idleCheck()
 
 void MemoryPolicy::evaluate()
 {
-    if (!m_follows)
+    // (Without a host nothing says the app left: it stays as it is, in use.)
+    if (!m_follows || !m_host)
         return;
-    const Qt::ApplicationState state = QGuiApplication::applicationState();
-    bool shown = false;
-    // (A phone's app in the background keeps its window object: its state says it is not shown.)
-    if (state != Qt::ApplicationSuspended && state != Qt::ApplicationHidden) {
-        const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
-        for (const QWindow *window : windows) {
-            if (window->isExposed()) {
-                shown = true;
-                break;
-            }
-        }
-    }
-    setState(state == Qt::ApplicationActive, shown);
+    const MemoryHost::Presence presence = m_host ? m_host->presence() : MemoryHost::Presence::InFront;
+    setState(presence == MemoryHost::Presence::InFront, presence != MemoryHost::Presence::Away);
 }
 
 void MemoryPolicy::setState(bool active, bool shown)
@@ -380,35 +303,10 @@ void MemoryPolicy::letGoNow(bool hidden)
 void MemoryPolicy::release()
 {
     const bool hidden = std::exchange(m_releaseHidden, false);
-    if (m_engine) {
-        // The wrappers of what was deleted, then the QML types nothing uses any more (the views
-        // and dialogs just let go, and what only they needed).
-        m_engine->collectGarbage();
-        m_engine->trimComponentCache();
-    }
-    const QList<QWindow *> windows = QGuiApplication::topLevelWindows();
-    for (QWindow *window : windows) {
-        auto *quick = qobject_cast<QQuickWindow *>(window);
-        if (!quick)
-            continue;
-        // A window nobody sees gives up its scene graph and its graphics context (textures, glyph
-        // caches, the renderer's buffers): Qt Quick builds them again when it is shown. One that
-        // is shown only drops what it cached.
-        const bool unseen = hidden && m_releasesGraphics && !quick->isExposed();
-        const bool persistentSceneGraph = quick->isPersistentSceneGraph();
-        const bool persistentGraphics = quick->isPersistentGraphics();
-        if (unseen) {
-            quick->setPersistentSceneGraph(false);
-            quick->setPersistentGraphics(false);
-        }
-        quick->releaseResources();
-        if (unseen) {
-            quick->setPersistentSceneGraph(persistentSceneGraph);
-            quick->setPersistentGraphics(persistentGraphics);
-            rebuildShapes(quick->contentItem());
-        }
-    }
-    QPixmapCache::clear();
+    // What the windows and the engine cached (the host's: a window nobody sees may give up its
+    // graphics too).
+    if (m_host)
+        m_host->releaseCaches(hidden);
     // The allocator's free pages, and the pages of the program and its libraries: what the app
     // touches while it is away is mapped again as it goes.
     if (MemoryKeeper *keeper = MemoryKeeper::instance())

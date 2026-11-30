@@ -45,7 +45,7 @@
 //                             or not, whatever the platform's default (`releasesGraphics`)
 //
 //   ui::MemoryPolicy *policy = ui::MemoryPolicy::instance();
-//   policy->setEngine(&engine);
+//   policy->setHost(std::make_unique<ui::QuickMemoryHost>(&engine)); // (quickmemoryhost.h)
 //   connect(policy, &ui::MemoryPolicy::letGo, spell, &SpellCheck::unload);
 #pragma once
 
@@ -54,9 +54,10 @@
 #include <QPointer>
 #include <QTimer>
 
-#include <functional>
+#include "memoryhost.h"
 
-class QQmlEngine;
+#include <functional>
+#include <memory>
 
 namespace brulion::ui {
 
@@ -114,14 +115,14 @@ public:
     int idleMs() const { return m_idleMs; }
     void setIdleMs(int ms);
 
-    /// The engine whose garbage and unused types go when the app is away (main() sets it).
-    void setEngine(QQmlEngine *engine);
-    /// A window that is not shown gives up its scene graph and its graphics context when the app
-    /// is away, and builds them again when it is shown (false, the default: it only drops what it
-    /// cached). main() turns it on where it was tried — Linux, X11 and Wayland —;
-    /// BRULION_RELEASE_GRAPHICS=1 / 0 in the environment decides elsewhere, or against it.
-    bool releasesGraphics() const { return m_releasesGraphics; }
-    void setReleasesGraphics(bool on);
+    /// What the policy knows of the app's windows and how their caches go (memoryhost.h; main()
+    /// sets the Qt Quick app's, QuickMemoryHost). The policy sets the host's callbacks and asks it
+    /// at once. Without a host nothing is evaluated: the app stays in use, never away, nothing
+    /// cached to release — not "in front": that would count as having been active once
+    /// (m_everActive) before main() sets the host, and a window shown but never in front (no window
+    /// manager) would then go away.
+    void setHost(std::unique_ptr<MemoryHost> host);
+    MemoryHost *host() const { return m_host.get(); }
 
     /// The question checkSystemMemory() asks (tests; default platform::systemMemoryLow()).
     void setSystemMemoryLow(std::function<bool()> check) { m_systemMemoryLow = std::move(check); }
@@ -136,7 +137,7 @@ public:
     void setState(bool active, bool shown);
 
 public Q_SLOTS:
-    /// The user did something (the policy sees keys, clicks, touches and the wheel by itself).
+    /// The user did something (the host tells keys, clicks, touches and the wheel).
     void used();
     /// Everything hidden goes now, as when the app has been away long enough (`hidden`: as with no
     /// window shown). The app stays in use.
@@ -162,9 +163,6 @@ Q_SIGNALS:
     /// In use, but nothing was done for `idleMs`: the program's own pages are let go of.
     void idle();
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
     bool m_savesMemory = false;
     std::function<bool()> m_systemMemoryLow;
@@ -179,7 +177,7 @@ private:
     void startIdle(int ms);
     void idleCheck();
 
-    QPointer<QQmlEngine> m_engine;
+    std::unique_ptr<MemoryHost> m_host;
     QTimer m_awayTimer;    ///< the app becomes "away" when it fires
     QTimer m_releaseTimer; ///< after letGo(): the deletions it started have run
     QTimer m_idleTimer;    ///< running while the user did something less than `idleMs` ago
@@ -192,7 +190,6 @@ private:
     int m_idleMs = 12 * 1000;
     int m_runs = 0;
     bool m_follows = true;
-    bool m_releasesGraphics = false;
     bool m_active = false;
     bool m_shown = true;
     bool m_everActive = false; ///< the app was in front at least once

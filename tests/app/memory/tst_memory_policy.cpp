@@ -3,6 +3,7 @@
 // in front with its window shown —, what it tells then (letGo(), released()), that it is in use
 // again at once, and that a hidden window gives up its scene graph and draws again when shown.
 #include "memorypolicy.h"
+#include "quickmemoryhost.h"
 
 #include <QKeyEvent>
 #include <QQmlComponent>
@@ -12,7 +13,10 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <memory>
+
 using brulion::ui::MemoryPolicy;
+using brulion::ui::QuickMemoryHost;
 
 namespace {
 
@@ -20,9 +24,12 @@ constexpr int Slowdown = BRULION_TEST_SLOWDOWN;
 
 /// A policy driven by the test (not the application's state), with short delays.
 struct Policy {
-    Policy()
+    explicit Policy(QQmlEngine *engine = nullptr)
     {
         policy.setFollowsApplication(false);
+        auto quick = std::make_unique<QuickMemoryHost>(engine);
+        host = quick.get();
+        policy.setHost(std::move(quick));
         // (What these checks are about: the policy that lets go, "Save memory" in Settings.)
         policy.setSavesMemory(true);
         policy.setUnfocusedMs(120 * Slowdown);
@@ -30,6 +37,7 @@ struct Policy {
         policy.setStartMs(40 * Slowdown);
     }
     MemoryPolicy policy;
+    QuickMemoryHost *host = nullptr; // (the policy's)
     QSignalSpy letGo{&policy, &MemoryPolicy::letGo};
     QSignalSpy released{&policy, &MemoryPolicy::released};
     QSignalSpy inUse{&policy, &MemoryPolicy::inUseChanged};
@@ -299,9 +307,7 @@ private Q_SLOTS:
         // A key in a window is something done.
         QQuickWindow window;
         QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
-        qApp->installEventFilter(&p.policy);
-        QCoreApplication::sendEvent(&window, &key);
-        qApp->removeEventFilter(&p.policy);
+        QCoreApplication::sendEvent(&window, &key); // (the host sees the application's events)
         QTRY_COMPARE_WITH_TIMEOUT(idle.size(), 3, 3000 * Slowdown);
         // Away: that is release()'s business. Never: idleMs 0.
         p.policy.setAway(true);
@@ -344,8 +350,7 @@ private Q_SLOTS:
         // letGo() → released(): the engine collects its garbage and drops the types nothing uses
         // (a component made from data among them), and goes on working.
         QQmlEngine engine;
-        Policy p;
-        p.policy.setEngine(&engine);
+        Policy p(&engine);
         QQmlComponent component(&engine);
         component.setData("import QtQml\nQtObject { property var held: null\n"
                           "function make() { held = Qt.createQmlObject('import QtQml; QtObject {}', this); "
@@ -378,11 +383,10 @@ private Q_SLOTS:
         QVERIFY(!before.isNull());
         QCOMPARE(before.pixelColor(before.width() / 3, before.height() / 3), QColor(0xc0, 0x40, 0x20));
 
-        Policy p;
-        p.policy.setEngine(&engine);
-        QVERIFY(!p.policy.releasesGraphics()); // off unless main() turns it on (Linux)
-        p.policy.setReleasesGraphics(true);
-        QVERIFY(p.policy.releasesGraphics());
+        Policy p(&engine);
+        QVERIFY(!p.host->releasesGraphics()); // off unless main() turns it on (Linux)
+        p.host->setReleasesGraphics(true);
+        QVERIFY(p.host->releasesGraphics());
         window->hide();
         QTRY_VERIFY_WITH_TIMEOUT(!window->isExposed(), 2000 * Slowdown);
         p.policy.letGoNow(true);
