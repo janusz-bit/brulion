@@ -360,6 +360,33 @@ TEST(runtimeIds)
     CHECK(runtimeIdOf(~AccessNodeId(0)) == (Id{UiaAppendRuntimeId, 0x7fffffff, 0x7fffffff}));
 }
 
+TEST(automationIds)
+{
+    CHECK_EQ(automationIdOf(0), std::u16string(u"0"));
+    CHECK_EQ(automationIdOf(0xa), std::u16string(u"a"));
+    CHECK_EQ(automationIdOf(0x1f), std::u16string(u"1f"));
+    CHECK_EQ(automationIdOf(0xdeadbeef0123ull), std::u16string(u"deadbeef0123"));
+    CHECK_EQ(automationIdOf(~AccessNodeId(0)), std::u16string(u"ffffffffffffffff"));
+}
+
+TEST(headingLevels)
+{
+    AccessibilityNode h;
+    h.role = Role::Heading;
+    for (int level = 1; level <= 9; ++level) {
+        h.level = level;
+        CHECK(headingLevelOf(h) == std::optional<long>(80050 + level));
+    }
+    h.level = 0;
+    CHECK(!headingLevelOf(h));
+    h.level = 10;
+    CHECK(!headingLevelOf(h));
+    AccessibilityNode b;
+    b.role = Role::Button;
+    b.level = 1;
+    CHECK(!headingLevelOf(b));
+}
+
 TEST(boundsOnTheScreen)
 {
     const Rect r = screenBounds(Rect::fromXYWH(10, 20, 30, 40), 1.5f, {100, 200});

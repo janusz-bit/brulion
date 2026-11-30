@@ -74,6 +74,21 @@ std::array<int, 3> runtimeIdOf(AccessNodeId id)
     return {UiaAppendRuntimeId, int(id & 0x7fffffff), int((id >> 31) & 0x7fffffff)};
 }
 
+std::u16string automationIdOf(AccessNodeId id)
+{
+    std::u16string hex;
+    for (AccessNodeId v = id; v; v >>= 4)
+        hex.insert(hex.begin(), u"0123456789abcdef"[v & 15]);
+    return hex.empty() ? u"0" : hex;
+}
+
+std::optional<long> headingLevelOf(const AccessibilityNode &node)
+{
+    if (node.role != Role::Heading || node.level < 1 || node.level > 9)
+        return std::nullopt;
+    return 80051 + node.level - 1; // HeadingLevel1 …
+}
+
 Rect screenBounds(Rect bounds, float scale, Point clientOrigin)
 {
     return Rect::fromXYWH(clientOrigin.x + bounds.origin.x * scale, clientOrigin.y + bounds.origin.y * scale,
@@ -86,9 +101,8 @@ namespace {
 
 // (UIA_E_ELEMENTNOTAVAILABLE: the node is gone, or the window.)
 constexpr HRESULT kGone = HRESULT(0x80040201L);
-// (UIA_HeadingLevelPropertyId and HeadingLevel1, newer than some SDKs' headers.)
+// (UIA_HeadingLevelPropertyId, newer than some SDKs' headers.)
 constexpr PROPERTYID kHeadingLevelProperty = 30173;
-constexpr long kHeadingLevel1 = 80051;
 
 // The window's side, shared by its providers: gone (null window) once the window is.
 struct Exposed {
@@ -411,13 +425,7 @@ HRESULT Node::GetPropertyValue(PROPERTYID property, VARIANT *out)
         if (!n->description.empty())
             text(n->description);
         break;
-    case UIA_AutomationIdPropertyId: {
-        std::u16string id;
-        for (AccessNodeId v = n->id; v; v >>= 4)
-            id.insert(id.begin(), u"0123456789abcdef"[v & 15]);
-        text(id);
-        break;
-    }
+    case UIA_AutomationIdPropertyId: text(automationIdOf(n->id)); break;
     case UIA_FrameworkIdPropertyId: text(u"Atrament"); break;
     case UIA_IsKeyboardFocusablePropertyId: flag(n->states.focusable); break;
     case UIA_HasKeyboardFocusPropertyId: flag(n->states.focused); break;
@@ -427,9 +435,9 @@ HRESULT Node::GetPropertyValue(PROPERTYID property, VARIANT *out)
     case UIA_IsControlElementPropertyId:
     case UIA_IsContentElementPropertyId: flag(true); break;
     case kHeadingLevelProperty:
-        if (n->role == Role::Heading && n->level >= 1 && n->level <= 9) {
+        if (const auto level = headingLevelOf(*n)) {
             out->vt = VT_I4;
-            out->lVal = kHeadingLevel1 + n->level - 1;
+            out->lVal = *level;
         }
         break;
     default: break;
@@ -449,11 +457,10 @@ HRESULT Node::Navigate(NavigateDirection direction, IRawElementProviderFragment 
     switch (direction) {
     case NavigateDirection_Parent: to = parent; break;
     case NavigateDirection_NextSibling: to = parent ? t->child(*parent, n->indexInParent + 1) : nullptr; break;
-    case NavigateDirection_PreviousSibling:
-        to = parent && n->indexInParent > 0 ? t->child(*parent, n->indexInParent - 1) : nullptr;
-        break;
-    case NavigateDirection_FirstChild: to = n->childCount ? t->child(*n, 0) : nullptr; break;
-    case NavigateDirection_LastChild: to = n->childCount ? t->child(*n, n->childCount - 1) : nullptr; break;
+    // (child() is null outside the children.)
+    case NavigateDirection_PreviousSibling: to = parent ? t->child(*parent, n->indexInParent - 1) : nullptr; break;
+    case NavigateDirection_FirstChild: to = t->child(*n, 0); break;
+    case NavigateDirection_LastChild: to = t->child(*n, n->childCount - 1); break;
     }
     *out = fragment(to);
     return S_OK;
