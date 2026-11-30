@@ -223,7 +223,12 @@ public:
     // moves out of view.
     void revealRect(Rect rect);
 
-    HitboxId insertHitbox(Rect bounds, HitboxBehavior behavior = HitboxBehavior::Normal);
+    // `pressable`: a press there does something (a click's element): it grows to the platform's
+    // minimumHitSize() where the drawn box is smaller (hitsAt).
+    HitboxId insertHitbox(Rect bounds, HitboxBehavior behavior = HitboxBehavior::Normal, bool pressable = false);
+    // A pressable element's box as the platform's minimum grows it: centred on `bounds`, each side
+    // at least minimumHitSize() (a screen reader's box of a small button).
+    Rect grownHitBounds(Rect bounds) const;
     // Under the pointer in the frame being built (after prepaint) or on screen (between frames).
     bool isHovered(HitboxId hitbox) const;
     Rect hitboxBounds(HitboxId hitbox) const;
@@ -334,6 +339,8 @@ private:
     struct Hitbox {
         Rect bounds; // clipped by the content mask
         HitboxBehavior behavior = HitboxBehavior::Normal;
+        bool pressable = false;
+        Rect mask; // the content mask it was inserted in (a grown box stays inside it)
     };
     struct CursorRequest {
         HitboxId hitbox;
@@ -394,6 +401,9 @@ private:
 
     void computeHitTest(Frame &frame, Point position);
     std::vector<HitboxId> hitsAt(const Frame &frame, Point position) const;
+    // The pressable hitbox above `floor` whose grown box holds `position`, the nearest drawn box
+    // first, the topmost of equally near ones (0: none).
+    HitboxId nearestGrownHit(const Frame &frame, Point position, std::size_t floor) const;
     void updateCursor();
     bool dispatchMouse(const PlatformInput &input);
     // --- touch (ui/touch.cpp)

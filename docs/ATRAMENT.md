@@ -3047,7 +3047,15 @@ cost asked first; the rest below as each lands.
   change), by which a pressable element's hitbox and its accessibility bounds grow around its
   drawn box (centred, never over a neighbour's own drawn box: the growth stops halfway), as
   Material's minimum interactive size; the drawing stays. ThemeTokens' `touchTarget` stays the
-  design's (what an element is drawn as), this is the platform's floor.
+  design's (what an element is drawn as), this is the platform's floor. **Built** (2026-11-30):
+  `Window::hitsAt` takes the drawn boxes as before, then the nearest pressable hitbox (a click's,
+  not disabled) whose box grown to the minimum (kept inside its content mask) holds the point goes
+  on top unless it is hit already — the nearest drawn box when two grown ones overlap (the topmost
+  of equally near ones), none below what blocks the mouse; a pressable element's accessibility node has the grown
+  box (`Window::grownHitBounds`); the Qt host gives 48 on Android, the test platform what a test
+  sets (`setMinimumHitSize`). Tests: `tst_atrament_ui` smallTargetsGrowToTheMinimum,
+  nearestGrownTargetTakesTheTap, growingStopsAtWhatBlocks, growingOnlyWherePlatformAsks,
+  grownTargetsForScreenReaders.
 * **Accessibility**: `Div::ariaLive(Live::Polite | Assertive)` → `AccessibilityNode::live` (a change
   of its name or text announced: Android `setLiveRegion`, the web's `aria-live`, AT-SPI's
   `live` attribute through AccessKit); `Div::ariaValueText(…)` → `valueText` (a slider's "100 %":
@@ -3062,7 +3070,8 @@ cost asked first; the rest below as each lands.
   `ViewConfiguration` scaled ones), `ui/touch.h`'s 50 and 8000 its defaults.
 * **The Linux stream's asks** (2026-11-30): *keys between `focus()` and the next frame* — a key
   for an element focused since the drawn frame waits for that frame (the window draws it first, at
-  once), so it reaches the element's own listeners, not the old path's; *Tab in the gallery* — the
+  once), so it reaches the element's own listeners, not the old path's (**built**:
+  `Window::dispatchInput`, `tst_atrament_ui` keyBeforeTheFrameReachesTheNewFocus); *Tab in the gallery* — the
   focus ring follows a Tab (a refresh with the new focus, as above); *the appearance for views* —
   `Window::appearance()` (per window, built), no second one on the platform; *the title bar where
   `decorations()` is `Client`* — a core control, `titleBar(title, buttons)` in `controls.h`: a

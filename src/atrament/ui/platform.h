@@ -261,6 +261,10 @@ public:
     // A finger held still this long is a long press (Android's GestureDetector: 400 ms by default),
     // when the platform's input method selects a word in a focused field.
     virtual std::chrono::milliseconds longPressInterval() const { return std::chrono::milliseconds(400); }
+    // The smallest box a press is taken in (logical px; Android's 48 dp, Material's minimum
+    // interactive size): a pressable element's hitbox and accessibility bounds grow to it around
+    // their drawn box, never over another's own; 0, the default: the drawn box only.
+    virtual float minimumHitSize() const { return 0; }
     // The fling's limits of the platform's own lists (Android: ViewConfiguration's scaled ones).
     virtual FlingLimits flingLimits() const { return {}; }
     // Shows the system's share sheet with `request`; false: the platform has none (the caller

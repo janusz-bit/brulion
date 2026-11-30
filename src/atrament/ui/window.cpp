@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace brulion::atrament {
 
@@ -568,12 +569,48 @@ ContentMask Window::deviceMask() const
 
 // --- hit testing
 
-HitboxId Window::insertHitbox(Rect bounds, HitboxBehavior behavior)
+HitboxId Window::insertHitbox(Rect bounds, HitboxBehavior behavior, bool pressable)
 {
     if (!m_building)
         return 0;
-    m_building->hitboxes.push_back(Hitbox { bounds.intersected(contentMask()), behavior });
+    m_building->hitboxes.push_back(Hitbox { bounds.intersected(contentMask()), behavior, pressable, contentMask() });
     return HitboxId(m_building->hitboxes.size());
+}
+
+Rect Window::grownHitBounds(Rect bounds) const
+{
+    const float minimum = m_app.platform().minimumHitSize();
+    const float w = std::max(bounds.width(), minimum);
+    const float h = std::max(bounds.height(), minimum);
+    return Rect { {bounds.center().x - w / 2, bounds.center().y - h / 2}, {w, h} };
+}
+
+namespace {
+// How far `p` is from `r` (0 inside it).
+float distanceTo(Rect r, Point p)
+{
+    const float dx = std::max({r.left() - p.x, 0.0f, p.x - r.right()});
+    const float dy = std::max({r.top() - p.y, 0.0f, p.y - r.bottom()});
+    return std::hypot(dx, dy);
+}
+} // namespace
+
+HitboxId Window::nearestGrownHit(const Frame &frame, Point position, std::size_t floor) const
+{
+    HitboxId best = 0;
+    float bestDistance = std::numeric_limits<float>::infinity();
+    for (std::size_t i = frame.hitboxes.size(); i-- > floor;) {
+        const Hitbox &h = frame.hitboxes[i];
+        if (!h.pressable || !grownHitBounds(h.bounds).intersected(h.mask).contains(position))
+            continue;
+        // (Two grown boxes overlapping: the nearer drawn box takes it — each grows halfway.)
+        const float distance = distanceTo(h.bounds, position);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = HitboxId(i + 1);
+        }
+    }
+    return best;
 }
 
 void Window::computeHitTest(Frame &frame, Point position)
@@ -584,14 +621,24 @@ void Window::computeHitTest(Frame &frame, Point position)
 std::vector<HitboxId> Window::hitsAt(const Frame &frame, Point position) const
 {
     std::vector<HitboxId> hits;
+    std::size_t floor = 0; // (below what blocks the mouse nothing is hit, grown or not)
     for (std::size_t i = frame.hitboxes.size(); i-- > 0;) {
         const Hitbox &h = frame.hitboxes[i];
         if (h.bounds.contains(position)) {
             hits.push_back(HitboxId(i + 1));
-            if (h.behavior == HitboxBehavior::BlockMouse)
+            if (h.behavior == HitboxBehavior::BlockMouse) {
+                floor = i + 1;
                 break;
+            }
         }
     }
+    // The nearest pressable box, grown to the platform's minimum, on top — unless it is drawn here
+    // itself (hit already: nothing nearer than a box that holds the point).
+    const HitboxId grown = nearestGrownHit(frame, position, floor);
+    if (grown == 0)
+        return hits;
+    if (std::find(hits.begin(), hits.end(), grown) == hits.end())
+        hits.insert(hits.begin(), grown);
     return hits;
 }
 

@@ -87,6 +87,34 @@ struct Counter {
     }
 };
 
+// Small buttons (20 × 20) in a row, 10 px apart, from x = 40, y = 40, the third disabled, a fourth
+// under the first (y = 70); `overlay`: something that blocks the mouse over the gap between the
+// first and the fourth, drawn after them.
+struct SmallButtons {
+    std::vector<int> clicks = std::vector<int>(4);
+    bool overlay = false;
+    AnyElement render(Window &, Context<SmallButtons> &cx)
+    {
+        Div root = div().sizeFull().bg(white());
+        for (int i = 0; i < 4; ++i)
+            std::move(root).child(div()
+                            .id(ElementId::number(std::uint64_t(i)))
+                            .absolute()
+                            .left(i == 3 ? 40 : 40 + 30 * float(i))
+                            .top(i == 3 ? 70 : 40)
+                            .w(20)
+                            .h(20)
+                            .role(Role::Button)
+                            .ariaLabel(i == 0 ? u"a" : i == 1 ? u"b" : i == 2 ? u"c" : u"d")
+                            .disabled(i == 2)
+                            .onClick(cx.listener([i](SmallButtons &self, const ClickEvent &, Window &,
+                                                     Context<SmallButtons> &) { ++self.clicks[std::size_t(i)]; })));
+        if (overlay)
+            std::move(root).child(div().absolute().left(30).top(61).w(40).h(8).blockMouse());
+        return std::move(root);
+    }
+};
+
 struct Row {
     AnyElement render(Window &, Context<Row> &)
     {
@@ -440,6 +468,11 @@ private Q_SLOTS:
     void clickAndHover();
     void releaseOutsideIsNoClick();
     void cursorFollowsHover();
+    void smallTargetsGrowToTheMinimum();
+    void nearestGrownTargetTakesTheTap();
+    void growingStopsAtWhatBlocks();
+    void growingOnlyWherePlatformAsks();
+    void grownTargetsForScreenReaders();
     void keysFocusAndBindings();
     void keyBeforeTheFrameReachesTheNewFocus();
     void keySequences();
@@ -685,6 +718,97 @@ void TestAtramentUi::keyBeforeTheFrameReachesTheNewFocus()
     // (No settle: the frame with the field is not drawn yet.)
     h.tw.simulateKeystrokes(u"x");
     QCOMPARE(view.read(h.app).log, std::vector<std::u16string>{u"key:x"});
+}
+
+// The platform's minimum hit size (Android's 48 dp): a press just outside a small button's drawn
+// box, within the minimum around its centre, is the button's; the drawing stays.
+void TestAtramentUi::smallTargetsGrowToTheMinimum()
+{
+    Harness h({200, 100});
+    h.platform->setMinimumHitSize(48);
+    Entity<SmallButtons> view = h.app.newEntity<SmallButtons>();
+    h.open(view);
+    h.tw.simulateClick({50, 28}); // 12 px above the first button's top, inside 48 around its centre
+    QCOMPARE(view.read(h.app).clicks[0], 1);
+    h.tw.simulateClick({34, 50}); // 6 px left of it
+    QCOMPARE(view.read(h.app).clicks[0], 2);
+    h.tw.simulateClick({50, 12}); // beyond the minimum: nothing
+    QCOMPARE(view.read(h.app).clicks[0], 2);
+    // Above and below: the first and the fourth, 10 px apart — the nearer one.
+    h.tw.simulateClick({50, 62});
+    QCOMPARE(view.read(h.app).clicks[0], 3);
+    h.tw.simulateClick({50, 68});
+    QCOMPARE(view.read(h.app).clicks[3], 1);
+    QCOMPARE(view.read(h.app).clicks[1], 0);
+}
+
+// Two grown boxes overlap in the gap between two buttons: the nearer button's drawn box wins (the
+// growth stops halfway); a disabled button does not grow.
+void TestAtramentUi::nearestGrownTargetTakesTheTap()
+{
+    Harness h({200, 100});
+    h.platform->setMinimumHitSize(48);
+    Entity<SmallButtons> view = h.app.newEntity<SmallButtons>();
+    h.open(view);
+    h.tw.simulateClick({62, 50}); // 2 px right of the first, 8 px left of the second
+    h.tw.simulateClick({68, 50}); // 8 px right of the first, 2 px left of the second
+    QCOMPARE(view.read(h.app).clicks[0], 1);
+    QCOMPARE(view.read(h.app).clicks[1], 1);
+    h.tw.simulateClick({98, 50}); // 2 px left of the disabled third, 8 px right of the second
+    QCOMPARE(view.read(h.app).clicks[1], 2);
+    QCOMPARE(view.read(h.app).clicks[2], 0);
+    h.tw.simulateClick({65, 50}); // halfway: the topmost (the one drawn later)
+    QCOMPARE(view.read(h.app).clicks[1], 3);
+}
+
+// What blocks the mouse over the gap (an overlay) is not grown through.
+void TestAtramentUi::growingStopsAtWhatBlocks()
+{
+    Harness h({200, 100});
+    h.platform->setMinimumHitSize(48);
+    Entity<SmallButtons> view = h.app.newEntity<SmallButtons>();
+    view.update(h.app, [](SmallButtons &v, Context<SmallButtons> &) { v.overlay = true; });
+    h.open(view);
+    h.tw.simulateClick({50, 68}); // on the overlay, 2 px above the fourth (the one drawn just before it)
+    QCOMPARE(view.read(h.app).clicks[0], 0);
+    QCOMPARE(view.read(h.app).clicks[3], 0);
+    h.tw.simulateClick({50, 72}); // on the fourth itself
+    QCOMPARE(view.read(h.app).clicks[3], 1);
+}
+
+// No minimum (the desktop's): only the drawn box takes a press.
+void TestAtramentUi::growingOnlyWherePlatformAsks()
+{
+    Harness h({200, 100});
+    Entity<SmallButtons> view = h.app.newEntity<SmallButtons>();
+    h.open(view);
+    h.tw.simulateClick({50, 30});
+    QCOMPARE(view.read(h.app).clicks[0], 0);
+    h.tw.simulateTap({150, 50}); // (a finger where nothing is: the touch path's hits, none grown)
+    QCOMPARE(view.read(h.app).clicks, (std::vector<int>{0, 0, 0, 0}));
+    h.tw.simulateClick({50, 50});
+    QCOMPARE(view.read(h.app).clicks[0], 1);
+}
+
+// A screen reader's box of a small button is its grown one (TalkBack's focus and its tap), centred
+// on the drawn box.
+void TestAtramentUi::grownTargetsForScreenReaders()
+{
+    Harness h({200, 100});
+    h.platform->setMinimumHitSize(48);
+    Entity<SmallButtons> view = h.app.newEntity<SmallButtons>();
+    Window &w = h.open(view);
+    w.setAccessibilityEnabled(true);
+    h.tw.settle();
+    const AccessibilityNode *a = nullptr;
+    for (const AccessibilityNode *n : w.accessibilityTree().nodes())
+        if (n->role == Role::Button && n->name == u"a")
+            a = n;
+    QVERIFY(a);
+    QCOMPARE(a->bounds.width(), 48.0f);
+    QCOMPARE(a->bounds.height(), 48.0f);
+    QCOMPARE(a->bounds.center().x, 50.0f);
+    QCOMPARE(a->bounds.center().y, 50.0f);
 }
 
 void TestAtramentUi::keySequences()

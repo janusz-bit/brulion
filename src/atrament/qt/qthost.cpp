@@ -450,6 +450,15 @@ float QtPlatform::touchSlop() const
     return float(std::max(1, QGuiApplication::styleHints()->startDragDistance()));
 }
 
+float QtPlatform::minimumHitSize() const
+{
+#ifdef Q_OS_ANDROID
+    return 48;
+#else
+    return 0;
+#endif
+}
+
 std::chrono::milliseconds QtPlatform::longPressInterval() const
 {
 #ifdef Q_OS_ANDROID

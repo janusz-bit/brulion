@@ -93,6 +93,9 @@ public:
     // Android: ViewConfiguration.getLongPressTimeout(), when its GestureDetector — and through it
     // Qt's input context — takes a long press; elsewhere QStyleHints::mousePressAndHoldInterval.
     std::chrono::milliseconds longPressInterval() const override;
+    // Android: Material's 48 dp (Qt's logical px are dp there); elsewhere none (a mouse's pointer
+    // hits the drawn box).
+    float minimumHitSize() const override;
     // share(): none (Platform's false) — the app's own AndroidBridge (src/platform/android) shares
     // today, outside Atrament. flingLimits(): Android's defaults, which are ViewConfiguration's.
 

@@ -249,6 +249,7 @@ private:
         Outcome handle(const PlatformInput &input, ScrollState &st);
     };
     bool isScrollable() const;
+    bool isPressable() const; // a click's, not disabled (the platform's minimum hit size grows it)
     bool needsHitbox() const;
     void paintScrollbars(Rect bounds, Window &window);
     void paintBox(Rect bounds, Window &window) const;

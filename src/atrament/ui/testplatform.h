@@ -164,6 +164,8 @@ public:
     std::chrono::steady_clock::time_point now() const override { return m_now; }
     void writeClipboard(std::u16string_view text) override { m_clipboard = std::u16string(text); }
     std::optional<std::u16string> readClipboard() override { return m_clipboard; }
+    float minimumHitSize() const override { return m_minimumHitSize; }
+    void setMinimumHitSize(float size) { m_minimumHitSize = size; }
     FlingLimits flingLimits() const override { return m_flingLimits; }
     void setFlingLimits(FlingLimits limits) { m_flingLimits = limits; }
     // Records the request; returns whether the platform has a share sheet (setShareSheet, true at
@@ -189,6 +191,7 @@ private:
     TimerId m_nextTimer = 1;
     std::optional<std::u16string> m_clipboard;
     FlingLimits m_flingLimits;
+    float m_minimumHitSize = 0;
     std::optional<ShareRequest> m_lastShare;
     bool m_shareSheet = true;
     std::vector<std::unique_ptr<TestWindow>> m_windows;

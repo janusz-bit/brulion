@@ -377,7 +377,8 @@ AccessibilityNode *Div::describeAccessibility(Rect bounds, Window &window, bool 
         const Role role = accessibilityRole();
         if (role == Role::None)
             return nullptr;
-        node = window.beginAccessibilityNode(role, bounds);
+        // (A small pressable element's box as a press finds it: grown to the platform's minimum.)
+        node = window.beginAccessibilityNode(role, isPressable() ? window.grownHitBounds(bounds) : bounds);
         if (!node)
             return nullptr;
         ownNode = true;
@@ -466,6 +467,11 @@ bool Div::isScrollable() const
     return m_style.layout.overflowX == Overflow::Scroll || m_style.layout.overflowY == Overflow::Scroll;
 }
 
+bool Div::isPressable() const
+{
+    return !m_click.empty() && !isDisabled();
+}
+
 bool Div::needsHitbox() const
 {
     return m_blockMouse || m_focus || isScrollable() || m_style.cursor || m_hoverStyle || m_activeStyle
@@ -507,7 +513,8 @@ void Div::prepaint(Rect bounds, Window &window, App &app)
     if (m_state)
         (void)window.elementState<InteractState>(); // keep it alive
     if (needsHitbox())
-        m_hitbox = window.insertHitbox(bounds, m_blockMouse ? HitboxBehavior::BlockMouse : HitboxBehavior::Normal);
+        m_hitbox = window.insertHitbox(bounds, m_blockMouse ? HitboxBehavior::BlockMouse : HitboxBehavior::Normal,
+                                       isPressable());
 
     const Point scroll = isScrollable() ? prepaintScroll(bounds, window) : Point{};
     prepaintChildren(bounds, scroll, window, app);
