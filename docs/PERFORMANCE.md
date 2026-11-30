@@ -4279,7 +4279,15 @@ icon engine) and libjpeg (0.25 MB) go.
 
 The app's real page, with QtGui still in it, is under the 6 MB gate; without what M5's first cut
 takes out (QtGui's 2.49 MB, FreeType's 0.44, libpng's 0.09 of the 12.5 MB of code) ≈ 4.6 MB for the
-first visit in proportion. (The first frames vary with
+first visit in proportion.
+
+**The page as the app draws it** (2026-12-01): the probe turns on what the app's AtramentView does
+(code, calc, tables, diagrams, maths, pictures, files, transclusions, queries, databases; each look
+its default) — `atrament-web.mjs --check-page` holds every row of the sample page Atrament's but
+its properties (the one row the app still hosts as QML). The module stays 5.27 MB brotli and the
+first visit 5.94 MB: those rows' code was linked already (the switches are run-time); the first
+frame now draws the calculation too. Its time was not measured again — the machine ran at a load
+of 60 that night; the sizes are the measure. (The first frames vary with
 the machine's load between runs: the sizes are the measure.)
 
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)

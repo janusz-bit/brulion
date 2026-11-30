@@ -10,6 +10,12 @@
 //   node tests/atrament/web/atrament-web.mjs --dist DIR --bench [--loads 5] [--encoding br]
 //       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu|webgl2] [--out results.json]
 //       [--first-visit-only]   (another site with Atrament's web platform: the page probe's)
+//   node tests/atrament/web/atrament-web.mjs --dist DIR --check-page [--shots DIR]
+//
+// --check-page (the page probe's site, scripts/web-core-probe.sh --page: the app's page drawn by
+// PageView without Qt Quick): the first frame, the core's work and the page printed, the sample
+// page's rows drawn by Atrament as in the app (only its properties foreign, the app's QML row),
+// no exception.
 //
 // --check (exit code 1 on a failure): the first frame drawn, a click choosing a section, keys typed
 // into a field (Polish letters, Backspace), an input method's composition (CDP's imeSetComposition:
@@ -40,6 +46,7 @@ function parseArgs(argv) {
     const v = () => argv[++i];
     if (k === '--dist') a.dist = resolve(v());
     else if (k === '--check') a.check = true;
+    else if (k === '--check-page') a.checkPage = true;
     else if (k === '--bench') a.bench = true;
     else if (k === '--gpu') a.gpu = true;
     else if (k === '--webgl2') a.webgl2 = true;
@@ -54,8 +61,8 @@ function parseArgs(argv) {
     else if (k === '--first-visit-only') a.firstVisitOnly = true;
     else throw new Error(`unknown option ${k}`);
   }
-  if (!a.dist || (!a.check && !a.bench && !a.gpu && !a.webgl2))
-    throw new Error('--dist and --check, --gpu, --webgl2 or --bench are required');
+  if (!a.dist || (!a.check && !a.checkPage && !a.bench && !a.gpu && !a.webgl2))
+    throw new Error('--dist and --check, --check-page, --gpu, --webgl2 or --bench are required');
   return a;
 }
 
@@ -154,6 +161,46 @@ async function key(cdp, k, { text, modifiers = 0 } = {}) {
 const focusedText = (cdp) => evaluate(cdp, 'window.atramentWeb.focusedText()');
 
 // --- checks ---------------------------------------------------------------------------------------
+
+// The page probe (--check-page): what it printed, its first frame, its rows.
+async function checkPage(args, url) {
+  const failures = [];
+  const expect = (ok, what, detail = '') => {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? `  (${detail})` : ''}`);
+    if (!ok) failures.push(what);
+  };
+  const profile = join(tmpdir(), `atrament-web-page-${process.pid}`);
+  rmSync(profile, { recursive: true, force: true });
+  const b = await openPage(`${url}index.html`, profile);
+  const printed = [];
+  b.cdp.on((m) => {
+    if (m.method === 'Runtime.consoleAPICalled')
+      printed.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  });
+  try {
+    await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.frames > 0', args.timeout, 'the first frame');
+    await settle(b.cdp, 500, 30);
+    const line = (prefix) => printed.find((l) => l.startsWith(prefix)) ?? '';
+    expect(/^pages 3, blocks \d+/.test(line('pages ')), 'the core reached: a notebook opened, indexed, calculated, Luau', line('pages '));
+    expect(/: \d+ rows/.test(line('page ')), 'the sample page loaded through PageController', line('page '));
+    // (The page's properties are the one row the app still hosts as QML: "Rows Atrament does not
+    // draw yet".)
+    const foreign = line('foreign rows: ').split(' ').slice(3);
+    expect(line('foreign rows: ') !== '' && foreign.every((view) => view === 'frontmatter'),
+      'every row Atrament draws in the app drawn by it (only the properties foreign)', line('foreign rows: '));
+    if (args.shots) {
+      mkdirSync(args.shots, { recursive: true });
+      const r = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(args.shots, 'page.png'), Buffer.from(r.data, 'base64'));
+    }
+    expect(b.problems.length === 0, 'no exception on the page', b.problems.join(' | '));
+  } finally {
+    await b.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+  console.log(failures.length ? `${failures.length} check(s) failed` : 'all checks passed');
+  return failures.length === 0;
+}
 
 async function check(args, url) {
   const failures = [];
@@ -742,6 +789,7 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 let ok = true;
 try {
   if (args.check) ok = (await check(args, url)) && ok;
+  if (args.checkPage) ok = (await checkPage(args, url)) && ok;
   if (args.gpu) ok = (await gpuCheck(args, url)) && ok;
   if (args.webgl2) ok = (await gpuCheck(args, url, { renderer: 'webgl2', webgpu: false })) && ok;
   if (args.bench) ok = (await bench(args, url)) && ok;

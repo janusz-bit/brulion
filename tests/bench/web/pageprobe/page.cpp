@@ -8,6 +8,7 @@
 // (Platform::decodeImageAsync), an SVG Atrament's (svgpicture.h), as M5 will have them.
 //
 // The fonts are the source tree's assets/fonts, preloaded at /fonts.
+#include "blocklistmodel.h"
 #include "editorhost.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <string>
 
 using namespace brulion::editor;
 using namespace brulion::editor::atr;
@@ -66,9 +68,32 @@ int main(int argc, char **argv)
     page->controller.setPath(page->host.samplePath());
     page->controller.load();
     page->view = page->app.newEntity<PageView>(page->controller.blocks());
-    page->view.update(page->app, [](PageView &v, at::Context<PageView> &cx) { v.setController(&page->controller, cx); });
+    page->view.update(page->app, [](PageView &v, at::Context<PageView> &cx) {
+        v.setController(&page->controller, cx);
+        // What the app's AtramentView turns on (atramentview.cpp, EditorAtramentPage.qml), each look
+        // its default (the app's colours come from QML's theme). Sounds wait for the browser's
+        // players (no MediaSource here).
+        v.setDrawsCode(true, {}, cx);
+        v.setDrawsCalc(true, {}, cx);
+        v.setDrawsDiagrams(true, cx);
+        v.setDrawsMath(true, cx);
+        v.setDrawsTables(true, {}, cx);
+        v.setDrawsMedia(PageView::Pictures | PageView::Files | PageView::Transclusions | PageView::Queries
+                                | PageView::Databases,
+                        {}, cx);
+    });
     page->window = page->platform->openWindow({u"Brulion — strona", {}});
     page->platform->bridgeAccessibility(page->app.openWindow(*page->window, page->view));
     std::printf("page %s: %d rows\n", qPrintable(page->controller.path()), int(page->controller.blocks()->rowCount()));
+    // The rows a QML delegate would draw (none in the app's default path): their views.
+    std::string foreign;
+    int count = 0;
+    BlockListModel &model = *page->controller.blocks();
+    for (int row = 0; row < model.rowCount(); ++row)
+        if (!page->view.read(page->app).drawsRow(row)) {
+            ++count;
+            foreign += ' ' + model.index(row, 0).data(BlockListModel::ViewRole).toString().toStdString();
+        }
+    std::printf("foreign rows: %d%s\n", count, foreign.c_str());
     return 0;
 }

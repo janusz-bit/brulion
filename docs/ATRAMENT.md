@@ -4283,6 +4283,8 @@ files, notifications). Measured in four steps, each a number in docs/PERFORMANCE
    QML still draws (the header, tables) are the page's empty frames there. The builds: the editor's
    CMake adds only the model and PageView where Qt Quick is not (`src/app/editor/CMakeLists.txt`),
    Atrament's web platform links beside QtCore in this probe only (`BRULION_WEB_PAGE_PROBE`).
+   Since 2026-12-01 the probe draws the page as the app does (its rows' switches on; only the
+   properties a foreign row), checked in Chromium by `atrament-web.mjs --check-page`.
 3. **What leaves with Qt Quick** (done 2026-11-30; docs/PERFORMANCE.md "Today's browser app by Qt
    module": ≈ 64 % of today's code, the compiled QML alone 46 %): the same breakdown of today's
    `brulion.wasm` (a build with `--profiling-funcs`) by Qt module and by the QML compiled to C++ —
