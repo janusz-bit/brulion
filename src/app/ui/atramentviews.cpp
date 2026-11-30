@@ -40,6 +40,7 @@
 #include "pagelistmodel.h"
 #include "pagesview.h"
 #include "pagetree.h"
+#include "palette.h"
 #include "pdfpagesview.h"
 #include "pdfviewmodel.h"
 #include "pictureview.h"
@@ -53,6 +54,7 @@
 #include "tasklistmodel.h"
 #include "tasksview.h"
 #include "toasts.h"
+#include "uimodels.h"
 #include "weekview.h"
 #ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
 #include "extensionpageview.h"
@@ -304,6 +306,7 @@ const Kind kKinds[] = {
         {u"statusbar", &makeAlone<views::StatusBarView>},
         {u"toasts", &makeAlone<views::ToastsView>},
         {u"pagetree", &make<views::PageTreeView, QAbstractItemModel>},
+        {u"palette", &make<views::PaletteView, brulion::ui::PaletteFilter>},
         {u"diff", &makeAlone<views::DiffView>},
         {u"agenda", &make<views::AgendaView, brulion::planning::CalendarModel>},
         {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},

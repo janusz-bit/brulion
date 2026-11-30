@@ -30,6 +30,8 @@ qt_add_library(brulion_views_atrament STATIC
     chatblocks.h chatblocks.cpp
     chattranscript.h chattranscript.cpp
     bottomnav.h bottomnav.cpp statusbar.h statusbar.cpp keycaps.h keycaps.cpp toasts.h toasts.cpp pagetree.h pagetree.cpp
+    bottomnav.h bottomnav.cpp statusbar.h statusbar.cpp keycaps.h keycaps.cpp toasts.h toasts.cpp
+    palette.h palette.cpp
     sideways.h sideways.cpp
     taskbox.h taskbox.cpp
     newlookchips.h newlookchips.cpp
@@ -38,6 +40,6 @@ qt_add_library(brulion_views_atrament STATIC
 )
 target_include_directories(brulion_views_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_pdfview brulion_canvasview brulion_drawing brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui
-    brulion_core_calc
+    brulion_core_calc brulion_ui_helpers
     PRIVATE brulion_core_chat)
 brulion_set_warnings(brulion_views_atrament)

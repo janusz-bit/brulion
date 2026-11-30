@@ -32,6 +32,8 @@ brulion_add_test(tst_atrament_diff SOURCES tst_atrament_diff.cpp LIBS brulion_vi
 brulion_add_test(tst_atrament_chatblocks SOURCES tst_atrament_chatblocks.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_lookmap SOURCES tst_atrament_lookmap.cpp LIBS brulion_views_atrament)
 brulion_add_test(tst_atrament_bottomnav SOURCES tst_atrament_bottomnav.cpp LIBS brulion_views_atrament Qt6::Gui)
+brulion_add_test(tst_atrament_palette SOURCES tst_atrament_palette.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_palette PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_statusbar SOURCES tst_atrament_statusbar.cpp LIBS brulion_views_atrament Qt6::Gui)
 brulion_add_test(tst_atrament_toasts SOURCES tst_atrament_toasts.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_toasts PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
