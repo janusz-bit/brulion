@@ -1883,6 +1883,29 @@ private Q_SLOTS:
         QCOMPARE(ws->linkTarget(u"Brak.md"_s), QString());
     }
 
+    // A page's own icon as the tree's `pageIcon` role (the sidebar's tree drawn by Atrament reads
+    // it; docs/ATRAMENT.md "the shell's slice 5"), following an `icon:` edit; a folder has none.
+    void folderTreePageIcons()
+    {
+        auto ws = open(
+                {{u"Łąka.md"_s, u"---\nicon: 🌼\n---\n- gęślą jaźń\n"_s}, {u"Projekty/Dom.md"_s, u"- zażółć\n"_s}});
+        QVERIFY(ws->ready());
+        FolderTreeModel model;
+        model.setWorkspace(ws.get());
+        QCOMPARE(model.roleNames().value(FolderTreeModel::PageIconRole), QByteArray("pageIcon"));
+        const auto iconOf = [&](const QString &path) {
+            return model.data(model.index(model.indexOf(path)), FolderTreeModel::PageIconRole).toMap();
+        };
+        QCOMPARE(iconOf(u"Łąka.md"_s).value(u"kind"_s).toString(), u"emoji"_s);
+        QCOMPARE(iconOf(u"Łąka.md"_s).value(u"name"_s).toString(), u"🌼"_s);
+        QVERIFY(iconOf(u"Projekty"_s).isEmpty());
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        QVERIFY(ws->writeFile(u"Łąka.md"_s, u"---\nicon: 🌻\n---\n- gęślą jaźń\n"_s));
+        QTRY_VERIFY(!changed.isEmpty());
+        QVERIFY(changed.last().at(2).value<QList<int>>().contains(FolderTreeModel::PageIconRole));
+        QCOMPARE(iconOf(u"Łąka.md"_s).value(u"name"_s).toString(), u"🌻"_s);
+    }
+
     void folderTree()
     {
         auto ws = open({ { u"b.md"_s, QString() },

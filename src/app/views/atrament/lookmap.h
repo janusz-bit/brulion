@@ -220,6 +220,21 @@ Look withFieldsFrom(Look t, const QVariantMap &map, const std::pair<const char *
     return t;
 }
 
+// A look's text field by name (a path, a name: what a view is told beside its colours and sizes).
+template<class Look>
+using QStringField = std::pair<const char *, QString Look::*>;
+
+// lookFrom with the look's texts too (a field the map lacks keeps its default).
+template<class Look, std::size_t C, std::size_t S, std::size_t T>
+Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S],
+              const QStringField<Look> (&texts)[T])
+{
+    Look t = lookFrom(look, colors, sizes);
+    for (const auto &[key, field] : texts)
+        t.*field = look.value(QString::fromLatin1(key), t.*field).toString();
+    return t;
+}
+
 // A bar's look (the bottom navigation's, the status bar's): lookFields, the theme's tokens, the
 // name screen readers tell for the bar (`label`) and its items, each `Item::fromMap`'s.
 template<class Look, std::size_t C, std::size_t S>

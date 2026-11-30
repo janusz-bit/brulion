@@ -50,6 +50,11 @@ void FolderTreeModel::setWorkspace(Workspace *workspace)
         connect(m_workspace, &Workspace::fileListChanged, this, [this] { m_refreshTimer.start(); });
         connect(m_workspace, &Workspace::configChanged, this, [this] { m_refreshTimer.start(); });
         connect(m_workspace, &Workspace::folderRenamed, this, &FolderTreeModel::onFolderRenamed);
+        // A page's `icon:` edited (the properties): the rows' icons again.
+        connect(m_workspace, &Workspace::propertiesRevisionChanged, this, [this] {
+            if (!m_rows.isEmpty())
+                Q_EMIT dataChanged(index(0), index(int(m_rows.size()) - 1), {PageIconRole});
+        });
     }
     loadExpanded();
     refresh();
@@ -111,6 +116,7 @@ QVariant FolderTreeModel::data(const QModelIndex &index, int role) const
         return paths::isPicturePath(e.path) ? u"image"_s : u"file"_s;
     case SpecialRole: return e.isDir && e.path == m_journalsFolder ? u"journals"_s : QString();
     case JournalDateRole: return e.journalDate;
+    case PageIconRole: return e.isDir || !m_workspace ? QVariant() : QVariant(m_workspace->pageIconOf(e.path));
     default:
         return {};
     }
@@ -129,6 +135,7 @@ QHash<int, QByteArray> FolderTreeModel::roleNames() const
             {IconRole, "fileIcon"},
             {SpecialRole, "special"},
             {JournalDateRole, "journalDate"},
+            {PageIconRole, "pageIcon"},
     };
     return names;
 }
@@ -296,8 +303,9 @@ void FolderTreeModel::applyRows(QList<Row> next)
         i = last;
     }
     if (!m_rows.isEmpty())
-        Q_EMIT dataChanged(index(0), index(int(m_rows.size()) - 1),
-                           {HasChildrenRole, ExpandedRole, IconRole, SpecialRole, JournalDateRole, TitleRole});
+        Q_EMIT dataChanged(
+                index(0), index(int(m_rows.size()) - 1),
+                {HasChildrenRole, ExpandedRole, IconRole, SpecialRole, JournalDateRole, TitleRole, PageIconRole});
     if (m_rows.size() != before)
         Q_EMIT countChanged();
 }

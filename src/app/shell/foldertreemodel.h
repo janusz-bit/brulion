@@ -11,7 +11,8 @@
 //
 // Roles: name (file name), title (page title / folder name), path, isDir, depth, expanded,
 // hasChildren, fileIcon (Lucide name), special ("journals" for the journals folder, else ""),
-// journalDate ("YYYY-MM-DD" of a daily note, else "").
+// journalDate ("YYYY-MM-DD" of a daily note, else ""), pageIcon (a page's own icon, Workspace::pageIconOf:
+// {kind, name}; empty for a folder), following its `icon:` edits.
 #pragma once
 
 #include "workspace.h"
@@ -42,6 +43,7 @@ public:
         IconRole,
         SpecialRole,
         JournalDateRole,
+        PageIconRole,
     };
     Q_ENUM(Role)
 

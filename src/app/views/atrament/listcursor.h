@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <string>
 
 namespace brulion::views::atr {
 
@@ -30,6 +31,13 @@ struct ListCursor {
         : model(m)
         , rows(estimate)
     {
+    }
+    // A cursor that follows its model for the view being made in `cx` (whose cursor it is: `member`).
+    template<class View>
+    ListCursor(atrament::Context<View> &cx, ListCursor View::*member, QAbstractItemModel *m, float estimate)
+        : ListCursor(m, estimate)
+    {
+        follow(cx, member);
     }
     // The model followed for the view in `cx` (whose cursor is `member`): each change draws it again.
     template<class View>
@@ -51,6 +59,30 @@ struct ListCursor {
     ModelRows rows;
     int current = -1;
 };
+
+// A list view's root: the look's background, text colour and family, its focus, and the keys while
+// it has it to `View::keyDown(e, cx)` (stopped there when it took them).
+template<class View, class Look>
+atrament::Div listRoot(atrament::ElementId id, const Look &look, const atrament::FocusHandle &focus,
+                       atrament::Context<View> &cx)
+{
+    const atrament::EntityId entity = cx.entityId();
+    const std::u16string family = look.uiFamily;
+    return atrament::div()
+            .id(id)
+            .sizeFull()
+            .flexCol()
+            .bg(look.background)
+            .textColor(look.text)
+            .when(!family.empty(), [family](atrament::Div &&d) { return std::move(d).fontFamily(family); })
+            .trackFocus(focus)
+            .onKeyDown([entity](const atrament::KeyDownEvent &e, atrament::Window &w, atrament::App &a) {
+                a.updateEntity<View>(entity, [&](View &v, atrament::Context<View> &c) {
+                    if (v.keyDown(e, c))
+                        w.stopPropagation();
+                });
+            });
+}
 
 // ↓ / ↑ in the list of `view` (its `cursor`): the next / previous row current and shown (the view's
 // revealRow), ↑ on the first asking the view's host for "up" (onAction: the keyboard to the filter).

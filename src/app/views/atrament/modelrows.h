@@ -10,6 +10,8 @@
 #include "ui/measuredlist.h"
 
 #include <QAbstractItemModel>
+#include <QByteArray>
+#include <QHash>
 #include <QMetaObject>
 #include <QPointer>
 
@@ -27,6 +29,16 @@ inline int rowWhere(const QAbstractItemModel *model, int role, const QVariant &v
         if (model->index(r, 0).data(role) == value)
             return r;
     return -1;
+}
+
+// A model's roles by their names (a view that reads any model with them: the role's number by name).
+inline QHash<QByteArray, int> rolesByName(const QAbstractItemModel *model)
+{
+    QHash<QByteArray, int> roles;
+    const QHash<int, QByteArray> names = model ? model->roleNames() : QHash<int, QByteArray>();
+    for (auto it = names.cbegin(); it != names.cend(); ++it)
+        roles.insert(it.value(), it.key());
+    return roles;
 }
 
 class ModelRows {
