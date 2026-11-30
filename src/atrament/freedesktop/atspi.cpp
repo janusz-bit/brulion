@@ -4,7 +4,7 @@
 #include "ui/platform.h"
 #include "ui/window.h"
 
-#include <dbus/dbus.h>
+#include "freedesktop/sessionbus.h"
 
 #include <algorithm>
 #include <charconv>
@@ -773,22 +773,18 @@ DBusHandlerResult handle(DBusConnection *c, DBusMessage *m, void *data)
 // The accessibility bus's address from the session bus (org.a11y.Bus.GetAddress).
 std::string a11yBusAddress(const std::string &sessionAddress)
 {
-    DBusConnection *session = sessionAddress.empty() ? dbus_bus_get_private(DBUS_BUS_SESSION, nullptr)
-                                                     : dbus_connection_open_private(sessionAddress.c_str(), nullptr);
+    DBusConnection *session = openSessionBus(sessionAddress);
     if (!session)
         return {};
     std::string address;
-    if (sessionAddress.empty() || dbus_bus_register(session, nullptr)) {
-        dbus_connection_set_exit_on_disconnect(session, false);
-        DBusMessage *call = dbus_message_new_method_call("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress");
-        DBusMessage *r = dbus_connection_send_with_reply_and_block(session, call, 3000, nullptr);
-        dbus_message_unref(call);
-        const char *a = nullptr;
-        if (r && dbus_message_get_args(r, nullptr, DBUS_TYPE_STRING, &a, DBUS_TYPE_INVALID) && a)
-            address = a;
-        if (r)
-            dbus_message_unref(r);
-    }
+    DBusMessage *call = dbus_message_new_method_call("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress");
+    DBusMessage *r = dbus_connection_send_with_reply_and_block(session, call, 3000, nullptr);
+    dbus_message_unref(call);
+    const char *a = nullptr;
+    if (r && dbus_message_get_args(r, nullptr, DBUS_TYPE_STRING, &a, DBUS_TYPE_INVALID) && a)
+        address = a;
+    if (r)
+        dbus_message_unref(r);
     dbus_connection_close(session);
     dbus_connection_unref(session);
     return address;

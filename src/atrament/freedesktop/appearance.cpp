@@ -1,7 +1,7 @@
 #include "freedesktop/appearance.h"
 
 #if defined(ATRAMENT_DBUS)
-#include <dbus/dbus.h>
+#include "freedesktop/sessionbus.h"
 #endif
 
 #include <cstdint>
@@ -51,27 +51,13 @@ std::optional<T> readOne(DBusConnection *bus, const char *space, const char *key
     return value;
 }
 
-DBusConnection *open(const std::string &address)
-{
-    if (address.empty())
-        return dbus_bus_get_private(DBUS_BUS_SESSION, nullptr);
-    DBusConnection *c = dbus_connection_open_private(address.c_str(), nullptr);
-    if (c && !dbus_bus_register(c, nullptr)) {
-        dbus_connection_close(c);
-        dbus_connection_unref(c);
-        return nullptr;
-    }
-    return c;
-}
-
 } // namespace
 
 SystemAppearance readPortalAppearance(const std::string &address)
 {
-    DBusConnection *bus = open(address);
+    DBusConnection *bus = openSessionBus(address);
     if (!bus)
         return {};
-    dbus_connection_set_exit_on_disconnect(bus, false);
     const std::optional<std::uint32_t> scheme =
             readOne<std::uint32_t>(bus, "org.freedesktop.appearance", "color-scheme", DBUS_TYPE_UINT32);
     const std::optional<std::uint32_t> contrast =
