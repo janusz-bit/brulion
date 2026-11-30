@@ -31,7 +31,7 @@ using namespace brulion::atrament;
 
 namespace {
 
-const QStringList kFontFolders { QStringLiteral(":/atrament/fonts/ui"), QStringLiteral(":/atrament/fonts") };
+const QStringList kFontFolders{QStringLiteral(":/atrament/fonts/ui"), QStringLiteral(":/atrament/fonts") };
 
 bool savePixels(const QString &file, const Pixel *pixels, int w, int h)
 {
@@ -137,16 +137,15 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     QCommandLineOption screenshotOption(QStringLiteral("screenshot"), QStringLiteral("Render one frame to a PNG"),
-            QStringLiteral("file"));
-    QCommandLineOption sizeOption(QStringLiteral("size"), QStringLiteral("Window size WxH"), QStringLiteral("size"),
-            QStringLiteral("1280x800"));
-    QCommandLineOption scaleOption(QStringLiteral("scale"), QStringLiteral("Scale factor"), QStringLiteral("scale"),
-            QStringLiteral("1"));
-    QCommandLineOption sectionOption(QStringLiteral("section"), QStringLiteral("Section 0-3"), QStringLiteral("n"),
-            QStringLiteral("0"));
+                                                                                     QStringLiteral("file"));
+    QCommandLineOption sizeOption(QStringLiteral("size"), QStringLiteral("Window size WxH"), QStringLiteral("size"), QStringLiteral("1280x800"));
+    QCommandLineOption scaleOption(
+            QStringLiteral("scale"), QStringLiteral("Scale factor"), QStringLiteral("scale"), QStringLiteral("1"));
+    QCommandLineOption sectionOption(
+            QStringLiteral("section"), QStringLiteral("Section 0-3"), QStringLiteral("n"), QStringLiteral("0"));
     QCommandLineOption hoverOption(QStringLiteral("hover"), QStringLiteral("Pointer at x,y"), QStringLiteral("x,y"));
-    QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Frames to render"), QStringLiteral("n"),
-            QStringLiteral("3"));
+    QCommandLineOption framesOption(QStringLiteral("frames"), QStringLiteral("Frames to render"),
+                                                                             QStringLiteral("n"), QStringLiteral("3"));
     QCommandLineOption rendererOption(QStringLiteral("renderer"),
             QStringLiteral("gpu or cpu (screenshots: cpu by default; the window: gpu where Qt Quick runs on QRhi)"),
                            QStringLiteral("renderer"));
@@ -156,14 +155,13 @@ int main(int argc, char **argv)
     QCommandLineOption grabOption(
             QStringLiteral("grab"), QStringLiteral("Show the window, save what it drew after --frames frames, quit"),
                                                    QStringLiteral("file"));
-    QCommandLineOption accessibilityOption(QStringLiteral("accessibility"),
-            QStringLiteral("Print the frame's accessibility tree (with --screenshot)"));
+    QCommandLineOption accessibilityOption(QStringLiteral("accessibility"), QStringLiteral("Print the frame's accessibility tree (with --screenshot)"));
     parser.addOptions({screenshotOption, sizeOption, scaleOption, sectionOption, hoverOption, framesOption,
                        rendererOption, backendOption, grabOption, accessibilityOption});
     parser.process(qapp);
 
     const QStringList wh = parser.value(sizeOption).split(QLatin1Char('x'));
-    const Size size { wh.value(0).toFloat(), wh.value(1).toFloat() };
+    const Size size{wh.value(0).toFloat(), wh.value(1).toFloat()};
     const int section = parser.value(sectionOption).toInt();
     const QString renderer = parser.value(rendererOption);
     const int frames = std::max(1, parser.value(framesOption).toInt());
@@ -171,7 +169,7 @@ int main(int argc, char **argv)
         std::optional<Point> hover;
         if (parser.isSet(hoverOption)) {
             const QStringList xy = parser.value(hoverOption).split(QLatin1Char(','));
-            hover = Point { xy.value(0).toFloat(), xy.value(1).toFloat() };
+            hover = Point{xy.value(0).toFloat(), xy.value(1).toFloat()};
         }
         const OffscreenRhi::Backend backend = parser.value(backendOption) == QLatin1String("opengl")
                                                       ? OffscreenRhi::Backend::OpenGL
@@ -195,7 +193,7 @@ int main(int argc, char **argv)
     item->setSize(window.size());
     QObject::connect(&window, &QQuickWindow::widthChanged, item, [&] { item->setWidth(window.width()); });
     QObject::connect(&window, &QQuickWindow::heightChanged, item, [&] { item->setHeight(window.height()); });
-    item->attach(app, AnyView { root.id(), &renderView<gallery::Gallery> });
+    item->attach(app, AnyView{root.id(), &renderView<gallery::Gallery>});
     item->forceActiveFocus();
     int swapped = 0;
     if (parser.isSet(grabOption)) {

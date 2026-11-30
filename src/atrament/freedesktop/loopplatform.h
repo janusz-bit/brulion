@@ -3,12 +3,18 @@
 // (eventloop.h) behind post / postDelayed / cancel / now, and run / runUntil over the platform's
 // own round — one wait for its display's events, which it reads and dispatches.
 #include "freedesktop/appearance.h"
+#if defined(ATRAMENT_ATSPI)
+#include "freedesktop/atspi.h"
+#endif
 #include "freedesktop/eventloop.h"
 #include "ui/platform.h"
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace brulion::atrament::freedesktop {
 
@@ -45,6 +51,36 @@ public:
         return *m_appearance;
     }
 
+    // A window's accessibility tree for screen readers (AT-SPI, atspi.h): connected to the
+    // accessibility bus at the first window, as `appName`; nothing without a bus or a registry
+    // (false). `window` must outlive the host's use of it.
+    bool exposeAccessibility(PlatformWindow &host, Window &window, const std::string &appName)
+    {
+#if defined(ATRAMENT_ATSPI)
+        if (!m_atspi && (m_atspi = AtspiBridge::connect(appName)))
+            m_loop.watch(m_atspi->fd(), [this] { m_atspi->dispatch(); });
+        if (m_atspi)
+            m_atspi->expose(host, window);
+        return bool(m_atspi);
+#else
+        (void)host;
+        (void)window;
+        (void)appName;
+        return false;
+#endif
+    }
+    // The platform windows' accessibilityChanged: the frame's changes to the bridge.
+    void accessibilityChanged(PlatformWindow &host, const std::vector<AccessibilityEvent> &events)
+    {
+#if defined(ATRAMENT_ATSPI)
+        if (m_atspi)
+            m_atspi->changed(host, events);
+#else
+        (void)host;
+        (void)events;
+#endif
+    }
+
 protected:
     EventLoop &loop() { return m_loop; }
     // One wait of at most `wait` for the display's events, read and dispatched, then the loop's
@@ -56,6 +92,9 @@ protected:
 private:
     EventLoop m_loop;
     std::optional<SystemAppearance> m_appearance;
+#if defined(ATRAMENT_ATSPI)
+    std::unique_ptr<AtspiBridge> m_atspi;
+#endif
 };
 
 } // namespace brulion::atrament::freedesktop

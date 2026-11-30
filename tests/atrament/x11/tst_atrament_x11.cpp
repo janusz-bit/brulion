@@ -549,6 +549,7 @@ void TestAtramentX11::galleryWithoutQt()
         QProcess run;
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert(u"DISPLAY"_s, QString::fromLatin1(server.display));
+        env.remove(u"DBUS_SESSION_BUS_ADDRESS"_s); // (no screen reader's bus: the user's own stays out)
         run.setProcessEnvironment(env);
         run.setProcessChannelMode(QProcess::MergedChannels);
         run.start(gallery, {u"--section"_s, QString::fromLatin1(section), u"--quit-after-frames"_s, u"1"_s});

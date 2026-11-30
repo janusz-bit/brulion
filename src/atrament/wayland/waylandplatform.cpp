@@ -61,6 +61,10 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
     void inputStateChanged() override;
+    void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
+    {
+        m_platform.accessibilityChanged(*this, events);
+    }
     Decorations decorations() const override;
     void startMove() override;
     void startResize(ResizeEdge edge) override;

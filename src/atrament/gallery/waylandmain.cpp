@@ -16,5 +16,8 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "atrament-gallery-wayland: no Wayland compositor (WAYLAND_DISPLAY)\n");
         return 2;
     }
-    return gallery::runGallery(platform, argc, argv, BRULION_ATRAMENT_FONTS);
+    // (Screen readers read it through AT-SPI where the desktop has an accessibility bus.)
+    return gallery::runGallery(platform, argc, argv, BRULION_ATRAMENT_FONTS, [&](PlatformWindow &host, Window &window) {
+        platform->exposeAccessibility(host, window, "atrament-gallery-wayland");
+    });
 }

@@ -53,6 +53,10 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
     void setTitle(std::u16string_view title) override;
+    void accessibilityChanged(const std::vector<AccessibilityEvent> &events) override
+    {
+        m_platform.accessibilityChanged(*this, events);
+    }
 
     xcb_window_t id() const { return m_window; }
     bool closed() const { return m_closed; }
