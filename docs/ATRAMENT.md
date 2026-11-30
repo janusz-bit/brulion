@@ -538,6 +538,23 @@ inside), `ariaDescription`, `ariaValue`, `ariaLevel(n)` (a heading's), `checked(
 beside their label, decoration, text that changes every frame), `onAccessibilityAction(action, f)`
 (a slider's Increment / Decrement, a custom SetValue).
 
+**Live regions, a value's words, panes, a field's box** (built 2026-11-30, as M4's platforms
+asked): `ariaLive(Live::Polite | Live::Assertive)` (`AccessibilityNode::live`) — when what the
+region says (`spokenText()`: its name, its value's words, the text inside) changes between two
+frames to something, the diff gives `LiveChanged` (not for a region that just appeared or was just
+made live); `ariaValueText(u"40 %")` (`valueText`; a change is a `ValueChanged`) — the slider's is
+the caller's `valueText`, else `sliderValueText()` (the number with its step's decimals);
+`paneTitle(u"…")` (`paneTitle`; `PaneChanged` when one appears or changes). Each makes a group
+of a div without another role. A text input's node takes as its bounds the box drawn around it —
+the innermost element with a background or a border and no node of its own, when the field is the
+first node in it (`Window::pushAccessibilityBox`): its padding and border; the placeholder stays
+its description (its name without a label, HTML-AAM's rule). The dump shows `live=polite`,
+`valueText="…"`, `paneTitle="…"`. The Qt bridge announces a region's new words
+(`QAccessibleAnnouncementEvent` with its politeness), answers a value's words as
+`QAccessible::Value` (the value interface stays numeric), and names a pane by its title when it has
+no name — a pane's appearing or new title is a `NameChanged`, as Qt has no pane event. Android's and
+Windows' bridges do not map `LiveChanged` / `PaneChanged` yet.
+
 Actions of an assistive technology go through `Window::performAccessibilityAction(node, action)`
 to the element's own listeners, as input does: Click (a `ClickEvent` with `fromAccessibility`),
 Focus, SetValue / ReplaceText / SetSelection of a text input, ScrollIntoView (every scrolling node
