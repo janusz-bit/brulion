@@ -12,9 +12,11 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace brulion::atrament {
@@ -91,6 +93,42 @@ struct Appearance {
     friend bool operator==(const Appearance &, const Appearance &) = default;
 };
 
+// What may happen to dragged data where it is dropped (Wayland's dnd actions, XDND's
+// XdndAction*, OLE's DROPEFFECT): a set of them as bits (DropActions).
+enum class DropAction : std::uint8_t { None = 0, Copy = 1, Move = 2, Link = 4 };
+using DropActions = std::uint8_t;
+constexpr DropActions dropActions(std::initializer_list<DropAction> actions)
+{
+    DropActions bits = 0;
+    for (DropAction a : actions)
+        bits |= DropActions(a);
+    return bits;
+}
+
+// What a drag offers while it moves over a window: its MIME types and the actions its source
+// allows. The data comes only with the drop (Wayland's offer and XDND's types before the drop).
+struct DragOffer {
+    std::vector<std::string> mimeTypes;
+    DropActions allowed = 0;
+};
+
+// A drag's data at the drop, or what the app drags: texts by MIME type ("text/plain",
+// "text/uri-list" as given, …) and files as UTF-8 paths (the platform decodes text/uri-list's
+// file:// URIs).
+struct DragData {
+    std::vector<std::pair<std::string, std::u16string>> texts;
+    std::vector<std::string> files;
+};
+
+// A client-side title bar's buttons, on each side, as the system lays them out (GNOME's
+// gtk-decoration-layout: "appmenu:minimize,maximize,close" — before ':' leading, after it
+// trailing; an unknown name or appmenu left out).
+enum class TitleButton : std::uint8_t { Minimize, Maximize, Close };
+struct TitleBarButtons {
+    std::vector<TitleButton> leading;
+    std::vector<TitleButton> trailing{TitleButton::Minimize, TitleButton::Maximize, TitleButton::Close};
+};
+
 class PlatformWindow {
 public:
     virtual ~PlatformWindow() = default;
@@ -130,6 +168,13 @@ public:
     virtual void minimize() { }
     virtual void setMaximized(bool) { }
     virtual bool isMaximized() const { return false; }
+    // The buttons the app's own title bar shows where decorations() is Client (titleBar in
+    // ui/controls.h), and on which side.
+    virtual TitleBarButtons titleBarButtons() const { return {}; }
+    // Starts a drag of `data` (the app's element dragged past the slop, during the press that
+    // began it — the platform takes that press's serial); false: none started (no button down, no
+    // drag and drop here).
+    virtual bool startDrag(const DragData &, DropActions /*allowed*/) { return false; }
     // The focused element's text input state changed (its selection, its marked text, whether it
     // takes text at all): the input method should ask again.
     virtual void inputStateChanged() { }
@@ -148,6 +193,15 @@ public:
         std::function<InputHandler *()> inputHandler;
         // appearance() changed (no resize: the window's size and safe area stay).
         std::function<void()> appearanceChanged;
+        // Drag and drop from outside or from the app itself, in logical px: entered and moved
+        // return the action the element under the point would take (None: refused there — the
+        // platform tells the source: Wayland's set_actions, XdndStatus); left: it went out or
+        // was cancelled; dropped: the data read at the drop and the action chosen, true when an
+        // element took it.
+        std::function<DropAction(Point, const DragOffer &)> dragEntered;
+        std::function<DropAction(Point)> dragMoved;
+        std::function<void()> dragLeft;
+        std::function<bool(Point, const DragData &, DropAction)> dropped;
     };
     void setCallbacks(Callbacks callbacks) { m_callbacks = std::move(callbacks); }
     const Callbacks &callbacks() const { return m_callbacks; }
@@ -194,6 +248,10 @@ public:
 
     virtual void writeClipboard(std::u16string_view text) = 0;
     virtual std::optional<std::u16string> readClipboard() = 0;
+    // The primary selection (X11's PRIMARY, Wayland's primary-selection protocol): a text input
+    // writes what is selected in it as that changes, a middle click pastes it. None by default.
+    virtual void writePrimarySelection(std::u16string_view) { }
+    virtual std::optional<std::u16string> readPrimarySelection() { return std::nullopt; }
 
     // Time between two clicks that makes them a double click, and how far apart they may be.
     virtual std::chrono::milliseconds doubleClickInterval() const { return std::chrono::milliseconds(400); }
