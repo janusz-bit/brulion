@@ -14,6 +14,8 @@
 
 #include "raster/raster.h"
 
+#include "raster/pixelmath.h"
+
 #include "base/coverage.h"
 
 #include <algorithm>
@@ -41,69 +43,12 @@ void RasterTarget::fill(Pixel p)
 
 namespace {
 
+using namespace pixelmath;
+
 // ---- Pixels and paint ---------------------------------------------------------------------------
 
-struct IRect {
-    int x0 = 0;
-    int y0 = 0;
-    int x1 = 0;
-    int y1 = 0;
 
-    bool isEmpty() const { return x0 >= x1 || y0 >= y1; }
-    std::size_t area() const { return isEmpty() ? 0 : std::size_t(x1 - x0) * std::size_t(y1 - y0); }
-    IRect intersected(const IRect &o) const
-    {
-        return {std::max(x0, o.x0), std::max(y0, o.y0), std::min(x1, o.x1), std::min(y1, o.y1)};
-    }
-};
 
-// floor / ceil of `v` kept within [lo, hi]; NaN gives lo. Without libm's calls: the per-row
-// bounds use them several times a row.
-inline int floorIn(float v, int lo, int hi)
-{
-    if (!(v > float(lo)))
-        return lo;
-    if (!(v < float(hi)))
-        return hi;
-    const int i = int(v);
-    return float(i) > v ? i - 1 : i;
-}
-
-inline int ceilIn(float v, int lo, int hi)
-{
-    if (!(v > float(lo)))
-        return lo;
-    if (!(v < float(hi)))
-        return hi;
-    const int i = int(v);
-    return float(i) < v ? i + 1 : i;
-}
-
-// The whole pixels a rectangle touches (edges rounded outwards), cut to `clip`; nothing for an
-// empty or NaN rectangle.
-inline IRect pixelsCovering(const Rect &r, const IRect &clip)
-{
-    if (r.isEmpty())
-        return {};
-    IRect p{floorIn(r.left(), clip.x0, clip.x1), floorIn(r.top(), clip.y0, clip.y1),
-            ceilIn(r.right(), clip.x0, clip.x1), ceilIn(r.bottom(), clip.y0, clip.y1)};
-    return p.isEmpty() ? IRect{} : p;
-}
-
-// The whole pixel a sprite's origin falls on (half-way rounds up), or nullopt for NaN and far away
-// values. Without libm's call, once a glyph.
-inline std::optional<int> pixelOrigin(float v)
-{
-    if (!(std::abs(v) < 1e9f))
-        return std::nullopt;
-    return floorIn(v + 0.5f, -1000000000, 1000000000);
-}
-
-// [0, 1]; NaN gives 0.
-inline float clamp01(float v)
-{
-    return v > 0 ? (v < 1 ? v : 1) : 0;
-}
 
 // Coverage of a pixel whose centre lies `d` from an edge (negative inside): anti-aliasing over
 // one pixel.
@@ -127,8 +72,8 @@ struct Paint {
 // Premultiplied in [0, 1] first, then scaled: the same bytes as blendOver(…, PremulColor::from(c), …).
 Paint paintOf(Color c)
 {
-    const float a = clamp01(c.a);
-    return {clamp01(c.r) * a * 255.0f, clamp01(c.g) * a * 255.0f, clamp01(c.b) * a * 255.0f, a * 255.0f};
+    const Premul p = premul(c);
+    return {p.r * 255.0f, p.g * 255.0f, p.b * 255.0f, p.a * 255.0f};
 }
 
 Paint paintOf(PremulColor c)
@@ -311,29 +256,6 @@ void blendAlpha(Pixel *dst, int n, const Paint &paint, const float *alpha)
 
 // ---- Rounded rectangles -------------------------------------------------------------------------
 
-// Radii no larger than half the shorter side; NaN and negative radii are 0.
-Corners clampRadii(const Corners &c, Size size)
-{
-    const float limit = std::max(0.0f, std::min(size.width, size.height) / 2);
-    const auto f = [limit](float r) { return r > 0 ? std::min(r, limit) : 0.0f; };
-    return {f(c.topLeft), f(c.topRight), f(c.bottomRight), f(c.bottomLeft)};
-}
-
-Edges clampWidths(const Edges &e)
-{
-    const auto f = [](float w) { return w > 0 ? w : 0.0f; };
-    return {f(e.top), f(e.right), f(e.bottom), f(e.left)};
-}
-
-// A rectangle far larger than the target loses float precision at its far edges: such sides move
-// to `margin` outside the target, which changes no pixel of it when `margin` exceeds every radius
-// and width that shapes those sides.
-Rect limitTo(const Rect &r, const IRect &target, float margin)
-{
-    return Rect::fromLTRB(std::max(r.left(), float(target.x0) - margin), std::max(r.top(), float(target.y0) - margin),
-                          std::min(r.right(), float(target.x1) + margin),
-                          std::min(r.bottom(), float(target.y1) + margin));
-}
 
 // A rounded rectangle on one pixel row: everything of the signed distance that does not depend on x.
 struct ShapeRow {
@@ -569,38 +491,12 @@ struct QuadPaint {
     }
 };
 
-// CSS's linear-gradient(angle) over `box`: 0° to the top, 90° to the right; the gradient line runs
-// through the centre, as long as the box's projection onto it, so the start and end colours fall
-// on the corners (or edges) it points from and to.
 void setGradient(QuadPaint &p, const Rect &box, float angleDegrees)
 {
-    float a = std::fmod(angleDegrees, 360.0f);
-    if (a < 0)
-        a += 360.0f;
-    float dx;
-    float dy;
-    if (a == 0) {
-        dx = 0;
-        dy = -1;
-    } else if (a == 90) {
-        dx = 1;
-        dy = 0;
-    } else if (a == 180) {
-        dx = 0;
-        dy = 1;
-    } else if (a == 270) {
-        dx = -1;
-        dy = 0;
-    } else {
-        const double rad = double(a) * std::numbers::pi / 180.0;
-        dx = float(std::sin(rad));
-        dy = float(-std::cos(rad));
-    }
-    const float length = std::abs(box.width() * dx) + std::abs(box.height() * dy);
-    p.gx = dx / length;
-    p.gy = dy / length;
-    const Point c = box.center();
-    p.g0 = 0.5f - (c.x * p.gx + c.y * p.gy);
+    const GradientLine line = gradientLine(box, angleDegrees);
+    p.gx = line.gx;
+    p.gy = line.gy;
+    p.g0 = line.g0;
 }
 
 // The last row of the straight band that starts at row `first` (≤ `limit`): where py + 0.5 still
@@ -985,23 +881,12 @@ std::size_t draw(Context &cx, const MonochromeSprite &s, const IRect &clip)
     const Paint paint = paintOf(s.color);
     if (!(paint.a > 0))
         return 0;
-    const std::optional<int> originX = pixelOrigin(s.bounds.left());
-    const std::optional<int> originY = pixelOrigin(s.bounds.top());
-    if (!originX || !originY)
+    const std::optional<SpritePlacement> at = spritePlacement(tile, page.width, page.height, s.bounds, clip);
+    if (!at)
         return 0;
-    // The tile's texels that exist in its page (a malformed tile may reach past the page's edge),
-    // and where they land: texel + shift.
-    const std::int64_t tx0 = std::max<std::int64_t>(tile.x, 0);
-    const std::int64_t ty0 = std::max<std::int64_t>(tile.y, 0);
-    const std::int64_t tx1 = std::min<std::int64_t>(std::int64_t(tile.x) + tile.width, page.width);
-    const std::int64_t ty1 = std::min<std::int64_t>(std::int64_t(tile.y) + tile.height, page.height);
-    const std::int64_t sx = std::int64_t(*originX) - tile.x;
-    const std::int64_t sy = std::int64_t(*originY) - tile.y;
-    const auto within = [](std::int64_t v, int lo, int hi) { return int(std::clamp<std::int64_t>(v, lo, hi)); };
-    IRect region{within(tx0 + sx, clip.x0, clip.x1), within(ty0 + sy, clip.y0, clip.y1),
-                 within(tx1 + sx, clip.x0, clip.x1), within(ty1 + sy, clip.y0, clip.y1)};
-    if (region.isEmpty())
-        return 0;
+    const IRect region = at->region;
+    const std::int64_t sx = at->sx;
+    const std::int64_t sy = at->sy;
 
     // Every texel blended, none skipped: no branch to mispredict, and coverage 0 leaves a pixel
     // exactly as it was.
@@ -1115,10 +1000,11 @@ std::size_t draw(Context &cx, const ColorSprite &s, const IRect &clip)
     Texture tex;
     tex.data = page.pixels.data();
     tex.stride = std::ptrdiff_t(page.width) * 4;
-    tex.x0 = std::clamp(tile.x, 0, page.width);
-    tex.y0 = std::clamp(tile.y, 0, page.height);
-    tex.x1 = int(std::clamp<std::int64_t>(std::int64_t(tile.x) + tile.width, tex.x0, page.width));
-    tex.y1 = int(std::clamp<std::int64_t>(std::int64_t(tile.y) + tile.height, tex.y0, page.height));
+    const IRect texels = tileTexels(tile, page.width, page.height);
+    tex.x0 = texels.x0;
+    tex.y0 = texels.y0;
+    tex.x1 = texels.x1;
+    tex.y1 = texels.y1;
     const Rect source = Rect::fromXYWH(float(tile.x), float(tile.y), float(tile.width), float(tile.height));
     return drawImage(cx, s.bounds, Corners{}, tex, source, s.opacity, s.grayscale, clip);
 }

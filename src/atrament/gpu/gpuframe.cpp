@@ -1,6 +1,7 @@
 #include "gpuframe.h"
 
 #include "base/hash.h"
+#include "raster/pixelmath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,92 +14,9 @@ namespace brulion::atrament {
 
 namespace {
 
-// ---- The CPU renderer's arithmetic (raster/raster.cpp), so both draw the same pixels ----------
+// ---- The CPU renderer's arithmetic (raster/pixelmath.h), so both draw the same pixels ----------
 
-struct IRect {
-    int x0 = 0;
-    int y0 = 0;
-    int x1 = 0;
-    int y1 = 0;
-    bool isEmpty() const { return x0 >= x1 || y0 >= y1; }
-};
-
-inline int floorIn(float v, int lo, int hi)
-{
-    if (!(v > float(lo)))
-        return lo;
-    if (!(v < float(hi)))
-        return hi;
-    const int i = int(v);
-    return float(i) > v ? i - 1 : i;
-}
-
-inline int ceilIn(float v, int lo, int hi)
-{
-    if (!(v > float(lo)))
-        return lo;
-    if (!(v < float(hi)))
-        return hi;
-    const int i = int(v);
-    return float(i) < v ? i + 1 : i;
-}
-
-// The whole pixels a rectangle touches, cut to `clip`.
-inline IRect pixelsCovering(const Rect &r, const IRect &clip)
-{
-    if (r.isEmpty())
-        return {};
-    IRect p{floorIn(r.left(), clip.x0, clip.x1), floorIn(r.top(), clip.y0, clip.y1),
-            ceilIn(r.right(), clip.x0, clip.x1), ceilIn(r.bottom(), clip.y0, clip.y1)};
-    return p.isEmpty() ? IRect{} : p;
-}
-
-// The whole pixel a sprite's origin falls on (half-way rounds up).
-inline std::optional<int> pixelOrigin(float v)
-{
-    if (!(std::abs(v) < 1e9f))
-        return std::nullopt;
-    return floorIn(v + 0.5f, -1000000000, 1000000000);
-}
-
-inline float clamp01(float v)
-{
-    return v > 0 ? (v < 1 ? v : 1) : 0;
-}
-
-// Premultiplied in [0, 1], components clamped first (the CPU renderer's paintOf, unscaled).
-struct Premul {
-    float r = 0;
-    float g = 0;
-    float b = 0;
-    float a = 0;
-};
-
-Premul premul(Color c)
-{
-    const float a = clamp01(c.a);
-    return {clamp01(c.r) * a, clamp01(c.g) * a, clamp01(c.b) * a, a};
-}
-
-Corners clampRadii(const Corners &c, Size size)
-{
-    const float limit = std::max(0.0f, std::min(size.width, size.height) / 2);
-    const auto f = [limit](float r) { return r > 0 ? std::min(r, limit) : 0.0f; };
-    return {f(c.topLeft), f(c.topRight), f(c.bottomRight), f(c.bottomLeft)};
-}
-
-Edges clampWidths(const Edges &e)
-{
-    const auto f = [](float w) { return w > 0 ? w : 0.0f; };
-    return {f(e.top), f(e.right), f(e.bottom), f(e.left)};
-}
-
-Rect limitTo(const Rect &r, const IRect &target, float margin)
-{
-    return Rect::fromLTRB(std::max(r.left(), float(target.x0) - margin), std::max(r.top(), float(target.y0) - margin),
-                          std::min(r.right(), float(target.x1) + margin),
-                          std::min(r.bottom(), float(target.y1) + margin));
-}
+using namespace pixelmath;
 
 // Centre and half sizes of a rounded rectangle, as the CPU renderer's RoundedRect::of (zero for an
 // empty one).
@@ -142,33 +60,8 @@ void setRect(float out[4], const IRect &r)
 // CSS's linear-gradient(angle) over `box`: gx, gy, g0 of t = gx·x + gy·y + g0.
 void setGradient(float out[4], const Rect &box, float angleDegrees)
 {
-    float a = std::fmod(angleDegrees, 360.0f);
-    if (a < 0)
-        a += 360.0f;
-    float dx;
-    float dy;
-    if (a == 0) {
-        dx = 0;
-        dy = -1;
-    } else if (a == 90) {
-        dx = 1;
-        dy = 0;
-    } else if (a == 180) {
-        dx = 0;
-        dy = 1;
-    } else if (a == 270) {
-        dx = -1;
-        dy = 0;
-    } else {
-        const double rad = double(a) * std::numbers::pi / 180.0;
-        dx = float(std::sin(rad));
-        dy = float(-std::cos(rad));
-    }
-    const float length = std::abs(box.width() * dx) + std::abs(box.height() * dy);
-    const float gx = dx / length;
-    const float gy = dy / length;
-    const Point c = box.center();
-    set4(out, gx, gy, 0.5f - (c.x * gx + c.y * gy), 1);
+    const GradientLine line = gradientLine(box, angleDegrees);
+    set4(out, line.gx, line.gy, line.g0, 1);
 }
 
 // Below this blur a shadow is a sharp rounded rectangle.
@@ -391,23 +284,10 @@ private:
         const Premul color = premul(s.color);
         if (!(color.a > 0))
             return;
-        const std::optional<int> originX = pixelOrigin(s.bounds.left());
-        const std::optional<int> originY = pixelOrigin(s.bounds.top());
-        if (!originX || !originY)
+        const std::optional<SpritePlacement> at = spritePlacement(tile, page.width, page.height, s.bounds, clip);
+        if (!at)
             return;
-        // The tile's texels that exist in its page, and where they land.
-        const std::int64_t tx0 = std::max<std::int64_t>(tile.x, 0);
-        const std::int64_t ty0 = std::max<std::int64_t>(tile.y, 0);
-        const std::int64_t tx1 = std::min<std::int64_t>(std::int64_t(tile.x) + tile.width, page.width);
-        const std::int64_t ty1 = std::min<std::int64_t>(std::int64_t(tile.y) + tile.height, page.height);
-        const std::int64_t sx = std::int64_t(*originX) - tile.x;
-        const std::int64_t sy = std::int64_t(*originY) - tile.y;
-        const auto within = [](std::int64_t v, int lo, int hi) { return int(std::clamp<std::int64_t>(v, lo, hi)); };
-        const IRect region{within(tx0 + sx, clip.x0, clip.x1), within(ty0 + sy, clip.y0, clip.y1),
-                           within(tx1 + sx, clip.x0, clip.x1), within(ty1 + sy, clip.y0, clip.y1)};
-        if (region.isEmpty())
-            return;
-        sprite(GpuTexture{GpuTexture::Source::Atlas, tile.page, 0}, region, sx, sy, color);
+        sprite(GpuTexture{GpuTexture::Source::Atlas, tile.page, 0}, at->region, at->sx, at->sy, color);
     }
 
     // `source` (texel space, within `limits`) scaled into `bounds`, cut to the rounded corners.
@@ -441,11 +321,7 @@ private:
         const AtlasPage &page = m_atlas.pages()[tile.page];
         if (page.kind != AtlasKind::Color)
             return;
-        IRect limits;
-        limits.x0 = std::clamp(tile.x, 0, page.width);
-        limits.y0 = std::clamp(tile.y, 0, page.height);
-        limits.x1 = int(std::clamp<std::int64_t>(std::int64_t(tile.x) + tile.width, limits.x0, page.width));
-        limits.y1 = int(std::clamp<std::int64_t>(std::int64_t(tile.y) + tile.height, limits.y0, page.height));
+        const IRect limits = tileTexels(tile, page.width, page.height);
         const Rect source = Rect::fromXYWH(float(tile.x), float(tile.y), float(tile.width), float(tile.height));
         image(GpuTexture{GpuTexture::Source::Atlas, tile.page, 0}, s.bounds, Corners{}, limits, source, s.opacity,
               s.grayscale, clip);
