@@ -2544,6 +2544,69 @@ timers and a cancelled one; the gallery's four sections drawn by the program wit
 (weston's headless backend has no seat: the router is tested directly), fractional scale, the
 cursor's shape, text-input-v3, touch, the data device, AccessKit.
 
+### M4, step 2: Android without Qt (designed 2026-11-30)
+
+Atrament's own Android platform: `src/atrament/android/`, the gallery first as an APK with no Qt
+library (`atrament-gallery.apk`), then the same platform under Brulion's own activity.
+
+**No GameActivity.** GameActivity (AGDK) brings two things: its native glue, which runs the app
+on a thread of its own, and GameTextInput, its own `InputConnection` over a plain text buffer.
+Atrament wants neither: the input method's calls must reach the focused element's `InputHandler`
+(D10) with the field's real text around the caret, and every call a `View` gets — the input
+method's, the accessibility service's, the window insets, the touch and key events, the
+surface's — arrives on the main thread. So the platform is a `View` of ours, `AtramentView` (a
+`SurfaceView`, Kotlin, `src/atrament/android/kotlin/`), and everything runs on the main thread's
+looper: one thread, one writer, no locks (as on Wayland). What GameActivity's glue did is a page of
+NDK calls: `ANativeWindow_fromSurface`, `AChoreographer` for the frame, `ALooper` for tasks.
+
+* **AndroidPlatform** (`androidplatform.{h,cpp}`, built for Android only): `post()` writes an
+  eventfd the main looper watches (`ALooper_addFd`); `postDelayed()` keeps its timers by the
+  steady clock with one timerfd armed for the nearest; the clipboard through the view
+  (`ClipboardManager`, a JNI call). The double-click, slop and long-press values from
+  `ViewConfiguration`, handed over when the view starts.
+* **AndroidWindow**: the surface's `ANativeWindow` (`surfaceCreated` / `Changed` /
+  `Destroyed`); `requestFrame()` posts an `AChoreographer` frame callback; `present()` rasterizes
+  the Scene with the CPU renderer (D6) and copies its rows into the locked buffer
+  (`WINDOW_FORMAT_RGBA_8888`, premultiplied — the renderer's own pixel order, so a row is a
+  `memcpy`). The scale is the display's density (`DisplayMetrics.density`: a logical px is a dp),
+  the content size the view's size in dp. Without a surface (the app in the background) a frame is
+  not drawn, only remembered. The GPU renderer (Vulkan / GLES) comes from the GPU stream.
+* **Input** (`androidinput.{h,cpp}`, pure: built and tested everywhere): a `MotionEvent`'s action,
+  pointer, tool type and buttons → MouseDown / MouseMove / MouseUp with `PointerKind::Touch`,
+  `Pen` or `Mouse` (the first pointer only; a second finger cancels, as the window's touch
+  gesture expects), a hover and a mouse wheel (`ACTION_SCROLL`, its axis values as lines);
+  a `KeyEvent`'s key code and meta state → a Keystroke named as the other platforms name it
+  (`enter`, `backspace`, `left`, `pageup`, letters lower-case) with its typed text.
+* **The input method** (`imeconnection.{h,cpp}`, pure): Android's `InputConnection` over the
+  focused element's `InputHandler`, offsets in UTF-16 units as Android's are —
+  `commitText` and `setComposingText` with their `newCursorPosition` (after the text when > 0,
+  before it when ≤ 0), `setComposingRegion` (marks text already there: Gboard's way of taking a
+  word back after a Backspace), `finishComposingText`, `deleteSurroundingText` and its code-point
+  form (never splitting a surrogate pair; a composition around keeps its marked range),
+  `getTextBeforeCursor` / `getTextAfterCursor` / `getSelectedText` from the field's real text,
+  `getExtractedText` (the whole text or its first `hintMaxChars`, with the selection),
+  `setSelection`, the context menu's select all / cut / copy / paste, `beginBatchEdit` /
+  `endBatchEdit`. After a change it tells the view the selection and the composing region
+  (`InputMethodManager.updateSelection`, once per batch); a focus moving to another field, or text
+  changed by something else than the input method, restarts the input (`restartInput`). The
+  Kotlin `AtramentInputConnection` only forwards each call through JNI; `EditorInfo` from the
+  handler's `Purpose` (text, URL, email, number, password, multiline: the IME's action and caps).
+* **Lifecycle**: the surface's loss draws nothing and frees no state; `onTrimMemory` gives back
+  only on a real signal (`TRIM_MEMORY_BACKGROUND` and above: the atlas's pages, the renderer's
+  target), never on a pause — "smoothness over memory".
+* **Next, in this order**: window insets (the system bars and the keyboard as the window's safe
+  area; the focused field kept above the keyboard), the accessibility tree as an
+  `AccessibilityNodeProvider` (ui/accessibility.h's nodes, their actions back as Atrament's), the
+  clipboard and sharing, the checklist of M1 with Gboard and TalkBack on the emulator (API 36).
+
+The APK: `src/atrament/android/apk/` — a Gradle project (AGP of Qt's template, its built-in
+Kotlin) whose native part is a CMake project of its own over 3rdparty/harfbuzz and src/atrament
+(no Qt, no Brulion core), the gallery's fonts as APK assets read through `AAssetManager`.
+`scripts/atrament-android.sh` builds it with the SDK and NDK of `scripts/android-build.sh`.
+Tested: the pure parts by `tst_atrament_android` on the desktop (a real `TextInput` on the test
+platform driven by Gboard's call sequences); on the emulator the APK starts, draws the gallery's
+frames (a screenshot's pixels), takes a tap and typed text, and its `.so` files hold no `libQt`.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,
