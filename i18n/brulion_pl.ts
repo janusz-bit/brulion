@@ -10556,6 +10556,122 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
 </context>
 <context>
+    <name>DatabaseMenus</name>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="78"/>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="160"/>
+        <source>Add column</source>
+        <translation>Dodaj kolumnę</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="92"/>
+        <source>Other…</source>
+        <translation>Inna…</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="98"/>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="130"/>
+        <source>Hide column</source>
+        <translation>Ukryj kolumnę</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="113"/>
+        <source>Remove the sort</source>
+        <translation>Usuń sortowanie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="124"/>
+        <source>Sort ascending</source>
+        <translation>Sortuj rosnąco</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="125"/>
+        <source>Sort descending</source>
+        <translation>Sortuj malejąco</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="127"/>
+        <source>Move left</source>
+        <translation>Przesuń w lewo</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="128"/>
+        <source>Move right</source>
+        <translation>Przesuń w prawo</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="144"/>
+        <source>To do</source>
+        <translation>Do zrobienia</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="145"/>
+        <source>In progress</source>
+        <translation>W toku</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="146"/>
+        <location filename="../src/app/qml/dev/AtramentSelfTest.qml" line="1273"/>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="147"/>
+        <source>Deferred</source>
+        <translation>Oczekujące</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="148"/>
+        <source>Cancelled</source>
+        <translation>Anulowane</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="149"/>
+        <source>Highest</source>
+        <translation>Najwyższy</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="150"/>
+        <source>High</source>
+        <translation>Wysoki</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="151"/>
+        <source>Medium</source>
+        <translation>Średni</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="152"/>
+        <source>Normal</source>
+        <translation>Normalny</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="153"/>
+        <source>Low</source>
+        <translation>Niski</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="154"/>
+        <source>Lowest</source>
+        <translation>Najniższy</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="161"/>
+        <source>Add</source>
+        <translation>Dodaj</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="170"/>
+        <source>A property, e.g. status or formula.total</source>
+        <translation>Właściwość, np. status albo formula.razem</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="170"/>
+        <source>A property, or Label = expression</source>
+        <translation>Właściwość albo Etykieta = wyrażenie</translation>
+    </message>
+</context>
+<context>
     <name>DatabaseView</name>
     <message>
         <location filename="../src/app/qml/editor/DatabaseView.qml" line="73"/>
@@ -10607,190 +10723,78 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/DatabaseView.qml" line="100"/>
-        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="125"/>
+        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="129"/>
         <source>Changed “%1”</source>
         <translation>Zmieniono „%1”</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="305"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="302"/>
         <source>The new row could not be made.</source>
         <translation>Nie udało się utworzyć nowego wiersza.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="370"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="367"/>
         <source>Views of this base</source>
         <translation>Widoki tej bazy</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="380"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="377"/>
         <source>Previous month</source>
         <translation>Poprzedni miesiąc</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="399"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="396"/>
         <source>Next month</source>
         <translation>Następny miesiąc</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="408"/>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="466"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="405"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="463"/>
         <source>New task</source>
         <translation>Nowe zadanie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="408"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="405"/>
         <source>New page</source>
         <translation>Nowa strona</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="417"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="414"/>
         <source>Columns</source>
         <translation>Kolumny</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="430"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="427"/>
         <source>This view cannot be shown.</source>
         <translation>Nie można pokazać tego widoku.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="433"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="430"/>
         <source>Nothing matches this view.</source>
         <translation>Nic nie pasuje do tego widoku.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="433"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="430"/>
         <source>Nothing yet — the notebook is still being indexed.</source>
         <translation>Jeszcze nic — notatnik jest nadal indeksowany.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="466"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="463"/>
         <source>Title of the new page</source>
         <translation>Tytuł nowej strony</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="497"/>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="578"/>
-        <source>Add column</source>
-        <translation>Dodaj kolumnę</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="511"/>
-        <source>Other…</source>
-        <translation>Inna…</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="517"/>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="548"/>
-        <source>Hide column</source>
-        <translation>Ukryj kolumnę</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="532"/>
-        <source>Remove the sort</source>
-        <translation>Usuń sortowanie</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="542"/>
-        <source>Sort ascending</source>
-        <translation>Sortuj rosnąco</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="543"/>
-        <source>Sort descending</source>
-        <translation>Sortuj malejąco</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="545"/>
-        <source>Move left</source>
-        <translation>Przesuń w lewo</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="546"/>
-        <source>Move right</source>
-        <translation>Przesuń w prawo</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="562"/>
-        <source>To do</source>
-        <translation>Do zrobienia</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="563"/>
-        <source>In progress</source>
-        <translation>W toku</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="564"/>
-        <source>Done</source>
-        <translation>Zrobione</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="565"/>
-        <source>Deferred</source>
-        <translation>Oczekujące</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="566"/>
-        <source>Cancelled</source>
-        <translation>Anulowane</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="567"/>
-        <source>Highest</source>
-        <translation>Najwyższy</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="568"/>
-        <source>High</source>
-        <translation>Wysoki</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="569"/>
-        <source>Medium</source>
-        <translation>Średni</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="570"/>
-        <source>Normal</source>
-        <translation>Normalny</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="571"/>
-        <source>Low</source>
-        <translation>Niski</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="572"/>
-        <source>Lowest</source>
-        <translation>Najniższy</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="579"/>
-        <source>Add</source>
-        <translation>Dodaj</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="588"/>
-        <source>A property, e.g. status or formula.total</source>
-        <translation>Właściwość, np. status albo formula.razem</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="588"/>
-        <source>A property, or Label = expression</source>
-        <translation>Właściwość albo Etykieta = wyrażenie</translation>
-    </message>
-    <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="625"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="515"/>
         <source>a, b, [[Page]]</source>
         <translation>a, b, [[Strona]]</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1307"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1192"/>
         <source>New in “%1”</source>
         <translation>Nowy w „%1”</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1448"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1333"/>
         <source>%1: %n page(s)</source>
         <translation>
             <numerusform>%1: %n strona</numerusform>
@@ -10799,7 +10803,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1552"/>
+        <location filename="../src/app/qml/editor/DatabaseView.qml" line="1437"/>
         <source>+%1 more</source>
         <translation>jeszcze %1</translation>
     </message>
@@ -12007,7 +12011,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Obliczenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="677"/>
+        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="712"/>
         <source>Page</source>
         <translation>Strona</translation>
     </message>
@@ -15049,7 +15053,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Repozytorium bare nie ma drzewa roboczego</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="529"/>
+        <location filename="../src/core/gitcli/client.cpp" line="530"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="116"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="133"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="162"/>
@@ -15061,178 +15065,178 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>To nie jest ścieżka wewnątrz repozytorium: %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="535"/>
+        <location filename="../src/core/gitcli/client.cpp" line="536"/>
         <location filename="../src/core/gitcli/client_history.cpp" line="42"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="275"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="264"/>
         <source>Not a revision: %1</source>
         <translation>To nie jest rewizja: %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="712"/>
+        <location filename="../src/core/gitcli/client.cpp" line="713"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="485"/>
         <source>Write a commit message first</source>
         <translation>Najpierw napisz opis commita</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="726"/>
+        <location filename="../src/core/gitcli/client.cpp" line="727"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="530"/>
         <source>Nothing to commit</source>
         <translation>Nie ma czego zatwierdzać</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="736"/>
+        <location filename="../src/core/gitcli/client.cpp" line="737"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="542"/>
         <source>Committed</source>
         <translation>Zatwierdzono</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="737"/>
+        <location filename="../src/core/gitcli/client.cpp" line="738"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="542"/>
         <source>Committed %1</source>
         <translation>Zatwierdzono %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="752"/>
+        <location filename="../src/core/gitcli/client.cpp" line="753"/>
         <source>HEAD is detached: switch to a branch to push it</source>
         <translation>HEAD jest odłączony: przełącz na gałąź, żeby wypchnąć zmiany</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="763"/>
-        <location filename="../src/core/gitcli/client.cpp" line="778"/>
+        <location filename="../src/core/gitcli/client.cpp" line="764"/>
+        <location filename="../src/core/gitcli/client.cpp" line="779"/>
         <source>Pushed %1 to %2</source>
         <translation>Wypchnięto %1 do %2</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="771"/>
+        <location filename="../src/core/gitcli/client.cpp" line="772"/>
         <source>The repository has no remote to push to</source>
         <translation>Repozytorium nie ma zdalnego repozytorium, do którego można wypchnąć zmiany</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="796"/>
+        <location filename="../src/core/gitcli/client.cpp" line="797"/>
         <source>Already up to date</source>
         <translation>Wszystko jest już aktualne</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="797"/>
+        <location filename="../src/core/gitcli/client.cpp" line="798"/>
         <source>Pulled</source>
         <translation>Pobrano zmiany</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="806"/>
+        <location filename="../src/core/gitcli/client.cpp" line="807"/>
         <source>Fetched</source>
         <translation>Pobrano</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="814"/>
-        <location filename="../src/core/gitcli/client.cpp" line="827"/>
-        <location filename="../src/core/gitcli/client.cpp" line="861"/>
+        <location filename="../src/core/gitcli/client.cpp" line="815"/>
+        <location filename="../src/core/gitcli/client.cpp" line="828"/>
+        <location filename="../src/core/gitcli/client.cpp" line="862"/>
         <location filename="../src/core/gitcli/client_files.cpp" line="498"/>
         <source>“%1” cannot be a branch&apos;s name</source>
         <translation>„%1” nie może być nazwą gałęzi</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="819"/>
+        <location filename="../src/core/gitcli/client.cpp" line="820"/>
         <source>Created the branch %1</source>
         <translation>Utworzono gałąź %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="835"/>
+        <location filename="../src/core/gitcli/client.cpp" line="836"/>
         <source>Switched to %1</source>
         <translation>Przełączono na %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="862"/>
+        <location filename="../src/core/gitcli/client.cpp" line="863"/>
         <source>No folder for the worktree</source>
         <translation>Nie podano folderu dla worktree</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="875"/>
+        <location filename="../src/core/gitcli/client.cpp" line="876"/>
         <source>Added a worktree at %1</source>
         <translation>Dodano worktree w %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="890"/>
+        <location filename="../src/core/gitcli/client.cpp" line="891"/>
         <source>Removed the worktree %1</source>
         <translation>Usunięto worktree %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="898"/>
+        <location filename="../src/core/gitcli/client.cpp" line="899"/>
         <source>A pull request needs a title</source>
         <translation>Pull request wymaga tytułu</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="903"/>
+        <location filename="../src/core/gitcli/client.cpp" line="904"/>
         <source>The GitHub CLI (gh) is not installed: install it to create pull requests</source>
         <translation>Nie zainstalowano GitHub CLI (gh): bez niego nie można tworzyć pull requestów</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="923"/>
+        <location filename="../src/core/gitcli/client.cpp" line="924"/>
         <source>Created the pull request</source>
         <translation>Utworzono pull request</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="926"/>
+        <location filename="../src/core/gitcli/client.cpp" line="927"/>
         <source>A pull request for this branch exists already</source>
         <translation>Pull request dla tej gałęzi już istnieje</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/client.cpp" line="930"/>
+        <location filename="../src/core/gitcli/client.cpp" line="931"/>
         <location filename="../src/core/gitcli/client_history.cpp" line="30"/>
         <source>Sign in to GitHub first: run “gh auth login” in a terminal</source>
         <translation>Najpierw zaloguj się do GitHuba: uruchom „gh auth login” w terminalu</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="137"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="523"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="126"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="512"/>
         <source>No temporary folder: %1</source>
         <translation>Brak folderu tymczasowego: %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="174"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="226"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="395"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="163"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="215"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="384"/>
         <source>Not a checkpoint&apos;s id: %1</source>
         <translation>To nie jest identyfikator punktu kontrolnego: %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="212"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="201"/>
         <source>Checkpoint made</source>
         <translation>Utworzono punkt kontrolny</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="307"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="337"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="296"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="326"/>
         <source>There is no %1 in the repository</source>
         <translation>W repozytorium nie ma %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="336"/>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="407"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="325"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="396"/>
         <source>The checkpoint does not exist</source>
         <translation>Punkt kontrolny nie istnieje</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="351"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="340"/>
         <source>Not a revision to revert</source>
         <translation>To nie jest rewizja do cofnięcia</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="371"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="360"/>
         <source>Nothing to revert: the turn changed no file</source>
         <translation>Nie ma czego cofać: tura nie zmieniła żadnego pliku</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="381"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="370"/>
         <source>Reverted the turn&apos;s changes</source>
         <translation>Cofnięto zmiany tury</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="382"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="371"/>
         <source>The files changed since in the same places, so the turn cannot be taken out alone: %1</source>
         <translation>Pliki zmieniły się później w tych samych miejscach, więc nie można cofnąć samej tej tury: %1</translation>
     </message>
     <message>
-        <location filename="../src/core/gitcli/checkpoints.cpp" line="573"/>
+        <location filename="../src/core/gitcli/checkpoints.cpp" line="562"/>
         <source>Checkpoints deleted</source>
         <translation>Usunięto punkty kontrolne</translation>
     </message>
