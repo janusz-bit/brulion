@@ -949,7 +949,8 @@ void Window::paintGlyph(FaceId face, std::uint32_t glyph, float fontSize, Point 
     const Point device = baselineOrigin * m_scale;
     const float ix = std::floor(device.x);
     const int subpixel = std::clamp(int((device.x - ix) * 4), 0, 3);
-    const float iy = std::round(device.y);
+    // floor(y + ½) rather than std::round (no SSE4.1 roundf in glibc): halves round up, also below 0.
+    const float iy = std::floor(device.y + 0.5f);
     const std::optional<GlyphImage> image
             = m_app.textSystem().glyph(m_app.atlas(), face, glyph, fontSize * m_scale, subpixel);
     if (!image || image->tile.isEmpty())

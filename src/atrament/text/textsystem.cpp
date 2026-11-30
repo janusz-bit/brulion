@@ -101,7 +101,9 @@ hb_draw_funcs_t *drawFuncs()
 
 float quantizedSize(float devicePixelSize)
 {
-    return std::round(devicePixelSize * kSizeSteps) / kSizeSteps;
+    // floor(x + ½), not std::round: the same for the positive sizes here, and floorf has an SSE4.1
+    // version in glibc while roundf has none (a glyph's lookup calls this).
+    return std::floor(devicePixelSize * kSizeSteps + 0.5f) / kSizeSteps;
 }
 
 bool sameRuns(std::span<const FontRun> a, const std::vector<FontRun> &b)
@@ -303,6 +305,20 @@ std::optional<GlyphImage> TextSystem::glyph(Atlas &atlas, FaceId face, std::uint
     key = hashCombine(key, glyph);
     key = hashCombine(key, std::uint64_t(size * kSizeSteps));
     key = hashCombine(key, std::uint64_t(subpixelX));
+    const auto imageOf = [](const AtlasTile &tile, const Impl::Placement &placement) {
+        GlyphImage image;
+        image.tile = tile;
+        image.left = placement.left;
+        image.top = placement.top;
+        image.color = tile.kind == AtlasKind::Color;
+        return image;
+    };
+    // Seen before (nearly every glyph of a frame): two lookups, no std::function made — its lambda
+    // captures too much for the small buffer (the GPU stream's measure: −6.6 % of a scroll step's
+    // scene). The atlas's find marks the tile used in this frame as getOrInsert does.
+    if (auto it = d->placements.find(key); it != d->placements.end())
+        if (const std::optional<AtlasTile> seen = atlas.find(key))
+            return imageOf(*seen, it->second);
     const float offset = float(subpixelX) / 4;
     std::optional<Impl::Placement> made;
     const std::optional<AtlasTile> tile = atlas.getOrInsert(key, AtlasKind::Alpha, [&]() -> std::optional<AtlasBitmap> {
@@ -329,12 +345,7 @@ std::optional<GlyphImage> TextSystem::glyph(Atlas &atlas, FaceId face, std::uint
         placement = {bitmap.left, bitmap.top};
         d->placements[key] = placement;
     }
-    GlyphImage image;
-    image.tile = *tile;
-    image.left = placement.left;
-    image.top = placement.top;
-    image.color = tile->kind == AtlasKind::Color;
-    return image;
+    return imageOf(*tile, placement);
 }
 
 void TextSystem::endFrame()
