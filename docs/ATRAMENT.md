@@ -3313,9 +3313,9 @@ view passes its self-test on the desktop and the phone:
    tall as their lines. **Built** (2026-11-30): `ExtensionPageLook::embedded` draws every line at
    once in a column (no list of its own), its height told through `onContentHeight` (the host's
    `contentHeight` → ShellExtensionView's `atramentHeight`), no room after the last line, no inset
-   and no widest; ShellExtensionView uses Atrament embedded too. Open: a wheel over the view is
-   the window's whenever a hitbox is under the pointer (`Window::dispatchMouse`), so the page
-   holding it does not scroll by the wheel there — asked of the core (the test expects the fix).
+   and no widest; ShellExtensionView uses Atrament embedded too. A wheel or a pinch over the view
+   is the page's when nothing in the view used it (the core's fix, 2f543ce73), so the page holding
+   it scrolls there.
    **What stays QML of an extension's page** (2026-11-30), with Atrament drawing its lines: the
    route (GymView, HabitsView, FlashcardsView, ExtensionRouteView — the route's params, the
    navigation, its keys N and Escape, the "off" state with "Switch on"), ShellExtensionView's

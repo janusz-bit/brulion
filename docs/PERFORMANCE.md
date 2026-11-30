@@ -4369,6 +4369,7 @@ Peak RSS of the bench process converting one input once (`time -f %M`, the bench
 inputs included, the same in both): 5 000 paragraphs 91.3 → 54.4 MB, the 5 000-row table 64.7 →
 52.5 MB, the 20 000-item list 79.7 → 56.6 MB. Linear as before (`tst_io_robust`'s pathological
 HTML: all six inputs in 6.6 s under the Debug build; `tst_io_html` `longListIsLinear`).
+
 ### Atrament's extension views: a 900-line view (2026-11-30)
 
 An extension's view drawn by Atrament (docs/ATRAMENT.md "Extension views (stream 8)", behind
