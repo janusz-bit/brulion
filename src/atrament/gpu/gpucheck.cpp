@@ -69,7 +69,8 @@ std::vector<Pixel> pattern(int w, int h)
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const int a = 255 - y * 120 / std::max(1, h - 1);
-            p.push_back({std::uint8_t(x * 255 / std::max(1, w - 1) * a / 255), std::uint8_t(((x + y) % 3 ? 40 : 255) * a / 255),
+            p.push_back({std::uint8_t(x * 255 / std::max(1, w - 1) * a / 255),
+                         std::uint8_t(((x + y) % 3 ? 40 : 255) * a / 255),
                          std::uint8_t((255 - x * 255 / std::max(1, w - 1)) * a / 255), std::uint8_t(a)});
         }
     return p;
@@ -79,7 +80,8 @@ Scene everyKind(Atlas &atlas)
 {
     Scene scene;
     scene.insert(quad(Rect::fromXYWH(0, 0, 320, 200), rgb(0xf7f5f0)));
-    scene.insert(quad(Rect::fromXYWH(10.5f, 10.25f, 80, 40), rgb(0x3366cc), Corners::all(8), Edges::all(2), rgb(0x203060)));
+    scene.insert(
+            quad(Rect::fromXYWH(10.5f, 10.25f, 80, 40), rgb(0x3366cc), Corners::all(8), Edges::all(2), rgb(0x203060)));
     Quad g = quad(Rect::fromXYWH(100, 10, 80, 40), {}, Corners{0, 12, 4, 20});
     g.background = Background::linear(45, rgba(0xff4060ff), rgba(0x2040ff40));
     scene.insert(g);

@@ -270,7 +270,8 @@ void WebGpuDevice::createAsync(Created done)
     WGPURequestAdapterCallbackInfo onAdapter = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
     onAdapter.mode = WGPUCallbackMode_AllowSpontaneous;
     onAdapter.userdata1 = job;
-    onAdapter.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void *u, void *) {
+    onAdapter.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void *u,
+                            void *) {
         auto *job = static_cast<Job *>(u);
         if (status != WGPURequestAdapterStatus_Success)
             return job->finish("no WebGPU adapter: " + text(message));

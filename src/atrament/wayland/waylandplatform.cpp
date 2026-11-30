@@ -2,6 +2,9 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "freedesktop/eventloop.h"
+#include "freedesktop/xkbinput.h"
+#include "gpu/gpupresenter.h"
 #include "raster/raster.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
@@ -10,11 +13,8 @@
 #include "wayland/findif.h"
 #include "wayland/surfacescale.h"
 #include "wayland/waylandclipboard.h"
-#include "xdg-decoration-unstable-v1-client-protocol.h"
-#include "gpu/gpupresenter.h"
-#include "freedesktop/eventloop.h"
-#include "freedesktop/xkbinput.h"
 #include "wayland/waylandtextinput.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <wayland-client.h>
