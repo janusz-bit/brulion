@@ -240,7 +240,7 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --now "2026-10-14 10:00")
     # The Calendar's week drawn by Atrament (qml/dev/WeekAtramentSelfTest.qml): a day's head
     # clicked, →, PageDown / PageUp, a timed entry opening it.
-    brulion_atrament_selftest(tst_views_qml_atrament_week
+    brulion_atrament_selftest(tst_views_qml_atrament_week PHONE
         ARGS --demo --route "{\"view\":\"calendar\",\"mode\":\"week\"}"
             --editor-script week-atrament-selftest --atrament-views --size 1200x800
             --now "2026-10-14 10:00")

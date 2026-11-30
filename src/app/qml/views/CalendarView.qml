@@ -471,10 +471,9 @@ FocusScope {
                     Layout.rightMargin: root.sideBySide ? 0 : Layout.leftMargin
                     Layout.bottomMargin: root.mode === "agenda" || root.stackedDay ? 0 : (Theme.narrow ? 0 : Theme.space2)
                     focus: true
-                    // (The month drawn by Atrament swipes as CalendarMonthGrid does on touch UIs —
-                    // views/atrament/swipe.h —; the week's swipe, built and tested on the test
-                    // platform, turns no week yet in the app on a phone: CalendarWeekGrid there.)
-                    sourceComponent: root.mode === "week" ? (root.agendaAtrament && !Theme.touchUi ? atramentWeekView : weekView)
+                    // (The month and the week drawn by Atrament swipe as CalendarMonthGrid and
+                    // CalendarWeekGrid do on touch UIs: views/atrament/swipe.h.)
+                    sourceComponent: root.mode === "week" ? (root.agendaAtrament ? atramentWeekView : weekView)
                                    : root.mode === "agenda" ? (root.agendaAtrament ? atramentAgendaView : agendaView)
                                    : root.agendaAtrament ? atramentMonthView : monthView
                 }
@@ -614,7 +613,7 @@ FocusScope {
                 onActiveChanged: {
                     if (!weekSelfTest.active)
                         return
-                    root.selfTestValues = { calendarView: root, calendar: cal, list: root.atramentWeek }
+                    root.selfTestValues = { calendarView: root, calendar: cal, list: root.atramentWeek, daySheet: daySheet }
                     weekSelfTest.setSource(Qt.resolvedUrl("../dev/WeekAtramentSelfTest.qml"), root.selfTestValues)
                 }
             }
