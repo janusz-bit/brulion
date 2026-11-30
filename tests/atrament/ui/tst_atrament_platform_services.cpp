@@ -82,6 +82,46 @@ private Q_SLOTS:
         QCOMPARE(d->pixels.size(), std::size_t(4));
     }
 
+    // decodeImageAsync's default (every platform with a synchronous decoder): the same decoder,
+    // its answer later on the main thread (a posted task), never inside the call; nothing decoded
+    // answers too; two pictures answer in the order asked.
+    void asynchronousDecodingByDefault()
+    {
+        TestPlatform p;
+        p.setDecoder([](std::span<const std::uint8_t> b, int) -> std::optional<DecodedImage> {
+            if (b.empty() || b[0] == 0)
+                return std::nullopt; // "broken"
+            return DecodedImage{int(b[0]), 1, std::vector<std::uint8_t>(std::size_t(b[0]) * 4, 255)};
+        });
+        std::vector<int> order;
+        bool answered = false;
+        std::optional<DecodedImage> first;
+        const std::uint8_t two[] = {2};
+        const std::uint8_t three[] = {3};
+        p.decodeImageAsync(two, 0, [&](std::optional<DecodedImage> d) {
+            answered = true;
+            first = std::move(d);
+            order.push_back(2);
+        });
+        p.decodeImageAsync(three, 0, [&](std::optional<DecodedImage> d) { order.push_back(d ? d->width : -1); });
+        QVERIFY(!answered); // never inside the call
+        p.runUntilParked();
+        QVERIFY(first);
+        QCOMPARE(first->width, 2);
+        QCOMPARE(order, (std::vector<int>{2, 3}));
+        // Bytes it cannot read: nullopt reaches `done`.
+        bool reached = false;
+        std::optional<DecodedImage> broken = DecodedImage{};
+        const std::uint8_t bad[] = {0};
+        p.decodeImageAsync(bad, 0, [&](std::optional<DecodedImage> d) {
+            reached = true;
+            broken = std::move(d);
+        });
+        p.runUntilParked();
+        QVERIFY(reached);
+        QVERIFY(!broken);
+    }
+
     void theTestPlatformsPicker()
     {
         TestPlatform p;

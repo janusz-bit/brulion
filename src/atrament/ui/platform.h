@@ -310,6 +310,16 @@ public:
     {
         return std::nullopt;
     }
+    // decodeImage for a platform whose decoders answer later (the browser's createImageBitmap is a
+    // promise; its single thread cannot wait): the same contract, `done` always later on the main
+    // thread (through post(), never inside the call). The bytes are the caller's for the call only
+    // (a platform copies what it needs after it). The default decodes now with decodeImage and
+    // posts the answer: a platform with a synchronous decoder overrides nothing.
+    virtual void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
+                                  std::function<void(std::optional<DecodedImage>)> done)
+    {
+        post([done = std::move(done), image = decodeImage(bytes, maxSide)]() mutable { done(std::move(image)); });
+    }
     // Shows the system's file picker; `done` gets, later and on the main thread, what was chosen
     // (UTF-8: paths, or URIs where the platform has no paths — Android's content://), empty when
     // the picker was cancelled. False: the platform has no picker (`done` is never called).

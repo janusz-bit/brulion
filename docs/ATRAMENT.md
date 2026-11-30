@@ -3965,6 +3965,13 @@ memory < 60 MB, a first browser visit < 6 MB):
   file's card; (4) the dialogs QML still opens (folder, colour and font pickers, the system's
   share and file pickers): the platform's own (portals on Linux, the Storage Access Framework on
   Android, `<input type=file>` on the web) behind `Platform`.
+* **The hook's asynchronous decoding** (2026-11-30, the web stream with the lead's agreement):
+  `Platform::decodeImageAsync(bytes, maxSide, done)` — `decodeImage`'s contract, `done` always
+  later on the main thread (through `post()`, never inside the call), the bytes the caller's for
+  the call only. The browser cannot decode synchronously (its decoders are promises, its thread
+  cannot wait), so the picture cache calls the asynchronous one; the default decodes with
+  `decodeImage` and posts the answer, so a platform with a synchronous decoder (Android, the test
+  platform) overrides nothing (`tst_atrament_platform_services::asynchronousDecodingByDefault`).
 * **The scene's cost before the cut** (the GPU stream's measures): the rows that did not change
   keep their element tree, layout and scene fragment between frames (keyed by the list's row
   key, replayed into the scene; "M4: the core's part" above) — built in M4 as the core's work,
