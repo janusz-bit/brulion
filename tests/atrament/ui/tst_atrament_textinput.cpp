@@ -73,6 +73,8 @@ private Q_SLOTS:
     void shiftSelectsAndTypingReplaces();
     void clipboardRoundTrip();
     void passwordShownAsDotsNeverCopied();
+    void selectionIsThePrimarySelection();
+    void middleClickPastesThePrimarySelection();
     void undoCoalescesTyping();
     void composition();
     void keyWhileComposingCommitsFirst();
@@ -161,6 +163,56 @@ void TestAtramentTextInput::clipboardRoundTrip()
     h.platform->writeClipboard(u"a\nb");
     h.tw.simulateKeystrokes(u"ctrl-a ctrl-v");
     QCOMPARE(h.text(), std::u16string(u"a b"));
+}
+
+// What is selected in a field is the primary selection (X11's PRIMARY, Wayland's
+// primary-selection) as it changes — by the keys and by a double click —; a password's never is.
+void TestAtramentTextInput::selectionIsThePrimarySelection()
+{
+    Harness h;
+    h.tw.simulateCommit(u"zażółć gęślą jaźń");
+    QVERIFY(!h.platform->readPrimarySelection());
+    h.tw.simulateKeystrokes(u"shift-left shift-left shift-left shift-left");
+    QCOMPARE(h.platform->readPrimarySelection().value_or(u""), std::u16string(u"jaźń"));
+    h.tw.simulateKeystrokes(u"right"); // (the selection gone: the primary one stays)
+    QCOMPARE(h.platform->readPrimarySelection().value_or(u""), std::u16string(u"jaźń"));
+    h.tw.simulateKeystrokes(u"ctrl-a");
+    QCOMPARE(h.platform->readPrimarySelection().value_or(u""), std::u16string(u"zażółć gęślą jaźń"));
+
+    Harness secret(false, InputHandler::Purpose::Password);
+    secret.tw.simulateCommit(u"sk-ant-tajne");
+    secret.tw.simulateKeystrokes(u"ctrl-a");
+    QVERIFY(!secret.platform->readPrimarySelection());
+}
+
+// A middle click puts the primary selection where it is pressed (the caret there first); a field
+// that is read-only takes none.
+void TestAtramentTextInput::middleClickPastesThePrimarySelection()
+{
+    Harness h;
+    h.tw.simulateCommit(u"ab");
+    h.platform->writePrimarySelection(u"ść");
+    h.tw.simulateClick({200, 20}, MouseButton::Middle); // past the end of "ab"
+    QCOMPARE(h.text(), std::u16string(u"abść"));
+    QCOMPARE(h.sel().focus, 4);
+    h.tw.simulateClick({11, 20}, MouseButton::Middle); // before the first letter
+    QCOMPARE(h.text(), std::u16string(u"śćabść"));
+    // Each paste an undo step of its own: typing after it is undone alone, then the paste.
+    h.tw.simulateTyping(u"x");
+    h.tw.simulateKeystrokes(u"ctrl-z");
+    QCOMPARE(h.text(), std::u16string(u"śćabść"));
+    h.tw.simulateKeystrokes(u"ctrl-z");
+    QCOMPARE(h.text(), std::u16string(u"abść"));
+    // A composition in progress ends as it stands before the paste goes in.
+    h.tw.simulateKeystrokes(u"end");
+    h.tw.simulateComposition(u"ż");
+    h.tw.simulateClick({200, 20}, MouseButton::Middle);
+    QCOMPARE(h.text(), std::u16string(u"abśćżść"));
+    QVERIFY(!h.tw.inputHandler()->markedRange());
+    h.form.read(h.app).field.update(h.app, [](TextInput &t, Context<TextInput> &cx) { t.setReadOnly(true, cx); });
+    h.tw.settle();
+    h.tw.simulateClick({200, 20}, MouseButton::Middle);
+    QCOMPARE(h.text(), std::u16string(u"abśćżść"));
 }
 
 // A password (an API key): drawn as one dot per character, never copied or cut to the clipboard,

@@ -547,6 +547,9 @@ void TextInput::changed(Context<TextInput> &cx)
 void TextInput::selectionMoved(Context<TextInput> &cx)
 {
     cx.emit(SelectionChanged { m_selection });
+    // What is selected is the primary selection (X11's, Wayland's; never a password's).
+    if (!m_selection.range().isEmpty() && !isPassword())
+        cx.app().writeToPrimarySelection(selectedText());
 }
 
 void TextInput::setPlaceholder(std::u16string_view placeholder, Context<TextInput> &cx)
@@ -839,12 +842,17 @@ void TextInput::redo(Context<TextInput> &cx)
     changed(cx);
 }
 
+std::u16string_view TextInput::selectedText() const
+{
+    const Range r = m_selection.range();
+    return std::u16string_view(m_text).substr(std::size_t(r.start), std::size_t(r.length()));
+}
+
 void TextInput::copy(App &app) const
 {
     // (A password never goes to the clipboard.)
-    const Range r = m_selection.range();
-    if (!r.isEmpty() && !isPassword())
-        app.writeToClipboard(std::u16string_view(m_text).substr(std::size_t(r.start), std::size_t(r.length())));
+    if (!m_selection.range().isEmpty() && !isPassword())
+        app.writeToClipboard(selectedText());
 }
 
 void TextInput::cut(Context<TextInput> &cx)
@@ -856,13 +864,29 @@ void TextInput::cut(Context<TextInput> &cx)
     }
 }
 
+void TextInput::pastePrimary(Point at, Window &window, Context<TextInput> &cx)
+{
+    const std::optional<int> offset = offsetForPoint(at);
+    const std::optional<std::u16string> text = cx.app().readFromPrimarySelection();
+    if (readOnly() || !offset || !text)
+        return;
+    m_focus.focus(window);
+    unmark(cx);
+    moveCaret(*offset, false, cx);
+    insertAlone(*text, cx);
+}
+
 void TextInput::paste(Context<TextInput> &cx)
 {
-    if (auto text = cx.app().readFromClipboard()) {
-        m_coalesceTyping = false;
-        insert(*text, cx);
-        m_coalesceTyping = false;
-    }
+    if (auto text = cx.app().readFromClipboard())
+        insertAlone(*text, cx);
+}
+
+void TextInput::insertAlone(std::u16string_view text, Context<TextInput> &cx)
+{
+    m_coalesceTyping = false;
+    insert(text, cx);
+    m_coalesceTyping = false;
 }
 
 void TextInput::setMarkedText(std::optional<Range> range, std::u16string_view text, std::optional<Range> selectedWithin,
@@ -1074,7 +1098,7 @@ AnyElement TextInput::render(Window &window, Context<TextInput> &cx)
 
     TextInputElement element(cx.app(), cx.entityId(), this);
     element.m_placeholder = m_options.placeholder;
-    return div()
+    return withPointer(div(), cx)
             .id(ElementId::number(cx.entityId()))
             .flexRow()
             .wFull()
@@ -1087,6 +1111,14 @@ AnyElement TextInput::render(Window &window, Context<TextInput> &cx)
                 if (t.handleKey(e.keystroke, w, c))
                     w.stopPropagation();
             }))
+            .child(std::move(element));
+}
+
+// A press, a drag and a release of the mouse on the field; a middle click pasting the primary
+// selection.
+Div TextInput::withPointer(Div field, Context<TextInput> &cx)
+{
+    return std::move(field)
             .onMouseDown(MouseButton::Left,
                          cx.listener([](TextInput &t, const MouseDownEvent &e, Window &w, Context<TextInput> &c) {
                              const std::optional<int> at = t.offsetForPoint(e.position);
@@ -1119,7 +1151,11 @@ AnyElement TextInput::render(Window &window, Context<TextInput> &cx)
             }))
             .onMouseUp(MouseButton::Left, cx.listener([](TextInput &t, const MouseUpEvent &, Window &,
                                                          Context<TextInput> &) { t.m_dragging = false; }))
-            .child(std::move(element));
+            // A middle click: the primary selection where it is pressed (X11's and Wayland's paste).
+            .onMouseDown(MouseButton::Middle,
+                         cx.listener([](TextInput &t, const MouseDownEvent &e, Window &w, Context<TextInput> &c) {
+                             t.pastePrimary(e.position, w, c);
+                         }));
 }
 
 } // namespace brulion::atrament

@@ -260,6 +260,9 @@ public:
     void defer(std::function<void(App &)> f);
     void writeToClipboard(std::u16string_view text) { m_platform->writeClipboard(text); }
     std::optional<std::u16string> readFromClipboard() { return m_platform->readClipboard(); }
+    // The primary selection (Platform::writePrimarySelection): what a text input has selected.
+    void writeToPrimarySelection(std::u16string_view text) { m_platform->writePrimarySelection(text); }
+    std::optional<std::u16string> readFromPrimarySelection() { return m_platform->readPrimarySelection(); }
     // The system's share sheet (Platform::share); false: none — copy instead.
     bool share(const ShareRequest &request) { return m_platform->share(request); }
 

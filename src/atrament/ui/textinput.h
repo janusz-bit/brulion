@@ -48,6 +48,7 @@
 
 namespace brulion::atrament {
 
+class Div;
 class TextLayout;
 
 // Where the caret is drawn: a bar before the character at the caret, a block over it (as wide as
@@ -125,6 +126,12 @@ public:
     void copy(App &app) const;
     void cut(Context<TextInput> &cx);
     void paste(Context<TextInput> &cx);
+    // A middle click at `at`: the caret there, the primary selection put in (not when read-only).
+    void pastePrimary(Point at, Window &window, Context<TextInput> &cx);
+    // The text selected now (empty: a caret).
+    std::u16string_view selectedText() const;
+    // A paste's text in: an undo step of its own, joined to no typing before or after it.
+    void insertAlone(std::u16string_view text, Context<TextInput> &cx);
     bool handleKey(const Keystroke &key, Window &window, Context<TextInput> &cx);
 
     // The input method's composition.
@@ -160,6 +167,8 @@ public:
     std::optional<ObjectPress> &objectPress() { return m_objectPress; }
 
 private:
+    // render's mouse: a press, a drag and a release; a middle click's paste.
+    Div withPointer(Div field, Context<TextInput> &cx);
     struct Snapshot {
         std::u16string text;
         InputHandler::Selection selection;

@@ -164,6 +164,8 @@ public:
     std::chrono::steady_clock::time_point now() const override { return m_now; }
     void writeClipboard(std::u16string_view text) override { m_clipboard = std::u16string(text); }
     std::optional<std::u16string> readClipboard() override { return m_clipboard; }
+    void writePrimarySelection(std::u16string_view text) override { m_primary = std::u16string(text); }
+    std::optional<std::u16string> readPrimarySelection() override { return m_primary; }
     float minimumHitSize() const override { return m_minimumHitSize; }
     void setMinimumHitSize(float size) { m_minimumHitSize = size; }
     FlingLimits flingLimits() const override { return m_flingLimits; }
@@ -192,6 +194,7 @@ private:
     std::optional<std::u16string> m_clipboard;
     FlingLimits m_flingLimits;
     float m_minimumHitSize = 0;
+    std::optional<std::u16string> m_primary;
     std::optional<ShareRequest> m_lastShare;
     bool m_shareSheet = true;
     std::vector<std::unique_ptr<TestWindow>> m_windows;
