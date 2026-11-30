@@ -4635,8 +4635,14 @@ answer with none. Tested on Xvfb: two
 clients side by side (the drag entering its own window, refused, leaving it, entering the other
 with the four types, moved, dropped: Polish text and a file read, Copy told to the source) and a
 drag dropped in its own window (Move asked, Copy and Move allowed). **Not yet**: XdndActionList and
-XdndActionAsk, XdndProxy, the drag's cursor and its icon window. **Not yet** elsewhere: INCR
-(text above a request's size), XIM, MIT-SHM, the
+XdndActionAsk, XdndProxy, the drag's cursor and its icon window. Large texts (2026-11-30): the
+clipboard and PRIMARY take ICCCM's INCR — a paste reads the owner's pieces as it puts them (each
+deleted to ask for the next, within the paste's timeout), a copy above a plain request's size
+(the server's maximum without BIG-REQUESTS, 256 kB on Xvfb) is given in pieces of that size as the
+requestor deletes each (its property's changes followed); tested on Xvfb with 380 kB of Polish
+text both ways (another client's 64 kB pieces in, the app's own pieces out to two readers at once), and
+owners that never answer, give 32-bit items or no property (no text, no crash). **Not yet** elsewhere:
+XIM, MIT-SHM, the
 window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
 changing while running.
 

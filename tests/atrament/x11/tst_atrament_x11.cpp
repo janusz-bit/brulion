@@ -28,6 +28,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QtTest>
 
 #include <sys/prctl.h>
@@ -40,6 +41,7 @@
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -259,11 +261,14 @@ struct OtherApplication {
                           0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
         return w;
     }
-    // The clipboard's UTF-8 text, as xclip -o reads it (empty: none).
-    QString read(const char *selection = "CLIPBOARD")
+    // The clipboard's UTF-8 text, as xclip -o reads it (empty: none) — a large one in INCR's pieces
+    // (`pieces`: how many came that way; 0: the text in one).
+    QString read(const char *selection = "CLIPBOARD", int *pieces = nullptr, qint64 *announced = nullptr)
     {
         xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
         const xcb_window_t w = window(c);
+        const std::uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE; // (INCR's pieces)
+        xcb_change_window_attributes(c, w, XCB_CW_EVENT_MASK, &mask);
         const xcb_atom_t property = atom(c, "OTHER");
         xcb_convert_selection(c, w, atom(c, selection), atom(c, "UTF8_STRING"), property, XCB_CURRENT_TIME);
         xcb_flush(c);
@@ -275,19 +280,54 @@ struct OtherApplication {
             if (!notified)
                 continue;
             if (converted) {
-                xcb_get_property_reply_t *r = xcb_get_property_reply(
-                        c, xcb_get_property(c, 1, w, property, XCB_ATOM_ANY, 0, 1 << 20), nullptr);
-                text = QString::fromUtf8(static_cast<const char *>(xcb_get_property_value(r)),
-                                         xcb_get_property_value_length(r));
-                std::free(r);
+                const auto take = [&](xcb_atom_t *type) {
+                    xcb_get_property_reply_t *r = xcb_get_property_reply(
+                            c, xcb_get_property(c, 1, w, property, XCB_ATOM_ANY, 0, 1 << 20), nullptr);
+                    const QByteArray bytes(static_cast<const char *>(xcb_get_property_value(r)),
+                                           xcb_get_property_value_length(r));
+                    *type = r->type;
+                    std::free(r);
+                    return bytes;
+                };
+                xcb_atom_t type = XCB_ATOM_NONE;
+                QByteArray bytes = take(&type);
+                if (type == atom(c, "INCR")) {
+                    // (Deleting it asked for the first piece; each new value is the next, the empty one the end.)
+                    if (announced && bytes.size() == 4)
+                        *announced = *reinterpret_cast<const std::uint32_t *>(bytes.constData());
+                    bytes.clear();
+                    int n = 0;
+                    while (xcb_generic_event_t *p = xcb_wait_for_event(c)) {
+                        const auto *notify = reinterpret_cast<xcb_property_notify_event_t *>(p);
+                        const bool piece = (p->response_type & 0x7f) == XCB_PROPERTY_NOTIFY && notify->atom == property
+                                && notify->state == XCB_PROPERTY_NEW_VALUE;
+                        std::free(p);
+                        if (!piece)
+                            continue;
+                        const QByteArray more = take(&type);
+                        if (more.isEmpty())
+                            break;
+                        bytes += more;
+                        ++n;
+                    }
+                    if (pieces)
+                        *pieces = n;
+                }
+                text = QString::fromUtf8(bytes);
             }
             break;
         }
         xcb_disconnect(c);
         return text;
     }
-    // Owns the clipboard with `text` and answers UTF8_STRING requests until `stop`.
-    void copy(const QString &text, std::atomic<bool> &owning, const char *selection = "CLIPBOARD")
+    // Owns the clipboard with `text` and answers UTF8_STRING requests until `stop`; `incrChunk` > 0:
+    // as a large selection goes (ICCCM's INCR), in pieces of that many bytes, each when the
+    // requestor deleted the one before.
+    // How a broken owner answers instead (BadOwner): never; the text as 32-bit items; "converted"
+    // without the property set.
+    enum class Answer { Text, Never, Format32, NoProperty };
+    void copy(const QString &text, std::atomic<bool> &owning, const char *selection = "CLIPBOARD",
+              std::size_t incrChunk = 0, Answer answer = Answer::Text)
     {
         xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
         const xcb_window_t w = window(c);
@@ -296,16 +336,54 @@ struct OtherApplication {
         xcb_flush(c);
         owning = true;
         const QByteArray utf8 = text.toUtf8();
+        struct Incr {
+            xcb_window_t requestor;
+            xcb_atom_t property;
+            xcb_atom_t target;
+            std::size_t sent;
+        };
+        std::optional<Incr> incr;
         while (!stop) {
             xcb_generic_event_t *e = xcb_poll_for_event(c);
             if (!e) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 continue;
             }
+            if ((e->response_type & 0x7f) == XCB_PROPERTY_NOTIFY && incr) {
+                const auto *p = reinterpret_cast<xcb_property_notify_event_t *>(e);
+                if (p->window == incr->requestor && p->atom == incr->property && p->state == XCB_PROPERTY_DELETE) {
+                    // The next piece (an empty one ends it).
+                    const std::size_t n = std::min(incrChunk, std::size_t(utf8.size()) - incr->sent);
+                    xcb_change_property(c, XCB_PROP_MODE_REPLACE, incr->requestor, incr->property, incr->target, 8,
+                                        std::uint32_t(n), utf8.constData() + incr->sent);
+                    xcb_flush(c);
+                    incr->sent += n;
+                    if (n == 0)
+                        incr.reset();
+                }
+            }
+            if ((e->response_type & 0x7f) == XCB_SELECTION_REQUEST && answer == Answer::Never) {
+                std::free(e);
+                continue;
+            }
             if ((e->response_type & 0x7f) == XCB_SELECTION_REQUEST) {
                 const auto *r = reinterpret_cast<xcb_selection_request_event_t *>(e);
-                xcb_change_property(c, XCB_PROP_MODE_REPLACE, r->requestor, r->property, r->target, 8,
-                                    std::uint32_t(utf8.size()), utf8.constData());
+                if (answer == Answer::Format32) {
+                    const std::uint32_t words[] = {0x017c0061, 0x00f3};
+                    xcb_change_property(c, XCB_PROP_MODE_REPLACE, r->requestor, r->property, r->target, 32, 2, words);
+                } else if (answer == Answer::NoProperty) {
+                    // (nothing written: the notification below names a property all the same)
+                } else if (incrChunk > 0) {
+                    const std::uint32_t size = std::uint32_t(utf8.size());
+                    const std::uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+                    xcb_change_window_attributes(c, r->requestor, XCB_CW_EVENT_MASK, &mask);
+                    xcb_change_property(c, XCB_PROP_MODE_REPLACE, r->requestor, r->property, atom(c, "INCR"), 32,
+                                        1, &size);
+                    incr = Incr{r->requestor, r->property, r->target, 0};
+                } else {
+                    xcb_change_property(c, XCB_PROP_MODE_REPLACE, r->requestor, r->property, r->target, 8,
+                                        std::uint32_t(utf8.size()), utf8.constData());
+                }
                 alignas(xcb_selection_notify_event_t) char event[32] = {}; // (sent: 32 bytes)
                 auto &n = *reinterpret_cast<xcb_selection_notify_event_t *>(event);
                 n.response_type = XCB_SELECTION_NOTIFY;
@@ -413,6 +491,9 @@ private Q_SLOTS:
     void cursorOnXvfb();
     void closedByTheWindowManager();
     void copyAndPaste();
+    void pasteOfALargeText();
+    void pasteFromABrokenOwner_data();
+    void pasteFromABrokenOwner();
     void primarySelection();
     void xdndMessages();
     void dragAndDropBetweenClients();
@@ -875,6 +956,114 @@ void TestAtramentX11::copyAndPaste()
     other.stop = true;
     owner.join();
     QVERIFY2(pasted, qPrintable(q(f.search().text())));
+}
+
+// A large text another application copies comes as ICCCM's INCR (Qt and GTK above a request's
+// size): the field's paste reads it piece by piece (~570 kB of Polish text in 64 kB pieces), and the
+// app's own large copy is given another application that way (pieces of a plain request's size).
+void TestAtramentX11::pasteOfALargeText()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    // (Pieces of a plain request's size: the server's maximum without BIG-REQUESTS, less a header.
+    // The text 2.2 pieces long: a piece's size off by a quarter would change their count.)
+    xcb_connection_t *probe = xcb_connect(f.server.display.constData(), nullptr);
+    const qint64 piece = qint64(xcb_get_setup(probe)->maximum_request_length) * 4 - 64;
+    xcb_disconnect(probe);
+    QString large;
+    for (qint64 i = 0, bytes = 0; bytes < piece * 22 / 10; ++i) {
+        const QString line = u"wiersz %1: zażółć gęślą jaźń — ŹDŹBŁO\n"_s.arg(i);
+        large += line;
+        bytes += line.toUtf8().size();
+    }
+    OtherApplication other{f.server.display};
+    std::atomic<bool> owning = false;
+    std::thread owner([&] { other.copy(large, owning, "CLIPBOARD", 64 * 1024); });
+    auto end = qScopeGuard([&] {
+        other.stop = true;
+        owner.join();
+    });
+    QVERIFY(f.until([&] { return owning.load(); }));
+    std::optional<std::u16string> pasted;
+    QVERIFY2(f.until([&] {
+        pasted = f.platform->readClipboard();
+        return pasted && pasted->size() == std::size_t(large.size());
+    }), qPrintable(u"%1 of %2"_s.arg(pasted ? qsizetype(pasted->size()) : -1).arg(large.size())));
+    QVERIFY(QString::fromStdU16String(*pasted) == large);
+    end.dismiss();
+    other.stop = true;
+    owner.join();
+    // The other way: the app's large copy read by another application in pieces.
+    f.platform->writeClipboard(large.toStdU16String());
+    QVERIFY(f.until([&] { return f.platform->readClipboard() == large.toStdU16String(); }));
+    // (Their own state: on a failure a thread is left waiting on a server that goes with the fixture.)
+    // Two applications read it at once: each gets the whole text, in pieces, the size announced.
+    struct Read {
+        OtherApplication app;
+        QString text;
+        int pieces = 0;
+        qint64 announced = -1;
+        std::atomic<bool> done = false;
+    };
+    std::vector<std::shared_ptr<Read>> reads;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 2; ++i) {
+        auto r = std::make_shared<Read>();
+        r->app.display = f.server.display;
+        reads.push_back(r);
+        threads.emplace_back([r] {
+            r->text = r->app.read("CLIPBOARD", &r->pieces, &r->announced);
+            r->done = true;
+        });
+    }
+    const bool finished = f.until([&] { return reads[0]->done.load() && reads[1]->done.load(); });
+    for (std::thread &t : threads) {
+        if (finished)
+            t.join();
+        else
+            t.detach();
+    }
+    QVERIFY(finished);
+    const qint64 bytes = large.toUtf8().size();
+    for (const auto &r : reads) {
+        QCOMPARE(qint64(r->pieces), (bytes + piece - 1) / piece);
+        QCOMPARE(r->announced, qint64(large.toUtf8().size()));
+        QVERIFY(r->text == large);
+    }
+}
+
+// Owners that do not give the text: one that never answers (the paste gives up after its wait),
+// one that gives 32-bit items, one that says it converted without writing the property — no text,
+// no crash, the loop going on.
+void TestAtramentX11::pasteFromABrokenOwner_data()
+{
+    QTest::addColumn<int>("answer");
+    QTest::newRow("never answers") << int(OtherApplication::Answer::Never);
+    QTest::newRow("32-bit items") << int(OtherApplication::Answer::Format32);
+    QTest::newRow("no property") << int(OtherApplication::Answer::NoProperty);
+}
+
+void TestAtramentX11::pasteFromABrokenOwner()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    QFETCH(int, answer);
+    Fixture f;
+    QVERIFY(f.start());
+    OtherApplication other{f.server.display};
+    std::atomic<bool> owning = false;
+    std::thread owner([&] { other.copy(u"żółw"_s, owning, "CLIPBOARD", 0, OtherApplication::Answer(answer)); });
+    auto end = qScopeGuard([&] {
+        other.stop = true;
+        owner.join();
+    });
+    QVERIFY(f.until([&] { return owning.load(); }));
+    QCOMPARE(f.platform->readClipboard(), std::optional<std::u16string>());
+    // (The platform goes on: its own copy is read back.)
+    f.platform->writeClipboard(u"jeż");
+    QCOMPARE(f.platform->readClipboard(), std::optional<std::u16string>(u"jeż"));
 }
 
 // An input method over IBus's portal on a private session bus — the test's own, as IBus and
