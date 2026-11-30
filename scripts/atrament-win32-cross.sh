@@ -13,7 +13,7 @@
 # The real check is the Windows job in CI (MSVC); this is the quick loop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-build=build-win32
+build="build-win32"
 run=
 targets=()
 while (($#)); do
@@ -29,6 +29,7 @@ done
 # (GCC's threads on mingw-w64 in Nix are mcfgthread's: its headers and its static library.)
 mcf=$(nix build --no-link --print-out-paths nixpkgs#pkgsCross.mingwW64.windows.mcfgthreads{,.dev} | tr '\n' ' ')
 tools=(nixpkgs#cmake nixpkgs#ninja nixpkgs#pkgsCross.mingwW64.stdenv.cc)
+# shellcheck disable=SC2016 # (expanded by the inner bash, inside the Nix shell: its arguments)
 nix shell "${tools[@]}" -c bash -euo pipefail -c '
     build=$1; read -r lib dev <<<"$2"; shift 2
     if [[ ! -f $build/build.ninja ]]; then
