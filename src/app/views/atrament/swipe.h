@@ -61,6 +61,13 @@ struct HorizontalSwipe {
     }
 };
 
+// A click ending a finger's drag across (the lines moved sideways under it: no tap), past the
+// platform's slop.
+inline bool fingerPanned(const atrament::ClickEvent &click, atrament::App &app)
+{
+    return HorizontalSwipe::isSwipe(click, app.platform().touchSlop());
+}
+
 // The grid `V`'s swipe lifted: past its look's swipeLength / swipeShare, `V` asks for the next or
 // the previous period (its onAction, as PageDown / PageUp).
 template<class V>

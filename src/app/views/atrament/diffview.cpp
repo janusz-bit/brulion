@@ -3,6 +3,7 @@
 #include "lookmap.h"
 #include "pageicons.h"
 #include "renderedspans.h"
+#include "swipe.h"
 
 #include <QCoreApplication>
 
@@ -305,8 +306,9 @@ at::Div DiffView::lineRow(int row)
             .pb(3)
             .cursorPointer()
             .role(at::Role::ListItem)
-            .onClick([self, row](const at::ClickEvent &e, at::Window &, at::App &) {
-                self->act(u"select"_s, {{u"row"_s, row}, {u"extend"_s, e.down.modifiers.shift}});
+            .onClick([self, row](const at::ClickEvent &e, at::Window &, at::App &a) {
+                if (!fingerPanned(e, a))
+                    self->act(u"select"_s, {{u"row"_s, row}, {u"extend"_s, e.down.modifiers.shift}});
             })
             .onLongPress([self, row](at::Point, at::Window &, at::App &) {
                 self->act(u"select"_s, {{u"row"_s, row}, {u"extend"_s, true}});
@@ -383,7 +385,9 @@ at::AnyElement DiffView::hunkButton(int row, Part part, const QString &label, co
             .trackFocus(buttonFocus(row, part))
             // (A ring outside it: its layout stays.)
             .focused([c = m_look.focusRing](at::Style &s) { s.addShadow(at::BoxShadow{c, {}, 0, 2}); })
-            .onClick([self, action, first, last](const at::ClickEvent &, at::Window &w, at::App &) {
+            .onClick([self, action, first, last](const at::ClickEvent &e, at::Window &w, at::App &a) {
+                if (fingerPanned(e, a))
+                    return; // (a finger's drag across that ends over it stages nothing)
                 self->act(u"hunk"_s, {{u"action"_s, action}, {u"first"_s, first}, {u"last"_s, last}});
                 w.stopPropagation();
             })
@@ -491,7 +495,10 @@ at::AnyElement DiffView::skipRow(int row, const DiffRow &d)
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(words))
-            .onClick([self](const at::ClickEvent &, at::Window &, at::App &) { self->act(u"expand"_s, {}); })
+            .onClick([self](const at::ClickEvent &e, at::Window &, at::App &a) {
+                if (!fingerPanned(e, a))
+                    self->act(u"expand"_s, {});
+            })
             .child(editor::atr::iconElement(u"chevrons-up-down"_s, m_look.iconSize, m_look.faint))
             .child(at::div().textSize(m_look.smallSize).textColor(m_look.muted).child(at::text(u16View(words))))
             .child(m_parts.tracker(row, Part::Row, true));
@@ -516,25 +523,27 @@ at::AnyElement DiffView::render(at::Window &window, at::Context<DiffView> &)
     DiffView *self = this;
     const at::EntityId id = m_id;
     const std::u16string family = m_look.uiFamily;
-    return at::div()
-            .id(u"diff")
-            .sizeFull()
-            .flexCol()
-            .bg(m_look.background)
-            .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
-            .trackFocus(m_focus)
-            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
-                a.updateEntity<DiffView>(id, [&](DiffView &v, at::Context<DiffView> &c) {
-                    if (v.keyDown(e) || v.tabKey(e, w, c))
-                        w.stopPropagation();
-                });
-            })
-            .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
-                a.updateEntity<DiffView>(id, [&e](DiffView &v, at::Context<DiffView> &c) {
-                    if (v.m_sideways.wheel(e))
-                        c.notify();
-                });
-            })
+    return withFingerPan<DiffView>(
+                   at::div()
+                           .id(u"diff")
+                           .sizeFull()
+                           .flexCol()
+                           .bg(m_look.background)
+                           .when(!family.empty(), [family](at::Div &&d) { return std::move(d).fontFamily(family); })
+                           .trackFocus(m_focus)
+                           .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+                               a.updateEntity<DiffView>(id, [&](DiffView &v, at::Context<DiffView> &c) {
+                                   if (v.keyDown(e) || v.tabKey(e, w, c))
+                                       w.stopPropagation();
+                               });
+                           })
+                           .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
+                               a.updateEntity<DiffView>(id, [&e](DiffView &v, at::Context<DiffView> &c) {
+                                   if (v.m_sideways.wheel(e))
+                                       c.notify();
+                               });
+                           }),
+                   id) // (a finger's drag across the lines moves them sideways)
             .child(at::list(u"rows", m_heights,
                             [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
                                 return self->renderRow(row);

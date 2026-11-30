@@ -47,4 +47,26 @@ private:
     atrament::ScrollHandle m_barScroll;
 };
 
+// The root of a view `V` whose lines a finger moves sideways: its press to `V::fingerPressed`, its
+// moves to `V::fingerMoved` (with the platform's slop), the view drawn again when the lines moved
+// (`V::sidewaysScroll()`'s offset).
+template<class V>
+atrament::Div withFingerPan(atrament::Div root, atrament::EntityId id)
+{
+    namespace at = brulion::atrament;
+    return std::move(root)
+            .onMouseDown(at::MouseButton::Left,
+                         [id](const at::MouseDownEvent &e, at::Window &, at::App &a) {
+                             a.updateEntity<V>(id, [&e](V &v, at::Context<V> &) { v.fingerPressed(e); });
+                         })
+            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
+                a.updateEntity<V>(id, [&](V &v, at::Context<V> &c) {
+                    const float before = v.sidewaysScroll().offset();
+                    v.fingerMoved(e, a.platform().touchSlop());
+                    if (v.sidewaysScroll().offset() != before)
+                        c.notify();
+                });
+            });
+}
+
 } // namespace brulion::views::atr

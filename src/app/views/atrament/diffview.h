@@ -155,6 +155,10 @@ public:
     // as both gutters, the sign, the widest unified line and the text's padding; the offset.
     float contentWidth() const;
     float scrollX() const { return m_sideways.offset(); }
+    // (withFingerPan's: a finger's drag across the lines moves them sideways.)
+    SidewaysScroll &sidewaysScroll() { return m_sideways; }
+    void fingerPressed(const atrament::MouseDownEvent &e) { m_sideways.fingerDown(e); }
+    void fingerMoved(const atrament::MouseMoveEvent &e, float slop) { m_sideways.fingerMove(e, slop); }
 
 private:
     // A hunk's button: its part, words, the action it asks and the side whose lines it gives.

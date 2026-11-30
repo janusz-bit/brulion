@@ -26,7 +26,8 @@ std::shared_ptr<at::FontCollection> loadFonts()
     static std::shared_ptr<at::FontCollection> fonts = [] {
         auto f = std::make_shared<at::FontCollection>();
         const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+        for (const char *file :
+             {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf", "ui/BrulionJetBrainsMono-Regular.ttf"})
             f->addFontFile(dir + file);
         f->setFallbackFamilies({u"Brulion Inter"});
         return f;
@@ -193,6 +194,9 @@ private Q_SLOTS:
     void longPressExtendsAndPartsByName();
     void sidewaysScroll();
     void noSidewaysScrollWrappedOrSplit();
+    void fingerAcrossMovesTheLines();
+    void fingerDragsPressNothing();
+    void wordsInTheUiFamily();
     void tabThroughHunkButtons();
 };
 
@@ -552,6 +556,71 @@ void TestAtramentDiff::sidewaysScroll()
             q && q->background.color == at::rgba(0x8080808c) && q->bounds.top() > 285 && q->bounds.right() > 380)
             thumb = true;
     QVERIFY(thumb);
+}
+
+// A finger's drag across the unified lines not wrapped moves them sideways from the platform's slop
+// on (as the code view's), the numbers staying, its release selecting nothing.
+void TestAtramentDiff::fingerAcrossMovesTheLines()
+{
+    Harness h(look(withLongLine(), {{u"wrap"_s, false}, {u"charWidth"_s, 8}}), {400, 300});
+    const at::Rect text = h.part(2, DiffView::Part::Text);
+    const QList<float> numbers = glyphLefts(h.tw, text, std::nullopt);
+    const QList<float> before = glyphLefts(h.tw, text, text);
+    const float y = text.center().y;
+    const float slop = h.platform->touchSlop();
+    h.tw.simulateTouchDown({300, y});
+    for (float x = 290; x >= 100; x -= 10)
+        h.tw.simulateTouchMove({x, y});
+    h.tw.simulateTouchUp({100, y});
+    h.tw.settle();
+    QVERIFY2(std::abs(h.view.read(h.app).scrollX() - (200 - slop)) < 0.5f,
+             qPrintable(QString::number(h.view.read(h.app).scrollX())));
+    QCOMPARE(glyphLefts(h.tw, text, std::nullopt), numbers);
+    // (Drawn moved: the glyphs now where glyphs were, the offset to the left.)
+    const float offset = h.view.read(h.app).scrollX();
+    const QList<float> after = glyphLefts(h.tw, text, text);
+    int moved = 0;
+    for (const float a : after)
+        moved += std::any_of(before.begin(), before.end(),
+                             [a, offset](float b) { return std::abs(b - (a + offset)) < 0.5f; });
+    QVERIFY2(moved > 10, qPrintable(QString::number(moved)));
+    QVERIFY2(h.actions.filter(u"select"_s).isEmpty(), qPrintable(h.actions.join(u", "_s)));
+}
+
+// A finger's drag across that ends over a hunk's button or the unchanged lines' fold presses
+// neither (it moved the lines); a tap does.
+void TestAtramentDiff::fingerDragsPressNothing()
+{
+    Harness h(look(unifiedSample(), {{u"canStage"_s, true}}));
+    const float slop = h.platform->touchSlop();
+    const auto across = [&h, slop](at::Point from) {
+        h.tw.simulateTouchDown(from);
+        h.tw.simulateTouchMove({from.x - slop - 4, from.y});
+        h.tw.simulateTouchMove({from.x - 2 * slop - 2, from.y});
+        h.tw.simulateTouchUp({from.x - 2 * slop - 2, from.y});
+        h.tw.settle();
+    };
+    const at::Point stage = h.part(0, DiffView::Part::Stage).center();
+    QVERIFY(h.part(0, DiffView::Part::Stage).width() > 2 * (2 * slop + 2));
+    across(stage);
+    const at::AccessibilityNode *skip = h.node(at::Role::Button, u"8 unchanged line");
+    QVERIFY2(skip, qPrintable(h.dump()));
+    across(skip->bounds.center());
+    QVERIFY2(h.actions.isEmpty(), qPrintable(h.actions.join(u", "_s)));
+    h.tw.simulateTouchDown(stage);
+    h.tw.simulateTouchUp(stage);
+    QCOMPARE(h.actions, (QStringList{u"hunk action=stage first=1 last=3"_s}));
+}
+
+// The words around the code (a hunk's buttons) in the look's UI family when it names one.
+void TestAtramentDiff::wordsInTheUiFamily()
+{
+    Harness plain(look(unifiedSample(), {{u"canStage"_s, true}}));
+    Harness mono(look(unifiedSample(), {{u"canStage"_s, true}, {u"uiFamily"_s, u"Brulion JetBrains Mono"_s}}));
+    const float inter = plain.part(0, DiffView::Part::Stage).width();
+    const float jetBrains = mono.part(0, DiffView::Part::Stage).width();
+    QVERIFY2(std::abs(jetBrains - inter) > 1,
+             qPrintable(QString::number(inter) + u" / "_s + QString::number(jetBrains)));
 }
 
 // Wrapped, split, or narrower than the view: no offset, no bar.

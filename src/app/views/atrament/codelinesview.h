@@ -91,6 +91,10 @@ public:
     float contentWidth() const;
     float gutterWidth() const;
     float scrollX() const { return m_sideways.offset(); }
+    // (withFingerPan's: the lines' press and moves.)
+    SidewaysScroll &sidewaysScroll() { return m_sideways; }
+    void fingerPressed(const atrament::MouseDownEvent &e);
+    void fingerMoved(const atrament::MouseMoveEvent &e, float slop);
     void setScrollX(float x, atrament::Context<CodeLinesView> &cx);
 
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
@@ -102,7 +106,6 @@ private:
     atrament::AnyElement lineText(int row, const QVariantList &segments);
     atrament::AnyElement linesArea();
     void laidOut(atrament::Rect lines, atrament::Window &window);
-    void mouseMoved(const atrament::MouseMoveEvent &e, float slop, atrament::Context<CodeLinesView> &cx);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Line); }
     bool keyDown(const atrament::KeyDownEvent &e);
     void dragTo(float y);

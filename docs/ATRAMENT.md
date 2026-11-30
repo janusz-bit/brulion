@@ -2609,6 +2609,11 @@ the theme's tokens and nothing visual is written into a view as a number:
     Shift+Tab through the hunks' buttons (each its focus, made with the rows; a hunk out of view
     shown; Enter or Space presses the focused one, a ring outside it; past the ends the key is
     not the view's): tabThroughHunkButtons. **Not yet**: the split rows' elision mark.
+    **Touch, sideways** (2026-11-30): a finger's drag across the unified lines not wrapped moves
+    them as the code view's (`SidewaysScroll`'s finger, from the platform's slop on, the numbers
+    staying); a drag across that ends over a line, a hunk's button or the unchanged lines' fold
+    selects, stages or unfolds nothing (`fingerPanned`, swipe.h), a tap does.
+    `tst_atrament_diff` (fingerAcrossMovesTheLines, fingerDragsPressNothing).
     **Next, the elision mark** (design, 2026-11-29): CSS's `white-space: nowrap; text-overflow:
     ellipsis` — a text not wrapping whose lines are clamped (`whitespaceNowrap().lineClamp(n)`)
     ends each line wider than its box with "…" where it is cut: `ParagraphStyle::ellipsisWidth` (the
