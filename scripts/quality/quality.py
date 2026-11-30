@@ -78,8 +78,9 @@ _TOKEN = re.compile('|'.join([
     r'(?P<pp>(?:\A|\n)[ \t]*#(?:\\\n|[^\n])*)',
     r'(?P<ws>[ \t\r\f\v]+|\n)',
     r'(?P<comment>//[^\n]*|/\*.*?(?:\*/|\Z))',
-    r'(?P<string>' + _PREFIX + r'R"(?P<delim>[^ ()\\\t\n]{0,16})\(.*?(?:\)(?P=delim)"|\Z)[A-Za-z_]\w*'
-    r'|' + _PREFIX + r'R"(?P<delim2>[^ ()\\\t\n]{0,16})\(.*?(?:\)(?P=delim2)"|\Z)'
+    # (A raw string ends at its first `)delim"`; an optional suffix after it — never a longer match
+    # that reaches a later raw string's suffix.)
+    r'(?P<string>' + _PREFIX + r'R"(?P<delim>[^ ()\\\t\n]{0,16})\(.*?(?:\)(?P=delim)"|\Z)(?:[A-Za-z_]\w*)?'
     r'|' + _PREFIX + r'"(?:\\.|[^"\\\n])*(?:"[A-Za-z_]\w*|"|$))',
     r"(?P<char>" + _PREFIX + r"'(?:\\.|[^'\\\n])+')",
     r'(?P<number>\.?\d(?:[eEpP][+-]|[\w.\'])*)',
@@ -87,7 +88,7 @@ _TOKEN = re.compile('|'.join([
     r'(?P<op>' + '|'.join(re.escape(o) for o in _OPS) + r'|[{}()\[\];,.<>+\-*/%&|^!~?:=#])',
     r'(?P<other>.)',
 ]), re.DOTALL)
-_KINDS = {'delim': 'string', 'delim2': 'string'}
+_KINDS = {'delim': 'string'}
 
 
 def tokenize(src):

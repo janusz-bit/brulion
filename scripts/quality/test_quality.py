@@ -28,6 +28,13 @@ class TokenizeTest(unittest.TestCase):
                                        '?', 'u"zażółć < gęślą"_s', ':', 'R"(x == y)"', ';', '}'])
         self.assertEqual([t.line for t in code if t.text == '=='], [3])
 
+    def test_raw_string_without_suffix_ends_at_its_own_delimiter(self):
+        # (A raw string with no suffix before one with a suffix: each ends at its own `)"`.)
+        src = 'f(R"(<a x="1"/>)");\nif (a == b)\n  g(uR"(y)"_s);\n'
+        code = [t for t in q.tokenize(src) if t.kind not in q.TRIVIA]
+        self.assertEqual(texts(code), ['f', '(', 'R"(<a x="1"/>)"', ')', ';', 'if', '(', 'a', '==', 'b', ')',
+                                       'g', '(', 'uR"(y)"_s', ')', ';'])
+
     def test_longest_operator_first(self):
         code = [t.text for t in q.tokenize('a <<= b; c->d; e <=> f; g >>= h; i && j || k;')
                 if t.kind == 'op']
