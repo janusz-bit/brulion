@@ -209,6 +209,7 @@ private Q_SLOTS:
     void mirrorCompositionOverAWord();
     void mirrorSentinelIsBackspace();
     void appearanceFromMediaQueries();
+    void damageToPut();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -803,6 +804,22 @@ void TestAtramentWeb::appearanceFromMediaQueries()
     QCOMPARE(appearanceFromMask(AppearanceHighContrast), (Appearance{false, false, true, 1}));
     QCOMPARE(appearanceFromMask(AppearanceDark | AppearanceReducedMotion | AppearanceHighContrast),
              (Appearance{true, true, true, 1}));
+}
+
+void TestAtramentWeb::damageToPut()
+{
+    // The whole canvas: no damage given (a first frame, a new size or scale) or the target resized.
+    QCOMPARE(putRect(std::nullopt, 1100, 800, false), std::optional(PixelRect{0, 0, 1100, 800}));
+    QCOMPARE(putRect(Rect::fromXYWH(10, 10, 5, 5), 1100, 800, true), std::optional(PixelRect{0, 0, 1100, 800}));
+    // Nothing changed: nothing to put.
+    QCOMPARE(putRect(Rect{}, 1100, 800, false), std::optional<PixelRect>());
+    // A damage in device px, rounded out to whole pixels and kept inside the canvas.
+    QCOMPARE(putRect(Rect::fromXYWH(10.5f, 20.25f, 30, 10), 1100, 800, false),
+             std::optional(PixelRect{10, 20, 31, 11}));
+    QCOMPARE(putRect(Rect::fromXYWH(1090, 790, 50, 50), 1100, 800, false), std::optional(PixelRect{1090, 790, 10, 10}));
+    QCOMPARE(putRect(Rect::fromXYWH(-5, -5, 10, 10), 1100, 800, false), std::optional(PixelRect{0, 0, 5, 5}));
+    // Wholly outside: nothing.
+    QCOMPARE(putRect(Rect::fromXYWH(2000, 10, 5, 5), 1100, 800, false), std::optional<PixelRect>());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

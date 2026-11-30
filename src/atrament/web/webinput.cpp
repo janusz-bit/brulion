@@ -145,6 +145,16 @@ EventTime eventTime(double ms)
 
 } // namespace
 
+std::optional<PixelRect> putRect(std::optional<Rect> damage, int width, int height, bool resized)
+{
+    if (!damage || resized)
+        return PixelRect{0, 0, width, height};
+    const Rect r = damage->roundedOut().intersected(Rect::fromXYWH(0, 0, float(width), float(height)));
+    if (r.isEmpty())
+        return std::nullopt;
+    return PixelRect{int(r.left()), int(r.top()), int(r.width()), int(r.height())};
+}
+
 Appearance appearanceFromMask(unsigned mask)
 {
     Appearance a;

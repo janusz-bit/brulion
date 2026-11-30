@@ -65,6 +65,20 @@ struct TextMirror {
     bool operator==(const TextMirror &) const = default;
 };
 
+// A rectangle of the canvas in whole device pixels.
+struct PixelRect {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    bool operator==(const PixelRect &) const = default;
+};
+// What of a frame goes onto the canvas (putImageData's dirty rectangle): the scene's damage
+// (Scene::damage, device px) rounded out to whole pixels inside the canvas; the whole canvas when
+// there is no damage (a first frame, a new size or scale) or the target was resized; nullopt when
+// nothing changed.
+std::optional<PixelRect> putRect(std::optional<Rect> damage, int width, int height, bool resized);
+
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };
 

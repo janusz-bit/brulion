@@ -3676,7 +3676,9 @@ through `scripts/atrament-cross`, the Qt-free build the Win32 platform shares). 
   and timers as `emscripten_set_timeout` (cancelled by id); the scene drawn by the CPU renderer (D6)
   into a RasterTarget at device pixels and shown with `putImageData` as it is (cleared to opaque
   white, a frame stays opaque, and an opaque pixel's premultiplied bytes are ImageData's straight
-  ones: no copy) — and its page half, `atramentweb.js` (an Emscripten `--js-library`): the DOM's
+  ones: no copy), only what changed (`usesDamage`: the scene's damage rastered and put as
+  `putImageData`'s dirty rectangle, `putRect`; a frame that changed nothing puts nothing) — and its
+  page half, `atramentweb.js` (an Emscripten `--js-library`): the DOM's
   listeners hand their events over as numbers and UTF-16 strings.
 
 **Text and the keyboard.** A hidden `<textarea>` takes the keyboard while an element takes text
@@ -3757,8 +3759,7 @@ or the page's `?renderer=cpu` (`--renderer`, BRULION_ATRAMENT_RENDERER) leave th
 good. `atrament-web.mjs --gpu` compares the two on every section in headless Chromium (WebGPU on
 SwiftShader's Vulkan): the GPU drew the frames, the pictures within 2 levels a channel.
 
-**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), damage (only the changed
-rectangle rastered and put; the Window knows it — an API of the framework's), the pen, pinch zoom
+**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), the pen, pinch zoom
 (a zoom of the window's: the framework's), a second window, drag and drop (a drop API in
 `ui/platform.h`), fonts fetched when first needed (the gallery shows every face at once; the app's
 rarer faces could wait), and on real devices: Gboard's autocorrect and gesture typing on the

@@ -393,14 +393,17 @@ addToLibrary({
     });
   },
 
-  atrament_web_present: function (rgba, width, height) {
+  // The frame's pixels; only the rectangle x, y, putWidth × putHeight (what changed) is put.
+  atrament_web_present: function (rgba, width, height, x, y, putWidth, putHeight) {
     const W = AtramentWeb, c = W.canvas;
     if (c.width !== width)
       c.width = width;
     if (c.height !== height)
       c.height = height;
     W.ctx = W.ctx || c.getContext('2d', { alpha: false });
-    W.ctx.putImageData(new ImageData(new Uint8ClampedArray(HEAPU8.buffer, rgba, width * height * 4), width, height), 0, 0);
+    const image = new ImageData(new Uint8ClampedArray(HEAPU8.buffer, rgba, width * height * 4), width, height);
+    W.ctx.putImageData(image, 0, 0, x, y, putWidth, putHeight);
+    W.putPixels = (W.putPixels || 0) + putWidth * putHeight;
     if (!W.frames++)
       W.firstFrameAt = performance.now();
   },

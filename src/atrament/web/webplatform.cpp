@@ -21,7 +21,8 @@ double atrament_web_width();
 double atrament_web_height();
 double atrament_web_dpr();
 void atrament_web_request_frame();
-void atrament_web_present(const std::uint8_t *rgba, int width, int height);
+// The frame's pixels (width × height), of which the rectangle at x, y goes onto the canvas.
+void atrament_web_present(const std::uint8_t *rgba, int width, int height, int x, int y, int putWidth, int putHeight);
 // A frame the GPU presented into the canvas (counted as the CPU's are).
 void atrament_web_gpu_presented();
 void atrament_web_set_cursor(const char *css);
@@ -72,6 +73,8 @@ public:
     bool isActive() const override { return m_active; }
 
     void requestFrame() override { atrament_web_request_frame(); }
+    // The CPU path draws only what changed (Scene::damage); the GPU path draws every frame whole.
+    bool usesDamage() const override { return true; }
 
     void present(const Scene &scene, Atlas &atlas) override
     {
@@ -90,13 +93,21 @@ public:
             requestFrame();
             return;
         }
-        if (m_target.width != w || m_target.height != h)
+        const bool resized = m_target.width != w || m_target.height != h;
+        if (resized)
             m_target.resize(w, h);
+        // Only what changed since the frame on the canvas (Scene::damage): rastered and put; the
+        // canvas keeps the rest (one canvas: the last frame's pixels are always there).
+        const std::optional<PixelRect> put = putRect(scene.damage(), w, h, resized);
+        if (!put)
+            return;
+        const Rect damage = Rect::fromXYWH(float(put->x), float(put->y), float(put->width), float(put->height));
         // Cleared to opaque white, a frame stays opaque (source-over keeps alpha 255): its premultiplied
         // RGBA bytes are ImageData's straight ones, shown as they are.
-        m_renderer.render(scene, atlas, m_target, white());
+        m_renderer.render(scene, atlas, m_target, white(), damage);
         static_assert(sizeof(Pixel) == 4 && offsetof(Pixel, r) == 0 && offsetof(Pixel, a) == 3);
-        atrament_web_present(reinterpret_cast<const std::uint8_t *>(m_target.pixels.data()), w, h);
+        atrament_web_present(reinterpret_cast<const std::uint8_t *>(m_target.pixels.data()), w, h, put->x, put->y,
+                             put->width, put->height);
     }
 
     void setCursor(CursorStyle cursor) override

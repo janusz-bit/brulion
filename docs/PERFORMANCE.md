@@ -4128,6 +4128,14 @@ Measured on 2026-11-30 at load 7–9 (5 first visits; the frames of one run):
 | a keystroke's frame at 4× CPU, median / p95 | 21.1 / 22.5 ms | 4.9 / 7.5 ms |
 | wasm linear memory after both | 16.4 MB | 14.7 MB |
 
+Damage (the core's `Scene::damage`, the platform's `usesDamage`: only the changed rectangle
+rastered and put), the same CPU build and bench, load 5–6, 4× CPU, median / p95:
+
+| frame | whole window | damage only |
+|---|---:|---:|
+| a scroll step | 8.6 / 10.9 ms | **6.1 / 7.7 ms** (the list's area changes, the rest stays) |
+| a keystroke | 21.3 / 23.9 ms | **4.3 / 4.9 ms** (the field and the footer's counters) |
+
 On the GPU (a `--webgpu` build, the same day, load 10–13, WebGPU on SwiftShader's Vulkan in headless
 Chromium, 4× CPU, the page's own time for a frame — the GPU's work is submitted, not waited for):
 
