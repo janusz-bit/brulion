@@ -228,7 +228,8 @@ const zwp_input_method_v2_listener kIm{imActivate,    imDeactivate, imSurroundin
 
 } // namespace
 
-VirtualSeat::VirtualSeat(const QByteArray &socket, int width, int height) : m(std::make_unique<State>())
+VirtualSeat::VirtualSeat(const QByteArray &socket, int width, int height, bool inputMethod)
+    : m(std::make_unique<State>())
 {
     m->clock.start();
     m->width = width;
@@ -243,7 +244,7 @@ VirtualSeat::VirtualSeat(const QByteArray &socket, int width, int height) : m(st
         return;
     m->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(m->pointerManager, m->seat);
     m->keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(m->keyboardManager, m->seat);
-    if (m->imManager) {
+    if (m->imManager && inputMethod) {
         m->im = zwp_input_method_manager_v2_get_input_method(m->imManager, m->seat);
         zwp_input_method_v2_add_listener(m->im, &kIm, m.get());
     }
@@ -312,9 +313,9 @@ void VirtualSeat::scroll(double dy)
     sync();
 }
 
-bool VirtualSeat::setLayout(const char *layout)
+bool VirtualSeat::setLayout(const char *layout, const char *options)
 {
-    const xkb_rule_names names{nullptr, nullptr, layout, nullptr, nullptr};
+    const xkb_rule_names names{nullptr, nullptr, layout, nullptr, options};
     xkb_keymap *keymap = xkb_keymap_new_from_names(m->xkb, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
     if (!keymap)
         return false;

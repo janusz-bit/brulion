@@ -43,13 +43,17 @@ struct TextInputEvents {
     {
         TextInputV3 &t = of(data);
         const ImeEvents events = std::exchange(t.m_pending, ImeEvents{});
-        InputHandler *h = t.m_window && t.handlerOf ? t.handlerOf(t.m_window) : nullptr;
-        if (!h)
+        InputHandler *h = t.handler();
+        // An empty done changes nothing unless a preedit is shown (it ends it): no reply then, or
+        // the input method and the field would answer each other forever.
+        if (!h || (events.empty() && !h->markedRange()))
             return;
         t.m_applying = true; // (the handler's edits report their state: sent once, after)
         applyImeEvents(*h, events);
         t.m_applying = false;
-        t.update(t.m_window);
+        t.m_replyDue = true;
+        if (t.requestFrame)
+            t.requestFrame(t.m_window);
     }
 };
 
@@ -114,11 +118,21 @@ void TextInputV3::update(Target window)
 {
     if (!m_input || m_applying || !window || window != m_window)
         return;
-    const std::optional<State> state = stateOf(handlerOf ? handlerOf(window) : nullptr);
+    const std::optional<State> state = stateOf(handler());
     if (!state)
         disable();
-    else if (m_sent != state)
+    else if (m_replyDue || differs(*state))
         send(*state, !m_sent);
+}
+
+InputHandler *TextInputV3::handler() const
+{
+    return m_window && handlerOf ? handlerOf(m_window) : nullptr;
+}
+
+bool TextInputV3::differs(const State &state) const
+{
+    return !m_sent || m_sent->surrounding != state.surrounding || m_sent->content != state.content;
 }
 
 void TextInputV3::send(const State &s, bool enable)
@@ -133,6 +147,7 @@ void TextInputV3::send(const State &s, bool enable)
     zwp_text_input_v3_commit(m_input);
     wl_display_flush(m_display);
     m_sent = s;
+    m_replyDue = false;
 }
 
 void TextInputV3::disable()
@@ -143,6 +158,7 @@ void TextInputV3::disable()
     zwp_text_input_v3_commit(m_input);
     wl_display_flush(m_display);
     m_sent.reset();
+    m_replyDue = false;
 }
 
 void TextInputV3::forget(Target window)

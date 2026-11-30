@@ -552,7 +552,7 @@ struct HeadlessWeston {
         // runs no destructor): an orphaned headless weston stays forever otherwise.
         process.setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGKILL); });
         QStringList arguments = {u"--backend=headless"_s, u"--socket="_s + socket, u"--width=1200"_s,
-                                 u"--height=900"_s, u"--idle-time=0"_s, u"--no-config"_s};
+                                 u"--height=900"_s,       u"--idle-time=0"_s,      u"--no-config"_s};
         if (glRenderer) // (linux-dmabuf: what a GPU client's Vulkan or EGL presents through)
             arguments << u"--renderer=gl"_s;
         process.start(weston, arguments + extra);

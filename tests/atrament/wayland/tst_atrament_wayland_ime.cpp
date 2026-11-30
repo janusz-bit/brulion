@@ -98,6 +98,7 @@ private Q_SLOTS:
     void surroundingWithinItsBytes();
     void surroundingOfASelection();
     void contentTypes();
+    void emptyEvents();
 };
 
 void TestAtramentWaylandIme::offsets_data()
@@ -271,6 +272,20 @@ void TestAtramentWaylandIme::contentTypes()
     QCOMPARE(contentTypeOf(P::Email), (ContentType{0x1, 6}));
     QCOMPARE(contentTypeOf(P::Number), (ContentType{0, 3}));
     QCOMPARE(contentTypeOf(P::Password), (ContentType{0xc0, 8}));
+}
+
+// What makes a done empty: none of its parts (an empty preedit or commit string still counts).
+void TestAtramentWaylandIme::emptyEvents()
+{
+    QVERIFY(ImeEvents{}.empty());
+    QVERIFY(!preedit("", 0, 0).empty());
+    QVERIFY(!commit("").empty());
+    ImeEvents before;
+    before.deleteBefore = 1;
+    QVERIFY(!before.empty());
+    ImeEvents after;
+    after.deleteAfter = 1;
+    QVERIFY(!after.empty());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandIme)

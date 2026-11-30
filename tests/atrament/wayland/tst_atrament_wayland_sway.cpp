@@ -12,6 +12,9 @@
 #include <QtTest>
 
 #include <linux/input-event-codes.h>
+#include <sys/prctl.h>
+
+#include <csignal>
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::wayland;
@@ -72,7 +75,8 @@ struct Fixture {
     std::unique_ptr<VirtualSeat> seat;
 
     // The output's scale (1.5: a window of 800 × 600 logical px on its 1200 × 900).
-    bool start(double scale = 1)
+    // `ownInputMethod`: the seat's input method is the test bed's (false: none, or another's).
+    bool start(double scale = 1, bool ownInputMethod = true)
     {
         if (!sway.start(1200, 900, scale))
             return false;
@@ -83,7 +87,7 @@ struct Fixture {
         view = app->newEntity<View>();
         host = platform->openWindow({u"Atrament — sway", {400, 300}});
         window = &app->openWindow(*host, view);
-        seat = std::make_unique<VirtualSeat>(sway.socket());
+        seat = std::make_unique<VirtualSeat>(sway.socket(), 1200, 900, ownInputMethod);
         // Mapped: the compositor's size (the whole output), drawn, the keyboard's focus.
         return seat->ok()
                && platform->runUntil(
@@ -143,6 +147,7 @@ private Q_SLOTS:
     void scaleChangesWhileShown();
     void copyAndPaste();
     void inputMethodComposesPolish();
+    void fcitx5ComposesPolish();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -279,9 +284,13 @@ void TestAtramentWaylandSway::inputMethodComposesPolish()
     QVERIFY(f.platform->inputMethodEnabled());
     QCOMPARE(f.seat->surroundingText(), QString());
     // The preedit: shown in the field, marked, the caret after its first letter.
+    // (Each step waits for the field's reply — its state, a done for the input method — as an input
+    // method does before its next commit: a commit naming an older done is the compositor's to drop.)
+    const int before = f.seat->imDone();
     f.seat->preedit(u"żó"_s, 2, 2);
     f.seat->commitIm();
-    QVERIFY2(f.until([&] { return f.search().text() == u"żó"; }), qPrintable(q(f.search().text())));
+    QVERIFY2(im([&] { return f.search().text() == u"żó" && f.seat->imDone() > before; }),
+             qPrintable(q(f.search().text())));
     QCOMPARE(f.search().markedRange(), (std::optional<Range>{Range{0, 2}}));
     // Committed (longer than the preedit was): the text once, nothing marked, the input method
     // told where the caret is (bytes).
@@ -304,6 +313,50 @@ void TestAtramentWaylandSway::inputMethodComposesPolish()
     });
     QVERIFY(im([&] { return !f.seat->imActive(); }));
     QVERIFY(!f.platform->inputMethodEnabled());
+}
+
+// fcitx5 as the seat's input method (its keyboard engine, the Polish layout): it takes the
+// keyboard (input-method-v2's grab) and composes, and what it commits reaches the field through
+// text-input-v3 — Compose, ".", "z" is "ż", which the platform's own keyboard does not compose
+// (no xkb compose table): only fcitx5 makes it. Skipped without fcitx5 on PATH.
+void TestAtramentWaylandSway::fcitx5ComposesPolish()
+{
+    const QString fcitx5 = QStandardPaths::findExecutable(u"fcitx5"_s);
+    if (fcitx5.isEmpty())
+        QSKIP("no fcitx5 on PATH (nix shell nixpkgs#fcitx5)");
+    Fixture f;
+    QVERIFY2(f.start(1, false), f.sway.log().constData());
+    QTemporaryDir config;
+    QDir(config.path()).mkpath(u"fcitx5"_s);
+    QFile profile(config.filePath(u"fcitx5/profile"_s));
+    QVERIFY(profile.open(QIODevice::WriteOnly));
+    profile.write("[Groups/0]\nName=Default\nDefault Layout=pl\nDefaultIM=keyboard-pl\n\n"
+                  "[Groups/0/Items/0]\nName=keyboard-pl\nLayout=\n\n[GroupOrder]\n0=Default\n");
+    profile.close();
+    QProcess im;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(u"WAYLAND_DISPLAY"_s, QString::fromLocal8Bit(f.sway.socket()));
+    env.insert(u"XDG_CONFIG_HOME"_s, config.path());
+    env.remove(u"DISPLAY"_s);
+    im.setProcessEnvironment(env);
+    im.setProcessChannelMode(QProcess::MergedChannels);
+    im.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGTERM); });
+    im.start(fcitx5, {u"--replace"_s, u"--verbose=*=5"_s});
+    QVERIFY(im.waitForStarted());
+    QVERIFY(f.seat->setLayout("pl", "compose:ralt"));
+    f.seat->click({200, 75});
+    QVERIFY(f.until([&] { return f.platform->inputMethodEnabled(); }));
+    // (fcitx5 binding its input method to the seat: the loop serving the compositor meanwhile.)
+    f.platform->runUntil([] { return false; }, std::chrono::milliseconds(1500));
+    f.typePolish({{false, KEY_RIGHTALT}, {false, KEY_DOT}, {false, KEY_Z}});
+    // (The sequence is fcitx5's preedit on the way, "·" then "." — too brief to sample reliably;
+    // the test bed's own input method checks preedits.) "ż" committed, nothing left marked.
+    const bool composed = f.until([&] { return f.search().text() == u"ż" && !f.search().markedRange(); });
+    im.terminate();
+    im.waitForFinished(3000);
+    if (!composed)
+        qWarning().noquote() << "fcitx5:" << QString::fromLocal8Bit(im.readAll());
+    QVERIFY2(composed, qPrintable(q(f.search().text())));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)

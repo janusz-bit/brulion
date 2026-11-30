@@ -50,7 +50,8 @@ private:
 // The seat's user: input as the compositor's own devices send it, and an input method.
 class VirtualSeat {
 public:
-    explicit VirtualSeat(const QByteArray &socket, int width = 1200, int height = 900);
+    // `inputMethod`: the seat's input method is this client's (false: another's, fcitx5).
+    explicit VirtualSeat(const QByteArray &socket, int width = 1200, int height = 900, bool inputMethod = true);
     ~VirtualSeat();
     VirtualSeat(const VirtualSeat &) = delete;
     VirtualSeat &operator=(const VirtualSeat &) = delete;
@@ -63,7 +64,7 @@ public:
     void scroll(double dy);
 
     // The keyboard's layout (an XKB layout's name: "pl"); false when it does not compile.
-    bool setLayout(const char *layout);
+    bool setLayout(const char *layout, const char *options = nullptr);
     void key(std::uint32_t evdev, bool pressed); // KEY_* codes; the modifiers follow the keys
     void tap(std::uint32_t evdev);
     // Holds `modifier` (KEY_LEFTCTRL, KEY_RIGHTALT…) while tapping `evdev`.

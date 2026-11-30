@@ -2963,8 +2963,14 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   deletions at the edges, 10 000 bytes cut to the protocol's 4000) and on sway the test bed's
   input method (input-method-v2, as fcitx5 is one): enabled with the field's focus, a preedit
   "żó" shown marked, "żółw" committed and told back in bytes, "w" autocorrected to "ć", disabled
-  when the field is gone. **Not yet**: the candidate popup's position checked on a compositor,
-  text-input-v3's version 2 (actions, the language).
+  when the field is gone; and fcitx5 itself (its keyboard engine, the Polish layout) composing
+  Compose . z into "ż" in the field — a sequence the platform's own keyboard does not compose. A
+  done gets one reply, from the frame after it (the caret's rectangle laid out); an empty done (the
+  input method acknowledging the state sent) gets none unless it ends a preedit — replying to it
+  made the field and fcitx5 answer each other forever, and fcitx5's commits then named old dones
+  and were dropped. The rectangle alone is not sent. fcitx5 is in the dev shell. **Not yet**: the
+  candidate popup's position checked on a compositor, text-input-v3's version 2 (actions, the
+  language).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

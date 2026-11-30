@@ -28,12 +28,17 @@ public:
     // The window of a surface, and the input handler of a window's focused element (null: none).
     std::function<Target(wl_surface *)> windowOf;
     std::function<InputHandler *(Target)> handlerOf;
+    // A frame of the window asked for (its state is sent from it, laid out).
+    std::function<void(Target)> requestFrame;
 
     void attach(wl_display *display, zwp_text_input_manager_v3 *manager, wl_seat *seat);
     void detach(); // (before the display goes; again: nothing)
     bool available() const { return m_input; }
 
-    // A window's focused element or its state changed (each frame): sent if it differs.
+    // A window's focused element or its state changed (each frame): sent when enabling, once in
+    // reply to each done (from the frame after it: the caret's rectangle laid out), and when the
+    // text, the selection or the content type differ — not for the rectangle alone, so a done gets
+    // one commit and the input method's serials keep up.
     void update(Target window);
     // A window gone.
     void forget(Target window);
@@ -51,6 +56,9 @@ public:
 
 private:
     friend struct TextInputEvents;
+    InputHandler *handler() const; // the entered window's focused element's
+    // Not sent yet, or its text, selection or content type differ (the rectangle alone does not).
+    bool differs(const State &state) const;
     void send(const State &state, bool enable);
     void disable();
 
@@ -60,6 +68,7 @@ private:
     std::optional<State> m_sent; // enabled: what the compositor was told last
     ImeEvents m_pending;
     bool m_applying = false;
+    bool m_replyDue = false; // a done applied, its commit not sent yet
 };
 
 } // namespace brulion::atrament::wayland

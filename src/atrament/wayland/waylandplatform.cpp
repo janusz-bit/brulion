@@ -478,6 +478,7 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
         const auto &callbacks = static_cast<WaylandWindow *>(t)->callbacks();
         return callbacks.inputHandler ? callbacks.inputHandler() : nullptr;
     };
+    g.textInput.requestFrame = [](TextInputV3::Target t) { static_cast<WaylandWindow *>(t)->requestFrame(); };
     g.textInput.attach(display, g.textInputs, g.seat);
     if (!g.compositor || !g.shm || !g.wm)
         return nullptr;

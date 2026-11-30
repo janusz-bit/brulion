@@ -21,6 +21,9 @@ struct ImeEvents {
     std::optional<std::string> commit;
     std::uint32_t deleteBefore = 0;
     std::uint32_t deleteAfter = 0;
+    // No preedit, commit nor deletion: the input method acknowledging the state it was sent (which
+    // ends a preedit shown, and changes nothing else).
+    bool empty() const { return !preedit && !commit && deleteBefore == 0 && deleteAfter == 0; }
 };
 
 // Applied in the protocol's order: the old preedit removed, the surrounding text deleted (around
