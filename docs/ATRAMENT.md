@@ -1916,6 +1916,17 @@ the theme's tokens and nothing visual is written into a view as a number:
   tests unchanged prove nothing moved —, the chat first (the lead's), Settings, then the others.
   The design stream adds tokens only by adding (new fields, defaults equal to today's look); a
   change of an existing token's API goes through the lead.
+* **DESIGN.md's names** (direction A "Nocny 2", `t3/design-remake`, 2026-11-30): ThemeTokens is
+  named after DESIGN.md's front matter so the remake's tokens land field for field —
+  `spacing` "1"…"12" → `space1`…`space8` (`space10`, `space12` added when a view needs them);
+  `rounded` xs, sm, md, lg, xl, sheet → `radiusXs`, `radiusSm`, `radiusMd` (Theme.qml's `radius`),
+  `radiusLg`, `radiusXl`, `radiusSheet`, and `full` → Atrament's `roundedFull()`; the typography
+  roles → a size, a line height and a family each: `meta` → `textXs`, `fontMono`; `label` →
+  `textSm`; `body` → `textBase`, `lineHeight`; `title` → `textLg`, `lineHeightTight`; `reading` →
+  `textEditor`, `lineHeightLoose`, `fontEditor`; `day-heading` and `page-title` (25 and 30 px) are
+  the editor's look's until a view outside it needs them. The colours stay each look's roles by
+  Theme's names (`bg`, `accent`…), which the remake maps to its own (`layer-0`, `coral`…) in
+  Theme.qml, the one place both meet.
 
 
 ### Rows

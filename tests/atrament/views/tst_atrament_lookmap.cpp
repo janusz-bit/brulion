@@ -71,10 +71,11 @@ void TestAtramentLookMap::tokensFromTheMap()
 
 void TestAtramentLookMap::malformedValuesKeepTheDefaults()
 {
-    const ThemeTokens t = ThemeTokens::fromMap({{u"space1"_s, u"duży"_s}, {u"textBase"_s, QVariant()}, {u"radius"_s, -3}});
+    const ThemeTokens t =
+            ThemeTokens::fromMap({{u"space1"_s, u"duży"_s}, {u"textBase"_s, QVariant()}, {u"radiusMd"_s, -3}});
     QCOMPARE(t.space1, 4.0f);
     QCOMPARE(t.textBase, 14.0f);
-    QCOMPARE(t.radius, 10.0f); // (a negative size is none)
+    QCOMPARE(t.radiusMd, 10.0f); // (a negative size is none)
 }
 
 QTEST_GUILESS_MAIN(TestAtramentLookMap)

@@ -91,10 +91,11 @@ std::vector<T> mapsAs(const QVariantList &list, T (*parse)(const QVariantMap &))
 // theme's tokens"): the host gives them once, its look's `theme` map (Theme.atramentTokens); what the
 // map lacks, or gives as no number (or a negative size), keeps today's desktop value ("Nocny"). A
 // view's look holds them and its own colour roles; a size in a view is a token, or a named field of
-// its look with its value today as the default — never a number in the view's code.
+// its look with its value today as the default — never a number in the view's code. The names are
+// DESIGN.md's (its `spacing`, `rounded` and typography roles: docs/ATRAMENT.md has the table).
 struct ThemeTokens {
     float space1 = 4, space2 = 8, space3 = 12, space4 = 16, space5 = 20, space6 = 24, space8 = 32;
-    float radiusXs = 4, radiusSm = 7, radius = 10, radiusLg = 14, radiusXl = 22, radiusSheet = 28;
+    float radiusXs = 4, radiusSm = 7, radiusMd = 10, radiusLg = 14, radiusXl = 22, radiusSheet = 28;
     float textXs = 11, textSm = 12, textBase = 14, textControl = 14, textMd = 15, textLg = 17, textXl = 20;
     float textEditor = 16;
     float lineHeightTight = 1.25f, lineHeight = 1.5f, lineHeightLoose = 1.65f; // factors of a size
@@ -118,7 +119,7 @@ inline ThemeTokens ThemeTokens::fromMap(const QVariantMap &theme)
             {"space3", &ThemeTokens::space3},           {"space4", &ThemeTokens::space4},
             {"space5", &ThemeTokens::space5},           {"space6", &ThemeTokens::space6},
             {"space8", &ThemeTokens::space8},           {"radiusXs", &ThemeTokens::radiusXs},
-            {"radiusSm", &ThemeTokens::radiusSm},       {"radius", &ThemeTokens::radius},
+            {"radiusSm", &ThemeTokens::radiusSm},       {"radiusMd", &ThemeTokens::radiusMd},
             {"radiusLg", &ThemeTokens::radiusLg},       {"radiusXl", &ThemeTokens::radiusXl},
             {"radiusSheet", &ThemeTokens::radiusSheet}, {"textXs", &ThemeTokens::textXs},
             {"textSm", &ThemeTokens::textSm},           {"textBase", &ThemeTokens::textBase},

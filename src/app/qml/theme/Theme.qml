@@ -416,7 +416,7 @@ QtObject {
     readonly property var atramentTokens: ({
         space1: theme.space1, space2: theme.space2, space3: theme.space3, space4: theme.space4,
         space5: theme.space5, space6: theme.space6, space8: theme.space8,
-        radiusXs: theme.radiusXs, radiusSm: theme.radiusSm, radius: theme.radius, radiusLg: theme.radiusLg,
+        radiusXs: theme.radiusXs, radiusSm: theme.radiusSm, radiusMd: theme.radius, radiusLg: theme.radiusLg,
         radiusXl: theme.radiusXl, radiusSheet: theme.radiusSheet,
         textXs: theme.textXs, textSm: theme.textSm, textBase: theme.textBase, textControl: theme.textControl,
         textMd: theme.textMd, textLg: theme.textLg, textXl: theme.textXl, textEditor: theme.textEditor,
