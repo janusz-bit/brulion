@@ -132,14 +132,15 @@ private Q_SLOTS:
         app.terminate();
         QVERIFY2(app.waitForFinished(30000), "the app did not end on SIGTERM");
         stop.dismiss();
-        QCOMPARE(app.exitStatus(), QProcess::NormalExit);
-        QCOMPARE(app.exitCode(), 0);
+        const QByteArray said = app.readAll().right(4000);
+        QVERIFY2(app.exitStatus() == QProcess::NormalExit, said.constData());
+        QVERIFY2(app.exitCode() == 0, said.constData());
         // No Qt Quick, for good (E1–E4 cut it, 2026-11-30): nothing may bring it back.
         QVERIFY2(quick.isEmpty(), qPrintable(quick.join(u", ")));
         // QtGui until E5 (the lead's): QImage, QColor and QTextDocument in the core (paperdoc, the
-        // picture cache, the looks) and poppler-qt6, which loads it itself.
+        // picture cache, the looks). (PDFs are PDFium's since 2026-11-30: poppler-qt6 is gone.)
         if (!enforced())
-            QEXPECT_FAIL("", "QtGui stays until M4's edge E5 (QImage, QColor, QTextDocument; poppler-qt6)", Abort);
+            QEXPECT_FAIL("", "QtGui stays until M4's edge E5 (QImage, QColor, QTextDocument)", Abort);
         QVERIFY2(gui.isEmpty(), qPrintable(gui.join(u", ")));
     }
 };
