@@ -19,7 +19,9 @@
 #include <QStandardItemModel>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
+#include <variant>
 
 using namespace brulion::editor;
 using namespace brulion::editor::atr;
@@ -54,6 +56,34 @@ bool near(at::Pixel p, at::Color c, int tolerance = 40)
 {
     return std::abs(int(p.r) - int(c.r * 255)) <= tolerance && std::abs(int(p.g) - int(c.g * 255)) <= tolerance
            && std::abs(int(p.b) - int(c.b * 255)) <= tolerance;
+}
+
+bool sameColour(at::Color a, at::Color b)
+{
+    return std::abs(a.r - b.r) < 0.01f && std::abs(a.g - b.g) < 0.01f && std::abs(a.b - b.b) < 0.01f;
+}
+
+// The quads of the last frame filled with `c` (whatever their opacity), or with a border of it.
+std::vector<at::Quad> quadsOf(const at::TestWindow &tw, at::Color c, bool border = false)
+{
+    std::vector<at::Quad> out;
+    for (const at::Primitive &p : tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p))
+            if (border ? !q->borderWidths.isZero() && sameColour(q->borderColor, c)
+                       : !q->background.isTransparent() && sameColour(q->background.color, c))
+                out.push_back(*q);
+    return out;
+}
+
+// The bounds of the glyphs of the last frame drawn in `c` inside `box`.
+std::optional<at::Rect> glyphsOf(const at::TestWindow &tw, at::Color c, at::Rect box)
+{
+    std::optional<at::Rect> out;
+    for (const at::Primitive &p : tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p))
+            if (sameColour(g->color, c) && box.intersects(g->bounds))
+                out = out ? out->united(g->bounds) : g->bounds;
+    return out;
 }
 
 PageView::MarginLook marginLook()
@@ -238,6 +268,12 @@ void TestAtramentEditorMargin::ruleOnceOnAPage()
         QVERIFY2(onRule(h.at(x, float(y))) || onRule(h.at(x - 1, float(y))), qPrintable(u"y %1"_s.arg(y)));
         QVERIFY2(h.columnsOf(kRule, y) <= 3, qPrintable(u"y %1: %2 columns"_s.arg(y).arg(h.columnsOf(kRule, y))));
     }
+    // One quad, the page's whole height, centred on its place.
+    const std::vector<at::Quad> rules = quadsOf(h.tw, kRule);
+    QCOMPARE(rules.size(), std::size_t(1));
+    QCOMPARE(rules[0].bounds.top(), 0.0f);
+    QCOMPARE(rules[0].bounds.height(), 300.0f);
+    QVERIFY(std::abs(rules[0].bounds.center().x - x) <= 0.5f);
     // A phone: at the edge, whatever the text's place.
     PageView::MarginLook phone = marginLook();
     phone.atEdge = true;
@@ -262,6 +298,15 @@ void TestAtramentEditorMargin::ticksInTheirColours()
     QVERIFY(!near(h.at(x - 3, overdue + 4), kOverdue));
     // The plain block: the rule only.
     QVERIFY(!near(h.at(x - 3, h.lineCentre(2)), kOverdue) && !near(h.at(x - 3, h.lineCentre(2)), kReminder));
+    // Its shape: 11 × 3 px, rounded, centred on the rule and on the line.
+    const std::vector<at::Quad> ticks = quadsOf(h.tw, kOverdue);
+    QCOMPARE(ticks.size(), std::size_t(1));
+    const PageView::MarginLook l = marginLook();
+    QCOMPARE(ticks[0].bounds.width(), l.tickWidth);
+    QCOMPARE(ticks[0].bounds.height(), l.tickHeight);
+    QVERIFY(std::abs(ticks[0].bounds.center().x - x) <= 0.5f);
+    QVERIFY(std::abs(ticks[0].bounds.center().y - overdue) <= 1.0f);
+    QCOMPARE(ticks[0].cornerRadii.topLeft, std::min(l.tickRadius, l.tickHeight / 2));
     // The place the self-tests click: the tick's middle.
     const std::optional<at::Point> point = h.view().marginTickPoint(0);
     QVERIFY(point && std::abs(point->x - x) < 0.5f && std::abs(point->y - overdue) < 1.5f);
@@ -315,7 +360,7 @@ void TestAtramentEditorMargin::editedBlockShowsItsDot()
     m.gutter = 36;
     PageView::MarginLook look = marginLook();
     look.edit = at::rgb(0xffa000);
-    look.ground = at::rgb(0xffffff);
+    look.ground = at::rgb(0xe0e0e0); // (not the page's white: its ring seen)
     at::Entity<PageView> page = app.newEntity<PageView>(controller.blocks(), m);
     page.update(app, [&](PageView &v, at::Context<PageView> &cx) {
         v.setController(&controller, cx);
@@ -333,10 +378,25 @@ void TestAtramentEditorMargin::editedBlockShowsItsDot()
     controller.startEditing(0, -1);
     tw.settle();
     QCOMPARE(view.editedRow(), 0);
-    // The dot over the rule and the tick; its ring the page's colour, beside it the rule again.
+    // The dot over the rule and the tick; its ring the page's colour, over the rule too.
     QVERIFY(near(tw.pixel(int(x), int(centreOf(0))), look.edit));
-    QVERIFY(near(tw.pixel(int(x + look.dotSize / 2 + 1), int(centreOf(0))), at::rgb(0xffffff)));
+    QVERIFY(near(tw.pixel(int(x), int(centreOf(0) - look.dotSize / 2 - 1)), look.ground));
     QVERIFY(!near(tw.pixel(int(x - 5), int(centreOf(0))), kOverdue));
+    const std::vector<at::Quad> dots = quadsOf(tw, look.edit);
+    const std::vector<at::Quad> rings = quadsOf(tw, look.ground);
+    QCOMPARE(dots.size(), std::size_t(1));
+    QCOMPARE(rings.size(), std::size_t(1));
+    const float ring = look.dotSize + 2 * look.dotRing;
+    QCOMPARE(dots[0].bounds.width(), look.dotSize);
+    QCOMPARE(dots[0].bounds.height(), look.dotSize);
+    QCOMPARE(dots[0].cornerRadii.topLeft, look.dotSize / 2);
+    QCOMPARE(rings[0].bounds.width(), ring);
+    QCOMPARE(rings[0].bounds.height(), ring);
+    QCOMPARE(rings[0].cornerRadii.topLeft, ring / 2);
+    QVERIFY(std::abs(rings[0].bounds.center().x - x) <= 0.5f);
+    QVERIFY(std::abs(rings[0].bounds.center().y - centreOf(0)) <= 1.0f);
+    QVERIFY(std::abs(dots[0].bounds.center().y - rings[0].bounds.center().y) <= 0.5f);
+    QVERIFY(quadsOf(tw, kOverdue).empty()); // (its tick not drawn while the dot is)
     // The others keep their ticks.
     QVERIFY(near(tw.pixel(int(x) - 3, int(centreOf(1))), kReminder));
 }
@@ -350,6 +410,16 @@ void TestAtramentEditorMargin::labelOnTheDesktopNoneOnThePhone()
         return k.inkIn(0, y - 6, x - 8, y + 6);
     };
     QVERIFY2(labelInk(h, 0) > 10, "“−1 d” left of the overdue tick");
+    // Right-aligned to its gap before the tick, level with the line.
+    const PageView::MarginLook l = marginLook();
+    const float labelRight = h.ruleX() - l.tickWidth / 2 - l.labelGap;
+    const std::optional<at::Rect> glyphs =
+            glyphsOf(h.tw, kLabel, at::Rect::fromXYWH(0, h.lineCentre(0) - 10, h.ruleX() - 8, 20));
+    QVERIFY(glyphs);
+    QVERIFY2(glyphs->right() <= labelRight + 0.5f && glyphs->right() >= labelRight - 3,
+             qPrintable(u"%1 against %2"_s.arg(glyphs->right()).arg(labelRight)));
+    QVERIFY2(std::abs(glyphs->center().y - h.lineCentre(0)) <= 1.5f,
+             qPrintable(u"%1 against %2"_s.arg(glyphs->center().y).arg(h.lineCentre(0))));
     QVERIFY2(labelInk(h, 1) > 10, "“jutro 17:30” left of the reminder's");
     QCOMPARE(labelInk(h, 2), 0);
     // A phone: ticks only.
@@ -389,6 +459,17 @@ void TestAtramentEditorMargin::clickAndHoldTellTheTick()
     const at::AccessibilityNode *reminder = h.button(u"Reminder");
     QVERIFY(overdue && reminder);
     QCOMPARE(QString::fromStdU16String(std::u16string(overdue->name)), overdueNames);
+    // Its hit area: the tick with its label (from the label's start, its room before it), as tall
+    // as the target, up to the text column.
+    const PageView::MarginLook l = marginLook();
+    const float x = h.ruleX();
+    const float labelRight = x - l.tickWidth / 2 - l.labelGap;
+    const float labelWidth = float(u"−1 d"_s.size()) * l.labelSize * l.labelAdvance;
+    QVERIFY2(std::abs(overdue->bounds.left() - (labelRight - labelWidth - l.labelPad)) <= 0.5f,
+             qPrintable(u"%1"_s.arg(overdue->bounds.left())));
+    QCOMPARE(overdue->bounds.right(), std::min(x + l.target / 2, h.view().metrics().contentX));
+    QCOMPARE(overdue->bounds.height(), l.target);
+    QVERIFY(std::abs(overdue->bounds.center().y - h.lineCentre(0)) <= 1.0f);
     h.tw.simulateClick(overdue->bounds.center());
     QCOMPARE(told.size(), std::size_t(1));
     QCOMPARE(told[0].row, 0);
@@ -406,6 +487,19 @@ void TestAtramentEditorMargin::clickAndHoldTellTheTick()
     QCOMPARE(told.back().kind, u"reminder"_s);
     QVERIFY(told.back().link.startsWith(u"reminder:"_s));
     QVERIFY(told.back().named);
+    // Far from the text column, without the room for its label: the target alone, centred on the
+    // tick.
+    PageView::MarginLook far = marginLook();
+    far.ruleGap = 60;
+    Harness f(Ticks, far);
+    f.window->setAccessibilityEnabled(true);
+    f.tw.settle();
+    const at::AccessibilityNode *alone = f.button(u"Reminder");
+    QVERIFY(alone);
+    const float fx = f.ruleX();
+    QCOMPARE(alone->bounds.left(), fx - far.target / 2);
+    QCOMPARE(alone->bounds.right(), fx + far.target / 2);
+    QVERIFY(std::abs(alone->bounds.center().y - f.lineCentre(1)) <= 1.0f);
 }
 
 void TestAtramentEditorMargin::offDrawsNothingAndMovesNothing()
@@ -455,6 +549,36 @@ void TestAtramentEditorMargin::linieRingsStationsAndLines()
     const float child = h.lineCentre(1);
     QVERIFY(near(h.at(level0, child), kLine));
     QCOMPARE(h.columnsOf(kLine, int(child), int(level0) - 4, int(level0) + 5), int(o.lineWidth));
+    // Their shapes: rings of `ring` with a `ringStroke` stroke, the station `station` tall; the
+    // lines `lineWidth` wide on the markers' centre, the parent's from under its station down.
+    std::vector<at::Quad> rings = quadsOf(h.tw, kLine, true);
+    QCOMPARE(rings.size(), std::size_t(3));
+    std::sort(rings.begin(), rings.end(),
+              [](const at::Quad &a, const at::Quad &b) { return a.bounds.top() < b.bounds.top(); });
+    QCOMPARE(rings[0].bounds.height(), o.station);
+    QCOMPARE(rings[2].bounds.height(), o.ring);
+    for (const at::Quad &r : rings) {
+        QCOMPARE(r.bounds.width(), o.ring);
+        QCOMPARE(r.cornerRadii.topLeft, o.ring / 2);
+        QCOMPARE(r.borderWidths.left, o.ringStroke);
+    }
+    QVERIFY(std::abs(rings[2].bounds.center().x - level0) <= 0.5f);
+    QVERIFY(std::abs(rings[0].bounds.center().y - parent) <= 1.0f);
+    const std::vector<at::Quad> lines = quadsOf(h.tw, kLine);
+    QCOMPARE(lines.size(), std::size_t(2)); // (the parent's, and through its child's row)
+    const float lineLeft = std::round(level0 - (o.lineWidth - 1) / 2);
+    const std::optional<at::Rect> row0 = h.view().rowBounds(0);
+    const std::optional<at::Rect> row1 = h.view().rowBounds(1);
+    QVERIFY(row0 && row1);
+    for (const at::Quad &line : lines) {
+        QCOMPARE(line.bounds.width(), o.lineWidth);
+        QCOMPARE(line.bounds.left(), lineLeft);
+    }
+    const auto fromStation =
+            std::find_if(lines.begin(), lines.end(), [&](const at::Quad &q) { return q.bounds.top() < row1->top(); });
+    QVERIFY(fromStation != lines.end());
+    QCOMPARE(fromStation->bounds.top(), row0->top() + std::round(m.rowPad + m.lineHeight / 2 + o.station / 2));
+    QCOMPARE(fromStation->bounds.bottom(), row0->bottom());
     // In today's day: today's colour.
     h.page.update(h.app, [](PageView &v, at::Context<PageView> &cx) { v.setJournalToday(true, cx); });
     h.tw.settle();
@@ -467,6 +591,12 @@ void TestAtramentEditorMargin::linieRingsStationsAndLines()
     h.tw.settle();
     QCOMPARE(h.columnsOf(kTodayLine, int(child)), 0);
     QCOMPARE(h.columnsOf(kLine, int(child)), 0);
+    const std::vector<at::Quad> dots = quadsOf(h.tw, PagePalette{}.muted);
+    QCOMPARE(dots.size(), std::size_t(3));
+    for (const at::Quad &d : dots) {
+        QCOMPARE(d.bounds.width(), 6.0f);
+        QCOMPARE(d.cornerRadii.topLeft, 3.0f);
+    }
 }
 
 void TestAtramentEditorMargin::aTickLands()
@@ -479,9 +609,16 @@ void TestAtramentEditorMargin::aTickLands()
     h.tw.settle();
     // Its first frame: still on its way in (faded).
     QVERIFY(!near(h.at(x - 3, h.lineCentre(0)), kOverdue, 20));
-    h.tw.advance(100ms);
+    // Half way (easing out): nearly there, its next frame asked for.
+    h.tw.advance(96ms);
+    const std::vector<at::Quad> half = quadsOf(h.tw, kOverdue);
+    QCOMPARE(half.size(), std::size_t(1));
+    QVERIFY2(half[0].background.color.a > 0.5f && half[0].background.color.a < 1,
+             qPrintable(u"%1"_s.arg(half[0].background.color.a)));
+    QVERIFY(h.platform->pendingTimers() > 0);
     h.tw.advance(200ms);
     QVERIFY(near(h.at(x - 3, h.lineCentre(0)), kOverdue));
+    QCOMPARE(quadsOf(h.tw, kOverdue).at(0).background.color.a, 1.0f);
     // Landed: no more frames asked for, no timer left.
     h.tw.settle();
     QVERIFY(!h.tw.frameRequested());
@@ -489,6 +626,15 @@ void TestAtramentEditorMargin::aTickLands()
     // A row drawn for the first time with a tick does not land: it is there at once.
     Harness fresh(Ticks, marginLook());
     QVERIFY(near(fresh.at(fresh.ruleX() - 3, fresh.lineCentre(0)), kOverdue));
+    // The landing's last frame (its duration exactly ten frames): in its place, no frame asked for.
+    PageView::MarginLook tenFrames = marginLook();
+    tenFrames.duration = 160;
+    Harness e(u"- [ ] Zamówić płytki 📅 2026-10-14\n"_s, tenFrames);
+    e.model.setToday(QDate(2026, 10, 15));
+    e.tw.settle();
+    e.tw.advance(160ms);
+    QCOMPARE(e.platform->pendingTimers(), std::size_t(0));
+    QCOMPARE(quadsOf(e.tw, kOverdue).at(0).background.color.a, 1.0f);
 }
 
 void TestAtramentEditorMargin::reducedMotionLandsAtOnce()
@@ -511,6 +657,20 @@ void TestAtramentEditorMargin::reducedMotionLandsAtOnce()
 
 void TestAtramentEditorMargin::rowsLeavingTheModelAreForgotten()
 {
+    // A row removed or a new content while its tick lands: its landing goes with it.
+    Harness landing(u"- [ ] Zamówić płytki 📅 2026-10-14\n- Zwykły blok\n"_s, marginLook());
+    landing.model.setToday(QDate(2026, 10, 15));
+    landing.tw.settle();
+    QCOMPARE(landing.view().marginRowsKnown(), std::size_t(3)); // (two kinds, one landing)
+    landing.model.replaceContent(u"- Zwykły blok\n"_s);
+    QCOMPARE(landing.view().marginRowsKnown(), std::size_t(1));
+    landing.model.resetContent(u"- [ ] Zamówić płytki 📅 2026-10-15\n- Zwykły blok\n"_s);
+    landing.tw.settle();
+    landing.model.setToday(QDate(2026, 10, 16));
+    landing.tw.settle();
+    QCOMPARE(landing.view().marginRowsKnown(), std::size_t(3));
+    landing.model.resetContent(u"- jeden\n"_s);
+    QCOMPARE(landing.view().marginRowsKnown(), std::size_t(0));
     Harness h(Ticks, marginLook());
     QCOMPARE(h.view().marginRowsKnown(), std::size_t(3));
     // A block removed: forgotten with it (the others kept).
@@ -544,6 +704,10 @@ void TestAtramentEditorMargin::ruleOnceThroughTheStream()
         QVERIFY2(n >= 1 && n <= 3, qPrintable(u"y %1: %2 columns of the rule"_s.arg(y).arg(n)));
         QVERIFY(near(s.tw.pixel(int(x), y), kRule) || near(s.tw.pixel(int(x) - 1, y), kRule));
     }
+    const std::vector<at::Quad> rules = quadsOf(s.tw, kRule);
+    QCOMPARE(rules.size(), std::size_t(1));
+    QCOMPARE(rules[0].bounds.top(), 0.0f);
+    QCOMPARE(rules[0].bounds.height(), 700.0f);
     // Linie: today's day in today's colour, the day before in the line's.
     const auto guideIn = [&](int day) {
         const std::optional<at::Rect> child = s.view().rowBounds(day, 1);
