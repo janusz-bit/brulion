@@ -172,6 +172,14 @@ FocusScope {
     property list<string> recallList
     property int recallIndex: -1
 
+    /// The messages drawn by Atrament (`--atrament-chat`, where Atrament is built: docs/ATRAMENT.md
+    /// step 11): ChatAtramentList in the ListView's place, without its footer yet.
+    readonly property bool messagesAtrament: DeviceInfo.atrament && DevTools.atramentChat
+    property var selfTestValues: ({})
+    /// The words between the "not sent" rule's lines: the model does not get the messages above.
+    readonly property string notSentWords: root.chats.onDevice
+                                           ? qsTr("The model on this device does not get the %n message(s) above: too long for it", "", messages.omitted)
+                                           : qsTr("The AI does not get the %n message(s) above: too long", "", messages.omitted)
     /// The list follows the answer being written while it is at its end (scrolled up: it stays).
     property bool following: true
     /// The message to show once the conversation is read (the route's `line`: a search's match;
@@ -225,8 +233,15 @@ FocusScope {
         const row = root.findRows[root.findIndex]
         foundTimer.stop()
         root.following = false
-        list.positionViewAtIndex(row, ListView.Center)
+        root.showMessage(row)
         root.foundLine = messages.lineOf(row)
+    }
+    /// The message at `row` in the middle of the list (a search's match).
+    function showMessage(row: int): void {
+        if (atramentMessages.item !== null)
+            QmlCall.call1(atramentMessages.item, "viewShowRow", row)
+        else
+            list.positionViewAtIndex(row, ListView.Center)
     }
     /// The answer as it is written: what the model thinks first, then its words.
     readonly property bool liveShown: root.busyHere && !root.queuedHere && !root.asking
@@ -1077,6 +1092,56 @@ FocusScope {
         reportDialog.openFor("chat", messages.textAt(row), messages.questionBefore(row), root.chats.modelName(root.path),
                              row + 1, true)
     }
+    /// What a message's menu chose (ChatMessageMenu.chosen) for the message at `row`: its number and
+    /// line in the page, its text, the source of the drawing it was opened on.
+    function messageChosen(what: string, row: int, number: int, line: int, markdown: string, source: string): void {
+        if (what === "quote")
+            root.quoteMessage(markdown)
+        else if (what === "edit")
+            root.editFromHere(line, number)
+        else if (what === "fork")
+            root.forkAt(line)
+        else if (what === "promptLink")
+            root.copyPromptLink(markdown, root.partnerHere, "")
+        else if (what === "page")
+            AppController.openPage(root.path, line)
+        else if (what === "report")
+            root.report(row)
+        else if (what === "unflag")
+            root.flag(row + 1, "")
+        else if ((what === "copy" || what === "source") && tools.copyText(what === "copy" ? markdown : source))
+            AppController.toast(qsTr("Copied"), "success")
+    }
+    /// The menu of a message drawn by Atrament (ChatAtramentList's): its text read here.
+    function atramentMenuChosen(what: string, row: int, number: int, line: int): void {
+        const markdown = messages.textAt(row)
+        root.messageChosen(what, row, number, line, markdown, "")
+    }
+    /// What the messages drawn by Atrament ask (views/atrament/chattranscript.h): a link followed,
+    /// a flagged answer shown or folded, a sub-conversation opened.
+    function atramentAction(action: string, args: var): void {
+        // (The map through a MapHolder, every value read before any call.)
+        atramentInfo.map = args
+        const href = "" + AppController.routeText(atramentInfo.map, "href")
+        const path = "" + AppController.routeText(atramentInfo.map, "path")
+        const row = 0 + AppController.routeInt(atramentInfo.map, "row", -1)
+        const revealed = AppController.routeInt(atramentInfo.map, "revealed", 0) !== 0
+        if (action === "link")
+            root.followLink(href)
+        else if (action === "reveal")
+            messages.reveal(row, revealed)
+        else if (action === "open")
+            root.open(path, false)
+    }
+    MapHolder { id: atramentInfo }
+    /// Opens a link of a message (a task's checkbox is no link here): a thread's link to a file of
+    /// its folder in the file viewer, else the link.
+    function followLink(link: string): void {
+        if (Js.startsWith(link, "task:"))
+            return
+        if (!root.openFileLink(link))
+            tools.openLink(link, root.path, false)
+    }
     /// Marks the message `number` (from 1) "reported" or "hidden" ("" none) in the conversation's
     /// page; a marked one is shown folded.
     function flag(number: int, mark: string): void {
@@ -1189,13 +1254,14 @@ FocusScope {
             const row = root.seekLine >= 0 ? messages.rowOfLine(root.seekLine) : -1
             root.seekLine = -1
             if (row >= 0) {
-                list.positionViewAtIndex(row, ListView.Center)
+                root.showMessage(row)
                 root.foundLine = messages.lineOf(row)
                 root.following = false
                 foundTimer.restart()
                 return
             }
-            list.positionViewAtEnd()
+            if (!root.messagesAtrament)
+                list.positionViewAtEnd() // (drawn by Atrament: its list keeps to its end itself)
         }
     }
     Timer {
@@ -1871,12 +1937,56 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
+                // Dev: the self-test of the messages drawn by Atrament (ctest tst_views_qml_atrament_chat),
+                // loaded from its file in developer builds only.
+                Loader {
+                    id: atramentSelfTest
+                    // (The chat view's: not Code mode's thread, made hidden beside it.)
+                    active: DevTools.editorScript === "chat-atrament-selftest" && atramentMessages.item !== null && !root.codeThread
+                    onActiveChanged: {
+                        if (!atramentSelfTest.active)
+                            return
+                        root.selfTestValues = { chatView: root, model: messages, list: atramentMessages.item }
+                        atramentSelfTest.setSource(Qt.resolvedUrl("../dev/ChatAtramentSelfTest.qml"), root.selfTestValues)
+                    }
+                }
+                // Drawn by Atrament (messagesAtrament): loaded by file name — it exists only where
+                // Atrament is built; the ListView below stays, without rows, for its footer's state.
+                Loader {
+                    id: atramentMessages
+                    anchors.fill: parent
+                    active: root.messagesAtrament
+                    source: active ? "ChatAtramentList.qml" : ""
+                    onLoaded: {
+                        QmlCall.set(atramentMessages.item, "chatView", root)
+                        QmlCall.set(atramentMessages.item, "viewModel", messages)
+                    }
+                    Binding {
+                        target: atramentMessages.item
+                        property: "conversation"
+                        value: root.path
+                        when: atramentMessages.item !== null
+                    }
+                    Binding {
+                        target: atramentMessages.item
+                        property: "foundLine"
+                        value: root.foundLine
+                        when: atramentMessages.item !== null
+                    }
+                    Binding {
+                        target: atramentMessages.item
+                        property: "notSent"
+                        value: root.notSentWords
+                        when: atramentMessages.item !== null
+                    }
+                }
                 ListView {
                     id: list
                     objectName: "chatMessages"
                     anchors.fill: parent
+                    visible: !atramentMessages.active
                     clip: true
-                    model: messages
+                    model: root.messagesAtrament ? null : messages
                     spacing: Theme.space2
                     topMargin: Theme.space3
                     bottomMargin: Theme.space3
@@ -1968,13 +2078,24 @@ FocusScope {
                             const textHeight = message.inParts ? parts.height : body.height
                             message.overText = local.x >= 0 && local.y >= 0 && local.x < textWidth && local.y < textHeight
                         }
-                        /// Opens a link of its text (a task's checkbox is no link here).
+                        /// Opens a link of its text (ChatView's followLink).
                         function followLink(link: string): void {
-                            if (Js.startsWith(link, "task:"))
+                            root.followLink(link)
+                        }
+                        /// What its menu chose: its selection copied, a finger's selection begun here,
+                        /// the rest ChatView's.
+                        function menuChosen(what: string): void {
+                            if (what === "copy" && body.copySelection()) {
+                                AppController.toast(qsTr("Copied"), "success")
                                 return
-                            // (A thread's link to a file of its folder: the file viewer.)
-                            if (!root.openFileLink(link))
-                                tools.openLink(link, root.path, false)
+                            }
+                            if (what === "select") {
+                                message.selecting = true
+                                body.selectAll()
+                                return
+                            }
+                            root.messageChosen(what, message.index, message.number, message.line, message.markdown,
+                                               message.menuSource)
                         }
                         /// Ends the finger's selection.
                         function endSelecting(): void {
@@ -2014,9 +2135,7 @@ FocusScope {
                                 BText {
                                     Layout.maximumWidth: message.width * 0.8
                                     horizontalAlignment: Text.AlignHCenter
-                                    text: root.chats.onDevice
-                                          ? qsTr("The model on this device does not get the %n message(s) above: too long for it", "", messages.omitted)
-                                          : qsTr("The AI does not get the %n message(s) above: too long", "", messages.omitted)
+                                    text: root.notSentWords
                                     variant: "caption"
                                     color: Theme.fgMuted
                                     wrapMode: Text.Wrap
@@ -2230,94 +2349,14 @@ FocusScope {
                                     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                                     onTapped: (eventPoint, button) => message.openMenu(eventPoint.position)
                                 }
-                                BMenu {
+                                ChatMessageMenu {
                                     id: messageMenu
-                                    BMenuItem {
-                                        objectName: "chatMessageQuote"
-                                        text: qsTr("Quote")
-                                        iconName: "quote"
-                                        onTriggered: root.quoteMessage(message.markdown)
-                                    }
-                                    BMenuItem {
-                                        objectName: "chatMessageEdit"
-                                        visible: message.mine
-                                        height: visible ? implicitHeight : 0
-                                        text: qsTr("Edit from here")
-                                        hint: qsTr("this and what follows come out")
-                                        iconName: "pencil"
-                                        onTriggered: root.editFromHere(message.line, message.number)
-                                    }
-                                    BMenuItem {
-                                        objectName: "chatMessageFork"
-                                        text: qsTr("Fork from here")
-                                        hint: qsTr("a new conversation")
-                                        iconName: "git-branch"
-                                        onTriggered: root.forkAt(message.line)
-                                    }
-                                    BMenuItem {
-                                        objectName: "chatMessageCopy"
-                                        // (Its selected text, when a part of it is selected.)
-                                        text: body.selectedText !== "" ? qsTr("Copy selection") : qsTr("Copy")
-                                        iconName: "copy"
-                                        onTriggered: {
-                                            if (body.copySelection() || tools.copyText(message.markdown))
-                                                AppController.toast(qsTr("Copied"), "success")
-                                        }
-                                    }
-                                    // A touch screen: a finger selects the text (the mouse always can).
-                                    BMenuItem {
-                                        objectName: "chatMessageSelect"
-                                        visible: Theme.touchUi && !message.inParts && message.messageHtml !== ""
-                                        height: visible ? implicitHeight : 0
-                                        text: qsTr("Select text")
-                                        iconName: "text-select"
-                                        onTriggered: {
-                                            message.selecting = true
-                                            body.selectAll()
-                                        }
-                                    }
-                                    // A link that opens a new conversation with this message in
-                                    // its field (brulion://chat; never sent by itself).
-                                    BMenuItem {
-                                        objectName: "chatCopyPromptLink"
-                                        visible: message.mine
-                                        height: visible ? implicitHeight : 0
-                                        text: qsTr("Copy prompt link")
-                                        iconName: "link"
-                                        onTriggered: root.copyPromptLink(message.markdown, root.partnerHere, "")
-                                    }
-                                    BMenuItem {
-                                        objectName: "chatMessageCopySource"
-                                        visible: message.menuSource !== ""
-                                        text: qsTr("Copy source")
-                                        iconName: "code"
-                                        onTriggered: {
-                                            if (tools.copyText(message.menuSource))
-                                                AppController.toast(qsTr("Copied"), "success")
-                                        }
-                                    }
-                                    BMenuItem {
-                                        text: qsTr("Show in the page")
-                                        iconName: "file-text"
-                                        onTriggered: AppController.openPage(root.path, message.line)
-                                    }
-                                    // An AI's answer the user finds offensive, harmful or wrong.
-                                    BMenuItem {
-                                        objectName: "chatMessageReport"
-                                        visible: !message.mine && message.flag !== "reported"
-                                        height: visible ? implicitHeight : 0
-                                        text: qsTr("Report response…")
-                                        iconName: "flag"
-                                        onTriggered: root.report(message.index)
-                                    }
-                                    BMenuItem {
-                                        objectName: "chatMessageUnflag"
-                                        visible: message.flag !== ""
-                                        height: visible ? implicitHeight : 0
-                                        text: message.flag === "reported" ? qsTr("Remove the “Reported” mark") : qsTr("Unhide response")
-                                        iconName: "eye"
-                                        onTriggered: root.flag(message.index + 1, "")
-                                    }
+                                    mine: message.mine
+                                    flag: message.flag
+                                    selectedText: body.selectedText
+                                    canSelect: Theme.touchUi && !message.inParts && message.messageHtml !== ""
+                                    source: message.menuSource
+                                    onChosen: (what) => message.menuChosen(what)
                                 }
                             }
 

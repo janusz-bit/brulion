@@ -10,6 +10,8 @@ target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
 brulion_add_test(tst_atrament_diff SOURCES tst_atrament_diff.cpp LIBS brulion_views_atrament Qt6::Gui)
 brulion_add_test(tst_atrament_chatblocks SOURCES tst_atrament_chatblocks.cpp LIBS brulion_views_atrament)
+brulion_add_test(tst_atrament_chattranscript SOURCES tst_atrament_chattranscript.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_chattranscript PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_diff PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_compile_definitions(tst_atrament_settings PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_agenda SOURCES tst_atrament_agenda.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -50,6 +52,20 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     set_tests_properties(tst_views_qml_atrament_search PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_search_home}/data;XDG_CONFIG_HOME=${_search_home}/config;XDG_CACHE_HOME=${_search_home}/cache;XDG_STATE_HOME=${_search_home}/state${_search_profile}"
         FIXTURES_REQUIRED views_search_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # The AI chat's messages drawn by Atrament (qml/dev/ChatAtramentSelfTest.qml): a conversation
+    # written into the demo, its bubbles on their sides, a message's menu at the pointer, a link followed.
+    set(_chat_home ${CMAKE_CURRENT_BINARY_DIR}/views-chat-atrament-home)
+    brulion_test_profile(_chat_profile views-chat-atrament)
+    add_test(NAME tst_views_qml_atrament_chat_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_chat_home} ${_chat_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_chat_home PROPERTIES FIXTURES_SETUP views_chat_atrament_home)
+    add_test(NAME tst_views_qml_atrament_chat
+        COMMAND brulion --demo --route "{\"view\":\"chat\",\"path\":\"AI/2026-10-14 Plan na jutro.md\"}"
+            --editor-script chat-atrament-selftest --atrament-chat
+            --no-single-instance --size 1000x800 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_chat PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_chat_home}/data;XDG_CONFIG_HOME=${_chat_home}/config;XDG_CACHE_HOME=${_chat_home}/cache;XDG_STATE_HOME=${_chat_home}/state${_chat_profile}"
+        FIXTURES_REQUIRED views_chat_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
     # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button — with the

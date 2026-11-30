@@ -1,0 +1,556 @@
+#include "chattranscript.h"
+
+#include "chat/chat.h"
+#include "chatmodels.h"
+#include "lookmap.h"
+#include "markdown/inlinerenderer.h"
+#include "pageicons.h"
+
+#include <QCoreApplication>
+#include <QSet>
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+using namespace Qt::StringLiterals;
+namespace at = brulion::atrament;
+using brulion::content::ChatMessageModel;
+using brulion::editor::atr::u16View;
+
+namespace brulion::views::atr {
+
+namespace {
+
+// ChatView.qml's words (its translations; not lupdate's).
+QString chatWords(const char *text)
+{
+    return QCoreApplication::translate("ChatView", text);
+}
+
+// How much of the row a bubble takes at most (ChatView's maxWidth): the user's 82 %, the AI's 92 %,
+// never more than 720 px.
+float bubbleMaxWidth(float rowWidth, bool mine)
+{
+    return std::min(rowWidth * (mine ? 0.82f : 0.92f), 720.0f);
+}
+
+// A heading's size and line height by its level, over the text's.
+float headingScale(int level)
+{
+    static constexpr std::array<float, 6> kScales{1.4f, 1.25f, 1.12f, 1.0f, 1.0f, 1.0f};
+    return kScales[std::size_t(std::clamp(level, 1, 6) - 1)];
+}
+
+at::Div aligned(at::Div &&cell, calc::TableAlign align)
+{
+    if (align == calc::TableAlign::Center)
+        return std::move(cell).textCenter();
+    if (align == calc::TableAlign::Right)
+        return std::move(cell).textRight();
+    return std::move(cell);
+}
+
+constexpr ColorField<ChatLook> kColors[] = {{"background", &ChatLook::background},
+                                            {"muted", &ChatLook::muted},
+                                            {"faint", &ChatLook::faint},
+                                            {"accent", &ChatLook::accent},
+                                            {"mine", &ChatLook::mine},
+                                            {"theirs", &ChatLook::theirs},
+                                            {"borderSubtle", &ChatLook::borderSubtle},
+                                            {"border", &ChatLook::border},
+                                            {"sunken", &ChatLook::sunken},
+                                            {"hover", &ChatLook::hover}};
+constexpr SizeField<ChatLook> kSizes[] = {{"textSize", &ChatLook::textSize},   {"lineHeight", &ChatLook::lineHeight},
+                                          {"smallSize", &ChatLook::smallSize}, {"codeSize", &ChatLook::codeSize},
+                                          {"radius", &ChatLook::radius},       {"smallRadius", &ChatLook::smallRadius},
+                                          {"space1", &ChatLook::space1},       {"space2", &ChatLook::space2},
+                                          {"space3", &ChatLook::space3},       {"sideMargin", &ChatLook::sideMargin},
+                                          {"iconSize", &ChatLook::iconSize}};
+
+// The look's inputs beyond its colours and sizes: the text's palette and fonts, the words, the state.
+ChatLook withState(ChatLook look, const QVariantMap &map)
+{
+    look.page.text = colorAt(map, u"text"_s, look.page.text);
+    look.page.muted = colorAt(map, u"muted"_s, look.page.muted);
+    look.page.link = colorAt(map, u"link"_s, look.page.link);
+    look.page.codeBackground = colorAt(map, u"codeBackground"_s, look.page.codeBackground);
+    for (const auto &[key, family] : {std::pair{u"editorFamily"_s, &editor::atr::PagePalette::bodyFamily},
+                                      std::pair{u"monoFamily"_s, &editor::atr::PagePalette::codeFamily}})
+        if (const QString f = map.value(key).toString(); !f.isEmpty())
+            look.page.*family = f.toStdU16String();
+    look.notSent = map.value(u"notSent"_s).toString();
+    look.conversation = map.value(u"conversation"_s).toString();
+    look.foundLine = map.value(u"foundLine"_s, -1).toInt();
+    look.touch = map.value(u"touch"_s).toBool();
+    return look;
+}
+
+} // namespace
+
+ChatLook ChatLook::fromMap(const QVariantMap &look)
+{
+    return withState(lookFrom(look, kColors, kSizes), look);
+}
+
+ChatTranscriptView::ChatTranscriptView(at::Context<ChatTranscriptView> &cx, QAbstractItemModel *model)
+    : m_id(cx.entityId()), m_model(model), m_rows(80)
+{
+    m_rows.followFor(model, cx, [](ChatTranscriptView &v) { v.rowsWent(); });
+}
+
+ChatTranscriptView::~ChatTranscriptView() = default;
+
+ChatTranscriptView::Part ChatTranscriptView::partNamed(const QString &name)
+{
+    return partByName(name,
+                      {{u"bubble"_s, Part::Bubble},
+                       {u"link"_s, Part::Link},
+                       {u"day"_s, Part::Day},
+                       {u"reveal"_s, Part::Reveal},
+                       {u"wake"_s, Part::Wake},
+                       {u"time"_s, Part::Time}},
+                      Part::Row);
+}
+
+void ChatTranscriptView::setLook(ChatLook look, at::Context<ChatTranscriptView> &cx)
+{
+    if (look.conversation != m_look.conversation) {
+        m_opened = false; // (another conversation: shown at its end)
+        m_parsed.clear();
+    }
+    m_rows.restyle(m_look, std::move(look), cx);
+}
+
+void ChatTranscriptView::showRow(int row, at::Context<ChatTranscriptView> &cx)
+{
+    if (m_rows.show(row, at::ListPosition::Center))
+        cx.notify();
+}
+
+void ChatTranscriptView::revealRow(int row, at::Context<ChatTranscriptView> &cx)
+{
+    if (m_rows.reveal(row))
+        cx.notify();
+}
+
+std::optional<at::Rect> ChatTranscriptView::partBounds(int row, Part part) const
+{
+    if (part != Part::Link)
+        return m_parts.bounds(row, part);
+    const auto it = m_links.find(row);
+    const at::TextLayout *layout = it != m_links.end() ? it->second.layout.layout() : nullptr;
+    const std::vector<at::Rect> rects = layout ? layout->selectionRects(it->second.range) : std::vector<at::Rect>{};
+    if (rects.empty())
+        return std::nullopt;
+    const at::Point origin = it->second.layout.bounds().origin;
+    return at::Rect{{rects.front().left() + origin.x, rects.front().top() + origin.y}, rects.front().size};
+}
+
+// Rows went: the blocks of messages no longer there are forgotten.
+void ChatTranscriptView::rowsWent()
+{
+    QSet<int> numbers;
+    // (Told by the model's signals: it is there.)
+    for (int r = 0; r < m_model->rowCount(); ++r)
+        numbers.insert(m_model->index(r, 0).data(ChatMessageModel::NumberRole).toInt());
+    std::erase_if(m_parsed, [&numbers](const auto &entry) { return !numbers.contains(entry.first); });
+}
+
+ChatTranscriptView::Message ChatTranscriptView::messageAt(int row) const
+{
+    const QModelIndex i = m_model->index(row, 0);
+    Message m;
+    m.mine = i.data(ChatMessageModel::RoleRole).toString() == u"user";
+    m.markdown = i.data(ChatMessageModel::TextRole).toString();
+    m.html = i.data(ChatMessageModel::HtmlRole).toString();
+    m.time = i.data(ChatMessageModel::TimeRole).toString();
+    m.day = i.data(ChatMessageModel::DayRole).toString();
+    m.flag = i.data(ChatMessageModel::FlagRole).toString();
+    m.wakeFrom = i.data(ChatMessageModel::WakeFromRole).toString();
+    m.wakeName = i.data(ChatMessageModel::WakeNameRole).toString();
+    m.line = i.data(ChatMessageModel::LineRole).toInt();
+    m.number = i.data(ChatMessageModel::NumberRole).toInt();
+    m.sent = i.data(ChatMessageModel::SentRole).toBool();
+    m.firstSent = i.data(ChatMessageModel::FirstSentRole).toBool();
+    m.revealed = i.data(ChatMessageModel::RevealedRole).toBool();
+    return m;
+}
+
+markdown::RenderContext ChatTranscriptView::context() const
+{
+    if (const auto *chat = qobject_cast<const ChatMessageModel *>(m_model.data()))
+        return chat->messageContext();
+    return {};
+}
+
+// The message's blocks: parsed when it is new, or its Markdown or its rendering another one (the
+// pictures are shown apart: the text is the rest).
+const std::vector<ChatBlock> &ChatTranscriptView::blocksOf(const Message &m)
+{
+    const auto [it, added] = m_parsed.try_emplace(m.number);
+    Parsed &p = it->second;
+    if (added || p.markdown != m.markdown || p.html != m.html) {
+        p.markdown = m.markdown;
+        p.html = m.html;
+        p.blocks = chatBlocks(chat::withoutPictures(m.markdown), context());
+        ++m_parses;
+    }
+    return p.blocks;
+}
+
+at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTranscriptView> &)
+{
+    m_parts.clear();
+    m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin);
+    m_links.clear();
+    // (Its rows may come later — the model reads the page after it opened: the end kept for them.)
+    if (!m_opened) {
+        m_rows.list().scrollToEnd();
+        m_opened = true;
+    }
+    ChatTranscriptView *self = this;
+    const float edge = m_look.space3;
+    const float lastGap = m_look.space3 - m_look.space2;
+    return at::div()
+            .id(u"chat")
+            .sizeFull()
+            .flexCol()
+            .bg(m_look.background)
+            .child(at::list(u"messages", m_rows.heights(),
+                            [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
+                                return self->renderRow(row);
+                            })
+                           .trackScroll(m_rows.list())
+                           .header([edge](at::Window &, at::App &) -> at::AnyElement { return at::div().h(edge); })
+                           .footer([lastGap](at::Window &, at::App &) -> at::AnyElement {
+                               return at::div().h(std::max(0.0f, lastGap));
+                           })
+                           .ariaLabel(u"Messages")
+                           .flex1());
+}
+
+// A message's row (ChatView.qml's delegate): its day, the "not sent" rule, a flagged answer's line,
+// a sub-conversation's header, the bubble (not while folded), the time.
+at::AnyElement ChatTranscriptView::renderRow(std::size_t index)
+{
+    const int row = int(index);
+    const Message m = messageAt(row);
+    m_linkTracked = false;
+    const bool folded = !m.flag.isEmpty() && !m.revealed;
+    at::Div column = at::div().flexCol().gap(m_look.space1).px(m_look.sideMargin).pb(m_look.space2).relative();
+    if (!m.day.isEmpty())
+        std::move(column).child(dayHeader(row, m));
+    if (m.firstSent)
+        std::move(column).child(notSentRule());
+    if (!m.flag.isEmpty())
+        std::move(column).child(flaggedLine(row, m));
+    if (!m.wakeFrom.isEmpty())
+        std::move(column).child(wakeHeader(row, m));
+    if (!folded)
+        std::move(column).child(bubble(row, m));
+    if (!m.time.isEmpty())
+        std::move(column).child(timeLine(row, m));
+    return std::move(column).child(m_parts.tracker(row, Part::Row, true));
+}
+
+// The day, above its first message: centred, faint, semibold.
+at::AnyElement ChatTranscriptView::dayHeader(int row, const Message &m)
+{
+    return at::div()
+            .relative()
+            .flexCol() // (the text as wide as the row: centred in it)
+            .pt(row > 0 ? m_look.space2 : 0)
+            .pb(m_look.space1)
+            .textCenter()
+            .textSize(m_look.smallSize)
+            .fontSemibold()
+            .textColor(m_look.faint)
+            .role(at::Role::Heading)
+            .child(at::text(u16View(m.day)))
+            .child(m_parts.tracker(row, Part::Day, false));
+}
+
+// The model does not get the messages above: the look's words between two lines.
+at::AnyElement ChatTranscriptView::notSentRule() const
+{
+    const auto line = [this] { return at::div().flex1().h(1).bg(m_look.border); };
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .gap(m_look.space2)
+            .textSize(m_look.smallSize)
+            .textColor(m_look.muted)
+            .child(line())
+            .child(at::div().flexCol().maxW(560).textCenter().child(at::text(u16View(m_look.notSent))))
+            .child(line());
+}
+
+// An icon and its words in the caption's size, muted.
+at::AnyElement ChatTranscriptView::caption(const QString &icon, const QString &words) const
+{
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .gap(m_look.space1)
+            .textSize(m_look.smallSize)
+            .textColor(m_look.muted)
+            .child(editor::atr::iconElement(icon, m_look.iconSize, m_look.muted))
+            .child(at::text(u16View(words)));
+}
+
+// An answer the user reported or hid: a line in its place, Show opens it (Fold folds it again).
+at::AnyElement ChatTranscriptView::flaggedLine(int row, const Message &m)
+{
+    const ChatTranscriptView *self = this;
+    const bool reported = m.flag == u"reported";
+    const bool revealed = m.revealed;
+    const QString button = revealed ? chatWords("Fold") : chatWords("Show");
+    const at::Color hover = m_look.hover;
+    return at::div()
+            .flexRow()
+            .itemsCenter()
+            .gap(m_look.space2)
+            .pl(m_look.space3)
+            .child(caption(reported ? u"flag"_s : u"eye-off"_s,
+                           reported ? chatWords("Reported response") : chatWords("Hidden response")))
+            .child(at::div()
+                           .id(u"reveal")
+                           .relative()
+                           .role(at::Role::Button)
+                           .px(m_look.space2)
+                           .py(2)
+                           .rounded(m_look.smallRadius)
+                           .textSize(m_look.smallSize)
+                           .fontMedium()
+                           .textColor(m_look.page.text)
+                           .cursorPointer()
+                           .hover([hover](at::Style &s) { s.background = at::Background::solid(hover); })
+                           .onClick([self, row, revealed](const at::ClickEvent &, at::Window &, at::App &) {
+                               self->act(u"reveal"_s, {{u"row"_s, row}, {u"revealed"_s, !revealed}});
+                           })
+                           .child(at::text(u16View(button)))
+                           .child(m_parts.tracker(row, Part::Reveal, false)));
+}
+
+// A sub-conversation's end woke the conversation: its name on the right, a click opens it.
+at::AnyElement ChatTranscriptView::wakeHeader(int row, const Message &m)
+{
+    const ChatTranscriptView *self = this;
+    const QString path = m.wakeFrom;
+    return at::div().flexRow().justifyEnd().child(
+            at::div()
+                    .relative()
+                    .role(at::Role::Link)
+                    .fontSemibold()
+                    .cursorPointer()
+                    .onClick([self, path](const at::ClickEvent &, at::Window &, at::App &) {
+                        self->act(u"open"_s, {{u"path"_s, path}});
+                    })
+                    .child(caption(u"corner-down-left"_s, chatWords("From a sub-conversation: %1").arg(m.wakeName)))
+                    .child(m_parts.tracker(row, Part::Wake, false)));
+}
+
+// The bubble: the user's on the right on the accent, the AI's on the left framed (a search's match:
+// the accent's frame), as wide as its text; not sent: faded. A right click (a touch's long press)
+// asks for the message's menu.
+at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
+{
+    at::Div body = withMenu(bubbleFrame(m), row, m);
+    const std::vector<ChatBlock> &blocks = blocksOf(m);
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        const float above = i == 0 ? 0 : blocks[i - 1].spaced ? m_look.space2 : 2;
+        std::move(body).child(at::div().flexCol().mt(above).child(block(row, blocks[i])));
+    }
+    return at::div()
+            .flexRow()
+            .when(m.mine, [](at::Div &&d) { return std::move(d).justifyEnd(); })
+            .child(at::div()
+                           .relative()
+                           .flexCol()
+                           .minW0()
+                           .maxW(bubbleMaxWidth(m_rowWidth, m.mine))
+                           .child(std::move(body))
+                           .child(m_parts.tracker(row, Part::Bubble, false)));
+}
+
+// The bubble's ground, frame and text, named for screen readers by who wrote it and when.
+at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
+{
+    const bool found = m_look.foundLine >= 0 && m.line == m_look.foundLine;
+    const at::Color frame = found ? m_look.accent : m.mine ? at::Color{} : m_look.borderSubtle;
+    const QString who = (m.mine ? chatWords("You") : chatWords("AI")) + (m.time.isEmpty() ? QString() : u' ' + m.time);
+    return at::div()
+            .relative()
+            .flexCol()
+            .minW(24 + 2 * m_look.space3) // (ChatView's: 24 px of text at least, and the padding)
+            .rounded(m_look.radius)
+            .bg(m.mine ? m_look.mine : m_look.theirs)
+            .border(found ? 2 : 1)
+            .borderColor(frame)
+            .px(m_look.space3)
+            .py(m_look.space2 + 1)
+            .opacity(m.sent ? 1 : 0.6f)
+            .textSize(m_look.textSize)
+            .lineHeight(m_look.lineHeight)
+            .textColor(m_look.page.text)
+            .fontFamily(m_look.page.bodyFamily)
+            .cursorText()
+            .role(at::Role::Group)
+            .ariaLabel(u16View(who));
+}
+
+// A right click on the bubble (a touch's long press) asks for the message's menu with what it shows.
+at::Div ChatTranscriptView::withMenu(at::Div &&bubble, int row, const Message &m) const
+{
+    const ChatTranscriptView *self = this;
+    const QVariantMap menu{
+            {u"row"_s, row}, {u"number"_s, m.number}, {u"line"_s, m.line}, {u"mine"_s, m.mine}, {u"flag"_s, m.flag}};
+    // (On the button's release, as ChatView's TapHandler: a menu opened on the press would take
+    // the release as a click on its item there.)
+    std::move(bubble).onMouseUp(at::MouseButton::Right,
+                                [self, menu](const at::MouseUpEvent &e, at::Window &w, at::App &) {
+                                    self->act(u"menu"_s, withPointer(menu, e.position));
+                                    w.stopPropagation();
+                                });
+    if (m_look.touch)
+        std::move(bubble).onLongPress(
+                [self, menu](at::Point p, at::Window &, at::App &) { self->act(u"menu"_s, withPointer(menu, p)); });
+    return std::move(bubble);
+}
+
+// When it was written: under the bubble, on its side.
+at::AnyElement ChatTranscriptView::timeLine(int row, const Message &m)
+{
+    return at::div()
+            .relative()
+            .flexCol()
+            .role(at::Role::Text)
+            .when(m.mine, [this](at::Div &&d) { return std::move(d).textRight().pr(m_look.space3); })
+            .when(!m.mine, [this](at::Div &&d) { return std::move(d).pl(m_look.space3); })
+            .textSize(m_look.smallSize)
+            .textColor(m_look.faint)
+            .child(at::text(u16View(m.time)))
+            .child(m_parts.tracker(row, Part::Time, false));
+}
+
+at::AnyElement ChatTranscriptView::block(int row, const ChatBlock &b)
+{
+    switch (b.kind) {
+    case ChatBlockKind::Heading: {
+        const float scale = headingScale(b.level);
+        return at::div()
+                .textSize(m_look.textSize * scale)
+                .lineHeight(m_look.lineHeight * scale)
+                .fontSemibold()
+                .role(at::Role::Heading)
+                .child(richText(row, b.text));
+    }
+    case ChatBlockKind::ListItem: {
+        at::Div item = at::div().flexRow().gap(6).pl(float(b.depth) * 18);
+        if (!b.marker.isEmpty())
+            std::move(item).child(at::div().minW(14).textColor(m_look.muted).child(at::text(u16View(b.marker))));
+        return std::move(item).child(at::div().flex1().minW0().child(richText(row, b.text)));
+    }
+    case ChatBlockKind::Quote:
+        return at::div()
+                .borderL(3)
+                .borderColor(m_look.border)
+                .pl(10)
+                .textColor(m_look.muted)
+                .child(richText(row, b.text));
+    case ChatBlockKind::Code: return codeBlock(b);
+    case ChatBlockKind::Rule: return at::div().h(1).my(m_look.space1).bg(m_look.border);
+    case ChatBlockKind::Table: return table(row, b.table);
+    case ChatBlockKind::Paragraph: break;
+    }
+    return richText(row, b.text);
+}
+
+// A text of a message: its runs as the editor draws them, its links asking to be followed (a
+// task's box is no link here); the row's first link kept (a self-test clicks there).
+at::AnyElement ChatTranscriptView::richText(int row, const markdown::RenderedText &rt)
+{
+    const ChatTranscriptView *self = this;
+    at::Text text = at::text(u16View(rt.text)).spans(editor::atr::renderedSpans(rt, m_look.page));
+    for (const editor::atr::RenderedLink &l : editor::atr::renderedLinks(rt)) {
+        if (l.href.startsWith(u"task:"))
+            continue;
+        const QString href = l.href;
+        std::move(text).link(l.range, [self, href, row](const at::ClickEvent &, at::Window &, at::App &) {
+            self->act(u"link"_s, {{u"href"_s, href}, {u"row"_s, row}});
+        });
+        if (!m_linkTracked) {
+            DrawnLink &first = m_links[row];
+            first.range = l.range;
+            std::move(text).trackLayout(first.layout);
+            m_linkTracked = true;
+        }
+    }
+    return std::move(text);
+}
+
+// A code block: its lines in the mono font on the sunken ground.
+at::AnyElement ChatTranscriptView::codeBlock(const ChatBlock &b) const
+{
+    return at::div()
+            .bg(m_look.sunken)
+            .rounded(m_look.smallRadius)
+            .px(m_look.space2)
+            .py(6)
+            .fontFamily(m_look.page.codeFamily)
+            .textSize(m_look.codeSize)
+            .lineHeight(m_look.codeSize * 1.45f)
+            .role(at::Role::Text)
+            .child(at::text(u16View(b.code)));
+}
+
+// A table: its header on the sunken ground, its rows under hairlines; each column its share of the
+// width (chatblocks.h's weights), its cells aligned as the delimiter row says.
+at::AnyElement ChatTranscriptView::table(int row, const ChatTable &t)
+{
+    const auto cellOf = [this, &t, row](std::size_t c, const markdown::RenderedText &text, at::Role role) {
+        return aligned(at::div()
+                               .flexCol()
+                               .flexBasis(at::Length::px(0))
+                               .flexGrow(float(t.weights[c]))
+                               .minW0()
+                               .px(m_look.space2)
+                               .py(4)
+                               .when(c > 0,
+                                     [this](at::Div &&d) {
+                                         return std::move(d).borderL(1).borderColor(m_look.borderSubtle);
+                                     })
+                               .role(role),
+                       t.aligns[c])
+                .child(richText(row, text));
+    };
+    at::Div grid = at::div()
+                           .flexCol()
+                           .border(1)
+                           .borderColor(m_look.borderSubtle)
+                           .rounded(m_look.smallRadius)
+                           .overflowHidden()
+                           .textSize(m_look.codeSize)
+                           .lineHeight(m_look.codeSize * 1.45f)
+                           .role(at::Role::Table);
+    at::Div header = at::div().flexRow().bg(m_look.sunken).fontSemibold().role(at::Role::Row);
+    for (std::size_t c = 0; c < t.header.size(); ++c)
+        std::move(header).child(cellOf(c, t.header[c], at::Role::ColumnHeader));
+    std::move(grid).child(std::move(header));
+    for (const std::vector<markdown::RenderedText> &cells : t.rows) {
+        at::Div line = at::div().flexRow().borderT(1).borderColor(m_look.borderSubtle).role(at::Role::Row);
+        for (std::size_t c = 0; c < cells.size(); ++c)
+            std::move(line).child(cellOf(c, cells[c], at::Role::Cell));
+        std::move(grid).child(std::move(line));
+    }
+    return std::move(grid);
+}
+
+void ChatTranscriptView::act(const QString &action, const QVariantMap &args) const
+{
+    if (onAction)
+        onAction(action, args);
+}
+
+} // namespace brulion::views::atr

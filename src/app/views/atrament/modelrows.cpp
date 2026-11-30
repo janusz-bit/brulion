@@ -75,11 +75,11 @@ void ModelRows::dataChanged(int first, int last)
     m_changed(false);
 }
 
-bool ModelRows::reveal(int row)
+bool ModelRows::show(int row, atrament::ListPosition position)
 {
     if (row < 0 || std::size_t(row) >= m_heights.count())
         return false;
-    m_list.scrollToRow(std::size_t(row), atrament::ListPosition::Nearest);
+    m_list.scrollToRow(std::size_t(row), position);
     return true;
 }
 

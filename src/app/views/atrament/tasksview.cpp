@@ -439,9 +439,7 @@ void TasksView::act(const QString &action, const QVariantMap &args) const
 
 void TasksView::menuAt(const QString &action, QVariantMap args, at::Point at) const
 {
-    args.insert(u"x"_s, qreal(at.x));
-    args.insert(u"y"_s, qreal(at.y));
-    act(action, args);
+    act(action, withPointer(std::move(args), at));
 }
 
 TasksView::Part TasksView::partNamed(const QString &name)

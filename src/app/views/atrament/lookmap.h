@@ -3,6 +3,7 @@
 #pragma once
 
 #include "base/color.h"
+#include "base/geometry.h"
 
 #include <QColor>
 #include <QString>
@@ -81,6 +82,14 @@ std::vector<T> mapsAs(const QVariantList &list, T (*parse)(const QVariantMap &))
     for (const QVariant &v : list)
         out.push_back(parse(v.toMap()));
     return out;
+}
+
+// A request's arguments with the pointer where it was asked (x, y: a menu opened there).
+inline QVariantMap withPointer(QVariantMap args, atrament::Point at)
+{
+    args.insert(QStringLiteral("x"), qreal(at.x));
+    args.insert(QStringLiteral("y"), qreal(at.y));
+    return args;
 }
 
 // `Look` from the map: its tables' fields, its uiFamily; the rest its defaults.

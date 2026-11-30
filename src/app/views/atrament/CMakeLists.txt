@@ -18,6 +18,7 @@ qt_add_library(brulion_views_atrament STATIC
     calendarkeys.h calendarkeys.cpp
     codelinesview.h codelinesview.cpp
     chatblocks.h chatblocks.cpp
+    chattranscript.h chattranscript.cpp
     sideways.h sideways.cpp
     taskbox.h taskbox.cpp
     lookmap.h
@@ -25,5 +26,6 @@ qt_add_library(brulion_views_atrament STATIC
 )
 target_include_directories(brulion_views_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui
-    brulion_core_calc)
+    brulion_core_calc
+    PRIVATE brulion_core_chat)
 brulion_set_warnings(brulion_views_atrament)

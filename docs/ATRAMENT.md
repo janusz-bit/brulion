@@ -626,7 +626,7 @@ Each milestone ends with something running and measured; the gates decide whethe
 | **M0 Foundation** | base, scene, CPU raster, text (fonts, shaping, glyph raster, atlas, paragraph layout, hit tests), flex layout, ui (App, entities, window, div/text/canvas, events, hover, click, scroll, focus), test platform, Qt Quick host, gallery | The gallery runs in Brulion's Qt; every area has tests; a frame of the gallery in < 4 ms of CPU raster at 1280×800 (-O2). |
 | **M1 Editing** | text input element with selection, clipboard, undo hooks, the `InputHandler` through Qt (desktop + Android IME), virtualized lists (uniform and measured), images, keymaps, accessibility bridge | Polish text typed with Gboard (composition, autocorrect, gesture typing) and with a Linux IME into an Atrament field, TalkBack reads it. First check (2026-11-26, on the Android 16 emulator with Gboard — the phone was not connected): typing, gesture typing, a suggestion replacing the word (`replaceText`), Backspace, Enter in the multiline field, autocapitalisation, a long press selecting a word with Android's handles and Cut / Copy / Select all, the clipboard both ways (a Polish word cut and pasted from Gboard's clipboard), the caret kept above the keyboard, TalkBack's tree (tabs, buttons, a toggle, both fields with label and placeholder) and its focus following the field; three bugs found and fixed on the way (below). Gboard committed every letter there (no composition, so no autocorrect on space) — Qt Quick's own text fields alike: composition and Polish autocorrect still need the phone. Since then: scrolling with a finger and the fling ("Touch" above; tested on the test platform and through Qt's touch events), the tabs' selected state for TalkBack (a checked tab on Android), the focused row of a `uniformList` kept while scrolled away. Left, on the phone: composition and Polish autocorrect with Gboard, the fling's feel against native lists, TalkBack's speech. |
 | **M2 First Brulion view** | the journal / page block editor in Atrament inside the QML shell, behind a setting (design: "The block editor in Atrament" below); the QRhi GPU renderer (in place: every primitive kind, within 2 levels of the CPU renderer) | Memory per block < 2 KB (today 100–200 KB), scrolling a 1 000-block page at 120 fps on the desktop, the editor's existing behaviour tests pass against it. Measured 2026-11-27 (`tests/bench/bench_atrament_page`, docs/PERFORMANCE.md "Atrament's block editor against M2's gate"): the view keeps nothing per block shown (the model's rendered-text caches 5.2 kB), a scroll step of a 1 000-block page 1.2 ms of scene and 2.8 ms with the CPU renderer at 1280 × 800 (median; p95 3.5 ms), a keystroke 1.3 ms. After step 5 (every kind of block Atrament's), a 1 000-row page of every kind has no foreign row and scrolls at 1.9 ms a step with the CPU renderer (median; p95 4.9 ms, the machine under load). Again on 2026-11-28 on a quiet machine after the M2 closure: a scroll step of the text page 0.84 ms with the CPU renderer (p95 0.95 ms, the scene alone 0.38 ms), a keystroke 0.41 ms, the every-kind page 0.81 ms (p95 0.93 ms) with no foreign row; the view still keeps nothing per block over passes (+0–2 B). The behaviour tests' counterparts: `tst_editor_qml_atrament` (130 checks a run, desktop and phone, "Tests" below) and the C++ suites of each step; left: Bases and `view:` database views still hosted as QML rows (the media's **Not yet** items). |
-| **M3 Views** | calendar, tasks, search, settings, Code mode (editor, terminal), the chat; the shell (design and order: "The views in Atrament (M3)" below). First (2026-11-26, behind a setting): Code mode's terminal drawn by Atrament — `TerminalScreen` paints the grid, cursor, selection and matches from the shared glyph atlas while `TerminalView` keeps its Qt input (docs/CODE-TERMINAL.md "Drawn by Atrament"): a view's drawing can move before its input | No QML in the default journey. |
+| **M3 Views** | calendar, tasks, search, settings, Code mode (editor, terminal), the chat; the shell (design and order: "The views in Atrament (M3)" below). First (2026-11-26, behind a setting): Code mode's terminal drawn by Atrament — `TerminalScreen` paints the grid, cursor, selection and matches from the shared glyph atlas while `TerminalView` keeps its Qt input (docs/CODE-TERMINAL.md "Drawn by Atrament"): a view's drawing can move before its input. **State (2026-11-29)**, behind `viewsAtrament` unless named: the Tasks list, Search's field and results, the Calendar's agenda, month, week and day panel, Settings' groups (all but AI agents, Appearance's theme pages and the recorder of a shortcut), Code mode's file viewer and diff; the chat's messages behind `--atrament-chat` (its footer, composer, pictures, drawings, work log and selection not yet). Left: the chat's footer and composer, Code mode's editor, the views of stream 7 (Bases and `view:` rows, media, All pages, Graph, Tags, Canvas, drawings, the file viewers), extension pages (stream 8), the shell (sidebar, bottom bar, route header, toasts, command palette). None is the default yet: a view becomes it once its self-tests pass on the desktop and the phone | No QML in the default journey. |
 | **M4 Own platforms** | Wayland (xdg-shell, layer-shell, text-input-v3, fractional scale), X11, Win32, Android (GameActivity + our own `InputConnection` in Kotlin), web (canvas + WebGPU / WebGL2, hidden textarea for the IME); the WebGPU renderer (Dawn). Step 1 built (2026-11-28, "M4, step 1" below): Atrament's own Wayland platform — xdg-shell, wl_shm with the CPU renderer, the pointer and the keyboard through xkbcommon —, the gallery as `atrament-gallery-wayland` with no Qt library linked, run on a headless weston in the tests | The app runs with no QtGui/QtQuick loaded on Linux and Android. |
 | **M5 Qt Quick out** | QtGui, Qt Quick, QML, Controls, Svg, Pdf leave the build (PDF through PDFium/poppler into a picture) | APK < 20 MB, start-up memory < 60 MB, first browser visit < 6 MB. |
 
@@ -2414,6 +2414,46 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     First slice: the blocks (`tst_atrament_chatblocks`), then the list of messages without the
     footer (a self-test over the demo's AI conversation: a message's text drawn, a link followed, the
     menu at the pointer).
+    **Built** (2026-11-29), the first two slices: the blocks (a table's cells rendered, each column's
+    alignment and share of the width: its longest cell's characters, 4…40), then
+    `views/atrament/chattranscript.h` — ChatTranscriptView over ChatMessageModel's roles, a message's
+    blocks parsed with the model's own RenderContext (`messageContext()`: links resolved in the
+    notebook) and kept by its number until its Markdown or rendering changes; the bubble as wide as
+    its text (at most 82 % / 92 % of the row, 720 px), the day, the "not sent" rule, a flagged
+    answer's line (Show / Fold), a sub-conversation's header, the time; tables as grids (Table, Row,
+    ColumnHeader, Cell for screen readers); a right-click asks for the menu on the button's
+    release (a menu opened on the press takes the release as a click on its item) with what it shows
+    (whose, its mark) and does (its number and line), a long press on a touch screen.
+    `ListHandle::scrollToEnd()` (new): the next frame shows the list's end and keeps it while rows
+    come, until a scroll — a conversation opens there (again for another one: the look's
+    `conversation`). Hosted by `qml/views/ChatAtramentList.qml` behind `--atrament-chat` only: the
+    footer is not drawn yet. The message's menu is one component, `ChatMessageMenu.qml`, both lists'.
+    Tests: `tst_atrament_chatblocks` (tableCells), `tst_atrament_chattranscript` (27: sides, widths
+    and an empty bubble's, blocks, headings by size, a table's grid and alignment, list nesting
+    and spacing, a rule, links (the first of many), the menu on release and a long press, faded
+    and ruled, folded, a sub-conversation, parsed once, from its end — rows coming later too —,
+    the middle, framed, the time on its side, the day centred, the look; mutation testing found
+    three layout bugs on the way: a text in a row box is as wide as its words, so alignment needs
+    a column), `tst_atrament_list`
+    (scrollToEnd), the self-test `tst_views_qml_atrament_chat` (a conversation written into the demo:
+    the bubbles on their sides, the answer's blocks, its menu at the pointer, its link opening the
+    page — the chat view goes then, the self-test with it: its last check is made as it is destroyed).
+    **Not yet**: the footer (the live answer as the last row, the cards), pictures, drawings, the work
+    log, selection.
+    **Next, the footer hosted** (design, 2026-11-29): the list's footer — ChatView's footer column
+    (the turn's changes, the answer being written with its thoughts and tool calls, the status, a
+    question's, a secret's and a failure's cards, a held turn, the waiting messages) — stays QML for
+    now, placed by Atrament as the editor's page places its header and footer: AtramentView's
+    `footer` item, for a view other than the editor, is the view's list's footer — the view reserves
+    the item's height there (`setFooterHeight`, told by AtramentView whenever the item's implicit
+    height changes: a frame drawn at once) and records where the footer was laid out (part
+    "footer", row −1); after each frame AtramentView puts the item there (its x, y and width, in the
+    same polish: it scrolls with the list), hidden while the footer is not laid out. The list kept
+    at its end keeps the footer's bottom at the view's bottom as it grows (the answer being written),
+    and a scroll up leaves it. The pointer and keys over the footer are the QML item's (it lies above
+    Atrament's surface); the wheel goes on to the list. ChatView's footer becomes a Component both
+    lists use (the ListView's `footer`, the Atrament list's item). With it the chat drawn by Atrament
+    lacks only pictures, drawings, the work log and selection: then `viewsAtrament` draws it.
 
 ### After the three views
 

@@ -324,13 +324,21 @@ QVariantList ChatMessageModel::renderSegments(const QString &markdown, const mar
     return renderParts(markdown, context).segments;
 }
 
+markdown::RenderContext ChatMessageModel::messageContext() const
+{
+    shell::Workspace *ws = workspace();
+    if (!ws || !ws->isOpen())
+        return {};
+    return renderContext(vaultIndex(), m_path, effectiveToday(QString(), ws), dates::uiLocaleOr(m_locale),
+                         paletteFromMap(m_palette));
+}
+
 QString ChatMessageModel::render(const QString &markdown) const
 {
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return QString();
-    return renderMessage(markdown, renderContext(vaultIndex(), m_path, effectiveToday(QString(), ws),
-                                                 dates::uiLocaleOr(m_locale), paletteFromMap(m_palette)));
+    return renderMessage(markdown, messageContext());
 }
 
 QVariantList ChatMessageModel::segments(const QString &markdown) const
@@ -338,8 +346,7 @@ QVariantList ChatMessageModel::segments(const QString &markdown) const
     shell::Workspace *ws = workspace();
     if (markdown.isEmpty() || !ws || !ws->isOpen())
         return {};
-    return renderSegments(markdown, renderContext(vaultIndex(), m_path, effectiveToday(QString(), ws),
-                                                  dates::uiLocaleOr(m_locale), paletteFromMap(m_palette)));
+    return renderSegments(markdown, messageContext());
 }
 
 void ChatMessageModel::refresh()
@@ -358,8 +365,7 @@ void ChatMessageModel::refresh()
         page = conversation.page;
         title = ChatListModel::splitTitle(paths::pageTitle(m_path)).second;
         const QDate today = effectiveToday(QString(), ws);
-        const markdown::RenderContext context =
-                renderContext(vaultIndex(), m_path, today, dates::uiLocaleOr(m_locale), paletteFromMap(m_palette));
+        const markdown::RenderContext context = messageContext();
         omitted = chat::firstSent(conversation, m_budget);
         // (A side chat's pane: not the copy of its conversation.)
         const qsizetype first = m_ownOnly && !conversation.side.isEmpty()

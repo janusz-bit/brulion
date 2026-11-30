@@ -1,0 +1,698 @@
+// The AI chat's messages drawn by Atrament (src/app/views/atrament/chattranscript.h; docs/ATRAMENT.md
+// "The views in Atrament (M3)", step 11): rows of ChatMessageModel's roles (a QStandardItemModel
+// with them here: the view reads nothing else) drawn headless on Atrament's test platform — the
+// user's bubble on the right, the AI's on the left, each as wide as its text; a day's header, the
+// "not sent" rule, a reported answer folded to a line; the blocks of a message (a heading, a list,
+// code, a table as a grid); a link followed, the menu at the pointer; a message's blocks parsed
+// once; the list shown from its end, kept there while messages come.
+#include "chatmodels.h"
+#include "chattranscript.h"
+#include "pageicons.h"
+#include "text/fonts.h"
+#include "ui/testplatform.h"
+
+#include <QStandardItemModel>
+#include <QTest>
+
+#include <array>
+#include <memory>
+#include <utility>
+
+using namespace brulion;
+using namespace brulion::views::atr;
+using brulion::content::ChatMessageModel;
+using namespace Qt::StringLiterals;
+namespace at = brulion::atrament;
+
+namespace {
+
+std::shared_ptr<at::FontCollection> loadFonts()
+{
+    static std::shared_ptr<at::FontCollection> fonts = [] {
+        auto f = std::make_shared<at::FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
+
+// A message's roles: who wrote it, its Markdown, its number; `more` the rest by role name.
+QStandardItem *message(const QString &sender, const QString &markdown, int number, const QVariantMap &more = {})
+{
+    auto *item = new QStandardItem;
+    item->setData(sender, ChatMessageModel::RoleRole);
+    item->setData(markdown, ChatMessageModel::TextRole);
+    item->setData(more.value(u"html"_s, QString(u"<p>"_s + markdown.toHtmlEscaped() + u"</p>"_s)),
+                  ChatMessageModel::HtmlRole);
+    item->setData(number, ChatMessageModel::NumberRole);
+    item->setData(more.value(u"line"_s, number * 2), ChatMessageModel::LineRole);
+    item->setData(more.value(u"time"_s, u"10:0%1"_s.arg(number % 10)), ChatMessageModel::TimeRole);
+    item->setData(more.value(u"day"_s), ChatMessageModel::DayRole);
+    item->setData(more.value(u"sent"_s, true), ChatMessageModel::SentRole);
+    item->setData(more.value(u"firstSent"_s, false), ChatMessageModel::FirstSentRole);
+    item->setData(more.value(u"flag"_s), ChatMessageModel::FlagRole);
+    item->setData(more.value(u"revealed"_s, false), ChatMessageModel::RevealedRole);
+    item->setData(more.value(u"wakeFrom"_s), ChatMessageModel::WakeFromRole);
+    item->setData(more.value(u"wakeName"_s), ChatMessageModel::WakeNameRole);
+    return item;
+}
+
+const QString kAnswer = u"## Plan na jutro\n\n- kupić **chleb**\n- zadzwonić do mamy\n\n"
+                        u"Szczegóły w [[Spis treści]].\n\n```sh\nnix build .#brulion\n```\n\n"
+                        u"| Krok | Wynik |\n|---|---:|\n| ewaluacja | przechodzi |\n"_s;
+
+struct Harness {
+    QStandardItemModel model;
+    std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
+    at::App app{platform, loadFonts()};
+    at::TestWindow &tw;
+    at::Entity<ChatTranscriptView> view;
+    QStringList actions;
+    QVariantMap lastArgs;
+
+    explicit Harness(float width = 700, float height = 700, bool fill = true)
+        : tw(platform->newWindow({width, height}, 1))
+    {
+        if (fill) {
+            model.appendRow(message(u"user"_s, u"Co mam jutro?"_s, 1, {{u"day"_s, u"Dziś"_s}}));
+            model.appendRow(message(u"assistant"_s, kAnswer, 2));
+        }
+        view = app.newEntity<ChatTranscriptView>(&model);
+        view.update(app, [this](ChatTranscriptView &v, at::Context<ChatTranscriptView> &) {
+            v.onAction = [this](const QString &action, const QVariantMap &args) {
+                lastArgs = args;
+                QStringList parts{action};
+                for (auto it = args.cbegin(); it != args.cend(); ++it)
+                    parts.append(it.key() + u'=' + it.value().toString());
+                actions.append(parts.join(u' '));
+            };
+        });
+        app.openWindow(tw, view);
+        window().setAccessibilityEnabled(true);
+        tw.settle();
+    }
+    const ChatTranscriptView &chat() { return view.read(app); }
+    void setLook(const QVariantMap &map)
+    {
+        view.update(app, [&map](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
+            v.setLook(ChatLook::fromMap(map), cx);
+        });
+        tw.settle();
+    }
+    // The smallest node of `role` whose name holds `name`.
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        const at::AccessibilityNode *best = nullptr;
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos
+                && (!best || n->bounds.width() * n->bounds.height() < best->bounds.width() * best->bounds.height()))
+                best = n;
+        return best;
+    }
+    int count(at::Role role)
+    {
+        int n = 0;
+        for (const at::AccessibilityNode *node : window().accessibilityTree().nodes())
+            n += node->role == role ? 1 : 0;
+        return n;
+    }
+    at::Window &window() { return *app.windows().front(); }
+    at::Rect part(int row, ChatTranscriptView::Part p) { return chat().partBounds(row, p).value_or(at::Rect{}); }
+    QString dump() { return str(window().accessibilityTree().dump()); }
+    bool hasQuad(at::Color c)
+    {
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == c)
+                return true;
+        return false;
+    }
+    // The quads framed in `c` whose frame is `widths` (top, right, bottom, left).
+    int framed(at::Color c, std::array<float, 4> widths)
+    {
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p);
+                q && q->borderColor == c
+                && std::array{q->borderWidths.top, q->borderWidths.right, q->borderWidths.bottom, q->borderWidths.left}
+                           == widths)
+                ++n;
+        return n;
+    }
+    // The left and right ends of the glyphs drawn inside `r`.
+    std::pair<float, float> glyphs(at::Rect r)
+    {
+        float left = r.right(), right = r.left();
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p);
+                g && g->bounds.center().x > r.left() && g->bounds.center().x < r.right()
+                && g->bounds.center().y > r.top() && g->bounds.center().y < r.bottom()) {
+                left = std::min(left, g->bounds.left());
+                right = std::max(right, g->bounds.right());
+            }
+        return {left, right};
+    }
+    bool hasBorder(at::Color c)
+    {
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->borderColor == c)
+                return true;
+        return false;
+    }
+};
+
+} // namespace
+
+class TestAtramentChatTranscript : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void messagesDrawn();
+    void bubblesOnTheirSides();
+    void bubbleAsWideAsItsText();
+    void blocksOfAMessage();
+    void headingsBySize();
+    void tableGrid();
+    void listNesting();
+    void ruleDrawn();
+    void linkFollowed();
+    void menuAtThePointer();
+    void menuOnALongPress();
+    void notSentFadedAndRuled();
+    void reportedAnswerFolded();
+    void subConversationOpens();
+    void parsedOncePerMessage();
+    void shownFromItsEnd();
+    void messageShownInTheMiddle();
+    void foundMessageFramed();
+    void timeOnItsSide();
+    void dayAboveALaterMessage();
+    void longMessageOpensAtItsEnd();
+    void revealAndParts();
+    void rowsAfterTheViewOpened();
+    void bubblePaddingAndSpacing();
+    void emptyMessageBubble();
+    void firstLinkOfMany();
+    void lookFromItsMap();
+};
+
+// Both messages drawn: who wrote each and when, for screen readers; the day above the first.
+void TestAtramentChatTranscript::messagesDrawn()
+{
+    Harness h;
+    QCOMPARE(h.chat().drawnRows(), 2);
+    const QString dump = h.dump();
+    for (const QString &text : {u"Dziś"_s, u"You 10:01"_s, u"Co mam jutro?"_s, u"AI 10:02"_s, u"Plan na jutro"_s,
+                                u"zadzwonić do mamy"_s, u"nix build .#brulion"_s, u"przechodzi"_s, u"10:02"_s})
+        QVERIFY2(dump.contains(text), qPrintable(text + u" in "_s + dump));
+    QVERIFY(h.part(0, ChatTranscriptView::Part::Day).height() > 0);
+    QVERIFY(h.part(0, ChatTranscriptView::Part::Day).bottom() <= h.part(0, ChatTranscriptView::Part::Bubble).top());
+    // The day centred over the row.
+    const at::Rect day = h.part(0, ChatTranscriptView::Part::Day);
+    const auto [d0, d1] = h.glyphs(day);
+    QVERIFY2(std::abs((d0 + d1) / 2 - day.center().x) < 2,
+             qPrintable(u"%1…%2 in %3"_s.arg(d0).arg(d1).arg(day.center().x)));
+    QCOMPARE(h.chat().partBounds(1, ChatTranscriptView::Part::Day), std::nullopt);
+    // The time under its bubble.
+    QVERIFY(h.part(1, ChatTranscriptView::Part::Time).top() >= h.part(1, ChatTranscriptView::Part::Bubble).bottom());
+    QVERIFY(h.part(1, ChatTranscriptView::Part::Row).top() >= h.part(0, ChatTranscriptView::Part::Row).bottom() - 0.5f);
+}
+
+// The user's bubble on the right on the accent, the AI's on the left framed.
+void TestAtramentChatTranscript::bubblesOnTheirSides()
+{
+    Harness h;
+    const at::Rect mine = h.part(0, ChatTranscriptView::Part::Bubble);
+    const at::Rect theirs = h.part(1, ChatTranscriptView::Part::Bubble);
+    const ChatLook &look = h.chat().look();
+    QCOMPARE(mine.right(), 700 - look.sideMargin);
+    QCOMPARE(theirs.left(), look.sideMargin);
+    QVERIFY(h.hasQuad(look.mine));
+    QVERIFY(h.hasQuad(look.theirs));
+    QVERIFY(h.hasBorder(look.borderSubtle));
+    // The time on its bubble's side.
+    QVERIFY(h.part(0, ChatTranscriptView::Part::Time).right() > mine.left());
+}
+
+// A short message's bubble as wide as its words; a long one's 82 % of the row (the user's), 92 %
+// (the AI's), never more than 720 px.
+void TestAtramentChatTranscript::bubbleAsWideAsItsText()
+{
+    const QString longText = QString(u"Bardzo długa wiadomość o żółwiach i kaczkach. "_s).repeated(12);
+    for (const float width : {700.0f, 1600.0f}) {
+        Harness h(width, 900, false);
+        h.model.appendRow(message(u"user"_s, u"Tak"_s, 1));
+        h.model.appendRow(message(u"user"_s, longText, 2));
+        h.model.appendRow(message(u"assistant"_s, longText, 3));
+        h.tw.settle();
+        const float row = width - 2 * h.chat().look().sideMargin;
+        QVERIFY2(h.part(0, ChatTranscriptView::Part::Bubble).width() < 80,
+                 qPrintable(QString::number(h.part(0, ChatTranscriptView::Part::Bubble).width())));
+        QCOMPARE(h.part(1, ChatTranscriptView::Part::Bubble).width(), std::min(row * 0.82f, 720.0f));
+        QCOMPARE(h.part(2, ChatTranscriptView::Part::Bubble).width(), std::min(row * 0.92f, 720.0f));
+    }
+}
+
+// The answer's blocks: its heading, list items (their bullets), the code's lines, the table a grid
+// of cells (its header's cells naming the columns) with each column's alignment.
+void TestAtramentChatTranscript::blocksOfAMessage()
+{
+    Harness h;
+    QVERIFY(h.node(at::Role::Heading, u"Plan na jutro"));
+    QCOMPARE(h.count(at::Role::Table), 1);
+    QCOMPARE(h.count(at::Role::ColumnHeader), 2);
+    QCOMPARE(h.count(at::Role::Cell), 2);
+    const at::AccessibilityNode *krok = h.node(at::Role::ColumnHeader, u"Krok");
+    const at::AccessibilityNode *wynik = h.node(at::Role::ColumnHeader, u"Wynik");
+    QVERIFY(krok && wynik);
+    QVERIFY(krok->bounds.right() <= wynik->bounds.left() + 0.5f);
+    const QString dump = h.dump();
+    QVERIFY2(dump.count(u"•"_s) == 2, qPrintable(dump));
+}
+
+// A heading's size by its level: the first level the largest, each larger than the text.
+void TestAtramentChatTranscript::headingsBySize()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"# Jeden\n\n## Dwa\n\n### Trzy\n\n#### Cztery\n\nZwykły akapit"_s, 1));
+    h.tw.settle();
+    const auto height = [&h](std::u16string_view name) {
+        const at::AccessibilityNode *n = h.node(at::Role::Heading, name);
+        return n ? n->bounds.height() : 0.0f;
+    };
+    const at::AccessibilityNode *text = h.node(at::Role::Text, u"Zwykły akapit");
+    QVERIFY(text);
+    QVERIFY2(height(u"Jeden") > height(u"Dwa") && height(u"Dwa") > height(u"Trzy")
+                     && height(u"Trzy") > height(u"Cztery"),
+             qPrintable(u"%1 %2 %3 %4"_s.arg(height(u"Jeden"))
+                                .arg(height(u"Dwa"))
+                                .arg(height(u"Trzy"))
+                                .arg(height(u"Cztery"))));
+    QCOMPARE(height(u"Cztery"), text->bounds.height());
+}
+
+// A table: its frame, a hairline between the columns (not before the first) and above each row;
+// a column aligned right ends its cells' text at their right, one aligned left starts it at their left.
+void TestAtramentChatTranscript::tableGrid()
+{
+    Harness h;
+    const ChatLook &look = h.chat().look();
+    QCOMPARE(h.framed(look.borderSubtle, {1, 1, 1, 1}), 2); // (the AI's bubble and the table)
+    QCOMPARE(h.framed(look.borderSubtle, {0, 0, 0, 1}), 2); // the second column's cells
+    QCOMPARE(h.framed(look.borderSubtle, {1, 0, 0, 0}), 1); // the row
+    QCOMPARE(h.framed(look.borderSubtle, {1, 0, 0, 1}), 0);
+    const at::AccessibilityNode *left = h.node(at::Role::Cell, u"ewaluacja");
+    const at::AccessibilityNode *right = h.node(at::Role::Cell, u"przechodzi");
+    QVERIFY(left && right);
+    const auto [l0, l1] = h.glyphs(left->bounds);
+    const auto [r0, r1] = h.glyphs(right->bounds);
+    QVERIFY2(l0 - left->bounds.left() < 12, qPrintable(QString::number(l0 - left->bounds.left())));
+    QVERIFY2(right->bounds.right() - r1 < 12, qPrintable(QString::number(right->bounds.right() - r1)));
+    // ("Wynik", shorter than the column's widest cell, ends at the right too, room before it.)
+    const at::AccessibilityNode *header = h.node(at::Role::ColumnHeader, u"Wynik");
+    QVERIFY(header);
+    const auto [w0, w1] = h.glyphs(header->bounds);
+    QVERIFY2(header->bounds.right() - w1 < 12, qPrintable(QString::number(header->bounds.right() - w1)));
+    QVERIFY2(w0 - header->bounds.left() > r0 - right->bounds.left() + 10,
+             qPrintable(u"%1 / %2"_s.arg(w0 - header->bounds.left()).arg(r0 - right->bounds.left())));
+}
+
+// A nested list item further in than its parent, by its depth.
+void TestAtramentChatTranscript::listNesting()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"- owoce\n  - jabłka\n    - papierówki"_s, 1));
+    h.tw.settle();
+    const at::AccessibilityNode *a = h.node(at::Role::Text, u"owoce");
+    const at::AccessibilityNode *b = h.node(at::Role::Text, u"jabłka");
+    const at::AccessibilityNode *c = h.node(at::Role::Text, u"papierówki");
+    QVERIFY(a && b && c);
+    QCOMPARE(b->bounds.left() - a->bounds.left(), 18.0f);
+    QCOMPARE(c->bounds.left() - b->bounds.left(), 18.0f);
+}
+
+// A thematic break: a line of the border's colour, one pixel tall.
+void TestAtramentChatTranscript::ruleDrawn()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Przed\n\n---\n\nPo"_s, 1));
+    h.tw.settle();
+    int lines = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->background.color == h.chat().look().border && q->bounds.height() == 1)
+            ++lines;
+    QCOMPARE(lines, 1);
+}
+
+// A click on a link asks to follow it (its href and the message's row).
+void TestAtramentChatTranscript::linkFollowed()
+{
+    Harness h;
+    const at::Rect link = h.part(1, ChatTranscriptView::Part::Link);
+    QVERIFY(link.width() > 0);
+    h.tw.simulateClick(link.center());
+    QVERIFY2(!h.actions.isEmpty() && h.actions.last().startsWith(u"link href="_s),
+             qPrintable(h.actions.join(u" | "_s)));
+    QVERIFY2(h.actions.last().contains(u"Spis"_s) && h.actions.last().endsWith(u" row=1"_s),
+             qPrintable(h.actions.last()));
+    const at::AccessibilityNode *a11y = h.node(at::Role::Link, u"Spis treści");
+    QVERIFY(a11y);
+    // Its link gone (the answer written again): no link there.
+    h.model.item(1)->setData(u"Bez odnośników"_s, ChatMessageModel::TextRole);
+    h.tw.settle();
+    QCOMPARE(h.chat().partBounds(1, ChatTranscriptView::Part::Link), std::nullopt);
+}
+
+// A right click on a bubble asks for the message's menu at the pointer (on the release), with what the menu shows
+// (whose it is, its mark) and what it does (its number and line in the page).
+void TestAtramentChatTranscript::menuAtThePointer()
+{
+    Harness h;
+    const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
+    const at::Point at{bubble.left() + 6, bubble.top() + 5};
+    // (On the release: a menu opened on the press would take the release as a click on its item.)
+    h.tw.simulateMouseDown(at, at::MouseButton::Right);
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateMouseUp(at, at::MouseButton::Right);
+    QVERIFY(!h.actions.isEmpty());
+    QVERIFY2(h.actions.last().startsWith(u"menu flag= line=2 mine=true number=1 row=0 "_s),
+             qPrintable(h.actions.last()));
+    QCOMPARE(h.lastArgs.value(u"x"_s).toFloat(), at.x);
+    QCOMPARE(h.lastArgs.value(u"y"_s).toFloat(), at.y);
+    // Outside every bubble: nothing.
+    h.actions.clear();
+    h.tw.simulateClick({5, bubble.top() + 5}, at::MouseButton::Right);
+    QVERIFY(h.actions.isEmpty());
+}
+
+// On a touch screen a long press opens the menu (a tap on the text does not).
+void TestAtramentChatTranscript::menuOnALongPress()
+{
+    Harness h;
+    h.setLook({{u"touch"_s, true}});
+    const at::Point at = h.part(0, ChatTranscriptView::Part::Bubble).center();
+    h.tw.simulateTap(at);
+    QVERIFY(h.actions.isEmpty());
+    h.tw.simulateTouchDown(at);
+    h.tw.advance(std::chrono::milliseconds(900));
+    h.tw.simulateTouchUp(at);
+    QVERIFY2(!h.actions.isEmpty() && h.actions.last().startsWith(u"menu flag= line=2 mine=true number=1 row=0"_s),
+             qPrintable(h.actions.join(u" | "_s)));
+}
+
+// A message not sent faded; above the first the model gets, the look's words between two lines.
+void TestAtramentChatTranscript::notSentFadedAndRuled()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"user"_s, u"Stare pytanie"_s, 1));
+    h.model.appendRow(message(u"user"_s, u"Nowe pytanie"_s, 2, {{u"firstSent"_s, true}, {u"sent"_s, false}}));
+    h.setLook({{u"notSent"_s, u"The AI does not get the 1 message(s) above: too long"_s}});
+    QVERIFY(h.dump().contains(u"too long"_s));
+    const ChatLook &look = h.chat().look();
+    QVERIFY(h.hasQuad(look.border));
+    QVERIFY(h.hasQuad(look.mine.fadedBy(0.6f)));
+    QVERIFY(h.hasQuad(look.mine));
+}
+
+// A reported answer: a line in its place, Show asks to open it; opened, its text and Fold.
+void TestAtramentChatTranscript::reportedAnswerFolded()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Zła odpowiedź o żółwiach"_s, 1, {{u"flag"_s, u"reported"_s}}));
+    h.tw.settle();
+    QVERIFY(h.dump().contains(u"Reported response"_s));
+    QVERIFY(!h.dump().contains(u"żółwiach"_s));
+    QCOMPARE(h.chat().drawnRows(), 1);
+    QCOMPARE(h.chat().partBounds(0, ChatTranscriptView::Part::Bubble), std::nullopt);
+    h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Reveal).center());
+    QCOMPARE(h.actions.last(), u"reveal revealed=true row=0"_s);
+    h.model.item(0)->setData(true, ChatMessageModel::RevealedRole);
+    h.tw.settle();
+    QVERIFY(h.dump().contains(u"żółwiach"_s));
+    QVERIFY(h.dump().contains(u"Fold"_s));
+    h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Reveal).center());
+    QCOMPARE(h.actions.last(), u"reveal revealed=false row=0"_s);
+    // A hidden one says so.
+    h.model.item(0)->setData(u"hidden"_s, ChatMessageModel::FlagRole);
+    h.tw.settle();
+    QVERIFY(h.dump().contains(u"Hidden response"_s));
+}
+
+// A sub-conversation's header: its name, a click opens it.
+void TestAtramentChatTranscript::subConversationOpens()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"user"_s, u"Wynik podzadania"_s, 1,
+                              {{u"wakeFrom"_s, u"AI/2026-11-29 Podzadanie.md"_s}, {u"wakeName"_s, u"Podzadanie"_s}}));
+    h.tw.settle();
+    QVERIFY(h.dump().contains(u"From a sub-conversation: Podzadanie"_s));
+    QCOMPARE(h.chat().drawnRows(), 1);
+    h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Wake).center());
+    QCOMPARE(h.actions.last(), u"open path=AI/2026-11-29 Podzadanie.md"_s);
+}
+
+// A message's blocks parsed once: its time changed parses nothing again, its Markdown another one
+// parses it alone; a message added before keeps the others'; one gone forgets its blocks.
+void TestAtramentChatTranscript::parsedOncePerMessage()
+{
+    Harness h;
+    QCOMPARE(h.chat().parses(), 2);
+    h.model.item(1)->setData(u"10:30"_s, ChatMessageModel::TimeRole);
+    h.tw.settle();
+    QCOMPARE(h.chat().parses(), 2);
+    QVERIFY(h.dump().contains(u"10:30"_s));
+    h.model.item(1)->setData(u"Inna odpowiedź"_s, ChatMessageModel::TextRole);
+    h.tw.settle();
+    QCOMPARE(h.chat().parses(), 3);
+    QVERIFY(h.dump().contains(u"Inna odpowiedź"_s));
+    h.model.insertRow(0, message(u"user"_s, u"Wcześniej"_s, 7));
+    h.tw.settle();
+    QCOMPARE(h.chat().parses(), 4);
+    // A message gone forgets its blocks: the same one back is parsed again.
+    h.model.removeRow(0);
+    h.tw.settle();
+    h.model.insertRow(0, message(u"user"_s, u"Wcześniej"_s, 7));
+    h.tw.settle();
+    QCOMPARE(h.chat().parses(), 5);
+}
+
+// A long conversation opens at its end and stays there while messages come; scrolled up, a new
+// message moves nothing.
+void TestAtramentChatTranscript::shownFromItsEnd()
+{
+    Harness h(700, 500, false);
+    for (int i = 1; i <= 40; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.setLook({{u"conversation"_s, u"AI/Rozmowa.md"_s}});
+    QVERIFY(h.part(39, ChatTranscriptView::Part::Bubble).height() > 0);
+    QVERIFY(h.part(39, ChatTranscriptView::Part::Row).bottom() <= 500.5f);
+    QCOMPARE(h.chat().partBounds(0, ChatTranscriptView::Part::Row), std::nullopt);
+    h.model.appendRow(message(u"assistant"_s, u"Najnowsza"_s, 41));
+    h.tw.settle();
+    QVERIFY(h.part(40, ChatTranscriptView::Part::Bubble).height() > 0);
+    // Scrolled up: a new message comes below, out of view.
+    h.tw.simulateScroll({350, 250}, {0, -600});
+    h.tw.settle();
+    int shown = 0;
+    while (shown < 41 && !h.chat().partBounds(shown, ChatTranscriptView::Part::Row))
+        ++shown;
+    QVERIFY(shown < 40);
+    const at::Rect before = h.part(shown, ChatTranscriptView::Part::Row);
+    h.model.appendRow(message(u"assistant"_s, u"Jeszcze jedna"_s, 42));
+    h.tw.settle();
+    QCOMPARE(h.chat().partBounds(41, ChatTranscriptView::Part::Row), std::nullopt);
+    QCOMPARE(h.part(shown, ChatTranscriptView::Part::Row).top(), before.top());
+    // Another conversation: from its end again.
+    h.setLook({{u"conversation"_s, u"AI/Inna.md"_s}});
+    QVERIFY(h.part(41, ChatTranscriptView::Part::Bubble).height() > 0);
+}
+
+// showRow: a message far up in the middle of the view (a search's match); no such row: nothing.
+void TestAtramentChatTranscript::messageShownInTheMiddle()
+{
+    Harness h(700, 500, false);
+    for (int i = 1; i <= 40; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.tw.settle();
+    QCOMPARE(h.chat().partBounds(5, ChatTranscriptView::Part::Row), std::nullopt);
+    h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) { v.showRow(5, cx); });
+    h.tw.settle();
+    const at::Rect row = h.part(5, ChatTranscriptView::Part::Row);
+    QVERIFY(row.height() > 0);
+    QVERIFY2(std::abs(row.center().y - 250) < row.height(), qPrintable(QString::number(row.center().y)));
+    for (const int bad : {-1, 40}) {
+        h.view.update(h.app, [bad](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) { v.showRow(bad, cx); });
+        h.tw.settle();
+        QCOMPARE(h.part(5, ChatTranscriptView::Part::Row).top(), row.top());
+    }
+}
+
+// A search's match: the message at that line of the page framed in the accent.
+void TestAtramentChatTranscript::foundMessageFramed()
+{
+    Harness h;
+    const at::Color accent = h.chat().look().accent;
+    QVERIFY(!h.hasBorder(accent));
+    h.setLook({{u"foundLine"_s, 4}});
+    QCOMPARE(h.framed(accent, {2, 2, 2, 2}), 1); // (the answer's alone, two pixels wide)
+    h.setLook({{u"foundLine"_s, 0}});
+    QCOMPARE(h.framed(accent, {2, 2, 2, 2}), 0);
+    // A message on the page's first line (no frontmatter) is one too; −1 is none, a line-less one's too.
+    h.model.item(0)->setData(0, ChatMessageModel::LineRole);
+    h.tw.settle();
+    QCOMPARE(h.framed(accent, {2, 2, 2, 2}), 1);
+    h.model.item(0)->setData(-1, ChatMessageModel::LineRole);
+    h.setLook({{u"foundLine"_s, -1}});
+    QCOMPARE(h.framed(accent, {2, 2, 2, 2}), 0);
+}
+
+// The time under a bubble, on its side, in from the bubble's edge by the bubble's padding.
+void TestAtramentChatTranscript::timeOnItsSide()
+{
+    Harness h;
+    const float in = h.chat().look().space3;
+    const at::AccessibilityNode *mine = h.node(at::Role::Text, u"10:01");
+    const at::AccessibilityNode *theirs = h.node(at::Role::Text, u"10:02");
+    QVERIFY(mine && theirs);
+    const auto [m0, m1] = h.glyphs(mine->bounds);
+    const auto [t0, t1] = h.glyphs(theirs->bounds);
+    QVERIFY2(std::abs(h.part(0, ChatTranscriptView::Part::Bubble).right() - in - m1) < 2,
+             qPrintable(QString::number(m1)));
+    QVERIFY2(std::abs(h.part(1, ChatTranscriptView::Part::Bubble).left() + in - t0) < 2,
+             qPrintable(QString::number(t0)));
+}
+
+// A day's header above a later message has room above it (the first's does not).
+void TestAtramentChatTranscript::dayAboveALaterMessage()
+{
+    Harness h;
+    h.model.item(1)->setData(u"Wczoraj"_s, ChatMessageModel::DayRole);
+    h.tw.settle();
+    const float first = h.part(0, ChatTranscriptView::Part::Day).height();
+    const float later = h.part(1, ChatTranscriptView::Part::Day).height();
+    QCOMPARE(later - first, h.chat().look().space2);
+}
+
+// One message taller than the view opens at its end.
+void TestAtramentChatTranscript::longMessageOpensAtItsEnd()
+{
+    Harness h(700, 300, false);
+    h.model.appendRow(
+            message(u"assistant"_s, QString(u"Długi akapit o żółwiach. "_s).repeated(80) + u"\n\nKoniec."_s, 1));
+    h.setLook({{u"conversation"_s, u"AI/Długa.md"_s}});
+    const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
+    QVERIFY(bubble.height() > 300);
+    QVERIFY2(bubble.bottom() <= 300 && bubble.bottom() > 250, qPrintable(QString::number(bubble.bottom())));
+}
+
+// revealRow: the least scroll that shows a message; parts by their names.
+void TestAtramentChatTranscript::revealAndParts()
+{
+    Harness h(700, 500, false);
+    for (int i = 1; i <= 40; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.tw.settle();
+    h.view.update(h.app, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) { v.revealRow(3, cx); });
+    h.tw.settle();
+    QVERIFY(h.part(3, ChatTranscriptView::Part::Row).height() > 0);
+    QVERIFY(h.part(3, ChatTranscriptView::Part::Row).top() >= -0.5f);
+    // (What the last frame drew: the end it showed before is gone.)
+    QCOMPARE(h.chat().partBounds(39, ChatTranscriptView::Part::Row), std::nullopt);
+    QCOMPARE(h.chat().currentRow(), -1);
+    const std::pair<QString, ChatTranscriptView::Part> names[] = {
+            {u"bubble"_s, ChatTranscriptView::Part::Bubble}, {u"link"_s, ChatTranscriptView::Part::Link},
+            {u"day"_s, ChatTranscriptView::Part::Day},       {u"reveal"_s, ChatTranscriptView::Part::Reveal},
+            {u"wake"_s, ChatTranscriptView::Part::Wake},     {u"time"_s, ChatTranscriptView::Part::Time},
+            {u"row"_s, ChatTranscriptView::Part::Row},       {u"cokolwiek"_s, ChatTranscriptView::Part::Row}};
+    for (const auto &[name, part] : names)
+        QVERIFY2(ChatTranscriptView::partNamed(name) == part, qPrintable(name));
+}
+
+// The conversation's rows come after the view opened (the model reads the page later): shown from
+// their end.
+void TestAtramentChatTranscript::rowsAfterTheViewOpened()
+{
+    Harness h(700, 500, false);
+    h.setLook({{u"conversation"_s, u"AI/Rozmowa.md"_s}});
+    for (int i = 1; i <= 40; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.tw.settle();
+    QVERIFY(h.part(39, ChatTranscriptView::Part::Bubble).height() > 0);
+    QCOMPARE(h.chat().partBounds(0, ChatTranscriptView::Part::Row), std::nullopt);
+}
+
+// A bubble's text starts inside its frame and padding; lines of a list one after another 2 px
+// apart, a paragraph after a blank line further down; a bullet's text after the marker's column.
+void TestAtramentChatTranscript::bubblePaddingAndSpacing()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"- pierwszy\n- drugi\n\nAkapit po przerwie"_s, 1));
+    h.tw.settle();
+    const ChatLook &look = h.chat().look();
+    const at::Rect bubble = h.part(0, ChatTranscriptView::Part::Bubble);
+    const at::AccessibilityNode *first = h.node(at::Role::Text, u"pierwszy");
+    const at::AccessibilityNode *second = h.node(at::Role::Text, u"drugi");
+    const at::AccessibilityNode *para = h.node(at::Role::Text, u"Akapit po przerwie");
+    QVERIFY(first && second && para);
+    QCOMPARE(first->bounds.top() - bubble.top(), 1 + look.space2 + 1);        // the frame, the padding
+    QCOMPARE(first->bounds.left() - bubble.left(), 1 + look.space3 + 14 + 6); // the marker's column, the gap
+    QCOMPARE(second->bounds.top() - first->bounds.bottom(), 2.0f);
+    QCOMPARE(para->bounds.top() - second->bounds.bottom(), look.space2);
+}
+
+// An empty message (a picture's alone): a bubble as small as ChatView's, 24 px and the padding.
+void TestAtramentChatTranscript::emptyMessageBubble()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"user"_s, QString(), 1));
+    h.tw.settle();
+    QCOMPARE(h.part(0, ChatTranscriptView::Part::Bubble).width(), 24 + 2 * h.chat().look().space3);
+}
+
+// A message with links: its first is the row's link part (a self-test clicks there).
+void TestAtramentChatTranscript::firstLinkOfMany()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Zobacz [[Alfa]], potem [[Beta]] i [[Gamma]]."_s, 1));
+    h.tw.settle();
+    h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Link).center());
+    QVERIFY2(h.actions.last().contains(u"Alfa"_s), qPrintable(h.actions.last()));
+}
+
+void TestAtramentChatTranscript::lookFromItsMap()
+{
+    const ChatLook defaults;
+    const ChatLook look = ChatLook::fromMap({{u"mine"_s, QColor(u"#aa0000"_s)},
+                                             {u"text"_s, QColor(u"#00aa00"_s)},
+                                             {u"textSize"_s, 17},
+                                             {u"editorFamily"_s, u"Brulion Literata"_s},
+                                             {u"monoFamily"_s, u"Brulion Mono"_s},
+                                             {u"uiFamily"_s, u"X"_s},
+                                             {u"notSent"_s, u"nie dostaje"_s},
+                                             {u"foundLine"_s, 7},
+                                             {u"touch"_s, true}});
+    QCOMPARE(look.mine, at::rgb(0xaa0000));
+    QCOMPARE(look.page.text, at::rgb(0x00aa00));
+    QCOMPARE(look.theirs, defaults.theirs);
+    QCOMPARE(look.textSize, 17.0f);
+    QCOMPARE(look.lineHeight, defaults.lineHeight);
+    QVERIFY(look.page.bodyFamily == u"Brulion Literata");
+    QVERIFY(look.page.codeFamily == u"Brulion Mono");
+    QVERIFY(look.uiFamily == u"X");
+    QCOMPARE(look.notSent, u"nie dostaje"_s);
+    QCOMPARE(look.foundLine, 7);
+    QVERIFY(look.touch);
+    QCOMPARE(ChatLook::fromMap({}).foundLine, -1);
+    QVERIFY(ChatLook::fromMap({}).page.bodyFamily == defaults.page.bodyFamily);
+}
+
+QTEST_GUILESS_MAIN(TestAtramentChatTranscript)
+#include "tst_atrament_chattranscript.moc"

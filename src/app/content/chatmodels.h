@@ -131,6 +131,10 @@ public:
     /// `markdown` as a message of this conversation shows it (renderMessage): the answer being
     /// written, before it is one of the rows.
     Q_INVOKABLE QString render(const QString &markdown) const;
+    /// The context this conversation's messages are rendered with (links resolved in the notebook,
+    /// today, the locale, the palette; a plain one while no notebook is open): the chat drawn by
+    /// Atrament reads a message's blocks with it (views/atrament/chattranscript.h).
+    markdown::RenderContext messageContext() const;
     /// The user's question the message at `row` answers: the user's messages of its turn (a run
     /// of them joined by a blank line) without their pictures; "" when none comes before it.
     Q_INVOKABLE QString questionBefore(int row) const;

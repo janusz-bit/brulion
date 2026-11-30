@@ -1784,6 +1784,8 @@ conversation (docs/EXTENSIONS.md "Chat partners"), or an AI agent of the user's 
   link with the message and the conversation's partner, no notebook named —
   `AppController.chatPromptLink()`; the palette's **AI: Copy prompt link**, `ai.copyPromptLink` while
   the chat shows, copies the draft's with its page through the uiAction `chat:copyPromptLink`) — on a drawing (below) also **Copy source** (`chatMessageCopySource`).
+  The menu is one component, `ChatMessageMenu.qml` (the QML list's and the list drawn by Atrament's),
+  telling what was chosen by name; `ChatView.messageChosen()` does it.
   Above them a row with who answers (`chatPartner`, shown when an extension offers a partner
   or the page names one: its menu, `chatPartnerMenu`, changes it for the next turns —
   `WorkspaceChats.setPartner()` writes the page's `partner:`), the page it is about (a chip that
@@ -7286,6 +7288,19 @@ between the controls, ← / → pick, Space and Enter press. Appearance's theme 
 the accent its round swatches (one line beside the text, even lines below it on compact windows;
 "Custom…" opens the colour dialog), "Restore the default look…" asks first as the QML button. A
 group is as tall as its rows (the view tells its height), so the page scrolls it with the rest.
+
+The AI chat's messages are drawn by Atrament only with `--atrament-chat` (`DevTools.atramentChat`,
+where Atrament is built: the list's footer — the turn's changes, the answer being written, the
+cards — is not drawn yet, so the flag is a developer's): `qml/views/ChatAtramentList.qml` over
+`src/app/views/atrament/chattranscript.h` in the `chatMessages` ListView's place. A message is a row
+as the delegate draws it — its day above it, the "not sent" rule, a reported or hidden answer's line
+with Show / Fold, a sub-conversation's header, the bubble (the user's on the right on the accent,
+the AI's on the left framed, as wide as its text, a message not sent faded) and the time under it;
+the bubble's text is the message's blocks (`chatblocks.h`: paragraphs, headings, list items,
+quotes, code, rules, tables as grids). A click on a link follows it, a right-click (a long press on
+a touch screen) opens the message's menu at the pointer — the same `ChatMessageMenu.qml` as the QML
+list's; the list opens at its end and stays there while messages come. Not drawn yet: pictures,
+drawings, the work log, selecting a message's text.
 
 ### Pictures hold their pixels only near the view
 

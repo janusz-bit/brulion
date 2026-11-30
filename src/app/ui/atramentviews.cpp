@@ -3,6 +3,7 @@
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
+// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —,
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows);
 // their look from `viewLook` and
@@ -13,6 +14,8 @@
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
 #include "agendaview.h"
 #include "calendarmodel.h"
+#include "chatmodels.h"
+#include "chattranscript.h"
 #include "codefiledocument.h"
 #include "codelinesview.h"
 #include "dateshelper.h"
@@ -136,6 +139,7 @@ void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::SettingsView &, QQmlEngine *) { }
 void configure(views::DiffView &, QQmlEngine *) { }
 void configure(views::CodeLinesView &, QQmlEngine *) { }
+void configure(views::ChatTranscriptView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);
@@ -193,7 +197,8 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"month", &make<views::MonthView, brulion::planning::CalendarModel>},
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},
                        {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>},
-                       {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>}};
+                       {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>},
+                       {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>}};
 
 const Kind *kindNamed(const QString &name)
 {

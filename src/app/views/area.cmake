@@ -1,7 +1,7 @@
 # Views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)"; included by
 # src/app/CMakeLists.txt in its scope, after the editor's and the planning areas): the
 # brulion_views_atrament library — the Tasks view's list (views/atrament/tasksview.h), the Search
-# view's results (searchview.h) — where the
+# view's results (searchview.h), the AI chat's messages (chattranscript.h) — where the
 # block editor drawn by Atrament is built, its rendered spans and icons shared. AtramentView
 # (ui/atramentview.cpp, part of the app) shows them as `view: "tasks"` / `"search"`
 # (BRULION_HAS_ATRAMENT_VIEWS).
@@ -13,7 +13,8 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
     qt_target_qml_sources(brulion QML_FILES qml/planning/TasksAtramentList.qml qml/content/SearchAtramentList.qml qml/content/SearchAtramentField.qml
         qml/planning/CalendarAgendaAtramentList.qml qml/planning/CalendarMonthAtramentGrid.qml
         qml/planning/CalendarWeekAtramentGrid.qml qml/planning/CalendarDayAtramentPanel.qml
-        qml/codefiles/CodeFileAtramentLines.qml qml/shell/SettingsAtramentGroup.qml qml/gitpanel/GitDiffAtramentRows.qml)
+        qml/codefiles/CodeFileAtramentLines.qml qml/shell/SettingsAtramentGroup.qml qml/gitpanel/GitDiffAtramentRows.qml
+        qml/views/ChatAtramentList.qml)
     if(BRULION_DEV_QML_ENABLED)
         qt_target_qml_sources(brulion QML_FILES qml/dev/TasksAtramentSelfTest.qml qml/dev/SearchAtramentSelfTest.qml
             qml/dev/AgendaAtramentSelfTest.qml qml/dev/MonthAtramentSelfTest.qml
@@ -25,6 +26,7 @@ if(TARGET brulion_editor_atrament AND TARGET brulion_planning)
             qml/dev/SettingsPrivacyAtramentSelfTest.qml qml/dev/SettingsAutomationAtramentSelfTest.qml
             qml/dev/SettingsBackupsAtramentSelfTest.qml qml/dev/SettingsSyncAtramentSelfTest.qml
             qml/dev/SettingsSearchAtramentSelfTest.qml qml/dev/SettingsShortcutsAtramentSelfTest.qml
-            qml/dev/SettingsExtensionsAtramentSelfTest.qml qml/dev/SettingsAiAtramentSelfTest.qml)
+            qml/dev/SettingsExtensionsAtramentSelfTest.qml qml/dev/SettingsAiAtramentSelfTest.qml
+            qml/dev/ChatAtramentSelfTest.qml)
     endif()
 endif()

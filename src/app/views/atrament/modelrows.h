@@ -58,8 +58,9 @@ public:
     atrament::RowHeights &heights() { return m_heights; }
     const atrament::RowHeights &heights() const { return m_heights; }
     atrament::ListHandle &list() { return m_list; }
-    // The next frame shows `row` (the least scroll that does); false: no such row.
-    bool reveal(int row);
+    // The next frame shows `row` at `position` (reveal: the least scroll that does); false: no such row.
+    bool show(int row, atrament::ListPosition position);
+    bool reveal(int row) { return show(row, atrament::ListPosition::Nearest); }
     // Every height an estimate again (another look).
     void remeasure() { m_heights.markAllEstimated(); }
     // A view's new look: its rows measured again, the view drawn again.

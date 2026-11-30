@@ -73,6 +73,9 @@ class DevTools : public QObject {
     /// `--atrament-views`: the Tasks view's rows drawn by Atrament whatever the device's setting
     /// (AppSettings.viewsAtrament; the self-tests never write it) — where Atrament is built.
     Q_PROPERTY(bool atramentViews READ atramentViews CONSTANT FINAL)
+    /// `--atrament-chat`: the AI chat's messages drawn by Atrament (ChatAtramentList, without the
+    /// list's footer yet: a developer's until it is drawn too) — where Atrament is built.
+    Q_PROPERTY(bool atramentChat READ atramentChat CONSTANT FINAL)
     Q_PROPERTY(QString theme READ theme CONSTANT FINAL)
     /// --accent: a preset's name, "custom" for a colour (customAccent), "" without the option.
     Q_PROPERTY(QString accentName READ accentName CONSTANT FINAL)
@@ -109,6 +112,7 @@ public:
     QString editorScript() const { return m_editorScript; }
     bool atramentEditor() const { return m_atramentEditor; }
     bool atramentViews() const { return m_atramentViews; }
+    bool atramentChat() const { return m_atramentChat; }
     QString theme() const { return m_theme; }
     QString accentName() const { return m_accentName; }
     QString customAccent() const { return m_customAccent; }
@@ -155,6 +159,7 @@ private:
     bool m_atrament = false;
     bool m_atramentEditor = false;
     bool m_atramentViews = false;
+    bool m_atramentChat = false;
     QString m_section;
     bool m_editor = false;
     QString m_editorScript;
