@@ -359,6 +359,40 @@ bool PlanningActions::setTaskDate(const QString &path, int line, const QString &
     return after != content && writeChange(path, content, after);
 }
 
+namespace {
+
+// `content` without the list item `range` and its line break (the one before it when it is the
+// last line).
+QString withoutItem(const QString &content, markdown::TextRange range)
+{
+    qsizetype from = range.from;
+    qsizetype to = range.to;
+    if (content.mid(to, 2) == u"\r\n")
+        to += 2;
+    else if (to < content.size())
+        to += 1; // "\n" (or a lone "\r")
+    else if (from > 0)
+        from -= from >= 2 && content.mid(from - 2, 2) == u"\r\n" ? 2 : 1;
+    return content.left(from) + content.mid(to);
+}
+
+} // namespace
+
+bool PlanningActions::deleteTask(const QString &path, int line, const QString &text)
+{
+    if (!m_host)
+        return false;
+    bool ok = false;
+    const QString content = m_host->read(path, &ok);
+    if (!ok)
+        return fail(tr("The page could not be read."));
+    const int at = locateTask(path, content, line, text);
+    const std::optional<markdown::TextRange> item = at < 0 ? std::nullopt : markdown::listItemRange(content, at);
+    if (!item)
+        return fail(tr("The task was changed in the meantime."));
+    return writeChange(path, content, withoutItem(content, *item));
+}
+
 bool PlanningActions::addTaskReminder(const QString &path, int line, const QString &text, const QString &at,
                                       bool alarm)
 {

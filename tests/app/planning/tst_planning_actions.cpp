@@ -285,6 +285,58 @@ private Q_SLOTS:
         QCOMPARE(host.file(u"Zakupy.md"_s), page);
     }
 
+    // "Delete" swiped on a Tasks row: the task's list item with its notes and subtasks and its line
+    // break (CRLF kept elsewhere), found again when the line moved; the last line takes the break
+    // before it; undone; a task that is gone or no list item fails and writes nothing.
+    void deleteTask()
+    {
+        FakeEditorHost host;
+        const QString page = u"- nowy wpis\r\n- [ ] Kupić żółty ser ^ser01\r\n  notatka\r\n  - [ ] Sprawdzić cenę\r\n"
+                             "- [ ] Zostaje\r\n"_s;
+        host.setFile(u"Zakupy.md"_s, page);
+        PlanningActions actions;
+        actions.setHost(&host);
+        // The view still has the task on line 0.
+        QVERIFY(actions.deleteTask(u"Zakupy.md"_s, 0, u"Kupić żółty ser"_s));
+        QCOMPARE(host.file(u"Zakupy.md"_s), u"- nowy wpis\r\n- [ ] Zostaje\r\n"_s);
+        QVERIFY(actions.canUndo());
+        QVERIFY(actions.undo());
+        QCOMPARE(host.file(u"Zakupy.md"_s), page);
+        // A subtask alone: its parent and its notes stay.
+        QVERIFY(actions.deleteTask(u"Zakupy.md"_s, 3, u"Sprawdzić cenę"_s));
+        QCOMPARE(host.file(u"Zakupy.md"_s),
+                 u"- nowy wpis\r\n- [ ] Kupić żółty ser ^ser01\r\n  notatka\r\n- [ ] Zostaje\r\n"_s);
+        QVERIFY(actions.undo());
+
+        // The last line without a break: the break before it goes ("\n" and "\r\n").
+        host.setFile(u"Koniec.md"_s, u"# Lista\n- [ ] Ostatnie"_s);
+        QVERIFY(actions.deleteTask(u"Koniec.md"_s, 1, u"Ostatnie"_s));
+        QCOMPARE(host.file(u"Koniec.md"_s), u"# Lista"_s);
+        host.setFile(u"Koniec.md"_s, u"# Lista\r\n- [ ] Ostatnie"_s);
+        QVERIFY(actions.deleteTask(u"Koniec.md"_s, 1, u"Ostatnie"_s));
+        QCOMPARE(host.file(u"Koniec.md"_s), u"# Lista"_s);
+        // The only line: nothing is left.
+        host.setFile(u"Jedno.md"_s, u"- [ ] Jedyne"_s);
+        QVERIFY(actions.deleteTask(u"Jedno.md"_s, 0, u"Jedyne"_s));
+        QCOMPARE(host.file(u"Jedno.md"_s), QString());
+        // Its break "\n" in a file of "\n".
+        host.setFile(u"Dwa.md"_s, u"- [ ] Pierwsze\n- [ ] Drugie\n"_s);
+        QVERIFY(actions.deleteTask(u"Dwa.md"_s, 0, u"Pierwsze"_s));
+        QCOMPARE(host.file(u"Dwa.md"_s), u"- [ ] Drugie\n"_s);
+
+        // Gone (another text), or a task that is no list item (a Logseq keyword paragraph): nothing.
+        QSignalSpy failed(&actions, &PlanningActions::failed);
+        QVERIFY(!actions.deleteTask(u"Zakupy.md"_s, 1, u"Kupić mleko"_s));
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(host.file(u"Zakupy.md"_s), page);
+        host.setFile(u"Akapit.md"_s, u"TODO Zadanie w akapicie\n"_s);
+        QVERIFY(!actions.deleteTask(u"Akapit.md"_s, 0, u"Zadanie w akapicie"_s));
+        QCOMPARE(host.file(u"Akapit.md"_s), u"TODO Zadanie w akapicie\n"_s);
+        QVERIFY(!actions.deleteTask(u"Brak.md"_s, 0, u"Nic"_s)); // a page that cannot be read
+        PlanningActions hostless;
+        QVERIFY(!hostless.deleteTask(u"Zakupy.md"_s, 1, u"Kupić żółty ser"_s));
+    }
+
     // "Add date" → "Pick a date…" switched to "Reminder" / "Alarm": a reminder appended to the
     // task's first line (before its block id, CRLF kept), next to one it has; undone.
     void addTaskReminder()

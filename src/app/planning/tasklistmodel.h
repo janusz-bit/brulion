@@ -55,7 +55,9 @@
 // (EditorHost::macrosChanged) only the rows that show a macro are rendered again (a hidden model:
 // when shown). Without a host a macro shows as written.
 //
-// Header roles: rowType, section, sectionLabel, sectionCount, collapsed.
+// Header roles: rowType, section, sectionLabel, sectionCount, collapsed, sectionRange (the days the
+// section covers, for the new look's meta: Today's, Tomorrow's and This week's — "cz 15 paź",
+// "pt 16 paź – nd 18 paź" —, "" for the others).
 // A task row's section is the section it is shown in; depth: 0, or how deep a subtask is nested;
 // subtaskCount: the subtasks listed under it (any depth, also folded ones); folded: they are hidden.
 // Task roles (also on headers, empty): key ("path:line"), text (plain), html (escaped rich
@@ -191,6 +193,7 @@ public:
         DepthRole,
         SubtaskCountRole,
         FoldedRole,
+        SectionRangeRole,
     };
     Q_ENUM(Role)
 
@@ -401,6 +404,8 @@ private:
     void setFilter(QString &filter, const QString &value);
     QVariant taskRowData(const Item &item, int role) const;
     QVariant sectionRowData(const QString &section, int role) const;
+    /// SectionRangeRole: the days `section` covers ("" when it covers no fixed days).
+    QString sectionRange(const QString &section) const;
     QString pageQueryValue(const QString &path) const;
     /// The item's rich text (HtmlRole): rendered, its macros as the host shows them.
     QString renderItem(const Item &item) const;

@@ -1,6 +1,7 @@
 #include "tasklistmodel.h"
 #include "dates/languages.h"
 
+#include "dates/format.h"
 #include "dates/local.h"
 #include "dates/recurrence.h"
 #include "index/query.h"
@@ -278,6 +279,7 @@ QVariant TaskListModel::sectionRowData(const QString &section, int role) const
     case Qt::DisplayRole: return sectionLabel(section);
     case SectionCountRole: return m_sectionCounts.value(section);
     case CollapsedRole: return m_collapsed.contains(section);
+    case SectionRangeRole: return sectionRange(section);
     case KeyRole: return QString(u"header:"_s + section);
     case LineRole:
     case DepthRole:
@@ -318,6 +320,23 @@ QVariant TaskListModel::sectionRowData(const QString &section, int role) const
     case CreatedRole: return QString();
     default: return {};
     }
+}
+
+QString TaskListModel::sectionRange(const QString &section) const
+{
+    const QDate today = currentDay();
+    const dates::UiLocale loc = dates::uiLocaleOr(m_locale);
+    const auto day = [&](QDate d) { return dates::formatDateShort(d, loc, today.year()); };
+    if (section == u"today")
+        return day(today);
+    if (section == u"tomorrow")
+        return day(today.addDays(1));
+    if (section != u"thisWeek")
+        return {};
+    // (From the day after tomorrow to the week's end: one day when that is all.)
+    const QDate from = today.addDays(2);
+    const QDate to = dates::endOfWeek(today, weekStartDay());
+    return from >= to ? day(to) : day(from) + u" – "_s + day(to);
 }
 
 QVariant TaskListModel::taskRowData(const Item &item, int role) const
@@ -496,6 +515,7 @@ QHash<int, QByteArray> TaskListModel::roleNames() const
             {DepthRole, "depth"},
             {SubtaskCountRole, "subtaskCount"},
             {FoldedRole, "folded"},
+            {SectionRangeRole, "sectionRange"},
             {TimeLabelRole, "timeLabel"},
             {ClockRunningRole, "clockRunning"},
             {ReminderLabelRole, "reminderLabel"},

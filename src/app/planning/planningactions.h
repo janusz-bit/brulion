@@ -126,6 +126,11 @@ public:
     /// Only that line changes; undo() puts the file back. False (and failed()) when the task is gone.
     Q_INVOKABLE bool setTaskDate(const QString &path, int line, const QString &text, const QString &field,
                                  const QString &spec);
+    /// Delete the task on `line` of `path` (or the one with plain text `text` nearest to it): its
+    /// list item with everything under it (its notes, its subtasks) and its line break — the
+    /// Tasks view's "Delete" swiped on a phone. The other lines stay byte for byte; undo() puts
+    /// the file back. False (and failed()) when the task is gone or is not a list item.
+    Q_INVOKABLE bool deleteTask(const QString &path, int line, const QString &text);
     /// Add a reminder (`⏰`, `⏰!` with `alarm`) at `at` ("YYYY-MM-DD HH:mm") to the task found as
     /// setTaskDate() finds it ("Add date" → "Pick a date…" switched to "Reminder" / "Alarm"):
     /// appended to its first line (a reminder it has stays). Only that line changes; undo() puts

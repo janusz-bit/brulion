@@ -247,6 +247,29 @@ private Q_SLOTS:
         QVERIFY(!m.collapsedSections().contains(u"done"_s));
         m.toggleSection(u"done"_s);
         QVERIFY(textsIn(m, u"done"_s).isEmpty());
+
+        // The days a header's section covers (the new look's meta): Today's, Tomorrow's, This
+        // week's from the day after tomorrow to Sunday; none for the others, nor for a task row.
+        const auto range = [&m](const QString &section) {
+            for (int r = 0; r < m.rowCount(); ++r)
+                if (m.data(m.index(r, 0), TaskListModel::RowTypeRole).toString() == u"header"
+                    && m.data(m.index(r, 0), TaskListModel::SectionRole).toString() == section)
+                    return m.data(m.index(r, 0), TaskListModel::SectionRangeRole).toString();
+            return u"(no header)"_s;
+        };
+        m.setLocale(u"pl"_s);
+        QCOMPARE(range(u"today"_s), u"czw 15 paź"_s);
+        QCOMPARE(range(u"tomorrow"_s), u"pt 16 paź"_s);
+        QCOMPARE(range(u"thisWeek"_s), u"sob 17 paź – nd 18 paź"_s);
+        for (const QString &none : {u"overdue"_s, u"later"_s, u"noDate"_s, u"done"_s})
+            QCOMPARE(range(none), QString());
+        QCOMPARE(m.data(m.index(1, 0), TaskListModel::SectionRangeRole).toString(), QString());
+        QCOMPARE(m.roleNames().value(TaskListModel::SectionRangeRole), QByteArray("sectionRange"));
+        // On Friday this week has one day left: Sunday.
+        m.setToday(u"2026-10-16"_s);
+        QCOMPARE(range(u"thisWeek"_s), u"nd 18 paź"_s);
+        m.setLocale(u"en"_s);
+        QCOMPARE(range(u"today"_s), u"Fri, Oct 16"_s);
     }
 
     void taskRoles()
