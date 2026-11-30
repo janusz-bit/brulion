@@ -1,5 +1,6 @@
 #include "webgl2renderer.h"
 
+#include "handle.h"
 #include "pagesync.h"
 
 #if defined(__EMSCRIPTEN__)
@@ -23,51 +24,27 @@ namespace {
 // The attribute locations every kind may use: 0 the unit square's corner, 1… its vec4s.
 constexpr int kMaxVec4s = 9;
 
-// A GL name freed with `Delete` (glDeleteTextures and the like take a count and an array).
-template<void (*Delete)(GLsizei, const GLuint *)>
-struct Name {
-    GLuint id = 0;
-    Name() = default;
-    explicit Name(GLuint name) : id(name) { }
-    ~Name() { reset(); }
-    Name(const Name &) = delete;
-    Name &operator=(const Name &) = delete;
-    Name(Name &&o) noexcept : id(std::exchange(o.id, 0)) { }
-    Name &operator=(Name &&o) noexcept
-    {
-        if (this != &o) {
-            reset();
-            id = std::exchange(o.id, 0);
-        }
-        return *this;
-    }
-    void reset()
-    {
-        if (id)
-            Delete(1, &id);
-        id = 0;
-    }
-};
-void deleteTextures(GLsizei n, const GLuint *names)
+// GL names owned (gpu/handle.h): deleted one at a time.
+void deleteTexture(GLuint name)
 {
-    glDeleteTextures(n, names);
+    glDeleteTextures(1, &name);
 }
-void deleteBuffers(GLsizei n, const GLuint *names)
+void deleteBuffer(GLuint name)
 {
-    glDeleteBuffers(n, names);
+    glDeleteBuffers(1, &name);
 }
-void deleteFramebuffers(GLsizei n, const GLuint *names)
+void deleteFramebuffer(GLuint name)
 {
-    glDeleteFramebuffers(n, names);
+    glDeleteFramebuffers(1, &name);
 }
-void deleteVertexArrays(GLsizei n, const GLuint *names)
+void deleteVertexArray(GLuint name)
 {
-    glDeleteVertexArrays(n, names);
+    glDeleteVertexArrays(1, &name);
 }
-using TextureName = Name<deleteTextures>;
-using BufferName = Name<deleteBuffers>;
-using FramebufferName = Name<deleteFramebuffers>;
-using VertexArrayName = Name<deleteVertexArrays>;
+using TextureName = Handle<GLuint, deleteTexture>;
+using BufferName = Handle<GLuint, deleteBuffer>;
+using FramebufferName = Handle<GLuint, deleteFramebuffer>;
+using VertexArrayName = Handle<GLuint, deleteVertexArray>;
 
 struct Program {
     GLuint id = 0;
@@ -192,8 +169,7 @@ struct WebGl2Renderer::State {
     bool build();
     std::size_t uploadWhole(PageMirror &m, const AtlasPage &page);
     std::size_t uploadDirty(PageMirror &m, const AtlasPage &page);
-    std::size_t syncAtlas(int slot, Atlas &atlas);
-    std::size_t syncPictures(const GpuFrame &frame);
+    std::size_t makePicture(PictureMirror &m, const ImageData &image);
     GLuint textureOf(const GpuBatch &batch) const;
     void uploadInstances(const GpuFrame &frame);
     void draw(const GpuFrame &frame, GLuint framebuffer, Color clear, float opacity, Stats &stats);
@@ -213,9 +189,9 @@ bool WebGl2Renderer::State::build()
     corners = BufferName(id);
     glGenBuffers(1, &id);
     instances = BufferName(id);
-    glBindVertexArray(vertexArray.id);
+    glBindVertexArray(vertexArray.get());
     static const float unitSquare[8] = {0, 0, 1, 0, 0, 1, 1, 1};
-    glBindBuffer(GL_ARRAY_BUFFER, corners.id);
+    glBindBuffer(GL_ARRAY_BUFFER, corners.get());
     glBufferData(GL_ARRAY_BUFFER, sizeof unitSquare, unitSquare, GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
@@ -243,7 +219,7 @@ std::size_t WebGl2Renderer::State::uploadDirty(PageMirror &m, const AtlasPage &p
     const std::optional<pagesync::TexelRect> r = pagesync::dirtyRect(page);
     if (!r)
         return 0;
-    glBindTexture(GL_TEXTURE_2D, m.texture.id);
+    glBindTexture(GL_TEXTURE_2D, m.texture.get());
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, page.width);
     const bool alpha = page.kind == AtlasKind::Alpha;
@@ -253,20 +229,11 @@ std::size_t WebGl2Renderer::State::uploadDirty(PageMirror &m, const AtlasPage &p
     return std::size_t(r->width) * std::size_t(r->height) * std::size_t(page.bytesPerPixel());
 }
 
-std::size_t WebGl2Renderer::State::syncAtlas(int slot, Atlas &atlas)
+// A picture's texture (pagesync::syncFrame: once per picture shown).
+std::size_t WebGl2Renderer::State::makePicture(PictureMirror &m, const ImageData &image)
 {
-    return pagesync::sync(
-            pages[std::size_t(slot)], atlas,
-            [this](PageMirror &m, const AtlasPage &page) { return uploadWhole(m, page); },
-            [this](PageMirror &m, const AtlasPage &page) { return uploadDirty(m, page); });
-}
-
-std::size_t WebGl2Renderer::State::syncPictures(const GpuFrame &frame)
-{
-    return pagesync::syncPictures(pictures, frame, frameNumber, [](PictureMirror &m, const ImageData &image) {
-        m.texture = makeTexture(image.width, image.height, AtlasKind::Color, image.pixels.data());
-        return image.pixels.size() * sizeof(Pixel);
-    });
+    m.texture = makeTexture(image.width, image.height, AtlasKind::Color, image.pixels.data());
+    return image.pixels.size() * sizeof(Pixel);
 }
 
 // The texture a batch samples (one that could not be made: an empty one, nothing to sample).
@@ -275,20 +242,20 @@ GLuint WebGl2Renderer::State::textureOf(const GpuBatch &batch) const
     GLuint id = 0;
     if (batch.texture.source == GpuTexture::Source::Picture) {
         if (auto it = pictures.find(batch.texture.image); it != pictures.end())
-            id = it->second.texture.id;
+            id = it->second.texture.get();
     } else if (batch.texture.source != GpuTexture::Source::None) {
         const auto &mirrors = pages[batch.texture.source == GpuTexture::Source::Atlas ? 0 : 1];
         if (batch.texture.page < mirrors.size())
-            id = mirrors[batch.texture.page].texture.id;
+            id = mirrors[batch.texture.page].texture.get();
     }
     if (id)
         return id;
-    return batch.kind == GpuKind::Sprite ? emptyAlpha.id : emptyColor.id;
+    return batch.kind == GpuKind::Sprite ? emptyAlpha.get() : emptyColor.get();
 }
 
 void WebGl2Renderer::State::uploadInstances(const GpuFrame &frame)
 {
-    glBindBuffer(GL_ARRAY_BUFFER, instances.id);
+    glBindBuffer(GL_ARRAY_BUFFER, instances.get());
     if (frame.instances.size() > instancesSize) {
         instancesSize = std::max(frame.instances.size(), instancesSize * 2);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(instancesSize), nullptr, GL_STREAM_DRAW);
@@ -312,8 +279,8 @@ void WebGl2Renderer::State::draw(const GpuFrame &frame, GLuint framebuffer, Colo
     glClear(GL_COLOR_BUFFER_BIT);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // premultiplied source-over
-    glBindVertexArray(vertexArray.id);
-    glBindBuffer(GL_ARRAY_BUFFER, instances.id);
+    glBindVertexArray(vertexArray.get());
+    glBindBuffer(GL_ARRAY_BUFFER, instances.get());
     glActiveTexture(GL_TEXTURE0);
     const float w = float(std::max(1, frame.width));
     const float h = float(std::max(1, frame.height));
@@ -370,17 +337,10 @@ void WebGl2Renderer::render(const GpuFrame &frame, Atlas &atlas, Atlas &pathAtla
                             float opacity)
 {
     State &s = *m_state;
-    m_stats = {};
-    if (!s.valid)
-        return;
-    ++s.frameNumber;
-    m_stats.uploadedBytes = s.syncAtlas(0, atlas) + s.syncAtlas(1, pathAtlas) + s.syncPictures(frame);
-    s.uploadInstances(frame);
-    s.draw(frame, GLuint(framebuffer), clear, opacity, m_stats);
-    m_stats.textures = s.pictures.size();
-    for (const auto &mirrors : s.pages)
-        m_stats.textures += std::size_t(std::count_if(mirrors.begin(), mirrors.end(),
-                                                      [](const State::PageMirror &m) { return m.texture.id != 0; }));
+    pagesync::renderFrame(s, m_stats, frame, atlas, pathAtlas, [&](Stats &stats) {
+        s.uploadInstances(frame);
+        s.draw(frame, GLuint(framebuffer), clear, opacity, stats);
+    });
 }
 
 // ---- offscreen
@@ -396,13 +356,13 @@ std::optional<std::vector<Pixel>> renderToPixels(WebGl2Renderer &renderer, const
     GLuint id = 0;
     glGenFramebuffers(1, &id);
     const FramebufferName framebuffer(id);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.id);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.id, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.get());
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.get(), 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         return std::nullopt;
-    renderer.render(frame, atlas, pathAtlas, framebuffer.id, clear, opacity);
+    renderer.render(frame, atlas, pathAtlas, framebuffer.get(), clear, opacity);
     std::vector<Pixel> pixels(std::size_t(w) * std::size_t(h));
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.id);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer.get());
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

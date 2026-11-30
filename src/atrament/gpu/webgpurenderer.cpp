@@ -1,5 +1,6 @@
 #include "webgpurenderer.h"
 
+#include "handle.h"
 #include "pagesync.h"
 
 #include <webgpu/webgpu.h>
@@ -51,33 +52,6 @@ const char *nameOfBackend(WGPUBackendType type)
     const auto *it = std::find_if(std::begin(names), std::end(names), [type](const auto &n) { return n.first == type; });
     return it != std::end(names) ? it->second : "other";
 }
-
-template<typename T, void (*Release)(T)>
-struct Handle {
-    T value = nullptr;
-    Handle() = default;
-    explicit Handle(T v) : value(v) { }
-    Handle(Handle &&o) noexcept : value(std::exchange(o.value, nullptr)) { }
-    Handle &operator=(Handle &&o) noexcept
-    {
-        if (this != &o) {
-            reset();
-            value = std::exchange(o.value, nullptr);
-        }
-        return *this;
-    }
-    Handle(const Handle &) = delete;
-    Handle &operator=(const Handle &) = delete;
-    ~Handle() { reset(); }
-    void reset(T v = nullptr)
-    {
-        if (value)
-            Release(value);
-        value = v;
-    }
-    T get() const { return value; }
-    explicit operator bool() const { return value != nullptr; }
-};
 
 using Buffer = Handle<WGPUBuffer, wgpuBufferRelease>;
 using Texture = Handle<WGPUTexture, wgpuTextureRelease>;
@@ -376,13 +350,12 @@ struct WebGpuRenderer::State {
     }
 
     bool build();
-    std::size_t syncAtlas(int slot, Atlas &atlas);
     std::size_t uploadWhole(PageMirror &m, const AtlasPage &page);
     std::size_t uploadDirty(PageMirror &m, const AtlasPage &page);
+    std::size_t makePicture(PictureMirror &m, const ImageData &image);
     void uploadFrame(const GpuFrame &frame, float opacity);
     void encode(const GpuFrame &frame, WGPUTextureView target, Color clear, Stats &stats);
     WGPUBindGroup pageGroup(GpuTexture texture) const;
-    std::size_t syncPictures(const GpuFrame &frame);
     WGPUBindGroup groupOf(const GpuBatch &batch) const;
 };
 
@@ -506,15 +479,6 @@ bool WebGpuRenderer::State::build()
     return plainGroup && emptyAlphaGroup && emptyColorGroup;
 }
 
-// Copies what changed in `atlas` since this renderer's last copy of each page (gpu/pagesync.h) and
-// marks the pages clean. Returns the bytes uploaded.
-std::size_t WebGpuRenderer::State::syncAtlas(int slot, Atlas &atlas)
-{
-    return pagesync::sync(
-            pages[std::size_t(slot)], atlas, [this](PageMirror &m, const AtlasPage &page) { return uploadWhole(m, page); },
-            [this](PageMirror &m, const AtlasPage &page) { return uploadDirty(m, page); });
-}
-
 // A new texture for the page (its size or kind changed, or it was cleaned by another renderer).
 std::size_t WebGpuRenderer::State::uploadWhole(PageMirror &m, const AtlasPage &page)
 {
@@ -542,17 +506,16 @@ std::size_t WebGpuRenderer::State::uploadDirty(PageMirror &m, const AtlasPage &p
     return std::size_t(r->width) * std::size_t(r->height) * std::size_t(bpp);
 }
 
-std::size_t WebGpuRenderer::State::syncPictures(const GpuFrame &frame)
+// A picture's texture (pagesync::syncFrame: once per picture shown).
+std::size_t WebGpuRenderer::State::makePicture(PictureMirror &m, const ImageData &image)
 {
-    return pagesync::syncPictures(pictures, frame, frameNumber, [this](PictureMirror &m, const ImageData &image) {
-        m.texture = texture(image.width, image.height, WGPUTextureFormat_RGBA8Unorm);
-        m.view.reset(wgpuTextureCreateView(m.texture.get(), nullptr));
-        m.group = texturedGroup(m.view.get());
-        const std::size_t bytes = image.pixels.size() * sizeof(Pixel);
-        write(m.texture.get(), 0, 0, image.width, image.height,
-              reinterpret_cast<const std::uint8_t *>(image.pixels.data()), image.width * 4, bytes);
-        return bytes;
-    });
+    m.texture = texture(image.width, image.height, WGPUTextureFormat_RGBA8Unorm);
+    m.view.reset(wgpuTextureCreateView(m.texture.get(), nullptr));
+    m.group = texturedGroup(m.view.get());
+    const std::size_t bytes = image.pixels.size() * sizeof(Pixel);
+    write(m.texture.get(), 0, 0, image.width, image.height, reinterpret_cast<const std::uint8_t *>(image.pixels.data()),
+          image.width * 4, bytes);
+    return bytes;
 }
 
 // A texture's bind group (null: none was made).
@@ -661,17 +624,10 @@ void WebGpuRenderer::render(const GpuFrame &frame, Atlas &atlas, Atlas &pathAtla
                             float opacity)
 {
     State &s = *m_state;
-    m_stats = {};
-    if (!s.valid)
-        return;
-    ++s.frameNumber;
-    m_stats.uploadedBytes = s.syncAtlas(0, atlas) + s.syncAtlas(1, pathAtlas) + s.syncPictures(frame);
-    s.uploadFrame(frame, opacity);
-    s.encode(frame, static_cast<WGPUTextureView>(targetView), clear, m_stats);
-    m_stats.textures = s.pictures.size();
-    for (const auto &mirrors : s.pages)
-        m_stats.textures += std::size_t(std::count_if(mirrors.begin(), mirrors.end(),
-                                                      [](const State::PageMirror &m) { return bool(m.texture); }));
+    pagesync::renderFrame(s, m_stats, frame, atlas, pathAtlas, [&](Stats &stats) {
+        s.uploadFrame(frame, opacity);
+        s.encode(frame, static_cast<WGPUTextureView>(targetView), clear, stats);
+    });
 }
 
 // ---- offscreen

@@ -127,4 +127,42 @@ std::size_t syncPictures(std::unordered_map<std::uint64_t, Mirror> &pictures, co
     return uploaded;
 }
 
+// A renderer's state before drawing `frame` (the next frame number; both atlases' pages; the frame's
+// pictures). `State` has `frameNumber`, `pages` (the atlas's mirrors, the path atlas's),
+// `pictures`, and uploadWhole, uploadDirty and makePicture. Returns the bytes uploaded.
+template<typename State>
+std::size_t syncFrame(State &s, const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas)
+{
+    ++s.frameNumber;
+    const auto whole = [&s](auto &m, const AtlasPage &page) { return s.uploadWhole(m, page); };
+    const auto dirty = [&s](auto &m, const AtlasPage &page) { return s.uploadDirty(m, page); };
+    return sync(s.pages[0], atlas, whole, dirty) + sync(s.pages[1], pathAtlas, whole, dirty)
+           + syncPictures(s.pictures, frame, s.frameNumber,
+                          [&s](auto &m, const ImageData &image) { return s.makePicture(m, image); });
+}
+
+// The textures a renderer's state mirrors: atlas pages copied, pictures kept.
+template<typename State>
+std::size_t texturesMirrored(const State &s)
+{
+    std::size_t count = s.pictures.size();
+    for (const auto &mirrors : s.pages)
+        for (const auto &m : mirrors)
+            count += m.copied ? 1 : 0;
+    return count;
+}
+
+// A renderer's render(): nothing when its state is not valid; else the frame's textures synced,
+// `draw(stats)` (the instances uploaded, the batches drawn), the textures counted.
+template<typename State, typename Stats, typename Draw>
+void renderFrame(State &s, Stats &stats, const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas, Draw &&draw)
+{
+    stats = {};
+    if (!s.valid)
+        return;
+    stats.uploadedBytes = syncFrame(s, frame, atlas, pathAtlas);
+    draw(stats);
+    stats.textures = texturesMirrored(s);
+}
+
 } // namespace brulion::atrament::pagesync
