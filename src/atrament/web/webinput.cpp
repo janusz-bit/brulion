@@ -1,0 +1,292 @@
+#include "web/webinput.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iterator>
+
+namespace brulion::atrament::web {
+
+namespace {
+
+// CSS cursors in CursorStyle's order.
+constexpr std::string_view kCursors[] = {
+        "default",   "text",       "pointer",    "crosshair",   "grab", "grabbing", "ew-resize",
+        "ns-resize", "col-resize", "row-resize", "not-allowed", "wait", "none",
+};
+static_assert(std::size(kCursors) == std::size_t(CursorStyle::None) + 1);
+
+struct KeyName {
+    std::u16string_view dom;
+    std::u16string_view name;
+};
+
+constexpr std::array kKeyNames{
+        KeyName{u"Enter", u"enter"},       KeyName{u"Escape", u"escape"},     KeyName{u"Tab", u"tab"},
+        KeyName{u"Backspace", u"backspace"}, KeyName{u"Delete", u"delete"},   KeyName{u"Insert", u"insert"},
+        KeyName{u"Home", u"home"},         KeyName{u"End", u"end"},           KeyName{u"PageUp", u"pageup"},
+        KeyName{u"PageDown", u"pagedown"}, KeyName{u"ArrowLeft", u"left"},    KeyName{u"ArrowRight", u"right"},
+        KeyName{u"ArrowUp", u"up"},        KeyName{u"ArrowDown", u"down"},    KeyName{u" ", u"space"},
+        KeyName{u"ContextMenu", u"menu"},  KeyName{u"BrowserBack", u"back"},
+};
+
+bool isAsciiUpper(char16_t c) { return c >= u'A' && c <= u'Z'; }
+bool isAsciiLower(char16_t c) { return c >= u'a' && c <= u'z'; }
+bool isDigit(char16_t c) { return c >= u'0' && c <= u'9'; }
+
+// A named key value of the DOM ("Enter", "F5", "AltGraph"): ASCII letters and digits, more than
+// one, the first upper-case. Anything else is the text the key types.
+bool isNamedValue(std::u16string_view key)
+{
+    return key.size() > 1 && isAsciiUpper(key[0])
+            && std::all_of(key.begin(), key.end(), [](char16_t c) { return isAsciiUpper(c) || isAsciiLower(c) || isDigit(c); });
+}
+
+// "F1" … "F24" → "f1" … "f24".
+std::optional<std::u16string> functionKey(std::u16string_view key)
+{
+    if (key.size() < 2 || key.size() > 3 || key[0] != u'F'
+        || !std::all_of(key.begin() + 1, key.end(), isDigit))
+        return std::nullopt;
+    return u"f" + std::u16string(key.substr(1));
+}
+
+// Latin Extended-A's pairs: upper case even, lower odd — but odd, even between U+0139 and U+0148
+// and from U+0179 (Ĺ … ň, Ź Ż Ž); U+0130 (İ), U+0138 (ĸ), U+0149 (ŉ) and U+0178 (Ÿ) are none.
+char16_t lowerExtendedA(char16_t c)
+{
+    static constexpr char16_t kUnpaired[] = {0x130, 0x138, 0x149, 0x178};
+    if (std::find(std::begin(kUnpaired), std::end(kUnpaired), c) != std::end(kUnpaired))
+        return c;
+    const bool oddPairs = (c >= 0x139 && c <= 0x148) || c >= 0x179;
+    const bool upper = oddPairs ? c % 2 == 1 : c % 2 == 0;
+    return upper ? char16_t(c + 1) : c;
+}
+
+// Upper-case letters a fixed distance below their lower case: ASCII, Latin-1 (not ×), Greek (not
+// the gap at U+03A2), Cyrillic А–Я; Cyrillic Ѐ–Џ.
+bool isPlainUpper(char16_t c)
+{
+    return isAsciiUpper(c) || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3AB && c != 0x3A2)
+            || (c >= 0x410 && c <= 0x42F);
+}
+
+// The lower case of the letters a keyboard has (Latin, Latin-1, Latin Extended-A with Polish,
+// Greek, Cyrillic); others as they are.
+char16_t lowerCase(char16_t c)
+{
+    if (isPlainUpper(c))
+        return char16_t(c + 0x20);
+    if (c >= 0x400 && c <= 0x40F)
+        return char16_t(c + 0x50);
+    if (c >= 0x100 && c < 0x17F) // (U+017F, ſ, has no pair)
+        return lowerExtendedA(c);
+    return c;
+}
+
+std::u16string lowerCase(std::u16string_view text)
+{
+    std::u16string out;
+    for (const char16_t c : text)
+        out += lowerCase(c);
+    return out;
+}
+
+bool isAsciiAlnum(std::u16string_view text)
+{
+    return text.size() == 1 && (isAsciiLower(text[0]) || isAsciiUpper(text[0]) || isDigit(text[0]));
+}
+
+// The key's position as a letter or a digit ("KeyC" → c, "Digit1" → 1), for shortcuts on layouts
+// whose keys type other letters.
+std::optional<std::u16string> positionName(std::u16string_view code)
+{
+    if (code.size() == 4 && code.starts_with(u"Key") && isAsciiUpper(code[3]))
+        return std::u16string(1, lowerCase(code[3]));
+    if (code.size() == 6 && code.starts_with(u"Digit") && isDigit(code[5]))
+        return std::u16string(1, code[5]);
+    return std::nullopt;
+}
+
+std::optional<std::u16string> nameOf(std::u16string_view key)
+{
+    const auto named = std::find_if(kKeyNames.begin(), kKeyNames.end(), [key](const KeyName &n) { return n.dom == key; });
+    if (named != kKeyNames.end())
+        return std::u16string(named->name);
+    if (auto f = functionKey(key))
+        return f;
+    if (key.empty() || isNamedValue(key))
+        return std::nullopt; // a modifier, a dead key, the input method's, or one we do not know
+    return lowerCase(key);
+}
+
+// A key value that is the text the key types (not a named key, not the space).
+bool typesText(std::u16string_view key)
+{
+    return !isNamedValue(key) && key != u" ";
+}
+
+EventTime eventTime(double ms)
+{
+    return EventTime(std::llround(std::max(0.0, ms)));
+}
+
+} // namespace
+
+Modifiers modifiersFromMask(unsigned mask)
+{
+    Modifiers m;
+    const bool altGraph = mask & ModAltGraph;
+    m.control = (mask & ModCtrl) && !altGraph;
+    m.alt = (mask & ModAlt) && !altGraph;
+    m.shift = mask & ModShift;
+    m.platform = mask & ModMeta;
+    return m;
+}
+
+std::optional<Keystroke> keystrokeFromDom(std::u16string_view key, std::u16string_view code, Modifiers modifiers)
+{
+    std::optional<std::u16string> name = nameOf(key);
+    if (!name)
+        return std::nullopt;
+    const bool shortcut = modifiers.control || modifiers.platform;
+    Keystroke k;
+    k.modifiers = modifiers;
+    k.key = shortcut && typesText(key) && !isAsciiAlnum(key) ? positionName(code).value_or(*name) : *name;
+    if (!shortcut && (typesText(key) || key == u" "))
+        k.keyChar = std::u16string(key);
+    return k;
+}
+
+std::optional<MouseButton> buttonFromDom(int button)
+{
+    switch (button) {
+    case 0: return MouseButton::Left;
+    case 1: return MouseButton::Middle;
+    case 2: return MouseButton::Right;
+    case 3: return MouseButton::Back;
+    case 4: return MouseButton::Forward;
+    default: return std::nullopt;
+    }
+}
+
+Point wheelDelta(double dx, double dy, int deltaMode, Size viewport)
+{
+    switch (deltaMode) {
+    case 0: return {float(dx), float(dy)};
+    case 1: return {float(dx * 40), float(dy * 40)};
+    case 2: return {float(dx * viewport.width), float(dy * viewport.height)};
+    default: return {};
+    }
+}
+
+std::string_view cssCursor(CursorStyle cursor)
+{
+    return nameAt(kCursors, std::size_t(cursor), kCursors[0]);
+}
+
+// --- WebInput -------------------------------------------------------------------------------------
+
+bool WebInput::mouse(MouseAction action, Point position, int button, int detail, unsigned mask, double time)
+{
+    m_pointer = position;
+    m_modifiers = modifiersFromMask(mask);
+    if (action == MouseAction::Leave)
+        return deliver(MouseExitEvent{position, m_modifiers});
+    if (action == MouseAction::Move)
+        return deliver(MouseMoveEvent{position, m_pressed, m_modifiers, PointerKind::Mouse, eventTime(time)});
+    const std::optional<MouseButton> b = buttonFromDom(button);
+    if (!b)
+        return false;
+    // (A click count of 0: an event a script made.)
+    const int clicks = std::max(1, detail);
+    if (action == MouseAction::Down) {
+        m_pressed = b;
+        return deliver(MouseDownEvent{*b, position, m_modifiers, clicks, PointerKind::Mouse, eventTime(time)});
+    }
+    m_pressed.reset();
+    return deliver(MouseUpEvent{*b, position, m_modifiers, clicks, PointerKind::Mouse, eventTime(time)});
+}
+
+bool WebInput::touch(TouchAction action, Point position, double time)
+{
+    m_pointer = position;
+    const EventTime t = eventTime(time);
+    if (action == TouchAction::Move)
+        return deliver(MouseMoveEvent{position, MouseButton::Left, m_modifiers, PointerKind::Touch, t});
+    if (action == TouchAction::Start) {
+        MouseDownEvent e;
+        e.position = position;
+        e.pointer = PointerKind::Touch;
+        e.time = t;
+        return deliver(e);
+    }
+    MouseUpEvent e;
+    e.position = position;
+    e.pointer = PointerKind::Touch;
+    e.time = t;
+    e.cancelled = action == TouchAction::Cancel;
+    return deliver(e);
+}
+
+bool WebInput::wheel(Point position, double dx, double dy, int deltaMode, unsigned mask, Size viewport)
+{
+    m_pointer = position;
+    m_modifiers = modifiersFromMask(mask);
+    ScrollWheelEvent e;
+    e.position = position;
+    e.delta = wheelDelta(dx, dy, deltaMode, viewport);
+    e.modifiers = m_modifiers;
+    return deliver(e);
+}
+
+bool WebInput::key(bool down, std::u16string_view key, std::u16string_view code, unsigned mask, bool repeat)
+{
+    const Modifiers before = m_modifiers;
+    m_modifiers = modifiersFromMask(mask);
+    const std::optional<Keystroke> k = keystrokeFromDom(key, code, m_modifiers);
+    if (!k) {
+        if (m_modifiers != before)
+            deliver(ModifiersChangedEvent{m_modifiers});
+        return false;
+    }
+    if (!down)
+        return deliver(KeyUpEvent{*k});
+    return deliver(KeyDownEvent{*k, repeat});
+}
+
+void WebInput::compose(std::u16string_view text)
+{
+    if (InputHandler *h = handler ? handler() : nullptr)
+        h->replaceAndMarkText(std::nullopt, text, std::nullopt);
+}
+
+void WebInput::commit(std::u16string_view text)
+{
+    InputHandler *h = handler ? handler() : nullptr;
+    if (h && (!text.empty() || h->markedRange()))
+        h->replaceText(std::nullopt, text);
+}
+
+bool WebInput::deleteBackward()
+{
+    return stroke(Keystroke{{}, u"backspace", {}});
+}
+
+bool WebInput::paste(std::u16string_view text)
+{
+    if (setClipboard)
+        setClipboard(text);
+    Modifiers control;
+    control.control = true;
+    return stroke(Keystroke{control, u"v", {}});
+}
+
+bool WebInput::stroke(const Keystroke &k)
+{
+    const bool handled = deliver(KeyDownEvent{k, false});
+    deliver(KeyUpEvent{k});
+    return handled;
+}
+
+} // namespace brulion::atrament::web

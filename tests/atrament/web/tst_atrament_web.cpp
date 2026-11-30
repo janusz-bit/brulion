@@ -1,0 +1,659 @@
+// Atrament in the browser (src/atrament/web; docs/ATRAMENT.md "M4, the browser"): the pure parts,
+// natively — the DOM's key names as the Qt host's Keystrokes (Polish letters, AltGr, Ctrl on another
+// layout), mouse buttons, wheel modes, cursors — WebInput, the page's events (mouse, finger, keys,
+// the hidden textarea's composition and text, paste) delivered into a real TextInput on the test
+// platform, and a window's accessibility tree as the page's hidden DOM.
+#include "standalone.h"
+#include "text/fonts.h"
+#include "ui/atrament.h"
+#include "ui/testplatform.h"
+#include "web/webaccessibility.h"
+#include "web/webinput.h"
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace brulion::atrament;
+using namespace brulion::atrament::web;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
+
+std::shared_ptr<FontCollection> loadFonts()
+{
+    static std::shared_ptr<FontCollection> fonts = [] {
+        auto f = std::make_shared<FontCollection>();
+        f->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionInter-Regular.ttf");
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+struct Form {
+    Entity<TextInput> field;
+    int clicks = 0;
+    std::vector<MouseDownEvent> downs;
+    explicit Form(Context<Form> &cx)
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Szukaj", false, InputHandler::Purpose::Text, {}, {}}))
+    {
+    }
+    AnyElement render(Window &, Context<Form> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(10)
+                .textSize(16)
+                .child(div().w(200).h(40).child(field))
+                .child(div().id(u"button") // under the field: y 50 to 90
+                               .w(100)
+                               .h(40)
+                               .onMouseDown(MouseButton::Left,
+                                            cx.listener([](Form &f, const MouseDownEvent &e, Window &, Context<Form> &) {
+                                                f.downs.push_back(e);
+                                            }))
+                               .onClick(cx.listener([](Form &f, const ClickEvent &, Window &, Context<Form> &) {
+                                   ++f.clicks;
+                               })));
+    }
+};
+
+// A small view for the hidden DOM: a heading, a button, a checkbox, a field.
+struct Panel {
+    Entity<TextInput> field;
+    bool done = true;
+    explicit Panel(Context<Panel> &cx)
+        : field(cx.newEntity<TextInput>(TextInputOptions{u"Tytuł", false, InputHandler::Purpose::Text, {}, u"Tytuł"}))
+    {
+    }
+    AnyElement render(Window &, Context<Panel> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(10)
+                .textSize(16)
+                .child(div().role(Role::Heading).ariaLevel(2).child(u"Zakupy\tna jutro"))
+                .child(div().role(Role::ProgressBar).ariaLabel(u"Postęp\nsynchronizacji").ariaValue(u"40\\100").rangeValue(40.5f, 0, 100).h(4))
+                .child(div().id(u"save").h(30).onClick(cx.listener([](Panel &, const ClickEvent &, Window &, Context<Panel> &) {})).child(u"Zapisz"))
+                .child(div().id(u"done").h(30).checked(done).onClick(cx.listener([](Panel &p, const ClickEvent &, Window &, Context<Panel> &c) {
+                    p.done = !p.done;
+                    c.notify();
+                })).child(u"Zrobione"))
+                .child(div().w(200).h(40).child(field));
+    }
+};
+
+// One line of the DOM snapshot, split into its fields (escapes undone).
+std::vector<std::u16string> fieldsOf(std::u16string_view line)
+{
+    std::vector<std::u16string> out(1);
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == u'\t') {
+            out.emplace_back();
+        } else if (line[i] == u'\\' && i + 1 < line.size()) {
+            const char16_t e = line[++i];
+            out.back() += e == u't' ? u'\t' : e == u'n' ? u'\n' : e;
+        } else {
+            out.back() += line[i];
+        }
+    }
+    return out;
+}
+
+std::vector<std::vector<std::u16string>> snapshotRows(std::u16string_view snapshot)
+{
+    std::vector<std::vector<std::u16string>> rows;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < snapshot.size(); ++i)
+        if (snapshot[i] == u'\n') {
+            rows.push_back(fieldsOf(snapshot.substr(start, i - start)));
+            start = i + 1;
+        }
+    return rows;
+}
+
+// The row of the node with `role` (ARIA) and `name`.
+const std::vector<std::u16string> *rowOf(const std::vector<std::vector<std::u16string>> &rows, std::u16string_view role,
+                                         std::u16string_view name)
+{
+    for (const auto &r : rows)
+        if (r.size() == 14 && r[2] == role && r[12] == name)
+            return &r;
+    return nullptr;
+}
+
+// The page's events through WebInput into a window of the test platform, as the browser's
+// platform delivers them.
+struct Harness {
+    std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({300, 200});
+    Entity<Form> form;
+    WebInput input;
+    std::optional<std::u16string> clipboard;
+    Harness()
+        : form(app.newEntity<Form>())
+    {
+        app.openWindow(tw, form);
+        tw.settle();
+        input.send = [this](const PlatformInput &in) {
+            const bool handled = tw.simulateInput(in);
+            tw.settle();
+            return handled;
+        };
+        input.handler = [this] { return tw.inputHandler(); };
+        input.setClipboard = [this](std::u16string_view text) {
+            clipboard = std::u16string(text);
+            platform->writeClipboard(text);
+        };
+    }
+    void focusField()
+    {
+        input.mouse(MouseAction::Down, {20, 20}, 0, 1, 0, 1000);
+        input.mouse(MouseAction::Up, {20, 20}, 0, 1, 0, 1010);
+    }
+    std::u16string text() { return form.read(app).field.read(app).text(); }
+    std::optional<Range> marked() { return tw.inputHandler() ? tw.inputHandler()->markedRange() : std::nullopt; }
+};
+
+Keystroke key(std::u16string_view domKey, std::u16string_view code = u"", unsigned mask = 0)
+{
+    return keystrokeFromDom(domKey, code, modifiersFromMask(mask)).value_or(Keystroke{});
+}
+
+} // namespace
+
+class TestAtramentWeb : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void namedKeys_data();
+    void namedKeys();
+    void lettersAndTheirText();
+    void modifierOnlyKeysAreNone();
+    void altGraphTypesItsLetter();
+    void controlOnAnotherLayoutUsesTheKeyPosition();
+    void buttons();
+    void wheelModes();
+    void cursors();
+    void mouseClicksCountedByTheBrowser();
+    void mouseMovesCarryThePressedButton();
+    void fingerIsATouchPointer();
+    void wheelAndKeyReleases();
+    void keysTypeIntoTheFocusedField();
+    void compositionMarksThenCommits();
+    void compositionCancelledLeavesNothing();
+    void androidTextAndBackspace();
+    void pasteSetsTheClipboardThenPastes();
+    void ariaRoles();
+    void snapshotDescribesTheTree();
+    void nodeIdsRoundTrip();
+    void galleryFontsAndOptions();
+};
+
+void TestAtramentWeb::namedKeys_data()
+{
+    QTest::addColumn<QString>("dom");
+    QTest::addColumn<QString>("name");
+    const std::pair<const char *, const char *> rows[] = {
+            {"Enter", "enter"},         {"Escape", "escape"},     {"Tab", "tab"},       {"Backspace", "backspace"},
+            {"Delete", "delete"},       {"Insert", "insert"},     {"Home", "home"},     {"End", "end"},
+            {"PageUp", "pageup"},       {"PageDown", "pagedown"}, {"ArrowLeft", "left"}, {"ArrowRight", "right"},
+            {"ArrowUp", "up"},          {"ArrowDown", "down"},    {" ", "space"},       {"ContextMenu", "menu"},
+            {"F1", "f1"},               {"F5", "f5"},             {"F12", "f12"},       {"F24", "f24"},
+    };
+    for (const auto &[dom, name] : rows)
+        QTest::newRow(dom) << QString::fromUtf8(dom) << QString::fromUtf8(name);
+}
+
+void TestAtramentWeb::namedKeys()
+{
+    QFETCH(QString, dom);
+    QFETCH(QString, name);
+    const std::u16string d(reinterpret_cast<const char16_t *>(dom.utf16()), std::size_t(dom.size()));
+    const Keystroke k = key(d);
+    QCOMPARE(str(k.key), name);
+    // Only the space types something of these.
+    QCOMPARE(str(k.keyChar), name == u"space"_s ? u" "_s : QString());
+    QCOMPARE(str(key(d, u"", ModCtrl | ModShift).key), name);
+    QVERIFY(key(d, u"", ModCtrl).modifiers.control);
+}
+
+void TestAtramentWeb::lettersAndTheirText()
+{
+    QCOMPARE(str(key(u"a", u"KeyA").key), u"a"_s);
+    QCOMPARE(str(key(u"a", u"KeyA").keyChar), u"a"_s);
+    // Shift: the key's name lower-case, its text as typed.
+    const Keystroke shifted = key(u"A", u"KeyA", ModShift);
+    QCOMPARE(str(shifted.key), u"a"_s);
+    QCOMPARE(str(shifted.keyChar), u"A"_s);
+    QVERIFY(shifted.modifiers.shift);
+    QCOMPARE(str(key(u"Ż", u"KeyZ", ModShift).key), u"ż"_s);
+    QCOMPARE(str(key(u"Ł", u"KeyL", ModShift).key), u"ł"_s);
+    QCOMPARE(str(key(u"Ó", u"KeyO", ModShift).key), u"ó"_s);
+    QCOMPARE(str(key(u"Я").key), u"я"_s);
+    QCOMPARE(str(key(u"Ё").key), u"ё"_s);
+    QCOMPARE(str(key(u"Ω").key), u"ω"_s);
+    QCOMPARE(str(key(u"Ą", u"KeyA", ModShift).key), u"ą"_s);
+    QCOMPARE(str(key(u"Ń", u"KeyN", ModShift).key), u"ń"_s);
+    // The edges of the ranges: Latin Extended-A (pairs even–odd, then odd–even from Ĺ to ň and from
+    // Ź), Cyrillic (Ѐ–Џ and А–Я), Greek.
+    const std::pair<const char16_t *, const char16_t *> pairs[] = {
+            {u"Ā", u"ā"}, {u"Ĺ", u"ĺ"}, {u"Ň", u"ň"}, {u"Ŋ", u"ŋ"}, {u"Ź", u"ź"}, {u"Ž", u"ž"}, {u"Ѐ", u"ѐ"},
+            {u"Џ", u"џ"}, {u"А", u"а"}, {u"Α", u"α"}, {u"Ϋ", u"ϋ"}, {u"À", u"à"}, {u"Þ", u"þ"}, {u"Z", u"z"},
+    };
+    for (const auto &[upper, lower] : pairs)
+        QCOMPARE(str(key(upper, u"", ModShift).key), str(lower));
+    // Lower-case letters and letters without a pair stay as they are.
+    for (const char16_t *same : {u"ą", u"ł", u"ż", u"ň", u"ž", u"ſ", u"ĸ", u"ŉ", u"İ", u"ß", u"×", u"€", u"z", u"ϊ"})
+        QCOMPARE(str(key(same).key), str(same));
+    QCOMPARE(str(key(u"?", u"Slash", ModShift).keyChar), u"?"_s);
+    QCOMPARE(str(key(u"-", u"Minus").key), u"-"_s);
+    // An emoji (two code units) is one key.
+    QCOMPARE(str(key(u"😀").keyChar), u"😀"_s);
+    // Ctrl and Super type nothing.
+    QCOMPARE(str(key(u"s", u"KeyS", ModCtrl).keyChar), QString());
+    QCOMPARE(str(key(u"s", u"KeyS", ModMeta).keyChar), QString());
+    QVERIFY(key(u"s", u"KeyS", ModMeta).modifiers.platform);
+    QCOMPARE(key(u"s", u"KeyS", ModCtrl).toString(), std::u16string(u"ctrl-s"));
+    // Alt alone still names the key.
+    QCOMPARE(key(u"x", u"KeyX", ModAlt).toString(), std::u16string(u"alt-x"));
+}
+
+void TestAtramentWeb::modifierOnlyKeysAreNone()
+{
+    for (const char16_t *k : {u"Shift", u"Control", u"Alt", u"Meta", u"AltGraph", u"CapsLock", u"Dead",
+                              u"Process", u"Unidentified", u"", u"F123", u"Fn"})
+        QVERIFY2(!keystrokeFromDom(k, u"", {}), qPrintable(str(k)));
+}
+
+void TestAtramentWeb::altGraphTypesItsLetter()
+{
+    // The Polish layout: AltGr+a is ą. Windows browsers report AltGr as Ctrl+Alt with AltGraph on:
+    // that is a letter, no shortcut.
+    const Keystroke k = key(u"ą", u"KeyA", ModCtrl | ModAlt | ModAltGraph);
+    QCOMPARE(str(k.key), u"ą"_s);
+    QCOMPARE(str(k.keyChar), u"ą"_s);
+    QVERIFY(!k.modifiers.control);
+    QVERIFY(!k.modifiers.alt);
+    const Keystroke upper = key(u"Ę", u"KeyE", ModAltGraph | ModShift);
+    QCOMPARE(str(upper.key), u"ę"_s);
+    QCOMPARE(str(upper.keyChar), u"Ę"_s);
+}
+
+void TestAtramentWeb::controlOnAnotherLayoutUsesTheKeyPosition()
+{
+    // Ctrl+C on a Russian layout gives key "с": the shortcut is still ctrl-c.
+    QCOMPARE(key(u"с", u"KeyC", ModCtrl).toString(), std::u16string(u"ctrl-c"));
+    QCOMPARE(key(u"ą", u"KeyA", ModCtrl).toString(), std::u16string(u"ctrl-a"));
+    QCOMPARE(key(u"1", u"Digit1", ModCtrl).toString(), std::u16string(u"ctrl-1"));
+    // A layout whose letters are other ASCII letters keeps its letters: Ctrl+Z on a German keyboard is
+    // key "z" at the position of KeyY.
+    QCOMPARE(key(u"z", u"KeyY", ModCtrl).toString(), std::u16string(u"ctrl-z"));
+    QCOMPARE(key(u"y", u"KeyZ", ModCtrl).toString(), std::u16string(u"ctrl-y"));
+    // AZERTY's digit row types symbols: Ctrl on it is still the digit.
+    QCOMPARE(key(u"&", u"Digit1", ModCtrl).toString(), std::u16string(u"ctrl-1"));
+    QCOMPARE(key(u"é", u"Digit2", ModCtrl | ModShift).toString(), std::u16string(u"ctrl-shift-2"));
+    QCOMPARE(key(u"à", u"Digit0", ModCtrl).toString(), std::u16string(u"ctrl-0"));
+    QCOMPARE(key(u"ç", u"Digit9", ModCtrl).toString(), std::u16string(u"ctrl-9"));
+    QCOMPARE(key(u"0", u"Digit0", ModCtrl).toString(), std::u16string(u"ctrl-0"));
+    QCOMPARE(key(u"9", u"Numpad9", ModCtrl).toString(), std::u16string(u"ctrl-9"));
+    // A key with no letter position keeps its own name.
+    QCOMPARE(key(u"ö", u"Semicolon", ModCtrl).toString(), std::u16string(u"ctrl-ö"));
+}
+
+void TestAtramentWeb::buttons()
+{
+    QCOMPARE(buttonFromDom(0), std::optional(MouseButton::Left));
+    QCOMPARE(buttonFromDom(1), std::optional(MouseButton::Middle));
+    QCOMPARE(buttonFromDom(2), std::optional(MouseButton::Right));
+    QCOMPARE(buttonFromDom(3), std::optional(MouseButton::Back));
+    QCOMPARE(buttonFromDom(4), std::optional(MouseButton::Forward));
+    QCOMPARE(buttonFromDom(5), std::optional<MouseButton>());
+    QCOMPARE(buttonFromDom(-1), std::optional<MouseButton>());
+}
+
+void TestAtramentWeb::wheelModes()
+{
+    const Size viewport{300, 200};
+    // DOM_DELTA_PIXEL: CSS px as they are; DOM_DELTA_LINE: 40 px a line; DOM_DELTA_PAGE: the view.
+    QCOMPARE(wheelDelta(3, 120, 0, viewport), (Point{3, 120}));
+    QCOMPARE(wheelDelta(2, 3, 1, viewport), (Point{80, 120}));
+    QCOMPARE(wheelDelta(-1, 1, 2, viewport), (Point{-300, 200}));
+    // A mode the DOM does not have: nothing.
+    QCOMPARE(wheelDelta(5, 5, 7, viewport), (Point{0, 0}));
+}
+
+void TestAtramentWeb::cursors()
+{
+    QCOMPARE(cssCursor(CursorStyle::Arrow), std::string_view("default"));
+    QCOMPARE(cssCursor(CursorStyle::IBeam), std::string_view("text"));
+    QCOMPARE(cssCursor(CursorStyle::PointingHand), std::string_view("pointer"));
+    QCOMPARE(cssCursor(CursorStyle::ResizeLeftRight), std::string_view("ew-resize"));
+    QCOMPARE(cssCursor(CursorStyle::ResizeColumn), std::string_view("col-resize"));
+    QCOMPARE(cssCursor(CursorStyle::NotAllowed), std::string_view("not-allowed"));
+    QCOMPARE(cssCursor(CursorStyle::None), std::string_view("none"));
+    QCOMPARE(cssCursor(CursorStyle::ClosedHand), std::string_view("grabbing"));
+    QCOMPARE(cssCursor(CursorStyle(200)), std::string_view("default")); // none of ours
+}
+
+void TestAtramentWeb::mouseClicksCountedByTheBrowser()
+{
+    Harness h;
+    // mousedown's `detail` is the browser's click count.
+    QVERIFY(h.input.mouse(MouseAction::Down, {30, 70}, 0, 1, 0, 100));
+    h.input.mouse(MouseAction::Up, {30, 70}, 0, 1, 0, 110);
+    h.input.mouse(MouseAction::Down, {30, 70}, 0, 2, ModShift, 200);
+    h.input.mouse(MouseAction::Up, {30, 70}, 0, 2, ModShift, 210);
+    const Form &f = h.form.read(h.app);
+    QCOMPARE(f.downs.size(), std::size_t(2));
+    QCOMPARE(f.downs[0].clickCount, 1);
+    QCOMPARE(f.downs[1].clickCount, 2);
+    QVERIFY(f.downs[1].modifiers.shift);
+    QCOMPARE(f.downs[1].time, EventTime(200));
+    QCOMPARE(f.downs[0].pointer, PointerKind::Mouse);
+    QCOMPARE(f.clicks, 2);
+    // A button the platform has no name for is not sent.
+    QVERIFY(!h.input.mouse(MouseAction::Down, {30, 70}, 9, 1, 0, 300));
+    QVERIFY(!h.input.mouse(MouseAction::Up, {30, 70}, 9, 1, 0, 310));
+    QCOMPARE(h.form.read(h.app).downs.size(), std::size_t(2));
+    // A script's click (detail 0) is one click.
+    h.input.mouse(MouseAction::Down, {30, 70}, 0, 0, 0, 400);
+    h.input.mouse(MouseAction::Up, {30, 70}, 0, 0, 0, 410);
+    QCOMPARE(h.form.read(h.app).downs.back().clickCount, 1);
+    QCOMPARE(h.form.read(h.app).clicks, 3);
+}
+
+void TestAtramentWeb::mouseMovesCarryThePressedButton()
+{
+    Harness h;
+    std::vector<PlatformInput> seen;
+    h.input.send = [&](const PlatformInput &in) {
+        seen.push_back(in);
+        return true;
+    };
+    h.input.mouse(MouseAction::Move, {5, 5}, 0, 0, 0, 1);
+    h.input.mouse(MouseAction::Down, {5, 5}, 2, 1, 0, 2);
+    h.input.mouse(MouseAction::Move, {9, 9}, 2, 0, 0, 3);
+    h.input.mouse(MouseAction::Up, {9, 9}, 2, 1, 0, 4);
+    h.input.mouse(MouseAction::Move, {12, 9}, 0, 0, 0, 5);
+    h.input.mouse(MouseAction::Leave, {12, 9}, 0, 0, 0, 6);
+    QCOMPARE(seen.size(), std::size_t(6));
+    QCOMPARE(std::get<MouseMoveEvent>(seen[0]).pressedButton, std::optional<MouseButton>());
+    QCOMPARE(std::get<MouseMoveEvent>(seen[2]).pressedButton, std::optional(MouseButton::Right));
+    QCOMPARE(std::get<MouseMoveEvent>(seen[4]).pressedButton, std::optional<MouseButton>());
+    QVERIFY(std::holds_alternative<MouseExitEvent>(seen[5]));
+    QCOMPARE(h.input.pointer(), (Point{12, 9}));
+}
+
+void TestAtramentWeb::fingerIsATouchPointer()
+{
+    Harness h;
+    std::vector<PlatformInput> seen;
+    h.input.send = [&](const PlatformInput &in) {
+        seen.push_back(in);
+        return true;
+    };
+    h.input.touch(TouchAction::Start, {40, 50}, 10);
+    h.input.touch(TouchAction::Move, {40, 30}, 26);
+    h.input.touch(TouchAction::End, {40, 20}, 42);
+    h.input.touch(TouchAction::Start, {40, 50}, 100);
+    h.input.touch(TouchAction::Cancel, {40, 50}, 110);
+    QCOMPARE(seen.size(), std::size_t(5));
+    const auto &down = std::get<MouseDownEvent>(seen[0]);
+    QCOMPARE(down.pointer, PointerKind::Touch);
+    QCOMPARE(down.time, EventTime(10));
+    const auto &move = std::get<MouseMoveEvent>(seen[1]);
+    QCOMPARE(move.pressedButton, std::optional(MouseButton::Left));
+    QCOMPARE(move.pointer, PointerKind::Touch);
+    QVERIFY(!std::get<MouseUpEvent>(seen[2]).cancelled);
+    QCOMPARE(std::get<MouseUpEvent>(seen[2]).pointer, PointerKind::Touch);
+    QVERIFY(std::get<MouseUpEvent>(seen[4]).cancelled);
+}
+
+void TestAtramentWeb::wheelAndKeyReleases()
+{
+    Harness h;
+    std::vector<PlatformInput> seen;
+    h.input.send = [&](const PlatformInput &in) {
+        seen.push_back(in);
+        return true;
+    };
+    QVERIFY(h.input.wheel({50, 60}, 0, 3, 1, ModShift, {300, 200}));
+    QVERIFY(h.input.key(false, u"a", u"KeyA", 0, false));
+    h.input.deleteBackward();
+    h.input.paste(u"x");
+    QCOMPARE(seen.size(), std::size_t(6));
+    const auto &w = std::get<ScrollWheelEvent>(seen[0]);
+    QCOMPARE(w.position, (Point{50, 60}));
+    QCOMPARE(w.delta, (Point{0, 120}));
+    QVERIFY(w.modifiers.shift);
+    QCOMPARE(h.input.pointer(), (Point{50, 60}));
+    QCOMPARE(std::get<KeyUpEvent>(seen[1]).keystroke.toString(), std::u16string(u"a"));
+    // Android's Backspace and a paste: a press and a release each, never a repeat.
+    QCOMPARE(std::get<KeyDownEvent>(seen[2]).keystroke.toString(), std::u16string(u"backspace"));
+    QVERIFY(!std::get<KeyDownEvent>(seen[2]).isRepeat);
+    QCOMPARE(std::get<KeyUpEvent>(seen[3]).keystroke.toString(), std::u16string(u"backspace"));
+    QCOMPARE(std::get<KeyDownEvent>(seen[4]).keystroke.toString(), std::u16string(u"ctrl-v"));
+    QVERIFY(!std::get<KeyDownEvent>(seen[4]).isRepeat);
+    QCOMPARE(std::get<KeyUpEvent>(seen[5]).keystroke.toString(), std::u16string(u"ctrl-v"));
+    // A held key repeats.
+    h.input.key(true, u"a", u"KeyA", 0, true);
+    QVERIFY(std::get<KeyDownEvent>(seen.back()).isRepeat);
+    // A modifier pressed alone: its new modifiers; a dead key with them unchanged: nothing.
+    seen.clear();
+    QVERIFY(!h.input.key(true, u"Control", u"ControlLeft", ModCtrl, false));
+    QCOMPARE(seen.size(), std::size_t(1));
+    QVERIFY(std::get<ModifiersChangedEvent>(seen[0]).modifiers.control);
+    QVERIFY(!h.input.key(true, u"Dead", u"Quote", ModCtrl, false));
+    QCOMPARE(seen.size(), std::size_t(1));
+}
+
+void TestAtramentWeb::keysTypeIntoTheFocusedField()
+{
+    Harness h;
+    h.focusField();
+    QVERIFY(h.tw.inputHandler());
+    for (const char16_t *k : {u"Z", u"a", u"ż"})
+        QVERIFY(h.input.key(true, k, u"", k == std::u16string_view(u"Z") ? ModShift : 0, false));
+    QCOMPARE(h.text(), std::u16string(u"Zaż"));
+    QVERIFY(h.input.key(true, u"Backspace", u"Backspace", 0, false));
+    QCOMPARE(h.text(), std::u16string(u"Za"));
+    // A modifier alone changes the modifiers, nothing else.
+    QVERIFY(!h.input.key(true, u"Shift", u"ShiftLeft", ModShift, false));
+    QVERIFY(h.input.modifiers().shift);
+    h.input.key(false, u"Shift", u"ShiftLeft", 0, false);
+    QVERIFY(!h.input.modifiers().shift);
+    // A key the input method has (Process, 229): not ours.
+    QVERIFY(!h.input.key(true, u"Process", u"KeyA", 0, false));
+    QCOMPARE(h.text(), std::u16string(u"Za"));
+}
+
+void TestAtramentWeb::compositionMarksThenCommits()
+{
+    Harness h;
+    h.focusField();
+    h.input.commit(u"Ala ");
+    // compositionupdate: the composed text is marked in the field.
+    h.input.compose(u"z");
+    h.input.compose(u"ża");
+    QCOMPARE(h.text(), std::u16string(u"Ala ża"));
+    QCOMPARE(h.marked(), std::optional(Range{4, 6}));
+    // compositionend: committed where it was.
+    h.input.commit(u"żaba");
+    QCOMPARE(h.text(), std::u16string(u"Ala żaba"));
+    QCOMPARE(h.marked(), std::optional<Range>());
+    QCOMPARE(h.tw.inputHandler()->selection()->focus, 8);
+}
+
+void TestAtramentWeb::compositionCancelledLeavesNothing()
+{
+    Harness h;
+    h.focusField();
+    h.input.compose(u"gęś");
+    h.input.commit(u"");
+    QCOMPARE(h.text(), std::u16string());
+    QCOMPARE(h.marked(), std::optional<Range>());
+    // With no field focused, nothing breaks and nothing is typed.
+    Harness none;
+    none.input.compose(u"x");
+    none.input.commit(u"x");
+    QVERIFY(!none.input.deleteBackward());
+    QCOMPARE(none.text(), std::u16string());
+}
+
+void TestAtramentWeb::androidTextAndBackspace()
+{
+    Harness h;
+    h.focusField();
+    // Gboard in Chrome: keydown 229, then `input` events (insertText, deleteContentBackward).
+    h.input.commit(u"Zażółć");
+    QCOMPARE(h.text(), std::u16string(u"Zażółć"));
+    QVERIFY(h.input.deleteBackward());
+    QCOMPARE(h.text(), std::u16string(u"Zażół"));
+}
+
+void TestAtramentWeb::pasteSetsTheClipboardThenPastes()
+{
+    Harness h;
+    h.focusField();
+    // The page's `paste` event: its text becomes the platform's clipboard, then ctrl-v reads it.
+    QVERIFY(h.input.paste(u"gęślą jaźń"));
+    QCOMPARE(h.clipboard, std::optional<std::u16string>(u"gęślą jaźń"));
+    // The clipboard set before the keystroke: the field pasted the new text.
+    QCOMPARE(h.text(), std::u16string(u"gęślą jaźń"));
+}
+
+void TestAtramentWeb::ariaRoles()
+{
+    QCOMPARE(ariaRole(Role::Button), std::string_view("button"));
+    QCOMPARE(ariaRole(Role::CheckBox), std::string_view("checkbox"));
+    QCOMPARE(ariaRole(Role::Switch), std::string_view("switch"));
+    QCOMPARE(ariaRole(Role::Heading), std::string_view("heading"));
+    QCOMPARE(ariaRole(Role::TextInput), std::string_view("textbox"));
+    QCOMPARE(ariaRole(Role::TabList), std::string_view("tablist"));
+    QCOMPARE(ariaRole(Role::Slider), std::string_view("slider"));
+    QCOMPARE(ariaRole(Role::ColumnHeader), std::string_view("columnheader"));
+    QCOMPARE(ariaRole(Role::Image), std::string_view("img"));
+    // Static text is the text itself; a node without a role of its own has none.
+    QCOMPARE(ariaRole(Role::Text), std::string_view());
+    QCOMPARE(ariaRole(Role::None), std::string_view());
+}
+
+void TestAtramentWeb::snapshotDescribesTheTree()
+{
+    auto platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({300, 200});
+    Entity<Panel> panel = app.newEntity<Panel>();
+    Window &w = app.openWindow(tw, panel);
+    w.setAccessibilityEnabled(true);
+    tw.settle();
+    const auto rows = snapshotRows(domSnapshot(w.accessibilityTree()));
+    QCOMPARE(rows.size(), w.accessibilityTree().size());
+    // The root first, with no parent; every other node's parent is a row before it.
+    QCOMPARE(rows.front()[1], std::u16string());
+    for (std::size_t i = 1; i < rows.size(); ++i) {
+        const std::u16string &parent = rows[i][1];
+        QVERIFY(std::any_of(rows.begin(), rows.begin() + std::ptrdiff_t(i),
+                            [&](const auto &r) { return r[0] == parent; }));
+    }
+    const auto *heading = rowOf(rows, u"heading", u"Zakupy\tna jutro"); // a tab in a name survives
+    QVERIFY(heading);
+    QCOMPARE((*heading)[8], std::u16string(u"2"));
+    const auto *save = rowOf(rows, u"button", u"Zapisz");
+    QVERIFY(save);
+    const auto *done = rowOf(rows, u"checkbox", u"Zrobione");
+    QVERIFY(done);
+    QVERIFY((*done)[3].find(u'C') != std::u16string::npos); // checked
+    // Bounds in window px.
+    QVERIFY((*save)[6] != u"0" && (*save)[7] == u"30");
+    const auto *field = rowOf(rows, u"textbox", u"Tytuł");
+    QVERIFY(field);
+    QVERIFY((*field)[3].find(u't') != std::u16string::npos); // editable
+    QVERIFY((*field)[3].find(u'f') != std::u16string::npos); // focusable
+    QCOMPARE((*field)[13], std::u16string()); // its text: none yet
+    const auto *progress = rowOf(rows, u"progressbar", u"Postęp\nsynchronizacji"); // a newline survives
+    QVERIFY(progress);
+    QCOMPARE((*progress)[13], std::u16string(u"40\\100")); // and a backslash
+    QVERIFY((*progress)[3].find(u'r') != std::u16string::npos);
+    QCOMPARE((*progress)[9], std::u16string(u"40.5"));
+    QCOMPARE((*progress)[10], std::u16string(u"0"));
+    QCOMPARE((*progress)[11], std::u16string(u"100"));
+    QCOMPARE((*save)[9], std::u16string()); // no range: no numbers
+
+    // A field's text is its value.
+    panel.read(app).field.update(app, [](TextInput &t, Context<TextInput> &c) { t.setText(u"Mleko\tchleb", c); });
+    tw.settle();
+    const auto typed = snapshotRows(domSnapshot(w.accessibilityTree()));
+    QVERIFY(rowOf(typed, u"textbox", u"Tytuł"));
+    QCOMPARE((*rowOf(typed, u"textbox", u"Tytuł"))[13], std::u16string(u"Mleko\tchleb"));
+
+    // A click from the screen reader reaches the checkbox: unchecked in the next snapshot.
+    const std::optional<AccessNodeId> id = nodeIdFromDom((*done)[0]);
+    QVERIFY(id);
+    QVERIFY(w.performAccessibilityAction(*id, AccessibilityAction::Click));
+    tw.settle();
+    const auto after = snapshotRows(domSnapshot(w.accessibilityTree()));
+    const auto *undone = rowOf(after, u"checkbox", u"Zrobione");
+    QVERIFY(undone);
+    QCOMPARE((*undone)[0], (*done)[0]); // the same node
+    QVERIFY((*undone)[3].find(u'C') == std::u16string::npos);
+    // With accessibility off there is nothing.
+    w.setAccessibilityEnabled(false);
+    tw.settle();
+    QCOMPARE(domSnapshot(w.accessibilityTree()), std::u16string());
+}
+
+void TestAtramentWeb::nodeIdsRoundTrip()
+{
+    for (const AccessNodeId id : {AccessNodeId(1), AccessNodeId(0xdeadbeefcafe1234ull), ~AccessNodeId(0)})
+        QCOMPARE(nodeIdFromDom(domNodeId(id)), std::optional(id));
+    QCOMPARE(nodeIdFromDom(u""), std::optional<AccessNodeId>());
+    QCOMPARE(nodeIdFromDom(u"xyz"), std::optional<AccessNodeId>());
+    QCOMPARE(nodeIdFromDom(u"0"), std::optional<AccessNodeId>());
+    QCOMPARE(nodeIdFromDom(u"10000000000000000"), std::optional<AccessNodeId>()); // 17 digits
+    QCOMPARE(nodeIdFromDom(u"1g"), std::optional<AccessNodeId>());
+    // Not ASCII: a character whose low byte is a hex digit (U+0131, U+0661) is no digit.
+    QCOMPARE(nodeIdFromDom(u"\u0131"), std::optional<AccessNodeId>());
+    QCOMPARE(nodeIdFromDom(u"a\u0661"), std::optional<AccessNodeId>());
+}
+
+// (The gallery's Qt-free programs, atrament-gallery-web among them: their fonts and options.)
+void TestAtramentWeb::galleryFontsAndOptions()
+{
+    const auto fonts = gallery::loadFonts(BRULION_SOURCE_DIR "/assets/fonts");
+    QVERIFY(fonts->match(u"Brulion Inter") != kNoFace);     // assets/fonts/ui
+    QVERIFY(fonts->match(u"Brulion Literata") != kNoFace);
+    QVERIFY(fonts->match(u"Brulion Emoji") != kNoFace);     // beside it
+    QVERIFY(fonts->faceFor(U'😀', fonts->match(u"Brulion Inter")) == fonts->match(u"Brulion Emoji"));
+    QCOMPARE(gallery::loadFonts("/nonexistent-atrament-fonts")->faceCount(), std::size_t(0));
+    QCOMPARE(gallery::loadFonts(BRULION_SOURCE_DIR "/assets/fonts/ui/OFL-Inter.txt")->faceCount(), std::size_t(0));
+    // Only .ttf and .otf files: a font under another name and a folder named like one are not read.
+    QTemporaryDir dir;
+    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"), dir.filePath(u"math.bin"_s)));
+    QVERIFY(QDir(dir.path()).mkdir(u"folder.ttf"_s));
+    QCOMPARE(gallery::loadFonts(dir.path().toStdString().c_str())->faceCount(), std::size_t(0));
+    QVERIFY(QFile::copy(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/BrulionMath.otf"), dir.filePath(u"math.otf"_s)));
+    QCOMPARE(gallery::loadFonts(dir.path().toStdString().c_str())->faceCount(), std::size_t(1));
+
+    // (As a program gets them: argv[argc] is null.)
+    char program[] = "gallery", section[] = "--section", two[] = "2", last[] = "--frames";
+    char *argv[] = {program, section, two, last, nullptr};
+    QCOMPARE(gallery::optionValue(4, argv, "--section", 0), 2);
+    QCOMPARE(gallery::optionValue(4, argv, "--frames", 7), 7); // no value after it
+    QCOMPARE(gallery::optionValue(4, argv, "--other", 5), 5);
+    QCOMPARE(gallery::optionValue(1, argv, "--section", 1), 1);
+}
+
+QTEST_GUILESS_MAIN(TestAtramentWeb)
+#include "tst_atrament_web.moc"
