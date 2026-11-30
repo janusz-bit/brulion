@@ -29,7 +29,10 @@
 // attachment's best page — a document's slide, file or part —, 1-based; 0 for a note and a picture),
 // pageCount, matchedPages (an attachment's pages that match; 0: only its name), ocr (that page's
 // text came from OCR), find (what the PDF viewer or the picture view searches for to show the hit),
-// byMeaning (a note found by meaning alone: none of the query's words in it).
+// byMeaning (a note found by meaning alone: none of the query's words in it); excerptHtml (a note's
+// excerpt rendered as the note renders it — chips, tags —: InlineRenderer's HTML, "" for an
+// attachment and without a `palette`) and excerptHtmlMatches (excerptMatches in that HTML's text,
+// RenderedText's display positions: a match inside a chip marks the chip whole).
 #pragma once
 
 #include "workspacemodel.h"
@@ -57,6 +60,11 @@ class SearchResultModel : public WorkspaceListModel {
     Q_PROPERTY(bool queryFiltered READ queryFiltered NOTIFY resultsChanged FINAL)
     /// Attachments among the results before the filters (the scope's "Attachments" count).
     Q_PROPERTY(int attachmentCount READ attachmentCount NOTIFY resultsChanged FINAL)
+    /// Renderer colours (see BlockEditor.rendererPalette) of excerptHtml; empty (the default): the
+    /// excerpts are not rendered (a view showing plain excerpts pays nothing).
+    Q_PROPERTY(QVariantMap palette READ palette WRITE setPalette NOTIFY paletteChanged FINAL)
+    /// "pl" (default) | "en" | "de": dates in excerptHtml's chips.
+    Q_PROPERTY(QString locale READ locale WRITE setLocale NOTIFY localeChanged FINAL)
 
 public:
     enum Role {
@@ -76,6 +84,8 @@ public:
         OcrRole,
         FindRole,
         ByMeaningRole,
+        ExcerptHtmlRole,
+        ExcerptHtmlMatchesRole,
     };
     Q_ENUM(Role)
 
@@ -98,6 +108,10 @@ public:
     QVariantList folders() const { return m_folders; }
     bool queryFiltered() const { return m_queryFiltered; }
     int attachmentCount() const { return m_attachmentCount; }
+    QVariantMap palette() const { return m_paletteMap; }
+    void setPalette(const QVariantMap &palette);
+    QString locale() const { return m_locale; }
+    void setLocale(const QString &locale);
 
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -109,6 +123,8 @@ Q_SIGNALS:
     void folderChanged();
     void limitChanged();
     void resultsChanged();
+    void paletteChanged();
+    void localeChanged();
 
 protected:
     void refresh() override;
@@ -132,6 +148,8 @@ private:
         bool ocr = false;
         QString find;
         bool byMeaning = false;
+        QString excerptHtml;
+        QVariantList excerptHtmlMatches;
         /// (Merging notes and attachments: SearchIndex::Hit::literal.)
         int literal = 0;
 
@@ -155,6 +173,8 @@ private:
     bool m_queryFiltered = false;
     int m_attachmentCount = 0;
     QMetaObject::Connection m_attachmentsConnection;
+    QVariantMap m_paletteMap;
+    QString m_locale;
 };
 
 } // namespace brulion::content

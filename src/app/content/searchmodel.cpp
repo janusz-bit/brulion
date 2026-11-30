@@ -4,7 +4,9 @@
 #include "attachments/documenttext.h"
 #include "attachments/searchfilters.h"
 #include "contentutil.h"
+#include "dates/languages.h"
 #include "index/vaultindex.h"
+#include "markdown/renderedtext.h"
 #include "semantic/fusion.h"
 #include "semantic/notes.h"
 #include "semanticsearch.h"
@@ -14,6 +16,7 @@
 #include <QHash>
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace brulion::content {
@@ -25,6 +28,27 @@ namespace {
 QVariantList toVariantList(const QList<int> &list)
 {
     return QVariantList(list.cbegin(), list.cend());
+}
+
+// A note's excerpt rendered as the note renders it (its chips, its tags) and its matches (positions
+// in `excerpt`) in the rendered text: a match in verbatim text where it is shown, one inside a
+// construct (a chip, a tag) the construct whole. Nothing for what the item cannot draw.
+std::pair<QString, QVariantList> renderedExcerpt(const QString &excerpt, const QVariantList &matches,
+                                                 const markdown::RenderContext &context)
+{
+    const markdown::RenderedText rt = markdown::InlineRenderer(context).renderRuns(excerpt);
+    if (!rt.valid || !rt.drawable)
+        return {};
+    QList<int> shown;
+    for (const QVariant &match : matches) {
+        const qsizetype at = match.toInt();
+        const auto [from, to] = rt.displayRange(at, at + 1);
+        for (qsizetype k = std::max<qsizetype>(from, 0); k < to; ++k)
+            shown.append(int(k));
+    }
+    std::ranges::sort(shown);
+    shown.erase(std::unique(shown.begin(), shown.end()), shown.end());
+    return {markdown::runsToHtml(rt), toVariantList(shown)};
 }
 
 } // namespace
@@ -98,6 +122,24 @@ void SearchResultModel::setFolder(const QString &folder)
     scheduleRefresh(0);
 }
 
+void SearchResultModel::setPalette(const QVariantMap &palette)
+{
+    if (m_paletteMap == palette)
+        return;
+    m_paletteMap = palette;
+    Q_EMIT paletteChanged();
+    scheduleRefresh(0);
+}
+
+void SearchResultModel::setLocale(const QString &locale)
+{
+    if (m_locale == locale)
+        return;
+    m_locale = locale;
+    Q_EMIT localeChanged();
+    scheduleRefresh(0);
+}
+
 void SearchResultModel::setLimit(int limit)
 {
     limit = std::clamp(limit, 1, 1000);
@@ -115,6 +157,10 @@ void SearchResultModel::refresh()
     int total = 0;
     int attachmentTotal = 0;
     QHash<QString, int> folderCounts;
+    // (A note's excerpt rendered: only for a view that draws it, which gives the colours.)
+    const bool rendered = !m_paletteMap.isEmpty();
+    const markdown::Palette palette = rendered ? paletteFromMap(m_paletteMap) : markdown::Palette();
+    const QDate today = rendered ? effectiveToday(QString(), workspace()) : QDate();
     // The query's own filters (in:pdf …) and its words.
     const attachments::SearchFilters filters = attachments::parseSearchFilters(m_query);
     const QString text = filters.text;
@@ -247,6 +293,13 @@ void SearchResultModel::refresh()
                 continue;
             hit.excerptMatches = toVariantList(matchPositions(hit.excerpt, terms));
             hit.titleMatches = toVariantList(matchPositions(hit.title, terms));
+            if (rendered && !attachment) {
+                markdown::RenderContext context =
+                        renderContext(idx, hit.path, today, dates::uiLocaleOr(m_locale), palette);
+                context.taskCheckbox = false;
+                std::tie(hit.excerptHtml, hit.excerptHtmlMatches) =
+                        renderedExcerpt(hit.excerpt, hit.excerptMatches, context);
+            }
             next.append(std::move(hit));
         }
     }
@@ -295,6 +348,8 @@ QVariant SearchResultModel::data(const QModelIndex &index, int role) const
     case OcrRole: return h.ocr;
     case FindRole: return h.find;
     case ByMeaningRole: return h.byMeaning;
+    case ExcerptHtmlRole: return h.excerptHtml;
+    case ExcerptHtmlMatchesRole: return h.excerptHtmlMatches;
     }
     return {};
 }
@@ -316,7 +371,9 @@ QHash<int, QByteArray> SearchResultModel::roleNames() const
                                               {MatchedPagesRole, "matchedPages"},
                                               {OcrRole, "ocr"},
                                               {FindRole, "find"},
-                                              {ByMeaningRole, "byMeaning"}};
+                                              {ByMeaningRole, "byMeaning"},
+                                              {ExcerptHtmlRole, "excerptHtml"},
+                                              {ExcerptHtmlMatchesRole, "excerptHtmlMatches"}};
     return names;
 }
 

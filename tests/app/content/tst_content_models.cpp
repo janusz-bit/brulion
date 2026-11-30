@@ -25,6 +25,7 @@
 
 #include "io/zip.h"
 #include "markdown/inlinerenderer.h"
+#include "markdown/renderedtext.h"
 #include "text/text.h"
 #include "vault/history.h"
 #include "vault/vault.h"
@@ -1017,6 +1018,47 @@ private Q_SLOTS:
         model.setQuery(u"   "_s);
         model.refreshNow();
         QCOMPARE(model.rowCount(), 0);
+    }
+
+    // A note's excerpt rendered as the note renders it (SearchResultModel's excerptHtml, for the
+    // view drawn by Atrament in the new look): its date chip and tag drawn, not as typed, the
+    // matches where the rendered text shows them (one in a tag: the tag whole); only with a
+    // palette (none: nothing rendered), never an attachment's.
+    void searchExcerptRendered()
+    {
+        auto ws = open({
+                { u"Dom.md"_s, u"- zamówić farbę na remont 📅 2026-10-16 #remont\n"_s },
+        });
+        SearchResultModel model;
+        model.setWorkspace(ws.get());
+        model.setQuery(u"remont"_s);
+        model.refreshNow();
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(value(model, 0, "excerpt").toString(), u"zamówić farbę na remont 📅 2026-10-16 #remont"_s);
+        QCOMPARE(value(model, 0, "excerptHtml").toString(), QString());
+        QVERIFY(value(model, 0, "excerptHtmlMatches").toList().isEmpty());
+        QSignalSpy palette(&model, &SearchResultModel::paletteChanged);
+        QSignalSpy locale(&model, &SearchResultModel::localeChanged);
+        model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s }, { u"dueFg"_s, u"#123456"_s } });
+        model.setPalette({ { u"tagFg"_s, u"#6a4bd6"_s }, { u"dueFg"_s, u"#123456"_s } });
+        model.setLocale(u"en"_s);
+        model.setLocale(u"en"_s);
+        QCOMPARE(palette.count(), 1);
+        QCOMPARE(locale.count(), 1);
+        QCOMPARE(model.locale(), u"en"_s);
+        QCOMPARE(model.palette().value(u"tagFg"_s).toString(), u"#6a4bd6"_s);
+        model.refreshNow();
+        const QString html = value(model, 0, "excerptHtml").toString();
+        QVERIFY2(html.contains(u"#6a4bd6"_s) && html.contains(u"#123456"_s), qPrintable(html));
+        const brulion::markdown::RenderedText rt = brulion::markdown::renderedTextFromHtml(html);
+        QVERIFY2(!rt.text.contains(u"2026-10-16"_s), qPrintable(rt.text)); // the chip's date in words
+        QVERIFY2(rt.text.startsWith(u"zamówić farbę na remont"_s) && rt.text.contains(u"📅"_s), qPrintable(rt.text));
+        QCOMPARE(markedText(rt.text, value(model, 0, "excerptHtmlMatches").toList()),
+                 u"remont| #remont "_s); // (the tag whole, its pill's padding too)
+        // The palette gone: plain excerpts again.
+        model.setPalette({});
+        model.refreshNow();
+        QCOMPARE(value(model, 0, "excerptHtml").toString(), QString());
     }
 
     void searchRealMatchesBeforeTypos()
