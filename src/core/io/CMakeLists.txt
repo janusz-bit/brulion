@@ -22,7 +22,7 @@ brulion_add_core_module(io
         tablecsv.h tablecsv.cpp
         tablecells.h tablecells.cpp
         ical.h ical.cpp
-        htmlmarkdown.h htmlmarkdown.cpp htmlutil_p.h htmlmath_p.h htmlmath.cpp
+        htmldom.h htmldom.cpp htmlmarkdown.h htmlmarkdown.cpp htmlutil_p.h htmlmath_p.h htmlmath.cpp
         links_p.h links.cpp
         logseq_p.h logseq.cpp
         importer.h importer.cpp importers_p.h
