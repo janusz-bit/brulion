@@ -148,6 +148,13 @@ public:
     Div &&ariaLabel(std::u16string_view name) &&;
     Div &&ariaDescription(std::u16string_view description) &&;
     Div &&ariaValue(std::u16string_view value) &&;
+    // The value's words for a screen reader (a slider's "100 %"; its number stays rangeValue's).
+    Div &&ariaValueText(std::u16string_view text) &&;
+    // A live region: what it says, when it changes, is announced (politely or at once).
+    Div &&ariaLive(Live live) &&;
+    // A pane (a view that replaces the content: a section) with its title, announced when it
+    // appears or changes.
+    Div &&paneTitle(std::u16string_view title) &&;
     Div &&ariaLevel(int level) &&; // a heading's 1–6
     // The element and what is inside are left out (decoration, an icon beside its label).
     Div &&ariaHidden(bool hidden = true) &&;
@@ -196,7 +203,22 @@ private:
         std::u16string_view label;
         std::u16string_view description;
         std::u16string_view value;
+        std::u16string_view valueText;
+        std::u16string_view paneTitle;
+        Live live = Live::Off;
         ArenaVector<AccessibilityActionEntry> actions;
+        // It says something of itself (a Group when nothing else gives it a role).
+        bool describes() const;
+        // Into its node: the name, description, value, level, value's words, pane title, live.
+        void describeTexts(AccessibilityNode &node) const;
+        // The states, the range and the actions.
+        void describeStates(AccessibilityNode &node) const;
+    };
+    // What beginAccessibility() opened around the children, for endAccessibility() to close.
+    struct AccessibilityScope {
+        bool hidden = false;
+        bool ownNode = false;
+        bool box = false; // a box drawn around them (Window::pushAccessibilityBox)
     };
     // Kept across frames for an interactive element.
     struct InteractState {
@@ -229,6 +251,9 @@ private:
     bool isScrollable() const;
     bool needsHitbox() const;
     void paintScrollbars(Rect bounds, Window &window);
+    void paintBox(Rect bounds, Window &window) const;
+    bool hasDispatchNode() const;
+    void paintChildren(Rect bounds, Window &window, App &app);
     void registerThumbDrag(Window &window);
     Point prepaintScroll(Rect bounds, Window &window);
     void prepaintChildren(Rect bounds, Point scroll, Window &window, App &app);
@@ -238,7 +263,13 @@ private:
     AccessibilityProps &access();
     bool isDisabled() const { return m_access && m_access->disabled; }
     Role accessibilityRole() const;
+    Role interactionRole() const;
+    void describeInteraction(AccessibilityNode &node, Window &window) const;
+    void describeScroll(AccessibilityNode &node, Rect bounds) const;
     AccessibilityNode *describeAccessibility(Rect bounds, Window &window, bool &ownNode);
+    bool drawsBox() const;
+    AccessibilityScope beginAccessibility(Rect bounds, Window &window);
+    void endAccessibility(const AccessibilityScope &scope, Window &window);
     bool performAccessibilityAction(const AccessibilityActionRequest &request, Window &window, App &app);
 
     Style m_style;

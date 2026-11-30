@@ -1432,15 +1432,16 @@ void TestAtramentSettings::multilineField()
     QVERIFY2(control.top() >= words.bottom() && std::abs(control.width() - row.width()) < 1,
              qPrintable(u"%1 %2"_s.arg(control.width()).arg(row.width())));
     QVERIFY(control.height() >= 64);
-    // (Its text 6 px below its frame's border; a field of one line as tall as a button and 6 px,
-    // 44 on a touch screen.)
-    QVERIFY2(std::abs(field->bounds.top() - control.top() - 7) < 0.5f,
-             qPrintable(QString::number(field->bounds.top() - control.top())));
+    // (Its text 6 px below its frame's border — the frame its node's bounds —; a field of one line
+    // as tall as a button and 6 px, 44 on a touch screen.)
+    QVERIFY2(std::abs(field->textOrigin.y - control.top() - 7) < 0.5f,
+             qPrintable(QString::number(field->textOrigin.y - control.top())));
+    QCOMPARE(field->bounds.top(), control.top());
     const float buttonHeight = SettingsLook::fromMap({}).buttonHeight;
     QCOMPARE(h.part(1, SettingsView::Part::Control).height(), buttonHeight + 6);
     Harness touch({{u"rows"_s, QVariantList{fieldRow(u"journals"_s)}}, {u"touch"_s, true}}, {640, 400});
     QCOMPARE(touch.part(0, SettingsView::Part::Control).height(), 44.0f);
-    h.tw.simulateClick(field->bounds.center());
+    h.tw.simulateClick(field->textOrigin + at::Point{4, 4});
     h.tw.simulateKeystrokes(u"ctrl-end");
     h.tw.simulateKeystrokes(u"enter");
     h.tw.simulateTyping(u"{{x}}");

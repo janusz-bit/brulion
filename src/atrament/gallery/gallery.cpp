@@ -330,6 +330,7 @@ AnyElement Gallery::settingsControls(Context<Gallery> &cx)
     look.rail = t.border;
     look.fill = t.accent;
     static const std::u16string themes[] = {u"Jasny", u"Ciemny", u"Systemowy"};
+    const std::u16string scale = number(int(textScale)) + u" %"; // (the label's words, the slider's too)
     return card()
             .child(div().textSize(12).textColor(t.faint).child(u"Ustawienia: przełącznik, wybór, suwak (controls.h)"))
             .child(switchControl(u"sync", syncOn, u"Synchronizacja w tle",
@@ -346,13 +347,13 @@ AnyElement Gallery::settingsControls(Context<Gallery> &cx)
                              }),
                              look)
                            .trackFocus(m_choiceFocus))
-            .child(div().textColor(t.muted).child(u"Rozmiar tekstu: " + number(int(textScale)) + u" %"))
+            .child(div().textColor(t.muted).child(u"Rozmiar tekstu: " + scale))
             .child(slider(u"scale", textScale, 80, 150, 10, u"Rozmiar tekstu",
                           cx.listener([](Gallery &g, float value, Window &, Context<Gallery> &gcx) {
                               g.textScale = value;
                               gcx.notify();
                           }),
-                          look)
+                          look, scale)
                            .trackFocus(m_sliderFocus));
 }
 

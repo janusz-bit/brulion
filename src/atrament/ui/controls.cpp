@@ -5,8 +5,10 @@
 #include "ui/window.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <numbers>
+#include <string>
 
 namespace brulion::atrament {
 
@@ -269,8 +271,47 @@ Div segmented(ElementId id, std::span<const std::u16string> options, int selecte
     return band;
 }
 
+namespace {
+
+// The fewest decimals that write a step (to a thousandth of it, at most three); no step: two.
+int stepDecimals(float step)
+{
+    if (step <= 0)
+        return 2;
+    int decimals = 0;
+    for (double scaled = step; decimals < 3 && std::abs(scaled - std::round(scaled)) > 1e-3 * scaled; scaled *= 10)
+        ++decimals;
+    return decimals;
+}
+
+// The words a slider's value is said in: the caller's, else its number.
+std::u16string valueWords(std::u16string_view valueText, float value, float step)
+{
+    return valueText.empty() ? sliderValueText(value, step) : std::u16string(valueText);
+}
+
+} // namespace
+
+std::u16string sliderValueText(float value, float step)
+{
+    // (to_chars: never the locale's decimal comma. 64 holds a float's every fixed digit.)
+    char buf[64];
+    const std::to_chars_result written =
+            std::to_chars(buf, buf + sizeof buf, double(value), std::chars_format::fixed, stepDecimals(step));
+    std::string s(buf, written.ptr);
+    if (s.find('.') != std::string::npos) {
+        while (s.back() == '0')
+            s.pop_back();
+        if (s.back() == '.')
+            s.pop_back();
+    }
+    if (s == "-0")
+        s = "0";
+    return std::u16string(s.begin(), s.end());
+}
+
 Div slider(ElementId id, float value, float min, float max, float step, std::u16string_view label,
-           ValueListener onChange, const ControlLook &look)
+           ValueListener onChange, const ControlLook &look, std::u16string_view valueText)
 {
     const float height = look.touch ? 44 : 28;
     constexpr float thumb = 16;
@@ -294,6 +335,7 @@ Div slider(ElementId id, float value, float min, float max, float step, std::u16
             .role(Role::Slider)
             .ariaLabel(label)
             .rangeValue(value, min, max, step)
+            .ariaValueText(valueWords(valueText, value, step))
             .active([](Style &) {}) // (the press followed outside it: its moves still come here)
             .onMouseDown(MouseButton::Left,
                          [frame, ask, at](const MouseDownEvent &e, Window &w, App &a) {

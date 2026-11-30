@@ -13,6 +13,7 @@
 #include <string>
 
 using namespace brulion::atrament;
+using namespace Qt::StringLiterals;
 
 namespace {
 
@@ -183,7 +184,101 @@ struct Scroller {
     }
 };
 
+// A status line read out when it changes (a live region), a section shown as a pane with its title,
+// and a slider whose value is said in words.
+struct Regions {
+    Live live = Live::Polite;
+    std::u16string status = u"Zapisano 0 razy";
+    bool paneShown = true;
+    std::u16string pane = u"Dziennik";
+    float level = 40;
+    std::u16string levelText = u"40 %";
+
+    AnyElement render(Window &, Context<Regions> &)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(8)
+                .gap(4)
+                .child(div().id(u"status").h(20).ariaLive(live).child(status))
+                .child(paneShown ? AnyElement(div().id(u"pane").h(40).paneTitle(pane).child(u"Treść sekcji")) : empty())
+                .child(div().id(u"level")
+                               .h(20)
+                               .role(Role::Slider)
+                               .ariaLabel(u"Głośność")
+                               .rangeValue(level, 0, 100, 10)
+                               .ariaValueText(levelText));
+    }
+};
+
+// A text field in a frame of 200 × 40 at (8, 8), padded 12 / 9: drawn (a border, a background),
+// not drawn (nothing, a border's colour without its width, a width without a colour, a drawn box
+// beside the field in it), or drawn around a button before the field.
+enum class FieldFrame { None, Border, Background, AfterAButton, BorderColourOnly, BorderWidthOnly, BesideABox };
+
+struct Field {
+    FieldFrame frame;
+    Entity<TextInput> input;
+
+    Field(Context<Field> &cx, FieldFrame f, TextInputOptions options)
+        : frame(f), input(cx.newEntity<TextInput>(std::move(options)))
+    { }
+
+    AnyElement render(Window &, Context<Field> &)
+    {
+        Div box = div().id(u"frame").w(200).h(40).px(12).py(9).flexRow().itemsCenter();
+        if (frame == FieldFrame::Border)
+            std::move(box).border(1).borderColor(rgb(0x8c959f));
+        if (frame == FieldFrame::Background || frame == FieldFrame::AfterAButton)
+            std::move(box).bg(rgb(0xf0f2f4));
+        if (frame == FieldFrame::AfterAButton)
+            std::move(box).child(div().id(u"clear")
+                                         .w(20)
+                                         .h(20)
+                                         .flexShrink0()
+                                         .onClick([](const ClickEvent &, Window &, App &) { })
+                                         .child(u"Wyczyść"));
+        if (frame == FieldFrame::BorderColourOnly)
+            std::move(box).borderColor(rgb(0x8c959f));
+        if (frame == FieldFrame::BorderWidthOnly)
+            std::move(box).border(1);
+        if (frame == FieldFrame::BesideABox)
+            std::move(box).child(div().w(20).h(20).flexShrink0().bg(rgb(0xd27bff)));
+        return div().sizeFull().p(8).child(std::move(box).child(input));
+    }
+};
+
+// One element of a kind, for its line in the dump.
+enum class Shown { Collapsed, Expanded, Checked, Selected, Disabled, Heading, Value, Description, LineBreak };
+
+struct OneNode {
+    Shown kind;
+    explicit OneNode(Context<OneNode> &, Shown k) : kind(k) { }
+    AnyElement render(Window &, Context<OneNode> &)
+    {
+        const auto press = [](const ClickEvent &, Window &, App &) { };
+        Div d = div().w(100).h(20); // (an empty box would be offscreen)
+        switch (kind) {
+        case Shown::Collapsed: std::move(d).id(u"more").onClick(press).expanded(false).child(u"Więcej"); break;
+        case Shown::Expanded: std::move(d).id(u"more").onClick(press).expanded(true).child(u"Więcej"); break;
+        case Shown::Checked: std::move(d).id(u"done").onClick(press).checked(true).child(u"Gotowe"); break;
+        case Shown::Selected: std::move(d).role(Role::Tab).selected().child(u"Dziennik"); break;
+        case Shown::Disabled: std::move(d).id(u"del").onClick(press).disabled().child(u"Usuń"); break;
+        case Shown::Heading: std::move(d).role(Role::Heading).ariaLevel(2).child(u"Zadania"); break;
+        case Shown::Value: std::move(d).ariaLabel(u"Kolor").ariaValue(u"żółty"); break;
+        case Shown::Description: std::move(d).ariaLabel(u"Kolor").ariaDescription(u"Wybierz barwę"); break;
+        case Shown::LineBreak: std::move(d).child(u"Pierwsza\nDruga"); break;
+        }
+        return div().sizeFull().child(std::move(d));
+    }
+};
+
 } // namespace
+
+Q_DECLARE_METATYPE(Shown)
+Q_DECLARE_METATYPE(Live)
+Q_DECLARE_METATYPE(FieldFrame)
 
 class TestAtramentAccessibility : public QObject {
     Q_OBJECT
@@ -197,6 +292,14 @@ private Q_SLOTS:
     void scrollIntoViewAndPages();
     void eventsBetweenFrames();
     void hitTest();
+    void dumpLines_data();
+    void dumpLines();
+    void liveRegions_data();
+    void liveRegions();
+    void paneTitles();
+    void valueTexts();
+    void textInputField_data();
+    void textInputField();
 };
 
 void TestAtramentAccessibility::nothingBuiltWhenDisabled()
@@ -447,6 +550,12 @@ void TestAtramentAccessibility::listItems()
     }
     QVERIFY(tree->child(*list, 5)->states.offscreen);
     QVERIFY(!tree->child(*list, 4)->states.offscreen);
+    // In the dump: the rows' count, each row's index.
+    const QString dump = q(tree->dump());
+    QVERIFY2(dump.startsWith(u"window\n  list \"Notatki\" of 1000\n    listItem \"Wiersz 1\" #0\n"_s),
+             qPrintable(dump));
+    QVERIFY2(dump.contains(u"    listItem \"Wiersz 4\" #3 [selected]\n"_s), qPrintable(dump));
+    QVERIFY2(dump.endsWith(u"    listItem \"Wiersz 6\" #5 [offscreen]\n"_s), qPrintable(dump));
 
     // A click through the tree selects the row.
     const AccessNodeId row1 = tree->child(*list, 1)->id;
@@ -594,6 +703,258 @@ void TestAtramentAccessibility::hitTest()
     QCOMPARE(tree.hitTest(save->bounds.center()), save);
     QCOMPARE(tree.hitTest({1, 1}), tree.root()); // the padding: the window itself
     QCOMPARE(tree.hitTest({-5, 10}), nullptr);
+}
+
+namespace {
+
+const AccessibilityNode *findLive(const AccessibilityTree &tree)
+{
+    for (const AccessibilityNode *n : tree.nodes())
+        if (n->live != Live::Off)
+            return n;
+    return nullptr;
+}
+
+const AccessibilityNode *findPane(const AccessibilityTree &tree)
+{
+    for (const AccessibilityNode *n : tree.nodes())
+        if (!n->paneTitle.empty())
+            return n;
+    return nullptr;
+}
+
+template<class T, class F>
+void change(Harness &h, Entity<T> &view, F f)
+{
+    view.update(h.app, [&f](T &v, Context<T> &cx) {
+        f(v);
+        cx.notify();
+    });
+    h.tw.settle();
+}
+
+} // namespace
+
+void TestAtramentAccessibility::dumpLines_data()
+{
+    QTest::addColumn<Shown>("kind");
+    QTest::addColumn<QString>("line");
+    QTest::newRow("collapsed") << Shown::Collapsed << u"  button \"Więcej\" [collapsed]\n"_s;
+    QTest::newRow("expanded") << Shown::Expanded << u"  button \"Więcej\" [expanded]\n"_s;
+    QTest::newRow("checked") << Shown::Checked << u"  checkBox \"Gotowe\" [checked]\n"_s;
+    QTest::newRow("selected") << Shown::Selected << u"  tab \"Dziennik\" [selected]\n"_s;
+    QTest::newRow("disabled") << Shown::Disabled << u"  button \"Usuń\" [disabled]\n"_s;
+    QTest::newRow("a heading's level") << Shown::Heading << u"  heading 2 \"Zadania\"\n"_s;
+    QTest::newRow("a value") << Shown::Value << u"  group \"Kolor\" = \"żółty\"\n"_s;
+    QTest::newRow("a description") << Shown::Description << u"  group \"Kolor\" (Wybierz barwę)\n"_s;
+    QTest::newRow("a line break") << Shown::LineBreak << u"  text \"Pierwsza\\nDruga\"\n"_s;
+}
+
+void TestAtramentAccessibility::dumpLines()
+{
+    QFETCH(Shown, kind);
+    QFETCH(QString, line);
+    Harness h;
+    Entity<OneNode> view = h.app.newEntity<OneNode>(kind);
+    Window &w = h.open(view);
+    QCOMPARE(q(w.accessibilityTree().dump()), u"window\n"_s + line);
+}
+
+void TestAtramentAccessibility::liveRegions_data()
+{
+    QTest::addColumn<Live>("live");
+    QTest::addColumn<QString>("dump");
+    QTest::addColumn<int>("announcements");
+    QTest::newRow("polite") << Live::Polite << u"  group live=polite\n    text \"Zapisano 0 razy\"\n"_s << 1;
+    QTest::newRow("assertive") << Live::Assertive << u"  group live=assertive\n    text \"Zapisano 0 razy\"\n"_s << 1;
+    // Not live: no node of its own, its text one more text node; nothing said when it changes.
+    QTest::newRow("off") << Live::Off << u"window\n  text \"Zapisano 0 razy\"\n"_s << 0;
+}
+
+void TestAtramentAccessibility::liveRegions()
+{
+    QFETCH(Live, live);
+    QFETCH(QString, dump);
+    QFETCH(int, announcements);
+    Harness h;
+    Entity<Regions> view = h.app.newEntity<Regions>();
+    view.update(h.app, [live](Regions &r, Context<Regions> &) { r.live = live; });
+    Window &w = h.open(view);
+    QVERIFY2(q(w.accessibilityTree().dump()).contains(dump), qPrintable(q(w.accessibilityTree().dump())));
+    const AccessibilityNode *region = findLive(w.accessibilityTree());
+    QCOMPARE(region != nullptr, live != Live::Off);
+    const AccessNodeId regionId = region ? region->id : 0;
+    // A new tree is read whole: nothing announced.
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::LiveChanged), 0);
+
+    // The text inside changes: said, with the region's politeness.
+    change(h, view, [](Regions &r) { r.status = u"Zapisano 1 raz"; });
+    auto events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::LiveChanged), announcements);
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::LiveChanged, regionId), announcements);
+    if (region) {
+        region = w.accessibilityTree().find(regionId);
+        QCOMPARE(region->live, live);
+        QCOMPARE(q(spokenText(w.accessibilityTree(), *region)), u"Zapisano 1 raz"_s);
+    }
+    // A frame that changes nothing, or changes something else, says nothing.
+    w.refresh();
+    h.tw.settle();
+    QVERIFY(h.tw.takeAccessibilityEvents().empty());
+    change(h, view, [](Regions &r) { r.pane = u"Zadania"; });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::LiveChanged), 0);
+    // Emptied: nothing to say; filled again: said.
+    change(h, view, [](Regions &r) { r.status.clear(); });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::LiveChanged), 0);
+    change(h, view, [](Regions &r) { r.status = u"Zapisano 2 razy — żółć"; });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::LiveChanged, regionId),
+             announcements);
+    // A region turned live (or quiet) with the same text says nothing.
+    change(h, view, [](Regions &r) { r.live = r.live == Live::Off ? Live::Polite : Live::Off; });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::LiveChanged), 0);
+}
+
+void TestAtramentAccessibility::paneTitles()
+{
+    Harness h;
+    Entity<Regions> view = h.app.newEntity<Regions>();
+    Window &w = h.open(view);
+    const QString dump = q(w.accessibilityTree().dump());
+    QVERIFY2(dump.contains(u"  group paneTitle=\"Dziennik\"\n    text \"Treść sekcji\"\n"_s), qPrintable(dump));
+    const AccessibilityNode *pane = findPane(w.accessibilityTree());
+    QVERIFY(pane);
+    QCOMPARE(pane->role, Role::Group);
+    QVERIFY(pane->name.empty()); // (a title, not a name: what is inside still says its own)
+    const AccessNodeId paneId = pane->id;
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::PaneChanged), 0);
+
+    // Another title: told.
+    change(h, view, [](Regions &r) { r.pane = u"Zadania na środę"; });
+    auto events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::PaneChanged), 1);
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::PaneChanged, paneId), 1);
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::NameChanged), 0);
+    QCOMPARE(q(w.accessibilityTree().find(paneId)->paneTitle), u"Zadania na środę"_s);
+    // The same title: nothing.
+    w.refresh();
+    h.tw.settle();
+    QVERIFY(h.tw.takeAccessibilityEvents().empty());
+    // Gone: its removal is told, not a pane; back: told as it appears.
+    change(h, view, [](Regions &r) { r.paneShown = false; });
+    events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::Removed), 1);
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::PaneChanged), 0);
+    QVERIFY(!findPane(w.accessibilityTree()));
+    change(h, view, [](Regions &r) { r.paneShown = true; });
+    events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::Added), 1);
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::PaneChanged), 1); // (not the text in it)
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::PaneChanged, paneId), 1);
+    // A title emptied is no pane any more: nothing to tell.
+    change(h, view, [](Regions &r) { r.pane.clear(); });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::PaneChanged), 0);
+}
+
+void TestAtramentAccessibility::valueTexts()
+{
+    Harness h;
+    Entity<Regions> view = h.app.newEntity<Regions>();
+    Window &w = h.open(view);
+    const QString dump = q(w.accessibilityTree().dump());
+    QVERIFY2(dump.contains(u"  slider \"Głośność\" = 40 valueText=\"40 %\"\n"_s), qPrintable(dump));
+    const AccessibilityNode *level = findNode(w.accessibilityTree(), Role::Slider);
+    QVERIFY(level && level->hasRange);
+    QCOMPARE(q(level->valueText), u"40 %"_s);
+    QVERIFY(level->value.empty()); // (the value's text, not a value of text)
+    QCOMPARE(q(spokenText(w.accessibilityTree(), *level)), u"Głośność 40 %"_s);
+    const AccessNodeId id = level->id;
+    h.tw.takeAccessibilityEvents();
+
+    // The words alone change: the value did, for a screen reader.
+    change(h, view, [](Regions &r) { r.levelText = u"czterdzieści procent"; });
+    auto events = h.tw.takeAccessibilityEvents();
+    QCOMPARE(countEvents(events, AccessibilityEvent::Type::ValueChanged, id), 1);
+    QCOMPARE(events.size(), std::size_t(1));
+    // The number and its words: one change.
+    change(h, view, [](Regions &r) {
+        r.level = 50;
+        r.levelText = u"50 %";
+    });
+    QCOMPARE(countEvents(h.tw.takeAccessibilityEvents(), AccessibilityEvent::Type::ValueChanged, id), 1);
+    QCOMPARE(w.accessibilityTree().find(id)->range.value, 50.0f);
+    // No words: none in the dump.
+    change(h, view, [](Regions &r) { r.levelText.clear(); });
+    QVERIFY(q(w.accessibilityTree().dump()).contains(u"  slider \"Głośność\" = 50\n"_s));
+    QCOMPARE(q(spokenText(w.accessibilityTree(), *w.accessibilityTree().find(id))), u"Głośność"_s);
+}
+
+void TestAtramentAccessibility::textInputField_data()
+{
+    QTest::addColumn<FieldFrame>("frame");
+    QTest::addColumn<QString>("label");
+    QTest::addColumn<QString>("placeholder");
+    QTest::addColumn<bool>("framed"); // its node's bounds the frame's 200 × 40 box
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("description");
+    QTest::addColumn<float>("textLeft"); // where its text starts: the padding, a border, a button
+    // The placeholder describes a named field and names an unnamed one (HTML-AAM's rule).
+    QTest::newRow("a border, a label") << FieldFrame::Border << u"Imię"_s << u"Twoje imię"_s << true << u"Imię"_s
+                                       << u"Twoje imię"_s << 21.0f;
+    QTest::newRow("a background, no label") << FieldFrame::Background << QString() << u"Szukaj w notatkach…"_s << true
+                                            << u"Szukaj w notatkach…"_s << QString() << 20.0f;
+    QTest::newRow("a label, no placeholder")
+            << FieldFrame::Border << u"Notatka"_s << QString() << true << u"Notatka"_s << QString() << 21.0f;
+    QTest::newRow("neither") << FieldFrame::Background << QString() << QString() << true << QString() << QString()
+                             << 20.0f;
+    // Nothing drawn around it: its own box (the text's line).
+    QTest::newRow("no frame drawn") << FieldFrame::None << u"Imię"_s << u"Twoje imię"_s << false << u"Imię"_s
+                                    << u"Twoje imię"_s << 20.0f;
+    QTest::newRow("a border's colour, no width")
+            << FieldFrame::BorderColourOnly << u"Imię"_s << QString() << false << u"Imię"_s << QString() << 20.0f;
+    QTest::newRow("a border's width, no colour")
+            << FieldFrame::BorderWidthOnly << u"Imię"_s << QString() << false << u"Imię"_s << QString() << 21.0f;
+    // A box drawn beside it (and closed before it) is not its frame.
+    QTest::newRow("a drawn box beside it")
+            << FieldFrame::BesideABox << u"Kolor"_s << QString() << false << u"Kolor"_s << QString() << 40.0f;
+    // Another node first in the frame: the frame is not the field's alone.
+    QTest::newRow("a button before it") << FieldFrame::AfterAButton << u"Źródło"_s << u"Ścieżka"_s << false
+                                        << u"Źródło"_s << u"Ścieżka"_s << 40.0f;
+}
+
+void TestAtramentAccessibility::textInputField()
+{
+    QFETCH(FieldFrame, frame);
+    QFETCH(QString, label);
+    QFETCH(QString, placeholder);
+    QFETCH(bool, framed);
+    QFETCH(QString, name);
+    QFETCH(QString, description);
+    QFETCH(float, textLeft);
+    Harness h;
+    Entity<Field> view = h.app.newEntity<Field>(
+            frame,
+            TextInputOptions{
+                    placeholder.toStdU16String(), false, InputHandler::Purpose::Text, {}, label.toStdU16String()});
+    Window &w = h.open(view);
+    const AccessibilityTree &tree = w.accessibilityTree();
+    const AccessibilityNode *input = findNode(tree, Role::TextInput);
+    QVERIFY2(input, qPrintable(q(tree.dump())));
+    QCOMPARE(q(input->name), name);
+    QCOMPARE(q(input->description), description);
+    const Rect box = Rect::fromXYWH(8, 8, 200, 40);
+    if (framed) {
+        QCOMPARE(input->bounds, box);
+    } else {
+        QVERIFY(!(input->bounds == box));
+        QCOMPARE(input->bounds.left(), textLeft);
+        QVERIFY(input->bounds.height() < 40 - 18 + 0.5f);
+    }
+    // Its text stays where it is drawn; the caret's place too.
+    QCOMPARE(input->textOrigin.x, textLeft);
+    QVERIFY(input->bounds.contains(input->textOrigin));
+    QCOMPARE(tree.hitTest(input->textOrigin + Point{2, 2}), input);
+    // The frame's padding is the field's for a screen reader's touch (where it is the field's box).
+    QCOMPARE(tree.hitTest({box.right() - 2, box.top() + 2}) == input, framed);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentAccessibility)

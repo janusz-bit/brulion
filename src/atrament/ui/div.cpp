@@ -199,6 +199,24 @@ Div &&Div::ariaValue(std::u16string_view value) &&
     return std::move(*this);
 }
 
+Div &&Div::ariaValueText(std::u16string_view text) &&
+{
+    access().valueText = arenaString(text);
+    return std::move(*this);
+}
+
+Div &&Div::ariaLive(Live live) &&
+{
+    access().live = live;
+    return std::move(*this);
+}
+
+Div &&Div::paneTitle(std::u16string_view title) &&
+{
+    access().paneTitle = arenaString(title);
+    return std::move(*this);
+}
+
 Div &&Div::ariaLevel(int level) &&
 {
     access().level = level;
@@ -249,25 +267,105 @@ Div &&Div::onAccessibilityAction(AccessibilityAction action, AccessibilityListen
 
 Role Div::accessibilityRole() const
 {
-    const AccessibilityProps *a = m_access;
-    if (a && a->hasRole)
-        return a->role;
-    if (a && a->checked)
+    if (m_access && m_access->hasRole)
+        return m_access->role;
+    if (m_access && m_access->checked)
         return Role::CheckBox;
+    return interactionRole();
+}
+
+// The role of what it does and says, without a role of its own: a button with an id and a click, a
+// scroll view, a group when it tracks focus or says something (a label, a value, a live region…).
+Role Div::interactionRole() const
+{
     if (!m_click.empty() && m_id.isValid())
         return Role::Button;
     if (isScrollable())
         return Role::ScrollView;
-    if (m_focus)
-        return Role::Group;
-    if (a && (!a->label.empty() || !a->description.empty() || !a->value.empty() || !a->actions.empty() || a->range))
+    if (m_focus || (m_access && m_access->describes()))
         return Role::Group;
     return Role::None;
+}
+
+bool Div::AccessibilityProps::describes() const
+{
+    return !label.empty() || !description.empty() || !value.empty() || !valueText.empty() || !paneTitle.empty()
+           || live != Live::Off || !actions.empty() || range.has_value();
 }
 
 bool Div::accessibilityHidden() const
 {
     return m_access && m_access->hidden;
+}
+
+void Div::AccessibilityProps::describeTexts(AccessibilityNode &node) const
+{
+    if (!label.empty()) {
+        node.name = label;
+        node.nameFromContent = false;
+    }
+    if (!description.empty())
+        node.description = description;
+    if (!value.empty())
+        node.value = value;
+    if (level > 0)
+        node.level = level;
+    node.valueText = valueText;
+    node.paneTitle = paneTitle;
+    node.live = live;
+}
+
+void Div::AccessibilityProps::describeStates(AccessibilityNode &node) const
+{
+    AccessibilityStates &st = node.states;
+    if (checked) {
+        st.checkable = true;
+        st.checked = *checked;
+    }
+    if (selected) {
+        st.selectable = true;
+        st.selected = *selected;
+    }
+    if (expanded) {
+        st.expandable = true;
+        st.expanded = *expanded;
+    }
+    st.disabled = st.disabled || disabled;
+    if (range) {
+        node.hasRange = true;
+        node.range = *range;
+    }
+    for (const AccessibilityActionEntry &e : actions)
+        node.actions |= actionBit(e.action);
+}
+
+// Its focus and its click.
+void Div::describeInteraction(AccessibilityNode &node, Window &window) const
+{
+    AccessibilityStates &st = node.states;
+    if (m_focus) {
+        st.focusable = true;
+        st.focused = st.focused || m_focus.isFocused(window);
+        node.actions |= actionBit(AccessibilityAction::Focus);
+    }
+    if (!m_click.empty() && !st.disabled)
+        node.actions |= actionBit(AccessibilityAction::Click);
+}
+
+// A scroll view's offset, content and viewport, and its pages when there is more to see.
+void Div::describeScroll(AccessibilityNode &node, Rect bounds) const
+{
+    const ScrollState &scroll = *m_scrollState;
+    node.scrolls = true;
+    node.scrollX = m_style.layout.overflowX == Overflow::Scroll;
+    node.scrollY = m_style.layout.overflowY == Overflow::Scroll;
+    node.scrollState = m_scrollState;
+    node.scrollOffset = scroll.offset;
+    node.scrollContent = scroll.content;
+    node.scrollViewport = bounds.inset(m_style.layout.border);
+    const Point max = scroll.maxOffset();
+    if ((node.scrollY && max.y > 0) || (node.scrollX && max.x > 0))
+        node.actions |= actionBit(AccessibilityAction::ScrollForward) | actionBit(AccessibilityAction::ScrollBackward);
 }
 
 AccessibilityNode *Div::describeAccessibility(Rect bounds, Window &window, bool &ownNode)
@@ -284,64 +382,54 @@ AccessibilityNode *Div::describeAccessibility(Rect bounds, Window &window, bool 
             return nullptr;
         ownNode = true;
     }
-    AccessibilityStates &st = node->states;
     if (const AccessibilityProps *a = m_access) {
-        if (!a->label.empty()) {
-            node->name = a->label;
-            node->nameFromContent = false;
-        }
-        if (!a->description.empty())
-            node->description = a->description;
-        if (!a->value.empty())
-            node->value = a->value;
-        if (a->level > 0)
-            node->level = a->level;
-        if (a->checked) {
-            st.checkable = true;
-            st.checked = *a->checked;
-        }
-        if (a->selected) {
-            st.selectable = true;
-            st.selected = *a->selected;
-        }
-        if (a->expanded) {
-            st.expandable = true;
-            st.expanded = *a->expanded;
-        }
-        st.disabled = st.disabled || a->disabled;
-        if (a->range) {
-            node->hasRange = true;
-            node->range = *a->range;
-        }
-        for (const AccessibilityActionEntry &e : a->actions)
-            node->actions |= actionBit(e.action);
+        a->describeTexts(*node);
+        a->describeStates(*node);
     }
-    if (m_focus) {
-        st.focusable = true;
-        st.focused = st.focused || m_focus.isFocused(window);
-        node->actions |= actionBit(AccessibilityAction::Focus);
-    }
-    if (!m_click.empty() && !st.disabled)
-        node->actions |= actionBit(AccessibilityAction::Click);
-    if (m_scrollState) {
-        const ScrollState &scroll = *m_scrollState;
-        node->scrolls = true;
-        node->scrollX = m_style.layout.overflowX == Overflow::Scroll;
-        node->scrollY = m_style.layout.overflowY == Overflow::Scroll;
-        node->scrollState = m_scrollState;
-        node->scrollOffset = scroll.offset;
-        node->scrollContent = scroll.content;
-        node->scrollViewport = bounds.inset(m_style.layout.border);
-        const Point max = scroll.maxOffset();
-        if ((node->scrollY && max.y > 0) || (node->scrollX && max.x > 0))
-            node->actions |=
-                    actionBit(AccessibilityAction::ScrollForward) | actionBit(AccessibilityAction::ScrollBackward);
-    }
+    describeInteraction(*node, window);
+    if (m_scrollState)
+        describeScroll(*node, bounds);
     Div *self = this; // in the frame arena, as the tree is
     node->handler = [self](const AccessibilityActionRequest &r, Window &w, App &app) {
         return self->performAccessibilityAction(r, w, app);
     };
     return node;
+}
+
+// A background or a border of its own drawn around what is inside.
+bool Div::drawsBox() const
+{
+    const Style &s = m_style;
+    return (s.background && !s.background->isTransparent())
+           || (!s.layout.border.isZero() && !s.borderColor.isTransparent());
+}
+
+Div::AccessibilityScope Div::beginAccessibility(Rect bounds, Window &window)
+{
+    AccessibilityScope scope;
+    if (!window.accessibilityEnabled())
+        return scope;
+    if (m_access && m_access->hidden) {
+        scope.hidden = true;
+        window.pushAccessibilityHidden();
+        return scope;
+    }
+    const AccessibilityNode *node = describeAccessibility(bounds, window, scope.ownNode);
+    // No node of its own, a box drawn around what is inside: a text field's frame, maybe.
+    scope.box = !node && drawsBox();
+    if (scope.box)
+        window.pushAccessibilityBox(bounds);
+    return scope;
+}
+
+void Div::endAccessibility(const AccessibilityScope &scope, Window &window)
+{
+    if (scope.box)
+        window.popAccessibilityBox();
+    if (scope.ownNode)
+        window.endAccessibilityNode();
+    if (scope.hidden)
+        window.popAccessibilityHidden();
 }
 
 bool Div::performAccessibilityAction(const AccessibilityActionRequest &request, Window &window, App &app)
@@ -470,29 +558,49 @@ void Div::paint(Rect bounds, Window &window, App &app)
 {
     if (m_style.layout.display == Display::None)
         return;
-    const Style &s = m_style;
-    const bool fade = s.opacity < 1;
+    const bool fade = m_style.opacity < 1;
     if (fade)
-        window.pushOpacity(s.opacity);
+        window.pushOpacity(m_style.opacity);
+    paintBox(bounds, window);
+    const bool node = hasDispatchNode();
+    if (node)
+        window.pushDispatchNode(m_focus.id(), m_keyContext);
+    registerMouseListeners(window);
+    registerKeyListeners(window);
+    const AccessibilityScope access = beginAccessibility(bounds, window);
+    paintChildren(bounds, window, app);
+    endAccessibility(access, window);
+    if (m_scrollState && !m_hideScrollbar)
+        paintScrollbars(bounds, window);
+    if (node)
+        window.popDispatchNode();
+    if (fade)
+        window.popOpacity();
+}
+
+// Its shadows, background and border, and its cursor.
+void Div::paintBox(Rect bounds, Window &window) const
+{
+    const Style &s = m_style;
     if (s.shadowCount)
         window.paintShadows(bounds, s.cornerRadii, std::span<const BoxShadow>(s.shadows.data(), s.shadowCount));
     window.paintQuad(bounds, s.background, s.layout.border, s.borderColor, s.cornerRadii);
     if (s.cursor && m_hitbox)
         window.setCursorStyle(m_hitbox, *s.cursor);
+}
 
-    const bool node = bool(m_focus) || !m_keyContext.empty() || !m_keyDown.empty() || !m_keyUp.empty()
-            || !m_captureKeyDown.empty() || !m_actions.empty();
-    if (node)
-        window.pushDispatchNode(m_focus.id(), m_keyContext);
-    registerMouseListeners(window);
-    registerKeyListeners(window);
-    bool ownNode = false;
-    const bool hidden = m_access && m_access->hidden && window.accessibilityEnabled();
-    if (hidden)
-        window.pushAccessibilityHidden();
-    else if (window.accessibilityEnabled())
-        describeAccessibility(bounds, window, ownNode);
+// Keys reach it on their way (a node of the dispatch tree): it tracks focus, has a key context,
+// key listeners or actions.
+bool Div::hasDispatchNode() const
+{
+    return bool(m_focus) || !m_keyContext.empty() || !m_keyDown.empty() || !m_keyUp.empty() || !m_captureKeyDown.empty()
+           || !m_actions.empty();
+}
 
+// The children inside its clip (overflow other than visible) with its text style.
+void Div::paintChildren(Rect bounds, Window &window, App &app)
+{
+    const Style &s = m_style;
     const bool clip = s.layout.overflowX != Overflow::Visible || s.layout.overflowY != Overflow::Visible;
     if (clip)
         window.pushContentMask(bounds.inset(s.layout.border));
@@ -505,16 +613,6 @@ void Div::paint(Rect bounds, Window &window, App &app)
         window.popTextStyle();
     if (clip)
         window.popContentMask();
-    if (ownNode)
-        window.endAccessibilityNode();
-    if (hidden)
-        window.popAccessibilityHidden();
-    if (m_scrollState && !m_hideScrollbar)
-        paintScrollbars(bounds, window);
-    if (node)
-        window.popDispatchNode();
-    if (fade)
-        window.popOpacity();
 }
 
 namespace {

@@ -312,6 +312,29 @@ void Window::popAccessibilityHidden()
         --m_accessHidden;
 }
 
+void Window::pushAccessibilityBox(Rect box)
+{
+    const std::size_t nodes = m_building ? m_building->accessibility.size() : 0;
+    m_accessBoxes.push_back(AccessibilityBox{box, m_accessStack.size(), nodes});
+}
+
+void Window::popAccessibilityBox()
+{
+    if (!m_accessBoxes.empty())
+        m_accessBoxes.pop_back();
+}
+
+std::optional<Rect> Window::accessibilityBoxAround() const
+{
+    if (m_accessBoxes.empty() || m_accessStack.empty())
+        return std::nullopt;
+    // Pushed while the node's parent was the innermost node, and the node the first one after it.
+    const AccessibilityBox &box = m_accessBoxes.back();
+    if (box.depth + 1 != m_accessStack.size() || box.nodes != std::size_t(m_accessStack.back()->treeIndex))
+        return std::nullopt;
+    return box.bounds;
+}
+
 std::u16string_view Window::accessibilityString(std::u16string_view s)
 {
     Arena *arena = Arena::current();

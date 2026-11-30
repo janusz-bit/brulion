@@ -65,6 +65,11 @@ enum class Role : std::uint8_t {
     ColumnHeader,
 };
 
+// A live region (the web's aria-live, Android's live region): a change of what it says (its name,
+// its value's words and the text inside) is announced — politely, after what is being read, or at
+// once (assertive). Off: not a live region.
+enum class Live : std::uint8_t { Off, Polite, Assertive };
+
 // Roles named by the text inside them, as on the web (a button's name is its label); the text of
 // any other node becomes static text nodes under it.
 bool takesNameFromContent(Role role);
@@ -137,6 +142,13 @@ struct AccessibilityNode {
     std::u16string_view name;  // the frame arena's
     std::u16string_view description;
     std::u16string_view value; // a text input's text, a slider's value as text
+    // A value's words as a screen reader says them (a slider's "100 %": aria-valuetext, Android's
+    // state description); the number stays `range`'s.
+    std::u16string_view valueText;
+    // A pane's title (a view that replaces the content: a section): announced when it appears or
+    // changes (Android's pane title, the web's region label).
+    std::u16string_view paneTitle;
+    Live live = Live::Off;
     Rect bounds;               // window logical px
     int level = 0;             // a heading's 1–6
     // A list's row: its index; a list: the number of its rows (-1: none).
@@ -222,6 +234,12 @@ struct AccessibilityEvent {
         BoundsChanged, // only for the focused node (the screen reader's focus frame follows it)
         ScrollChanged,
         TreeReset, // a tree after none (accessibility was just turned on): read everything again
+        // A live region says something else (spokenText(), not empty): announce it as its `live`
+        // asks. Not for a region that appeared, nor one turned live.
+        LiveChanged,
+        // A pane's title appeared (a new node with one, or a title where there was none) or is
+        // another one.
+        PaneChanged,
     };
     Type type;
     AccessNodeId node = 0;
@@ -229,6 +247,10 @@ struct AccessibilityEvent {
     AccessibilityStates changed; // StateChanged: the states that differ
     std::u16string_view oldText; // ValueChanged
 };
+
+// What a node says: its name, its value's words (else its value) and what the nodes inside say,
+// in order, with spaces between (a live region's announcement).
+std::u16string spokenText(const AccessibilityTree &tree, const AccessibilityNode &node);
 
 // The events that turn `before` into `after`.
 void diffAccessibilityTrees(const AccessibilityTree &before, const AccessibilityTree &after,

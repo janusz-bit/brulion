@@ -164,6 +164,14 @@ public:
     // Nothing painted until the pop is in the tree (decoration).
     void pushAccessibilityHidden();
     void popAccessibilityHidden();
+    // A box drawn around what is painted until the pop by an element with no node of its own (a
+    // text field's frame: its padding and border). Pushes and pops pair up whether or not
+    // accessibility is on.
+    void pushAccessibilityBox(Rect box);
+    void popAccessibilityBox();
+    // The innermost such box around the current node with no node between them, nor one before the
+    // node inside it (the box is the node's own: a text input takes it as its bounds); or none.
+    std::optional<Rect> accessibilityBoxAround() const;
     // Copies into the frame arena (names and values that may change before the next frame).
     std::u16string_view accessibilityString(std::u16string_view s);
 
@@ -495,6 +503,13 @@ private:
     bool m_accessibilityEnabled = false;
     std::vector<AccessibilityNode *> m_accessStack;
     int m_accessHidden = 0;
+    // pushAccessibilityBox()'s: the box, the depth of m_accessStack and the tree's size then.
+    struct AccessibilityBox {
+        Rect bounds;
+        std::size_t depth = 0;
+        std::size_t nodes = 0;
+    };
+    std::vector<AccessibilityBox> m_accessBoxes;
     std::vector<AccessibilityEvent> m_accessEvents;
 };
 

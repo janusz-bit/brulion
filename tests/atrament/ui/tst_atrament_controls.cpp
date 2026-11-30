@@ -56,6 +56,7 @@ struct View {
     bool motion = false;
     int choice = 0;
     float value = 40;
+    std::u16string valueText; // the slider's words for its value (empty: its number)
     int toggles = 0, picks = 0, changes = 0;
     FocusHandle switchFocus, choiceFocus, sliderFocus;
     AnyElement render(Window &, Context<View> &cx)
@@ -94,7 +95,7 @@ struct View {
                                   ++v.changes;
                                   c.notify();
                               }),
-                              look)
+                              look, valueText)
                                .trackFocus(sliderFocus))
                 .child(switchControl(u"motion", motion, u"Ogranicz ruch", u"Wyłącz animacje.",
                                      cx.listener([](View &v, bool to, Window &, Context<View> &c) {
@@ -182,6 +183,8 @@ private Q_SLOTS:
     void sliderForScreenReaders();
     void sliderValues_data();
     void sliderValues();
+    void sliderValueTexts_data();
+    void sliderValueTexts();
     void segmentKeys_data();
     void segmentKeys();
     void sliderKeys_data();
@@ -545,6 +548,45 @@ void TestAtramentControls::sliderForScreenReaders()
     h.tw.settle();
     QCOMPARE(h.state().value, 70.0f); // (on a step)
     QCOMPARE(h.node(Role::Slider)->range.value, 70.0f);
+    // Its value in words: the number as it is shown, unless the caller says it (a label's "70 %").
+    QCOMPARE(str(h.node(Role::Slider)->valueText), u"70"_s);
+    QVERIFY2(h.dump().contains(u"slider \"Rozmiar tekstu\" = 70 valueText=\"70\""_s), qPrintable(h.dump()));
+    h.view.update(h.app, [](View &v, Context<View> &c) {
+        v.valueText = u"70 % — średni";
+        c.notify();
+    });
+    h.tw.settle();
+    QCOMPARE(str(h.node(Role::Slider)->valueText), u"70 % — średni"_s);
+    QCOMPARE(h.node(Role::Slider)->range.value, 70.0f);
+}
+
+void TestAtramentControls::sliderValueTexts_data()
+{
+    QTest::addColumn<float>("value");
+    QTest::addColumn<float>("step");
+    QTest::addColumn<QString>("expected");
+    // As many decimals as the step has, no zeros after them; no step: up to two.
+    QTest::newRow("whole steps") << 40.0f << 5.0f << u"40"_s;
+    QTest::newRow("between whole steps") << 40.4f << 5.0f << u"40"_s;
+    QTest::newRow("a tenth") << 0.5f << 0.1f << u"0.5"_s;
+    QTest::newRow("a tenth, float's error") << 0.1f + 0.2f << 0.1f << u"0.3"_s;
+    QTest::newRow("quarters") << 1.25f << 0.25f << u"1.25"_s;
+    QTest::newRow("quarters, a whole one") << 2.0f << 0.25f << u"2"_s;
+    QTest::newRow("no step") << 1.02f << 0.0f << u"1.02"_s;
+    QTest::newRow("no step, a third") << 1.0f / 3 << 0.0f << u"0.33"_s;
+    QTest::newRow("negative") << -2.5f << 0.5f << u"-2.5"_s;
+    QTest::newRow("negative zero") << -0.001f << 0.5f << u"0"_s;
+    QTest::newRow("large") << 1234567.0f << 1.0f << u"1234567"_s;
+    QTest::newRow("a fine step") << 0.125f << 0.001f << u"0.125"_s;
+    QTest::newRow("finer than thousandths") << 0.12345f << 0.00001f << u"0.123"_s;
+}
+
+void TestAtramentControls::sliderValueTexts()
+{
+    QFETCH(float, value);
+    QFETCH(float, step);
+    QFETCH(QString, expected);
+    QCOMPARE(str(sliderValueText(value, step)), expected);
 }
 
 void TestAtramentControls::sliderValues_data()

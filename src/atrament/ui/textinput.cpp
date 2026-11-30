@@ -240,12 +240,17 @@ private:
         });
     }
 
-    // Fills the text input's node (its div's): the text, the selection, the label and placeholder.
+    // Fills the text input's node (its div's): the text, the selection, the label and placeholder
+    // (its description, or its name when it has no label: HTML-AAM's rule), and the field's box —
+    // the frame drawn around it, padding and border included, when the field is the first node in
+    // it — as its bounds (a screen reader's touch finds it there, its focus frame is drawn there).
     void describeAccessibility(Rect bounds, Window &window)
     {
         AccessibilityNode *node = window.currentAccessibilityNode();
         if (!node || node->role != Role::TextInput)
             return;
+        if (const std::optional<Rect> field = window.accessibilityBoxAround())
+            node->bounds = *field;
         const TextInputOptions &o = m_input->options();
         AccessibilityStates &st = node->states;
         st.focusable = true;

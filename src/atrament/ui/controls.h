@@ -73,9 +73,13 @@ Div segmented(ElementId id, std::span<const std::u16string> options, int selecte
 // A track from `min` to `max` filled up to `value`, its thumb there. A press on it asks for the
 // value under the pointer, a drag goes on asking (on steps of `step`, 0: none; clamped to the
 // ends); ← / ↓ and → / ↑ a step, PageDown / PageUp ten, Home / End the ends. For screen readers a
-// slider named by `label` with its range, Increment, Decrement and SetValue.
+// slider named by `label` with its range, Increment, Decrement and SetValue, its value said as
+// `valueText` (the words a label beside it shows: "100 %"; empty: sliderValueText()).
 Div slider(ElementId id, float value, float min, float max, float step, std::u16string_view label,
-           ValueListener onChange, const ControlLook &look = {});
+           ValueListener onChange, const ControlLook &look = {}, std::u16string_view valueText = {});
+// A slider's value as words when it has none of its own: the number with as many decimals as its
+// step has (at most three; no step: two), without trailing zeros ("40", "0.5", "1.02").
+std::u16string sliderValueText(float value, float step);
 
 // The slider's value at window x `x` over a track's bounds (pure; on a step from `min`, clamped).
 float sliderValueAt(float x, Rect track, float min, float max, float step);

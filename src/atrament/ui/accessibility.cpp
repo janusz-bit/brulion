@@ -3,6 +3,7 @@
 #include "base/hash.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 
 namespace brulion::atrament {
@@ -199,6 +200,110 @@ void appendNumber(std::u16string &out, double v)
     appendAscii(out, buf);
 }
 
+// `before`, the text and `after` (nothing for no text).
+void appendField(std::u16string &out, std::u16string_view before, std::u16string_view text, std::u16string_view after)
+{
+    if (text.empty())
+        return;
+    out += before;
+    appendEscaped(out, text);
+    out += after;
+}
+
+// A live region's politeness (not Off).
+std::u16string_view liveName(Live live)
+{
+    return live == Live::Assertive ? u"assertive" : u"polite";
+}
+
+// What it says: `heading 1 "Notatki" = "…" = 40 valueText="40 %" (description) paneTitle="…"`.
+void appendTexts(std::u16string &out, const AccessibilityNode &n)
+{
+    if (n.level > 0) {
+        out += u' ';
+        appendNumber(out, n.level);
+    }
+    appendField(out, u" \"", n.name, u"\"");
+    appendField(out, u" = \"", n.value, u"\"");
+    if (n.hasRange) {
+        out += u" = ";
+        appendNumber(out, n.range.value);
+    }
+    appendField(out, u" valueText=\"", n.valueText, u"\"");
+    appendField(out, u" (", n.description, u")");
+    appendField(out, u" paneTitle=\"", n.paneTitle, u"\"");
+}
+
+// Where it is among rows (` #3 of 1000`) and whether it is live (` live=polite`).
+void appendPlace(std::u16string &out, const AccessibilityNode &n)
+{
+    if (n.rowIndex >= 0) {
+        out += u" #";
+        appendNumber(out, double(n.rowIndex));
+    }
+    if (n.rowCount >= 0) {
+        out += u" of ";
+        appendNumber(out, double(n.rowCount));
+    }
+    if (n.live != Live::Off) {
+        out += u" live=";
+        out += liveName(n.live);
+    }
+}
+
+// The states a dump lists, in its order.
+std::array<std::pair<bool, const char *>, 13> stateFlags(const AccessibilityStates &s)
+{
+    return {{
+            {s.focusable, "focusable"},
+            {s.focused, "focused"},
+            {s.selected, "selected"},
+            {s.checkable && !s.checked && !s.mixed, "unchecked"},
+            {s.checked, "checked"},
+            {s.mixed, "mixed"},
+            {s.disabled, "disabled"},
+            {s.expandable && s.expanded, "expanded"},
+            {s.expandable && !s.expanded, "collapsed"},
+            {s.editable, "editable"},
+            {s.multiline, "multiline"},
+            {s.password, "password"},
+            {s.offscreen, "offscreen"},
+    }};
+}
+
+// ` [focusable, editable]` (nothing for none).
+void appendStates(std::u16string &out, const AccessibilityStates &s)
+{
+    bool first = true;
+    for (const auto &[on, label] : stateFlags(s)) {
+        if (!on)
+            continue;
+        out += first ? u" [" : u", ";
+        appendAscii(out, label);
+        first = false;
+    }
+    if (!first)
+        out += u']';
+}
+
+// Words after the others, a space between.
+void appendSpoken(std::u16string &out, std::u16string_view s)
+{
+    if (s.empty())
+        return;
+    if (!out.empty())
+        out += u' ';
+    out += s;
+}
+
+void appendSpokenTree(const AccessibilityTree &tree, const AccessibilityNode &n, std::u16string &out)
+{
+    appendSpoken(out, n.name);
+    appendSpoken(out, n.valueText.empty() ? n.value : n.valueText);
+    for (const int c : tree.childIndexes(n))
+        appendSpokenTree(tree, *tree.node(c), out);
+}
+
 } // namespace
 
 std::u16string AccessibilityTree::dump() const
@@ -210,71 +315,26 @@ std::u16string AccessibilityTree::dump() const
             ++depth;
         out.append(std::size_t(depth) * 2, u' ');
         out += roleName(n->role);
-        if (n->level > 0) {
-            out += u' ';
-            appendNumber(out, n->level);
-        }
-        if (!n->name.empty()) {
-            out += u" \"";
-            appendEscaped(out, n->name);
-            out += u'"';
-        }
-        if (!n->value.empty()) {
-            out += u" = \"";
-            appendEscaped(out, n->value);
-            out += u'"';
-        }
-        if (n->hasRange) {
-            out += u" = ";
-            appendNumber(out, n->range.value);
-        }
-        if (!n->description.empty()) {
-            out += u" (";
-            appendEscaped(out, n->description);
-            out += u')';
-        }
-        if (n->rowIndex >= 0) {
-            out += u" #";
-            appendNumber(out, double(n->rowIndex));
-        }
-        if (n->rowCount >= 0) {
-            out += u" of ";
-            appendNumber(out, double(n->rowCount));
-        }
-        const AccessibilityStates &s = n->states;
-        const std::pair<bool, const char *> flags[] = {
-                {s.focusable, "focusable"},
-                {s.focused, "focused"},
-                {s.selected, "selected"},
-                {s.checkable && !s.checked && !s.mixed, "unchecked"},
-                {s.checked, "checked"},
-                {s.mixed, "mixed"},
-                {s.disabled, "disabled"},
-                {s.expandable && s.expanded, "expanded"},
-                {s.expandable && !s.expanded, "collapsed"},
-                {s.editable, "editable"},
-                {s.multiline, "multiline"},
-                {s.password, "password"},
-                {s.offscreen, "offscreen"},
-        };
-        bool first = true;
-        for (const auto &[on, label] : flags) {
-            if (!on)
-                continue;
-            out += first ? u" [" : u", ";
-            appendAscii(out, label);
-            first = false;
-        }
-        if (!first)
-            out += u']';
+        appendTexts(out, *n);
+        appendPlace(out, *n);
+        appendStates(out, n->states);
         out += u'\n';
     }
+    return out;
+}
+
+std::u16string spokenText(const AccessibilityTree &tree, const AccessibilityNode &node)
+{
+    std::u16string out;
+    appendSpokenTree(tree, node, out);
     return out;
 }
 
 // --- differences between frames
 
 namespace {
+
+using Type = AccessibilityEvent::Type;
 
 AccessibilityStates changedStates(const AccessibilityStates &a, const AccessibilityStates &b)
 {
@@ -316,22 +376,65 @@ bool sameChildren(const AccessibilityTree &before, const AccessibilityNode &a, c
     return true;
 }
 
-} // namespace
-
-void diffAccessibilityTrees(const AccessibilityTree &before, const AccessibilityTree &after,
-                            std::vector<AccessibilityEvent> &events)
+bool valueChanged(const AccessibilityNode &a, const AccessibilityNode &b)
 {
-    using Type = AccessibilityEvent::Type;
-    events.clear();
-    if (after.isEmpty())
-        return;
-    if (before.isEmpty()) {
-        events.push_back(makeEvent(Type::TreeReset, after.root()->id));
-        if (const AccessibilityNode *f = after.focused())
-            events.push_back(makeEvent(Type::Focus, f->id));
-        return;
+    return a.value != b.value || a.valueText != b.valueText || a.hasRange != b.hasRange || !(a.range == b.range);
+}
+
+bool selectionChanged(const AccessibilityNode &a, const AccessibilityNode &b)
+{
+    return b.role == Role::TextInput
+           && (a.selection.anchor != b.selection.anchor || a.selection.focus != b.selection.focus);
+}
+
+// What a node there before says differently: its role, name, description, value, selection.
+void diffTexts(const AccessibilityNode &a, const AccessibilityNode &b, std::vector<AccessibilityEvent> &events)
+{
+    if (a.role != b.role)
+        events.push_back(makeEvent(Type::RoleChanged, b.id));
+    if (a.name != b.name)
+        events.push_back(makeEvent(Type::NameChanged, b.id));
+    if (a.description != b.description)
+        events.push_back(makeEvent(Type::DescriptionChanged, b.id));
+    if (valueChanged(a, b)) {
+        AccessibilityEvent e = makeEvent(Type::ValueChanged, b.id);
+        e.oldText = a.value;
+        events.push_back(e);
     }
-    // What went: the topmost node of each removed part.
+    if (selectionChanged(a, b))
+        events.push_back(makeEvent(Type::SelectionChanged, b.id));
+}
+
+// Its states, scrolling, place (the focused node's) and children.
+void diffLayout(const AccessibilityTree &before, const AccessibilityNode &a, const AccessibilityTree &after,
+                const AccessibilityNode &b, std::vector<AccessibilityEvent> &events)
+{
+    const AccessibilityStates changed = changedStates(a.states, b.states);
+    if (!(changed == AccessibilityStates{})) {
+        AccessibilityEvent e = makeEvent(Type::StateChanged, b.id);
+        e.changed = changed;
+        events.push_back(e);
+    }
+    if (b.scrolls && !(a.scrollOffset == b.scrollOffset))
+        events.push_back(makeEvent(Type::ScrollChanged, b.id));
+    if (b.states.focused && !(a.bounds == b.bounds))
+        events.push_back(makeEvent(Type::BoundsChanged, b.id));
+    if (!sameChildren(before, a, after, b))
+        events.push_back(makeEvent(Type::ChildrenChanged, b.id));
+}
+
+// A new tree: read it all, from where the focus is.
+void resetEvents(const AccessibilityTree &after, std::vector<AccessibilityEvent> &events)
+{
+    events.push_back(makeEvent(Type::TreeReset, after.root()->id));
+    if (const AccessibilityNode *f = after.focused())
+        events.push_back(makeEvent(Type::Focus, f->id));
+}
+
+// What went: the topmost node of each removed part.
+void removedEvents(const AccessibilityTree &before, const AccessibilityTree &after,
+                   std::vector<AccessibilityEvent> &events)
+{
     for (const AccessibilityNode *a : before.nodes()) {
         if (after.find(a->id))
             continue;
@@ -339,45 +442,70 @@ void diffAccessibilityTrees(const AccessibilityTree &before, const Accessibility
         if (p && after.find(p->id))
             events.push_back(makeEvent(Type::Removed, a->id, p->id));
     }
-    for (const AccessibilityNode *b : after.nodes()) {
-        const AccessibilityNode *a = before.find(b->id);
-        if (!a) {
-            const AccessibilityNode *p = after.parentOf(*b);
-            if (p && before.find(p->id))
-                events.push_back(makeEvent(Type::Added, b->id, p->id));
-            continue;
-        }
-        if (a->role != b->role)
-            events.push_back(makeEvent(Type::RoleChanged, b->id));
-        if (a->name != b->name)
-            events.push_back(makeEvent(Type::NameChanged, b->id));
-        if (a->description != b->description)
-            events.push_back(makeEvent(Type::DescriptionChanged, b->id));
-        if (a->value != b->value || a->hasRange != b->hasRange || !(a->range == b->range)) {
-            AccessibilityEvent e = makeEvent(Type::ValueChanged, b->id);
-            e.oldText = a->value;
-            events.push_back(e);
-        }
-        if (b->role == Role::TextInput
-            && (a->selection.anchor != b->selection.anchor || a->selection.focus != b->selection.focus))
-            events.push_back(makeEvent(Type::SelectionChanged, b->id));
-        const AccessibilityStates changed = changedStates(a->states, b->states);
-        if (!(changed == AccessibilityStates{})) {
-            AccessibilityEvent e = makeEvent(Type::StateChanged, b->id);
-            e.changed = changed;
-            events.push_back(e);
-        }
-        if (b->scrolls && !(a->scrollOffset == b->scrollOffset))
-            events.push_back(makeEvent(Type::ScrollChanged, b->id));
-        if (b->states.focused && !(a->bounds == b->bounds))
-            events.push_back(makeEvent(Type::BoundsChanged, b->id));
-        if (!sameChildren(before, *a, after, *b))
-            events.push_back(makeEvent(Type::ChildrenChanged, b->id));
-    }
+}
+
+// A new node: told when its parent was there (the topmost of what came).
+void addedEvent(const AccessibilityTree &before, const AccessibilityTree &after, const AccessibilityNode &b,
+                std::vector<AccessibilityEvent> &events)
+{
+    const AccessibilityNode *p = after.parentOf(b);
+    if (p && before.find(p->id))
+        events.push_back(makeEvent(Type::Added, b.id, p->id));
+}
+
+// A pane's title new (`a`: the node before, if it was there) or another.
+bool paneAppeared(const AccessibilityNode *a, const AccessibilityNode &b)
+{
+    return !b.paneTitle.empty() && (!a || a->paneTitle != b.paneTitle);
+}
+
+// A live region (live before too) that says something else now, and something.
+bool liveChanged(const AccessibilityTree &before, const AccessibilityNode *a, const AccessibilityTree &after,
+                 const AccessibilityNode &b)
+{
+    if (b.live == Live::Off || !a || a->live == Live::Off)
+        return false;
+    const std::u16string now = spokenText(after, b);
+    return !now.empty() && now != spokenText(before, *a);
+}
+
+void focusEvent(const AccessibilityTree &before, const AccessibilityTree &after,
+                std::vector<AccessibilityEvent> &events)
+{
     const AccessibilityNode *fa = before.focused();
     const AccessibilityNode *fb = after.focused();
-    if ((fa ? fa->id : 0) != (fb ? fb->id : 0))
-        events.push_back(makeEvent(Type::Focus, fb ? fb->id : 0));
+    const AccessNodeId to = fb ? fb->id : 0;
+    if ((fa ? fa->id : 0) != to)
+        events.push_back(makeEvent(Type::Focus, to));
+}
+
+} // namespace
+
+void diffAccessibilityTrees(const AccessibilityTree &before, const AccessibilityTree &after,
+                            std::vector<AccessibilityEvent> &events)
+{
+    events.clear();
+    if (after.isEmpty())
+        return;
+    if (before.isEmpty()) {
+        resetEvents(after, events);
+        return;
+    }
+    removedEvents(before, after, events);
+    for (const AccessibilityNode *b : after.nodes()) {
+        const AccessibilityNode *a = before.find(b->id);
+        if (a) {
+            diffTexts(*a, *b, events);
+            diffLayout(before, *a, after, *b, events);
+        } else {
+            addedEvent(before, after, *b, events);
+        }
+        if (paneAppeared(a, *b))
+            events.push_back(makeEvent(Type::PaneChanged, b->id));
+        if (liveChanged(before, a, after, *b))
+            events.push_back(makeEvent(Type::LiveChanged, b->id));
+    }
+    focusEvent(before, after, events);
 }
 
 } // namespace brulion::atrament
