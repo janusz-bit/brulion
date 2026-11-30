@@ -1,0 +1,395 @@
+// An extension's view drawn by Atrament (extensionviews/atrament/extensionpageview.h, docs/EXTENSIONS.md
+// "Views drawn by Atrament"): an extension page of a notebook, its view rendered by the shell's
+// ExtensionViewModel and drawn on Atrament's test platform — what each line kind shows, what a
+// screen reader is told, a tap, a key and a menu as the user makes them, a card's lines as one card.
+#include "extensionpageview.h"
+#include "extensionviewmodel.h"
+#include "workspaceextensions.h"
+
+#include "index/vaultindex.h"
+#include "pageicons.h"
+#include "text/fonts.h"
+#include "ui/testplatform.h"
+#include "util/paths.h"
+#include "vault/vault.h"
+
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+
+using namespace Qt::StringLiterals;
+using namespace brulion;
+using namespace brulion::shell;
+using brulion::extensionviews::atr::ExtensionPageLook;
+using brulion::extensionviews::atr::ExtensionPageView;
+namespace at = brulion::atrament;
+
+namespace {
+
+std::shared_ptr<at::FontCollection> loadFonts()
+{
+    static std::shared_ptr<at::FontCollection> fonts = [] {
+        auto f = std::make_shared<at::FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+QString str(std::u16string_view s) { return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size())); }
+
+// The view of the tests: a word for what each action got in its last line.
+const QString kPage = u"Rozszerzenia/Widok.md"_s;
+const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
+                        "local said = \"\"\n"
+                        "b.view(\"v\", function(params)\n"
+                        "    return b.ui.column({\n"
+                        "        b.ui.heading(\"Dziś\"),\n"
+                        "        b.ui.text(\"Seria 5 dni\", { icon = \"flame\", tone = \"success\" }),\n"
+                        "        b.ui.stats({ { label = \"Serie\", value = 3 }, { label = \"Kg\", value = 82.5, tone = \"accent\" } }),\n"
+                        "        b.ui.card({\n"
+                        "            b.ui.row({\n"
+                        "                b.ui.check(false, \"tick\", { what = \"check\" }, { label = \"Medytacja\", menu = { { label = \"Pomiń\", action = \"tick\", args = { what = \"menu\" } } } }),\n"
+                        "                b.ui.text(\"Medytacja\"),\n"
+                        "                b.ui.link(\"Siad\", \"Przysiad\"),\n"
+                        "                b.ui.button(\"Dobrze\", \"tick\", { what = \"good\" }, { key = \"g\", hint = \"4 d\" }),\n"
+                        "                b.ui.button(\"Zwykły\", \"tick\", { what = \"plain\" }),\n"
+                        "            }),\n"
+                        "            b.ui.divider(),\n"
+                        "            b.ui.progress(3, 4, \"3 z 4\"),\n"
+                        "        }),\n"
+                        "        b.ui.open(\"Lista\", \"lista\", { tag = \"a\" }, { icon = \"list\" }),\n"
+                        "        b.ui.run(\"Zacznij\", \"start\"),\n"
+                        "        b.ui.menu({ { label = \"Strona\", page = \"Siad\" } }, \"Więcej\"),\n"
+                        "        b.ui.text(`said: {said}`),\n"
+                        "        b.ui.markdown(\"**Następne:** [[Książki]]\\n\\n- jeden\\n- dwa\", { size = \"large\" }),\n"
+                        "        b.ui.empty(\"Pusto\", \"Nic tu nie ma.\", \"inbox\"),\n"
+                        "        b.ui.button(\"Usuń\", \"tick\", { what = \"danger\" }, { tone = \"danger\" }),\n"
+                        "    })\n"
+                        "end, { tick = function(a) said = a.what end })\n"
+                        "b.command(\"start\", function() said = \"start\" end)\n"
+                        "```\n"_s;
+
+// The view's lines by their place.
+enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine };
+
+} // namespace
+
+class TestAtramentExtensionView : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_tmp;
+    std::unique_ptr<Vault> m_vault;
+    std::unique_ptr<VaultIndex> m_index;
+    std::unique_ptr<WorkspaceExtensions> m_ext;
+    std::unique_ptr<ExtensionViewModel> m_model;
+
+    std::shared_ptr<at::TestPlatform> m_platform;
+    std::unique_ptr<at::App> m_app;
+    at::TestWindow *m_tw = nullptr;
+    at::Entity<ExtensionPageView> m_view;
+    QList<QVariantMap> m_asked; // what the view asked of its host ("menu")
+
+    at::Window &window() { return *m_app->windows().front(); }
+    QString dump() { return str(window().accessibilityTree().dump()); }
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name == name)
+                return n;
+        return nullptr;
+    }
+    at::Point centre(int row, ExtensionPageView::Part part)
+    {
+        const std::optional<at::Rect> r = m_view.read(*m_app).partBounds(row, part);
+        return r ? r->center() : at::Point{-1, -1};
+    }
+    QString said() { return m_model->data(m_model->index(SaidLine), ExtensionViewModel::TextRole).toString(); }
+
+private Q_SLOTS:
+    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+
+    void init()
+    {
+        m_asked.clear();
+        const QString dir = m_tmp.filePath(u"n"_s + QString::number(QDateTime::currentMSecsSinceEpoch()));
+        QDir().mkpath(dir);
+        m_vault = std::make_unique<Vault>(dir, dir + u"-state"_s);
+        QVERIFY(m_vault->open());
+        m_index = std::make_unique<VaultIndex>(m_vault->config());
+        m_ext = std::make_unique<WorkspaceExtensions>([] { return QDateTime(QDate(2026, 11, 30), QTime(10, 0)); });
+        connect(m_vault.get(), &Vault::changed, this, [this](const QList<VaultChange> &changes) {
+            QStringList changed;
+            for (const VaultChange &c : changes) {
+                bool ok = false;
+                const QString content = m_vault->readText(c.path, &ok);
+                if (ok && paths::isMarkdown(c.path))
+                    m_index->update(c.path, content);
+                changed << c.path;
+            }
+            m_ext->notesChanged(changed);
+        });
+        m_ext->attach(m_vault.get(), m_index.get());
+        m_ext->indexReady();
+        QVERIFY(m_vault->writeText(kPage, kSource, ChangeSource::User));
+        QTRY_VERIFY(!m_ext->pageState(kPage).isEmpty());
+        m_ext->approve(kPage);
+        QVERIFY2(m_ext->pageState(kPage) == u"running", qPrintable(m_ext->pageMessage(kPage)));
+
+        m_model = std::make_unique<ExtensionViewModel>();
+        m_model->setExtensions(m_ext.get());
+        m_model->setExtension(u"widok"_s);
+        m_model->setView(u"v"_s);
+        m_model->refresh();
+        QVERIFY2(m_model->error().isEmpty(), qPrintable(m_model->error()));
+
+        m_platform = std::make_shared<at::TestPlatform>();
+        m_app = std::make_unique<at::App>(m_platform, loadFonts());
+        m_tw = &m_platform->newWindow({720, 900}, 1);
+        m_view = m_app->newEntity<ExtensionPageView>(m_model.get());
+        m_view.update(*m_app, [this](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+            v.onAction = [this](const QString &action, QVariantMap args) {
+                args.insert(u"action"_s, action);
+                m_asked << args;
+            };
+            QVariantMap look{{u"label"_s, u"Widok"_s}, {u"card"_s, QColor(0xf0, 0xf0, 0xff)}};
+            v.setLook(ExtensionPageLook::fromMap(look), cx);
+        });
+        m_app->openWindow(*m_tw, m_view);
+        window().setAccessibilityEnabled(true);
+        m_tw->settle();
+    }
+
+    void cleanup()
+    {
+        m_view = {};
+        m_app.reset();
+        m_platform.reset();
+        m_model.reset();
+        m_ext.reset();
+        m_index.reset();
+        m_vault.reset();
+    }
+
+    void everyLineIsDrawn()
+    {
+        QCOMPARE(m_model->rowCount(), DangerLine + 1);
+        QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
+        // What a screen reader is told of each line.
+        QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Heading, u"Dziś"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::ListItem, u"Seria 5 dni"), qPrintable(dump())); // (a text names its line)
+        QVERIFY2(node(at::Role::Text, u"Kg: 82.5"), qPrintable(dump()));
+        const at::AccessibilityNode *check = node(at::Role::CheckBox, u"Medytacja: not done");
+        QVERIFY2(check, qPrintable(dump()));
+        QCOMPARE(str(check->description), u"Right-click or press and hold for more"_s);
+        QVERIFY2(node(at::Role::Link, u"Przysiad"), qPrintable(dump()));
+        const at::AccessibilityNode *good = node(at::Role::Button, u"Dobrze, 4 d");
+        QVERIFY2(good, qPrintable(dump()));
+        QCOMPARE(str(good->description), u"Shortcut: G"_s);
+        QVERIFY2(node(at::Role::ProgressBar, u"3 z 4"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Button, u"Lista"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Button, u"Zacznij"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Button, u"Więcej"), qPrintable(dump()));
+        QVERIFY2(node(at::Role::Heading, u"Pusto"), qPrintable(dump())); // the empty state's title
+        QVERIFY2(node(at::Role::Button, u"Usuń"), qPrintable(dump()));
+        // A toned button in its tone's colours: the danger's tint behind its words.
+        const at::Color tint = m_view.read(*m_app).look().dangerBg;
+        const at::Rect danger = *m_view.read(*m_app).partBounds(DangerLine, 0);
+        bool tinted = false;
+        for (const at::Primitive &p : m_tw->lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == tint && q->bounds.contains(danger.center()))
+                tinted = true;
+        QVERIFY(tinted);
+        QVERIFY(m_tw->simulateClick(danger.center()));
+        QCOMPARE(said(), u"said: danger"_s);
+    }
+
+    void markdownAsANoteShowsIt()
+    {
+        // Its blocks one under another: the words with their bold run, the list items after their
+        // bullets; a link asks the host to open it (as a note's link opens).
+        const at::AccessibilityNode *link = nullptr;
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == at::Role::Link && n->name.find(u"Książki") != std::u16string_view::npos)
+                link = n;
+        QVERIFY2(link, qPrintable(dump()));
+        QVERIFY(window().performAccessibilityAction(link->id, at::AccessibilityAction::Click));
+        QCOMPARE(m_asked.size(), 1);
+        QCOMPARE(m_asked[0].value(u"action"_s).toString(), u"link"_s);
+        QVERIFY2(m_asked[0].value(u"url"_s).toString().contains(u"Ksi"_s), qPrintable(m_asked[0].value(u"url"_s).toString()));
+        // The blocks: a paragraph and two list items, each drawn.
+        const QList<ExtensionViewModel::MarkdownBlock> *blocks = m_model->markdownAt(MarkdownLine);
+        QVERIFY(blocks);
+        QCOMPARE(blocks->size(), 3);
+        QVERIFY(blocks->at(1).html.startsWith(u"•"_s));
+        QVERIFY2(dump().contains(u"jeden"_s), qPrintable(dump()));
+    }
+
+    void partsByName_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<int>("part");
+        QTest::newRow("the line") << u"line"_s << ExtensionPageView::kLine;
+        QTest::newRow("a control") << u"control3"_s << 3;
+        QTest::newRow("the first") << u"control0"_s << 0;
+        QTest::newRow("no number") << u"controlx"_s << ExtensionPageView::kLine;
+        QTest::newRow("below 0") << u"control-1"_s << ExtensionPageView::kLine;
+        QTest::newRow("another word") << u"box"_s << ExtensionPageView::kLine;
+    }
+    void partsByName()
+    {
+        // What a self-test names (AtramentView.viewPartRect): the line, or a row's n-th control.
+        QFETCH(QString, name);
+        QFETCH(int, part);
+        QCOMPARE(ExtensionPageView::partNamed(name), part);
+    }
+
+    void aCardsLinesAreOneCard()
+    {
+        // The row, the divider and the progress bar are the card's first, middle and last part:
+        // drawn on the card's surface from the row's top to the bar's bottom, one width.
+        const at::Rect row = *m_view.read(*m_app).partBounds(RowLine, ExtensionPageView::kLine);
+        const at::Rect bar = *m_view.read(*m_app).partBounds(ProgressLine, ExtensionPageView::kLine);
+        const at::Color card = m_view.read(*m_app).look().card;
+        QList<at::Rect> surfaces;
+        for (const at::Primitive &p : m_tw->lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == card && q->bounds.width() > 300)
+                surfaces << q->bounds;
+        QCOMPARE(surfaces.size(), 3);
+        QCOMPARE(surfaces[0].left(), surfaces[2].left());
+        QCOMPARE(surfaces[0].width(), surfaces[2].width());
+        QVERIFY(surfaces[0].top() < row.top());
+        QVERIFY(surfaces[2].bottom() > bar.bottom());
+        QCOMPARE(surfaces[1].top(), surfaces[0].bottom()); // the parts join: no gap between them
+        QCOMPARE(surfaces[2].top(), surfaces[1].bottom());
+    }
+
+    void tapsGoToTheModel()
+    {
+        // A button of a row: its action, the view drawn again in place.
+        QVERIFY(m_tw->simulateClick(centre(RowLine, 3)));
+        QCOMPARE(said(), u"said: good"_s);
+        // The check: its action.
+        QVERIFY(m_tw->simulateClick(centre(RowLine, 0)));
+        QCOMPARE(said(), u"said: check"_s);
+        // A run: the extension's command (the view drawn again after it).
+        QVERIFY(m_tw->simulateClick(centre(RunLine, 0)));
+        QTRY_COMPARE(said(), u"said: start"_s);
+        // A link and an open: the model's requests.
+        QSignalSpy pages(m_model.get(), &ExtensionViewModel::pageRequested);
+        QSignalSpy views(m_model.get(), &ExtensionViewModel::viewRequested);
+        QVERIFY(m_tw->simulateClick(centre(RowLine, 2)));
+        QCOMPARE(pages.count(), 1);
+        QCOMPARE(pages.first().at(0).toString(), u"Siad"_s);
+        QVERIFY(m_tw->simulateClick(centre(OpenLine, 0)));
+        QCOMPARE(views.count(), 1);
+        QCOMPARE(views.first().at(0).toString(), u"lista"_s);
+        // The new words are drawn.
+        m_tw->settle();
+        QVERIFY2(node(at::Role::ListItem, u"said: start"), qPrintable(dump()));
+    }
+
+    void keysTapTheirButtons()
+    {
+        QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine))); // the view takes the keys
+        QVERIFY(m_tw->simulateKeystrokes(u"g"));
+        QCOMPARE(said(), u"said: good"_s);
+        m_tw->simulateKeystrokes(u"x"); // a key no button names
+        QCOMPARE(said(), u"said: good"_s);
+    }
+
+    void tabGoesThroughTheControls()
+    {
+        // Tab: the row's check, its link, its button, then the open, the run, the "⋯" — a ring
+        // around the focused one; Space and Enter press it (and nothing else a key names).
+        const auto ringAround = [this](at::Point p) {
+            const at::Color ring = m_view.read(*m_app).look().focusRing;
+            for (const at::Primitive &prim : m_tw->lastScene()->primitives())
+                if (const auto *sh = std::get_if<at::Shadow>(&prim); sh && sh->color == ring && sh->bounds.contains(p))
+                    return true;
+            return false;
+        };
+        QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine)));
+        QVERIFY(!ringAround(centre(RowLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(RowLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"space"));
+        QCOMPARE(said(), u"said: check"_s);
+        m_tw->settle();
+        QVERIFY(m_tw->simulateKeystrokes(u"tab tab"));
+        QVERIFY(ringAround(centre(RowLine, 3)));
+        QVERIFY(!ringAround(centre(RowLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QCOMPARE(said(), u"said: good"_s);
+        // Back to the link; on to the open, the run, the menu; past the last the focus leaves.
+        QVERIFY(m_tw->simulateKeystrokes(u"shift-tab"));
+        QVERIFY(ringAround(centre(RowLine, 2)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab tab tab tab")); // the button, the plain one, the open, the run
+        QVERIFY(ringAround(centre(RunLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(MenuLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QCOMPARE(m_asked.size(), 1); // the menu asked of the host, under the "⋯" (not at the corner)
+        QCOMPARE(m_asked[0].value(u"row"_s).toInt(), int(MenuLine));
+        const at::Rect dots = *m_view.read(*m_app).partBounds(MenuLine, 0);
+        QCOMPARE(m_asked[0].value(u"x"_s).toReal(), qreal(dots.left()));
+        QCOMPARE(m_asked[0].value(u"y"_s).toReal(), qreal(dots.bottom()));
+        // A click: no ring (a ring is the keyboard's), until Tab again.
+        QVERIFY(m_tw->simulateClick(centre(RowLine, 0)));
+        QVERIFY(!ringAround(centre(RowLine, 0)));
+        QVERIFY(!ringAround(centre(MenuLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(RowLine, 2)));
+    }
+
+    void theKeyboardsMenuAndThePlainButton()
+    {
+        // The check's menu with the Menu key, under its box.
+        QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(m_tw->simulateKeystrokes(u"shift-f10"));
+        QCOMPARE(m_asked.size(), 1);
+        QCOMPARE(m_asked[0].value(u"control"_s).toInt(), 0);
+        const at::Rect box = *m_view.read(*m_app).partBounds(RowLine, 0);
+        QCOMPARE(m_asked[0].value(u"y"_s).toReal(), qreal(box.bottom()));
+        // A button with no look of its own is the small one (lower than a styled one), and taps.
+        const at::Rect plain = *m_view.read(*m_app).partBounds(RowLine, 4);
+        const at::Rect styled = *m_view.read(*m_app).partBounds(RowLine, 3);
+        QCOMPARE(plain.height() + 2, m_view.read(*m_app).look().smallButtonHeight); // (the part inside its frame)
+        QVERIFY(styled.height() > plain.height());
+        QVERIFY(m_tw->simulateClick(plain.center()));
+        QCOMPARE(said(), u"said: plain"_s);
+    }
+
+    void menusAreAskedOfTheHost()
+    {
+        // A "⋯" and a check's right-click: the host's menu at the pointer, over the model's items.
+        QVERIFY(m_tw->simulateClick(centre(MenuLine, 0))); // the "⋯" at the line's end
+        QCOMPARE(m_asked.size(), 1);
+        QCOMPARE(m_asked[0].value(u"action"_s).toString(), u"menu"_s);
+        QCOMPARE(m_asked[0].value(u"row"_s).toInt(), int(MenuLine));
+        QCOMPARE(m_asked[0].value(u"control"_s).toInt(), -1);
+        QVERIFY(m_asked[0].value(u"x"_s).toReal() > 0);
+        QCOMPARE(m_model->menuLabels(MenuLine, -1, QString()), QStringList{u"Strona"_s});
+        m_tw->simulateClick(centre(RowLine, 0), at::MouseButton::Right);
+        QCOMPARE(m_asked.size(), 2);
+        QCOMPARE(m_asked[1].value(u"row"_s).toInt(), int(RowLine));
+        QCOMPARE(m_asked[1].value(u"control"_s).toInt(), 0);
+        QCOMPARE(said(), u"said: "_s); // a right-click is no tap
+        // Its item chosen (the host calls the model): the item's action.
+        m_model->activateMenuItem(RowLine, 0, QString(), 0);
+        QCOMPARE(said(), u"said: menu"_s);
+    }
+};
+
+QTEST_MAIN(TestAtramentExtensionView)
+#include "tst_atrament_extensionview.moc"

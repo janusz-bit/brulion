@@ -59,16 +59,15 @@ markdown::Palette paletteOf(const QVariantMap &map)
     return p;
 }
 
-/// Markdown as b.ui.markdown shows it: its blocks as rich text, one paragraph each — indented by
-/// their depth, a list item after its bullet or number, a heading in bold, code (without its
-/// fences) and tables as preformatted text wrapped at the line's width, never wider than the view
-/// (escaped: InlineRenderer's HTML, never the text's own).
-QString markdownHtml(const QString &markdown, const markdown::RenderContext &context)
+} // namespace
+
+QList<ExtensionViewModel::MarkdownBlock> ExtensionViewModel::markdownBlocks(const QString &markdown,
+                                                                            const markdown::RenderContext &context)
 {
     const markdown::BlockDocument doc(markdown);
     const markdown::InlineRenderer renderer(context);
     static const QRegularExpression ordered(u"^\\s*(\\d{1,9}[.)])"_s);
-    QStringList parts;
+    QList<MarkdownBlock> out;
     for (int i = 0; i < doc.count(); ++i) {
         const markdown::BlockEntry &b = doc.at(i);
         const int indent = b.depth * 18;
@@ -78,14 +77,11 @@ QString markdownHtml(const QString &markdown, const markdown::RenderContext &con
         case BlockKind::Table:
         case BlockKind::Html:
         case BlockKind::Frontmatter:
-            parts.append(
-                    u"<pre style=\"white-space:pre-wrap; margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</pre>"_s
-                            .arg(below)
-                            .arg(indent)
-                            .arg((b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body).toHtmlEscaped()));
+            out << MarkdownBlock{MarkdownBlock::Preformatted, b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body,
+                                 indent, below};
             continue;
         case BlockKind::Rule:
-            parts.append(u"<hr/>"_s);
+            out << MarkdownBlock{MarkdownBlock::Rule, {}, 0, 0};
             continue;
         default:
             break;
@@ -97,16 +93,38 @@ QString markdownHtml(const QString &markdown, const markdown::RenderContext &con
             const auto number = ordered.match(b.prefix);
             html = (number.hasMatch() ? number.captured(1) + u"&nbsp;"_s : u"•&nbsp;"_s) + html;
         }
-        if (html.isEmpty())
-            continue;
-        parts.append(u"<p style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</p>"_s.arg(below).arg(indent).arg(html));
+        if (!html.isEmpty())
+            out << MarkdownBlock{MarkdownBlock::Words, html, indent, below};
     }
-    if (parts.isEmpty())
-        return QString();
-    static const QRegularExpression room(u"margin-bottom:\\d+px;"_s);
-    parts.last().replace(room, u"margin-bottom:0px;"_s);
-    return parts.join(QString());
+    if (!out.isEmpty())
+        out.last().below = 0; // (no room after the last)
+    return out;
 }
+
+QString ExtensionViewModel::markdownHtml(const QList<MarkdownBlock> &blocks)
+{
+    // One paragraph each — indented by their depth, code and tables as preformatted text wrapped at
+    // the line's width, never wider than the view (escaped: InlineRenderer's HTML, never the
+    // text's own).
+    QString out;
+    for (const MarkdownBlock &b : blocks) {
+        switch (b.kind) {
+        case MarkdownBlock::Preformatted:
+            out += u"<pre style=\"white-space:pre-wrap; margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</pre>"_s
+                           .arg(b.below)
+                           .arg(b.indent)
+                           .arg(b.html.toHtmlEscaped());
+            break;
+        case MarkdownBlock::Rule: out += u"<hr/>"_s; break;
+        case MarkdownBlock::Words:
+            out += u"<p style=\"margin-top:0px; margin-bottom:%1px; margin-left:%2px;\">%3</p>"_s.arg(b.below).arg(b.indent).arg(b.html);
+            break;
+        }
+    }
+    return out;
+}
+
+namespace {
 
 namespace vt = extensions::ui;
 
@@ -568,6 +586,8 @@ QHash<int, QByteArray> ExtensionViewModel::roleNames() const
             {StyledRole, "lineStyled"},       {BareRole, "lineBare"}};
 }
 
+WorkspaceExtensions *ExtensionViewModel::extensions() const { return m_extensions; }
+
 void ExtensionViewModel::setExtensions(WorkspaceExtensions *extensions)
 {
     if (m_extensions == extensions)
@@ -803,11 +823,13 @@ QList<ExtensionViewModel::Line> ExtensionViewModel::linesOf(const QVariantMap &r
     QList<Line> lines;
     std::optional<markdown::RenderContext> context;
     for (vt::Line &view : vt::parseView(root)) {
-        Line l{std::move(view), {}, {}, {}, {}, nullptr};
+        Line l;
+        l.view = std::move(view);
         if (const auto *md = std::get_if<vt::Markdown>(&l.view.content)) {
             if (!context)
                 context = markdownContext();
-            l.html = markdownHtml(md->text, *context);
+            l.blocks = markdownBlocks(md->text, *context);
+            l.html = markdownHtml(l.blocks);
             l.plain = QTextDocumentFragment::fromHtml(l.html).toPlainText().simplified(); // for screen readers
         } else if (const auto *pictures = std::get_if<vt::Pictures>(&l.view.content)) {
             l.pictures = resolvePictures(pictures->items);

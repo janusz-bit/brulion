@@ -183,7 +183,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    WorkspaceExtensions *extensions() const { return m_extensions; }
+    WorkspaceExtensions *extensions() const; // (out of line: the header needs no WorkspaceExtensions)
     void setExtensions(WorkspaceExtensions *extensions);
     QString extension() const { return m_extension; }
     void setExtension(const QString &extension);
@@ -208,6 +208,35 @@ public:
     void setLive(bool live);
     QString extensionState() const { return m_extensionState; }
     int count() const { return int(m_lines.size()); }
+
+    /// The line `row` as drawn (null: no such line) — what Atrament's drawer reads
+    /// (extensionviews/atrament/extensionpageview.h).
+    const extensions::ui::Line *typedLine(int row) const
+    {
+        return row >= 0 && row < m_lines.size() ? &m_lines[row].view : nullptr;
+    }
+    /// A block of a Markdown line (b.ui.markdown) as both drawers show it: words — InlineRenderer's
+    /// escaped rich text, a heading in bold, a list item after its bullet or number —, text shown as
+    /// it is (code without its fences, a table), or a rule; indented by its depth, room after it
+    /// (none after the last).
+    struct MarkdownBlock {
+        enum Kind { Words, Preformatted, Rule } kind = Words;
+        QString html; ///< Words: rich text; Preformatted: the plain text
+        int indent = 0;
+        int below = 0;
+    };
+    static QList<MarkdownBlock> markdownBlocks(const QString &markdown, const markdown::RenderContext &context);
+    /// The blocks as one rich text (lineHtml).
+    static QString markdownHtml(const QList<MarkdownBlock> &blocks);
+    /// The blocks of the Markdown line `row` (null: it is none).
+    const QList<MarkdownBlock> *markdownAt(int row) const
+    {
+        return row >= 0 && row < m_lines.size() && std::holds_alternative<extensions::ui::Markdown>(m_lines[row].view.content)
+                       ? &m_lines[row].blocks
+                       : nullptr;
+    }
+    /// The lines are being changed (render()): taps do nothing meanwhile.
+    bool updating() const { return m_updating; }
 
     /// Renders now (also what the model does by itself after a change).
     Q_INVOKABLE void refresh();
@@ -288,7 +317,8 @@ private:
     };
     struct Line {
         extensions::ui::Line view;
-        QString html, plain;          // a markdown line's text rendered, and as plain words
+        QList<MarkdownBlock> blocks;  // a markdown line's blocks,
+        QString html, plain;          // as one rich text, and as plain words
         QList<PictureShown> pictures; // a pictures line's, one per picture
         QString waiting;              // what its pictures from the internet wait for
         ExtensionControlsModel *controls = nullptr;

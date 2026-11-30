@@ -863,7 +863,7 @@ select. Both drawers read that tree — nothing reads the Luau tables again:
 
 * the QML list (`ShellExtensionView.qml` over `ExtensionViewModel`'s roles), the default until
   Atrament's passes its self-tests;
-* `ExtensionPageView` (`src/app/extviews/`), Atrament's, behind the switch of the views drawn by
+* `ExtensionPageView` (`src/app/extensionviews/`), Atrament's, behind the switch of the views drawn by
   Atrament (Settings → Editor, `AppSettings.viewsAtrament`) or `--atrament-views` for one run: every place a
   view is shown — its route (`extension`, the gym, the flashcards, the habits), a ```` ```view ````
   block, a panel —, embedded ones as tall as their lines. What opens over the page — a menu, a

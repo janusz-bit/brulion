@@ -1,0 +1,84 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Brulion
+
+// ExtensionAtramentLines — an extension's view drawn by Atrament (AppSettings.viewsAtrament,
+// Settings → Editor, or `--atrament-views`; docs/EXTENSIONS.md "Views drawn by Atrament"): the
+// lines of ShellExtensionView's ExtensionView model as an Atrament list
+// (extensionviews/atrament/extensionpageview.h). ShellExtensionView loads it by file name where
+// Atrament is built and shows it under its header in place of its delegates; a tap goes to the
+// model itself, what opens over the page (viewAction "menu") to ShellExtensionView's openMenu.
+AtramentView {
+    id: lines
+
+    /// ShellExtensionView (an Item: its function is called by name).
+    property Item extensionView
+    /// The lines' widest (ShellExtensionView.maximumWidth).
+    property real maximumWidth: 720
+    /// The list's name for screen readers.
+    property string label
+
+    view: "extension"
+    focus: true
+    textColor: Theme.fg
+    mutedColor: Theme.fgMuted
+    linkColor: Theme.link
+    backgroundColor: Theme.bg
+    viewLook: ({
+        fg: Theme.fg,
+        muted: Theme.fgMuted,
+        faint: Theme.fgFaint,
+        link: Theme.link,
+        accent: Theme.accent,
+        accentSolid: Theme.accentSolid,
+        accentBg: Theme.accentBg,
+        onAccent: Theme.fgOnAccent,
+        background: Theme.bg,
+        card: Theme.bgElevated,
+        cardBorder: Theme.borderSubtle,
+        border: Theme.border,
+        focusRing: Theme.focusRing,
+        hover: Theme.bgHover,
+        pressed: Theme.bgPressed,
+        sunken: Theme.bgSunken,
+        successText: Theme.successText,
+        successBg: Theme.successBg,
+        dangerText: Theme.dangerText,
+        dangerBg: Theme.dangerBg,
+        warningText: Theme.warningText,
+        warningBg: Theme.warningBg,
+        infoText: Theme.infoText,
+        infoBg: Theme.infoBg,
+        track: Theme.fg.alpha(Theme.dark ? 0.10 : 0.08),
+        buttonBorder: Theme.borderStrong,
+        buttonBorderHover: Theme.borderControl,
+        boxOpen: Theme.borderStrong,
+        boxClosed: Theme.accent,
+        boxMark: Theme.bg,
+        textSize: Theme.textBase,
+        smallSize: Theme.textSm,
+        captionSize: Theme.textXs,
+        titleSize: Theme.textLg,
+        headingSize: Theme.textXl,
+        lineHeight: Theme.lineHeight,
+        tightLineHeight: Theme.lineHeightTight,
+        radius: Theme.radius,
+        cardRadius: Theme.radiusLg,
+        controlHeight: Theme.touchUi ? Theme.touchTarget : Theme.controlHeight,
+        iconSize: Theme.iconSizeSm,
+        menuIconSize: Theme.iconSize,
+        smallButtonHeight: Theme.controlHeightSm,
+        spacing: Theme.space2,
+        cardPad: Theme.narrow ? Theme.space3 : Theme.space4,
+        inset: Theme.narrow ? Theme.space3 : Theme.space6,
+        maximumWidth: lines.maximumWidth,
+        touch: Theme.touchUi,
+        label: lines.label,
+        uiFamily: Theme.fontUi,
+        editorFamily: Theme.fontEditor
+    })
+    Accessible.role: Accessible.List
+    Accessible.name: lines.label
+    onViewAction: (action, args) => QmlCall.call2(lines.extensionView, "atramentAction", action, args)
+}

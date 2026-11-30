@@ -2879,10 +2879,21 @@ view passes its self-test on the desktop and the phone:
    roles from it (`tst_extensions_viewtree`, `tst_shell_extensions` unchanged). **Built**
    (2026-11-30): the QML list draws from it, the model's own reading of the Luau tables is gone,
    the view numbers' formatting, parsing and stepping are the tree's (`ui::formatNumber` …).
-2. **`ExtensionPageView`** (`src/app/extviews/`, AtramentView's kind `"extension"` over
+2. **`ExtensionPageView`** (`src/app/extensionviews/`, AtramentView's kind `"extension"` over
    `ExtensionViewModel`): words, buttons, links, menus asked of the host, rows of checks (the
    tasks' box), texts, links and buttons, stats, progress, dividers, empty states; keys (a
-   button's `key`); a card's lines as its parts; the accessibility tree.
+   button's `key`); a card's lines as its parts; the accessibility tree. **Built** (2026-11-30;
+   docs/UI.md "Extension views", "Drawn by Atrament"): those kinds and Markdown (the model's blocks
+   as rendered spans), ShellExtensionView's route views drawing it under their header; Tab through
+   the controls with a ring after keyboard moves only, Space / Enter, the menus anchored under what
+   opened them from the keyboard. Checked against the QML list on the flashcards' Decks and
+   Review (desktop 1280 × 800 and phone 412 × 915, the dark theme): the same sizes to the pixel but
+   for the Markdown card (natural line height) — impeccable's critique (24/36, the shared design's
+   issues left for their own work) and native audit (14/20 before its fixes: the menu's anchor, the
+   frames inside the paddings, the progress track, the small plain button, the hit areas, the
+   keyboard's menu). Tested by `tst_atrament_extensionview` (an extension page of a notebook
+   through the real model on the test platform). Not yet: Markdown links reached by Tab (as in the
+   QML list), the focus kept on a control when the view's kinds change.
 3. **Fields**: stepper (its number typed in as well), input (`TextInput`), select, slider, date,
    toggle — `controls.h`'s switch and slider where they fit.
 4. **Pictures and charts**: table, chart (the editor's `DiagramElement`), heat map, month,

@@ -246,7 +246,48 @@ ListView {
         }
     }
 
-    model: lines
+    /// Atrament draws the lines (AppSettings.viewsAtrament or --atrament-views; not yet embedded:
+    /// docs/ATRAMENT.md "Extension views (stream 8)"): the list keeps its header, no delegates.
+    readonly property bool usesAtrament: !list.embedded && DeviceInfo.atrament
+                                         && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// What Atrament's lines ask of the list (ExtensionAtramentLines' viewAction): "menu" {row,
+    /// control, date, x, y} opens the menu there, "link" {url} opens a Markdown line's link.
+    MapHolder { id: atramentArgs }
+    function atramentAction(action: string, args: var): void {
+        // (The map through a MapHolder, every value read before any call: compiled QML.)
+        atramentArgs.map = args
+        const row = 0 + AppController.routeInt(atramentArgs.map, "row", -1)
+        const control = 0 + AppController.routeInt(atramentArgs.map, "control", -1)
+        const date = "" + AppController.routeText(atramentArgs.map, "date")
+        const x = 0 + AppController.routeInt(atramentArgs.map, "x", 0)
+        const y = 0 + AppController.routeInt(atramentArgs.map, "y", 0)
+        const url = "" + AppController.routeText(atramentArgs.map, "url")
+        const item = atramentLines.item as Item
+        if (action === "menu" && item !== null)
+            list.openMenu(row, control, date, item, x, y)
+        else if (action === "link" && url !== "")
+            linkTools.openLink(url, "", false)
+    }
+    // The lines drawn by Atrament, under the header, loaded by file name — it exists only where
+    // Atrament is built.
+    Loader {
+        id: atramentLines
+        active: list.usesAtrament
+        parent: list
+        x: 0
+        y: list.headerItem ? list.headerItem.height : 0
+        width: list.width
+        height: list.height - y
+        source: active ? "ExtensionAtramentLines.qml" : ""
+        onLoaded: {
+            QmlCall.set(atramentLines.item, "extensionView", list)
+            QmlCall.set(atramentLines.item, "viewModel", list.lines)
+            QmlCall.set(atramentLines.item, "maximumWidth", list.maximumWidth)
+            QmlCall.set(atramentLines.item, "label", list.accessibleName)
+        }
+    }
+
+    model: list.usesAtrament ? null : lines
     TouchFlick.enabled: !list.embedded
     clip: !list.embedded
     spacing: Theme.space2

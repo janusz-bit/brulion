@@ -1257,6 +1257,22 @@ console" (route `console`). Undoing puts settings back, takes live themes away a
 code; the chip goes with the last change.
 
 
+**Drawn by Atrament** (behind `AppSettings.viewsAtrament`, Settings → Editor, or `--atrament-views`;
+not yet the embedded ones; docs/ATRAMENT.md "Extension views (stream 8)"): ShellExtensionView keeps
+its header and loads `qml/shell/ExtensionAtramentLines.qml` under it — an `AtramentView { view:
+"extension" }` over the same `ExtensionView` model (`extensionviews/atrament/extensionpageview.h`:
+the model's typed lines, `ExtensionViewModel::typedLine`, and a Markdown line's blocks,
+`markdownAt`), its ListView keeping no delegates. The lines look as the delegates above (the
+theme's tokens through `viewLook`: the same card parts, tiles, ViewButton tints, the small BButton
+of a plain row button, the task box with its 24-px hit area — a finger's on touch screens —, the
+"⋯", the progress bar's track). A tap goes to the model itself; a menu (a "⋯", a check's right-click,
+long press, the Menu key or Shift+F10) and a Markdown line's link are asked of ShellExtensionView
+(`viewAction` "menu" {row, control, date, x, y} → its `openMenu` under the thing opened with the
+keyboard, at the pointer otherwise; "link" {url} → its PageTools). Keyboard: Tab and Shift+Tab go
+through the links, buttons, "⋯" and checks in order, a ring in `Theme.focusRing` around the focused
+one only after the keyboard moved the focus (a click shows none), Space and Enter press it; another
+key a button names taps that button. Kinds a later step draws show their kind's name faintly.
+
 ## Extensions
 
 Settings → **Extensions** (`SettingsView.qml`, docs/EXTENSIONS.md): the switches of the gym (off by

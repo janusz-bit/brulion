@@ -5,7 +5,8 @@
 // `view: "tags"` — TagListView over the TagListModel —, `view: "graph"` — LinkGraphView over the
 // GraphModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
-// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, the model-less
+// `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` —
+// an extension's view, ExtensionPageView over the shell's ExtensionViewModel —, the model-less
 // `"bottomnav"` (the phone's bottom navigation, its height told),
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
 // (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
@@ -39,6 +40,10 @@
 #include "tasklistmodel.h"
 #include "tasksview.h"
 #include "weekview.h"
+#ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
+#include "extensionpageview.h"
+#include "extensionviewmodel.h"
+#endif
 
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -179,6 +184,9 @@ std::function<QString(const QString &)> journalDayWords(QQmlEngine *engine)
 
 // What a view needs from the app beside its model (its hooks).
 void configure(views::TasksView &, QQmlEngine *) { }
+#ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
+void configure(brulion::extensionviews::atr::ExtensionPageView &, QQmlEngine *) { }
+#endif
 void configure(views::SearchResultsView &v, QQmlEngine *engine)
 {
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
@@ -258,7 +266,11 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"week", &make<views::WeekView, brulion::planning::CalendarModel>},
                        {u"daypanel", &make<views::DayPanelView, brulion::planning::CalendarModel>},
                        {u"codefile", &make<views::CodeLinesView, brulion::codefiles::CodeFileDocument>},
-                       {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>}};
+                       {u"chat", &make<views::ChatTranscriptView, brulion::content::ChatMessageModel>},
+#ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
+                       {u"extension", &make<brulion::extensionviews::atr::ExtensionPageView, brulion::shell::ExtensionViewModel>},
+#endif
+};
 
 const Kind *kindNamed(const QString &name)
 {
