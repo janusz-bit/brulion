@@ -4187,6 +4187,35 @@ the model and the view take what they took, the frames a third of it.
 | every kind of block, 1 000 rows: foreign rows; per row after a pass | 0; 16.8 kB |
 | … a scroll step with the CPU renderer | 0.80–0.81 / 0.90–0.93 / 0.99–1.07 ms |
 
+### Atrament's WebGPU renderer against its CPU renderer and GPUI (2026-11-30)
+
+`tests/bench/bench_atrament_window --host wayland` (the 1 000-block page in a 1280 × 800 window on
+Atrament's own Wayland platform, each action at a frame's signal; docs/GPUI-EVALUATION.md on
+t3/gpui-evaluation has the method) with the CPU renderer and with `BRULION_ATRAMENT_RENDERER=gpu`
+(wgpu-native 29.0.1.1, Vulkan on the Intel iGPU), next to the GPUI prototype; a headless sway,
+5 rounds interleaved, CPUs 0–11, power profile `performance`. The machine was shared (load 7–12
+from other builds): every time is about twice the quiet evaluation's — compare across the row,
+not with older tables. Medians (min–max):
+
+| scroll step, second pass | Atrament, CPU renderer | Atrament, WebGPU | GPUI |
+|---|---:|---:|---:|
+| input → presented, p50 / p95 | 3.00 / 3.97 ms | 1.46 / 1.73 ms | 1.33 / 1.85 ms |
+| present (CPU raster + shm / WebGPU), p50 | 2.11 ms | 0.59 ms | 0.46 ms |
+| scene (layout, prepaint, paint), p50 | 0.88 ms | 0.86 ms | 0.86 ms |
+| UI thread's instructions a step | 29.1 M (24.6 present) | 5.81 M (1.35 present) | 4.62 M |
+| process CPU a step | 3.02 ms | 1.46 ms | 1.43 ms |
+| a keystroke in block 500, p50 / p95 | 3.21 / 4.01 ms | 1.73 / 2.22 ms | 1.14 / 1.29 ms |
+| main() → first frame | 29.5 ms | 75.1 ms | 250 ms |
+| RSS after both passes | 74.0 MB | 75.4 MB | 91.4 MB |
+
+What it says: the GPU renderer takes the present from 24.6 to 1.35 million instructions and the
+frame to within 10 % of GPUI's; the scene is the same work in both frameworks. What is left of
+the gap: the present's own CPU (wgpu's encoding and the Intel driver's state per batch, +0.13 ms)
+and a keystroke's work in the editor (the model and the field: GPUI's prototype has no model).
+Before the switch to mailbox presentation (FIFO), Mesa's Wayland WSI waited a whole refresh in
+each present (15.3 ms). Starting the device costs ≈ 45 ms of the first frame (Vulkan's instance,
+the pipelines).
+
 ### Atrament's journal stream: a long day laid out where it shows (2026-11-28)
 
 `tests/bench/bench_atrament_journal` (Release, Clang, the machine shared with two other builds —

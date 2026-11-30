@@ -134,6 +134,50 @@ runs on (Vulkan, Metal, Direct3D, OpenGL ES 3 / OpenGL 3.3):
   per channel (3 where translucent layers stack) on Intel, NVIDIA and llvmpipe Vulkan and on
   llvmpipe OpenGL (`tst_atrament_qt`).
 
+### The standalone GPU renderer (WebGPU)
+
+`src/atrament/gpu/` (the GPU stream; behind `BRULION_ATRAMENT_RENDERER=gpu` until the platforms'
+self-tests pass on desktop and phone): the renderer every own platform (M4) draws with, the same
+`GpuFrame` as the QRhi renderer above, through the standard `webgpu.h` so one renderer serves
+every platform.
+
+* **The pieces.** `gpu/gpuframe.h` (GpuFrameBuilder, shared with the Qt host),
+  `gpu/webgpurenderer.h`: `WebGpuDevice` (instance, adapter — a software one, lavapipe or
+  SwiftShader, when there is no GPU —, device), `WebGpuRenderer` (one instanced draw per batch,
+  premultiplied source-over; the atlas pages and pictures mirrored as textures, only what changed
+  since its copy), `WebGpuSurface` (a platform's `NativeSurface` — Wayland, Win32, Android's
+  `ANativeWindow`, an HTML canvas — presenting scenes), `renderToPixels` (offscreen, read back).
+  The five shader kinds are the Qt host's GLSL in WGSL (`gpu/shaders/atrament.wgsl`, compiled in).
+* **Implementations.** Natively wgpu-native (nixpkgs' `wgpu-native` in the dev shell; official
+  builds of v29.0.1.1 for Linux x86_64/aarch64, Windows and Android aarch64/armv7/x86_64) or Dawn
+  (`libwebgpu_dawn`); in the browser Emscripten's `emdawnwebgpu`. CMake builds the renderer
+  (`brulion_atrament_webgpu`) wherever it finds `webgpu.h` and the library, and nothing else
+  changes where it does not. The one implementation-specific line: wgpu-native polls its device
+  (`wgpuDevicePoll`) where Dawn and the browser deliver callbacks through
+  `wgpuInstanceProcessEvents`; `BRULION_WEBGPU_BACKEND=vulkan|gl` limits wgpu-native to one
+  backend. On Linux the library links the Vulkan loader itself: wgpu-native and Dawn open it with
+  `dlopen`, which searches their own RUNPATH, not the program's.
+* **Presenting.** Mailbox where the surface offers it (else immediate, else FIFO): the platform
+  paces frames (Wayland's frame callback), and FIFO's present waited a whole refresh in Mesa's
+  Wayland WSI. Atrament's Wayland windows use it with `BRULION_ATRAMENT_RENDERER=gpu` (one device
+  for the platform; anything failing leaves the CPU renderer drawing); the Win32, Android and
+  web platforms make a `WebGpuSurface` from their native handles the same way.
+* **The frame profiler** (`ui/frametiming.h`, after GPUI's): while tracing is on, every frame a
+  window draws — its start, the end of layout, prepaint and paint, its present — goes into a ring
+  that `FrameTimingCollector`s read.
+* **Tests.** `tst_atrament_gpu` draws the scenes every GPU renderer is checked with
+  (`tests/atrament/gpucases.h`, shared with `tst_atrament_qt`) plus atlas changes between frames
+  and opacity: 19/19 within 2 levels per channel of the CPU renderer on NVIDIA and Intel Vulkan,
+  lavapipe and llvmpipe OpenGL. `tst_atrament_wayland` presents a window through it on a headless
+  weston.
+* **Measured** (docs/PERFORMANCE.md "Atrament's WebGPU renderer"): a scroll step of the
+  1 000-block page on Atrament's Wayland platform, present 2.11 → 0.59 ms and input to presented
+  3.00 → 1.46 ms against the CPU renderer, GPUI's 0.46 and 1.33 ms in the same runs.
+* **Not yet:** WebGL2 for browsers without WebGPU (wgpu-native's GL backend covers native GL;
+  the browser's falls to emdawnwebgpu's WebGPU only), the Win32/Android/web platforms calling it
+  (their streams), Dawn measured (build cost, size), the present's remaining CPU (1.35 M
+  instructions a frame: wgpu's encoding and the driver's state per batch).
+
 ### Views and entities
 
 ```cpp
@@ -627,7 +671,7 @@ Each milestone ends with something running and measured; the gates decide whethe
 | **M1 Editing** | text input element with selection, clipboard, undo hooks, the `InputHandler` through Qt (desktop + Android IME), virtualized lists (uniform and measured), images, keymaps, accessibility bridge | Polish text typed with Gboard (composition, autocorrect, gesture typing) and with a Linux IME into an Atrament field, TalkBack reads it. First check (2026-11-26, on the Android 16 emulator with Gboard — the phone was not connected): typing, gesture typing, a suggestion replacing the word (`replaceText`), Backspace, Enter in the multiline field, autocapitalisation, a long press selecting a word with Android's handles and Cut / Copy / Select all, the clipboard both ways (a Polish word cut and pasted from Gboard's clipboard), the caret kept above the keyboard, TalkBack's tree (tabs, buttons, a toggle, both fields with label and placeholder) and its focus following the field; three bugs found and fixed on the way (below). Gboard committed every letter there (no composition, so no autocorrect on space) — Qt Quick's own text fields alike: composition and Polish autocorrect still need the phone. Since then: scrolling with a finger and the fling ("Touch" above; tested on the test platform and through Qt's touch events), the tabs' selected state for TalkBack (a checked tab on Android), the focused row of a `uniformList` kept while scrolled away. Left, on the phone: composition and Polish autocorrect with Gboard, the fling's feel against native lists, TalkBack's speech. |
 | **M2 First Brulion view** | the journal / page block editor in Atrament inside the QML shell, behind a setting (design: "The block editor in Atrament" below); the QRhi GPU renderer (in place: every primitive kind, within 2 levels of the CPU renderer) | Memory per block < 2 KB (today 100–200 KB), scrolling a 1 000-block page at 120 fps on the desktop, the editor's existing behaviour tests pass against it. Measured 2026-11-27 (`tests/bench/bench_atrament_page`, docs/PERFORMANCE.md "Atrament's block editor against M2's gate"): the view keeps nothing per block shown (the model's rendered-text caches 5.2 kB), a scroll step of a 1 000-block page 1.2 ms of scene and 2.8 ms with the CPU renderer at 1280 × 800 (median; p95 3.5 ms), a keystroke 1.3 ms. After step 5 (every kind of block Atrament's), a 1 000-row page of every kind has no foreign row and scrolls at 1.9 ms a step with the CPU renderer (median; p95 4.9 ms, the machine under load). Again on 2026-11-28 on a quiet machine after the M2 closure: a scroll step of the text page 0.84 ms with the CPU renderer (p95 0.95 ms, the scene alone 0.38 ms), a keystroke 0.41 ms, the every-kind page 0.81 ms (p95 0.93 ms) with no foreign row; the view still keeps nothing per block over passes (+0–2 B). The behaviour tests' counterparts: `tst_editor_qml_atrament` (130 checks a run, desktop and phone, "Tests" below) and the C++ suites of each step; left: Bases and `view:` database views still hosted as QML rows (the media's **Not yet** items). |
 | **M3 Views** | calendar, tasks, search, settings, Code mode (editor, terminal), the chat; the shell (design and order: "The views in Atrament (M3)" below). First (2026-11-26, behind a setting): Code mode's terminal drawn by Atrament — `TerminalScreen` paints the grid, cursor, selection and matches from the shared glyph atlas while `TerminalView` keeps its Qt input (docs/CODE-TERMINAL.md "Drawn by Atrament"): a view's drawing can move before its input. **State (2026-11-29)**, behind `viewsAtrament` unless named: the Tasks list, Search's field and results, the Calendar's agenda, month, week and day panel, Settings' groups (all but AI agents, Appearance's theme pages and the recorder of a shortcut), Code mode's file viewer and diff; the chat's messages behind `--atrament-chat` (its footer, composer, pictures, drawings, work log and selection not yet). Left: the chat's footer and composer, Code mode's editor, the views of stream 7 (Bases and `view:` rows, media, All pages, Graph, Tags, Canvas, drawings, the file viewers), extension pages (stream 8), the shell (sidebar, bottom bar, route header, toasts, command palette). None is the default yet: a view becomes it once its self-tests pass on the desktop and the phone | No QML in the default journey. |
-| **M4 Own platforms** | Wayland (xdg-shell, layer-shell, text-input-v3, fractional scale), X11, Win32, Android (GameActivity + our own `InputConnection` in Kotlin), web (canvas + WebGPU / WebGL2, hidden textarea for the IME); the WebGPU renderer (Dawn). Step 1 built (2026-11-28, "M4, step 1" below): Atrament's own Wayland platform — xdg-shell, wl_shm with the CPU renderer, the pointer and the keyboard through xkbcommon —, the gallery as `atrament-gallery-wayland` with no Qt library linked, run on a headless weston in the tests | The app runs with no QtGui/QtQuick loaded on Linux and Android. |
+| **M4 Own platforms** | Wayland (xdg-shell, layer-shell, text-input-v3, fractional scale), X11, Win32, Android (GameActivity + our own `InputConnection` in Kotlin), web (canvas + WebGPU / WebGL2, hidden textarea for the IME); the WebGPU renderer (built 2026-11-30 over `webgpu.h`: "The standalone GPU renderer" above). Step 1 built (2026-11-28, "M4, step 1" below): Atrament's own Wayland platform — xdg-shell, wl_shm with the CPU renderer, the pointer and the keyboard through xkbcommon —, the gallery as `atrament-gallery-wayland` with no Qt library linked, run on a headless weston in the tests | The app runs with no QtGui/QtQuick loaded on Linux and Android. |
 | **M5 Qt Quick out** | QtGui, Qt Quick, QML, Controls, Svg, Pdf leave the build (PDF through PDFium/poppler into a picture) | APK < 20 MB, start-up memory < 60 MB, first browser visit < 6 MB. |
 
 The targets in M5 are estimates of what the change can reach, not measurements.
