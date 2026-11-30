@@ -126,6 +126,22 @@ add_subdirectory(assistantbench)
 # run on Windows (tests/scripts/CMakeLists.txt).
 add_subdirectory(scripts)
 
+# Every test keeps the QML views (the app's default since 2026-11-30 draws them with Atrament:
+# AppSettings::viewsAtrament): the suite was written over them, and the views drawn by Atrament
+# have their own self-tests, on the desktop and on a phone, which ask for them (`--atrament-views`
+# wins over this). Appended last, to the tests of every directory added above.
+function(brulion_tests_keep_qml_views dir)
+    get_property(_tests DIRECTORY "${dir}" PROPERTY TESTS)
+    foreach(_test IN LISTS _tests)
+        set_property(TEST "${_test}" DIRECTORY "${dir}" APPEND PROPERTY ENVIRONMENT "BRULION_TEST_QML_VIEWS=1")
+    endforeach()
+    get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+    foreach(_subdir IN LISTS _subdirs)
+        brulion_tests_keep_qml_views("${_subdir}")
+    endforeach()
+endfunction()
+brulion_tests_keep_qml_views("${CMAKE_CURRENT_SOURCE_DIR}")
+
 # The longest tests start first: ctest orders a parallel run by the timings of the earlier runs
 # in Testing/Temporary/CTestCostData.txt, which a fresh build (CI) does not have, so it starts
 # with ctest-costs.txt (seconds in the sanitizer build on a CI runner). Without it the tests run

@@ -1799,7 +1799,10 @@ void AppSettings::setEditorAtrament(bool on)
 
 bool AppSettings::viewsAtrament() const
 {
-    return m_settings->value(kViewsAtrament, false).toBool();
+    // On by default (2026-11-30: every view drawn by Atrament passed its self-tests on the desktop
+    // and on a phone); test runs keep the QML views unless they ask for Atrament's
+    // (BRULION_TEST_QML_VIEWS, set for every test by tests/CMakeLists.txt; `--atrament-views`).
+    return m_settings->value(kViewsAtrament, !qEnvironmentVariableIsSet("BRULION_TEST_QML_VIEWS")).toBool();
 }
 
 void AppSettings::setViewsAtrament(bool on)

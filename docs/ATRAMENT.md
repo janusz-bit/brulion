@@ -1936,9 +1936,12 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
 
 ### Hosting and the setting
 
-* `AppSettings.viewsAtrament` ("Draw the task list with Atrament" while only Tasks is drawn —
-  Search and Calendar join it under the same switch —, Settings → Editor, next to the editor's),
-  off by default;
+* `AppSettings.viewsAtrament` (now "Draw the views with Atrament"; "Draw the task list with
+  Atrament" while only Tasks was drawn — every view joined it under the same switch —, Settings →
+  Editor, next to the editor's), **on by default since 2026-11-30**: every view it covers passed
+  its self-tests on the desktop and on a phone, and the first CI series from 38be3f930 on was green
+  on all five workflows; the test suite keeps the QML views (BRULION_TEST_QML_VIEWS, set for every
+  test by tests/CMakeLists.txt) unless a run passes `--atrament-views`;
   `--atrament-views` (`DevTools.atramentViews`) turns it on for one run without writing the
   device's setting, as `--atrament-editor` does.
 * `AtramentView { view: "tasks"; viewModel: taskModel }` (likewise `"search"`, `"calendar"`): the

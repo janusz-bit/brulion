@@ -85,6 +85,28 @@ private Q_SLOTS:
         QVERIFY(again.saveMemory());
     }
 
+    void viewsDrawnByAtramentByDefault()
+    {
+        // The views drawn by Atrament are the default (2026-11-30, docs/ATRAMENT.md "The views in
+        // Atrament (M3)"); the test runs keep the QML views (BRULION_TEST_QML_VIEWS, set for every
+        // test by tests/CMakeLists.txt) unless a run asks for Atrament's; a choice made is kept.
+        const QByteArray testViews = qgetenv("BRULION_TEST_QML_VIEWS");
+        qunsetenv("BRULION_TEST_QML_VIEWS");
+        const QString file = nextFile();
+        {
+            AppSettings s(file, m_tmp.path());
+            QVERIFY(s.viewsAtrament());
+            s.setViewsAtrament(false);
+        }
+        QVERIFY(!AppSettings(file, m_tmp.path()).viewsAtrament());
+        qputenv("BRULION_TEST_QML_VIEWS", "1");
+        QVERIFY(!AppSettings(nextFile(), m_tmp.path()).viewsAtrament());
+        if (testViews.isNull())
+            qunsetenv("BRULION_TEST_QML_VIEWS");
+        else
+            qputenv("BRULION_TEST_QML_VIEWS", testViews);
+    }
+
     void defaults()
     {
         AppSettings s(nextFile(), m_tmp.path());

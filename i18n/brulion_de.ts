@@ -23889,14 +23889,14 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1294"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="2759"/>
-        <source>Draw the task list, search results and calendar with Atrament</source>
-        <translation>Aufgabenliste, Suchergebnisse und Kalender mit Atrament zeichnen</translation>
+        <source>Draw the views with Atrament</source>
+        <translation>Ansichten mit Atrament zeichnen</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1295"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="2760"/>
-        <source>Experimental: Brulion&apos;s own renderer draws the Tasks view&apos;s list, the search results and the calendar&apos;s month and agenda instead of Qt.</source>
-        <translation>Experimentell: Brulions eigener Renderer zeichnet statt Qt die Liste der Ansicht „Aufgaben“, die Suchergebnisse sowie Monat und Agenda des Kalenders.</translation>
+        <source>Brulion&apos;s own renderer draws the views — the lists, the calendar, search, the chat, Code mode&apos;s files, Settings — instead of Qt. Off: Qt&apos;s views, as before.</source>
+        <translation>Brulions eigener Renderer zeichnet die Ansichten – die Listen, den Kalender, die Suche, den Chat, die Dateien im Code-Modus, die Einstellungen – statt Qt. Aus: die Ansichten von Qt, wie bisher.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1299"/>

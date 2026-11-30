@@ -263,8 +263,9 @@ class AppSettings : public QObject {
     /// Pages drawn by Atrament (docs/ATRAMENT.md "The block editor in Atrament (M2)"; default off;
     /// where Atrament is built: DeviceInfo.atrament). This device's.
     Q_PROPERTY(bool editorAtrament READ editorAtrament WRITE setEditorAtrament NOTIFY editorAtramentChanged FINAL)
-    /// The Tasks view's rows drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)";
-    /// default off; where Atrament is built). This device's.
+    /// The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)": the lists, the
+    /// calendar, search, the chat, Code mode's file and diff, Settings, the shell's slices; default
+    /// on, off in test runs: BRULION_TEST_QML_VIEWS; where Atrament is built). This device's.
     Q_PROPERTY(bool viewsAtrament READ viewsAtrament WRITE setViewsAtrament NOTIFY viewsAtramentChanged FINAL)
     /// Spell checking in the editor (SpellCheck, docs/UI.md "Spell checking"; default on).
     Q_PROPERTY(bool spellCheck READ spellCheck WRITE setSpellCheck NOTIFY spellCheckChanged FINAL)

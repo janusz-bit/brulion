@@ -7289,8 +7289,8 @@ list"; `qml/editor/EditorAtramentJournal.qml`, loaded by JournalsView by its fil
 
 ### The task list drawn by Atrament
 
-With Settings → Editor → "Draw the task list, search results and calendar with Atrament" (`AppSettings.viewsAtrament`,
-experimental, where Atrament is built; `--atrament-views` for the self-tests) the Tasks view's
+With Settings → Editor → "Draw the views with Atrament" (`AppSettings.viewsAtrament`, on by default since 2026-11-30,
+where Atrament is built; test runs keep the QML views — BRULION_TEST_QML_VIEWS — unless they pass `--atrament-views`) the Tasks view's
 sections and tasks are rows of one Atrament list (`qml/planning/TasksAtramentList.qml` over
 `src/app/views/atrament/tasksview.h`, docs/ATRAMENT.md "The views in Atrament (M3)") instead of the
 `ListView` of `TasksRow` delegates; the quick-add field, the filters and the summary stay above it.

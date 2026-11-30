@@ -1291,8 +1291,8 @@ Item {
     readonly property list<var> atramentSwitches: [
         { key: "editorAtrament", kind: "switch", title: qsTr("Draw the editor with Atrament"),
           description: qsTr("Experimental: Brulion's own renderer draws pages and the journal instead of Qt."), on: AppSettings.editorAtrament },
-        { key: "viewsAtrament", kind: "switch", title: qsTr("Draw the task list, search results and calendar with Atrament"),
-          description: qsTr("Experimental: Brulion's own renderer draws the Tasks view's list, the search results and the calendar's month and agenda instead of Qt."),
+        { key: "viewsAtrament", kind: "switch", title: qsTr("Draw the views with Atrament"),
+          description: qsTr("Brulion's own renderer draws the views — the lists, the calendar, search, the chat, Code mode's files, Settings — instead of Qt. Off: Qt's views, as before."),
           on: AppSettings.viewsAtrament }
     ]
     readonly property list<var> spellCheckSwitch: [
@@ -2751,13 +2751,13 @@ Item {
                 checked: AppSettings.editorAtrament
                 onToggled: AppSettings.editorAtrament = checked
             }
-            // Experimental: the Tasks view's list drawn by Atrament (docs/ATRAMENT.md "The views in
-            // Atrament (M3)").
+            // The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)"; on by
+            // default since 2026-11-30).
             SettingSwitch {
                 objectName: "settingsViewsAtrament"
                 visible: DeviceInfo.atrament
-                text: qsTr("Draw the task list, search results and calendar with Atrament")
-                description: qsTr("Experimental: Brulion's own renderer draws the Tasks view's list, the search results and the calendar's month and agenda instead of Qt.")
+                text: qsTr("Draw the views with Atrament")
+                description: qsTr("Brulion's own renderer draws the views — the lists, the calendar, search, the chat, Code mode's files, Settings — instead of Qt. Off: Qt's views, as before.")
                 checked: AppSettings.viewsAtrament
                 onToggled: AppSettings.viewsAtrament = checked
             }
