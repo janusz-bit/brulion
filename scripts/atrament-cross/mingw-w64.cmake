@@ -7,3 +7,5 @@ set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+# Tests run under Wine (ctest; scripts/atrament-win32-cross.sh gives it a display and a prefix).
+set(CMAKE_CROSSCOMPILING_EMULATOR wine)

@@ -653,6 +653,32 @@ TEST(resized)
     CHECK_EQ(difference(shown, drawnByCpu<Sample>({300, 100}, scale)), 0);
 }
 
+TEST(movedToAMonitorOfAnotherScale)
+{
+    // Per-monitor DPI (V2): Windows tells WM_DPICHANGED and the rectangle the window should take;
+    // the window takes it and draws at the new scale. (Sent here by hand, the window's frame keeps
+    // its old metrics: the logical size is only nearly the same, so it is not checked.)
+    Live<Sample> live({240, 80});
+    const float before = live.host->scaleFactor();
+    const UINT dpi = UINT(std::lround(before * 96 * 1.5f));
+    const float scale = float(dpi) / 96;
+    RECT r{0, 0, LONG(std::lround(240 * scale)), LONG(std::lround(80 * scale))};
+    AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+    RECT window;
+    GetWindowRect(live.hwnd, &window);
+    RECT suggested{window.left, window.top, window.left + r.right - r.left, window.top + r.bottom - r.top};
+    const int frames = live.platform->framesPresented();
+    SendMessageW(live.hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&suggested));
+    CHECK_EQ(live.host->scaleFactor(), scale);
+    CHECK(live.waitFor([&] { return live.platform->framesPresented() > frames; }));
+    const Size client = live.client();
+    CHECK_EQ(live.host->contentSize().width, client.width / scale);
+    CHECK_EQ(live.host->contentSize().height, client.height / scale);
+    const Shot shown = grab(live.hwnd);
+    keepPicture("movedToAMonitorOfAnotherScale", shown);
+    CHECK_EQ(difference(shown, drawnByCpu<Sample>(live.host->contentSize(), scale)), 0);
+}
+
 TEST(clicksThroughMessages)
 {
     Live<Probe> live({300, 160});
