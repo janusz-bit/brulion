@@ -13,6 +13,8 @@
 # conversations the desktop app runs, followed and steered from another device through the app's
 # own `acp serve` (their live state, the question answered, Stop, the next message).
 # remoteterminal.h: a terminal of a project's thread on another computer, run there for the device.
+# devices.h: the user's devices and their threads — a host's list of devices, a phone's or a
+# browser's conversations published to it, what others ask of them through an inbox, the scopes.
 brulion_add_core_module(acp
     SOURCES
         acp.h acp.cpp
@@ -22,4 +24,5 @@ brulion_add_core_module(acp
         codehost.h codehost.cpp
         appchats.h appchats.cpp
         remoteterminal.h remoteterminal.cpp
+        devices.h devices.cpp
     DEPS sync tailscale chat)
