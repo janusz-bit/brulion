@@ -462,3 +462,6 @@ brulion_add_test(tst_shell_workspace_git SOURCES tst_workspace_git.cpp LIBS brul
 brulion_add_test(tst_shell_workspace_comments SOURCES tst_workspace_comments.cpp LIBS brulion_shell)
 # Two computers with a project of the same id: both listed, each one's requests with its id there.
 brulion_add_test(tst_shell_remoteprojects SOURCES tst_remoteprojects.cpp LIBS brulion_shell)
+# The user's devices and their threads in one list (devicethreads.h): the order, what a row says,
+# the counts, the active threads of every device, opening and pairing, Qt's model tester.
+brulion_add_test(tst_shell_devicethreads SOURCES tst_devicethreads.cpp LIBS brulion_shell)

@@ -635,18 +635,21 @@ first, and nothing needs a phone to accept a connection.
    served onward as its own (`ChatControl::noteTurns`, `chats`), so two computers following each
    other do not list each other's turns twice.
 
-**The app's model** (`DeviceThreads`, C++, tested without QML; the shell draws it in "Agents":
-docs/REDESIGN.md "Agents", the lead's): a list with a row per device and a row per thread under it,
-roles —
-`rowKind` (device | thread), `deviceId`, `deviceName`, `deviceKind` (computer | phone | browser),
-`thisDevice`, `connection` (online | asleep | offline | notPaired | appClosed), `lastSeen`, and per
-thread `path`, `title`, `threadKind` (chat | code), `project`, `branch`, `state` (running | queued |
-asking | waiting | failed | idle | ended), `waitingForYou` (a question, a plan or a file change to
-approve), `status` (what it does or asks, one line), `changedFiles`, `updated`, `agentName`,
-`canSteer`, `canStart`; with `runningCount` and `waitingCount` over every device (the rail's and the
-pill's violet dot and count) and a filter `activeOnly` (running and waiting threads of all devices:
-the tree's Agents section). A thread row opens the chat view as a remote turn does today (`watch()`,
-`ComputerChats` generalised from computers to devices).
+**The app's model** (`DeviceThreads`, shell/devicethreads.h, tested without QML; the shell draws it
+in "Agents": docs/REDESIGN.md "Agents", the lead's): one list, a row per device and a row per thread
+under it — this device first, the others by when they were last used, those not paired last; a
+device's threads running, queued and asking first, then the ended, newest first; a device offline
+without threads one row. Its roles are raw (the view formats dates and words): `rowKind` (device |
+thread), `deviceId`, `deviceName`, `deviceKind` (computer | phone | browser), `thisDevice`,
+`connection` (online | asleep | offline | notPaired | appClosed), `lastSeen`, and per thread `path`,
+`title`, `threadKind` (chat | code), `project`, `branch`, `state` (running | queued | asking | failed |
+ended), `waitingForYou` (a question, a plan or a file change to approve), `status` (what it asks, why
+it failed or what it does: one line), `changedFiles`, `updated`, `agentName`, `canSteer`, `canStart`;
+`runningCount` and `waitingCount` over every device (the rail's and the pill's violet dot and count).
+`ActiveThreads`, a proxy over the same model, has the running, queued and asking threads of every
+device without device rows (the tree's Agents section; one source, so its connections once). A
+thread row opens the chat view as a remote turn does today (`open()` → `openRequested`, `watch()`,
+`ComputerChats` generalised from computers to devices); a device not paired asks to be (`pair()`).
 
 **Tests**: core (`tst_acp_devices`: the JSON of devices, scopes, publications and the inbox, bounds
 and malformed input), `acp serve` (`tst_cli_acp_host`: devices listed, a publication relayed,
