@@ -13,8 +13,8 @@ if(NOT ANDROID)
 endif()
 # The platform over the NDK and AtramentView's natives: objects, so a program's shared library
 # keeps every JNI entry point (a static library's unreferenced objects would be left out). The
-# program defines what the view shows (androidcontent.h).
-add_library(brulion_atrament_android_ndk OBJECT androidplatform.cpp androidplatform.h androidlooper.cpp androidlooper.h jni.cpp androidcontent.h)
+# program defines what the view shows (androidprogram.h).
+add_library(brulion_atrament_android_ndk OBJECT androidplatform.cpp androidplatform.h androidlooper.cpp androidlooper.h androidassets.cpp androidassets.h jni.cpp androidprogram.h)
 # (The GPU renderer through gpu/'s GpuPresenter, always built: it draws only when the build has
 # WebGPU and debug.atrament.renderer=gpu asks for it, else the CPU renderer draws.)
 target_link_libraries(brulion_atrament_android_ndk PUBLIC brulion_atrament_android brulion_atrament_gpupresent android jnigraphics log)

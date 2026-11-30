@@ -2,7 +2,7 @@
 // AtramentView (src/atrament/android/kotlin) calls these on the main thread, with the handle
 // nativeCreate gave; they call back the view's updateSelection, fieldChanged and clipboard methods.
 #include "android/androidaccessibility.h"
-#include "android/androidcontent.h"
+#include "android/androidprogram.h"
 #include "android/androidinput.h"
 #include "android/androidplatform.h"
 #include "android/imeconnection.h"
@@ -82,6 +82,51 @@ std::string fromJavaUtf8(JNIEnv *e, jstring s)
     return out;
 }
 
+// A String-returning call on `object` (no arguments), as UTF-8; empty on any failure.
+std::string callString(JNIEnv *e, jobject object, const char *name)
+{
+    if (!object)
+        return {};
+    jclass cls = e->GetObjectClass(object);
+    jmethodID m = e->GetMethodID(cls, name, "()Ljava/lang/String;");
+    e->DeleteLocalRef(cls);
+    auto s = m ? static_cast<jstring>(e->CallObjectMethod(object, m)) : nullptr;
+    if (e->ExceptionCheck()) {
+        e->ExceptionClear();
+        return {};
+    }
+    std::string out = fromJavaUtf8(e, s);
+    if (s)
+        e->DeleteLocalRef(s);
+    return out;
+}
+
+// Context.getFilesDir().getAbsolutePath().
+std::string filesDirOf(JNIEnv *e, jobject context)
+{
+    if (!context)
+        return {};
+    jclass cls = e->GetObjectClass(context);
+    jobject dir = e->CallObjectMethod(context, e->GetMethodID(cls, "getFilesDir", "()Ljava/io/File;"));
+    e->DeleteLocalRef(cls);
+    std::string path = callString(e, dir, "getAbsolutePath");
+    if (dir)
+        e->DeleteLocalRef(dir);
+    return path;
+}
+
+// Locale.getDefault().toLanguageTag() ("pl-PL").
+std::string defaultLocale(JNIEnv *e)
+{
+    jclass cls = e->FindClass("java/util/Locale");
+    jobject locale = e->CallStaticObjectMethod(cls, e->GetStaticMethodID(cls, "getDefault", "()Ljava/util/Locale;"));
+    e->DeleteLocalRef(cls);
+    std::string tag = callString(e, locale, "toLanguageTag");
+    if (locale)
+        e->DeleteLocalRef(locale);
+    return tag;
+}
+
 jstring toJava(JNIEnv *e, std::u16string_view s)
 {
     return e->NewString(reinterpret_cast<const jchar *>(s.data()), jsize(s.size()));
@@ -100,12 +145,11 @@ struct Host {
     VirtualIds ids; // the semantic tree's nodes as Android's virtual views
     std::shared_ptr<AndroidPlatform> platform;
     std::unique_ptr<PlatformWindow> platformWindow; // an AndroidWindow
-    std::unique_ptr<App> app;
-    Window *window = nullptr;
+    std::unique_ptr<AndroidProgram> program; // what the view shows
+    Window *window = nullptr;                // the program's
     MotionRouter motion;
     ImeConnection ime{[this] { return handler(); }};
     std::uint64_t field = 0;                // the focused field the input method knows (0: none)
-    std::function<std::string()> saveState; // the program's state, for onSaveInstanceState
 
     AndroidWindow &surface() { return static_cast<AndroidWindow &>(*platformWindow); }
     InputHandler *handler() { return window ? window->inputHandler() : nullptr; }
@@ -490,17 +534,17 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
         for (const AndroidEvent &a : androidEvents(events, h->window->accessibilityTree(), h->ids))
             e2->CallVoidMethod(h->view, h->accessibilityEvent, a.type, a.id, a.contentChangeTypes);
     };
-    h->app = makeAndroidApp(h->platform, AAssetManager_fromJava(e, assets));
-    const AndroidContent content = openAndroidContent(*h->app, *h->platformWindow, fromJavaUtf8(e, savedState));
-    h->window = content.window;
-    h->saveState = content.saveState;
+    AndroidStart start{AAssetManager_fromJava(e, assets), filesDirOf(e, g_context), defaultLocale(e),
+                       fromJavaUtf8(e, savedState)};
+    h->program = openAndroidProgram(h->platform, *h->platformWindow, start);
+    h->window = h->program ? h->program->window() : nullptr;
     return reinterpret_cast<jlong>(h);
 }
 
 JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeDestroy(JNIEnv *e, jobject, jlong handle)
 {
     Host *h = host(handle);
-    h->app.reset(); // (the app's windows before the platform's)
+    h->program.reset(); // (the program's windows before the platform's)
     h->platformWindow.reset();
     e->DeleteGlobalRef(h->view);
     delete h;
@@ -562,7 +606,7 @@ JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeS
                                                                                          jlong handle)
 {
     Host *h = host(handle);
-    return h->saveState ? e->NewStringUTF(h->saveState().c_str()) : nullptr;
+    return h->program ? e->NewStringUTF(h->program->saveState().c_str()) : nullptr;
 }
 
 JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeTrimMemory(JNIEnv *, jobject, jlong handle)

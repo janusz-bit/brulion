@@ -3426,7 +3426,7 @@ cost asked first; the rest below as each lands.
   first, the rest after); until then a QML view keeps Qt Quick loaded, so the gate waits for them.
 The order: the shell and the entry first on Linux (the desktop the project is built on), Android
 next.
-**The app's entry** (agreed with the Android stream; the mirror of `android/androidcontent.h`):
+**The app's entry** (agreed with the Android stream; on Android behind `android/androidprogram.h`):
 `std::unique_ptr<atrament::App> brulion::app::makeApp(std::shared_ptr<atrament::Platform>,
 const AppStart &)` and `OpenedApp brulion::app::openApp(atrament::App &, atrament::PlatformWindow &)`
 returning `{atrament::Window *window; std::function<std::string()> saveState}`, in an app module
@@ -3605,8 +3605,8 @@ NDK calls: `ANativeWindow_fromSurface`, `AChoreographer` for the frame, `ALooper
 * **Lifecycle**: the surface's loss draws nothing and frees no state; `onTrimMemory` gives back
   only on a real signal (`TRIM_MEMORY_BACKGROUND` and above: the atlas's pages, the renderer's
   target), never on a pause — "smoothness over memory". A process ended in the background comes
-  back as it was: the program's state as text (`androidcontent.h`: `openAndroidContent` takes
-  `savedState`, returns `saveState`), kept by the activity's `onSaveInstanceState` (the gallery:
+  back as it was: the program's state as text (`androidprogram.h`: `openAndroidProgram` takes
+  `AndroidStart::savedState`, the program's `saveState()` gives it), kept by the activity's `onSaveInstanceState` (the gallery:
   its section; checked on the emulator with `am kill` in the background).
 * **Next, in this order**: window insets (the system bars and the keyboard as the window's safe
   area; the focused field kept above the keyboard), the accessibility tree as an
