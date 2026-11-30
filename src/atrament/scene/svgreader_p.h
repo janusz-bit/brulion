@@ -144,14 +144,17 @@ std::vector<Tag> readTags(std::string_view s);
 
 // A number attribute (its first number), else `fallback`.
 float attribute(const Tag &tag, std::string_view key, float fallback = 0);
-// A list of points ("x,y x,y …"), at most `most`.
-std::vector<Point> pointList(const std::string &text, std::size_t most);
+// A list of points ("x,y x,y …"), up to the first that is not one.
+std::vector<Point> pointList(const std::string &text);
 
 // A basic shape (path, rect, circle, ellipse, line, polyline, polygon): whether `name` is one.
 bool isShape(std::string_view name);
-// The shape's outline into `path` (in its units); `commands` grows by the path data's size.
+// The shape's outline into `path` (in its units); `commands` grows by the path data's size or the
+// number of points.
 // False for a line, which has no inside (never filled).
 bool shapePath(const Tag &tag, VectorPath &path, std::size_t &commands);
+// A viewBox ("x y width height", a positive size); nullopt when it is not one.
+std::optional<Rect> parseViewBox(std::string_view text);
 // The <svg> element's viewBox, else its width × height, else `fallbackSide` square.
 Rect viewBoxOf(const Tag &svg, float fallbackSide);
 

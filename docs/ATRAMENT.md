@@ -3972,6 +3972,26 @@ memory < 60 MB, a first browser visit < 6 MB):
   file's card; (4) the dialogs QML still opens (folder, colour and font pickers, the system's
   share and file pickers): the platform's own (portals on Linux, the Storage Access Framework on
   Android, `<input type=file>` on the web) behind `Platform`.
+* **SVG documents** (2026-11-30, the web stream; (3) above): `scene/svgdocument.h` —
+  `SvgDocument::parse` over the one SVG reader icons use too (`scene/svgreader_p.h`, moved out of
+  `vectoricon.cpp` with the icons' points unchanged); the shapes and paths with their own fill and
+  stroke colours (CSS 2's keywords and the common ones, `#rgb`…`#rrggbbaa`, `rgb()`/`rgba()`,
+  `currentColor` as black), opacities multiplied down the tree (a translucent group's overlapping
+  shapes: an approximation), transforms (matrix, translate, scale, rotate, skewX, skewY; a stroke
+  made in the shape's own units, then transformed: right under a non-uniform scale or a skew),
+  the size an `<img>` gives it (width / height, one of them and the viewBox's ratio, the viewBox,
+  300 × 150; an unreadable viewBox is none) and `preserveAspectRatio` (meet, slice cut to the box,
+  none); stroke caps, joins, miter limit and dashes; presentation as attributes or inline `style`.
+  `supported()` false — the file's card, `unsupported()` saying why — for text, gradients and
+  patterns, `<use>`, `<image>`, filters, masks, clips, `<style>`, `<foreignObject>`, nested
+  `<svg>`, any other element, an unknown colour or transform, `fill-rule: evenodd` (the renderers
+  fill non-zero), `display: none` and `visibility: hidden`, more path data than its bound, and
+  always scripts (`<script>`, `on…`, `javascript:`) and references outside the document: never a
+  wrong picture. `paint(box)`: path primitives for the CPU and GPU
+  renderers. Tested against goldens from the CPU renderer (`tst_atrament_svgdocument`), the same
+  documents compared once with Chromium's `<img>`: `slice` identical, the others within its
+  anti-aliasing at shape edges. Not yet: the app's SVG attachments drawn through it (after M5's
+  step 2), `<text>`, even-odd fills.
 * **The hook's asynchronous decoding** (2026-11-30, the web stream with the lead's agreement):
   `Platform::decodeImageAsync(bytes, maxSide, done)` — `decodeImage`'s contract, `done` always
   later on the main thread (through `post()`, never inside the call), the bytes the caller's for
