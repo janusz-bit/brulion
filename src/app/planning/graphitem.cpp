@@ -1173,3 +1173,4 @@ QSGNode *GraphItem::updateSceneNode(QSGNode *old, QQuickWindow *window)
 }
 
 } // namespace brulion::planning
+#include "moc_graphitem.cpp"

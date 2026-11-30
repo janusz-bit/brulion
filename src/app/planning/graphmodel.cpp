@@ -1045,3 +1045,4 @@ void GraphModel::rebuild()
 }
 
 } // namespace brulion::planning
+#include "moc_graphmodel.cpp"

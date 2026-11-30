@@ -1095,3 +1095,4 @@ void CalendarModel::scheduleMidnight()
 }
 
 } // namespace brulion::planning
+#include "moc_calendarmodel.cpp"

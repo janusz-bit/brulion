@@ -602,3 +602,4 @@ QVariantMap PlanningActions::parseQuickAdd(const QString &input) const
 }
 
 } // namespace brulion::planning
+#include "moc_planningactions.cpp"

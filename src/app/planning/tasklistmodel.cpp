@@ -1559,3 +1559,4 @@ QVariantList TaskListModel::sections() const
 }
 
 } // namespace brulion::planning
+#include "moc_tasklistmodel.cpp"

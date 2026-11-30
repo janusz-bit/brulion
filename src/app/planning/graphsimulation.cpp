@@ -375,3 +375,4 @@ bool GraphSimulation::takeFrame(SimFrame &out)
 }
 
 } // namespace brulion::planning
+#include "moc_graphsimulation.cpp"
