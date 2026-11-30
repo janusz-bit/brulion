@@ -1021,7 +1021,12 @@ public:
     /// Markdown of a block's content; `taskState` receives a leading checkbox (removed).
     QString block(const QTextBlock &block, bool boldImplied, std::optional<bool> *taskState = nullptr) const
     {
-        QList<Run> runs = collect(block, boldImplied);
+        return write(collect(block, boldImplied), taskState);
+    }
+
+    /// Markdown of runs of text and images (a block's content, however it was read).
+    QString write(QList<Run> runs, std::optional<bool> *taskState = nullptr) const
+    {
         if (taskState)
             *taskState = takeCheckbox(runs);
         QString out;
@@ -1041,7 +1046,6 @@ public:
         return out;
     }
 
-private:
     /// Append without doubling a space where a dropped element (an image) left two.
     static void appendCollapsed(QString &out, const QString &piece)
     {
@@ -1051,6 +1055,10 @@ private:
             out += piece;
     }
 
+    /// A QTextDocument block's runs.
+    QList<Run> runs(const QTextBlock &block, bool boldImplied) const { return collect(block, boldImplied); }
+
+private:
     QList<Run> collect(const QTextBlock &block, bool boldImplied) const
     {
         QList<Run> runs;
@@ -1303,33 +1311,25 @@ public:
         return out.isEmpty() ? QString() : out.join(u'\n') + u'\n';
     }
 
-private:
-    void block(const QTextBlock &b)
+    // --- blocks however they were read (QTextDocument's, the own HTML tree's) -----------------
+
+    void rule(int quote) { add(OutBlock{.kind = Kind::Rule, .lines = {u"---"_s}, .quote = quote}); }
+
+    /// A heading's content (bold is implied there).
+    void heading(int level, QList<Run> runs, int quote)
     {
-        const QTextBlockFormat bf = b.blockFormat();
-        const int quote = quoteLevel(bf);
-        if (bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
-            add(OutBlock{.kind = Kind::Rule, .lines = {u"---"_s}, .quote = quote});
+        const QString text = m_inline.write(std::move(runs)).replace(u'\n', u' ').trimmed();
+        if (text.isEmpty())
             return;
-        }
-        if (bf.nonBreakableLines()) {
-            codeLine(b, bf, quote);
-            return;
-        }
-        if (QTextList *list = b.textList()) {
-            listItem(b, list, quote);
-            return;
-        }
-        const int heading = bf.headingLevel();
-        if (heading >= 1 && heading <= 6) {
-            const QString text = m_inline.block(b, true).replace(u'\n', u' ').trimmed();
-            if (text.isEmpty())
-                return;
-            add(OutBlock{.kind = Kind::Heading, .lines = {QString(heading, u'#') + u' ' + text}, .quote = quote});
-            return;
-        }
+        add(OutBlock{.kind = Kind::Heading, .lines = {QString(level, u'#') + u' ' + text}, .quote = quote});
+    }
+
+    /// A paragraph (a task when it starts with a checkbox); `tightTop` / `tightBottom`: no margin
+    /// there (a `<div>` line).
+    void paragraph(QList<Run> runs, int quote, bool tightTop, bool tightBottom)
+    {
         std::optional<bool> task;
-        const QString text = m_inline.block(b, false, &task);
+        const QString text = m_inline.write(std::move(runs), &task);
         if (task) {
             addItem(quote, QString(), taskMarker(*task), text);
             return;
@@ -1341,8 +1341,114 @@ private:
         add(OutBlock{.kind = Kind::Paragraph,
                      .lines = text.split(u'\n'),
                      .quote = quote,
-                     .tightTop = bf.topMargin() <= 0,
-                     .tightBottom = bf.bottomMargin() <= 0});
+                     .tightTop = tightTop,
+                     .tightBottom = tightBottom});
+    }
+
+    /// A list item: `number` for an ordered list's, nullopt for a bullet; `indent` its nesting
+    /// (1 the outermost); `checkbox` a marker the item carries itself.
+    void listItem(QList<Run> runs, std::optional<qint64> number, int indent, std::optional<bool> checkbox, int quote)
+    {
+        std::optional<bool> task;
+        const QString text = m_inline.write(std::move(runs), &task);
+        QString marker = task ? taskMarker(*task) : number ? QString::number(*number) + u". "_s : u"- "_s;
+        if (checkbox)
+            marker = taskMarker(*checkbox);
+        addItem(quote, QString(std::clamp(indent, 1, 16) - 1, u'\t'), marker, text);
+    }
+
+    /// A line (or lines) of a code block: joined to the block before unless a language starts a new
+    /// one, the quote differs, or the last ended (`bottomMargin`) and this one begins (`topMargin`).
+    void codeLines(QString text, int quote, bool topMargin, bool bottomMargin)
+    {
+        text.replace(QChar(UncheckedBox), u"[ ]"_s).replace(QChar(CheckedBox), u"[x]"_s);
+        QString lang;
+        if (text.startsWith(QChar(LangOpen))) {
+            const qsizetype close = text.indexOf(QChar(LangClose));
+            if (close > 0) {
+                lang = text.sliced(1, close - 1);
+                text.remove(0, close + 1);
+            }
+        }
+        if (!m_blocks.isEmpty() && lang.isEmpty()) {
+            OutBlock &last = m_blocks.last();
+            if (last.kind == Kind::Code && last.quote == quote && !(last.codeEnd && topMargin)) {
+                last.lines.append(text.split(u'\n'));
+                last.codeEnd = bottomMargin;
+                return;
+            }
+        }
+        add(OutBlock{
+                .kind = Kind::Code, .lines = text.split(u'\n'), .quote = quote, .codeEnd = bottomMargin, .lang = lang});
+    }
+
+    /// A table: rows of cells, each cell its paragraphs' runs (nullopt: covered by a span); the
+    /// first row's bold is implied.
+    void table(const QList<QList<std::optional<QList<QList<Run>>>>> &rows)
+    {
+        const qsizetype cols =
+                rows.isEmpty() ? 0 : std::ranges::max(rows, {}, &QList<std::optional<QList<QList<Run>>>>::size).size();
+        if (rows.isEmpty() || cols <= 0)
+            return;
+        OutBlock out{.kind = Kind::Table};
+        for (qsizetype r = 0; r < rows.size(); ++r) {
+            QString row = u"|"_s;
+            for (qsizetype c = 0; c < cols; ++c) {
+                QString text; // its paragraphs, joined by spaces
+                if (c < rows[r].size() && rows[r][c]) {
+                    for (QList<Run> runs : *rows[r][c]) {
+                        if (r == 0)
+                            for (Run &run : runs)
+                                run.style.bold = false;
+                        const QString part = m_inline.write(std::move(runs)).replace(u'\n', u' ').trimmed();
+                        if (!part.isEmpty())
+                            text += text.isEmpty() ? part : u' ' + part;
+                    }
+                }
+                row += u' ' + text.replace(u'|', u"\\|"_s) + u" |"_s;
+            }
+            out.lines.append(std::move(row));
+            if (r == 0)
+                out.lines.append(u'|' + u" --- |"_s.repeated(cols));
+        }
+        add(std::move(out));
+    }
+
+private:
+    // --- QTextDocument's blocks ---------------------------------------------------------------------
+
+    void block(const QTextBlock &b)
+    {
+        const QTextBlockFormat bf = b.blockFormat();
+        const int quote = quoteLevel(bf);
+        if (bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
+            rule(quote);
+            return;
+        }
+        if (bf.nonBreakableLines()) {
+            QString text = b.text();
+            text.replace(QChar::LineSeparator, u'\n').replace(QChar::Nbsp, u' ');
+            codeLines(std::move(text), quote, bf.topMargin() > 0, bf.bottomMargin() > 0);
+            return;
+        }
+        if (QTextList *list = b.textList()) {
+            const QTextListFormat lf = list->format();
+            std::optional<qint64> number;
+            // `<ol start="5">` counts from 5; the parts of a split list continue its numbering.
+            if (lf.style() <= QTextListFormat::ListDecimal)
+                number = list->itemNumber(b) + m_listStarts.value(list, listStart(lf));
+            std::optional<bool> checkbox;
+            if (const auto m = bf.marker(); m != QTextBlockFormat::MarkerType::NoMarker)
+                checkbox = m == QTextBlockFormat::MarkerType::Checked;
+            listItem(m_inline.runs(b, false), number, lf.indent(), checkbox, quote);
+            return;
+        }
+        const int level = bf.headingLevel();
+        if (level >= 1 && level <= 6) {
+            heading(level, m_inline.runs(b, true), quote);
+            return;
+        }
+        paragraph(m_inline.runs(b, false), quote, bf.topMargin() <= 0, bf.bottomMargin() <= 0);
     }
 
     /// A list item: `marker` before its first line, its other lines indented under it.
@@ -1355,82 +1461,26 @@ private:
         add(std::move(item));
     }
 
-    void listItem(const QTextBlock &b, QTextList *list, int quote)
+    void table(QTextTable *t)
     {
-        const QTextListFormat lf = list->format();
-        std::optional<bool> task;
-        const QString text = m_inline.block(b, false, &task);
-        QString marker;
-        if (task) {
-            marker = taskMarker(*task);
-        } else if (lf.style() <= QTextListFormat::ListDecimal) {
-            // `<ol start="5">` counts from 5; the parts of a split list continue its numbering.
-            marker = QString::number(list->itemNumber(b) + m_listStarts.value(list, listStart(lf))) + u". "_s;
-        } else {
-            marker = u"- "_s;
-        }
-        if (const auto checkbox = b.blockFormat().marker(); checkbox != QTextBlockFormat::MarkerType::NoMarker)
-            marker = taskMarker(checkbox == QTextBlockFormat::MarkerType::Checked);
-        addItem(quote, QString(std::clamp(lf.indent(), 1, 16) - 1, u'\t'), marker, text);
-    }
-
-    void codeLine(const QTextBlock &b, const QTextBlockFormat &bf, int quote)
-    {
-        QString text = b.text();
-        text.replace(QChar::LineSeparator, u'\n').replace(QChar::Nbsp, u' ');
-        text.replace(QChar(UncheckedBox), u"[ ]"_s).replace(QChar(CheckedBox), u"[x]"_s);
-        QString lang;
-        if (text.startsWith(QChar(LangOpen))) {
-            const qsizetype close = text.indexOf(QChar(LangClose));
-            if (close > 0) {
-                lang = text.sliced(1, close - 1);
-                text.remove(0, close + 1);
-            }
-        }
-        if (!m_blocks.isEmpty() && lang.isEmpty()) {
-            OutBlock &last = m_blocks.last();
-            if (last.kind == Kind::Code && last.quote == quote && !(last.codeEnd && bf.topMargin() > 0)) {
-                last.lines.append(text.split(u'\n'));
-                last.codeEnd = bf.bottomMargin() > 0;
-                return;
-            }
-        }
-        add(OutBlock{.kind = Kind::Code,
-                     .lines = text.split(u'\n'),
-                     .quote = quote,
-                     .codeEnd = bf.bottomMargin() > 0,
-                     .lang = lang});
-    }
-
-    void table(QTextTable *table)
-    {
-        const int rows = table->rows();
-        const int cols = table->columns();
-        if (rows <= 0 || cols <= 0)
-            return;
-        OutBlock out{.kind = Kind::Table};
-        for (int r = 0; r < rows; ++r) {
-            QString row = u"|"_s;
-            for (int c = 0; c < cols; ++c) {
-                const QTextTableCell cell = table->cellAt(r, c);
-                QString text; // its paragraphs, joined by spaces
-                if (cell.isValid() && cell.row() == r && cell.column() == c) {
-                    for (auto it = cell.begin(); !it.atEnd(); ++it) {
-                        const QTextBlock b = it.currentBlock();
-                        if (!b.isValid())
-                            continue;
-                        const QString part = m_inline.block(b, r == 0).replace(u'\n', u' ').trimmed();
-                        if (!part.isEmpty())
-                            text += text.isEmpty() ? part : u' ' + part;
-                    }
+        QList<QList<std::optional<QList<QList<Run>>>>> rows;
+        for (int r = 0; r < t->rows(); ++r) {
+            QList<std::optional<QList<QList<Run>>>> row;
+            for (int c = 0; c < t->columns(); ++c) {
+                const QTextTableCell cell = t->cellAt(r, c);
+                if (!cell.isValid() || cell.row() != r || cell.column() != c) {
+                    row.append(std::nullopt);
+                    continue;
                 }
-                row += u' ' + text.replace(u'|', u"\\|"_s) + u" |"_s;
+                QList<QList<Run>> paragraphs;
+                for (auto it = cell.begin(); !it.atEnd(); ++it)
+                    if (it.currentBlock().isValid())
+                        paragraphs.append(m_inline.runs(it.currentBlock(), false));
+                row.append(std::move(paragraphs));
             }
-            out.lines.append(std::move(row));
-            if (r == 0)
-                out.lines.append(u'|' + u" --- |"_s.repeated(cols));
+            rows.append(std::move(row));
         }
-        add(std::move(out));
+        table(rows);
     }
 
     void add(OutBlock b) { m_blocks.append(std::move(b)); }
@@ -1842,9 +1892,7 @@ QString putFormulas(const QString &markdown, const QList<detail::MathFormula> &f
 {
     if (!markdown.contains(QChar(detail::MathSlotOpen)))
         return markdown;
-    const auto touches = [](QChar c) {
-        return c.isLetterOrNumber() || c == u'$' || c == QChar(detail::FormulaClose);
-    };
+    const auto touches = [](QChar c) { return c.isLetterOrNumber() || c == u'$' || c == QChar(detail::FormulaClose); };
     QString out;
     out.reserve(markdown.size() + 64);
     for (qsizetype i = 0; i < markdown.size(); ++i) {
@@ -1865,8 +1913,8 @@ QString putFormulas(const QString &markdown, const QList<detail::MathFormula> &f
             continue;
         const qsizetype lineStart = out.lastIndexOf(u'\n') + 1;
         bool isFormula = false;
-        const QString text = formulaMarkdown(formulas.at(index), lineStart < out.size() && out[lineStart] == u'|',
-                                             &isFormula);
+        const QString text =
+                formulaMarkdown(formulas.at(index), lineStart < out.size() && out[lineStart] == u'|', &isFormula);
         if (isFormula && !out.isEmpty() && touches(out.back()))
             out += u' ';
         out += text;
