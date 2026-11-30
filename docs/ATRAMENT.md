@@ -3756,7 +3756,8 @@ NDK calls: `ANativeWindow_fromSurface`, `AChoreographer` for the frame, `ALooper
   (`InputMethodManager.updateSelection`, once per batch); a focus moving to another field, or text
   changed by something else than the input method, restarts the input (`restartInput`). The
   Kotlin `AtramentInputConnection` only forwards each call through JNI; `EditorInfo` from the
-  handler's `Purpose` (text, URL, email, number, password, multiline: the IME's action and caps).
+  handler's `Purpose` (text, URL, email, number, password, multiline, search: the IME's action and
+  caps; a search field without suggestions, its action key "search").
 * **Lifecycle**: the surface's loss draws nothing and frees no state; `onTrimMemory` gives back
   only on a real signal (`TRIM_MEMORY_BACKGROUND` and above: the atlas's pages, the renderer's
   target), never on a pause — "smoothness over memory". A process ended in the background comes
@@ -4314,7 +4315,8 @@ through `scripts/atrament-cross`, the Qt-free build the Win32 platform shares). 
 
 **Text and the keyboard.** A hidden `<textarea>` takes the keyboard while an element takes text
 (`inputStateChanged`: placed at the caret, so the input method's candidate window and a phone's
-keyboard know where, with an `inputmode` from the element's purpose); otherwise the focusable canvas
+keyboard know where, with an `inputmode` from the element's purpose — a search field's "search" and
+its `enterkeyhint` "search"); otherwise the focusable canvas
 has it. It mirrors the field's text around the caret (`WebInput::mirror`: up to 256 code units on
 each side, the selection as the textarea's; a sentinel space before the field's start, so a
 Backspace there is an edit — Backspace as a key, which an editor joins blocks with): the context

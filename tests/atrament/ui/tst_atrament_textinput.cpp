@@ -73,6 +73,7 @@ private Q_SLOTS:
     void shiftSelectsAndTypingReplaces();
     void clipboardRoundTrip();
     void passwordShownAsDotsNeverCopied();
+    void thePurposeIsTheFieldsOwn();
     void selectionIsThePrimarySelection();
     void middleClickPastesThePrimarySelection();
     void undoCoalescesTyping();
@@ -146,6 +147,20 @@ void TestAtramentTextInput::shiftSelectsAndTypingReplaces()
     QCOMPARE(h.sel().range(), (Range { 0, 7 }));
     h.tw.simulateKeystrokes(u"right");
     QCOMPARE(h.sel().range(), (Range { 7, 7 })); // collapsed to the end
+}
+
+void TestAtramentTextInput::thePurposeIsTheFieldsOwn()
+{
+    // What the field is for goes to the platform's keyboard as given (a search field: no word
+    // predictions); a multiline field without another purpose is Multiline.
+    using P = InputHandler::Purpose;
+    for (const P purpose : {P::Search, P::Url, P::Email, P::Number}) {
+        Harness h(false, purpose);
+        QVERIFY(h.tw.inputHandler());
+        QCOMPARE(h.tw.inputHandler()->purpose(), purpose);
+    }
+    Harness lines(true);
+    QCOMPARE(lines.tw.inputHandler()->purpose(), P::Multiline);
 }
 
 void TestAtramentTextInput::clipboardRoundTrip()

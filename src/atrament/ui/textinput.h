@@ -97,6 +97,12 @@ public:
     bool multiline() const { return m_options.multiline; }
     // A password (InputHandler::Purpose::Password): drawn as a dot per character, never copied.
     bool isPassword() const { return m_options.purpose == InputHandler::Purpose::Password; }
+    // What the field is for (its options'; Multiline for a multiline field without another).
+    InputHandler::Purpose purpose() const
+    {
+        return m_options.multiline && m_options.purpose == InputHandler::Purpose::Text ? InputHandler::Purpose::Multiline
+                                                                                        : m_options.purpose;
+    }
     const Options &options() const { return m_options; }
     void setLabel(std::u16string_view label, Context<TextInput> &cx);
     void setPlaceholder(std::u16string_view placeholder, Context<TextInput> &cx);
