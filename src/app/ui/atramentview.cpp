@@ -22,6 +22,7 @@
 #include "editstyles.h"
 #include "foreignhost.h"
 #include "journalview.h"
+#include "lookmap.h"
 #include "pagecontroller.h"
 #include "pageview.h"
 #include "picturecache.h"
@@ -190,61 +191,68 @@ at::Color atColor(const QColor &c)
     return {float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())};
 }
 
-// The margin's and Linie's looks from AtramentView's `marginLook` map (missing keys: the defaults).
-std::pair<brulion::editor::atr::PageView::MarginLook, brulion::editor::atr::PageView::OutlineLook>
-marginLooks(const QVariantMap &map)
+// The margin's and Linie's looks from AtramentView's `marginLook` map: their tables of fields by
+// name (lookmap.h; a field the map lacks keeps its default).
+using MarginLook = brulion::editor::atr::PageView::MarginLook;
+using OutlineLook = brulion::editor::atr::PageView::OutlineLook;
+namespace lookmap = brulion::views::atr;
+constexpr lookmap::ColorField<MarginLook> kMarginColors[] = {{"rule", &MarginLook::rule},
+                                                             {"reminder", &MarginLook::reminder},
+                                                             {"overdue", &MarginLook::overdue},
+                                                             {"agent", &MarginLook::agent},
+                                                             {"conflict", &MarginLook::conflict},
+                                                             {"edit", &MarginLook::edit},
+                                                             {"reminderText", &MarginLook::reminderText},
+                                                             {"overdueText", &MarginLook::overdueText},
+                                                             {"agentText", &MarginLook::agentText},
+                                                             {"conflictText", &MarginLook::conflictText},
+                                                             {"ground", &MarginLook::ground}};
+constexpr lookmap::SizeField<MarginLook> kMarginSizes[] = {{"ruleGap", &MarginLook::ruleGap},
+                                                           {"ruleEdge", &MarginLook::ruleEdge},
+                                                           {"ruleWidth", &MarginLook::ruleWidth},
+                                                           {"tickWidth", &MarginLook::tickWidth},
+                                                           {"tickHeight", &MarginLook::tickHeight},
+                                                           {"tickRadius", &MarginLook::tickRadius},
+                                                           {"dotSize", &MarginLook::dotSize},
+                                                           {"dotRing", &MarginLook::dotRing},
+                                                           {"labelGap", &MarginLook::labelGap},
+                                                           {"labelSize", &MarginLook::labelSize},
+                                                           {"labelLineHeight", &MarginLook::labelLineHeight},
+                                                           {"labelAdvance", &MarginLook::labelAdvance},
+                                                           {"labelPad", &MarginLook::labelPad},
+                                                           {"target", &MarginLook::target},
+                                                           {"slide", &MarginLook::slide},
+                                                           {"duration", &MarginLook::duration}};
+constexpr lookmap::FlagField<MarginLook> kMarginFlags[] = {
+        {"shown", &MarginLook::shown}, {"labels", &MarginLook::labels}, {"atEdge", &MarginLook::atEdge}};
+constexpr lookmap::TextField<MarginLook> kMarginTexts[] = {{"labelFamily", &MarginLook::labelFamily}};
+constexpr lookmap::ColorField<OutlineLook> kOutlineColors[] = {{"line", &OutlineLook::line},
+                                                               {"todayLine", &OutlineLook::todayLine}};
+constexpr lookmap::SizeField<OutlineLook> kOutlineSizes[] = {{"lineWidth", &OutlineLook::lineWidth},
+                                                             {"ring", &OutlineLook::ring},
+                                                             {"ringStroke", &OutlineLook::ringStroke},
+                                                             {"station", &OutlineLook::station}};
+constexpr lookmap::FlagField<OutlineLook> kOutlineFlags[] = {{"lines", &OutlineLook::lines}};
+
+// A switch's value, a text's (lookmap::withFieldsFrom's readers).
+bool flagOf(const QVariant &v)
 {
-    using brulion::editor::atr::PageView;
-    auto colour = [&map](const char *key, at::Color fallback) {
-        const QVariant v = map.value(QString::fromLatin1(key));
-        const QColor c =
-                v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
-        return c.isValid() ? atColor(c) : fallback;
-    };
-    auto number = [&map](const char *key, float fallback) {
-        bool ok = false;
-        const double d = map.value(QString::fromLatin1(key)).toDouble(&ok);
-        return ok && d >= 0 ? float(d) : fallback;
-    };
-    PageView::MarginLook m;
-    m.shown = map.value(QStringLiteral("shown")).toBool();
-    m.labels = map.value(QStringLiteral("labels"), true).toBool();
-    m.atEdge = map.value(QStringLiteral("atEdge")).toBool();
-    m.rule = colour("rule", m.rule);
-    m.reminder = colour("reminder", m.reminder);
-    m.overdue = colour("overdue", m.overdue);
-    m.agent = colour("agent", m.agent);
-    m.conflict = colour("conflict", m.conflict);
-    m.edit = colour("edit", m.edit);
-    m.reminderText = colour("reminderText", m.reminderText);
-    m.overdueText = colour("overdueText", m.overdueText);
-    m.agentText = colour("agentText", m.agentText);
-    m.conflictText = colour("conflictText", m.conflictText);
-    m.ground = colour("ground", m.ground);
-    m.ruleGap = number("ruleGap", m.ruleGap);
-    m.ruleEdge = number("ruleEdge", m.ruleEdge);
-    m.ruleWidth = number("ruleWidth", m.ruleWidth);
-    m.tickWidth = number("tickWidth", m.tickWidth);
-    m.tickHeight = number("tickHeight", m.tickHeight);
-    m.tickRadius = number("tickRadius", m.tickRadius);
-    m.dotSize = number("dotSize", m.dotSize);
-    m.dotRing = number("dotRing", m.dotRing);
-    m.labelGap = number("labelGap", m.labelGap);
-    m.labelSize = number("labelSize", m.labelSize);
-    if (const QString family = map.value(QStringLiteral("labelFamily")).toString(); !family.isEmpty())
-        m.labelFamily = std::u16string(reinterpret_cast<const char16_t *>(family.utf16()), std::size_t(family.size()));
-    m.target = number("target", m.target);
-    m.slide = number("slide", m.slide);
-    m.duration = int(number("duration", float(m.duration)));
-    PageView::OutlineLook o;
-    o.lines = map.value(QStringLiteral("lines")).toBool();
-    o.line = colour("line", o.line);
-    o.todayLine = colour("todayLine", o.todayLine);
-    o.lineWidth = number("lineWidth", o.lineWidth);
-    o.ring = number("ring", o.ring);
-    o.ringStroke = number("ringStroke", o.ringStroke);
-    o.station = number("station", o.station);
-    return {m, o};
+    return v.toBool();
+}
+std::u16string textOf(const QVariant &v)
+{
+    return v.toString().toStdU16String();
+}
+
+MarginLook marginLookFrom(const QVariantMap &map)
+{
+    const MarginLook look = lookmap::lookFields(map, kMarginColors, kMarginSizes);
+    return lookmap::withFieldsFrom(lookmap::withFieldsFrom(look, map, kMarginFlags, flagOf), map, kMarginTexts, textOf);
+}
+
+OutlineLook outlineLookFrom(const QVariantMap &map)
+{
+    return lookmap::withFieldsFrom(lookmap::lookFields(map, kOutlineColors, kOutlineSizes), map, kOutlineFlags, flagOf);
 }
 
 int qtModifiers(const at::Modifiers &m)
@@ -700,7 +708,7 @@ void AtramentView::applyStyle()
         if (m_ruleColor.isValid())
             p.rule = atColor(m_ruleColor);
         p.background = atColor(m_backgroundColor);
-        const auto margin = marginLooks(m_marginLook).first;
+        const MarginLook margin = marginLookFrom(m_marginLook);
         m_journal->entity.update(runtime().app, [&](JournalView &journal, at::Context<JournalView> &cx) {
             journal.setPageStyle(m, p, float(m_documentGutter), cx);
             journal.setMarginLook(margin, cx);
@@ -752,9 +760,8 @@ void AtramentView::styleOne(const PageHandle &handle)
         callouts.radius = float(m_calloutRadius);
         page.setCalloutLook(callouts);
         // The new look's margin and Linie (pagemargin.cpp).
-        const auto [margin, outline] = marginLooks(m_marginLook);
-        page.setMarginLook(margin, cx);
-        page.setOutlineLook(outline, cx);
+        page.setMarginLook(marginLookFrom(m_marginLook), cx);
+        page.setOutlineLook(outlineLookFrom(m_marginLook), cx);
         // The edited text coloured by the highlighter's rules (markdownstyles.h) in the code face.
         page.setEditStyles(std::make_shared<const EditStyler>(m_highlighterPalette, p.codeFamily), cx);
         PageView::CodeLook code;
