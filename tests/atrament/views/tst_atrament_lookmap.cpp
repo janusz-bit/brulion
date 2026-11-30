@@ -16,6 +16,7 @@ private Q_SLOTS:
     void defaultsAreTodaysDesktop();
     void tokensFromTheMap();
     void malformedValuesKeepTheDefaults();
+    void fieldsOfATableFromTheMap();
 };
 
 void TestAtramentLookMap::defaultsAreTodaysDesktop()
@@ -76,6 +77,33 @@ void TestAtramentLookMap::malformedValuesKeepTheDefaults()
     QCOMPARE(t.space1, 4.0f);
     QCOMPARE(t.textBase, 14.0f);
     QCOMPARE(t.radiusMd, 10.0f); // (a negative size is none)
+}
+
+// withFieldsFrom: a look's switches and texts (FlagField, TextField) by their tables' keys, each value
+// read by the reader given; what the map lacks keeps its value.
+void TestAtramentLookMap::fieldsOfATableFromTheMap()
+{
+    struct Look {
+        bool shown = false;
+        bool labels = true;
+        std::u16string family = u"Brulion Inter";
+        std::u16string other = u"bez zmian";
+    };
+    static constexpr FlagField<Look> kFlags[] = {{"shown", &Look::shown}, {"labels", &Look::labels}};
+    static constexpr TextField<Look> kTexts[] = {{"family", &Look::family}, {"other", &Look::other}};
+    const auto flag = [](const QVariant &v) { return v.toBool(); };
+    const auto text = [](const QVariant &v) { return v.toString().toStdU16String(); };
+    const QVariantMap map{{u"shown"_s, true}, {u"family"_s, u"Brulion JetBrains Mono — żółw"_s}};
+    const Look look = withFieldsFrom(withFieldsFrom(Look{}, map, kFlags, flag), map, kTexts, text);
+    QVERIFY(look.shown);
+    QVERIFY(look.labels); // (not in the map: kept)
+    QVERIFY(look.family == u"Brulion JetBrains Mono — żółw");
+    QVERIFY(look.other == u"bez zmian");
+    // A value the map gives as false or empty is taken.
+    const Look off = withFieldsFrom(withFieldsFrom(look, {{u"shown"_s, false}, {u"labels"_s, false}}, kFlags, flag),
+                                    {{u"family"_s, QString()}}, kTexts, text);
+    QVERIFY(!off.shown && !off.labels);
+    QVERIFY(off.family.empty());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentLookMap)
