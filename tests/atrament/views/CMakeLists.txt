@@ -17,6 +17,8 @@ target_compile_definitions(tst_atrament_picture PRIVATE BRULION_SOURCE_DIR="${PR
 brulion_add_test(tst_atrament_pdfpages SOURCES tst_atrament_pdfpages.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_pdfpages PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 set_tests_properties(tst_atrament_pdfpages PROPERTIES TIMEOUT 120)
+brulion_add_test(tst_atrament_mediascreen SOURCES tst_atrament_mediascreen.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_mediascreen PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -132,6 +134,18 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --editor-script pdf-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
     foreach(_t tst_views_qml_atrament_pdf tst_views_qml_atrament_pdf_phone)
         set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_pdf_vault)
+    endforeach()
+    # A sound's screen drawn by Atrament (qml/dev/MediaAtramentSelfTest.qml) over a folder holding
+    # tests/data/media/cisza.wav: drawn in the card's place, a click asking the player for it.
+    set(_media_vault ${CMAKE_CURRENT_BINARY_DIR}/media-atrament-vault)
+    add_test(NAME tst_views_qml_atrament_media_vault COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/tests/data/media/cisza.wav ${_media_vault}/cisza.wav)
+    set_tests_properties(tst_views_qml_atrament_media_vault PROPERTIES FIXTURES_SETUP tst_views_qml_atrament_media_vault)
+    brulion_atrament_selftest(tst_views_qml_atrament_media PHONE
+        ARGS --vault ${_media_vault} --route "{\"view\":\"page\",\"path\":\"cisza.wav\"}"
+            --editor-script media-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
+    foreach(_t tst_views_qml_atrament_media tst_views_qml_atrament_media_phone)
+        set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_media_vault)
     endforeach()
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).

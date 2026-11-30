@@ -32,6 +32,7 @@
 #include "graphview.h"
 #include "monthview.h"
 #include "pagelistmodel.h"
+#include "mediascreenview.h"
 #include "pagesview.h"
 #include "pdfpagesview.h"
 #include "pdfviewmodel.h"
@@ -102,13 +103,17 @@ struct EntityViews final : AtramentView::Views {
         : app(a)
         , entity(a.newEntity<View>(model))
     {
-        entity.update(app, [item](View &v, at::Context<View> &) {
+        entity.update(app, [item](View &v, [[maybe_unused]] at::Context<View> &cx) {
             v.onAction = [item](const QString &action, const QVariantMap &args) {
                 if (item)
                     Q_EMIT item->viewAction(action, args);
             };
             if constexpr (requires { v.onContentHeight; })
                 v.onContentHeight = [item](float height) { AtramentView::tellContentHeight(item, height); };
+            // (A view over the app's player: the media view's screen.)
+            if constexpr (requires(at::Context<View> &c) { v.setMediaSource(nullptr, c); })
+                if (item)
+                    v.setMediaSource(item->mediaSource(), cx);
         });
     }
     at::AnyView view() const override { return at::AnyView{entity.id(), &at::renderView<View>}; }
@@ -207,6 +212,7 @@ void configure(views::PagesView &v, QQmlEngine *engine)
 void configure(views::TagListView &, QQmlEngine *) { }
 void configure(views::LinkGraphView &, QQmlEngine *) { }
 void configure(views::PdfPagesView &, QQmlEngine *) { }
+void configure(views::MediaScreenView &, QQmlEngine *) { }
 void configure(views::PictureView &, QQmlEngine *)
 {
     AtramentView::provideDrawingPictures(); // (a drawing opened as a page: its preview)
@@ -275,6 +281,7 @@ const Kind kKinds[] = {
         {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
         {u"picture", &makeAlone<views::PictureView>},
         {u"pdfpages", &make<views::PdfPagesView, brulion::pdfview::PdfViewModel>},
+        {u"mediascreen", &makeAlone<views::MediaScreenView>},
         {u"searchfield", &makeAlone<views::SearchFieldView>},
         {u"settings", &makeAlone<views::SettingsView>},
         {u"bottomnav", &makeAlone<views::BottomNavView>},

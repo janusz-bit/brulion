@@ -827,8 +827,17 @@ std::shared_ptr<brulion::editor::atr::MediaSource> AtramentView::mediaSource()
     if (!m_mediaSource) {
         QPointer<AtramentView> guard = this;
         m_mediaSource = std::make_shared<AtramentMediaSource>([guard](const QString &path) {
-            auto *host = guard ? qobject_cast<brulion::EditorHost *>(guard->m_editorHost.data()) : nullptr;
-            return host ? host->assetUrl(path) : QUrl();
+            if (!guard)
+                return QUrl();
+            if (auto *host = qobject_cast<brulion::EditorHost *>(guard->m_editorHost.data()))
+                return host->assetUrl(path);
+            // (A view without an editor host: the media view's — Workspace.assetUrl.)
+            QQmlEngine *engine = qmlEngine(guard.data());
+            QObject *workspace = engine ? engine->singletonInstance<QObject *>("Brulion", "Workspace") : nullptr;
+            QUrl url;
+            if (workspace)
+                QMetaObject::invokeMethod(workspace, "assetUrl", Q_RETURN_ARG(QUrl, url), Q_ARG(QString, path));
+            return url;
         });
     }
     return m_mediaSource;

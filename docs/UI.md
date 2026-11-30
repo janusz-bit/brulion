@@ -6492,7 +6492,10 @@ never its bytes as text.
   the file's name and "Open in another app", the video large (or the sound's icon), the bar with
   ±10 s, the volume and full screen, and under it the notes that embed or link it (ContentBacklinks).
   A link with a time (`[[wykład.mp3#t=83]]`, PageController.activateLink: `route.mediaStart` /
-  `mediaEnd`) starts it there. Keys: Space or K, ← / →, M, F.
+  `mediaEnd`) starts it there. Keys: Space or K, ← / →, M, F. With `viewsAtrament` its screen — the
+  poster, the frames, the play button, the spinner, a sound's icon — is drawn by Atrament over the
+  same player (`ContentMediaAtramentScreen.qml`, docs/ATRAMENT.md "Views of the notebook", Sounds and
+  videos); the bars and full screen as here.
 * **Posters and lengths** (`MediaPlayback.info()`): read in the background, a file at a time, by a
   second player without sound (`MediaProber`); a video's first frame is kept as a PNG in the cache
   folder (`media-posters/`, keyed by the file's path, size and time), so a page opened again shows it

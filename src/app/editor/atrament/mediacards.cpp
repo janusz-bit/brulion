@@ -62,8 +62,7 @@ PageView::MediaCard PageView::mediaCard(const QVariantMap &e) const
     return c;
 }
 
-// The player's part: the file's info, whether it is the one loaded, where it is, how long.
-void PageView::MediaCard::withPlayer(MediaSource &src)
+void MediaCardState::withPlayer(MediaSource &src)
 {
     info = src.info(path);
     const MediaSource::State player = src.state();
@@ -148,21 +147,21 @@ at::AnyElement PageView::mediaScreen(std::size_t row, int embed, const MediaCard
                     self->m_mediaSource->toggle(path, start, end);
             })
             .child(at::canvas([self, c, row, embed](at::Rect b, at::Window &w, at::App &) {
-                       self->paintMediaScreen(b, w, c);
+                       paintMediaScreen(b, w, c, self->m_mediaSource.get(), self->pictureCache());
                        self->m_mediaFrames.push_back({int(row), embed, b, c.started, c.loading});
                    }).absolute().inset(0));
 }
 
 // The poster (or the frame playing) fitted into the screen, the play button over a poster, the
 // spinner while the player loads.
-void PageView::paintMediaScreen(at::Rect b, at::Window &w, const MediaCard &c)
+void paintMediaScreen(at::Rect b, at::Window &w, const MediaCardState &c, MediaSource *source, PictureCache &cache)
 {
     std::shared_ptr<const at::ImageData> picture;
-    if (c.started && m_mediaSource) {
-        m_mediaSource->showVideo(c.path, true);
-        picture = m_mediaSource->videoFrame();
+    if (c.started && source) {
+        source->showVideo(c.path, true);
+        picture = source->videoFrame();
     } else if (!c.info.poster.isEmpty()) {
-        const PictureCache::Result p = pictureCache().picture(
+        const PictureCache::Result p = cache.picture(
                 u"poster:"_s + c.path, QUrl(c.info.poster), PictureCache::sideFor(b.width(), b.height(), w.scaleFactor()), {});
         picture = p.image;
     }

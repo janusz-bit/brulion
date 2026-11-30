@@ -9248,6 +9248,14 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
 </context>
 <context>
+    <name>ContentMediaAtramentScreen</name>
+    <message>
+        <location filename="../src/app/qml/content/ContentMediaAtramentScreen.qml" line="34"/>
+        <source>This file cannot be played on this device.</source>
+        <translation>Tego pliku nie da się odtworzyć na tym urządzeniu.</translation>
+    </message>
+</context>
+<context>
     <name>ContentMediaView</name>
     <message>
         <location filename="../src/app/qml/content/ContentMediaView.qml" line="157"/>

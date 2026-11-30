@@ -2984,8 +2984,8 @@ phone, compared before it lands).
    map) and the self-test `picture-atrament-selftest` (ctest `tst_views_qml_atrament_picture` and
    `_picture_phone`: fitted, a click to its own pixels, another back). Screenshots of the QML and
    Atrament views at 1000×700 (light and dark) and 412×915: 0.02 % and 0.16 % of the pixels apart
-   (an SVG's edges smoothed at another fraction of a pixel). Not yet: sounds and videos, the canvas
-   and drawings' editor.
+   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the canvas and drawings'
+   editor.
 5. **PDF** (2026-11-30, first step: the pages' drawing; `src/app/views/atrament/pdfpagesview.h`,
    `qml/content/ContentPdfAtramentPages.qml`): ContentPdfView's pages drawn by Atrament
    (`AtramentView { view: "pdfpages"; viewModel: pdf }`) under its Flickable — the paper framed on
@@ -3009,6 +3009,26 @@ phone, compared before it lands).
    pixels apart (the text's edges: another filter scaling the base picture). Not yet: the input in
    Atrament (scroll, a pinch — Atrament's touch has one finger —, selection, links), the bar and
    the search row.
+6. **Sounds and videos** (2026-11-30, the screen; `src/app/views/atrament/mediascreenview.h`,
+   `qml/content/ContentMediaAtramentScreen.qml`): ContentMediaView's screen drawn by Atrament
+   (`AtramentView { view: "mediascreen" }`, model-less: the file, video by its name, the route's
+   fragment) over the app's one player — the item's `mediaSource()` (AtramentMediaSource; a view
+   without an editor host asks the Workspace for a file's URL), given by EntityViews to a view that
+   takes one (`setMediaSource`). The page's cards and this view share the card's state and the
+   screen's drawing (`MediaCardState`, `paintMediaScreen` in mediasource.h, out of PageView): a
+   video's poster with the play button, the frames once it plays (the sink attached while shown,
+   let go with the view), the spinner while it loads; a sound's icon on the sunken card, the accent
+   while it plays, "This file cannot be played on this device." under it when the player could not
+   read it. A click plays or pauses from the fragment. The bar (MediaControls), the references and
+   full screen stay QML, the QML screen's poster, video surface, icon and tap off. Tested by
+   `tests/atrament/views/tst_atrament_mediascreen` (a fake player: the icon and its accent, the
+   words, a click from the fragment, a video's poster then frames, the video let go, the look) with
+   `tst_atrament_media` unchanged, and the self-test `media-atrament-selftest` (ctest
+   `tst_views_qml_atrament_media` and `_media_phone` over a folder holding tests/data/media/cisza.wav,
+   0.1 s of silence: drawn in the card's place, a click asking the player for the file). Screenshots
+   of the QML and Atrament screens at 1000×700 light and dark and 412×915: the card the same pixels
+   (the differences: the status bar, drawn by Atrament under `--atrament-views` since the lead's
+   step). Not yet: the bar (MediaControls) and full screen in Atrament.
 
 ### Extension views (stream 8)
 

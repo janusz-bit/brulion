@@ -745,7 +745,12 @@ private:
     QVariantMap m_mediaLook;
     // The app's player as the pages' cards see it (atramentmedia.h), made with the first page.
     std::shared_ptr<brulion::editor::atr::MediaSource> m_mediaSource;
+public:
+    // The app's player as the pages' cards and the media view see it (made when first asked for; a
+    // vault path's URL from the editor host, else the Workspace's assetUrl).
     std::shared_ptr<brulion::editor::atr::MediaSource> mediaSource();
+
+private:
     void applyFind();
     qreal m_contentHeight = 0;
     void setContentHeight(qreal height);

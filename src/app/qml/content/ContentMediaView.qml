@@ -43,6 +43,12 @@ FocusScope {
     readonly property real endMs: AppController.routeText(root.route, "mediaEnd") !== ""
                                   ? 0 + AppController.routeInt(root.route, "mediaEnd", -1) : -1
     readonly property bool narrow: root.width < Theme.compactBreakpoint
+    /// The screen drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): ContentMediaAtramentScreen in the screen's
+    /// place — the poster, the frames, the play button, a sound's icon (docs/ATRAMENT.md "Views of
+    /// the notebook", Sounds and videos).
+    property var selfTestValues: ({})
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
 
     function refreshInfo(): void {
         if (root.playable && root.path !== "")
@@ -187,13 +193,14 @@ FocusScope {
                 width: parent.width
                 height: root.video ? Math.max(160, Math.min(flick.height * 0.7, width * 9 / 16)) : 160
                 radius: Theme.radiusLg
-                color: root.video ? "#000000" : Theme.bgSunken
-                border.width: root.video ? 0 : 1
+                // (Drawn by Atrament: its own card, rounded the same.)
+                color: root.usesAtrament ? "transparent" : root.video ? "#000000" : Theme.bgSunken
+                border.width: root.video || root.usesAtrament ? 0 : 1
                 border.color: Theme.borderSubtle
                 clip: true
                 Image {
                     anchors.fill: parent
-                    visible: root.video && !root.started && root.poster !== ""
+                    visible: root.video && !root.started && root.poster !== "" && !root.usesAtrament
                     source: root.poster
                     // (A frame of the video, up to 4K: decoded for the view that shows it, in
                     // steps — not again at every width of a window being resized.)
@@ -205,10 +212,10 @@ FocusScope {
                     id: surface
                     anchors.fill: parent
                     path: root.path
-                    active: root.video
+                    active: root.video && !root.usesAtrament
                 }
                 Column {
-                    visible: !root.video
+                    visible: !root.video && !root.usesAtrament
                     anchors.centerIn: parent
                     spacing: Theme.space2
                     BIcon {
@@ -225,7 +232,7 @@ FocusScope {
                     }
                 }
                 Rectangle {
-                    visible: root.video && !(root.current && MediaPlayback.playing)
+                    visible: root.video && !(root.current && MediaPlayback.playing) && !root.usesAtrament
                     anchors.centerIn: parent
                     width: 64
                     height: 64
@@ -240,9 +247,35 @@ FocusScope {
                     }
                 }
                 TapHandler {
+                    enabled: !root.usesAtrament
                     onTapped: {
                         surface.claim()
                         controls.toggle()
+                    }
+                }
+                // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where
+                // Atrament is built.
+                Loader {
+                    id: atramentScreen
+                    objectName: "mediaAtramentScreen" // (the self-test)
+                    anchors.fill: parent
+                    active: root.usesAtrament
+                    source: active ? "ContentMediaAtramentScreen.qml" : ""
+                    Binding { target: atramentScreen.item; property: "path"; value: root.path; when: atramentScreen.item !== null }
+                    Binding { target: atramentScreen.item; property: "name"; value: root.fileName; when: atramentScreen.item !== null }
+                    Binding { target: atramentScreen.item; property: "videoKind"; value: root.videoKind; when: atramentScreen.item !== null }
+                    Binding { target: atramentScreen.item; property: "startMs"; value: root.startMs; when: atramentScreen.item !== null }
+                    Binding { target: atramentScreen.item; property: "endMs"; value: root.endMs; when: atramentScreen.item !== null }
+                }
+                // Dev: the self-test of the screen drawn by Atrament (ctest tst_views_qml_atrament_media).
+                Loader {
+                    id: atramentSelfTest
+                    active: DevTools.editorScript === "media-atrament-selftest" && atramentScreen.item !== null
+                    onActiveChanged: {
+                        if (!atramentSelfTest.active)
+                            return
+                        root.selfTestValues = { mediaView: root, list: atramentScreen.item }
+                        atramentSelfTest.setSource(Qt.resolvedUrl("../dev/MediaAtramentSelfTest.qml"), root.selfTestValues)
                     }
                 }
             }

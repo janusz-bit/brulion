@@ -9171,6 +9171,14 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
     </message>
 </context>
 <context>
+    <name>ContentMediaAtramentScreen</name>
+    <message>
+        <location filename="../src/app/qml/content/ContentMediaAtramentScreen.qml" line="34"/>
+        <source>This file cannot be played on this device.</source>
+        <translation>Diese Datei kann auf diesem Gerät nicht abgespielt werden.</translation>
+    </message>
+</context>
+<context>
     <name>ContentMediaView</name>
     <message>
         <location filename="../src/app/qml/content/ContentMediaView.qml" line="157"/>

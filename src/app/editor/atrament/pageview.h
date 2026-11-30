@@ -1089,21 +1089,11 @@ private:
     atrament::AnyElement pdfTile(std::size_t row, const QVariantMap &embed, int index, atrament::Div::ClickListener click);
     void paintPdfPage(atrament::Rect bounds, atrament::Window &window, const PdfPage &page);
     // A sound's or a video's card (mediacards.cpp): what it shows of its embed and of the player.
-    struct MediaCard {
-        QString path, name;
-        bool videoKind = false; // its file is a video (the embed's kind)
-        bool video = false;     // shown as one (until the file says it has no picture)
-        bool available = false, current = false, playing = false, loading = false, started = false;
-        double startMs = -1, endMs = -1, duration = -1, position = 0, rate = 1;
-        float aspect = 16.0f / 9;
-        MediaSource::Info info;
-        void withPlayer(MediaSource &src);
-    };
+    using MediaCard = MediaCardState;
     MediaCard mediaCard(const QVariantMap &e) const;
     atrament::AnyElement mediaTile(std::size_t row, const QVariantMap &e, int embed);
     atrament::AnyElement mediaName(const MediaCard &c);
     atrament::AnyElement mediaScreen(std::size_t row, int embed, const MediaCard &c);
-    void paintMediaScreen(atrament::Rect b, atrament::Window &w, const MediaCard &c);
     atrament::AnyElement mediaControls(std::size_t row, const QVariantMap &e, int embed, const MediaCard &c);
     atrament::AnyElement mediaButton(const QString &icon, const QString &label, std::function<void(atrament::Point)> clicked);
     atrament::AnyElement mediaSlider(std::size_t row, int embed, const MediaCard &c, const QString &positionText);

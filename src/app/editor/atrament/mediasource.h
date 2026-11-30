@@ -15,6 +15,7 @@
 
 namespace brulion::atrament {
 struct ImageData;
+class Window;
 }
 
 namespace brulion::editor::atr {
@@ -80,5 +81,26 @@ protected:
 private:
     std::map<const void *, std::function<void()>> m_listeners;
 };
+
+class PictureCache;
+
+// What a sound's or a video's card shows of its file and of the player (the page's cards,
+// mediacards.cpp; the media view drawn by Atrament, views/atrament/mediascreenview.h).
+struct MediaCardState {
+    QString path, name;
+    bool videoKind = false; // its file is a video (by its name)
+    bool video = false;     // shown as one (until the file says it has no picture)
+    bool available = false, current = false, playing = false, loading = false, started = false;
+    double startMs = -1, endMs = -1, duration = -1, position = 0, rate = 1;
+    float aspect = 16.0f / 9;
+    MediaSource::Info info;
+    // The player's part: the file's info, whether it is the one loaded, where it is, how long.
+    void withPlayer(MediaSource &src);
+};
+
+// A video's screen: the frame playing (`source` shows the video meanwhile) or its poster fitted into
+// `b`, the play button over a poster, the spinner while the player loads.
+void paintMediaScreen(atrament::Rect b, atrament::Window &w, const MediaCardState &c, MediaSource *source,
+                      PictureCache &cache);
 
 } // namespace brulion::editor::atr
