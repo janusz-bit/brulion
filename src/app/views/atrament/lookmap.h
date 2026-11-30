@@ -4,6 +4,7 @@
 
 #include "base/color.h"
 #include "base/geometry.h"
+#include "ui/div.h"
 
 #include <QColor>
 #include <QString>
@@ -140,6 +141,22 @@ inline ThemeTokens ThemeTokens::fromMap(const QVariantMap &theme)
     t.touch = theme.value(QStringLiteral("touch")).toBool();
     t.narrow = theme.value(QStringLiteral("narrow")).toBool();
     return t;
+}
+
+// A frame drawn over its parent's edge, taking no room — as a QML Rectangle's border (inside its
+// box): the parent is as wide as its content and padding, as its QML counterpart. The parent is
+// relative; a child of it.
+inline atrament::Div frameOver(float radius, float width, atrament::Color color)
+{
+    return atrament::div().absolute().inset(0).rounded(radius).border(width).borderColor(color);
+}
+
+// A view's root in the theme's UI font (Theme.fontUi; none given: the window's own).
+inline atrament::Div inUiFont(atrament::Div &&root, const ThemeTokens &tokens)
+{
+    if (!tokens.fontUi.empty())
+        return std::move(root).fontFamily(tokens.fontUi);
+    return std::move(root);
 }
 
 // A request's arguments with the pointer where it was asked (x, y: a menu opened there).

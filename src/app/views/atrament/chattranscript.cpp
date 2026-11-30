@@ -287,15 +287,9 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
     const at::EntityId id = m_id;
     const float edge = m_look.tokens.space3;
     const float lastGap = m_look.tokens.space3 - m_look.tokens.space2;
-    return at::div()
-            .id(u"chat")
-            .sizeFull()
-            .flexCol()
-            .bg(m_look.background)
-            // (The day, the time, the captions in the UI's font, as ChatView's BText; the bubbles
-            // set the editor's.)
-            .when(!m_look.tokens.fontUi.empty(),
-                  [this](at::Div &&d) { return std::move(d).fontFamily(m_look.tokens.fontUi); })
+    // (The day, the time, the captions in the UI's font, as ChatView's BText; the bubbles set the
+    // editor's.)
+    return inUiFont(at::div().id(u"chat").sizeFull().flexCol().bg(m_look.background), m_look.tokens)
             .trackFocus(m_focus)
             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
                 a.updateEntity<ChatTranscriptView>(id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) {
@@ -554,12 +548,7 @@ at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
             .rounded(m_look.tokens.radiusXl)
             .bg(m.mine ? m_look.mine : m_look.theirs)
             // (The frame drawn over its edge, as ChatView's Rectangle's border: it takes no room.)
-            .child(at::div()
-                           .absolute()
-                           .inset(0)
-                           .rounded(m_look.tokens.radiusXl)
-                           .border(found ? m_look.foundFrame : m_look.hairline)
-                           .borderColor(frame))
+            .child(frameOver(m_look.tokens.radiusXl, found ? m_look.foundFrame : m_look.hairline, frame))
             .px(m_look.tokens.space3)
             .py(m_look.tokens.space2 + 1)
             .opacity(m.sent ? 1 : m_look.notSentOpacity)

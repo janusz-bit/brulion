@@ -27,7 +27,7 @@ public:
     }
     // An element over its parent (absolute, the parent's size) recording the parent's bounds as
     // `part` of `row`; `wholeRow`: the part is the row itself (counted by rows()).
-    atrament::AnyElement tracker(int row, Part part, bool wholeRow)
+    atrament::AnyElement tracker(int row, Part part, bool wholeRow = false)
     {
         PartRecorder *self = this;
         return atrament::canvas({})
