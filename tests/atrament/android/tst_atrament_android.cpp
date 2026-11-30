@@ -379,17 +379,63 @@ private Q_SLOTS:
         r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(0)});
         std::vector<PlatformInput> in =
                 r.route({motion::PointerDown, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(5), 2});
-        QCOMPARE(in.size(), std::size_t(1));
+        // The press cancelled, a pinch started (twoFingersPinch follows it).
+        QCOMPARE(in.size(), std::size_t(2));
         QVERIFY(std::get<MouseUpEvent>(in[0]).cancelled);
-        // The rest of that gesture is nobody's.
-        QVERIFY(r.route({motion::Move, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(10), 2}).empty());
-        QVERIFY(r.route({motion::PointerUp, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(15), 2}).empty());
+        QVERIFY(std::holds_alternative<PinchEvent>(in[1]));
+        // No press for the fingers' moves, and none for the last one after the pinch.
+        for (const PlatformInput &e : r.route({motion::Move, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(10), 2}))
+            QVERIFY(std::holds_alternative<PinchEvent>(e));
+        r.route({motion::PointerUp, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(15), 2});
+        QVERIFY(r.route({motion::Move, motion::ToolFinger, 0, 0, {35, 30}, {}, EventTime(18)}).empty());
         QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {30, 30}, {}, EventTime(20)}).empty());
         // The system takes the touch: cancelled too.
         r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(100)});
         in = r.route({motion::Cancel, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(110)});
         QVERIFY(std::get<MouseUpEvent>(in.at(0)).cancelled);
         QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(120)}).empty());
+    }
+
+    // Two fingers: the first's press cancelled, a pinch around their center — its scale each step
+    // relative to the step before, 1 at its start and end —, the rest of the gesture nobody's.
+    void twoFingersPinch()
+    {
+        MotionRouter r;
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {100, 100}, {}, EventTime(0)});
+        std::vector<PlatformInput> in =
+                r.route({motion::PointerDown, motion::ToolFinger, 0, 0, {100, 100}, {}, EventTime(10), 2, {200, 100}});
+        QCOMPARE(in.size(), std::size_t(2));
+        QVERIFY(std::get<MouseUpEvent>(in[0]).cancelled);
+        const auto &start = std::get<PinchEvent>(in[1]);
+        QCOMPARE(start.phase, TouchPhase::Started);
+        QCOMPARE(start.scale, 1.0f);
+        QCOMPARE(start.position, (Point{150, 100}));
+        QCOMPARE(start.pointer, PointerKind::Touch);
+        // Apart to twice the distance: × 2; then back to 150: × 0.75.
+        in = r.route({motion::Move, motion::ToolFinger, 0, 0, {50, 100}, {}, EventTime(20), 2, {250, 100}});
+        const auto &wider = std::get<PinchEvent>(in.at(0));
+        QCOMPARE(wider.phase, TouchPhase::Moved);
+        QCOMPARE(wider.scale, 2.0f);
+        QCOMPARE(wider.position, (Point{150, 100}));
+        in = r.route({motion::Move, motion::ToolFinger, 0, 0, {75, 100}, {}, EventTime(30), 2, {225, 100}});
+        QCOMPARE(std::get<PinchEvent>(in.at(0)).scale, 0.75f);
+        // A finger up: the pinch ends; the last finger's moves and its release are nobody's.
+        in = r.route({motion::PointerUp, motion::ToolFinger, 0, 0, {75, 100}, {}, EventTime(40), 2, {225, 100}});
+        const auto &end = std::get<PinchEvent>(in.at(0));
+        QCOMPARE(end.phase, TouchPhase::Ended);
+        QCOMPARE(end.scale, 1.0f);
+        QVERIFY(r.route({motion::Move, motion::ToolFinger, 0, 0, {80, 100}, {}, EventTime(50)}).empty());
+        QVERIFY(r.route({motion::Up, motion::ToolFinger, 0, 0, {80, 100}, {}, EventTime(60)}).empty());
+        // The system takes a pinch: it ends.
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {100, 100}, {}, EventTime(100)});
+        r.route({motion::PointerDown, motion::ToolFinger, 0, 0, {100, 100}, {}, EventTime(110), 2, {120, 100}});
+        in = r.route({motion::Cancel, motion::ToolFinger, 0, 0, {100, 100}, {}, EventTime(120), 2, {120, 100}});
+        QCOMPARE(std::get<PinchEvent>(in.at(0)).phase, TouchPhase::Ended);
+        // Fingers on one point (no distance): no scale from it.
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(200)});
+        r.route({motion::PointerDown, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(210), 2, {10, 10}});
+        in = r.route({motion::Move, motion::ToolFinger, 0, 0, {10, 10}, {}, EventTime(220), 2, {20, 10}});
+        QCOMPARE(std::get<PinchEvent>(in.at(0)).scale, 1.0f);
     }
 
     void pensAndMice()

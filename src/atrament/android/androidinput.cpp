@@ -140,6 +140,7 @@ std::vector<PlatformInput> MotionRouter::route(const Motion &m)
     switch (m.action) {
     case motion::Down:
     case motion::PointerDown:
+    case motion::PointerUp:
     case motion::Move:
     case motion::Up:
     case motion::Cancel: return pressed(m);
@@ -155,19 +156,67 @@ std::vector<PlatformInput> MotionRouter::pressed(const Motion &m)
     case motion::Down:
         m_ignoring = false;
         return m_pressed ? std::vector<PlatformInput>{} : press(m, kindOf(m.toolType));
-    case motion::Move:
-        if (!followed)
+    case motion::Move: return moved(m, followed);
+    case motion::PointerDown: return followed ? secondDown(m) : std::vector<PlatformInput>{};
+    case motion::PointerUp:
+        if (!m_pinching)
             return {};
-        return {MouseMoveEvent{m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time}};
-    case motion::PointerDown:
-        if (!followed)
-            return {};
-        m_ignoring = true;
-        return release(m, true);
+        m_pinching = false;
+        return pinch(m, TouchPhase::Ended);
     default: // Up, Cancel
-        m_ignoring = false;
-        return followed ? release(m, m.action == motion::Cancel) : std::vector<PlatformInput>{};
+        return lifted(m, followed);
     }
+}
+
+// The fingers moved: the pinch's step while two are down, else the press's move.
+std::vector<PlatformInput> MotionRouter::moved(const Motion &m, bool followed)
+{
+    if (m_pinching && m.pointerCount >= 2)
+        return pinch(m, TouchPhase::Moved);
+    if (!followed)
+        return {};
+    return {MouseMoveEvent{m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time}};
+}
+
+// A second finger: the first's press cancelled; two fingers' pinch starts.
+std::vector<PlatformInput> MotionRouter::secondDown(const Motion &m)
+{
+    m_ignoring = true;
+    std::vector<PlatformInput> out = release(m, true);
+    if (m.pointerCount == 2 && m_kind == PointerKind::Touch) {
+        m_pinching = true;
+        m_pinchDistance = 0;
+        for (PlatformInput &e : pinch(m, TouchPhase::Started))
+            out.push_back(std::move(e));
+    }
+    return out;
+}
+
+// The last finger up, or the system took the touch: a pinch ends, the press is released.
+std::vector<PlatformInput> MotionRouter::lifted(const Motion &m, bool followed)
+{
+    std::vector<PlatformInput> out;
+    if (m_pinching)
+        out = pinch(m, TouchPhase::Ended);
+    m_pinching = false;
+    m_ignoring = false;
+    if (followed)
+        return release(m, m.action == motion::Cancel);
+    return out;
+}
+
+// A pinch's step around the two fingers' center: its scale relative to the step before (1 at its
+// start and end, and while the fingers are on one point).
+std::vector<PlatformInput> MotionRouter::pinch(const Motion &m, TouchPhase phase)
+{
+    const Point center{(m.position.x + m.second.x) / 2, (m.position.y + m.second.y) / 2};
+    const float distance = std::hypot(m.second.x - m.position.x, m.second.y - m.position.y);
+    float scale = 1;
+    if (phase == TouchPhase::Moved && m_pinchDistance > 0 && distance > 0)
+        scale = distance / m_pinchDistance;
+    if (phase != TouchPhase::Ended)
+        m_pinchDistance = distance;
+    return {PinchEvent{center, scale, phase, modifiersFromMeta(m.metaState), PointerKind::Touch}};
 }
 
 // No press: a hovering mouse or pen, its leaving, the wheel.

@@ -46,12 +46,15 @@ struct Motion {
     Point scroll;
     EventTime time{0};
     int pointerCount = 1;
+    Point second{}; // the second pointer's position (dp), while two are down
 };
 
 // The view's MotionEvents as Atrament's events: the first pointer is the one followed (a finger
 // or a pen as PointerKind::Touch / Pen, a mouse with its buttons); a second finger cancels its
-// press (the window's touch gesture then ends, nothing is clicked) and the rest of that gesture is
-// ignored; taps soon after one another near the last count as double and triple clicks.
+// press (the window's touch gesture then ends, nothing is clicked) and starts a pinch around the
+// two (PinchEvent: each step's scale relative to the one before) until one of them is up — the rest
+// of that gesture is ignored; taps soon after one another near the last count as double and
+// triple clicks.
 class MotionRouter {
 public:
     std::chrono::milliseconds doubleTapInterval{300};
@@ -61,6 +64,10 @@ public:
 
 private:
     std::vector<PlatformInput> pressed(const Motion &m);
+    std::vector<PlatformInput> pinch(const Motion &m, TouchPhase phase);
+    std::vector<PlatformInput> moved(const Motion &m, bool followed);
+    std::vector<PlatformInput> secondDown(const Motion &m);
+    std::vector<PlatformInput> lifted(const Motion &m, bool followed);
     std::vector<PlatformInput> hovering(const Motion &m) const;
     std::vector<PlatformInput> press(const Motion &m, PointerKind kind);
     std::vector<PlatformInput> release(const Motion &m, bool cancelled);
@@ -68,7 +75,9 @@ private:
 
     std::optional<MouseButton> m_pressed;
     PointerKind m_kind = PointerKind::Touch;
-    bool m_ignoring = false; // after a second finger, until every finger is up
+    bool m_ignoring = false;   // after a second finger, until every finger is up
+    bool m_pinching = false;   // two fingers: a pinch between the second's down and a finger up
+    float m_pinchDistance = 0; // between them at the step before
     int m_clickCount = 1;
     std::optional<EventTime> m_lastTap;
     Point m_lastTapAt;

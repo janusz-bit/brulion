@@ -170,7 +170,8 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         return nativeMotion(handle, e.actionMasked, e.getToolType(index), e.buttonState, e.metaState,
             e.getX(0) / density, e.getY(0) / density,
             e.getAxisValue(MotionEvent.AXIS_HSCROLL), e.getAxisValue(MotionEvent.AXIS_VSCROLL),
-            e.eventTime, e.pointerCount)
+            e.eventTime, e.pointerCount,
+            if (e.pointerCount > 1) e.getX(1) / density else 0f, if (e.pointerCount > 1) e.getY(1) / density else 0f)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -299,7 +300,8 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     private external fun nativeSurface(handle: Long, surface: android.view.Surface?, width: Int, height: Int, density: Float)
     private external fun nativeFocus(handle: Long, focused: Boolean)
     private external fun nativeMotion(handle: Long, action: Int, toolType: Int, buttonState: Int, metaState: Int,
-        x: Float, y: Float, scrollX: Float, scrollY: Float, timeMs: Long, pointerCount: Int): Boolean
+        x: Float, y: Float, scrollX: Float, scrollY: Float, timeMs: Long, pointerCount: Int, secondX: Float,
+        secondY: Float): Boolean
     private external fun nativeKey(handle: Long, down: Boolean, keyCode: Int, metaState: Int, baseChar: Int,
         typedChar: Int, repeat: Boolean): Boolean
     private external fun nativeTrimMemory(handle: Long)

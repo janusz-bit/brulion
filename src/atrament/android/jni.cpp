@@ -308,11 +308,11 @@ JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeFocu
 
 JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeMotion(
         JNIEnv *, jobject, jlong handle, jint action, jint toolType, jint buttonState, jint metaState, jfloat x,
-        jfloat y, jfloat scrollX, jfloat scrollY, jlong timeMs, jint pointerCount)
+        jfloat y, jfloat scrollX, jfloat scrollY, jlong timeMs, jint pointerCount, jfloat secondX, jfloat secondY)
 {
     Host *h = host(handle);
     const Motion m{action, toolType,           buttonState,       metaState,
-                   {x, y}, {scrollX, scrollY}, EventTime(timeMs), pointerCount};
+                   {x, y}, {scrollX, scrollY}, EventTime(timeMs), pointerCount, {secondX, secondY}};
     bool handled = false;
     for (const PlatformInput &input : h->motion.route(m))
         handled = h->surface().deliver(input) || handled;
