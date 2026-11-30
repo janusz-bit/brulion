@@ -15,11 +15,14 @@
 // The view does nothing itself; it asks through `onAction(action, args)`:
 //
 //   "link"   {href, row}      a click on a link of a message (a task's box is no link here)
-//   "menu"   {row, number, line, mine, flag, x, y}
+//   "menu"   {row, number, line, mine, flag, selected, x, y}
 //                             a right click on a bubble, a touch's long press: the message's menu
 //   "reveal" {row, revealed}  Show / Fold on a reported or hidden answer's line
 //   "open"   {path}           a click on a sub-conversation's header
 //   "picture" {path}          a click on a message's picture (its vault path)
+//
+// A drag over a message's text selects it (within the message, across its blocks); Ctrl+C copies
+// it, Esc and a click clear it; the menu's args carry it as `selected`.
 //
 // showRow(row) puts a message in the middle (a search's match); `foundLine` in the look frames the
 // message at that line of the page in the accent. For screen readers a list of messages, each a
@@ -41,10 +44,12 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace brulion::markdown {
@@ -55,6 +60,29 @@ class PictureCache;
 }
 
 namespace brulion::views::atr {
+
+// A place in a message's text: a block's index among its blocks (chatblocks.h) and a UTF-16 offset
+// in that block's text.
+struct ChatTextPlace {
+    int block = 0;
+    int offset = 0;
+    auto operator<=>(const ChatTextPlace &) const = default;
+};
+
+// A selection inside one message (its row; −1: none) between two places, either way round.
+struct ChatSelection {
+    int row = -1;
+    ChatTextPlace anchor, focus;
+    bool active() const { return row >= 0 && anchor != focus; }
+    // The selected part of block `block` (its text `length` long) of message `inRow`; none: nothing
+    // of it is selected.
+    std::optional<atrament::Range> rangeIn(int inRow, int block, int length) const;
+};
+
+// The text of `blocks` between two places, either way round: paragraphs', headings', items' and
+// quotes' rendered text and code's lines (a table or a rule adds nothing), no-break spaces as
+// spaces, blocks joined by new lines. Pure (the view's copy, the tests').
+QString chatSelectedText(const std::vector<ChatBlock> &blocks, ChatTextPlace a, ChatTextPlace b);
 
 // ChatView.qml's look (Theme).
 struct ChatLook {
@@ -69,6 +97,7 @@ struct ChatLook {
     atrament::Color border = atrament::rgb(0xd0d7de);       // Theme.border: the "not sent" rule, a quote's bar
     atrament::Color sunken = atrament::rgb(0xf0f2f4);       // Theme.bgSunken: code, a table's header
     atrament::Color hover = atrament::rgba(0x8c959f1f);     // Theme.bgHover: Show / Fold under the pointer
+    atrament::Color selection = atrament::rgba(0x3b5bdb59); // Theme.selection: selected text's ground
     float textSize = 15;                                    // Theme.textBase
     float lineHeight = 22;
     float smallSize = 12; // captions: the day, the time, a flagged line
@@ -119,6 +148,8 @@ public:
     // The rows the last frame drew; how often a message's blocks were parsed (a test's: a row's
     // time changed parses nothing again).
     int drawnRows() const { return m_parts.rows(); }
+    // The selected text (chatSelectedText of the selected message; "" none).
+    QString selectedText() const;
     int parses() const { return m_parses; }
 
 private:
@@ -141,6 +172,18 @@ private:
         atrament::TextLayoutHandle layout;
         atrament::Range range;
     };
+    // A text block the last frame laid out: where (its handle) and how long its text is.
+    struct DrawnText {
+        atrament::TextLayoutHandle layout;
+        int length = 0;
+    };
+    // A press of the mouse on a message's text: its row (−1: none), where, whether it moved.
+    struct Press {
+        int row = -1;
+        ChatTextPlace place;
+        atrament::Point at;
+        bool moved = false;
+    };
     Message messageAt(int row) const;
     const std::vector<ChatBlock> &blocksOf(const Message &m);
     atrament::AnyElement renderRow(std::size_t row);
@@ -151,15 +194,25 @@ private:
     atrament::AnyElement wakeHeader(int row, const Message &m);
     atrament::AnyElement bubble(int row, const Message &m);
     atrament::Div bubbleFrame(const Message &m) const;
-    atrament::Div withMenu(atrament::Div &&bubble, int row, const Message &m) const;
+    atrament::Div withHandlers(atrament::Div &&bubble, int row, const Message &m) const;
     atrament::AnyElement timeLine(int row, const Message &m);
     atrament::AnyElement pictures(const Message &m);
     atrament::AnyElement picture(const QString &path, const QUrl &url, float width);
-    atrament::AnyElement block(int row, const ChatBlock &b);
-    atrament::AnyElement listItem(int row, const ChatBlock &b);
-    atrament::AnyElement quote(int row, const ChatBlock &b);
-    atrament::AnyElement richText(int row, const markdown::RenderedText &text);
-    atrament::AnyElement codeBlock(const ChatBlock &b) const;
+    atrament::AnyElement block(int row, int index, const ChatBlock &b);
+    atrament::AnyElement listItem(int row, int index, const ChatBlock &b);
+    atrament::AnyElement quote(int row, int index, const ChatBlock &b);
+    // A block's text (`index` its place among the message's blocks; −1: not selectable, a cell's).
+    atrament::AnyElement richText(int row, int index, const markdown::RenderedText &text);
+    atrament::AnyElement codeBlock(int row, int index, const ChatBlock &b);
+    std::vector<atrament::TextSpan> selectionSpans(int row, int index, int length) const;
+    // Where a point of message `row` falls in its text: the block under it (else the nearest by y)
+    // and the offset there (above a block: its start, below: its end).
+    ChatTextPlace placeAt(int row, atrament::Point at) const;
+    void press(int row, atrament::Point at, atrament::Window &window);
+    void drag(atrament::Point at, atrament::Context<ChatTranscriptView> &cx);
+    void release(atrament::Context<ChatTranscriptView> &cx);
+    void clearSelection(atrament::Context<ChatTranscriptView> &cx);
+    bool keyDown(const atrament::KeyDownEvent &e, atrament::App &app, atrament::Context<ChatTranscriptView> &cx);
     atrament::AnyElement table(int row, const ChatTable &t);
     atrament::AnyElement caption(const QString &icon, const QString &words) const;
     markdown::RenderContext context() const;
@@ -176,6 +229,10 @@ private:
     int m_parses = 0;
     std::unordered_map<int, Parsed> m_parsed;
     std::unordered_map<int, DrawnLink> m_links; // by row, the last frame's
+    std::map<std::pair<int, int>, DrawnText> m_texts; // by row and block, the last frame's
+    ChatSelection m_selection;
+    Press m_press;
+    atrament::FocusHandle m_focus;
     bool m_linkTracked = false;                 // the row being drawn has its first link's
     PartRecorder<Part> m_parts;
     // The pictures' decoder (the editor's, shared), its listener, the pictures the last two frames drew.

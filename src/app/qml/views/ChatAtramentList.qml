@@ -81,6 +81,7 @@ AtramentView {
         const line = 0 + AppController.routeInt(actionInfo.map, "line", -1)
         const mine = AppController.routeInt(actionInfo.map, "mine", 0) !== 0
         const flag = "" + AppController.routeText(actionInfo.map, "flag")
+        const selected = "" + AppController.routeText(actionInfo.map, "selected")
         const x = 0 + AppController.routeInt(actionInfo.map, "x", 0)
         const y = 0 + AppController.routeInt(actionInfo.map, "y", 0)
         list.menuRow = row
@@ -88,6 +89,7 @@ AtramentView {
         list.menuLine = line
         messageMenu.mine = mine
         messageMenu.flag = flag
+        messageMenu.selectedText = selected
         messageMenu.popup(list, x, y)
     }
     MapHolder { id: actionInfo }
@@ -99,7 +101,12 @@ AtramentView {
     readonly property BMenu menu: messageMenu
     ChatMessageMenu {
         id: messageMenu
-        onChosen: (what) => QmlCall.call4(list.chatView, "atramentMenuChosen", what, list.menuRow, list.menuNumber,
-                                          list.menuLine)
+        // (Copy with a part of the message selected: that part.)
+        onChosen: (what) => {
+            if (what === "copy" && messageMenu.selectedText !== "")
+                QmlCall.call1(list.chatView, "copyText", messageMenu.selectedText)
+            else
+                QmlCall.call4(list.chatView, "atramentMenuChosen", what, list.menuRow, list.menuNumber, list.menuLine)
+        }
     }
 }

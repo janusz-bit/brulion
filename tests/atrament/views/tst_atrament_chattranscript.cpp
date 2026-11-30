@@ -7,6 +7,7 @@
 // once; the list shown from its end, kept there while messages come.
 #include "chatmodels.h"
 #include "chattranscript.h"
+#include "markdown/inlinerenderer.h"
 #include "pageicons.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
@@ -128,6 +129,12 @@ struct Harness {
                 best = n;
         return best;
     }
+    // The bounds of node(role, name), copied (the tree is made anew with each frame); empty: none.
+    at::Rect bounds(at::Role role, std::u16string_view name)
+    {
+        const at::AccessibilityNode *n = node(role, name);
+        return n ? n->bounds : at::Rect{};
+    }
     int count(at::Role role)
     {
         int n = 0;
@@ -157,6 +164,8 @@ struct Harness {
                 ++n;
         return n;
     }
+    // A text's ground (a span's background: painted as a quad) of colour `c` is drawn.
+    bool hasTextGround(at::Color c) { return hasQuad(c); }
     // The left and right ends of the glyphs drawn inside `r`.
     std::pair<float, float> glyphs(at::Rect r)
     {
@@ -215,6 +224,19 @@ private Q_SLOTS:
     void footerReserved();
     void picturesAboveTheText();
     void picturesCroppedAndNarrow();
+    void selectionRange_data();
+    void selectionRange();
+    void selectedTextOfBlocks();
+    void dragSelectsAndCopies();
+    void dragBeyondTheText();
+    void slopAndPlainClick();
+    void selectionForgottenWithItsMessage();
+    void tableCellsNotSelectable();
+    void keysWithAndWithoutASelection();
+    void dragFromOutsideMovesNothing();
+    void selectionAcrossBlocks();
+    void clickClearsTheSelection();
+    void menuOnTheSelection();
     void lookFromItsMap();
 };
 
@@ -833,6 +855,282 @@ void TestAtramentChatTranscript::picturesCroppedAndNarrow()
     QCOMPARE(b.width(), width);
     QCOMPARE(b.height(), width * 0.75f);
     QVERIFY(!near(h.tw.pixel(int(b.center().x), int(b.bottom() + 2)), at::rgb(0xff0000)));
+}
+
+// A block's selected part: the ends' blocks from / to their offsets (clamped to the text), the
+// blocks between whole, either way round; another row, an empty selection, a block outside: none.
+void TestAtramentChatTranscript::selectionRange_data()
+{
+    QTest::addColumn<int>("row");
+    QTest::addColumn<int>("block");
+    QTest::addColumn<int>("from"); // the range, −1: none
+    QTest::addColumn<int>("to");
+    // The selection: row 2, from (1, 3) to (3, 2); texts 10 long.
+    QTest::newRow("before") << 2 << 0 << -1 << -1;
+    QTest::newRow("its first block") << 2 << 1 << 3 << 10;
+    QTest::newRow("between") << 2 << 2 << 0 << 10;
+    QTest::newRow("its last block") << 2 << 3 << 0 << 2;
+    QTest::newRow("after") << 2 << 4 << -1 << -1;
+    QTest::newRow("another row") << 1 << 2 << -1 << -1;
+}
+
+void TestAtramentChatTranscript::selectionRange()
+{
+    QFETCH(int, row);
+    QFETCH(int, block);
+    QFETCH(int, from);
+    QFETCH(int, to);
+    for (const bool reversed : {false, true}) {
+        ChatSelection s{2, {1, 3}, {3, 2}};
+        if (reversed)
+            std::swap(s.anchor, s.focus);
+        const std::optional<at::Range> r = s.rangeIn(row, block, 10);
+        if (from < 0) {
+            QVERIFY(!r);
+            continue;
+        }
+        QVERIFY(r);
+        QCOMPARE(r->start, from);
+        QCOMPARE(r->end, to);
+    }
+    // Within one block; an end past the text clamped; the ends at one place: nothing.
+    QCOMPARE(ChatSelection({0, {1, 4}, {1, 7}}).rangeIn(0, 1, 10)->start, 4);
+    QCOMPARE(ChatSelection({0, {1, 4}, {1, 70}}).rangeIn(0, 1, 10)->end, 10);
+    QVERIFY(!ChatSelection({0, {1, 4}, {1, 4}}).rangeIn(0, 1, 10));
+    QVERIFY(!ChatSelection({0, {1, 4}, {2, 0}}).rangeIn(0, 2, 10));  // (its last block from 0 to 0)
+    QVERIFY(!ChatSelection({0, {1, 10}, {2, 3}}).rangeIn(0, 1, 10)); // (its first block from its end)
+    QVERIFY(!ChatSelection().rangeIn(-1, 0, 10));
+}
+
+// The selected text of a message's blocks: parts of the ends', the blocks between, a table or a rule
+// adding nothing, no-break spaces as spaces, an end past the last block ending there.
+void TestAtramentChatTranscript::selectedTextOfBlocks()
+{
+    const std::vector<ChatBlock> blocks =
+            chatBlocks(u"Żółwie jedzą sałatę\n\n---\n\n| a |\n|---|\n| b |\n\n```\nkod\n```\n\nKoniec i\u00A0już"_s,
+                       markdown::RenderContext{});
+    QCOMPARE(int(blocks.size()), 5);
+    QCOMPARE(chatSelectedText(blocks, {0, 7}, {0, 12}), u"jedzą"_s);
+    QCOMPARE(chatSelectedText(blocks, {4, 6}, {0, 7}), u"jedzą sałatę\nkod\nKoniec"_s);
+    QCOMPARE(chatSelectedText(blocks, {4, 7}, {9, 0}), u"i już"_s);
+    QCOMPARE(chatSelectedText(blocks, {1, 0}, {2, 1}), QString());
+}
+
+// A drag over a message's text selects it (drawn on the selection's ground); Ctrl+C copies it.
+void TestAtramentChatTranscript::dragSelectsAndCopies()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Żółwie jedzą sałatę i ogórki."_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Żółwie jedzą");
+    QVERIFY(text.width() > 0);
+    const float y = text.center().y;
+    h.tw.simulateMouseDown({text.left() + 1, y});
+    h.tw.simulateMouseMove({text.left() + 60, y}, at::MouseButton::Left);
+    h.tw.simulateMouseMove({text.right() - 1, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, y});
+    h.tw.settle();
+    // (No-break spaces copied as spaces.)
+    QCOMPARE(h.chat().selectedText(), u"Żółwie jedzą sałatę i ogórki."_s.left(h.chat().selectedText().size()));
+    QVERIFY2(h.chat().selectedText().size() > 20, qPrintable(h.chat().selectedText()));
+    QVERIFY(h.hasTextGround(h.chat().look().selection));
+    h.tw.simulateKeystrokes(u"ctrl-c");
+    QCOMPARE(QString::fromStdU16String(h.platform->readClipboard().value_or(u"")), h.chat().selectedText());
+    // Esc: none.
+    h.tw.simulateKeystrokes(u"escape");
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), QString());
+    QVERIFY(!h.hasTextGround(h.chat().look().selection));
+}
+
+// A drag from a message's text above it: to its start; below it: to its end; into the gap between
+// two blocks: the end of the one above.
+void TestAtramentChatTranscript::dragBeyondTheText()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Pierwszy akapit\n\nDrugi akapit"_s, 1));
+    h.tw.settle();
+    const at::Rect first = h.bounds(at::Role::Text, u"Pierwszy");
+    const at::Rect second = h.bounds(at::Role::Text, u"Drugi");
+    QVERIFY(first.width() > 0 && second.width() > 0);
+    const auto drag = [&h](at::Point from, at::Point to) {
+        h.tw.simulateMouseDown(from);
+        h.tw.simulateMouseMove(to, at::MouseButton::Left);
+        h.tw.simulateMouseUp(to);
+        h.tw.settle();
+        return h.chat().selectedText();
+    };
+    const at::Point middle{first.left() + 1, first.center().y};
+    QCOMPARE(drag({second.left() + 30, second.center().y}, {second.left() + 30, first.top() - 40}),
+             u"Pierwszy akapit\nDrug"_s.left(
+                     drag({second.left() + 30, second.center().y}, {second.left() + 30, first.top() - 40}).size()));
+    QVERIFY(drag({second.left() + 30, second.center().y}, {second.left() + 30, first.top() - 40})
+                    .startsWith(u"Pierwszy"_s));
+    QCOMPARE(drag(middle, {first.left() + 1, second.bottom() + 200}), u"Pierwszy akapit\nDrugi akapit"_s);
+    // In the gap between them: the first paragraph whole (the second's start is as far).
+    const float gap = (first.bottom() + second.top()) / 2 + 2;
+    QCOMPARE(drag(middle, {first.right() + 50, gap}), u"Pierwszy akapit"_s);
+}
+
+// A move inside the slop selects nothing; past it, it does; a plain click on the text clears it.
+void TestAtramentChatTranscript::slopAndPlainClick()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Żółwie jedzą sałatę i ogórki."_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Żółwie");
+    const float y = text.center().y;
+    h.tw.simulateMouseDown({text.left() + 40, y});
+    h.tw.simulateMouseMove({text.left() + 42, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.left() + 42, y});
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), QString());
+    h.tw.simulateMouseDown({text.left() + 40, y});
+    h.tw.simulateMouseMove({text.left() + 44.5f, y}, at::MouseButton::Left);
+    h.tw.simulateMouseMove({text.right() - 1, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, y});
+    h.tw.settle();
+    QVERIFY(!h.chat().selectedText().isEmpty());
+    h.tw.simulateClick({text.left() + 10, y});
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), QString());
+}
+
+// The selected message gone: its selection with it (a message coming in its place is not selected).
+void TestAtramentChatTranscript::selectionForgottenWithItsMessage()
+{
+    Harness h;
+    const at::Rect text = h.bounds(at::Role::Text, u"Szczegóły");
+    QVERIFY(text.width() > 0);
+    h.tw.simulateMouseDown({text.left() + 1, text.center().y});
+    h.tw.simulateMouseMove({text.right() - 1, text.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, text.center().y});
+    h.tw.settle();
+    QVERIFY(!h.chat().selectedText().isEmpty());
+    h.model.removeRow(1);
+    h.tw.settle();
+    h.model.appendRow(message(u"assistant"_s, kAnswer, 2));
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), QString());
+}
+
+// A table's cells are not selectable: a drag over the paragraph before a table selects that paragraph.
+void TestAtramentChatTranscript::tableCellsNotSelectable()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Wyniki pomiarów\n\n| a | b |\n|---|---|\n| 1 | 2 |"_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Wyniki");
+    QVERIFY(text.width() > 0);
+    h.tw.simulateMouseDown({text.left() + 1, text.center().y});
+    h.tw.simulateMouseMove({text.right() - 1, text.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, text.center().y});
+    h.tw.settle();
+    QVERIFY2(h.chat().selectedText().startsWith(u"Wyniki pomiar"_s), qPrintable(h.chat().selectedText()));
+}
+
+// Ctrl+C with nothing selected copies nothing; with a selection a plain C copies nothing and
+// another key keeps it.
+void TestAtramentChatTranscript::keysWithAndWithoutASelection()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Żółwie jedzą sałatę i ogórki."_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Żółwie");
+    h.tw.simulateClick(text.center()); // (the view takes the keyboard)
+    h.tw.simulateKeystrokes(u"ctrl-c");
+    QVERIFY(!h.platform->readClipboard());
+    h.tw.simulateMouseDown({text.left() + 1, text.center().y});
+    h.tw.simulateMouseMove({text.right() - 1, text.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, text.center().y});
+    h.tw.settle();
+    const QString selected = h.chat().selectedText();
+    QVERIFY(!selected.isEmpty());
+    h.tw.simulateKeystrokes(u"c");
+    QVERIFY(!h.platform->readClipboard());
+    h.tw.simulateKeystrokes(u"a");
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), selected);
+}
+
+// A press outside every bubble and a drag over a message's text: the selection stays as it was.
+void TestAtramentChatTranscript::dragFromOutsideMovesNothing()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Żółwie jedzą sałatę i ogórki."_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Żółwie");
+    h.tw.simulateMouseDown({text.left() + 1, text.center().y});
+    h.tw.simulateMouseMove({text.left() + 60, text.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.left() + 60, text.center().y});
+    h.tw.settle();
+    const QString selected = h.chat().selectedText();
+    QVERIFY(!selected.isEmpty());
+    const at::Point outside{690, text.center().y};
+    h.tw.simulateMouseDown(outside);
+    h.tw.simulateMouseMove({text.right() - 1, text.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, text.center().y});
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), selected);
+}
+
+// From a paragraph down into the list below: the blocks between whole, joined by new lines.
+void TestAtramentChatTranscript::selectionAcrossBlocks()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Na zakupy:\n\n- chleb\n- masło\n\nI tyle."_s, 1));
+    h.tw.settle();
+    const at::Rect first = h.bounds(at::Role::Text, u"Na zakupy");
+    const at::Rect last = h.bounds(at::Role::Text, u"masło");
+    QVERIFY(first.width() > 0 && last.width() > 0);
+    h.tw.simulateMouseDown({first.left() + 1, first.center().y});
+    h.tw.simulateMouseMove({last.right() + 40, last.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({last.right() + 40, last.center().y});
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), u"Na zakupy:\nchleb\nmasło"_s);
+}
+
+// A press that does not move is a click: the selection goes, a link is followed.
+void TestAtramentChatTranscript::clickClearsTheSelection()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Zobacz [[Spis treści]] i notatki o żółwiach."_s, 1));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"notatki");
+    QVERIFY(text.width() > 0);
+    const float y = text.center().y;
+    h.tw.simulateMouseDown({text.left() + 1, y});
+    h.tw.simulateMouseMove({text.right() - 1, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, y});
+    h.tw.settle();
+    QVERIFY(!h.chat().selectedText().isEmpty());
+    h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Link).center());
+    h.tw.settle();
+    QCOMPARE(h.chat().selectedText(), QString());
+    QVERIFY2(h.actions.last().startsWith(u"link href="_s), qPrintable(h.actions.last()));
+}
+
+// The menu opened on a message with a selection tells it (its "Copy selection").
+void TestAtramentChatTranscript::menuOnTheSelection()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"Żółwie jedzą sałatę."_s, 1));
+    h.model.appendRow(message(u"user"_s, u"Dzięki"_s, 2));
+    h.tw.settle();
+    const at::Rect text = h.bounds(at::Role::Text, u"Żółwie");
+    QVERIFY(text.width() > 0);
+    const float y = text.center().y;
+    h.tw.simulateMouseDown({text.left() + 1, y});
+    h.tw.simulateMouseMove({text.right() - 1, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({text.right() - 1, y});
+    h.tw.settle();
+    const QString selected = h.chat().selectedText();
+    QVERIFY(!selected.isEmpty());
+    h.tw.simulateClick(text.center(), at::MouseButton::Right);
+    QCOMPARE(h.lastArgs.value(u"selected"_s).toString(), selected);
+    // Another message's menu: no selection of its.
+    h.tw.simulateClick(h.part(1, ChatTranscriptView::Part::Bubble).center(), at::MouseButton::Right);
+    QCOMPARE(h.lastArgs.value(u"selected"_s).toString(), QString());
 }
 
 void TestAtramentChatTranscript::lookFromItsMap()

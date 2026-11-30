@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -61,7 +63,8 @@ constexpr ColorField<ChatLook> kColors[] = {{"background", &ChatLook::background
                                             {"borderSubtle", &ChatLook::borderSubtle},
                                             {"border", &ChatLook::border},
                                             {"sunken", &ChatLook::sunken},
-                                            {"hover", &ChatLook::hover}};
+                                            {"hover", &ChatLook::hover},
+                                            {"selection", &ChatLook::selection}};
 constexpr SizeField<ChatLook> kSizes[] = {{"textSize", &ChatLook::textSize},   {"lineHeight", &ChatLook::lineHeight},
                                           {"smallSize", &ChatLook::smallSize}, {"codeSize", &ChatLook::codeSize},
                                           {"radius", &ChatLook::radius},       {"smallRadius", &ChatLook::smallRadius},
@@ -89,13 +92,57 @@ ChatLook withState(ChatLook look, const QVariantMap &map)
 
 } // namespace
 
+std::optional<at::Range> ChatSelection::rangeIn(int inRow, int block, int length) const
+{
+    if (!active() || inRow != row)
+        return std::nullopt;
+    const auto [from, to] = std::minmax(anchor, focus);
+    if (block < from.block || block > to.block)
+        return std::nullopt;
+    const int start = block == from.block ? std::clamp(from.offset, 0, length) : 0;
+    const int end = block == to.block ? std::clamp(to.offset, 0, length) : length;
+    if (start >= end)
+        return std::nullopt;
+    return at::Range{start, end};
+}
+
+namespace {
+
+// What a block says as text (a table or a rule: none).
+std::optional<QString> blockText(const ChatBlock &b)
+{
+    if (b.kind == ChatBlockKind::Table || b.kind == ChatBlockKind::Rule)
+        return std::nullopt;
+    return b.kind == ChatBlockKind::Code ? b.code : b.text.text;
+}
+
+} // namespace
+
+QString chatSelectedText(const std::vector<ChatBlock> &blocks, ChatTextPlace a, ChatTextPlace b)
+{
+    const ChatSelection selection{0, a, b};
+    QStringList parts;
+    for (int i = std::min(a, b).block; i <= std::max(a, b).block && i < int(blocks.size()); ++i) {
+        const std::optional<QString> text = blockText(blocks[std::size_t(i)]);
+        if (!text)
+            continue;
+        if (const std::optional<at::Range> r = selection.rangeIn(0, i, int(text->size())))
+            parts.append(text->mid(r->start, r->end - r->start));
+    }
+    return parts.join(u'\n').replace(QChar(0x00A0), u' ');
+}
+
 ChatLook ChatLook::fromMap(const QVariantMap &look)
 {
     return withState(lookFrom(look, kColors, kSizes), look);
 }
 
 ChatTranscriptView::ChatTranscriptView(at::Context<ChatTranscriptView> &cx, QAbstractItemModel *model)
-    : m_id(cx.entityId()), m_model(model), m_rows(80), m_pictures(editor::atr::PictureCache::shared())
+    : m_id(cx.entityId())
+    , m_model(model)
+    , m_rows(80)
+    , m_focus(cx.newFocusHandle())
+    , m_pictures(editor::atr::PictureCache::shared())
 {
     m_rows.followFor(model, cx, [](ChatTranscriptView &v) { v.rowsWent(); });
     // A picture decoded (its shape read): the messages drawn again.
@@ -130,6 +177,7 @@ void ChatTranscriptView::setLook(ChatLook look, at::Context<ChatTranscriptView> 
     if (look.conversation != m_look.conversation) {
         m_opened = false; // (another conversation: shown at its end)
         m_parsed.clear();
+        m_selection = {};
     }
     m_rows.restyle(m_look, std::move(look), cx);
 }
@@ -167,6 +215,8 @@ void ChatTranscriptView::rowsWent()
     for (int r = 0; r < m_model->rowCount(); ++r)
         numbers.insert(m_model->index(r, 0).data(ChatMessageModel::NumberRole).toInt());
     std::erase_if(m_parsed, [&numbers](const auto &entry) { return !numbers.contains(entry.first); });
+    if (m_selection.row >= m_model->rowCount())
+        m_selection = {}; // (its message went)
 }
 
 ChatTranscriptView::Message ChatTranscriptView::messageAt(int row) const
@@ -220,12 +270,14 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
     m_heldBefore = std::exchange(m_held, {});
     m_rowWidth = std::max(0.0f, window.viewportSize().width - 2 * m_look.sideMargin);
     m_links.clear();
+    m_texts.clear();
     // (Its rows may come later — the model reads the page after it opened: the end kept for them.)
     if (!m_opened) {
         m_rows.list().scrollToEnd();
         m_opened = true;
     }
     ChatTranscriptView *self = this;
+    const at::EntityId id = m_id;
     const float edge = m_look.space3;
     const float lastGap = m_look.space3 - m_look.space2;
     return at::div()
@@ -233,6 +285,26 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
             .sizeFull()
             .flexCol()
             .bg(m_look.background)
+            .trackFocus(m_focus)
+            .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+                a.updateEntity<ChatTranscriptView>(id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) {
+                    if (v.keyDown(e, a, c))
+                        w.stopPropagation();
+                });
+            })
+            // The pressed mouse moving over the messages: the selection follows it; released, a
+            // press that did not move clears it.
+            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
+                if (e.pointer != at::PointerKind::Mouse || e.pressedButton != at::MouseButton::Left)
+                    return;
+                a.updateEntity<ChatTranscriptView>(
+                        id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) { v.drag(e.position, c); });
+            })
+            .onMouseUp(at::MouseButton::Left,
+                       [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
+                           a.updateEntity<ChatTranscriptView>(
+                                   id, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) { v.release(c); });
+                       })
             .child(at::list(u"messages", m_rows.heights(),
                             [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
                                 return self->renderRow(row);
@@ -389,7 +461,7 @@ at::AnyElement ChatTranscriptView::wakeHeader(int row, const Message &m)
 // asks for the message's menu.
 at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
 {
-    at::Div body = withMenu(bubbleFrame(m), row, m);
+    at::Div body = withHandlers(bubbleFrame(m), row, m);
     if (!m.pictures.isEmpty())
         std::move(body).child(pictures(m));
     const std::vector<ChatBlock> &blocks = blocksOf(m);
@@ -397,7 +469,7 @@ at::AnyElement ChatTranscriptView::bubble(int row, const Message &m)
         const float above = i == 0                 ? (m.pictures.isEmpty() ? 0 : m_look.space2)
                             : blocks[i - 1].spaced ? m_look.space2
                                                    : 2;
-        std::move(body).child(at::div().flexCol().mt(above).child(block(row, blocks[i])));
+        std::move(body).child(at::div().flexCol().mt(above).child(block(row, int(i), blocks[i])));
     }
     return at::div()
             .flexRow()
@@ -438,12 +510,23 @@ at::Div ChatTranscriptView::bubbleFrame(const Message &m) const
             .ariaLabel(u16View(who));
 }
 
-// A right click on the bubble (a touch's long press) asks for the message's menu with what it shows.
-at::Div ChatTranscriptView::withMenu(at::Div &&bubble, int row, const Message &m) const
+// A press of the mouse on the bubble begins a selection of its text; a right click (a touch's long
+// press) asks for the message's menu with what it shows.
+at::Div ChatTranscriptView::withHandlers(at::Div &&bubble, int row, const Message &m) const
 {
     const ChatTranscriptView *self = this;
-    const QVariantMap menu{
-            {u"row"_s, row}, {u"number"_s, m.number}, {u"line"_s, m.line}, {u"mine"_s, m.mine}, {u"flag"_s, m.flag}};
+    const QString selected = m_selection.row == row ? selectedText() : QString();
+    const QVariantMap menu{{u"row"_s, row},     {u"number"_s, m.number}, {u"line"_s, m.line},
+                           {u"mine"_s, m.mine}, {u"flag"_s, m.flag},     {u"selected"_s, selected}};
+    const at::EntityId id = m_id;
+    std::move(bubble).onMouseDown(
+            at::MouseButton::Left, [id, row](const at::MouseDownEvent &e, at::Window &w, at::App &a) {
+                if (e.pointer != at::PointerKind::Mouse)
+                    return;
+                a.updateEntity<ChatTranscriptView>(id, [&](ChatTranscriptView &v, at::Context<ChatTranscriptView> &) {
+                    v.press(row, e.position, w);
+                });
+            });
     // (On the button's release, as ChatView's TapHandler: a menu opened on the press would take
     // the release as a click on its item there.)
     std::move(bubble).onMouseUp(at::MouseButton::Right,
@@ -519,7 +602,7 @@ at::AnyElement ChatTranscriptView::timeLine(int row, const Message &m)
             .child(m_parts.tracker(row, Part::Time, false));
 }
 
-at::AnyElement ChatTranscriptView::block(int row, const ChatBlock &b)
+at::AnyElement ChatTranscriptView::block(int row, int index, const ChatBlock &b)
 {
     switch (b.kind) {
     case ChatBlockKind::Heading: {
@@ -529,60 +612,94 @@ at::AnyElement ChatTranscriptView::block(int row, const ChatBlock &b)
                 .lineHeight(m_look.lineHeight * scale)
                 .fontSemibold()
                 .role(at::Role::Heading)
-                .child(richText(row, b.text));
+                .child(richText(row, index, b.text));
     }
-    case ChatBlockKind::ListItem: return listItem(row, b);
-    case ChatBlockKind::Quote: return quote(row, b);
-    case ChatBlockKind::Code: return codeBlock(b);
+    case ChatBlockKind::ListItem: return listItem(row, index, b);
+    case ChatBlockKind::Quote: return quote(row, index, b);
+    case ChatBlockKind::Code: return codeBlock(row, index, b);
     case ChatBlockKind::Rule: return at::div().h(1).my(m_look.space1).bg(m_look.border);
     case ChatBlockKind::Table: return table(row, b.table);
     case ChatBlockKind::Paragraph: break;
     }
-    return richText(row, b.text);
+    return richText(row, index, b.text);
 }
 
 // A list item: in by its depth, its bullet or number in a column of its own (a task: its box in the
 // text instead), its text beside it.
-at::AnyElement ChatTranscriptView::listItem(int row, const ChatBlock &b)
+at::AnyElement ChatTranscriptView::listItem(int row, int index, const ChatBlock &b)
 {
     at::Div item = at::div().flexRow().gap(6).pl(float(b.depth) * 18);
     if (!b.marker.isEmpty())
         std::move(item).child(at::div().minW(14).textColor(m_look.muted).child(at::text(u16View(b.marker))));
-    return std::move(item).child(at::div().flex1().minW0().child(richText(row, b.text)));
+    return std::move(item).child(at::div().flex1().minW0().child(richText(row, index, b.text)));
 }
 
 // A quote (a callout too): a bar on its left, its text muted.
-at::AnyElement ChatTranscriptView::quote(int row, const ChatBlock &b)
+at::AnyElement ChatTranscriptView::quote(int row, int index, const ChatBlock &b)
 {
-    return at::div().borderL(3).borderColor(m_look.border).pl(10).textColor(m_look.muted).child(richText(row, b.text));
+    return at::div()
+            .borderL(3)
+            .borderColor(m_look.border)
+            .pl(10)
+            .textColor(m_look.muted)
+            .child(richText(row, index, b.text));
 }
 
 // A text of a message: its runs as the editor draws them, its links asking to be followed (a
 // task's box is no link here); the row's first link kept (a self-test clicks there).
-at::AnyElement ChatTranscriptView::richText(int row, const markdown::RenderedText &rt)
+at::AnyElement ChatTranscriptView::richText(int row, int index, const markdown::RenderedText &rt)
 {
     const ChatTranscriptView *self = this;
-    at::Text text = at::text(u16View(rt.text)).spans(editor::atr::renderedSpans(rt, m_look.page));
+    std::vector<at::TextSpan> spans = editor::atr::renderedSpans(rt, m_look.page);
+    const std::vector<at::TextSpan> selected = selectionSpans(row, index, int(rt.text.size()));
+    spans.insert(spans.end(), selected.begin(), selected.end());
+    at::Text text = at::text(u16View(rt.text)).spans(spans);
+    // (One handle a text: the block's when it is selectable; the first link's place shares it.)
+    at::TextLayoutHandle layout;
+    bool tracked = false;
+    if (index >= 0) {
+        DrawnText &drawn = m_texts[{row, index}];
+        drawn.length = int(rt.text.size());
+        layout = drawn.layout;
+        tracked = true;
+    }
     for (const editor::atr::RenderedLink &l : editor::atr::renderedLinks(rt)) {
         if (l.href.startsWith(u"task:"))
             continue;
         const QString href = l.href;
-        std::move(text).link(l.range, [self, href, row](const at::ClickEvent &, at::Window &, at::App &) {
+        // (A click on a link is a click: the selection goes.)
+        std::move(text).link(l.range, [self, href, row](const at::ClickEvent &, at::Window &, at::App &a) {
+            a.updateEntity<ChatTranscriptView>(
+                    self->m_id, [](ChatTranscriptView &v, at::Context<ChatTranscriptView> &c) { v.clearSelection(c); });
             self->act(u"link"_s, {{u"href"_s, href}, {u"row"_s, row}});
         });
         if (!m_linkTracked) {
-            DrawnLink &first = m_links[row];
-            first.range = l.range;
-            std::move(text).trackLayout(first.layout);
+            m_links[row] = {layout, l.range};
+            tracked = true;
             m_linkTracked = true;
         }
     }
+    if (tracked)
+        std::move(text).trackLayout(layout);
     return std::move(text);
 }
 
-// A code block: its lines in the mono font on the sunken ground.
-at::AnyElement ChatTranscriptView::codeBlock(const ChatBlock &b) const
+// The selected part of a block's text on the selection's ground (none: nothing selected there).
+std::vector<at::TextSpan> ChatTranscriptView::selectionSpans(int row, int index, int length) const
 {
+    const std::optional<at::Range> r = m_selection.rangeIn(row, index, length);
+    if (!r)
+        return {};
+    at::TextStyleRefinement ground;
+    ground.background = at::TextBackground{m_look.selection};
+    return {at::TextSpan{*r, ground}};
+}
+
+// A code block: its lines in the mono font on the sunken ground.
+at::AnyElement ChatTranscriptView::codeBlock(int row, int index, const ChatBlock &b)
+{
+    DrawnText &drawn = m_texts[{row, index}];
+    drawn.length = int(b.code.size());
     return at::div()
             .bg(m_look.sunken)
             .rounded(m_look.smallRadius)
@@ -592,7 +709,7 @@ at::AnyElement ChatTranscriptView::codeBlock(const ChatBlock &b) const
             .textSize(m_look.codeSize)
             .lineHeight(m_look.codeSize * 1.45f)
             .role(at::Role::Text)
-            .child(at::text(u16View(b.code)));
+            .child(at::text(u16View(b.code)).spans(selectionSpans(row, index, drawn.length)).trackLayout(drawn.layout));
 }
 
 // A table: its header on the sunken ground, its rows under hairlines; each column its share of the
@@ -613,7 +730,7 @@ at::AnyElement ChatTranscriptView::table(int row, const ChatTable &t)
                                      })
                                .role(role),
                        t.aligns[c])
-                .child(richText(row, text));
+                .child(richText(row, -1, text));
     };
     at::Div grid = at::div()
                            .flexCol()
@@ -635,6 +752,85 @@ at::AnyElement ChatTranscriptView::table(int row, const ChatTable &t)
         std::move(grid).child(std::move(line));
     }
     return std::move(grid);
+}
+
+QString ChatTranscriptView::selectedText() const
+{
+    if (!m_selection.active() || !m_model || m_selection.row >= m_model->rowCount())
+        return {};
+    const auto parsed = m_parsed.find(messageAt(m_selection.row).number);
+    return parsed == m_parsed.end() ? QString()
+                                    : chatSelectedText(parsed->second.blocks, m_selection.anchor, m_selection.focus);
+}
+
+ChatTextPlace ChatTranscriptView::placeAt(int row, at::Point at) const
+{
+    ChatTextPlace best;
+    float nearest = std::numeric_limits<float>::max();
+    for (auto it = m_texts.lower_bound({row, 0}); it != m_texts.end() && it->first.first == row; ++it) {
+        const at::Rect b = it->second.layout.bounds();
+        const float distance = at.y < b.top() ? b.top() - at.y : at.y > b.bottom() ? at.y - b.bottom() : 0;
+        if (distance >= nearest)
+            continue;
+        nearest = distance;
+        const int offset = at.y < b.top()      ? 0
+                           : at.y > b.bottom() ? it->second.length
+                                               : it->second.layout.offsetAt(at).value_or(0);
+        best = {it->first.second, offset};
+    }
+    return best;
+}
+
+// A press on a message's text: the selection's anchor there (the view takes the keyboard).
+void ChatTranscriptView::press(int row, at::Point at, at::Window &window)
+{
+    m_press = {row, placeAt(row, at), at, false};
+    m_focus.focus(window);
+}
+
+// The pressed mouse moved: past the slop, the selection from the press to the pointer.
+void ChatTranscriptView::drag(at::Point at, at::Context<ChatTranscriptView> &cx)
+{
+    constexpr float kSlop = 4;
+    if (m_press.row < 0
+        || (!m_press.moved && std::abs(at.x - m_press.at.x) < kSlop && std::abs(at.y - m_press.at.y) < kSlop))
+        return;
+    m_press.moved = true;
+    m_selection = {m_press.row, m_press.place, placeAt(m_press.row, at)};
+    cx.notify();
+}
+
+// Released: a press that did not move is a click — the selection goes.
+void ChatTranscriptView::release(at::Context<ChatTranscriptView> &cx)
+{
+    const bool click = m_press.row >= 0 && !m_press.moved;
+    m_press.row = -1;
+    if (click)
+        clearSelection(cx);
+}
+
+void ChatTranscriptView::clearSelection(at::Context<ChatTranscriptView> &cx)
+{
+    if (m_selection.row < 0)
+        return;
+    m_selection = {};
+    cx.notify();
+}
+
+// Ctrl+C copies the selection, Esc clears it.
+bool ChatTranscriptView::keyDown(const at::KeyDownEvent &e, at::App &app, at::Context<ChatTranscriptView> &cx)
+{
+    if (!m_selection.active())
+        return false;
+    const at::Keystroke &k = e.keystroke;
+    if ((k.modifiers.control || k.modifiers.platform) && k.key == u"c") {
+        app.writeToClipboard(u16View(selectedText()));
+        return true;
+    }
+    if (k.key != u"escape")
+        return false;
+    clearSelection(cx);
+    return true;
 }
 
 void ChatTranscriptView::act(const QString &action, const QVariantMap &args) const

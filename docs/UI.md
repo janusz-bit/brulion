@@ -7290,7 +7290,8 @@ the accent its round swatches (one line beside the text, even lines below it on 
 group is as tall as its rows (the view tells its height), so the page scrolls it with the rest.
 
 The AI chat's messages are drawn by Atrament only with `--atrament-chat` (`DevTools.atramentChat`,
-where Atrament is built; a developer's until drawings, the work log and selection are drawn): `qml/views/ChatAtramentList.qml` over
+where Atrament is built; a developer's until drawings, the work log and a finger's selection are
+drawn): `qml/views/ChatAtramentList.qml` over
 `src/app/views/atrament/chattranscript.h` in the `chatMessages` ListView's place. A message is a row
 as the delegate draws it — its day above it, the "not sent" rule, a reported or hidden answer's line
 with Show / Fold, a sub-conversation's header, the bubble (the user's on the right on the accent,
@@ -7302,8 +7303,9 @@ list's; the list opens at its end and stays there while messages come. The list'
 turn's changes, the answer being written, the cards, the waiting messages — stays QML (ChatView's
 `chatFooter`), placed by Atrament under the last message and kept at the bottom while it grows.
 A message's pictures are above its text as the delegate's (one up to 280 px wide, several two to a
-line, cropped to fill; a click opens the picture's page). Not drawn yet: drawings, the work log,
-selecting a message's text.
+line, cropped to fill; a click opens the picture's page). A drag selects a message's text (across
+its blocks), Ctrl+C copies it, Esc or a click clears it, and the menu's Copy copies the selection.
+Not drawn yet: drawings, the work log, a finger's selection.
 
 ### Pictures hold their pixels only near the view
 

@@ -1111,7 +1111,12 @@ FocusScope {
             root.report(row)
         else if (what === "unflag")
             root.flag(row + 1, "")
-        else if ((what === "copy" || what === "source") && tools.copyText(what === "copy" ? markdown : source))
+        else if (what === "copy" || what === "source")
+            root.copyText(what === "copy" ? markdown : source)
+    }
+    /// Copies `text` (a toast says so).
+    function copyText(text: string): void {
+        if (tools.copyText(text))
             AppController.toast(qsTr("Copied"), "success")
     }
     /// The menu of a message drawn by Atrament (ChatAtramentList's): its text read here.
