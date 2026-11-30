@@ -6,8 +6,8 @@ import Brulion
 // ChatAtramentList — the AI chat's messages drawn by Atrament (`--atrament-chat`; docs/ATRAMENT.md
 // "The views in Atrament (M3)", step 11): the rows of ChatView's ChatMessageModel as an Atrament
 // list (views/atrament/chattranscript.h). ChatView loads it by file name where Atrament is built
-// and shows it in its ListView's place — without the list's footer yet (the turn's changes, the live
-// answer, the cards: still the QML list's, so the flag is a developer's until they are drawn). A
+// and shows it in its ListView's place, the list's footer (the turn's changes, the live answer, the
+// cards: ChatView's chatFooter, still QML) made here and placed under the messages by AtramentView. A
 // link clicked, a message's menu (ChatMessageMenu, at the pointer), Show / Fold on a flagged answer
 // and a sub-conversation's header go to ChatView's atramentAction().
 AtramentView {
@@ -22,6 +22,16 @@ AtramentView {
     /// A search's match: the message at this line of the page framed a moment (−1: none).
     property int foundLine: -1
 
+    /// ChatView's footer (the turn's changes, the answer being written, the cards): made here,
+    /// placed under the messages by AtramentView (its `footer`: the view keeps room for it).
+    property Component footerComponent
+    Loader {
+        id: footerLoader
+        sourceComponent: list.footerComponent
+        onLoaded: list.footer = footerLoader.item as Item
+    }
+
+    clip: true // (the footer scrolled out of the view)
     view: "chat"
     viewLook: ({
         background: Theme.bg,

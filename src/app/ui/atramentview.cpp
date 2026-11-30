@@ -1190,6 +1190,11 @@ void AtramentView::setFooter(QQuickItem *item)
     if (m_page && m_page->host)
         m_page->host->setFooter(item);
 #endif
+    // (A view other than the editor's keeps room for it: its height told as it changes.)
+    disconnect(m_footerHeight);
+    if (item)
+        m_footerHeight = connect(item, &QQuickItem::heightChanged, this, &AtramentView::tellViewFooterHeight);
+    tellViewFooterHeight();
     Q_EMIT footerChanged();
 }
 
@@ -1279,6 +1284,7 @@ void AtramentView::placeHostedChildren()
         }
     }
 #endif
+    placeViewFooter();
 }
 
 // The database cell clicked, told once its row's delegate is made (the frame after the click; a row

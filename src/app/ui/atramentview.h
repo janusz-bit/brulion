@@ -666,6 +666,12 @@ public:
     static void tellContentHeight(QPointer<AtramentView> guard, qreal height);
 
 private:
+    // A view other than the editor's with `footer` (the chat's QML under its messages): the
+    // item's height told to the view, which keeps room for it; after each frame the item put
+    // where the view laid that room out (its part "footer"), hidden while it is not.
+    void tellViewFooterHeight();
+    void placeViewFooter();
+    QMetaObject::Connection m_footerHeight;
     std::shared_ptr<Views> m_views;
     QPointer<QObject> m_viewModel;
     QVariantMap m_viewLook;

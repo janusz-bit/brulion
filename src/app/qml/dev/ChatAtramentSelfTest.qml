@@ -9,7 +9,7 @@ import Brulion
 // jutro.md"}' --editor-script chat-atrament-selftest --atrament-chat`, ctest
 // tst_views_qml_atrament_chat). It writes a conversation into the demo's notebook, then with real
 // clicks through the window: the question's bubble on the right, the answer's on the left with its
-// blocks; a right click on the answer opening its menu at the pointer (the AI's: Report response);
+// blocks, ChatView's footer placed under it; a right click on the answer opening its menu at the pointer (the AI's: Report response);
 // a click on the answer's link opening the page (the chat view goes, this test with it: its last
 // check is made as it is destroyed).
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
@@ -78,6 +78,11 @@ Item {
             test.check(test._question.x > test._other.x && test._question.x + test._question.width > test._other.x + test._other.width,
                        "the question's bubble on the right, the answer's on the left: " + test._question.x + " / " + test._other.x)
             test.check(test._other.height > 4 * Theme.textBase, "the answer's blocks drawn: " + test._other.height + " px")
+            const footer = test.list.footer
+            test.check(footer !== null && footer.visible && footer.y >= test._other.y + test._other.height - 1
+                       && footer.x > 0 && footer.x + footer.width < test.list.width && footer.width > test.list.width / 2,
+                       "the list's footer (QML) under the last message, as wide as a message: "
+                       + (footer !== null ? footer.x + "," + footer.y + " " + footer.width : "none"))
             events.mouseClick(test.list, test._other.x + 24, test._other.y + 12, Qt.RightButton, Qt.NoModifier, -1)
         }
         if (test.at())

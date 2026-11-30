@@ -87,7 +87,7 @@ public:
     using Look = ChatLook;
     // A drawn row's parts: the row, the bubble, its first link, the day, a flagged line's Show /
     // Fold, a sub-conversation's header, the time.
-    enum class Part { Row, Bubble, Link, Day, Reveal, Wake, Time };
+    enum class Part { Row, Bubble, Link, Day, Reveal, Wake, Time, Footer };
     static Part partNamed(const QString &name);
 
     ChatTranscriptView(atrament::Context<ChatTranscriptView> &cx, QAbstractItemModel *model);
@@ -97,6 +97,9 @@ public:
 
     atrament::AnyElement render(atrament::Window &window, atrament::Context<ChatTranscriptView> &cx);
     void setLook(ChatLook look, atrament::Context<ChatTranscriptView> &cx);
+    // The QML footer's height (AtramentView's `footer` item: ChatView's turn, live answer, cards):
+    // room for it under the last message, its place the part "footer" of row −1.
+    void setFooterHeight(float height, atrament::Context<ChatTranscriptView> &cx);
     const ChatLook &look() const { return m_look; }
 
     std::function<void(const QString &action, const QVariantMap &args)> onAction;
@@ -131,6 +134,7 @@ private:
     Message messageAt(int row) const;
     const std::vector<ChatBlock> &blocksOf(const Message &m);
     atrament::AnyElement renderRow(std::size_t row);
+    atrament::AnyElement footer(float lastGap);
     atrament::AnyElement dayHeader(int row, const Message &m);
     atrament::AnyElement notSentRule() const;
     atrament::AnyElement flaggedLine(int row, const Message &m);
@@ -140,6 +144,8 @@ private:
     atrament::Div withMenu(atrament::Div &&bubble, int row, const Message &m) const;
     atrament::AnyElement timeLine(int row, const Message &m);
     atrament::AnyElement block(int row, const ChatBlock &b);
+    atrament::AnyElement listItem(int row, const ChatBlock &b);
+    atrament::AnyElement quote(int row, const ChatBlock &b);
     atrament::AnyElement richText(int row, const markdown::RenderedText &text);
     atrament::AnyElement codeBlock(const ChatBlock &b) const;
     atrament::AnyElement table(int row, const ChatTable &t);
@@ -154,6 +160,7 @@ private:
     ModelRows m_rows;
     bool m_opened = false; // shown at its end once it had rows
     float m_rowWidth = 0;  // the last frame's: a message's row inside the side margins
+    float m_footerHeight = 0;
     int m_parses = 0;
     std::unordered_map<int, Parsed> m_parsed;
     std::unordered_map<int, DrawnLink> m_links; // by row, the last frame's

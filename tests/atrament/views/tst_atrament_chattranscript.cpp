@@ -182,6 +182,7 @@ private Q_SLOTS:
     void tableGrid();
     void listNesting();
     void ruleDrawn();
+    void quoteAndTask();
     void linkFollowed();
     void menuAtThePointer();
     void menuOnALongPress();
@@ -200,6 +201,7 @@ private Q_SLOTS:
     void bubblePaddingAndSpacing();
     void emptyMessageBubble();
     void firstLinkOfMany();
+    void footerReserved();
     void lookFromItsMap();
 };
 
@@ -350,6 +352,30 @@ void TestAtramentChatTranscript::ruleDrawn()
             q && q->background.color == h.chat().look().border && q->bounds.height() == 1)
             ++lines;
     QCOMPARE(lines, 1);
+}
+
+// A quote: a bar of the border's colour on its left, its text muted beside it; a task item: its box
+// in its text, no bullet.
+void TestAtramentChatTranscript::quoteAndTask()
+{
+    Harness h(700, 700, false);
+    h.model.appendRow(message(u"assistant"_s, u"> Cytat z „Lalki”\n\n- [ ] kupić bułki"_s, 1));
+    h.tw.settle();
+    const ChatLook &look = h.chat().look();
+    QCOMPARE(h.framed(look.border, {0, 0, 0, 3}), 1);
+    const at::AccessibilityNode *cytat = h.node(at::Role::Text, u"Lalki");
+    QVERIFY(cytat);
+    const auto [c0, c1] = h.glyphs(cytat->bounds);
+    QVERIFY(c0 >= cytat->bounds.left());
+    int muted = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == look.muted
+                                                                   && g->bounds.center().y < cytat->bounds.bottom()
+                                                                   && g->bounds.center().y > cytat->bounds.top())
+            ++muted;
+    QVERIFY2(muted > 10, qPrintable(QString::number(muted)));
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"kupić bułki"_s) && !dump.contains(u"•"_s), qPrintable(dump));
 }
 
 // A click on a link asks to follow it (its href and the message's row).
@@ -607,6 +633,7 @@ void TestAtramentChatTranscript::revealAndParts()
     // (What the last frame drew: the end it showed before is gone.)
     QCOMPARE(h.chat().partBounds(39, ChatTranscriptView::Part::Row), std::nullopt);
     QCOMPARE(h.chat().currentRow(), -1);
+    QVERIFY(ChatTranscriptView::partNamed(u"footer"_s) == ChatTranscriptView::Part::Footer);
     const std::pair<QString, ChatTranscriptView::Part> names[] = {
             {u"bubble"_s, ChatTranscriptView::Part::Bubble}, {u"link"_s, ChatTranscriptView::Part::Link},
             {u"day"_s, ChatTranscriptView::Part::Day},       {u"reveal"_s, ChatTranscriptView::Part::Reveal},
@@ -665,6 +692,45 @@ void TestAtramentChatTranscript::firstLinkOfMany()
     h.tw.settle();
     h.tw.simulateClick(h.part(0, ChatTranscriptView::Part::Link).center());
     QVERIFY2(h.actions.last().contains(u"Alfa"_s), qPrintable(h.actions.last()));
+}
+
+// The list's footer: as tall as the view is told (ChatView's QML footer, placed there by
+// AtramentView), under the last message as wide as a message's row; kept at the view's bottom while
+// it grows at the end; scrolled up, its growth moves nothing.
+void TestAtramentChatTranscript::footerReserved()
+{
+    Harness h(700, 500, false);
+    for (int i = 1; i <= 20; ++i)
+        h.model.appendRow(message(i % 2 ? u"user"_s : u"assistant"_s, u"Wiadomość numer %1"_s.arg(i), i));
+    h.setLook({{u"conversation"_s, u"AI/Rozmowa.md"_s}});
+    const auto setFooter = [&h](float height) {
+        h.view.update(h.app, [height](ChatTranscriptView &v, at::Context<ChatTranscriptView> &cx) {
+            v.setFooterHeight(height, cx);
+        });
+        h.tw.settle();
+    };
+    setFooter(120);
+    const at::Rect footer = h.part(-1, ChatTranscriptView::Part::Footer);
+    const at::Rect last = h.part(19, ChatTranscriptView::Part::Row);
+    QCOMPARE(footer.height(), 120.0f);
+    QVERIFY(footer.top() >= last.bottom() - 0.5f);
+    QCOMPARE(footer.left(), h.chat().look().sideMargin);
+    QCOMPARE(footer.width(), 700 - 2 * h.chat().look().sideMargin);
+    QVERIFY2(footer.bottom() <= 500.5f && footer.bottom() > 480, qPrintable(QString::number(footer.bottom())));
+    // Growing at the end (the answer being written): its bottom stays at the view's.
+    setFooter(260);
+    QVERIFY2(h.part(-1, ChatTranscriptView::Part::Footer).bottom() > 480,
+             qPrintable(QString::number(h.part(-1, ChatTranscriptView::Part::Footer).bottom())));
+    QCOMPARE(h.part(-1, ChatTranscriptView::Part::Footer).height(), 260.0f);
+    // Scrolled up: its growth moves nothing.
+    h.tw.simulateScroll({350, 250}, {0, -400});
+    h.tw.settle();
+    int shown = 0;
+    while (shown < 20 && !h.chat().partBounds(shown, ChatTranscriptView::Part::Row))
+        ++shown;
+    const at::Rect before = h.part(shown, ChatTranscriptView::Part::Row);
+    setFooter(300);
+    QCOMPARE(h.part(shown, ChatTranscriptView::Part::Row).top(), before.top());
 }
 
 void TestAtramentChatTranscript::lookFromItsMap()

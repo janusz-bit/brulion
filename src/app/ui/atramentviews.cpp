@@ -5,7 +5,7 @@
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
 // `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —,
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
-// (Code mode's diff rows);
+// (Code mode's diff rows); a view with a list footer (the chat's) has the `footer` item placed there;
 // their look from `viewLook` and
 // the item's colours, their rows' requests as `viewAction` (x, y in this item: the Atrament window's
 // coordinates are the item's).
@@ -51,6 +51,7 @@ struct AtramentView::Views {
     virtual int currentRow() const = 0;
     virtual void setCurrentRow(int row) = 0;
     virtual void showRow(int row) = 0;
+    virtual void setFooterHeight(float height) = 0;
 };
 
 #ifdef BRULION_HAS_ATRAMENT_VIEWS
@@ -90,6 +91,12 @@ struct EntityViews final : AtramentView::Views {
     void setCurrentRow(int row) override
     {
         entity.update(app, [row](View &v, at::Context<View> &cx) { v.revealRow(row, cx); });
+    }
+    void setFooterHeight([[maybe_unused]] float height) override
+    {
+        // (Only a view with a list footer keeps room for one: the chat's.)
+        if constexpr (requires(View &v, at::Context<View> &cx) { v.setFooterHeight(height, cx); })
+            entity.update(app, [height](View &v, at::Context<View> &cx) { v.setFooterHeight(height, cx); });
     }
     void showRow(int row) override
     {
@@ -236,6 +243,7 @@ bool AtramentView::attachOtherView()
         return true; // (attached once the model is set)
     }
     applyViewLook();
+    tellViewFooterHeight();
     attach(atramentApp(), m_views->view());
     m_attached = true;
     return true;
@@ -252,6 +260,24 @@ void AtramentView::applyViewLook()
     if (!look.contains(u"text"_s))
         look.insert({{u"text"_s, m_textColor}, {u"muted"_s, m_mutedColor}, {u"link"_s, m_linkColor}});
     m_views->setLook(look);
+}
+
+void AtramentView::tellViewFooterHeight()
+{
+    if (m_views)
+        m_views->setFooterHeight(m_footer ? float(m_footer->height()) : 0.0f);
+}
+
+void AtramentView::placeViewFooter()
+{
+    if (!m_views || !m_footer)
+        return;
+    const std::optional<at::Rect> b = m_views->partBounds(-1, u"footer"_s);
+    m_footer->setVisible(b.has_value());
+    if (!b)
+        return;
+    m_footer->setPosition(QPointF(b->left(), b->top()));
+    m_footer->setWidth(b->width());
 }
 
 QRectF AtramentView::viewPartRect(int row, const QString &part) const

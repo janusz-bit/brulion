@@ -2498,6 +2498,23 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     Atrament's surface); the wheel goes on to the list. ChatView's footer becomes a Component both
     lists use (the ListView's `footer`, the Atrament list's item). With it the chat drawn by Atrament
     lacks only pictures, drawings, the work log and selection: then `viewsAtrament` draws it.
+    **Built** (2026-11-30) as designed: `ChatTranscriptView::setFooterHeight` (the list's footer: a
+    box of that height inside the side margins, the part "footer" of row −1, then the last gap),
+    AtramentView's `tellViewFooterHeight` / `placeViewFooter` (atramentviews.cpp; the item's
+    `heightChanged` told, the item put on the part after each frame, hidden while it is not laid
+    out), ChatView's footer a Component (`chatFooter`: the ListView's `footer`, or made by
+    ChatAtramentList and set as its `footer`; as wide as a message: `footerWidth`). Tests:
+    `tst_atrament_chattranscript` footerReserved (its room under the last message, its bottom at the
+    view's while it grows at the end, scrolled up its growth moving nothing), the self-test (the
+    footer placed under the last message, as wide as a message).
+    **Next, pictures** (design, 2026-11-30): a message's pictures (the model's `pictures` URLs and
+    `picturePaths`) above its text as ChatView draws them — one as wide as the bubble allows (at
+    most 280 px), several two to a line, each as tall as its picture's shape allows up to ¾ of its
+    width, cropped to fill (`ObjectFit::Cover`), the corners of the bubble's inner radius —, decoded
+    by the editor's PictureCache at the size shown (a placeholder on the sunken ground meanwhile;
+    the cache's `changed` draws the view again), a click asking `picture {path}` (ChatView opens the
+    page), each an Image for screen readers ("Picture <path>"). The bubble's width counts them (as
+    wide as the widest of its text and its pictures).
 
 ### After the three views
 

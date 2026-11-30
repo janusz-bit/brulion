@@ -109,7 +109,8 @@ ChatTranscriptView::Part ChatTranscriptView::partNamed(const QString &name)
                        {u"day"_s, Part::Day},
                        {u"reveal"_s, Part::Reveal},
                        {u"wake"_s, Part::Wake},
-                       {u"time"_s, Part::Time}},
+                       {u"time"_s, Part::Time},
+                       {u"footer"_s, Part::Footer}},
                       Part::Row);
 }
 
@@ -223,11 +224,28 @@ at::AnyElement ChatTranscriptView::render(at::Window &window, at::Context<ChatTr
                             })
                            .trackScroll(m_rows.list())
                            .header([edge](at::Window &, at::App &) -> at::AnyElement { return at::div().h(edge); })
-                           .footer([lastGap](at::Window &, at::App &) -> at::AnyElement {
-                               return at::div().h(std::max(0.0f, lastGap));
+                           .footer([self, lastGap](at::Window &, at::App &) -> at::AnyElement {
+                               return self->footer(lastGap);
                            })
                            .ariaLabel(u"Messages")
                            .flex1());
+}
+
+// Under the last message: the room the QML footer takes (AtramentView puts it on the part, as wide
+// as a message's row), then the list's last gap.
+at::AnyElement ChatTranscriptView::footer(float lastGap)
+{
+    return at::div()
+            .flexCol()
+            .px(m_look.sideMargin)
+            .child(at::div().relative().h(m_footerHeight).child(m_parts.tracker(-1, Part::Footer, false)))
+            .child(at::div().h(std::max(0.0f, lastGap)));
+}
+
+void ChatTranscriptView::setFooterHeight(float height, at::Context<ChatTranscriptView> &cx)
+{
+    m_footerHeight = height; // (told when it changes: AtramentView's heightChanged)
+    cx.notify();
 }
 
 // A message's row (ChatView.qml's delegate): its day, the "not sent" rule, a flagged answer's line,
@@ -446,25 +464,30 @@ at::AnyElement ChatTranscriptView::block(int row, const ChatBlock &b)
                 .role(at::Role::Heading)
                 .child(richText(row, b.text));
     }
-    case ChatBlockKind::ListItem: {
-        at::Div item = at::div().flexRow().gap(6).pl(float(b.depth) * 18);
-        if (!b.marker.isEmpty())
-            std::move(item).child(at::div().minW(14).textColor(m_look.muted).child(at::text(u16View(b.marker))));
-        return std::move(item).child(at::div().flex1().minW0().child(richText(row, b.text)));
-    }
-    case ChatBlockKind::Quote:
-        return at::div()
-                .borderL(3)
-                .borderColor(m_look.border)
-                .pl(10)
-                .textColor(m_look.muted)
-                .child(richText(row, b.text));
+    case ChatBlockKind::ListItem: return listItem(row, b);
+    case ChatBlockKind::Quote: return quote(row, b);
     case ChatBlockKind::Code: return codeBlock(b);
     case ChatBlockKind::Rule: return at::div().h(1).my(m_look.space1).bg(m_look.border);
     case ChatBlockKind::Table: return table(row, b.table);
     case ChatBlockKind::Paragraph: break;
     }
     return richText(row, b.text);
+}
+
+// A list item: in by its depth, its bullet or number in a column of its own (a task: its box in the
+// text instead), its text beside it.
+at::AnyElement ChatTranscriptView::listItem(int row, const ChatBlock &b)
+{
+    at::Div item = at::div().flexRow().gap(6).pl(float(b.depth) * 18);
+    if (!b.marker.isEmpty())
+        std::move(item).child(at::div().minW(14).textColor(m_look.muted).child(at::text(u16View(b.marker))));
+    return std::move(item).child(at::div().flex1().minW0().child(richText(row, b.text)));
+}
+
+// A quote (a callout too): a bar on its left, its text muted.
+at::AnyElement ChatTranscriptView::quote(int row, const ChatBlock &b)
+{
+    return at::div().borderL(3).borderColor(m_look.border).pl(10).textColor(m_look.muted).child(richText(row, b.text));
 }
 
 // A text of a message: its runs as the editor draws them, its links asking to be followed (a

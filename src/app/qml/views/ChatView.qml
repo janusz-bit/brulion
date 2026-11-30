@@ -176,6 +176,8 @@ FocusScope {
     /// step 11): ChatAtramentList in the ListView's place, without its footer yet.
     readonly property bool messagesAtrament: DeviceInfo.atrament && DevTools.atramentChat
     property var selfTestValues: ({})
+    /// The list's footer as wide as a message (inside the list's side margins).
+    readonly property real footerWidth: list.width - list.leftMargin - list.rightMargin
     /// The words between the "not sent" rule's lines: the model does not get the messages above.
     readonly property string notSentWords: root.chats.onDevice
                                            ? qsTr("The model on this device does not get the %n message(s) above: too long for it", "", messages.omitted)
@@ -1951,7 +1953,8 @@ FocusScope {
                     }
                 }
                 // Drawn by Atrament (messagesAtrament): loaded by file name — it exists only where
-                // Atrament is built; the ListView below stays, without rows, for its footer's state.
+                // Atrament is built; it makes the list's footer itself (chatFooter, placed under the
+                // messages), the ListView below stays without rows or footer.
                 Loader {
                     id: atramentMessages
                     anchors.fill: parent
@@ -1960,6 +1963,7 @@ FocusScope {
                     onLoaded: {
                         QmlCall.set(atramentMessages.item, "chatView", root)
                         QmlCall.set(atramentMessages.item, "viewModel", messages)
+                        QmlCall.set(atramentMessages.item, "footerComponent", chatFooter)
                     }
                     Binding {
                         target: atramentMessages.item
@@ -2409,8 +2413,15 @@ FocusScope {
                         }
                     }
 
-                    footer: Item {
-                        width: ListView.view.width - ListView.view.leftMargin - ListView.view.rightMargin
+                    footer: root.messagesAtrament ? null : chatFooter
+                }
+                // The list's footer: the turn's changes, the answer being written, the status, the
+                // cards, a held turn, the waiting messages — the ListView's, or put under the messages
+                // drawn by Atrament (ChatAtramentList's `footer`: AtramentView places it).
+                Component {
+                    id: chatFooter
+                    Item {
+                        width: root.footerWidth
                         height: footerColumn.implicitHeight + (footerColumn.implicitHeight > 0 ? Theme.space2 : 0)
                         // (What the AI does grows the end: kept in view while the list follows it.)
                         onHeightChanged: if (root.following && root.busyHere) toEnd.restart()
