@@ -1,0 +1,293 @@
+// All pages drawn by Atrament (src/app/views/atrament/pagesview.h; docs/ATRAMENT.md "The views in
+// Atrament (M3)", All pages): rows of PageListModel's roles (a QStandardItemModel with them here: the
+// view reads nothing else) drawn headless on Atrament's test platform — wide, a row of columns (the
+// title with the filter's matches, the folder, the change, the backlinks, the tags), narrow, the
+// title over one line of details; a daily note by its date in words; the folder's subfolders above
+// the pages; clicks, the menu, the keys asking their actions; the rows following the model.
+#include "pagelistmodel.h"
+#include "pageicons.h"
+#include "pagesview.h"
+#include "text/fonts.h"
+#include "ui/testplatform.h"
+
+#include <QStandardItemModel>
+#include <QTest>
+
+#include <memory>
+
+using namespace brulion;
+using namespace brulion::views::atr;
+using brulion::content::PageListModel;
+using namespace Qt::StringLiterals;
+namespace at = brulion::atrament;
+
+namespace {
+
+std::shared_ptr<at::FontCollection> loadFonts()
+{
+    static std::shared_ptr<at::FontCollection> fonts = [] {
+        auto f = std::make_shared<at::FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
+        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
+            f->addFontFile(dir + file);
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+QString str(std::u16string_view s)
+{
+    return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
+}
+
+QStandardItem *page(const QString &path, const QString &title, const QString &folder, const QString &modified,
+                    int backlinks, const QStringList &tags, const QVariantList &matches = {}, const QString &journal = {})
+{
+    auto *item = new QStandardItem;
+    item->setData(path, PageListModel::PathRole);
+    item->setData(title, PageListModel::TitleRole);
+    item->setData(folder, PageListModel::FolderRole);
+    item->setData(modified, PageListModel::ModifiedLabelRole);
+    item->setData(backlinks, PageListModel::BacklinksRole);
+    item->setData(tags, PageListModel::TagsRole);
+    item->setData(matches, PageListModel::TitleMatchesRole);
+    item->setData(journal, PageListModel::JournalDateRole);
+    return item;
+}
+
+struct Harness {
+    QStandardItemModel model;
+    std::shared_ptr<at::TestPlatform> platform = std::make_shared<at::TestPlatform>();
+    at::App app{platform, loadFonts()};
+    at::TestWindow &tw;
+    at::Entity<PagesView> view;
+    QStringList actions;
+
+    explicit Harness(bool wide = true, const QVariantList &folders = {})
+        : tw(platform->newWindow({wide ? 1000.0f : 400.0f, 700}, 1))
+    {
+        model.appendRow(page(u"Projekty/Łazienka.md"_s, u"Łazienka"_s, u"Projekty"_s, u"today 09:12"_s, 3,
+                             {u"remont"_s, u"dom"_s}, {0, 1}));
+        model.appendRow(page(u"Zakupy.md"_s, u"Zakupy"_s, QString(), u"yesterday"_s, 0, {}));
+        model.appendRow(page(u"journals/2026-10-13.md"_s, u"2026-10-13"_s, u"journals"_s, u"13 Oct"_s, 1, {}, {0},
+                             u"2026-10-13"_s));
+        view = app.newEntity<PagesView>(&model);
+        view.update(app, [this, wide, folders](PagesView &v, at::Context<PagesView> &cx) {
+            v.formatDate = [](const QString &date) { return u"wtorek, 13 października "_s + date.left(4); };
+            v.onAction = [this](const QString &action, const QVariantMap &args) {
+                QStringList parts{action};
+                for (auto it = args.cbegin(); it != args.cend(); ++it)
+                    parts.append(it.key() + u'=' + it.value().toString());
+                actions.append(parts.join(u' '));
+            };
+            PagesLook look;
+            look.wide = wide;
+            look.folders = folders;
+            look.journalsFolder = u"journals"_s;
+            v.setLook(look, cx);
+        });
+        app.openWindow(tw, view);
+        window().setAccessibilityEnabled(true);
+        tw.settle();
+    }
+    const PagesView &pages() { return view.read(app); }
+    at::Window &window() { return *app.windows().front(); }
+    at::Rect part(int row, PagesView::Part p) { return pages().partBounds(row, p).value_or(at::Rect{}); }
+    QString dump() { return str(window().accessibilityTree().dump()); }
+    const at::AccessibilityNode *node(at::Role role, std::u16string_view name)
+    {
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name.find(name) != std::u16string_view::npos)
+                return n;
+        return nullptr;
+    }
+    void keys(std::u16string_view k)
+    {
+        tw.simulateKeystrokes(k);
+        tw.settle();
+    }
+    // The glyphs drawn in `colour` (the title's matches).
+    int glyphs(at::Color colour)
+    {
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == colour)
+                ++n;
+        return n;
+    }
+};
+
+QVariantList folders()
+{
+    return {QVariantMap{{u"path"_s, u"Projekty"_s}, {u"name"_s, u"Projekty"_s}, {u"pages"_s, 12}},
+            QVariantMap{{u"path"_s, u"journals"_s}, {u"name"_s, u"journals"_s}, {u"pages"_s, 30}}};
+}
+
+} // namespace
+
+class TestAtramentPages : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
+    void wideRowsDrawn();
+    void narrowRowsDrawn();
+    void clicksOpenAndMenus();
+    void keysMoveAndOpen();
+    void foldersAbovePages();
+    void rowsFollowTheModel();
+    void lookFromItsMap();
+};
+
+// Wide: each page a row of columns — its title (a daily note's date in words) with the filter's
+// matches in the accent and bold, its folder, its change, its backlinks ("–" for none), its tags —
+// named for screen readers by its title and folder; the columns of all rows aligned.
+void TestAtramentPages::wideRowsDrawn()
+{
+    Harness h;
+    QCOMPARE(h.pages().drawnRows(), 3);
+    const QString dump = h.dump();
+    for (const QString &text : {u"Łazienka"_s, u"Projekty"_s, u"today 09:12"_s, u"\"3\""_s, u"#remont #dom"_s, u"Zakupy"_s,
+                                u"\"–\""_s, u"wtorek, 13 października 2026"_s})
+        QVERIFY2(dump.contains(text), qPrintable(text + u" in "_s + dump));
+    QVERIFY2(dump.contains(u"listItem \"Łazienka, Projekty\""_s), qPrintable(dump));
+    QVERIFY2(!dump.contains(u"\"2026-10-13\""_s), qPrintable(dump)); // (its date in words)
+    // "Łaz…": two matched characters; none on the daily note (its title is not the matched text).
+    QCOMPARE(h.glyphs(h.pages().look().match), 2);
+    // The columns: the folder of every row at the same x, the change beside it.
+    const at::Rect folder0 = h.part(0, PagesView::Part::Folder);
+    const at::Rect folder1 = h.part(1, PagesView::Part::Folder);
+    QCOMPARE(folder0.left(), folder1.left());
+    QVERIFY(h.part(0, PagesView::Part::Modified).left() >= folder0.right());
+    QVERIFY(h.part(1, PagesView::Part::Row).top() >= h.part(0, PagesView::Part::Row).bottom() - 0.5f);
+    QCOMPARE(h.part(0, PagesView::Part::Row).height(), h.pages().look().rowHeight);
+}
+
+// Narrow: the title over "folder · change · N links · #tags".
+void TestAtramentPages::narrowRowsDrawn()
+{
+    Harness h(false);
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"Projekty · today 09:12 · 3 link(s) · #remont #dom"_s), qPrintable(dump));
+    QVERIFY2(dump.contains(u"\"yesterday\""_s), qPrintable(dump)); // (no folder, links nor tags: left out)
+    QVERIFY(!h.pages().partBounds(0, PagesView::Part::Folder));
+    QCOMPARE(h.part(0, PagesView::Part::Row).height(), h.pages().look().rowHeightTwoLine);
+}
+
+// A click opens the page (Ctrl: its modifiers, OpenIn's new tab), a middle click in a new tab, a
+// right click or a finger held asks for its menu where it was.
+void TestAtramentPages::clicksOpenAndMenus()
+{
+    Harness h;
+    h.tw.simulateClick(h.part(1, PagesView::Part::Row).center());
+    QCOMPARE(h.actions.last(), u"open modifiers=0 row=1"_s);
+    at::Modifiers ctrl;
+    ctrl.control = true;
+    h.tw.simulateClick(h.part(0, PagesView::Part::Row).center(), at::MouseButton::Left, ctrl);
+    QCOMPARE(h.actions.last(), u"open modifiers=%1 row=0"_s.arg(int(Qt::ControlModifier)));
+    h.tw.simulateClick(h.part(2, PagesView::Part::Row).center(), at::MouseButton::Middle);
+    QCOMPARE(h.actions.last(), u"open row=2 target=tab"_s);
+    const at::Point p = h.part(0, PagesView::Part::Row).center();
+    h.tw.simulateClick(p, at::MouseButton::Right);
+    QCOMPARE(h.actions.last(), u"menu row=0 x=%1 y=%2"_s.arg(p.x).arg(p.y));
+    QCOMPARE(h.actions.size(), 4);
+    // A finger held: the menu too.
+    const at::Point q = h.part(1, PagesView::Part::Row).center();
+    h.tw.simulateTouchDown(q);
+    h.tw.advance(std::chrono::milliseconds(700));
+    h.tw.simulateTouchUp(q);
+    h.tw.settle();
+    QVERIFY2(h.actions.last().startsWith(u"menu row=1"_s), qPrintable(h.actions.join(u'|')));
+}
+
+// The keys while it has the focus: ↓ / ↑ move the current page (highlighted, kept in view), Enter
+// opens it, Ctrl+Enter in the side panel; ↑ on the first asks to go back to the filter.
+void TestAtramentPages::keysMoveAndOpen()
+{
+    Harness h;
+    h.view.update(h.app, [&h](PagesView &v, at::Context<PagesView> &) { v.focusHandle().focus(h.window()); });
+    h.view.update(h.app, [](PagesView &v, at::Context<PagesView> &cx) { v.revealRow(0, cx); });
+    h.tw.settle();
+    QCOMPARE(h.pages().currentRow(), 0);
+    h.keys(u"down");
+    QCOMPARE(h.pages().currentRow(), 1);
+    h.keys(u"down down");
+    QCOMPARE(h.pages().currentRow(), 2); // (the last stays)
+    h.keys(u"enter");
+    QCOMPARE(h.actions.last(), u"open newPane=false row=2"_s);
+    h.keys(u"ctrl-enter");
+    QCOMPARE(h.actions.last(), u"open newPane=true row=2"_s);
+    h.keys(u"up up up");
+    QCOMPARE(h.pages().currentRow(), 0);
+    QCOMPARE(h.actions.last(), u"up"_s);
+    QCOMPARE(h.actions.count(u"up"_s), 1);
+    // The current row highlighted alone.
+    QCOMPARE(h.pages().look().selected, PagesLook{}.selected);
+}
+
+// The folder's subfolders above its pages (the list's header: they scroll with them), "Folders"
+// over them: a click opens one, a right click asks for its menu; the journals folder's icon.
+void TestAtramentPages::foldersAbovePages()
+{
+    Harness h(true, folders());
+    const QString dump = h.dump();
+    QVERIFY2(dump.contains(u"heading \"Folders\""_s), qPrintable(dump));
+    const at::AccessibilityNode *projekty = h.node(at::Role::ListItem, u"Projekty, 12 page(s)");
+    QVERIFY2(projekty, qPrintable(dump));
+    QVERIFY(projekty->bounds.bottom() <= h.part(0, PagesView::Part::Row).top() + 0.5f);
+    h.tw.simulateClick(projekty->bounds.center());
+    QCOMPARE(h.actions.last(), u"folder path=Projekty"_s);
+    const at::AccessibilityNode *journals = h.node(at::Role::ListItem, u"journals, 30 page(s)");
+    QVERIFY(journals);
+    const at::Point p = journals->bounds.center();
+    h.tw.simulateClick(p, at::MouseButton::Right);
+    QCOMPARE(h.actions.last(), u"folderMenu path=journals x=%1 y=%2"_s.arg(p.x).arg(p.y));
+    // None: no heading.
+    Harness none;
+    QVERIFY(!none.dump().contains(u"Folders"_s));
+}
+
+// Rows inserted, removed and changed in the model: drawn as it says.
+void TestAtramentPages::rowsFollowTheModel()
+{
+    Harness h;
+    h.model.insertRow(0, page(u"Ogród.md"_s, u"Ogród"_s, QString(), u"now"_s, 0, {u"dom"_s}));
+    h.tw.settle();
+    QCOMPARE(h.pages().drawnRows(), 4);
+    QVERIFY(h.dump().contains(u"Ogród"_s));
+    h.model.removeRow(1);
+    h.tw.settle();
+    QVERIFY(!h.dump().contains(u"Łazienka"_s));
+    h.model.item(0)->setData(u"Ogród zimą"_s, PageListModel::TitleRole);
+    h.tw.settle();
+    QVERIFY2(h.dump().contains(u"Ogród zimą"_s), qPrintable(h.dump()));
+    QCOMPARE(h.pages().rowData(-1).title, QString());
+    QCOMPARE(h.pages().rowData(99).title, QString());
+}
+
+// The look from AtramentView.viewLook: colours, sizes, wide, the folders.
+void TestAtramentPages::lookFromItsMap()
+{
+    const PagesLook look = PagesLook::fromMap({{u"text"_s, QColor(u"#102030"_s)},
+                                               {u"tag"_s, QColor(u"#405060"_s)},
+                                               {u"rowHeight"_s, 40},
+                                               {u"rowHeightTwoLine"_s, 60},
+                                               {u"sideMargin"_s, 32},
+                                               {u"wide"_s, false},
+                                               {u"folders"_s, folders()},
+                                               {u"journalsFolder"_s, u"Dziennik"_s},
+                                               {u"uiFamily"_s, u"Brulion Inter"_s}});
+    QCOMPARE(look.text, at::rgb(0x102030));
+    QCOMPARE(look.tag, at::rgb(0x405060));
+    QCOMPARE(look.rowHeight, 40.0f);
+    QCOMPARE(look.rowHeightTwoLine, 60.0f);
+    QCOMPARE(look.sideMargin, 32.0f);
+    QVERIFY(!look.wide);
+    QCOMPARE(look.folders.size(), 2);
+    QCOMPARE(look.journalsFolder, u"Dziennik"_s);
+    QCOMPARE(look.uiFamily, std::u16string(u"Brulion Inter"));
+    QVERIFY(PagesLook::fromMap({}).wide);
+}
+
+QTEST_MAIN(TestAtramentPages)
+#include "tst_atrament_pages.moc"

@@ -72,6 +72,45 @@ FocusScope {
         { key: "tags", text: qsTr("Tags") }
     ]
 
+    /// The pages drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or `--atrament-views`;
+    /// where Atrament is built): AllPagesAtramentList in the ListView's place, the subfolders above
+    /// its pages (docs/ATRAMENT.md "The views in Atrament (M3)").
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    property var selfTestValues: ({})
+    /// What a row drawn by Atrament asks (views/atrament/pagesview.h's actions): what the delegates do.
+    MapHolder { id: actionInfo }
+    function atramentAction(action: string, args: var): void {
+        actionInfo.map = args
+        const row = 0 + AppController.routeInt(actionInfo.map, "row", -1)
+        const path = "" + AppController.routeText(actionInfo.map, "path")
+        const target = "" + AppController.routeText(actionInfo.map, "target")
+        const modifiers = 0 + AppController.routeInt(actionInfo.map, "modifiers", 0)
+        const newPane = AppController.routeFlag(actionInfo.map, "newPane")
+        const x = 0 + AppController.routeInt(actionInfo.map, "x", 0)
+        const y = 0 + AppController.routeInt(actionInfo.map, "y", 0)
+        const item = atramentPages.item
+        if (action === "open" && row >= 0)
+            root.open(row, newPane, target !== "" ? target : OpenIn.clickTarget(Qt.LeftButton, modifiers))
+        else if (action === "menu" && row >= 0 && item !== null)
+            rowMenu.openAt(row, item, x, y)
+        else if (action === "folder")
+            AppController.navigate({ view: "allPages", path: path })
+        else if (action === "folderMenu" && item !== null)
+            folderMenu.openAt(path, item, x, y)
+        else if (action === "up")
+            filterField.forceActiveFocus()
+    }
+    /// ↓ from the filter: the first page current, the keyboard the list's.
+    function enterList(): void {
+        if (root.usesAtrament && atramentPages.item !== null) {
+            QmlCall.call1(atramentPages.item, "viewRevealRow", 0)
+            atramentPages.item.forceActiveFocus()
+        } else {
+            list.currentIndex = 0
+            list.forceActiveFocus()
+        }
+    }
+
     function sortBy(key: string): void {
         if (pages.sortKey === key) {
             pages.descending = !pages.descending
@@ -175,10 +214,7 @@ FocusScope {
                 width: root.wide ? Math.min(360, root.toolbarWidth * 0.45) : root.toolbarWidth
                 placeholderText: root.folder !== "" ? qsTr("Filter pages in %1…").arg(root.folder) : qsTr("Filter pages…")
                 debounce: 120
-                Keys.onDownPressed: {
-                    list.currentIndex = 0
-                    list.forceActiveFocus()
-                }
+                Keys.onDownPressed: root.enterList()
                 onAccepted: if (pages.count > 0) root.open(0, false, "")
             }
             BButton {
@@ -299,13 +335,57 @@ FocusScope {
         }
 
         // ---- The pages ------------------------------------------------------------------------------------
+        // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is
+        // built; the ListView below stays, without rows, for its empty state.
+        Loader {
+            id: atramentPages
+            active: root.usesAtrament
+            visible: active && (pages.count > 0 || root.subfolders.length > 0)
+            Layout.fillWidth: true
+            Layout.fillHeight: visible
+            source: active ? "../content/AllPagesAtramentList.qml" : ""
+            onLoaded: {
+                QmlCall.set(atramentPages.item, "pagesView", root)
+                QmlCall.set(atramentPages.item, "viewModel", pages)
+            }
+            Binding {
+                target: atramentPages.item
+                property: "sideMargin"
+                value: root.rowMargin
+                when: atramentPages.item !== null
+            }
+            Binding {
+                target: atramentPages.item
+                property: "wide"
+                value: root.wide
+                when: atramentPages.item !== null
+            }
+            Binding {
+                target: atramentPages.item
+                property: "folders"
+                value: root.subfolders
+                when: atramentPages.item !== null
+            }
+        }
+        // Dev: the self-test of the pages drawn by Atrament (ctest tst_views_qml_atrament_pages).
+        Loader {
+            id: atramentSelfTest
+            active: DevTools.editorScript === "pages-atrament-selftest" && atramentPages.item !== null
+            onActiveChanged: {
+                if (!atramentSelfTest.active)
+                    return
+                root.selfTestValues = { pagesView: root, model: pages, list: atramentPages.item }
+                atramentSelfTest.setSource(Qt.resolvedUrl("../dev/AllPagesAtramentSelfTest.qml"), root.selfTestValues)
+            }
+        }
         ListView {
             id: list
             TouchFlick.enabled: true
+            visible: !atramentPages.visible
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: pages
+            model: root.usesAtrament ? null : pages
             currentIndex: -1
             keyNavigationEnabled: true
             boundsBehavior: Flickable.StopAtBounds
@@ -611,6 +691,11 @@ FocusScope {
             row = r
             popup(item, Math.min(item.width - width, item.width / 2), item.height / 2)
         }
+        /// At (x, y) of `item` (a row drawn by Atrament).
+        function openAt(r: int, item: Item, x: real, y: real): void {
+            row = r
+            popup(item, x, y)
+        }
         BMenuItem {
             text: qsTr("Open")
             iconName: "file-text"
@@ -664,6 +749,10 @@ FocusScope {
         function openFor(p: string, item: Item): void {
             path = p
             popup(item, Math.min(item.width - width, item.width / 2), item.height / 2)
+        }
+        function openAt(p: string, item: Item, x: real, y: real): void {
+            path = p
+            popup(item, x, y)
         }
         BMenuItem {
             text: qsTr("Open")
