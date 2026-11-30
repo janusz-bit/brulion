@@ -33635,6 +33635,26 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
 <context>
     <name>TasksView</name>
     <message>
+        <location filename="../src/app/qml/views/TasksView.qml" line="94"/>
+        <source>Moved to tomorrow</source>
+        <translation>Auf morgen verschoben</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/TasksView.qml" line="98"/>
+        <source>Task deleted</source>
+        <translation>Aufgabe gelöscht</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/tasksview.cpp" line="736"/>
+        <source>Tomorrow</source>
+        <translation>Morgen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/tasksview.cpp" line="737"/>
+        <source>Delete</source>
+        <translation>Löschen</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/views/TasksView.qml" line="172"/>
         <source>Timer stopped</source>
         <translation>Timer gestoppt</translation>

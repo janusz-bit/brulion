@@ -23,10 +23,12 @@ AtramentView {
     mutedColor: Theme.fgMuted
     linkColor: Theme.link
     backgroundColor: Theme.bg
+    // (The new look, Theme.newLook — DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Tasks": its
+    // fields from `newLook` on; off, the view reads none of them and the rows stay as they were.)
     viewLook: ({
         background: Theme.bg,
         hover: Theme.bgHover,
-        current: Theme.selection,
+        current: Theme.newLook ? Theme.bgSelected : Theme.selection,
         header: Theme.fgMuted,
         faint: Theme.fgFaint,
         box: Theme.borderStrong,
@@ -36,11 +38,28 @@ AtramentView {
         chipText: Theme.chipNeutralFg,
         dangerChip: Theme.chipOverdueBg,
         textSize: Theme.textMd,
-        lineHeight: Theme.lineHeightPx(Theme.textMd, 1.45),
+        lineHeight: Theme.lineHeightPx(Theme.textMd, Theme.newLook ? 1.5 : 1.45),
         smallSize: Theme.textXs,
         sideMargin: list.sideMargin,
         indent: Theme.space5,
-        uiFamily: Theme.fontUi
+        uiFamily: Theme.fontUi,
+        newLook: Theme.newLook,
+        touch: Theme.touchUi,
+        ink: Theme.fg,
+        reminder: Theme.chipReminderFg,
+        reminderChip: Theme.chipReminderBg,
+        dangerFill: Theme.danger,
+        onDanger: Theme.dangerFg,
+        swiped: Theme.bgElevated,
+        chipSize: Theme.textSm,
+        metaSize: Theme.textXs,
+        headerSize: Theme.textSm,
+        boxTarget: Theme.touchTarget,
+        rowRadius: Theme.radiusSm,
+        actionRadius: Theme.radiusLg,
+        narrowWidth: Theme.compactBreakpoint,
+        textFamily: Theme.fontEditor,
+        metaFamily: Theme.fontMono
     })
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Tasks")

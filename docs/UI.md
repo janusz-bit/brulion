@@ -28,8 +28,9 @@ components — no Material/Fusion look, so all targets look identical.
   tram map. `tst_ui_themepalette` checks every value on every layer;
   `tst_shell_newlook_goldens` compares the journal, a page (also in "Lines") and Settings →
   Appearance in both modes on the desktop and the phone, and Settings and Tasks drawn by Atrament
-  (`--atrament-views`), with their goldens (`tests/data/goldens/newlook`, shrunk to an eighth;
-  `BRULION_UPDATE_GOLDENS=1` writes them).
+  (`--atrament-views`; Tasks also in the old look), with their goldens (`tests/data/goldens/newlook`,
+  shrunk to an eighth; `BRULION_UPDATE_GOLDENS=1` writes them). Tasks follows it (below, "The task
+  list drawn by Atrament").
 * **Graphite, the default look** (since the redesign after 0.27.0, modelled on chat apps the
   person likes — Discord, FluffyChat, Instagram — rather than an IDE): **layers of grey instead of
   black and hairlines** — the rail darkest (`bgSunken` darkened), side panes `#16171b`, the page
@@ -7377,6 +7378,23 @@ priority chip its token's menu, on a link its menu; a click on a `#tag` filters,
 follows it, on the row opens the task's page at its line, on a header folds its section, on the
 subtasks' chip folds them; ↓ / ↑ move through the tasks (headers skipped), Space ticks the current
 one off, Enter opens it — the task now at its place becomes current when it moves into Done.
+
+In the new look (`Theme.newLook`, docs/REDESIGN.md "Screens → Tasks"; the view's `viewLook` gives
+`newLook` and its tokens, `TasksLook`) the list is Nocny 2's: Overdue first and all crimson (its
+label, count and chevron; its due chips and the open box's frame too), each header with its count
+and — Today, Tomorrow, This week — the days it covers in meta (`TaskListModel`'s `sectionRange`,
+"czw 15 paź", "sob 17 paź – nd 18 paź"); a task's 17-px box (a 44-px target on touch), its text in
+the editor's font (`Theme.fontEditor`, regular), then its chips in the same flow — each a capsule
+with its icon: the due date a calendar (crimson when overdue, with its word), scheduled an
+hourglass, a reminder an alarm clock (an alarm a bell) in amber, the recurrence its arrows, the
+priority an arrow in ink, never red — on the text's line while they fit: the text wraps first and a
+chip goes to the next line whole, never cut. Where the task is written (its page's icon, a day's
+calendar) is right-aligned at the row's end, or after the chips under 600 px. On touch a swipe left
+reveals "Tomorrow" (Layer 3: the task's due date — else its scheduled one — tomorrow, its time kept,
+PlanningActions.setTaskDate) and "Delete" (crimson: the task's list item with what is under it,
+PlanningActions.deleteTask), each with "Undo"; a short swipe goes back, a tap closes them, a mouse
+never swipes. Off, the rows stay as they were (`tst_shell_newlook_goldens` keeps Tasks in both looks;
+`tst_atrament_tasks` newLook*, the self-test `tst_views_qml_atrament_newlook[_phone]`).
 
 The same setting draws the Search view's results (`qml/content/SearchAtramentList.qml` over
 `src/app/views/atrament/searchview.h`) in its `ListView`'s place; the field, the recent searches and

@@ -72,6 +72,29 @@ struct TasksLook {
     float indent = 22; // per level of a subtask
     std::u16string uiFamily;
 
+    // The new look (Theme.newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Tasks"): its
+    // layout and the fields below. Off, none of them is read: the rows stay as they were.
+    bool newLook = false;
+    bool touch = false;                               // Theme.touchUi: the box's target, the swipe
+    atrament::Color ink = atrament::rgb(0x1f2430);    // the priority's chip, "Tomorrow" (Theme.fg)
+    atrament::Color reminder = atrament::rgb(0x8f5c00);         // a reminder's chip (Theme.chipReminderFg)
+    atrament::Color reminderChip = atrament::rgba(0xf2b33d38);  // (Theme.chipReminderBg)
+    atrament::Color dangerFill = atrament::rgb(0xc01f43);       // "Delete" (Theme.danger)
+    atrament::Color onDanger = atrament::rgb(0xffffff);         // its word (Theme.dangerFg)
+    atrament::Color swiped = atrament::rgb(0xf3f5f7);           // a row moved aside (Theme.bgElevated)
+    float chipSize = 12;     // a chip's words (Theme.textSm)
+    float metaSize = 11;     // a header's count and days (Theme.textXs)
+    float headerSize = 12;   // a header's label (Theme.textSm)
+    float boxSize = 17;      // the box drawn
+    float boxTarget = 44;    // its target on touch (Theme.touchTarget's minimum)
+    float rowRadius = 7;     // a row's corners (Theme.radiusSm)
+    float actionRadius = 14; // a swiped row's actions (Theme.radiusLg)
+    float actionWidth = 64;  // each of them
+    float whereWidth = 190;  // where it is written, at the row's end (desktop)
+    float narrowWidth = 600; // under it: where it is written follows the chips (Theme.compactBreakpoint)
+    std::u16string textFamily; // the task's text (Theme.fontEditor)
+    std::u16string metaFamily; // counts and days (Theme.fontMono)
+
     // From AtramentView.viewLook: its fields by name (colours as QColor or names, sizes, uiFamily;
     // text, muted and link: the text's palette); what a map lacks keeps its default.
     static TasksLook fromMap(const QVariantMap &look);
@@ -82,7 +105,8 @@ public:
     using Look = TasksLook;
     // The parts of a row the last frame drew (partBounds(); Chip: its chips that show a token, in
     // their order).
-    enum class Part { Row, Box, Text, Chip, AddDate };
+    // (Tomorrow, Delete: a swiped row's actions, new look on touch.)
+    enum class Part { Row, Box, Text, Chip, AddDate, Where, Tomorrow, Delete };
 
     TasksView(atrament::Context<TasksView> &cx, planning::TaskListModel *model);
     ~TasksView();
@@ -113,10 +137,13 @@ public:
     int nearestTask(int row) const;
     int taskFrom(int row, int step) const;
 
+    // The row whose actions a swipe left revealed (−1: none; new look on touch).
+    int swipedRow() const { return m_swipedRow; }
+
     // A row as the model's roles give it.
     struct RowData {
         bool header = false;
-        QString section, sectionLabel;
+        QString section, sectionLabel, sectionRange;
         int sectionCount = 0;
         bool collapsed = false;
         QString key, text, html, status, path, pageTitle, folder;
@@ -148,6 +175,29 @@ private:
     atrament::AnyElement chips(int row, const RowData &d);
     atrament::AnyElement chip(int row, const QString &text, bool danger, const QString &kind, const RowData &d);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Row); }
+    // The new look (TasksLook::newLook): its header, its task row and content, its box, its chips,
+    // where it is written; a finger's swipe on a row and the actions it reveals.
+    atrament::AnyElement newHeaderRow(int row, const RowData &d);
+    atrament::Div metaText(const QString &text, atrament::Color color) const;
+    atrament::AnyElement newTaskRow(int row, const RowData &d);
+    atrament::Div withRowSwipe(atrament::Div outer, int row, const RowData &d);
+    atrament::Div newRowContent(int row, const RowData &d);
+    atrament::AnyElement newTaskBox(int row, const RowData &d);
+    atrament::AnyElement newChip(int row, const QString &text, bool danger, const QString &kind, const RowData &d);
+    atrament::AnyElement withChipActions(atrament::Div pill, int row, const QString &text, const QString &kind,
+                                         const RowData &d);
+    atrament::AnyElement whereElement(int row, const RowData &d);
+    atrament::AnyElement swipeActions(int row, const RowData &d);
+    atrament::AnyElement swipeAction(int row, Part part, const QString &word, const QVariantMap &args);
+    // How far the row is moved aside (≤ 0): a finger on it, or its actions revealed.
+    float swipeOffset(int row) const;
+    // The actions' room: both and a gap around each.
+    static constexpr float kSwipeGap = 6;
+    float swipeWidth() const { return 2 * m_look.actionWidth + 3 * kSwipeGap; }
+    void swipePressed(int row, const atrament::MouseDownEvent &e);
+    bool swipeMoved(const atrament::MouseMoveEvent &e);
+    void swipeLifted();
+    bool swipeTakesClick(const atrament::ClickEvent &click, float slop);
     void act(const QString &action, const QVariantMap &args) const;
     QVariantMap taskArgs(const RowData &d) const;
     QVariantMap menuArgs(const RowData &d) const;
@@ -163,6 +213,14 @@ private:
     atrament::FocusHandle m_focus;
     int m_current = -1;
     PartRecorder<Part> m_parts;
+    bool m_narrow = false; // the last frame's width under the look's narrowWidth
+    // A finger on a row (new look on touch): where it was pressed, how far it moved across.
+    struct Swipe {
+        int row = -1;
+        float startX = 0;
+        float dx = 0;
+    } m_swipe;
+    int m_swipedRow = -1;
 };
 
 } // namespace brulion::views::atr

@@ -106,13 +106,20 @@ critique.md`, its P-tags).
 * The quick-add field; the filters as **one row** of chips scrolling sideways with a fading edge,
   or folded into "Filtry (2)" on the phone (P2 wrapping); sections **Zaległe** (crimson, first),
   Dziś, Jutro, W tym tygodniu, Później, each with its count and fold.
-* A row: the box (17 px drawn, 44 px target), the text in the UI font with links and tags, the
-  chips (due, priority — **not red**: priority is an arrow icon in ink, "Wysoki" in amber text —,
-  reminder, recurrence), where it is written in meta. The chips never cut a word: the text wraps,
+* A row: the box (17 px drawn, 44 px target), the text in the editor's font (as the mockups) with
+  links and tags, the chips (due, priority — **not red**: priority is an arrow icon and "Wysoki" in
+  ink, amber being the reminders' —, reminder, recurrence), where it is written in meta. The chips never cut a word: the text wraps,
   the chips move to the next line as a whole.
 * Phone: a swipe left reveals "Jutro" and "Usuń" (crimson only for Usuń); a long press the status
   menu. Desktop: the selected task's details in the inspector (its page's block, the dates, the
   history), so the list keeps its width.
+* Built (2026-11-30) in the list drawn by Atrament (docs/UI.md "The task list drawn by Atrament"):
+  the sections (Zaległe crimson and first, counts, the days in meta), the rows (the 17-px box with
+  its 44-px target, the text in the editor's font, the chips with their icons that never cut, where
+  it is written), the phone's swipe (Jutro, Usuń). Not yet: the quick-add field and the filters'
+  one row (QML above the list), the inspector's task details (the shell stream). The task's text is
+  set in the editor's font (Literata by default), as both mockups and DESIGN.md's "Literata for
+  what the user wrote" have it.
 
 ### Calendar
 

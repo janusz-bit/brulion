@@ -59,6 +59,8 @@ FocusScope {
         const rule = "" + AppController.routeText(actionInfo.map, "rule")
         const priority = "" + AppController.routeText(actionInfo.map, "priority")
         const running = AppController.routeFlag(actionInfo.map, "clockRunning") === true
+        const field = "" + AppController.routeText(actionInfo.map, "field")
+        const time = "" + AppController.routeText(actionInfo.map, "time")
         if (action === "toggle")
             root.toggle(path, line, text, status)
         else if (action === "open")
@@ -79,6 +81,21 @@ FocusScope {
             AppController.openTag("" + AppController.routeText(actionInfo.map, "tag"))
         else if (action === "dateMenu")
             tokenMenu.openAddDate(path, line, text, atramentList.item as Item, x, y)
+        else if (action === "tomorrow")
+            root.moveToTomorrow(path, line, text, field, time)
+        else if (action === "delete")
+            root.deleteTask(path, line, text)
+    }
+    /// A swiped row's actions (the new look on a phone, docs/REDESIGN.md "Screens → Tasks"), each with
+    /// "Undo": "Tomorrow" gives the task's date (`field`: "due" or "scheduled") tomorrow's day, its
+    /// time (`time`: " HH:mm" or "") kept; "Delete" deletes the task.
+    function moveToTomorrow(path: string, line: int, text: string, field: string, time: string): void {
+        if (planningActions.setTaskDate(path, line, text, field, DatesHelper.addDays(DatesHelper.today, 1) + time))
+            undoToast(qsTr("Moved to tomorrow"), "success")
+    }
+    function deleteTask(path: string, line: int, text: string): void {
+        if (planningActions.deleteTask(path, line, text))
+            undoToast(qsTr("Task deleted"), "success")
     }
     /// A link's menu and a chip's token menu of a row drawn by Atrament, at (x, y) of the list.
     function openAtramentLinkMenu(url: string, path: string, x: int, y: int): void {

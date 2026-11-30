@@ -4,7 +4,8 @@
 // its text with clickable links and tags, its chips), what a click asks of the view (the box:
 // "toggle" with the task's file and line; the row: "open"; a header: "toggleSection"; a tag: "link"),
 // the right-click menus, the keys (↑/↓ through the tasks, Space, Enter), the rows for screen readers,
-// and the rows following the model when a filter changes.
+// and the rows following the model when a filter changes; the new look (newLook*: chips on the text's
+// line and never cut, the colours' jobs, a phone's swipe and its actions).
 #include "modelrows.h"
 #include "pageicons.h"
 #include "planningtest.h"
@@ -145,6 +146,11 @@ private Q_SLOTS:
     void cancelledTextStruckThrough();
     void ctrlClickOnATagOpensItsPage();
     void longPressOpensTheMenus();
+    void newLookChipsOnTheTextsLine();
+    void newLookWrapsWithoutCuttingAChip();
+    void newLookColoursHaveOneJobEach();
+    void newLookSwipeActions();
+    void newLookFromItsMap();
 };
 
 // Every row of the model drawn by Atrament: the sections' headers with their counts (Done folded,
@@ -654,6 +660,305 @@ void TestAtramentTasks::longPressOpensTheMenus()
     h.tw.simulateTouchUp(chip);
     QCOMPARE(last.value(u"action"_s).toString(), u"tokenMenu"_s);
     QCOMPARE(last.value(u"kind"_s).toString(), u"due"_s);
+}
+
+namespace {
+
+// The new look's tasks (today 2026-11-28): overdue, a reminder for tomorrow, a high priority, a long
+// one with many chips, a dateless one, a scheduled one with a time on a day of the journal.
+const test::Files NewLookVault = {
+        {u"Plan.md"_s, u"- [ ] Zamówić płytki 📅 2026-11-20\n- [ ] Zadzwonić do hydraulika ⏰ 2026-11-29 09:00\n"
+                       "- [ ] Napisać raport 📅 2026-12-15 ⏫\n"
+                       "- [ ] Bardzo długie zadanie o remoncie łazienki, kuchni i przedpokoju przed świętami "
+                       "📅 2026-12-16 🔁 every week ⏰ 2026-12-16 10:00\n- [ ] Przejrzeć notatki #praca\n"_s},
+        {u"journals/2026-11-28.md"_s, u"- [ ] Odebrać paczkę ⏳ 2026-11-30 10:30\n"_s},
+};
+
+// A new look with its colours set apart (each role its own), on touch or not.
+TasksLook newLookOf(bool touch)
+{
+    TasksLook l;
+    l.newLook = true;
+    l.touch = touch;
+    l.uiFamily = u"Brulion Inter";
+    l.danger = at::rgb(0xd0103a);
+    l.dangerChip = at::rgba(0xd0103a29);
+    l.reminder = at::rgb(0xb07800);
+    l.reminderChip = at::rgba(0xf2b33d21);
+    l.ink = at::rgb(0x101012);
+    l.chip = at::rgb(0xe3e7ec);
+    l.chipText = at::rgb(0x5f6673);
+    l.header = at::rgb(0x404650);
+    l.faint = at::rgb(0x7a7f8a);
+    l.dangerFill = at::rgb(0xc01f43);
+    l.onDanger = at::rgb(0xfffffe);
+    return l;
+}
+
+void useLook(Harness &h, const TasksLook &look)
+{
+    h.view.update(h.app, [&look](TasksView &v, at::Context<TasksView> &cx) { v.setLook(look, cx); });
+    h.tw.settle();
+}
+
+// The text drawn in `color` inside `area` (its glyphs: sprites of that colour).
+int glyphsIn(Harness &h, at::Rect area, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *s = std::get_if<at::MonochromeSprite>(&p); s && s->color == color && area.contains(s->bounds.center()))
+            ++n;
+    return n;
+}
+
+// The quads filled with `color` inside `area`.
+std::vector<at::Rect> quadsIn(Harness &h, at::Rect area, at::Color color)
+{
+    std::vector<at::Rect> out;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == color && area.contains(q->bounds.center()))
+            out.push_back(q->bounds);
+    return out;
+}
+
+// The chips of a row: its quads in the chips' colours, chip-sized.
+std::vector<at::Rect> chipsOfRow(Harness &h, int row)
+{
+    const TasksLook &l = h.tasks().look();
+    const at::Rect r = h.part(row, TasksView::Part::Row);
+    std::vector<at::Rect> out;
+    for (const at::Color c : {l.chip, l.dangerChip, l.reminderChip})
+        for (const at::Rect &q : quadsIn(h, r, c))
+            if (q.height() < 30 && q.width() > 10)
+                out.push_back(q);
+    return out;
+}
+
+} // namespace
+
+// The new look on a wide view: each task's chips on its text's line after it, where it is written at
+// the row's end (right-aligned, the page's name); a header's count and the days it covers.
+void TestAtramentTasks::newLookChipsOnTheTextsLine()
+{
+    Harness h(NewLookVault, {1000, 900});
+    useLook(h, newLookOf(false));
+    const int task = h.rowOf(u"raport"_s);
+    const at::Rect text = h.part(task, TasksView::Part::Text);
+    const at::Rect chip = h.part(task, TasksView::Part::Chip);
+    QVERIFY(text.width() > 0 && chip.width() > 0);
+    QVERIFY2(chip.left() >= text.right() && chip.top() < text.bottom() && chip.bottom() > text.top(),
+             qPrintable(u"text %1–%2, chip %3 at %4"_s.arg(text.left()).arg(text.right()).arg(chip.left()).arg(chip.top())));
+    QVERIFY2(text.height() < h.tasks().look().lineHeight * 1.5f, "one line");
+    // Where it is written: at the row's end, right-aligned in its column.
+    const at::Rect row = h.part(task, TasksView::Part::Row);
+    const at::Rect where = h.part(task, TasksView::Part::Where);
+    QVERIFY(where.width() > 0);
+    QVERIFY2(std::abs(where.right() - (row.right() - h.tasks().look().sideMargin)) < 1.5f,
+             qPrintable(u"%1 vs %2"_s.arg(where.right()).arg(row.right())));
+    QVERIFY2(h.dump().contains(u"Plan"_s), qPrintable(h.dump()));
+    // The box drawn 17 px; Tomorrow's header with the day it covers (meta).
+    QCOMPARE(h.part(task, TasksView::Part::Box).width(), 17.0f - 2 * 1.5f); // (inside its frame)
+    const int tomorrow = h.rowOf(u"Tomorrow"_s);
+    const QString range = h.tasks().rowData(tomorrow).sectionRange;
+    QVERIFY(!range.isEmpty());
+    QVERIFY2(h.dump().contains(range), qPrintable(range + u" in "_s + h.dump()));
+    QVERIFY(glyphsIn(h, h.part(tomorrow, TasksView::Part::Row), h.tasks().look().faint) > 4);
+    // The text in the look's own family.
+    TasksLook serif = newLookOf(false);
+    serif.textFamily = u"Brulion Emoji";
+    useLook(h, serif);
+    QVERIFY(h.tasks().look().textFamily == u"Brulion Emoji");
+}
+
+// A long task on a narrow view: its text wraps, its chips go to the next line whole — none cut or
+// squeezed (each as wide as on a wide view, inside the row) —, where it is written after them.
+void TestAtramentTasks::newLookWrapsWithoutCuttingAChip()
+{
+    const auto widths = [](Harness &h, int row) {
+        std::vector<float> w;
+        for (const at::Rect &c : chipsOfRow(h, row))
+            w.push_back(std::round(c.width()));
+        std::sort(w.begin(), w.end());
+        return w;
+    };
+    Harness wide(NewLookVault, {1400, 900});
+    useLook(wide, newLookOf(false));
+    const int longTask = wide.rowOf(u"Bardzo długie"_s);
+    const std::vector<float> wideChips = widths(wide, longTask);
+    QCOMPARE(wideChips.size(), std::size_t(3)); // the due date, the recurrence, the reminder
+
+    Harness narrow(NewLookVault, {380, 900});
+    useLook(narrow, newLookOf(true));
+    const at::Rect text = narrow.part(longTask, TasksView::Part::Text);
+    const at::Rect row = narrow.part(longTask, TasksView::Part::Row);
+    QVERIFY2(text.height() > narrow.tasks().look().lineHeight * 1.5f, "the text wraps");
+    QCOMPARE(widths(narrow, longTask), wideChips);
+    for (const at::Rect &c : chipsOfRow(narrow, longTask)) {
+        QVERIFY2(c.top() >= text.bottom() - 1, "a chip under the text, not beside a cut word");
+        QVERIFY2(c.left() >= row.left() && c.right() <= row.right() + 0.5f, "a chip inside the row");
+    }
+    // Where it is written follows the chips (narrow: not at the row's end).
+    const at::Rect where = narrow.part(longTask, TasksView::Part::Where);
+    QVERIFY(where.width() > 0 && where.top() >= text.bottom() - 1);
+    // A short task's chip stays on its text's line, there too.
+    const int task = narrow.rowOf(u"raport"_s);
+    const at::Rect shortText = narrow.part(task, TasksView::Part::Text);
+    QVERIFY(narrow.part(task, TasksView::Part::Chip).top() < shortText.bottom());
+}
+
+// The colours' jobs: Overdue's header and its due chip crimson (the box's frame too), a reminder's
+// chip amber, the priority's chip in ink — never crimson.
+void TestAtramentTasks::newLookColoursHaveOneJobEach()
+{
+    Harness h(NewLookVault, {1000, 900});
+    const TasksLook look = newLookOf(false);
+    useLook(h, look);
+    QCOMPARE(h.rowOf(u"Overdue"_s), 0); // first
+    const at::Rect header = h.part(0, TasksView::Part::Row);
+    QVERIFY(glyphsIn(h, header, look.danger) >= 8); // "Overdue", its count
+    QCOMPARE(glyphsIn(h, header, look.header), 0);
+    const at::Rect later = h.part(h.rowOf(u"Later"_s), TasksView::Part::Row);
+    QVERIFY(glyphsIn(h, later, look.header) >= 4);
+    QCOMPARE(glyphsIn(h, later, look.danger), 0);
+
+    const int overdue = h.rowOf(u"Zamówić płytki"_s);
+    const at::Rect overdueRow = h.part(overdue, TasksView::Part::Row);
+    QCOMPARE(quadsIn(h, overdueRow, look.dangerChip).size(), std::size_t(1));
+    QVERIFY(glyphsIn(h, overdueRow, look.danger) > 5);
+    bool crimsonBox = false;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && q->borderColor == look.danger && h.part(overdue, TasksView::Part::Box).contains(q->bounds.center()))
+            crimsonBox = true;
+    QVERIFY(crimsonBox);
+
+    const int reminder = h.rowOf(u"hydraulika"_s);
+    const std::vector<at::Rect> amber = quadsIn(h, h.part(reminder, TasksView::Part::Row), look.reminderChip);
+    QCOMPARE(amber.size(), std::size_t(1));
+    QVERIFY(glyphsIn(h, amber.front(), look.reminder) > 3);
+
+    const int priority = h.rowOf(u"raport"_s);
+    const at::Rect priorityRow = h.part(priority, TasksView::Part::Row);
+    QVERIFY(quadsIn(h, priorityRow, look.dangerChip).empty());
+    QCOMPARE(glyphsIn(h, priorityRow, look.danger), 0);
+    QVERIFY2(glyphsIn(h, priorityRow, look.ink) >= 4, "High in ink");
+    QVERIFY(h.dump().contains(u"High"_s));
+    // A scheduled task's chip neutral; where a day's task is written: the journal's.
+    const int scheduled = h.rowOf(u"paczkę"_s);
+    QVERIFY(!quadsIn(h, h.part(scheduled, TasksView::Part::Row), look.chip).empty());
+    QVERIFY(h.dump().contains(u"Journal · "_s));
+}
+
+// On a phone: a swipe left reveals "Tomorrow" and "Delete" (crimson only for Delete): each asks the
+// view with the task (Tomorrow with the date to move and its time), the row goes back; a short swipe
+// goes back by itself; a tap closes revealed actions (no "open"); a mouse never swipes; the box's
+// target 44 px. The old look on touch has none of it.
+void TestAtramentTasks::newLookSwipeActions()
+{
+    Harness h(NewLookVault, {412, 900});
+    const TasksLook look = newLookOf(true);
+    useLook(h, look);
+    const int task = h.rowOf(u"raport"_s);
+    QCOMPARE(h.part(task, TasksView::Part::Box).width(), 44.0f);
+    const auto swipeRow = [&](int row, float by) {
+        const at::Rect r = h.part(row, TasksView::Part::Row);
+        const at::Point from{by > 0 ? r.right() - 40 : r.left() + 40, r.center().y};
+        h.tw.simulateTouchDrag(from, {from.x - by, from.y}, std::chrono::milliseconds(200));
+        h.tw.settle();
+    };
+    swipeRow(task, 160);
+    QCOMPARE(h.tasks().swipedRow(), task);
+    QVERIFY2(h.actions.isEmpty(), qPrintable(h.actions.join(u" | "_s)));
+    const at::Rect tomorrow = h.part(task, TasksView::Part::Tomorrow);
+    const at::Rect del = h.part(task, TasksView::Part::Delete);
+    QVERIFY(tomorrow.width() > 0 && del.width() > 0 && tomorrow.right() < del.left());
+    QVERIFY(del.right() <= h.part(task, TasksView::Part::Row).right());
+    QCOMPARE(quadsIn(h, del, look.dangerFill).size(), std::size_t(1));
+    QVERIFY(quadsIn(h, tomorrow, look.dangerFill).empty());
+    QVERIFY(glyphsIn(h, tomorrow, look.ink) > 0);
+    QVERIFY(glyphsIn(h, del, look.onDanger) > 0);
+    QVERIFY(h.node(at::Role::Button, u"Tomorrow"));
+    QVERIFY(h.node(at::Role::Button, u"Delete"));
+    // The row's content moved aside (its box left of where it was).
+    QVERIFY(h.part(task, TasksView::Part::Box).left() < 0);
+    h.tw.simulateTap(tomorrow.center());
+    h.tw.settle();
+    QCOMPARE(h.actions.value(0), u"tomorrow field=due line=2 path=Plan.md status=todo text=Napisać raport time="_s);
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    QCOMPARE(h.part(task, TasksView::Part::Tomorrow).width(), 0.0f);
+
+    swipeRow(task, 160);
+    h.tw.simulateTap(h.part(task, TasksView::Part::Delete).center());
+    h.tw.settle();
+    QCOMPARE(h.actions.value(1), u"delete line=2 path=Plan.md status=todo text=Napisać raport"_s);
+
+    // A short swipe goes back; a tap on a row with its actions open closes them, opens nothing.
+    swipeRow(task, 40);
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    swipeRow(task, 160);
+    QCOMPARE(h.tasks().swipedRow(), task);
+    h.tw.simulateTap({h.part(task, TasksView::Part::Row).left() + 100, h.part(task, TasksView::Part::Row).center().y});
+    h.tw.settle();
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    // A swipe back to the right closes them too.
+    swipeRow(task, 160);
+    swipeRow(task, -120);
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    QCOMPARE(h.actions.size(), 2);
+
+    // A scheduled task moves its scheduled date, its time kept.
+    const int scheduled = h.rowOf(u"paczkę"_s);
+    swipeRow(scheduled, 160);
+    h.tw.simulateTap(h.part(scheduled, TasksView::Part::Tomorrow).center());
+    h.tw.settle();
+    QVERIFY2(h.actions.value(2).startsWith(u"tomorrow field=scheduled line=0 path=journals/2026-11-28.md"_s)
+                     && h.actions.value(2).endsWith(u"time= 10:30"_s),
+             qPrintable(h.actions.value(2)));
+
+    // A mouse dragged across: no swipe; the box tapped: toggled.
+    const at::Rect row = h.part(task, TasksView::Part::Row);
+    h.tw.simulateMouseDown({row.right() - 40, row.center().y});
+    h.tw.simulateMouseMove({row.right() - 200, row.center().y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({row.right() - 200, row.center().y});
+    h.tw.settle();
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    h.actions.clear();
+    h.tw.simulateTap(h.part(task, TasksView::Part::Box).center());
+    QVERIFY2(h.actions.value(0).startsWith(u"toggle "_s), qPrintable(h.actions.join(u" | "_s)));
+
+    // The old look on touch: no swipe.
+    TasksLook old = look;
+    old.newLook = false;
+    useLook(h, old);
+    swipeRow(task, 160);
+    QCOMPARE(h.tasks().swipedRow(), -1);
+    QCOMPARE(h.part(task, TasksView::Part::Tomorrow).width(), 0.0f);
+    QCOMPARE(TasksView::partNamed(u"tomorrow"_s), TasksView::Part::Tomorrow);
+    QCOMPARE(TasksView::partNamed(u"delete"_s), TasksView::Part::Delete);
+    QCOMPARE(TasksView::partNamed(u"where"_s), TasksView::Part::Where);
+}
+
+// The new look's fields from viewLook (switches, colours, sizes, families); a map without them keeps
+// it off.
+void TestAtramentTasks::newLookFromItsMap()
+{
+    QVERIFY(!TasksLook::fromMap({}).newLook);
+    const TasksLook look = TasksLook::fromMap({{u"newLook"_s, true},
+                                               {u"touch"_s, true},
+                                               {u"reminder"_s, u"#f2b33d"_s},
+                                               {u"dangerFill"_s, QColor(u"#ff5d7a"_s)},
+                                               {u"chipSize"_s, 13},
+                                               {u"boxTarget"_s, 48},
+                                               {u"textFamily"_s, u"Brulion Literata"_s},
+                                               {u"metaFamily"_s, u"Brulion JetBrains Mono"_s}});
+    QVERIFY(look.newLook && look.touch);
+    QCOMPARE(look.reminder, at::rgb(0xf2b33d));
+    QCOMPARE(look.dangerFill, at::rgb(0xff5d7a));
+    QCOMPARE(look.chipSize, 13.0f);
+    QCOMPARE(look.boxTarget, 48.0f);
+    QVERIFY(look.textFamily == u"Brulion Literata");
+    QVERIFY(look.metaFamily == u"Brulion JetBrains Mono");
+    QCOMPARE(look.ink, TasksLook{}.ink);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentTasks)

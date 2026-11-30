@@ -1,6 +1,7 @@
 #include "tasksview.h"
 
 #include "lookmap.h"
+#include "swipe.h"
 #include "taskbox.h"
 
 #include "markdown/renderedtext.h"
@@ -115,6 +116,31 @@ QString whereLabel(const TasksView::RowData &d)
     return d.folder.isEmpty() ? d.pageTitle : d.pageTitle + u" · "_s + d.folder;
 }
 
+// A chip's icon in the new look (DESIGN.md "Chips and tags"): the token it shows — the due date a
+// calendar, scheduled an hourglass, a reminder an alarm clock (an alarm a bell), the recurrence its
+// arrows, the priority an arrow up or down —; none for the others.
+QString chipIcon(const QString &kind, const TasksView::RowData &d)
+{
+    if (kind == u"reminder")
+        return d.reminderAlarm ? u"bell"_s : u"alarm-clock"_s;
+    if (kind == u"priority")
+        return d.priorityName == u"low" || d.priorityName == u"lowest" ? u"arrow-down"_s : u"arrow-up"_s;
+    static const QHash<QString, QString> icons{{u"due"_s, u"calendar"_s},
+                                               {u"scheduled"_s, u"hourglass"_s},
+                                               {u"start"_s, u"calendar-clock"_s},
+                                               {u"recurrence"_s, u"repeat"_s}};
+    return icons.value(kind);
+}
+
+// The date "Tomorrow" moves (a swiped row's action): the due date, else the scheduled one, else a due
+// date it gets; with the time it has (" HH:mm", or "").
+QVariantMap tomorrowArgs(const TasksView::RowData &d)
+{
+    const bool scheduled = d.due.isEmpty() && !d.scheduled.isEmpty();
+    const QString value = scheduled ? d.scheduled : d.due;
+    return {{u"field"_s, scheduled ? u"scheduled"_s : u"due"_s}, {u"time"_s, value.mid(10)}};
+}
+
 } // namespace
 
 TasksView::TasksView(at::Context<TasksView> &cx, TaskListModel *model)
@@ -125,7 +151,11 @@ TasksView::TasksView(at::Context<TasksView> &cx, TaskListModel *model)
     // The model's changes: the list follows its rows, the windows draw again (rows gone — the
     // current task ticked off into Done, a filter —: the task now at its place is current, as a
     // ListView's currentIndex stays).
-    m_rows.followFor(model, cx, [](TasksView &v) { v.m_current = v.nearestTask(v.m_current); });
+    m_rows.followFor(model, cx, [](TasksView &v) {
+        v.m_current = v.nearestTask(v.m_current);
+        v.m_swipe = {};
+        v.m_swipedRow = -1;
+    });
 }
 
 TasksView::~TasksView() = default;
@@ -145,6 +175,7 @@ TasksView::RowData TasksView::rowData(int row) const
     d.section = roleText(i, TaskListModel::SectionRole);
     d.sectionLabel = roleText(i, TaskListModel::SectionLabelRole);
     d.sectionCount = i.data(TaskListModel::SectionCountRole).toInt();
+    d.sectionRange = roleText(i, TaskListModel::SectionRangeRole);
     d.collapsed = i.data(TaskListModel::CollapsedRole).toBool();
     d.key = roleText(i, TaskListModel::KeyRole);
     d.text = roleText(i, TaskListModel::TextRole);
@@ -181,9 +212,10 @@ TasksView::RowData TasksView::rowData(int row) const
     return d;
 }
 
-at::AnyElement TasksView::render(at::Window &, at::Context<TasksView> &cx)
+at::AnyElement TasksView::render(at::Window &window, at::Context<TasksView> &cx)
 {
     m_parts.clear();
+    m_narrow = window.viewportSize().width < m_look.narrowWidth;
     if (!m_focus)
         m_focus = cx.newFocusHandle();
     return keyedList(this, cx.entityId(), m_focus, m_rows, u"tasks", u"Tasks").bg(m_look.background);
@@ -192,6 +224,8 @@ at::AnyElement TasksView::render(at::Window &, at::Context<TasksView> &cx)
 at::AnyElement TasksView::renderRow(std::size_t row)
 {
     const RowData d = rowData(int(row));
+    if (m_look.newLook)
+        return d.header ? newHeaderRow(int(row), d) : newTaskRow(int(row), d);
     return d.header ? headerRow(int(row), d) : taskRow(int(row), d);
 }
 
@@ -316,6 +350,8 @@ at::AnyElement TasksView::taskText(int row, const RowData &d)
             .textSize(m_look.textSize)
             .lineHeight(m_look.lineHeight)
             .textColor(d.closed() ? m_look.faint : m_look.text.text)
+            .when(m_look.newLook && !m_look.textFamily.empty(),
+                  [this](at::Div &&e) { return std::move(e).fontFamily(m_look.textFamily); })
             .when(d.status == u"cancelled", [](at::Div &&e) { return std::move(e).lineThrough(); })
             .child(std::move(text))
             .child(tracker(row, Part::Text));
@@ -362,6 +398,277 @@ at::AnyElement TasksView::chip(int row, const QString &text, bool danger, const 
                            .bg(danger ? m_look.dangerChip : m_look.chip)
                            .textColor(danger ? m_look.danger : m_look.chipText)
                            .child(at::text(u16View(text)));
+    return withChipActions(std::move(pill), row, text, kind, d);
+}
+
+// An open task without a date: TasksRow's "Add date" chip (faint), its click the quick date menu
+// under it (QuickDateMenu through PlanningTokenMenu.openAddDate).
+at::AnyElement TasksView::addDateChip(int row, const RowData &d)
+{
+    const TasksView *self = this;
+    const QString text = QCoreApplication::translate("TasksRow", "Add date");
+    return at::div()
+            .relative()
+            .h(20)
+            .flexRow()
+            .itemsCenter()
+            .px(7)
+            .roundedFull()
+            .whitespaceNowrap()
+            .bg(m_look.chip)
+            .textColor(m_look.faint)
+            // (The new look: a chip of its size, in the UI font.)
+            .when(m_look.newLook,
+                  [this](at::Div &&e) {
+                      return std::move(e).h(22).px(8).textSize(m_look.chipSize).fontMedium();
+                  })
+            .when(m_look.newLook && !m_look.uiFamily.empty(),
+                  [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
+            .cursorPointer()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(text))
+            .child(at::text(u16View(u"+ "_s + text)))
+            .child(tracker(row, Part::AddDate))
+            .onClick([self, row, args = taskArgs(d)](const at::ClickEvent &, at::Window &, at::App &) {
+                const at::Rect b = self->partBounds(row, Part::AddDate).value_or(at::Rect{});
+                self->menuAt(u"dateMenu"_s, args, {b.left(), b.bottom()});
+            });
+}
+
+// ---- The new look (DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Tasks") ----------------------
+
+// A section's header: its chevron (after its words on touch), its label, its count and the days it
+// covers in meta at its end; Overdue's all crimson (the first section: the model's order). A click
+// folds it.
+at::AnyElement TasksView::newHeaderRow(int row, const RowData &d)
+{
+    const TasksView *self = this;
+    const QString section = d.section;
+    const bool overdue = section == u"overdue";
+    const at::Color meta = overdue ? m_look.danger : m_look.faint;
+    // (For screen readers: its label, count and days.)
+    const QString name = d.sectionLabel + u"  "_s + QString::number(d.sectionCount)
+                         + (d.sectionRange.isEmpty() ? QString() : u", "_s + d.sectionRange);
+    at::AnyElement chevron =
+            editor::atr::iconElement(d.collapsed ? u"chevron-right"_s : u"chevron-down"_s, 14, meta);
+    return at::div()
+            .id(at::ElementId::number(qHash(u"header:"_s + d.section)))
+            .relative()
+            .flexRow()
+            .itemsCenter()
+            .gap(8)
+            .h(34)
+            .mt(8)
+            // (On touch level with the box in its target.)
+            .px(m_look.sideMargin + (m_look.touch ? (m_look.boxTarget - m_look.boxSize) / 2 : 0))
+            .textSize(m_look.headerSize)
+            .fontMedium()
+            .textColor(overdue ? m_look.danger : m_look.header)
+            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
+            .cursorPointer()
+            .role(at::Role::Heading)
+            .ariaLevel(2)
+            .ariaLabel(u16View(name))
+            .expanded(!d.collapsed)
+            .onClick([self, section](const at::ClickEvent &, at::Window &, at::App &) {
+                self->act(u"toggleSection"_s, {{u"section"_s, section}});
+            })
+            .when(!m_look.touch, [&chevron](at::Div &&e) { return std::move(e).child(std::move(chevron)); })
+            .child(at::text(u16View(d.sectionLabel)))
+            .child(metaText(QString::number(d.sectionCount), meta))
+            .when(m_look.touch, [&chevron](at::Div &&e) { return std::move(e).child(std::move(chevron)); })
+            .when(!d.sectionRange.isEmpty(),
+                  [&](at::Div &&e) { return std::move(e).child(metaText(d.sectionRange, meta).mlAuto()); })
+            .child(tracker(row, Part::Row));
+}
+
+// Numbers and days in meta (DESIGN.md: the mono face, regular).
+at::Div TasksView::metaText(const QString &text, at::Color color) const
+{
+    return at::div()
+            .textSize(m_look.metaSize)
+            .fontWeight(at::FontWeight::Normal)
+            .textColor(color)
+            .whitespaceNowrap()
+            .when(!m_look.metaFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.metaFamily); })
+            .child(at::text(u16View(text)));
+}
+
+// A task: its row moved aside by a finger (its actions under it, on touch), its content; a click
+// opens it (one ending a swipe, or closing revealed actions, does not), a right-click or a long
+// press its menu.
+at::AnyElement TasksView::newTaskRow(int row, const RowData &d)
+{
+    const TasksView *self = this;
+    const at::EntityId id = m_id;
+    const QVariantMap args = taskArgs(d);
+    at::Div outer = at::div()
+                            .id(at::ElementId::number(qHash(d.key)))
+                            .relative()
+                            .flexCol()
+                            .cursorPointer()
+                            .onClick([id, row, args](const at::ClickEvent &click, at::Window &, at::App &a) {
+                                a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
+                                    c.notify();
+                                    if (v.swipeTakesClick(click, a.platform().touchSlop()))
+                                        return;
+                                    v.m_current = row;
+                                    v.act(u"open"_s, {{u"path"_s, args.value(u"path"_s)}, {u"line"_s, args.value(u"line"_s)}});
+                                });
+                            })
+                            .onMouseDown(at::MouseButton::Right,
+                                         [self, menu = menuArgs(d)](const at::MouseDownEvent &e, at::Window &, at::App &) {
+                                             self->menuAt(u"menu"_s, menu, e.position);
+                                         })
+                            .onLongPress([self, menu = menuArgs(d)](at::Point p, at::Window &, at::App &) {
+                                self->menuAt(u"menu"_s, menu, p);
+                            });
+    if (m_look.touch)
+        outer = withRowSwipe(std::move(outer), row, d);
+    return std::move(outer).child(newRowContent(row, d)).child(tracker(row, Part::Row));
+}
+
+// A row a finger moves aside (new look on touch): its press, moves and release, its actions under it
+// while it is moved.
+at::Div TasksView::withRowSwipe(at::Div outer, int row, const RowData &d)
+{
+    const at::EntityId id = m_id;
+    return std::move(outer)
+            .overflowHidden()
+            .onMouseDown(at::MouseButton::Left,
+                         [id, row](const at::MouseDownEvent &e, at::Window &, at::App &a) {
+                             a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &) {
+                                 v.swipePressed(row, e);
+                             });
+                         })
+            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
+                a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
+                    if (v.swipeMoved(e))
+                        c.notify();
+                });
+            })
+            .onMouseUp(at::MouseButton::Left,
+                       [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
+                           a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
+                               v.swipeLifted();
+                               c.notify();
+                           });
+                       })
+            .when(swipeOffset(row) < 0, [&](at::Div &&e) { return std::move(e).child(swipeActions(row, d)); });
+}
+
+// A task's content: its box, then its text and its chips in one flow — the chips on the text's line
+// while they fit, the text wrapping first, a chip never cut (it moves to the next line whole) —, and
+// where it is written: at the row's end, or on a narrow view after the chips.
+at::Div TasksView::newRowContent(int row, const RowData &d)
+{
+    const bool current = row == m_current;
+    const float offset = swipeOffset(row);
+    at::Div flow = at::div().flex1().minW(0).flexRow().flexWrap().itemsCenter().gapX(6).gapY(4).child(taskText(row, d));
+    std::vector<Chip> all = chipsOf(d);
+    if (const QString p = priorityLabel(d.priorityName); !p.isEmpty())
+        all.push_back({p, false, u"priority"_s});
+    for (const Chip &c : all)
+        std::move(flow).child(newChip(row, c.text, c.danger, c.kind, d));
+    if (!d.closed() && d.due.isEmpty() && d.scheduled.isEmpty())
+        std::move(flow).child(addDateChip(row, d));
+    const bool where = d.depth == 0;
+    if (where && m_narrow)
+        std::move(flow).child(whereElement(row, d));
+    return at::div()
+            .relative()
+            .flexRow()
+            .itemsStart()
+            .gap(12)
+            .ml(offset)
+            .mr(-offset)
+            .pl(m_look.sideMargin + float(d.depth) * m_look.indent)
+            .pr(m_look.sideMargin)
+            .py(8)
+            .rounded(offset < 0 ? m_look.actionRadius : m_look.rowRadius)
+            .bg(current ? m_look.current : offset < 0 ? m_look.swiped : at::transparent())
+            .hover([look = m_look.hover, still = current || offset < 0](at::Style &s) {
+                if (!still)
+                    s.background = at::Background::solid(look);
+            })
+            .child(newTaskBox(row, d))
+            .child(std::move(flow))
+            .when(where && !m_narrow, [&](at::Div &&e) { return std::move(e).child(whereElement(row, d)); });
+}
+
+// The task's box: 17 px (DESIGN.md), crimson while it is overdue; on touch inside a 44-px target.
+at::AnyElement TasksView::newTaskBox(int row, const RowData &d)
+{
+    const QVariantMap args = taskArgs(d);
+    const bool overdue = d.overdue && !d.closed();
+    at::Div box = taskBoxShape(d.status, {overdue ? m_look.danger : m_look.box, m_look.accent, m_look.background})
+                          .size(m_look.boxSize);
+    at::Div target = m_look.touch ? at::div()
+                                            .flexShrink0()
+                                            .size(m_look.boxTarget)
+                                            .mt(-(m_look.boxTarget - m_look.lineHeight) / 2)
+                                            .mb(-(m_look.boxTarget - m_look.lineHeight) / 2)
+                                            .flexRow()
+                                            .itemsCenter()
+                                            .justifyCenter()
+                                            .cursorPointer()
+                                            .child(std::move(box))
+                                  : std::move(box).mt((m_look.lineHeight - m_look.boxSize) / 2);
+    return std::move(target)
+            .id(u"box")
+            .ariaLabel(u16View(d.text))
+            .onClick([id = m_id, args](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                w.stopPropagation();
+                a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
+                    c.notify();
+                    if (!v.swipeTakesClick(click, a.platform().touchSlop()))
+                        v.act(u"toggle"_s, args);
+                });
+            })
+            .onMouseDown(at::MouseButton::Right,
+                         [self = this, menu = menuArgs(d)](const at::MouseDownEvent &e, at::Window &w, at::App &) {
+                             self->menuAt(u"statusMenu"_s, menu, e.position);
+                             w.stopPropagation();
+                         })
+            .child(tracker(row, Part::Box));
+}
+
+// A chip of the new look: a capsule with its icon — the due date's neutral (crimson when overdue), a
+// reminder's amber, the priority's ink (never red) —; one that shows a token opens its menu on a
+// right-click or a long press, the subtasks' folds them.
+at::AnyElement TasksView::newChip(int row, const QString &text, bool danger, const QString &kind, const RowData &d)
+{
+    const bool reminder = kind == u"reminder";
+    const bool priority = kind == u"priority";
+    const at::Color ink = danger ? m_look.danger : reminder ? m_look.reminder : priority ? m_look.ink : m_look.chipText;
+    const QString icon = chipIcon(kind, d);
+    at::Div pill = at::div()
+                           .relative()
+                           .h(22)
+                           .flexRow()
+                           .itemsCenter()
+                           .gap(4)
+                           .pl(icon.isEmpty() ? 8 : 6)
+                           .pr(8)
+                           .roundedFull()
+                           .whitespaceNowrap()
+                           .flexShrink0()
+                           .textSize(m_look.chipSize)
+                           .fontWeight(priority ? at::FontWeight::SemiBold : at::FontWeight::Medium)
+                           .bg(danger ? m_look.dangerChip : reminder ? m_look.reminderChip : m_look.chip)
+                           .textColor(ink)
+                           .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
+                           .when(!icon.isEmpty(),
+                                 [&](at::Div &&e) { return std::move(e).child(editor::atr::iconElement(icon, 13, ink)); })
+                           .child(at::text(u16View(text)));
+    return withChipActions(std::move(pill), row, text, kind, d);
+}
+
+// A chip's clicks (both looks): one that shows a token opens its menu on a right-click or a long
+// press, the subtasks' folds them; the others none.
+at::AnyElement TasksView::withChipActions(at::Div pill, int row, const QString &text, const QString &kind,
+                                          const RowData &d)
+{
     if (kind.isEmpty())
         return pill;
     const TasksView *self = this;
@@ -390,31 +697,124 @@ at::AnyElement TasksView::chip(int row, const QString &text, bool danger, const 
             .onLongPress([self, args](at::Point p, at::Window &, at::App &) { self->menuAt(u"tokenMenu"_s, args, p); });
 }
 
-// An open task without a date: TasksRow's "Add date" chip (faint), its click the quick date menu
-// under it (QuickDateMenu through PlanningTokenMenu.openAddDate).
-at::AnyElement TasksView::addDateChip(int row, const RowData &d)
+// Where the task is written, in meta: its page's icon (a day's calendar) and name, at the row's end
+// on a wide view (right-aligned in its column), after the chips on a narrow one.
+at::AnyElement TasksView::whereElement(int row, const RowData &d)
 {
-    const TasksView *self = this;
-    const QString text = QCoreApplication::translate("TasksRow", "Add date");
+    at::Div where = at::div()
+                            .relative()
+                            .h(22)
+                            .flexRow()
+                            .itemsCenter()
+                            .gap(6)
+                            .textSize(m_look.chipSize)
+                            .textColor(m_look.faint)
+                            .whitespaceNowrap()
+                            .overflowHidden()
+                            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
+                            .child(editor::atr::iconElement(d.isJournal ? u"calendar-days"_s : u"file-text"_s, 13, m_look.faint))
+                            .child(at::text(u16View(whereLabel(d))).maxLines(1))
+                            .child(tracker(row, Part::Where));
+    if (m_narrow)
+        return where;
+    return std::move(where).flexShrink0().w(m_look.whereWidth).justifyEnd().mt((m_look.lineHeight - 22) / 2);
+}
+
+// A swiped row's actions at its end (DESIGN.md: crimson only for Delete): "Tomorrow" moves its date
+// to tomorrow, "Delete" deletes it (TasksView.qml, each with "Undo").
+at::AnyElement TasksView::swipeActions(int row, const RowData &d)
+{
+    QVariantMap tomorrow = taskArgs(d);
+    tomorrow.insert(tomorrowArgs(d));
+    return at::div()
+            .absolute()
+            .top(4)
+            .bottom(4)
+            .right(kSwipeGap)
+            .flexRow()
+            .gap(kSwipeGap)
+            .child(swipeAction(row, Part::Tomorrow, QCoreApplication::translate("TasksView", "Tomorrow"), tomorrow))
+            .child(swipeAction(row, Part::Delete, QCoreApplication::translate("TasksView", "Delete"), taskArgs(d)));
+}
+
+// One of them: "Tomorrow" on Layer 3 in ink with a calendar, "Delete" crimson with a bin.
+at::AnyElement TasksView::swipeAction(int row, Part part, const QString &word, const QVariantMap &args)
+{
+    const bool danger = part == Part::Delete;
+    const at::Color ink = danger ? m_look.onDanger : m_look.ink;
+    const QString action = danger ? u"delete"_s : u"tomorrow"_s;
     return at::div()
             .relative()
-            .h(20)
-            .flexRow()
+            .w(m_look.actionWidth)
+            .flexCol()
             .itemsCenter()
-            .px(7)
-            .roundedFull()
-            .whitespaceNowrap()
-            .bg(m_look.chip)
-            .textColor(m_look.faint)
+            .justifyCenter()
+            .gap(4)
+            .rounded(m_look.actionRadius)
+            .bg(danger ? m_look.dangerFill : m_look.chip)
+            .textColor(ink)
+            .textSize(m_look.headerSize)
+            .fontSemibold()
+            .when(!m_look.uiFamily.empty(), [this](at::Div &&e) { return std::move(e).fontFamily(m_look.uiFamily); })
             .cursorPointer()
             .role(at::Role::Button)
-            .ariaLabel(u16View(text))
-            .child(at::text(u16View(u"+ "_s + text)))
-            .child(tracker(row, Part::AddDate))
-            .onClick([self, row, args = taskArgs(d)](const at::ClickEvent &, at::Window &, at::App &) {
-                const at::Rect b = self->partBounds(row, Part::AddDate).value_or(at::Rect{});
-                self->menuAt(u"dateMenu"_s, args, {b.left(), b.bottom()});
-            });
+            .ariaLabel(u16View(word))
+            .onClick([id = m_id, action, args](const at::ClickEvent &, at::Window &w, at::App &a) {
+                w.stopPropagation();
+                a.updateEntity<TasksView>(id, [&](TasksView &v, at::Context<TasksView> &c) {
+                    v.m_swipedRow = -1;
+                    v.m_swipe = {};
+                    c.notify();
+                    v.act(action, args);
+                });
+            })
+            .child(editor::atr::iconElement(danger ? u"trash-2"_s : u"calendar"_s, 20, ink))
+            .child(at::text(u16View(word)))
+            .child(tracker(row, part));
+}
+
+float TasksView::swipeOffset(int row) const
+{
+    const float base = row == m_swipedRow ? -swipeWidth() : 0.0f;
+    if (row != m_swipe.row)
+        return base;
+    return std::clamp(base + m_swipe.dx, -swipeWidth(), 0.0f);
+}
+
+// A finger's press on a row (a mouse never swipes).
+void TasksView::swipePressed(int row, const at::MouseDownEvent &e)
+{
+    m_swipe = e.pointer == at::PointerKind::Mouse ? Swipe{} : Swipe{row, e.position.x, 0};
+}
+
+// The finger moved: the row follows it across (true: it moved).
+bool TasksView::swipeMoved(const at::MouseMoveEvent &e)
+{
+    if (m_swipe.row < 0)
+        return false;
+    m_swipe.dx = e.position.x - m_swipe.startX;
+    return true;
+}
+
+// The finger lifted: past half the actions' width the row stays aside with its actions revealed,
+// else it goes back (a finger that did not move leaves it as it was: a tap on an action).
+void TasksView::swipeLifted()
+{
+    if (m_swipe.row >= 0 && m_swipe.dx != 0)
+        m_swipedRow = swipeOffset(m_swipe.row) < -swipeWidth() / 2 ? m_swipe.row : -1;
+    m_swipe = {};
+}
+
+// A click that ends a finger's swipe does nothing more, nor one that closes revealed actions (a tap
+// anywhere on the list's rows does).
+bool TasksView::swipeTakesClick(const at::ClickEvent &click, float slop)
+{
+    if (HorizontalSwipe::isSwipe(click, slop))
+        return true;
+    if (m_swipedRow < 0)
+        return false;
+    m_swipedRow = -1;
+    return true;
 }
 
 QVariantMap TasksView::taskArgs(const RowData &d) const
@@ -446,28 +846,53 @@ TasksView::Part TasksView::partNamed(const QString &name)
 {
     return partByName(
             name,
-            {{u"box"_s, Part::Box}, {u"text"_s, Part::Text}, {u"chip"_s, Part::Chip}, {u"addDate"_s, Part::AddDate}},
+            {{u"box"_s, Part::Box},
+             {u"text"_s, Part::Text},
+             {u"chip"_s, Part::Chip},
+             {u"addDate"_s, Part::AddDate},
+             {u"where"_s, Part::Where},
+             {u"tomorrow"_s, Part::Tomorrow},
+             {u"delete"_s, Part::Delete}},
             Part::Row);
 }
 
 namespace {
 
 constexpr ColorField<TasksLook> kColors[] = {
-        {"background", &TasksLook::background}, {"hover", &TasksLook::hover},   {"current", &TasksLook::current},
-        {"header", &TasksLook::header},         {"faint", &TasksLook::faint},   {"box", &TasksLook::box},
-        {"accent", &TasksLook::accent},         {"danger", &TasksLook::danger}, {"chip", &TasksLook::chip},
-        {"chipText", &TasksLook::chipText},     {"dangerChip", &TasksLook::dangerChip}};
+        {"background", &TasksLook::background}, {"hover", &TasksLook::hover},
+        {"current", &TasksLook::current},       {"header", &TasksLook::header},
+        {"faint", &TasksLook::faint},           {"box", &TasksLook::box},
+        {"accent", &TasksLook::accent},         {"danger", &TasksLook::danger},
+        {"chip", &TasksLook::chip},             {"chipText", &TasksLook::chipText},
+        {"dangerChip", &TasksLook::dangerChip}, {"ink", &TasksLook::ink},
+        {"reminder", &TasksLook::reminder},     {"reminderChip", &TasksLook::reminderChip},
+        {"dangerFill", &TasksLook::dangerFill}, {"onDanger", &TasksLook::onDanger},
+        {"swiped", &TasksLook::swiped}};
 constexpr SizeField<TasksLook> kSizes[] = {{"textSize", &TasksLook::textSize},
                                            {"lineHeight", &TasksLook::lineHeight},
                                            {"smallSize", &TasksLook::smallSize},
                                            {"sideMargin", &TasksLook::sideMargin},
-                                           {"indent", &TasksLook::indent}};
+                                           {"indent", &TasksLook::indent},
+                                           {"chipSize", &TasksLook::chipSize},
+                                           {"metaSize", &TasksLook::metaSize},
+                                           {"headerSize", &TasksLook::headerSize},
+                                           {"boxSize", &TasksLook::boxSize},
+                                           {"boxTarget", &TasksLook::boxTarget},
+                                           {"rowRadius", &TasksLook::rowRadius},
+                                           {"actionRadius", &TasksLook::actionRadius},
+                                           {"actionWidth", &TasksLook::actionWidth},
+                                           {"whereWidth", &TasksLook::whereWidth},
+                                           {"narrowWidth", &TasksLook::narrowWidth}};
+constexpr FlagField<TasksLook> kFlags[] = {{"newLook", &TasksLook::newLook}, {"touch", &TasksLook::touch}};
+constexpr TextField<TasksLook> kTexts[] = {{"textFamily", &TasksLook::textFamily},
+                                           {"metaFamily", &TasksLook::metaFamily}};
 
 } // namespace
 
 TasksLook TasksLook::fromMap(const QVariantMap &look)
 {
-    TasksLook t = lookFrom(look, kColors, kSizes);
+    TasksLook t = withFieldsFrom(lookFrom(look, kColors, kSizes, kFlags), look, kTexts,
+                                 [](const QVariant &v) { return v.toString().toStdU16String(); });
     t.text.text = colorAt(look, u"text"_s, t.text.text);
     t.text.muted = colorAt(look, u"muted"_s, t.text.muted);
     t.text.link = colorAt(look, u"link"_s, t.text.link);

@@ -33916,6 +33916,26 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
 <context>
     <name>TasksView</name>
     <message>
+        <location filename="../src/app/qml/views/TasksView.qml" line="94"/>
+        <source>Moved to tomorrow</source>
+        <translation>Przeniesiono na jutro</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/TasksView.qml" line="98"/>
+        <source>Task deleted</source>
+        <translation>Usunięto zadanie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/tasksview.cpp" line="736"/>
+        <source>Tomorrow</source>
+        <translation>Jutro</translation>
+    </message>
+    <message>
+        <location filename="../src/app/views/atrament/tasksview.cpp" line="737"/>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/views/TasksView.qml" line="172"/>
         <source>Timer stopped</source>
         <translation>Zatrzymano licznik czasu</translation>

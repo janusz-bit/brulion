@@ -2100,7 +2100,10 @@ the theme's tokens and nothing visual is written into a view as a number:
    struck through, Ctrl+click on a #tag asking for its page (`tagPage`: AppController.openTag), a
    finger's long press on a row or a token's chip opening its menu as a right-click does
    (tst_atrament_tasks dependencyChips, cancelledTextStruckThrough, ctrlClickOnATagOpensItsPage,
-   longPressOpensTheMenus). Measured (docs/PERFORMANCE.md "Atrament's views against M3"): a scroll
+   longPressOpensTheMenus). The new look (`TasksLook::newLook`, docs/UI.md "The task list drawn by
+   Atrament"): its own header and row builders (`newHeaderRow`, `newTaskRow`) beside the old ones,
+   which it leaves as they were; a finger's swipe on a row (`withRowSwipe`, new look on touch)
+   reveals "tomorrow" / "delete" (tst_atrament_tasks newLook*). Measured (docs/PERFORMANCE.md "Atrament's views against M3"): a scroll
    step through 1 000 tasks 0.6 ms of scene, 1.0 ms with the CPU renderer at 1280 × 800 (median).
    **Not yet**: the header items drawn by Atrament (they stay QML above the list).
 2. **Search** (2026-11-28; `src/app/views/atrament/searchview.h`, `qml/content/SearchAtramentList.qml`,
