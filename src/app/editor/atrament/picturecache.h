@@ -2,10 +2,15 @@
 // what EmbedView's QML Image does for the editor drawn by Atrament. A picture is read from its
 // URL — a local file (file:, the vault's attachments on the desktop and on Android, a picture
 // from the internet in the device's cache) or a data: URL (the browser's attachments) — and
-// decoded on a worker thread by Qt's QImageReader at the size its place shows it, never at the
-// file's: the longer side of the frame in device pixels in PictureDecode's steps (64 px up to
-// 512, 128 above, at most 2048; a raster picture never enlarged, an SVG rendered at that size),
-// as premultiplied RGBA — Atrament's ImageData, which both of its renderers draw.
+// decoded on a worker thread at the size its place shows it, never at the file's: the longer side
+// of the frame in device pixels in PictureDecode's steps (64 px up to 512, 128 above, at most
+// 2048; a raster picture never enlarged, an SVG rendered at that size), as premultiplied RGBA —
+// Atrament's ImageData, which both of its renderers draw. The decoders: the platform's own for a
+// still picture (setPlatform(): Platform::decodeImage on the workers — Android's ImageDecoder,
+// Windows' WIC), Qt's QImageReader for an animated or scalable one and whatever the platform does
+// not decode, and last the platform's asynchronous decoders on the main thread
+// (Platform::decodeImageAsync: the browser's createImageBitmap) for a file nothing else read. A
+// platform's picture comes upright (EXIF), its size from the file's header.
 //
 //   auto cache = PictureCache::shared();
 //   const PictureCache::Result r = cache->picture(path, url, PictureCache::sideFor(w, h, scale), header);
@@ -33,6 +38,7 @@
 #pragma once
 
 #include "scene/scene.h"
+#include "ui/platform.h"
 
 #include <QHash>
 #include <QImage>
@@ -58,12 +64,17 @@ public:
     // An animation's frames together, at most (32 MB: 64 frames of 512 × 256) and how many.
     static constexpr qint64 MaxAnimationBytes = 32LL * 1024 * 1024;
     static constexpr int MaxFrames = 1000;
+    // No file larger than this is read (256 MB).
+    static constexpr qint64 MaxFileBytes = 256LL * 1024 * 1024;
 
     explicit PictureCache(QObject *parent = nullptr);
     ~PictureCache() override;
 
     // The process's cache (every page drawn by Atrament shares it).
     static std::shared_ptr<PictureCache> shared();
+    // The platform whose decoders it asks (Platform::decodeImage, decodeImageAsync); none: only
+    // QImageReader. Set on its thread before pictures are asked for.
+    void setPlatform(std::shared_ptr<atrament::Platform> platform);
 
     // A URL the cache reads: a local file, a data: URL, image://<id>/… of a provider registered
     // (setImageProvider). (qrc:, http: are not its.)
@@ -146,6 +157,9 @@ private:
     void finished(const QString &key, const QUrl &url, int side, std::shared_ptr<const atrament::ImageData> image,
                   std::shared_ptr<const Animation> animation, QSize natural, bool full);
     void trim(const QString &keep);
+    // Bytes nothing on the workers decoded, asked of the platform's asynchronous decoders.
+    void decodeLater(const QString &key, const QUrl &url, int side, atrament::Platform &platform,
+                     const QByteArray &bytes, QSize natural);
 
     QHash<QString, Entry> m_entries;
     qint64 m_budget = 48LL * 1024 * 1024;
@@ -154,6 +168,7 @@ private:
     int m_pending = 0;
     int m_nextId = 1;
     std::map<int, std::function<void()>> m_listeners;
+    std::shared_ptr<atrament::Platform> m_platform;
     // Its own threads: the destructor waits for them (no decode outlives the cache).
     QThreadPool m_pool;
 };

@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QMutex>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -52,6 +53,7 @@ struct Decoded {
     std::shared_ptr<PictureCache::Animation> animation;
     QSize natural;
     bool full = false;
+    QByteArray undecoded; // nothing decoded it here: for the platform's asynchronous decoders
 };
 
 // The image providers of image:// URLs (setImageProvider), for every cache of the process.
@@ -72,7 +74,6 @@ std::shared_ptr<const PictureCache::ImageProvider> providerOf(const QString &id)
     QMutexLocker lock(&p.mutex);
     return p.byId.value(id);
 }
-
 
 // An image provider's picture (image://<id>/…), fitted into side × side.
 Decoded provided(const QUrl &url, int side)
@@ -134,68 +135,146 @@ void decodeFrames(QImageReader &reader, QSize target, Decoded &out)
         out.animation = std::move(animation);
 }
 
-// Reads and decodes on a worker thread (QImageReader is reentrant).
-Decoded decode(const QUrl &url, int side, bool scalable)
+// The file's bytes (a local file, a data: URL); empty when there are none.
+QByteArray readBytes(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return dataUrlBytes(url);
+    QFile file(url.toLocalFile());
+    if (file.size() > PictureCache::MaxFileBytes)
+        return {};
+    (void)file.open(QIODevice::ReadOnly); // (not opened: nothing read)
+    return file.readAll();
+}
+
+// A platform's answer as its contract says: a size, and that many pixels (another is none).
+bool valid(const std::optional<at::DecodedImage> &d)
+{
+    return d && d->width > 0 && d->height > 0 && d->pixels.size() == std::size_t(d->width) * std::size_t(d->height) * 4;
+}
+
+// A platform decoder's (valid) picture: its own size `natural` (the header's) when known, else what came
+// out; at the file's own size when nothing was made smaller.
+Decoded fromPlatform(const at::DecodedImage &d, int side, QSize natural)
 {
     Decoded out;
-    if (url.scheme() == u"image"_s)
-        return provided(url, side);
-    QByteArray bytes;
-    std::unique_ptr<QIODevice> device;
-    if (url.isLocalFile()) {
-        auto file = std::make_unique<QFile>(url.toLocalFile());
-        if (!file->open(QIODevice::ReadOnly))
-            return out;
-        device = std::move(file);
-    } else {
-        bytes = dataUrlBytes(url);
-        if (bytes.isEmpty())
-            return out;
-        auto buffer = std::make_unique<QBuffer>(&bytes);
-        buffer->open(QIODevice::ReadOnly);
-        device = std::move(buffer);
+    std::vector<at::Pixel> pixels(std::size_t(d.width) * std::size_t(d.height));
+    std::memcpy(pixels.data(), d.pixels.data(), d.pixels.size());
+    out.image = at::ImageData::make(d.width, d.height, std::move(pixels));
+    out.natural = natural.isValid() && !natural.isEmpty() ? natural : QSize(d.width, d.height);
+    out.full = std::max(out.natural.width(), out.natural.height()) <= side;
+    return out;
+}
+
+// The platform's synchronous decoders (Android's, Windows'; any thread); nullopt when it has none.
+std::optional<Decoded> platformDecoded(at::Platform *platform, const QByteArray &bytes, int side, QSize natural)
+{
+    if (!platform)
+        return std::nullopt;
+    const auto *data = reinterpret_cast<const std::uint8_t *>(bytes.constData());
+    const std::optional<at::DecodedImage> d = platform->decodeImage({data, std::size_t(bytes.size())}, side);
+    if (!valid(d))
+        return std::nullopt;
+    return fromPlatform(*d, side, natural);
+}
+
+bool known(QSize size)
+{
+    return size.isValid() && !size.isEmpty();
+}
+
+// `size` fitted into side × side: never enlarged unless `scalable` (an SVG, rendered at any size).
+QSize fitted(QSize size, int side, bool scalable)
+{
+    const double s = std::min(double(side) / size.width(), double(side) / size.height());
+    if (!scalable && s >= 1)
+        return size;
+    return {std::max(1, int(std::lround(size.width() * s))), std::max(1, int(std::lround(size.height() * s)))};
+}
+
+// A picture whose header gave no size: decoded whole (within the reader's allocation limit),
+// fitted after.
+Decoded wholeThenFitted(QImage picture, int side, bool scalable)
+{
+    if (picture.isNull() || qint64(picture.width()) * qint64(picture.height()) > PictureCache::MaxPixels)
+        return {};
+    Decoded out;
+    out.natural = picture.size();
+    const QSize target = fitted(picture.size(), side, scalable);
+    out.full = !scalable && target == picture.size();
+    if (target != picture.size())
+        picture = picture.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    out.image = PictureCache::imageData(std::move(picture));
+    return out;
+}
+
+// QImageReader's decoding of a picture of `size` (upright; invalid: its header did not say).
+Decoded readerDecoded(QImageReader &reader, QSize size, bool turned, int side, bool scalable)
+{
+    if (!known(size))
+        return wholeThenFitted(reader.read(), side, scalable);
+    Decoded out;
+    out.natural = size;
+    const QSize target = fitted(size, side, scalable);
+    out.full = !scalable && target == size;
+    if (target != size)
+        reader.setScaledSize(turned ? target.transposed() : target);
+    if (reader.supportsAnimation() && reader.imageCount() != 1) {
+        decodeFrames(reader, target, out);
+        return out;
     }
+    QImage picture = reader.read();
+    if (!picture.isNull())
+        out.image = PictureCache::imageData(std::move(picture));
+    return out;
+}
+
+// The bytes of a picture of `size` QImageReader did not decode: the platform's synchronous
+// decoders unless they were asked already, else kept for its asynchronous ones.
+Decoded afterTheReader(Decoded out, QByteArray bytes, int side, QSize size, at::Platform *platform, bool asked)
+{
+    if (!asked)
+        if (std::optional<Decoded> d = platformDecoded(platform, bytes, side, size))
+            return std::move(*d);
+    out.undecoded = std::move(bytes);
+    return out;
+}
+
+// A file's bytes decoded (`hint`: its format by name): a still picture the platform's decoders
+// first, an animated or scalable one QImageReader's, then the other.
+Decoded decodeBytes(QByteArray bytes, const QByteArray &hint, int side, bool scalable, at::Platform *platform)
+{
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
     // The suffix's format first, the bytes' if it is not that (a .jpg that is a PNG).
-    QImageReader reader(device.get(), formatHint(url));
+    QImageReader reader(&buffer, hint);
     // Shown upright by its EXIF orientation, as QML's Image (autoTransform) and the header's size
     // (editor::pictureSize): a quarter turn transposes the size; Qt scales the file's pixels, then
     // turns them.
     reader.setAutoTransform(true);
     const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
     const QSize size = turned ? reader.size().transposed() : reader.size();
-    if (size.isValid() && qint64(size.width()) * qint64(size.height()) > PictureCache::MaxPixels)
+    if (known(size) && qint64(size.width()) * qint64(size.height()) > PictureCache::MaxPixels)
+        return {};
+    const bool platformFirst = !scalable && !reader.supportsAnimation();
+    if (platformFirst)
+        if (std::optional<Decoded> d = platformDecoded(platform, bytes, side, size))
+            return std::move(*d);
+    Decoded out = readerDecoded(reader, size, turned, side, scalable);
+    if (out.image || scalable)
         return out;
-    out.natural = size;
-    QSize target = size;
-    if (size.isValid() && !size.isEmpty()) {
-        const double s = std::min(double(side) / size.width(), double(side) / size.height());
-        if (scalable || s < 1)
-            target = QSize(std::max(1, int(std::lround(size.width() * s))), std::max(1, int(std::lround(size.height() * s))));
-        out.full = !scalable && s >= 1;
-        if (target != size)
-            reader.setScaledSize(turned ? target.transposed() : target);
-    }
-    if (reader.supportsAnimation() && reader.imageCount() != 1 && size.isValid() && !size.isEmpty()) {
-        decodeFrames(reader, target, out);
-        return out;
-    }
-    QImage picture = reader.read();
-    if (picture.isNull())
-        return out;
-    if (!size.isValid() || size.isEmpty()) {
-        // No size in the header: decoded whole (within the reader's allocation limit), fitted after.
-        out.natural = picture.size();
-        if (qint64(picture.width()) * qint64(picture.height()) > PictureCache::MaxPixels)
-            return {};
-        const double s = std::min(double(side) / picture.width(), double(side) / picture.height());
-        out.full = !scalable && s >= 1;
-        if (s < 1 || scalable)
-            picture = picture.scaled(std::max(1, int(std::lround(picture.width() * s))),
-                                     std::max(1, int(std::lround(picture.height() * s))), Qt::IgnoreAspectRatio,
-                                     Qt::SmoothTransformation);
-    }
-    out.image = PictureCache::imageData(std::move(picture));
-    return out;
+    return afterTheReader(std::move(out), std::move(bytes), side, size, platform, platformFirst);
+}
+
+// Reads and decodes on a worker thread (QImageReader is reentrant; a platform's decodeImage may be
+// called from any thread). Nothing decoded it: its bytes in `undecoded`, for the platform's
+// asynchronous decoders (the caller's, on the main thread).
+Decoded decode(const QUrl &url, int side, bool scalable, at::Platform *platform)
+{
+    if (url.scheme() == u"image"_s)
+        return provided(url, side);
+    QByteArray bytes = readBytes(url);
+    return bytes.isEmpty() ? Decoded{} : decodeBytes(std::move(bytes), formatHint(url), side, scalable, platform);
 }
 
 } // namespace
@@ -325,22 +404,44 @@ PictureCache::Result PictureCache::peek(const QString &key) const
     return {it->image, it->animation, it->natural, it->failed, it->loadingSide != 0};
 }
 
+void PictureCache::setPlatform(std::shared_ptr<at::Platform> platform)
+{
+    m_platform = std::move(platform);
+}
+
 void PictureCache::start(const QString &key, Entry &e, int side, bool scalable)
 {
     e.loadingSide = side;
     ++m_pending;
     const QUrl url = e.url;
-    m_pool.start([this, key, url, side, scalable] {
-        Decoded d = decode(url, side, scalable);
+    m_pool.start([this, key, url, side, scalable, platform = m_platform] {
+        Decoded d = decode(url, side, scalable, platform.get());
         // (The cache waits for its decodes in its destructor: `this` is there.)
         QMetaObject::invokeMethod(
                 this,
-                [this, key, url, side, image = std::move(d.image), animation = std::move(d.animation),
-                 natural = d.natural, full = d.full]() mutable {
-                    finished(key, url, side, std::move(image), std::move(animation), natural, full);
+                [this, key, url, side, platform, d = std::move(d)]() mutable {
+                    if (!d.undecoded.isEmpty() && platform)
+                        decodeLater(key, url, side, *platform, d.undecoded, d.natural);
+                    else
+                        finished(key, url, side, std::move(d.image), std::move(d.animation), d.natural, d.full);
                 },
                 Qt::QueuedConnection);
     });
+}
+
+void PictureCache::decodeLater(const QString &key, const QUrl &url, int side, at::Platform &platform,
+                               const QByteArray &bytes, QSize natural)
+{
+    const auto *data = reinterpret_cast<const std::uint8_t *>(bytes.constData());
+    // (The answer may come after the cache is gone: then to nobody.)
+    platform.decodeImageAsync(
+            {data, std::size_t(bytes.size())}, side,
+            [self = QPointer<PictureCache>(this), key, url, side, natural](std::optional<at::DecodedImage> image) {
+                if (!self)
+                    return;
+                Decoded d = valid(image) ? fromPlatform(*image, side, natural) : Decoded{};
+                self->finished(key, url, side, std::move(d.image), nullptr, d.natural, d.full);
+            });
 }
 
 void PictureCache::finished(const QString &key, const QUrl &url, int side, std::shared_ptr<const at::ImageData> image,

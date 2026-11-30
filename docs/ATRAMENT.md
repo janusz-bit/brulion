@@ -1605,7 +1605,15 @@ scrolling, `tst_atrament_editor`) before the next:
      counts every frame and lets go of none while a page holds the animation. Pictures of image
      providers (`image://<id>/…`) come from a provider function registered for the process
      (`PictureCache::setImageProvider`, QQuickImageProvider::requestImage's contract, called on the
-     worker threads: AtramentView registers DrawingImageProvider as "drawing").
+     worker threads: AtramentView registers DrawingImageProvider as "drawing"). Since M5
+     (`PictureCache::setPlatform`, 2026-11-30): a still picture the platform's own decoders first
+     (`Platform::decodeImage` on the workers: Android's ImageDecoder, Windows' WIC), an animated or
+     scalable one QImageReader's, then the other; a file nothing on the workers decoded is asked of
+     `Platform::decodeImageAsync` on the main thread (the browser's createImageBitmap), its answer
+     a decode as any other (none: a failure, remembered). The header's size (QImageReader reads only
+     the header) refuses more than 50 MP before any decoder sees the bytes and is the picture's own
+     size; a platform's picture is upright already (the hook's contract). Qt's platform has no
+     decoder: the desktop decodes as before.
    * **Embedded pages, sections and blocks** in TransclusionView's frame: the source's edge line,
      the header (a link: opens the source), the blocks rendered read-only (their HTML read into
      `RenderedText`: headings, quotes, closed tasks, code as plain text in the code face, rules,
@@ -4269,6 +4277,9 @@ memory < 60 MB, a first browser visit < 6 MB):
   cannot wait), so the picture cache calls the asynchronous one; the default decodes with
   `decodeImage` and posts the answer, so a platform with a synchronous decoder (Android, the test
   platform) overrides nothing (`tst_atrament_platform_services::asynchronousDecodingByDefault`).
+  The picture cache asks it (2026-11-30, the web stream: "PictureCache" in M2 step 5 above;
+  `tst_atrament_picturecache`: the platform's still pictures on the workers, animations kept
+  QImageReader's, the browser's answer later, a cache gone before it, huge headers never sent).
 * **The scene's cost before the cut** (the GPU stream's measures): the rows that did not change
   keep their element tree, layout and scene fragment between frames (keyed by the list's row
   key, replayed into the scene; "M4: the core's part" above) — built in M4 as the core's work,

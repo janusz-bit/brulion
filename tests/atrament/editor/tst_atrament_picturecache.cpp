@@ -2,7 +2,9 @@
 // note's pictures decoded off the GUI thread for Atrament — at the side their place shows them
 // (PictureDecode's steps, never enlarged), premultiplied RGBA, from local files and data: URLs,
 // held pictures never evicted, the least recently asked for going first over the byte budget, a
-// header claiming too many pixels refused, a failure remembered until the file changes.
+// header claiming too many pixels refused, a failure remembered until the file changes; the
+// platform's decoders first for still pictures (Platform::decodeImage on the workers), its
+// asynchronous ones (the browser's) when nothing else decodes the file.
 #include "animatedgif.h"
 #include "exifjpeg.h"
 #include "picturecache.h"
@@ -13,9 +15,14 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+#include <QTimer>
 #include <QUrl>
 
+#include "ui/platform.h"
+
 #include <array>
+#include <atomic>
 
 using namespace brulion::editor::atr;
 using namespace Qt::StringLiterals;
@@ -67,6 +74,75 @@ QByteArray pngHeaderOnly(quint32 w, quint32 h)
     return QByteArray("\x89PNG\r\n\x1a\n", 8) + be32(13) + ihdr + be32(crc32(ihdr));
 }
 
+// The same with an empty IDAT and IEND after it: a header the reader reads (libpng's info needs
+// the chunks up to the first IDAT), pixels it never gets.
+QByteArray pngHugeHeader(quint32 w, quint32 h)
+{
+    const auto chunk = [](const QByteArray &type) { return be32(0) + type + be32(crc32(type)); };
+    return pngHeaderOnly(w, h) + chunk("IDAT") + chunk("IEND");
+}
+
+namespace at = brulion::atrament;
+
+// A picture of one colour as a platform's decoder returns it (premultiplied RGBA8).
+at::DecodedImage solid(int w, int h, std::array<std::uint8_t, 4> rgba)
+{
+    at::DecodedImage d{w, h, {}};
+    for (int i = 0; i < w * h; ++i)
+        d.pixels.insert(d.pixels.end(), rgba.begin(), rgba.end());
+    return d;
+}
+
+// A platform with decoders the test sets: `decoder` as Platform::decodeImage (any thread), and,
+// when `later` is set, an asynchronous one as the browser's (decodeImage has none; the answer
+// posted to the main thread). Its main-thread tasks run in Qt's event loop.
+class DecodingPlatform final : public at::Platform {
+public:
+    std::function<std::optional<at::DecodedImage>(std::span<const std::uint8_t>, int)> decoder;
+    std::function<std::optional<at::DecodedImage>(std::span<const std::uint8_t>, int)> later;
+    std::atomic<int> calls = 0;
+    std::atomic<int> laterCalls = 0;
+    std::atomic<int> lastSide = 0;
+    std::atomic<bool> offTheMainThread = false;
+    bool laterOnTheMainThread = false;
+    bool hold = false; // keep the asynchronous answer for answerHeld()
+    std::function<void()> held;
+
+    std::optional<at::DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override
+    {
+        ++calls;
+        lastSide = maxSide;
+        offTheMainThread = QThread::currentThread() != qApp->thread();
+        return decoder ? decoder(bytes, maxSide) : std::nullopt;
+    }
+    void decodeImageAsync(std::span<const std::uint8_t> bytes, int maxSide,
+                          std::function<void(std::optional<at::DecodedImage>)> done) override
+    {
+        if (!later) {
+            at::Platform::decodeImageAsync(bytes, maxSide, std::move(done));
+            return;
+        }
+        ++laterCalls;
+        laterOnTheMainThread = QThread::currentThread() == qApp->thread();
+        auto answer = [done = std::move(done), image = later(bytes, maxSide)]() mutable { done(std::move(image)); };
+        if (hold)
+            held = std::move(answer);
+        else
+            post(std::move(answer));
+    }
+    std::unique_ptr<at::PlatformWindow> openWindow(const at::WindowOptions &) override { return nullptr; }
+    void post(std::function<void()> task) override { QTimer::singleShot(0, qApp, std::move(task)); }
+    at::TimerId postDelayed(std::chrono::milliseconds delay, std::function<void()> task) override
+    {
+        QTimer::singleShot(delay, qApp, std::move(task));
+        return 0;
+    }
+    void cancel(at::TimerId) override { }
+    std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
+    void writeClipboard(std::u16string_view) override { }
+    std::optional<std::u16string> readClipboard() override { return std::nullopt; }
+};
+
 } // namespace
 
 class TestAtramentPictureCache : public QObject {
@@ -83,6 +159,13 @@ private Q_SLOTS:
     void imageProviderPictures();
     void photosTurnedByTheirOrientation_data();
     void photosTurnedByTheirOrientation();
+    void platformDecodesStillPictures();
+    void animationsStayWithTheReader();
+    void readerWhenThePlatformHasNone();
+    void browserDecodesLater();
+    void hugePicturesNeverReachThePlatform();
+    void wrongAnswersAreNone_data();
+    void wrongAnswersAreNone();
 };
 
 void TestAtramentPictureCache::sidesInSteps()
@@ -197,7 +280,7 @@ void TestAtramentPictureCache::budgetEvictsTheLeastRecent()
 void TestAtramentPictureCache::refusesHugeHeaders()
 {
     QTemporaryDir dir;
-    const QUrl url = writeFile(dir, u"olbrzym.png"_s, pngHeaderOnly(10000, 10000));
+    const QUrl url = writeFile(dir, u"olbrzym.png"_s, pngHugeHeader(10000, 10000));
     PictureCache cache;
     QSignalSpy decoded(&cache, &PictureCache::decoded);
     cache.picture(u"olbrzym"_s, url, 512, QSize(10000, 10000));
@@ -366,6 +449,193 @@ void TestAtramentPictureCache::photosTurnedByTheirOrientation()
         const brulion::atrament::Pixel right = r.image->pixels[std::size_t(16 * r.image->width + r.image->width - 5)];
         QVERIFY2(right.r > 200 && right.b < 60, qPrintable(u"right %1,%2,%3"_s.arg(right.r).arg(right.g).arg(right.b)));
     }
+}
+
+// On a platform with decoders of its own (Android's ImageDecoder, Windows' WIC) a still picture is
+// theirs, decoded on the cache's workers at the side asked for; its own size from the file's header.
+void TestAtramentPictureCache::platformDecodesStillPictures()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"łódź.png"_s, png(1000, 500, QColor(200, 30, 30)));
+    auto platform = std::make_shared<DecodingPlatform>();
+    platform->decoder = [](std::span<const std::uint8_t> bytes, int) {
+        // (A PNG's bytes, as the file has them.)
+        return bytes.size() > 8 && bytes[1] == 'P' ? std::optional(solid(4, 2, {0, 128, 0, 255})) : std::nullopt;
+    };
+    PictureCache cache;
+    cache.setPlatform(platform);
+    (void)cache.picture(u"łódź"_s, url, 256);
+    QTRY_VERIFY(cache.contains(u"łódź"_s));
+    const PictureCache::Result r = cache.picture(u"łódź"_s, url, 256);
+    QCOMPARE(r.image->width, 4);
+    QCOMPARE(r.image->height, 2);
+    QCOMPARE(int(r.image->pixels[0].g), 128);
+    QCOMPARE(int(r.image->pixels[0].a), 255);
+    QCOMPARE(r.natural, QSize(1000, 500)); // the header's
+    QCOMPARE(platform->calls.load(), 1);
+    QCOMPARE(platform->lastSide.load(), 256);
+    QVERIFY(platform->offTheMainThread);
+    QCOMPARE(cache.bytes(), qint64(4 * 2 * 4));
+    // Asked again larger: decoded again (the platform's picture was made smaller than the file).
+    (void)cache.picture(u"łódź"_s, url, 512);
+    QTRY_COMPARE(platform->calls.load(), 2);
+    QCOMPARE(platform->lastSide.load(), 512);
+    // A file smaller than the side: at its own size, good for any larger side.
+    const QUrl small = writeFile(dir, u"mały.png"_s, png(4, 2, Qt::blue));
+    (void)cache.picture(u"mały"_s, small, 256);
+    QTRY_VERIFY(cache.contains(u"mały"_s));
+    QTRY_COMPARE(cache.pending(), 0);
+    const int before = platform->calls.load();
+    QVERIFY(!cache.picture(u"mały"_s, small, 1024).loading);
+    QCOMPARE(platform->calls.load(), before);
+    // A picture of one pixel is one.
+    platform->decoder = [](std::span<const std::uint8_t>, int) { return std::optional(solid(1, 1, {0, 128, 0, 255})); };
+    const QUrl dot = writeFile(dir, u"kropka.png"_s, png(1, 1, Qt::blue));
+    (void)cache.picture(u"kropka"_s, dot, 64);
+    QTRY_VERIFY(cache.contains(u"kropka"_s));
+    QCOMPARE(int(cache.picture(u"kropka"_s, dot, 64).image->pixels[0].g), 128); // the platform's
+}
+
+// An animated picture stays QImageReader's (the platforms give its first frame only).
+void TestAtramentPictureCache::animationsStayWithTheReader()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"ruch.gif"_s, animatedGif(40, 20, {Qt::red, Qt::green, Qt::blue}, 10));
+    auto platform = std::make_shared<DecodingPlatform>();
+    platform->decoder = [](std::span<const std::uint8_t>, int) { return std::optional(solid(1, 1, {0, 0, 0, 255})); };
+    PictureCache cache;
+    cache.setPlatform(platform);
+    (void)cache.picture(u"ruch"_s, url, 64);
+    QTRY_VERIFY(cache.contains(u"ruch"_s));
+    const PictureCache::Result r = cache.picture(u"ruch"_s, url, 64);
+    QVERIFY(r.animation);
+    QCOMPARE(int(r.animation->frames.size()), 3);
+    QCOMPARE(platform->calls.load(), 0);
+}
+
+// The platform has no decoder for it (the desktop's Qt platform has none at all): QImageReader's.
+void TestAtramentPictureCache::readerWhenThePlatformHasNone()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"żółw.png"_s, png(1000, 500, QColor(200, 30, 30)));
+    auto platform = std::make_shared<DecodingPlatform>();
+    PictureCache cache;
+    cache.setPlatform(platform);
+    (void)cache.picture(u"żółw"_s, url, 256);
+    QTRY_VERIFY(cache.contains(u"żółw"_s));
+    const PictureCache::Result r = cache.picture(u"żółw"_s, url, 256);
+    QCOMPARE(r.image->width, 256);
+    QCOMPARE(r.image->height, 128);
+    QCOMPARE(int(r.image->pixels[0].r), 200);
+    QCOMPARE(platform->calls.load(), 1);
+    QCOMPARE(platform->laterCalls.load(), 0);
+    // A thin strip: never thinner than a pixel.
+    const QUrl strip = writeFile(dir, u"pasek.png"_s, png(2000, 1, Qt::red));
+    (void)cache.picture(u"pasek"_s, strip, 64);
+    QTRY_VERIFY(cache.contains(u"pasek"_s));
+    QCOMPARE(cache.picture(u"pasek"_s, strip, 64).image->height, 1);
+    QCOMPARE(cache.picture(u"pasek"_s, strip, 64).image->width, 64);
+    const QUrl tall = writeFile(dir, u"słup.png"_s, png(1, 2000, Qt::red));
+    (void)cache.picture(u"słup"_s, tall, 64);
+    QTRY_VERIFY(cache.contains(u"słup"_s));
+    QCOMPARE(cache.picture(u"słup"_s, tall, 64).image->width, 1);
+    QCOMPARE(cache.picture(u"słup"_s, tall, 64).image->height, 64);
+}
+
+// A platform's answer against its contract (no size, too few pixels) is none: the reader's picture.
+void TestAtramentPictureCache::wrongAnswersAreNone_data()
+{
+    QTest::addColumn<int>("w");
+    QTest::addColumn<int>("h");
+    QTest::addColumn<int>("pixels");
+    QTest::newRow("no width") << 0 << 2 << 0;
+    QTest::newRow("no height") << 2 << 0 << 0;
+    QTest::newRow("negative") << -2 << -2 << 16;
+    QTest::newRow("too few pixels") << 2 << 2 << 3;
+    QTest::newRow("too many pixels") << 2 << 2 << 5;
+}
+
+void TestAtramentPictureCache::wrongAnswersAreNone()
+{
+    QFETCH(int, w);
+    QFETCH(int, h);
+    QFETCH(int, pixels);
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"kwadrat.png"_s, png(8, 8, Qt::red));
+    const QUrl heic = writeFile(dir, u"kwadrat.heic"_s, QByteArray("ftypheic"));
+    auto platform = std::make_shared<DecodingPlatform>();
+    const auto wrong = [=](std::span<const std::uint8_t>, int) {
+        at::DecodedImage d{w, h, std::vector<std::uint8_t>(std::size_t(pixels) * 4, 255)};
+        return std::optional(d);
+    };
+    platform->decoder = wrong;
+    platform->later = wrong;
+    PictureCache cache;
+    cache.setPlatform(platform);
+    (void)cache.picture(u"png"_s, url, 64);
+    QTRY_VERIFY(cache.contains(u"png"_s));
+    QCOMPARE(cache.picture(u"png"_s, url, 64).image->width, 8); // QImageReader's
+    (void)cache.picture(u"heic"_s, heic, 64);
+    QTRY_VERIFY(cache.picture(u"heic"_s, heic, 64).failed); // nothing else decodes it
+}
+
+// The browser decodes later (createImageBitmap is a promise): a file nothing else decodes is asked
+// of decodeImageAsync on the main thread; its answer (or none: a failure) comes back as a decode.
+void TestAtramentPictureCache::browserDecodesLater()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"zdjęcie.heic"_s, QByteArray("ftypheic, nie dla QImageReader"));
+    auto platform = std::make_shared<DecodingPlatform>();
+    platform->later = [](std::span<const std::uint8_t> bytes, int) {
+        return bytes.size() > 4 && bytes[0] == 'f' ? std::optional(solid(3, 3, {0, 0, 255, 255})) : std::nullopt;
+    };
+    PictureCache cache;
+    cache.setPlatform(platform);
+    int changes = 0;
+    cache.subscribe([&changes] { ++changes; });
+    QVERIFY(cache.picture(u"heic"_s, url, 128).loading);
+    QTRY_VERIFY(cache.contains(u"heic"_s));
+    const PictureCache::Result r = cache.picture(u"heic"_s, url, 128);
+    QCOMPARE(r.image->width, 3);
+    QCOMPARE(int(r.image->pixels[4].b), 255);
+    QCOMPARE(r.natural, QSize(3, 3)); // no header it could read: what came out
+    QCOMPARE(platform->laterCalls.load(), 1);
+    QCOMPARE(platform->calls.load(), 1); // its synchronous decoders asked once, before the reader
+    QVERIFY(platform->laterOnTheMainThread);
+    QCOMPARE(platform->lastSide.load(), 128);
+    QCOMPARE(changes, 1);
+    QCOMPARE(cache.pending(), 0);
+    // Nothing decodes it, not even later: a failure, remembered.
+    const QUrl broken = writeFile(dir, u"zepsuty.heic"_s, QByteArray("xxxx, nic"));
+    (void)cache.picture(u"zepsuty"_s, broken, 128);
+    QTRY_VERIFY(cache.picture(u"zepsuty"_s, broken, 128).failed);
+    QCOMPARE(platform->laterCalls.load(), 2);
+    QCOMPARE(cache.pending(), 0);
+    // The cache gone before the answer: nothing happens.
+    platform->hold = true;
+    {
+        PictureCache gone;
+        gone.setPlatform(platform);
+        (void)gone.picture(u"heic"_s, url, 128);
+        QTRY_VERIFY(platform->held);
+    }
+    platform->held();
+}
+
+// A header saying more than MaxPixels: refused before any decoder sees it.
+void TestAtramentPictureCache::hugePicturesNeverReachThePlatform()
+{
+    QTemporaryDir dir;
+    const QUrl url = writeFile(dir, u"ogromny.png"_s, pngHugeHeader(10000, 10000));
+    auto platform = std::make_shared<DecodingPlatform>();
+    platform->decoder = [](std::span<const std::uint8_t>, int) { return std::optional(solid(1, 1, {0, 0, 0, 255})); };
+    platform->later = platform->decoder;
+    PictureCache cache;
+    cache.setPlatform(platform);
+    (void)cache.picture(u"ogromny"_s, url, 256);
+    QTRY_VERIFY(cache.picture(u"ogromny"_s, url, 256).failed);
+    QCOMPARE(platform->calls.load(), 0);
+    QCOMPARE(platform->laterCalls.load(), 0);
 }
 
 QTEST_MAIN(TestAtramentPictureCache)

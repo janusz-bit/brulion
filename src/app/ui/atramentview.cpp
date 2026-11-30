@@ -67,7 +67,14 @@ struct Runtime {
 Runtime &runtime()
 {
     // Made on first use and kept for the process: items detach their windows before it goes.
-    static Runtime *r = new Runtime;
+    static Runtime *r = [] {
+        auto *made = new Runtime;
+#ifdef BRULION_HAS_ATRAMENT_EDITOR
+        // The pictures decoded by the platform's decoders where it has them (Qt's has none).
+        brulion::editor::atr::PictureCache::shared()->setPlatform(made->platform);
+#endif
+        return made;
+    }();
     return *r;
 }
 
