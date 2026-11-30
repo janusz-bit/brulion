@@ -2679,6 +2679,32 @@ events from a hit test), the tree built only while an accessibility service list
 emulator UI Automator reads it as TalkBack would (24 checks). **Not yet**: Gboard's own typing (its
 keys tapped) and TalkBack's speech (neither on the emulator's image: the phone), sharing.
 
+**What the platform needs from the core (for the lead, `ui/platform.h`).** Sharing has no place
+in today's interface: Android's share sheet (`Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE` through
+`Intent.createChooser`), the web's `navigator.share`, Windows' DataTransferManager and the
+desktop portal's (`org.freedesktop.portal.OpenURI`, a file) all take the same request. Proposed,
+an addition (a defaulted virtual, no existing call changes):
+
+```cpp
+struct ShareRequest {
+    std::u16string title;              // the sheet's title ("Udostępnij notatkę")
+    std::u16string text;               // plain text, may be empty
+    std::vector<std::string> files;    // UTF-8 paths of files to attach, may be empty
+    std::u16string mimeType;           // of the files ("text/markdown", "image/png"); empty: guessed
+};
+class Platform {
+    // Shows the system's share sheet; false: the platform has none (the caller copies instead).
+    virtual bool share(const ShareRequest &) { return false; }
+};
+```
+
+On Android the files go out through a FileProvider (`content://` URIs with read permission
+granted to the chosen app), as Brulion's `AndroidBridge::shareFile` (src/platform/android) does today; AtramentView's activity
+starts the chooser. Second, the window's **safe area**: AtramentLayout pads the view today, so
+Atrament never draws under the system bars; an app that wants its background behind the bars
+(edge to edge with the content inset) needs `PlatformWindow::safeArea()` (insets in logical px,
+`Callbacks::resized` when they change) and `Window::safeArea()` for its views.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,
