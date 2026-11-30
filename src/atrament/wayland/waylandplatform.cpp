@@ -1,6 +1,9 @@
 #include "wayland/waylandplatform.h"
 
 #include "raster/raster.h"
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+#include "gpu/webgpurenderer.h"
+#endif
 #include "wayland/waylandinput.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -15,6 +18,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -97,6 +102,11 @@ private:
     std::vector<std::unique_ptr<Buffer>> m_buffers;
     RasterRenderer m_renderer;
     RasterTarget m_target;
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+    bool presentWithGpu(const Scene &scene, Atlas &atlas, int width, int height);
+    std::unique_ptr<WebGpuSurface> m_gpu;
+    bool m_gpuTried = false;
+#endif
 };
 
 // --- the platform's state ----------------------------------------------------------------------
@@ -113,6 +123,10 @@ struct WaylandPlatform::Globals {
     std::uint32_t attached = 0; // the seat's capabilities taken
     int wake = -1;
     bool lost = false;
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+    std::unique_ptr<WebGpuDevice> gpu; // the windows' GPU device (made by the first one to need it)
+    bool gpuTried = false;
+#endif
 
     std::mutex mutex; // (post() from any thread)
     std::deque<std::function<void()>> posted;
@@ -512,10 +526,54 @@ void WaylandWindow::drawNow()
         m_callbacks.frame();
 }
 
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+// The GPU renderer, when asked for (BRULION_ATRAMENT_RENDERER=gpu): a WebGPU surface on this
+// window's wl_surface, made once; whatever fails (no adapter, none that presents here, a lost
+// surface it cannot get back), the CPU renderer draws from then on.
+bool WaylandWindow::presentWithGpu(const Scene &scene, Atlas &atlas, int width, int height)
+{
+    if (!m_gpuTried) {
+        m_gpuTried = true;
+        const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
+        if (!renderer || std::strcmp(renderer, "gpu") != 0)
+            return false;
+        WaylandPlatform::Globals &g = *m_platform.m_globals;
+        std::string error;
+        if (!g.gpuTried) {
+            g.gpuTried = true;
+            g.gpu = WebGpuDevice::create(&error);
+        }
+        if (g.gpu)
+            m_gpu = WebGpuSurface::create(*g.gpu, NativeSurface{NativeSurface::Wayland{g.display, m_surface}}, &error);
+        if (!m_gpu)
+            std::fprintf(stderr, "atrament: the CPU renderer draws (no GPU renderer: %s)\n", error.c_str());
+    }
+    if (!m_gpu)
+        return false;
+    // The frame callback goes with the commit the GPU's present makes.
+    if (!m_frameCallback) {
+        m_frameCallback = wl_surface_frame(m_surface);
+        static const wl_callback_listener frameListener{frameDone};
+        wl_callback_add_listener(m_frameCallback, &frameListener, this);
+    }
+    if (!m_gpu->present(scene, atlas, width, height, white())) {
+        // (Outdated or lost: configured again at the next frame; the CPU draws this one.)
+        return false;
+    }
+    ++m_platform.m_frames;
+    ++m_platform.m_gpuFrames;
+    return true;
+}
+#endif
+
 void WaylandWindow::present(const Scene &scene, Atlas &atlas)
 {
     const int w = std::max(1, int(std::ceil(m_size.width)));
     const int h = std::max(1, int(std::ceil(m_size.height)));
+#if defined(ATRAMENT_WAYLAND_WEBGPU)
+    if (presentWithGpu(scene, atlas, w, h))
+        return;
+#endif
     if (m_target.width != w || m_target.height != h)
         m_target.resize(w, h);
     m_renderer.render(scene, atlas, m_target, white());

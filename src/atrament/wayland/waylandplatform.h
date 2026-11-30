@@ -51,6 +51,9 @@ public:
     const std::uint32_t *lastBuffer() const { return m_lastBuffer; }
     int lastBufferStride() const { return m_lastStride; }
     int buffersMade() const { return m_buffersMade; }
+    // Frames presented through the GPU renderer (BRULION_ATRAMENT_RENDERER=gpu, where the build has
+    // the WebGPU renderer and an adapter presents to this compositor; the others: the CPU's).
+    int gpuFramesPresented() const { return m_gpuFrames; }
 
     struct Globals;
 
@@ -68,6 +71,7 @@ private:
     const std::uint32_t *m_lastBuffer = nullptr;
     int m_lastStride = 0;
     int m_buffersMade = 0;
+    int m_gpuFrames = 0;
 };
 
 } // namespace brulion::atrament::wayland

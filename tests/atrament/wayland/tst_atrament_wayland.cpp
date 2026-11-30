@@ -81,6 +81,7 @@ private Q_SLOTS:
     void keyRepeats();
     void noCompositor();
     void windowOnHeadlessWeston();
+    void gpuWindowOnHeadlessWeston();
     void galleryWithoutQt();
 };
 
@@ -415,6 +416,7 @@ struct HeadlessWeston {
     QTemporaryDir runtime;
     QString socket = u"atrament-test-%1"_s.arg(QCoreApplication::applicationPid());
     QProcess process;
+    bool glRenderer = false;
     bool start()
     {
         const QString weston = QStandardPaths::findExecutable(u"weston"_s);
@@ -424,8 +426,11 @@ struct HeadlessWeston {
         env.insert(u"XDG_RUNTIME_DIR"_s, runtime.path());
         process.setProcessEnvironment(env);
         process.setProcessChannelMode(QProcess::MergedChannels);
-        process.start(weston, {u"--backend=headless"_s, u"--socket="_s + socket, u"--width=1200"_s, u"--height=900"_s,
-                               u"--idle-time=0"_s, u"--no-config"_s});
+        QStringList arguments = {u"--backend=headless"_s, u"--socket="_s + socket, u"--width=1200"_s,
+                                 u"--height=900"_s, u"--idle-time=0"_s, u"--no-config"_s};
+        if (glRenderer) // (linux-dmabuf: what a GPU client's Vulkan or EGL presents through)
+            arguments << u"--renderer=gl"_s;
+        process.start(weston, arguments);
         if (!process.waitForStarted())
             return false;
         QElapsedTimer t;
@@ -510,6 +515,50 @@ void TestAtramentWayland::windowOnHeadlessWeston()
         const int frames = shared->framesPresented();
         QVERIFY(!shared->runUntil([&] { return shared->framesPresented() > frames; }, std::chrono::milliseconds(200)));
     }
+}
+
+// BRULION_ATRAMENT_RENDERER=gpu: the window presents through the standalone WebGPU renderer (its
+// pixels are checked offscreen by tst_atrament_gpu): frames reach the compositor on the GPU, and
+// changes draw again at the frame callbacks, as with the CPU renderer.
+void TestAtramentWayland::gpuWindowOnHeadlessWeston()
+{
+#if !defined(ATRAMENT_WAYLAND_WEBGPU)
+    QSKIP("no WebGPU renderer in this build");
+#else
+    if (QStandardPaths::findExecutable(u"weston"_s).isEmpty())
+        QSKIP("no weston on PATH (nix shell nixpkgs#weston)");
+    HeadlessWeston compositor;
+    compositor.glRenderer = true;
+    QVERIFY2(compositor.start(), compositor.process.readAll().constData());
+    qputenv("BRULION_ATRAMENT_RENDERER", "gpu");
+    std::unique_ptr<WaylandPlatform> platform = WaylandPlatform::connect(compositor.socket.toLocal8Bit().constData());
+    QVERIFY2(platform, compositor.process.readAll().constData());
+    auto shared = std::shared_ptr<WaylandPlatform>(platform.release());
+    {
+        App app{shared, loadFonts()};
+        Entity<Probe> probe = app.newEntity<Probe>();
+        WindowOptions options;
+        options.size = {320, 200};
+        std::unique_ptr<PlatformWindow> host = shared->openWindow(options);
+        app.openWindow(*host, probe);
+        QVERIFY(shared->runUntil([&] { return shared->framesPresented() >= 1; }, std::chrono::seconds(10)));
+        if (shared->gpuFramesPresented() == 0) {
+            qunsetenv("BRULION_ATRAMENT_RENDERER");
+            QSKIP("no WebGPU adapter can present to this compositor (the CPU renderer drew)");
+        }
+        for (int k = 0; k < 4; ++k) {
+            const int before = shared->framesPresented();
+            probe.update(app, [](Probe &p, Context<Probe> &c) {
+                ++p.clicks;
+                c.notify();
+            });
+            QVERIFY(shared->runUntil([&] { return shared->framesPresented() > before; }, std::chrono::seconds(10)));
+        }
+        QCOMPARE(shared->gpuFramesPresented(), shared->framesPresented());
+        QCOMPARE(shared->buffersMade(), 0); // (no shm buffer: every frame was the GPU's)
+    }
+    qunsetenv("BRULION_ATRAMENT_RENDERER");
+#endif
 }
 
 // The gallery as its own program with no Qt library: on the compositor it draws its first frame and
