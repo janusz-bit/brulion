@@ -51,6 +51,9 @@ class FlexAlgorithm {
 public:
     FlexAlgorithm(Engine &engine, NodeId id, const LayoutInput &in, Scratch &scratch);
     Size run();
+    // A single-line column whose width is not known (shrink-to-fit): its width is its content's,
+    // and its children's heights depend on the width they are stretched to.
+    bool contentSizedColumn() const { return !row_ && !wrap_ && !knownCross_; }
 
 private:
     float mainOf(Size s) const { return row_ ? s.width : s.height; }
@@ -975,7 +978,20 @@ Size Engine::computeFlex(NodeId id, const LayoutInput &in)
         scratch.emplace_back();
     Scratch &level = scratch[depth];
     ++depth;
-    const Size size = FlexAlgorithm(*this, id, in, level).run();
+    FlexAlgorithm flex(*this, id, in, level);
+    Size size;
+    if (flex.contentSizedColumn()) {
+        // As browsers lay out a shrink-to-fit box: its width first (its content's), then itself at
+        // that width — its stretched children's heights at the width they get, not at their own
+        // (a paragraph wider than a table of basis-0 cells: the cells at their final width).
+        LayoutInput sizing = in;
+        sizing.mode = RunMode::ComputeSize;
+        LayoutInput atWidth = in;
+        atWidth.known.width = FlexAlgorithm(*this, id, sizing, level).run().width;
+        size = FlexAlgorithm(*this, id, atWidth, level).run();
+    } else {
+        size = flex.run();
+    }
     --depth;
     return size;
 }

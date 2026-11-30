@@ -222,6 +222,26 @@ struct Paragraph {
     }
 };
 
+// A text whose word wider than the width it is laid out at breaks into pieces of 8 px (Atrament's
+// text breaks a word that overflows by graphemes): narrow, it grows tall.
+struct BrittleText {
+    float word = 64;
+    float lineHeight = 20;
+    Size operator()(std::optional<float> knownWidth, std::optional<float>, AvailableSpace availableWidth,
+                    AvailableSpace) const
+    {
+        float width = word;
+        if (knownWidth)
+            width = *knownWidth;
+        else if (availableWidth.kind == AvailableSpace::Kind::Definite)
+            width = std::min(word, availableWidth.value);
+        else if (availableWidth.kind == AvailableSpace::Kind::MinContent)
+            width = 8;
+        const float lines = width >= word ? 1 : std::ceil(word / std::max(width, 8.0f));
+        return {width, lines * lineHeight};
+    }
+};
+
 // `count` words of `width` px.
 MeasureFunction words(int count, float width, std::vector<MeasureCall> *log = nullptr)
 {
@@ -520,6 +540,9 @@ private Q_SLOTS:
     void nestedTenDeep();
     void containerSizedByContent();
     void fitContentRowWraps();
+    void fitContentColumnHeightAtItsWidth();
+    void fitContentItemOfARowHeightAtItsWidth();
+    void fitContentItemWithBrittleCells();
     void justifyContent_data();
     void justifyContent();
     void autoMargins();
@@ -941,6 +964,81 @@ void TestAtramentLayout::fitContentRowWraps()
     column = node(e, S().col().w(300), {row});
     e.compute(column, Size{800, 600});
     CHECK_RECT(row, 65, 0, 170, 20);
+}
+
+void TestAtramentLayout::fitContentColumnHeightAtItsWidth()
+{
+    // A column that does not stretch (its parent aligns it at the start), as wide as its widest
+    // child, holding a row of basis-0 cells (a chat message's table) between two paragraphs: as
+    // tall as its children laid out at its width — the cells' text wraps at the cells' final
+    // width, not at the width they were sized at for the column's own width.
+    LayoutEngine e;
+    const NodeId para = e.newLeaf({}, words(4, 50));
+    const NodeId text1 = e.newLeaf({}, words(2, 50));
+    const NodeId cell1 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)), {text1});
+    const NodeId text2 = e.newLeaf({}, words(2, 50));
+    const NodeId cell2 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)), {text2});
+    const NodeId row = node(e, S().row(), {cell1, cell2});
+    const NodeId after = e.newLeaf({}, words(4, 50));
+    const NodeId column = node(e, S().col().self(AlignItems::FlexStart), {para, row, after});
+    const NodeId root = node(e, S().col().w(600), {column});
+    e.compute(root, Size{800, 600});
+    const float width = e.layout(column).rect.width();
+    QVERIFY2(width >= 200, qPrintable(QString::number(width)));
+    CHECK_RECT(para, 0, 0, width, 20);
+    QCOMPARE(e.layout(row).rect.top(), 20.0f);
+    const float rowHeight = e.layout(row).rect.height();
+    QCOMPARE(e.layout(after).rect.top(), 20 + rowHeight);
+    QCOMPARE(e.layout(column).rect.height(), 20 + rowHeight + 20);
+    // The cells at half the column each: their two words on one line.
+    QCOMPARE(rowHeight, width / 2 >= 100 ? 20.0f : 40.0f);
+}
+
+void TestAtramentLayout::fitContentItemWithBrittleCells()
+{
+    // A bubble (a row's item) as wide as its first paragraph (190), a table of basis-0 cells whose
+    // words break when narrow, a paragraph after: the table's height is its cells' at their final
+    // width (one line), and the bubble is as tall as its children there.
+    LayoutEngine e;
+    const NodeId first = e.newLeaf({}, words({50, 60, 60}));
+    const NodeId text1 = e.newLeaf({}, BrittleText{40});
+    const NodeId cell1 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)).pad(Edges::symmetric(4, 8)), {text1});
+    const NodeId text2 = e.newLeaf({}, BrittleText{64});
+    const NodeId cell2 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)).pad(Edges::symmetric(4, 8)), {text2});
+    const NodeId cells = node(e, S().row(), {cell1, cell2});
+    const NodeId table = node(e, S().col(), {cells});
+    const NodeId last = e.newLeaf({}, words({80, 80}));
+    const NodeId bubble = node(e, S().col().pad(Edges::symmetric(9, 12)), {first, table, last});
+    const NodeId item = node(e, S().col().minW(Length::px(0)).maxW(Length::px(560)), {bubble});
+    const NodeId row = node(e, S().row(), {item});
+    const NodeId root = node(e, S().col().w(600), {row});
+    e.compute(root, Size{800, 600});
+    QCOMPARE(e.layout(table).rect.height(), 28.0f); // (one line and the cells' padding)
+    QCOMPARE(e.layout(bubble).rect.height(), 9 + 20 + 28 + 20 + 9);
+}
+
+void TestAtramentLayout::fitContentItemOfARowHeightAtItsWidth()
+{
+    // The same column as a row's item (a chat bubble on its side): the item as wide as its widest
+    // paragraph, a basis-0 row of cells and a narrower paragraph in it — as tall as its children
+    // at that width, the narrower paragraph on one line.
+    LayoutEngine e;
+    const NodeId first = e.newLeaf({}, words({50, 60, 60}));
+    const NodeId text1 = e.newLeaf({}, words(1, 40));
+    const NodeId cell1 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)), {text1});
+    const NodeId text2 = e.newLeaf({}, words(1, 60));
+    const NodeId cell2 = node(e, S().col().basis(0).grow(1).minW(Length::px(0)), {text2});
+    const NodeId cells = node(e, S().row(), {cell1, cell2});
+    const NodeId last = e.newLeaf({}, words({80, 80}));
+    const NodeId bubble = node(e, S().col(), {first, cells, last});
+    const NodeId item = node(e, S().col().minW(Length::px(0)).maxW(Length::px(560)), {bubble});
+    const NodeId row = node(e, S().row(), {item});
+    const NodeId root = node(e, S().col().w(600), {row});
+    e.compute(root, Size{800, 600});
+    const float width = e.layout(item).rect.width(); // (the first paragraph's: its words and spaces)
+    QCOMPARE(e.layout(first).rect.height(), 20.0f);
+    CHECK_RECT(last, 0, 20 + e.layout(cells).rect.height(), width, 20);
+    QCOMPARE(e.layout(bubble).rect.height(), 20 + e.layout(cells).rect.height() + 20);
 }
 
 void TestAtramentLayout::justifyContent_data()
