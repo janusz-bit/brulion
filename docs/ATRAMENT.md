@@ -3252,6 +3252,17 @@ cost asked first; the rest below as each lands.
     out of `brulion_editor` into a library on QtCore / QtGui only, so PageView links no Qt Quick;
     the split is designed in "M5" before anyone moves a file.
 
+* **The extensions stream's asks** (2026-11-30, built): *a wheel over an embedded view* — the
+  window answered "handled" for any input over a hitbox, so the Qt host accepted every wheel and
+  the page holding an extension's view (or a group of Settings) never scrolled. A wheel or a pinch
+  is now the window's only when something used it — a container scrolled (each stops it), a
+  listener stopped it (the code view's and the diff's sideways wheel do when they move) —; a
+  press, a move, a release over a hitbox stay the window's (`takenByWindow`;
+  `tst_atrament_ui::wheelTakenOnlyWhenUsed`, the extension view's test without its expected
+  failure). *A switch's row on touch*: 32 px; a switch's and a check box's rows are BSwitch's and
+  BCheckBox's now — 28 px at least, 44 on touch (`toggleRowHeight`;
+  `tst_atrament_controls::rowsATouchTargetOnTouch`).
+
 **M4's gate — the app runs with no QtGui / QtQuick loaded on Linux and Android — split**:
 * **The lead (core, shell)**: M3's end — every view of the default journey and the shell drawn by
   Atrament —, then an app entry without Qt Quick: `brulion` built with `BRULION_ATRAMENT_APP`,

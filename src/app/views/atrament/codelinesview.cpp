@@ -153,10 +153,12 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
                                        w.stopPropagation();
                                });
                            })
-                           .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
+                           .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &w, at::App &a) {
                                a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) {
-                                   if (v.m_sideways.wheel(e))
+                                   if (v.m_sideways.wheel(e)) {
                                        c.notify();
+                                       w.stopPropagation(); // (used: not the page's too)
+                                   }
                                });
                            })
                            .onMouseUp(at::MouseButton::Left, [id](const at::MouseUpEvent &, at::Window &, at::App &a) {

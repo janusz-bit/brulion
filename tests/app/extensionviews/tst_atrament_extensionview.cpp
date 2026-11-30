@@ -824,10 +824,8 @@ private Q_SLOTS:
         QVERIFY(told > 1000);
         QCOMPARE(told, last.bottom());
         QCOMPARE(m_view.read(*m_app).partBounds(HeadingLine, ExtensionPageView::kLine)->left(), 0.0f); // (no inset)
-        // (Not yet: the window takes a wheel over any hitbox — Window::dispatchMouse answers
-        // "handled" whenever one is under the pointer, so AtramentItem accepts it and the page
-        // holding the view does not scroll. The core's, asked of the lead.)
-        QEXPECT_FAIL("", "a wheel over a hitbox is the window's (Window::dispatchMouse)", Continue);
+        // A wheel over it is not the window's (nothing in it scrolls): AtramentItem leaves it to
+        // the page holding the view, which scrolls.
         QVERIFY(!m_tw->simulateScroll(centre(HeadingLine, ExtensionPageView::kLine), {0, 120}));
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
         // Its keys as on a page.

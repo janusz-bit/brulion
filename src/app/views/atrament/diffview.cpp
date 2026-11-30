@@ -537,10 +537,12 @@ at::AnyElement DiffView::render(at::Window &window, at::Context<DiffView> &)
                                        w.stopPropagation();
                                });
                            })
-                           .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &, at::App &a) {
-                               a.updateEntity<DiffView>(id, [&e](DiffView &v, at::Context<DiffView> &c) {
-                                   if (v.m_sideways.wheel(e))
+                           .onScrollWheel([id](const at::ScrollWheelEvent &e, at::Window &w, at::App &a) {
+                               a.updateEntity<DiffView>(id, [&e, &w](DiffView &v, at::Context<DiffView> &c) {
+                                   if (v.m_sideways.wheel(e)) {
                                        c.notify();
+                                       w.stopPropagation(); // (used: not the page's too)
+                                   }
                                });
                            }),
                    id) // (a finger's drag across the lines moves them sideways)

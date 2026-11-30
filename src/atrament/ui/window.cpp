@@ -988,14 +988,32 @@ bool Window::dispatchKey(const PlatformInput &input)
     return false;
 }
 
+namespace {
+
+// Where the pointer is after `input`: over nothing once it left or its press was cancelled.
+Point pointerAfter(const PlatformInput &input)
+{
+    const auto *up = std::get_if<MouseUpEvent>(&input);
+    if (std::holds_alternative<MouseExitEvent>(input) || (up && up->cancelled))
+        return Point{-1e9f, -1e9f};
+    return positionOf(input);
+}
+
+// Whether `input` is the window's: a wheel or a pinch only when something used it (a container
+// scrolled, a listener stopped it) — one nobody used goes on to what holds the window, the page
+// around an embedded view scrolls —, a press, a move, a release when it is over a hitbox.
+bool takenByWindow(const PlatformInput &input, bool overHitbox, bool stopped)
+{
+    const bool needsUse = std::holds_alternative<ScrollWheelEvent>(input) || std::holds_alternative<PinchEvent>(input);
+    return (!needsUse && overHitbox) || stopped;
+}
+
+} // namespace
+
 bool Window::dispatchMouse(const PlatformInput &input)
 {
     Frame &f = rendered();
-    const auto *up = std::get_if<MouseUpEvent>(&input);
-    if (std::holds_alternative<MouseExitEvent>(input) || (up && up->cancelled))
-        m_mouse = Point{-1e9f, -1e9f}; // a cancelled press ends over nothing
-    else
-        m_mouse = positionOf(input);
+    m_mouse = pointerAfter(input);
     std::visit(
             [&](const auto &e) {
                 if constexpr (requires { e.modifiers; })
@@ -1012,7 +1030,7 @@ bool Window::dispatchMouse(const PlatformInput &input)
     for (std::size_t i = f.mouseListeners.size(); i-- > 0 && m_propagate;)
         f.mouseListeners[i](input, DispatchPhase::Bubble, *this, m_app);
     updateCursor();
-    return !f.hitTest.empty() || !m_propagate;
+    return takenByWindow(input, !f.hitTest.empty(), !m_propagate);
 }
 
 // A pinch's step to the elements under its center; it ends a fling, and fingers' leave no hover.

@@ -576,6 +576,7 @@ private Q_SLOTS:
     void noFrameInsideTheAccessibilityCall();
     void pinchToTheElementUnderItsCenter();
     void fingersPinchingLeaveNoHover();
+    void wheelTakenOnlyWhenUsed();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -1540,6 +1541,56 @@ void TestAtramentUi::fingersPinchingLeaveNoHover()
     h.tw.simulatePinch({30, 30}, 1.5f, TouchPhase::Moved, {}, PointerKind::Mouse); // (a touchpad's)
     h.tw.settle();
     QVERIFY(h.tw.pixel(30, 30) == (Pixel{255, 0, 0, 255}));
+}
+
+// A wheel is the window's only when something used it — a container scrolled, a listener stopped
+// it —, not because a hitbox is under the pointer: one nobody used goes on to what holds the window
+// (the page around an embedded view scrolls). The same for a pinch.
+namespace {
+struct WheelPlaces {
+    ScrollHandle scroll;
+    bool stop = false;
+    explicit WheelPlaces(Context<WheelPlaces> &) { }
+    AnyElement render(Window &, Context<WheelPlaces> &)
+    {
+        const WheelPlaces *self = this;
+        Div list = div().absolute().left(0).top(0).w(50).h(50).flexCol().overflowYScroll().trackScroll(scroll);
+        for (int i = 0; i < 10; ++i)
+            std::move(list).child(div().h(20).flexShrink0().bg(i % 2 ? rgb(0xeeeeee) : rgb(0xdddddd)));
+        return div()
+                .sizeFull()
+                .child(std::move(list))
+                .child(div().absolute().left(60).top(0).size(30).cursorPointer().onClick(
+                        [](const ClickEvent &, Window &, App &) {}))
+                .child(div().absolute().left(60).top(40).size(30).onScrollWheel(
+                        [self](const ScrollWheelEvent &, Window &w, App &) {
+                            if (self->stop)
+                                w.stopPropagation();
+                        }));
+    }
+};
+} // namespace
+
+void TestAtramentUi::wheelTakenOnlyWhenUsed()
+{
+    Harness h({100, 100});
+    Entity<WheelPlaces> view = h.app.newEntity<WheelPlaces>();
+    h.open(view);
+    // Over a button (a hitbox) that does nothing with it: not taken.
+    QVERIFY(!h.tw.simulateScroll({75, 15}, {0, 40}));
+    // Over a list that scrolls: taken; at its end, not (the page around it may scroll on).
+    const bool taken = h.tw.simulateScroll({25, 25}, {0, 1000});
+    QCOMPARE(view.read(h.app).scroll.offset().y, 150.0f);
+    QVERIFY(taken);
+    QVERIFY(!h.tw.simulateScroll({25, 25}, {0, 40}));
+    // A listener's: taken when it stops it.
+    QVERIFY(!h.tw.simulateScroll({75, 55}, {0, 40}));
+    view.update(h.app, [](WheelPlaces &v, Context<WheelPlaces> &) { v.stop = true; });
+    QVERIFY(h.tw.simulateScroll({75, 55}, {0, 40}));
+    // A pinch nobody stopped: not taken either.
+    QVERIFY(!h.tw.simulatePinch({75, 15}, 1.5f, TouchPhase::Moved));
+    // A press over the button stays the window's (only a wheel and a pinch need a user).
+    QVERIFY(h.tw.simulateMouseDown({75, 15}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)
