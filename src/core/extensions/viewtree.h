@@ -284,12 +284,15 @@ struct Header {
     QString title, text;
     std::optional<Control> button;
 };
-/// A tab: one of the extension's views (with its params) under a label and an icon.
+/// A tab: one of the extension's views (with its params) under a label and an icon; `selected`:
+/// raised whatever view it opens (tabs of one view with other params: the flashcards' groups).
 struct Tab {
     QString label, icon;
     OpenView target;
+    bool selected = false;
 };
-/// Views of the extension as tabs; `selected` names the raised one's view ("": the view drawn).
+/// Views of the extension as tabs; `selected` names the raised one's view ("": the view drawn) —
+/// unless a tab says it is the raised one itself.
 struct Tabs {
     QList<Tab> items; ///< 1 … kMaxTabs
     QString selected, label;

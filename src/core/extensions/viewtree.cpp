@@ -436,7 +436,7 @@ std::optional<Tabs> tabsNode(const QVariantMap &node)
         if (textAt(item, u"label"_s).isEmpty() || textAt(item, u"view"_s).isEmpty())
             continue;
         tabs.items << Tab{textAt(item, u"label"_s), textAt(item, u"icon"_s),
-                          {textAt(item, u"view"_s), item.value(u"params"_s).toMap()}};
+                          {textAt(item, u"view"_s), item.value(u"params"_s).toMap()}, item.value(u"selected"_s).toBool()};
         if (tabs.items.size() >= kMaxTabs)
             break;
     }

@@ -500,7 +500,7 @@ private Q_SLOTS:
             b.ui.header("Bez przycisku", { button = b.ui.text("nie przycisk") }),
             b.ui.tabs({
                 { label = "Dziś", view = "today", icon = "dumbbell" },
-                { label = "Postęp", view = "progress", params = { weeks = 12 } },
+                { label = "Postęp", view = "progress", params = { weeks = 12 }, selected = true },
                 { label = "Bez widoku" },
                 { view = "bez-etykiety" },
             }, { selected = "progress", label = "Widoki siłowni" }),
@@ -521,6 +521,8 @@ private Q_SLOTS:
         QCOMPARE(tabs.items[0].icon, u"dumbbell"_s);
         QCOMPARE(tabs.items[1].target.view, u"progress"_s);
         QCOMPARE(tabs.items[1].target.params, (QVariantMap{{u"weeks"_s, 12}}));
+        QVERIFY(!tabs.items[0].selected);
+        QVERIFY(tabs.items[1].selected); // (raised whatever view it opens)
         QCOMPARE(tabs.selected, u"progress"_s);
         QCOMPARE(tabs.label, u"Widoki siłowni"_s);
         QCOMPARE(as<vt::Timer>(lines[3]).stop, u"Pomiń"_s);

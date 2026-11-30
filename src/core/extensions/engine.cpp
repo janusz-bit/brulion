@@ -225,7 +225,7 @@ function ui.progress(value, max, label)
 end
 -- A page's own parts (docs/EXTENSIONS.md "Views drawn by Atrament", "Pages of their own"): its
 -- header — the title, a muted line under it, a button (b.ui.button, run or open) at its end —, the
--- extension's views as tabs ({ { label, view, params?, icon? } }, the `selected` one raised), and
+-- extension's views as tabs ({ { label, view, params?, icon?, selected? } }, the `selected` one raised), and
 -- the extension's running timer (b.timer) with a button that stops it.
 function ui.header(title, options)
     local node = { type = "header", title = title }

@@ -101,6 +101,7 @@ const QString kParts = u"---\ntags: [extension]\n---\n```luau\n"
                        "    return b.ui.column({\n"
                        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\") }),\n"
                        "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view = \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
+                       "        b.ui.tabs({ { label = \"Tagi\", view = \"czesci\", params = { group = \"tag\" } }, { label = \"Strony\", view = \"czesci\", params = { group = \"page\" }, selected = true } }),\n"
                        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
                        "    })\n"
                        "end)\n"
@@ -1250,8 +1251,11 @@ private Q_SLOTS:
         model.setView(u"czesci"_s);
         model.refresh();
         QVERIFY2(model.error().isEmpty(), qPrintable(model.error()));
-        QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"timer"_s}));
+        QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"tabs"_s, u"timer"_s}));
         const auto line = [&model](int row, int role) { return model.data(model.index(row), role); };
+        // Tabs of one view, the raised one saying so itself.
+        QCOMPARE(model.selectedTab(2), 1);
+        QVERIFY(line(2, ExtensionViewModel::ItemsRole).toList().value(1).toMap().value(u"selected"_s).toBool());
         QCOMPARE(line(0, ExtensionViewModel::TextRole).toString(), u"Siłownia"_s);
         QCOMPARE(line(0, ExtensionViewModel::HintRole).toString(), u"Treningi"_s);
         QCOMPARE(controlKinds(controlsOf(model, 0)), QStringList{u"run"_s});
@@ -1271,7 +1275,7 @@ private Q_SLOTS:
         QCOMPARE(model.selectedTab(1), 0);
         QCOMPARE(model.selectedTab(0), -1);
         // The timer: none, then the command's (its button's run), then stopped.
-        QCOMPARE(line(2, ExtensionViewModel::TextRole).toString(), u"Pomiń"_s);
+        QCOMPARE(line(3, ExtensionViewModel::TextRole).toString(), u"Pomiń"_s);
         QVERIFY(model.timer().isEmpty());
         QSignalSpy ticks(&model, &ExtensionViewModel::timerChanged);
         model.activateControl(0, 0);

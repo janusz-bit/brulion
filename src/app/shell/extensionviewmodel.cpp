@@ -199,15 +199,28 @@ T memberOr(const Variant &v, Get get, T fallback)
 template<class M>
 using NumberMember = std::enable_if_t<std::is_same_v<M, double>, double>;
 
+/// The raised tab of tabs drawn in the view `view`: one that says it is, else the one of the view
+/// the tabs name (none named: `view`); −1 none.
+int raisedTab(const vt::Tabs &tabs, const QString &view)
+{
+    const auto own = std::find_if(tabs.items.cbegin(), tabs.items.cend(), [](const vt::Tab &t) { return t.selected; });
+    if (own != tabs.items.cend())
+        return int(own - tabs.items.cbegin());
+    const QString selected = tabs.selected.isEmpty() ? view : tabs.selected;
+    const auto named = std::find_if(tabs.items.cbegin(), tabs.items.cend(),
+                                    [&selected](const vt::Tab &t) { return t.target.view == selected; });
+    return named != tabs.items.cend() ? int(named - tabs.items.cbegin()) : -1;
+}
+
 /// A tabs line's tabs as QML reads them (BSegmented's model): { value — its index —, text, view,
 /// icon, selected }.
-QVariantList tabsFor(const vt::Tabs &tabs, const QString &selected)
+QVariantList tabsFor(const vt::Tabs &tabs, int selected)
 {
     QVariantList out;
     for (qsizetype i = 0; i < tabs.items.size(); ++i) {
         const vt::Tab &t = tabs.items[i];
         out << QVariantMap{{u"value"_s, int(i)}, {u"text"_s, t.label}, {u"view"_s, t.target.view}, {u"icon"_s, t.icon},
-                           {u"selected"_s, t.target.view == selected}};
+                           {u"selected"_s, i == selected}};
     }
     return out;
 }
@@ -573,7 +586,7 @@ QVariant ExtensionViewModel::roleOf(const Line &l, int role) const
         if (const auto *row = std::get_if<vt::HeatmapRow>(&content))
             return heatCellsFor(*row);
         if (const auto *tabs = std::get_if<vt::Tabs>(&content))
-            return tabsFor(*tabs, tabs->selected.isEmpty() ? m_view : tabs->selected);
+            return tabsFor(*tabs, raisedTab(*tabs, m_view));
         const auto *pictures = std::get_if<vt::Pictures>(&content);
         if (!pictures)
             return QVariantList();
@@ -1143,12 +1156,7 @@ int ExtensionViewModel::selectedTab(int row) const
     const auto *tabs = row >= 0 && row < m_lines.size() ? std::get_if<vt::Tabs>(&m_lines[row].view.content) : nullptr;
     if (!tabs)
         return -1;
-    const QString selected = tabs->selected.isEmpty() ? m_view : tabs->selected;
-    for (qsizetype i = 0; i < tabs->items.size(); ++i) {
-        if (tabs->items[i].target.view == selected)
-            return int(i);
-    }
-    return -1;
+    return raisedTab(*tabs, m_view);
 }
 
 void ExtensionViewModel::stopTimer()
