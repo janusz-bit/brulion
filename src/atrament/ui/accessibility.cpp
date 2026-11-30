@@ -252,9 +252,9 @@ void appendPlace(std::u16string &out, const AccessibilityNode &n)
 }
 
 // The states a dump lists, in its order.
-std::array<std::pair<bool, const char *>, 13> stateFlags(const AccessibilityStates &s)
+auto stateFlags(const AccessibilityStates &s)
 {
-    return {{
+    return std::to_array<std::pair<bool, const char *>>({
             {s.focusable, "focusable"},
             {s.focused, "focused"},
             {s.selected, "selected"},
@@ -268,7 +268,7 @@ std::array<std::pair<bool, const char *>, 13> stateFlags(const AccessibilityStat
             {s.multiline, "multiline"},
             {s.password, "password"},
             {s.offscreen, "offscreen"},
-    }};
+    });
 }
 
 // ` [focusable, editable]` (nothing for none).
