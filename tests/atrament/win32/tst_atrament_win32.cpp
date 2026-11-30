@@ -255,6 +255,20 @@ TEST(cursors)
     CHECK_EQ(cursorIdOf(CursorStyle::None), 0u);
 }
 
+TEST(appearance)
+{
+    // Nothing set: light, animated.
+    CHECK(appearanceFrom(std::nullopt, 0, true) == SystemAppearance{});
+    CHECK(appearanceFrom(1u, 0, true) == SystemAppearance{});
+    CHECK(appearanceFrom(0u, 0, true) == (SystemAppearance{true, false, false}));
+    // Animations off: reduced motion.
+    CHECK(appearanceFrom(1u, 0, false) == (SystemAppearance{false, false, true}));
+    // A contrast theme: its own colours (not dark), whatever the apps' setting; other flags alone
+    // (HCF_AVAILABLE) are not one.
+    CHECK(appearanceFrom(0u, HCF_HIGHCONTRASTON | HCF_AVAILABLE, true) == (SystemAppearance{false, true, false}));
+    CHECK(appearanceFrom(0u, HCF_AVAILABLE, true) == (SystemAppearance{true, false, false}));
+}
+
 TEST(logicalPoints)
 {
     const Point p = logicalPoint(150, 75, 1.5f);
@@ -971,6 +985,39 @@ TEST(uiAutomationReadsAndActs)
     CHECK_EQ(form().saved, 1);
     CHECK(form().done);
     CHECK(form().field.read(*live.app).text() == u"Zażółć");
+}
+
+TEST(appearanceFollowsWindowsSettings)
+{
+    // Dark apps turned on in Settings: Windows writes the value and tells the windows.
+    Live<Sample> live({240, 80});
+    const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    DWORD before = 1, size = sizeof before;
+    const bool wasSet =
+            RegGetValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &before, &size)
+            == ERROR_SUCCESS;
+    const auto setLight = [key](DWORD light) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme", REG_DWORD, &light, sizeof light);
+    };
+    int told = 0;
+    live.platform->appearanceChanged = [&told] { ++told; };
+    const bool wasDark = live.platform->appearance().dark;
+    setLight(wasDark ? 1 : 0);
+    SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+    const bool contrast = live.platform->appearance().highContrast;
+    if (!contrast) {
+        CHECK_EQ(live.platform->appearance().dark, !wasDark);
+        CHECK_EQ(told, 1);
+    }
+    // Told once a change: the same setting again is no change.
+    SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+    CHECK_EQ(told, contrast ? 0 : 1);
+    if (wasSet)
+        setLight(before);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, key, L"AppsUseLightTheme");
+    SendMessageW(live.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+    CHECK_EQ(live.platform->appearance().dark, wasDark);
 }
 
 TEST(tasksAndTimers)

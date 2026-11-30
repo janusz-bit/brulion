@@ -194,6 +194,16 @@ std::uint32_t cursorIdOf(CursorStyle style)
     return idOf(IDC_ARROW);
 }
 
+SystemAppearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
+                                bool clientAreaAnimation)
+{
+    SystemAppearance a;
+    a.highContrast = (highContrastFlags & HCF_HIGHCONTRASTON) != 0;
+    a.dark = !a.highContrast && appsUseLightTheme == 0u;
+    a.reducedMotion = !clientAreaAnimation;
+    return a;
+}
+
 Point logicalPoint(int x, int y, float scale)
 {
     return {float(x) / scale, float(y) / scale};

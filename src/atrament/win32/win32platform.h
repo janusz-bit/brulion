@@ -10,6 +10,7 @@
 //   app.openWindow(*host, root);
 //   return platform->run(); // until the last window is closed
 #include "ui/platform.h"
+#include "win32/win32input.h"
 
 #include <chrono>
 #include <functional>
@@ -45,6 +46,11 @@ public:
     // not hold in time, or WM_QUIT came.
     bool runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout);
 
+    // How the user set Windows to look and move (read again when Windows says a setting changed;
+    // `appearanceChanged` is told then). A window's title bar follows its `dark`.
+    SystemAppearance appearance() const;
+    std::function<void()> appearanceChanged;
+
     // A window's HWND (for tests and for what Atrament does not wrap).
     static void *handleOf(const PlatformWindow &window);
     // For tests: frames presented by every window.
@@ -56,6 +62,7 @@ private:
     friend class Win32Window;
     Win32Platform();
     bool round(std::chrono::milliseconds wait);
+    void settingsChanged();
 
     std::unique_ptr<State> m_state;
     int m_frames = 0;

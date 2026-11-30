@@ -83,6 +83,22 @@ void endComposition(InputHandler &handler);
 // composing, else under the caret; nullopt: the element cannot tell.
 std::optional<Rect> candidateRect(InputHandler &handler, float scale);
 
+// How the user set Windows to look and move: dark apps (Settings → Personalisation → Colours:
+// AppsUseLightTheme 0), a contrast theme (SPI_GETHIGHCONTRAST's HCF_HIGHCONTRASTON) and animations
+// off (SPI_GETCLIENTAREAANIMATION false: Accessibility → Visual effects). A view follows them (its
+// colours, no animations); the window's title bar follows `dark`.
+struct SystemAppearance {
+    bool dark = false;
+    bool highContrast = false;
+    bool reducedMotion = false;
+    bool operator==(const SystemAppearance &) const = default;
+};
+// From the settings as read: AppsUseLightTheme (nullopt: not set — light), the contrast flags and
+// whether client area animations are on. A contrast theme is never "dark" for the title bar: it
+// has its own colours.
+SystemAppearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
+                                bool clientAreaAnimation);
+
 // The system cursor (IDC_ARROW, IDC_IBEAM… as its resource number) shown for a style; 0: none.
 std::uint32_t cursorIdOf(CursorStyle style);
 

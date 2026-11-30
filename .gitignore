@@ -35,3 +35,6 @@ aqtinstall.log
 # Python bytecode (scripts/, tests run with python3 -m unittest)
 __pycache__/
 *.pyc
+
+# The design skill impeccable's local state.
+.impeccable/

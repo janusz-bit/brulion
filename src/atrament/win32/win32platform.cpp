@@ -8,6 +8,7 @@
 #include <windows.h>
 
 // (After windows.h, which it needs.)
+#include <dwmapi.h>
 #include <imm.h>
 #include <windowsx.h>
 
@@ -72,6 +73,29 @@ std::u16string compositionString(HIMC context, DWORD which)
     return text;
 }
 
+SystemAppearance readAppearance()
+{
+    DWORD light = 1;
+    DWORD size = sizeof light;
+    const bool set =
+            RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                         L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size)
+            == ERROR_SUCCESS;
+    HIGHCONTRASTW contrast{sizeof contrast, 0, nullptr};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0);
+    BOOL animation = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animation, 0);
+    return appearanceFrom(set ? std::optional<std::uint32_t>(light) : std::nullopt, contrast.dwFlags,
+                          animation != FALSE);
+}
+
+// The title bar dark or light (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 10 20H1 and later).
+void darkTitleBar(HWND hwnd, bool dark)
+{
+    const BOOL on = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &on, sizeof on);
+}
+
 } // namespace
 
 // --- the platform's state ----------------------------------------------------------------------
@@ -83,6 +107,7 @@ struct Win32Platform::State {
     std::vector<Win32Window *> windows;
     bool quit = false;
     int quitCode = 0;
+    SystemAppearance appearance;
 
     void runDue() { queue.runDue(Clock::now()); }
 };
@@ -128,6 +153,7 @@ Win32Window::Win32Window(Win32Platform &platform, const WindowOptions &options)
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(m_hwnd));
     SetWindowPos(m_hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     s.windows.push_back(this);
+    darkTitleBar(m_hwnd, s.appearance.dark);
     ShowWindow(m_hwnd, SW_SHOWNORMAL);
 }
 
@@ -422,6 +448,8 @@ LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
     }
     case WM_PRINTCLIENT: blit(reinterpret_cast<HDC>(wParam)); return 0; // (PrintWindow: a screenshot)
     case WM_ERASEBKGND: return 1;
+    case WM_SETTINGCHANGE:
+    case WM_SYSCOLORCHANGE: m_platform.settingsChanged(); break;
     case WM_SIZE:
         if (wParam != SIZE_MINIMIZED)
             sizeChanged(LOWORD(lParam), HIWORD(lParam));
@@ -563,7 +591,25 @@ std::unique_ptr<Win32Platform> Win32Platform::create()
     if (!s.wake)
         return nullptr;
     SetWindowLongPtrW(s.wake, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&s));
+    s.appearance = readAppearance();
     return platform;
+}
+
+SystemAppearance Win32Platform::appearance() const
+{
+    return m_state->appearance;
+}
+
+void Win32Platform::settingsChanged()
+{
+    const SystemAppearance now = readAppearance();
+    if (now == m_state->appearance)
+        return;
+    m_state->appearance = now;
+    for (Win32Window *w : m_state->windows)
+        darkTitleBar(w->hwnd(), now.dark);
+    if (appearanceChanged)
+        appearanceChanged();
 }
 
 std::unique_ptr<PlatformWindow> Win32Platform::openWindow(const WindowOptions &options)
