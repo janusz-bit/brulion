@@ -1362,8 +1362,21 @@ void RemoteControl::pointer(const QString &method, const QJsonObject &params, co
             } else {
                 gesture = uidriver::wheel(reached, point, delta, modifiers);
             }
+            // A mouse click: the item the press went to (the window's mouse grabber just before the
+            // release) — where a click that did nothing went.
+            auto grabbedBy = std::make_shared<QJsonObject>();
+            if (method == u"click" && !touch && gesture.size() == 3) {
+                QPointer<QQuickWindow> clicked(reached);
+                gesture.insert(2, uidriver::Step{[this, clicked, grabbedBy] {
+                                                     QQuickItem *grabber = clicked ? clicked->mouseGrabberItem() : nullptr;
+                                                     *grabbedBy = grabber ? describe(grabber) : QJsonObject{};
+                                                 },
+                                                 0, false});
+            }
             playThenAnswer(reached, gesture, in, [=] {
                 QJsonObject out = answer();
+                if (method == u"click" && !touch)
+                    out.insert(u"pressGrabbedBy"_s, *grabbedBy);
                 if (method == u"scroll") {
                     out.insert(u"scrolled"_s, scrolledSince(contentBefore));
                     if (touch)

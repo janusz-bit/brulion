@@ -201,7 +201,7 @@ class TestRemoteControl : public QObject {
             return;
         const Run state = app({u"state"_s});
         // The rail's face and button now: a click outside its clipped face reaches nothing.
-        const Run rail = app({u"find"_s, u"--objectName"_s, u"railSurface"_s});
+        const Run rail = app({u"find"_s, u"--object-name"_s, u"railSurface"_s});
         const Run button = app({u"find"_s, u"--type"_s, u"RailButton"_s, u"--limit"_s, u"20"_s});
         QFAIL(qPrintable(u"no route %1 after the click\nclick: %2\nwait: %3\nstate: %4\nrail: %5\nbuttons: %6"_s.arg(
                 view, QString::fromUtf8(clicked.out), w.describe(), state.describe(), rail.describe(),
@@ -437,6 +437,10 @@ private Q_SLOTS:
                  item.value(u"handle"_s));
         r = app({u"click"_s, item.value(u"handle"_s).toString()});
         QVERIFY2(r.code == 0, qPrintable(r.describe()));
+        // The answer names the item the press went to (the window's mouse grabber after it): the
+        // rail's button — what a lost click needs to say where it went.
+        const QJsonObject grabbed = r.result().value(u"pressGrabbedBy"_s).toObject();
+        QVERIFY2(grabbed.value(u"objectName"_s).toString() == u"sidebarNav_tasks"_s, qPrintable(r.describe()));
         clickedTo(r, u"tasks"_s);
         if (QTest::currentTestFailed())
             return;
