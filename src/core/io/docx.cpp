@@ -4,6 +4,7 @@
 
 #include "io/messages_p.h"
 #include "io/paperhtml_p.h"
+#include "io/picturefile_p.h"
 #include "io/zip.h"
 
 #include <algorithm>
@@ -177,20 +178,35 @@ private:
                        + u"\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
                          u"Target=\"media/"_s
                        + file + u"\"/>"_s;
-        const QString cx = num(std::max<qint64>(1, std::llround(size.width() * EmuPerCssPixel)));
-        const QString cy = num(std::max<qint64>(1, std::llround(size.height() * EmuPerCssPixel)));
+        // (A picture embedded as it is with an EXIF orientation: the shape turned — both extents
+        // its pixels', the effect extent the room the turned picture takes on the line.)
+        const PictureTurn turn = pictureTurn(it->orientation);
+        const qint64 shownX = std::max<qint64>(1, std::llround(size.width() * EmuPerCssPixel));
+        const qint64 shownY = std::max<qint64>(1, std::llround(size.height() * EmuPerCssPixel));
+        const QString cx = num(turn.sideways() ? shownY : shownX);
+        const QString cy = num(turn.sideways() ? shownX : shownY);
+        const QString effect = turn.sideways() ? u"<wp:effectExtent l=\""_s + num((shownX - shownY) / 2) + u"\" t=\""_s
+                                                         + num((shownY - shownX) / 2) + u"\" r=\""_s
+                                                         + num((shownX - shownY) / 2) + u"\" b=\""_s
+                                                         + num((shownY - shownX) / 2) + u"\"/>"_s
+                                               : QString();
+        QString xfrm = u"<a:xfrm"_s;
+        if (turn.degrees)
+            xfrm += u" rot=\""_s + num(qint64(turn.degrees) * 60000) + u'"';
+        if (turn.flip)
+            xfrm += u" flipH=\"1\""_s;
+        xfrm += u'>';
         const QString id = num(++m_drawings);
         return u"<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\""_s + cx
-               + u"\" cy=\""_s + cy + u"\"/><wp:docPr id=\""_s + id + u"\" name=\"Picture "_s + id + u"\" descr=\""_s
-               + xmlText(it->alt)
+               + u"\" cy=\""_s + cy + u"\"/>"_s + effect + u"<wp:docPr id=\""_s + id + u"\" name=\"Picture "_s + id
+               + u"\" descr=\""_s + xmlText(it->alt)
                + u"\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>"
                  u"<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">"
                  u"<pic:pic><pic:nvPicPr><pic:cNvPr id=\""_s
                + id + u"\" name=\"Picture "_s + id
                + u"\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\""_s + relation
-               + u"\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>"
-                 u"<a:ext cx=\""_s
-               + cx + u"\" cy=\""_s + cy
+               + u"\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>"_s + xfrm
+               + u"<a:off x=\"0\" y=\"0\"/><a:ext cx=\""_s + cx + u"\" cy=\""_s + cy
                + u"\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"
                  u"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"_s;
     }

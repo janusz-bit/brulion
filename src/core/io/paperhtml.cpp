@@ -3,6 +3,7 @@
 #include "io/exporters_p.h"
 #include "io/htmlrender_p.h"
 #include "io/messages_p.h"
+#include "io/picturefile_p.h"
 
 #include <QRegularExpression>
 
@@ -200,7 +201,7 @@ PaperHtml::PaperHtml(const ExportInput &input, QSizeF textArea, const PicturePre
     m_html = u"<html><body>"_s + adapt(std::move(body)) + u"</body></html>"_s;
 }
 
-QString PaperHtml::addPicture(const PreparedPicture &picture, const QString &alt)
+QString PaperHtml::addPicture(const PreparedPicture &picture, const QString &alt, int orientation)
 {
     // Shown at its own size in CSS pixels, at most the text's width and most of a page's height.
     QSizeF size = picture.size;
@@ -208,7 +209,7 @@ QString PaperHtml::addPicture(const PreparedPicture &picture, const QString &alt
     if (size.width() > room.width() || size.height() > room.height())
         size = size.scaled(room, Qt::KeepAspectRatio);
     const QString name = u"brulion-picture:"_s + QString::number(m_pictures.size() + 1);
-    m_pictures.insert(name, Picture{picture.data, picture.format, size, alt});
+    m_pictures.insert(name, Picture{picture.data, picture.format, size, alt, orientation});
     return u"<img src=\""_s + name + u"\" width=\""_s + QString::number(std::max(1, qRound(size.width())))
            + u"\" height=\""_s + QString::number(std::max(1, qRound(size.height()))) + u"\">"_s;
 }
@@ -228,8 +229,15 @@ QString PaperHtml::pictureHtml(const QString &src, const QString &alt)
         if (comma > 0 && header.endsWith(u";base64") && mime.startsWith(u"image/")) {
             const QByteArray bytes = QByteArray::fromBase64(QStringView(src).sliced(comma + 1).toLatin1());
             // (The preparer decodes, scales, turns and re-encodes; an SVG it rasterizes.)
-            if (const std::optional<PreparedPicture> p = m_prepare ? m_prepare(bytes, mime) : std::nullopt)
-                return addPicture(*p, alt);
+            if (m_prepare) {
+                if (const std::optional<PreparedPicture> p = m_prepare(bytes, mime))
+                    return addPicture(*p, alt);
+            } else if (const std::optional<PictureFileInfo> file = readPictureFileInfo(bytes)) {
+                // None: a PNG or a JPEG as it is, its size from its headers, turned by the writer.
+                const QSize shown =
+                        pictureTurn(file->orientation).sideways() ? file->pixels.transposed() : file->pixels;
+                return addPicture(PreparedPicture{bytes, file->format, QSizeF(shown)}, alt, file->orientation);
+            }
         }
         const QString what = alt.isEmpty() ? mime : alt;
         m_warnings.append(IoMessages::tr("The picture “%1” could not be shown in the document.").arg(what));

@@ -7,6 +7,9 @@ foreach(_t formats html htmldom import logseq import_apps import_ics import_msto
     # QTextDocument as the app shows it; the io library links no QtGui.)
     brulion_add_test(tst_io_${_t} SOURCES tst_io_${_t}.cpp iotest.h LIBS brulion_core_io Qt6::Gui)
 endforeach()
+# DOCX without a picture preparer: QtCore only (no QtGui linked), as the CLI or an entry without
+# QtGui writes it.
+brulion_add_test(tst_io_docx SOURCES tst_io_docx.cpp LIBS brulion_core_io)
 # The exporters with the paper documents (brulion_core_io_paper: PDF, DOCX, printing).
 foreach(_t export paper)
     brulion_add_test(tst_io_${_t} SOURCES tst_io_${_t}.cpp iotest.h LIBS brulion_core_io_paper)

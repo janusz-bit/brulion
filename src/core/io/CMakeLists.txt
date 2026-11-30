@@ -63,6 +63,7 @@ brulion_add_core_module(io
         export_data.cpp
         papersize.h papersize.cpp
         paperpicture.h paperpicture.cpp
+        picturefile_p.h picturefile.cpp
         paperhtml_p.h paperhtml.cpp
         docx_p.h docx.cpp export_docx.cpp
     DEPS util text dates markdown index notebook dataview drawing diagram calc chart canvas)

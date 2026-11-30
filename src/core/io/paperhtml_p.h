@@ -34,6 +34,9 @@ public:
         QString format;  ///< "png" | "jpeg"
         QSizeF size;     ///< shown at, in CSS px: its own size fitted to the page
         QString alt;
+        /// EXIF's orientation the writer turns it by (1: none; a picture embedded as it is, without
+        /// a preparer — a preparer's pictures are turned already).
+        int orientation = 1;
     };
 
     /// The notes of `input` (cleaned: runExport()) for a page whose text area is `textArea` CSS px;
@@ -54,7 +57,7 @@ private:
     QString adapt(QString body);
     QString pictureHtml(const QString &src, const QString &alt);
     QString svgPicture(const QString &svg, const QString &alt);
-    QString addPicture(const PreparedPicture &picture, const QString &alt);
+    QString addPicture(const PreparedPicture &picture, const QString &alt, int orientation = 1);
 
     QSizeF m_textArea;
     PicturePreparer m_prepare;
