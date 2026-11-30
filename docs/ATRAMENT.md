@@ -4338,6 +4338,44 @@ differ only where Word shows no difference: neighbouring runs of the same proper
 its shading, and a paragraph's trailing white space is dropped as a browser drops it. Next: PDF
 through the own renderer (M5's PDF step), after which the paper library needs no QtGui either.
 
+### M5's PDF step: PDFs read through PDFium's own C API (built 2026-11-30, views stream)
+
+"Replaced first" (2): a backend of `platform::PdfReader` over PDFium's C API
+(`src/platform/pdfpages_pdfium.cpp`: `fpdfview.h`, `fpdf_text.h`, `fpdf_doc.h`) — the library Qt
+PDF wraps, without Qt PDF. Every `PdfReader` behaviour the other backends have, with the same
+tests green (`tst_pdfpages`, `tst_pdfsearch`, `tst_pdftext`, `tst_pdfviewmodel`,
+`tst_pdfthumbnails`, `tst_pdflayout`, `tst_pdftextlayer`, `tst_atrament_pdfpages`,
+`tst_shell_workspace_pdf`): a page or a part of it drawn straight into the picture's pixels
+(`FPDF_RenderPageBitmap` into a BGRA bitmap over the QImage's buffer, white under it, annotations
+drawn), the text with a box per UTF-16 unit (`FPDFText`'s characters and their loose boxes —
+one height per line; PDFium's generated spaces and line breaks without one) matched by `pdfsearch.h`
+and selected by `pdftext.h` as poppler's, the outline (`FPDFBookmark_*`, walked with a set of the
+entries seen: PDFium leaves a looping outline to its caller), the links (a /Dest or a GoTo action to
+a page of this PDF, a URI action through `pdfLinkUrlAllowed`; GoToR, Launch and JavaScript never),
+a page's /Rotate applied to every box (`PageFrame`), a password only when PDFium asks for one, in
+UTF-8 (PDFium tries it in Latin-1 itself for RC4 / AES-128). PDFium is not thread-safe: every call,
+from any reader on any thread (the viewer's pool runs two), holds one process-wide mutex; the file
+is read through `FPDF_FILEACCESS` from a QFile the reader owns (no path handed over in an 8-bit
+encoding, the file never read whole).
+
+* **Where it is used**: `BRULION_PDF_BACKEND=pdfium`, and `auto` picks it first wherever CMake
+  finds `PDFiumConfig.cmake` (target `pdfium`) — today the Nix package and dev shell: nixpkgs'
+  `pdfium` (8110, built from source with the system's FreeType, ICU, OpenJPEG, lcms2) replaces
+  poppler-qt6 in `nix/package.nix` (closure over qtbase's: +14.3 MiB — PDFium 4.9, libyuv 3.9,
+  abseil 3.3, OpenJPEG 1.6, lcms2 0.5, highway 0.1 — against poppler's +25.9 MiB), poppler stays in
+  the dev shell for `-DBRULION_PDF_BACKEND=poppler`. `pdfBackendName()` is "PDFium".
+* **What the other builds still use, and what they would need**: Windows, the AppImage and CI's
+  Linux job keep Qt PDF (aqt's `qtpdf`; no PDFium package there) — they move by downloading a
+  pinned release of bblanchon's `pdfium-binaries` (it ships the same `PDFiumConfig.cmake` and
+  target) and putting it on `CMAKE_PREFIX_PATH`, then dropping `qtpdf` from aqt's modules. Android
+  keeps the system's `PdfRenderer` (no library in the APK; PDFium's prebuilt Android libraries
+  would add some megabytes per ABI against the 20 MB gate, for the outline, links, selection and passwords
+  `PdfRenderer` lacks). The browser stays `none` until a wasm build of PDFium (`pdfium-binaries`
+  has one) is linked into the app's module. Not done here: no download was added to any CI job.
+* **What is left of QtGui in it**: `PdfReader::render` still returns a `QImage` (only as the
+  pixels' owner — no QPainter, unlike `onWhite`); the picture type changes with the picture cache's
+  (M5's step (1)).
+
 ### M5, step 2: the editor's model without Qt Quick (design, lead, 2026-11-30)
 
 M5's browser step 2 (the core and Atrament's PageView in wasm, no Qt Quick) waits on the editor's

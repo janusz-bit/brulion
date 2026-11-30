@@ -152,14 +152,15 @@ desktop stays (a global variable also changes other Qt programs).
 ### PDFs: viewer and drawing backdrop
 
 The Nix package draws PDFs (PDF thumbnails in notes, the PDF viewer with search, the drawing
-backdrop, "Drawing on a picture or PDF…") through
-**poppler-qt6** (`kdePackages.poppler`, licence GPL-2.0-or-later, compatible with Brulion's
-AGPL-3.0-or-later): nixpkgs has Qt PDF only inside QtWebEngine, which would grow the package's closure
-by about 615 MiB, and poppler by about 26 MiB (poppler-qt6, poppler-data, nss, nspr, openjpeg, lcms2;
-from cache.nixos.org for x86_64 and aarch64). CMake finds it through pkg-config
-(`src/platform/CMakeLists.txt`), the developer environment (`nix develop`) gets it from the package, so
-the `tst_pdfpages` tests check the poppler backend there. Building without PDFs:
-`-DBRULION_PDF_BACKEND=none`.
+backdrop, "Drawing on a picture or PDF…") through **PDFium**'s own C API (nixpkgs' `pdfium`, licence
+BSD-3-Clause; `src/platform/pdfpages_pdfium.cpp`, docs/ATRAMENT.md "M5's PDF step"): nixpkgs has Qt
+PDF only inside QtWebEngine, which would grow the package's closure by about 615 MiB; PDFium adds
+about 14 MiB (pdfium, libyuv, abseil, openjpeg, lcms2, highway; from cache.nixos.org for x86_64 and
+aarch64), poppler-qt6, which it replaced on 2026-11-30, about 26 MiB. CMake finds it through its
+`PDFiumConfig.cmake` (`src/platform/CMakeLists.txt`), the developer environment (`nix develop`) gets
+it from the package, so the `tst_pdfpages` tests check the PDFium backend there; poppler-qt6
+(`kdePackages.poppler`) stays in the developer environment only, for
+`-DBRULION_PDF_BACKEND=poppler`. Building without PDFs: `-DBRULION_PDF_BACKEND=none`.
 
 ### Text recognition (OCR) for the search
 

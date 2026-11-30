@@ -341,8 +341,8 @@ Nayuki's QR Code generator (MIT, © Project Nayuki), the stroke
 outline of drawings ported from perfect-freehand (MIT, © Stephen Ruiz Ltd), the compression of
 Obsidian Excalidraw plugin drawings ported from lz-string (MIT, © 2013 Pieroxy), emoji and
 symbol fallback fonts: subsets of Noto Emoji and Noto Sans Math (SIL OFL 1.1, `assets/fonts`); PDF
-thumbnails, the PDF viewer and PDF pages of drawing backdrops: Qt PDF (pdfium, BSD-3-Clause; Windows, AppImage), poppler
-(GPL-2.0-or-later, compatible with the AGPL; the Nix package), Android's own `PdfRenderer`; text
+thumbnails, the PDF viewer and PDF pages of drawing backdrops: PDFium (BSD-3-Clause; the Nix package), Qt PDF (pdfium,
+BSD-3-Clause; Windows, AppImage), Android's own `PdfRenderer`; text
 recognition: Tesseract (Apache-2.0, loaded at run time; with the Nix package its `tessdata_fast`
 English and Polish models, Apache-2.0); audio and video: Qt Multimedia (LGPL-3.0) with FFmpeg
 (LGPL-2.1-or-later; Android: the system's own players); speech recognition: whisper.cpp (MIT) and
@@ -852,7 +852,7 @@ do C++ w `src/core/drawing/stroke.cpp`. Rysunki wtyczki Excalidraw dla Obsidiana
 w `src/core/drawing/lzstring.cpp`. Emoji i symbole tam, gdzie system nie ma
 czcionki z nimi (przeglądarka, część Linuksów): fragmenty [Noto Emoji](https://fonts.google.com/noto/specimen/Noto+Emoji)
 i Noto Sans Math (SIL OFL 1.1, [assets/fonts](assets/fonts/README.md)). Miniatury i przeglądarka PDF
-oraz strony PDF jako podkład rysunku: Qt PDF (pdfium, BSD-3-Clause; Windows, AppImage), [poppler](https://poppler.freedesktop.org)
-(GPL-2.0-or-later, zgodna z AGPL; pakiet Nix), a na Androidzie systemowy `PdfRenderer`. Dźwięk i
+oraz strony PDF jako podkład rysunku: PDFium (BSD-3-Clause; pakiet Nix), Qt PDF (pdfium, BSD-3-Clause;
+Windows, AppImage), a na Androidzie systemowy `PdfRenderer`. Dźwięk i
 wideo: Qt Multimedia (LGPL-3.0) z FFmpeg (LGPL-2.1-or-later; na Androidzie systemowe odtwarzacze);
 rozpoznawanie mowy: whisper.cpp (MIT) i modele Whisper od OpenAI (MIT, pobierane na życzenie).

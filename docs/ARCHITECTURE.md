@@ -237,24 +237,29 @@ Only what needs OS APIs; compiled per target (no `#ifdef`s in core). `platform.h
   `find(page, query)` (`PdfTextHit`: a range of the text and its rectangles in points, the page as
   shown), `selectText(page, from, to)` / `selectRange(page, start, length)` (`PdfTextSelection`:
   the range, the clipboard's text, its rectangles), `outline()` (`PdfOutlineItem`s depth first,
-  capped; poppler's, and with Qt PDF core `pdfoutline`'s from the file — Qt PDF's bookmark model
-  has no guard against a looping outline) and
-  `links(page)` (`PdfLink`: an area to a page of the PDF or to an http(s) / mailto address; Qt PDF
-  and poppler); `open(file, info, password)` opens a protected PDF (Qt PDF and poppler:
+  capped; PDFium's and poppler's own, and with Qt PDF core `pdfoutline`'s from the file — Qt PDF's
+  bookmark model has no guard against a looping outline) and
+  `links(page)` (`PdfLink`: an area to a page of the PDF or to an http(s) / mailto address; PDFium,
+  Qt PDF and poppler); `open(file, info, password)` opens a protected PDF (PDFium, Qt PDF, poppler:
   `pdfPasswordAvailable()`); a reader is used by one thread at a time (`attachToCurrentThread` / `detachFromThread`:
-  Qt PDF's document is pulled to the leasing thread). `pdfTextAvailable()`: Qt PDF and poppler yes,
+  Qt PDF's document is pulled to the leasing thread). `pdfTextAvailable()`: PDFium, Qt PDF and poppler yes,
   Android from Android 15 (API 35), none no — the viewer hides its search otherwise;
-  `pdfSelectionAvailable()`: Qt PDF and poppler (Android's API 35 selection is not wired yet). One backend
+  `pdfSelectionAvailable()`: PDFium, Qt PDF and poppler (Android's API 35 selection is not wired yet). One backend
   per build, chosen by `src/platform/CMakeLists.txt` (`BRULION_PDF_BACKEND`, default `auto`):
   Android `pdfpages_android.cpp` (JNI to `BrulionAndroid.pdfOpen` / `pdfPageSizes` /
   `pdfRenderInto` / `pdfPageText` / `pdfSearch` / `pdfClose` → `PdfPages.kt`: sessions of the
   system's `android.graphics.pdf.PdfRenderer`, at most 16 open — well above the reader pool; a
   reader whose session was closed under it is `lost()` and dropped —, a page drawn straight into the
-  QImage's pixels through a direct ByteBuffer; no library in the APK), else Qt PDF when Qt has the
-  module (`pdfpages_qtpdf.cpp`, `QPdfDocument`: Windows, the AppImage, CI — aqt's `qtpdf`; text
+  QImage's pixels through a direct ByteBuffer; no library in the APK), else PDFium's own C API when
+  its `PDFiumConfig.cmake` is found (`pdfpages_pdfium.cpp`, target `pdfium`: the Nix package and
+  dev shell — nixpkgs' `pdfium`; every call under one process-wide mutex, PDFium not being
+  thread-safe; the file read through `FPDF_FILEACCESS` from a QFile; text from `FPDFText`'s
+  characters and their loose boxes; docs/ATRAMENT.md "M5's PDF step"), else Qt PDF when Qt has
+  the module (`pdfpages_qtpdf.cpp`, `QPdfDocument`: Windows, the AppImage, CI — aqt's `qtpdf`; text
   from `getAllText`, rectangles from `getSelectionAtIndex`), else poppler-qt6 through pkg-config
-  (`pdfpages_poppler.cpp`: the Nix package — nixpkgs has Qt PDF only inside QtWebEngine; text from
-  `textList()`'s words and their characters' boxes), else none (`pdfpages_none.cpp`: the browser).
+  (`pdfpages_poppler.cpp`: the Nix dev shell's fallback with `-DBRULION_PDF_BACKEND=poppler` —
+  nixpkgs has Qt PDF only inside QtWebEngine; text from `textList()`'s words and their characters'
+  boxes), else none (`pdfpages_none.cpp`: the browser).
   `pdfBackendName()` names it; sizes and the reasons: docs/PERFORMANCE.md "Size".
 * **Searching a PDF's text** (`pdfsearch.h`; pure, tests/platform `tst_pdfsearch`):
   `findPdfText(text, query, maxHits)` — `text::foldKey` on both (case and Polish letters: "gesla"
@@ -264,7 +269,8 @@ Only what needs OS APIs; compiled per target (no `#ifdef`s in core). `platform.h
   case-insensitive-only search is asked for).
 * **Text picked by pointing and what a PDF says about itself** (`pdftext.h`; pure, tests/platform
   `tst_pdftext`): `pdfNearestBox` / `pdfCaretAt` / `pdfRangeBetween` (the characters between two
-  points from per-character boxes: poppler's whole selection, Qt PDF's points moved onto lines),
+  points from per-character boxes: PDFium's and poppler's whole selection, Qt PDF's points moved
+  onto lines),
   `pdfWordAt` (a long press's word), `pdfCopyText` (the clipboard's text), `pdfCleanTitle` (an
   outline title), `pdfLinkUrlAllowed` (a PDF's link that may open: http, https, mailto).
 * **Text recognition (OCR)** (`ocr.h`; tests/platform `tst_ocr`, skipped without Tesseract): one

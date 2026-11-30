@@ -955,7 +955,7 @@ and the choice per build (`src/platform/pdfpages.h`):
 | AppImage x86_64 / aarch64 | aqt `-m qtpdf` | `libQt6Pdf.so.6.11.2` 4.51 MB (archive 2.1 MB) | Qt PDF |
 | Windows | `install-qt-action` `modules: qtpdf` | `Qt6Pdf.dll` ≈ 5 MB (archive 5.2 MB) | Qt PDF |
 | CI Linux (ASan) | `install-qt-action` `modules: qtpdf` | — | Qt PDF (`tst_pdfpages` under the sanitizers) |
-| Nix | nixpkgs has Qt PDF only inside `qt6.qtwebengine` (closure +615 MiB) | poppler-qt6 (`kdePackages.poppler` 26.09.0, GPL-2.0-or-later): closure +26 MiB | poppler-qt6 |
+| Nix | nixpkgs has Qt PDF only inside `qt6.qtwebengine` (closure +615 MiB) | poppler-qt6 (`kdePackages.poppler` 26.09.0, GPL-2.0-or-later): closure +26 MiB; since 2026-11-30 PDFium's own C API (nixpkgs' `pdfium` 8110, BSD-3-Clause): +14.3 MiB over qtbase's closure on x86_64 | PDFium (poppler-qt6 until 2026-11-30; still the dev shell's `-DBRULION_PDF_BACKEND=poppler`) |
 | browser | Qt's repository has no `qtpdf` for WebAssembly; pdf.js would add ≥ 2 MB and a JavaScript bridge | — | none: pictures only (drawings on PDF pages made elsewhere show, their pixels are in the file) |
 
 Measured after the change (the feature's whole cost, not only the renderer):
