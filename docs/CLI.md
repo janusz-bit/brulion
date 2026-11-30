@@ -1635,7 +1635,7 @@ mistyped parameters `bad_params` (with `param`) before the app runs anything.
 | `capture` | `text` | quick capture's `{kind, text, date, time, when, line, path}` |
 | `screenshot` | `path` | `{path, width, height, devicePixelRatio}` |
 | `find` | `text`, `objectName`, `type`, `exact`, `visibleOnly` (true), `within` (a handle), `limit` (50) | `{items, total}` |
-| `click`, `doubleClick` | a target (`handle` \| `x`, `y` \| `text`, `objectName`, `type`, `exact`), `button`, `modifiers`, `device` | `{x, y, device, item?, windowActive}`; `off_screen` |
+| `click`, `doubleClick` | a target (`handle` \| `x`, `y` \| `text`, `objectName`, `type`, `exact`), `button`, `modifiers`, `device` | `{x, y, device, item?, windowActive, pressGrabbedBy?}` (`pressGrabbedBy`: a mouse click's — the item that held the mouse just before the release, `{}` when none: where a click that did nothing went); `off_screen` |
 | `longPress` | a target, `ms` (800), `device` | the same |
 | `drag` | `from`, `to` (target objects), `holdMs`, `button`, `modifiers`, `device` | `{from, to, device}`; `off_screen` with `param` |
 | `scroll` | a target (optional), `dx`, `dy`, `device` | the same as click and `scrolled: {dx, dy}`; with a finger `touched` |
