@@ -1,5 +1,7 @@
 #include "lazyhtmlmimedata.h"
 
+#include "guiapplication.h"
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -20,7 +22,7 @@ LazyHtmlMimeData::LazyHtmlMimeData(const QString &text, Render render)
     // notebook is still open. Only while this is still what the clipboard holds.
     if (m_render && QCoreApplication::instance()) {
         connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
-            if (qGuiApp && QGuiApplication::clipboard() && QGuiApplication::clipboard()->mimeData() == this)
+            if (QClipboard *clipboard = guiClipboard(); clipboard && clipboard->mimeData() == this)
                 materialize();
         });
     }

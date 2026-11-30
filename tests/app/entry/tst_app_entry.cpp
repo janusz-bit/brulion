@@ -3,12 +3,15 @@
 // the journal in the window — the days written in the notebook drawn by Atrament (read back from
 // the window's accessibility tree); a notebook that cannot open says why. Atrament's test platform.
 #include "appentry.h"
+#include "editorhost.h"
+#include "pagecontroller.h"
 
 #include "text/fonts.h"
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
 
 #include <QDate>
+#include <QGuiApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -257,6 +260,17 @@ private Q_SLOTS:
         QVERIFY2(tree.contains(QLocale(u"pl"_s).standaloneDayName(yesterday.dayOfWeek()), Qt::CaseInsensitive)
                          || tree.contains(QLocale(u"pl"_s).dayName(yesterday.dayOfWeek()), Qt::CaseInsensitive),
                  qPrintable(tree));
+    }
+
+    // The editor's clipboard under a QCoreApplication (the entry's: no QtGui application): nothing
+    // copied, nothing pasted, no picture — and no QGuiApplication assumed (UBSan's downcast).
+    void clipboardWithoutAGuiApplication()
+    {
+        QVERIFY(!qobject_cast<QGuiApplication *>(QCoreApplication::instance()));
+        brulion::editor::PageController page;
+        QVERIFY(!page.copyText(u"zażółć gęślą jaźń"_s).value(u"ok"_s).toBool());
+        QVERIFY(!page.clipboardHasImage());
+        QVERIFY(page.copySelection().value(u"text"_s).toString().isEmpty());
     }
 
     // The notebook's folder is a file: nothing opens, the error says so.

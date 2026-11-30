@@ -1,11 +1,12 @@
 # The app's entry without Qt Quick (src/app/entry, docs/ATRAMENT.md "The app's entry"): makeApp over
 # a notebook, openApp's journal in a window of Atrament's test platform.
 if(TARGET brulion_app_entry)
-    brulion_add_test(tst_app_entry SOURCES tst_app_entry.cpp LIBS brulion_app_entry)
+    brulion_add_test(tst_app_entry SOURCES tst_app_entry.cpp LIBS brulion_app_entry brulion_editor_model)
     # (The app's Polish translation, as the Qt app's build makes it: src/app/brulion_pl.qm.)
     target_compile_definitions(tst_app_entry PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
         BRULION_APP_BINARY_DIR="${PROJECT_BINARY_DIR}/src/app")
-    if(TARGET ${PROJECT_NAME}_lrelease)
+    # (qt_add_translations makes its lrelease target at the app's directory's end: named, not tested.)
+    if(TARGET brulion)
         add_dependencies(tst_app_entry ${PROJECT_NAME}_lrelease)
     endif()
 endif()

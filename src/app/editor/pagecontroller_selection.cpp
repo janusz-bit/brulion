@@ -2,6 +2,8 @@
 // see the "Block selection" part of pagecontroller.h.
 #include "pagecontroller.h"
 
+#include "guiapplication.h"
+
 #include "blocklistmodel.h"
 #include "blocktext.h"
 #include "editorhost.h"
@@ -509,7 +511,7 @@ QVariantMap PageController::writeClipboard(const QString &text, const LazyHtmlMi
     const qsizetype bytes = text.toUtf8().size();
     if (bytes > ClipboardLimit)
         return failure(u"tooLarge"_s);
-    QClipboard *clipboard = qGuiApp ? QGuiApplication::clipboard() : nullptr;
+    QClipboard *clipboard = guiClipboard();
     if (!clipboard)
         return failure(u"noClipboard"_s);
     QMimeData *mime = nullptr; // the clipboard takes it
@@ -1024,7 +1026,7 @@ QVariantMap PageController::replaceSelection(const QString &pasted)
 
 QString PageController::clipboardText() const
 {
-    QClipboard *clipboard = qGuiApp ? QGuiApplication::clipboard() : nullptr;
+    QClipboard *clipboard = guiClipboard();
     const QMimeData *mime = clipboard ? clipboard->mimeData() : nullptr;
     if (!mime)
         return {};

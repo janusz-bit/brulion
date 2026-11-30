@@ -1,5 +1,7 @@
 #include "vimsession.h"
 
+#include "guiapplication.h"
+
 #include "editorhost.h"
 #include "pagecontroller.h"
 
@@ -15,11 +17,11 @@ vim::Shared *VimSession::shared()
     static vim::Shared *s = [] {
         auto *shared = new vim::Shared;
         shared->readClipboard = [] {
-            QClipboard *clipboard = qGuiApp ? QGuiApplication::clipboard() : nullptr;
+            QClipboard *clipboard = guiClipboard();
             return clipboard ? clipboard->text() : QString();
         };
         shared->writeClipboard = [](const QString &text) {
-            if (QClipboard *clipboard = qGuiApp ? QGuiApplication::clipboard() : nullptr)
+            if (QClipboard *clipboard = guiClipboard())
                 clipboard->setText(text);
         };
         return shared;
