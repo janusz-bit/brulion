@@ -720,7 +720,7 @@ WaylandWindow::WaylandWindow(WaylandPlatform &platform, const WindowOptions &opt
         zxdg_toplevel_decoration_v1_add_listener(m_decoration, &decorationListener, this);
         zxdg_toplevel_decoration_v1_set_mode(m_decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
-    xdg_toplevel_set_app_id(m_toplevel, "brulion-atrament");
+    xdg_toplevel_set_app_id(m_toplevel, options.appId.empty() ? "brulion-atrament" : options.appId.c_str());
     // The scale: a fraction where the compositor gives one (and a viewport shows the buffer at the
     // logical size), else wl_surface 6's preferred_buffer_scale or the outputs' it is on.
     static const wl_surface_listener surfaceEvents{[](void *data, wl_surface *, wl_output *output) {

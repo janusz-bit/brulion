@@ -103,7 +103,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "brulion-atrament: %s\n", entry.error.c_str());
         return 1;
     }
-    const std::unique_ptr<at::PlatformWindow> host = platform->openWindow({u"Brulion", {1100, 800}});
+    const std::unique_ptr<at::PlatformWindow> host = platform->openWindow({u"Brulion", {1100, 800}, ipc::kDesktopId});
     const app::OpenedApp opened = app::openApp(entry, *host);
     platform->exposeAccessibility(*host, *opened.window, "brulion");
     const int code = QCoreApplication::exec();

@@ -116,7 +116,7 @@ private Q_SLOTS:
         t.start();
         bool shown = false;
         while (!shown && t.elapsed() < 60000 && app.state() == QProcess::Running) {
-            shown = sway.windowRect(u"brulion-atrament"_s).has_value();
+            shown = sway.windowRect(u"io.github.januszbit.brulion"_s).has_value(); // (its .desktop file's name)
             if (!shown)
                 QTest::qWait(100);
         }

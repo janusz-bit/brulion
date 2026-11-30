@@ -586,9 +586,11 @@ X11Window::X11Window(X11Platform &platform, const WindowOptions &options) : m_pl
                       std::uint16_t(m_height), 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, s.screen->root_visual,
                       XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, values);
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, m_window, s.wmProtocols, XCB_ATOM_ATOM, 32, 1, &s.wmDelete);
-    static constexpr char kClass[] = "brulion-atrament\0Brulion";
-    xcb_change_property(c, XCB_PROP_MODE_REPLACE, m_window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof kClass,
-                        kClass);
+    // WM_CLASS: the instance's and the class's names (the app id both; by default the platform's).
+    const std::string wmClass = options.appId.empty() ? std::string("brulion-atrament\0Brulion\0", 25)
+                                                      : options.appId + '\0' + options.appId + '\0';
+    xcb_change_property(c, XCB_PROP_MODE_REPLACE, m_window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
+                        std::uint32_t(wmClass.size()), wmClass.data());
     setTitle(options.title);
     m_gc = xcb_generate_id(c);
     xcb_create_gc(c, m_gc, m_window, 0, nullptr);

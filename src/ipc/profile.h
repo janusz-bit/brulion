@@ -48,6 +48,10 @@ ProfileChoice chooseProfile(const QStringList &arguments, const QString &environ
 /// returned choice says what was chosen (its `error`: do not start).
 ProfileChoice applyProfile(const QStringList &arguments);
 
+/// The app's id on the desktop: its .desktop file's name, which the windows give the system
+/// (QGuiApplication::setDesktopFileName; the Atrament entry's WindowOptions::appId).
+inline constexpr char kDesktopId[] = "io.github.januszbit.brulion";
+
 /// Sets QCoreApplication's organisation name (organizationName()), application name ("Brulion")
 /// and organisation domain. Call right after the application object exists.
 void applyAppNames();

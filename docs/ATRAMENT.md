@@ -3451,7 +3451,9 @@ any thread wakes its poll, a lost display ends the app). `brulion-atrament --vau
 [--profile <name>]` (`src/app/entry/linux`) is the entry on Wayland (X11 without a compositor):
 the profile and names as the Qt app's, the fonts from the source tree's assets/fonts (or
 BRULION_ATRAMENT_FONTS; `FontCollection::addFontFilesIn`), AT-SPI as the gallery's, SIGTERM / SIGINT
-ending the loop as closing the window does. `saveState` (2026-11-30) keeps the journal's place —
+ending the loop as closing the window does; its window's app id is the Qt app's desktop id
+(`WindowOptions::appId` = `ipc::kDesktopId`, io.github.januszbit.brulion: Wayland's xdg_toplevel app
+id, X11's WM_CLASS both names; empty, the platform's default `brulion-atrament`). `saveState` (2026-11-30) keeps the journal's place —
 `{"view":"journal","date":…,"offset":…}`, the day at the view's top and how far into it — and
 `AppStart::savedState` restores it once that day is listed (a queued look at each listing until it
 is, given up when the user scrolled first: theirs wins); a state it cannot use (not JSON, another
@@ -3476,7 +3478,7 @@ moc → GraphItem / GraphScene (QQuickItem) — likely gone with E1; (E4) `shell
 (QImage, QColor, QTextDocument). The order proposed: E1, E4, E2, E3, each cut agreed with its
 owner first. **Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the
 theme's tokens (the defaults until the tokens come without QML),
-the window's app id `brulion-atrament` (the Qt app's is io.github.januszbit.brulion), fonts
+fonts
 installed with the app (the source tree's today), `BRULION_ATRAMENT_APP` making it `brulion`.
 
 

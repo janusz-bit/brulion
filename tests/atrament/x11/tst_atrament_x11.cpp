@@ -491,6 +491,7 @@ private Q_SLOTS:
     void cursorOnXvfb();
     void closedByTheWindowManager();
     void copyAndPaste();
+    void appIdNamesTheWindow();
     void pasteOfALargeText();
     void pasteFromABrokenOwner_data();
     void pasteFromABrokenOwner();
@@ -956,6 +957,39 @@ void TestAtramentX11::copyAndPaste()
     other.stop = true;
     owner.join();
     QVERIFY2(pasted, qPrintable(q(f.search().text())));
+}
+
+// A window's app id (WindowOptions::appId) is its WM_CLASS, both of its names — what window
+// managers and docks match with a .desktop file's StartupWMClass —; none given: the platform's
+// default ("brulion-atrament", "Brulion").
+void TestAtramentX11::appIdNamesTheWindow()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    std::unique_ptr<PlatformWindow> named =
+            f.platform->openWindow({u"Brulion — próba", {300, 200}, "io.github.januszbit.brulion"});
+    f.platform->runUntil([] { return false; }, std::chrono::milliseconds(100));
+    // Every top-level window's WM_CLASS, read as another client does.
+    xcb_connection_t *c = xcb_connect(f.server.display.constData(), nullptr);
+    const xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(c)).data->root;
+    xcb_query_tree_reply_t *tree = xcb_query_tree_reply(c, xcb_query_tree(c, root), nullptr);
+    QVERIFY(tree);
+    QList<QByteArray> classes;
+    const xcb_window_t *children = xcb_query_tree_children(tree);
+    for (int i = 0; i < xcb_query_tree_children_length(tree); ++i) {
+        xcb_get_property_reply_t *r = xcb_get_property_reply(
+                c, xcb_get_property(c, 0, children[i], XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 0, 256), nullptr);
+        if (r && xcb_get_property_value_length(r) > 0)
+            classes << QByteArray(static_cast<const char *>(xcb_get_property_value(r)), xcb_get_property_value_length(r));
+        std::free(r);
+    }
+    std::free(tree);
+    xcb_disconnect(c);
+    QVERIFY2(classes.contains(QByteArray("io.github.januszbit.brulion\0io.github.januszbit.brulion\0", 56)),
+             classes.join(" | ").replace('\0', '/').constData());
+    QVERIFY(classes.contains(QByteArray("brulion-atrament\0Brulion\0", 25)));
 }
 
 // A large text another application copies comes as ICCCM's INCR (Qt and GTK above a request's

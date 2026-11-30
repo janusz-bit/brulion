@@ -218,7 +218,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationVersion(QStringLiteral(BRULION_VERSION));
 #ifdef BRULION_DESKTOP_INTEGRATION
     // Wayland app id / desktop entry: io.github.januszbit.brulion.desktop (packaging/).
-    QGuiApplication::setDesktopFileName(u"io.github.januszbit.brulion"_s);
+    QGuiApplication::setDesktopFileName(QLatin1StringView(brulion::ipc::kDesktopId));
 #endif
 
 #ifdef Q_OS_ANDROID

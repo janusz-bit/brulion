@@ -220,6 +220,10 @@ protected:
 struct WindowOptions {
     std::u16string title;
     Size size{1024, 768};
+    // The app's id the system names the window by — the .desktop file's name on Linux (Wayland's
+    // xdg_toplevel app id, X11's WM_CLASS); empty: the platform's default. Win32 may map it to an
+    // AppUserModelID one day (SetCurrentProcessExplicitAppUserModelID); Android ignores it.
+    std::string appId = {};
 };
 
 using TimerId = std::uint64_t;

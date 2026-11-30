@@ -180,6 +180,7 @@ private Q_SLOTS:
     void clicksReachTheElement();
     void typingThroughTheKeymap();
     void cursorFollowsTheElement();
+    void appIdNamesTheWindow();
     void fractionalScale();
     void scaleChangesWhileShown();
     void copyAndPaste();
@@ -238,6 +239,20 @@ void TestAtramentWaylandSway::cursorFollowsTheElement()
     QVERIFY(shown(0));
     f.seat->moveTo({600, 500});
     QVERIFY(shown(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT));
+}
+
+// A window's app id (WindowOptions::appId) is its xdg_toplevel's — what the compositor matches with
+// a .desktop file —; none given: the platform's default (the fixture's window, "brulion-atrament").
+void TestAtramentWaylandSway::appIdNamesTheWindow()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    QVERIFY(f.until([&] { return f.sway.windowRect(u"brulion-atrament"_s).has_value(); }));
+    std::unique_ptr<PlatformWindow> named =
+            f.platform->openWindow({u"Brulion — próba", {300, 200}, "io.github.januszbit.brulion.test"});
+    // (Shown once it has a frame: the same view drawn into it.)
+    f.app->openWindow(*named, f.app->newEntity<View>());
+    QVERIFY(f.until([&] { return f.sway.windowRect(u"io.github.januszbit.brulion.test"_s).has_value(); }));
 }
 
 // An output at 1.5 (wp_fractional_scale_v1): the window is 800 × 600 logical px drawn into a
