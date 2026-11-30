@@ -903,10 +903,14 @@ drew a page's title with `heading` and `text` and tabs with `open`s keep working
 habits put their header, tabs and timer into their own views, their routes become the generic one
 (`ExtensionRouteView.qml`), drawn by Atrament with the setting.
 
-**Types.** `b.d.luau` declares the nodes and their options as Luau types (`UiNode`, `ButtonOptions`,
-`Tone` …): a misspelt option or a tone that does not exist is a warning when the page is saved, as
+**Types.** `b.d.luau` declares every node's function with its arguments: a node of `b.ui` that is
+not there (`b.ui.colum`) or a call with too few arguments is a warning when the page is saved, as
 an unknown function is ("Types" above); working code — every example of this document — stays
-without warnings (`tst_extensions_types`, `tst_extensions_docs`).
+without warnings (`tst_extensions_types`, `tst_extensions_docs`). The options are loose tables
+there: what the typed tree does not know is left out where the tree is parsed (a misspelt option
+draws as if it were not given). Options as Luau types (`ButtonOptions`, `Tone` …) would warn only
+in `--!strict` code — nonstrict code reports no mismatch of a table — and are not declared yet
+(docs/ATRAMENT.md, step 7).
 
 ## Macros
 
