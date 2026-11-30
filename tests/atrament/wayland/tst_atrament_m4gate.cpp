@@ -1,7 +1,7 @@
 // M4's gate on Linux (docs/ATRAMENT.md "M4's gate … split"): the app's entry (brulion-atrament:
 // makeApp / openApp), its window open on a headless sway, maps neither libQt6Gui nor libQt6Quick
-// (read from its /proc/<pid>/maps), and SIGTERM ends it cleanly. Until the app's C++ is cut from
-// Qt Quick and QtGui (the lead's and the views' streams) the maps are an expected failure, as on the
+// (read from its /proc/<pid>/maps), and SIGTERM ends it cleanly. No libQt6Quick is required (cut
+// 2026-11-30); libQt6Gui is an expected failure until the core's QtGui users are cut (E5), as on the
 // Android emulator (ATRAMENT_M4_GATE=enforce, or a build with BRULION_ATRAMENT_APP, makes it one).
 #include "headlesssway.h"
 
@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
@@ -125,16 +126,21 @@ private Q_SLOTS:
         QVERIFY(maps.open(QIODevice::ReadOnly));
         const QStringList loaded = guiLibraries(maps.readAll());
         qInfo("%s mapped: %s", BRULION_APP, loaded.isEmpty() ? "no QtGui / QtQuick" : qPrintable(loaded.join(u", ")));
-        const bool gatePassed = loaded.isEmpty();
+        const QStringList quick = loaded.filter(QRegularExpression(u"^libQt6Quick"_s));
+        const QStringList gui = loaded.filter(QRegularExpression(u"^libQt6Gui\\."_s));
         // Ended as a session ends it (SIGTERM): the app quits cleanly (the notebook's writes done).
         app.terminate();
         QVERIFY2(app.waitForFinished(30000), "the app did not end on SIGTERM");
         stop.dismiss();
         QCOMPARE(app.exitStatus(), QProcess::NormalExit);
         QCOMPARE(app.exitCode(), 0);
+        // No Qt Quick, for good (E1–E4 cut it, 2026-11-30): nothing may bring it back.
+        QVERIFY2(quick.isEmpty(), qPrintable(quick.join(u", ")));
+        // QtGui until E5 (the lead's): QImage, QColor and QTextDocument in the core (paperdoc, the
+        // picture cache, the looks) and poppler-qt6, which loads it itself.
         if (!enforced())
-            QEXPECT_FAIL("", "the app loads QtGui and QtQuick until M4's gate is passed", Abort);
-        QVERIFY2(gatePassed, qPrintable(loaded.join(u", ")));
+            QEXPECT_FAIL("", "QtGui stays until M4's edge E5 (QImage, QColor, QTextDocument; poppler-qt6)", Abort);
+        QVERIFY2(gui.isEmpty(), qPrintable(gui.join(u", ")));
     }
 };
 
