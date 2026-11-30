@@ -22,7 +22,7 @@
 // Keys while it has the focus: ↑ / ↓ move the current page (highlighted, kept in view).
 #pragma once
 
-#include "modelrows.h"
+#include "listcursor.h"
 #include "partrecorder.h"
 #include "ui/atrament.h"
 
@@ -90,7 +90,7 @@ public:
 
     // The current page (highlighted; ↑ / ↓, the filter's ↓), shown in the next frame.
     void revealRow(int row, atrament::Context<PagesView> &cx);
-    int currentRow() const { return m_current; }
+    int currentRow() const { return m_cursor.current; }
     atrament::FocusHandle focusHandle() const { return m_focus; }
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     int drawnRows() const { return m_parts.rows(); }
@@ -121,13 +121,10 @@ private:
     atrament::Div rowActions(atrament::Div &&line, int r) const;
     bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<PagesView> &cx);
     bool openCurrent(const atrament::Modifiers &m) const;
-    void moveCurrent(int step, atrament::Context<PagesView> &cx);
     void act(const QString &action, const QVariantMap &args) const;
 
-    QPointer<QAbstractItemModel> m_model;
     PagesLook m_look;
-    ModelRows m_rows;
-    int m_current = -1;
+    ListCursor m_cursor;
     atrament::FocusHandle m_focus;
     PartRecorder<Part> m_parts;
     float m_width = 0; // the list's, last frame (the columns' widths)

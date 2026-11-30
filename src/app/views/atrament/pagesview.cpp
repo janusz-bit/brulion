@@ -73,27 +73,22 @@ PagesView::Part PagesView::partNamed(const QString &name)
 }
 
 PagesView::PagesView(at::Context<PagesView> &cx, QAbstractItemModel *model)
-    : m_model(model)
-    , m_rows(m_look.rowHeight)
+    : m_cursor(model, m_look.rowHeight)
 {
-    // (Rows gone: the current one kept on the list.)
-    m_rows.followFor(model, cx, [](PagesView &v) {
-        const int count = v.m_model ? v.m_model->rowCount() : 0;
-        v.m_current = std::min(v.m_current, count - 1);
-    });
+    m_cursor.follow(cx, &PagesView::m_cursor);
 }
 
 PagesView::~PagesView() = default;
 
 void PagesView::setLook(PagesLook look, at::Context<PagesView> &cx)
 {
-    m_rows.restyle(m_look, std::move(look), cx);
+    m_cursor.rows.restyle(m_look, std::move(look), cx);
 }
 
 PagesView::RowData PagesView::rowData(int row) const
 {
     RowData d;
-    const QModelIndex i = m_model ? m_model->index(row, 0) : QModelIndex(); // (out of the rows: invalid, nothing)
+    const QModelIndex i = m_cursor.model ? m_cursor.model->index(row, 0) : QModelIndex(); // (out of the rows: invalid, nothing)
     d.path = i.data(PageListModel::PathRole).toString();
     d.title = i.data(PageListModel::TitleRole).toString();
     d.folder = i.data(PageListModel::FolderRole).toString();
@@ -130,11 +125,11 @@ at::AnyElement PagesView::render(at::Window &window, at::Context<PagesView> &cx)
     PagesView *self = this;
     const at::EntityId id = cx.entityId();
     const std::u16string family = m_look.uiFamily;
-    at::MeasuredList list = at::list(u"pages", m_rows.heights(),
+    at::MeasuredList list = at::list(u"pages", m_cursor.rows.heights(),
                                      [self](std::size_t row, at::Window &, at::App &) -> at::AnyElement {
                                          return self->renderRow(row);
                                      })
-                                    .trackScroll(m_rows.list())
+                                    .trackScroll(m_cursor.rows.list())
                                     .ariaLabel(u16View(viewWords("Pages")))
                                     .flex1();
     // (The ListView's bottomMargin: the last page scrolls clear of a phone's floating bottom bar.)
@@ -166,7 +161,7 @@ at::AnyElement PagesView::renderRow(std::size_t row)
 {
     const RowData d = rowData(int(row));
     const int r = int(row);
-    const bool current = r == m_current;
+    const bool current = r == m_cursor.current;
     // (On the current row the accent is too light: the text's colour, the matches staying bold.)
     const at::Color match = current ? m_look.text : m_look.match;
     at::Div line = at::div()
@@ -363,28 +358,18 @@ bool PagesView::keyDown(const at::KeyDownEvent &e, at::Context<PagesView> &cx)
         return openCurrent(k.modifiers);
     if (k.modifiers.any() || (k.key != u"down" && k.key != u"up"))
         return false;
-    moveCurrent(k.key == u"down" ? 1 : -1, cx);
+    stepList(*this, m_cursor, k.key == u"down" ? 1 : -1, cx);
     return true;
 }
 
 // Enter on the current page: opened (Ctrl: in the side panel); Shift or Alt: not ours.
 bool PagesView::openCurrent(const at::Modifiers &m) const
 {
-    const int count = m_model ? m_model->rowCount() : 0;
-    if (m_current < 0 || m_current >= count || m.shift || m.alt)
+    const int current = m_cursor.current;
+    if (current < 0 || current >= m_cursor.count() || m.shift || m.alt)
         return false;
-    act(u"open"_s, {{u"row"_s, m_current}, {u"newPane"_s, m.control}});
+    act(u"open"_s, {{u"row"_s, current}, {u"newPane"_s, m.control}});
     return true;
-}
-
-// ↓ / ↑: the next / previous page current (the last stays); ↑ on the first: back to the filter.
-void PagesView::moveCurrent(int step, at::Context<PagesView> &cx)
-{
-    const int count = m_model ? m_model->rowCount() : 0;
-    if (step < 0 && m_current <= 0)
-        act(u"up"_s, {});
-    else if (count > 0)
-        revealRow(std::clamp(m_current + step, 0, count - 1), cx);
 }
 
 void PagesView::act(const QString &action, const QVariantMap &args) const
@@ -395,8 +380,7 @@ void PagesView::act(const QString &action, const QVariantMap &args) const
 
 void PagesView::revealRow(int row, at::Context<PagesView> &cx)
 {
-    m_current = row;
-    m_rows.reveal(row);
+    m_cursor.reveal(row);
     cx.notify();
 }
 
