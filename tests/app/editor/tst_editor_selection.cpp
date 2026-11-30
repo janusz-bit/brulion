@@ -1394,6 +1394,70 @@ private Q_SLOTS:
         QGuiApplication::clipboard()->clear();
     }
 
+    // A link pasted (the user's report: an Amazon address in a day of the journal) brings no
+    // picture: no "Pasted 1 picture from the internet" — whatever the page holds already (a picture
+    // from the internet elsewhere, one written in a code block, one in a block the paste changes),
+    // as plain text, as the HTML a browser's address bar gives, as a page's link around a thumbnail
+    // whose picture the conversion keeps out of the text.
+    void pastedLinkOffersNoPictures_data()
+    {
+        QTest::addColumn<QString>("page");
+        QTest::addColumn<int>("row");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("html");
+        const QString url = u"https://www.amazon.pl/dp/B0DBM1CTLM"_s;
+        const QString page = u"- Rano ![](https://example.com/kawa.jpg)\n- \n"_s;
+        QTest::newRow("plain") << page << 1 << url << QString();
+        QTest::newRow("address bar") << page << 1 << url
+                                     << u"<meta charset='utf-8'><a href=\"%1\">%1</a>"_s.arg(url);
+        QTest::newRow("a page's link") << page << 1 << u"Słuchawki"_s
+                                       << u"<a href=\"%1\"><span>Słuchawki</span></a>"_s.arg(url);
+        // A picture in a code block is no picture; a paste that ends the code block shows it — yet
+        // it was not pasted.
+        QTest::newRow("a code block opened") << u"- ```\n  ![](https://example.com/kod.png)\n- \n"_s << 1 << url
+                                             << QString();
+        QTest::newRow("into the block of a picture") << page << 0 << url << QString();
+    }
+    void pastedLinkOffersNoPictures()
+    {
+        QFETCH(QString, page);
+        QFETCH(int, row);
+        QFETCH(QString, text);
+        QFETCH(QString, html);
+        Fixture f(page);
+        auto *mime = new QMimeData;
+        mime->setText(text);
+        if (!html.isEmpty())
+            mime->setHtml(html);
+        QGuiApplication::clipboard()->setMimeData(mime);
+        const int end = int(f.page.blocks()->data(f.page.blocks()->index(row), Qt::DisplayRole).toString().size());
+        f.page.startEditing(row, 0);
+        const QVariantMap r = f.page.pasteClipboard(row, end, end);
+        QVERIFY2(f.text().contains(u"amazon.pl"_s), qPrintable(f.text()));
+        QVERIFY2(!r.contains(u"webPictures"_s),
+                 qPrintable(r.value(u"webPictures"_s).toStringList().join(u' ') + u" in: "_s + f.text()));
+        QVERIFY(!r.contains(u"pictureUrl"_s));
+        QGuiApplication::clipboard()->clear();
+    }
+
+    // A day of the journal (its own controller among the stream's days) with a picture from the
+    // internet in another day: a link pasted offers none.
+    void pastedLinkInAJournalDay()
+    {
+        Fixture f(u"- Wpis bez obrazów\n- \n"_s);
+        f.host.setFile(u"journals/2026-10-14.md"_s, u"- Wczoraj ![](https://example.com/wczoraj.jpg)\n"_s);
+        PageController yesterday;
+        yesterday.setHost(&f.host);
+        yesterday.setPath(u"journals/2026-10-14.md"_s);
+        QCOMPARE(yesterday.webPictureUrls().size(), 1);
+        auto *mime = new QMimeData;
+        mime->setText(u"https://www.amazon.pl/dp/B0DBM1CTLM"_s);
+        QGuiApplication::clipboard()->setMimeData(mime);
+        f.page.startEditing(1, 0);
+        QVERIFY(!f.page.pasteClipboard(1, 0, 0).contains(u"webPictures"_s));
+        QGuiApplication::clipboard()->clear();
+    }
+
     // HTML of a web page with pictures: they come as `![alt](https://…)`; the paste names the new
     // ones (not data: pictures, not those on the page already) for "Save to notebook".
     void pastedHtmlNamesItsWebPictures()

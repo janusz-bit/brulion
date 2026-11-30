@@ -1460,8 +1460,8 @@ private:
     QSet<QString> cutIdsFor(const QString &text) const;
     /// `text` is what this app put on the clipboard last (line breaks aside).
     bool isOwnCopy(const QString &text) const;
-    /// { webPictures }: the pictures from the internet on the page now and not in `before`,
-    /// unless `pasted` is this app's own copy.
+    /// { webPictures }: the pictures from the internet `pasted` wrote that the page shows now and
+    /// not in `before` (blocktext.h pastedWebPictures), unless `pasted` is this app's own copy.
     void notePastedPictures(QVariantMap &out, const QStringList &before, const QString &pasted) const;
     /// Remember a cut of `text` from this page that took `ids` with it (cutIdsFor()).
     void recordCut(const QString &text, const QSet<QString> &ids);

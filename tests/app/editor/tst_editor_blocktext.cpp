@@ -56,6 +56,42 @@ class TestBlockText : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // The pictures a paste brought (the toast's "Pasted N pictures from the internet"): only those
+    // the pasted text writes, shown on the page after it and not before — a link alone brings
+    // none, whatever else came onto the page meanwhile (the user's report: a link pasted into a day
+    // of the journal named a picture).
+    void pastedWebPictures_data()
+    {
+        QTest::addColumn<QString>("pasted");
+        QTest::addColumn<QStringList>("before");
+        QTest::addColumn<QStringList>("after");
+        QTest::addColumn<QStringList>("offered");
+        const QString kot = u"https://example.com/kot.jpg"_s;
+        const QString pies = u"https://example.com/pies.webp"_s;
+        QTest::newRow("a link alone") << u"https://www.amazon.pl/dp/B0DBM1CTLM"_s << QStringList{} << QStringList{kot}
+                                      << QStringList{};
+        QTest::newRow("a picture pasted") << u"Kot ![Mój kot](%1)"_s.arg(kot) << QStringList{} << QStringList{kot}
+                                          << QStringList{kot};
+        QTest::newRow("already on the page") << u"![](%1)"_s.arg(kot) << QStringList{kot} << QStringList{kot}
+                                             << QStringList{};
+        QTest::newRow("in code: not shown") << u"`![](%1)`"_s.arg(kot) << QStringList{} << QStringList{} << QStringList{};
+        // A page's link around its thumbnail (io::htmlToMarkdown's `[![](…)](…)`): the link, its
+        // picture its label — no picture of the page.
+        QTest::newRow("a linked thumbnail") << u"[![](%1)](https://www.amazon.pl/dp/B0DBM1CTLM)"_s.arg(kot)
+                                            << QStringList{} << QStringList{kot} << QStringList{};
+        QTest::newRow("twice, two lines") << u"![](%1)\n- ![](%2) ![](%1)"_s.arg(kot, pies) << QStringList{}
+                                          << QStringList{pies, kot} << QStringList{kot, pies};
+        QTest::newRow("not a web picture") << u"![](assets/kot.jpg)"_s << QStringList{} << QStringList{}
+                                           << QStringList{};
+    }
+    void pastedWebPictures()
+    {
+        QFETCH(QString, pasted);
+        QFETCH(QStringList, before);
+        QFETCH(QStringList, after);
+        QFETCH(QStringList, offered);
+        QCOMPARE(brulion::editor::pastedWebPictures(pasted, before, after), offered);
+    }
     void fences_data()
     {
         QTest::addColumn<QString>("body");

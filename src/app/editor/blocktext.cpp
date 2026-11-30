@@ -790,6 +790,16 @@ bool showsEmbeds(BlockView view)
            || view == BlockView::Callout;
 }
 
+QStringList pastedWebPictures(QStringView pasted, const QStringList &before, const QStringList &after)
+{
+    QStringList out;
+    for (const Embed &em : embedsOf(pasted)) {
+        if (em.web && after.contains(em.target) && !before.contains(em.target) && !out.contains(em.target))
+            out.append(em.target);
+    }
+    return out;
+}
+
 QList<Embed> embedsOf(QStringView body)
 {
     QList<Embed> out;

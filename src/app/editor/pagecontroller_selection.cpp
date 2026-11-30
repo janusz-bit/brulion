@@ -1055,8 +1055,8 @@ void PageController::notePastedPictures(QVariantMap &out, const QStringList &bef
 {
     if (isOwnCopy(pasted))
         return; // moved or copied in this app: nothing new to offer
-    QStringList added = webPictureUrls();
-    added.removeIf([&before](const QString &url) { return before.contains(url); });
+    // (Only what the paste wrote: the page's pictures may change for other reasons meanwhile.)
+    const QStringList added = pastedWebPictures(pasted, before, webPictureUrls());
     if (!added.isEmpty())
         out.insert(u"webPictures"_s, added);
 }

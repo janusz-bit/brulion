@@ -193,6 +193,10 @@ struct Embed {
 /// `![[Szkic.excalidraw.md]]` (an Obsidian Excalidraw plugin drawing) is an attachment embed, not
 /// a page's (`image` false: the editor asks its host whether it is a drawing).
 QList<Embed> embedsOf(QStringView body);
+/// The pictures from the internet a paste brought: those written in `pasted` (its embeds' targets)
+/// that the page shows now (`after`: a picture in code is none) and did not show before (`before`),
+/// in the paste's order, each once. A picture that came onto the page some other way is none.
+QStringList pastedWebPictures(QStringView pasted, const QStringList &before, const QStringList &after);
 /// An embed's target names a drawing file by its name (docs/SYNTAX.md §2 "Drawings"): `.svg`,
 /// `.excalidraw` (also a plugin file `x.excalidraw.md` the link resolves to), `.excalidraw.md`.
 bool isDrawingTarget(QStringView target);
