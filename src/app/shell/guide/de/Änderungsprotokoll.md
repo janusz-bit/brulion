@@ -7,6 +7,24 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.0 — 30. November 2026
+
+**Neu**
+- **Ansichten mit Atrament gezeichnet, jetzt standardmäßig** — die Listen, der Kalender (Monat und Woche auch auf dem Telefon mit einem Wisch geblättert), die Suche, die Nachrichten des KI-Chats, Dateiansicht und Diff des Code-Modus, die Einstellungen, der Graph (mit zwei Fingern zoomen), Canvases, der PDF-Betrachter, Bilder, der Audio- und Videobildschirm, das Papier des Zeichen-Editors, die Seiten von Training, Karteikarten und Gewohnheiten, eingebettete Datenbankansichten, die Hinweise, die Statusleiste und die untere Leiste des Telefons. **Einstellungen → Anwendung → Für Entwickler → Ansichten mit Atrament zeichnen** schaltet es aus.
+- **Ein neues Aussehen zum Ausprobieren** — **Einstellungen → Darstellung → Neues Aussehen**: echtes Schwarz und kühles Papier, Notizen in Literata und ein **Rand**, dessen Marken eine Erinnerung (Bernstein) oder eine überfällige Aufgabe (Karmin) zeigen; **Gliederungsstil → Linien** zeichnet die Punkte wie Haltestellen einer Linie.
+- **Für Erweiterungen** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` und ein Symbol für `b.ui.run`.
+
+**Änderungen**
+- **Auf dem Telefon leichter zu treffen** — Atraments Bedienelemente nehmen einen Druck im Umkreis von 48 dp an; Zeilen von Schaltern und Kontrollkästchen sind 44 px hoch.
+- **Schnellerer formatierter Text** — HTML einfügen, Importe und der Word-Export über Brulions eigenen HTML-Leser; das Nix-Paket liest PDFs über PDFium.
+- **Freier Speicher zurückgegeben**, sobald die App nicht mehr im Vordergrund ist.
+
+**Korrekturen**
+- Ein eingefügter Link bietet nicht mehr an, „1 Bild aus dem Internet“ zu speichern; eine Aufgabe auf einer Seite mit Datenbankansicht schließt die App nicht mehr; der Graph zoomt auf dem Telefon wieder mit zwei Fingern.
+
+**Hinweis**
+- Atrament zeichnet auf seinen eigenen Plattformen unter Linux mit Wayland standardmäßig über die Grafikkarte; Bildschirmleser, Eingabemethoden, Ziehen und Ablegen und die Dateiauswahl des Systems funktionieren dort.
+
 ## 0.35.0 — 29. November 2026
 
 **Neu**

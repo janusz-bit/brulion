@@ -7,6 +7,24 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.0 — November 30, 2026
+
+**New**
+- **Views drawn by Atrament, now by default** — the lists, the calendar (a swipe turns the month and the week on the phone too), search, the AI chat's messages, Code mode's file view and diff, Settings, the graph (pinch to zoom), canvases, the PDF viewer, pictures, the sound and video screen, the drawing editor's paper, the gym's, flashcards' and habits' pages, embedded database views, the notices, the status bar and the phone's bottom bar. **Settings → Application → For developers → Draw the views with Atrament** turns it off.
+- **A new look to try** — **Settings → Appearance → New look**: true black and cool paper, notes in Literata, and a **margin** whose marks show a reminder (amber) or an overdue task (crimson); **Outline style → Lines** draws bullets as stations on a line.
+- **For extensions** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` and an icon for `b.ui.run`.
+
+**Changes**
+- **Easier to hit on the phone** — Atrament's controls take a press within 48 dp; switch and check box rows 44 px high.
+- **Faster rich text** — pasting HTML, imports and the Word export through Brulion's own HTML reader; the Nix package reads PDFs through PDFium.
+- **Free memory given back** as soon as the app leaves the front.
+
+**Fixes**
+- Pasting a link no longer offers to save "1 picture from the internet"; adding a task to a page with a database view no longer closes the app; the graph zooms with two fingers on the phone again.
+
+**Note**
+- Atrament on its own platforms draws through the graphics card on Linux with Wayland by default; screen readers, input methods, drag and drop and the system's file pickers work there.
+
 ## 0.35.0 — November 29, 2026
 
 **New**

@@ -7,6 +7,24 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
+## 0.36.0 — 30 listopada 2026
+
+**Nowe**
+- **Widoki rysowane Atramentem, teraz domyślnie** — listy, kalendarz (miesiąc i tydzień przewijane palcem także na telefonie), szukanie, wiadomości czatu z AI, podgląd pliku i różnice w trybie Kod, Ustawienia, graf (przybliżanie dwoma palcami), tablice, przeglądarka PDF, obrazki, ekran dźwięku i wideo, papier edytora rysunków, strony Siłowni, Fiszek i Nawyków, osadzone widoki bazodanowe, powiadomienia, pasek stanu i dolny pasek telefonu. **Ustawienia → Aplikacja → Dla programistów → Rysuj widoki Atramentem** to wyłącza.
+- **Nowy wygląd do wypróbowania** — **Ustawienia → Wygląd → Nowy wygląd**: prawdziwa czerń i chłodny papier, notatki Literatą i **margines**, którego znaczniki pokazują przypomnienie (bursztyn) albo zaległe zadanie (karmin); **Styl konspektu → Linie** rysuje punkty jak przystanki na linii.
+- **Dla rozszerzeń** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` i ikona dla `b.ui.run`.
+
+**Zmiany**
+- **Łatwiej trafić na telefonie** — kontrolki Atramentu przyjmują dotyk w promieniu 48 dp; wiersze przełączników i pól wyboru mają 44 px.
+- **Szybszy tekst sformatowany** — wklejanie HTML, importy i eksport do Worda przez własny czytnik HTML Brulionu; paczka Nix czyta PDF-y przez PDFium.
+- **Oddawanie wolnej pamięci**, gdy tylko aplikacja przestaje być na wierzchu.
+
+**Poprawki**
+- Wklejenie linku nie proponuje już zapisania „1 obrazka z internetu”; dodanie zadania na stronie z widokiem bazodanowym nie zamyka już aplikacji; graf na telefonie znowu przybliża się dwoma palcami.
+
+**Uwaga**
+- Atrament na własnych platformach domyślnie rysuje kartą graficzną na Linuksie z Waylandem; działają tam czytniki ekranu, metody wprowadzania, przeciąganie i systemowe okna wyboru plików.
+
 ## 0.35.0 — 29 listopada 2026
 
 **Nowe**
