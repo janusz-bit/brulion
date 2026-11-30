@@ -209,8 +209,36 @@ end, { label = "Przenieś zrobione zadania do archiwum" })
 | `b.ui.date({ value = "2026-11-21", action = "przesun" })` | dzień na przycisku, który otwiera kalendarz; akcja dostaje wybrany dzień — albo `""` dla „Bez daty” |
 | `b.ui.toggle(włączony, akcja, args, { label = "…" })` | przełącznik; stuknięcie daje akcji `args.value`, `true` albo `false` |
 | `b.ui.progress(wartość, maks, etykieta)` albo `b.ui.progress({ value = 3, max = 4, label = "3 z 4", tone = "success" })` | pasek postępu wypełniony do `value` z `max` (1, jeśli go pominiesz), z podpisem nad nim; `tone` (`"success"`, `"danger"`, `"warning"`) barwi podpis i pasek |
+| `b.ui.header("Siłownia", { text = "Treningi w dzienniku", button = b.ui.run("Zacznij trening", "start") })` | nagłówek twojej strony: tytuł, cichsza linia pod nim i przycisk na końcu (`b.ui.button`, `b.ui.run` albo `b.ui.open`) |
+| `b.ui.tabs({ { label = "Dziś", view = "today", icon = "dumbbell" }, { label = "Postęp", view = "progress" } }, { selected = "today" })` | widoki twojego rozszerzenia jako karty; wybrana (`selected`) jest wyróżniona (bez niej: widok, w którym jesteś), dotknięcie otwiera widok karty |
+| `b.ui.timer({ stop = "Pomiń" })` | trwający minutnik twojego rozszerzenia (`b.timer`): jego etykieta, pozostały czas i pasek oraz przycisk, który go zatrzymuje; nic, gdy żaden nie trwa |
 
-Sześć ostatnich może stać w wierszu `row` albo w osobnej linii, którą wtedy wypełniają.
+Sześć od `b.ui.input` do `b.ui.progress` może stać w wierszu `row` albo w osobnej linii, którą wtedy wypełniają.
+
+Strona z prawdziwego zdarzenia — nagłówek, karty między twoimi widokami i twój minutnik:
+
+```luau
+b.view("dzis", function(params)
+    return b.ui.column({
+        b.ui.header("Oddech", { text = "Cztery sekundy wdech, cztery wydech", button = b.ui.run("Zacznij", "oddychaj") }),
+        b.ui.tabs({ { label = "Dziś", view = "dzis", icon = "timer" }, { label = "Historia", view = "historia" } }),
+        b.ui.timer({ stop = "Zatrzymaj" }),
+        b.ui.text("Naciśnij Zacznij i oddychaj z paskiem."),
+    })
+end, nil, { label = "Oddech", icon = "timer" })
+
+b.view("historia", function(params)
+    return b.ui.column({
+        b.ui.tabs({ { label = "Dziś", view = "dzis" }, { label = "Historia", view = "historia" } }),
+        b.ui.empty("Jeszcze nic", "Tu pojawią się twoje sesje.", "timer"),
+    })
+end)
+
+b.command("oddychaj", function(ctx)
+    b.timer(4 * 60, { label = "Oddech" })
+    return "Oddychaj"
+end)
+```
 
 **Menu** to lista pozycji: `{ label = "…", action = "…", args = { … } }` wywołuje jedną z akcji widoku, `{ label = "…", page = "…", line = 5 }` otwiera stronę, `{ label = "…", view = "…", params = { … } }` otwiera inny widok rozszerzenia, `{ label = "…", journal = "2026-11-03" }` otwiera ten dzień dziennika.
 

@@ -1080,6 +1080,146 @@ ListView {
             TableLine { header: false }
         }
         DelegateChoice {
+            roleValue: "header"
+            // A page's header (b.ui.header): its title, a muted line under it, its button at its
+            // end — on a narrow screen its icon alone.
+            LineFrame {
+                id: headerLine
+                objectName: "extensionHeader"
+                required property int index
+                required property string lineText
+                required property string lineHint
+                required property ExtensionControlsModel lineControls
+                contentHeight: Math.max(headerTitle.implicitHeight + (headerText.visible ? 2 + headerText.implicitHeight : 0),
+                                        headerButtons.height)
+                BText {
+                    id: headerTitle
+                    x: headerLine.contentX
+                    y: headerLine.topPad
+                    width: headerLine.contentWidth - headerButtons.width - Theme.space3
+                    text: headerLine.lineText
+                    variant: "heading"
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    Accessible.role: Accessible.Heading
+                }
+                BText {
+                    id: headerText
+                    visible: headerLine.lineHint !== ""
+                    x: headerLine.contentX
+                    y: headerTitle.y + headerTitle.implicitHeight + 2
+                    width: headerTitle.width
+                    text: headerLine.lineHint
+                    variant: "muted"
+                    elide: Text.ElideRight
+                }
+                Row {
+                    id: headerButtons
+                    x: headerLine.contentX + headerLine.contentWidth - width
+                    y: headerLine.topPad + (headerLine.contentHeight - height) / 2
+                    Repeater {
+                        model: headerLine.lineControls
+                        delegate: BButton {
+                            required property string controlText
+                            required property string controlIcon
+                            required property string controlType
+                            required property int controlIndex
+                            objectName: "extensionHeaderButton"
+                            text: Theme.narrow && iconName !== "" ? "" : controlText
+                            iconName: controlIcon !== "" ? controlIcon : controlType === "run" ? "play" : ""
+                            variant: "primary"
+                            Accessible.name: controlText
+                            onClicked: list.lines.activateControl(headerLine.index, controlIndex)
+                        }
+                    }
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "tabs"
+            // Views of the extension as tabs (b.ui.tabs): the raised one the view drawn.
+            LineFrame {
+                id: tabsLine
+                objectName: "extensionTabs"
+                required property int index
+                required property string lineTitle
+                required property list<var> lineItems
+                contentHeight: tabBar.implicitHeight
+                BSegmented {
+                    id: tabBar
+                    x: tabsLine.contentX
+                    y: tabsLine.topPad
+                    model: tabsLine.lineItems
+                    currentValue: list.lines.revision >= 0 ? list.lines.selectedTab(tabsLine.index) : -1
+                    accessibleName: tabsLine.lineTitle
+                    onActivated: (value) => list.lines.activateTab(tabsLine.index, value)
+                }
+            }
+        }
+        DelegateChoice {
+            roleValue: "timer"
+            // The extension's running timer (b.timer, b.ui.timer): its label and the time left, a
+            // bar, its button that stops it; nothing while none runs.
+            LineFrame {
+                id: timerLine
+                objectName: "extensionTimer"
+                required property string lineText
+                readonly property int remaining: list.lines.timerRemaining
+                contentHeight: timerLine.remaining > 0 ? timerCard.height : 0
+                Rectangle {
+                    id: timerCard
+                    visible: timerLine.remaining > 0
+                    x: timerLine.contentX
+                    y: timerLine.topPad
+                    width: timerLine.contentWidth
+                    height: timerRow.height + 2 * Theme.space3
+                    radius: Theme.radiusLg
+                    color: Theme.accentBg
+                    border.color: Theme.accent
+                    Accessible.role: Accessible.StatusBar
+                    Accessible.name: qsTr("%1: %2 left").arg(list.lines.timerLabel).arg(list.lines.timerText)
+                    Item {
+                        id: timerRow
+                        x: Theme.space3
+                        y: Theme.space3
+                        width: parent.width - 2 * Theme.space3
+                        height: Math.max(timerTime.height, timerStop.height) + Theme.space2 + timerBar.height
+                        BIcon {
+                            id: timerIcon
+                            name: "timer"
+                            y: (timerTime.height - height) / 2
+                            color: Theme.accent
+                        }
+                        BText {
+                            id: timerTime
+                            x: timerIcon.width + Theme.space2
+                            text: list.lines.timerLabel + " · " + list.lines.timerText
+                            variant: "title"
+                            font.weight: Font.DemiBold
+                        }
+                        BButton {
+                            id: timerStop
+                            objectName: "extensionTimerStop"
+                            x: parent.width - width
+                            text: timerLine.lineText !== "" ? timerLine.lineText : qsTr("Skip")
+                            size: "small"
+                            variant: "ghost"
+                            onClicked: list.lines.stopTimer()
+                        }
+                        BProgressBar {
+                            id: timerBar
+                            y: parent.height - height
+                            width: parent.width
+                            from: 0
+                            to: Math.max(1, list.lines.timerTotal)
+                            value: timerLine.remaining
+                            tone: "accent"
+                        }
+                    }
+                }
+            }
+        }
+        DelegateChoice {
             roleValue: "row"
             LineFrame {
                 id: row

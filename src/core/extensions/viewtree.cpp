@@ -416,6 +416,35 @@ int heatLevel(double value, double top)
     return value > 0 && top > 0 ? std::clamp(1 + int(std::floor(3.999 * value / top)), 1, 4) : 0;
 }
 
+/// A header: its title and line, its button when it is a button, a run or an open.
+Header headerNode(const QVariantMap &node)
+{
+    Header h{textAt(node, u"title"_s), textAt(node, u"text"_s), std::nullopt};
+    const QVariantMap button = node.value(u"button"_s).toMap();
+    const QString kind = textAt(button, u"type"_s);
+    if (kind == u"button" || kind == u"run" || kind == u"open")
+        h.button = controlOf(button);
+    return h;
+}
+
+/// Tabs: each a label and a view (none without either), at most kMaxTabs.
+std::optional<Tabs> tabsNode(const QVariantMap &node)
+{
+    Tabs tabs{{}, textAt(node, u"selected"_s), textAt(node, u"label"_s)};
+    for (const QVariant &v : itemsOfList(node.value(u"items"_s))) {
+        const QVariantMap item = v.toMap();
+        if (textAt(item, u"label"_s).isEmpty() || textAt(item, u"view"_s).isEmpty())
+            continue;
+        tabs.items << Tab{textAt(item, u"label"_s), textAt(item, u"icon"_s),
+                          {textAt(item, u"view"_s), item.value(u"params"_s).toMap()}};
+        if (tabs.items.size() >= kMaxTabs)
+            break;
+    }
+    if (tabs.items.isEmpty())
+        return std::nullopt;
+    return tabs;
+}
+
 /// What a lines list is being parsed into: the lines so far, cut at kMaxLines.
 class Lines {
 public:
@@ -524,6 +553,9 @@ const QHash<QString, LineReader> &lineReaders()
             {u"stats"_s, [](Lines &l, const QVariantMap &n) { l.addIf(statsNode(n)); }},
             {u"table"_s, [](Lines &l, const QVariantMap &n) { l.table(n); }},
             {u"heatmap"_s, [](Lines &l, const QVariantMap &n) { l.heatmap(n); }},
+            {u"header"_s, [](Lines &l, const QVariantMap &n) { l.add(headerNode(n)); }},
+            {u"tabs"_s, [](Lines &l, const QVariantMap &n) { l.addIf(tabsNode(n)); }},
+            {u"timer"_s, [](Lines &l, const QVariantMap &n) { l.add(Timer{textAt(n, u"stop"_s)}); }},
     };
     return kReaders;
 }
@@ -584,7 +616,8 @@ constexpr std::array kLineKinds{QStringView(u"heading"),     QStringView(u"text"
                                 QStringView(u"run"),         QStringView(u"menu"),       QStringView(u"row"),
                                 QStringView(u"month"),       QStringView(u"chart"),      QStringView(u"tableHead"),
                                 QStringView(u"tableRow"),    QStringView(u"heatmapHead"), QStringView(u"heatmapRow"),
-                                QStringView(u"pictures")};
+                                QStringView(u"pictures"),    QStringView(u"header"),     QStringView(u"tabs"),
+                                QStringView(u"timer")};
 static_assert(kLineKinds.size() == std::variant_size_v<LineContent>);
 constexpr std::array kControlKinds{QStringView(u"check"),  QStringView(u"stepper"), QStringView(u"text"),
                                    QStringView(u"link"),   QStringView(u"button"),  QStringView(u"open"),

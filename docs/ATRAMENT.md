@@ -2920,6 +2920,14 @@ view passes its self-test on the desktop and the phone:
    that wait (`ExtensionViewModel::showPictures`).
 5. **Pages of their own**: `header`, `tabs`, `timer` in `b.ui` and in both drawers; the gym, the
    flashcards and the habits moved onto them, their routes the generic `ExtensionRouteView`.
+   **Built, the nodes** (2026-11-30): `b.ui.header`, `b.ui.tabs`, `b.ui.timer` (engine.cpp's ui,
+   b.d.luau, the reference and the guide's "Extension API" in en / pl / de with an example the docs
+   test runs), the tree's Header / Tabs / Timer, the model's roles (a header's button as its controls,
+   the tabs' items with the raised one, `selectedTab`, `activateTab`; the extension's timer as
+   `timerRemaining` … with `timerChanged` every second, `stopTimer`), ShellExtensionView's delegates
+   (the gym's header, BSegmented, its rest banner) and Atrament's (`extensionparts.cpp`: the header
+   on the accent's button, the core's segmented choice, the timer's card with its ghost Skip). Next:
+   the built-ins moved onto them.
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
    tall as their lines.
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's

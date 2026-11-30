@@ -759,13 +759,13 @@ at::AnyElement ExtensionPageView::button(int row, int control, const QString &la
 // A row's button without a look of its own (no key, tone, hint or primary): BButton's small
 // framed one — its icon, its words; hover and press.
 // BButton's surface: its padding (a frame inside it), its corners, its colour with hover and press,
-// a framed one's frame darkening on hover.
-at::Div ExtensionPageView::buttonPaint(at::Div d, bool primary, bool normal, at::Color surface) const
+// a framed one's frame darkening on hover (`bare`: none — a primary or a ghost button).
+at::Div ExtensionPageView::buttonPaint(at::Div d, bool bare, bool normal, at::Color surface) const
 {
     // (One hover: the surface, and a framed one's frame.)
-    const std::optional<at::Color> frameHover = primary ? std::nullopt : std::optional(m_look.buttonBorderHover);
+    const std::optional<at::Color> frameHover = bare ? std::nullopt : std::optional(m_look.buttonBorderHover);
     at::Div painted = std::move(d) // (a new Div: a Div moved onto itself loses what it holds)
-                .px((normal ? 14 : 10) - (primary ? 0 : 1))
+                .px((normal ? 14 : 10) - (bare ? 0 : 1))
                 .rounded(m_look.radius)
                 .bg(surface)
                 .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
@@ -774,7 +774,7 @@ at::Div ExtensionPageView::buttonPaint(at::Div d, bool primary, bool normal, at:
                         s.borderColor = *frameHover;
                 })
                 .active([c = over(m_look.pressed, surface)](at::Style &s) { s.background = at::Background::solid(c); });
-    return primary ? std::move(painted) : std::move(painted).border(1).borderColor(m_look.buttonBorder);
+    return bare ? std::move(painted) : std::move(painted).border(1).borderColor(m_look.buttonBorder);
 }
 
 at::AnyElement ExtensionPageView::smallButton(int row, int control, const QString &label, const QString &icon,
@@ -789,9 +789,12 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
     const ExtensionPageView *self = this;
     const bool enabled = action != SmallAction::None;
     const bool primary = style == ButtonStyle::Primary;
-    const auto [surface, ink] = primary ? std::pair{m_look.accentSolid, m_look.onAccent} : std::pair{m_look.card, m_look.fg};
+    const auto [surface, ink] = primary                        ? std::pair{m_look.accentSolid, m_look.onAccent}
+                                : style == ButtonStyle::Ghost ? std::pair{at::transparent(), m_look.fg}
+                                                              : std::pair{m_look.card, m_look.fg};
+    const bool framed = style == ButtonStyle::Secondary;
     const bool normal = height > m_look.smallButtonHeight;
-    return buttonPaint(focusable(at::div(), row, control), primary, normal, surface)
+    return buttonPaint(focusable(at::div(), row, control), !framed, normal, surface)
             .disabled(!enabled)
             .opacity(enabled ? 1.0f : 0.5f)
             .flexRow()
@@ -838,18 +841,25 @@ at::AnyElement ExtensionPageView::touchTarget(at::AnyElement button, float heigh
 // A small button's tap: its action, its menu (a select's options) or the host's calendar (a date).
 void ExtensionPageView::smallTap(int row, int control, SmallAction action, const at::ClickEvent &click) const
 {
-    if (action == SmallAction::Tap) {
-        tap(row, control);
-    } else if (action == SmallAction::Menu) {
-        askMenu(row, control, QString(), menuPoint(click, row, control));
-    } else if (action == SmallAction::Pictures) {
-        if (m_model)
-            m_model->showPictures(row);
-    } else if (action == SmallAction::Date && onAction) {
-        const vt::Control *c = controlAt(row, control);
-        const auto *date = c ? std::get_if<vt::DateField>(c) : nullptr;
-        onAction(u"date"_s, {{u"row"_s, row}, {u"control"_s, control}, {u"date"_s, date ? date->value : QString()}});
+    if (!m_model)
+        return;
+    switch (action) {
+    case SmallAction::Tap: tap(row, control); break;
+    case SmallAction::Menu: askMenu(row, control, QString(), menuPoint(click, row, control)); break;
+    case SmallAction::Date: askDate(row, control); break;
+    case SmallAction::StopTimer: m_model->stopTimer(); break;
+    case SmallAction::Pictures: m_model->showPictures(row); break;
+    case SmallAction::None: break;
     }
+}
+
+// A date's calendar asked of the host, on its day ("" none).
+void ExtensionPageView::askDate(int row, int control) const
+{
+    const vt::Control *c = controlAt(row, control);
+    const auto *date = c ? std::get_if<vt::DateField>(c) : nullptr;
+    if (onAction)
+        onAction(u"date"_s, {{u"row"_s, row}, {u"control"_s, control}, {u"date"_s, date ? date->value : QString()}});
 }
 
 // Where a menu opens: at the pointer, or — opened with the keyboard or by a screen reader — under

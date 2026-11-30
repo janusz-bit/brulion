@@ -209,8 +209,36 @@ end, { label = "Archive the done tasks" })
 | `b.ui.date({ value = "2026-11-21", action = "move" })` | a day on a button that opens a calendar; the action gets the day picked — or `""` for "No date" |
 | `b.ui.toggle(on, action, args, { label = "…" })` | a switch; a tap gives the action `args.value`, `true` or `false` |
 | `b.ui.progress(value, max, label)` or `b.ui.progress({ value = 3, max = 4, label = "3 of 4", tone = "success" })` | a progress bar filled to `value` of `max` (1 if you leave it out), with its label above it; a `tone` (`"success"`, `"danger"`, `"warning"`) colours the label and the bar |
+| `b.ui.header("Gym", { text = "Workouts in your journal", button = b.ui.run("Start a workout", "start") })` | your page's header: its title, a quieter line under it and a button at its end (`b.ui.button`, `b.ui.run` or `b.ui.open`) |
+| `b.ui.tabs({ { label = "Today", view = "today", icon = "dumbbell" }, { label = "Progress", view = "progress" } }, { selected = "today" })` | your extension's views as tabs; the `selected` one is raised (without it: the view you are in), a tap opens the tab's view |
+| `b.ui.timer({ stop = "Skip" })` | your extension's running timer (`b.timer`): its label, the time left and a bar, and a button that stops it; nothing while no timer runs |
 
-The last six can stand in a row or on a line of their own, which they then fill.
+The six from `b.ui.input` to `b.ui.progress` can stand in a row or on a line of their own, which they then fill.
+
+A page of its own — a header, tabs between your views and your timer:
+
+```luau
+b.view("today", function(params)
+    return b.ui.column({
+        b.ui.header("Breathing", { text = "Four seconds in, four out", button = b.ui.run("Start", "breathe") }),
+        b.ui.tabs({ { label = "Today", view = "today", icon = "timer" }, { label = "History", view = "history" } }),
+        b.ui.timer({ stop = "Stop" }),
+        b.ui.text("Press Start and breathe with the bar."),
+    })
+end, nil, { label = "Breathing", icon = "timer" })
+
+b.view("history", function(params)
+    return b.ui.column({
+        b.ui.tabs({ { label = "Today", view = "today" }, { label = "History", view = "history" } }),
+        b.ui.empty("Nothing yet", "Your sessions will be listed here.", "timer"),
+    })
+end)
+
+b.command("breathe", function(ctx)
+    b.timer(4 * 60, { label = "Breathing" })
+    return "Breathe"
+end)
+```
 
 A **menu** is a list of items: `{ label = "…", action = "…", args = { … } }` calls one of the view's actions, `{ label = "…", page = "…", line = 5 }` opens a page, `{ label = "…", view = "…", params = { … } }` opens another view of the extension, `{ label = "…", journal = "2026-11-03" }` opens that day of the journal.
 

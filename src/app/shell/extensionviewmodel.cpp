@@ -66,39 +66,41 @@ QList<ExtensionViewModel::MarkdownBlock> ExtensionViewModel::markdownBlocks(cons
 {
     const markdown::BlockDocument doc(markdown);
     const markdown::InlineRenderer renderer(context);
-    static const QRegularExpression ordered(u"^\\s*(\\d{1,9}[.)])"_s);
     QList<MarkdownBlock> out;
     for (int i = 0; i < doc.count(); ++i) {
-        const markdown::BlockEntry &b = doc.at(i);
-        const int indent = b.depth * 18;
-        const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
-        switch (b.kind) {
-        case BlockKind::Code:
-        case BlockKind::Table:
-        case BlockKind::Html:
-        case BlockKind::Frontmatter:
-            out << MarkdownBlock{MarkdownBlock::Preformatted, b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body,
-                                 indent, below};
-            continue;
-        case BlockKind::Rule:
-            out << MarkdownBlock{MarkdownBlock::Rule, {}, 0, 0};
-            continue;
-        default:
-            break;
-        }
-        QString html = renderer.renderBlock(b.body, b.kind);
-        if (b.kind == BlockKind::Heading)
-            html = u"<b>"_s + html + u"</b>"_s;
-        if (b.kind == BlockKind::ListItem && !b.taskStatus) {
-            const auto number = ordered.match(b.prefix);
-            html = (number.hasMatch() ? number.captured(1) + u"&nbsp;"_s : u"•&nbsp;"_s) + html;
-        }
-        if (!html.isEmpty())
-            out << MarkdownBlock{MarkdownBlock::Words, html, indent, below};
+        if (std::optional<MarkdownBlock> block = markdownBlock(doc.at(i), renderer))
+            out << std::move(*block);
     }
     if (!out.isEmpty())
         out.last().below = 0; // (no room after the last)
     return out;
+}
+
+// One block of a note's Markdown as a view shows it (none: it shows nothing): code, a table, HTML
+// or front matter as their text (code without its fences), a rule, else its words — a heading in
+// bold, a list item after its bullet or number —; indented by its depth, room after it (10 after a
+// blank line, 2 after a list item, else 6).
+std::optional<ExtensionViewModel::MarkdownBlock> ExtensionViewModel::markdownBlock(const markdown::BlockEntry &b,
+                                                                                    const markdown::InlineRenderer &renderer)
+{
+    static const QRegularExpression ordered(u"^\\s*(\\d{1,9}[.)])"_s);
+    const int indent = b.depth * 18;
+    const int below = b.trailing.contains(u'\n') ? 10 : b.kind == BlockKind::ListItem ? 2 : 6;
+    if (b.kind == BlockKind::Code || b.kind == BlockKind::Table || b.kind == BlockKind::Html || b.kind == BlockKind::Frontmatter)
+        return MarkdownBlock{MarkdownBlock::Preformatted, b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body,
+                             indent, below};
+    if (b.kind == BlockKind::Rule)
+        return MarkdownBlock{MarkdownBlock::Rule, {}, 0, 0};
+    QString html = renderer.renderBlock(b.body, b.kind);
+    if (b.kind == BlockKind::Heading)
+        html = u"<b>"_s + html + u"</b>"_s;
+    if (b.kind == BlockKind::ListItem && !b.taskStatus) {
+        const auto number = ordered.match(b.prefix);
+        html = (number.hasMatch() ? number.captured(1) + u"&nbsp;"_s : u"•&nbsp;"_s) + html;
+    }
+    if (html.isEmpty())
+        return std::nullopt;
+    return MarkdownBlock{MarkdownBlock::Words, html, indent, below};
 }
 
 QString ExtensionViewModel::markdownHtml(const QList<MarkdownBlock> &blocks)
@@ -197,6 +199,19 @@ T memberOr(const Variant &v, Get get, T fallback)
 template<class M>
 using NumberMember = std::enable_if_t<std::is_same_v<M, double>, double>;
 
+/// A tabs line's tabs as QML reads them (BSegmented's model): { value — its index —, text, view,
+/// icon, selected }.
+QVariantList tabsFor(const vt::Tabs &tabs, const QString &selected)
+{
+    QVariantList out;
+    for (qsizetype i = 0; i < tabs.items.size(); ++i) {
+        const vt::Tab &t = tabs.items[i];
+        out << QVariantMap{{u"value"_s, int(i)}, {u"text"_s, t.label}, {u"view"_s, t.target.view}, {u"icon"_s, t.icon},
+                           {u"selected"_s, t.target.view == selected}};
+    }
+    return out;
+}
+
 /// A button's or an open's look; none for the other kinds.
 template<class Variant>
 const vt::ButtonLook *lookOf(const Variant &v)
@@ -233,6 +248,10 @@ bool mutedOf(const Variant &v)
 /// link's label or page, a button's, an open's, a run's or a menu's label.
 QString lineText(const vt::LineContent &content)
 {
+    if (const auto *h = std::get_if<vt::Header>(&content))
+        return h->title;
+    if (const auto *t = std::get_if<vt::Timer>(&content))
+        return t->stop;
     if (const auto *l = std::get_if<vt::Link>(&content))
         return l->label.isEmpty() ? l->target.page : l->label;
     if (std::holds_alternative<vt::Button>(content) || std::holds_alternative<vt::Open>(content)
@@ -257,6 +276,8 @@ QString lineTitle(const vt::LineContent &content)
         return r->label;
     if (const auto *p = std::get_if<vt::Pictures>(&content))
         return p->label;
+    if (const auto *t = std::get_if<vt::Tabs>(&content))
+        return t->label;
     return {};
 }
 
@@ -269,6 +290,21 @@ QStringList lineCells(const vt::LineContent &content)
     if (const auto *h = std::get_if<vt::HeatmapHead>(&content))
         return h->columns;
     return {};
+}
+
+/// The controls a line has: a row's, a header's button.
+QList<vt::Control> controlsOf(const vt::LineContent &content)
+{
+    if (const auto *row = std::get_if<vt::Row>(&content))
+        return row->controls;
+    if (const auto *header = std::get_if<vt::Header>(&content); header && header->button)
+        return {*header->button};
+    return {};
+}
+bool hasControls(const vt::LineContent &content)
+{
+    const auto *header = std::get_if<vt::Header>(&content);
+    return std::holds_alternative<vt::Row>(content) || (header && header->button);
 }
 
 /// A markdown line's size, a heat map line's "note" (its rows have notes), else "".
@@ -536,6 +572,8 @@ QVariant ExtensionViewModel::roleOf(const Line &l, int role) const
             return statsFor(*stats);
         if (const auto *row = std::get_if<vt::HeatmapRow>(&content))
             return heatCellsFor(*row);
+        if (const auto *tabs = std::get_if<vt::Tabs>(&content))
+            return tabsFor(*tabs, tabs->selected.isEmpty() ? m_view : tabs->selected);
         const auto *pictures = std::get_if<vt::Pictures>(&content);
         if (!pictures)
             return QVariantList();
@@ -554,6 +592,8 @@ QVariant ExtensionViewModel::roleOf(const Line &l, int role) const
     case HintRole: {
         if (const auto *row = std::get_if<vt::HeatmapRow>(&content))
             return row->note;
+        if (const auto *header = std::get_if<vt::Header>(&content))
+            return header->text;
         if (std::holds_alternative<vt::Pictures>(content))
             return l.waiting;
         return look ? look->hint : QString();
@@ -598,6 +638,7 @@ void ExtensionViewModel::setExtensions(WorkspaceExtensions *extensions)
     if (m_extensions) {
         connect(m_extensions, &WorkspaceExtensions::changed, this, &ExtensionViewModel::scheduleRefresh);
         connect(m_extensions, &WorkspaceExtensions::questionChanged, this, &ExtensionViewModel::scheduleRefresh);
+        connect(m_extensions, &WorkspaceExtensions::timersChanged, this, &ExtensionViewModel::timerTicked);
     }
     if (m_pictureHost)
         disconnect(m_pictureHost, nullptr, this, nullptr);
@@ -857,7 +898,7 @@ bool ExtensionViewModel::sameKindAs(const Line &shown, const Line &next, bool re
     if (shown.view.content.index() != next.view.content.index())
         return false;
     // Without a reset a row keeps its controls' kinds too (its delegates stay).
-    return reshape || !shown.controls || shown.controls->sameKinds(std::get<vt::Row>(next.view.content).controls);
+    return reshape || !shown.controls || shown.controls->sameKinds(controlsOf(next.view.content));
 }
 
 void ExtensionViewModel::changeInPlace(QList<Line> lines, bool comma)
@@ -867,7 +908,7 @@ void ExtensionViewModel::changeInPlace(QList<Line> lines, bool comma)
         const QList<int> roles = changedRoles(m_lines[i], next);
         next.controls = m_lines[i].controls;
         if (next.controls) // a reset when its kinds changed
-            next.controls->update(std::get<vt::Row>(next.view.content).controls, comma);
+            next.controls->update(controlsOf(next.view.content), comma);
         m_lines[i] = std::move(next);
         if (!roles.isEmpty())
             Q_EMIT dataChanged(index(int(i)), index(int(i)), roles);
@@ -883,8 +924,8 @@ void ExtensionViewModel::replaceLines(QList<Line> lines, bool comma)
     }
     m_lines = std::move(lines);
     for (Line &l : m_lines) {
-        if (const auto *row = std::get_if<vt::Row>(&l.view.content))
-            l.controls = new ExtensionControlsModel(row->controls, comma, this);
+        if (hasControls(l.view.content))
+            l.controls = new ExtensionControlsModel(controlsOf(l.view.content), comma, this);
     }
     m_shown = true;
     m_shownExtension = m_extension;
@@ -1059,6 +1100,60 @@ void ExtensionViewModel::activateMenuItem(int row, int control, const QString &d
     const vt::Menu menu = menuItems(row, control, date);
     if (item >= 0 && item < menu.size())
         go(menu[item].target);
+}
+
+void ExtensionViewModel::activateTab(int row, const QVariant &tab)
+{
+    if (m_updating || row < 0 || row >= m_lines.size())
+        return;
+    bool ok = false;
+    const int index = tab.toInt(&ok);
+    if (!ok)
+        return;
+    const auto *tabs = std::get_if<vt::Tabs>(&m_lines[row].view.content);
+    if (tabs && index >= 0 && index < tabs->items.size())
+        go(tabs->items[index].target);
+}
+
+QVariantMap ExtensionViewModel::timer() const
+{
+    if (!m_extensions)
+        return {};
+    for (const QVariant &t : m_extensions->timers()) {
+        const QVariantMap map = t.toMap();
+        if (map.value(u"extension"_s).toString() == m_extension)
+            return map;
+    }
+    return {};
+}
+
+int ExtensionViewModel::selectedTab(int row) const
+{
+    const auto *tabs = row >= 0 && row < m_lines.size() ? std::get_if<vt::Tabs>(&m_lines[row].view.content) : nullptr;
+    if (!tabs)
+        return -1;
+    const QString selected = tabs->selected.isEmpty() ? m_view : tabs->selected;
+    for (qsizetype i = 0; i < tabs->items.size(); ++i) {
+        if (tabs->items[i].target.view == selected)
+            return int(i);
+    }
+    return -1;
+}
+
+void ExtensionViewModel::stopTimer()
+{
+    if (m_extensions && !m_extension.isEmpty())
+        m_extensions->stopTimer(m_extension);
+}
+
+void ExtensionViewModel::timerTicked()
+{
+    // The timer lines change with the timer (the time left, gone at its end): drawn again.
+    for (qsizetype i = 0; i < m_lines.size(); ++i) {
+        if (std::holds_alternative<vt::Timer>(m_lines[i].view.content))
+            Q_EMIT dataChanged(index(int(i)), index(int(i)), {TextRole});
+    }
+    Q_EMIT timerChanged();
 }
 
 void ExtensionViewModel::activateDay(int row, const QString &date)

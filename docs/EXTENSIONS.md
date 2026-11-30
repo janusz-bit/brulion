@@ -584,6 +584,9 @@ of one of the app's icons (`assets/icons/`: `folder`, `calendar-check`, `chart-c
 | `b.ui.date({ value?, label?, action, args? })` | a day on a button (`"2026-11-21"`, shown as "Sat, Nov 21"; none: "No date") whose calendar picks another — or "No date": `value` is `""` then |
 | `b.ui.toggle(on, action, args?, { label? })` | a switch with its label; a tap gives the action `value`, the state asked for (`true` / `false`) — it shows what the next drawing says, not what was tapped |
 | `b.ui.progress(value, max?, label?)`, `b.ui.progress({ value, max?, label?, tone? })` | a progress bar filled to `value` of `max` (1 by default; a value beyond either end is drawn at it), its label above it — muted, or in the colour of `tone` (`"success"`, `"danger"`, `"warning"`, `"accent"`, `"info"`); the bar is the accent's, or the tone's for success, danger and warning. Both forms make the same node: the flashcards' session writes `b.ui.progress(done, total, "3 reviewed …")` |
+| `b.ui.header(title, { text?, button? })` | a page's header: its title, `text` a muted line under it, `button` a `b.ui.button`, `b.ui.run` or `b.ui.open` node at its end (on a phone its icon alone; a run without an icon gets "play") |
+| `b.ui.tabs(items, { selected?, label? })` | views of the extension as tabs: `items = { { label, view, params?, icon? } }` (at most 8; one without a label or a view is left out), the one whose `view` is `selected` raised — none given: the view drawn; a tab opens its view as `b.ui.open` does (in the gym's, the flashcards' or the habits' page: the page's tab). `label` names them for a screen reader |
+| `b.ui.timer({ stop? })` | the extension's running timer (`b.timer`, "Timers" below): its label, the time left and a bar on the accent's tint, a button that stops it (`stop`: its words, "Skip" by default); nothing while none runs. The app counts it down every second without drawing the view again |
 
 **Menus** — of `b.ui.menu`, of a check, of a month's day — are lists of items, each `{ label,
 action, args?, icon? }` (the view's action), `{ label, page, line? }` (opens the page, at its line
@@ -595,7 +598,7 @@ those is left out, and the app gives a page and a journal item its icon when it 
 line, a row's button, an `open` with options) taps the first such button — unless a field of the
 view takes the key first (a stepper's number). Keys no button names go on as usual.
 
-The controls of the last six may stand in a row, beside checks and buttons (a text field 260 px
+The six controls from `input` to `progress` may stand in a row, beside checks and buttons (a text field 260 px
 wide there, a slider 240, a progress bar 200), or on a line of their own — a column's child —,
 which they then fill, without a row's card.
 

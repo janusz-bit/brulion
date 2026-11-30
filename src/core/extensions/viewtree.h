@@ -279,8 +279,29 @@ struct Pictures {
     QList<Picture> items; ///< 1 … kMaxPictures
 };
 
+/// A page's header: its title, a muted line under it, a button at its end (a button, a run or an open).
+struct Header {
+    QString title, text;
+    std::optional<Control> button;
+};
+/// A tab: one of the extension's views (with its params) under a label and an icon.
+struct Tab {
+    QString label, icon;
+    OpenView target;
+};
+/// Views of the extension as tabs; `selected` names the raised one's view ("": the view drawn).
+struct Tabs {
+    QList<Tab> items; ///< 1 … kMaxTabs
+    QString selected, label;
+};
+/// The extension's running timer (b.timer), with a button that stops it (`stop`: its words).
+struct Timer {
+    QString stop;
+};
+inline constexpr int kMaxTabs = 8;
+
 using LineContent = std::variant<Heading, Text, Empty, Markdown, Stats, Divider, Link, Button, Open, Run, MenuButton, Row,
-                                 Month, Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures>;
+                                 Month, Chart, TableHead, TableRow, HeatmapHead, HeatmapRow, Pictures, Header, Tabs, Timer>;
 struct Line {
     LineContent content;
     CardPart card = CardPart::None;

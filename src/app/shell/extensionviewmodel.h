@@ -15,7 +15,9 @@
 //   Repeater { model: today; delegate: … lineType, lineText, controls … }
 //   today.activate(row) / today.activateControl(row, control, value) / today.enterValue(row, control, "82,5")
 //
-// Lines (role lineType): heading, text (lineIcon, lineTone), empty (lineTitle + lineText, lineIcon),
+// Lines (role lineType): header (lineText its title, lineHint its line, its button the controls of
+// lineControls), tabs (lineItems: { value — its index —, text, view, icon, selected }; activateTab()), timer (lineText
+// its button's words; the `timer` property what it shows; stopTimer()), heading, text (lineIcon, lineTone), empty (lineTitle + lineText, lineIcon),
 // markdown (lineHtml: the text rendered as a note's blocks — InlineRenderer's escaped rich text —,
 // lineSize "large" | "small" | "", lineAlign "center" | "", lineMuted), stats (lineItems: { label,
 // value, tone } each), divider, link, open, run, button (lineKey, linePrimary, lineTone, lineHint,
@@ -35,6 +37,7 @@
 
 #include "editorhost.h"
 #include "extensions/viewtree.h"
+#include "markdown/blockdocument.h"
 #include "markdown/inlinerenderer.h"
 
 #include <QAbstractListModel>
@@ -146,6 +149,12 @@ class ExtensionViewModel : public QAbstractListModel {
     /// The view could not be drawn: the first line of the extension's error ("" = fine).
     Q_PROPERTY(QString error READ error NOTIFY renderedChanged FINAL)
     Q_PROPERTY(int revision READ revision NOTIFY renderedChanged FINAL)
+    /// The view's extension's running timer — what a timer line (b.ui.timer) shows: the seconds
+    /// left (0: none runs), its length, its label, the time left as "1:47"; every second while it runs.
+    Q_PROPERTY(int timerRemaining READ timerRemaining NOTIFY timerChanged FINAL)
+    Q_PROPERTY(int timerTotal READ timerTotal NOTIFY timerChanged FINAL)
+    Q_PROPERTY(QString timerLabel READ timerLabel NOTIFY timerChanged FINAL)
+    Q_PROPERTY(QString timerText READ timerText NOTIFY timerChanged FINAL)
     /// The colours of rendered Markdown (b.ui.markdown; BlockEditor.rendererPalette's keys).
     Q_PROPERTY(QVariantMap palette READ palette WRITE setPalette NOTIFY paletteChanged FINAL)
 
@@ -226,6 +235,7 @@ public:
         int below = 0;
     };
     static QList<MarkdownBlock> markdownBlocks(const QString &markdown, const markdown::RenderContext &context);
+    static std::optional<MarkdownBlock> markdownBlock(const markdown::BlockEntry &b, const markdown::InlineRenderer &renderer);
     /// The blocks as one rich text (lineHtml).
     static QString markdownHtml(const QList<MarkdownBlock> &blocks);
     /// The blocks of the Markdown line `row` (null: it is none).
@@ -289,6 +299,19 @@ public:
     Q_INVOKABLE double snapped(int row, int control, double value) const;
     /// A number as the view shows it: at most two decimals, a decimal comma in Polish.
     Q_INVOKABLE QString formatNumber(double value) const;
+    /// The tab `index` of a tabs line tapped: its view (viewRequested). (A QVariant: what
+    /// BSegmented's activated gives, the tab's index.)
+    Q_INVOKABLE void activateTab(int row, const QVariant &index);
+    /// The running timer as WorkspaceExtensions::timers() has it ({} none).
+    QVariantMap timer() const;
+    int timerRemaining() const { return timer().value(QStringLiteral("remaining")).toInt(); }
+    int timerTotal() const { return timer().value(QStringLiteral("total")).toInt(); }
+    QString timerLabel() const { return timer().value(QStringLiteral("label")).toString(); }
+    QString timerText() const { return timer().value(QStringLiteral("text")).toString(); }
+    /// The raised tab of a tabs line (its index; −1 none).
+    Q_INVOKABLE int selectedTab(int row) const;
+    /// The view's extension's timer stopped (a timer line's button).
+    Q_INVOKABLE void stopTimer();
     /// A day of a month line tapped: its action with its args (nothing for a day without one).
     Q_INVOKABLE void activateDay(int row, const QString &date);
     /// The labels of a menu: of the control `control` of a row (a menu, a check's menu), else of the
@@ -313,6 +336,7 @@ Q_SIGNALS:
     void sourceChanged();
     void notePathChanged();
     void liveChanged();
+    void timerChanged();
     /// A link of the view, a menu's page: the page to open (its name, a [[link]] target), at the
     /// 0-based `line` when ≥ 0 (the node's 1-based line).
     void pageRequested(const QString &page, int line);
@@ -362,6 +386,7 @@ private:
     bool runControl(const extensions::ui::Control &control, double value);
     /// What a tap asks for: the view's action, another view, a command, a page, a day's journal.
     bool go(const extensions::ui::Target &target);
+    void timerTicked();
     /// The view's action `action` with `args`, then the view drawn again in place.
     bool runAction(const QString &action, const QVariantMap &args);
     /// The items of a menu (menuLabels()).

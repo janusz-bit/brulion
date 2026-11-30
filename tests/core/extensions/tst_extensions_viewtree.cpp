@@ -491,6 +491,42 @@ private Q_SLOTS:
         QCOMPARE(stats.items[2].value, u"dużo"_s);
     }
 
+    void aPagesOwnParts()
+    {
+        // A header with its line and button (only a button, a run or an open), tabs of the
+        // extension's views (none without a label or a view), the extension's timer.
+        const QList<vt::Line> lines = view(uR"({
+            b.ui.header("Siłownia", { text = "Treningi w dzienniku", button = b.ui.run("Zacznij trening", "start") }),
+            b.ui.header("Bez przycisku", { button = b.ui.text("nie przycisk") }),
+            b.ui.tabs({
+                { label = "Dziś", view = "today", icon = "dumbbell" },
+                { label = "Postęp", view = "progress", params = { weeks = 12 } },
+                { label = "Bez widoku" },
+                { view = "bez-etykiety" },
+            }, { selected = "progress", label = "Widoki siłowni" }),
+            b.ui.tabs({}),
+            b.ui.timer({ stop = "Pomiń" }),
+            b.ui.timer(),
+        })"_s);
+        QCOMPARE(kinds(lines), (QStringList{u"header"_s, u"header"_s, u"tabs"_s, u"timer"_s, u"timer"_s}));
+        const auto &header = as<vt::Header>(lines[0]);
+        QCOMPARE(header.title, u"Siłownia"_s);
+        QCOMPARE(header.text, u"Treningi w dzienniku"_s);
+        QVERIFY(header.button);
+        QCOMPARE(vt::kindName(*header.button), u"run"_s);
+        QVERIFY(!as<vt::Header>(lines[1]).button);
+        const auto &tabs = as<vt::Tabs>(lines[2]);
+        QCOMPARE(tabs.items.size(), 2);
+        QCOMPARE(tabs.items[0].label, u"Dziś"_s);
+        QCOMPARE(tabs.items[0].icon, u"dumbbell"_s);
+        QCOMPARE(tabs.items[1].target.view, u"progress"_s);
+        QCOMPARE(tabs.items[1].target.params, (QVariantMap{{u"weeks"_s, 12}}));
+        QCOMPARE(tabs.selected, u"progress"_s);
+        QCOMPARE(tabs.label, u"Widoki siłowni"_s);
+        QCOMPARE(as<vt::Timer>(lines[3]).stop, u"Pomiń"_s);
+        QCOMPARE(as<vt::Timer>(lines[4]).stop, QString());
+    }
+
     void atMostItsLines()
     {
         const QList<vt::Line> lines = view(uR"((function()

@@ -200,6 +200,10 @@ private:
     };
     HeatColumns heatColumns(int columns, bool notes, bool inCard) const;
     atrament::AnyElement dayCell(int row, const extensions::ui::Day &d, float side) const;
+    // (extensionparts.cpp)
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Header &h);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Tabs &t);
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Timer &t);
     // (extensionpictures.cpp)
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Pictures &p);
     void followPictures(atrament::Context<ExtensionPageView> &cx);
@@ -236,14 +240,15 @@ private:
     atrament::AnyElement menuButton(int row, int control, const QString &label);
     // What a small button does: its action, its menu (a select's options), the host's calendar (a
     // date); nothing (faded).
-    enum class SmallAction { Tap, Menu, Date, Pictures, None };
-    // BButton's look: framed on the card, or on the accent (a run's).
-    enum class ButtonStyle { Secondary, Primary };
+    enum class SmallAction { Tap, Menu, Date, Pictures, StopTimer, None };
+    // BButton's look: framed on the card, on the accent (a run's), or bare (a timer's Skip).
+    enum class ButtonStyle { Secondary, Primary, Ghost };
     // BButton (small, or as tall as `height`: normal) with its icon and words.
     atrament::AnyElement smallButton(int row, int control, const QString &label, const QString &icon,
                                      SmallAction action = SmallAction::Tap, const QString &name = {},
                                      ButtonStyle style = ButtonStyle::Secondary, float height = 0);
     void smallTap(int row, int control, SmallAction action, const atrament::ClickEvent &click) const;
+    void askDate(int row, int control) const;
     atrament::AnyElement paintedButton(int row, int control, const QString &label, const QString &icon, SmallAction action,
                                        const QString &name, ButtonStyle style, float height);
     atrament::AnyElement touchTarget(atrament::AnyElement button, float height, int row, int control, SmallAction action) const;
@@ -288,7 +293,7 @@ private:
     atrament::AnyElement stepButton(int row, int index, const QString &icon, const QString &name, int direction) const;
     atrament::AnyElement submitButton(int row, int index, const QString &label) const;
     atrament::Div inputFrame(int row, int index, const atrament::Entity<atrament::TextInput> &input, bool multiline) const;
-    atrament::Div buttonPaint(atrament::Div d, bool primary, bool normal, atrament::Color surface) const;
+    atrament::Div buttonPaint(atrament::Div d, bool bare, bool normal, atrament::Color surface) const;
     void keepFields(atrament::Window &window, atrament::Context<ExtensionPageView> &cx);
     QString fieldText(int row, int control) const;
     void setFieldText(int row, int control, const QString &text);

@@ -301,6 +301,12 @@ declare b: {
         -- texts (a picture of the notebook, an address on the internet) or { src, alt?, caption? }
         pictures: (items: { any }, options: { [string]: any }?) -> Node,
         empty: (title: string, text: string, icon: string?) -> Node,
+        -- a page's own parts: b.ui.header("Gym", { text = …, button = b.ui.run(…) }),
+        -- b.ui.tabs({ { label = "Today", view = "today", icon = "dumbbell" } }, { selected = "today" }),
+        -- b.ui.timer({ stop = "Skip" })
+        header: (title: string, options: { [string]: any }?) -> Node,
+        tabs: (items: { any }, options: { [string]: any }?) -> Node,
+        timer: (options: { [string]: any }?) -> Node,
         open: (label: string, view: string, params: { [string]: any }?, options: { [string]: any }?) -> Node,
         run: (label: string, command: string) -> Node,
         input: (spec: { [string]: any }) -> Node,

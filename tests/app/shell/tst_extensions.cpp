@@ -95,6 +95,18 @@ const QString kFields = u"---\ntags: [extension]\n---\n```luau\n"
                         "})\n"
                         "```\n"_s;
 
+// A page's own parts (b.ui.header, tabs, timer) as the model gives them.
+const QString kParts = u"---\ntags: [extension]\n---\n```luau\n"
+                       "b.view(\"czesci\", function(params)\n"
+                       "    return b.ui.column({\n"
+                       "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Zacznij\", \"przerwa\") }),\n"
+                       "        b.ui.tabs({ { label = \"Dziś\", view = \"czesci\", icon = \"dumbbell\" }, { label = \"Postęp\", view = \"postep\", params = { weeks = 12 } } }, { label = \"Widoki\" }),\n"
+                       "        b.ui.timer({ stop = \"Pomiń\" }),\n"
+                       "    })\n"
+                       "end)\n"
+                       "b.command(\"przerwa\", function(ctx) b.timer(90, { label = \"Przerwa\" }) end)\n"
+                       "```\n"_s;
+
 const QString kNodes = u"---\ntags: [extension]\n---\n```luau\n"
                        "local marks = { [\"dziś\"] = \"skipped\" }\n"
                        "b.command(\"echo\", function(ctx)\n"
@@ -1225,6 +1237,52 @@ private Q_SLOTS:
         QCOMPARE(model.stepped(6, 0, 1), 0.0);   // no stepper
         model.activateControl(6, 0, 6.1);
         QCOMPARE(said(), u"again|20000||5"_s);
+    }
+
+    void aPagesOwnPartsInTheViewModel()
+    {
+        // The header with its line and its button (a row's controls), the tabs with the view
+        // drawn raised and a tab's view asked for, the timer while the extension's runs.
+        addExtensionPage(u"Części"_s, kParts);
+        ExtensionViewModel model;
+        model.setExtensions(m_ext.get());
+        model.setExtension(u"czesci"_s);
+        model.setView(u"czesci"_s);
+        model.refresh();
+        QVERIFY2(model.error().isEmpty(), qPrintable(model.error()));
+        QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"timer"_s}));
+        const auto line = [&model](int row, int role) { return model.data(model.index(row), role); };
+        QCOMPARE(line(0, ExtensionViewModel::TextRole).toString(), u"Siłownia"_s);
+        QCOMPARE(line(0, ExtensionViewModel::HintRole).toString(), u"Treningi"_s);
+        QCOMPARE(controlKinds(controlsOf(model, 0)), QStringList{u"run"_s});
+        const QVariantList tabs = line(1, ExtensionViewModel::ItemsRole).toList();
+        QCOMPARE(tabs.size(), 2);
+        QVERIFY(tabs[0].toMap().value(u"selected"_s).toBool()); // the view drawn
+        QVERIFY(!tabs[1].toMap().value(u"selected"_s).toBool());
+        QCOMPARE(tabs[0].toMap().value(u"icon"_s).toString(), u"dumbbell"_s);
+        QCOMPARE(tabs[1].toMap().value(u"text"_s).toString(), u"Postęp"_s);
+        QCOMPARE(tabs[1].toMap().value(u"value"_s).toInt(), 1);
+        QCOMPARE(line(1, ExtensionViewModel::TitleRole).toString(), u"Widoki"_s);
+        QSignalSpy views(&model, &ExtensionViewModel::viewRequested);
+        model.activateTab(1, 1);
+        QCOMPARE(views.count(), 1);
+        QCOMPARE(views.first().at(0).toString(), u"postep"_s);
+        QCOMPARE(views.first().at(1).toMap(), (QVariantMap{{u"weeks"_s, 12}}));
+        QCOMPARE(model.selectedTab(1), 0);
+        QCOMPARE(model.selectedTab(0), -1);
+        // The timer: none, then the command's (its button's run), then stopped.
+        QCOMPARE(line(2, ExtensionViewModel::TextRole).toString(), u"Pomiń"_s);
+        QVERIFY(model.timer().isEmpty());
+        QSignalSpy ticks(&model, &ExtensionViewModel::timerChanged);
+        model.activateControl(0, 0);
+        QTRY_VERIFY(!model.timer().isEmpty());
+        QCOMPARE(model.timer().value(u"label"_s).toString(), u"Przerwa"_s);
+        QCOMPARE(model.timerTotal(), 90);
+        QCOMPARE(model.timerLabel(), u"Przerwa"_s);
+        QVERIFY(model.timerRemaining() > 80);
+        QVERIFY(ticks.count() >= 1);
+        model.stopTimer();
+        QTRY_VERIFY(model.timer().isEmpty());
     }
 
     void codeInMarkdown()

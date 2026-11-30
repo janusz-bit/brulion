@@ -127,6 +127,9 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "            [\"2026-11-04\"] = { state = \"missed\" },\n"
                         "        } }),\n"
                         "        b.ui.pictures({ { src = \"assets/kot.png\", alt = \"Kot\", caption = \"Mruczek\" }, \"https:\" .. \"//example.org/pies.png\" }, { label = \"Zwierzęta\" }),\n"
+                        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Odpocznij\", \"rest\") }),\n"
+                        "        b.ui.tabs({ { label = \"Ten\", view = \"v\", icon = \"dumbbell\" }, { label = \"Lista\", view = \"lista\", params = { a = 1 } } }, { label = \"Widoki\" }),\n"
+                        "        b.ui.timer({ stop = \"Pomiń\" }),\n"
                         "    })\n"
                         "end, {\n"
                         "    tick = function(a) said = a.what end,\n"
@@ -136,10 +139,11 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "    walk = function(a) walked = a.value; said = `walk={a.value}` end,\n"
                         "})\n"
                         "b.command(\"start\", function() said = \"start\" end)\n"
+                        "b.command(\"rest\", function() b.timer(60, { label = \"Przerwa\" }) end)\n"
                         "```\n"_s;
 
 // The view's lines by their place.
-enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine, PicturesLine };
+enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine, PicturesLine, HeaderLine, TabsLine, TimerLine };
 
 } // namespace
 
@@ -223,7 +227,7 @@ private Q_SLOTS:
 
         m_platform = std::make_shared<at::TestPlatform>();
         m_app = std::make_unique<at::App>(m_platform, loadFonts());
-        m_tw = &m_platform->newWindow({720, 2400}, 1); // (every line of the view on screen)
+        m_tw = &m_platform->newWindow({720, 3000}, 1); // (every line of the view on screen)
         m_tw->setRasterize(false); // (the scene is what these tests read: no pixels needed)
         m_view = m_app->newEntity<ExtensionPageView>(m_model.get());
         m_view.update(*m_app, [this](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
@@ -258,7 +262,7 @@ private Q_SLOTS:
 
     void everyLineIsDrawn()
     {
-        QCOMPARE(m_model->rowCount(), PicturesLine + 1);
+        QCOMPARE(m_model->rowCount(), TimerLine + 1);
         QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
         // What a screen reader is told of each line.
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
@@ -572,6 +576,32 @@ private Q_SLOTS:
         QCOMPARE(m_pictures.web.size(), 1); // asked for
         m_tw->settle();
         QVERIFY2(!node(at::Role::Button, u"Show the pictures"), qPrintable(dump())); // (none waits now)
+    }
+
+    void aPagesOwnParts()
+    {
+        // The header: its title for a screen reader, its button (a run here) at its end.
+        QVERIFY2(node(at::Role::Heading, u"Siłownia"), qPrintable(dump()));
+        // No timer runs: its line shows nothing.
+        QCOMPARE(m_view.read(*m_app).partBounds(TimerLine, ExtensionPageView::kLine)->height(), 0.0f);
+        QVERIFY(m_tw->simulateClick(centre(HeaderLine, 0)));
+        QTRY_VERIFY(m_model->timerRemaining() > 0);
+        m_tw->settle();
+        QVERIFY2(node(at::Role::Text, u"Przerwa: 1:00 left"), qPrintable(dump()));
+        QVERIFY(m_view.read(*m_app).partBounds(TimerLine, ExtensionPageView::kLine)->height() > 40);
+        // Its button stops it.
+        QVERIFY(m_tw->simulateClick(centre(TimerLine, 0)));
+        QTRY_COMPARE(m_model->timerRemaining(), 0);
+        // The tabs: the view drawn raised; another tab opens its view.
+        const at::AccessibilityNode *tabs = node(at::Role::TabList, u"Widoki");
+        QVERIFY2(tabs, qPrintable(dump()));
+        const at::AccessibilityNode *other = node(at::Role::Tab, u"Lista");
+        QVERIFY2(other, qPrintable(dump()));
+        QVERIFY(node(at::Role::Tab, u"Ten")->states.selected);
+        QSignalSpy views(m_model.get(), &ExtensionViewModel::viewRequested);
+        QVERIFY(m_tw->simulateClick(other->bounds.center()));
+        QCOMPARE(views.count(), 1);
+        QCOMPARE(views.first().at(0).toString(), u"lista"_s);
     }
 
     void menusAreAskedOfTheHost()

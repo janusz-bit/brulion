@@ -209,8 +209,36 @@ end, { label = "Erledigte Aufgaben archivieren" })
 | `b.ui.date({ value = "2026-11-21", action = "move" })` | einen Tag auf einer Schaltfläche, die einen Kalender öffnet; die Aktion bekommt den gewählten Tag — oder `""` für „Kein Datum“ |
 | `b.ui.toggle(on, action, args, { label = "…" })` | einen Schalter; ein Tippen gibt der Aktion `args.value`, `true` oder `false` |
 | `b.ui.progress(value, max, label)` oder `b.ui.progress({ value = 3, max = 4, label = "3 von 4", tone = "success" })` | einen Fortschrittsbalken, gefüllt bis `value` von `max` (1, wenn du es weglässt), mit seiner Beschriftung darüber; ein `tone` (`"success"`, `"danger"`, `"warning"`) färbt Beschriftung und Balken |
+| `b.ui.header("Fitness", { text = "Trainings in deinem Tagebuch", button = b.ui.run("Training starten", "start") })` | die Kopfzeile deiner Seite: ihr Titel, eine leisere Zeile darunter und ein Knopf an ihrem Ende (`b.ui.button`, `b.ui.run` oder `b.ui.open`) |
+| `b.ui.tabs({ { label = "Heute", view = "today", icon = "dumbbell" }, { label = "Fortschritt", view = "progress" } }, { selected = "today" })` | die Ansichten deiner Erweiterung als Reiter; der ausgewählte (`selected`) ist hervorgehoben (ohne ihn: die Ansicht, in der du bist), ein Tippen öffnet die Ansicht des Reiters |
+| `b.ui.timer({ stop = "Überspringen" })` | der laufende Timer deiner Erweiterung (`b.timer`): seine Beschriftung, die verbleibende Zeit und ein Balken sowie ein Knopf, der ihn anhält; nichts, solange keiner läuft |
 
-Die letzten sechs können in einer Reihe stehen oder allein auf einer eigenen Zeile, die sie dann ausfüllen.
+Die sechs von `b.ui.input` bis `b.ui.progress` können in einer Reihe stehen oder allein auf einer eigenen Zeile, die sie dann ausfüllen.
+
+Eine eigene Seite — eine Kopfzeile, Reiter zwischen deinen Ansichten und dein Timer:
+
+```luau
+b.view("heute", function(params)
+    return b.ui.column({
+        b.ui.header("Atmen", { text = "Vier Sekunden ein, vier aus", button = b.ui.run("Starten", "atmen") }),
+        b.ui.tabs({ { label = "Heute", view = "heute", icon = "timer" }, { label = "Verlauf", view = "verlauf" } }),
+        b.ui.timer({ stop = "Anhalten" }),
+        b.ui.text("Drück Starten und atme mit dem Balken."),
+    })
+end, nil, { label = "Atmen", icon = "timer" })
+
+b.view("verlauf", function(params)
+    return b.ui.column({
+        b.ui.tabs({ { label = "Heute", view = "heute" }, { label = "Verlauf", view = "verlauf" } }),
+        b.ui.empty("Noch nichts", "Hier erscheinen deine Sitzungen.", "timer"),
+    })
+end)
+
+b.command("atmen", function(ctx)
+    b.timer(4 * 60, { label = "Atmen" })
+    return "Atme"
+end)
+```
 
 Ein **Menü** ist eine Liste von Einträgen: `{ label = "…", action = "…", args = { … } }` ruft eine der Aktionen der Ansicht auf, `{ label = "…", page = "…", line = 5 }` öffnet eine Seite, `{ label = "…", view = "…", params = { … } }` öffnet eine andere Ansicht der Erweiterung, `{ label = "…", journal = "2026-11-03" }` öffnet diesen Tag des Journals.
 
