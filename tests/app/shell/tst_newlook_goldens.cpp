@@ -13,6 +13,7 @@
 // A failed shot leaves the app's picture, its small one and the golden side by side in the
 // test's work directory (BRULION_GOLDENS_WORK) for review.
 #include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -72,6 +73,8 @@ private Q_SLOTS:
     void shot();
 
 private:
+    QImage take(const QString &route, QStringList extra, int delay, const QString &file, QString *why);
+
     QString m_bin;
     QString m_goldens;
     QString m_work;
@@ -132,15 +135,59 @@ void TestNewLookGoldens::shot_data()
             << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament + oldLook;
     QTest::addRow("tasks-phone-light-atrament-oldlook")
             << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament + oldLook;
-    // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too.
-    // Known difference: it sets the note in the UI font (Inter) — the editor's font setting, and so
-    // the new look's Literata, does not reach it yet (the Atrament lead's M2 work). These two
-    // goldens are written with Inter; when it reads the editor's font they are written again.
+    // The editor drawn by Atrament (AppSettings.editorAtrament): the margin and Linie there too,
+    // the note in the editor's font (Literata in the new look).
     const QStringList atramentEditor{u"--atrament-editor"_s};
     QTest::addRow("page-desktop-dark-atrament-editor")
             << page << desktop + QStringList{u"--theme"_s, u"dark"_s} + atramentEditor;
     QTest::addRow("journals-phone-light-lines-atrament-editor")
             << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s} + atramentEditor;
+}
+
+/// The app's screenshot of `route` (+ `extra`) after `delay` ms in a fresh home, shrunk; null on
+/// failure (`why` says what went wrong). `--old-look` in `extra` (the test's own) takes the shot
+/// without `--new-look`.
+QImage TestNewLookGoldens::take(const QString &route, QStringList extra, int delay, const QString &file, QString *why)
+{
+    // A fresh home per shot (settings, the sample notebook): nothing of another run or the user.
+    QTemporaryDir home(m_work + u"/home-XXXXXX"_s);
+    if (!home.isValid()) {
+        *why = u"no home"_s;
+        return {};
+    }
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const char *dir : {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"})
+        env.insert(QString::fromLatin1(dir), home.path() + u'/' + QString::fromLatin1(dir).toLower());
+    env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+    env.insert(u"QT_QUICK_BACKEND"_s, u"software"_s);
+    QFile::remove(file);
+    const bool oldLook = extra.removeAll(u"--old-look"_s) > 0;
+    QProcess app;
+    app.setProcessEnvironment(env);
+    app.setProcessChannelMode(QProcess::MergedChannels);
+    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
+                             + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
+                             + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s,
+                                           u"--reduced-motion"_s, u"--delay"_s, QString::number(delay),
+                                           u"--screenshot"_s, file}
+                             + extra);
+    if (!app.waitForStarted()) {
+        *why = app.errorString();
+        return {};
+    }
+    if (!app.waitForFinished(120000 * BRULION_TEST_SLOWDOWN)) {
+        app.kill();
+        app.waitForFinished();
+        *why = u"the app did not end: "_s + QString::fromLocal8Bit(app.readAll().right(2000));
+        return {};
+    }
+    const QImage picture(file);
+    if (picture.isNull()) {
+        *why = u"no screenshot: "_s + QString::fromLocal8Bit(app.readAll().right(2000));
+        return {};
+    }
+    return picture.convertToFormat(QImage::Format_RGB32)
+            .scaled(picture.size() / kShrink, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 
 void TestNewLookGoldens::shot()
@@ -149,57 +196,37 @@ void TestNewLookGoldens::shot()
     QFETCH(QStringList, extra);
     const QString name = QString::fromLatin1(QTest::currentDataTag());
     const QString full = m_work + u'/' + name + u".png"_s;
-
-    // A fresh home per shot (settings, the sample notebook): nothing of another run or the user.
-    QTemporaryDir home(m_work + u"/home-XXXXXX"_s);
-    QVERIFY(home.isValid());
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    for (const char *dir : {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"})
-        env.insert(QString::fromLatin1(dir), home.path() + u'/' + QString::fromLatin1(dir).toLower());
-    env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
-    env.insert(u"QT_QUICK_BACKEND"_s, u"software"_s);
-    QProcess app;
-    app.setProcessEnvironment(env);
-    app.setProcessChannelMode(QProcess::MergedChannels);
-    const int delay = 1500 * std::max(1, BRULION_TEST_SLOWDOWN / 5);
-    // (`--old-look`, the test's own: the shot of the old look, without `--new-look`.)
-    const bool oldLook = extra.removeAll(u"--old-look"_s) > 0;
-    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s}
-                                 + (oldLook ? QStringList() : QStringList{u"--new-look"_s})
-                                 + QStringList{u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s,
-                                               u"--reduced-motion"_s, u"--delay"_s, QString::number(delay),
-                                               u"--screenshot"_s, full}
-                                 + extra);
-    QVERIFY2(app.waitForStarted(), qPrintable(app.errorString()));
-    const bool ended = app.waitForFinished(120000 * BRULION_TEST_SLOWDOWN);
-    if (!ended)
-        app.kill();
-    QVERIFY2(ended, qPrintable(u"the app did not end: "_s + QString::fromLocal8Bit(app.readAll().right(2000))));
-    QImage picture(full);
-    QVERIFY2(!picture.isNull(), qPrintable(u"no screenshot: "_s + QString::fromLocal8Bit(app.readAll().right(2000))));
-
-    const QImage small = picture.convertToFormat(QImage::Format_RGB32)
-                                 .scaled(picture.size() / kShrink, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     const QString goldenPath = m_goldens + u'/' + name + u".png"_s;
+    const int delay = 1500 * std::max(1, BRULION_TEST_SLOWDOWN / 5);
+    QString why;
     if (m_update) {
+        // Written after a long wait: the sample notebook surely indexed and laid out.
+        const QImage small = take(route, extra, 4 * delay, full, &why);
+        QVERIFY2(!small.isNull(), qPrintable(why));
         QVERIFY(small.save(goldenPath));
         return;
     }
     const QImage golden = QImage(goldenPath).convertToFormat(QImage::Format_RGB32);
     QVERIFY2(!golden.isNull(), qPrintable(u"no golden "_s + goldenPath + u" (BRULION_UPDATE_GOLDENS=1 writes it)"_s));
-    const Difference d = compare(small, golden);
     // A look that holds: on average at most 4 levels in 255, at most 3 % of the small pixels apart
     // (another rasteriser's text stays well under both; a moved block, a new colour of a layer, a
-    // missing margin go far past them).
-    const bool same = d.mean <= 4.0 && d.changed <= 0.03;
-    if (!same) {
-        small.save(m_work + u'/' + name + u"-small.png"_s);
-        golden.save(m_work + u'/' + name + u"-golden.png"_s);
+    // missing margin go far past them). A busy machine can take the shot before the sample notebook
+    // is read (an empty journal): a second shot after four times the wait decides.
+    QImage small;
+    Difference d;
+    for (const int wait : {delay, 4 * delay}) {
+        small = take(route, extra, wait, full, &why);
+        QVERIFY2(!small.isNull(), qPrintable(why));
+        d = compare(small, golden);
+        if (d.mean <= 4.0 && d.changed <= 0.03)
+            return;
     }
-    QVERIFY2(same, qPrintable(u"%1 differs from its golden: mean %2, %3 % of pixels (pictures in %4)"_s.arg(name)
-                                      .arg(d.mean, 0, 'f', 2)
-                                      .arg(d.changed * 100, 0, 'f', 1)
-                                      .arg(m_work)));
+    small.save(m_work + u'/' + name + u"-small.png"_s);
+    golden.save(m_work + u'/' + name + u"-golden.png"_s);
+    QFAIL(qPrintable(u"%1 differs from its golden: mean %2, %3 % of pixels (pictures in %4)"_s.arg(name)
+                             .arg(d.mean, 0, 'f', 2)
+                             .arg(d.changed * 100, 0, 'f', 1)
+                             .arg(m_work)));
 }
 
 QTEST_GUILESS_MAIN(TestNewLookGoldens)
