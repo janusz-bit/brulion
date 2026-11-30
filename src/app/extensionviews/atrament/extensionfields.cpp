@@ -406,7 +406,7 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
     look.muted = m_look.muted;
     look.trackOff = m_look.switchOff;
     look.trackOn = m_look.link;
-    look.knob = m_look.switchKnob;
+    look.knob = t.on && m_look.dark ? m_look.background : m_look.switchKnob; // (BSwitch's)
     look.textSize = m_look.textSize;
     look.touch = m_look.touch;
     return focusable(
@@ -425,9 +425,10 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
     // BSlider under its caption, the value with its unit beside it. Dragged, it shows the value
     // under the finger; its action gets the value once let go (or at once from a key).
     const double value = m_slide && m_slide->row == row && m_slide->control == index ? m_slide->value : s.value;
-    at::ControlLook look;
-    look.rail = m_look.track;
-    look.fill = m_look.accent;
+    at::ControlLook look; // (BSlider's: the rail a switch's off, the link's fill and ring, the card's thumb)
+    look.rail = m_look.switchOff;
+    look.fill = m_look.link;
+    look.knob = m_look.card;
     look.touch = m_look.touch;
     const QString shown = s.unit.isEmpty() ? formatNumber(vt::snapped(s, value))
                                            : formatNumber(vt::snapped(s, value)) + u' ' + s.unit;

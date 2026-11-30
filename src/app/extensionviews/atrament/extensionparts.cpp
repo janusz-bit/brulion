@@ -82,9 +82,9 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Tabs &t)
     at::ControlLook look;
     look.text = m_look.fg;
     look.band = m_look.sunken;
-    look.bandBorder = m_look.cardBorder;
-    look.raised = m_look.card;
-    look.raisedBorder = m_look.border;
+    look.bandBorder = m_look.segmentTrack;
+    look.raised = m_look.segment;
+    look.raisedBorder = m_look.segmentBorder;
     look.textSize = m_look.textSize;
     look.radius = m_look.radius;
     look.touch = m_look.touch;
