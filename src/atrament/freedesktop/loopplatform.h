@@ -92,6 +92,19 @@ public:
 #endif
     }
 
+    // The loop for another to run instead of run() (Qt's: qtdispatcher.h, the app's entry): the
+    // loop itself (its fds, tasks and timers), one round of it, and whether every window opened is
+    // closed. Valid while the platform is.
+    struct Driver {
+        EventLoop &loop;
+        std::function<bool(std::chrono::milliseconds)> round; // false: the connection is lost
+        std::function<bool()> allClosed;
+    };
+    Driver driver()
+    {
+        return {m_loop, [this](std::chrono::milliseconds wait) { return round(wait); }, [this] { return allClosed(); }};
+    }
+
 protected:
     EventLoop &loop() { return m_loop; }
     // One wait of at most `wait` for the display's events, read and dispatched, then the loop's
