@@ -9,6 +9,7 @@
 #include <ole2.h>
 #include <uiautomation.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <string>
@@ -234,10 +235,13 @@ public:
         *out = nullptr;
         if (m_id == 0)
             return S_OK; // (the root's is its HWND's)
-        std::array<int, 3> id = runtimeIdOf(m_id);
-        SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, 3);
-        for (LONG i = 0; i < 3; ++i)
-            SafeArrayPutElement(array, &i, &id[i]);
+        const std::array<int, 3> id = runtimeIdOf(m_id);
+        SAFEARRAY *array = SafeArrayCreateVector(VT_I4, 0, LONG(id.size()));
+        int *data = nullptr;
+        if (array && SUCCEEDED(SafeArrayAccessData(array, reinterpret_cast<void **>(&data)))) {
+            std::copy(id.begin(), id.end(), data);
+            SafeArrayUnaccessData(array);
+        }
         *out = array;
         return S_OK;
     }
@@ -283,7 +287,7 @@ public:
         if (!t)
             return kGone;
         const AccessibilityNode *focused = t->focused();
-        *out = focused && focused != t->root() ? fragment(focused) : nullptr;
+        *out = focused != t->root() ? fragment(focused) : nullptr; // (the window's own: none)
         return S_OK;
     }
 
@@ -318,7 +322,9 @@ public:
         const AccessibilityNode *n = node();
         if (!n)
             return kGone;
-        *out = !(n->actions & actionBit(AccessibilityAction::SetValue)) || n->states.disabled;
+        // (A read-only field still names SetValue, and refuses it: not editable.)
+        *out = !(n->actions & actionBit(AccessibilityAction::SetValue)) || n->states.disabled
+               || (n->role == Role::TextInput && !n->states.editable);
         return S_OK;
     }
 
@@ -358,7 +364,9 @@ private:
             return kGone;
         if (!(n->actions & actionBit(action)))
             return UIA_E_INVALIDOPERATION;
-        perform(m_exposed, n->id, AccessibilityActionRequest{action, {}, {}, 0, {}}, std::move(text));
+        AccessibilityActionRequest request;
+        request.action = action;
+        perform(m_exposed, n->id, request, std::move(text));
         return S_OK;
     }
     HRESULT range(double *out, float AccessibilityRange::*field) const

@@ -1011,8 +1011,14 @@ struct Form {
     bool done = false;
     float volume = 30;
     Entity<TextInput> field;
+    Entity<TextInput> shown;
     explicit Form(Context<Form> &cx)
         : field(cx.newEntity<TextInput>(TextInputOptions{u"Tytuł", false, InputHandler::Purpose::Text, {}, u"Tytuł"}))
+        , shown(cx.newEntity<TextInput>([] {
+            TextInputOptions o{u"", false, InputHandler::Purpose::Text, u"tylko do odczytu", u"Ścieżka"};
+            o.readOnly = true;
+            return o;
+        }()))
     { }
     AnyElement render(Window &, Context<Form> &cx)
     {
@@ -1023,6 +1029,7 @@ struct Form {
                 .p(10)
                 .bg(rgb(0xffffff))
                 .textSize(16)
+                .child(div().id(u"title").role(Role::Heading).ariaLevel(2).child(text(u"Formularz")))
                 .child(div().id(u"save")
                                .p(4)
                                .bg(rgb(0xdddddd))
@@ -1040,6 +1047,7 @@ struct Form {
                                    fcx.notify();
                                })))
                 .child(div().w(200).child(field))
+                .child(div().w(200).child(shown))
                 .child(slider(u"volume", volume, 0, 100, 5, u"Głośność",
                               cx.listener([](Form &f, float value, Window &, Context<Form> &fcx) {
                                   f.volume = value;
@@ -1101,8 +1109,8 @@ struct UiaClient {
                        && SUCCEEDED(e->GetCurrentPattern(UIA_TogglePatternId, &pattern)) && pattern) {
                 toggled = SUCCEEDED(static_cast<IUIAutomationTogglePattern *>(pattern)->Toggle());
                 pattern->Release();
-            } else if (type == UIA_EditControlTypeId && SUCCEEDED(e->GetCurrentPattern(UIA_ValuePatternId, &pattern))
-                       && pattern) {
+            } else if (type == UIA_EditControlTypeId && n.rfind("Tytu", 0) == 0 // (not the read-only one)
+                       && SUCCEEDED(e->GetCurrentPattern(UIA_ValuePatternId, &pattern)) && pattern) {
                 BSTR value = SysAllocString(L"Zażółć");
                 valueSet = SUCCEEDED(static_cast<IUIAutomationValuePattern *>(pattern)->SetValue(value));
                 SysFreeString(value);
@@ -1228,7 +1236,8 @@ TEST(uiAutomationProvidersInProcess)
     CHECK(go(root, NavigateDirection_NextSibling) == nullptr);
 
     const std::vector<IRawElementProviderSimple *> nodes = walk(root);
-    IRawElementProviderSimple *save = nullptr, *done = nullptr, *field = nullptr;
+    IRawElementProviderSimple *save = nullptr, *done = nullptr, *field = nullptr, *readOnlyField = nullptr,
+                              *heading = nullptr;
     for (IRawElementProviderSimple *n : nodes) {
         const long type = controlTypeAt(n);
         const std::u16string name = nameOf(n);
@@ -1236,8 +1245,40 @@ TEST(uiAutomationProvidersInProcess)
             save = n;
         else if (type == UIA_CheckBoxControlTypeId && name == u"Gotowe")
             done = n;
+        else if (type == UIA_EditControlTypeId && name == u"Ścieżka")
+            readOnlyField = n;
         else if (type == UIA_EditControlTypeId)
             field = n;
+        else if (type == UIA_TextControlTypeId && name == u"Formularz")
+            heading = n;
+    }
+    // A heading's level (HeadingLevel2); none on a button.
+    CHECK(heading != nullptr);
+    if (heading) {
+        VARIANT level = property(heading, 30173);
+        CHECK(level.vt == VT_I4 && level.lVal == 80052);
+    }
+    CHECK(property(save ? save : root, 30173).vt == VT_EMPTY);
+    // A read-only field: a value, read-only.
+    CHECK(readOnlyField != nullptr);
+    if (readOnlyField) {
+        IUnknown *p = nullptr;
+        readOnlyField->GetPatternProvider(UIA_ValuePatternId, &p);
+        IValueProvider *v = nullptr;
+        if (p) {
+            p->QueryInterface(IID_IValueProvider, reinterpret_cast<void **>(&v));
+            p->Release();
+        }
+        CHECK(v != nullptr);
+        if (v) {
+            BOOL ro = FALSE;
+            v->get_IsReadOnly(&ro);
+            CHECK(ro);
+            BSTR text = nullptr;
+            v->get_Value(&text);
+            CHECK(bstrText(text) == u"tylko do odczytu");
+            v->Release();
+        }
     }
     CHECK(save && done && field);
     if (!save || !done || !field)
