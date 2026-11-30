@@ -11,7 +11,7 @@
 
 #include "blocklistmodel.h"
 #include "editorhost.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 #include "spellcheck.h"
 
 #include <algorithm>

@@ -10,11 +10,11 @@
 #include "blocklistmodel.h"
 #include "diagrampaint.h"
 #include "fakeeditorhost.h"
+#include "markdown/inlinerenderer.h"
 #include "pagecontroller.h"
 #include "pageicons.h"
 #include "pageview.h"
-#include "renderedtextitem.h"
-#include "markdown/inlinerenderer.h"
+#include "renderedtextref.h"
 #include "text/fonts.h"
 #include "ui/testplatform.h"
 

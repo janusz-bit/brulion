@@ -387,4 +387,9 @@ struct TextDelta {
     static TextDelta between(const QString &before, const QString &after);
 };
 
+/// A table cell's lines: its text split at `<br>` (also `<br/>`, `<br />`, any case) — the line
+/// break of GFM tables, which Obsidian draws and Brulion's CSV import writes (docs/SYNTAX.md §9).
+/// A cell without one is its one line.
+QStringList tableCellLines(const QString &cell);
+
 } // namespace brulion::editor

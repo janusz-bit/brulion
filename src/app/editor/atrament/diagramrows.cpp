@@ -8,14 +8,14 @@
 #include "pageview.h"
 
 #include "blocklistmodel.h"
-#include "editorhost.h"
 #include "chart/chart.h"
 #include "chartview.h"
 #include "diagrampaint.h"
+#include "editorhost.h"
 #include "editstyles.h"
 #include "mermaidview.h"
 #include "pagecontroller.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 
 #include <QCoreApplication>
 #include <QVariantMap>

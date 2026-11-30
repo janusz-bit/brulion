@@ -30,11 +30,6 @@ class QQmlEngine;
 
 namespace brulion::editor {
 
-/// A table cell's lines: its text split at `<br>` (also `<br/>`, `<br />`, any case) — the line
-/// break of GFM tables, which Obsidian draws and Brulion's CSV import writes (docs/SYNTAX.md §9).
-/// A cell without one is its one line.
-QStringList tableCellLines(const QString &cell);
-
 /// The line numbers beside a code block (CodeBlockView with AppSettings.codeLineNumbers): one
 /// line per visual line of `document` — the number of each of its paragraphs (a line of the
 /// block's text, counted from 1) on the paragraph's first visual line, empty lines for the rest of

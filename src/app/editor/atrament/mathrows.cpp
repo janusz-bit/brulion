@@ -12,7 +12,7 @@
 #include "blocklistmodel.h"
 #include "editorhost.h"
 #include "pagecontroller.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 
 #include <QAbstractItemModel>
 

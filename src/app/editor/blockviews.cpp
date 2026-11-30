@@ -1,5 +1,7 @@
 #include "blockviews.h"
 
+#include "blocktext.h"
+
 #include <QAbstractTextDocumentLayout>
 #include <QCoreApplication>
 #include <QFontInfo>
@@ -91,14 +93,6 @@ bool preparedWithoutError(const QVariant &item)
 constexpr int KeyRole = Qt::UserRole + 1;
 
 } // namespace
-
-QStringList tableCellLines(const QString &cell)
-{
-    if (!cell.contains(u"<br", Qt::CaseInsensitive))
-        return {cell};
-    static const QRegularExpression br(u"<br\\s*/?>"_s, QRegularExpression::CaseInsensitiveOption);
-    return cell.split(br);
-}
 
 QList<int> BlockViews::tableShownRows(const QVariantMap &table, int editRow) const
 {

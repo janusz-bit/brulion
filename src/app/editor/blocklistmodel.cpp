@@ -5,10 +5,9 @@
 #include "markdown/taskdeps.h"
 
 #include "blockrender_p.h"
-#include "blockviews.h"
 #include "editorhost.h"
 #include "queryhost.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 #include "spellcheck.h"
 #include "spellmarks.h"
 

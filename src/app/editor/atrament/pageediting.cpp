@@ -9,7 +9,7 @@
 #include "editorhost.h"
 #include "editstyles.h"
 #include "pagecontroller.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 
 #include <QVariantMap>
 

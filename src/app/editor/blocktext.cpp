@@ -1626,4 +1626,12 @@ TextDelta TextDelta::between(const QString &before, const QString &after)
     return d;
 }
 
+QStringList tableCellLines(const QString &cell)
+{
+    if (!cell.contains(u"<br", Qt::CaseInsensitive))
+        return {cell};
+    static const QRegularExpression br(u"<br\\s*/?>"_s, QRegularExpression::CaseInsensitiveOption);
+    return cell.split(br);
+}
+
 } // namespace brulion::editor

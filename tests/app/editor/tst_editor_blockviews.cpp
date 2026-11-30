@@ -3,6 +3,7 @@
 // JavaScript gave (tables: shown rows, next row, column widths, cells; calculation results; page
 // properties; list items; suggestion rows; embedded tasks; prepared drawings), plus ChipFlow's
 // places (a Flow's, with the "+" never alone on a line) and KeyListModel's kept rows.
+#include "blocktext.h"
 #include "blockviews.h"
 
 #include <QAbstractItemModelTester>

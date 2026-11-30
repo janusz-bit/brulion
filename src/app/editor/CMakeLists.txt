@@ -59,6 +59,7 @@ qt_add_library(brulion_editor STATIC
     richtext_p.h
     richtextpills.h richtextpills.cpp
     richtextlinks.h richtextlinks.cpp
+    renderedtextref.h
     renderedtextitem.h renderedtextitem.cpp
     rowheighttree.h rowheighttree.cpp
     scrollanchor.h scrollanchor.cpp

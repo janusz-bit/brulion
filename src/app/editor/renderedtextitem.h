@@ -28,6 +28,7 @@
 #pragma once
 
 #include "markdown/renderedtext.h"
+#include "renderedtextref.h"
 #include "richtext_p.h"
 #include "richtextpills.h"
 
@@ -42,22 +43,6 @@
 #include <memory>
 
 namespace brulion::editor {
-
-/// A shared, immutable RenderedText as a QML value (`renderedText`): copied by pointer.
-struct RenderedTextRef {
-    Q_GADGET
-    /// The item can draw it (markdown::RenderedText::drawable); false for none.
-    Q_PROPERTY(bool drawable READ drawable FINAL)
-    /// The shown text (plain).
-    Q_PROPERTY(QString text READ text FINAL)
-    Q_PROPERTY(bool isNull READ isNull FINAL)
-public:
-    std::shared_ptr<const markdown::RenderedText> d;
-    bool drawable() const { return d && d->valid && d->drawable; }
-    QString text() const { return d ? d->text : QString(); }
-    bool isNull() const { return !d; }
-    bool operator==(const RenderedTextRef &other) const { return d == other.d || (d && other.d && *d == *other.d); }
-};
 
 /// The layout and drawing of one rendered text, without an item: what RenderedTextItem shows,
 /// shared with PageItem (one item per page, docs/UI.md "One item per page (Z10 stage C)"), which

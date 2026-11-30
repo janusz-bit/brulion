@@ -1,6 +1,6 @@
 #include "tablelayout.h"
 
-#include "blockviews.h"
+#include "blocktext.h"
 
 #include <QVariantList>
 

@@ -14,7 +14,7 @@
 #include "pageicons.h"
 #include "picturecache.h"
 #include "queryresultmodel.h"
-#include "renderedtextitem.h"
+#include "renderedtextref.h"
 
 #include "markdown/renderedtext.h"
 #include "ui/list.h"
