@@ -8,7 +8,8 @@ import Brulion
 // view's params. Its title is the view's label (also kept in the route for tabs and the history).
 //
 // A built-in view the extension replaced (b.app.replaceView: the route's `replaces`) offers the
-// built-in one in its header ("Built-in view": the same route with `builtin`).
+// built-in one in its header ("Built-in view": the same route with `builtin`). A view that begins
+// with its own header (b.ui.header on its page: the gym's, the flashcards') shows no title here.
 //
 // Contract with the shell (qml/shell/ShellRouteView.qml): `route`, optional `title`.
 FocusScope {
@@ -22,7 +23,6 @@ FocusScope {
     readonly property string title: Workspace.extensions.revision >= 0
                                     ? Workspace.extensions.viewTitle(root.extensionId, root.viewName) : ""
     readonly property int maximumWidth: 720
-
 
     onRouteChanged: lines.setRouteParams(root.route)
     Component.onCompleted: {
@@ -60,7 +60,8 @@ FocusScope {
 
         header: Item {
             width: list.width
-            height: headerColumn.y + headerColumn.height + Theme.space3
+            // (Nothing in it — a view with its own header —: the gym's page's room above it.)
+            height: headerColumn.height > 0 ? headerColumn.y + headerColumn.height + Theme.space3 : Theme.space3
 
             Column {
                 id: headerColumn
@@ -70,6 +71,7 @@ FocusScope {
                 spacing: Theme.space2
 
                 BText {
+                    visible: !lines.hasHeader
                     width: parent.width
                     text: root.title
                     variant: "heading"
@@ -77,6 +79,7 @@ FocusScope {
                     elide: Text.ElideRight
                 }
                 BText {
+                    visible: !lines.hasHeader
                     width: parent.width
                     variant: "muted"
                     elide: Text.ElideRight
@@ -104,7 +107,8 @@ FocusScope {
     BEmptyState {
         anchors.centerIn: parent
         width: Math.min(parent.width - 2 * Theme.space6, 440)
-        visible: Workspace.extensions.revision >= 0 && list.count === 0 && lines.error === ""
+        // (The model's count: the lines drawn by Atrament are no delegates of the list.)
+        visible: Workspace.extensions.revision >= 0 && lines.count === 0 && lines.error === ""
         iconName: "puzzle"
         title: qsTr("Nothing to show")
         description: qsTr("This view of the extension is not loaded: its page may wait for approval or have an error (Settings → Extensions).")

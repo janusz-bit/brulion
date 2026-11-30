@@ -1353,7 +1353,10 @@ red — "Copy everything", "Clear". **Run Luau block** (the palette, in an edito
 title, …params}): a view registered with a label (`b.view(name, render, actions, {label, icon})`)
 is a palette command ("extview.<extension>.<name>"); the view is drawn by `ShellExtensionView` like
 the gym's, its label is the title (kept in the route for tabs); its "open" nodes navigate to
-another view of the extension with their params.
+another view of the extension with their params. A view that begins with its own header
+(`b.ui.header` on its page — `ExtensionView.hasHeader`: the gym's, the flashcards', the habits')
+shows no title and "Extension: …" of the route over it; "Nothing to show" goes by the model's
+`count` (the lines drawn by Atrament are no delegates).
 
 **AI** (Settings → Extensions, group "AI", `objectName` `aiSettings`; docs/EXTENSIONS.md "AI"):
 the AI assistant's switch (`AppSettings.assistantEnabled`), the provider (Claude / OpenAI-compatible

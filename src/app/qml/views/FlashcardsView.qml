@@ -43,7 +43,6 @@ FocusScope {
     function show(tab: string, deck: string): void {
         AppController.navigate({ view: "flashcards", tab: tab, deck: deck, group: root.group })
     }
-    /// The deck's name as the header shows it: "#flashcards/geografia", a page's name, a folder's.
 
     // (Another tab or deck: the keys — Space, 1–4, U — go to the view's buttons again, also after
     // a tap on the header's tabs took the focus.)

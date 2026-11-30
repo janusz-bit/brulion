@@ -148,6 +148,8 @@ class ExtensionViewModel : public QAbstractListModel {
     Q_PROPERTY(bool live READ live WRITE setLive NOTIFY liveChanged FINAL)
     /// The lines drawn (0: nothing to show — a panel whose view shows nothing is left out).
     Q_PROPERTY(int count READ count NOTIFY renderedChanged FINAL)
+    /// The view begins with its own header (b.ui.header): a route over it shows no title of its own.
+    Q_PROPERTY(bool hasHeader READ hasHeader NOTIFY renderedChanged FINAL)
     /// The view's extension does not run: "approval" | "off" | "error" | "unknown"; "" it runs.
     Q_PROPERTY(QString extensionState READ extensionState NOTIFY renderedChanged FINAL)
     /// The view could not be drawn: the first line of the extension's error ("" = fine).
@@ -223,6 +225,10 @@ public:
     void setLive(bool live);
     QString extensionState() const { return m_extensionState; }
     int count() const { return int(m_lines.size()); }
+    bool hasHeader() const
+    {
+        return !m_lines.isEmpty() && std::holds_alternative<extensions::ui::Header>(m_lines.first().view.content);
+    }
 
     /// The line `row` as drawn (null: no such line) — what Atrament's drawer reads
     /// (extensionviews/atrament/extensionpageview.h).

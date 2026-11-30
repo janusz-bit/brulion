@@ -1260,6 +1260,7 @@ private Q_SLOTS:
         model.refresh();
         QVERIFY2(model.error().isEmpty(), qPrintable(model.error()));
         QCOMPARE(lineKinds(model), (QStringList{u"header"_s, u"tabs"_s, u"tabs"_s, u"timer"_s, u"pager"_s}));
+        QVERIFY(model.hasHeader()); // (the route shows no title of its own over it)
         const auto line = [&model](int row, int role) { return model.data(model.index(row), role); };
         // Tabs of one view, the raised one saying so itself.
         QCOMPARE(model.selectedTab(2), 1);
