@@ -408,6 +408,9 @@ AtramentView {
     contentWidth: editor ? editor.contentWidth : 0
     arrowColumn: editor ? editor.arrowColumn : 16
     touchUi: Theme.touchUi
+    // The notes' font for the text, the code font for code (as BlockEditor's).
+    fontFamily: Theme.fontEditor
+    codeFamily: Theme.fontMono
     textColor: Theme.fg
     mutedColor: Theme.fgMuted
     linkColor: Theme.link

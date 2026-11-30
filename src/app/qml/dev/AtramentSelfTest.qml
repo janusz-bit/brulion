@@ -46,6 +46,7 @@ QtObject {
     property int countBefore: 0
     property string textBefore: ""
 
+    property string notesFont
     function check(ok: bool, what: string): void { window.check(ok, what) }
     function info(row: int): DevBlock { return window.info(row) }
     function rowOf(prefix: string): int { return window.rowOf(prefix) }
@@ -173,6 +174,18 @@ QtObject {
         }
         if (window.at()) window.waitStep(test.view() !== null && test.r > 0 && test.rowTop(test.r) >= 0,
                                          "the page is drawn by Atrament: row " + test.r + " at " + test.rowTop(test.r))
+        // The notes' font (Theme.fontEditor: Settings → Appearance's "Font for notes", the new
+        // look's Literata) is the page's text font, and follows the setting.
+        if (window.at()) {
+            const drawn = "" + QmlCall.text(QmlCall.get(test.view(), "drawnBodyFamily"))
+            test.check(drawn === Theme.fontEditor, "the page's text in the notes' font: " + drawn + " / " + Theme.fontEditor)
+            test.notesFont = "" + AppSettings.editorFont
+            AppSettings.editorFont = test.notesFont === "serif" ? "sans" : "serif"
+        }
+        if (window.at()) window.waitStep("" + QmlCall.text(QmlCall.get(test.view(), "drawnBodyFamily")) === Theme.fontEditor
+                                         && Theme.fontEditor !== "",
+                                         "and follows the setting: " + Theme.fontEditor)
+        if (window.at()) AppSettings.editorFont = test.notesFont
         // A click / tap on a block's text edits it at the character under the pointer (the
         // block scrolled into view first: a phone's screen ends above it).
         if (window.at()) {

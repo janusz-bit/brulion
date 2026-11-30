@@ -36,6 +36,7 @@ namespace brulion::editor::atr {
 class JournalView;
 class MediaSource;
 class PageView;
+struct PagePalette;
 }
 namespace brulion::atrament {
 template<class T>
@@ -163,6 +164,12 @@ class AtramentView : public brulion::atrament::AtramentItem {
     Q_PROPERTY(qreal calloutRadius MEMBER m_calloutRadius NOTIFY styleChanged FINAL)
     Q_PROPERTY(bool touchUi MEMBER m_touchUi NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor textColor MEMBER m_textColor NOTIFY styleChanged FINAL)
+    // The page's text font (Theme.fontEditor: the notes' font) and its code's (Theme.fontMono); empty:
+    // Atrament's defaults (Brulion Inter, Brulion JetBrains Mono).
+    Q_PROPERTY(QString fontFamily MEMBER m_fontFamily NOTIFY styleChanged FINAL)
+    Q_PROPERTY(QString codeFamily MEMBER m_codeFamily NOTIFY styleChanged FINAL)
+    // The text font the page is drawn with now (self-tests: the family reached the page).
+    Q_PROPERTY(QString drawnBodyFamily READ drawnBodyFamily NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor mutedColor MEMBER m_mutedColor NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor linkColor MEMBER m_linkColor NOTIFY styleChanged FINAL)
     Q_PROPERTY(QColor guideColor MEMBER m_guideColor NOTIFY styleChanged FINAL)
@@ -391,6 +398,7 @@ public:
     Q_INVOKABLE QPointF taskBoxPoint(int row) const;
     // The middle of drawn row `row`'s tick on the new look's margin, (−1, −1) without one.
     Q_INVOKABLE QPointF marginTickPoint(int row) const;
+    QString drawnBodyFamily() const;
     // The middle of a part of the database view in `row` as the last frame drew it, (−1, −1) when
     // not drawn: what the self-tests click and drag — `part` "cell" (`index` the view's row, then
     // `column`), "card" (a board's card or a calendar's pill by the view's row), "group" (a board's
@@ -728,6 +736,8 @@ private:
     qreal m_contentX = 0;
     qreal m_contentWidth = 0;
     QColor m_textColor{0x1f, 0x23, 0x28};
+    QString m_fontFamily;
+    QString m_codeFamily;
     QColor m_mutedColor{0x6e, 0x77, 0x81};
     QColor m_linkColor{0x3b, 0x5b, 0xdb};
     QColor m_guideColor{0x8c, 0x95, 0x9f, 0x59};
@@ -836,6 +846,8 @@ private:
     void connectEditing(const PageHandle &page);
     void connectTablesOf(const PageHandle &page);
     void styleOne(const PageHandle &page);
+    // The page's colours and fonts from this item's properties, over `p` (the page's own rest).
+    void paletteFromItem(brulion::editor::atr::PagePalette &p) const;
     void styleTablesOf(const PageHandle &page);
     void extrasOf(const PageHandle &page);
     void touchSelectionOf(const PageHandle &page);

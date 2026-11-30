@@ -707,14 +707,7 @@ void AtramentView::applyStyle()
         m.touch = m_touchUi;
         m.headingSizes[0] = m.fontSize;
         PagePalette p;
-        p.text = atColor(m_textColor);
-        p.code = p.text;
-        p.muted = atColor(m_mutedColor);
-        p.link = atColor(m_linkColor);
-        p.guide = atColor(m_guideColor);
-        if (m_ruleColor.isValid())
-            p.rule = atColor(m_ruleColor);
-        p.background = atColor(m_backgroundColor);
+        paletteFromItem(p);
         const MarginLook margin = marginLookFrom(m_marginLook);
         m_journal->entity.update(runtime().app, [&](JournalView &journal, at::Context<JournalView> &cx) {
             journal.setPageStyle(m, p, float(m_documentGutter), cx);
@@ -724,6 +717,30 @@ void AtramentView::applyStyle()
     forEachPage([this](const PageHandle &page) { styleOne(page); });
     applyTableStyle();
 #endif
+}
+
+#ifdef BRULION_HAS_ATRAMENT_EDITOR
+// (Only the editor's code calls it.)
+void AtramentView::paletteFromItem(brulion::editor::atr::PagePalette &p) const
+{
+    p.text = atColor(m_textColor);
+    p.code = p.text;
+    p.muted = atColor(m_mutedColor);
+    p.link = atColor(m_linkColor);
+    p.guide = atColor(m_guideColor);
+    if (m_ruleColor.isValid())
+        p.rule = atColor(m_ruleColor);
+    p.background = atColor(m_backgroundColor);
+    if (!m_fontFamily.isEmpty())
+        p.bodyFamily = m_fontFamily.toStdU16String();
+    if (!m_codeFamily.isEmpty())
+        p.codeFamily = m_codeFamily.toStdU16String();
+}
+#endif
+
+QString AtramentView::drawnBodyFamily() const
+{
+    return fromPage([](const auto &page) { return QString::fromStdU16String(page.palette().bodyFamily); }, QString());
 }
 
 void AtramentView::styleOne(const PageHandle &handle)
@@ -746,14 +763,7 @@ void AtramentView::styleOne(const PageHandle &handle)
         m.touch = m_touchUi;
         m.headingSizes[0] = m.fontSize;
         PagePalette p = page.palette();
-        p.text = atColor(m_textColor);
-        p.code = p.text;
-        p.muted = atColor(m_mutedColor);
-        p.link = atColor(m_linkColor);
-        p.guide = atColor(m_guideColor);
-        if (m_ruleColor.isValid())
-            p.rule = atColor(m_ruleColor);
-        p.background = atColor(m_backgroundColor);
+        paletteFromItem(p);
         if (!day)
             page.setStyle(m, p);
         page.setSelectionLook({atColor(m_bandColor), atColor(m_ringColor), float(m_bandRadius)});
