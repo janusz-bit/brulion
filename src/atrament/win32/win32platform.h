@@ -52,6 +52,9 @@ public:
     // The loop until `done()` holds (checked after each round) or `timeout` passes; false: it did
     // not hold in time, or WM_QUIT came.
     bool runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout);
+    // Under another loop (the app's entry runs Qt's): the last window closed posts WM_QUIT, which
+    // ends that loop as it ends run().
+    void quitWhenAllClosed();
 
     // How the user set Windows to look and move (read again when Windows says a setting changed;
     // each window's Callbacks::appearanceChanged is told then). A window's title bar follows its

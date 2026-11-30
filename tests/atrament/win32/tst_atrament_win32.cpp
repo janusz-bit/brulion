@@ -2895,6 +2895,36 @@ TEST(timersUnderAnotherLoop)
     CHECK(std::chrono::steady_clock::now() - start >= 90ms);
 }
 
+TEST(lastWindowClosedQuitsAnotherLoop)
+{
+    // The app's entry runs Qt's loop: the last window closed posts WM_QUIT, which ends it (as the
+    // platform's own run() ends) — asked for, so tests that open windows one after another keep
+    // their loop.
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    platform->quitWhenAllClosed();
+    auto first = platform->openWindow({u"Pierwsze", {200, 100}});
+    auto second = platform->openWindow({u"Drugie", {200, 100}});
+    const auto pumpUntilQuit = [](std::chrono::milliseconds most) {
+        const auto deadline = std::chrono::steady_clock::now() + most;
+        while (std::chrono::steady_clock::now() < deadline) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT)
+                    return true;
+                DispatchMessageW(&msg);
+            }
+        }
+        return false;
+    };
+    SendMessageW(HWND(Win32Platform::handleOf(*first)), WM_CLOSE, 0, 0);
+    CHECK(!pumpUntilQuit(200ms)); // (one still open)
+    SendMessageW(HWND(Win32Platform::handleOf(*second)), WM_CLOSE, 0, 0);
+    CHECK(pumpUntilQuit(2s));
+}
+
 TEST(clipboard)
 {
     auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());

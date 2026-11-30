@@ -115,6 +115,11 @@ struct Win32Platform::State {
     Appearance appearance;
 
     void runDue() { queue.runDue(Clock::now()); }
+    bool quitWhenAllClosed = false;
+    bool allClosed() const
+    {
+        return std::none_of(windows.begin(), windows.end(), [](const Win32Window *w) { return !w->closed(); });
+    }
     // The due tasks, then a timer of the wake window's for the next one: whatever loop gets the
     // thread's messages — this platform's, Qt's dispatcher for the app's QtCore code, a modal one
     // (DoDragDrop, a dialog) — runs the queue's timers on time.
@@ -691,6 +696,8 @@ LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
         m_closed = true;
         if (m_callbacks.closed)
             m_callbacks.closed();
+        if (m_platform.m_state->quitWhenAllClosed && m_platform.m_state->allClosed())
+            PostQuitMessage(0);
         return 0; // (destroyed with the PlatformWindow)
     default: break;
     }
@@ -883,12 +890,13 @@ bool Win32Platform::runUntil(const std::function<bool()> &done, std::chrono::mil
 int Win32Platform::run()
 {
     const State &s = *m_state;
-    const bool allClosed = runUntil(
-            [&s] {
-                return std::none_of(s.windows.begin(), s.windows.end(), [](Win32Window *w) { return !w->closed(); });
-            },
-            std::chrono::hours(24 * 365));
+    const bool allClosed = runUntil([&s] { return s.allClosed(); }, std::chrono::hours(24 * 365));
     return s.quit ? s.quitCode : allClosed ? 0 : 1;
+}
+
+void Win32Platform::quitWhenAllClosed()
+{
+    m_state->quitWhenAllClosed = true;
 }
 
 IDropTarget *Win32Platform::dropTargetOf(const PlatformWindow &window)
