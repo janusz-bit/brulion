@@ -3064,7 +3064,12 @@ NDK calls: `ANativeWindow_fromSurface`, `AChoreographer` for the frame, `ALooper
   (`WINDOW_FORMAT_RGBA_8888`, premultiplied — the renderer's own pixel order, so a row is a
   `memcpy`). The scale is the display's density (`DisplayMetrics.density`: a logical px is a dp),
   the content size the view's size in dp. Without a surface (the app in the background) a frame is
-  not drawn, only remembered. The GPU renderer (Vulkan / GLES) comes from the GPU stream.
+  not drawn, only remembered. The GPU renderer through gpu/'s `GpuPresenter` (WebGPU over
+  wgpu-native, Vulkan only; `scripts/wgpu-native-android.sh` builds it, `scripts/atrament-android.sh`
+  links it in statically when it is there) draws when `debug.atrament.renderer=gpu` asks for it,
+  the CPU renderer otherwise or when it cannot (no Vulkan); its WebGPU surface goes before the
+  window it is on. On the emulator (API 36, Vulkan through swangle) the gallery's frames are the
+  GPU's and the 33 checks pass with it (`ATRAMENT_EMULATOR_RENDERER=gpu`).
 * **Input** (`androidinput.{h,cpp}`, pure: built and tested everywhere): a `MotionEvent`'s action,
   pointer, tool type and buttons → MouseDown / MouseMove / MouseUp with `PointerKind::Touch`,
   `Pen` or `Mouse` (the first pointer only; a second finger cancels, as the window's touch
