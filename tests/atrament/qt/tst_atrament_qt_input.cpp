@@ -14,6 +14,7 @@
 #include <QSignalSpy>
 #include <QTextCharFormat>
 #include <QtTest>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <memory>
 #include <string>
@@ -60,7 +61,9 @@ struct View {
                 .gap(10)
                 .textSize(16)
                 .child(div().h(30).child(search))
-                .child(div().h(80).child(note))
+                .child(div().h(80).child(note).onPinch([](const PinchEvent &, Window &w, App &) {
+                    w.stopPropagation(); // (the note's zoom: the pinch used)
+                }))
                 .child(canvas([this](Rect, Window &w, App &) {
                     // The window's every release (a cancelled one is over nothing: no element's).
                     w.onMouseEvent([this](const PlatformInput &input, DispatchPhase phase, Window &, App &) {
@@ -171,6 +174,7 @@ private Q_SLOTS:
     void pressOverNothingGoesThrough();
     void unnamedButtonGoesThrough();
     void releaseEndsThePress();
+    void unusedPinchGoesThrough();
 };
 
 void TestAtramentQtInput::initTestCase()
@@ -501,6 +505,22 @@ protected:
         event->accept();
     }
 };
+// Counts the native gestures (a touchpad's pinch) that reach it.
+class GestureCounter : public QQuickItem {
+public:
+    explicit GestureCounter(QQuickItem *parent) : QQuickItem(parent) { }
+    int gestures = 0;
+
+protected:
+    bool event(QEvent *e) override
+    {
+        if (e->type() != QEvent::NativeGesture)
+            return QQuickItem::event(e);
+        ++gestures;
+        e->accept();
+        return true;
+    }
+};
 } // namespace
 
 // A press over nothing of the window's (no element there takes it) goes on to the items under the
@@ -543,6 +563,30 @@ void TestAtramentQtInput::releaseEndsThePress()
     QCOMPARE(f.view.read(f.app).cancelled, 1);
     QTest::mouseRelease(&f.window, Qt::LeftButton, {}, kNote);
     QCOMPARE(f.view.read(f.app).releases, 1);
+}
+
+// A touchpad's pinch nothing of the window's uses goes on to the items under the Atrament item
+// (a PinchHandler there); one an element uses stays the window's.
+void TestAtramentQtInput::unusedPinchGoesThrough()
+{
+    Fixture f;
+    GestureCounter under(f.window.contentItem());
+    under.setSize(QSizeF(320, 200));
+    under.setZ(-1);
+    static QPointingDevice *touchpad = QTest::createTouchDevice(QInputDevice::DeviceType::TouchPad);
+    QWindowSystemInterface::handleGestureEventWithRealValue(&f.window, 1, touchpad, Qt::ZoomNativeGesture, 0.25,
+                                                            kSearch, f.window.mapToGlobal(kSearch));
+    QCoreApplication::processEvents();
+    QCOMPARE(under.gestures, 1);
+    QWindowSystemInterface::handleGestureEventWithRealValue(&f.window, 2, touchpad, Qt::ZoomNativeGesture, 0.25, kNote,
+                                                            f.window.mapToGlobal(kNote));
+    QCoreApplication::processEvents();
+    QCOMPARE(under.gestures, 1);
+    // A touchpad's other gestures are no one's of the window's, over the note too.
+    QWindowSystemInterface::handleGestureEvent(&f.window, 3, touchpad, Qt::BeginNativeGesture, kNote,
+                                               f.window.mapToGlobal(kNote));
+    QCoreApplication::processEvents();
+    QCOMPARE(under.gestures, 2);
 }
 
 QTEST_MAIN(TestAtramentQtInput)

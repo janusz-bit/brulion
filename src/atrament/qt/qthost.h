@@ -61,11 +61,13 @@
 #include <QRectF>
 #include <QSizeF>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
 
+class QNativeGestureEvent;
 class QTimer;
 
 namespace brulion::atrament {
@@ -181,6 +183,7 @@ protected:
     void hoverMoveEvent(QHoverEvent *event) override;
     void hoverLeaveEvent(QHoverEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
+    bool event(QEvent *event) override;
     void touchEvent(QTouchEvent *event) override;
     void touchUngrabEvent() override;
     void mouseUngrabEvent() override;
@@ -227,6 +230,15 @@ private:
     // is the pointer).
     void touchPoint(QTouchEvent *event, const QEventPoint &point, const PointerButton &at);
     void touchMoved(QTouchEvent *event, const QEventPoint &point, const PointerButton &at);
+    // Two fingers (docs/ATRAMENT.md "Two fingers"): a second one down starts the pinch, the
+    // pinch's fingers step it, the first of them up ends it.
+    void startPinch(const QTouchEvent *event, const QEventPoint &second);
+    void pinchTouch(const QTouchEvent *event);
+    bool sendPinch(TouchPhase phase);
+    // The touch ends without its release (cancelled, its grab taken): its press or its pinch.
+    void cancelTouch();
+    // A touchpad's pinch (Qt's ZoomNativeGesture and its end).
+    void nativeGesture(QNativeGestureEvent *event);
     // The press in progress ends without a release (its grab was taken, the touch cancelled).
     void cancelPointer();
     bool gpuAvailable() const;
@@ -279,6 +291,16 @@ private:
     std::optional<MouseButton> m_pressedButton;
     PointerKind m_pressedPointer = PointerKind::Mouse;
     int m_touchId = -1;
+    // The two fingers' pinch: their ids, where they were last, their distance at the step before.
+    struct TouchPinch {
+        std::array<int, 2> ids{-1, -1};
+        std::array<Point, 2> at;
+        float distance = 0;
+        Modifiers modifiers;
+    };
+    std::optional<TouchPinch> m_pinch;
+    bool m_touchResting = false;          // after a pinch: the fingers still down are no one's until the last lifts
+    std::optional<Point> m_touchpadPinch; // a touchpad's pinch in progress, at its last step
     // A finger (or a pen) pressed on a hosted child, followed by the window's touch gesture until
     // it scrolls (then the item takes it: m_touchId) or lifts. The last point seen: the filter is
     // asked again for each child the same event is delivered to.

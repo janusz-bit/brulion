@@ -29,6 +29,7 @@
 #include <rhi/qrhi.h>
 
 #include <algorithm>
+#include <cmath>
 
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
@@ -1253,28 +1254,38 @@ void AtramentItem::touchEvent(QTouchEvent *event)
 {
     event->accept(); // all of it: no mouse is made of it for the item or for anything below
     if (event->type() == QEvent::TouchCancel) {
-        cancelPointer();
+        cancelTouch();
+        return;
+    }
+    if (m_pinch || m_touchResting) {
+        pinchTouch(event);
         return;
     }
     const auto followed = [this](const QEventPoint &p) { return p.id() == m_touchId; };
     if (m_touchId >= 0 && std::none_of(event->points().cbegin(), event->points().cend(), followed))
         cancelPointer(); // the finger the item followed is gone without its release (a lost grab)
     const Modifiers modifiers = modifiersFromQt(event->modifiers());
-    for (const QEventPoint &point : event->points())
+    for (const QEventPoint &point : event->points()) {
         touchPoint(event, point,
                    {MouseButton::Left,
                     {float(point.position().x()), float(point.position().y())},
                     modifiers,
                     PointerKind::Touch,
                     EventTime(point.timestamp() ? point.timestamp() : event->timestamp())});
+        if (m_pinch)
+            return; // (the rest of the event is the pinch's start)
+    }
 }
 
+// A finger down is the pointer (until it lifts), a second one the pinch; the pointer's moves and
+// release are the window's, other fingers' nothing.
 void AtramentItem::touchPoint(QTouchEvent *event, const QEventPoint &point, const PointerButton &at)
 {
-    if (m_touchId < 0) {
-        // The first finger down is the pointer (until it lifts); more fingers are ignored.
-        if (point.state() != QEventPoint::State::Pressed)
+    if (point.state() == QEventPoint::State::Pressed) {
+        if (m_touchId >= 0) {
+            startPinch(event, point);
             return;
+        }
         // Pressed on a hosted child that took nothing: the item's own press from here on (the
         // window starts afresh).
         if (point.id() == m_hostedTouch.id)
@@ -1302,17 +1313,126 @@ void AtramentItem::touchMoved(QTouchEvent *event, const QEventPoint &point, cons
     e.pointer = PointerKind::Touch;
     e.time = at.time;
     m_mouse = at.position;
-    const bool wasScrolling = m_window && m_window->touchScrolling();
     send(e);
-    if (!wasScrolling && m_window && m_window->touchScrolling())
+    if (m_window && m_window->touchScrolling())
         cancelHostedGrabbers(event, point); // a scroll taps no hosted child either
+}
+
+// A second finger down while the first is followed: the first's press cancelled (no tap, no drag,
+// no fling), the pinch started at the two fingers' centre.
+void AtramentItem::startPinch(const QTouchEvent *event, const QEventPoint &second)
+{
+    // Where the followed finger was (a stationary point's position is the one before: Qt's tests
+    // leave it out).
+    Point first = m_mouse;
+    for (const QEventPoint &p : event->points())
+        if (p.id() == m_touchId && p.state() != QEventPoint::State::Stationary)
+            first = {float(p.position().x()), float(p.position().y())};
+    const int firstId = m_touchId;
+    cancelPointer();
+    m_pinch = TouchPinch{.ids = {firstId, second.id()},
+                         .at = {first, Point{float(second.position().x()), float(second.position().y())}},
+                         .modifiers = modifiersFromQt(event->modifiers())};
+    sendPinch(TouchPhase::Started);
+}
+
+// The pinch's fingers in an event: a step when either moved, the end when either lifted (the rest
+// no one's until the last lifts); after it, nothing until then.
+void AtramentItem::pinchTouch(const QTouchEvent *event)
+{
+    if (!m_pinch) {
+        m_touchResting = event->type() != QEvent::TouchEnd;
+        return;
+    }
+    bool moved = false;
+    bool lifted = false;
+    for (const QEventPoint &p : event->points()) {
+        const auto finger = std::find(m_pinch->ids.cbegin(), m_pinch->ids.cend(), p.id());
+        if (finger == m_pinch->ids.cend() || p.state() == QEventPoint::State::Stationary)
+            continue; // (a third finger; one that did not move)
+        lifted = lifted || p.state() == QEventPoint::State::Released;
+        moved = moved || p.state() == QEventPoint::State::Updated;
+        m_pinch->at[std::size_t(finger - m_pinch->ids.cbegin())] = {float(p.position().x()), float(p.position().y())};
+    }
+    m_pinch->modifiers = modifiersFromQt(event->modifiers());
+    if (lifted) {
+        sendPinch(TouchPhase::Ended);
+        m_pinch.reset();
+        m_touchResting = event->type() != QEvent::TouchEnd;
+    } else if (moved) {
+        sendPinch(TouchPhase::Moved);
+    }
+}
+
+// A pinch's step around the two fingers' centre: its scale relative to the step before (1 at its
+// start and end, and while the fingers are on one point).
+bool AtramentItem::sendPinch(TouchPhase phase)
+{
+    const auto [a, b] = m_pinch->at;
+    const float distance = std::hypot(b.x - a.x, b.y - a.y);
+    PinchEvent e;
+    e.position = {(a.x + b.x) / 2, (a.y + b.y) / 2};
+    e.phase = phase;
+    e.modifiers = m_pinch->modifiers;
+    e.pointer = PointerKind::Touch;
+    if (phase == TouchPhase::Moved && m_pinch->distance > 0 && distance > 0)
+        e.scale = distance / m_pinch->distance;
+    m_pinch->distance = distance;
+    return send(e);
+}
+
+void AtramentItem::cancelTouch()
+{
+    if (m_pinch) {
+        sendPinch(TouchPhase::Ended);
+        m_pinch.reset();
+    }
+    m_touchResting = false;
+    cancelPointer();
+}
+
+bool AtramentItem::event(QEvent *event)
+{
+    if (event->type() != QEvent::NativeGesture)
+        return QQuickItem::event(event);
+    nativeGesture(static_cast<QNativeGestureEvent *>(event));
+    return true;
+}
+
+// A touchpad's pinch: Started at its first step, a step's scale 1 + the gesture's value, Ended
+// with the gesture; its pointer the mouse's (the cursor's hover stays). Taken only when something
+// used it, as the wheel: a PinchHandler under the item gets the rest.
+void AtramentItem::nativeGesture(QNativeGestureEvent *event)
+{
+    const Point p{float(event->position().x()), float(event->position().y())};
+    PinchEvent e;
+    e.position = p;
+    e.modifiers = modifiersFromQt(event->modifiers());
+    e.pointer = PointerKind::Mouse;
+    bool took = false;
+    if (event->gestureType() == Qt::ZoomNativeGesture) {
+        if (!m_touchpadPinch) {
+            e.phase = TouchPhase::Started;
+            send(e);
+        }
+        m_touchpadPinch = p;
+        e.phase = TouchPhase::Moved;
+        e.scale = float(1 + event->value());
+        took = send(e);
+    } else if (event->gestureType() == Qt::EndNativeGesture && m_touchpadPinch) {
+        e.position = *m_touchpadPinch;
+        e.phase = TouchPhase::Ended;
+        m_touchpadPinch.reset();
+        took = send(e);
+    }
+    event->setAccepted(took);
 }
 
 void AtramentItem::touchUngrabEvent()
 {
     // Also after every release of the last finger: only a touch still down was taken away.
-    if (m_touchId >= 0)
-        cancelPointer();
+    if (m_touchId >= 0 || m_pinch || m_touchResting)
+        cancelTouch();
 }
 
 void AtramentItem::mouseMoveEvent(QMouseEvent *event)

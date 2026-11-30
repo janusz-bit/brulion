@@ -538,7 +538,7 @@ dragging; the wheel does as before.
   the press as cancelled. Not the mouse Qt Quick makes of a touch: that one says nothing when the
   touch is cancelled or stolen (a press stuck down, a scroll that never ends), brings hover events
   where the finger was and double clicks of its own; and the touch events have the second finger
-  for a pinch later. A pen comes as the mouse Qt makes of it, of kind Pen, and scrolls as a finger.
+  for a pinch (below). A pen comes as the mouse Qt makes of it, of kind Pen, and scrolls as a finger.
 * **Over hosted Qt Quick items** (qthost.h "Hosted children": a QML delegate over a row Atrament
   does not draw) the item filters its children's touch events, as a Flickable does its delegates':
   the window's gesture follows a finger pressed on a child without giving its elements the press
@@ -552,8 +552,19 @@ dragging; the wheel does as before.
   press on an element of the window's that claims its drag (a selection's grip over a hosted row)
   is the item's at once: the child never has it. A press that no child takes reaches the item as
   any other. The wheel a child leaves reaches the item by Qt Quick's own delivery.
-* Left for later: two fingers (pinch, two-finger scroll), an overscroll effect, smooth
-  programmatic scrolling.
+* **Two fingers** (2026-11-30, once the views were Atrament's by default: the graph had lost its
+  pinch on the phone — its QML PinchHandler under the item gets no touch) make a pinch, as
+  Android's `MotionRouter` and the browser's: a second finger down while the first is followed
+  cancels the first's press (a cancelled release: no tap, no drag, no fling) and starts a
+  `PinchEvent` (Started, scale 1, at the two fingers' centre); while both are down an event that
+  moves either is a step (Moved, its scale their distance over the step before's, at their
+  centre); the first of them up, a cancelled touch or a grab taken ends it (Ended), and the fingers
+  still down are no one's until the last lifts. A third finger changes nothing. A touchpad's pinch
+  comes as Qt's `ZoomNativeGesture` (a `QNativeGestureEvent`, its value the step's scale − 1):
+  Started at its first step, Ended at `EndNativeGesture`, its pointer Mouse (the cursor's hover
+  stays); the item takes it only when something used it, as the wheel — a PinchHandler under the
+  item gets the rest.
+* Left for later: two-finger scroll, an overscroll effect, smooth programmatic scrolling.
 
 ### Accessibility
 

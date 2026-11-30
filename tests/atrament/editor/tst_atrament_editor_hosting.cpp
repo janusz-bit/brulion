@@ -348,6 +348,12 @@ void TestAtramentEditorHosting::tapStaysTheDelegates()
     QTest::touchEvent(&f.window, f.finger).press(0, f.centre(table));
     QTest::touchEvent(&f.window, f.finger).release(0, f.centre(table));
     QCOMPARE(table->property("taps").toInt(), 1);
+    // A finger that moves a little (within the slop) taps it too: only a scroll takes the TapHandler's
+    // passive grab away.
+    QTest::touchEvent(&f.window, f.finger).press(0, f.centre(table));
+    QTest::touchEvent(&f.window, f.finger).move(0, f.centre(table) + QPoint(0, 2));
+    QTest::touchEvent(&f.window, f.finger).release(0, f.centre(table) + QPoint(0, 2));
+    QCOMPARE(table->property("taps").toInt(), 2);
     // The footer's room under the blocks takes its tap too.
     QTest::touchEvent(&f.window, f.finger).press(0, f.centre(f.footer));
     QTest::touchEvent(&f.window, f.finger).release(0, f.centre(f.footer));
