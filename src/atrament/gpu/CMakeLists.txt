@@ -90,6 +90,11 @@ else()
 endif()
 target_link_libraries(brulion_atrament_gpupresent PRIVATE brulion_atrament_webgpu)
 target_compile_definitions(brulion_atrament_gpupresent PRIVATE ATRAMENT_HAS_WEBGPU)
+# In the browser, WebGL2 where WebGPU is not (or ?renderer=webgl2).
+if(EMSCRIPTEN AND TARGET brulion_atrament_webgl2)
+    target_link_libraries(brulion_atrament_gpupresent PRIVATE brulion_atrament_webgl2)
+    target_compile_definitions(brulion_atrament_gpupresent PRIVATE ATRAMENT_HAS_WEBGL2)
+endif()
 # The renderer against the CPU renderer on this machine's adapter, without Qt (the platforms' own
 # builds: CI's Win32 runner with WARP, Android, the Nix sandbox).
 add_executable(atrament-gpu-check gpucheck.cpp)
