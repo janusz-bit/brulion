@@ -8,6 +8,7 @@
 //   auto host = platform->openWindow({u"Galeria", {1100, 800}});
 //   app.openWindow(*host, root);
 //   return platform->run(); // until the last window is closed
+#include "freedesktop/loopplatform.h"
 #include "ui/platform.h"
 
 #include <chrono>
@@ -21,7 +22,7 @@ namespace brulion::atrament::wayland {
 
 class WaylandWindow;
 
-class WaylandPlatform final : public Platform {
+class WaylandPlatform final : public freedesktop::LoopPlatform {
 public:
     // The compositor's display (`name`; null: WAYLAND_DISPLAY), its globals bound; null when there
     // is none or it lacks wl_compositor, wl_shm or xdg_wm_base.
@@ -31,20 +32,9 @@ public:
     WaylandPlatform &operator=(const WaylandPlatform &) = delete;
 
     std::unique_ptr<PlatformWindow> openWindow(const WindowOptions &options) override;
-    void post(std::function<void()> task) override;
-    TimerId postDelayed(std::chrono::milliseconds delay, std::function<void()> task) override;
-    void cancel(TimerId timer) override;
-    std::chrono::steady_clock::time_point now() const override { return std::chrono::steady_clock::now(); }
     // The seat's selection (wl_data_device; the process's own without a seat).
     void writeClipboard(std::u16string_view text) override;
     std::optional<std::u16string> readClipboard() override;
-
-    // The loop: the compositor's events, posted tasks and due timers, until every window opened is
-    // closed (its exit code: 0) or the connection is lost (1).
-    int run();
-    // The loop until `done()` holds (checked after each round) or `timeout` passes; false: it did
-    // not hold in time, or the connection was lost.
-    bool runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout);
 
     // For tests: frames presented by every window, the last buffer committed (ARGB8888) and its
     // stride in bytes.
@@ -67,7 +57,8 @@ public:
 private:
     friend class WaylandWindow;
     WaylandPlatform();
-    bool round(std::chrono::milliseconds wait);
+    bool round(std::chrono::milliseconds wait) override;
+    bool allClosed() const override;
     void readEvents(short revents);
 
     std::unique_ptr<Globals> m_globals;

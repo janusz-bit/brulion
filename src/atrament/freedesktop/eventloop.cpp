@@ -4,6 +4,8 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <algorithm>
+
 namespace brulion::atrament::freedesktop {
 
 using Clock = std::chrono::steady_clock;
@@ -42,6 +44,24 @@ std::chrono::milliseconds EventLoop::untilNextTimer(std::chrono::milliseconds mo
 void EventLoop::runDue()
 {
     m_queue.runDue(Clock::now());
+}
+
+bool EventLoop::runUntil(const std::function<bool(std::chrono::milliseconds)> &round, const std::function<bool()> &done,
+                         std::chrono::milliseconds timeout)
+{
+    const auto deadline = Clock::now() + timeout;
+    while (!done()) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+        if (left.count() <= 0 || !round(std::min(left, std::chrono::milliseconds(100))))
+            return done();
+    }
+    return true;
+}
+
+int EventLoop::runWhileOpen(const std::function<bool(std::chrono::milliseconds)> &round,
+                            const std::function<bool()> &allClosed)
+{
+    return runUntil(round, allClosed, std::chrono::hours(24 * 365)) ? 0 : 1;
 }
 
 short EventLoop::round(int fd, std::chrono::milliseconds wait)

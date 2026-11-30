@@ -30,6 +30,14 @@ public:
     std::chrono::milliseconds untilNextTimer(std::chrono::milliseconds most) const;
     void runDue();
 
+    // Rounds of `round` (one wait of at most its argument, false: the connection is lost) until
+    // `done()` holds or `timeout` passes: whether it held. A platform's runUntil and run.
+    static bool runUntil(const std::function<bool(std::chrono::milliseconds)> &round, const std::function<bool()> &done,
+                         std::chrono::milliseconds timeout);
+    // Until every window is closed (0) or the connection is lost (1).
+    static int runWhileOpen(const std::function<bool(std::chrono::milliseconds)> &round,
+                            const std::function<bool()> &allClosed);
+
 private:
     int m_wake = -1;
     TaskQueue m_queue; // (the tasks and timers: ui/taskqueue.h)

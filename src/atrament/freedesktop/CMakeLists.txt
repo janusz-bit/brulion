@@ -14,6 +14,6 @@ if(NOT ATRAMENT_XKB_FOUND)
     return()
 endif()
 brulion_add_atrament_module(freedesktop
-    SOURCES eventloop.cpp eventloop.h xkbinput.cpp xkbinput.h
+    SOURCES eventloop.cpp eventloop.h loopplatform.h xkbinput.cpp xkbinput.h
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_XKB)

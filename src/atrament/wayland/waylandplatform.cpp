@@ -185,7 +185,7 @@ struct WaylandPlatform::Globals {
     std::uint32_t enterSerial = 0; // the pointer's last enter (a cursor is set for it)
     std::optional<std::uint32_t> cursorShown;
     std::uint32_t attached = 0; // the seat's capabilities taken
-    EventLoop loop;             // tasks, timers and the display's fd
+    EventLoop *loop = nullptr;  // tasks, timers and the display's fd
     bool lost = false;
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
     std::unique_ptr<WebGpuDevice> gpu; // the windows' GPU device (made by the first one to need it)
@@ -508,13 +508,14 @@ std::unique_ptr<WaylandPlatform> WaylandPlatform::connect(const char *name)
         return nullptr;
     std::unique_ptr<WaylandPlatform> p(new WaylandPlatform);
     Globals &g = *p->m_globals;
+    g.loop = &p->loop();
     g.display = display;
     g.input.send = [](InputRouter::Target t, const PlatformInput &e) { static_cast<WaylandWindow *>(t)->send(e); };
     g.input.activate = [](InputRouter::Target t, bool active) { static_cast<WaylandWindow *>(t)->setActive(active); };
     g.input.schedule = [&g](std::chrono::milliseconds delay, std::function<void()> task) {
-        return g.loop.postDelayed(delay, std::move(task));
+        return g.loop->postDelayed(delay, std::move(task));
     };
-    g.input.cancel = [&g](TimerId id) { g.loop.cancel(id); };
+    g.input.cancel = [&g](TimerId id) { g.loop->cancel(id); };
     g.registry = wl_display_get_registry(display);
     wl_registry_add_listener(g.registry, &kRegistry, &g);
     wl_display_roundtrip(display);
@@ -574,30 +575,15 @@ std::unique_ptr<PlatformWindow> WaylandPlatform::openWindow(const WindowOptions 
     return std::make_unique<WaylandWindow>(*this, options);
 }
 
-void WaylandPlatform::post(std::function<void()> task)
-{
-    m_globals->loop.post(std::move(task));
-}
-
-TimerId WaylandPlatform::postDelayed(std::chrono::milliseconds delay, std::function<void()> task)
-{
-    return m_globals->loop.postDelayed(delay, std::move(task));
-}
-
-void WaylandPlatform::cancel(TimerId timer)
-{
-    m_globals->loop.cancel(timer);
-}
-
 bool WaylandPlatform::round(std::chrono::milliseconds wait)
 {
     Globals &g = *m_globals;
     while (wl_display_prepare_read(g.display) != 0)
         wl_display_dispatch_pending(g.display);
     wl_display_flush(g.display); // (a full socket: what is left goes in the next round)
-    readEvents(g.loop.round(wl_display_get_fd(g.display), wait));
+    readEvents(g.loop->round(wl_display_get_fd(g.display), wait));
     wl_display_dispatch_pending(g.display);
-    g.loop.runDue();
+    g.loop->runDue();
     wl_display_flush(g.display);
     return !g.lost;
 }
@@ -611,17 +597,6 @@ void WaylandPlatform::readEvents(short revents)
         return;
     }
     g.lost = g.lost || wl_display_read_events(g.display) < 0;
-}
-
-bool WaylandPlatform::runUntil(const std::function<bool()> &done, std::chrono::milliseconds timeout)
-{
-    const auto deadline = Clock::now() + timeout;
-    while (!done()) {
-        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
-        if (left.count() <= 0 || !round(std::min(left, std::chrono::milliseconds(100))))
-            return done();
-    }
-    return true;
 }
 
 void WaylandPlatform::writeClipboard(std::u16string_view text)
@@ -649,17 +624,10 @@ bool WaylandPlatform::hasCursorShapes() const
     return m_globals->cursorDevice;
 }
 
-int WaylandPlatform::run()
+bool WaylandPlatform::allClosed() const
 {
-    const Globals &g = *m_globals;
-    return runUntil(
-                   [&g] {
-                       return std::none_of(g.windows.begin(), g.windows.end(),
-                                           [](WaylandWindow *w) { return !w->closed(); });
-                   },
-                   std::chrono::hours(24 * 365))
-                   ? 0
-                   : 1;
+    const auto &windows = m_globals->windows;
+    return std::none_of(windows.begin(), windows.end(), [](WaylandWindow *w) { return !w->closed(); });
 }
 
 // --- WaylandWindow --------------------------------------------------------------------------------
