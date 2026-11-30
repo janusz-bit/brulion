@@ -360,36 +360,65 @@ check "the input method was restarted for the field (fieldChanged 5)" adb_log_ha
 
 info "M4's gate on Android: what the process loaded (no QtGui, no QtQuick)"
 # The libraries a running process mapped (the emulator's userdebug image: su reads its maps).
-loaded_libs() { # <package>
+# The shared libraries a package's process mapped: by their names, and — stored uncompressed in the
+# APK (extractNativeLibs=false), mapped from base.apk — by the APK's entry at the mapping's offset.
+loaded_libs() { # <package> <its APK>
   local pid
   pid=$(adb shell pidof "$1" | tr -d '\r')
   [[ -n $pid ]] || return 1
-  adb shell su 0 cat "/proc/$pid/maps" | grep -o '[^/ ]*\.so' | sort -u
+  adb shell su 0 cat "/proc/$pid/maps" >"$OUT/maps-$1.txt"
+  python3 -I - "$2" "$OUT/maps-$1.txt" <<'PY'
+import sys, zipfile
+entries = []
+with open(sys.argv[1], 'rb') as f:
+    for i in zipfile.ZipFile(sys.argv[1]).infolist():
+        f.seek(i.header_offset + 26)
+        n, x = int.from_bytes(f.read(2), 'little'), int.from_bytes(f.read(2), 'little')
+        start = i.header_offset + 30 + n + x
+        entries.append((start, start + i.compress_size, i.filename.rsplit('/', 1)[-1]))
+names = set()
+for line in open(sys.argv[2]):
+    parts = line.split()
+    if len(parts) < 6:
+        continue
+    if parts[5].endswith('.so'):
+        names.add(parts[5].rsplit('/', 1)[-1])
+    elif parts[5].endswith('/base.apk'):
+        offset = int(parts[2], 16)
+        names.update(n for a, b, n in entries if a <= offset < b and n.endswith('.so'))
+print('\n'.join(sorted(names)))
+PY
 }
 adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
 sleep 2
-loaded_libs "$PKG" >"$OUT/gallery-libs.txt" || true
-no_qt_loaded() { [[ -s $OUT/gallery-libs.txt ]] && ! grep -q -i 'qt' "$OUT/gallery-libs.txt"; }
+loaded_libs "$PKG" "$APK" >"$OUT/gallery-libs.txt" || true
+# (Its own library among them: the APK's libraries are seen at all.)
+no_qt_loaded() { grep -q -x libatramentgallery.so "$OUT/gallery-libs.txt" && ! grep -q -i 'qt' "$OUT/gallery-libs.txt"; }
 check "the gallery's process loaded no Qt library ($(grep -c . "$OUT/gallery-libs.txt") libraries)" no_qt_loaded
-# ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK>: the app itself (M4's gate). Until the app's entry in
-# Atrament (makeApp / openApp) it loads QtGui and QtQuick: an expected failure, reported and not
-# counted, unless ATRAMENT_M4_GATE=enforce.
+# ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK> (scripts/atrament-android-app.sh: the app's entry on
+# this platform, src/app/entry/android): the app itself — it opens its notebook and draws, and M4's
+# gate. Until its C++ leaves QtGui (as on Linux: tst_atrament_m4gate) it loads QtGui: an expected
+# failure, reported and not counted, unless ATRAMENT_M4_GATE=enforce.
 if [[ -n ${ATRAMENT_M4_APP_APK:-} ]]; then
   aapt2=$(find "$SDK/build-tools" -name aapt2 | sort | tail -n1)
   APP_PKG=$("$aapt2" dump packagename "$ATRAMENT_M4_APP_APK" 2>/dev/null || true)
   adb install -r "$ATRAMENT_M4_APP_APK" >/dev/null
   adb shell monkey -p "$APP_PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
   sleep 15
-  loaded_libs "$APP_PKG" >"$OUT/app-libs.txt" || true
-  qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ')
-  if [[ ! -s $OUT/app-libs.txt ]]; then
+  app_started() { adb logcat -d -s Brulion:I | grep -F "started: " >/dev/null; }
+  check "the app ($APP_PKG) opened its notebook" app_started
+  shot app
+  check "the app draws its window" many_colours app
+  loaded_libs "$APP_PKG" "$ATRAMENT_M4_APP_APK" >"$OUT/app-libs.txt" || true
+  qt_quick=$(grep -E -i 'libQt6(Gui|Quick)[^ ]*\.so' "$OUT/app-libs.txt" | tr '\n' ' ' || true)
+  if ! grep -q -x libbrulionatrament.so "$OUT/app-libs.txt"; then
     check "the app ($APP_PKG) runs, its libraries read" false
   elif [[ -z $qt_quick ]]; then
     check "M4's gate: the app ($APP_PKG) loaded no QtGui / QtQuick" true
   elif [[ ${ATRAMENT_M4_GATE:-expected} == enforce ]]; then
     check "M4's gate: the app ($APP_PKG) loaded no QtGui / QtQuick (it loaded: $qt_quick)" false
   else
-    printf '  \033[33mEXPECTED FAIL\033[0m M4'"'"'s gate: the app (%s) loaded %s— until makeApp/openApp\n' "$APP_PKG" "$qt_quick"
+    printf '  \033[33mEXPECTED FAIL\033[0m M4'"'"'s gate: the app (%s) loaded %s— until its C++ leaves QtGui\n' "$APP_PKG" "$qt_quick"
   fi
 fi
 
