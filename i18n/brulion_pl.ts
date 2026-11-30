@@ -10619,7 +10619,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/DatabaseMenus.qml" line="146"/>
-        <location filename="../src/app/qml/dev/AtramentSelfTest.qml" line="1273"/>
+        <location filename="../src/app/qml/dev/AtramentSelfTest.qml" line="1274"/>
         <source>Done</source>
         <translation>Zrobione</translation>
     </message>
@@ -10731,7 +10731,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
     <message>
         <location filename="../src/app/qml/editor/DatabaseView.qml" line="100"/>
-        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="129"/>
+        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="130"/>
         <source>Changed “%1”</source>
         <translation>Zmieniono „%1”</translation>
     </message>
@@ -12019,7 +12019,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Obliczenia</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="712"/>
+        <location filename="../src/app/qml/editor/EditorAtramentPage.qml" line="716"/>
         <source>Page</source>
         <translation>Strona</translation>
     </message>
@@ -15792,6 +15792,14 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
     </message>
 </context>
 <context>
+    <name>GraphAtramentCanvas</name>
+    <message>
+        <location filename="../src/app/qml/planning/GraphAtramentCanvas.qml" line="40"/>
+        <source>Link graph</source>
+        <translation>Graf linków</translation>
+    </message>
+</context>
+<context>
     <name>GraphNodeCard</name>
     <message>
         <location filename="../src/app/qml/planning/GraphNodeCard.qml" line="27"/>
@@ -15919,7 +15927,8 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         <translation>Graf</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="169"/>
+        <location filename="../src/app/views/atrament/graphview.cpp" line="116"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="249"/>
         <source>Link graph: %n pages</source>
         <translation>
             <numerusform>Graf linków: %n strona</numerusform>
@@ -15928,32 +15937,32 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="170"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="250"/>
         <source>Use the search field to find a page.</source>
         <translation>Użyj pola wyszukiwania, aby znaleźć stronę.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="281"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="392"/>
         <source>Zoom in</source>
         <translation>Przybliż</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="287"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="398"/>
         <source>Zoom out</source>
         <translation>Oddal</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="293"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="404"/>
         <source>Show everything</source>
         <translation>Pokaż wszystko</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="299"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="410"/>
         <source>Arrange again</source>
         <translation>Rozmieść ponownie</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="317"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="428"/>
         <source>%n nodes</source>
         <translation>
             <numerusform>%n węzeł</numerusform>
@@ -15962,7 +15971,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="317"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="428"/>
         <source>%n links</source>
         <translation>
             <numerusform>%n link</numerusform>
@@ -15971,7 +15980,7 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="318"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="429"/>
         <source>the %n best connected shown</source>
         <translation>
             <numerusform>widoczny %n najlepiej połączony</numerusform>
@@ -15980,57 +15989,57 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="353"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="464"/>
         <source>Page</source>
         <translation>Strona</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="353"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="464"/>
         <source>Journal</source>
         <translation>Dziennik</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="353"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="464"/>
         <source>Tag</source>
         <translation>Tag</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="353"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="464"/>
         <source>Missing page</source>
         <translation>Brakująca strona</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="368"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="479"/>
         <source>The graph is empty</source>
         <translation>Graf jest pusty</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="369"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="480"/>
         <source>Pages and the [[links]] between them appear here. Link two pages to see the first connection.</source>
         <translation>Tu pojawiają się strony i [[linki]] między nimi. Połącz dwie strony linkiem, aby zobaczyć pierwsze połączenie.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="376"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="487"/>
         <source>Nothing to show</source>
         <translation>Nie ma nic do pokazania</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="377"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="488"/>
         <source>All pages are hidden by the options.</source>
         <translation>Opcje ukrywają wszystkie strony.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="378"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="489"/>
         <source>Show daily notes</source>
         <translation>Pokaż notatki dzienne</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="389"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="500"/>
         <source>“%1” is not in the graph</source>
         <translation>„%1” nie ma w grafie</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/GraphView.qml" line="390"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="501"/>
         <source>The page was deleted or is hidden by the options. Showing the whole graph.</source>
         <translation>Strona została usunięta albo ukrywają ją opcje. Widoczny jest cały graf.</translation>
     </message>

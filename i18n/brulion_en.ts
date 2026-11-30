@@ -1146,7 +1146,8 @@
 <context>
     <name>GraphView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="169"/>
+        <location filename="../src/app/views/atrament/graphview.cpp" line="116"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="249"/>
         <source>Link graph: %n pages</source>
         <translation>
             <numerusform>Link graph: %n page</numerusform>
@@ -1154,7 +1155,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="317"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="428"/>
         <source>%n nodes</source>
         <translation>
             <numerusform>%n node</numerusform>
@@ -1162,7 +1163,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="317"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="428"/>
         <source>%n links</source>
         <translation>
             <numerusform>%n link</numerusform>
@@ -1170,7 +1171,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/GraphView.qml" line="318"/>
+        <location filename="../src/app/qml/views/GraphView.qml" line="429"/>
         <source>the %n best connected shown</source>
         <translation>
             <numerusform>the best connected one shown</numerusform>
