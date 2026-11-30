@@ -68,23 +68,40 @@ Modifiers modifiersFromMeta(int metaState)
     return m;
 }
 
+namespace {
+
+// A letter's or a function key's name; empty for other keys.
+std::u16string letterOrFunctionKey(int keyCode)
+{
+    if (keyCode >= kKeyA && keyCode <= kKeyZ)
+        return std::u16string(1, char16_t(u'a' + (keyCode - kKeyA)));
+    std::u16string name;
+    if (keyCode >= kKeyF1 && keyCode <= kKeyF12)
+        for (const char c : "f" + std::to_string(keyCode - kKeyF1 + 1))
+            name += char16_t(c);
+    return name;
+}
+
+// The key's name: its own (enter, left…), a letter's or a function key's, else its character.
+std::u16string keyName(int keyCode, char32_t baseChar)
+{
+    for (const KeyName &n : kKeyNames)
+        if (n.code == keyCode)
+            return n.name;
+    if (std::u16string name = letterOrFunctionKey(keyCode); !name.empty())
+        return name;
+    if (!printable(baseChar))
+        return {};
+    return utf16(baseChar >= U'A' && baseChar <= U'Z' ? baseChar - U'A' + U'a' : baseChar);
+}
+
+} // namespace
+
 Keystroke keystrokeFromKeyCode(int keyCode, int metaState, char32_t baseChar, char32_t typedChar)
 {
     Keystroke k;
     k.modifiers = modifiersFromMeta(metaState);
-    for (const KeyName &n : kKeyNames) {
-        if (n.code == keyCode) {
-            k.key = n.name;
-            break;
-        }
-    }
-    if (k.key.empty() && keyCode >= kKeyA && keyCode <= kKeyZ)
-        k.key = std::u16string(1, char16_t(u'a' + (keyCode - kKeyA)));
-    if (k.key.empty() && keyCode >= kKeyF1 && keyCode <= kKeyF12)
-        for (const char c : "f" + std::to_string(keyCode - kKeyF1 + 1))
-            k.key += char16_t(c);
-    if (k.key.empty() && printable(baseChar))
-        k.key = utf16(baseChar >= U'A' && baseChar <= U'Z' ? baseChar - U'A' + U'a' : baseChar);
+    k.key = keyName(keyCode, baseChar);
     // Text that the key types: never control characters, never with Ctrl or Meta.
     if (printable(typedChar) && !k.modifiers.control && !k.modifiers.platform)
         k.keyChar = utf16(typedChar);
@@ -113,10 +130,8 @@ std::vector<PlatformInput> MotionRouter::release(const Motion &m, bool cancelled
 {
     MouseUpEvent up{*m_pressed, m.position, modifiersFromMeta(m.metaState), m_clickCount, m_kind, m.time, cancelled};
     m_pressed.reset();
-    if (cancelled) {
-        m_tapCount = 0;
-        m_lastTap.reset();
-    }
+    if (cancelled)
+        m_tapCount = 0; // (the next tap counts from one)
     return {up};
 }
 
@@ -124,40 +139,48 @@ std::vector<PlatformInput> MotionRouter::route(const Motion &m)
 {
     switch (m.action) {
     case motion::Down:
-        m_ignoring = false;
-        if (m_pressed)
-            return {};
-        return press(m, kindOf(m.toolType));
     case motion::PointerDown:
-        if (!m_pressed || m_ignoring)
+    case motion::Move:
+    case motion::Up:
+    case motion::Cancel: return pressed(m);
+    default: return hovering(m);
+    }
+}
+
+// The press followed: down, a second finger, moves, up, cancelled.
+std::vector<PlatformInput> MotionRouter::pressed(const Motion &m)
+{
+    const bool followed = m_pressed && !m_ignoring;
+    switch (m.action) {
+    case motion::Down:
+        m_ignoring = false;
+        return m_pressed ? std::vector<PlatformInput>{} : press(m, kindOf(m.toolType));
+    case motion::Move:
+        if (!followed)
+            return {};
+        return {MouseMoveEvent{m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time}};
+    case motion::PointerDown:
+        if (!followed)
             return {};
         m_ignoring = true;
         return release(m, true);
-    case motion::Move:
-        if (m_ignoring || !m_pressed)
-            return {};
-        return {MouseMoveEvent{m.position, m_pressed, modifiersFromMeta(m.metaState), m_kind, m.time}};
-    case motion::Up:
-        if (m_ignoring || !m_pressed) {
-            m_ignoring = false;
-            return {};
-        }
-        return release(m, false);
-    case motion::Cancel:
+    default: // Up, Cancel
         m_ignoring = false;
-        if (!m_pressed)
-            return {};
-        return release(m, true);
+        return followed ? release(m, m.action == motion::Cancel) : std::vector<PlatformInput>{};
+    }
+}
+
+// No press: a hovering mouse or pen, its leaving, the wheel.
+std::vector<PlatformInput> MotionRouter::hovering(const Motion &m) const
+{
+    const Modifiers mods = modifiersFromMeta(m.metaState);
+    switch (m.action) {
     case motion::HoverEnter:
-    case motion::HoverMove:
-        return {MouseMoveEvent{m.position, std::nullopt, modifiersFromMeta(m.metaState), kindOf(m.toolType), m.time}};
-    case motion::HoverExit: return {MouseExitEvent{m.position, modifiersFromMeta(m.metaState)}};
+    case motion::HoverMove: return {MouseMoveEvent{m.position, std::nullopt, mods, kindOf(m.toolType), m.time}};
+    case motion::HoverExit: return {MouseExitEvent{m.position, mods}};
     case motion::Scroll:
-        return {ScrollWheelEvent{m.position,
-                                 {m.scroll.x * kWheelLine, -m.scroll.y * kWheelLine},
-                                 false,
-                                 TouchPhase::Moved,
-                                 modifiersFromMeta(m.metaState)}};
+        return {ScrollWheelEvent{
+                m.position, {m.scroll.x * kWheelLine, -m.scroll.y * kWheelLine}, false, TouchPhase::Moved, mods}};
     default: return {};
     }
 }

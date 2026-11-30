@@ -235,8 +235,17 @@ private Q_SLOTS:
             QCOMPARE(out[k].id, expected[k].id);
             QCOMPARE(out[k].contentChangeTypes, expected[k].contentChangeTypes);
         }
-        // A node gone forgets its id: a new node never takes an old one's place by accident.
+        // A node gone forgets its id: a new node never takes an old one's place by accident, and
+        // the same node seen again is new to TalkBack.
         QVERIFY(!h.ids.nodeOf(saveId));
+        QVERIFY(h.ids.idOf(save->id) != saveId);
+        // A value that changed elsewhere than in a text input (a slider's), or on a node not in
+        // the tree: its state described anew.
+        const AccessibilityNode *slider = h.find(Role::Slider);
+        QCOMPARE(androidEvents({ev(T::ValueChanged, slider->id)}, h.tree(), h.ids).at(0).contentChangeTypes,
+                 a11y::ChangeStateDescription);
+        QCOMPARE(androidEvents({ev(T::ValueChanged, 424242)}, h.tree(), h.ids).at(0).type,
+                 a11y::EventWindowContentChanged);
         // Focus on nothing: nothing to tell.
         QVERIFY(androidEvents({ev(T::Focus, 0)}, h.tree(), h.ids).empty());
     }

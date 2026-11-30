@@ -1,49 +1,46 @@
 #include "android/androidaccessibility.h"
 
+#include <algorithm>
+
 namespace brulion::atrament::droid {
 
 namespace {
 
-const char16_t *classOf(Role role)
-{
-    switch (role) {
-    case Role::Button:
-    case Role::MenuItem: return u"android.widget.Button";
-    case Role::CheckBox: return u"android.widget.CheckBox";
-    case Role::RadioButton: return u"android.widget.RadioButton";
-    case Role::Switch: return u"android.widget.Switch";
-    case Role::Link:
-    case Role::Text:
-    case Role::Heading: return u"android.widget.TextView";
-    case Role::TextInput: return u"android.widget.EditText";
-    case Role::List: return u"android.widget.ListView";
-    case Role::Image: return u"android.widget.ImageView";
-    case Role::ScrollView: return u"android.widget.ScrollView";
-    case Role::TabList: return u"android.widget.TabWidget";
-    case Role::Tab: return u"android.app.ActionBar$Tab";
-    case Role::ProgressBar: return u"android.widget.ProgressBar";
-    case Role::Slider: return u"android.widget.SeekBar";
-    case Role::Dialog: return u"android.app.Dialog";
-    case Role::Table: return u"android.widget.GridView";
-    default: return u"android.view.View";
-    }
-}
+// A role's Android class, and whether its name is its text (TalkBack reads a button's text, then
+// "button"); a role not listed is a plain View named by its content description.
+struct RoleClass {
+    Role role;
+    const char16_t *className;
+    bool namedByText;
+};
+constexpr RoleClass kRoleClasses[] = {
+        {Role::Button, u"android.widget.Button", true},
+        {Role::MenuItem, u"android.widget.Button", true},
+        {Role::CheckBox, u"android.widget.CheckBox", true},
+        {Role::RadioButton, u"android.widget.RadioButton", true},
+        {Role::Switch, u"android.widget.Switch", true},
+        {Role::Link, u"android.widget.TextView", true},
+        {Role::Text, u"android.widget.TextView", true},
+        {Role::Heading, u"android.widget.TextView", true},
+        {Role::Tab, u"android.app.ActionBar$Tab", true},
+        {Role::TextInput, u"android.widget.EditText", false},
+        {Role::List, u"android.widget.ListView", false},
+        {Role::Image, u"android.widget.ImageView", false},
+        {Role::ScrollView, u"android.widget.ScrollView", false},
+        {Role::TabList, u"android.widget.TabWidget", false},
+        {Role::ProgressBar, u"android.widget.ProgressBar", false},
+        {Role::Slider, u"android.widget.SeekBar", false},
+        {Role::Dialog, u"android.app.Dialog", false},
+        {Role::Table, u"android.widget.GridView", false},
+};
+constexpr RoleClass kPlainView{Role::None, u"android.view.View", false};
 
-// Roles whose name is their text (TalkBack reads a button's text, then "button").
-bool namedByText(Role role)
+const RoleClass &classOf(Role role)
 {
-    switch (role) {
-    case Role::Button:
-    case Role::MenuItem:
-    case Role::CheckBox:
-    case Role::RadioButton:
-    case Role::Switch:
-    case Role::Link:
-    case Role::Text:
-    case Role::Heading:
-    case Role::Tab: return true;
-    default: return false;
-    }
+    for (const RoleClass &c : kRoleClasses)
+        if (c.role == role)
+            return c;
+    return kPlainView;
 }
 
 int idFor(const AccessibilityTree &tree, VirtualIds &ids, AccessNodeId node)
@@ -51,23 +48,32 @@ int idFor(const AccessibilityTree &tree, VirtualIds &ids, AccessNodeId node)
     return ids.idOf(node, tree.root() && tree.root()->id == node);
 }
 
+// Atrament's actions that are one Android action each (Increment and Decrement as a scroll: a
+// slider's step, as SeekBar's).
+struct ActionPair {
+    AccessibilityAction action;
+    int android;
+};
+constexpr ActionPair kActions[] = {
+        {AccessibilityAction::Click, a11y::ActionClick},
+        {AccessibilityAction::ScrollForward, a11y::ActionScrollForward},
+        {AccessibilityAction::Increment, a11y::ActionScrollForward},
+        {AccessibilityAction::ScrollBackward, a11y::ActionScrollBackward},
+        {AccessibilityAction::Decrement, a11y::ActionScrollBackward},
+        {AccessibilityAction::ScrollIntoView, a11y::ActionShowOnScreen},
+        {AccessibilityAction::SetSelection, a11y::ActionSetSelection},
+};
+
 void addActions(const AccessibilityNode &node, NodeInfo &i)
 {
     const auto has = [&](AccessibilityAction a) { return (node.actions & actionBit(a)) != 0; };
-    if (has(AccessibilityAction::Click))
-        i.actions.push_back(a11y::ActionClick);
+    for (const ActionPair &p : kActions)
+        if (has(p.action) && std::ranges::find(i.actions, p.android) == i.actions.end())
+            i.actions.push_back(p.android);
     if (has(AccessibilityAction::Focus))
         i.actions.push_back(node.states.focused ? a11y::ActionClearFocus : a11y::ActionFocus);
-    if (has(AccessibilityAction::ScrollForward) || has(AccessibilityAction::Increment))
-        i.actions.push_back(a11y::ActionScrollForward);
-    if (has(AccessibilityAction::ScrollBackward) || has(AccessibilityAction::Decrement))
-        i.actions.push_back(a11y::ActionScrollBackward);
-    if (has(AccessibilityAction::ScrollIntoView))
-        i.actions.push_back(a11y::ActionShowOnScreen);
     if (has(AccessibilityAction::SetValue))
         i.actions.push_back(node.hasRange ? a11y::ActionSetProgress : a11y::ActionSetText);
-    if (has(AccessibilityAction::SetSelection))
-        i.actions.push_back(a11y::ActionSetSelection);
 }
 
 } // namespace
@@ -104,14 +110,15 @@ NodeInfo nodeInfo(const AccessibilityTree &tree, const AccessibilityNode &node, 
         i.parent = idFor(tree, ids, parent->id);
     for (const int child : tree.childIndexes(node))
         i.children.push_back(idFor(tree, ids, tree.node(child)->id));
-    i.className = classOf(node.role);
+    const RoleClass &c = classOf(node.role);
+    i.className = c.className;
     if (node.role == Role::TextInput) {
         i.text = node.value;
         i.hint = node.name;
         const Range sel = node.selection.range();
         i.selectionStart = sel.start;
         i.selectionEnd = sel.end;
-    } else if (namedByText(node.role)) {
+    } else if (c.namedByText) {
         i.text = node.name;
     } else {
         i.contentDescription = node.name;
@@ -172,45 +179,62 @@ std::optional<AccessibilityActionRequest> actionRequest(int action, std::u16stri
     }
 }
 
+namespace {
+
+using EventType = AccessibilityEvent::Type;
+
+// The events that are one Android event about their node.
+struct EventPair {
+    EventType type;
+    int android;
+    int changes; // a content change's types
+};
+constexpr EventPair kEvents[] = {
+        {EventType::SelectionChanged, a11y::EventViewTextSelectionChanged, 0},
+        {EventType::ScrollChanged, a11y::EventViewScrolled, 0},
+        {EventType::StateChanged, a11y::EventWindowContentChanged, a11y::ChangeStateDescription},
+        {EventType::NameChanged, a11y::EventWindowContentChanged, a11y::ChangeText | a11y::ChangeContentDescription},
+        {EventType::DescriptionChanged, a11y::EventWindowContentChanged,
+         a11y::ChangeText | a11y::ChangeContentDescription},
+        {EventType::ChildrenChanged, a11y::EventWindowContentChanged, a11y::ChangeSubtree},
+        {EventType::RoleChanged, a11y::EventWindowContentChanged, a11y::ChangeUndefined},
+        {EventType::BoundsChanged, a11y::EventWindowContentChanged, a11y::ChangeUndefined},
+};
+
+// The events about another node than their own, or about none.
+std::optional<AndroidEvent> otherEvent(const AccessibilityEvent &e, const AccessibilityTree &tree, VirtualIds &ids)
+{
+    switch (e.type) {
+    case EventType::Focus:
+        if (e.node == 0)
+            return std::nullopt;
+        return AndroidEvent{a11y::EventViewFocused, idFor(tree, ids, e.node), 0};
+    case EventType::ValueChanged: {
+        const AccessibilityNode *n = tree.find(e.node);
+        if (n && n->role == Role::TextInput)
+            return AndroidEvent{a11y::EventViewTextChanged, idFor(tree, ids, e.node), 0};
+        return AndroidEvent{a11y::EventWindowContentChanged, idFor(tree, ids, e.node), a11y::ChangeStateDescription};
+    }
+    case EventType::Removed: ids.forget(e.node); [[fallthrough]];
+    case EventType::Added:
+        return AndroidEvent{a11y::EventWindowContentChanged, idFor(tree, ids, e.parent), a11y::ChangeSubtree};
+    default: // TreeReset
+        return AndroidEvent{a11y::EventWindowContentChanged, a11y::HostId, a11y::ChangeSubtree};
+    }
+}
+
+} // namespace
+
 std::vector<AndroidEvent> androidEvents(const std::vector<AccessibilityEvent> &events, const AccessibilityTree &tree,
                                         VirtualIds &ids)
 {
-    using T = AccessibilityEvent::Type;
     std::vector<AndroidEvent> out;
-    const auto changed = [&](AccessNodeId node, int types) {
-        out.push_back({a11y::EventWindowContentChanged, idFor(tree, ids, node), types});
-    };
     for (const AccessibilityEvent &e : events) {
-        switch (e.type) {
-        case T::Focus:
-            if (e.node != 0)
-                out.push_back({a11y::EventViewFocused, idFor(tree, ids, e.node), 0});
-            break;
-        case T::ValueChanged: {
-            const AccessibilityNode *n = tree.find(e.node);
-            if (n && n->role == Role::TextInput)
-                out.push_back({a11y::EventViewTextChanged, idFor(tree, ids, e.node), 0});
-            else
-                changed(e.node, a11y::ChangeStateDescription);
-            break;
-        }
-        case T::SelectionChanged:
-            out.push_back({a11y::EventViewTextSelectionChanged, idFor(tree, ids, e.node), 0});
-            break;
-        case T::StateChanged: changed(e.node, a11y::ChangeStateDescription); break;
-        case T::NameChanged:
-        case T::DescriptionChanged: changed(e.node, a11y::ChangeText | a11y::ChangeContentDescription); break;
-        case T::ScrollChanged: out.push_back({a11y::EventViewScrolled, idFor(tree, ids, e.node), 0}); break;
-        case T::Added: changed(e.parent, a11y::ChangeSubtree); break;
-        case T::Removed:
-            ids.forget(e.node);
-            changed(e.parent, a11y::ChangeSubtree);
-            break;
-        case T::ChildrenChanged: changed(e.node, a11y::ChangeSubtree); break;
-        case T::TreeReset: out.push_back({a11y::EventWindowContentChanged, a11y::HostId, a11y::ChangeSubtree}); break;
-        case T::RoleChanged:
-        case T::BoundsChanged: changed(e.node, a11y::ChangeUndefined); break;
-        }
+        const auto pair = std::ranges::find(kEvents, e.type, &EventPair::type);
+        if (pair != std::end(kEvents))
+            out.push_back({pair->android, idFor(tree, ids, e.node), pair->changes});
+        else if (const std::optional<AndroidEvent> other = otherEvent(e, tree, ids))
+            out.push_back(*other);
     }
     return out;
 }

@@ -68,6 +68,8 @@ public:
 
 private:
     InputHandler *handler() const { return m_handler ? m_handler() : nullptr; }
+    bool insert(std::u16string_view text, int newCursorPosition, bool composing);
+    std::optional<std::u16string> textBeside(int length, bool before);
     void placeCaretAround(Range inserted, int newCursorPosition, InputHandler &h);
     bool deleteAround(Range before, Range after, InputHandler &h);
 

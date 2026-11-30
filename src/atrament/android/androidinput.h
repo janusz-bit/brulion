@@ -60,6 +60,8 @@ public:
     std::vector<PlatformInput> route(const Motion &m);
 
 private:
+    std::vector<PlatformInput> pressed(const Motion &m);
+    std::vector<PlatformInput> hovering(const Motion &m) const;
     std::vector<PlatformInput> press(const Motion &m, PointerKind kind);
     std::vector<PlatformInput> release(const Motion &m, bool cancelled);
     int countClick(Point p, EventTime time);

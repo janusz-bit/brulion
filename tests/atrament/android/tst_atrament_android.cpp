@@ -97,7 +97,8 @@ private Q_SLOTS:
         QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState{13, 13, -1, -1}));
         // Gesture typing: the whole word at once, then finished.
         h.ime.setComposingText(u"jaźń", 1);
-        h.ime.finishComposingText();
+        QVERIFY(h.ime.finishComposingText());
+        QVERIFY(h.ime.finishComposingText()); // nothing composed: still a valid connection
         QCOMPARE(h.text(), QStringLiteral("zażółć gęślą jaźń"));
         QVERIFY(!h.marked());
         QCOMPARE(h.sel(), (InputHandler::Selection{17, 17}));
@@ -110,7 +111,7 @@ private Q_SLOTS:
         // Backspace: the space, then the word taken back into a composition and shortened.
         h.ime.beginBatchEdit();
         h.ime.deleteSurroundingText(1, 0);
-        h.ime.setComposingRegion(0, 6);
+        QVERIFY(h.ime.setComposingRegion(0, 6));
         h.ime.endBatchEdit();
         QCOMPARE(h.text(), QStringLiteral("zażółć"));
         QCOMPARE(h.marked(), std::optional<Range>(Range{0, 6}));
@@ -125,7 +126,7 @@ private Q_SLOTS:
         h.ime.setComposingRegion(5, 0);
         QCOMPARE(h.marked(), std::optional<Range>(Range{0, 5}));
         QCOMPARE(h.sel(), (InputHandler::Selection{2, 2}));
-        h.ime.setComposingRegion(3, 3);
+        QVERIFY(h.ime.setComposingRegion(3, 3));
         QVERIFY(!h.marked());
         QCOMPARE(h.text(), QStringLiteral("zażół"));
     }
@@ -165,6 +166,7 @@ private Q_SLOTS:
         QCOMPARE(all->selectionStart, 7);
         QCOMPARE(all->selectionEnd, 12);
         QCOMPARE(QString::fromStdU16String(h.ime.extractedText(6)->text), QStringLiteral("Zażółć"));
+        QCOMPARE(QString::fromStdU16String(h.ime.extractedText(1)->text), QStringLiteral("Z"));
         // A selection made backwards is still start ≤ end for the input method.
         h.ime.setSelection(12, 7);
         QCOMPARE(h.ime.state(), std::optional<ImeState>(ImeState{7, 12, -1, -1}));
@@ -199,7 +201,7 @@ private Q_SLOTS:
         Harness h;
         h.type(u"ala ma kota");
         h.ime.setSelection(6, 6);
-        h.ime.deleteSurroundingText(2, 1);
+        QVERIFY(h.ime.deleteSurroundingText(2, 1));
         QCOMPARE(h.text(), QStringLiteral("ala kota"));
         QCOMPARE(h.sel(), (InputHandler::Selection{4, 4}));
         // Past the ends: only what is there.
@@ -248,7 +250,29 @@ private Q_SLOTS:
         h.ime.setSelection(1, 1);
         h.ime.deleteSurroundingText(0, 1);
         QCOMPARE(h.text(), QStringLiteral("ab"));
+        // In code points after the caret too.
+        h.ime.setSelection(1, 1);
+        h.type(u"😀");
+        h.ime.setSelection(1, 1);
+        QVERIFY(h.ime.deleteSurroundingTextInCodePoints(0, 1));
+        QCOMPARE(h.text(), QStringLiteral("ab"));
         QCOMPARE(codeUnitsBefore(u"a😀b", 3, 2), 3);
+        QCOMPARE(codeUnitsBefore(u"ab", 0, 0), 0);
+        QCOMPARE(codeUnitsBefore(u"ab", 2, 0), 0);
+        // The surrogates' ends: U+10400 (D801 DC00) and U+10FFFF (DBFF DFFF) are pairs; U+E000 is not.
+        QCOMPARE(codeUnitsBefore(u"a\U00010400", 3, 1), 2);
+        QCOMPARE(codeUnitsBefore(u"a\U0010FFFF", 3, 1), 2);
+        QCOMPARE(codeUnitsBefore(u"\uD7FF\uE000", 2, 1), 1);
+        QCOMPARE(codeUnitsAfter(u"\U00010400a", 0, 1), 2);
+        QCOMPARE(codeUnitsAfter(u"\U0010FFFFa", 0, 1), 2);
+        QCOMPARE(codeUnitsAfter(u"\uE000\uD7FF", 0, 1), 1);
+        // Lone surrogates are units of their own: two low ones, a high one before U+E000.
+        QCOMPARE(codeUnitsBefore(std::u16string{char16_t(0xDC00), char16_t(0xDC00)}, 2, 1), 1);
+        QCOMPARE(codeUnitsBefore(std::u16string{char16_t(0xD800), char16_t(0xE000)}, 2, 1), 1);
+        // The first code point of the text, in code points.
+        h.ime.setSelection(1, 1);
+        QVERIFY(h.ime.deleteSurroundingTextInCodePoints(1, 0));
+        QCOMPARE(h.text(), QStringLiteral("b"));
         QCOMPARE(codeUnitsAfter(u"a😀b", 1, 1), 2);
         QCOMPARE(codeUnitsAfter(u"a😀b", 1, 9), 3);
         QCOMPARE(codeUnitsBefore(u"a😀b", 0, 1), 0);
@@ -336,6 +360,16 @@ private Q_SLOTS:
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 1);
         r.route({motion::Up, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(1550)});
         in = r.route({motion::Down, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(2500)}); // too late
+        QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 1);
+        r.route({motion::Up, motion::ToolFinger, 0, 0, {200, 21}, {}, EventTime(2550)});
+        // Near the last tap far from the origin: a double tap (the distance between them counts).
+        in = r.route({motion::Down, motion::ToolFinger, 0, 0, {210, 30}, {}, EventTime(2700)});
+        QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 2);
+        r.route({motion::Up, motion::ToolFinger, 0, 0, {210, 30}, {}, EventTime(2750)});
+        // After a cancelled press, the next tap counts from one.
+        r.route({motion::Down, motion::ToolFinger, 0, 0, {210, 30}, {}, EventTime(2800)});
+        r.route({motion::Cancel, motion::ToolFinger, 0, 0, {210, 30}, {}, EventTime(2810)});
+        in = r.route({motion::Down, motion::ToolFinger, 0, 0, {210, 30}, {}, EventTime(2850)});
         QCOMPARE(std::get<MouseDownEvent>(in.at(0)).clickCount, 1);
     }
 
@@ -439,6 +473,28 @@ private Q_SLOTS:
         QTest::newRow("an emoji key") << 0 << 0 << uint(0x1F600) << uint(0x1F600)
                                       << QStringLiteral("😀") << QStringLiteral("😀");
         QTest::newRow("nothing") << 0 << 0 << uint(0) << uint(0) << "" << "";
+        QTest::newRow("before A, no char") << 28 << 0 << uint(0) << uint(0) << "" << "";
+        QTest::newRow("z") << 54 << 0 << uint(0) << uint('z') << "z" << "z";
+        QTest::newRow("after Z: comma") << 55 << 0 << uint(',') << uint(',') << "," << ",";
+        QTest::newRow("before F1") << 130 << 0 << uint(0) << uint(0) << "" << "";
+        QTest::newRow("f1") << 131 << 0 << uint(0) << uint(0) << "f1" << "";
+        QTest::newRow("after F12") << 143 << 0 << uint(0) << uint(0) << "" << "";
+        QTest::newRow("an upper-case char named") << 0 << meta::Shift << uint('Q') << uint('Q') << "shift-q" << "Q";
+        QTest::newRow("A named a") << 0 << meta::Shift << uint('A') << uint('A') << "shift-a" << "A";
+        QTest::newRow("@ before A") << 0 << 0 << uint('@') << uint('@') << "@" << "@";
+        QTest::newRow("[ after Z") << 0 << 0 << uint('[') << uint('[') << "[" << "[";
+        QTest::newRow("U+10000") << 0 << 0 << uint(0x10000) << uint(0x10000) << QString::fromUcs4(U"\U00010000")
+                                 << QString::fromUcs4(U"\U00010000");
+        QTest::newRow("U+FFFD") << 0 << 0 << uint(0xFFFD) << uint(0xFFFD)
+                                << QStringLiteral("\uFFFD") << QStringLiteral("\uFFFD");
+        QTest::newRow("a C1 control") << 0 << 0 << uint(0x9F) << uint(0x9F) << "" << "";
+        QTest::newRow("no-break space") << 0 << 0 << uint(0xA0) << uint(0xA0)
+                                        << QStringLiteral("\u00A0") << QStringLiteral("\u00A0");
+        QTest::newRow("a control") << 0 << 0 << uint(0x1F) << uint(0x1F) << "" << "";
+        QTest::newRow("delete char") << 0 << 0 << uint(0x7F) << uint(0x7F) << "" << "";
+        QTest::newRow("the last code point") << 0 << 0 << uint(0x10FFFF) << uint(0x10FFFF)
+                                             << QString::fromUcs4(U"\U0010FFFF") << QString::fromUcs4(U"\U0010FFFF");
+        QTest::newRow("past Unicode") << 0 << 0 << uint(0x110000) << uint(0x110000) << "" << "";
     }
     void keys()
     {

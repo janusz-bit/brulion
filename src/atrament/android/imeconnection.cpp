@@ -29,6 +29,11 @@ int snapOn(InputHandler &h, int offset)
     return snapBack(h, offset) == offset ? offset : offset + 1;
 }
 
+Range selectionOf(InputHandler &h)
+{
+    return h.selection().value_or(InputHandler::Selection{}).range();
+}
+
 // An offset after the text of `gone` was taken out.
 int shifted(int offset, Range gone)
 {
@@ -50,28 +55,30 @@ void ImeConnection::placeCaretAround(Range inserted, int newCursorPosition, Inpu
         h.setSelection({caret, caret});
 }
 
-bool ImeConnection::commitText(std::u16string_view text, int newCursorPosition)
+// Text in place of the composition (else of the selection): committed, or composing.
+bool ImeConnection::insert(std::u16string_view text, int newCursorPosition, bool composing)
 {
     InputHandler *h = handler();
     if (!h)
         return false;
     const std::optional<Range> marked = h->markedRange();
-    const int start = marked ? marked->start : h->selection().value_or(InputHandler::Selection{}).range().start;
-    h->replaceText(std::nullopt, text);
+    const int start = marked ? marked->start : selectionOf(*h).start;
+    if (composing)
+        h->replaceAndMarkText(std::nullopt, text, std::nullopt);
+    else
+        h->replaceText(std::nullopt, text);
     placeCaretAround({start, start + int(text.size())}, newCursorPosition, *h);
     return true;
 }
 
+bool ImeConnection::commitText(std::u16string_view text, int newCursorPosition)
+{
+    return insert(text, newCursorPosition, false);
+}
+
 bool ImeConnection::setComposingText(std::u16string_view text, int newCursorPosition)
 {
-    InputHandler *h = handler();
-    if (!h)
-        return false;
-    const std::optional<Range> marked = h->markedRange();
-    const int start = marked ? marked->start : h->selection().value_or(InputHandler::Selection{}).range().start;
-    h->replaceAndMarkText(std::nullopt, text, std::nullopt);
-    placeCaretAround({start, start + int(text.size())}, newCursorPosition, *h);
-    return true;
+    return insert(text, newCursorPosition, true);
 }
 
 bool ImeConnection::setComposingRegion(int start, int end)
@@ -88,7 +95,7 @@ bool ImeConnection::setComposingRegion(int start, int end)
     // The text stays as it is, marked; the caret where it was.
     const std::optional<InputHandler::Selection> selection = h->selection();
     h->replaceAndMarkText(r, h->textForRange(r), std::nullopt);
-    if (selection && h->selection() != selection)
+    if (selection)
         h->setSelection(*selection);
     return true;
 }
@@ -130,7 +137,7 @@ bool ImeConnection::deleteSurroundingText(int beforeLength, int afterLength)
     InputHandler *h = handler();
     if (!h)
         return false;
-    const Range sel = h->selection().value_or(InputHandler::Selection{}).range();
+    const Range sel = selectionOf(*h);
     const int from = snapBack(*h, std::max(0, sel.start - std::max(0, beforeLength)));
     const int to = snapOn(*h, std::min(h->textLength(), sel.end + std::max(0, afterLength)));
     return deleteAround({from, sel.start}, {sel.end, to}, *h);
@@ -141,13 +148,14 @@ bool ImeConnection::deleteSurroundingTextInCodePoints(int beforeLength, int afte
     InputHandler *h = handler();
     if (!h)
         return false;
-    const Range sel = h->selection().value_or(InputHandler::Selection{}).range();
+    const Range sel = selectionOf(*h);
     const int before = std::max(0, beforeLength);
     const int after = std::max(0, afterLength);
     // (At most two code units a code point.)
     const int readFrom = std::max(0, sel.start - 2 * before);
     const int readTo = std::min(h->textLength(), sel.end + 2 * after);
-    const int from = sel.start - codeUnitsBefore(h->textForRange({readFrom, sel.start}), sel.start - readFrom, before);
+    const std::u16string beforeText = h->textForRange({readFrom, sel.start});
+    const int from = sel.start - codeUnitsBefore(beforeText, int(beforeText.size()), before);
     const int to = sel.end + codeUnitsAfter(h->textForRange({sel.end, readTo}), 0, after);
     return deleteAround({from, sel.start}, {sel.end, to}, *h);
 }
@@ -168,22 +176,27 @@ bool ImeConnection::selectAll()
     return h && setSelection(0, h->textLength());
 }
 
-std::optional<std::u16string> ImeConnection::textBeforeCursor(int length)
+// `length` code units before the selection or after it, never half a surrogate pair.
+std::optional<std::u16string> ImeConnection::textBeside(int length, bool before)
 {
     InputHandler *h = handler();
     if (!h)
         return std::nullopt;
-    const int start = h->selection().value_or(InputHandler::Selection{}).range().start;
-    return h->textForRange({snapBack(*h, std::max(0, start - std::max(0, length))), start});
+    const Range sel = selectionOf(*h);
+    const int n = std::max(0, length);
+    const Range r = before ? Range{snapBack(*h, std::max(0, sel.start - n)), sel.start}
+                           : Range{sel.end, snapOn(*h, std::min(h->textLength(), sel.end + n))};
+    return h->textForRange(r);
+}
+
+std::optional<std::u16string> ImeConnection::textBeforeCursor(int length)
+{
+    return textBeside(length, true);
 }
 
 std::optional<std::u16string> ImeConnection::textAfterCursor(int length)
 {
-    InputHandler *h = handler();
-    if (!h)
-        return std::nullopt;
-    const int end = h->selection().value_or(InputHandler::Selection{}).range().end;
-    return h->textForRange({end, snapOn(*h, std::min(h->textLength(), end + std::max(0, length)))});
+    return textBeside(length, false);
 }
 
 std::optional<std::u16string> ImeConnection::selectedText()
@@ -191,7 +204,7 @@ std::optional<std::u16string> ImeConnection::selectedText()
     InputHandler *h = handler();
     if (!h)
         return std::nullopt;
-    return h->textForRange(h->selection().value_or(InputHandler::Selection{}).range());
+    return h->textForRange(selectionOf(*h));
 }
 
 std::optional<ExtractedText> ImeConnection::extractedText(int hintMaxChars)
@@ -201,7 +214,7 @@ std::optional<ExtractedText> ImeConnection::extractedText(int hintMaxChars)
         return std::nullopt;
     const int length = h->textLength();
     const int end = hintMaxChars > 0 ? snapOn(*h, std::min(length, hintMaxChars)) : length;
-    const Range sel = h->selection().value_or(InputHandler::Selection{}).range();
+    const Range sel = selectionOf(*h);
     return ExtractedText{h->textForRange({0, end}), 0, sel.start, sel.end};
 }
 
@@ -210,7 +223,7 @@ std::optional<ImeState> ImeConnection::state()
     InputHandler *h = handler();
     if (!h)
         return std::nullopt;
-    const Range sel = h->selection().value_or(InputHandler::Selection{}).range();
+    const Range sel = selectionOf(*h);
     const std::optional<Range> marked = h->markedRange();
     return ImeState{sel.start, sel.end, marked ? marked->start : -1, marked ? marked->end : -1};
 }
