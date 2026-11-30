@@ -314,6 +314,30 @@ async function check(args, url) {
     await cdp.send('Emulation.setEmulatedMedia', { features: [] });
     await settle(cdp, 300);
 
+    // A flick on the long list (y 600 → 300, inside it) glides on after the finger is up; with
+    // reduced motion the core ends it at once, where it would have gone.
+    const flick = async () => {
+      let t = Date.now() / 1000; // (explicit timestamps 8 ms apart: the velocity is measured from them)
+      const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: (t += 0.008) });
+      await touch('touchStart', points(600));
+      for (let y = 550; y >= 300; y -= 50)
+        await touch('touchMove', points(y));
+      await touch('touchEnd', []);
+      const f0 = await frames(cdp);
+      await sleep(400);
+      const after = (await frames(cdp)) - f0;
+      await settle(cdp, 800);
+      return after;
+    };
+    const glides = await flick();
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await settle(cdp, 300);
+    const stops = await flick();
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+    await settle(cdp, 300);
+    expect(glides > 5 && stops <= 2, 'a flick glides on; with reduced motion it ends at once',
+      `${glides} frames after a flick, then ${stops}`);
+
     // A screen reader: the page's button turns the tree on; the browser's own accessibility tree
     // (what NVDA, VoiceOver, TalkBack read) then has Atrament's nodes, and activating one — as a
     // screen reader clicks it — acts in Atrament.
