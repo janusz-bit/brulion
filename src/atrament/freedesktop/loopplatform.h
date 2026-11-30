@@ -92,7 +92,7 @@ public:
 #endif
     }
 
-    // The loop for another to run instead of run() (Qt's: qtdispatcher.h, the app's entry): the
+    // The loop for another to run instead of run() (Qt's: qtloophost.h, the app's entry): the
     // loop itself (its fds, tasks and timers), one round of it, and whether every window opened is
     // closed. Valid while the platform is.
     struct Driver {

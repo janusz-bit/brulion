@@ -28,10 +28,11 @@ if(ATRAMENT_DBUS_FOUND)
     # (ATRAMENT_DBUS public: what links the module knows whether the portal is read at all.)
     target_compile_definitions(brulion_atrament_freedesktop PUBLIC ATRAMENT_DBUS ATRAMENT_ATSPI)
 endif()
-# Qt's event dispatcher over the module's loop (qtdispatcher.h): for the app's entry, whose C++ is
-# QtCore's while its window is a Wayland or X11 platform's — QtCore only, apart from the Qt-free module.
-find_package(Qt6 REQUIRED COMPONENTS Core)
-add_library(brulion_atrament_qtdispatcher STATIC qtdispatcher.cpp qtdispatcher.h)
-set_target_properties(brulion_atrament_qtdispatcher PROPERTIES AUTOMOC ON)
-target_link_libraries(brulion_atrament_qtdispatcher PUBLIC brulion_atrament_freedesktop Qt6::Core)
-brulion_set_warnings(brulion_atrament_qtdispatcher)
+# The module's loop as the one Qt's dispatcher rides (qtloophost.h, qtloop/qtdispatcher.h): for the
+# app's entry, whose C++ is QtCore's while its window is a Wayland or X11 platform's — apart from
+# the Qt-free module, and linked only by the app's entries (never by the platforms' libraries).
+if(TARGET brulion_atrament_qtloop)
+    add_library(brulion_atrament_qtloophost STATIC qtloophost.cpp qtloophost.h)
+    target_link_libraries(brulion_atrament_qtloophost PUBLIC brulion_atrament_freedesktop brulion_atrament_qtloop)
+    brulion_set_warnings(brulion_atrament_qtloophost)
+endif()

@@ -1,14 +1,15 @@
 // brulion-atrament — Brulion on Linux without Qt Quick (docs/ATRAMENT.md "The app's entry", M4's
 // gate): Atrament's own Wayland platform (X11 without a compositor), Qt's loop run as its rounds
-// (freedesktop/qtdispatcher.h) for the app's QtCore C++, the entry's root in the window.
+// (qtloop/qtdispatcher.h over freedesktop/qtloophost.h) for the app's QtCore C++, the entry's root in the window.
 //
 //   brulion-atrament --vault <notebook folder> [--profile <name>]
 //
 // The fonts: the source tree's assets/fonts, or the folder in BRULION_ATRAMENT_FONTS.
 #include "appentry.h"
+#include "freedesktop/qtloophost.h"
 #include "linuxstart.h"
-#include "freedesktop/qtdispatcher.h"
 #include "profile.h"
+#include "qtloop/qtdispatcher.h"
 #include "ui/atrament.h"
 #if defined(BRULION_ENTRY_WAYLAND)
 #include "wayland/waylandplatform.h"
@@ -76,16 +77,17 @@ int main(int argc, char **argv)
     }
     // Qt's loop is the platform's: its rounds, until every window is closed (or the display is lost).
     const at::freedesktop::LoopPlatform::Driver driver = platform->driver();
-    QCoreApplication::setEventDispatcher(new at::freedesktop::QtDispatcher(
-        driver.loop,
-        [driver](std::chrono::milliseconds wait) {
-            const bool ok = driver.round(wait);
-            if (driver.allClosed())
-                QCoreApplication::quit();
-            return ok;
-        },
-        [] { QCoreApplication::exit(1); }));
-    QCoreApplication qapp(argc, argv);
+    at::freedesktop::QtLoopHost loop(
+            driver.loop,
+            [driver](std::chrono::milliseconds wait) {
+                const bool ok = driver.round(wait);
+                if (driver.allClosed())
+                    QCoreApplication::quit();
+                return ok;
+            },
+            [] { QCoreApplication::exit(1); });
+    QCoreApplication::setEventDispatcher(new at::qtloop::QtDispatcher(loop));
+    QCoreApplication qapp(argc, argv); // (after the loop: its end takes the dispatcher)
     const int signals = quitOnSignals(driver.loop);
     // The profile (--profile, BRULION_PROFILE) and the app's names: the same as the Qt app's.
     if (const ipc::ProfileChoice profile = ipc::applyProfile(QCoreApplication::arguments()); !profile.error.isEmpty()) {

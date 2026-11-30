@@ -10,14 +10,14 @@ brulion_set_warnings(brulion_app_entry)
 
 # brulion-atrament — the entry on Linux (linux/main.cpp): Atrament's Wayland platform (X11 without a
 # compositor), Qt's loop as its rounds. M4's gate is measured on it (tst_atrament_m4gate).
-if(TARGET brulion_atrament_qtdispatcher AND (TARGET brulion_atrament_wayland OR TARGET brulion_atrament_x11))
+if(TARGET brulion_atrament_qtloophost AND (TARGET brulion_atrament_wayland OR TARGET brulion_atrament_x11))
     # (Its start from the command line, tested apart: tst_app_entry_linux.)
     qt_add_library(brulion_app_entry_linux STATIC linux/linuxstart.h linux/linuxstart.cpp)
     target_include_directories(brulion_app_entry_linux PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/linux)
     target_link_libraries(brulion_app_entry_linux PUBLIC brulion_app_entry Qt6::Core)
     brulion_set_warnings(brulion_app_entry_linux)
     qt_add_executable(brulion-atrament linux/main.cpp)
-    target_link_libraries(brulion-atrament PRIVATE brulion_app_entry_linux brulion_atrament_qtdispatcher brulion_ipc)
+    target_link_libraries(brulion-atrament PRIVATE brulion_app_entry_linux brulion_atrament_qtloophost brulion_ipc)
     if(TARGET brulion_atrament_wayland)
         target_link_libraries(brulion-atrament PRIVATE brulion_atrament_wayland)
         target_compile_definitions(brulion-atrament PRIVATE BRULION_ENTRY_WAYLAND)

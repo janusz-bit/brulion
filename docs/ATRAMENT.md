@@ -54,7 +54,7 @@ typed element API instead), print support.
 | # | Decision | Why |
 |---|---|---|
 | D1 | Own framework, GPUI's architecture, C++20 | The core is C++; no FFI; the text engine is the product. |
-| D2 | `src/atrament/` uses no Qt at all; Qt appears only in the host adapter `src/atrament/qt/` | The framework must outlive Qt Quick in Brulion, and the core of Atrament compiles for any target as plain C++. |
+| D2 | `src/atrament/` uses no Qt at all; Qt appears only in the host adapter `src/atrament/qt/` and in `src/atrament/qtloop/` — QtCore's glue for the app's entries (Qt's event dispatcher over a platform's loop; its `loophost.h` is Qt-free), linked only by the entries, never by the framework's areas or platforms | The framework must outlive Qt Quick in Brulion, and the core of Atrament compiles for any target as plain C++. |
 | D3 | Text is UTF-16 (`char16_t`, `std::u16string_view`) | Offsets are `QString` indices and `BlockDocument` positions: an editor caret needs no conversion, and a `QStringView` passes without a copy. HarfBuzz shapes UTF-16 natively. |
 | D4 | The element tree is rebuilt for every frame, in a frame arena; state lives in entities (views, models) and in element state keyed by `ElementId` | GPUI's model: no stale bindings, no per-element objects that outlive a frame, allocation is a pointer bump. |
 | D5 | A frame produces a `Scene`: a flat, ordered list of primitives (quads, shadows, glyphs, pictures, paths, underlines) | Any renderer draws it; the GPU renderer batches it into a handful of instanced draws. |
@@ -3444,10 +3444,16 @@ fallback families are the app's: makeApp sets them); `makeApp(platform, start)` 
 model), not inside the App: the App is the framework's environment; each platform's main keeps the
 AppEntry. `openApp(entry, window)` opens the root in the window. The app's C++ is QtCore's (QTimer,
 socket notifiers, queued signals, deleteLater) while the window is Atrament's: Qt's loop runs as the
-platform's rounds — `freedesktop/qtdispatcher.h` (`brulion_atrament_qtdispatcher`, QtCore only), a
-`QAbstractEventDispatcherV2` over the platform's `EventLoop` (Qt's timers its timers, socket
-notifiers its watched fds — the loop now watches an fd's writing side too —, an event posted from
-any thread wakes its poll, a lost display ends the app). `brulion-atrament --vault <folder>
+platform's rounds — `qtloop/qtdispatcher.h` (`brulion_atrament_qtloop`, QtCore only), a
+`QAbstractEventDispatcherV2` over a platform's loop (`qtloop/loophost.h`, Qt-free: post, timers,
+an fd's two sides, one wait), here `freedesktop/qtloophost.h` over the platform's `EventLoop` (Qt's
+timers its timers, socket notifiers its watched fds — the loop now watches an fd's writing side
+too —, an event posted from any thread wakes its poll, a lost display ends the app). The same
+dispatcher rides Android's main looper, where Qt's loop never runs (Java's does): a post wakes the
+looper with a task that sends Qt's posted events, deleteLater's too — weighed by Qt's loop levels,
+so an object that asked deleteLater and entered a nested loop lives until that loop returns
+(`tst_atrament_qtloop`: the looper's rounds alone run timers, posts from other threads, deleteLater
+and socket notifiers). `brulion-atrament --vault <folder>
 [--profile <name>]` (`src/app/entry/linux`) is the entry on Wayland (X11 without a compositor):
 the profile and names as the Qt app's, the fonts from the source tree's assets/fonts (or
 BRULION_ATRAMENT_FONTS; `FontCollection::addFontFilesIn`), AT-SPI as the gallery's, SIGTERM / SIGINT
@@ -3464,7 +3470,8 @@ is, given up when the user scrolled first: theirs wins); a state it cannot use (
 view's, no date, a day never listed) opens at today (`tst_app_entry`: a place down the stream
 restored in a new process, today's own place, a user first, four unusable states). Tests: `tst_atrament_qtdispatcher` (timers on time and
 stopped, an object's timers gone with it, each side of a socket, a post from another thread waking
-a waiting loop, deleteLater, the platform's tasks in Qt's loop, a lost display),
+a waiting loop, deleteLater — not under a nested loop —, the platform's tasks in Qt's loop, a lost
+display),
 `tst_atrament_eventloop` (an fd's two sides), `tst_app_entry` (a notebook's day drawn in the window,
 read from its accessibility tree; a notebook that cannot open), `tst_app_entry_linux` (the command
 line, the folders, the fonts' folder) and **`tst_atrament_m4gate`**: brulion-atrament on a headless

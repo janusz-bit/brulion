@@ -6,7 +6,9 @@ brulion_add_test(tst_atrament_mimedata SOURCES tst_atrament_mimedata.cpp LIBS br
 # The platforms' main loop: posted tasks, timers, a display's fd.
 brulion_add_test(tst_atrament_eventloop SOURCES tst_atrament_eventloop.cpp LIBS brulion_atrament_freedesktop)
 # Qt's loop as that loop's rounds (the app's entry): timers, socket notifiers, posted events.
-brulion_add_test(tst_atrament_qtdispatcher SOURCES tst_atrament_qtdispatcher.cpp LIBS brulion_atrament_qtdispatcher)
+if(TARGET brulion_atrament_qtloophost)
+    brulion_add_test(tst_atrament_qtdispatcher SOURCES tst_atrament_qtdispatcher.cpp LIBS brulion_atrament_qtloophost)
+endif()
 # The desktop's appearance from xdg-desktop-portal (a fake portal on a private bus: QtDBus in the
 # test only).
 find_package(Qt6 REQUIRED COMPONENTS DBus)

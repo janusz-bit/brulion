@@ -1,9 +1,11 @@
-// Qt's loop run as the rounds of Atrament's own Linux loop (src/atrament/freedesktop/qtdispatcher.h):
+// Qt's loop run as the rounds of Atrament's own Linux loop (src/atrament/qtloop/qtdispatcher.h over
+// src/atrament/freedesktop/qtloophost.h):
 // QTimers fire on time and stop, a socket notifier's side fires when ready, an event posted from
 // another thread wakes a waiting loop at once, deleteLater deletes, the platform's own tasks run
 // while Qt's loop waits, and a lost display ends the app's loop. The dispatcher is the
 // application's (main below), as in the app's entry; the display here is a pipe nobody writes.
-#include "freedesktop/qtdispatcher.h"
+#include "freedesktop/qtloophost.h"
+#include "qtloop/qtdispatcher.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -54,10 +56,7 @@ Display *g_display = nullptr;
 class TestAtramentQtDispatcher : public QObject {
     Q_OBJECT
 private Q_SLOTS:
-    void installed()
-    {
-        QVERIFY(qobject_cast<QtDispatcher *>(QAbstractEventDispatcher::instance()));
-    }
+    void installed() { QVERIFY(qobject_cast<qtloop::QtDispatcher *>(QAbstractEventDispatcher::instance())); }
 
     void singleShotOnTime()
     {
@@ -264,6 +263,34 @@ private Q_SLOTS:
         QCOMPARE(g_display->lostCalls, lost);
     }
 
+    // An object that asked deleteLater in a handler of Qt's loop, then entered a nested loop (a
+    // dialog, a wait): it lives until that loop returns — Qt's levels decide, the dispatcher's
+    // wakes send nothing by name — and goes after.
+    void deleteLaterWaitsForANestedLoop()
+    {
+        QPointer<QObject> doomed = new QObject;
+        bool aliveAfterNested = false;
+        QEventLoop outer;
+        QTimer::singleShot(0ms, &outer, [&] {
+            doomed->deleteLater();
+            QEventLoop nested;
+            QTimer::singleShot(80ms, &nested, &QEventLoop::quit);
+            std::thread poster([&] { // (wakes while the nested loop waits)
+                for (int i = 0; i < 5; ++i) {
+                    std::this_thread::sleep_for(10ms);
+                    QMetaObject::invokeMethod(&nested, [] { }, Qt::QueuedConnection);
+                }
+            });
+            nested.exec();
+            poster.join();
+            aliveAfterNested = !doomed.isNull();
+            QTimer::singleShot(30ms, &outer, &QEventLoop::quit);
+        });
+        outer.exec();
+        QVERIFY(aliveAfterNested);
+        QVERIFY(doomed.isNull());
+    }
+
     void deleteLaterDeletes()
     {
         QPointer<QObject> doomed = new QObject;
@@ -313,9 +340,10 @@ int main(int argc, char **argv)
 {
     Display display;
     g_display = &display;
-    QCoreApplication::setEventDispatcher(new QtDispatcher(
-        display.loop, [&](std::chrono::milliseconds wait) { return display.round(wait); },
-        [&] { ++display.lostCalls; }));
+    QtLoopHost loop(
+            display.loop, [&](std::chrono::milliseconds wait) { return display.round(wait); },
+            [&] { ++display.lostCalls; });
+    QCoreApplication::setEventDispatcher(new qtloop::QtDispatcher(loop));
     QCoreApplication app(argc, argv);
     TestAtramentQtDispatcher test;
     return QTest::qExec(&test, argc, argv);
