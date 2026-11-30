@@ -32724,29 +32724,37 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
     </message>
 </context>
 <context>
+    <name>TagsAtramentList</name>
+    <message>
+        <location filename="../src/app/qml/content/TagsAtramentList.qml" line="48"/>
+        <source>Tags</source>
+        <translation>Tags</translation>
+    </message>
+</context>
+<context>
     <name>TagsView</name>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="101"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="132"/>
         <source>Filter tags…</source>
         <translation>Tags filtern…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="110"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="138"/>
         <source>Most used</source>
         <translation>Meistgenutzt</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="111"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="139"/>
         <source>A–Z</source>
         <translation>A–Z</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="114"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="142"/>
         <source>Sort tags</source>
         <translation>Tags sortieren</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="123"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="151"/>
         <source>%1 of %n tag(s)</source>
         <translation>
             <numerusform>%1 von %n Tag</numerusform>
@@ -32754,7 +32762,7 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="124"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="152"/>
         <source>%n tag(s)</source>
         <translation>
             <numerusform>%n Tag</numerusform>
@@ -32762,23 +32770,23 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="143"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="209"/>
         <source>Tags</source>
         <translation>Tags</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="187"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="253"/>
         <source>Tag overview</source>
         <translation>Tag-Übersicht</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="188"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="254"/>
         <source>Everything tagged #%1</source>
         <translation>Alles mit #%1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="203"/>
-        <location filename="../src/app/qml/views/TagsView.qml" line="204"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="269"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="270"/>
         <source>%n note(s)</source>
         <translation>
             <numerusform>%n Notiz</numerusform>
@@ -32786,32 +32794,32 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="216"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="282"/>
         <source>No tag matches “%1”</source>
         <translation>Kein Tag passt zu „%1“</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="216"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="282"/>
         <source>No tags yet</source>
         <translation>Noch keine Tags</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="217"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="283"/>
         <source>Tag blocks with #word (also #nested/tag or #[[two words]]); pages can have tags: in their properties.</source>
         <translation>Versieh Blöcke mit Tags per #wort (auch #verschachtelt/tag oder #[[zwei Wörter]]); Seiten können tags: in ihren Eigenschaften haben.</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="254"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="320"/>
         <source>Blocks tagged #%1</source>
         <translation>Blöcke mit dem Tag #%1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="274"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="340"/>
         <source>Parent tag %1</source>
         <translation>Übergeordneter Tag %1</translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="292"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="358"/>
         <source>%n block(s)</source>
         <translation>
             <numerusform>%n Block</numerusform>
@@ -32819,8 +32827,8 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="292"/>
-        <location filename="../src/app/qml/views/TagsView.qml" line="293"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="358"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="359"/>
         <source>in %n note(s)</source>
         <translation>
             <numerusform>in %n Notiz</numerusform>
@@ -32828,43 +32836,43 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         </translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="318"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="384"/>
         <source>Tag %1</source>
         <translation>Tag %1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="338"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="404"/>
         <source>Open page</source>
         <translation>Seite öffnen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="338"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="404"/>
         <source>Create page</source>
         <translation>Seite erstellen</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="344"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="410"/>
         <source>Tasks with this tag</source>
         <translation>Aufgaben mit diesem Tag</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="352"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="418"/>
         <source>Publish…</source>
         <translation>Veröffentlichen…</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="359"/>
-        <location filename="../src/app/qml/views/TagsView.qml" line="431"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="425"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="497"/>
         <source>All tags</source>
         <translation>Alle Tags</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="429"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="495"/>
         <source>Nothing is tagged #%1</source>
         <translation>Nichts hat den Tag #%1</translation>
     </message>
     <message>
-        <location filename="../src/app/qml/views/TagsView.qml" line="430"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="496"/>
         <source>Write #%1 in a block to collect it here.</source>
         <translation>Schreib #%1 in einen Block, um ihn hier zu sammeln.</translation>
     </message>

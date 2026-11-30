@@ -2463,7 +2463,7 @@
 <context>
     <name>TagsView</name>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="123"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="151"/>
         <source>%1 of %n tag(s)</source>
         <translation>
             <numerusform>%1 of %n tag</numerusform>
@@ -2471,7 +2471,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="124"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="152"/>
         <source>%n tag(s)</source>
         <translation>
             <numerusform>%n tag</numerusform>
@@ -2479,8 +2479,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="203"/>
-        <location filename="../src/app/qml/views/TagsView.qml" line="204"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="269"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="270"/>
         <source>%n note(s)</source>
         <translation>
             <numerusform>%n note</numerusform>
@@ -2488,7 +2488,7 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="292"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="358"/>
         <source>%n block(s)</source>
         <translation>
             <numerusform>%n block</numerusform>
@@ -2496,8 +2496,8 @@
         </translation>
     </message>
     <message numerus="yes">
-        <location filename="../src/app/qml/views/TagsView.qml" line="292"/>
-        <location filename="../src/app/qml/views/TagsView.qml" line="293"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="358"/>
+        <location filename="../src/app/qml/views/TagsView.qml" line="359"/>
         <source>in %n note(s)</source>
         <translation>
             <numerusform>in %n note</numerusform>
