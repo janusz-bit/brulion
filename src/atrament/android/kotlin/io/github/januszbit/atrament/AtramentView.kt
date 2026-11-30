@@ -317,6 +317,7 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     // (The emulator test's: AndroidPlatform::decodeImage on a worker thread.)
     private external fun nativePickAnswered(handle: Long, request: Int, uris: Array<String>)
     external fun nativePickProbe(handle: Long, kind: Int): Boolean
+    external fun nativeMediaProbe(handle: Long, path: String)
     external fun nativeDecodeProbe(handle: Long, bytes: ByteArray, maxSide: Int): String
     private external fun nativeA11yEnabled(handle: Long, on: Boolean)
     external fun nativeA11yNode(handle: Long, virtualId: Int, ints: IntArray, floats: FloatArray): Array<String>?

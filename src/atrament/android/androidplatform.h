@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -55,6 +56,10 @@ public:
     std::function<bool(const ShareRequest &)> sharer;
     // Android's ImageDecoder through JNI (AtramentImages.decode), from any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
+    // Android's MediaPlayer (AtramentMedia), its frames through an ImageReader; the card's
+    // information from MediaMetadataRetriever on a worker thread.
+    std::unique_ptr<MediaPlayer> openMedia(const std::string &source) override;
+    bool probeMedia(const std::string &source, std::function<void(std::optional<MediaInfo>)> done) override;
     // The Storage Access Framework's picker through the view (AtramentView.pickFiles); the choice
     // comes back by pickAnswered (content:// URIs, empty when cancelled).
     bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
@@ -77,6 +82,7 @@ private:
     ALooper *m_looper = nullptr;
     int m_taskFd = -1;
     int m_timerFd = -1;
+    std::mutex m_tasksLock; // post() comes from any thread
     std::vector<std::function<void()>> m_tasks;
     std::map<TimerId, Timer> m_timers;
     TimerId m_nextTimer = 1;

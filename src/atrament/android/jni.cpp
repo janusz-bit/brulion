@@ -17,7 +17,9 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::droid;
@@ -27,6 +29,9 @@ namespace {
 JavaVM *g_vm = nullptr;
 jclass g_images = nullptr;    // io.github.januszbit.atrament.AtramentImages (a global reference)
 jmethodID g_decode = nullptr; // its decode(byte[], int): Bitmap
+jobject g_context = nullptr;  // the application's Context (a global reference): media players
+jclass g_media = nullptr;     // io.github.januszbit.atrament.AtramentMedia
+jmethodID g_mediaNew = nullptr, g_mediaProbe = nullptr;
 
 JNIEnv *env()
 {
@@ -137,6 +142,210 @@ Host *host(jlong handle)
 
 namespace brulion::atrament::droid {
 
+namespace {
+
+// A bitmap's premultiplied RGBA rows (an ARGB_8888 bitmap's memory order), copied out.
+std::shared_ptr<const DecodedImage> pixelsOf(JNIEnv *e, jobject bitmap)
+{
+    AndroidBitmapInfo info{};
+    void *pixels = nullptr;
+    if (!bitmap || AndroidBitmap_getInfo(e, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS
+        || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888
+        || AndroidBitmap_lockPixels(e, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS)
+        return nullptr;
+    auto d = std::make_shared<DecodedImage>(DecodedImage{int(info.width), int(info.height), {}});
+    d->pixels.resize(std::size_t(info.width) * info.height * 4);
+    const auto *src = static_cast<const std::uint8_t *>(pixels);
+    for (std::uint32_t y = 0; y < info.height; ++y)
+        std::memcpy(&d->pixels[std::size_t(y) * info.width * 4], src + std::size_t(y) * info.stride,
+                    std::size_t(info.width) * 4);
+    AndroidBitmap_unlockPixels(e, bitmap);
+    return d;
+}
+
+class AndroidMediaPlayer;
+std::mutex g_playersLock; // the frames' thread looks players up
+std::unordered_map<jlong, AndroidMediaPlayer *> g_players;
+jlong g_nextPlayer = 1;
+
+// Android's MediaPlayer through AtramentMedia (Kotlin). Its callbacks come by id: once destroyed,
+// the id is no player's and what still comes for it is dropped.
+class AndroidMediaPlayer final : public MediaPlayer {
+public:
+    AndroidMediaPlayer(AndroidPlatform &platform, jlong id, jobject media)
+        : m_platform(platform), m_id(id), m_media(media)
+    {
+    }
+    ~AndroidMediaPlayer() override
+    {
+        {
+            const std::lock_guard lock(g_playersLock);
+            g_players.erase(m_id);
+        }
+        *m_alive = false;
+        call("release");
+        env()->DeleteGlobalRef(m_media);
+    }
+    void setCallbacks(Callbacks callbacks) override { m_callbacks = std::move(callbacks); }
+    State state() const override { return State(callInt("state")); }
+    std::string error() const override
+    {
+        JNIEnv *e = env();
+        auto s = static_cast<jstring>(e->CallObjectMethod(m_media, method("error", "()Ljava/lang/String;")));
+        std::string text = fromJavaUtf8(e, s);
+        if (s)
+            e->DeleteLocalRef(s);
+        return text;
+    }
+    void play() override { call("play"); }
+    void pause() override { call("pause"); }
+    void seek(std::chrono::milliseconds to) override
+    {
+        env()->CallVoidMethod(m_media, method("seek", "(J)V"), jlong(to.count()));
+    }
+    std::chrono::milliseconds position() const override { return std::chrono::milliseconds(callLong("position")); }
+    std::chrono::milliseconds duration() const override { return std::chrono::milliseconds(callLong("duration")); }
+    void setVolume(float v) override { env()->CallVoidMethod(m_media, method("setVolume", "(F)V"), jfloat(v)); }
+    void setRate(float r) override
+    {
+        m_rate = r > 0 ? r : 1;
+        env()->CallVoidMethod(m_media, method("setRate", "(F)V"), jfloat(m_rate));
+    }
+    float rate() const override { return m_rate; }
+    void setFramesWanted(bool wanted) override
+    {
+        env()->CallVoidMethod(m_media, method("setFramesWanted", "(Z)V"), jboolean(wanted));
+    }
+    Size videoSize() const override { return {float(callInt("videoWidth")), float(callInt("videoHeight"))}; }
+    std::shared_ptr<const DecodedImage> currentFrame() const override
+    {
+        const std::lock_guard lock(m_frameLock);
+        return m_frame;
+    }
+
+    // From AtramentMedia: on the main thread (its state), on the frames' thread (a frame).
+    void stateChanged()
+    {
+        if (m_callbacks.stateChanged)
+            m_callbacks.stateChanged();
+    }
+    void frame(const std::uint8_t *pixels, int width, int height, int rowStride)
+    {
+        auto d = std::make_shared<DecodedImage>(DecodedImage{width, height, {}});
+        d->pixels.resize(std::size_t(width) * std::size_t(height) * 4);
+        for (int y = 0; y < height; ++y)
+            std::memcpy(&d->pixels[std::size_t(y) * std::size_t(width) * 4], pixels + std::size_t(y) * std::size_t(rowStride),
+                        std::size_t(width) * 4);
+        {
+            const std::lock_guard lock(m_frameLock);
+            m_frame = std::move(d);
+        }
+        m_platform.post([alive = m_alive, this] {
+            if (*alive && m_callbacks.frameReady)
+                m_callbacks.frameReady();
+        });
+    }
+
+private:
+    jmethodID method(const char *name, const char *signature) const
+    {
+        return env()->GetMethodID(g_media, name, signature);
+    }
+    void call(const char *name) const { env()->CallVoidMethod(m_media, method(name, "()V")); }
+    int callInt(const char *name) const { return env()->CallIntMethod(m_media, method(name, "()I")); }
+    long long callLong(const char *name) const { return env()->CallLongMethod(m_media, method(name, "()J")); }
+
+    AndroidPlatform &m_platform;
+    jlong m_id;
+    jobject m_media; // a global reference
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+    Callbacks m_callbacks;
+    float m_rate = 1;
+    mutable std::mutex m_frameLock;
+    std::shared_ptr<const DecodedImage> m_frame;
+};
+
+} // namespace
+
+std::unique_ptr<MediaPlayer> AndroidPlatform::openMedia(const std::string &source)
+{
+    JNIEnv *e = env();
+    if (!e || !g_media || !g_mediaNew || !g_context)
+        return nullptr;
+    jlong id = 0;
+    {
+        const std::lock_guard lock(g_playersLock);
+        id = g_nextPlayer++;
+    }
+    jstring s = e->NewStringUTF(source.c_str());
+    jobject media = e->NewObject(g_media, g_mediaNew, g_context, id, s);
+    e->DeleteLocalRef(s);
+    if (e->ExceptionCheck() || !media) {
+        e->ExceptionClear();
+        return nullptr;
+    }
+    auto player = std::make_unique<AndroidMediaPlayer>(*this, id, e->NewGlobalRef(media));
+    e->DeleteLocalRef(media);
+    const std::lock_guard lock(g_playersLock);
+    g_players.emplace(id, player.get());
+    return player;
+}
+
+namespace {
+
+// AtramentMedia.probe's array: [duration (Long), has video (Boolean), width, height (Integer),
+// poster (Bitmap or null)].
+std::optional<MediaInfo> mediaInfoOf(JNIEnv *e, jobjectArray fields)
+{
+    const auto number = [&](int k, const char *getter, const char *signature) -> long long {
+        jobject o = e->GetObjectArrayElement(fields, k);
+        if (!o)
+            return 0;
+        jmethodID m = e->GetMethodID(e->GetObjectClass(o), getter, signature);
+        const long long v = signature[2] == 'J' ? e->CallLongMethod(o, m) : e->CallIntMethod(o, m);
+        e->DeleteLocalRef(o);
+        return v;
+    };
+    jobject hasVideo = e->GetObjectArrayElement(fields, 1);
+    const bool video =
+            hasVideo && e->CallBooleanMethod(hasVideo, e->GetMethodID(e->GetObjectClass(hasVideo), "booleanValue", "()Z"));
+    if (hasVideo)
+        e->DeleteLocalRef(hasVideo);
+    jobject poster = e->GetObjectArrayElement(fields, 4);
+    MediaInfo info{std::chrono::milliseconds(number(0, "longValue", "()J")), video,
+                   {float(number(2, "intValue", "()I")), float(number(3, "intValue", "()I"))}, pixelsOf(e, poster)};
+    if (poster)
+        e->DeleteLocalRef(poster);
+    return info;
+}
+
+} // namespace
+
+bool AndroidPlatform::probeMedia(const std::string &source, std::function<void(std::optional<MediaInfo>)> done)
+{
+    if (!g_media || !g_mediaProbe || !g_context)
+        return false;
+    std::thread([this, source, done = std::move(done)]() mutable {
+        std::optional<MediaInfo> info;
+        {
+            ThreadEnv te;
+            if (JNIEnv *e = te.e) {
+                jstring s = e->NewStringUTF(source.c_str());
+                auto fields = static_cast<jobjectArray>(e->CallStaticObjectMethod(g_media, g_mediaProbe, g_context, s));
+                if (e->ExceptionCheck())
+                    e->ExceptionClear();
+                if (fields) {
+                    info = mediaInfoOf(e, fields);
+                    e->DeleteLocalRef(fields);
+                }
+                e->DeleteLocalRef(s);
+            }
+        }
+        post([done = std::move(done), info = std::move(info)]() mutable { done(std::move(info)); });
+    }).detach();
+    return true;
+}
+
 std::optional<DecodedImage> AndroidPlatform::decodeImage(std::span<const std::uint8_t> bytes, int maxSide)
 {
     ThreadEnv te;
@@ -184,6 +393,12 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *)
             g_images = static_cast<jclass>(e->NewGlobalRef(c));
             g_decode = e->GetStaticMethodID(c, "decode", "([BI)Landroid/graphics/Bitmap;");
         }
+        if (jclass c = e->FindClass("io/github/januszbit/atrament/AtramentMedia")) {
+            g_media = static_cast<jclass>(e->NewGlobalRef(c));
+            g_mediaNew = e->GetMethodID(c, "<init>", "(Landroid/content/Context;JLjava/lang/String;)V");
+            g_mediaProbe =
+                    e->GetStaticMethodID(c, "probe", "(Landroid/content/Context;Ljava/lang/String;)[Ljava/lang/Object;");
+        }
         if (e->ExceptionCheck())
             e->ExceptionClear();
     }
@@ -196,6 +411,13 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
 {
     auto *h = new Host;
     h->view = e->NewGlobalRef(view);
+    if (!g_context) {
+        jobject ctx = e->CallObjectMethod(view, e->GetMethodID(e->GetObjectClass(view), "getContext",
+                                                               "()Landroid/content/Context;"));
+        jobject app = e->CallObjectMethod(ctx, e->GetMethodID(e->GetObjectClass(ctx), "getApplicationContext",
+                                                              "()Landroid/content/Context;"));
+        g_context = e->NewGlobalRef(app);
+    }
     jclass cls = e->GetObjectClass(view);
     h->updateSelection = e->GetMethodID(cls, "updateSelection", "(IIII)V");
     h->fieldChanged = e->GetMethodID(cls, "fieldChanged", "(I)V");
@@ -569,6 +791,30 @@ JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_native
     });
 }
 
+// For the emulator test: `path` through Platform::openMedia — played once ready, its states logged
+// ("media state <n> at <ms>") — and Platform::probeMedia ("media probed <ms> video <0|1>").
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeMediaProbe(JNIEnv *e, jobject, jlong handle,
+                                                                                      jstring path)
+{
+    static std::unique_ptr<MediaPlayer> player; // (one at a time: the next probe's replaces it)
+    Host *h = host(handle);
+    const std::string source = fromJavaUtf8(e, path);
+    player = h->platform->openMedia(source);
+    if (MediaPlayer *p = player.get()) {
+        p->setCallbacks({[p] {
+                             __android_log_print(ANDROID_LOG_INFO, "Atrament", "media state %d at %lld",
+                                                 int(p->state()), static_cast<long long>(p->position().count()));
+                             if (p->state() == MediaPlayer::State::Ready)
+                                 p->play();
+                         },
+                         {}});
+    }
+    h->platform->probeMedia(source, [](std::optional<MediaInfo> info) {
+        __android_log_print(ANDROID_LOG_INFO, "Atrament", "media probed %lld video %d",
+                            info ? static_cast<long long>(info->duration.count()) : -1LL, info ? int(info->hasVideo) : -1);
+    });
+}
+
 // For the emulator test: `bytes` decoded by the platform on a thread of its own (the picture
 // cache's way), its longer side at most `maxSide`: "WxH r,g,b,a" of its first pixel, or "none".
 JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeDecodeProbe(JNIEnv *e, jobject,
@@ -587,6 +833,33 @@ JNIEXPORT jstring JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeD
     std::snprintf(text, sizeof text, "%dx%d %d,%d,%d,%d", d->width, d->height, d->pixels[0], d->pixels[1], d->pixels[2],
                   d->pixels[3]);
     return e->NewStringUTF(text);
+}
+
+// AtramentMedia's callbacks (by the native player's id: one gone is no one's).
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentMedia_nativeMediaState(JNIEnv *, jobject, jlong id)
+{
+    AndroidMediaPlayer *player = nullptr;
+    {
+        const std::lock_guard lock(g_playersLock);
+        const auto it = g_players.find(id);
+        player = it == g_players.end() ? nullptr : it->second;
+    }
+    if (player) // (the main thread: the player cannot go meanwhile)
+        player->stateChanged();
+}
+
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentMedia_nativeMediaFrame(JNIEnv *e, jobject, jlong id,
+                                                                                       jobject pixels, jint width,
+                                                                                       jint height, jint rowStride)
+{
+    const auto *data = static_cast<const std::uint8_t *>(e->GetDirectBufferAddress(pixels));
+    if (!data)
+        return;
+    // (The frames' thread: the lock keeps the player from going while its frame is taken.)
+    const std::lock_guard lock(g_playersLock);
+    const auto it = g_players.find(id);
+    if (it != g_players.end())
+        it->second->frame(data, width, height, rowStride);
 }
 
 } // extern "C"

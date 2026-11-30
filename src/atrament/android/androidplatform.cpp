@@ -49,7 +49,11 @@ std::unique_ptr<PlatformWindow> AndroidPlatform::openWindow(const WindowOptions 
 
 void AndroidPlatform::post(std::function<void()> task)
 {
-    m_tasks.push_back(std::move(task));
+    // (From any thread: a media player's frames, a probe's answer.)
+    {
+        const std::lock_guard lock(m_tasksLock);
+        m_tasks.push_back(std::move(task));
+    }
     const std::uint64_t one = 1;
     [[maybe_unused]] const ssize_t written = write(m_taskFd, &one, sizeof one);
 }
@@ -66,7 +70,10 @@ void AndroidPlatform::runTasks()
 {
     // Tasks posted while these run wait for the next round (never inside the call).
     std::vector<std::function<void()>> tasks;
-    tasks.swap(m_tasks);
+    {
+        const std::lock_guard lock(m_tasksLock);
+        tasks.swap(m_tasks);
+    }
     for (auto &task : tasks)
         task();
 }

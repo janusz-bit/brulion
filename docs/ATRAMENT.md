@@ -3678,7 +3678,15 @@ stream's (3af879a8; editor/atrament/mediasource.h, views/atrament/mediascreenvie
 for: buffering apart from playing (the spinner), the rate (1× / 1.5× / 2×), the file's card from a
 probe (length, picture or sound, size, poster — today a second, muted player, MediaProber), the
 failed state ("Cannot be played here"), frames only while shown; a fragment's start and end
-(`#t=83,90`) it keeps itself with seek and position; no audio tracks nor subtitles.
+(`#t=83,90`) it keeps itself with seek and position; no audio tracks nor subtitles. **Built on Android** (2026-11-30): `AtramentMedia` (Kotlin) over
+android.media.MediaPlayer — its states (buffering from MEDIA_INFO_BUFFERING_*, a failure with
+its error), rate, volume, a video's frames from an ImageReader (RGBA_8888) on a thread of its own
+handed only while wanted, the position at its end its duration —, the card from
+MediaMetadataRetriever on a worker (duration, a picture or not, size, the first frame as the
+poster); the native AndroidMediaPlayer known by an id in a locked registry, so nothing reaches a
+destroyed player, its frames shared. On the emulator a second of a WAV is probed as 1000 ms
+without a picture and plays Ready → Playing → Ended at 1000 ms (43 checks); a video's frames and
+the rate are the phone's checks.
 
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 
