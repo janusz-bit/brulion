@@ -330,7 +330,7 @@ async function check(args, url) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: two(500 - d, 500 - d) });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await settle(cdp, 500);
-    // (The hover follows where the fingers were: the mouse back where it was, the same rows.)
+    // (No hover after the fingers: the mouse back where it was, the same rows.)
     await mouse(cdp, 'mouseMoved', 600, 400, { button: 'none' });
     await settle(cdp, 300);
     expect((await pixels(cdp, 240, 120, 820, 560)).hash === before2.hash, 'two fingers pinch, not scroll the list');

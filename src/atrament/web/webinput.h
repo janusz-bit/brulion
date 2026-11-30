@@ -146,6 +146,7 @@ private:
     bool m_pinching = false;
     Point m_pinchCenter;
     float m_pinchDistance = 0;
+    PointerKind m_pinchPointer = PointerKind::Touch;
     std::optional<MouseButton> m_pressed;
 };
 

@@ -858,6 +858,9 @@ void TestAtramentWeb::touchpadPinchFromCtrlWheel()
     QCOMPARE(std::get<PinchEvent>(seen[2]).phase, TouchPhase::Moved);
     QCOMPARE(std::get<PinchEvent>(seen[3]).phase, TouchPhase::Ended);
     QCOMPARE(std::get<PinchEvent>(seen[3]).scale, 1.0f);
+    // A touchpad's pinch is the mouse's (its hover stays under the cursor).
+    for (const PlatformInput &in : seen)
+        QCOMPARE(std::get<PinchEvent>(in).pointer, PointerKind::Mouse);
 }
 
 void TestAtramentWeb::twoFingersPinch()
@@ -882,6 +885,9 @@ void TestAtramentWeb::twoFingersPinch()
     QCOMPARE(std::get<PinchEvent>(seen[3]).scale, 1.5f);
     QCOMPARE(std::get<PinchEvent>(seen[4]).scale * std::get<PinchEvent>(seen[3]).scale, 2.0f);
     QCOMPARE(std::get<PinchEvent>(seen[5]).phase, TouchPhase::Ended);
+    // Fingers' (no hover after it, as after a tap).
+    for (std::size_t i = 2; i < seen.size(); ++i)
+        QCOMPARE(std::get<PinchEvent>(seen[i]).pointer, PointerKind::Touch);
     // Lifting the fingers without a pinch going: nothing.
     h.input.fingersUp();
     QCOMPARE(seen.size(), std::size_t(6));

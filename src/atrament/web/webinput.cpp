@@ -327,6 +327,7 @@ bool WebInput::pinchStep(TouchPhase phase, Point center, float scale)
     e.scale = scale;
     e.phase = phase;
     e.modifiers = m_modifiers;
+    e.pointer = m_pinchPointer;
     return deliver(e);
 }
 
@@ -335,6 +336,7 @@ bool WebInput::pinchWheel(Point position, double deltaY, unsigned mask)
     m_modifiers = modifiersFromMask(mask);
     if (!m_pinching) {
         m_pinching = true;
+        m_pinchPointer = PointerKind::Mouse; // (a touchpad's: the cursor's hover stays)
         pinchStep(TouchPhase::Started, position, 1);
     }
     return pinchStep(TouchPhase::Moved, position, pinchScale(deltaY));
@@ -356,6 +358,7 @@ bool WebInput::fingers(Point a, Point b, double time)
         if (m_touching)
             touch(TouchAction::Cancel, m_pointer, time); // the first finger's drag or tap: no more
         m_pinching = true;
+        m_pinchPointer = PointerKind::Touch; // (fingers': no hover after it)
         m_pinchDistance = distance;
         return pinchStep(TouchPhase::Started, center, 1);
     }
