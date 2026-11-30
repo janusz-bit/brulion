@@ -20,6 +20,7 @@ namespace brulion::atrament {
 #if defined(ATRAMENT_HAS_WEBGPU)
 
 struct GpuPresenter::State {
+    Preference byDefault = Preference::Cpu;
     Status status = Status::Off;
     bool asked = false;
     std::shared_ptr<WebGpuDevice> device;
@@ -99,14 +100,15 @@ void ask(const std::shared_ptr<GpuPresenter::State> &state)
 // through gpu/environment.h's setting); in the
 // browser a build with the renderer wants it unless the environment says cpu (the page's
 // ?renderer=cpu|gpu, given to Emscripten's ENV).
-bool GpuPresenter::requested()
+bool GpuPresenter::requested(Preference byDefault)
 {
     const std::optional<std::string> renderer = setting("BRULION_ATRAMENT_RENDERER", "debug.atrament.renderer");
 #if defined(__EMSCRIPTEN__)
-    return renderer != "cpu";
-#else
-    return renderer == "gpu";
+    byDefault = Preference::Gpu; // (the browser's GPU build: ?renderer=cpu for the CPU's frames)
 #endif
+    if (renderer == "cpu")
+        return false;
+    return renderer == "gpu" || renderer == "webgl2" || byDefault == Preference::Gpu;
 }
 
 #if defined(ATRAMENT_HAS_WEBGL2)
@@ -146,7 +148,7 @@ void start(const std::shared_ptr<GpuPresenter::State> &state)
 {
     GpuPresenter::State &s = *state;
     s.asked = true;
-    if (!GpuPresenter::requested())
+    if (!GpuPresenter::requested(s.byDefault))
         return;
 #if defined(ATRAMENT_HAS_WEBGL2)
     if (webgl2Asked()) {
@@ -199,10 +201,11 @@ bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atla
 #else
 
 struct GpuPresenter::State {
+    Preference byDefault = Preference::Cpu;
     Status status = Status::Off;
 };
 
-bool GpuPresenter::requested()
+bool GpuPresenter::requested(Preference)
 {
     return false;
 }
@@ -214,7 +217,15 @@ bool GpuPresenter::present(const NativeSurface &, const Scene &, Atlas &, int, i
 
 #endif
 
-GpuPresenter::GpuPresenter() : m_state(std::make_shared<State>()) { }
+GpuPresenter::GpuPresenter(Preference byDefault) : m_state(std::make_shared<State>())
+{
+    m_state->byDefault = byDefault;
+}
+
+bool GpuPresenter::wanted() const
+{
+    return requested(m_state->byDefault);
+}
 
 GpuPresenter::~GpuPresenter() = default;
 
@@ -225,7 +236,9 @@ GpuPresenter::Status GpuPresenter::status() const
 
 void GpuPresenter::reset()
 {
+    const Preference byDefault = m_state->byDefault;
     m_state = std::make_shared<State>();
+    m_state->byDefault = byDefault;
 }
 
 } // namespace brulion::atrament

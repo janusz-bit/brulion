@@ -18,6 +18,8 @@ private Q_SLOTS:
     void offUnlessAskedFor();
     void aSurfaceThatCannotPresentLeavesTheCpu();
     void resetTriesAgain();
+    void aPlatformWhoseDefaultIsTheGpu();
+    void theGpuByDefaultFallsToTheCpu();
 };
 
 void TestAtramentGpuPresenter::offUnlessAskedFor()
@@ -66,6 +68,50 @@ void TestAtramentGpuPresenter::resetTriesAgain()
     qunsetenv("BRULION_ATRAMENT_RENDERER");
     QVERIFY(!gpu.present(NativeSurface{NativeSurface::Canvas{"#c"}}, scene, atlas, 10, 10, white()));
     QCOMPARE(gpu.status(), GpuPresenter::Status::Off); // (not asked for any more)
+}
+
+// A platform whose default is the GPU (Wayland): wanted when nothing is said, not when the
+// environment says cpu; a platform whose default is the CPU only when asked for.
+void TestAtramentGpuPresenter::aPlatformWhoseDefaultIsTheGpu()
+{
+    const GpuPresenter gpuFirst(GpuPresenter::Preference::Gpu);
+    const GpuPresenter cpuFirst;
+#if defined(ATRAMENT_HAS_WEBGPU)
+    QVERIFY(gpuFirst.wanted());
+#else
+    QVERIFY(!gpuFirst.wanted()); // (no renderer in this build: the CPU's, whatever the default)
+#endif
+    QVERIFY(!cpuFirst.wanted());
+    qputenv("BRULION_ATRAMENT_RENDERER", "cpu");
+    QVERIFY(!gpuFirst.wanted());
+    QVERIFY(!cpuFirst.wanted());
+    qputenv("BRULION_ATRAMENT_RENDERER", "gpu");
+#if defined(ATRAMENT_HAS_WEBGPU)
+    QVERIFY(gpuFirst.wanted());
+    QVERIFY(cpuFirst.wanted());
+#endif
+}
+
+// The GPU by default where it cannot present (no adapter, a surface it cannot use): Failed, the
+// CPU renderer draws every frame — the default never leaves a window without frames.
+void TestAtramentGpuPresenter::theGpuByDefaultFallsToTheCpu()
+{
+    GpuPresenter gpu(GpuPresenter::Preference::Gpu);
+    Atlas atlas;
+    Scene scene;
+    scene.insert(quad(Rect::fromXYWH(0, 0, 10, 10), rgb(0x3366cc)));
+    QVERIFY(!gpu.present(NativeSurface{NativeSurface::Canvas{"#c"}}, scene, atlas, 10, 10, white()));
+#if defined(ATRAMENT_HAS_WEBGPU)
+    QCOMPARE(gpu.status(), GpuPresenter::Status::Failed);
+#else
+    QCOMPARE(gpu.status(), GpuPresenter::Status::Off);
+#endif
+    QVERIFY(!gpu.present(NativeSurface{NativeSurface::Canvas{"#c"}}, scene, atlas, 10, 10, white()));
+    QCOMPARE(gpu.framesPresented(), 0);
+    gpu.reset(); // (a surface gone: the default stays the platform's)
+#if defined(ATRAMENT_HAS_WEBGPU)
+    QVERIFY(gpu.wanted());
+#endif
 }
 
 QTEST_GUILESS_MAIN(TestAtramentGpuPresenter)

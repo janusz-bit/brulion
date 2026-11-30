@@ -54,13 +54,21 @@ struct NativeSurface {
 
 class GpuPresenter {
 public:
-    GpuPresenter();
+    // What a platform draws with when nothing is asked for: the CPU renderer (Win32 and Android
+    // today) or the GPU, the CPU renderer behind it when the GPU cannot present (Wayland; the
+    // browser's GPU build whatever is passed).
+    enum class Preference { Cpu, Gpu };
+
+    explicit GpuPresenter(Preference byDefault = Preference::Cpu);
     ~GpuPresenter();
     GpuPresenter(const GpuPresenter &) = delete;
     GpuPresenter &operator=(const GpuPresenter &) = delete;
 
-    // Whether the GPU renderer is asked for (BRULION_ATRAMENT_RENDERER=gpu) and built in.
-    static bool requested();
+    // Whether the GPU renderer is wanted and built in: BRULION_ATRAMENT_RENDERER=gpu (Android:
+    // debug.atrament.renderer), or nothing said (=cpu: never) where the default is the GPU.
+    static bool requested(Preference byDefault = Preference::Cpu);
+    // requested() with this presenter's default (a platform asks for frame callbacks with it).
+    bool wanted() const;
 
     // Off: not asked for (or not built in); Pending: the device is being requested (in the
     // browser its promises are in flight — draw nothing into a canvas the GPU will take);
