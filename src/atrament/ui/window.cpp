@@ -92,6 +92,24 @@ bool Window::drewEntity(EntityId id) const
     return std::binary_search(views.begin(), views.end(), id);
 }
 
+namespace {
+// The profiler's record of a frame (ui/frametiming.h), while tracing is on.
+void recordFrame(FrameTiming &timing, std::uint64_t frame, FrameTiming::Clock::time_point built,
+                 FrameTiming::Clock::time_point presented, std::size_t primitives)
+{
+    if (!frameTimingEnabled())
+        return;
+    timing.frame = frame;
+    if (timing.laidOut == FrameTiming::Clock::time_point {}) // (an empty root)
+        timing.laidOut = timing.prepainted = built;
+    timing.painted = built;
+    timing.presentStart = built;
+    timing.presentEnd = presented;
+    timing.primitives = primitives;
+    recordFrameTiming(timing);
+}
+} // namespace
+
 void Window::draw()
 {
     if (m_drawing || !m_platform)
@@ -175,16 +193,7 @@ void Window::draw()
         m_platform->present(frame.scene, m_app.atlas());
         const auto presented = std::chrono::steady_clock::now();
         m_stats.presentMicros = std::chrono::duration<double, std::micro>(presented - built).count();
-        if (frameTimingEnabled()) {
-            timing.frame = m_frameCount;
-            if (timing.laidOut == FrameTiming::Clock::time_point{}) // (an empty root)
-                timing.laidOut = timing.prepainted = built;
-            timing.painted = built;
-            timing.presentStart = built;
-            timing.presentEnd = presented;
-            timing.primitives = frame.scene.size();
-            recordFrameTiming(timing);
-        }
+        recordFrame(timing, m_frameCount, built, presented, frame.scene.size());
         m_platform->inputStateChanged();
         if (m_accessibilityEnabled && m_platform) {
             // The previous frame's tree is intact until the next frame starts.

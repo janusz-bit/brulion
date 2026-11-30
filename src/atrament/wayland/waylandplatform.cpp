@@ -104,6 +104,7 @@ private:
     RasterTarget m_target;
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
     bool presentWithGpu(const Scene &scene, Atlas &atlas, int width, int height);
+    void makeGpuSurface();
     std::unique_ptr<WebGpuSurface> m_gpu;
     bool m_gpuTried = false;
 #endif
@@ -527,6 +528,25 @@ void WaylandWindow::drawNow()
 }
 
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
+// The window's WebGPU surface, when BRULION_ATRAMENT_RENDERER=gpu asks for it (the platform's
+// device made by the first window); none: one line on stderr, the CPU renderer draws.
+void WaylandWindow::makeGpuSurface()
+{
+    const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
+    if (!renderer || std::strcmp(renderer, "gpu") != 0)
+        return;
+    WaylandPlatform::Globals &g = *m_platform.m_globals;
+    std::string error;
+    if (!g.gpuTried) {
+        g.gpuTried = true;
+        g.gpu = WebGpuDevice::create(&error);
+    }
+    if (g.gpu)
+        m_gpu = WebGpuSurface::create(*g.gpu, NativeSurface{NativeSurface::Wayland{g.display, m_surface}}, &error);
+    if (!m_gpu)
+        std::fprintf(stderr, "atrament: the CPU renderer draws (no GPU renderer: %s)\n", error.c_str());
+}
+
 // The GPU renderer, when asked for (BRULION_ATRAMENT_RENDERER=gpu): a WebGPU surface on this
 // window's wl_surface, made once; whatever fails (no adapter, none that presents here, a lost
 // surface it cannot get back), the CPU renderer draws from then on.
@@ -534,19 +554,7 @@ bool WaylandWindow::presentWithGpu(const Scene &scene, Atlas &atlas, int width, 
 {
     if (!m_gpuTried) {
         m_gpuTried = true;
-        const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
-        if (!renderer || std::strcmp(renderer, "gpu") != 0)
-            return false;
-        WaylandPlatform::Globals &g = *m_platform.m_globals;
-        std::string error;
-        if (!g.gpuTried) {
-            g.gpuTried = true;
-            g.gpu = WebGpuDevice::create(&error);
-        }
-        if (g.gpu)
-            m_gpu = WebGpuSurface::create(*g.gpu, NativeSurface{NativeSurface::Wayland{g.display, m_surface}}, &error);
-        if (!m_gpu)
-            std::fprintf(stderr, "atrament: the CPU renderer draws (no GPU renderer: %s)\n", error.c_str());
+        makeGpuSurface();
     }
     if (!m_gpu)
         return false;

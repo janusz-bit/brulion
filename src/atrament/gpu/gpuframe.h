@@ -36,6 +36,18 @@
 namespace brulion::atrament {
 
 enum class GpuKind : std::uint8_t { Quad, Shadow, Sprite, Image, Underline };
+inline constexpr int kGpuKinds = 5;
+
+// How a kind's instances reach its shaders, for every GPU renderer: the shaders' stem, their size, how many vec4
+// attributes they are (shader locations 1…; 0 is the unit square's corner), whether the kind
+// samples a texture (sprites: an A8 page; images: colour pages and pictures).
+struct GpuKindLayout {
+    const char *name = ""; // the shaders' stem: quad, shadow, sprite, image, underline
+    std::uint32_t stride = 0;
+    int vec4s = 0;
+    bool textured = false;
+};
+const GpuKindLayout &gpuKindLayout(GpuKind kind);
 
 // Every instance starts with the pixels it draws, [x0, x1) × [y0, y1) in device pixels: its
 // primitive's reach cut to its content mask (and the target).

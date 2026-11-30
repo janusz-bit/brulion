@@ -493,6 +493,18 @@ private:
 
 GpuFrameBuilder::GpuFrameBuilder() : m_paths(1024) { }
 
+const GpuKindLayout &gpuKindLayout(GpuKind kind)
+{
+    static const GpuKindLayout kinds[kGpuKinds] = {
+            {"quad", sizeof(GpuQuadInstance), int(sizeof(GpuQuadInstance) / 16), false},
+            {"shadow", sizeof(GpuShadowInstance), int(sizeof(GpuShadowInstance) / 16), false},
+            {"sprite", sizeof(GpuSpriteInstance), int(sizeof(GpuSpriteInstance) / 16), true},
+            {"image", sizeof(GpuImageInstance), int(sizeof(GpuImageInstance) / 16), true},
+            {"underline", sizeof(GpuUnderlineInstance), int(sizeof(GpuUnderlineInstance) / 16), false},
+    };
+    return kinds[int(kind)];
+}
+
 GpuFrame GpuFrameBuilder::build(const Scene &scene, const Atlas &atlas, int width, int height)
 {
     GpuFrame frame;

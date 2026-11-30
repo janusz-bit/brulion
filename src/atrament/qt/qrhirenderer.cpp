@@ -15,7 +15,7 @@ namespace brulion::atrament {
 
 namespace {
 
-constexpr int kKinds = 5;
+constexpr int kKinds = kGpuKinds;
 
 // The uniform block of every shader (std140): mat4 transform; float opacity.
 constexpr quint32 kGlobalsSize = 80;
@@ -31,27 +31,6 @@ QShader loadShader(const char *name)
         return {};
     }
     return QShader::fromSerialized(f.readAll());
-}
-
-struct KindInfo {
-    const char *vertex;
-    const char *fragment;
-    quint32 stride;
-    int vec4s; // per-instance attributes, locations 1…
-    bool textured;
-};
-
-const KindInfo &kindInfo(GpuKind kind)
-{
-    static const KindInfo kinds[kKinds] = {
-            {"quad.vert", "quad.frag", sizeof(GpuQuadInstance), int(sizeof(GpuQuadInstance) / 16), false},
-            {"shadow.vert", "shadow.frag", sizeof(GpuShadowInstance), int(sizeof(GpuShadowInstance) / 16), false},
-            {"sprite.vert", "sprite.frag", sizeof(GpuSpriteInstance), int(sizeof(GpuSpriteInstance) / 16), true},
-            {"image.vert", "image.frag", sizeof(GpuImageInstance), int(sizeof(GpuImageInstance) / 16), true},
-            {"underline.vert", "underline.frag", sizeof(GpuUnderlineInstance), int(sizeof(GpuUnderlineInstance) / 16),
-             false},
-    };
-    return kinds[int(kind)];
 }
 
 template<typename T>
@@ -205,9 +184,11 @@ bool QRhiRenderer::createPipelines(QRhiRenderPassDescriptor *renderPass, int sam
     blend.srcAlpha = QRhiGraphicsPipeline::One;
     blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
     for (int k = 0; k < kKinds; ++k) {
-        const KindInfo &info = kindInfo(GpuKind(k));
-        const QShader vs = loadShader(info.vertex);
-        const QShader fs = loadShader(info.fragment);
+        const GpuKindLayout &info = gpuKindLayout(GpuKind(k));
+        const QByteArray vertex = QByteArray(info.name) + ".vert";
+        const QByteArray fragment = QByteArray(info.name) + ".frag";
+        const QShader vs = loadShader(vertex.constData());
+        const QShader fs = loadShader(fragment.constData());
         if (!vs.isValid() || !fs.isValid())
             return false;
         QRhiVertexInputLayout layout;
@@ -232,7 +213,7 @@ bool QRhiRenderer::createPipelines(QRhiRenderPassDescriptor *renderPass, int sam
         p->setSampleCount(sampleCount);
         m_pipelines[k] = p;
         if (!p->create()) {
-            qCWarning(lcRenderer, "pipeline %s / %s does not build on %s", info.vertex, info.fragment,
+            qCWarning(lcRenderer, "pipeline %s / %s does not build on %s", vertex.constData(), fragment.constData(),
                       m_rhi->backendName());
             return false;
         }
