@@ -257,10 +257,11 @@ Each flow names its taps; the target is fewer than today, with no dead end.
 3. **The margin** in the editor (QML `BlockEditor` and the Atrament `PageView` both, as the editor
    is the one view in both today): the rule, the ticks from the block's state (reminder, overdue,
    agent-changed, conflict), the edited dot, labels on the desktop, clicks, the accessibility
-   descriptions.
+   descriptions. Built (docs/UI.md "The margin and Linie": `BlockListModel`'s `marginTicks`); the
+   agent and conflict ticks wait for their sources (the Agenci and sync streams).
 4. **Linie** as Settings → Appearance → "Styl konspektu" (`AppSettings.outlineStyle`, key
    `ui/outlineStyle`, `dots` | `lines`, `--outline-style`; `Theme.outlineLines`, only in the new
-   look): bullets as rings, guide lines, capsule stations, in both editors.
+   look): bullets as rings, guide lines, capsule stations, in both editors. Built.
 5. **Tests:** golden screenshots of the journal, a page and Settings → Appearance in both looks on
    the desktop and the phone (`tests/app/shell/screenshots.sh` shots `newlook-*`, compared by
    `tst_shell_newlook_goldens` within a tolerance), `tst_ui_themepalette` for the looks' contrast,

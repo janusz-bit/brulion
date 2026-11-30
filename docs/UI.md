@@ -5408,6 +5408,51 @@ PDF and DOCX documents made from that HTML (DOCX: over white, it has no transpar
 `tst_appio_export` (`tagTints`: an extension's style to the files). Tests: `tst_editor_inputrules` (the roles), the playground's
 self-test (`--editor-script selftest`: `checkTagStyles`).
 
+### The margin and Linie (the new look)
+
+In the new look (`Theme.newLook`, DESIGN.md "The margin", "Outline style \"Linie\"") the editor has
+the design's **margin**: a full-height rule (`Theme.marginRule`, 1.5 px; 1 px on a phone) 38 px left
+of the outline's first-level text — 22 px left of its bullets —, on a phone 10 px from the edge
+(`BlockEditor.marginRuleX`). On it each block that needs you has a **tick** (11 × 3 px, 2-px
+rounding) level with its first line: amber (`marginTickReminder`) a reminder or an alarm that is not
+done — also one whose time has passed; a recurring one tells its next time —, crimson
+(`marginTickOverdue`) an open task whose due date (📅, a Logseq `DEADLINE:`) is before today, violet
+(`marginTickAgent`) an agent's change, blue (`marginTickConflict`) a sync conflict. The edited block
+shows a 9-px coral dot (`marginTickEdit`) ringed in the page's colour instead. The desktop puts a
+meta label beside a tick (JetBrains Mono: "17:30" today, "jutro 17:30", "pn 16:00" within the week,
+else the chip's date; "−1 d" overdue) when it has the room; a phone shows ticks only, and a long
+press names them (a tooltip, as the pointer resting on one does on the desktop). A click on a tick
+opens what it marks as its chip does: the reminder's dialog, the due date's menu. Each tick is a
+button in the accessibility tree named by every state of its block ("Overdue by 1 day, due wt 13
+paź; Reminder pt 09:00"). A tick that appears on a block already shown **lands**: it slides 4 px in
+from the left and fades in over `Theme.duration` (at once with `Theme.reducedMotion`). Focus mode
+(`AppSettings.focusMode`) hides the margin, reading mode keeps it.
+
+The ticks come from `BlockListModel`'s role `marginTicks` (`src/app/editor/blockmargin.h`: `[{ kind,
+label, description, link, alarm }]`, most urgent first; a view draws the first): a pure function of
+the block's text, today and the page's language, read with core's token parser
+(`markdown::findTokens` over the text with its inline code masked, as the renderer's chips), so a
+tick and its chip always agree; `link` is the chip's own `date:` / `reminder:` link. The role is
+among the text's roles (`tst_editor_typing` checks it is told) and changes with the day
+(`setToday`). `agent` and `conflict` are kinds of the API without a source yet. In the QML editor a
+block with a tick or being edited makes a `BlockPartMargin` (through `BlockRowData.marginTicks`,
+read only while the margin shows); a page draws its rule in `BlockEditor`, the journal stream one
+rule through every day (`JournalsView`). The page drawn by Atrament draws the same
+(`src/app/editor/atrament/pagemargin.cpp`: `PageView::MarginLook` from `AtramentView.marginLook`,
+`EditorAtramentPage`'s map of the editor's values; its journal stream's rule is `JournalView`'s),
+a click or a long press on a tick going back to the editor (`AtramentView.marginTickActivated`,
+`BlockEditor.openMarginTick`).
+
+**Linie** (`Theme.outlineLines`: Settings → Appearance → "Outline style" Lines, `--outline-style
+lines`; the outline mode only, not a document) draws the outline as a line with stations: bullets
+become 9-px rings with a 2-px stroke filled with the page's colour (`BlockPartBullet`), a block
+with children a 9 × 16 capsule station, and the indent guides 3-px lines (`BlockDelegate`:
+`BlockEditor.guideLineWidth`) — coral (`Theme.accent`) in the journal's today
+(`BlockEditor.journalToday`), `Theme.fgFaint` elsewhere. Task boxes stay as they are. The Atrament
+editor draws the same (`PageView::OutlineLook`; its rows get guide lines only with Linie, as
+before without them; a day knows it is today from `JournalView`). With the new look off nothing of
+this is drawn and nothing moves.
+
 ### Selecting and copying
 
 One block is edited at a time (its `InlineEditor` selects characters inside it); a selection that
