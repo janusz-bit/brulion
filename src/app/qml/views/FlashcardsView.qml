@@ -67,9 +67,8 @@ FocusScope {
     }
 
     ExtensionView {
-
-        place: "page"
         id: cards
+        place: "page"
         objectName: "flashcardsModel"
         extensions: root.extensions
         extension: "fiszki"

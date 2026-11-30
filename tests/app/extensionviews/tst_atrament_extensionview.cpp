@@ -806,6 +806,36 @@ private Q_SLOTS:
         QCOMPARE(views.last().at(1).toMap(), (QVariantMap{{u"month"_s, u"2026-12"_s}}));
     }
 
+    void embeddedAsTallAsItsLines()
+    {
+        // A ```view block's or a side panel's: every line at once, no list of its own (the wheel
+        // is the page's), its height told to the host (its item as tall), no room after the last.
+        float told = 0;
+        m_view.update(*m_app, [&told](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+            v.onContentHeight = [&told](float height) { told = height; };
+            ExtensionPageLook look = v.look();
+            look.embedded = true;
+            look.inset = 0;
+            v.setLook(look, cx);
+        });
+        m_tw->settle();
+        QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
+        const at::Rect last = *m_view.read(*m_app).partBounds(PagerLine, ExtensionPageView::kLine);
+        QVERIFY(told > 1000);
+        QCOMPARE(told, last.bottom());
+        QCOMPARE(m_view.read(*m_app).partBounds(HeadingLine, ExtensionPageView::kLine)->left(), 0.0f); // (no inset)
+        // (Not yet: the window takes a wheel over any hitbox — Window::dispatchMouse answers
+        // "handled" whenever one is under the pointer, so AtramentItem accepts it and the page
+        // holding the view does not scroll. The core's, asked of the lead.)
+        QEXPECT_FAIL("", "a wheel over a hitbox is the window's (Window::dispatchMouse)", Continue);
+        QVERIFY(!m_tw->simulateScroll(centre(HeadingLine, ExtensionPageView::kLine), {0, 120}));
+        QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
+        // Its keys as on a page.
+        QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine)));
+        QVERIFY(m_tw->simulateKeystrokes(u"g"));
+        QCOMPARE(said(), u"said: good"_s);
+    }
+
     void menusAreAskedOfTheHost()
     {
         // A "⋯" and a check's right-click: the host's menu at the pointer, over the model's items.

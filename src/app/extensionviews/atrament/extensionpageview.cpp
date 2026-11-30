@@ -160,6 +160,7 @@ ExtensionPageLook ExtensionPageLook::fromMap(const QVariantMap &look)
     l.touch = look.value(u"touch"_s).toBool();
     l.dark = look.value(u"dark"_s).toBool();
     l.reducedMotion = look.value(u"reducedMotion"_s).toBool();
+    l.embedded = look.value(u"embedded"_s).toBool();
     l.today = look.value(u"today"_s).toString();
     l.weekStart = std::clamp(look.value(u"weekStart"_s, 1).toInt(), 1, 7);
     l.weekdays = look.value(u"weekdays"_s).toStringList();
@@ -230,7 +231,9 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
         m_focus = cx.newFocusHandle();
     const QString label = m_look.label;
     const at::EntityId id = cx.entityId();
-    return views::atr::keyedList(this, id, m_focus, m_rows, u"extension", u16View(label))
+    at::Div lines = m_look.embedded ? allLines(cx)
+                                    : views::atr::keyedList(this, id, m_focus, m_rows, u"extension", u16View(label));
+    return std::move(lines)
             .onMouseUp(at::MouseButton::Left,
                        [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
                            // A slider let go: its value to its action.
@@ -256,6 +259,45 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
             .textColor(m_look.fg)
             .leading(m_look.lineHeight)
             .when(!m_look.uiFamily.empty(), [this](at::Div &&d) { return std::move(d).fontFamily(m_look.uiFamily); });
+}
+
+// Embedded (a ```view block's, a side panel's section): every line at once in a column as tall as
+// they are — no list of its own: the wheel and flicks are the page's —, its height told to the
+// host. Its focus and keys as keyedList's.
+at::Div ExtensionPageView::allLines(at::Context<ExtensionPageView> &cx)
+{
+    const at::EntityId id = cx.entityId();
+    at::Div column = at::div()
+                             .id(u"extension")
+                             .wFull()
+                             .relative()
+                             .flexCol()
+                             .trackFocus(m_focus)
+                             .onKeyDown([id](const at::KeyDownEvent &e, at::Window &w, at::App &a) {
+                                 a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
+                                     if (v.keyDown(e, w, c))
+                                         w.stopPropagation();
+                                 });
+                             })
+                             .role(at::Role::List)
+                             .ariaLabel(u16View(m_look.label));
+    const int count = m_model ? m_model->rowCount() : 0;
+    for (int row = 0; row < count; ++row)
+        std::move(column).child(renderRow(std::size_t(row)));
+    ExtensionPageView *self = this;
+    return std::move(column).child(at::canvas({})
+                                           .onPrepaint([self](at::Rect b, at::Window &, at::App &) { self->tellHeight(b.height()); })
+                                           .absolute()
+                                           .inset(0));
+}
+
+void ExtensionPageView::tellHeight(float height)
+{
+    if (std::abs(height - m_toldHeight) < 0.5f)
+        return;
+    m_toldHeight = height;
+    if (onContentHeight)
+        onContentHeight(height);
 }
 
 bool ExtensionPageView::keyDown(const at::KeyDownEvent &e, at::Window &window, at::Context<ExtensionPageView> &cx)
@@ -477,7 +519,7 @@ at::AnyElement ExtensionPageView::framed(int row, vt::CardPart card, at::AnyElem
             .justifyCenter()
             .px(m_look.inset)
             .pt(card == vt::CardPart::None || top ? gap : 0)
-            .pb(last ? 2 * m_look.spacing : 0)
+            .pb(last && !m_look.embedded ? 2 * m_look.spacing : 0)
             .child(at::div().wFull().maxW(m_look.maximumWidth).flexCol().child(std::move(body)));
 }
 

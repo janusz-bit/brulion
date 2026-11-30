@@ -35,9 +35,8 @@ Rectangle {
     border.color: root.block.editing ? Theme.alpha(Theme.focusRing, 0.5) : Theme.borderSubtle
 
     ExtensionView {
-
-        place: "block"
         id: lines
+        place: "block"
         objectName: "viewBlockModel"
         extensions: Workspace.extensions
         source: root.block.rowData.editText
@@ -149,7 +148,7 @@ Rectangle {
     ShellExtensionView {
         id: viewList
         objectName: "viewBlockLines"
-        visible: !root.problem && count > 0
+        visible: !root.problem && lines.count > 0 // (the model's: Atrament's lines are no delegates)
         embedded: true
         lines: lines
         x: Theme.space3

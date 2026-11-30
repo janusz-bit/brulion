@@ -1262,7 +1262,7 @@ code; the chip goes with the last change.
 
 
 **Drawn by Atrament** (behind `AppSettings.viewsAtrament`, Settings → Editor, or `--atrament-views`;
-not yet the embedded ones; docs/ATRAMENT.md "Extension views (stream 8)"): ShellExtensionView keeps
+docs/ATRAMENT.md "Extension views (stream 8)"): ShellExtensionView keeps
 its header and loads `qml/shell/ExtensionAtramentLines.qml` under it — an `AtramentView { view:
 "extension" }` over the same `ExtensionView` model (`extensionviews/atrament/extensionpageview.h`:
 the model's typed lines, `ExtensionViewModel::typedLine`, and a Markdown line's blocks,
@@ -1278,8 +1278,13 @@ one only after the keyboard moved the focus (a click shows none), Space and Ente
 key a button names taps that button. The fields (`extensionfields.cpp`) as the controls above: a
 text field and a stepper's number are Atrament `TextInput`s kept per line and control, a select's
 options and a date's calendar ("date" {row, control, date} → `openDate`) are ShellExtensionView's,
-a slider's action gets its value once let go, a switch asks for the other state. Kinds a later step
-draws show their kind's name faintly.
+a slider's action gets its value once let go (a key's or a screen reader's step at once), a switch
+asks for the other state; Tab goes through the fields and a page's parts (the header's button, the
+tabs, the pager's ways, a running timer's Skip) too, and a key typed into a field is the field's.
+A heat cell's words show in a BToolTip over it (viewAction "tip"). Embedded (a ```` ```view ````
+block, a panel's section) every line is drawn at once in a column as tall as they are, its height
+told to ShellExtensionView (`atramentHeight`), which is as tall — ViewBlockView shows it by the
+model's `count`.
 
 ## Extensions
 

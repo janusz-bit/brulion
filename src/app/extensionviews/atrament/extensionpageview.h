@@ -107,6 +107,9 @@ struct ExtensionPageLook {
     bool touch = false;            // Theme.touchUi: a finger's sizes, no key captions
     bool dark = false;             // Theme.dark (a chart's palette)
     bool reducedMotion = false;    // Theme.reducedMotion: a spinner's slower turn (BSpinner's)
+    // A ```view block's or a side panel's (ShellExtensionView.embedded): every line at once, as
+    // tall as they are — its height told (onContentHeight) —, no room after the last.
+    bool embedded = false;
     QString today;                 // "YYYY-MM-DD" (DatesHelper.today: a month's ringed day)
     int weekStart = 1;             // the week's first day, 1 Monday … 7 Sunday (DatesHelper.weekStart)
     QStringList weekdays;          // the days' short names from it (DatesHelper.weekdayNamesFrom)
@@ -156,6 +159,8 @@ public:
 
     // What opens over the page (above).
     std::function<void(const QString &action, const QVariantMap &args)> onAction;
+    // Embedded: the lines' height, told when it changes (the host's item as tall).
+    std::function<void(float height)> onContentHeight;
     // A day in the app's short words ("Sat, Nov 21": DatesHelper.formatShort); none: the date as it is.
     std::function<QString(const QString &date)> formatDate;
 
@@ -176,6 +181,8 @@ private:
     const atrament::FocusHandle &focusOf(int row, int control);
     const atrament::FocusHandle *drawnFocus(std::pair<int, int> at) const;
     bool typingInField(const atrament::Window &window) const;
+    atrament::Div allLines(atrament::Context<ExtensionPageView> &cx);
+    void tellHeight(float height);
     bool partReachable(int row, const extensions::ui::LineContent &content) const;
     std::vector<std::pair<int, int>> focusOrder() const;
     std::ptrdiff_t focusedIn(const std::vector<std::pair<int, int>> &order, const atrament::Window &window) const;
@@ -388,6 +395,7 @@ private:
     };
     std::optional<Slide> m_slide;
     bool m_pointerHeld = false; // a press in the view not let go yet (a slider dragged)
+    float m_toldHeight = -1;    // embedded: the height told last
     // A heat map's cells by (line, column): the one under the pointer, the one tapped, the one
     // whose tooltip the host was told of last ({-1, -1}: none).
     std::pair<int, int> m_heatHovered{-1, -1}, m_heatTapped{-1, -1}, m_heatTold{-1, -1};

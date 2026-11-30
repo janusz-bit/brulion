@@ -73,9 +73,8 @@ FocusScope {
     focus: true
 
     ExtensionView {
-
-        place: "page"
         id: gym
+        place: "page"
         objectName: "gymModel"
         extensions: root.extensions
         extension: "silownia"

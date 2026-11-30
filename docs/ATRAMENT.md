@@ -2964,7 +2964,12 @@ view passes its self-test on the desktop and the phone:
    params (`turnPage`, and ← / Page Up, → / Page Down through `activateKey`), in both drawers (a
    BIconButton pair and a ghost button; Atrament's icon buttons shared with the "⋯").
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
-   tall as their lines.
+   tall as their lines. **Built** (2026-11-30): `ExtensionPageLook::embedded` draws every line at
+   once in a column (no list of its own), its height told through `onContentHeight` (the host's
+   `contentHeight` → ShellExtensionView's `atramentHeight`), no room after the last line, no inset
+   and no widest; ShellExtensionView uses Atrament embedded too. Open: a wheel over the view is
+   the window's whenever a hitbox is under the pointer (`Window::dispatchMouse`), so the page
+   holding it does not scroll by the wheel there — asked of the core (the test expects the fix).
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's
    "Extension API" page in every language; the self-test `extension-atrament-selftest` with
    `--atrament-views` (the gym's Today: a set added and its stepper typed into, a tab, the

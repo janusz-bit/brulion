@@ -255,10 +255,11 @@ ListView {
         }
     }
 
-    /// Atrament draws the lines (AppSettings.viewsAtrament or --atrament-views; not yet embedded:
-    /// docs/ATRAMENT.md "Extension views (stream 8)"): the list keeps its header, no delegates.
-    readonly property bool usesAtrament: !list.embedded && DeviceInfo.atrament
-                                         && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// Atrament draws the lines (AppSettings.viewsAtrament or --atrament-views; docs/ATRAMENT.md
+    /// "Extension views (stream 8)"): the list keeps its header, no delegates; embedded, as tall as
+    /// Atrament's lines (`atramentHeight`, which they tell).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    property real atramentHeight: 0
     /// What Atrament's lines ask of the list (ExtensionAtramentLines' viewAction): "menu" {row,
     /// control, date, x, y} opens the menu there, "link" {url} opens a Markdown line's link, "date"
     /// {row, control, date} the date control's calendar.
@@ -296,6 +297,7 @@ ListView {
             QmlCall.set(atramentLines.item, "viewModel", list.lines)
             QmlCall.set(atramentLines.item, "maximumWidth", list.maximumWidth)
             QmlCall.set(atramentLines.item, "label", list.accessibleName)
+            QmlCall.set(atramentLines.item, "embedded", list.embedded)
         }
     }
 
@@ -309,7 +311,7 @@ ListView {
     // Embedded: as tall as its lines (a view on its own is sized by what holds it).
     Binding on height {
         when: list.embedded
-        value: list.contentHeight
+        value: list.usesAtrament ? list.atramentHeight : list.contentHeight
     }
     BRowScrollBar { list: list; visible: !list.embedded }
     Accessible.role: Accessible.List

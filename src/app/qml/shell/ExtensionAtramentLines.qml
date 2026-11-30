@@ -19,6 +19,9 @@ AtramentView {
     property real maximumWidth: 720
     /// The list's name for screen readers.
     property string label
+    /// A ```view block's or a side panel's (ShellExtensionView.embedded): every line at once, as tall
+    /// as they are — told to ShellExtensionView (its `atramentHeight`), which is as tall.
+    property bool embedded: false
 
     view: "extension"
     focus: true
@@ -76,11 +79,12 @@ AtramentView {
         smallButtonHeight: Theme.controlHeightSm,
         spacing: Theme.space2,
         cardPad: Theme.narrow ? Theme.space3 : Theme.space4,
-        inset: Theme.narrow ? Theme.space3 : Theme.space6,
-        maximumWidth: lines.maximumWidth,
+        inset: lines.embedded ? 0 : Theme.narrow ? Theme.space3 : Theme.space6,
+        maximumWidth: lines.embedded ? 1e6 : lines.maximumWidth, // (embedded: as wide as it is)
         touch: Theme.touchUi,
         dark: Theme.dark,
         reducedMotion: Theme.reducedMotion,
+        embedded: lines.embedded,
         today: DatesHelper.today,
         weekStart: DatesHelper.weekStart,
         weekdays: DatesHelper.weekdayNamesFrom(DatesHelper.weekStart, "short", ""),
@@ -88,6 +92,7 @@ AtramentView {
         uiFamily: Theme.fontUi,
         editorFamily: Theme.fontEditor
     })
+    onContentHeightChanged: QmlCall.set(lines.extensionView, "atramentHeight", lines.contentHeight)
     Accessible.role: Accessible.List
     Accessible.name: lines.label
     onViewAction: (action, args) => {

@@ -32,9 +32,8 @@ FocusScope {
     focus: true
 
     ExtensionView {
-
-        place: "page"
         id: lines
+        place: "page"
         objectName: "extensionRouteModel"
         extensions: Workspace.extensions
         extension: root.extensionId
