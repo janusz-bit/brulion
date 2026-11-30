@@ -39,12 +39,11 @@
 //   --idle-input     during --idle, move the mouse every 100 ms (diagnostic)
 // Output: <out>/<label>-loads.jsonl (one JSON per load), <out>/<label>-summary.json (+ table on
 // stdout), screenshots <out>/<label>-load<N>.png.
-import { spawn, execFileSync } from 'node:child_process';
-import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, extname, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
+import { evaluate, launchChromium, startStaticServer } from './cdp.mjs';
 import { tmpdir } from 'node:os';
 
 function parseArgs(argv) {
@@ -75,115 +74,21 @@ function parseArgs(argv) {
   return a;
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
-  '.wasm': 'application/wasm', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.css': 'text/css', '.data': 'application/octet-stream' };
-
 // ---- static server --------------------------------------------------------------------------
 function startServer(args, vaultJson) {
-  const cache = new Map();
-  const body = (file) => {
-    const key = `${file}|${args.encoding}`;
-    if (cache.has(key)) return cache.get(key);
-    const raw = readFileSync(file);
-    let data = raw;
-    let enc = null;
-    const compressible = /\.(wasm|js|html|json|webmanifest|svg|css)$/.test(file);
-    if (compressible && args.encoding === 'gzip') { data = gzipSync(raw, { level: 9 }); enc = 'gzip'; }
-    if (compressible && args.encoding === 'br') {
-      data = brotliCompressSync(raw, { params: { [zc.BROTLI_PARAM_QUALITY]: 11, [zc.BROTLI_PARAM_SIZE_HINT]: raw.length } });
-      enc = 'br';
-    }
-    const r = { data, enc, raw: raw.length };
-    cache.set(key, r);
-    return r;
-  };
-  // Compress every file before listening: compressing the 40 MB .wasm on its first request
-  // (brotli q11: ~1 min) would block the server and distort or break the first load.
-  if (args.encoding !== 'none') {
-    const walk = (d) => {
-      for (const n of readdirSync(d)) {
-        const p = join(d, n);
-        if (statSync(p).isDirectory()) walk(p);
-        else body(p);
-      }
-    };
-    walk(args.dist);
-  }
-  const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
+  return startStaticServer({ dist: args.dist, encoding: args.encoding, port: args.port, route: (url, res) => {
     if (url.pathname === '/__bench/seed.html') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
       res.end('<!doctype html><title>seed</title>');
-      return;
+      return true;
     }
     if (url.pathname === '/__bench/vault.json') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(vaultJson || '{}');
-      return;
+      return true;
     }
-    let path = decodeURIComponent(url.pathname);
-    if (path.endsWith('/')) path += 'index.html';
-    const file = join(args.dist, path);
-    if (!file.startsWith(args.dist) || !existsSync(file) || !statSync(file).isFile()) {
-      res.writeHead(404);
-      res.end();
-      return;
-    }
-    const b = body(file);
-    const headers = { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Content-Length': b.data.length,
-      'Cache-Control': 'no-cache' };
-    if (b.enc) headers['Content-Encoding'] = b.enc;
-    res.writeHead(200, headers);
-    res.end(b.data);
-  });
-  return new Promise((resolve) => server.listen(args.port, '127.0.0.1', () => resolve(server)));
-}
-
-// ---- Chromium / CDP ------------------------------------------------------------------------
-function findChrome() {
-  if (process.env.CHROME) return process.env.CHROME;
-  for (const name of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
-    try {
-      return execFileSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim();
-    } catch {
-      // next
-    }
-  }
-  throw new Error('Chromium not found: set CHROME');
-}
-
-class Cdp {
-  constructor(url) {
-    this.ws = new WebSocket(url);
-    this.nextId = 1;
-    this.pending = new Map();
-    this.listeners = [];
-    this.ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
-        else resolve(msg.result);
-      } else if (msg.method) {
-        for (const l of this.listeners) l(msg);
-      }
-    });
-  }
-  open() {
-    return new Promise((resolve, reject) => {
-      this.ws.addEventListener('open', resolve, { once: true });
-      this.ws.addEventListener('error', () => reject(new Error('DevTools connection failed')), { once: true });
-    });
-  }
-  send(method, params = {}) {
-    const id = this.nextId++;
-    this.ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
-  }
-  on(fn) { this.listeners.push(fn); }
-  close() { this.ws.close(); }
+    return false;
+  } });
 }
 
 const HOOKS = `(() => {
@@ -331,29 +236,8 @@ function cpuTicks(pid) {
 }
 
 async function launch(args, profile) {
-  mkdirSync(profile, { recursive: true });
-  rmSync(join(profile, 'DevToolsActivePort'), { force: true });
-  rmSync(join(profile, 'Default', 'Sessions'), { recursive: true, force: true });
-  const noSandbox = process.env.BRULION_CHROME_NO_SANDBOX === '1' || process.env.CI === 'true';
-  const chrome = spawn(findChrome(), [
-    '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run',
-    '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    '--window-size=1280,800', '--hide-scrollbars', '--mute-audio', '--lang=pl-PL', '--accept-lang=pl-PL,pl',
-    '--enable-precise-memory-info', ...(noSandbox ? ['--no-sandbox'] : []), 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let log = '';
-  chrome.stderr.on('data', (d) => { log += d; });
-  let port;
-  for (const end = Date.now() + 30000; Date.now() < end && !port; await sleep(100)) {
-    const f = join(profile, 'DevToolsActivePort');
-    if (existsSync(f)) port = Number(readFileSync(f, 'utf8').split('\n')[0]);
-  }
-  if (!port) throw new Error(`Chromium did not start: ${log.slice(-1500)}`);
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  const page = targets.find((t) => t.type === 'page');
-  const cdp = new Cdp(page.webSocketDebuggerUrl);
-  await cdp.open();
+  const { chrome, cdp, close } = await launchChromium(profile, { args: ['--window-size=1280,800', '--lang=pl-PL',
+    '--accept-lang=pl-PL,pl', '--enable-precise-memory-info'] });
   const problems = [];
   const consoleLog = [];
   cdp.on((msg) => {
@@ -372,26 +256,7 @@ async function launch(args, profile) {
   await cdp.send('Network.enable');
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: HOOKS });
   if (args.cpuThrottle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: args.cpuThrottle });
-  const close = async () => {
-    try {
-      const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-      const b = new Cdp(v.webSocketDebuggerUrl);
-      await b.open();
-      await b.send('Browser.close').catch(() => {});
-    } catch {
-      chrome.kill('SIGTERM');
-    }
-    cdp.close();
-    for (const end = Date.now() + 20000; Date.now() < end && chrome.exitCode === null; await sleep(100));
-    if (chrome.exitCode === null) chrome.kill('SIGKILL');
-  };
   return { chrome, cdp, problems, close, consoleLog };
-}
-
-async function evaluate(cdp, expression, awaitPromise = false) {
-  const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-  return r.result.value;
 }
 
 async function measureLoad(args, b, url, n, kind) {
