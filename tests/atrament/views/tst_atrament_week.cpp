@@ -152,6 +152,9 @@ private Q_SLOTS:
     void laidOutAsTheQmlGrid();
     void swipeTurnsTheWeek();
     void headsAsTheQmlGrid();
+    void newLookEventsAtTrueLength();
+    void newLookRemindersAmberAlarmsBell();
+    void newLookHeads();
 };
 
 // Seven heads (today's named so) and columns side by side; three rows of all-day pills at most,
@@ -427,6 +430,106 @@ void TestAtramentWeek::headsAsTheQmlGrid()
         QVERIFY2(std::abs(glyphs[0].center().y - glyphs[2].center().y) < 4, qPrintable(QString::number(width)));
         QVERIFY2(glyphs[3].center().y > glyphs[2].center().y + 8, qPrintable(QString::number(width)));
     }
+}
+
+
+// ---- The new look (WeekLook::newLook; docs/REDESIGN.md "Screens → Calendar") -------------------
+
+namespace {
+
+void newLook(Harness &h)
+{
+    h.view.update(h.app, [](WeekView &v, at::Context<WeekView> &cx) {
+        WeekLook look = v.look();
+        look.newLook = true;
+        look.chips[u"reminder"_s] = {at::rgb(0xf6e7c8), at::rgb(0x8f5c00)};
+        look.chips[u"alarm"_s] = {at::rgb(0xf6e7c9), at::rgb(0x8f5c01)};
+        v.setLook(look, cx);
+        v.scrollToHour(0, cx);
+    });
+    h.tw.settle();
+}
+
+int pathsIn(Harness &h, at::Rect in, at::Color color)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && path->color == color && in.contains(path->bounds.center()))
+            ++n;
+    return n;
+}
+
+} // namespace
+
+// An event at its true length: a quarter of an hour a pill's height (the old look: two lines),
+// two hours two hours; a reminder still 45 minutes (two lines at least).
+void TestAtramentWeek::newLookEventsAtTrueLength()
+{
+    Harness h;
+    newLook(h);
+    const WeekView &w = h.week();
+    const WeekLook &look = w.look();
+    const WeekView::Timed quarter{{{u"minutes"_s, 600}, {u"endMinutes"_s, 615}, {u"variant"_s, u"event"_s}}, 0, 1};
+    QCOMPARE(w.timedRect(quarter, 120).height(), look.pillHeight);
+    const WeekView::Timed hour{{{u"minutes"_s, 600}, {u"endMinutes"_s, 660}, {u"variant"_s, u"event"_s}}, 0, 1};
+    QCOMPARE(w.timedRect(hour, 120).height(), look.hourHeight - 2);
+    const WeekView::Timed reminder{{{u"minutes"_s, 600}, {u"variant"_s, u"reminder"_s}}, 0, 1};
+    QCOMPARE(w.timedRect(reminder, 120).height(), std::max(2 * look.pillHeight - 2, 0.75f * look.hourHeight - 2));
+    const at::Rect event = h.part(kToday, WeekView::Part::Timed, 2);
+    QVERIFY2(std::abs(event.height() + 2 - (2 * look.hourHeight - 2)) < 0.6f, qPrintable(QString::number(event.height())));
+    // The old look: a quarter of an hour two lines.
+    Harness old;
+    QCOMPARE(old.week().timedRect(quarter, 120).height(), 2 * old.week().look().pillHeight - 2);
+}
+
+// A reminder's entry amber with its alarm clock, an alarm's amber with its bell (the reminder's
+// colours, not the alarm chip's), no frame; a closed one's check or cross as in the old look.
+void TestAtramentWeek::newLookRemindersAmberAlarmsBell()
+{
+    Harness h;
+    QVariantList hours = h.model.item(kToday)->data(CalendarModel::TimedRole).toList();
+    hours.append(timed(u"Pobudka"_s, 5 * 60 + 45, 0, 1, {{u"variant"_s, u"alarm"_s}}));
+    h.model.item(kToday)->setData(hours, CalendarModel::TimedRole);
+    newLook(h);
+    const WeekView &w = h.week();
+    const WeekLook &look = w.look();
+    const ChipColors amber = look.chip(u"reminder"_s);
+    const at::Rect reminder = h.part(kToday, WeekView::Part::Timed, 0);
+    const at::Rect alarm = h.part(kToday, WeekView::Part::Timed, 4);
+    QCOMPARE(h.quads(amber.background, reminder.inset(at::Edges::all(-1))), 1);
+    QCOMPARE(h.quads(amber.background, alarm.inset(at::Edges::all(-1))), 1);
+    QVERIFY(pathsIn(h, alarm, amber.text) > 0);
+    QCOMPARE(w.timeIcon(hours.last().toMap().value(u"entry"_s).toMap()), u"bell"_s);
+    QCOMPARE(w.timeIcon(hours.first().toMap().value(u"entry"_s).toMap()), u"alarm-clock"_s);
+    QCOMPARE(w.timeIcon(hours.at(2).toMap().value(u"entry"_s).toMap()), QString()); // the event
+    QCOMPARE(w.timeIcon(hours.at(3).toMap().value(u"entry"_s).toMap()), u"x"_s);    // cancelled
+    // No frame round a chip (its shade parts it).
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && alarm.contains(q->bounds.center()) && q->bounds.width() >= alarm.width() - 1)
+            QVERIFY(q->borderColor.a == 0 || q->borderWidths.left == 0);
+    // The old look: no icon for an open reminder.
+    Harness old;
+    QCOMPARE(old.week().timeIcon(hours.first().toMap().value(u"entry"_s).toMap()), QString());
+    QCOMPARE(old.week().timeIcon(hours.at(3).toMap().value(u"entry"_s).toMap()), u"x"_s);
+}
+
+// The weekday names as the locale writes them (not upper case), today's disc coral, the selected
+// day's ink; the look's new fields from its map.
+void TestAtramentWeek::newLookHeads()
+{
+    Harness h;
+    newLook(h);
+    const WeekLook &look = h.week().look();
+    QCOMPARE(h.quads(look.today, h.part(kToday, WeekView::Part::Head)), 1);
+    fill(h.model, QDate(2026, 10, 13));
+    h.tw.settle();
+    QCOMPARE(h.quads(look.selected, h.part(1, WeekView::Part::Head)), 1);
+    const WeekLook parsed = WeekLook::fromMap(
+            {{u"newLook"_s, true}, {u"monoFamily"_s, u"Mono"_s}, {u"metaSize"_s, 12}, {u"iconSize"_s, 13}});
+    QVERIFY(parsed.newLook && !WeekLook::fromMap({}).newLook);
+    QCOMPARE(parsed.monoFamily, std::u16string(u"Mono"));
+    QCOMPARE(parsed.metaSize, 12.0f);
+    QCOMPARE(parsed.iconSize, 13.0f);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeek)

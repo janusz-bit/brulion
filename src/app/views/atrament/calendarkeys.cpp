@@ -53,8 +53,13 @@ atrament::Div dayDisc(const DayDisc &look, int day, bool isToday, bool isSelecte
     const bool marked = isToday || isSelected;
     const at::Color disc = isToday ? look.today : isSelected ? look.selected : at::transparent();
     const at::Color ink = marked ? (isToday ? look.onToday : look.onSelected) : inMonth ? look.text : look.faint;
-    const std::uint16_t weight = marked ? at::FontWeight::Bold : inMonth ? at::FontWeight::Medium : at::FontWeight::Normal;
-    return at::div()
+    const std::uint16_t weight = marked                ? at::FontWeight::Bold
+                                 : inMonth && !look.quiet ? at::FontWeight::Medium
+                                                          : at::FontWeight::Normal;
+    at::Div number = at::div();
+    if (!look.family.empty())
+        std::move(number).fontFamily(look.family);
+    return std::move(number)
             .size(look.size)
             .flexShrink0()
             .roundedFull()

@@ -4,12 +4,17 @@
 #include "calendarmodel.h" // (its roles)
 #include "pageicons.h"
 #include "renderedspans.h"
+#include "text/fonts.h"
+#include "text/textsystem.h"
 
+#include <QColor>
 #include <QCoreApplication>
+#include <QDate>
 #include <QHash>
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace brulion::views::atr {
 
@@ -42,7 +47,13 @@ constexpr SizeField<MonthLook> kSizes[] = {{"smallSize", &MonthLook::smallSize},
                                            {"dotsBelow", &MonthLook::dotsBelow},
                                            {"timesFrom", &MonthLook::timesFrom},
                                            {"swipeLength", &MonthLook::swipeLength},
-                                           {"swipeShare", &MonthLook::swipeShare}};
+                                           {"swipeShare", &MonthLook::swipeShare},
+                                           {"metaSize", &MonthLook::metaSize},
+                                           {"chipTimeSize", &MonthLook::chipTimeSize},
+                                           {"chipLine", &MonthLook::chipLine},
+                                           {"chipIcon", &MonthLook::chipIcon},
+                                           {"dot", &MonthLook::dot}};
+constexpr FlagField<MonthLook> kFlags[] = {{"newLook", &MonthLook::newLook}};
 
 // A narrow cell's icon of a kind of open entry (CalendarMonthGrid.markIcon).
 QString markIcon(const QString &kind)
@@ -69,7 +80,8 @@ at::Color MonthLook::mark(const QString &kind) const
 
 MonthLook MonthLook::fromMap(const QVariantMap &look)
 {
-    MonthLook t = lookFrom(look, kColors, kSizes);
+    MonthLook t = lookFrom(look, kColors, kSizes, kFlags);
+    t.monoFamily = look.value(u"monoFamily"_s).toString().toStdU16String();
     t.chips = chipsFrom(look.value(u"chips"_s));
     const QVariantMap marks = look.value(u"marks"_s).toMap();
     for (auto it = marks.cbegin(); it != marks.cend(); ++it)
@@ -159,6 +171,7 @@ at::AnyElement MonthView::render(at::Window &window, at::Context<MonthView> &cx)
 {
     m_parts.clear();
     m_id = cx.entityId();
+    m_app = &window.app();
     if (!m_focus)
         m_focus = cx.newFocusHandle();
     m_focused = m_focus.isFocused(window);
@@ -183,7 +196,7 @@ at::AnyElement MonthView::render(at::Window &window, at::Context<MonthView> &cx)
                                        w.stopPropagation();
                                });
                            })
-                           .child(header());
+                           .child(m_look.newLook ? newHeader() : header());
     // (The weeks under the weekday names, moved with a finger's swipe.)
     at::Div weeks = at::div().ml(m_swipe.dx).mr(-m_swipe.dx).flex1().flexCol();
     for (int w = 0; w < 6; ++w)
@@ -224,14 +237,21 @@ at::AnyElement MonthView::week(int week, float cellHeight)
 {
     at::Div row = at::div().flexRow().h(cellHeight).flexShrink0();
     if (m_look.weekColumn > 0)
-        std::move(row).child(weekNumber(week));
+        std::move(row).child(m_look.newLook ? newWeekNumber(week) : weekNumber(week));
     for (int c = 0; c < 7; ++c)
-        std::move(row).child(cell(week * 7 + c, cellHeight));
+        std::move(row).child(m_look.newLook ? newCell(week * 7 + c, cellHeight) : cell(week * 7 + c, cellHeight));
     return std::move(row);
 }
 
 // The ISO week of the row's middle day; a click opens its note (its Monday's).
 at::AnyElement MonthView::weekNumber(int week)
+{
+    return weekNumberShell(week, m_look.faint).pt(8).borderR(1).borderColor(m_look.grid).textSize(m_look.tinySize);
+}
+
+// A week's number as both looks have it: its words (`ink`; with a weekly note the accent's, semi-bold),
+// a click opening its note (its Monday's).
+at::Div MonthView::weekNumberShell(int week, at::Color ink)
 {
     const DayData middle = dayData(week * 7 + 3);
     const DayData first = dayData(week * 7);
@@ -246,13 +266,9 @@ at::AnyElement MonthView::weekNumber(int week)
             .relative()
             .w(m_look.weekColumn)
             .flexShrink0()
-            .pt(8)
             .flexRow()
             .justifyCenter()
-            .borderR(1)
-            .borderColor(m_look.grid)
-            .textSize(m_look.tinySize)
-            .textColor(note ? m_look.weekNote : m_look.faint)
+            .textColor(note ? m_look.weekNote : ink)
             .when(note, [](at::Div &&d) { return std::move(d).fontSemibold(); })
             .cursorPointer()
             .role(at::Role::Button)
@@ -272,22 +288,26 @@ at::AnyElement MonthView::weekNumber(int week)
 at::AnyElement MonthView::cell(int row, float cellHeight)
 {
     const DayData d = dayData(row);
-    const bool ring = d.isSelected && m_focused;
-    const MonthView *self = this;
-    const QString date = d.date;
     at::Div column = at::div().absolute().inset(0).flexCol().gap(2).px(4).child(cellTop(d));
     if (m_cellWidth < m_look.dotsBelow)
         std::move(column).child(marks(d));
     else
         pills(column, row, d, pillsFitting(cellHeight));
+    return withRing(cellShell(d).borderR(row % 7 < 6 ? 1.0f : 0.0f).borderB(1).borderColor(m_look.grid).child(std::move(column)), d)
+            .child(tracker(row, {Part::Cell}));
+}
+
+// A day's cell as both looks have it (its lines and content theirs): a screen reader's cell named by
+// cellName; a click selects it, a double click opens its daily note.
+at::Div MonthView::cellShell(const DayData &d)
+{
+    const MonthView *self = this;
+    const QString date = d.date;
     return at::div()
             .id(at::ElementId::number(qHash(d.date)))
             .relative()
             .flex1()
             .minW0()
-            .borderR(row % 7 < 6 ? 1.0f : 0.0f)
-            .borderB(1)
-            .borderColor(m_look.grid)
             .overflowHidden()
             .cursorPointer()
             .role(at::Role::Cell)
@@ -296,13 +316,15 @@ at::AnyElement MonthView::cell(int row, float cellHeight)
             .onClick([self, date, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
                 if (!endsSwipe<MonthView>(click, w, a, id))
                     self->act(click.clickCount() >= 2 ? u"open"_s : u"day"_s, {{u"date"_s, date}});
-            })
-            .child(std::move(column))
-            .when(ring,
-                  [focus = m_look.focus](at::Div &&c) {
-                      return std::move(c).child(at::div().absolute().inset(1).border(2).borderColor(focus).rounded(2));
-                  })
-            .child(tracker(row, {Part::Cell}));
+            });
+}
+
+// The selected day's ring (the focus colour) over its cell while the grid has the keys.
+at::Div MonthView::withRing(at::Div cell, const DayData &d) const
+{
+    if (!d.isSelected || !m_focused)
+        return cell;
+    return std::move(cell).child(at::div().absolute().inset(1).border(2).borderColor(m_look.focus).rounded(2));
 }
 
 // A cell's top line: the day's number, a daily note's book (a narrow cell: the number centred).
@@ -345,7 +367,7 @@ void MonthView::pills(at::Div &column, int row, const DayData &d, int fitting)
 at::AnyElement MonthView::number(const DayData &d)
 {
     const DayDisc look{m_look.today, m_look.onToday, m_look.selected, m_look.onSelected, m_look.text, m_look.faint,
-                       m_look.disc, m_look.smallSize};
+                       m_look.disc, m_look.smallSize, {}, false};
     return dayDisc(look, d.day, d.isToday, d.isSelected, d.inMonth);
 }
 
@@ -446,6 +468,288 @@ bool MonthView::keyDown(const at::KeyDownEvent &e)
         return false;
     act(asked->action, asked->args);
     return true;
+}
+
+
+// ---- The new look (DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar", the mockup's month) ----
+
+namespace {
+
+// The face a text of `family` (empty: the window's) and `weight` is set in (as Atrament's text).
+at::FaceId faceOf(at::App &app, const std::u16string &family, std::uint16_t weight)
+{
+    at::TextStyle style;
+    if (!family.empty())
+        style.fontFamily = family;
+    style.fontWeight = at::FontWeight{weight};
+    return at::resolveFace(app, style);
+}
+
+} // namespace
+
+// The weekday names over the columns as the locale writes them (faint, Label), "Wk" over the week
+// numbers in meta.
+at::AnyElement MonthView::newHeader()
+{
+    const bool dots = m_cellWidth < m_look.dotsBelow;
+    at::Div row = at::div()
+                          .flexRow()
+                          .flexShrink0()
+                          .h(m_look.headerHeight)
+                          .textSize(m_look.smallSize)
+                          .fontMedium()
+                          .textColor(m_look.faint)
+                          .ariaHidden();
+    if (m_look.weekColumn > 0)
+        std::move(row).child(monoText(at::div()
+                                              .w(m_look.weekColumn)
+                                              .flexShrink0()
+                                              .flexRow()
+                                              .itemsCenter()
+                                              .justifyCenter()
+                                              .textSize(m_look.chipTimeSize) // (as small as the chips' times: "Tydz." fits)
+                                              .whitespaceNowrap()
+                                              .fontWeight(at::FontWeight::Normal))
+                                     .child(at::text(u16View(QCoreApplication::translate("CalendarMonthGrid", "Wk")))));
+    for (int c = 0; c < 7; ++c) {
+        const int dow = dayData(c).dayOfWeek;
+        const QString name = weekdayName ? weekdayName(dow) : m_look.weekdays.value(dow - 1);
+        std::move(row).child(at::div()
+                                     .flex1()
+                                     .minW0()
+                                     .flexRow()
+                                     .itemsCenter()
+                                     .when(dots, [](at::Div &&d) { return std::move(d).justifyCenter(); })
+                                     .when(!dots, [](at::Div &&d) { return std::move(d).pl(8); })
+                                     .child(at::text(u16View(name))));
+    }
+    return std::move(row);
+}
+
+// `e` in the mono font (Theme.fontMono; none given: as it is), tabular figures.
+at::Div MonthView::monoText(at::Div e) const
+{
+    std::move(e).fontFeatures(u"tnum");
+    if (!m_look.monoFamily.empty())
+        std::move(e).fontFamily(m_look.monoFamily);
+    return e;
+}
+
+// A week's number in meta: faint, the current week's in ink, one with a weekly note in the accent.
+at::AnyElement MonthView::newWeekNumber(int week)
+{
+    bool current = false;
+    for (int c = 0; c < 7; ++c)
+        current = current || dayData(week * 7 + c).isToday;
+    const at::Color ink = current ? m_look.text : m_look.faint;
+    return monoText(weekNumberShell(week, ink).pt(10).borderT(1).borderColor(m_look.grid).textSize(m_look.metaSize));
+}
+
+// A day: its number, the journal's mark, "+N" when not all of its entries fit; its entries as chips
+// whose words wrap (never cut), as many as fit whole — or, in a narrow cell, a dot per kind of open
+// entry and their count. A click selects it, a double click opens its daily note.
+at::AnyElement MonthView::newCell(int row, float cellHeight)
+{
+    const DayData d = dayData(row);
+    const bool dots = m_cellWidth < m_look.dotsBelow;
+    const int fitting = dots ? 0 : chipsFitting(d, cellHeight);
+    const int hidden = dots ? 0 : int(d.entries.size()) - fitting;
+    at::Div column = at::div().absolute().inset(0).flexCol().gap(3).pt(5).pr(3).pb(4).pl(4).child(newCellTop(row, d, hidden));
+    if (dots)
+        std::move(column).child(newMarks(d));
+    for (int k = 0; k < fitting; ++k)
+        std::move(column).child(newChip(row, k, d, d.entries[std::size_t(k)]));
+    const float left = row % 7 > 0 || m_look.weekColumn > 0 ? 1.0f : 0.0f;
+    return withRing(cellShell(d).borderT(1).borderL(left).borderColor(m_look.grid).child(std::move(column)), d)
+            .child(tracker(row, {Part::Cell}));
+}
+
+// A cell's top line: the day's number on its disc in the mono font (today coral, the selected day
+// ink, another month's faint), the journal's mark under it, "+N" at the end (a narrow cell: the
+// number centred).
+at::AnyElement MonthView::newCellTop(int row, const DayData &d, int hidden)
+{
+    const bool dots = m_cellWidth < m_look.dotsBelow;
+    DayDisc look{m_look.today, m_look.onToday, m_look.selected, m_look.onSelected, m_look.text, m_look.faint,
+                 m_look.disc, m_look.smallSize, {}, false};
+    look.family = m_look.monoFamily;
+    look.quiet = true;
+    at::Div top = at::div().relative().flexRow().itemsCenter().gap(6).h(m_look.disc).mb(4).flexShrink0().child(
+            dayDisc(look, d.day, d.isToday, d.isSelected, d.inMonth));
+    if (dots)
+        std::move(top).justifyCenter();
+    if (d.hasJournal)
+        std::move(top).child(at::div()
+                                     .absolute()
+                                     .left(dots ? m_cellWidth / 2 - 10 : 6)
+                                     .top(m_look.disc + 2)
+                                     .w(12)
+                                     .h(2)
+                                     .rounded(1)
+                                     .bg(m_look.faint.fadedBy(0.6f))
+                                     .ariaHidden());
+    if (hidden <= 0)
+        return std::move(top);
+    const QString more = gridWords("+%n more", hidden);
+    return std::move(top)
+            .child(at::div().flex1())
+            .child(monoText(at::div()
+                                    .relative()
+                                    .h(m_look.pillHeight + 2)
+                                    .px(7)
+                                    .flexRow()
+                                    .itemsCenter()
+                                    .roundedFull()
+                                    .bg(m_look.chip(u"neutral"_s).background)
+                                    .textSize(m_look.metaSize)
+                                    .fontMedium()
+                                    .textColor(m_look.muted))
+                           .role(at::Role::Text)
+                           .ariaLabel(u16View(more))
+                           .child(at::text(u16View(u"+"_s + QString::number(hidden))))
+                           .child(tracker(row, {Part::More})));
+}
+
+// The chips' room in a cell `height` px tall: as many of the day's entries, in order, as fit whole
+// under its top line (each its words' lines, measured at the cell's width).
+int MonthView::chipsFitting(const DayData &d, float height) const
+{
+    float room = height - 1 - 5 - 4 - m_look.disc - 4;
+    int fitting = 0;
+    for (const QVariantMap &entry : d.entries) {
+        room -= 3 + chipHeight(entry);
+        if (room < 0)
+            break;
+        ++fitting;
+    }
+    return fitting;
+}
+
+// A chip's height: its words (its time in bold mono, its title) wrapped at the cell's width — the
+// icon's room taken —, a line each, and its padding.
+float MonthView::chipHeight(const QVariantMap &entry) const
+{
+    if (!m_app)
+        return m_look.chipLine + 6;
+    const QString time = newChipTime(entry);
+    const QString words = time.isEmpty() ? text(entry, "title") : time + u' ' + text(entry, "title");
+    at::FontRun runs[2];
+    runs[0].length = int(time.size());
+    runs[0].face = faceOf(*m_app, m_look.monoFamily, at::FontWeight::Bold);
+    runs[0].fontSize = m_look.chipTimeSize;
+    runs[1].length = int(words.size() - time.size());
+    runs[1].face = faceOf(*m_app, m_look.uiFamily, at::FontWeight::Medium);
+    runs[1].fontSize = m_look.tinySize;
+    at::ParagraphStyle style;
+    const bool icon = !chipIconOf(entry).isEmpty() || text(entry, "variant") == u"event";
+    style.wrapWidth = std::max(1.0f, m_cellWidth - 1 - 7 - 9 - (icon ? m_look.chipIcon + 4 : 0));
+    style.lineHeight = m_look.chipLine;
+    const std::span<const at::FontRun> used(time.isEmpty() ? runs + 1 : runs, time.isEmpty() ? 1 : 2);
+    const auto layout = m_app->textSystem().layout(u16View(words), used, style);
+    return float(std::max<std::size_t>(1, layout->lines().size())) * m_look.chipLine + 6;
+}
+
+// A chip's time: a timed reminder's, alarm's or event's ("" for the others: their kind's icon).
+QString MonthView::newChipTime(const QVariantMap &entry)
+{
+    const QString variant = text(entry, "variant");
+    const bool timed = variant == u"reminder" || variant == u"alarm" || variant == u"event";
+    return timed && !entry.value(u"closed"_s).toBool() ? text(entry, "time") : QString();
+}
+
+// A chip's icon: done's check, cancelled's cross, overdue's alert, an alarm's bell, a reminder
+// without a time its alarm clock, scheduled's hourglass, a series' repeat, a due date's calendar.
+QString MonthView::chipIconOf(const QVariantMap &entry)
+{
+    const QString variant = text(entry, "variant");
+    if (entry.value(u"closed"_s).toBool())
+        return text(entry, "status") == u"cancelled" ? u"x"_s : u"check"_s;
+    if (variant == u"reminder")
+        return text(entry, "time").isEmpty() ? u"alarm-clock"_s : QString();
+    if (variant == u"event")
+        return {};
+    if (entry.value(u"recurring"_s).toBool())
+        return u"repeat"_s;
+    static const QHash<QString, QString> icons{{u"overdue"_s, u"circle-alert"_s},
+                                               {u"alarm"_s, u"bell"_s},
+                                               {u"scheduled"_s, u"hourglass"_s}};
+    return icons.value(variant, u"calendar"_s);
+}
+
+// An entry's chip: its variant's colours (a reminder's and an alarm's amber, overdue crimson, done
+// faint and regular, an event in its calendar's tint with its dot), its icon, its words wrapping at
+// the cell's width — never cut; a click opens it.
+at::AnyElement MonthView::newChip(int row, int index, const DayData &d, const QVariantMap &entry)
+{
+    const QString variant = text(entry, "variant");
+    const bool event = variant == u"event";
+    const bool closed = entry.value(u"closed"_s).toBool();
+    const ChipColors colors = m_look.chip(closed ? u"done"_s : variant == u"alarm" ? u"reminder"_s : variant);
+    const QColor eventColor(text(entry, "color"));
+    const at::Color calendar = eventColor.isValid()
+                                       ? at::Color{float(eventColor.redF()), float(eventColor.greenF()), float(eventColor.blueF()), 1}
+                                       : m_look.muted;
+    const at::Color ink = event ? m_look.text : colors.text;
+    const bool quietIcon = !closed && (variant == u"due" || variant == u"scheduled" || entry.value(u"recurring"_s).toBool());
+    const QString icon = chipIconOf(entry);
+    const QString time = newChipTime(entry);
+    std::vector<at::TextSpan> spans;
+    if (!time.isEmpty()) {
+        at::TextStyleRefinement bold;
+        bold.fontWeight = at::FontWeight{at::FontWeight::Bold};
+        bold.fontSize = m_look.chipTimeSize;
+        if (!m_look.monoFamily.empty())
+            bold.fontFamily = m_look.monoFamily;
+        spans.push_back({at::Range{0, int(time.size())}, bold});
+    }
+    const QString words = time.isEmpty() ? text(entry, "title") : time + u' ' + text(entry, "title");
+    const MonthView *self = this;
+    const QString date = d.date;
+    at::Div marker = at::div().h(m_look.chipLine).flexShrink0().flexRow().itemsCenter();
+    if (event)
+        std::move(marker).child(at::div().size(m_look.chipIcon / 2 + 1).roundedFull().bg(calendar));
+    else if (!icon.isEmpty())
+        std::move(marker).child(editor::atr::iconElement(icon, m_look.chipIcon, quietIcon ? m_look.faint : ink));
+    return at::div()
+            .id(at::ElementId(u"pill", quint64(index)))
+            .relative()
+            .flexShrink0()
+            .flexRow()
+            .itemsStart()
+            .gap(4)
+            .pl(5)
+            .pr(4)
+            .py(3)
+            .rounded(m_look.radiusSm)
+            .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
+            .textSize(m_look.tinySize)
+            .lineHeight(m_look.chipLine)
+            .fontWeight(closed ? at::FontWeight::Normal : at::FontWeight::Medium)
+            .textColor(ink)
+            .cursorPointer()
+            .role(at::Role::Button)
+            .ariaLabel(u16View(pillName(entry)))
+            .onClick([self, date, entry, id = m_id](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (!endsSwipe<MonthView>(click, w, a, id))
+                    self->act(u"entry"_s, {{u"date"_s, date}, {u"entry"_s, entry}});
+                w.stopPropagation();
+            })
+            .when(event || !icon.isEmpty(), [&marker](at::Div &&e) { return std::move(e).child(std::move(marker)); })
+            .child(at::div().flex1().minW0().child(at::text(u16View(words)).spans(spans)))
+            .child(tracker(row, {Part::Pill, index}));
+}
+
+// A narrow cell's dots: one per kind of open entry in its colour, then how many entries the day
+// has when that says more than the dots.
+at::AnyElement MonthView::newMarks(const DayData &d)
+{
+    at::Div row = at::div().flexRow().itemsCenter().justifyCenter().gap(3).ariaHidden();
+    for (const QString &kind : d.openKinds)
+        std::move(row).child(at::div().size(m_look.dot).flexShrink0().roundedFull().bg(m_look.mark(kind)));
+    if (d.itemCount > int(d.openKinds.size()))
+        std::move(row).child(monoText(at::div().textSize(m_look.metaSize).textColor(m_look.faint))
+                                     .child(at::text(u16View(QString::number(d.itemCount)))));
+    return std::move(row);
 }
 
 } // namespace brulion::views::atr

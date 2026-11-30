@@ -62,6 +62,13 @@ struct WeekLook {
     float headTop = 4;     // a head's room over the weekday's name
     float headGap = 1;     // between the name and the disc
     ChipMap chips;
+    // The new look (Theme.newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar"): the
+    // weekday names as written, numbers and times in the mono font, an event as tall as it lasts, a
+    // reminder's and an alarm's entry amber with its alarm clock or bell. Off, none of these is read.
+    bool newLook = false;
+    float metaSize = 11;       // the hours, the week's number (Theme.textXs)
+    float iconSize = 11;       // an entry's icon
+    std::u16string monoFamily; // (Theme.fontMono)
     QStringList weekdays; // the short names, Monday first
     std::u16string uiFamily;
     // A finger's swipe across the hours turns the week past the shorter of these (CalendarWeekGrid's).
@@ -124,6 +131,9 @@ public:
     DayData dayData(int row) const;
     // A timed entry's place in its column of `width` px: x, y, width and height.
     atrament::Rect timedRect(const Timed &t, float width) const;
+    // The icon before an entry's time: closed ones' check or cross; in the new look an alarm's bell,
+    // a reminder's alarm clock ("" none).
+    QString timeIcon(const QVariantMap &entry) const;
 
 private:
     atrament::AnyElement heads();
@@ -132,6 +142,8 @@ private:
     atrament::AnyElement hours();
     atrament::AnyElement column(int row, const DayData &d);
     atrament::AnyElement timedEntry(int row, int index, const DayData &d, float width);
+    atrament::Div entryTime(const QVariantMap &entry, atrament::Color ink) const;
+    atrament::Div mono(atrament::Div e) const;
     void paintHours(atrament::Rect bounds, atrament::Window &window) const;
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Column); }
     void act(const QString &action, const QVariantMap &args) const;

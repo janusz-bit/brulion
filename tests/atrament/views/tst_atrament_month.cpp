@@ -14,6 +14,7 @@
 #include <QTest>
 
 #include <memory>
+#include <optional>
 
 using namespace brulion;
 using namespace brulion::views::atr;
@@ -160,6 +161,12 @@ private Q_SLOTS:
     void partsByName();
     void swipeTurnsTheMonth();
     void gridFollowsTheFinger();
+    void newLookChipsWrapWhole();
+    void newLookDiscsWeeksAndJournal();
+    void newLookNarrowCellsShowDots();
+    void newLookChipIcons_data();
+    void newLookChipIcons();
+    void newLookFromItsMap();
 };
 
 // 42 cells in 6 rows of 7, each named for screen readers by its date, "today", its entries and
@@ -443,6 +450,185 @@ void TestAtramentMonth::gridFollowsTheFinger()
     h.tw.simulateTouchUp({440, 400});
     QCOMPARE(h.part(kToday, MonthView::Part::Cell).left(), before.left());
     QVERIFY(!h.actions.contains(u"next"_s));
+}
+
+
+// ---- The new look (MonthLook::newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar") ----
+
+namespace {
+
+// The new look on, with a colour per chip's variant and per kind of entry to find them by.
+void newLook(Harness &h)
+{
+    h.view.update(h.app, [](MonthView &v, at::Context<MonthView> &cx) {
+        MonthLook look = v.look();
+        look.newLook = true;
+        look.chips[u"neutral"_s] = {at::rgb(0xe3e7ec), at::rgb(0x4c5361)};
+        look.chips[u"due"_s] = {at::rgb(0xe3e7ed), at::rgb(0x4c5362)};
+        look.chips[u"reminder"_s] = {at::rgb(0xf6e7c8), at::rgb(0x8f5c00)};
+        look.chips[u"overdue"_s] = {at::rgb(0xf6dde3), at::rgb(0xc01f43)};
+        look.chips[u"done"_s] = {at::rgb(0xe3e7ee), at::rgb(0x5f6673)};
+        look.marks[u"reminder"_s] = at::rgb(0xc98a12);
+        look.marks[u"due"_s] = at::rgb(0x2a5fc0);
+        v.setLook(look, cx);
+    });
+    h.tw.settle();
+}
+
+int spritesIn(Harness &h, at::Rect in, std::optional<at::Color> color = std::nullopt)
+{
+    int n = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && in.contains(g->bounds.center()) && (!color || g->color == *color))
+            ++n;
+    return n;
+}
+
+constexpr int kTomorrow = 17; // 2026-10-15's row
+
+} // namespace
+
+// The new look's chips show an entry's whole title, wrapping at the cell's width — a long one on
+// two lines, never cut —, as many as fit whole; the others counted in "+N" at the top. Each inside
+// its cell; a timed reminder's and an alarm's amber.
+void TestAtramentMonth::newLookChipsWrapWhole()
+{
+    Harness h({900, 800});
+    const QVariantList items{entry(u"Zamówić farbę do salonu"_s),
+                             entry(u"Wymienić"_s),
+                             entry(u"Mama"_s, {{u"variant"_s, u"reminder"_s}, {u"time"_s, u"18:00"_s}})};
+    h.model.item(kTomorrow)->setData(items, CalendarModel::OrderedItemsRole);
+    h.model.item(kTomorrow)->setData(3, CalendarModel::ItemCountRole);
+    newLook(h);
+    const MonthView &m = h.month();
+    const MonthLook &look = m.look();
+    const at::Rect cell = h.part(kTomorrow, MonthView::Part::Cell);
+    const at::Rect wrapped = h.part(kTomorrow, MonthView::Part::Pill, 0);
+    QVERIFY2(wrapped.height() >= 2 * look.chipLine + 6, qPrintable(QString::number(wrapped.height())));
+    QCOMPARE(wrapped.height(), m.chipHeight(items[0].toMap()));
+    QCOMPARE(h.part(kTomorrow, MonthView::Part::Pill, 1).height(), look.chipLine + 6);
+    for (int k = 0; k < 3; ++k) {
+        const at::Rect p = h.part(kTomorrow, MonthView::Part::Pill, k);
+        QVERIFY2(cell.contains(p.center()), qPrintable(u"%1: %2 %3 %4 %5 in %6 %7"_s.arg(k).arg(p.left()).arg(p.top()).arg(p.width()).arg(p.height()).arg(cell.top()).arg(cell.bottom())));
+        QVERIFY(cell.contains(p.center()) && p.bottom() <= cell.bottom() && p.left() >= cell.left());
+    }
+    // (Its words whole: one glyph per letter but the spaces, no "…".)
+    const at::Rect words = wrapped;
+    QCOMPARE(spritesIn(h, words, look.chip(u"due"_s).text), int(u"Zamówićfarbędosalonu"_s.size()));
+    QCOMPARE(h.quads(look.chip(u"reminder"_s).background), 2); // (and today's alarm)
+    QVERIFY(h.dump().contains(u"18:00, Mama"_s));
+    // Six entries: those that fit, the rest "+N" (its count in meta), every one inside the cell.
+    const float height = h.part(kBusy, MonthView::Part::Cell).height();
+    const int fitting = m.chipsFitting(m.dayData(kBusy), height);
+    QVERIFY2(fitting >= 1 && fitting < 6, qPrintable(QString::number(fitting)));
+    QVERIFY(h.month().partBounds(kBusy, {MonthView::Part::Pill, fitting - 1}));
+    QVERIFY(!h.month().partBounds(kBusy, {MonthView::Part::Pill, fitting}));
+    const at::Rect more = h.part(kBusy, MonthView::Part::More);
+    QVERIFY(more.bottom() <= h.part(kBusy, MonthView::Part::Pill, 0).top());
+    QVERIFY(more.right() <= h.part(kBusy, MonthView::Part::Cell).right());
+    QVERIFY2(h.dump().contains(u"+%1 more"_s.arg(6 - fitting)), qPrintable(h.dump()));
+    QVERIFY(h.part(kBusy, MonthView::Part::Pill, fitting - 1).bottom() <= h.part(kBusy, MonthView::Part::Cell).bottom());
+    QVERIFY(!h.month().partBounds(kToday, {MonthView::Part::More}));
+    // A cell too low for any: none, all of them counted.
+    QCOMPARE(m.chipsFitting(m.dayData(kBusy), look.disc + 10), 0);
+    // Clicks as the old look's: a chip opens its entry.
+    h.tw.simulateClick(h.part(kTomorrow, MonthView::Part::Pill, 1).center());
+    QCOMPARE(h.actions, QStringList{u"entry date=2026-10-15 entry=Wymienić"_s});
+}
+
+// Today's disc coral (the look's today), the selected day's ink (its selected), one each; the week
+// numbers in meta — the current week's in ink, the others faint —, "Wk" over them; the weekday
+// names as the locale writes them; a daily note's mark under its number.
+void TestAtramentMonth::newLookDiscsWeeksAndJournal()
+{
+    Harness h;
+    newLook(h);
+    const MonthLook &look = h.month().look();
+    QCOMPARE(h.quads(look.today), 1);
+    QCOMPARE(h.quads(look.selected), 0);
+    QVERIFY(h.quads(look.faint.fadedBy(0.6f)) == 2); // (the 2nd's and the 14th's journals)
+    QVERIFY(spritesIn(h, h.part(2, MonthView::Part::Week), look.text) == 2);  // 42, today's week
+    QVERIFY(spritesIn(h, h.part(1, MonthView::Part::Week), look.faint) == 2); // 41
+    QCOMPARE(spritesIn(h, at::Rect::fromXYWH(0, 0, look.weekColumn, look.headerHeight)), 2); // "Wk"
+    QCOMPARE(h.named.size() >= 7, true);
+    fill(h.model, QDate(2026, 10, 15));
+    h.tw.settle();
+    QCOMPARE(h.quads(look.today), 1);
+    QCOMPARE(h.quads(look.selected), 1);
+    // The cells' lines: over and left of each (the No Hairline rule keeps them inside the grid).
+    const at::Rect first = h.part(0, MonthView::Part::Cell);
+    QCOMPARE(first.left(), look.weekColumn + 1); // (inside its line)
+}
+
+// Narrow cells in the new look: no chips, a dot per kind of open entry in its colour and the day's
+// count when it says more than the dots.
+void TestAtramentMonth::newLookNarrowCellsShowDots()
+{
+    Harness h({400, 600});
+    newLook(h);
+    const MonthLook &look = h.month().look();
+    QVERIFY(!h.month().partBounds(kToday, {MonthView::Part::Pill, 0}));
+    QVERIFY(!h.month().partBounds(kBusy, {MonthView::Part::More}));
+    const at::Rect cell = h.part(kToday, MonthView::Part::Cell);
+    int dots = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p);
+            q && cell.contains(q->bounds.center()) && q->bounds.width() == look.dot
+            && (q->background.color == look.mark(u"reminder"_s) || q->background.color == look.mark(u"due"_s)))
+            ++dots;
+    QCOMPARE(dots, 2);
+    QCOMPARE(spritesIn(h, cell, look.faint), 1); // "3": three entries, two kinds
+    QCOMPARE(spritesIn(h, h.part(kBusy, MonthView::Part::Cell), look.faint), 1); // "6"
+}
+
+// A chip's icon and time by its entry: done's check, cancelled's cross, overdue's alert, an alarm's
+// bell, a reminder's time (without one its alarm clock), scheduled's hourglass, a series' repeat, a
+// due date's calendar, an event's none; a closed entry shows no time.
+void TestAtramentMonth::newLookChipIcons_data()
+{
+    QTest::addColumn<QVariantMap>("entry");
+    QTest::addColumn<QString>("icon");
+    QTest::addColumn<QString>("time");
+    const QString t = u"09:00"_s;
+    QTest::newRow("done") << entry(u"a"_s, {{u"closed"_s, true}, {u"variant"_s, u"done"_s}, {u"time"_s, t}}) << u"check"_s << QString();
+    QTest::newRow("cancelled") << entry(u"a"_s, {{u"closed"_s, true}, {u"status"_s, u"cancelled"_s}}) << u"x"_s << QString();
+    QTest::newRow("overdue") << entry(u"a"_s, {{u"variant"_s, u"overdue"_s}}) << u"circle-alert"_s << QString();
+    QTest::newRow("alarm") << entry(u"a"_s, {{u"variant"_s, u"alarm"_s}, {u"time"_s, t}}) << u"bell"_s << t;
+    QTest::newRow("reminder") << entry(u"a"_s, {{u"variant"_s, u"reminder"_s}, {u"time"_s, t}}) << QString() << t;
+    QTest::newRow("reminder, no time") << entry(u"a"_s, {{u"variant"_s, u"reminder"_s}}) << u"alarm-clock"_s << QString();
+    QTest::newRow("scheduled") << entry(u"a"_s, {{u"variant"_s, u"scheduled"_s}}) << u"hourglass"_s << QString();
+    QTest::newRow("recurring") << entry(u"a"_s, {{u"recurring"_s, true}}) << u"repeat"_s << QString();
+    QTest::newRow("due") << entry(u"a"_s, {{u"time"_s, t}}) << u"calendar"_s << QString();
+    QTest::newRow("event") << entry(u"a"_s, {{u"variant"_s, u"event"_s}, {u"time"_s, t}}) << QString() << t;
+}
+
+void TestAtramentMonth::newLookChipIcons()
+{
+    QFETCH(QVariantMap, entry);
+    QFETCH(QString, icon);
+    QFETCH(QString, time);
+    QCOMPARE(MonthView::chipIconOf(entry), icon);
+    QCOMPARE(MonthView::newChipTime(entry), time);
+}
+
+// The look's new fields from its map; none given: the old look.
+void TestAtramentMonth::newLookFromItsMap()
+{
+    QVERIFY(!MonthLook::fromMap({}).newLook);
+    const MonthLook look = MonthLook::fromMap({{u"newLook"_s, true},
+                                               {u"monoFamily"_s, u"Brulion JetBrains Mono"_s},
+                                               {u"metaSize"_s, 12},
+                                               {u"chipTimeSize"_s, 9},
+                                               {u"chipLine"_s, 15},
+                                               {u"chipIcon"_s, 12},
+                                               {u"dot"_s, 6}});
+    QVERIFY(look.newLook);
+    QCOMPARE(look.monoFamily, std::u16string(u"Brulion JetBrains Mono"));
+    QCOMPARE(look.metaSize, 12.0f);
+    QCOMPARE(look.chipTimeSize, 9.0f);
+    QCOMPARE(look.chipLine, 15.0f);
+    QCOMPARE(look.chipIcon, 12.0f);
+    QCOMPARE(look.dot, 6.0f);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentMonth)

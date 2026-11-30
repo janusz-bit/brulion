@@ -10,6 +10,7 @@
 #include <QVariantMap>
 
 #include <optional>
+#include <string>
 
 namespace brulion::views::atr {
 
@@ -30,6 +31,8 @@ struct DayDisc {
     atrament::Color today, onToday, selected, onSelected, text, faint;
     float size = 24;
     float textSize = 13;
+    std::u16string family; // the number's font (empty: the parent's; the new look's mono)
+    bool quiet = false;    // a day not marked in the regular weight (the new look), not medium
 };
 atrament::Div dayDisc(const DayDisc &look, int day, bool isToday, bool isSelected, bool inMonth = true);
 

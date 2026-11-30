@@ -66,13 +66,17 @@ constexpr SizeField<WeekLook> kSizes[] = {{"gutter", &WeekLook::gutter},
                                           {"disc", &WeekLook::disc},
                                           {"numberSize", &WeekLook::numberSize},
                                           {"headTop", &WeekLook::headTop},
-                                          {"headGap", &WeekLook::headGap}};
+                                          {"headGap", &WeekLook::headGap},
+                                          {"metaSize", &WeekLook::metaSize},
+                                          {"iconSize", &WeekLook::iconSize}};
+constexpr FlagField<WeekLook> kFlags[] = {{"newLook", &WeekLook::newLook}};
 
 } // namespace
 
 WeekLook WeekLook::fromMap(const QVariantMap &look)
 {
-    WeekLook t = lookFrom(look, kColors, kSizes);
+    WeekLook t = lookFrom(look, kColors, kSizes, kFlags);
+    t.monoFamily = look.value(u"monoFamily"_s).toString().toStdU16String();
     t.chips = chipsFrom(look.value(u"chips"_s));
     t.weekdays = look.value(u"weekdays"_s).toStringList();
     return t;
@@ -149,7 +153,10 @@ at::Rect WeekView::timedRect(const Timed &t, float width) const
     const float x = narrow ? 2 + float(t.lane) * 6 : 2 + float(t.lane) * laneWidth;
     const float y = minutes / 60 * m_look.hourHeight + 1 + (narrow ? float(t.lane) * 10 : 0);
     const float w = narrow ? width - 4 - float(t.lane) * 6 : laneWidth - 2;
-    const float h = std::max(2 * m_look.pillHeight - 2, event ? duration / 60 * m_look.hourHeight - 2 : m_look.hourHeight * 0.75f - 2);
+    // (The new look places an event at its true length — a pill's height at least —; the old one
+    // gave every entry two lines.)
+    const float least = m_look.newLook && event ? m_look.pillHeight : 2 * m_look.pillHeight - 2;
+    const float h = std::max(least, event ? duration / 60 * m_look.hourHeight - 2 : m_look.hourHeight * 0.75f - 2);
     return at::Rect::fromXYWH(x, y, w, h);
 }
 
@@ -215,6 +222,7 @@ at::AnyElement WeekView::heads()
                                          .gap(4)
                                          .textSize(m_look.tinySize)
                                          .textColor(m_look.faint)
+                                         .when(m_look.newLook, [self](at::Div &&e) { return self->mono(std::move(e)); })
                                          .cursorPointer()
                                          .role(at::Role::Button)
                                          .ariaLabel(u16View(QCoreApplication::translate("CalendarWeekNumber",
@@ -239,7 +247,15 @@ at::AnyElement WeekView::heads()
 // click opens its daily note.
 at::AnyElement WeekView::head(int row, const DayData &d)
 {
-    const QString weekday = m_look.weekdays.value(d.dayOfWeek - 1).toUpper();
+    // (The new look: the names as the locale writes them, DESIGN.md "Sentence Case".)
+    const QString name = m_look.weekdays.value(d.dayOfWeek - 1);
+    const QString weekday = m_look.newLook ? name : name.toUpper();
+    DayDisc disc{m_look.today, m_look.onToday, m_look.selected, m_look.onSelected, m_look.text, m_look.faint, m_look.disc,
+                 m_look.numberSize, {}, false};
+    if (m_look.newLook) {
+        disc.family = m_look.monoFamily;
+        disc.quiet = true;
+    }
     const WeekView *self = this;
     const QString date = d.date;
     at::Div column =
@@ -257,14 +273,12 @@ at::AnyElement WeekView::head(int row, const DayData &d)
                                    .pt(m_look.headTop)
                                    .h(m_look.headerHeight)
                                    .child(at::div()
-                                                  .textSize(m_look.tinySize)
-                                                  .fontSemibold()
+                                                  .textSize(m_look.newLook ? m_look.smallSize : m_look.tinySize)
+                                                  .fontWeight(m_look.newLook ? at::FontWeight::Medium : at::FontWeight::SemiBold)
                                                   .whitespaceNowrap()
-                                                  .textColor(d.isToday ? m_look.todayName : m_look.muted)
+                                                  .textColor(d.isToday ? m_look.todayName : m_look.newLook ? m_look.faint : m_look.muted)
                                                   .child(at::text(u16View(weekday))))
-                                   .child(dayDisc({m_look.today, m_look.onToday, m_look.selected, m_look.onSelected,
-                                                   m_look.text, m_look.faint, m_look.disc, m_look.numberSize},
-                                                  d.day, d.isToday, d.isSelected)));
+                                   .child(dayDisc(disc, d.day, d.isToday, d.isSelected)));
     const int rows = allDayRows();
     for (int k = 0; k < std::min(rows, int(d.allDay.size())); ++k)
         std::move(column).child(allDayPill(row, k, d));
@@ -339,8 +353,9 @@ at::AnyElement WeekView::hours()
                                         .w(m_look.gutter - 8)
                                         .top(float(hour) * m_look.hourHeight - 7)
                                         .textRight()
-                                        .textSize(m_look.tinySize)
+                                        .textSize(m_look.newLook ? m_look.metaSize : m_look.tinySize)
                                         .textColor(m_look.faint)
+                                        .when(m_look.newLook, [this](at::Div &&e) { return mono(std::move(e)); })
                                         .ariaHidden()
                                         .child(at::text(u16View(QStringLiteral("%1:00").arg(hour, 2, 10, QChar(u'0'))))));
     // (The hours' lines first: under the columns' tints and entries.)
@@ -423,7 +438,8 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
     const QString variant = text(t.entry, "variant");
     const bool event = variant == u"event";
     const bool closed = t.entry.value(u"closed"_s).toBool();
-    const ChipColors colors = m_look.chip(variant);
+    // (The new look: an alarm's in the reminder's amber, as DESIGN.md's one job for amber.)
+    const ChipColors colors = m_look.chip(m_look.newLook && variant == u"alarm" ? u"reminder"_s : variant);
     const at::Color calendar = colorOf(text(t.entry, "color"), m_look.muted, 1);
     const at::Color ink = event ? m_look.text : colors.text;
     const WeekView *self = this;
@@ -434,10 +450,10 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
     QStringList name{text(t.entry, "time"), title};
     if (!state.isEmpty())
         name.append(state);
-    at::Div time = at::div().flexRow().itemsCenter().gap(3).fontSemibold();
-    if (closed)
-        std::move(time).child(editor::atr::iconElement(text(t.entry, "status") == u"cancelled" ? u"x"_s : u"check"_s, 10, ink));
-    std::move(time).child(at::text(u16View(text(t.entry, "time"))));
+    // (The new look: no frame — a chip parts by its shade, DESIGN.md "No Hairline".)
+    const at::Color frame = m_look.newLook ? at::transparent()
+                            : event        ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f}
+                                           : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f};
     return at::div()
             .id(at::ElementId(u"timed", quint64(index)))
             .absolute()
@@ -451,8 +467,7 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
             .rounded(m_look.radiusSm)
             .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
             .border(1)
-            .borderColor(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f}
-                               : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f})
+            .borderColor(frame)
             .overflowHidden()
             .textSize(m_look.tinySize)
             .textColor(ink)
@@ -465,9 +480,43 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
                              self->act(u"menu"_s, {{u"entry"_s, entry}, {u"x"_s, qreal(e.position.x)}, {u"y"_s, qreal(e.position.y)}});
                              w.stopPropagation();
                          })
-            .child(std::move(time))
+            .child(entryTime(t.entry, ink))
             .child(at::text(u16View(title)).maxLines(2))
             .child(tracker(row, {Part::Timed, index}));
+}
+
+QString WeekView::timeIcon(const QVariantMap &entry) const
+{
+    if (entry.value(u"closed"_s).toBool())
+        return text(entry, "status") == u"cancelled" ? u"x"_s : u"check"_s;
+    if (!m_look.newLook)
+        return {};
+    const QString variant = text(entry, "variant");
+    return variant == u"alarm" ? u"bell"_s : variant == u"reminder" ? u"alarm-clock"_s : QString();
+}
+
+// A timed entry's time (its icon first: timeIcon), semi-bold; in the new look bold in the mono font.
+at::Div WeekView::entryTime(const QVariantMap &entry, at::Color ink) const
+{
+    at::Div time = at::div().flexRow().itemsCenter().gap(3).fontSemibold();
+    if (m_look.newLook)
+        std::move(time).whitespaceNowrap().flexShrink0(); // (a narrow lane clips it, never breaks it)
+    if (const QString icon = timeIcon(entry); !icon.isEmpty())
+        std::move(time).child(editor::atr::iconElement(icon, m_look.newLook ? m_look.iconSize : 10, ink));
+    if (m_look.newLook)
+        std::move(time).child(mono(at::div().fontBold().child(at::text(u16View(text(entry, "time"))))));
+    else
+        std::move(time).child(at::text(u16View(text(entry, "time"))));
+    return time;
+}
+
+// `e` in the mono font (Theme.fontMono; none given: as it is) with tabular figures.
+at::Div WeekView::mono(at::Div e) const
+{
+    std::move(e).fontFeatures(u"tnum");
+    if (!m_look.monoFamily.empty())
+        std::move(e).fontFamily(m_look.monoFamily);
+    return e;
 }
 
 void WeekView::act(const QString &action, const QVariantMap &args) const

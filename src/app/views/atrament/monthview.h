@@ -64,6 +64,15 @@ struct MonthLook {
     // a share of the grid's width) — CalendarMonthGrid's.
     float swipeLength = 120;
     float swipeShare = 0.18f;
+    // The new look (Theme.newLook; DESIGN.md "Nocny 2", docs/REDESIGN.md "Screens → Calendar", the
+    // mockup's month): its cells and the fields below. Off, none of them is read.
+    bool newLook = false;
+    float metaSize = 11;      // the week numbers, a cell's "+N" (Theme.textXs)
+    float chipTimeSize = 10;  // a chip's time, bold, in the mono font
+    float chipLine = 14;      // a chip's line (its words wrap)
+    float chipIcon = 11;      // a chip's icon
+    float dot = 5;            // a narrow cell's dot per kind of open entry
+    std::u16string monoFamily; // numbers, times (Theme.fontMono)
     // A pill's colours by its variant (lookmap.h).
     ChipMap chips;
     // A narrow cell's icons' colours by the kind of entry (Theme.markColor).
@@ -136,7 +145,10 @@ private:
     atrament::AnyElement header();
     atrament::AnyElement week(int week, float cellHeight);
     atrament::AnyElement weekNumber(int week);
+    atrament::Div weekNumberShell(int week, atrament::Color ink);
     atrament::AnyElement cell(int row, float cellHeight);
+    atrament::Div cellShell(const DayData &d);
+    atrament::Div withRing(atrament::Div cell, const DayData &d) const;
     atrament::AnyElement cellTop(const DayData &d);
     void pills(atrament::Div &column, int row, const DayData &d, int fitting);
     atrament::AnyElement number(const DayData &d);
@@ -144,6 +156,27 @@ private:
     QString pillWords(const QVariantMap &entry, std::vector<atrament::TextSpan> &spans) const;
     atrament::AnyElement pill(int row, int index, const DayData &d, const QVariantMap &entry);
     atrament::AnyElement marks(const DayData &d);
+    // The new look (MonthLook::newLook): the weekday names, the week numbers in meta, a cell's
+    // number, journal mark and "+N", its chips (words wrapping, never cut) or a narrow cell's dots.
+    atrament::AnyElement newHeader();
+    atrament::Div monoText(atrament::Div e) const;
+    atrament::AnyElement newWeekNumber(int week);
+    atrament::AnyElement newCell(int row, float cellHeight);
+    atrament::AnyElement newCellTop(int row, const DayData &d, int hidden);
+    atrament::AnyElement newChip(int row, int index, const DayData &d, const QVariantMap &entry);
+    atrament::AnyElement newMarks(const DayData &d);
+
+public:
+    // The new look: how many of a day's entries fit whole as chips into a cell `height` px tall (the
+    // first ones; each as tall as its words' lines at the cell's width); a chip's height; its time
+    // (a timed reminder's, alarm's or event's); its icon.
+    int chipsFitting(const DayData &d, float height) const;
+    float chipHeight(const QVariantMap &entry) const;
+    static QString newChipTime(const QVariantMap &entry);
+    static QString chipIconOf(const QVariantMap &entry);
+
+private:
+    atrament::App *m_app = nullptr; // the last frame's (its text system measures the chips)
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Cell); }
     void act(const QString &action, const QVariantMap &args) const;
     bool keyDown(const atrament::KeyDownEvent &e);
