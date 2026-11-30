@@ -47,9 +47,6 @@ using namespace pixelmath;
 
 // ---- Pixels and paint ---------------------------------------------------------------------------
 
-
-
-
 // Coverage of a pixel whose centre lies `d` from an edge (negative inside): anti-aliasing over
 // one pixel.
 inline float coverage(float d)
@@ -255,7 +252,6 @@ void blendAlpha(Pixel *dst, int n, const Paint &paint, const float *alpha)
 }
 
 // ---- Rounded rectangles -------------------------------------------------------------------------
-
 
 // A rounded rectangle on one pixel row: everything of the signed distance that does not depend on x.
 struct ShapeRow {

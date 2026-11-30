@@ -26,12 +26,12 @@
 // Memory: /proc/self/smaps_rollup (Rss, Pss, Private_*) and glibc's heap in use (mallinfo2).
 // CPU: the process's user + system time over a pass, per step (every thread: Qt's render thread too).
 #include "atramentbenchpage.h"
-#include "threadinstructions.h"
 #include "blocklistmodel.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
 #include "qt/qthost.h"
+#include "threadinstructions.h"
 #include "ui/testplatform.h"
 #if __has_include("wayland/waylandplatform.h") && defined(BRULION_BENCH_WAYLAND)
 #include "wayland/waylandplatform.h"

@@ -9,7 +9,6 @@
 #include "webgl2renderer.h"
 #endif
 
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

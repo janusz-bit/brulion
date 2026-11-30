@@ -428,9 +428,9 @@ private:
         const int w = tileRegion.x1 - tileRegion.x0;
         const int h = tileRegion.y1 - tileRegion.y0;
         const PathFrame local{float(tileRegion.x0), float(tileRegion.y0)};
-        const std::optional<AtlasTile> tile = m_paths.getOrInsert(
-                pathKey(p, local, w, h), AtlasKind::Alpha,
-                [&]() -> std::optional<AtlasBitmap> { return rasterizePath(p, local, w, h); });
+        const std::optional<AtlasTile> tile =
+                m_paths.getOrInsert(pathKey(p, local, w, h), AtlasKind::Alpha,
+                                    [&]() -> std::optional<AtlasBitmap> { return rasterizePath(p, local, w, h); });
         if (!tile || tile->isEmpty())
             return;
         sprite(GpuTexture{GpuTexture::Source::PathAtlas, tile->page, 0}, region, std::int64_t(tileRegion.x0) - tile->x,

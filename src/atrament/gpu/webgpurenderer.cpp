@@ -640,10 +640,7 @@ struct WebGpuOffscreen::Handles {
 };
 
 WebGpuOffscreen::WebGpuOffscreen(WebGpuDevice &device, int width, int height)
-    : m_device(device)
-    , m_handles(std::make_unique<Handles>())
-    , m_width(width)
-    , m_height(height)
+    : m_device(device), m_handles(std::make_unique<Handles>()), m_width(width), m_height(height)
 {
     if (width <= 0 || height <= 0)
         return;
@@ -733,9 +730,8 @@ std::optional<std::vector<Pixel>> WebGpuOffscreen::read()
     return pixels;
 }
 
-std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRenderer &renderer,
-                                                 const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas, Color clear,
-                                                 float opacity)
+std::optional<std::vector<Pixel>> renderToPixels(WebGpuDevice &device, WebGpuRenderer &renderer, const GpuFrame &frame,
+                                                 Atlas &atlas, Atlas &pathAtlas, Color clear, float opacity)
 {
     if (frame.width <= 0 || frame.height <= 0 || !renderer.isValid())
         return std::nullopt;

@@ -360,8 +360,8 @@ void BenchAtramentPage::gpuFrames()
                 buildMs.size(), median(buildMs), median(buildInsns), median(primitives), median(batches));
     if (device)
         std::printf("[bench] GPU frames on %s (%s): encode + submit median %.3f ms %.3f M instructions (p95 %.3f ms)\n",
-                    device->adapterName().c_str(), device->backendName().c_str(), median(renderMs),
-                    median(renderInsns), percentiles(renderMs).p95);
+                    device->adapterName().c_str(), device->backendName().c_str(), median(renderMs), median(renderInsns),
+                    percentiles(renderMs).p95);
     else
         std::printf("[bench] GPU frames: no WebGPU device (%s), the builder's part only\n", error.c_str());
     QVERIFY(!buildMs.empty());
