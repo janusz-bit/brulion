@@ -145,6 +145,7 @@ void Atlas::markClean(std::uint32_t page)
 
 void Atlas::collectGarbage(std::uint32_t maxIdleFrames)
 {
+    const std::size_t before = m_tiles.size();
     for (auto it = m_tiles.begin(); it != m_tiles.end();) {
         if (m_frame - it->second.lastUsed > maxIdleFrames) {
             const AtlasTile &tile = it->second.tile;
@@ -155,6 +156,8 @@ void Atlas::collectGarbage(std::uint32_t maxIdleFrames)
             ++it;
         }
     }
+    if (m_tiles.size() != before)
+        ++m_evictions;
     // A page left without tiles is cleared and packed again from the top.
     for (std::uint32_t i = 0; i < m_pages.size(); ++i) {
         PageState &state = m_states[i];

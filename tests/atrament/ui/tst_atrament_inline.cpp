@@ -205,6 +205,7 @@ class TestAtramentInline : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void init() { painted().clear(); }
+    void glyphsDrawnAgainAfterTheAtlasDroppedThem();
     void pillAroundGlyphs();
     void pillAcrossLines();
     void adjacentSpansOneShape();
@@ -568,6 +569,23 @@ void TestAtramentInline::maxLinesEndsWithAnEllipsis()
         p.maxLines = 1;
     });
     QVERIFY(!h.para.read(h.app).handle.layout()->truncated());
+}
+
+// A paragraph drawn again draws its glyphs from the tiles it found last time (TextLayout's paint
+// cache) — unless the atlas dropped tiles since: then they are found (rasterized) again, and the
+// frame is the same as before.
+void TestAtramentInline::glyphsDrawnAgainAfterTheAtlasDroppedThem()
+{
+    Harness h(u"Zażółć gęślą jaźń — ąćęłńóśźż", {});
+    const std::vector<Pixel> before = h.tw.image().pixels;
+    h.tw.draw();
+    QVERIFY(h.tw.image().pixels == before);
+    h.app.atlas().beginFrame();
+    h.app.atlas().collectGarbage(0); // every tile goes, its page cleared
+    QCOMPARE(h.app.atlas().tileCount(), std::size_t(0));
+    h.tw.draw();
+    QVERIFY(h.app.atlas().tileCount() > 0);
+    QVERIFY(h.tw.image().pixels == before);
 }
 
 QTEST_GUILESS_MAIN(TestAtramentInline)

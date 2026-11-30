@@ -1082,18 +1082,24 @@ void Window::paintGlyph(FaceId face, std::uint32_t glyph, float fontSize, Point 
     const float iy = std::floor(device.y + 0.5f);
     const std::optional<GlyphImage> image
             = m_app.textSystem().glyph(m_app.atlas(), face, glyph, fontSize * m_scale, subpixel);
-    if (!image || image->tile.isEmpty())
+    if (image)
+        insertGlyph(*image, ix, iy, color);
+}
+
+void Window::insertGlyph(const GlyphImage &image, float ix, float iy, Color color)
+{
+    if (image.tile.isEmpty())
         return;
-    const Rect bounds = Rect::fromXYWH(ix + float(image->left), iy + float(image->top), float(image->tile.width),
-            float(image->tile.height));
+    const Rect bounds = Rect::fromXYWH(ix + float(image.left), iy + float(image.top), float(image.tile.width),
+            float(image.tile.height));
     const ContentMask mask = deviceMask();
     if (!bounds.intersects(mask.bounds))
         return;
-    if (image->color) {
+    if (image.color) {
         ColorSprite s;
         s.bounds = bounds;
         s.mask = mask;
-        s.tile = image->tile;
+        s.tile = image.tile;
         s.opacity = opacity() * color.a;
         m_building->scene.insert(s);
     } else {
@@ -1101,7 +1107,7 @@ void Window::paintGlyph(FaceId face, std::uint32_t glyph, float fontSize, Point 
         s.bounds = bounds;
         s.mask = mask;
         s.color = faded(color);
-        s.tile = image->tile;
+        s.tile = image.tile;
         m_building->scene.insert(s);
     }
 }
@@ -1173,6 +1179,20 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
     const Rect mask = contentMask();
     const auto &glyphs = layout.glyphs();
     const FontCollection &fonts = m_app.textSystem().fonts();
+    // The glyphs' tiles found when this layout was last drawn (TextLayout::PaintCache), found again
+    // after the atlas dropped tiles, at another scale, or every kRefreshFrames frames — well inside
+    // the atlas's idle limit (collectGarbage(256)), so the tiles drawn from here stay in use.
+    constexpr std::uint64_t kRefreshFrames = 128;
+    Atlas &atlas = m_app.atlas();
+    TextLayout::PaintCache &cache = layout.paintCache();
+    if (cache.atlas != &atlas || cache.evictions != atlas.evictions() || cache.scale != m_scale
+            || atlas.frame() - cache.frame >= kRefreshFrames || cache.glyphs.size() != glyphs.size()) {
+        cache.atlas = &atlas;
+        cache.evictions = atlas.evictions();
+        cache.scale = m_scale;
+        cache.frame = atlas.frame();
+        cache.glyphs.assign(glyphs.size(), {});
+    }
     for (const TextLine &line : layout.lines()) {
         const float top = origin.y + line.top;
         if (top > mask.bottom() || top + line.height < mask.top())
@@ -1212,7 +1232,21 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
                                                                       : layout.caretX(line.end, CaretAffinity::Upstream));
         for (std::uint32_t i = line.firstGlyph; i < end; ++i) {
             const PositionedGlyph &g = glyphs[i];
-            paintGlyph(g.face, g.glyph, g.fontSize, { origin.x + g.position.x, origin.y + g.position.y },
+            if (g.fontSize <= 0)
+                continue;
+            const Point device = Point { origin.x + g.position.x, origin.y + g.position.y } * m_scale;
+            const float ix = std::floor(device.x);
+            const int subpixel = std::clamp(int((device.x - ix) * 4), 0, 3);
+            const float iy = std::floor(device.y + 0.5f);
+            TextLayout::PaintedGlyph &painted = cache.glyphs[i];
+            if (painted.subpixel != subpixel) {
+                const std::optional<GlyphImage> image
+                        = m_app.textSystem().glyph(atlas, g.face, g.glyph, g.fontSize * m_scale, subpixel);
+                if (!image)
+                    continue; // not remembered: looked up again next time
+                painted = { image->tile, image->left, image->top, std::int8_t(subpixel), image->color };
+            }
+            insertGlyph(GlyphImage { painted.tile, painted.left, painted.top, painted.color }, ix, iy,
                     styleOf(g.styleIndex).color);
         }
         for (const Segment &s : segments) {

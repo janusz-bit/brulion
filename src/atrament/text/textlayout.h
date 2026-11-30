@@ -45,6 +45,7 @@
 
 #include "base/color.h"
 #include "base/geometry.h"
+#include "scene/atlas.h"
 #include "text/fonts.h"
 
 #include <cstdint>
@@ -160,6 +161,26 @@ public:
     Size size() const { return m_size; }
     const std::vector<TextLine> &lines() const { return m_lines; }
     const std::vector<PositionedGlyph> &glyphs() const { return m_glyphs; }
+
+    // What Window::paintTextGlyphs last found for each glyph — its atlas tile and place at a
+    // subpixel offset — kept with the layout, so a paragraph drawn again does not look its glyphs
+    // up. Valid for one atlas and scale while the atlas evicted nothing (Atlas::evictions) and for
+    // a bounded number of frames (each refill looks the glyphs up, keeping their tiles in use).
+    struct PaintedGlyph {
+        AtlasTile tile;
+        int left = 0;
+        int top = 0;
+        std::int8_t subpixel = -1; // -1: not looked up
+        bool color = false;
+    };
+    struct PaintCache {
+        const void *atlas = nullptr;
+        std::uint64_t evictions = 0;
+        std::uint64_t frame = 0;
+        float scale = 0;
+        std::vector<PaintedGlyph> glyphs;
+    };
+    PaintCache &paintCache() const { return m_paintCache; }
     // The widest unbreakable piece (CSS min-content) and the width unwrapped (max-content).
     float minContentWidth() const { return m_minContentWidth; }
     float maxContentWidth() const { return m_maxContentWidth; }
@@ -217,6 +238,7 @@ private:
     std::vector<float> m_breakWidths;
     std::vector<LaidOutRun> m_runs;
     std::vector<PlacedInlineBox> m_inlineBoxes;
+    mutable PaintCache m_paintCache;
 };
 
 struct ParagraphStyle {

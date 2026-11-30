@@ -42,6 +42,8 @@
 
 namespace brulion::atrament {
 
+struct GlyphImage;
+
 using HitboxId = std::uint32_t; // 0: none
 
 enum class HitboxBehavior : std::uint8_t {
@@ -347,6 +349,8 @@ public:
     FrameStats lastFrameStats() const { return m_stats; }
 
 private:
+    // A glyph's sprite at whole device pixels (ix, iy) of its pen, cut to the content mask.
+    void insertGlyph(const GlyphImage &image, float ix, float iy, Color color);
     struct Hitbox {
         Rect bounds; // clipped by the content mask
         HitboxBehavior behavior = HitboxBehavior::Normal;

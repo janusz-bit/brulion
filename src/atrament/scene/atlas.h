@@ -86,6 +86,11 @@ public:
     void collectGarbage(std::uint32_t maxIdleFrames);
 
     std::size_t tileCount() const { return m_tiles.size(); }
+    // The frame beginFrame() last started, and how many collectGarbage() calls dropped a tile: a
+    // caller keeping tiles of its own (a paragraph's glyphs) looks them up again once either says
+    // they may be gone (see TextLayout::PaintCache).
+    std::uint64_t frame() const { return m_frame; }
+    std::uint64_t evictions() const { return m_evictions; }
     std::size_t bytes() const;
 
 private:
@@ -112,6 +117,7 @@ private:
     std::vector<PageState> m_states;
     mutable std::unordered_map<std::uint64_t, Entry> m_tiles;
     std::uint64_t m_frame = 0;
+    std::uint64_t m_evictions = 0;
 };
 
 } // namespace brulion::atrament
