@@ -1043,6 +1043,10 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
             page.onDatabaseCell = relayed(guard, act, [](AtramentView &v, int row, int viewRow, int column) {
                 v.m_askedCell = {row, viewRow, column, 0};
             });
+            page.onDatabaseMenu = relayed(
+                    guard, act, [](AtramentView &v, int row, const QString &menu, const QVariantMap &args, at::Point p) {
+                        Q_EMIT v.databaseMenuRequested(row, menu, args, p.x, p.y);
+                    });
             page.onDatabaseEdited = relayed(guard, act, [](AtramentView &v, int row, const QVariantMap &answer) {
                 Q_EMIT v.databaseEdited(row, answer);
             });

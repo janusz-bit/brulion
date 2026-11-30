@@ -161,6 +161,7 @@ QtObject {
             test.textMenus()
         test.embedMenus()
         test.databaseCells()
+        test.databaseMenus()
         if (!window.touchRun)
             test.boardDrag()
     }
@@ -1242,6 +1243,41 @@ QtObject {
                                          && (test.view() as AtramentView).rowItem(0) === null,
                                          "the typed value is written into the row's page, the table still Atrament's: "
                                          + host.file("Sklep/Chleb.md"))
+    }
+
+    // A task's status in a database view drawn by Atrament: a click / tap on its cell opens the view's
+    // status menu (DatabaseMenus, opened from Atrament), "Done" writes it into the task's file, the
+    // table still Atrament's.
+    readonly property string statusViewContent: "```query\ntype:tasks tag:zakupy view:table\ncolumns:text,status\n```\n"
+    function viewMenus(): DatabaseMenus {
+        const v = test.view() as EditorAtramentPage
+        return v ? v.databaseMenus : null
+    }
+    function choiceMenuOpen(): bool {
+        return test.viewMenus() !== null && test.viewMenus().choice.opened
+    }
+    function databaseMenus(): void {
+        if (window.at()) {
+            page.stopEditing()
+            page.save()
+            host.setFile("Lista.md", "- [ ] Mleko #zakupy\n")
+            host.setFile("Statusy.md", test.statusViewContent)
+            page.path = "Statusy.md"
+        }
+        if (window.at()) window.waitStep(page.loaded && test.findViewCell() && (test.view() as AtramentView).rowItem(0) === null,
+                                         "the tasks' view is drawn by Atrament: its status cell at " + test.spot.x + ", " + test.spot.y)
+        if (window.at()) test.tapSpot()
+        if (window.at()) window.waitStep(test.choiceMenuOpen(), "a click on the status cell opens the status menu")
+        if (window.at()) {
+            const done = test.viewMenus().choice.itemAt(2) as BMenuItem
+            test.check(done !== null && done.text === qsTranslate("DatabaseMenus", "Done"), "its third entry is Done")
+            if (done)
+                done.triggered()
+            test.viewMenus().choice.close()
+        }
+        if (window.at()) window.waitStep(Js.indexOf(host.file("Lista.md"), "- [x] Mleko") >= 0
+                                         && (test.view() as AtramentView).rowItem(0) === null,
+                                         "Done is written into the task's file, the table still Atrament's: " + host.file("Lista.md"))
     }
 
     // A board drawn by Atrament (docs/ATRAMENT.md "Database views", step (f)): a card dragged with

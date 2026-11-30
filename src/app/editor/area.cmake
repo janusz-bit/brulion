@@ -55,6 +55,7 @@ qt_target_qml_sources(brulion
         qml/editor/CalcBlockView.qml
         qml/editor/TableBlockView.qml
         qml/editor/QueryBlockView.qml
+        qml/editor/DatabaseMenus.qml
         qml/editor/DatabaseView.qml
         qml/editor/MathBlockView.qml
         qml/editor/MermaidBlockView.qml

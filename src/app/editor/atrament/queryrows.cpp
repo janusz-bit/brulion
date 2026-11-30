@@ -6,8 +6,8 @@
 // tags, date chips) with their page as a quiet link, Dataview TABLE rows as columns under their
 // headers, "Show more", and what is wrong or missing. A click on an item opens it, a click on the
 // header or the filters edits the query (the QML delegate takes the row while its source is
-// edited: QueryBlockView's InlineEditor). Database views (`view:`, ```base) stay the QML
-// delegate's (drawsMediaRow()).
+// edited: QueryBlockView's InlineEditor). Database views (`view:`, ```base) share the block's
+// frame and its row (queryFrame, queryLine; their views: databaserows.cpp).
 #include "mediarows_p.h"
 
 #include "blocklistmodel.h"
@@ -75,7 +75,6 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
     const quint64 uid = index.data(BlockListModel::UidRole).toString().toULongLong();
     const QString source = m_model->editTextAt(int(row));
     const bool dataview = index.data(BlockListModel::LangRole).toString() == u"dataview";
-    const QVariantMap query = index.data(BlockListModel::QueryRole).toMap();
 
     // The block's results: made when it is first drawn and kept while it is (QueryBlockView's
     // QueryResultModel, run at once — the block has its results when it is drawn).
@@ -110,8 +109,6 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
     results->setLanguage(dataview ? u"dataview"_s : u"query"_s);
 
     PageView *self = this;
-    const at::EntityId selfId = m_selfId;
-    const bool editable = m_controller && !m_controller->readOnly();
     const bool live = results->available();
     const bool emptySource = source.trimmed().isEmpty();
     const bool ready = results->ready();
@@ -120,9 +117,6 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
     const float itemSize = look.bodySize;
     const float itemLine = std::round(itemSize * 1.45f);
     const float pad = m.touch ? std::max(3.0f, std::round((44 - itemLine) / 2)) : 1;
-    auto editQuery = [selfId, row](const at::ClickEvent &click, at::Window &, at::App &a) {
-        a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &) { v.mediaClicked(row, click); });
-    };
     auto ui = [&look](at::Div &&d) -> at::Div {
         if (!look.uiFamily.empty())
             return std::move(d).fontFamily(look.uiFamily);
@@ -145,71 +139,9 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
             count = translated("QueryBlockView", "%1 of %2").arg(count).arg(results->total());
     }
     const QString label = dataview ? translated("QueryBlockView", "Dataview") : translated("QueryBlockView", "Query");
-    at::Div frame = at::div()
-                            .ml(textX)
-                            .flex1()
-                            .minW(0)
-                            .flexCol()
-                            .gap(look.spacing)
-                            .bg(look.queryBackground)
-                            .border(1)
-                            .borderColor(look.border)
-                            .rounded(look.radius)
-                            .pt(12)
-                            .pb(12)
-                            .pl(16)
-                            .pr(16)
-                            .role(at::Role::Group)
-                            .ariaLabel(u16View(dataview ? translated("QueryBlockView", "Dataview query")
-                                                        : translated("QueryBlockView", "Query")));
-    at::Div header = ui(at::div()
-                                .id(u"header")
-                                .flexRow()
-                                .itemsCenter()
-                                .gap(8)
-                                .h(m.touch ? 32 : 22)
-                                .textSize(look.smallSize)
-                                .child(glyphElement(look.smallSize + 2, m_palette.muted, Glyph::Filter))
-                                .child(at::div().fontSemibold().textColor(m_palette.muted).child(at::text(u16View(label))))
-                                .child(at::div().flex1().minW(0).overflowHidden().whitespaceNowrap().textColor(look.faint).child(
-                                        at::text(u16View(count)))));
-    if (editable)
-        std::move(header).cursorText().onClick(editQuery);
-    std::move(frame).child(std::move(header));
-
-    // ---- The filters as chips ("type: tasks", „term”).
-    const QVariantList filters = query.value(u"filters"_s).toList();
-    const QStringList terms = query.value(u"terms"_s).toStringList();
-    if (!filters.isEmpty() || !terms.isEmpty()) {
-        at::Div chips = at::div().id(u"filters").flexRow().flexWrap().gap(6);
-        auto chip = [&](const QString &text, bool tag) {
-            return ui(at::div()
-                              .h(m.touch ? 24 : 20)
-                              .flexRow()
-                              .itemsCenter()
-                              .pl(7)
-                              .pr(8)
-                              .roundedFull()
-                              .bg(tag ? m_palette.tagBackground : look.chipBackground)
-                              .textColor(tag ? m_palette.tag : look.chipText)
-                              .textSize(look.tinySize)
-                              .fontMedium()
-                              .whitespaceNowrap()
-                              .child(at::text(u16View(text))));
-        };
-        for (const QVariant &v : filters) {
-            const QVariantMap f = v.toMap();
-            const QString key = f.value(u"key"_s).toString();
-            const QString text = (f.value(u"negated"_s).toBool() ? u"≠ "_s : QString()) + filterLabel(key) + u": "_s
-                                 + f.value(u"value"_s).toString();
-            std::move(chips).child(chip(text, key == u"tag"));
-        }
-        for (const QString &t : terms)
-            std::move(chips).child(chip(u"„"_s + t + u"”"_s, false));
-        if (editable)
-            std::move(chips).cursorText().onClick(editQuery);
-        std::move(frame).child(std::move(chips));
-    }
+    at::Div frame = queryFrame(row, index, textX, label,
+                               dataview ? translated("QueryBlockView", "Dataview query") : translated("QueryBlockView", "Query"),
+                               count);
 
     // ---- The results.
     const bool showResults = live && ok && !emptySource;
@@ -424,21 +356,142 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
                                           .child(at::div().flex1().minW(0).child(at::text(u16View(message))))));
     }
 
-    // The row: the frame at the block's level, the selection's band around it.
+    return queryLine(row, index, uid, std::move(frame));
+}
+
+
+// A query block's frame (QueryBlockView's): its header — the filter glyph, `label`, `count`, a
+// click editing the query — and the query's filters as chips; named `name` for screen readers.
+// Also a database view's (databaserows.cpp), its view under them.
+at::Div PageView::queryFrame(std::size_t row, const QModelIndex &index, float textX, const QString &label,
+                             const QString &name, const QString &count)
+{
+    const MediaLook &look = m_mediaLook;
+    at::Div frame = at::div()
+                            .ml(textX)
+                            .flex1()
+                            .minW(0)
+                            .flexCol()
+                            .gap(look.spacing)
+                            .bg(look.queryBackground)
+                            .border(1)
+                            .borderColor(look.border)
+                            .rounded(look.radius)
+                            .pt(12)
+                            .pb(12)
+                            .pl(16)
+                            .pr(16)
+                            .role(at::Role::Group)
+                            .ariaLabel(u16View(name))
+                            .child(queryHeader(row, label, count));
+    if (std::optional<at::Div> chips = queryChips(row, index.data(BlockListModel::QueryRole).toMap()))
+        std::move(frame).child(std::move(*chips));
+    return frame;
+}
+
+// What a click on a query block's header or filters does: the block edited (its query's source).
+at::Div PageView::editsQuery(at::Div &&d, std::size_t row) const
+{
+    if (!m_controller || m_controller->readOnly())
+        return std::move(d);
+    const at::EntityId selfId = m_selfId;
+    return std::move(d).cursorText().onClick([selfId, row](const at::ClickEvent &click, at::Window &, at::App &a) {
+        a.updateEntity<PageView>(selfId, [&](PageView &v, at::Context<PageView> &) { v.mediaClicked(row, click); });
+    });
+}
+
+// The header: the filter glyph, what the block is, how many results.
+at::Div PageView::queryHeader(std::size_t row, const QString &label, const QString &count) const
+{
+    const MediaLook &look = m_mediaLook;
+    at::Div header = at::div()
+                             .id(u"header")
+                             .flexRow()
+                             .itemsCenter()
+                             .gap(8)
+                             .h(m_metrics.touch ? 32 : 22)
+                             .textSize(look.smallSize)
+                             .child(glyphElement(look.smallSize + 2, m_palette.muted, Glyph::Filter))
+                             .child(at::div().fontSemibold().textColor(m_palette.muted).child(at::text(u16View(label))))
+                             .child(at::div().flex1().minW(0).overflowHidden().whitespaceNowrap().textColor(look.faint).child(
+                                     at::text(u16View(count))));
+    if (!look.uiFamily.empty())
+        header = std::move(header).fontFamily(look.uiFamily);
+    return editsQuery(std::move(header), row);
+}
+
+// The query's filters as chips ("type: tasks", „term”); none: nullopt.
+std::optional<at::Div> PageView::queryChips(std::size_t row, const QVariantMap &query) const
+{
+    const QVariantList filters = query.value(u"filters"_s).toList();
+    const QStringList terms = query.value(u"terms"_s).toStringList();
+    if (filters.isEmpty() && terms.isEmpty())
+        return std::nullopt;
+    at::Div chips = at::div().id(u"filters").flexRow().flexWrap().gap(6);
+    for (const QVariant &v : filters) {
+        const QVariantMap f = v.toMap();
+        const QString key = f.value(u"key"_s).toString();
+        const QString text = (f.value(u"negated"_s).toBool() ? u"≠ "_s : QString()) + filterLabel(key) + u": "_s
+                             + f.value(u"value"_s).toString();
+        std::move(chips).child(queryChip(text, key == u"tag"));
+    }
+    for (const QString &t : terms)
+        std::move(chips).child(queryChip(u"„"_s + t + u"”"_s, false));
+    return editsQuery(std::move(chips), row);
+}
+
+at::Div PageView::queryChip(const QString &text, bool tag) const
+{
+    const MediaLook &look = m_mediaLook;
+    at::Div chip = at::div()
+                           .h(m_metrics.touch ? 24 : 20)
+                           .flexRow()
+                           .itemsCenter()
+                           .pl(7)
+                           .pr(8)
+                           .roundedFull()
+                           .bg(tag ? m_palette.tagBackground : look.chipBackground)
+                           .textColor(tag ? m_palette.tag : look.chipText)
+                           .textSize(look.tinySize)
+                           .fontMedium()
+                           .whitespaceNowrap()
+                           .child(at::text(u16View(text)));
+    if (!look.uiFamily.empty())
+        return std::move(chip).fontFamily(look.uiFamily);
+    return chip;
+}
+
+// A query block's row: its frame at the block's level, the selection's band around it, the block's
+// menu and a finger's long press.
+at::AnyElement PageView::queryLine(std::size_t row, const QModelIndex &index, quint64 uid, at::Div &&frame)
+{
+    const PageMetrics &m = m_metrics;
     at::Div line = at::div().id(at::ElementId::number(uid)).pl(m.contentX).py(m.rowPad).flexRow();
     if (m.contentWidth > 0)
         std::move(line).maxW(m.contentX + m.contentWidth);
-    const QString edge = index.data(BlockListModel::SelectionEdgeRole).toString();
-    if (!edge.isEmpty()) {
-        const bool start = edge == u"single" || edge == u"first";
-        const bool end = edge == u"single" || edge == u"last";
-        const float r = m_selectionLook.radius;
-        std::move(line).bg(m_selectionLook.band).roundedT(start ? r : 0).roundedB(end ? r : 0);
-        if (edge == u"single")
-            std::move(line).border(1).borderColor(m_selectionLook.ring.fadedBy(0.65f));
-        else
-            std::move(line).borderL(2).borderColor(m_selectionLook.ring.fadedBy(0.4f));
-    }
+    line = withSelectionEdge(std::move(line), index.data(BlockListModel::SelectionEdgeRole).toString());
+    return blockGestures(std::move(line), row).child(std::move(frame));
+}
+
+// The selection's band around a selected block's row (`edge`: "single", "first", "middle", "last";
+// empty: not selected).
+at::Div PageView::withSelectionEdge(at::Div &&line, const QString &edge) const
+{
+    if (edge.isEmpty())
+        return std::move(line);
+    const bool start = edge == u"single" || edge == u"first";
+    const bool end = edge == u"single" || edge == u"last";
+    const float r = m_selectionLook.radius;
+    std::move(line).bg(m_selectionLook.band).roundedT(start ? r : 0).roundedB(end ? r : 0);
+    if (edge == u"single")
+        return std::move(line).border(1).borderColor(m_selectionLook.ring.fadedBy(0.65f));
+    return std::move(line).borderL(2).borderColor(m_selectionLook.ring.fadedBy(0.4f));
+}
+
+// A block's row: the block's menu at a right click, a finger's long press (the host's).
+at::Div PageView::blockGestures(at::Div &&line, std::size_t row) const
+{
+    const at::EntityId selfId = m_selfId;
     if (onBlockMenu)
         std::move(line).onMouseDown(at::MouseButton::Right,
                                     [selfId, row](const at::MouseDownEvent &e, at::Window &w, at::App &a) {
@@ -455,7 +508,7 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
                     v.onLongPressRow(int(row));
             });
         });
-    return std::move(line).child(std::move(frame));
+    return std::move(line);
 }
 
 } // namespace brulion::editor::atr

@@ -256,8 +256,8 @@ void PageView::viewCellClicked(std::size_t row, quint64 uid, ViewCell cell, cons
 }
 
 // A click, Enter or a typed character (`typed`) on a cell: its field edited, a checkbox toggled, a
-// status or priority handed to the QML view (their menus); a cell that cannot be edited only gets
-// the cursor.
+// status's or priority's menu asked for under the cell (the cursor on it); a cell that cannot be
+// edited only gets the cursor.
 void PageView::activateViewCell(int row, ViewResultModel &model, ViewCell cell, const QString *typed,
                                 at::Context<PageView> &cx)
 {
@@ -265,12 +265,14 @@ void PageView::activateViewCell(int row, ViewResultModel &model, ViewCell cell, 
     finishViewEdit(true, cx); // (another cell's edit written first)
     const QString type = model.columnType(cell.column);
     const bool editable = model.cellEditable(cell.row, cell.column);
+    takeViewCursor(uid, cell, cx);
     if (editable && isMenuType(type)) {
-        endViewCells(cx);
-        handDatabaseToQml(std::size_t(row), uid, cx, cell.row, cell.column);
+        const std::optional<at::Rect> b = databaseCellBounds(row, cell.row, cell.column);
+        askDatabaseMenu(row, u"choice"_s,
+                        {{u"row"_s, cell.row}, {u"column"_s, cell.column}, {u"status"_s, type == u"status"}},
+                        b ? at::Point{b->left(), b->bottom()} : at::Point{});
         return;
     }
-    takeViewCursor(uid, cell, cx);
     if (!editable)
         return;
     if (type != u"checkbox") {
@@ -285,6 +287,7 @@ void PageView::activateViewCell(int row, ViewResultModel &model, ViewCell cell, 
 // selected meanwhile.
 void PageView::takeViewCursor(quint64 uid, ViewCell cell, at::Context<PageView> &cx)
 {
+    finishViewAdding(true, cx);
     if (m_cellUid)
         stopEditingCell(cx);
     clearCellSelection(cx);
@@ -332,15 +335,16 @@ void PageView::startViewEdit(ViewResultModel &model, const QString *typed, at::C
         onEditingStarted();
 }
 
-// The field's text (a word being composed committed), its keyboard gone.
-QString PageView::closeViewInput(at::App &app)
+// A field's text (a word being composed committed), its keyboard gone: a cell's or a new row's.
+QString PageView::closeInput(at::Entity<at::TextInput> &input, at::App &app)
 {
-    if (m_viewInput->read(app).markedRange())
-        m_viewInput->update(app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.unmark(c); });
+    if (input.read(app).markedRange())
+        input.update(app, [](at::TextInput &t, at::Context<at::TextInput> &c) { t.unmark(c); });
+    const QString text = qstr(input.read(app).text());
     for (const std::unique_ptr<at::Window> &w : app.windows())
-        if (m_viewInput->read(app).focusHandle().isFocused(*w))
+        if (input.read(app).focusHandle().isFocused(*w))
             w->blur();
-    return qstr(m_viewInput->read(app).text());
+    return text;
 }
 
 // The edit ends: its text written when `commit` and changed, the field's keyboard gone, the model
@@ -351,7 +355,7 @@ void PageView::finishViewEdit(bool commit, at::Context<PageView> &cx)
     if (!s.editing || !m_viewInput)
         return;
     s.editing = false;
-    const QString text = closeViewInput(cx.app());
+    const QString text = closeInput(*m_viewInput, cx.app());
     cx.notify();
     // (Kept while the field is open: keepModel.)
     ViewResultModel &model = *viewModel(s.uid);
@@ -385,6 +389,7 @@ void PageView::moveViewEdit(QStringView dir, at::Context<PageView> &cx)
 
 void PageView::endViewCells(at::Context<PageView> &cx)
 {
+    finishViewAdding(true, cx); // (a new row's field left: its title made into the row)
     if (!m_viewCellState.uid)
         return;
     finishViewEdit(true, cx);

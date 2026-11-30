@@ -585,6 +585,9 @@ Q_SIGNALS:
     // A cell of a database view's table edited by Atrament: the answer of the edit
     // (ViewResultModel::editCell's { ok, error, undo, title }) for the toast.
     void databaseEdited(int row, const QVariantMap &answer);
+    // A database view drawn by Atrament asks for one of its menus (DatabaseMenus.qml) at (x, y):
+    // "views", "columns", "header" (args.column), "choice" (args.row, column, status).
+    void databaseMenuRequested(int row, const QString &menu, const QVariantMap &args, qreal x, qreal y);
     // A link of an embedded block's text (TransclusionView.activate: its file, line and Markdown).
     void embeddedLinkActivated(int row, const QString &link, const QString &path, int line, const QString &raw);
     // A link of a query result's text (QueryBlockView: a date chip's dialog, else

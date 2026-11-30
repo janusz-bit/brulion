@@ -118,6 +118,10 @@ AtramentView {
     // with an Undo on the view's model.
     onDatabaseEdited: (row, answer) => {
         viewEdit.map = answer
+        root.reportViewEdit(row)
+    }
+    /// The toast of a database view's edit (viewEdit.map: ViewResultModel's answer).
+    function reportViewEdit(row: int): void {
         if (!root.editor)
             return
         if (viewEdit.map.ok === true) {
@@ -131,6 +135,37 @@ AtramentView {
             root.editor.notice(error, "warning", null)
     }
     MapHolder { id: viewEdit }
+    // A database view drawn by Atrament asks for a menu: DatabaseView's own (DatabaseMenus) over
+    // the view's model, at the point Atrament gives.
+    onDatabaseMenuRequested: (row, menu, args, x, y) => {
+        viewMenus.row = row
+        viewMenus.results = root.databaseModel(row) as ViewResultModel
+        if (viewMenus.results === null)
+            return
+        viewMenus.language = viewMenus.results.language
+        viewMenuArgs.map = args
+        if (menu === "views")
+            viewMenus.openViews(root, x, y)
+        else if (menu === "columns")
+            viewMenus.openColumns(root, x, y)
+        else if (menu === "header")
+            viewMenus.openHeader(viewMenuArgs.map.column, root, x, y)
+        else if (menu === "choice")
+            viewMenus.openChoice(viewMenuArgs.map.row, viewMenuArgs.map.column, viewMenuArgs.map.status === true, root, x, y)
+    }
+    MapHolder { id: viewMenuArgs }
+    readonly property DatabaseMenus databaseMenus: viewMenus
+    DatabaseMenus {
+        id: viewMenus
+        objectName: "atramentDatabaseMenus" // (the self-tests)
+        property int row: -1
+        onChoiceChosen: (viewRow, column, value) => {
+            if (viewMenus.results === null)
+                return
+            viewEdit.map = viewMenus.results.editCell(viewRow, column, value)
+            root.reportViewEdit(viewMenus.row)
+        }
+    }
     // A click on a cell edits it (Shift / Ctrl+click and the touch selection mode select blocks).
     onTableCellTapped: (row, tableRow, column, cursor, modifiers) => {
         if (!root.editor || root.editor.blockTappedWith(row, modifiers) || root.editor.readOnlyRefuses())

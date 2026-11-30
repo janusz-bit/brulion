@@ -34,7 +34,8 @@ qt_add_library(brulion_editor_atrament STATIC
     picturecache.h picturecache.cpp
     mediarows_p.h mediarows.cpp queryrows.cpp
     mediasource.h mediacards.cpp
-    databaserows.cpp databasecells.h databasecells.cpp databasedrag.cpp
+    databaserows.cpp databasecells.h databasecells.cpp databasedrag.cpp databaseadd.cpp
+    databasetexts.h databasetexts.cpp
 )
 target_include_directories(brulion_editor_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor brulion_atrament_ui brulion_atrament_qt
