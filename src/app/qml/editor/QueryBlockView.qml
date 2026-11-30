@@ -58,7 +58,7 @@ Rectangle {
     /// The live results (tests, the playground's self test).
     readonly property alias results: results
 
-    QueryResultModel {
+    QueryResults {
         id: results
         controller: root.block.controller
         // (A database view runs its own model: DatabaseView.)

@@ -78,12 +78,12 @@ ViewResultModel *PageView::databaseModel(int row) const
     if (!v.model) {
         v.model = std::make_unique<ViewResultModel>();
         ViewResultModel *model = v.model.get();
-        model->classBegin();
+        model->beginSetup();
         model->setController(m_controller);
         model->setLanguage(language);
         model->setBlockRow(row);
         model->setSource(source);
-        model->componentComplete();
+        model->finishSetup();
         followView(*model, v, m_media->app, m_media->self);
         return model;
     }
@@ -110,13 +110,13 @@ ViewResultModel *PageView::embedModel(int row, int embed, const QVariantMap &e) 
     if (!v.model) {
         v.model = std::make_unique<ViewResultModel>();
         ViewResultModel *model = v.model.get();
-        model->classBegin();
+        model->beginSetup();
         model->setController(m_controller);
         model->setLanguage(u"base"_s);
         model->setBasePath(path);
         model->setViewName(name);
         model->setThisPath(page);
-        model->componentComplete();
+        model->finishSetup();
         followView(*model, v, m_media->app, m_media->self);
         return model;
     }

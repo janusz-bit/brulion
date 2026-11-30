@@ -43,6 +43,7 @@ qt_add_library(brulion_editor STATIC
     queryhost.h
     queryresultmodel.h queryresultmodel.cpp
     viewresultmodel.h viewresultmodel.cpp
+    resultmodels_qml.h
     pagecontroller.h pagecontroller.cpp pagecontroller_selection.cpp pagecontroller_properties.cpp
     pagecontroller_find.cpp pagecontroller_vim.cpp
     vimsession.h vimsession.cpp vimpagebuffer.h vimpagebuffer.cpp vimsourcebuffer.h vimsourcebuffer.cpp

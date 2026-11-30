@@ -16,7 +16,7 @@
 #include "text/text.h"
 #include "util/paths.h"
 
-#include <QJSValue>
+#include <QByteArrayView>
 #include <QSet>
 #include <QUrl>
 
@@ -114,10 +114,14 @@ std::optional<PropertyType> listKind(const QString &kind)
     return std::nullopt;
 }
 
-/// A value from QML: a JS array arrives as a QJSValue — the list it holds.
+/// A value from QML: a JS array arrives as QtQml's QJSValue — the list it holds, through the
+/// converter QtQml registers for its type (the editor's model links no QtQml: docs/ATRAMENT.md
+/// "M5, step 2").
 QVariant fromQml(const QVariant &value)
 {
-    return value.metaType() == QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
+    if (QByteArrayView(value.metaType().name()) != "QJSValue" || !value.canConvert<QVariantList>())
+        return value;
+    return value.toList();
 }
 
 /// editResult() of setting or adding property `key` as `type` in `source` (a key with a fixed type

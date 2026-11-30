@@ -107,12 +107,12 @@ ViewResultModel::ViewResultModel(QObject *parent)
 
 ViewResultModel::~ViewResultModel() = default;
 
-void ViewResultModel::classBegin()
+void ViewResultModel::beginSetup()
 {
     m_completing = true;
 }
 
-void ViewResultModel::componentComplete()
+void ViewResultModel::finishSetup()
 {
     m_completing = false;
     // The first run right away: the block is created with its rows (QueryResultModel does the same).

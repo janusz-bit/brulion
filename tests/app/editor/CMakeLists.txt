@@ -117,7 +117,7 @@ brulion_add_test(tst_editor_readonly
 # Page properties as typed fields: PageController's edits, suggestions, the properties roles.
 brulion_add_test(tst_editor_pageprops
     SOURCES tst_editor_pageprops.cpp
-    LIBS brulion_editor brulion_core_markdown)
+    LIBS brulion_editor brulion_core_markdown Qt6::Qml)
 # The page's look (icon, cover) and coloured highlights: PageController.look, its edits, setHighlight.
 brulion_add_test(tst_editor_look
     SOURCES tst_editor_look.cpp

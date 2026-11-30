@@ -10,6 +10,7 @@
 #include "testtiming.h"
 
 #include <QAbstractItemModelTester>
+#include <QJSEngine>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -135,6 +136,19 @@ private Q_SLOTS:
         QCOMPARE(f.model()->rowCount(), 2);
     }
 
+    void listFromQml()
+    {
+        // A list's value from QML: a JS array arrives as QtQml's QJSValue in the QVariant — the
+        // list it holds is written (the model reads it without linking QtQml).
+        Fixture f(u"---\na: 1\n---\nTreść\n"_s);
+        QJSEngine engine;
+        const QVariant fromQml = QVariant::fromValue(engine.evaluate(u"['remont', 'łazienka']"_s));
+        QVERIFY(f.page.setPageProperty(QString(), u"tags"_s, fromQml, u"tags"_s).value(u"ok"_s).toBool());
+        QCOMPARE(f.names("tags"), (QStringList{u"remont"_s, u"łazienka"_s}));
+        const QVariant aliases = QVariant::fromValue(engine.evaluate(u"['Remont łazienki']"_s));
+        QVERIFY(f.page.addPageProperty(QString(), u"aliases"_s, aliases, u"aliases"_s).value(u"ok"_s).toBool());
+        QCOMPARE(f.names("aliases"), QStringList{u"Remont łazienki"_s});
+    }
     void sourceMode()
     {
         Fixture f(u"---\na: 1\n---\nTreść\n"_s);

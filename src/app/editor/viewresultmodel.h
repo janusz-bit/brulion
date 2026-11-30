@@ -22,7 +22,6 @@
 
 #include <QAbstractListModel>
 #include <QPointer>
-#include <QQmlParserStatus>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -59,9 +58,8 @@ private:
     QList<QVariantMap> m_items;
 };
 
-class ViewResultModel : public QAbstractListModel, public QQmlParserStatus {
+class ViewResultModel : public QAbstractListModel {
     Q_OBJECT
-    Q_INTERFACES(QQmlParserStatus)
     Q_PROPERTY(brulion::editor::PageController *controller READ controller WRITE setController NOTIFY controllerChanged
                        FINAL)
     /// The view's text: a query (with `view:`) or a base's YAML.
@@ -147,8 +145,10 @@ public:
     explicit ViewResultModel(QObject *parent = nullptr);
     ~ViewResultModel() override;
 
-    void classBegin() override;
-    void componentComplete() override;
+    // Its properties being set (QML's object being made, or C++ setting several): no run until
+    // finishSetup(), which runs it once (its first results there at once).
+    void beginSetup();
+    void finishSetup();
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;

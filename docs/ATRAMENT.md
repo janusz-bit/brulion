@@ -4097,9 +4097,13 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
 * **The check**: `tst_editor_model` (a few of the model's existing tests built against
   `brulion_editor_model` alone) and the web probe (`scripts/web-core-probe.sh`) linking PageView.
 * **Order and owner**: the lead, after the window of 2026-11-30 13:20, in four commits — the two
-  pure types out of their item headers, the library with the files that move as they are, the
-  four on the line split, PageView's link — each with the whole editor's tests; the web stream
-  builds step 2 on it.
+  pure parts out of their item headers, the files on the line split (PageController's property
+  edits read QML's arrays through the converter QtQml registers for QJSValue, not its type; the
+  result models lose `QQmlParserStatus` for `beginSetup()` / `finishSetup()`, which PageView's rows
+  call, while QML makes `QueryResults` / `ViewResults`, their subclasses with the parser status —
+  `QueryResultModel` and `ViewResultModel` uncreatable in QML, so none is made without it), the
+  library, PageView's link — each with the whole editor's tests; the web stream builds step 2 on
+  it. **Built**: the first two (2026-11-30).
 
 ### M5: when the GPU renderer can be the default (data, GPU stream, 2026-11-30)
 

@@ -54,7 +54,7 @@ Item {
     Accessible.role: Accessible.Grouping
     Accessible.name: root.kindLabel(results.kind)
 
-    ViewResultModel {
+    ViewResults {
         id: results
         onResultChanged: if (root.askedRow >= 0) askedLater.restart()
         controller: root.controller

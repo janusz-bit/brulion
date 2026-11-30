@@ -23,6 +23,7 @@
 #include "pageitem.h"
 #include "queryresultmodel.h"
 #include "renderedtextitem.h"
+#include "resultmodels_qml.h"
 #include "richtextlinks.h"
 #include "richtextpills.h"
 #include "sourceinputrules.h"
@@ -174,16 +175,32 @@ struct SuggestionModelForeign {
     QML_NAMED_ELEMENT(SuggestionModel)
 };
 
+// The result models as types (properties, casts: PageView makes them in C++ too); QML makes the
+// ones with its parser status, ViewResults and QueryResults (resultmodels_qml.h).
 struct ViewResultModelForeign {
     Q_GADGET
     QML_FOREIGN(brulion::editor::ViewResultModel)
     QML_NAMED_ELEMENT(ViewResultModel)
+    QML_UNCREATABLE("Make ViewResults in QML (the parser status: one run once its properties are set)")
 };
 
 struct QueryResultModelForeign {
     Q_GADGET
     QML_FOREIGN(brulion::editor::QueryResultModel)
     QML_NAMED_ELEMENT(QueryResultModel)
+    QML_UNCREATABLE("Make QueryResults in QML (the parser status: one run once its properties are set)")
+};
+
+struct ViewResultsForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::editor::ViewResults)
+    QML_NAMED_ELEMENT(ViewResults)
+};
+
+struct QueryResultsForeign {
+    Q_GADGET
+    QML_FOREIGN(brulion::editor::QueryResults)
+    QML_NAMED_ELEMENT(QueryResults)
 };
 
 struct FakeEditorHostForeign {

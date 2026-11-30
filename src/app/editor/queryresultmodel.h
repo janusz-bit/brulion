@@ -37,7 +37,6 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QPointer>
-#include <QQmlParserStatus>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -53,9 +52,8 @@ namespace brulion::editor {
 
 class PageController;
 
-class QueryResultModel : public QAbstractListModel, public QQmlParserStatus {
+class QueryResultModel : public QAbstractListModel {
     Q_OBJECT
-    Q_INTERFACES(QQmlParserStatus)
     /// The page the query block is on (host, current path for `page:this`, renderer colours,
     /// language, clock).
     Q_PROPERTY(brulion::editor::PageController *controller READ controller WRITE setController NOTIFY controllerChanged FINAL)
@@ -119,8 +117,10 @@ public:
     explicit QueryResultModel(QObject *parent = nullptr);
     ~QueryResultModel() override;
 
-    void classBegin() override;
-    void componentComplete() override;
+    // Its properties being set (QML's object being made, or C++ setting several): no run until
+    // finishSetup(), which runs it once (its first results there at once).
+    void beginSetup();
+    void finishSetup();
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;

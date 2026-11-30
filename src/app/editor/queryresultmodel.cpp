@@ -56,12 +56,12 @@ QueryResultModel::QueryResultModel(QObject *parent) : QAbstractListModel(parent)
 
 QueryResultModel::~QueryResultModel() = default;
 
-void QueryResultModel::classBegin()
+void QueryResultModel::beginSetup()
 {
     m_completing = true;
 }
 
-void QueryResultModel::componentComplete()
+void QueryResultModel::finishSetup()
 {
     m_completing = false;
     if (!m_ready)

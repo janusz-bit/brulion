@@ -83,12 +83,12 @@ at::AnyElement PageView::queryRow(std::size_t row, const QModelIndex &index, flo
     if (!q.model) {
         q.model = std::make_unique<QueryResultModel>();
         QueryResultModel *model = q.model.get();
-        model->classBegin();
+        model->beginSetup();
         model->setController(m_controller);
         model->setLanguage(dataview ? u"dataview"_s : u"query"_s);
         model->setMaxItems(look.queryItems);
         model->setSource(source);
-        model->componentComplete();
+        model->finishSetup();
         at::App *app = m_media->app;
         const at::EntityId self = m_media->self;
         auto redraw = [app, self] {
