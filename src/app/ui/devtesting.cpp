@@ -12,6 +12,7 @@
 #include <QQmlEngine>
 #include <QQmlListReference>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QUrl>
 
 #include <algorithm>
@@ -386,7 +387,7 @@ bool DevTest::inSight(QQuickItem *item, const QRectF &rect) const
     if (!item || !item->window() || rect.isEmpty())
         return false;
     const QRectF scene = item->mapRectToScene(rect);
-    if (!QRectF(QPointF(0, 0), item->window()->size()).contains(scene))
+    if (!QRectF(QPointF(0, 0), QSizeF(item->window()->size())).contains(scene))
         return false;
     for (QQuickItem *a = item->parentItem(); a; a = a->parentItem())
         if (a->clip() && !a->mapRectToScene(a->boundingRect()).contains(scene))

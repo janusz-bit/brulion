@@ -674,7 +674,7 @@ struct Probe {
 
 // A Win32 window showing a view (`View`), with its App; skipped where no window can be made.
 template<typename View>
-struct Live {
+struct LiveWindow {
     std::shared_ptr<Win32Platform> platform{Win32Platform::create()};
     std::unique_ptr<PlatformWindow> host;
     std::unique_ptr<App> app;
@@ -682,7 +682,7 @@ struct Live {
     Window *window = nullptr;
     HWND hwnd = nullptr;
 
-    explicit Live(Size size)
+    explicit LiveWindow(Size size)
     {
         if (!platform)
             SKIP("no window class");
@@ -695,7 +695,7 @@ struct Live {
         window = &app->openWindow(*host, view);
         CHECK(waitFor([this] { return platform->framesPresented() >= 1; }));
     }
-    ~Live() { app.reset(); }
+    ~LiveWindow() { app.reset(); }
     bool waitFor(const std::function<bool()> &done, std::chrono::milliseconds most = 10s)
     {
         return platform->runUntil(done, most);
@@ -863,7 +863,7 @@ void keepPicture(const char *name, const Shot &p)
 
 TEST(frameOnTheScreen)
 {
-    Live<Sample> live({240, 80});
+    LiveWindow<Sample> live({240, 80});
     const float scale = live.host->scaleFactor();
     CHECK_EQ(scale, float(GetDpiForWindow(live.hwnd)) / 96);
     const Size client = live.client();
@@ -889,7 +889,7 @@ TEST(frameOnTheScreen)
 
 TEST(resized)
 {
-    Live<Sample> live({240, 80});
+    LiveWindow<Sample> live({240, 80});
     const float scale = live.host->scaleFactor();
     const UINT dpi = GetDpiForWindow(live.hwnd);
     RECT r{0, 0, LONG(std::lround(300 * scale)), LONG(std::lround(100 * scale))};
@@ -909,7 +909,7 @@ TEST(movedToAMonitorOfAnotherScale)
     // Per-monitor DPI (V2): Windows tells WM_DPICHANGED and the rectangle the window should take;
     // the window takes it and draws at the new scale. (Sent here by hand, the window's frame keeps
     // its old metrics: the logical size is only nearly the same, so it is not checked.)
-    Live<Sample> live({240, 80});
+    LiveWindow<Sample> live({240, 80});
     const float before = live.host->scaleFactor();
     const UINT dpi = UINT(std::lround(before * 96 * 1.5f));
     const float scale = float(dpi) / 96;
@@ -932,7 +932,7 @@ TEST(movedToAMonitorOfAnotherScale)
 
 TEST(clicksThroughMessages)
 {
-    Live<Probe> live({300, 160});
+    LiveWindow<Probe> live({300, 160});
     const auto probe = [&] { return live.view.read(*live.app); };
     live.click({50, 30});
     CHECK(live.waitFor([&] { return probe().clicks == 1; }));
@@ -949,7 +949,7 @@ TEST(clicksThroughMessages)
 
 TEST(typingThroughMessages)
 {
-    Live<Probe> live({300, 160});
+    LiveWindow<Probe> live({300, 160});
     const auto text = [&] { return live.view.read(*live.app).field.read(*live.app).text(); };
     live.click({30, 70}); // (the field: under the band)
     live.waitFor([] { return false; }, 100ms);
@@ -970,7 +970,7 @@ TEST(inputMethodThroughTheWindow)
 {
     // IMM32 as an input method drives it: a composition set on the window's context, then
     // completed (Windows' and Wine's IMM answer ImmSetCompositionString with the messages).
-    Live<Probe> live({300, 160});
+    LiveWindow<Probe> live({300, 160});
     const auto field = [&]() -> const TextInput & { return live.view.read(*live.app).field.read(*live.app); };
     live.click({30, 70});
     live.waitFor([] { return false; }, 100ms);
@@ -1186,7 +1186,7 @@ TEST(uiAutomationProvidersInProcess)
 {
     // The providers as UI Automation calls them, in this process (Wine's client stubs the patterns:
     // here they are called directly, everywhere).
-    Live<Form> live({300, 200});
+    LiveWindow<Form> live({300, 200});
     exposeToUiAutomation(*live.host, *live.window);
     IRawElementProviderSimple *root = uiaRootProvider(*live.host);
     CHECK(root != nullptr);
@@ -1395,7 +1395,7 @@ TEST(uiAutomationProvidersInProcess)
 
 TEST(uiAutomationReadsAndActs)
 {
-    Live<Form> live({300, 200});
+    LiveWindow<Form> live({300, 200});
     exposeToUiAutomation(*live.host, *live.window);
     UiaClient client;
     std::thread reader([&] { client.run(live.hwnd); });
@@ -1430,7 +1430,7 @@ TEST(uiAutomationReadsAndActs)
 TEST(appearanceFollowsWindowsSettings)
 {
     // Dark apps turned on in Settings: Windows writes the value and tells the windows.
-    Live<Sample> live({240, 80});
+    LiveWindow<Sample> live({240, 80});
     const wchar_t *key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
     DWORD before = 1, size = sizeof before;
     const bool wasSet =
@@ -1504,7 +1504,7 @@ TEST(clipboard)
 
 TEST(closeEndsTheLoop)
 {
-    Live<Sample> live({240, 80});
+    LiveWindow<Sample> live({240, 80});
     bool closed = false;
     PostMessageW(live.hwnd, WM_CLOSE, 0, 0);
     live.platform->post([&] { closed = true; });
