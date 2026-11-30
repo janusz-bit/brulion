@@ -23234,6 +23234,38 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
 <context>
     <name>SettingsView</name>
     <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1229"/>
+        <source>Dots</source>
+        <comment>outline style</comment>
+        <translation>Kropki</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1230"/>
+        <source>Lines</source>
+        <comment>outline style</comment>
+        <translation>Linie</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1471"/>
+        <source>New look</source>
+        <translation>Nowy wygląd</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1472"/>
+        <source>The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.</source>
+        <translation>Przebudowa wyglądu w toku: prawdziwa czerń nocą i chłodny papier, margines przy tekście, który zaznacza przypomnienia i zaległe zadania. Widoki przechodzą na niego po kolei.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1488"/>
+        <source>Outline style</source>
+        <translation>Styl konspektu</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1489"/>
+        <source>Lines: bullets as rings joined by lines, like stops on a tram map.</source>
+        <translation>Linie: punkty jako pierścienie połączone liniami, jak przystanki na planie tramwajów.</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1288"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="2739"/>
         <source>Log task status changes</source>

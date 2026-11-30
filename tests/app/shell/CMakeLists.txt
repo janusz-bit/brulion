@@ -237,6 +237,24 @@ if(TARGET brulion AND NOT ANDROID AND NOT EMSCRIPTEN AND EXISTS "${_brulion_qt_q
             FAIL_REGULAR_EXPRESSION "Binding loop detected;TypeError;ReferenceError")
     endforeach()
 
+    # Golden screenshots of the new look (docs/REDESIGN.md "Stage 5"): the real app with
+    # `--new-look` on the sample notebook — the journal, a page (also in "Linie") and Settings →
+    # Appearance, desktop and phone, light and dark; Settings and Tasks also drawn by Atrament
+    # (`--atrament-views`: what people see, though tests keep the QML views) —, each shrunk to an
+    # eighth and compared with
+    # tests/data/goldens/newlook within a tolerance (tst_newlook_goldens.cpp;
+    # BRULION_UPDATE_GOLDENS=1 writes them). Not on Windows and macOS: their rasterisers and
+    # profiles differ (the XDG home moves nothing there).
+    if(NOT WIN32 AND NOT APPLE)
+        brulion_add_test(tst_shell_newlook_goldens SOURCES tst_newlook_goldens.cpp LIBS Qt6::Gui)
+        add_dependencies(tst_shell_newlook_goldens brulion)
+        math(EXPR _goldens_timeout "300 + 60 * ${BRULION_TEST_SLOWDOWN}")
+        math(EXPR _goldens_function_ms "1000 * ${_goldens_timeout}")
+        set_tests_properties(tst_shell_newlook_goldens PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTEST_FUNCTION_TIMEOUT=${_goldens_function_ms};QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};BRULION_TEST_SLOWDOWN=${BRULION_TEST_SLOWDOWN};BRULION_BIN=$<TARGET_FILE:brulion>;BRULION_GOLDENS_WORK=${CMAKE_CURRENT_BINARY_DIR}/newlook-goldens"
+            TIMEOUT ${_goldens_timeout} PROCESSORS 2)
+    endif()
+
     # The AI chat (`brulion --demo --selftest-chat`, src/app/shell/chatselftest.h) with real clicks,
     # keys and taps: an answer's inline code boxes on their glyphs (a table's cells too), an agent's
     # model menu (the name whole, the description cut short), Code mode on a phone over a system

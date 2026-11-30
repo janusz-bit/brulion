@@ -1470,7 +1470,7 @@ Item {
         // The redesign (docs/REDESIGN.md), this device's: its looks replace the backgrounds.
         rows = Js.appended(rows, { key: "newLook", kind: "switch", title: qsTr("New look"),
                                    description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one."),
-                                   on: AppSettings.newLook })
+                                   on: Theme.newLook })
         rows = Js.appended(rows, { key: "themeMode", kind: "choice", title: qsTr("Theme"),
                                    description: qsTr("Light like paper, dark for the evening, or following the system."),
                                    options: root.themeOptions, value: AppSettings.themeMode })
@@ -1487,7 +1487,7 @@ Item {
         if (Theme.newLook)
             rows = Js.appended(rows, { key: "outlineStyle", kind: "choice", title: qsTr("Outline style"),
                                        description: qsTr("Lines: bullets as rings joined by lines, like stops on a tram map."),
-                                       options: root.outlineStyleOptions, value: AppSettings.outlineStyle })
+                                       options: root.outlineStyleOptions, value: Theme.outlineStyle })
         if (AppController.interfaceScaleSupported)
             rows = Js.appended(rows, { key: "interfaceScale", kind: "choice", title: qsTr("Interface size"),
                                        description: qsTr("Text, buttons and icons together. Also Ctrl+Alt+= and Ctrl+Alt+-."),
@@ -2282,7 +2282,7 @@ Item {
                     objectName: "newLookSetting"
                     text: qsTr("New look")
                     description: qsTr("The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.")
-                    checked: AppSettings.newLook
+                    checked: Theme.newLook
                     onToggled: AppSettings.newLook = checked
                 }
                 ShellSettingRow {
@@ -2379,7 +2379,7 @@ Item {
                         objectName: "outlineStyleSetting"
                         accessibleName: qsTr("Outline style")
                         model: root.outlineStyleOptions
-                        currentValue: AppSettings.outlineStyle
+                        currentValue: Theme.outlineStyle
                         onActivated: (value) => AppSettings.outlineStyle = value
                     }
                 }

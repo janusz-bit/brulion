@@ -1,0 +1,181 @@
+// Golden screenshots of the new look (docs/REDESIGN.md "Stage 5", DESIGN.md "Nocny 2"): the real
+// app (BRULION_BIN) with the sample notebook and `--new-look` takes a screenshot of the journal, a
+// page and Settings → Appearance on the desktop and the phone, light and dark, and of Settings and
+// Tasks drawn by Atrament (`--atrament-views`, the default where it is built); each is compared,
+// shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
+// what the look is — the layers, the colours, where things are — and drops what differs between
+// machines (the font rasteriser's hinting, a caret's blink): a token or layout change fails, a
+// different FreeType does not.
+//
+//   BRULION_UPDATE_GOLDENS=1 ctest -R tst_shell_newlook_goldens   # writes the goldens again
+//
+// A failed shot leaves the app's picture, its small one and the golden side by side in the
+// test's work directory (BRULION_GOLDENS_WORK) for review.
+#include <QDir>
+#include <QImage>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+
+/// The shrunk picture's scale: 1280 × 800 → 160 × 100, 412 × 915 → 52 × 114.
+constexpr int kShrink = 8;
+/// A pixel differs when a channel moved by more than this (0 … 255).
+constexpr int kPixelTolerance = 40;
+
+struct Difference {
+    double mean = 0;     ///< mean absolute channel difference, 0 … 255
+    double changed = 0;  ///< the share of pixels that differ, 0 … 1
+};
+
+Difference compare(const QImage &a, const QImage &b)
+{
+    Difference d;
+    if (a.size() != b.size() || a.isNull())
+        return {255, 1};
+    qint64 sum = 0;
+    qint64 changed = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        const auto *pa = reinterpret_cast<const QRgb *>(a.constScanLine(y));
+        const auto *pb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
+        for (int x = 0; x < a.width(); ++x) {
+            const int dr = std::abs(qRed(pa[x]) - qRed(pb[x]));
+            const int dg = std::abs(qGreen(pa[x]) - qGreen(pb[x]));
+            const int db = std::abs(qBlue(pa[x]) - qBlue(pb[x]));
+            sum += dr + dg + db;
+            if (std::max({dr, dg, db}) > kPixelTolerance)
+                ++changed;
+        }
+    }
+    const double pixels = double(a.width()) * a.height();
+    d.mean = sum / (pixels * 3);
+    d.changed = changed / pixels;
+    return d;
+}
+
+} // namespace
+
+class TestNewLookGoldens : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase();
+    void shot_data();
+    void shot();
+
+private:
+    QString m_bin;
+    QString m_goldens;
+    QString m_work;
+    bool m_update = false;
+};
+
+void TestNewLookGoldens::initTestCase()
+{
+    m_bin = qEnvironmentVariable("BRULION_BIN");
+    if (m_bin.isEmpty() || !QFileInfo::exists(m_bin))
+        QSKIP("BRULION_BIN does not name the app");
+    m_goldens = QStringLiteral(BRULION_TEST_DATA "/goldens/newlook");
+    m_work = qEnvironmentVariable("BRULION_GOLDENS_WORK", QDir::tempPath() + u"/brulion-newlook-goldens"_s);
+    QDir(m_work).removeRecursively();
+    QVERIFY(QDir().mkpath(m_work));
+    m_update = qEnvironmentVariableIsSet("BRULION_UPDATE_GOLDENS");
+    if (m_update)
+        QVERIFY(QDir().mkpath(m_goldens));
+}
+
+void TestNewLookGoldens::shot_data()
+{
+    QTest::addColumn<QString>("route");
+    QTest::addColumn<QStringList>("extra");
+    const QString journals = u"journals"_s;
+    const QString page = uR"({"view":"page","path":"Projekty/Remont mieszkania.md"})"_s;
+    const QString appearance = uR"({"view":"settings","section":"appearance"})"_s;
+    const QStringList desktop{u"--size"_s, u"1280x800"_s};
+    const QStringList phone{u"--size"_s, u"412x915"_s, u"--touch"_s};
+    for (const QString &theme : {u"dark"_s, u"light"_s}) {
+        const QStringList mode{u"--theme"_s, theme};
+        QTest::addRow("journals-desktop-%s", qPrintable(theme)) << journals << desktop + mode;
+        QTest::addRow("journals-phone-%s", qPrintable(theme)) << journals << phone + mode;
+        QTest::addRow("page-desktop-%s", qPrintable(theme)) << page << desktop + mode;
+    }
+    QTest::addRow("page-lines-desktop-light")
+            << page << desktop + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s};
+    QTest::addRow("settings-appearance-desktop-dark") << appearance << desktop + QStringList{u"--theme"_s, u"dark"_s};
+    QTest::addRow("settings-appearance-phone-light") << appearance << phone + QStringList{u"--theme"_s, u"light"_s};
+    // The views drawn by Atrament, as people see them (AppSettings.viewsAtrament is on by default;
+    // tests keep the QML views unless asked): Settings and Tasks read the same tokens through
+    // their looks (viewLook).
+    const QStringList atrament{u"--atrament-views"_s};
+    QTest::addRow("settings-appearance-desktop-dark-atrament")
+            << appearance << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    QTest::addRow("settings-appearance-phone-light-atrament")
+            << appearance << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+    QTest::addRow("tasks-desktop-dark-atrament") << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    QTest::addRow("tasks-phone-light-atrament") << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
+}
+
+void TestNewLookGoldens::shot()
+{
+    QFETCH(QString, route);
+    QFETCH(QStringList, extra);
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString full = m_work + u'/' + name + u".png"_s;
+
+    // A fresh home per shot (settings, the sample notebook): nothing of another run or the user.
+    QTemporaryDir home(m_work + u"/home-XXXXXX"_s);
+    QVERIFY(home.isValid());
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const char *dir : {"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"})
+        env.insert(QString::fromLatin1(dir), home.path() + u'/' + QString::fromLatin1(dir).toLower());
+    env.insert(u"QT_QPA_PLATFORM"_s, u"offscreen"_s);
+    env.insert(u"QT_QUICK_BACKEND"_s, u"software"_s);
+    QProcess app;
+    app.setProcessEnvironment(env);
+    app.setProcessChannelMode(QProcess::MergedChannels);
+    const int delay = 1500 * std::max(1, BRULION_TEST_SLOWDOWN / 5);
+    app.start(m_bin, QStringList{u"--demo"_s, u"--route"_s, route, u"--no-single-instance"_s, u"--new-look"_s,
+                                 u"--locale"_s, u"pl"_s, u"--now"_s, u"2026-10-14 10:00"_s, u"--reduced-motion"_s,
+                                 u"--delay"_s, QString::number(delay), u"--screenshot"_s, full}
+                                 + extra);
+    QVERIFY2(app.waitForStarted(), qPrintable(app.errorString()));
+    const bool ended = app.waitForFinished(120000 * BRULION_TEST_SLOWDOWN);
+    if (!ended)
+        app.kill();
+    QVERIFY2(ended, qPrintable(u"the app did not end: "_s + QString::fromLocal8Bit(app.readAll().right(2000))));
+    QImage picture(full);
+    QVERIFY2(!picture.isNull(), qPrintable(u"no screenshot: "_s + QString::fromLocal8Bit(app.readAll().right(2000))));
+
+    const QImage small = picture.convertToFormat(QImage::Format_RGB32)
+                                 .scaled(picture.size() / kShrink, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const QString goldenPath = m_goldens + u'/' + name + u".png"_s;
+    if (m_update) {
+        QVERIFY(small.save(goldenPath));
+        return;
+    }
+    const QImage golden = QImage(goldenPath).convertToFormat(QImage::Format_RGB32);
+    QVERIFY2(!golden.isNull(), qPrintable(u"no golden "_s + goldenPath + u" (BRULION_UPDATE_GOLDENS=1 writes it)"_s));
+    const Difference d = compare(small, golden);
+    // A look that holds: on average at most 4 levels in 255, at most 3 % of the small pixels apart
+    // (another rasteriser's text stays well under both; a moved block, a new colour of a layer, a
+    // missing margin go far past them).
+    const bool same = d.mean <= 4.0 && d.changed <= 0.03;
+    if (!same) {
+        small.save(m_work + u'/' + name + u"-small.png"_s);
+        golden.save(m_work + u'/' + name + u"-golden.png"_s);
+    }
+    QVERIFY2(same, qPrintable(u"%1 differs from its golden: mean %2, %3 % of pixels (pictures in %4)"_s.arg(name)
+                                      .arg(d.mean, 0, 'f', 2)
+                                      .arg(d.changed * 100, 0, 'f', 1)
+                                      .arg(m_work)));
+}
+
+QTEST_GUILESS_MAIN(TestNewLookGoldens)
+#include "tst_newlook_goldens.moc"

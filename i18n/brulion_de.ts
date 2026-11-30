@@ -23028,6 +23028,38 @@ Auch print() deiner Erweiterungen erscheint hier.</translation>
 <context>
     <name>SettingsView</name>
     <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1229"/>
+        <source>Dots</source>
+        <comment>outline style</comment>
+        <translation>Punkte</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1230"/>
+        <source>Lines</source>
+        <comment>outline style</comment>
+        <translation>Linien</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1471"/>
+        <source>New look</source>
+        <translation>Neues Aussehen</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1472"/>
+        <source>The redesign in progress: a true-black night and cool paper, a margin beside the text that marks reminders and overdue tasks. Views change to it one by one.</source>
+        <translation>Die Neugestaltung, die gerade entsteht: echtes Schwarz bei Nacht und kühles Papier, ein Rand neben dem Text, der Erinnerungen und überfällige Aufgaben markiert. Die Ansichten wechseln nacheinander dorthin.</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1488"/>
+        <source>Outline style</source>
+        <translation>Gliederungsstil</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/views/SettingsView.qml" line="1489"/>
+        <source>Lines: bullets as rings joined by lines, like stops on a tram map.</source>
+        <translation>Linien: Punkte als Ringe, die Linien verbinden, wie Haltestellen auf einem Straßenbahnplan.</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/views/SettingsView.qml" line="1288"/>
         <location filename="../src/app/qml/views/SettingsView.qml" line="2739"/>
         <source>Log task status changes</source>

@@ -7,6 +7,29 @@ components — no Material/Fusion look, so all targets look identical.
 
 ## Look & feel
 
+* **The new look, "Nocny 2"** (the redesign of 2026-11-30: `DESIGN.md` holds every token,
+  `docs/REDESIGN.md` the screens, flows and rollout), behind **Settings → Appearance → New look**
+  (`AppSettings.newLook`, key `ui/newLook`, this device's, off by default; `--new-look` for one run,
+  `Theme.newLook`) until every view follows it, beside the looks below. On, `ThemePalette` gives the
+  looks `nocny2` (dark: a true-black page, the rail and status bar `#08080a` — `Theme.bgRail` —, the
+  page tree and tabs `#0e0e11` — `bgPane` —, wells `#141417`, cards and menus `#1c1c20`, popups
+  `#26262b`, ink `#ededf0` / `#a9a9b1` / `#85858e`) and `papier2` (cool paper `#fbfcfd`, panes
+  `#e9ecf0` / `#f0f2f5`, white menus, ink `#1f2430`) whatever backgrounds are chosen (their rows
+  hide); coral its own shades (night `#ff7a66` under dark ink, its text `#ff8a78`; paper `#b8461c`
+  under white); one job per colour — **crimson** overdue and destructive (`#ff5d7a` / `#c01f43`, a
+  fill under dark ink at night), amber reminders, violet tags and agents (`Theme.agent`, `agentBg`),
+  blue links, green done and synced, the **blue focus ring** (`#9fc3e6` / `#2f6fd0`), a coral
+  selection, neutral due, scheduled and recurring chips. The tokens Theme.qml keeps for itself come
+  as the look's built-in overrides (`ThemePalette` `newLookTokens()`) under a theme page's or an
+  extension's own; the new roles (`bgRail`, `bgPane`, `marginRule`, `marginTick*`, `agent`) exist
+  in every look (in the others the panes are `bgSunken`). Serif (Literata) becomes the editor's
+  default font. **Outline style** (`AppSettings.outlineStyle`, `ui/outlineStyle`, Dots | Lines;
+  `--outline-style`; `Theme.outlineLines`, only in the new look) — "Lines" draws the outline as a
+  tram map. `tst_ui_themepalette` checks every value on every layer;
+  `tst_shell_newlook_goldens` compares the journal, a page (also in "Lines") and Settings →
+  Appearance in both modes on the desktop and the phone, and Settings and Tasks drawn by Atrament
+  (`--atrament-views`), with their goldens (`tests/data/goldens/newlook`, shrunk to an eighth;
+  `BRULION_UPDATE_GOLDENS=1` writes them).
 * **Graphite, the default look** (since the redesign after 0.27.0, modelled on chat apps the
   person likes — Discord, FluffyChat, Instagram — rather than an IDE): **layers of grey instead of
   black and hairlines** — the rail darkest (`bgSunken` darkened), side panes `#16171b`, the page

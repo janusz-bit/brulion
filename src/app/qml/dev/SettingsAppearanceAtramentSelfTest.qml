@@ -97,8 +97,13 @@ Item {
         if (test.at()) {
             test.check(AppSettings.accentColor === "red", "a swatch sets the accent: " + AppSettings.accentColor)
             test.motionBefore = AppSettings.reducedMotion
-            test.clickAt(test.rowOf("reducedMotion"), "row", 0.2)
+            // On a phone the row lies below the window's edge (the group is taller than the
+            // page): scrolled into view first, as Tab would.
+            const r = test.partRect(test.rowOf("reducedMotion"), "row")
+            QmlCall.call3(test.settingsView, "revealGroupRow", test.group, Math.round(r.y), Math.round(r.y + r.height))
         }
+        if (test.at())
+            test.clickAt(test.rowOf("reducedMotion"), "row", 0.2)
         if (test.at())
             test.waitFor(AppSettings.reducedMotion !== test.motionBefore)
         if (test.at()) {
