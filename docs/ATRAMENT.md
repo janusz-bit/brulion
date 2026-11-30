@@ -2971,6 +2971,18 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   and were dropped. The rectangle alone is not sent. fcitx5 is in the dev shell. **Not yet**: the
   candidate popup's position checked on a compositor, text-input-v3's version 2 (actions, the
   language).
+* **The frame** (2026-11-30): `PlatformWindow::decorations()` says who draws the title bar and
+  the frame — the system (`Server`) or the app (`Client`) — and `startMove`, `startResize(edge)`,
+  `minimize`, `setMaximized`, `isMaximized` let a client-side title bar act as the system's does
+  (an interactive move or resize named by the latest press). On Wayland (`decorations.h`):
+  xdg-decoration asked for server-side (sway, KDE, labwc, Hyprland draw it); no xdg-decoration
+  (GNOME, weston) or a client-side configure: `Client`. xdg_toplevel's states are read
+  (maximized, full-screen, activated, tiled); a configure of 0 × 0 restores the windowed size.
+  Tested: the modes, the states and the edges' codes; on sway the frame is the compositor's and a
+  floating window dragged by startMove (+120, +50) and by startResize from its corner (+50, +40);
+  on weston the frame is the app's, maximized to the output's width and restored to 320 × 200.
+  **Not yet**: the title bar itself — the app's root view draws it (the lead's shell; GNOME's
+  look: the title centred, close at the right).
 * **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.

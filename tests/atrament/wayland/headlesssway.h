@@ -16,11 +16,13 @@
 #include <QImage>
 #include <QPointF>
 #include <QProcess>
+#include <QRect>
 #include <QString>
 #include <QTemporaryDir>
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace brulion::atrament::wayland::test {
 
@@ -39,9 +41,12 @@ public:
     QByteArray socket() const { return m_socket; }
     // A command to the running compositor (swaymsg: `output HEADLESS-1 scale 2`); false: refused.
     bool command(const QString &command);
+    // Where the compositor placed the window of `appId` (output px), nullopt when it has none.
+    std::optional<QRect> windowRect(const QString &appId = QStringLiteral("brulion-atrament"));
     QByteArray log();
 
 private:
+    std::optional<QByteArray> swaymsg(const QStringList &arguments);
     QTemporaryDir m_runtime;
     QProcess m_process;
     QByteArray m_socket;

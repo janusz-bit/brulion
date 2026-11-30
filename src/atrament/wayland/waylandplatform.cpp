@@ -5,9 +5,11 @@
 #include "raster/raster.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "wayland/decorations.h"
 #include "wayland/findif.h"
 #include "wayland/surfacescale.h"
 #include "wayland/waylandclipboard.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #if defined(ATRAMENT_WAYLAND_WEBGPU)
 #include "gpu/webgpurenderer.h"
 #endif
@@ -58,6 +60,15 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
     void inputStateChanged() override;
+    Decorations decorations() const override;
+    void startMove() override;
+    void startResize(ResizeEdge edge) override;
+    void minimize() override { xdg_toplevel_set_minimized(m_toplevel); }
+    void setMaximized(bool maximized) override
+    {
+        maximized ? xdg_toplevel_set_maximized(m_toplevel) : xdg_toplevel_unset_maximized(m_toplevel);
+    }
+    bool isMaximized() const override { return m_states.maximized; }
     CursorStyle cursor() const { return m_cursor; }
     void setTitle(std::u16string_view title) override
     {
@@ -97,6 +108,8 @@ private:
     std::unique_ptr<Buffer> newBuffer(int width, int height);
     void destroyBuffer(Buffer &b);
 
+    // The configure's size, states and frame taken; whether the view's layout changes.
+    bool applyConfigure();
     static void configureSurface(void *data, xdg_surface *surface, std::uint32_t serial);
     static void configureToplevel(void *data, xdg_toplevel *, std::int32_t width, std::int32_t height, wl_array *);
     static void closeToplevel(void *data, xdg_toplevel *);
@@ -119,6 +132,10 @@ private:
     bool m_wantFrame = false;
     bool m_active = false;
     bool m_closed = false;
+    zxdg_toplevel_decoration_v1 *m_decoration = nullptr;
+    std::optional<std::uint32_t> m_decorationMode, m_pendingDecorationMode;
+    ToplevelStates m_states, m_pendingStates;
+    Size m_windowed; // the size it has when neither maximized, full-screen nor tiled: a 0 × 0 configure's
     CursorStyle m_cursor = CursorStyle::Arrow;
     std::vector<std::unique_ptr<Buffer>> m_buffers;
     RasterRenderer m_renderer;
@@ -143,6 +160,8 @@ struct WaylandPlatform::Globals {
     wl_pointer *pointer = nullptr;
     wl_keyboard *keyboard = nullptr;
     zwp_text_input_manager_v3 *textInputs = nullptr;
+    zxdg_decoration_manager_v1 *decorationManager = nullptr;
+    std::uint32_t pressSerial = 0; // the latest button press (an interactive move or resize names it)
     TextInputV3 textInput;
     wl_data_device_manager *dataManager = nullptr;
     Clipboard clipboard;
@@ -295,7 +314,10 @@ InputRouter &inputAt(void *data, std::uint32_t serial)
 void pointerButton(void *data, wl_pointer *, std::uint32_t serial, std::uint32_t, std::uint32_t code,
                    std::uint32_t state)
 {
-    inputAt(data, serial).pointerButton(code, state == WL_POINTER_BUTTON_STATE_PRESSED);
+    const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed)
+        static_cast<Globals *>(data)->pressSerial = serial;
+    inputAt(data, serial).pointerButton(code, pressed);
 }
 void pointerAxis(void *data, wl_pointer *, std::uint32_t, std::uint32_t axis, wl_fixed_t value)
 {
@@ -423,6 +445,11 @@ const Binder kBinders[] = {
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.cursorShapes = bindGlobal<wp_cursor_shape_manager_v1>(r, n, wp_cursor_shape_manager_v1_interface, v, 1);
          }},
+        {&zxdg_decoration_manager_v1_interface,
+         [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
+             g.decorationManager =
+                     bindGlobal<zxdg_decoration_manager_v1>(r, n, zxdg_decoration_manager_v1_interface, v, 1);
+         }},
         {&zwp_text_input_manager_v3_interface,
          [](Globals &g, wl_registry *r, std::uint32_t n, std::uint32_t v) {
              g.textInputs = bindGlobal<zwp_text_input_manager_v3>(r, n, zwp_text_input_manager_v3_interface, v, 1);
@@ -507,6 +534,7 @@ WaylandPlatform::~WaylandPlatform()
     g.clipboard.detach();
     g.textInput.detach();
     release(g.textInputs, zwp_text_input_manager_v3_destroy);
+    release(g.decorationManager, zxdg_decoration_manager_v1_destroy);
     release(g.dataManager, wl_data_device_manager_destroy);
     release(g.seat, wl_seat_destroy);
     release(g.wm, xdg_wm_base_destroy);
@@ -661,7 +689,7 @@ int WaylandPlatform::run()
 // --- WaylandWindow --------------------------------------------------------------------------------
 
 WaylandWindow::WaylandWindow(WaylandPlatform &platform, const WindowOptions &options)
-    : m_platform(platform), m_size(options.size)
+    : m_platform(platform), m_size(options.size), m_windowed(options.size)
 {
     Globals &g = *platform.m_globals;
     m_surface = wl_compositor_create_surface(g.compositor);
@@ -673,6 +701,16 @@ WaylandWindow::WaylandWindow(WaylandPlatform &platform, const WindowOptions &opt
                                                         [](void *, xdg_toplevel *, std::int32_t, std::int32_t) { },
                                                         [](void *, xdg_toplevel *, wl_array *) { }};
     xdg_toplevel_add_listener(m_toplevel, &toplevelListener, this);
+    // The compositor's frame where it draws one (xdg-decoration), asked for before the first commit.
+    if (g.decorationManager) {
+        m_decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(g.decorationManager, m_toplevel);
+        static const zxdg_toplevel_decoration_v1_listener decorationListener{
+                [](void *data, zxdg_toplevel_decoration_v1 *, std::uint32_t mode) {
+                    static_cast<WaylandWindow *>(data)->m_pendingDecorationMode = mode;
+                }};
+        zxdg_toplevel_decoration_v1_add_listener(m_decoration, &decorationListener, this);
+        zxdg_toplevel_decoration_v1_set_mode(m_decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
     xdg_toplevel_set_app_id(m_toplevel, "brulion-atrament");
     // The scale: a fraction where the compositor gives one (and a viewport shows the buffer at the
     // logical size), else wl_surface 6's preferred_buffer_scale or the outputs' it is on.
@@ -719,6 +757,7 @@ WaylandWindow::~WaylandWindow()
         destroyBuffer(*b);
     release(m_fractional, wp_fractional_scale_v1_destroy);
     release(m_viewport, wp_viewport_destroy);
+    release(m_decoration, zxdg_toplevel_decoration_v1_destroy);
     xdg_toplevel_destroy(m_toplevel);
     xdg_surface_destroy(m_xdgSurface);
     wl_surface_destroy(m_surface);
@@ -762,6 +801,25 @@ void WaylandWindow::outputsChanged()
 void WaylandWindow::inputStateChanged()
 {
     m_platform.m_globals->textInput.update(this);
+}
+
+PlatformWindow::Decorations WaylandWindow::decorations() const
+{
+    return decorationsOf(m_platform.m_globals->decorationManager, m_decorationMode);
+}
+
+void WaylandWindow::startMove()
+{
+    const Globals &g = *m_platform.m_globals;
+    if (g.seat)
+        xdg_toplevel_move(m_toplevel, g.seat, g.pressSerial);
+}
+
+void WaylandWindow::startResize(ResizeEdge edge)
+{
+    const Globals &g = *m_platform.m_globals;
+    if (g.seat)
+        xdg_toplevel_resize(m_toplevel, g.seat, g.pressSerial, resizeEdgeCode(edge));
 }
 
 void WaylandWindow::requestFrame()
@@ -920,13 +978,26 @@ void WaylandWindow::destroyBuffer(Buffer &b)
     b.data = nullptr;
 }
 
+bool WaylandWindow::applyConfigure()
+{
+    const bool framed = m_pendingDecorationMode != m_decorationMode || m_pendingStates != m_states;
+    m_decorationMode = m_pendingDecorationMode;
+    m_states = m_pendingStates;
+    // A configure of 0 × 0 leaves the size to the window: its own (restored, its windowed size).
+    const bool given = m_pending.width > 0 && m_pending.height > 0;
+    if (given && !(m_states.maximized || m_states.fullscreen || m_states.tiled))
+        m_windowed = m_pending;
+    const Size size = given ? m_pending : m_windowed;
+    const bool sized = size != m_size;
+    m_size = size;
+    return sized || framed; // (a frame drawn or not, maximized: the view's layout too)
+}
+
 void WaylandWindow::configureSurface(void *data, xdg_surface *surface, std::uint32_t serial)
 {
     auto *w = static_cast<WaylandWindow *>(data);
     xdg_surface_ack_configure(surface, serial);
-    const bool resized = w->m_pending.width > 0 && w->m_pending.height > 0 && w->m_pending != w->m_size;
-    if (resized)
-        w->m_size = w->m_pending;
+    const bool resized = w->applyConfigure();
     w->m_configured = true;
     if (resized && w->m_callbacks.resized)
         w->m_callbacks.resized();
@@ -934,9 +1005,13 @@ void WaylandWindow::configureSurface(void *data, xdg_surface *surface, std::uint
     w->drawNow();
 }
 
-void WaylandWindow::configureToplevel(void *data, xdg_toplevel *, std::int32_t width, std::int32_t height, wl_array *)
+void WaylandWindow::configureToplevel(void *data, xdg_toplevel *, std::int32_t width, std::int32_t height,
+                                      wl_array *states)
 {
-    static_cast<WaylandWindow *>(data)->m_pending = {float(width), float(height)};
+    auto *w = static_cast<WaylandWindow *>(data);
+    w->m_pending = {float(width), float(height)};
+    w->m_pendingStates =
+            toplevelStates(static_cast<const std::uint32_t *>(states->data), states->size / sizeof(std::uint32_t));
 }
 
 void WaylandWindow::closeToplevel(void *data, xdg_toplevel *)

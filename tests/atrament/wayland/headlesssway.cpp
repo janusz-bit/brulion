@@ -11,6 +11,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QTest>
 
@@ -104,17 +107,49 @@ bool HeadlessSway::start(int width, int height, double scale)
     return !m_socket.isEmpty();
 }
 
-bool HeadlessSway::command(const QString &command)
+std::optional<QByteArray> HeadlessSway::swaymsg(const QStringList &arguments)
 {
     const QStringList ipc = QDir(m_runtime.path()).entryList({u"sway-ipc.*.sock"_s}, QDir::System);
     if (ipc.isEmpty())
-        return false;
-    QProcess swaymsg;
+        return std::nullopt;
+    QProcess p;
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(u"SWAYSOCK"_s, m_runtime.filePath(ipc.constFirst()));
-    swaymsg.setProcessEnvironment(env);
-    swaymsg.start(QStandardPaths::findExecutable(u"swaymsg"_s), {command});
-    return swaymsg.waitForFinished(10000) && swaymsg.exitCode() == 0;
+    p.setProcessEnvironment(env);
+    p.start(QStandardPaths::findExecutable(u"swaymsg"_s), arguments);
+    if (!p.waitForFinished(10000) || p.exitCode() != 0)
+        return std::nullopt;
+    return p.readAllStandardOutput();
+}
+
+bool HeadlessSway::command(const QString &command)
+{
+    return swaymsg({command}).has_value();
+}
+
+namespace {
+
+// The rectangle of the first window with `appId` in sway's tree (get_tree's JSON), depth first.
+std::optional<QRect> rectOf(const QJsonObject &node, const QString &appId)
+{
+    if (node.value(u"app_id"_s).toString() == appId) {
+        const QJsonObject r = node.value(u"rect"_s).toObject();
+        return QRect(r.value(u"x"_s).toInt(), r.value(u"y"_s).toInt(), r.value(u"width"_s).toInt(),
+                     r.value(u"height"_s).toInt());
+    }
+    for (const QString &children : {u"nodes"_s, u"floating_nodes"_s})
+        for (const QJsonValue &child : node.value(children).toArray())
+            if (std::optional<QRect> found = rectOf(child.toObject(), appId))
+                return found;
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<QRect> HeadlessSway::windowRect(const QString &appId)
+{
+    const std::optional<QByteArray> tree = swaymsg({u"-t"_s, u"get_tree"_s});
+    return tree ? rectOf(QJsonDocument::fromJson(*tree).object(), appId) : std::nullopt;
 }
 
 QByteArray HeadlessSway::log()

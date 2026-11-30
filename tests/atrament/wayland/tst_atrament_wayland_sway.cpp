@@ -148,6 +148,7 @@ private Q_SLOTS:
     void copyAndPaste();
     void inputMethodComposesPolish();
     void fcitx5ComposesPolish();
+    void serverDecorationsAndADraggedFrame();
 };
 
 void TestAtramentWaylandSway::clicksReachTheElement()
@@ -357,6 +358,38 @@ void TestAtramentWaylandSway::fcitx5ComposesPolish()
     if (!composed)
         qWarning().noquote() << "fcitx5:" << QString::fromLocal8Bit(im.readAll());
     QVERIFY2(composed, qPrintable(q(f.search().text())));
+}
+
+// sway draws frames (xdg-decoration: server-side, the window's decorations Server). A client-side
+// title bar's drag is the system's: a press on the window, startMove, the pointer moved and let go
+// moves the floating window as far; startResize from its bottom right corner makes it as much
+// larger.
+void TestAtramentWaylandSway::serverDecorationsAndADraggedFrame()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    QCOMPARE(f.host->decorations(), PlatformWindow::Decorations::Server);
+    QVERIFY(f.sway.command(
+            u"[app_id=\"brulion-atrament\"] floating enable, resize set 400 300, move position 100 100"_s));
+    QVERIFY(f.until([&] { return f.host->contentSize() == Size{400, 300}; }));
+    const auto pressed = [&](QPointF at) {
+        f.seat->moveTo(at);
+        f.seat->button(BTN_LEFT, true);
+        f.platform->runUntil([] { return false; }, std::chrono::milliseconds(100)); // (the press read)
+    };
+    pressed({300, 120});
+    f.host->startMove();
+    f.platform->runUntil([] { return false; }, std::chrono::milliseconds(50));
+    f.seat->moveTo({420, 170});
+    f.seat->button(BTN_LEFT, false);
+    QVERIFY(f.until([&] { return f.sway.windowRect() == QRect(220, 150, 400, 300); }));
+    pressed({615, 445});
+    f.host->startResize(PlatformWindow::ResizeEdge::BottomRight);
+    f.platform->runUntil([] { return false; }, std::chrono::milliseconds(50));
+    f.seat->moveTo({665, 485});
+    f.seat->button(BTN_LEFT, false);
+    QVERIFY2(f.until([&] { return f.host->contentSize() == Size{450, 340}; }),
+             qPrintable(u"%1×%2"_s.arg(f.host->contentSize().width).arg(f.host->contentSize().height)));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWaylandSway)

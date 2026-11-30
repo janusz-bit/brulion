@@ -4,6 +4,7 @@
 // view in a window that is configured, presents frames into its buffers and gets its frame
 // callbacks, its loop running posted tasks and timers.
 #include "ui/atrament.h"
+#include "wayland/decorations.h"
 #include "wayland/surfacescale.h"
 #include "wayland/waylandclipboard.h"
 #include "wayland/waylandinput.h"
@@ -76,6 +77,9 @@ private Q_SLOTS:
     void keystrokes();
     void buttons();
     void cursorShapes();
+    void decorationModes();
+    void toplevelStatesParsed();
+    void resizeEdges();
     void textMimeTypes_data();
     void textMimeTypes();
     void readsToTheEnd();
@@ -93,6 +97,7 @@ private Q_SLOTS:
     void windowOnHeadlessWeston();
     void gpuWindowOnHeadlessWeston();
     void outputScaleOnWeston();
+    void clientDecorationsOnWeston();
     void galleryWithoutQt();
 };
 
@@ -268,6 +273,46 @@ void TestAtramentWayland::bufferGeometries()
                                                  .arg(got.viewport)
                                                  .arg(got.logicalWidth)
                                                  .arg(got.logicalHeight)));
+}
+
+// No xdg-decoration: the app's frame; with it, the compositor's unless it configures client-side.
+void TestAtramentWayland::decorationModes()
+{
+    using D = PlatformWindow::Decorations;
+    QCOMPARE(decorationsOf(false, std::nullopt), D::Client);
+    QCOMPARE(decorationsOf(false, 2u), D::Client);
+    QCOMPARE(decorationsOf(true, std::nullopt), D::Server);
+    QCOMPARE(decorationsOf(true, 2u), D::Server);
+    QCOMPARE(decorationsOf(true, 1u), D::Client);
+}
+
+// xdg_toplevel's states: maximized 1, fullscreen 2, resizing 3, activated 4, tiled 5–8, others
+// (suspended 9, unknown ones) ignored.
+void TestAtramentWayland::toplevelStatesParsed()
+{
+    QCOMPARE(toplevelStates(nullptr, 0), ToplevelStates{});
+    const std::uint32_t maximizedActive[] = {4, 1, 3};
+    QCOMPARE(toplevelStates(maximizedActive, 3), (ToplevelStates{true, false, true, false}));
+    const std::uint32_t fullscreen[] = {2};
+    QCOMPARE(toplevelStates(fullscreen, 1), (ToplevelStates{false, true, false, false}));
+    for (std::uint32_t edge : {5u, 6u, 7u, 8u})
+        QCOMPARE(toplevelStates(&edge, 1), (ToplevelStates{false, false, false, true}));
+    const std::uint32_t unknown[] = {9, 42};
+    QCOMPARE(toplevelStates(unknown, 2), ToplevelStates{});
+}
+
+// Each edge as xdg_toplevel's resize_edge (top 1, bottom 2, left 4, right 8, corners their sums).
+void TestAtramentWayland::resizeEdges()
+{
+    using E = PlatformWindow::ResizeEdge;
+    QCOMPARE(resizeEdgeCode(E::Top), 1u);
+    QCOMPARE(resizeEdgeCode(E::Bottom), 2u);
+    QCOMPARE(resizeEdgeCode(E::Left), 4u);
+    QCOMPARE(resizeEdgeCode(E::Right), 8u);
+    QCOMPARE(resizeEdgeCode(E::TopLeft), 5u);
+    QCOMPARE(resizeEdgeCode(E::TopRight), 9u);
+    QCOMPARE(resizeEdgeCode(E::BottomLeft), 6u);
+    QCOMPARE(resizeEdgeCode(E::BottomRight), 10u);
 }
 
 void TestAtramentWayland::wheel()
@@ -713,6 +758,34 @@ void TestAtramentWayland::outputScaleOnWeston()
         QCOMPARE(pixels[70 * stride + 190], 0xffff8000u); // the band: 100 × 40 logical, 200 × 80 px
         QCOMPARE(pixels[90 * stride + 190], 0xff2060c0u);
     }
+}
+
+// weston draws no frames (no xdg-decoration): the window's decorations are the app's; maximized
+// at its request it takes the output's width (and says so), restored it is its size again.
+void TestAtramentWayland::clientDecorationsOnWeston()
+{
+    if (QStandardPaths::findExecutable(u"weston"_s).isEmpty())
+        QSKIP("no weston on PATH (nix shell nixpkgs#weston)");
+    HeadlessWeston compositor;
+    QVERIFY2(compositor.start(), compositor.process.readAll().constData());
+    auto shared =
+            std::shared_ptr<WaylandPlatform>(WaylandPlatform::connect(compositor.socket.toLocal8Bit().constData()));
+    QVERIFY(shared);
+    std::unique_ptr<PlatformWindow> host = shared->openWindow({u"Ramka", {320, 200}});
+    App app{shared, loadFonts()};
+    Entity<Probe> probe = app.newEntity<Probe>();
+    Window &window = app.openWindow(*host, probe);
+    QVERIFY(shared->runUntil([&] { return shared->framesPresented() > 0; }, std::chrono::seconds(10)));
+    QCOMPARE(host->decorations(), PlatformWindow::Decorations::Client);
+    QVERIFY(!host->isMaximized());
+    host->setMaximized(true);
+    QVERIFY(shared->runUntil([&] { return host->isMaximized() && host->contentSize().width == 1200; },
+                             std::chrono::seconds(10)));
+    QCOMPARE(window.viewportSize().width, 1200.0f);
+    host->setMaximized(false);
+    QVERIFY(shared->runUntil([&] { return !host->isMaximized() && host->contentSize() == Size{320, 200}; },
+                             std::chrono::seconds(10)));
+    app.closeWindow(window);
 }
 
 // The gallery as its own program with no Qt library: on the compositor it draws its first frame and

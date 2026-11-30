@@ -44,11 +44,13 @@ atrament_wayland_protocol(_protocols ${_wp}/unstable/tablet/tablet-unstable-v2.x
 # A fractional scale (wp_fractional_scale_v1) shown through a viewport (wp_viewporter).
 atrament_wayland_protocol(_protocols ${_wp}/staging/fractional-scale/fractional-scale-v1.xml)
 atrament_wayland_protocol(_protocols ${_wp}/stable/viewporter/viewporter.xml)
+# Who draws the frame (xdg-decoration).
+atrament_wayland_protocol(_protocols ${_wp}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
 # The input method (zwp_text_input_v3).
 atrament_wayland_protocol(_protocols ${_wp}/unstable/text-input/text-input-unstable-v3.xml)
 
 brulion_add_atrament_module(wayland
-    SOURCES findif.h imeedit.cpp imeedit.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
+    SOURCES decorations.cpp decorations.h findif.h imeedit.cpp imeedit.h waylandtextinput.cpp waylandtextinput.h surfacescale.cpp surfacescale.h waylandclipboard.cpp waylandclipboard.h waylandinput.cpp waylandinput.h waylandplatform.cpp waylandplatform.h
             ${_protocols}
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_WAYLAND)
