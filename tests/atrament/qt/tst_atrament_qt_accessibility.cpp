@@ -142,6 +142,9 @@ struct Regions {
     std::u16string status = u"Zapisano 0 razy";
     Live live = Live::Assertive;
     std::u16string pane = u"Dziennik";
+    float level = 40;
+    std::u16string levelText = u"40 %";
+    std::u16string colour = u"żółty";
     Entity<TextInput> search;
 
     explicit Regions(Context<Regions> &cx)
@@ -162,8 +165,8 @@ struct Regions {
                                .h(20)
                                .role(Role::Slider)
                                .ariaLabel(u"Głośność")
-                               .rangeValue(40, 0, 100, 10)
-                               .ariaValueText(u"40 %"))
+                               .rangeValue(level, 0, 100, 10)
+                               .ariaValueText(levelText))
                 .child(div().id(u"frame")
                                .h(40)
                                .px(12)
@@ -172,7 +175,8 @@ struct Regions {
                                .borderColor(rgb(0x8c959f))
                                .flexRow()
                                .itemsCenter()
-                               .child(search));
+                               .child(search))
+                .child(div().id(u"colour").h(20).ariaLabel(u"Kolor").ariaValue(colour));
     }
 };
 
@@ -650,6 +654,22 @@ void TestAtramentQtAccessibility::liveRegionsPanesAndValueTexts()
     QCOMPARE(countEvents(QAccessible::NameChanged, u"Zadania na środę"_s), 1);
     QCOMPARE(pane->text(QAccessible::Name), u"Zadania na środę"_s);
     QCOMPARE(countEvents(QAccessible::Announcement), 0);
+
+    // A value's number changes: Qt's value changed; its words alone: the value's text did too.
+    update([](Regions &r) {
+        r.level = 50;
+        r.levelText.clear();
+    });
+    QCOMPARE(countEvents(QAccessible::ValueChanged, u"Głośność"_s), 1);
+    QCOMPARE(slider->text(QAccessible::Value), u"50"_s); // (no words: the number)
+    // A value of words (no range): its text.
+    QAccessibleInterface *colour = childOf(root, QAccessible::Grouping, u"Kolor"_s);
+    QVERIFY(colour);
+    QCOMPARE(colour->text(QAccessible::Value), u"żółty"_s);
+    update([](Regions &r) { r.colour = u"źrebięcy"; });
+    QCOMPARE(countEvents(QAccessible::ValueChanged, u"Kolor"_s), 1);
+    QCOMPARE(colour->text(QAccessible::Value), u"źrebięcy"_s);
+    QVERIFY(field->text(QAccessible::Value).isEmpty()); // (an empty field)
 
     // Nothing changed: nothing said.
     update([](Regions &) { });

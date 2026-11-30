@@ -1335,22 +1335,18 @@ void AtramentAccessibility::nodeChanged(const AccessibilityEvent &e, const std::
 {
     using Type = AccessibilityEvent::Type;
     QAccessibleInterface *iface = eventInterface(e);
-    if (!iface)
+    const AccessibilityNode *n = m_window->accessibilityTree().find(e.node);
+    if (!iface || !n)
         return;
     if (const QAccessible::Event simple = simpleEvent(e.type); simple != QAccessible::InvalidEvent) {
         send(QAccessibleEvent(iface, simple));
         return;
     }
-    const AccessibilityNode *n = m_window->accessibilityTree().find(e.node);
     switch (e.type) {
-    case Type::ValueChanged: valueChanged(iface, e, n); break;
-    case Type::SelectionChanged: selectionChanged(iface, n); break;
-    case Type::StateChanged: statesChanged(iface, e, n); break;
-    case Type::ChildrenChanged:
-        // (Unless an addition or a removal said so, or so many came that each was not told.)
-        if (std::find(told.begin(), told.end(), e.node) == told.end() || added > 64)
-            send(QAccessibleEvent(iface, QAccessible::ObjectReorder));
-        break;
+    case Type::ValueChanged: valueChanged(iface, e, *n); break;
+    case Type::SelectionChanged: selectionChanged(iface, *n); break;
+    case Type::StateChanged: statesChanged(iface, e, *n); break;
+    case Type::ChildrenChanged: childrenChanged(iface, e.node, told, added); break;
     default: break;
     }
 }
@@ -1365,36 +1361,42 @@ QAccessibleInterface *AtramentAccessibility::eventInterface(const AccessibilityE
 }
 
 void AtramentAccessibility::valueChanged(QAccessibleInterface *iface, const AccessibilityEvent &e,
-                                         const AccessibilityNode *n)
+                                         const AccessibilityNode &n)
 {
-    if (n && n->role == Role::TextInput) {
-        const TextChange c = textChange(e.oldText, n->value);
+    if (n.role == Role::TextInput) {
+        const TextChange c = textChange(e.oldText, n.value);
         if (!c.removed.isEmpty() || !c.inserted.isEmpty())
             send(QAccessibleTextUpdateEvent(iface, c.position, c.removed, c.inserted));
-    } else if (n && n->hasRange) {
-        send(QAccessibleValueChangeEvent(iface, double(n->range.value)));
-    } else if (n) {
-        send(QAccessibleValueChangeEvent(iface, toQString(n->value)));
+    } else if (n.hasRange) {
+        send(QAccessibleValueChangeEvent(iface, double(n.range.value)));
+    } else {
+        send(QAccessibleValueChangeEvent(iface, toQString(n.value)));
     }
 }
 
-void AtramentAccessibility::selectionChanged(QAccessibleInterface *iface, const AccessibilityNode *n)
+void AtramentAccessibility::selectionChanged(QAccessibleInterface *iface, const AccessibilityNode &n)
 {
-    if (!n)
-        return;
-    send(QAccessibleTextCursorEvent(iface, n->selection.focus));
-    const Range r = n->selection.range();
+    send(QAccessibleTextCursorEvent(iface, n.selection.focus));
+    const Range r = n.selection.range();
     send(QAccessibleTextSelectionEvent(iface, r.start, r.end));
 }
 
 void AtramentAccessibility::statesChanged(QAccessibleInterface *iface, const AccessibilityEvent &e,
-                                          const AccessibilityNode *n)
+                                          const AccessibilityNode &n)
 {
     AccessibilityStates changed = e.changed;
-    if (n && changed.selected && selectionShownAsChecked(*n))
+    if (changed.selected && selectionShownAsChecked(n))
         changed.checked = true;
     for (const QAccessible::State &s : splitStates(changed))
         send(QAccessibleStateChangeEvent(iface, s));
+}
+
+void AtramentAccessibility::childrenChanged(QAccessibleInterface *iface, AccessNodeId node,
+                                            const std::vector<AccessNodeId> &told, int added)
+{
+    // (Unless an addition or a removal said so, or so many came that each was not told.)
+    if (std::find(told.begin(), told.end(), node) == told.end() || added > 64)
+        send(QAccessibleEvent(iface, QAccessible::ObjectReorder));
 }
 
 void AtramentAccessibility::releaseGone()

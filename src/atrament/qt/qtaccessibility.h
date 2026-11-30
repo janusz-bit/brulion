@@ -97,9 +97,11 @@ private:
     // The interface an event of a node goes to: the node's, if seen (the item's for the root's
     // children); nullptr: none.
     QAccessibleInterface *eventInterface(const AccessibilityEvent &e) const;
-    void valueChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode *n);
-    void selectionChanged(QAccessibleInterface *iface, const AccessibilityNode *n);
-    void statesChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode *n);
+    void valueChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode &n);
+    void selectionChanged(QAccessibleInterface *iface, const AccessibilityNode &n);
+    void statesChanged(QAccessibleInterface *iface, const AccessibilityEvent &e, const AccessibilityNode &n);
+    void childrenChanged(QAccessibleInterface *iface, AccessNodeId node, const std::vector<AccessNodeId> &told,
+                         int added);
     // Interfaces of nodes gone without an event of their own let go quietly.
     void releaseGone();
 
