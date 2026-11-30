@@ -3452,7 +3452,14 @@ hook: `ui/platform.h`, added for M5) — Android's ImageDecoder (PNG, JPEG, WebP
 HEIF, AVIF where the device has it) into a software bitmap at the asked side, its premultiplied
 RGBA rows copied out through `AndroidBitmap_lockPixels`; called from any thread (the class and
 method found in `JNI_OnLoad`, with the app's class loader; a worker attached for the call). On the
-emulator a PNG of 300 × 200 comes out 100 × 67 from a worker thread, its pixels RGBA.
+emulator a PNG of 300 × 200 comes out 100 × 67 from a worker thread, its pixels RGBA. The file
+pickers behind `Platform::pickFiles` through the Storage Access Framework: ACTION_OPEN_DOCUMENT
+(one file, or several), ACTION_OPEN_DOCUMENT_TREE (a folder), ACTION_CREATE_DOCUMENT (a file to
+save), the activity's result handed to the view (`AtramentView.onActivityResult`), what was chosen
+kept readable and writable across restarts (`takePersistableUriPermission`), the answer —
+content:// URIs, none when cancelled — on the main thread. On the emulator the folder's and the
+file's pickers are DocumentsUI and Back answers with nothing chosen (37 checks). Choosing in
+DocumentsUI is the phone's check.
 
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 

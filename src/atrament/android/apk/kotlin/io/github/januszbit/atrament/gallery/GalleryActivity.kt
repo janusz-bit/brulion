@@ -37,6 +37,11 @@ class GalleryActivity : Activity() {
         view.saveState()?.let { outState.putString(STATE, it) }
     }
 
+    @Deprecated("the platform's pickers answer here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        if (!view.onActivityResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
         probe?.let { unregisterReceiver(it) }
         view.release()

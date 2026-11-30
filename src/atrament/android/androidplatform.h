@@ -52,6 +52,11 @@ public:
     std::function<bool(const ShareRequest &)> sharer;
     // Android's ImageDecoder through JNI (AtramentImages.decode), from any thread.
     std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
+    // The Storage Access Framework's picker through the view (AtramentView.pickFiles); the choice
+    // comes back by pickAnswered (content:// URIs, empty when cancelled).
+    bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    void pickAnswered(int request, std::vector<std::string> chosen);
+    std::function<bool(int, const FilePickRequest &)> picker;
     std::function<void(std::u16string_view)> clipboardWriter;
     std::function<std::optional<std::u16string>()> clipboardReader;
 
@@ -72,7 +77,9 @@ private:
     std::vector<std::function<void()>> m_tasks;
     std::map<TimerId, Timer> m_timers;
     TimerId m_nextTimer = 1;
-    std::optional<std::u16string> m_ownClipboard; // without a system clipboard (tests)
+    std::optional<std::u16string> m_ownClipboard;
+    std::map<int, std::function<void(std::vector<std::string>)>> m_picks; // by request
+    int m_nextPick = 1; // without a system clipboard (tests)
     float m_touchSlop = 8;
     FlingLimits m_fling;
     std::chrono::milliseconds m_doubleTap{300};

@@ -88,6 +88,7 @@ struct Host {
     jmethodID readClipboard = nullptr;
     jmethodID accessibilityEvent = nullptr;
     jmethodID share = nullptr;
+    jmethodID pickFiles = nullptr;
     VirtualIds ids; // the semantic tree's nodes as Android's virtual views
     std::shared_ptr<AndroidPlatform> platform;
     std::unique_ptr<PlatformWindow> platformWindow; // an AndroidWindow
@@ -208,6 +209,22 @@ JNIEXPORT jlong JNICALL Java_io_github_januszbit_atrament_AtramentView_nativeCre
                                   std::chrono::milliseconds(longPressMs));
     h->motion.doubleTapInterval = std::chrono::milliseconds(doubleTapMs);
     h->platform->setFlingLimits({minFlingDp, maxFlingDp});
+    h->pickFiles = e->GetMethodID(cls, "pickFiles", "(IILjava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Z");
+    h->platform->picker = [h](int id, const FilePickRequest &r) {
+        JNIEnv *e2 = env();
+        jobjectArray mimes = e2->NewObjectArray(jsize(r.mimeTypes.size()), e2->FindClass("java/lang/String"), nullptr);
+        for (std::size_t k = 0; k < r.mimeTypes.size(); ++k) {
+            jstring m = toJava(e2, r.mimeTypes[k]);
+            e2->SetObjectArrayElement(mimes, jsize(k), m);
+            e2->DeleteLocalRef(m);
+        }
+        jstring title = toJava(e2, r.title);
+        jstring name = toJava(e2, r.suggestedName);
+        const bool shown = e2->CallBooleanMethod(h->view, h->pickFiles, jint(id), jint(r.kind), title, mimes, name);
+        for (jobject o : {jobject(title), jobject(name), jobject(mimes)})
+            e2->DeleteLocalRef(o);
+        return shown;
+    };
     h->platform->sharer = [h](const ShareRequest &r) {
         JNIEnv *e2 = env();
         jobjectArray files = e2->NewObjectArray(jsize(r.files.size()), e2->FindClass("java/lang/String"), nullptr);
@@ -521,6 +538,35 @@ JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_native
     const std::optional<AccessibilityActionRequest> r =
             actionRequest(action, t, selectionStart, selectionEnd, progress);
     return node && r && h->window->performAccessibilityAction(node->id, *r);
+}
+
+// The picker's answer (AtramentView.onActivityResult): the chosen URIs, none when cancelled.
+JNIEXPORT void JNICALL Java_io_github_januszbit_atrament_AtramentView_nativePickAnswered(JNIEnv *e, jobject,
+                                                                                          jlong handle, jint request,
+                                                                                          jobjectArray uris)
+{
+    std::vector<std::string> chosen;
+    const jsize n = uris ? e->GetArrayLength(uris) : 0;
+    for (jsize k = 0; k < n; ++k) {
+        auto s = static_cast<jstring>(e->GetObjectArrayElement(uris, k));
+        chosen.push_back(fromJavaUtf8(e, s));
+        e->DeleteLocalRef(s);
+    }
+    host(handle)->platform->pickAnswered(request, std::move(chosen));
+}
+
+// For the emulator test: Platform::pickFiles as the core asks it (`kind`: FilePickRequest::Kind),
+// its answer logged ("picked=<n> <first>").
+JNIEXPORT jboolean JNICALL Java_io_github_januszbit_atrament_AtramentView_nativePickProbe(JNIEnv *, jobject,
+                                                                                         jlong handle, jint kind)
+{
+    FilePickRequest r;
+    r.kind = FilePickRequest::Kind(kind);
+    r.title = u"Wybierz";
+    return host(handle)->platform->pickFiles(r, [](std::vector<std::string> chosen) {
+        __android_log_print(ANDROID_LOG_INFO, "Atrament", "picked=%zu %s", chosen.size(),
+                            chosen.empty() ? "" : chosen.front().c_str());
+    });
 }
 
 // For the emulator test: `bytes` decoded by the platform on a thread of its own (the picture

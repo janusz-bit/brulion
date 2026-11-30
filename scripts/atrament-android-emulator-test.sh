@@ -210,6 +210,19 @@ decoded() { adb logcat -d -s AtramentIme:I | grep -F "decoded=$1" >/dev/null; }
 # (A PNG of 300 × 200 to at most 100 px: 100 × 67; its first pixel red, opaque.)
 check "a PNG decoded to its longer side's limit, its pixels RGBA" decoded "100x67 255,0,0,255"
 
+info "The system's file picker (Platform::pickFiles: the Storage Access Framework)"
+documents_in_front() { adb shell dumpsys activity activities | grep -E "(mResumedActivity|topResumedActivity).*documentsui" >/dev/null; }
+picked() { adb logcat -d -s Atrament:I | grep -F "picked=$1" >/dev/null; }
+for kind in 2 0; do # (a folder, then a file)
+  adb shell am broadcast -a io.github.januszbit.atrament.gallery.IME -p "$PKG" --es steps "pick:$kind" >/dev/null
+  sleep 3
+  check "the picker (kind $kind) is the system's DocumentsUI" documents_in_front
+  adb shell input keyevent KEYCODE_BACK
+  sleep 2
+done
+check "cancelled pickers answer with nothing chosen" picked "0 "
+check "... and the gallery is in front again" in_front
+
 info "The system's look and motion reach the window (Appearance)"
 appearance_has() { adb logcat -d -s Atrament:I | grep "appearance: $1" >/dev/null; }
 adb shell settings put system font_scale 1.3

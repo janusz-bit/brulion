@@ -135,6 +135,26 @@ std::optional<std::u16string> AndroidPlatform::readClipboard()
     return clipboardReader ? clipboardReader() : m_ownClipboard;
 }
 
+bool AndroidPlatform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)
+{
+    const int id = m_nextPick++;
+    if (!picker || !picker(id, request))
+        return false;
+    m_picks.emplace(id, std::move(done));
+    return true;
+}
+
+void AndroidPlatform::pickAnswered(int request, std::vector<std::string> chosen)
+{
+    const auto it = m_picks.find(request);
+    if (it == m_picks.end())
+        return;
+    auto done = std::move(it->second);
+    m_picks.erase(it);
+    // (Later, on the main thread, never inside the call that answers.)
+    post([done = std::move(done), chosen = std::move(chosen)]() mutable { done(std::move(chosen)); });
+}
+
 void AndroidPlatform::setGestureValues(float touchSlopDp, std::chrono::milliseconds doubleTap,
                                        std::chrono::milliseconds longPress)
 {

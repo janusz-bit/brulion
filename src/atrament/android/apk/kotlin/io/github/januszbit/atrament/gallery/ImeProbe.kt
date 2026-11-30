@@ -31,6 +31,11 @@ class ImeProbe(private val view: AtramentView) : BroadcastReceiver() {
         // logged as they change — what the same keyboard does in a native field, to compare.
         // `--es steps decode`: a PNG made here (300 × 200, its corner's 30 × 30 red) decoded by the
         // platform's decoder to at most 100 px, on a worker thread.
+        // `--es steps pick:<kind>`: Platform::pickFiles as the core asks it.
+        intent.getStringExtra("steps")?.takeIf { it.startsWith("pick:") }?.let {
+            Log.i("AtramentIme", "pick shown=" + view.nativePickProbe(view.handle, it.removePrefix("pick:").toInt()))
+            return
+        }
         if (intent.getStringExtra("steps") == "decode") {
             val bitmap = android.graphics.Bitmap.createBitmap(300, 200, android.graphics.Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(android.graphics.Color.BLUE)

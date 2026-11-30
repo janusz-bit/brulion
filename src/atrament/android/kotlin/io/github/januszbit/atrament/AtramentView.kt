@@ -31,6 +31,7 @@ import android.view.inputmethod.InputMethodManager
 class AtramentView(context: Context, savedState: String? = null) : SurfaceView(context), SurfaceHolder.Callback {
     // InputHandler::Purpose's values; -1: no field takes text.
     private companion object {
+        const val PICK_BASE = 0x4a00 // (the request codes of this view's pickers)
         const val TEXT = 0
         const val URL = 1
         const val EMAIL = 2
@@ -241,6 +242,47 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
         return true
     }
 
+    // The Storage Access Framework's picker (Platform::pickFiles): `kind` as FilePickRequest's —
+    // 0 a file, 1 files, 2 a folder, 3 a file to save. The activity hands its result to
+    // onActivityResult below; what was chosen stays readable (and writable) across restarts.
+    @Suppress("unused")
+    private fun pickFiles(request: Int, kind: Int, title: String, mimeTypes: Array<String>, suggestedName: String): Boolean {
+        val activity = context as? Activity ?: return false
+        val intent = when (kind) {
+            2 -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            3 -> Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mimeTypes.firstOrNull() ?: "*/*").putExtra(Intent.EXTRA_TITLE, suggestedName)
+            else -> Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(if (mimeTypes.size == 1) mimeTypes[0] else "*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, kind == 1)
+                .apply { if (mimeTypes.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes) }
+        }
+        return try {
+            activity.startActivityForResult(intent, PICK_BASE + request)
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        }
+    }
+
+    // The activity's onActivityResult: true when it was a picker of this view's.
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode < PICK_BASE) return false
+        val uris = mutableListOf<android.net.Uri>()
+        if (resultCode == Activity.RESULT_OK && data != null) {
+            val clip = data.clipData
+            if (clip != null) for (k in 0 until clip.itemCount) uris.add(clip.getItemAt(k).uri)
+            else data.data?.let { uris.add(it) }
+        }
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        for (uri in uris) try {
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (_: SecurityException) { // (a provider that grants no lasting access: this time only)
+        }
+        nativePickAnswered(handle, requestCode - PICK_BASE, uris.map { it.toString() }.toTypedArray())
+        return true
+    }
+
     @Suppress("unused")
     private fun writeClipboard(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
 
@@ -271,6 +313,8 @@ class AtramentView(context: Context, savedState: String? = null) : SurfaceView(c
     external fun nativeExtractedText(handle: Long, hintMaxChars: Int, selection: IntArray): String?
     external fun nativeBatch(handle: Long, begin: Boolean)
     // (The emulator test's: AndroidPlatform::decodeImage on a worker thread.)
+    private external fun nativePickAnswered(handle: Long, request: Int, uris: Array<String>)
+    external fun nativePickProbe(handle: Long, kind: Int): Boolean
     external fun nativeDecodeProbe(handle: Long, bytes: ByteArray, maxSide: Int): String
     private external fun nativeA11yEnabled(handle: Long, on: Boolean)
     external fun nativeA11yNode(handle: Long, virtualId: Int, ints: IntArray, floats: FloatArray): Array<String>?
