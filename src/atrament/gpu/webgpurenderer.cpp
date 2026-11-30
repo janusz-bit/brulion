@@ -699,6 +699,7 @@ struct WebGpuSurface::Handles {
     WGPUSurface surface = nullptr;
     WGPUTextureFormat format = WGPUTextureFormat_Undefined;
     WGPUCompositeAlphaMode alpha = WGPUCompositeAlphaMode_Auto;
+    WGPUPresentMode presentMode = WGPUPresentMode_Fifo;
     ~Handles()
     {
         if (surface)
@@ -766,6 +767,17 @@ std::unique_ptr<WebGpuSurface> WebGpuSurface::create(WebGpuDevice &device, const
     for (std::size_t i = 0; i < caps.alphaModeCount; ++i)
         if (caps.alphaModes[i] == WGPUCompositeAlphaMode_Premultiplied)
             s->m_handles->alpha = WGPUCompositeAlphaMode_Premultiplied;
+    // The platform paces frames (Wayland's frame callback, the display link): a present that
+    // waits for the display itself (FIFO: Mesa's WSI blocks a whole refresh) only adds that wait.
+    // Mailbox replaces a frame not yet shown; FIFO where nothing else is offered.
+    const auto offers = [&](WGPUPresentMode mode) {
+        return std::find(caps.presentModes, caps.presentModes + caps.presentModeCount, mode)
+               != caps.presentModes + caps.presentModeCount;
+    };
+    if (offers(WGPUPresentMode_Mailbox))
+        s->m_handles->presentMode = WGPUPresentMode_Mailbox;
+    else if (offers(WGPUPresentMode_Immediate))
+        s->m_handles->presentMode = WGPUPresentMode_Immediate;
     wgpuSurfaceCapabilitiesFreeMembers(caps);
     s->m_renderer = std::make_unique<WebGpuRenderer>(device, std::uint32_t(s->m_handles->format));
     if (!s->m_renderer->isValid())
@@ -786,7 +798,7 @@ bool WebGpuSurface::present(const Scene &scene, Atlas &atlas, int width, int hei
         config.width = std::uint32_t(width);
         config.height = std::uint32_t(height);
         config.alphaMode = m_handles->alpha;
-        config.presentMode = WGPUPresentMode_Fifo;
+        config.presentMode = m_handles->presentMode;
         wgpuSurfaceConfigure(m_handles->surface, &config);
         m_width = width;
         m_height = height;
