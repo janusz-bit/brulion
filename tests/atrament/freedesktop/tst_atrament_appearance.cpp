@@ -101,6 +101,22 @@ private Q_SLOTS:
         QCOMPARE(appearanceFrom(0u, std::nullopt, std::nullopt), Appearance{}); // (0: no preference)
     }
 
+    // GNOME's button layout: before ':' leading, after it trailing, unknown names left out.
+    void buttonLayouts()
+    {
+        using B = TitleButton;
+        const auto is = [](const TitleBarButtons &b, std::vector<B> leading, std::vector<B> trailing) {
+            return b.leading == leading && b.trailing == trailing;
+        };
+        QVERIFY(is(titleBarButtonsFrom("appmenu:minimize,maximize,close"), {}, {B::Minimize, B::Maximize, B::Close}));
+        QVERIFY(is(titleBarButtonsFrom("close,minimize:appmenu"), {B::Close, B::Minimize}, {}));
+        QVERIFY(is(titleBarButtonsFrom(":close"), {}, {B::Close}));
+        QVERIFY(is(titleBarButtonsFrom("icon,spacer:maximize,,close"), {}, {B::Maximize, B::Close}));
+        // No layout, or no ':': the default (minimize, maximize, close at the right).
+        QVERIFY(is(titleBarButtonsFrom(""), {}, {B::Minimize, B::Maximize, B::Close}));
+        QVERIFY(is(titleBarButtonsFrom("close"), {}, {B::Minimize, B::Maximize, B::Close}));
+    }
+
     void readFromThePortal()
     {
         Bus bus;
@@ -117,6 +133,18 @@ private Q_SLOTS:
         portal.values[{u"org.gnome.desktop.interface"_s, u"enable-animations"_s}] = false;
         portal.values[{u"org.gnome.desktop.interface"_s, u"text-scaling-factor"_s}] = 1.5;
         QCOMPARE(readServed(bus.address), (Appearance{true, true, true, 1.5f}));
+        // GNOME's buttons: close alone, at the left.
+        portal.values[{u"org.gnome.desktop.wm.preferences"_s, u"button-layout"_s}] = u"close:appmenu"_s;
+        std::atomic<bool> read = false;
+        TitleBarButtons buttons;
+        std::thread reader([&] {
+            buttons = readPortalButtonLayout(bus.address.toStdString());
+            read = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(read.load(), 10000);
+        reader.join();
+        QCOMPARE(buttons.leading, std::vector<TitleButton>{TitleButton::Close});
+        QVERIFY(buttons.trailing.empty());
         // A portal without the contrast nor GNOME's key (an older or another desktop's): the rest.
         portal.values.erase({u"org.freedesktop.appearance"_s, u"contrast"_s});
         portal.values.erase({u"org.gnome.desktop.interface"_s, u"enable-animations"_s});

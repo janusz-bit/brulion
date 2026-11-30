@@ -3505,6 +3505,10 @@ defaults otherwise). Tested by `tst_atrament_appearance`: the mapping (a text sc
 ones ignored), and a fake portal on a private bus (dark, high contrast, animations off, 1.5 × the
 text; a portal with only the colour scheme; a value of another type; no portal). **Not yet**: the
 portal's SettingChanged (a change while running: `Callbacks::appearanceChanged`).
+The title bar's buttons (`titleBarButtons()`, for the core's `titleBar` where the frame is the
+app's) come the same way from GNOME's `org.gnome.desktop.wm.preferences` `button-layout`
+(`titleBarButtonsFrom`: before ':' leading, after it trailing; appmenu and other names left out;
+none: minimize, maximize, close at the right).
 
 ### M4: the gallery on Linux, audited (2026-11-30)
 

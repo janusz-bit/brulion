@@ -59,6 +59,7 @@ public:
     void setTitle(std::u16string_view title) override;
     void inputStateChanged() override;
     Appearance appearance() const override { return m_platform.systemAppearance(); }
+    TitleBarButtons titleBarButtons() const override { return m_platform.systemTitleBarButtons(); }
     // The window manager's frame (X's managers draw one); its move and resize from a client-side
     // title bar as EWMH asks (_NET_WM_MOVERESIZE), minimize (WM_CHANGE_STATE), maximize
     // (_NET_WM_STATE).

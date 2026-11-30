@@ -50,6 +50,13 @@ public:
             m_appearance = readPortalAppearance();
         return *m_appearance;
     }
+    // The desktop's title bar buttons (GNOME's button-layout through the portal, read once).
+    const TitleBarButtons &systemTitleBarButtons() const
+    {
+        if (!m_buttons)
+            m_buttons = readPortalButtonLayout();
+        return *m_buttons;
+    }
 
     // A window's accessibility tree for screen readers (AT-SPI, atspi.h): connected to the
     // accessibility bus at the first window, as `appName`; nothing without a bus or a registry
@@ -92,6 +99,7 @@ protected:
 private:
     EventLoop m_loop;
     mutable std::optional<Appearance> m_appearance;
+    mutable std::optional<TitleBarButtons> m_buttons;
 #if defined(ATRAMENT_ATSPI)
     std::unique_ptr<AtspiBridge> m_atspi;
 #endif
