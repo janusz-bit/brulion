@@ -119,6 +119,9 @@ private Q_SLOTS:
 
     void readFromThePortal()
     {
+#if !defined(ATRAMENT_DBUS)
+        QSKIP("built without libdbus: the appearance is the defaults (noPortal)");
+#endif
         Bus bus;
         if (!bus.start())
             QSKIP("no dbus-daemon on PATH");
