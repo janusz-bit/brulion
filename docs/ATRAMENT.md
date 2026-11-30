@@ -2981,6 +2981,38 @@ the theme's tokens and nothing visual is written into a view as a number:
         journals; a folder opened and closed by clicks, a page opened and made the current row; ↑,
         ↓, Enter). **Not yet**: the menu (b), the drag (c), the self-test on the phone's drawer, the
         screenshots against ShellSidebar.
+    * **The shell in the new look (design, 2026-11-30; the lead)**: DESIGN.md "Nocny 2" and
+      docs/REDESIGN.md's shell, behind `Theme.newLook` (off: today's shell pixel for pixel, its
+      goldens unchanged), the QML shell and its Atrament slices together. docs/REDESIGN.md:290-293:
+      what the phone needs most changes the shell in place before the shell is Atrament's. In steps,
+      each with its `tst_newlook_goldens` shots (Atrament's with `--atrament-views`) and impeccable's
+      critique against the mockup:
+      1. *The phone's pill* (mockups `phone-capture/tasks-light`, `phone-agents/agents-dark`):
+         ShellBottomNav's capsule as DESIGN.md's `nav-pill` — 60 px on Layer 2, 12 px from the
+         sides and above the gesture inset, every item 48 px with its 11-px name under its icon, the
+         current one a Layer 4 capsule (not the accent pill). In BottomNavLook: `named` and
+         `nameSize`, the sizes and colours from the tokens; BottomNavView draws both from one
+         layout. The default tabs in the new look Dziennik, Zadania, Szukaj, Agenci (a person's own
+         choice of tabs kept).
+      2. *The capture button*: DESIGN.md's `capture-button` (56 px, coral) attached at the pill's
+         end — an item of the look's `items` with `capture` set, asking `capture {}`; the top bar's
+         "+" leaves the phone in the new look (one place for it). On the Agenci tab it is "Nowa
+         rozmowa" (a new conversation).
+      3. *Agenci as one destination* (the rail's and the pill's): the AI chat and Code mode under
+         one id `agents` (the conversations and projects in the tree's place); a violet dot on it
+         while an agent waits (DESIGN.md 428-429), counting every device's (the AI stream's model
+         of devices and their threads, docs/CODE.md). Code mode no longer swaps the rail.
+      4. *One bar at the bottom*: the pill hides with the keyboard; a view's composer or the
+         editing toolbar takes its place, never two bars.
+      5. Then the status bar (sync · the next alarm, amber · the running agent, violet), the
+         tree's Agenci section, the inspector's segments (Konspekt · Linki · Dzień · Graf).
+      Steps 2 and 3 on the phone in detail: the pill's tabs in the new look are four — Dziennik,
+      Zadania, Szukaj, Agenci (`code`) — unless the person chose their own (then their first
+      four); AppSettings keeps its five for the old look. Agenci is current in Code mode and opens
+      it; the pill shows in Code mode too, except while a thread is open (its composer takes the
+      bottom: one bar). The capture button sits at the pill's end with an 8-px gap, the capsule
+      narrower by it: BottomNavView draws it apart from the tabs and asks `capture {}`; QML runs
+      the top bar's quick capture, in Code mode a new conversation.
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
