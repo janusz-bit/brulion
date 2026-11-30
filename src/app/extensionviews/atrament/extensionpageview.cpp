@@ -886,6 +886,9 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
                                                               : std::pair{m_look.card, m_look.fg};
     const bool framed = style == ButtonStyle::Secondary;
     const bool normal = height > m_look.smallButtonHeight;
+    const float h = height > 0 ? height : m_look.smallButtonHeight;
+    // (An icon alone: a square, BButton's iconOnly; the icon BButton's size — larger on a normal one.)
+    const bool iconOnly = label.isEmpty() && !icon.isEmpty();
     // (A button that does nothing — a select with nothing to choose — is dimmed, takes no focus.)
     return buttonPaint(enabled ? focusable(at::div(), row, control) : at::div(), !framed, normal, surface, enabled)
             .disabled(!enabled)
@@ -894,7 +897,8 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
             .itemsCenter()
             .justifyCenter()
             .gap(normal ? 7 : 5)
-            .h(height > 0 ? height : m_look.smallButtonHeight)
+            .h(h)
+            .when(iconOnly, [h](at::Div &&d) { return std::move(d).px(0).w(h); })
             .minW0()
             .textColor(ink)
             .textSize(normal ? m_look.textSize : m_look.smallSize)
@@ -906,8 +910,14 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
                 w.stopPropagation();
             })
             .when(!icon.isEmpty(),
-                  [&](at::Div &&d) { return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, ink)); })
-            .child(at::div().minW0().lineClamp(1).child(at::text(u16View(label))))
+                  [&](at::Div &&d) {
+                      return std::move(d).child(
+                              editor::atr::iconElement(icon, normal ? m_look.menuIconSize : m_look.iconSize, ink));
+                  })
+            .when(!label.isEmpty(),
+                  [&](at::Div &&d) {
+                      return std::move(d).child(at::div().minW0().lineClamp(1).child(at::text(u16View(label))));
+                  })
             .child(tracker(row, std::max(control, 0)));
 }
 

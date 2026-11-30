@@ -37,8 +37,9 @@ std::pair<QString, QString> buttonWordsOf(const vt::Control &c)
 
 } // namespace
 
-// The header: its title (the heading's size, semibold, cut with "…"), its line under it muted, its
-// button at its end on the accent — on a phone its icon alone.
+// The header: its title (the heading's size, semibold, cut with "…"), its line under it muted (cut
+// so too: a line clamped, not kept from wrapping — that one would run on under the button), its
+// button at its end on the accent — on a phone its icon alone, a square.
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Header &h)
 {
     at::Div words = at::div()
@@ -52,13 +53,11 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Header &h)
                                            .textSize(m_look.headingSize)
                                            .leading(m_look.tightLineHeight)
                                            .fontSemibold()
-                                           .whitespaceNowrap()
                                            .lineClamp(1)
                                            .child(at::text(u16View(h.title))))
                             .child(h.text.isEmpty() ? at::AnyElement{}
                                                     : at::AnyElement(at::div()
                                                                              .textColor(m_look.muted)
-                                                                             .whitespaceNowrap()
                                                                              .lineClamp(1)
                                                                              .child(at::text(u16View(h.text)))));
     at::Div line = at::div().wFull().flexRow().itemsCenter().gap(12).child(std::move(words));

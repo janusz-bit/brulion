@@ -142,7 +142,8 @@ const QString kSource =
         "        } }),\n"
         "        b.ui.pictures({ { src = \"assets/kot.png\", alt = \"Kot\", caption = \"Mruczek\" }, \"https:\" .. "
         "\"//example.org/pies.png\" }, { label = \"Zwierzęta\" }),\n"
-        "        b.ui.header(\"Siłownia\", { text = \"Treningi\", button = b.ui.run(\"Odpocznij\", \"rest\") }),\n"
+        "        b.ui.header(\"Siłownia\", { text = \"Treningi w dzienniku, każdy dzień od nowa\", button = "
+        "b.ui.run(\"Odpocznij\", \"rest\") }),\n"
         "        b.ui.tabs({ { label = \"Ten\", view = \"v\", icon = \"dumbbell\" }, { label = \"Lista\", view = "
         "\"lista\", params = { a = 1 } } }, { label = \"Widoki\" }),\n"
         "        b.ui.timer({ stop = \"Pomiń\" }),\n"
@@ -740,6 +741,29 @@ private Q_SLOTS:
         // Its button stops it.
         QVERIFY(m_tw->simulateClick(centre(TimerLine, 0)));
         QTRY_COMPARE(m_model->timerRemaining(), 0);
+        // On a phone the header's button is its icon alone, a square; a line too long for the room
+        // left is cut, never drawn under the button.
+        m_view.update(*m_app, [](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+            ExtensionPageLook look = v.look();
+            look.touch = true;
+            look.controlHeight = 44;
+            v.setLook(look, cx);
+        });
+        m_tw->resize({300, 3000});
+        m_tw->settle();
+        const at::Rect button = *m_view.read(*m_app).partBounds(HeaderLine, 0);
+        QCOMPARE(button.width(), button.height());
+        QCOMPARE(button.height(), 44.0f);
+        const at::Rect header = *m_view.read(*m_app).partBounds(HeaderLine, ExtensionPageView::kLine);
+        const at::Color muted = m_view.read(*m_app).look().muted;
+        int words = 0;
+        for (const at::Primitive &p : m_tw->lastScene()->primitives())
+            if (const auto *glyph = std::get_if<at::MonochromeSprite>(&p);
+                glyph && glyph->color == muted && header.contains(glyph->bounds.center())) {
+                ++words;
+                QVERIFY2(glyph->bounds.right() <= button.left(), "a glyph of the header's line under its button");
+            }
+        QVERIFY(words > 5); // (its line is drawn)
         // The tabs: the view drawn raised; another tab opens its view.
         const at::AccessibilityNode *tabs = node(at::Role::TabList, u"Widoki");
         QVERIFY2(tabs, qPrintable(dump()));
