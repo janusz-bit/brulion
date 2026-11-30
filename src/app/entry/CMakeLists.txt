@@ -57,3 +57,15 @@ if(ANDROID AND TARGET brulion_atrament_android_ndk AND TARGET brulion_atrament_q
     target_link_options(brulionatrament PRIVATE LINKER:--as-needed -Wl,--gc-sections)
     brulion_set_warnings(brulionatrament)
 endif()
+
+# brulion-atrament.exe — the entry on Windows (windows/main.cpp): Atrament's Win32 platform, Qt's own
+# loop (QEventDispatcherWin32 dispatches the Atrament windows' messages; the platform's tasks and
+# timers run under it), UI Automation. Its start from the command line is the Linux entry's
+# (linux/linuxstart.cpp: nothing in it is Linux's). Tested by tst_app_entry_windows.
+if(TARGET brulion_atrament_win32)
+    qt_add_executable(brulion-atrament windows/main.cpp linux/linuxstart.h linux/linuxstart.cpp)
+    target_include_directories(brulion-atrament PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/linux)
+    target_link_libraries(brulion-atrament PRIVATE brulion_app_entry brulion_atrament_win32 brulion_ipc Qt6::Core)
+    target_compile_definitions(brulion-atrament PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
+    brulion_set_warnings(brulion-atrament)
+endif()

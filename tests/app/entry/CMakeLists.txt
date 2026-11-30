@@ -16,3 +16,10 @@ if(TARGET brulion_app_entry_linux)
     brulion_add_test(tst_app_entry_linux SOURCES tst_app_entry_linux.cpp LIBS brulion_app_entry_linux)
     target_compile_definitions(tst_app_entry_linux PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
+# The Windows entry (src/app/entry/windows/main.cpp): brulion-atrament.exe started, its window shown,
+# closed, the process ended with 0; no Qt Quick loaded.
+if(TARGET brulion-atrament AND WIN32)
+    brulion_add_test(tst_app_entry_windows SOURCES tst_app_entry_windows.cpp LIBS Qt6::Core psapi)
+    target_compile_definitions(tst_app_entry_windows PRIVATE BRULION_ATRAMENT_EXE="$<TARGET_FILE:brulion-atrament>")
+    add_dependencies(tst_app_entry_windows brulion-atrament)
+endif()
