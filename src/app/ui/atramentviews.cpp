@@ -241,6 +241,7 @@ void configure(views::PageTreeView &v, QQmlEngine *engine)
 {
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatShort);
 }
+void configure(views::PaletteView &, QQmlEngine *) { }
 void configure(views::DayPanelView &v, QQmlEngine *engine)
 {
     v.formatHuman = dateWords(engine, &brulion::ui::DatesHelper::formatHuman);

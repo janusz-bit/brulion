@@ -989,6 +989,11 @@
         <source>No matching commands</source>
         <translation>Brak pasujących poleceń</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/components/BCommandPalette.qml" line="31"/>
+        <source>Commands</source>
+        <translation>Polecenia</translation>
+    </message>
 </context>
 <context>
     <name>BConfirmDialog</name>
@@ -1326,6 +1331,11 @@
 <context>
     <name>BPalette</name>
     <message>
+        <location filename="../src/app/qml/components/BPaletteAtrament.qml" line="47"/>
+        <source>Results</source>
+        <translation>Wyniki</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/components/BPalette.qml" line="31"/>
         <source>Search…</source>
         <translation>Szukaj…</translation>
@@ -1377,6 +1387,21 @@
         <location filename="../src/app/qml/components/BQuickSwitcher.qml" line="61"/>
         <source>Search the notes for “%1”</source>
         <translation>Szukaj „%1” w notatkach</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BQuickSwitcher.qml" line="53"/>
+        <source>Pages</source>
+        <translation>Strony</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BQuickSwitcher.qml" line="55"/>
+        <source>commands only</source>
+        <translation>tylko polecenia</translation>
+    </message>
+    <message>
+        <location filename="../src/app/qml/components/BQuickSwitcher.qml" line="66"/>
+        <source>Commands</source>
+        <translation>Polecenia</translation>
     </message>
 </context>
 <context>

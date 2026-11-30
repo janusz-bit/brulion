@@ -1018,6 +1018,7 @@ FocusScope {
         sourceComponent: BCommandPalette {
             objectName: "shellPalette"
             commands: CommandModel.commands
+            scopeKeys: ShortcutMap.sequences["palette"] || ""
             onCommandIdActivated: (id) => CommandModel.run(id)
         }
     }
@@ -1043,6 +1044,7 @@ FocusScope {
             // The top bar's search field opens it: "> " turns to the commands, the last result
             // searches the notes' text.
             placeholderText: qsTr("Go to page… (> for commands)")
+            scopeKeys: ShortcutMap.sequences["page.switch"] || ""
             offerSearch: true
             commandPrefix: true
             onSearchRequested: (text) => AppController.search(text)

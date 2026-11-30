@@ -201,6 +201,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     foreach(_t tst_views_qml_atrament_drawing tst_views_qml_atrament_drawing_phone)
         set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_drawing_vault)
     endforeach()
+    # The command palette drawn by Atrament (qml/dev/PaletteAtramentSelfTest.qml, the shell's slice 4):
+    # Ctrl+K, a command typed, ↓ ↑, Enter running it; Escape; Ctrl+O's switcher opening a page; ">".
+    brulion_atrament_selftest(tst_views_qml_atrament_palette PHONE
+        ARGS --demo --route journals --editor-script palette-atrament-selftest --atrament-views
+            --size 1000x800 --now "2026-10-14 10:00")
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE
