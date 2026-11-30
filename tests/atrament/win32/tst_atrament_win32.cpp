@@ -14,6 +14,7 @@
 #include "win32/win32dragdrop.h"
 #include "win32/win32input.h"
 #include "win32/win32platform.h"
+#include "win32/win32system.h"
 #include "win32/win32tsf.h"
 
 #include <windows.h>
@@ -24,6 +25,7 @@
 #include <ole2.h>
 #include <textstor.h>
 #include <uiautomation.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <atomic>
@@ -319,6 +321,44 @@ TEST(dropEffects)
     const std::u16string path = u"C:\\Notatki\\Zażółć 😀.md";
     CHECK_EQ(utf16Of(utf8Of(path)), path);
     CHECK_EQ(utf8Of(u"ą"), std::string("\xc4\x85"));
+}
+
+TEST(fittedSizes)
+{
+    CHECK(fittedSize(400, 300, 0) == (PixelSize{400, 300}));
+    CHECK(fittedSize(400, 300, 200) == (PixelSize{200, 150}));
+    CHECK(fittedSize(300, 400, 200) == (PixelSize{150, 200}));
+    CHECK(fittedSize(100, 50, 200) == (PixelSize{100, 50})); // (never enlarged)
+    CHECK(fittedSize(4000, 3, 100) == (PixelSize{100, 1}));  // (never below a pixel)
+    CHECK(fittedSize(333, 333, 100) == (PixelSize{100, 100}));
+    CHECK(fittedSize(1001, 500, 100) == (PixelSize{100, 50}));
+}
+
+TEST(exifOrientations)
+{
+    CHECK_EQ(transformOfOrientation(1), std::uint32_t(WICBitmapTransformRotate0));
+    CHECK_EQ(transformOfOrientation(2), std::uint32_t(WICBitmapTransformFlipHorizontal));
+    CHECK_EQ(transformOfOrientation(3), std::uint32_t(WICBitmapTransformRotate180));
+    CHECK_EQ(transformOfOrientation(4), std::uint32_t(WICBitmapTransformFlipVertical));
+    CHECK_EQ(transformOfOrientation(5), std::uint32_t(WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal));
+    CHECK_EQ(transformOfOrientation(6), std::uint32_t(WICBitmapTransformRotate90));
+    CHECK_EQ(transformOfOrientation(7), std::uint32_t(WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal));
+    CHECK_EQ(transformOfOrientation(8), std::uint32_t(WICBitmapTransformRotate270));
+    CHECK_EQ(transformOfOrientation(0), std::uint32_t(WICBitmapTransformRotate0));
+    CHECK_EQ(transformOfOrientation(9), std::uint32_t(WICBitmapTransformRotate0));
+}
+
+TEST(filterPatterns)
+{
+    CHECK(filterPatternOf(u"application/pdf") == u"*.pdf");
+    CHECK(filterPatternOf(u"text/markdown") == u"*.md;*.markdown");
+    CHECK(filterPatternOf(u"text/plain") == u"*.txt");
+    CHECK(filterPatternOf(u"image/png") == u"*.png");
+    CHECK(filterPatternOf(u"image/jpeg") == u"*.jpg;*.jpeg");
+    CHECK(filterPatternOf(u"image/*") == u"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.heic;*.heif;*.tif;*.tiff");
+    CHECK(filterPatternOf(u"audio/*") == u"*.mp3;*.m4a;*.ogg;*.opus;*.wav;*.flac");
+    CHECK(filterPatternOf(u"*/*").empty());
+    CHECK(filterPatternOf(u"application/x-unknown").empty());
 }
 
 TEST(logicalPoints)
@@ -2020,6 +2060,197 @@ TEST(dragAndDropThroughOle)
     CHECK(dropped.files == sent.files);
     CHECK(!dropped.texts.empty() && dropped.texts[0].second == u"Zażółć gęślą jaźń");
     object->Release();
+}
+
+namespace {
+
+// A picture encoded by WIC (PNG or JPEG) from straight RGBA pixels, with an EXIF Orientation when
+// asked (JPEG) — the bytes a note's attachment would hold.
+std::vector<std::uint8_t> encodedPicture(const GUID &container, int width, int height,
+                                         const std::vector<std::uint8_t> &rgba, int orientation = 0)
+{
+    std::vector<std::uint8_t> out;
+    IWICImagingFactory *factory = nullptr;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                reinterpret_cast<void **>(&factory))))
+        return out;
+    IStream *stream = nullptr;
+    CreateStreamOnHGlobal(nullptr, TRUE, &stream);
+    IWICBitmapEncoder *encoder = nullptr;
+    IWICBitmapFrameEncode *frame = nullptr;
+    IPropertyBag2 *options = nullptr;
+    factory->CreateEncoder(container, nullptr, &encoder);
+    encoder->Initialize(stream, WICBitmapEncoderNoCache);
+    encoder->CreateNewFrame(&frame, &options);
+    frame->Initialize(options);
+    frame->SetSize(UINT(width), UINT(height));
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppRGBA;
+    IWICBitmap *bitmap = nullptr;
+    factory->CreateBitmapFromMemory(UINT(width), UINT(height), GUID_WICPixelFormat32bppRGBA, UINT(width * 4),
+                                    UINT(rgba.size()), const_cast<BYTE *>(rgba.data()), &bitmap);
+    frame->SetPixelFormat(&format);
+    if (orientation) {
+        IWICMetadataQueryWriter *writer = nullptr;
+        if (SUCCEEDED(frame->GetMetadataQueryWriter(&writer))) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            value.vt = VT_UI2;
+            value.uiVal = USHORT(orientation);
+            writer->SetMetadataByName(L"/app1/ifd/{ushort=274}", &value);
+            writer->Release();
+        }
+    }
+    frame->WriteSource(bitmap, nullptr);
+    frame->Commit();
+    encoder->Commit();
+    HGLOBAL memory = nullptr;
+    GetHGlobalFromStream(stream, &memory);
+    STATSTG stat{};
+    stream->Stat(&stat, STATFLAG_NONAME);
+    const auto *bytes = static_cast<const std::uint8_t *>(GlobalLock(memory));
+    out.assign(bytes, bytes + stat.cbSize.QuadPart);
+    GlobalUnlock(memory);
+    for (IUnknown *u : std::initializer_list<IUnknown *>{bitmap, options, frame, encoder, stream, factory})
+        if (u)
+            u->Release();
+    return out;
+}
+
+} // namespace
+
+TEST(picturesDecodedByWic)
+{
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    // 4 × 2: red, green, blue, half-transparent white; then black, white, grey, transparent.
+    const std::vector<std::uint8_t> rgba = {255, 0, 0, 255, 0,   255, 0,   255, 0,   0,   255, 255, 255, 255, 255, 128,
+                                            0,   0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0,   0,   0,   0};
+    const std::vector<std::uint8_t> png = encodedPicture(GUID_ContainerFormatPng, 4, 2, rgba);
+    CHECK(!png.empty());
+    const auto image = platform->decodeImage(png, 0);
+    CHECK(image.has_value());
+    if (image) {
+        CHECK_EQ(image->width, 4);
+        CHECK_EQ(image->height, 2);
+        CHECK_EQ(image->pixels.size(), 32u);
+        // Premultiplied: the half-transparent white is 128 × 128 / 255 ≈ 128 grey, alpha 128.
+        const std::vector<std::uint8_t> first(image->pixels.begin(), image->pixels.begin() + 12);
+        CHECK(first == (std::vector<std::uint8_t>{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255}));
+        CHECK(std::abs(int(image->pixels[12]) - 128) <= 1 && image->pixels[15] == 128);
+        CHECK_EQ(int(image->pixels[31]), 0);
+    }
+    // Fitted: the longer side at most 2 (never enlarged at 100).
+    const auto fitted = platform->decodeImage(png, 2); // (not "small": a macro of rpcndr.h)
+    CHECK(fitted && fitted->width == 2 && fitted->height == 1);
+    const auto same = platform->decodeImage(png, 100);
+    CHECK(same && same->width == 4 && same->height == 2);
+    // Broken or empty bytes: nothing.
+    const std::vector<std::uint8_t> broken = {0x89, 'P', 'N', 'G', 1, 2, 3};
+    CHECK(!platform->decodeImage(broken, 0));
+    CHECK(!platform->decodeImage({}, 0));
+    // From another thread at once (the picture cache's workers).
+    std::optional<DecodedImage> fromWorker;
+    std::thread worker([&] { fromWorker = platform->decodeImage(png, 0); });
+    worker.join();
+    CHECK(fromWorker && fromWorker->width == 4);
+}
+
+TEST(photoTurnedAsItsExifSays)
+{
+    // A phone's photo taken upright: stored 32 × 16 — its top half red, its bottom half blue — with
+    // Orientation 6 (turn 90° clockwise): it stands 16 × 32, the stored top now its right half.
+    // (Halves, not rows: JPEG blurs colour over 2 × 2 pixels.)
+    auto platform = std::shared_ptr<Win32Platform>(Win32Platform::create());
+    if (!platform)
+        SKIP("no window class");
+    std::vector<std::uint8_t> rgba;
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 32; ++x) {
+            const bool top = y < 8;
+            rgba.insert(rgba.end(), {std::uint8_t(top ? 250 : 5), 5, std::uint8_t(top ? 5 : 250), 255});
+        }
+    const std::vector<std::uint8_t> jpeg = encodedPicture(GUID_ContainerFormatJpeg, 32, 16, rgba, 6);
+    const auto image = platform->decodeImage(jpeg, 0);
+    CHECK(image.has_value());
+    if (!image)
+        return;
+    if (image->width == 32)
+        SKIP("this WIC wrote no EXIF Orientation (Wine's JPEG encoder)");
+    CHECK_EQ(image->width, 16);
+    CHECK_EQ(image->height, 32);
+    const auto at = [&](int x, int y) { return &image->pixels[std::size_t(y * image->width + x) * 4]; };
+    CHECK(at(13, 4)[0] > 200 && at(13, 27)[0] > 200); // the right half: red
+    CHECK(at(2, 4)[2] > 200 && at(2, 27)[2] > 200);   // the left half: blue
+    // Fitted after turning: the longer side (now the height) at most 8.
+    const auto fitted = platform->decodeImage(jpeg, 8);
+    CHECK(fitted && fitted->width == 4 && fitted->height == 8);
+}
+
+namespace {
+
+// The answer to the file dialog this thread shows (a thread timer runs inside its modal loop): the
+// dialog's OK or Cancel, as a person would press it.
+UINT_PTR g_dialogAnswer = 0;
+void CALLBACK answerDialog(HWND, UINT, UINT_PTR timer, DWORD)
+{
+    HWND dialog = nullptr;
+    EnumThreadWindows(
+            GetCurrentThreadId(),
+            [](HWND hwnd, LPARAM found) -> BOOL {
+                wchar_t name[16] = {};
+                GetClassNameW(hwnd, name, 16);
+                if (std::wstring(name) == L"#32770" && IsWindowVisible(hwnd)) {
+                    *reinterpret_cast<HWND *>(found) = hwnd;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&dialog));
+    if (!dialog)
+        return;
+    KillTimer(nullptr, timer);
+    PostMessageW(dialog, WM_COMMAND, MAKEWPARAM(UINT(g_dialogAnswer), BN_CLICKED), 0);
+}
+
+} // namespace
+
+TEST(filesPickedInTheSystemDialog)
+{
+    LiveWindow<Sample> live({240, 80});
+    // Saving: the suggested name (a path: its folder, its name) taken with OK.
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::u16string folder = reinterpret_cast<const char16_t *>(temp);
+    const std::u16string suggested = folder + u"notatka-zażółć.md";
+    DeleteFileW(reinterpret_cast<LPCWSTR>(suggested.c_str()));
+    std::optional<std::vector<std::string>> saved;
+    FilePickRequest save;
+    save.kind = FilePickRequest::Kind::SaveFile;
+    save.title = u"Zapisz notatkę";
+    save.mimeTypes = {u"text/markdown"};
+    save.suggestedName = suggested;
+    g_dialogAnswer = IDOK;
+    SetTimer(nullptr, 0, 300, answerDialog);
+    CHECK(live.platform->pickFiles(save, [&](std::vector<std::string> paths) { saved = std::move(paths); }));
+    CHECK(!saved); // (never inside the call)
+    CHECK(live.waitFor([&] { return saved.has_value(); }, 30s));
+    if (saved) {
+        CHECK_EQ(saved->size(), 1u);
+        if (!saved->empty())
+            CHECK(utf16Of(saved->front()).ends_with(u"notatka-zażółć.md"));
+    }
+    // Opening: cancelled, nothing.
+    std::optional<std::vector<std::string>> opened;
+    FilePickRequest open;
+    open.kind = FilePickRequest::Kind::OpenFiles;
+    open.mimeTypes = {u"image/*", u"application/pdf"};
+    g_dialogAnswer = IDCANCEL;
+    SetTimer(nullptr, 0, 300, answerDialog);
+    CHECK(live.platform->pickFiles(open, [&](std::vector<std::string> paths) { opened = std::move(paths); }));
+    CHECK(live.waitFor([&] { return opened.has_value(); }, 30s));
+    CHECK(opened && opened->empty());
 }
 
 TEST(tasksAndTimers)

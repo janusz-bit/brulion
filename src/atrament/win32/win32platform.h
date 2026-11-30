@@ -40,6 +40,11 @@ public:
     void writeClipboard(std::u16string_view text) override;
     std::optional<std::u16string> readClipboard() override;
     std::chrono::milliseconds doubleClickInterval() const override;
+    // The system's file dialog (IFileOpenDialog / IFileSaveDialog), shown by the loop, owned by the
+    // active window; `done` gets the choice afterwards.
+    bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    // WIC's decoders (win32system.h), any thread.
+    std::optional<DecodedImage> decodeImage(std::span<const std::uint8_t> bytes, int maxSide) override;
 
     // The loop: the windows' messages, posted tasks and due timers, until every window opened is
     // closed (its exit code: 0) or WM_QUIT comes (its code).

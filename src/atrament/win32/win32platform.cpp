@@ -3,6 +3,7 @@
 #include "raster/raster.h"
 #include "ui/taskqueue.h"
 #include "win32/win32input.h"
+#include "win32/win32system.h"
 #include "win32/win32window_p.h"
 
 #include <windows.h>
@@ -762,6 +763,23 @@ TimerId Win32Platform::postDelayed(std::chrono::milliseconds delay, std::functio
 void Win32Platform::cancel(TimerId timer)
 {
     m_state->queue.cancel(timer);
+}
+
+bool Win32Platform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)
+{
+    // (Never inside the call: the dialog is modal, the caller may be in the middle of an event.)
+    post([this, request, done = std::move(done)] {
+        HWND owner = GetActiveWindow();
+        if (!owner && !m_state->windows.empty())
+            owner = m_state->windows.front()->hwnd();
+        done(showFileDialog(owner, request));
+    });
+    return true;
+}
+
+std::optional<DecodedImage> Win32Platform::decodeImage(std::span<const std::uint8_t> bytes, int maxSide)
+{
+    return decodeWithWic(bytes, maxSide);
 }
 
 std::chrono::milliseconds Win32Platform::doubleClickInterval() const

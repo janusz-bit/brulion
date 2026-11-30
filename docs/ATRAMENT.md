@@ -3552,6 +3552,14 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   allows it; the drop reads the data (the text; the files as UTF-8 paths) into `dropped`.
   `startDrag` drags the app's data out (`DoDragDrop` with a data object of its text and files)
   during the press that began it.
+* **M5's hook** (`win32system.h`): `Platform::decodeImage` decodes with WIC (any thread: COM
+  initialised for a worker that has none) — the frame scaled so its longer side fits (never
+  enlarged), turned as its EXIF Orientation says (`IWICBitmapFlipRotator`; JPEG's App1 IFD,
+  TIFF's, HEIF's), converted to premultiplied RGBA8; nothing for broken bytes. `Platform::pickFiles`
+  shows `IFileOpenDialog` / `IFileSaveDialog` from the loop (never inside the call), owned by the
+  active window: one file, several, a folder or a name to save (a suggested path: its folder
+  opened, its name proposed), filters from the request's MIME types (`image/*`, `application/pdf`,
+  `text/markdown`… then any file); `done` gets the UTF-8 paths, nothing when cancelled.
 * **Windows' appearance**: dark apps, a contrast theme, animations off and the text size (core's `Appearance`,
   read again on `WM_SETTINGCHANGE`); the title bar follows dark apps
   (`DWMWA_USE_IMMERSIVE_DARK_MODE`); the views get it through `PlatformWindow::appearance()` and
@@ -3569,7 +3577,7 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 45 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 51 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
@@ -3582,12 +3590,17 @@ program whose PE import table names no Qt DLL. Both the golden made under Wine (
 MSVC's frame agree within the goldens' tolerance.
 
 **M4's gate on Windows.** The gate names Linux and Android (the app with no QtGui / QtQuick
-loaded); Windows' part of it is the same measure: `atrament-gallery-win32` runs with no Qt DLL
-imported (its PE import table: `user32`, `gdi32`, `imm32`, `dwmapi`, `advapi32`, `ole32`,
-`oleaut32`, `uiautomationcore`, `kernel32` and the C++ runtime — checked by `galleryWithoutQt` in every
-Windows run) and draws, types, reads aloud and composes as above. The app itself on the platform
-waits for M3 (no QML in its journey) and for its entry, as on Linux: a `main` that makes a
-Win32Platform instead of the Qt host, the views the shell needs drawn by Atrament.
+loaded); Windows' part of it is the same measure, met for the platform: `atrament-gallery-win32`
+imports no Qt DLL (its PE import table: `user32`, `gdi32`, `imm32`, `dwmapi`, `advapi32`, `ole32`,
+`oleaut32`, `uiautomationcore`, `shell32`, `windowscodecs`, `kernel32` and the C++ runtime —
+checked by `galleryWithoutQt` in every Windows run) and the platform does everything the app
+needs of a system without Qt: windows and frames (the CPU renderer or the GPU's through D3D12),
+the mouse, the keyboard, touch and pen, input methods (IMM32 and TSF), the clipboard, drag and
+drop, per-monitor DPI, the system's look and motion, UI Automation (with text ranges), pictures
+decoded by WIC and the file dialog (M5's hook). What is left is the app's side, as on Linux:
+its `main` making a Win32Platform instead of the Qt host once M3 has taken QML out of its
+journey, and the share sheet (Windows' DataTransferManager is WinRT: its sheet cannot be driven
+by a test, so it waits for a person to check it).
 
 **The GPU renderer on Win32**: the window offers each frame to the GPU stream's `GpuPresenter`
 first (`NativeSurface::Win32`: the HWND), behind `BRULION_ATRAMENT_RENDERER=gpu`; the DIB path draws
