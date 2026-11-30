@@ -1,0 +1,45 @@
+# diag only (never on main): Atrament's WebGPU renderer on Windows — wgpu-native built small
+# (scripts/wgpu-native-windows.sh), Atrament without Qt (scripts/atrament-cross) with the renderer,
+# atrament-gpu-check on the runner's adapter (no GPU: WARP) and the Win32 tests.
+name: GPU Win32 (diag)
+
+on:
+  push:
+    branches: [diag/gpu-win32]
+  workflow_dispatch:
+
+jobs:
+  gpu:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: wgpu-native (D3D12 + WGSL)
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          start=$(date +%s)
+          scripts/wgpu-native-windows.sh "$RUNNER_TEMP/wgpu"
+          echo "wgpu-native built in $(( $(date +%s) - start )) s"
+      - name: Build Atrament with the renderer (CMake, Ninja, Release)
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja -y --no-progress }
+          $w = "$env:RUNNER_TEMP/wgpu"
+          cmake -S scripts/atrament-cross -B build-atrament -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DBRULION_WEBGPU_INCLUDE_DIR=$w/include" "-DBRULION_WEBGPU_LIBRARY=$w/lib/wgpu_native.dll.lib"
+          cmake --build build-atrament
+          Copy-Item "$w/lib/wgpu_native.dll" build-atrament/atrament/gpu/
+      - name: atrament-gpu-check
+        run: |
+          build-atrament/atrament/gpu/atrament-gpu-check.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: tst_atrament_win32
+        run: ctest --test-dir build-atrament --output-on-failure --timeout 600
