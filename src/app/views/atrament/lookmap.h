@@ -9,9 +9,11 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <QtGlobal>
 
 #include <cstddef>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -84,6 +86,62 @@ std::vector<T> mapsAs(const QVariantList &list, T (*parse)(const QVariantMap &))
     return out;
 }
 
+// Theme.qml's tokens as every view drawn by Atrament reads them (docs/ATRAMENT.md "Looks from the
+// theme's tokens"): the host gives them once, its look's `theme` map (Theme.atramentTokens); what the
+// map lacks, or gives as no number (or a negative size), keeps today's desktop value ("Nocny"). A
+// view's look holds them and its own colour roles; a size in a view is a token, or a named field of
+// its look with its value today as the default — never a number in the view's code.
+struct ThemeTokens {
+    float space1 = 4, space2 = 8, space3 = 12, space4 = 16, space5 = 20, space6 = 24, space8 = 32;
+    float radiusXs = 4, radiusSm = 7, radius = 10, radiusLg = 14, radiusXl = 22, radiusSheet = 28;
+    float textXs = 11, textSm = 12, textBase = 14, textControl = 14, textMd = 15, textLg = 17, textXl = 20;
+    float textEditor = 16;
+    float lineHeightTight = 1.25f, lineHeight = 1.5f, lineHeightLoose = 1.65f; // factors of a size
+    float touchTarget = 28, controlHeight = 34;
+    float iconSizeSm = 14, iconSize = 16, iconSizeLg = 20;
+    std::u16string fontUi, fontEditor, fontMono;
+    bool touch = false;  // Theme.touchUi
+    bool narrow = false; // a phone-narrow window
+
+    // A line's height in px for a size and a factor (Theme.lineHeightPx: rounded).
+    static float lineHeightPx(float size, float factor) { return float(qRound(size * factor)); }
+    static ThemeTokens fromMap(const QVariantMap &theme);
+};
+
+inline ThemeTokens ThemeTokens::fromMap(const QVariantMap &theme)
+{
+    ThemeTokens t;
+    using Field = std::pair<const char *, float ThemeTokens::*>;
+    static constexpr Field kSizes[] = {
+            {"space1", &ThemeTokens::space1},           {"space2", &ThemeTokens::space2},
+            {"space3", &ThemeTokens::space3},           {"space4", &ThemeTokens::space4},
+            {"space5", &ThemeTokens::space5},           {"space6", &ThemeTokens::space6},
+            {"space8", &ThemeTokens::space8},           {"radiusXs", &ThemeTokens::radiusXs},
+            {"radiusSm", &ThemeTokens::radiusSm},       {"radius", &ThemeTokens::radius},
+            {"radiusLg", &ThemeTokens::radiusLg},       {"radiusXl", &ThemeTokens::radiusXl},
+            {"radiusSheet", &ThemeTokens::radiusSheet}, {"textXs", &ThemeTokens::textXs},
+            {"textSm", &ThemeTokens::textSm},           {"textBase", &ThemeTokens::textBase},
+            {"textControl", &ThemeTokens::textControl}, {"textMd", &ThemeTokens::textMd},
+            {"textLg", &ThemeTokens::textLg},           {"textXl", &ThemeTokens::textXl},
+            {"textEditor", &ThemeTokens::textEditor},   {"lineHeightTight", &ThemeTokens::lineHeightTight},
+            {"lineHeight", &ThemeTokens::lineHeight},   {"lineHeightLoose", &ThemeTokens::lineHeightLoose},
+            {"touchTarget", &ThemeTokens::touchTarget}, {"controlHeight", &ThemeTokens::controlHeight},
+            {"iconSizeSm", &ThemeTokens::iconSizeSm},   {"iconSize", &ThemeTokens::iconSize},
+            {"iconSizeLg", &ThemeTokens::iconSizeLg}};
+    for (const auto &[key, field] : kSizes) {
+        bool number = false;
+        const float value = theme.value(QString::fromLatin1(key)).toFloat(&number);
+        if (number && value >= 0)
+            t.*field = value;
+    }
+    t.fontUi = theme.value(QStringLiteral("fontUi")).toString().toStdU16String();
+    t.fontEditor = theme.value(QStringLiteral("fontEditor")).toString().toStdU16String();
+    t.fontMono = theme.value(QStringLiteral("fontMono")).toString().toStdU16String();
+    t.touch = theme.value(QStringLiteral("touch")).toBool();
+    t.narrow = theme.value(QStringLiteral("narrow")).toBool();
+    return t;
+}
+
 // A request's arguments with the pointer where it was asked (x, y: a menu opened there).
 inline QVariantMap withPointer(QVariantMap args, atrament::Point at)
 {
@@ -92,15 +150,23 @@ inline QVariantMap withPointer(QVariantMap args, atrament::Point at)
     return args;
 }
 
-// `Look` from the map: its tables' fields, its uiFamily; the rest its defaults.
+// `Look` from the map: its tables' fields; the rest its defaults (a look of the theme's tokens).
 template<class Look, std::size_t C, std::size_t S>
-Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S])
+Look lookFields(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S])
 {
     Look t;
     for (const auto &[key, field] : colors)
         t.*field = colorAt(look, QString::fromLatin1(key), t.*field);
     for (const auto &[key, field] : sizes)
         t.*field = numberAt(look, QString::fromLatin1(key), t.*field);
+    return t;
+}
+
+// lookFields and the look's uiFamily (a look not yet of the theme's tokens).
+template<class Look, std::size_t C, std::size_t S>
+Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S])
+{
+    Look t = lookFields(look, colors, sizes);
     t.uiFamily = look.value(QStringLiteral("uiFamily")).toString().toStdU16String();
     return t;
 }

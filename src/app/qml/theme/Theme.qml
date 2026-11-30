@@ -411,6 +411,21 @@ QtObject {
     function lineHeightPx(pixelSize: real, ratio: var): int {
         return Math.round(pixelSize * (ratio === undefined ? lineHeight : ratio))
     }
+    /// The tokens the views drawn by Atrament read (their look's `theme` map: views/atrament/lookmap.h
+    /// ThemeTokens) — one map, so a new design is a change of tokens, not of each view's code.
+    readonly property var atramentTokens: ({
+        space1: theme.space1, space2: theme.space2, space3: theme.space3, space4: theme.space4,
+        space5: theme.space5, space6: theme.space6, space8: theme.space8,
+        radiusXs: theme.radiusXs, radiusSm: theme.radiusSm, radius: theme.radius, radiusLg: theme.radiusLg,
+        radiusXl: theme.radiusXl, radiusSheet: theme.radiusSheet,
+        textXs: theme.textXs, textSm: theme.textSm, textBase: theme.textBase, textControl: theme.textControl,
+        textMd: theme.textMd, textLg: theme.textLg, textXl: theme.textXl, textEditor: theme.textEditor,
+        lineHeightTight: theme.lineHeightTight, lineHeight: theme.lineHeight, lineHeightLoose: theme.lineHeightLoose,
+        touchTarget: theme.touchTarget, controlHeight: theme.controlHeight,
+        iconSizeSm: theme.iconSizeSm, iconSize: theme.iconSize, iconSizeLg: theme.iconSizeLg,
+        fontUi: theme.fontUi, fontEditor: theme.fontEditor, fontMono: theme.fontMono,
+        touch: theme.touchUi, narrow: theme.narrow
+    })
     /// The UI font at the base size (fontUi, textBase) — a default for a component's `font`.
     property font fontUiBase
     fontUiBase.family: fontUi
