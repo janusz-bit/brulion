@@ -2543,6 +2543,32 @@ the chrome around them, until the view's route shows no QML item ("No QML in the
     it through ChatView.copyText). Tests: dragSelectsAndCopies, selectionAcrossBlocks,
     clickClearsTheSelection, menuOnTheSelection. Left: touch (Select text and handles), a table's
     cells, a selection across messages.
+    **Next, the parts of a message still QML** (design, 2026-11-30): a message's work log
+    (ChatActivity: "Worked for …", its tool calls and plan, kept on the device) and a message with
+    drawings (ChatSegments: its text and its charts, diagrams and formulas) stay QML for now,
+    placed by Atrament in the message's row as the page places its foreign rows ("Rows Atrament
+    does not draw yet"), so the chat drawn by Atrament lacks nothing the QML list shows and can
+    become `viewsAtrament`'s:
+    * **The view** keeps, per message (by its number), the heights the host told for its hosted
+      parts — `worklog` (a box above the bubble, as wide as the row's bubble may be) and `drawings`
+      (the bubble's content, in place of its blocks, when the model's `segments` role is not empty;
+      as wide as the bubble may be) —, draws a box of that height for each (none while the height
+      is 0: a message without a work log), aria-hidden (the item's nodes are Qt Quick's), and
+      records where the frame laid each out: `hostedParts()` — {row, number, part, bounds} of the
+      last frame. `setPartHeight(number, part, px)` draws the next frame.
+    * **AtramentView**, for a view with hosted parts and a `partDelegate` (a QQmlComponent: its
+      required properties `row`, `number`, `part`), after each frame: an item per hosted part
+      painted (kept by number and part, made once), put on its box (x, y, width); its height told
+      back as it changes; the items of parts not painted for two frames hidden, and gone once far
+      away (more than a screen of rows: ModelRows' rows around the view). The pointer and keys over
+      an item are its own (a tool call's fold, a drawing's click); the wheel goes to the list.
+    * **ChatAtramentList's delegate** shows ChatActivity for `worklog` (the work log read from
+      ChatView by the message's number) and ChatSegments for `drawings` (the row's `segments`);
+      its height is the component's.
+    Tests: the view's boxes and recorded parts (heights told, none at 0, the drawings in the
+    bubble's place, parts of rows not shown not recorded); the self-test: a work log written into
+    the device's state and a conversation with a chart — the work log above the answer, the chart
+    in its bubble, a click on the work log folding it open.
 
 ### After the three views
 
