@@ -94,23 +94,6 @@ FocusScope {
         lines: cards
         maximumWidth: root.maximumWidth
         Accessible.name: root.tab === "review" ? qsTr("Review") : root.tab === "stats" ? qsTr("Statistics") : root.tab === "notes" ? qsTr("Notes to review") : qsTr("Decks")
-
-        // (Its header, its tabs, the decks' grouping and the deck a review is about are the
-        // flashcards' views' own: b.ui.header, b.ui.tabs, drawn on their page — place "page".)
-        header: Item {
-            width: lines.width
-            height: errorText.visible ? errorText.y + errorText.height + Theme.space3 : Theme.space3
-            BText {
-                id: errorText
-                x: lines.inset
-                y: Theme.narrow ? Theme.space3 : Theme.space5
-                width: lines.lineWidth
-                visible: cards.error !== ""
-                text: qsTr("The view could not be drawn: %1").arg(cards.error)
-                color: Theme.danger
-                wrapMode: Text.Wrap
-            }
-        }
     }
 
     BEmptyState {

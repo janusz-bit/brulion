@@ -28500,6 +28500,11 @@ Trafia tu też print() Twoich rozszerzeń.</translation>
 <context>
     <name>ShellExtensionView</name>
     <message>
+        <location filename="../src/app/qml/shell/ShellExtensionView.qml" line="332"/>
+        <source>The view could not be drawn: %1</source>
+        <translation>Nie udało się narysować widoku: %1</translation>
+    </message>
+    <message>
         <location filename="../src/app/qml/shell/ShellExtensionView.qml" line="68"/>
         <location filename="../src/app/qml/shell/ShellExtensionView.qml" line="80"/>
         <source>done</source>

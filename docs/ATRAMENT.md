@@ -3148,6 +3148,14 @@ view passes its self-test on the desktop and the phone:
    and no widest; ShellExtensionView uses Atrament embedded too. Open: a wheel over the view is
    the window's whenever a hitbox is under the pointer (`Window::dispatchMouse`), so the page
    holding it does not scroll by the wheel there — asked of the core (the test expects the fix).
+   **What stays QML of an extension's page** (2026-11-30), with Atrament drawing its lines: the
+   route (GymView, HabitsView, FlashcardsView, ExtensionRouteView — the route's params, the
+   navigation, its keys N and Escape, the "off" state with "Switch on"), ShellExtensionView's
+   header — the view's error when its render fails, the generic route's title and "Built-in view"
+   (none over a view with its own header: `hasHeader`) — and what opens over the page: the
+   questions (ShellExtensionQuestion), the menus, the date picker, a heat cell's BToolTip, the
+   toasts. All of it is the shell's, as for the app's other views: it goes with the shell (M5),
+   not with the extension views. The routes' error lines are one now, ShellExtensionView's.
 7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's
    "Extension API" page in every language; the self-test `extension-atrament-selftest` with
    `--atrament-views` (the gym's Today: a set added and its stepper typed into, a tab, the
@@ -3158,8 +3166,10 @@ view passes its self-test on the desktop and the phone:
    and Page Up, "Add habit" asking its form. **The gym's** too (`tst_extensionviews_qml_atrament_gym`
    and `_phone`, the gym switched on by the test): "Start a workout" and the dialog's plan clicked,
    the first exercise's weight typed into its stepper (a click, Ctrl+A, 90, Enter) and written to
-   its line, "+ set" starting the rest timer drawn on the page, its Skip, the Progress tab. Open:
-   the types of the options, the measurements.
+   its line, "+ set" starting the rest timer drawn on the page, its Skip, the Progress tab. **The
+   measurements** (2026-11-30, docs/PERFORMANCE.md "Atrament's extension views"): a 900-line view's
+   first frame 7 ms, a scroll step 0.5 ms (0.9 with the CPU renderer), a tap 12 ms — the Luau
+   render's. Open: the types of the options; the QML list's frames over the same model.
 
 ### M4: the core's part — what the own platforms need from it (lead's decisions, 2026-11-30)
 

@@ -314,6 +314,28 @@ ListView {
         }
     }
 
+    // A page's header unless its route gives its own: the view's error when its render fails
+    // (both drawers: Atrament's lines are under it).
+    header: list.embedded ? null : errorHeader
+    Component {
+        id: errorHeader
+        Item {
+            width: list.width
+            height: errorText.visible ? errorText.y + errorText.height + Theme.space3 : Theme.space3
+            BText {
+                id: errorText
+                objectName: "extensionViewError"
+                x: list.inset
+                y: Theme.narrow ? Theme.space3 : Theme.space5
+                width: list.lineWidth
+                visible: list.lines.error !== ""
+                text: qsTr("The view could not be drawn: %1").arg(list.lines.error)
+                color: Theme.danger
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
     model: list.usesAtrament ? null : lines
     TouchFlick.enabled: !list.embedded
     clip: !list.embedded

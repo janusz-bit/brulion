@@ -110,21 +110,6 @@ FocusScope {
         lines: habits
         maximumWidth: root.maximumWidth
         Accessible.name: qsTr("Habits")
-
-        header: Item {
-            width: lines.width
-            height: errorText.visible ? errorText.y + errorText.height + Theme.space3 : Theme.space3
-            BText {
-                id: errorText
-                x: lines.inset
-                y: Theme.narrow ? Theme.space3 : Theme.space5
-                width: lines.lineWidth
-                visible: habits.error !== ""
-                text: qsTr("The view could not be drawn: %1").arg(habits.error)
-                color: Theme.danger
-                wrapMode: Text.Wrap
-            }
-        }
     }
 
     BEmptyState {

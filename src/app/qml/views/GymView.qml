@@ -102,23 +102,6 @@ FocusScope {
                          : root.tab === "volume" ? qsTr("Weekly volume")
                          : root.tab === "weight" ? qsTr("Body weight")
                          : root.tab === "catalog" || root.tab === "exercise" ? qsTr("Exercise catalog") : qsTr("Progress")
-
-        // (Its header, its tabs and the rest timer are the gym's view's own: b.ui.header, b.ui.tabs,
-        // b.ui.timer, drawn on its page — place "page".)
-        header: Item {
-            width: lines.width
-            height: errorText.visible ? errorText.y + errorText.height + Theme.space3 : Theme.space3
-            BText {
-                id: errorText
-                x: lines.inset
-                y: Theme.narrow ? Theme.space3 : Theme.space5
-                width: lines.lineWidth
-                visible: gym.error !== ""
-                text: qsTr("The view could not be drawn: %1").arg(gym.error)
-                color: Theme.danger
-                wrapMode: Text.Wrap
-            }
-        }
     }
 
     BEmptyState {
