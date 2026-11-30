@@ -99,6 +99,13 @@ struct SystemAppearance {
 SystemAppearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
                                 bool clientAreaAnimation);
 
+// A WM_POINTER pointer's type (GetPointerType: PT_TOUCH, PT_PEN, PT_MOUSE, PT_TOUCHPAD) as
+// Atrament's pointer; nullopt for the mouse and the touchpad, which come as mouse messages.
+std::optional<PointerKind> pointerKindOf(std::uint32_t pointerType);
+// A mouse message Windows made from a finger or a pen (GetMessageExtraInfo's signature
+// 0xFF515700): already given as WM_POINTER, not to be given twice.
+bool madeFromTouchOrPen(std::uintptr_t extraInfo);
+
 // The system cursor (IDC_ARROW, IDC_IBEAM… as its resource number) shown for a style; 0: none.
 std::uint32_t cursorIdOf(CursorStyle style);
 

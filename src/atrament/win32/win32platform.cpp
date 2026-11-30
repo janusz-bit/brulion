@@ -452,6 +452,62 @@ void Win32Window::accessibilityChanged(const std::vector<AccessibilityEvent> &ev
         m_uia->changed(events);
 }
 
+bool Win32Window::pointer(UINT message, WPARAM wParam)
+{
+    const UINT32 id = GET_POINTERID_WPARAM(wParam);
+    POINTER_INPUT_TYPE type = PT_POINTER;
+    POINTER_INFO info{};
+    if (!GetPointerType(id, &type) || !GetPointerInfo(id, &info))
+        return false;
+    const auto kind = pointerKindOf(type);
+    if (!kind)
+        return false; // (the mouse and the touchpad: their mouse messages)
+    POINT p = info.ptPixelLocation;
+    ScreenToClient(m_hwnd, &p);
+    m_mouse = logicalPoint(p.x, p.y, m_scale);
+    const EventTime time(info.dwTime);
+    const Modifiers modifiers = keyboardModifiers();
+    if (message == WM_POINTERDOWN) {
+        m_touching = kind;
+        MouseDownEvent e;
+        e.position = m_mouse;
+        e.modifiers = modifiers;
+        e.clickCount =
+                m_clicks.press({float(p.x), float(p.y)}, MouseButton::Left, Clock::now(),
+                               std::chrono::milliseconds(GetDoubleClickTime()),
+                               {float(GetSystemMetrics(SM_CXDOUBLECLK)), float(GetSystemMetrics(SM_CYDOUBLECLK))});
+        e.pointer = *kind;
+        e.time = time;
+        send(e);
+        return true;
+    }
+    if (message == WM_POINTERUP || message == WM_POINTERCAPTURECHANGED) {
+        if (!m_touching)
+            return true;
+        m_touching.reset();
+        MouseUpEvent e;
+        e.position = m_mouse;
+        e.modifiers = modifiers;
+        e.clickCount = std::max(1, m_clicks.count);
+        e.pointer = *kind;
+        e.time = time;
+        // (The system took the pointer: no release over anything.)
+        e.cancelled = message == WM_POINTERCAPTURECHANGED || (info.pointerFlags & POINTER_FLAG_CANCELED);
+        send(e);
+        return true;
+    }
+    // WM_POINTERUPDATE: a drag while in contact, a pen hovering otherwise.
+    MouseMoveEvent e;
+    e.position = m_mouse;
+    if (info.pointerFlags & POINTER_FLAG_INCONTACT)
+        e.pressedButton = MouseButton::Left;
+    e.modifiers = modifiers;
+    e.pointer = *kind;
+    e.time = time;
+    send(e);
+    return true;
+}
+
 LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message) {
@@ -495,7 +551,18 @@ LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
         if (wParam == kModalTimer)
             m_platform.m_state->runDue();
         return 0;
-    case WM_MOUSEMOVE: mouseMoved(lParam); return 0;
+    // A finger and a pen (WM_POINTER); the mouse messages Windows makes of them are not given twice.
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERCAPTURECHANGED:
+        if (pointer(message, wParam))
+            return 0;
+        break;
+    case WM_MOUSEMOVE:
+        if (!madeFromTouchOrPen(std::uintptr_t(GetMessageExtraInfo())))
+            mouseMoved(lParam);
+        return 0;
     case WM_MOUSELEAVE: {
         m_tracking = false;
         MouseExitEvent e;
@@ -509,7 +576,10 @@ LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_RBUTTONDOWN:
     case WM_RBUTTONUP:
     case WM_MBUTTONDOWN:
-    case WM_MBUTTONUP: mouseButton(message, wParam, lParam); return 0;
+    case WM_MBUTTONUP:
+        if (!madeFromTouchOrPen(std::uintptr_t(GetMessageExtraInfo())))
+            mouseButton(message, wParam, lParam);
+        return 0;
     case WM_XBUTTONDOWN:
     case WM_XBUTTONUP: mouseButton(message, wParam, lParam); return TRUE;
     case WM_MOUSEWHEEL: wheel(wParam, lParam, false); return 0;

@@ -72,6 +72,7 @@ private:
     bool keyDown(WPARAM wParam, LPARAM lParam);
     bool keyUp(WPARAM wParam);
     bool typed(char16_t unit);
+    bool pointer(UINT message, WPARAM wParam);
     InputHandler *inputHandler() const { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; }
     bool composition(LPARAM lParam);
     void placeCandidateWindow();
@@ -88,6 +89,7 @@ private:
     bool m_tracking = false;
     TimerId m_animation = 0;
     std::optional<MouseButton> m_pressed;
+    std::optional<PointerKind> m_touching; // a finger or a pen down (WM_POINTER)
     ClickCounter m_clicks;
     char16_t m_highSurrogate = 0;
     CursorStyle m_cursor = CursorStyle::Arrow;

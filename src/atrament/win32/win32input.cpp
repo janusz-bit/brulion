@@ -194,6 +194,21 @@ std::uint32_t cursorIdOf(CursorStyle style)
     return idOf(IDC_ARROW);
 }
 
+std::optional<PointerKind> pointerKindOf(std::uint32_t pointerType)
+{
+    switch (pointerType) {
+    case PT_TOUCH: return PointerKind::Touch;
+    case PT_PEN: return PointerKind::Pen;
+    default: return std::nullopt;
+    }
+}
+
+bool madeFromTouchOrPen(std::uintptr_t extraInfo)
+{
+    // (MI_WP_SIGNATURE under MI_WP_SIGNATURE_MASK, as Windows' documentation checks it.)
+    return (extraInfo & 0xFFFFFF00u) == 0xFF515700u;
+}
+
 SystemAppearance appearanceFrom(std::optional<std::uint32_t> appsUseLightTheme, std::uint32_t highContrastFlags,
                                 bool clientAreaAnimation)
 {

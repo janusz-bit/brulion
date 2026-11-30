@@ -3341,6 +3341,10 @@ Qt), implementing `ui/platform.h` as the Wayland platform does:
   typing printable text) is its character with neither modifier (ą, Ż on a Polish keyboard),
   Alt alone types nothing (`WM_SYSCHAR`), a `WM_CHAR` no key took (another program's, a surrogate
   pair) is typed as itself. Keys a view does not take with Alt go on to Windows (Alt+F4).
+  A finger and a pen come as `WM_POINTER` (`GetPointerType`: PT_TOUCH, PT_PEN) — down, moves in
+  contact (a pen's hover without a button), up, a capture lost as a cancelled release — with
+  their pointer kind and time, so a finger's drag scrolls ("Touch"); the mouse messages Windows
+  makes of them (`GetMessageExtraInfo`'s signature) are not given twice.
 * **The input method (IMM32)**: `WM_IME_COMPOSITION` into the focused element's InputHandler —
   the result replaces the marked text (or the selection), the composition is marked with its
   caret, an emptied one or an end without a result removes what is marked; Windows' own
@@ -3385,12 +3389,13 @@ QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
 no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
 `scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
 (static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
-`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 41 tests: the pure
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 43 tests: the pure
 parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
 frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
 library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
 the screen grabs), a resize, `WM_DPICHANGED` at 1.5×, clicks and a double click, characters and
-an emoji typed through `WM_CHAR` and Backspace through `WM_KEYDOWN`, an IMM32 composition set on
+a finger's tap injected as touch input (`InjectSyntheticPointerInput`; a click by a finger, once;
+Windows only), an emoji typed through `WM_CHAR` and Backspace through `WM_KEYDOWN`, an IMM32 composition set on
 the window's context and completed, tasks and timers (another thread, a cancelled one), the
 clipboard with Polish text, `WM_CLOSE` ending `run()`, and the gallery's four sections run as a
 program whose PE import table names no Qt DLL. Both the golden made under Wine (mingw-w64) and
@@ -3414,8 +3419,8 @@ renderer's.
 
 **Not yet**: a real TSF input method in a test (the runner has none that composes: Japanese on a
 real Windows), reconversion's and display attributes (the composition's own underlines), text attributes in
-UIA's ranges (fonts, colours: a plain field's are the field's) (a field's text ranges for a screen reader's caret), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
-(`WM_POINTER`), drag and drop, a layered window's own decorations, the app itself on it.
+UIA's ranges (fonts, colours: a plain field's are the field's), drag and drop, a layered
+window's own decorations, the app itself on it.
 
 ### M4: Wayland in full
 

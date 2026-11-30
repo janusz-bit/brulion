@@ -274,6 +274,20 @@ TEST(appearance)
     CHECK(appearanceFrom(0u, HCF_AVAILABLE, true) == (SystemAppearance{true, false, false}));
 }
 
+TEST(pointers)
+{
+    CHECK(pointerKindOf(PT_TOUCH) == std::optional<PointerKind>(PointerKind::Touch));
+    CHECK(pointerKindOf(PT_PEN) == std::optional<PointerKind>(PointerKind::Pen));
+    CHECK(!pointerKindOf(PT_MOUSE));
+    CHECK(!pointerKindOf(PT_TOUCHPAD));
+    CHECK(!pointerKindOf(PT_POINTER));
+    // Windows' signature on the mouse messages it makes from a finger or a pen (the low byte varies).
+    CHECK(madeFromTouchOrPen(0xFF515700));
+    CHECK(madeFromTouchOrPen(0xFF515780));
+    CHECK(!madeFromTouchOrPen(0));
+    CHECK(!madeFromTouchOrPen(0xFF515600));
+}
+
 TEST(logicalPoints)
 {
     const Point p = logicalPoint(150, 75, 1.5f);
@@ -726,6 +740,7 @@ struct Sample {
 struct Probe {
     int clicks = 0;
     int lastCount = 0;
+    PointerKind lastPointer = PointerKind::Mouse;
     Entity<TextInput> field;
     explicit Probe(Context<Probe> &cx)
         : field(cx.newEntity<TextInput>(TextInputOptions{u"Pole", false, InputHandler::Purpose::Text, {}, {}}))
@@ -746,6 +761,7 @@ struct Probe {
                                .onClick(cx.listener([](Probe &p, const ClickEvent &e, Window &, Context<Probe> &pcx) {
                                    ++p.clicks;
                                    p.lastCount = e.clickCount();
+                                   p.lastPointer = e.up.pointer;
                                    pcx.notify();
                                })))
                 .child(div().w(200).bg(rgb(0xffffff)).child(field));
@@ -1049,6 +1065,55 @@ TEST(clicksThroughMessages)
     live.click({250, 30});
     live.waitFor([] { return false; }, 200ms);
     CHECK_EQ(probe().clicks, 2);
+}
+
+TEST(touchThroughPointerInput)
+{
+    // A finger's tap as Windows gives it (WM_POINTER from injected touch input): a click by a
+    // finger, and no second one from the mouse messages Windows makes of it.
+    LiveWindow<Probe> live({300, 160});
+    using Create = HSYNTHETICPOINTERDEVICE(WINAPI *)(POINTER_INPUT_TYPE, ULONG, POINTER_FEEDBACK_MODE);
+    using Inject = BOOL(WINAPI *)(HSYNTHETICPOINTERDEVICE, const POINTER_TYPE_INFO *, UINT32);
+    using Destroy = void(WINAPI *)(HSYNTHETICPOINTERDEVICE);
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    const auto create =
+            reinterpret_cast<Create>(reinterpret_cast<void *>(GetProcAddress(user, "CreateSyntheticPointerDevice")));
+    const auto inject =
+            reinterpret_cast<Inject>(reinterpret_cast<void *>(GetProcAddress(user, "InjectSyntheticPointerInput")));
+    const auto destroy =
+            reinterpret_cast<Destroy>(reinterpret_cast<void *>(GetProcAddress(user, "DestroySyntheticPointerDevice")));
+    HSYNTHETICPOINTERDEVICE device = create ? create(PT_TOUCH, 1, POINTER_FEEDBACK_NONE) : nullptr;
+    if (!device || !inject)
+        SKIP("no synthetic pointer input (Windows 10 1809+; not in Wine)");
+    SetForegroundWindow(live.hwnd);
+    live.waitFor([] { return false; }, 200ms);
+    const float s = live.host->scaleFactor();
+    POINT at{LONG(std::lround(50 * s)), LONG(std::lround(30 * s))}; // (the band)
+    ClientToScreen(live.hwnd, &at);
+    const auto touch = [&](POINTER_FLAGS flags) {
+        POINTER_TYPE_INFO info{};
+        info.type = PT_TOUCH;
+        POINTER_TOUCH_INFO &t = info.touchInfo;
+        t.pointerInfo.pointerType = PT_TOUCH;
+        t.pointerInfo.pointerId = 0;
+        t.pointerInfo.ptPixelLocation = at;
+        t.pointerInfo.pointerFlags = flags;
+        t.touchMask = TOUCH_MASK_CONTACTAREA;
+        t.rcContact = {at.x - 2, at.y - 2, at.x + 2, at.y + 2};
+        return inject(device, &info, 1);
+    };
+    const bool injected = touch(POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT);
+    live.waitFor([] { return false; }, 50ms);
+    touch(POINTER_FLAG_UP);
+    if (destroy)
+        destroy(device);
+    if (!injected)
+        SKIP("touch input not injected (no interactive desktop)");
+    const auto probe = [&] { return live.view.read(*live.app); };
+    CHECK(live.waitFor([&] { return probe().clicks >= 1; }, 5s));
+    live.waitFor([] { return false; }, 300ms);
+    CHECK_EQ(probe().clicks, 1);
+    CHECK(probe().lastPointer == PointerKind::Touch);
 }
 
 TEST(typingThroughMessages)
