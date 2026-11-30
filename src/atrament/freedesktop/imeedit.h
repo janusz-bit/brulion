@@ -1,7 +1,7 @@
 #pragma once
-// The input method's edits as text-input-v3 delivers them (docs/ATRAMENT.md "M4: Wayland in
-// full"), applied to the focused element's InputHandler — the pure part of the platform's
-// zwp_text_input_v3, tested without a compositor. The protocol counts UTF-8 bytes; the handler
+// An input method's edits as Wayland's text-input-v3 and IBus deliver them (docs/ATRAMENT.md "M4:
+// Wayland in full", "M4: X11"), applied to the focused element's InputHandler — the pure part of
+// both platforms' input methods, tested without one. The protocol counts UTF-8 bytes; the handler
 // counts UTF-16 code units of its text.
 #include "ui/platform.h"
 
@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace brulion::atrament::wayland {
+namespace brulion::atrament::freedesktop {
 
 // What one `done` brings: the new preedit (its caret as byte offsets in it; -1: hidden), a
 // committed string, and how many bytes around the selection to delete.
@@ -56,4 +56,4 @@ ContentType contentTypeOf(InputHandler::Purpose purpose);
 int unitsInBytes(std::string_view utf8, int bytes);
 int bytesInUnits(std::u16string_view utf16, int units);
 
-} // namespace brulion::atrament::wayland
+} // namespace brulion::atrament::freedesktop

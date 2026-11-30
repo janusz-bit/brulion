@@ -1,12 +1,10 @@
-#include "wayland/imeedit.h"
+#include "freedesktop/imeedit.h"
 
 #include "freedesktop/xkbinput.h"
 
 #include <algorithm>
 
-namespace brulion::atrament::wayland {
-
-using namespace freedesktop;
+namespace brulion::atrament::freedesktop {
 
 namespace {
 
@@ -176,4 +174,4 @@ ContentType contentTypeOf(InputHandler::Purpose purpose)
     return {prose, normal};
 }
 
-} // namespace brulion::atrament::wayland
+} // namespace brulion::atrament::freedesktop

@@ -9,6 +9,8 @@
 
 namespace brulion::atrament::wayland {
 
+using namespace freedesktop;
+
 struct TextInputEvents {
     static TextInputV3 &of(void *data) { return *static_cast<TextInputV3 *>(data); }
     static void enter(void *data, zwp_text_input_v3 *, wl_surface *surface)

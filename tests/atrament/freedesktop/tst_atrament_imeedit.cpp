@@ -1,18 +1,18 @@
-// The input method's edits of text-input-v3 applied to a real TextInput (src/atrament/wayland/
+// The input method's edits of text-input-v3 applied to a real TextInput (src/atrament/freedesktop/
 // imeedit.h; docs/ATRAMENT.md "M4: Wayland in full") on the test platform, no compositor: byte
 // offsets of UTF-8 against the field's UTF-16, a commit at the caret or over the selection, a
 // preedit marked and replaced, the surrounding text deleted around the selection (autocorrect:
 // "c" becoming "ć"), the surrounding text sent back without the preedit and within its 4000 bytes,
 // the content type of each purpose.
+#include "freedesktop/imeedit.h"
 #include "text/fonts.h"
 #include "ui/atrament.h"
 #include "ui/testplatform.h"
-#include "wayland/imeedit.h"
 
 #include <QtTest>
 
 using namespace brulion::atrament;
-using namespace brulion::atrament::wayland;
+using namespace brulion::atrament::freedesktop;
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -81,7 +81,7 @@ ImeEvents preedit(const char *text, int begin, int end)
 
 } // namespace
 
-class TestAtramentWaylandIme : public QObject {
+class TestAtramentImeEdit : public QObject {
     Q_OBJECT
 private Q_SLOTS:
     void offsets_data();
@@ -101,7 +101,7 @@ private Q_SLOTS:
     void emptyEvents();
 };
 
-void TestAtramentWaylandIme::offsets_data()
+void TestAtramentImeEdit::offsets_data()
 {
     QTest::addColumn<QString>("text");
     QTest::addColumn<int>("bytes");
@@ -114,7 +114,7 @@ void TestAtramentWaylandIme::offsets_data()
     QTest::newRow("nothing") << u"zażółć"_s << 0 << 0;
 }
 
-void TestAtramentWaylandIme::offsets()
+void TestAtramentImeEdit::offsets()
 {
     QFETCH(QString, text);
     QFETCH(int, bytes);
@@ -128,7 +128,7 @@ void TestAtramentWaylandIme::offsets()
         QVERIFY(unitsInBytes(utf8, bytes + 1) >= units);
 }
 
-void TestAtramentWaylandIme::commitAtTheCaret()
+void TestAtramentImeEdit::commitAtTheCaret()
 {
     Field f(u"ab");
     f.caret(1);
@@ -138,7 +138,7 @@ void TestAtramentWaylandIme::commitAtTheCaret()
     QVERIFY(!f.marked());
 }
 
-void TestAtramentWaylandIme::commitOverTheSelection()
+void TestAtramentImeEdit::commitOverTheSelection()
 {
     Field f(u"zażółć");
     f.handler().setSelection({2, 5});
@@ -147,7 +147,7 @@ void TestAtramentWaylandIme::commitOverTheSelection()
     QCOMPARE(f.selection(), (InputHandler::Selection{3, 3}));
 }
 
-void TestAtramentWaylandIme::preeditMarkedThenCommitted()
+void TestAtramentImeEdit::preeditMarkedThenCommitted()
 {
     Field f(u"za");
     applyImeEvents(f.handler(), preedit("ż", 2, 2));
@@ -161,7 +161,7 @@ void TestAtramentWaylandIme::preeditMarkedThenCommitted()
     QCOMPARE(f.selection(), (InputHandler::Selection{3, 3}));
 }
 
-void TestAtramentWaylandIme::preeditReplacedByTheNext()
+void TestAtramentImeEdit::preeditReplacedByTheNext()
 {
     Field f(u"x");
     applyImeEvents(f.handler(), preedit("z", 1, 1));
@@ -175,7 +175,7 @@ void TestAtramentWaylandIme::preeditReplacedByTheNext()
     QVERIFY(!f.marked());
 }
 
-void TestAtramentWaylandIme::preeditCaretHidden()
+void TestAtramentImeEdit::preeditCaretHidden()
 {
     Field f;
     applyImeEvents(f.handler(), preedit("łą", -1, -1));
@@ -183,7 +183,7 @@ void TestAtramentWaylandIme::preeditCaretHidden()
     QCOMPARE(f.selection(), (InputHandler::Selection{2, 2})); // (at its end)
 }
 
-void TestAtramentWaylandIme::autocorrectDeletesBeforeTheCaret()
+void TestAtramentImeEdit::autocorrectDeletesBeforeTheCaret()
 {
     Field f(u"zażółc");
     ImeEvents e = commit("ć");
@@ -198,7 +198,7 @@ void TestAtramentWaylandIme::autocorrectDeletesBeforeTheCaret()
     QCOMPARE(f.selection(), (InputHandler::Selection{4, 4}));
 }
 
-void TestAtramentWaylandIme::deleteAroundTheSelectionKeepsIt()
+void TestAtramentImeEdit::deleteAroundTheSelectionKeepsIt()
 {
     Field f(u"abcdef");
     f.handler().setSelection({2, 4}); // "cd"
@@ -210,7 +210,7 @@ void TestAtramentWaylandIme::deleteAroundTheSelectionKeepsIt()
     QCOMPARE(f.selection().range(), (Range{1, 3}));
 }
 
-void TestAtramentWaylandIme::deleteAtTheEdges()
+void TestAtramentImeEdit::deleteAtTheEdges()
 {
     // More than there is: what there is; an emoji (4 bytes, 2 units) whole.
     Field f(u"😀a");
@@ -222,7 +222,7 @@ void TestAtramentWaylandIme::deleteAtTheEdges()
     QCOMPARE(q(f.text()), QString());
 }
 
-void TestAtramentWaylandIme::surroundingWithoutThePreedit()
+void TestAtramentImeEdit::surroundingWithoutThePreedit()
 {
     Field f(u"zażółć gęślą");
     f.caret(6);
@@ -234,7 +234,7 @@ void TestAtramentWaylandIme::surroundingWithoutThePreedit()
     QCOMPARE(s->anchor, 10);
 }
 
-void TestAtramentWaylandIme::surroundingWithinItsBytes()
+void TestAtramentImeEdit::surroundingWithinItsBytes()
 {
     // 5000 "ą" (10000 bytes), the caret in the middle: 4000 bytes at most, whole letters, the
     // caret where it is in them.
@@ -253,7 +253,7 @@ void TestAtramentWaylandIme::surroundingWithinItsBytes()
     QCOMPARE(small->cursor, 2);
 }
 
-void TestAtramentWaylandIme::surroundingOfASelection()
+void TestAtramentImeEdit::surroundingOfASelection()
 {
     Field f(u"ala ma kota");
     f.handler().setSelection({7, 4}); // backwards: "ma k"
@@ -263,7 +263,7 @@ void TestAtramentWaylandIme::surroundingOfASelection()
     QCOMPARE(s->cursor, 4);
 }
 
-void TestAtramentWaylandIme::contentTypes()
+void TestAtramentImeEdit::contentTypes()
 {
     using P = InputHandler::Purpose;
     QCOMPARE(contentTypeOf(P::Text), (ContentType{0x7, 0}));
@@ -275,7 +275,7 @@ void TestAtramentWaylandIme::contentTypes()
 }
 
 // What makes a done empty: none of its parts (an empty preedit or commit string still counts).
-void TestAtramentWaylandIme::emptyEvents()
+void TestAtramentImeEdit::emptyEvents()
 {
     QVERIFY(ImeEvents{}.empty());
     QVERIFY(!preedit("", 0, 0).empty());
@@ -288,5 +288,5 @@ void TestAtramentWaylandIme::emptyEvents()
     QVERIFY(!after.empty());
 }
 
-QTEST_GUILESS_MAIN(TestAtramentWaylandIme)
-#include "tst_atrament_wayland_ime.moc"
+QTEST_GUILESS_MAIN(TestAtramentImeEdit)
+#include "tst_atrament_imeedit.moc"

@@ -15,3 +15,7 @@ if(TARGET brulion_atrament_freedesktop)
         target_compile_definitions(tst_atrament_atspi PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     endif()
 endif()
+# An input method's edits applied to a real TextInput on the test platform (imeedit.h), and IBus's
+# answers as edits (ibus.h, where libdbus is).
+brulion_add_test(tst_atrament_imeedit SOURCES tst_atrament_imeedit.cpp LIBS brulion_atrament_freedesktop)
+target_compile_definitions(tst_atrament_imeedit PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

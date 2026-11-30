@@ -3301,7 +3301,7 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   `done` the edits are applied by `imeedit.h` in the protocol's order: the old preedit removed,
   the text around the selection deleted (UTF-8 bytes counted against the field's UTF-16), the
   commit over the selection, the new preedit marked with its caret; then the state once. Tested:
-  `tst_atrament_wayland_ime` on a real TextInput (offsets, commits, preedits, autocorrect,
+  `tst_atrament_imeedit` on a real TextInput (offsets, commits, preedits, autocorrect,
   deletions at the edges, 10 000 bytes cut to the protocol's 4000) and on sway the test bed's
   input method (input-method-v2, as fcitx5 is one): enabled with the field's focus, a preedit
   "żó" shown marked, "żółw" committed and told back in bytes, "w" autocorrected to "ć", disabled

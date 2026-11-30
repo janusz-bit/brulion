@@ -3,7 +3,7 @@
 // zwp_text_input_v3 — enabled while the window it entered has a focused element taking text, its
 // state (the surrounding text, the caret's rectangle, the content type) sent when it changes, the
 // input method's edits applied to that element at each `done` (imeedit.h).
-#include "wayland/imeedit.h"
+#include "freedesktop/imeedit.h"
 
 #include <cstdint>
 #include <functional>
@@ -16,6 +16,10 @@ struct zwp_text_input_manager_v3;
 struct zwp_text_input_v3;
 
 namespace brulion::atrament::wayland {
+
+using freedesktop::ContentType;
+using freedesktop::ImeEvents;
+using freedesktop::Surrounding;
 
 class TextInputV3 {
 public:
