@@ -2,7 +2,12 @@
 # a notebook, openApp's journal in a window of Atrament's test platform.
 if(TARGET brulion_app_entry)
     brulion_add_test(tst_app_entry SOURCES tst_app_entry.cpp LIBS brulion_app_entry)
-    target_compile_definitions(tst_app_entry PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    # (The app's Polish translation, as the Qt app's build makes it: src/app/brulion_pl.qm.)
+    target_compile_definitions(tst_app_entry PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+        BRULION_APP_BINARY_DIR="${PROJECT_BINARY_DIR}/src/app")
+    if(TARGET ${PROJECT_NAME}_lrelease)
+        add_dependencies(tst_app_entry ${PROJECT_NAME}_lrelease)
+    endif()
 endif()
 # The Linux entry's start (src/app/entry/linux/linuxstart.h): the command line, the profile's
 # folders, the fonts' folder.

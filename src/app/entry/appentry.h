@@ -35,6 +35,8 @@ struct AppStart {
     // Adds the app's fonts (the installed assets/fonts, an APK's assets) to the collection; the
     // fallback families are the app's (makeApp sets them).
     std::function<void(atrament::FontCollection &)> loadFonts;
+    // A touch-first device (a phone): its words tap, not click (the platform knows: Android).
+    bool touch = false;
     // What OpenedApp::saveState gave before the process ended (Android brings it back), else empty.
     std::string savedState;
 };

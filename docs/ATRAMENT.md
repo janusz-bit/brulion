@@ -3451,7 +3451,11 @@ any thread wakes its poll, a lost display ends the app). `brulion-atrament --vau
 [--profile <name>]` (`src/app/entry/linux`) is the entry on Wayland (X11 without a compositor):
 the profile and names as the Qt app's, the fonts from the source tree's assets/fonts (or
 BRULION_ATRAMENT_FONTS; `FontCollection::addFontFilesIn`), AT-SPI as the gallery's, SIGTERM / SIGINT
-ending the loop as closing the window does; its window's app id is the Qt app's desktop id
+ending the loop as closing the window does, the app's words in the system's language (the Qt
+app's translations, ":/i18n/", also in brulion-atrament); the journal's words are ContentJournalDay's
+(translated; a touch-first device — `AppStart::touch`, Android's — taps, a desktop clicks) and its
+days' long dates the app's language's (`tst_app_entry` wordsForTheDeviceAndLanguage, in Polish); its
+window's app id is the Qt app's desktop id
 (`WindowOptions::appId` = `ipc::kDesktopId`, io.github.januszbit.brulion: Wayland's xdg_toplevel app
 id, X11's WM_CLASS both names; empty, the platform's default `brulion-atrament`). `saveState` (2026-11-30) keeps the journal's place —
 `{"view":"journal","date":…,"offset":…}`, the day at the view's top and how far into it — and

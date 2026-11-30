@@ -14,7 +14,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QTest>
+#include <QTranslator>
 
 using namespace brulion::app;
 using namespace Qt::StringLiterals;
@@ -215,6 +217,46 @@ private Q_SLOTS:
         QTest::qWait(100);
         window.settle();
         QCOMPARE(opened.saveState(), std::string(R"({"date":"","offset":0,"view":"journal"})"));
+    }
+
+    // The journal's words as the Qt app's (ContentJournalDay's, translated: Polish here) and for the
+    // device — a touch-first one taps (AppStart::touch), a desktop clicks —; the days' long dates in
+    // the app's language.
+    void wordsForTheDeviceAndLanguage_data()
+    {
+        QTest::addColumn<bool>("touch");
+        QTest::addColumn<QString>("prompt");
+        QTest::newRow("desktop") << false << u"Co dziś w planach? Kliknij, aby zacząć pisać."_s;
+        QTest::newRow("touch") << true << u"Co dziś w planach? Stuknij, aby zacząć pisać."_s;
+    }
+    void wordsForTheDeviceAndLanguage()
+    {
+        QFETCH(bool, touch);
+        QFETCH(QString, prompt);
+        QTranslator polish;
+        QVERIFY(polish.load(QStringLiteral(BRULION_APP_BINARY_DIR "/brulion_pl.qm")));
+        QCoreApplication::installTranslator(&polish);
+        const auto uninstall = qScopeGuard([&] { QCoreApplication::removeTranslator(&polish); });
+        QTemporaryDir dir;
+        const QDate yesterday = QDate::currentDate().addDays(-1);
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(yesterday.toString(Qt::ISODate))), "- wczoraj\n");
+        int fontLoads = 0;
+        AppStart start = startIn(dir, &fontLoads);
+        start.touch = touch;
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, std::move(start));
+        at::TestWindow &window = platform->newWindow({600, 500}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        opened.window->setAccessibilityEnabled(true);
+        QString tree;
+        QTRY_VERIFY2_WITH_TIMEOUT((window.settle(), window.draw(), tree = str(opened.window->accessibilityTree().dump()),
+                                   tree.contains(u"wczoraj")),
+                                  qPrintable(tree), 10000);
+        QVERIFY2(tree.contains(prompt), qPrintable(tree));
+        QVERIFY2(tree.contains(u"Otwórz jako stronę"_s), qPrintable(tree));
+        QVERIFY2(tree.contains(QLocale(u"pl"_s).standaloneDayName(yesterday.dayOfWeek()), Qt::CaseInsensitive)
+                         || tree.contains(QLocale(u"pl"_s).dayName(yesterday.dayOfWeek()), Qt::CaseInsensitive),
+                 qPrintable(tree));
     }
 
     // The notebook's folder is a file: nothing opens, the error says so.

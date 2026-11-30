@@ -18,6 +18,8 @@
 #endif
 
 #include <QCoreApplication>
+#include <QLocale>
+#include <QTranslator>
 
 #include <csignal>
 #include <cstdio>
@@ -91,6 +93,10 @@ int main(int argc, char **argv)
         return 2;
     }
     ipc::applyAppNames();
+    // The app's words in the system's language (its translation, as the Qt app's: ":/i18n/").
+    QTranslator translator;
+    if (translator.load(QLocale::system(), u"brulion"_s, u"_"_s, u":/i18n"_s))
+        QCoreApplication::installTranslator(&translator);
 
     app::LinuxStart start = app::linuxStart(QCoreApplication::arguments(),
                                             qEnvironmentVariable("BRULION_ATRAMENT_FONTS", QStringLiteral(BRULION_ATRAMENT_FONTS)));

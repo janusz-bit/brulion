@@ -474,6 +474,14 @@ qt_add_resources(brulion brulion_translations
     BASE ${CMAKE_CURRENT_BINARY_DIR}
     FILES ${_brulion_qm_files}
     OPTIONS --no-compress)
+# The same translations in the app's entry without Qt Quick (src/app/entry/linux: brulion-atrament).
+if(TARGET brulion-atrament)
+    qt_add_resources(brulion-atrament brulion_atrament_translations
+        PREFIX /i18n
+        BASE ${CMAKE_CURRENT_BINARY_DIR}
+        FILES ${_brulion_qm_files}
+        OPTIONS --no-compress)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS brulion

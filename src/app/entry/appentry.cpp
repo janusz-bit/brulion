@@ -1,5 +1,8 @@
 #include "appentry.h"
 
+#include "dates/languages.h"
+#include "dates/names.h"
+
 #include "journallistmodel.h"
 #include "journalview.h"
 #include "notebook/session.h"
@@ -9,6 +12,8 @@
 #include "text/fonts.h"
 #include "ui/atrament.h"
 
+#include <QCoreApplication>
+#include <QDate>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,9 +62,31 @@ std::shared_ptr<at::FontCollection> fontsOf(const AppStart &start)
     return fonts;
 }
 
-// The journal's days as ContentJournalDay sets them up: a controller per day over the Workspace.
+// The journal's words as ContentJournalDay's (the app's translation: its context), for the device:
+// a touch-first one taps, a desktop clicks.
+JournalView::Look journalLook(bool touch)
+{
+    const auto tr = [](const char *text) { return QCoreApplication::translate("ContentJournalDay", text); };
+    JournalView::Look look;
+    look.touch = touch;
+    look.todayWord = tr("Today");
+    look.yesterdayWord = tr("Yesterday");
+    look.openAsPage = tr("Open as page");
+    look.promptToday = touch ? tr("What's on today? Tap to start writing.") : tr("What's on today? Click to start writing.");
+    look.promptDay = touch ? tr("Nothing written on this day. Tap to start writing.")
+                           : tr("Nothing written on this day. Click to start writing.");
+    look.readOnlyToday = tr("Nothing written today yet.");
+    look.readOnlyDay = tr("Nothing written on this day.");
+    return look;
+}
+
+// The journal's days as ContentJournalDay sets them up: a controller per day over the Workspace,
+// the long date in the app's language.
 void hookJournal(JournalView &journal, shell::Workspace *workspace, const QString &locale)
 {
+    journal.formatDate = [locale](const QString &date) {
+        return dates::longDate(QDate::fromString(date, Qt::ISODate), dates::uiLocaleOr(locale));
+    };
     journal.makeController = [workspace, locale](const JournalView::DayInfo &info) {
         auto c = std::make_unique<PageController>();
         c->setHost(workspace);
@@ -106,8 +133,9 @@ AppEntry makeApp(std::shared_ptr<at::Platform> platform, AppStart start)
     state->days = std::make_unique<content::JournalListModel>();
     state->days->setWorkspace(state->workspace.get());
     state->journal = entry.app->newEntity<JournalView>(state->days.get());
-    state->journal.update(*entry.app, [&](JournalView &j, at::Context<JournalView> &) {
+    state->journal.update(*entry.app, [&](JournalView &j, at::Context<JournalView> &cx) {
         hookJournal(j, state->workspace.get(), qs(entry.start.locale));
+        j.setLook(journalLook(entry.start.touch), cx);
     });
     entry.state = std::move(state);
     return entry;
