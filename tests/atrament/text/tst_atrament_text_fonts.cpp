@@ -25,6 +25,7 @@ private Q_SLOTS:
     void faceInfo();
     void matching_data();
     void matching();
+    void matchingAgain();
     void unknownFamily();
     void fallback();
     void fallbackWithoutFamilies();
@@ -133,6 +134,24 @@ void TestAtramentTextFonts::matching()
     const FaceId face = b.fonts->match(textfixtures::u16(family), FontWeight{std::uint16_t(weight)}, style);
     QVERIFY(face != kNoFace);
     QCOMPARE(qs(b.fonts->faceInfo(face).postscriptName), postscript);
+}
+
+// One collection asked again (in another case, after a face was added): the same answers as asked
+// once, a new face counted as soon as it is there.
+void TestAtramentTextFonts::matchingAgain()
+{
+    FontCollection fonts;
+    const FaceId regular = textfixtures::loadFace(fonts, "ui/BrulionInter-Regular.ttf");
+    QVERIFY(regular != kNoFace);
+    QCOMPARE(fonts.match(u"Brulion Inter", FontWeight{700}), regular);
+    QCOMPARE(fonts.match(u"bRULION iNTER", FontWeight{700}), regular);
+    QCOMPARE(fonts.match(u"Brulion Interx", FontWeight{700}), kNoFace);
+    QCOMPARE(fonts.match(u"Brulion Inte", FontWeight{700}), kNoFace);
+    const FaceId bold = textfixtures::loadFace(fonts, "ui/BrulionInter-Bold.ttf");
+    QVERIFY(bold != kNoFace);
+    QCOMPARE(fonts.match(u"BRULION INTER", FontWeight{700}), bold);
+    QCOMPARE(fonts.match(u"Brulion Inter", FontWeight{400}), regular);
+    QCOMPARE(fonts.match(u"Brulion Inter", FontWeight{700}, FontStyle::Italic), bold);
 }
 
 void TestAtramentTextFonts::unknownFamily()

@@ -123,6 +123,15 @@ struct FontCollection::Impl {
     std::vector<std::unique_ptr<Face>> faces;
     std::vector<std::u16string> fallbackKeys;
     mutable std::unordered_map<std::uint64_t, FaceId> fallbackCache;
+    // match()'s answers (the few families, weights and styles a UI asks for, each asked for every
+    // run of text): found again without a lowered copy of the name or a list of candidates.
+    struct Matched {
+        std::u16string key; // familyKey()
+        FontWeight weight;
+        FontStyle style;
+        FaceId face;
+    };
+    mutable std::vector<Matched> matchCache;
 
     const Face *get(FaceId id) const { return id < faces.size() ? faces[id].get() : nullptr; }
 
@@ -277,8 +286,10 @@ std::vector<FaceId> FontCollection::addFontData(std::shared_ptr<const std::vecto
         d->faces.push_back(std::move(entry));
     }
     hb_blob_destroy(blob);
-    if (!added.empty())
+    if (!added.empty()) {
         d->fallbackCache.clear();
+        d->matchCache.clear(); // a new face may match better
+    }
     return added;
 }
 
@@ -318,7 +329,21 @@ const FaceInfo &FontCollection::faceInfo(FaceId face) const
 
 FaceId FontCollection::match(std::u16string_view family, FontWeight weight, FontStyle style) const
 {
-    return Impl::bestMatch(d->family(familyKey(family)), weight, style);
+    const auto sameKey = [family](const std::u16string &key) {
+        return key.size() == family.size()
+                && std::equal(key.begin(), key.end(), family.begin(), [](char16_t k, char16_t c) { return k == asciiLower(c); });
+    };
+    for (const Impl::Matched &m : d->matchCache) {
+        if (m.weight.value == weight.value && m.style == style && sameKey(m.key))
+            return m.face;
+    }
+    std::u16string key = familyKey(family);
+    const FaceId face = Impl::bestMatch(d->family(key), weight, style);
+    constexpr std::size_t kMaxMatches = 64;
+    if (d->matchCache.size() >= kMaxMatches)
+        d->matchCache.clear();
+    d->matchCache.push_back({ std::move(key), weight, style, face });
+    return face;
 }
 
 void FontCollection::setFallbackFamilies(std::vector<std::u16string> families)
