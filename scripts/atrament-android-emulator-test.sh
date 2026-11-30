@@ -217,8 +217,12 @@ sleep 2
 info "The process ended in the background, then started again (its saved state)"
 adb shell input keyevent KEYCODE_HOME
 sleep 2
-adb shell am kill "$PKG"
-sleep 2
+# (`am kill` ends only a process Android sees as idle in the background: tried until it is gone.)
+for _ in 1 2 3 4 5; do
+  adb shell am kill "$PKG"
+  sleep 2
+  not_running && break
+done
 check "the process ended in the background" not_running
 adb shell am start -W -n "$PKG/.GalleryActivity" >/dev/null
 sleep 4
@@ -277,7 +281,11 @@ type_on_gboard() { # <keys…> (content descriptions: t, e, Space…)
 }
 probe "select:9999:9999;commit: :1" >/dev/null
 sleep 1
-gboard_keys
+for _ in 1 2 3; do # (a dump of every window now and then leaves the keyboard's out)
+  gboard_keys
+  [[ -n $(key_at t) ]] && break
+  sleep 2
+done
 if type_on_gboard t e h Space; then
   sleep 1.5
   state=$(probe)
