@@ -47,6 +47,9 @@ public:
     // ViewConfiguration's scaled fling velocities, in dp/s.
     void setFlingLimits(FlingLimits limits) { m_fling = limits; }
     FlingLimits flingLimits() const override { return m_fling; }
+    // Material's minimum interactive size (Android's accessibility guideline): a press is taken
+    // within 48 dp, whatever the element draws.
+    float minimumHitSize() const override { return 48; }
     // The system's share sheet (AtramentView's chooser); false without one.
     bool share(const ShareRequest &request) override { return sharer && sharer(request); }
     std::function<bool(const ShareRequest &)> sharer;

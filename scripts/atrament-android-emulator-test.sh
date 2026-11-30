@@ -186,6 +186,17 @@ check "the slider" in_tree 'class="android.widget.SeekBar"'
 check "the note's text in an EditText" in_tree 'text="Jutro o 9 zadzwonić do Łucji.'
 # shellcheck disable=SC2016 # (a regular expression: \$ is a dollar)
 check "a tab's place among its tabs (tab 2 of 4)" in_tree 'class="android.app.ActionBar\$Tab"'
+# Material's minimum interactive size (Platform::minimumHitSize: 48 dp): the button Zapisz is
+# drawn 36 dp tall, its bounds for TalkBack at least 48 dp (126 px at 2.625).
+tall_enough() {
+  python3 -I - "$OUT/tree.xml" "$(python3 -I -c "print(48 * $scale)")" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r'text="Zapisz" [^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t)
+sys.exit(0 if m and int(m[4]) - int(m[2]) >= float(sys.argv[2]) - 1 else 1)
+PY
+}
+check "the button Zapisz takes presses within 48 dp (its bounds)" tall_enough
 check "bounds on the screen, below the status bar" in_tree 'text="Zapisz" [^>]*bounds="\[[0-9]*,[1-9][0-9]*\]'
 
 info "Back (predictive back: no KEYCODE_BACK for an app targeting Android 16)"
