@@ -107,6 +107,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_search PHONE
         ARGS --demo --route search --editor-script search-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # The same in the new look (`--new-look`, docs/REDESIGN.md "Screens → Search and the palette"): the
+    # notes' excerpts rendered, Replace in the ⋯ menu by its name.
+    brulion_atrament_selftest(tst_views_qml_atrament_search_newlook PHONE
+        ARGS --demo --route search --editor-script search-atrament-selftest --atrament-views --new-look
+            --size 1000x800 --now "2026-10-14 10:00")
     # The phone's bottom navigation drawn by Atrament (qml/dev/BottomNavAtramentSelfTest.qml): the
     # capsule, the current pill, a tap opening Tasks.
     brulion_atrament_selftest(tst_views_qml_atrament_bottomnav

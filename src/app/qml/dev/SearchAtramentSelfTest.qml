@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Templates as T
 import Brulion
 
 // SearchAtramentSelfTest — dev: the Search view's results drawn by Atrament (docs/ATRAMENT.md "The
@@ -9,7 +10,10 @@ import Brulion
 // --atrament-views`, ctest tst_views_qml_atrament_search; SearchView loads it when its results are
 // Atrament's). With real keys and clicks through the window: a query typed in the field, its results
 // drawn by Atrament (the ListView without rows), ↓ in the field making the next result current, a
-// click on a result opening its page.
+// click on a result opening its page. In the new look (`--new-look`, ctest
+// tst_views_qml_atrament_search_newlook): the notes' excerpts rendered by the model (excerptHtml: a
+// date chip not as typed), Replace in the ⋯ menu by its name instead of its own button; in the old
+// look none of that.
 // Prints "SELFTEST PASS|FAIL <what>" lines and quits with the number of failures as exit code.
 // Registered only where Atrament is built (it names AtramentView).
 Item {
@@ -27,6 +31,8 @@ Item {
     property int stepCursor: 0
     property bool stepDone: true
     property rect _rect: Qt.rect(0, 0, 0, 0)
+    /// The ⋯ button found (the new look).
+    property Item found: null
 
     DevEvents { id: events }
 
@@ -48,6 +54,32 @@ Item {
     function current(): int { return QmlCall.integer(QmlCall.get(test.searchView, "currentResult")) }
 
     function query(): string { return QmlCall.text(QmlCall.get(test.searchView, "query")) }
+    MapHolder { id: rowInfo }
+    /// The results' notes whose excerpt the model rendered, and those it did not.
+    function renderedExcerpts(rendered: bool): int {
+        let n = 0
+        for (let row = 0; row < test.model.count; ++row) {
+            rowInfo.map = test.model.get(row)
+            if (AppController.routeText(rowInfo.map, "kind") === "note"
+                    && (AppController.routeText(rowInfo.map, "excerptHtml") !== "") === rendered)
+                n += 1
+        }
+        return n
+    }
+    /// A result's excerpt with a date chip as typed in its rendering (none in the new look).
+    function rawChips(): int {
+        let n = 0
+        for (let row = 0; row < test.model.count; ++row) {
+            rowInfo.map = test.model.get(row)
+            const html = "" + AppController.routeText(rowInfo.map, "excerptHtml")
+            if (Js.includes(html, "📅 2026-"))
+                n += 1
+        }
+        return n
+    }
+    function shown(name: string): bool { return DevTest.findShown(test.searchView, name) !== null }
+    /// The ⋯ menu's Replace while the menu is open (null: not shown).
+    function menuItem(): Item { return DevTest.findShown(T.Overlay.overlay, "searchMoreReplace") }
     function runSteps(): void {
         // The field drawn by Atrament has the keyboard: a key typed is the query, Escape clears it.
         if (test.at()) {
@@ -93,6 +125,34 @@ Item {
             test.waitFor(test.current() === 1 && test.list.viewCurrentRow() === 1)
         if (test.at()) {
             test.check(test.list.viewCurrentRow() === 1, "↓ in the field makes the next result current, drawn so")
+            // The new look: the notes' excerpts rendered as the note renders them, none in the old.
+            const rendered = test.renderedExcerpts(true)
+            const plain = test.renderedExcerpts(false)
+            const newLook = Theme.newLook
+            test.check(newLook ? plain === 0 && rendered > 0 : rendered === 0 && plain > 0,
+                       "the notes' excerpts rendered: " + rendered + ", plain: " + plain)
+            const raw = test.rawChips()
+            test.check(raw === 0, "no date chip as typed in a rendered excerpt")
+            // Replace: its own button in the old look, in ⋯ by its name in the new one.
+            const replaceShown = test.shown("searchReplace")
+            const moreShown = test.shown("searchMore")
+            test.check(replaceShown !== newLook && moreShown === newLook,
+                       "Replace's own button only in the old look, ⋯ only in the new one")
+            test.found = DevTest.findShown(test.searchView, "searchMore")
+            if (test.found !== null)
+                events.mouseClick(test.found, test.found.width / 2, test.found.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(!Theme.newLook || test.menuItem() !== null)
+        if (test.at() && Theme.newLook) {
+            test.found = test.menuItem()
+            const name = test.found !== null ? QmlCall.text(QmlCall.get(test.found, "text")) : "none"
+            test.check(name === "Zamień w notatniku…", "⋯ holds Replace by its name: " + name)
+            events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+        }
+        if (test.at())
+            test.waitFor(!Theme.newLook || test.menuItem() === null)
+        if (test.at()) {
             const r = test.partRect(0, "title")
             events.mouseClick(test.list, r.x + 20, r.y + r.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
         }

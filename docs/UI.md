@@ -7409,6 +7409,24 @@ match") and "Recognized text". The field keeps the keyboard: ↓ / ↑ move the 
 highlighted and scrolled into view), Enter opens it; a click opens a result (Ctrl+click, a middle
 click: in a new tab).
 
+In the new look (`Theme.newLook`, docs/REDESIGN.md "Screens → Search and the palette"; `SearchLook`'s
+`newLook` and tokens from `viewLook`) a result is a row of the menu-sheet kind: the kind's icon in
+ink faint beside its lines, the title in the UI font with its matches, the folder at the line's end
+in meta (JetBrains Mono; the notebook's own folders named as the sidebar names them, "Szablony",
+`pagesview.h` systemFolderNames()), and the excerpt rendered as the note renders it — its chips and
+tags drawn, not `📅 2026-10-16` as typed — in the editor's font, the matched words bold (in the
+accent outside a chip or a tag, which keep their colours). The rendering is SearchResultModel's
+(`excerptHtml`, `excerptHtmlMatches`: InlineRenderer's HTML of a note's excerpt and the matches in
+its text, a match inside a chip marking the chip whole), made only while a view gives the model its
+`palette` (SearchView does in the new look with the results drawn by Atrament). The field drawn by
+Atrament is a capsule with the focus ring and holds search by meaning's toggle ("Szukaj w
+znaczeniu", its icon alone on a phone; Settings → Search's switch, so turning it on downloads the
+model when it is not here), shown where search by meaning can be had; Replace moves from its own
+button into the filters' ⋯ menu as "Replace in notebook…". Off, the rows, the field and the
+buttons stay as they were (`tst_atrament_search` newLook*, oldLookUnchanged; `tst_atrament_searchfield`
+newLook*; the self-test `tst_views_qml_atrament_search_newlook[_phone]`; goldens
+`search-desktop-dark-atrament`, `search-phone-light-atrament`).
+
 And it draws the Calendar's agenda (`qml/planning/CalendarAgendaAtramentList.qml` over
 `src/app/views/atrament/agendaview.h`) in CalendarAgendaList's place, the month and week grids and
 the day panel staying QML: each day its disc, date and "Journal" button, its entries as

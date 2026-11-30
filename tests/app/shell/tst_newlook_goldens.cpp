@@ -1,9 +1,9 @@
 // Golden screenshots of the new look (docs/REDESIGN.md "Stage 5", DESIGN.md "Nocny 2"): the real
 // app (BRULION_BIN) with the sample notebook and `--new-look` takes a screenshot of the journal, a
-// page and Settings → Appearance on the desktop and the phone, light and dark, and of Settings and
-// Tasks drawn by Atrament (`--atrament-views`, the default where it is built; Tasks also in the old
-// look, which stays as it was while the new one is a setting); each is compared,
-// shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
+// page and Settings → Appearance on the desktop and the phone, light and dark, and of Settings,
+// Tasks and Search (a query's results) drawn by Atrament (`--atrament-views`, the default where it
+// is built; Tasks also in the old look, which stays as it was while the new one is a setting); each
+// is compared, shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
 // what the look is — the layers, the colours, where things are — and drops what differs between
 // machines (the font rasteriser's hinting, a caret's blink): a token or layout change fails, a
 // different FreeType does not.
@@ -131,6 +131,12 @@ void TestNewLookGoldens::shot_data()
     // interface's language and the chips in one row on a phone; the graph's labels inside the view.
     QTest::addRow("pages-phone-light-atrament") << u"allPages"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     QTest::addRow("graph-desktop-dark-atrament") << u"graph"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    // Search (docs/REDESIGN.md "Screens → Search and the palette"): the results of a query as rows
+    // rendered like the note (chips and tags drawn), the kind's icon, the folder in meta, the field a
+    // capsule.
+    const QString search = uR"({"view":"search","query":"remont"})"_s;
+    QTest::addRow("search-desktop-dark-atrament") << search << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    QTest::addRow("search-phone-light-atrament") << search << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     // Tasks in the old look too (`--old-look`: the shot without `--new-look`): it stays as it was
     // while the new look is a setting (docs/REDESIGN.md "The streams": a view's goldens in both looks).
     const QStringList oldLook{u"--old-look"_s};
