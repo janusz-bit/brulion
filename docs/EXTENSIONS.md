@@ -811,6 +811,93 @@ habits) is left out. `panel = "sidebar"` puts the view into the **pages panel** 
 on the desktop, the left drawer on a phone —, a folding section after Favorites and Recent (its
 fold kept per device), drawn for the page or day on screen.
 
+## Views drawn by Atrament
+
+The design of moving extension views from QML to Atrament, Brulion's own UI framework
+(docs/ATRAMENT.md, "Extension views (stream 8)" there for the steps and their state). Luau
+extensions get a typed element API instead of any scripting of the UI: `b.ui` is that API — a view
+returns data, the app draws it — and it stays what it is; what changes is what reads it and what
+draws it.
+
+**The elements.** A view describes a page as a tree of `b.ui` nodes, the kinds of "Views" above:
+
+* **Layout.** `column` is the page's list: its children one under another, as lines (a column in a
+  column goes on as the outer one). Atrament draws them as a measured, virtualized list, so only
+  the lines on screen are laid out — a view of 2000 lines costs what its screenful costs. There is
+  no other list node: a list of things is a column of rows. `row` puts controls side by side on one
+  card, wrapping; `card` frames the lines it holds and leaves them lines of the list.
+* **Words.** `heading`, `text` (muted, an icon, a tone), `markdown` (rendered by the app, escaped),
+  `empty`, `stats`, `divider`.
+* **Buttons and links.** `button` (a key, primary, a tone, a second line, an icon), `open` (another
+  view of the extension), `run` (a command), `link` (a page at a line), `menu` (a "⋯" with items).
+* **Fields.** `check`, `stepper`, `input`, `select`, `slider`, `date`, `toggle`, and `progress`.
+* **Pictures and charts.** `pictures` (the notebook's and the internet's, as a note's), `chart`
+  (line or bar), `heatmap`, `month`, `table`.
+* **A page's own parts** (new: "Pages of their own" below): `header`, `tabs`, `timer`.
+
+**State and events.** A view's state is the extension's: its variables (a module's locals, as the
+"Mood" view's `mood`) and the notebook, read again each time the view is drawn (`b.revision()`
+keeps what is costly to compute). An event is a control's **action**: its name among the view's
+actions and its `args`, plain data stored with the drawn view and given back with what the user
+chose (`value`: a stepper's number, an input's text, a select's option, a slider's value, a date,
+a toggle's state). An action changes the notebook or the extension's state and may answer with a
+toast; the view is drawn again at once. Nothing else crosses: no callbacks into Luau while
+drawing, no element objects kept by the extension, no Luau run by a tap other than the action — so
+the sandbox and the permissions do not change ("Sandbox and limits"): drawing reads a tree of
+data, an action is a call like a command's.
+
+**Identity.** A view drawn again with lines of the same kinds in the same order changes them in
+place: a field being typed into keeps its text, its caret and the touch keyboard, a scrolled list
+its place. Atrament keys each line's elements by its index and kind (a line of another kind is a
+new element), the QML list by its delegates (dataChanged).
+
+**The tree, typed.** The render function's result is parsed once, where it comes in from Luau,
+into a typed tree of lines (`src/core/extensions/viewtree.h`, `extensions::ui::parseView`): each
+line one kind with its own fields (a stepper's value, step and unit; a month's days, each with its
+state and its action), each tap a typed target — the view's action with its args, another view
+with its params, a command, a page at its line, a day's journal —, each tone and size one of its
+words. Whatever is none of them is left out there and only there: a node of a kind no one knows, a
+menu item without a target, a month that names no month, a picture without a source, more than
+2000 lines, 24 controls in a row, 8 pictures or stats, 104 columns of a heat map, 200 options of a
+select. Both drawers read that tree — nothing reads the Luau tables again:
+
+* the QML list (`ShellExtensionView.qml` over `ExtensionViewModel`'s roles), the default until
+  Atrament's passes its self-tests;
+* `ExtensionPageView` (`src/app/extviews/`), Atrament's, behind the switch of the views drawn by
+  Atrament (Settings → Editor, `AppSettings.viewsAtrament`) or `--atrament-views` for one run: every place a
+  view is shown — its route (`extension`, the gym, the flashcards, the habits), a ```` ```view ````
+  block, a panel —, embedded ones as tall as their lines. What opens over the page — a menu, a
+  select's options, a date's calendar — is still the QML host's, asked for with the point it opens
+  at, until Atrament has popups of its own.
+
+**Pages of their own.** The built-in extensions' routes have parts drawn by QML around the view
+today (`GymView.qml`, `FlashcardsView.qml`, `HabitsView.qml`): a title with a line under it and a
+button, tabs between the views, the gym's rest timer. They become nodes, so any extension's page
+can have them and the built-ins need no QML of their own:
+
+* `b.ui.header(title, { text?, button? })` — the page's title, `text` a muted line under it,
+  `button` a `b.ui.button`, `b.ui.run` or `b.ui.open` node at its end (on a phone its icon alone).
+* `b.ui.tabs(items, { selected?, label? })` — views of the extension as tabs: `items = { { label,
+  view, params?, icon? } }`, the one whose `view` is `selected` raised; a tab opens its view as
+  `b.ui.open` does (in a built-in's route: the route's tab). `label` names them for a screen
+  reader.
+* `b.ui.timer({ stop? })` — the extension's running timer (`b.timer`) on the page: its label, the
+  time left, a bar and a button that stops it (`stop`: its label, "Skip" by default); nothing while
+  none runs. The app counts it down (the view is not drawn again each second), and the banner
+  under the top bar leaves out a timer that a view on screen shows.
+
+**Migration.** An extension needs no change: the same nodes are drawn by either drawer, and when
+the QML one leaves the build (docs/ATRAMENT.md, M5) nothing changes for extensions. Views that
+drew a page's title with `heading` and `text` and tabs with `open`s keep working; `header` and
+`tabs` draw them as the built-ins do. The built-ins move in steps: the gym, the flashcards and the
+habits put their header, tabs and timer into their own views, their routes become the generic one
+(`ExtensionRouteView.qml`), drawn by Atrament with the setting.
+
+**Types.** `b.d.luau` declares the nodes and their options as Luau types (`UiNode`, `ButtonOptions`,
+`Tone` …): a misspelt option or a tone that does not exist is a warning when the page is saved, as
+an unknown function is ("Types" above); working code — every example of this document — stays
+without warnings (`tst_extensions_types`, `tst_extensions_docs`).
+
 ## Macros
 
 `b.macro(name, fn, { description, args, example })` offers a **macro**: a note's

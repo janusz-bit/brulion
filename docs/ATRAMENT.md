@@ -2602,6 +2602,33 @@ clipboard protocols), then Android (GameActivity, our `InputConnection` in Kotli
 from the tree), X11 and Win32, the web last (a canvas with WebGPU / WebGL2, a hidden textarea for
 the IME) — each starting with the gallery and the test suite's golden frames on that platform.
 
+### Extension views (stream 8)
+
+Luau extensions' views (`b.view`, `b.ui`) drawn by Atrament instead of `ShellExtensionView.qml`:
+the design is docs/EXTENSIONS.md "Views drawn by Atrament" (the elements, state and events, the
+typed tree, the pages' own parts, migration). The steps, each behind `viewsAtrament` until the
+view passes its self-test on the desktop and the phone:
+
+1. **The typed tree** (`src/core/extensions/viewtree.h`): the render result parsed once into lines
+   and controls of their own kinds, every tap a typed target; `ExtensionViewModel` builds its QML
+   roles from it (`tst_extensions_viewtree`, `tst_shell_extensions` unchanged).
+2. **`ExtensionPageView`** (`src/app/extviews/`, AtramentView's kind `"extension"` over
+   `ExtensionViewModel`): words, buttons, links, menus asked of the host, rows of checks (the
+   tasks' box), texts, links and buttons, stats, progress, dividers, empty states; keys (a
+   button's `key`); a card's lines as its parts; the accessibility tree.
+3. **Fields**: stepper (its number typed in as well), input (`TextInput`), select, slider, date,
+   toggle — `controls.h`'s switch and slider where they fit.
+4. **Pictures and charts**: table, chart (the editor's `DiagramElement`), heat map, month,
+   pictures (the editor's picture cache).
+5. **Pages of their own**: `header`, `tabs`, `timer` in `b.ui` and in both drawers; the gym, the
+   flashcards and the habits moved onto them, their routes the generic `ExtensionRouteView`.
+6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as
+   tall as their lines.
+7. **Types and documentation**: the nodes and their options in `b.d.luau`, the guide's
+   "Extension API" page in every language; the self-test `extension-atrament-selftest` with
+   `--atrament-views` (the gym's Today: a set added and its stepper typed into, a tab, the
+   timer), and the measurements against the QML list (`docs/PERFORMANCE.md`).
+
 ### M4, step 1: Wayland without Qt (designed and built 2026-11-28)
 
 The first platform of Atrament's own: `src/atrament/wayland/` (module `wayland`, built where
