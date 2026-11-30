@@ -4449,6 +4449,23 @@ time is wgpu-native's and the driver's submission, not instructions of ours. Wha
 Atrament and GPUI is the scene (4.09 M instructions a step) and a keystroke's editor work — the
 lead's (text-layout patches −13 % of the scene's instructions, landing next).
 
+In the evening, with the lead's text patches on main (the glyph's paint cache, the font match's
+memo, fewer allocations a glyph) and the builder's inline appends: 3 rounds interleaved, load
+11–15 (lower than the afternoon's, so the times are lower too — compare across the row).
+Medians (min–max of the runs' medians):
+
+| scroll step, second pass | Atrament, WebGPU | GPUI | target |
+|---|---:|---:|---:|
+| input → presented, p50 | 0.90 (0.89–0.90) ms | 1.02 (1.02–1.03) ms | ≤ 0.7 ms |
+| present, p50 | 0.33 (0.33–0.34) ms | 0.35 ms | ≤ 0.3 ms |
+| scene, p50 | 0.56 ms (3.55 M instructions; 4.09 M before) | 0.66 ms | |
+| UI thread's instructions a step | 4.32 M | 4.62 M | |
+| a keystroke in block 500, p50 | 1.07 (1.03–1.08) ms | 0.89 (0.87–0.90) ms | ≤ 0.6 ms |
+
+Atrament's step is now fewer instructions than GPUI's and its frame the faster one; the keystroke
+is still behind (the editor's model and the field, which GPUI's prototype has none of). The
+targets are not met on this machine under load; a quiet run is still to do.
+
 **WebGL2 in the browser** (2026-11-30, `gpu/webgl2renderer.h`, the browsers without WebGPU): the
 gallery's `--webgpu` build measured by the web stream's `atrament-web.mjs --bench --renderer
 cpu|gpu|webgl2` in headless Chromium at 4× CPU, the page's own time for a frame (WebGPU on

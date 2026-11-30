@@ -229,6 +229,9 @@ every platform.
   (0.66 M instructions, GPUI 0.59 ms), input to presented 1.41 ms (GPUI 1.74 ms), a keystroke
   1.66 ms (GPUI 1.14 ms); `bench_atrament_page gpuFrames` measures the present's CPU without a
   window (the builder 0.42 M instructions a frame, wgpu's encoding and submission 0.12 M).
+  With the lead's text patches (the evening's runs, load 11–15): input to presented 0.90 ms
+  against GPUI's 1.02, present 0.33 against 0.35, a keystroke 1.07 against 0.89; the step's
+  UI-thread instructions 4.32 M against GPUI's 4.62 M.
 * **WebGL2** (built 2026-11-30, `gpu/webgl2renderer.h`): the browsers without WebGPU. The same
   `GpuFrame` on OpenGL ES 3.0, which WebGL2 is — one program per kind, one instanced draw per
   batch, premultiplied source-over; `shaders/atrament.glsl` is `atrament.wgsl`'s port to GLSL
