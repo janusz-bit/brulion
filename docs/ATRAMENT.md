@@ -2913,8 +2913,31 @@ phone, compared before it lands).
    map) and the self-test `picture-atrament-selftest` (ctest `tst_views_qml_atrament_picture` and
    `_picture_phone`: fitted, a click to its own pixels, another back). Screenshots of the QML and
    Atrament views at 1000×700 (light and dark) and 412×915: 0.02 % and 0.16 % of the pixels apart
-   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the PDF viewer, sounds and
-   videos, the canvas and drawings' editor.
+   (an SVG's edges smoothed at another fraction of a pixel). Not yet: sounds and videos, the canvas
+   and drawings' editor.
+5. **PDF** (2026-11-30, first step: the pages' drawing; `src/app/views/atrament/pdfpagesview.h`,
+   `qml/content/ContentPdfAtramentPages.qml`): ContentPdfView's pages drawn by Atrament
+   (`AtramentView { view: "pdfpages"; viewModel: pdf }`) under its Flickable — the paper framed on
+   the sunken background (the frame over the background, the page on whole device pixels as Qt
+   Quick places a Rectangle), the base picture, the detail picture once drawn for its box, the
+   search's hits (the current one with its border), the selected text — for the pages near the
+   view (PdfVisiblePages), where the host says the content is (`viewCommand("viewport", {x, y,
+   scale, originX, originY})`: the Flickable's scroll and the pinch preview's scale around its
+   origin, `pdfgeometry::Viewport`). The pictures come from `PdfPagePictures` (src/app/pdf): the
+   provider "pdfview"'s by the same URLs and the same drawing (`PdfViewImageProvider::renderPicture`
+   on PdfRenderPool's threads), kept per slot ("3/base", "3/detail") while shown, the last one until
+   the new one is drawn, the rest dropped and cancelled. Input stays QML for now: the Flickable
+   scrolls, pinches and selects over the item (`enabled: false`), the delegates — transparent,
+   without pictures — keep the links, "cannot be shown" and the screen readers' pages. Tested by
+   `tests/atrament/views/tst_atrament_pdfpages` (tests/data/pdf/wyklad.pdf: the geometry, the pages
+   on the background, scroll and preview, the detail when zoomed in, hits and selection, the look),
+   `tst_pdfviewmodel`'s pagePictures, and the self-test `pdf-atrament-selftest` (ctest
+   `tst_views_qml_atrament_pdf` and `_pdf_phone` over a folder holding wyklad.pdf: the first page
+   in place, the pages following the scroll, Ctrl+=). Screenshots of the QML and Atrament pages at
+   1000×700 light and dark and 412×915: the frame and the layout the same pixels, 0.04–0.07 % of the
+   pixels apart (the text's edges: another filter scaling the base picture). Not yet: the input in
+   Atrament (scroll, a pinch — Atrament's touch has one finger —, selection, links), the bar and
+   the search row.
 
 ### Extension views (stream 8)
 

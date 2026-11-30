@@ -63,6 +63,24 @@ Item {
     property var _annotation: ({})
 
     readonly property alias model: pdf
+    /// The pages drawn by Atrament (Settings → Editor, AppSettings.viewsAtrament, or
+    /// `--atrament-views`; where Atrament is built): ContentPdfAtramentPages under the Flickable —
+    /// the paper, the pictures, the hits, the selection; the delegates stay, transparent, for the
+    /// links and screen readers (docs/ATRAMENT.md "Views of the notebook", PDF).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    /// Where the content is, told to the pages drawn by Atrament.
+    function tellAtramentPages(): void {
+        const item = atramentPages.item as Item
+        const x = flick.contentX
+        const y = flick.contentY
+        const scale = root.previewScale
+        const originX = root.previewOrigin.x
+        const originY = root.previewOrigin.y
+        if (item !== null)
+            QmlCall.call5(item, "tell", x, y, scale, originX, originY)
+    }
+    onPreviewScaleChanged: root.tellAtramentPages()
+    onPreviewOriginChanged: root.tellAtramentPages()
     readonly property string fileName: {
         const i = Js.lastIndexOf(root.path, "/")
         return i < 0 ? root.path : Js.sliceFrom(root.path, i + 1)
@@ -1010,6 +1028,31 @@ Item {
         anchors.fill: flick
         color: Theme.bgSunken
     }
+    // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is built.
+    Loader {
+        id: atramentPages
+        objectName: "pdfAtramentPages" // (the self-test)
+        anchors.fill: flick
+        active: root.usesAtrament
+        visible: active && root.ready
+        source: active ? "ContentPdfAtramentPages.qml" : ""
+        onLoaded: {
+            QmlCall.set(atramentPages.item, "viewModel", pdf)
+            root.tellAtramentPages()
+        }
+    }
+    // Dev: the self-test of the pages drawn by Atrament (ctest tst_views_qml_atrament_pdf).
+    Loader {
+        id: atramentSelfTest
+        active: DevTools.editorScript === "pdf-atrament-selftest" && atramentPages.item !== null
+        onActiveChanged: {
+            if (!atramentSelfTest.active)
+                return
+            root.selfTestValues = { pdfView: root, model: pdf, list: atramentPages.item, flick: flick }
+            atramentSelfTest.setSource(Qt.resolvedUrl("../dev/PdfAtramentSelfTest.qml"), root.selfTestValues)
+        }
+    }
+    property var selfTestValues: ({})
 
     Flickable {
         id: flick
@@ -1027,8 +1070,14 @@ Item {
         TouchFlick.enabled: !pinch.active && !root.touchSelecting
         T.ScrollBar.vertical: BScrollBar {}
         T.ScrollBar.horizontal: BScrollBar {}
-        onContentXChanged: pdf.setViewport(flick.contentX, flick.contentY)
-        onContentYChanged: pdf.setViewport(flick.contentX, flick.contentY)
+        onContentXChanged: {
+            pdf.setViewport(flick.contentX, flick.contentY)
+            root.tellAtramentPages()
+        }
+        onContentYChanged: {
+            pdf.setViewport(flick.contentX, flick.contentY)
+            root.tellAtramentPages()
+        }
         onMovementEnded: pdf.settle()
         Accessible.role: Accessible.Pane
         //: The PDF viewer's pages for screen readers: the zoom ("Zoom 85 %")
@@ -1067,8 +1116,9 @@ Item {
                     y: pageY
                     width: pageWidth
                     height: pageHeight
-                    color: "#ffffff" // a page is white, also in the dark theme
-                    border.width: 1
+                    // (Drawn by Atrament: transparent, for its links and screen readers.)
+                    color: root.usesAtrament ? "transparent" : "#ffffff" // a page is white, also in the dark theme
+                    border.width: root.usesAtrament ? 0 : 1
                     border.color: Theme.borderSubtle
                     Accessible.role: Accessible.Graphic
                     Accessible.name: root.pageOf(page)
@@ -1078,7 +1128,7 @@ Item {
                         objectName: "pdfPageImage"
                         anchors.fill: parent
                         anchors.margins: 1
-                        source: pdf.pageUrl(pageItem.page)
+                        source: root.usesAtrament ? "" : pdf.pageUrl(pageItem.page)
                         sourceSize: Qt.size(pageItem.baseWidth, pageItem.baseHeight)
                         asynchronous: true
                         cache: false
@@ -1094,7 +1144,7 @@ Item {
                         y: pageItem.detailBox.y
                         width: pageItem.detailBox.width
                         height: pageItem.detailBox.height
-                        source: pageItem.detailUrl
+                        source: root.usesAtrament ? "" : pageItem.detailUrl
                         sourceSize: Qt.size(width, height)
                         asynchronous: true
                         cache: false
@@ -1103,7 +1153,7 @@ Item {
                     }
                     Repeater {
                         // Search hits (fractions of the page).
-                        model: pdf.hitRevision >= 0 ? root.hitsOn(pageItem.page) : root.noRows
+                        model: pdf.hitRevision >= 0 && !root.usesAtrament ? root.hitsOn(pageItem.page) : root.noRows
                         delegate: Rectangle {
                             required property rect box
                             required property bool current
@@ -1121,7 +1171,7 @@ Item {
                     Repeater {
                         // The selected text (fractions of the page; the page is paper: one blue in
                         // both themes).
-                        model: pdf.selectionRevision >= 0 ? root.selectionOn(pageItem.page) : root.noRows
+                        model: pdf.selectionRevision >= 0 && !root.usesAtrament ? root.selectionOn(pageItem.page) : root.noRows
                         delegate: Rectangle {
                             required property rect box
                             objectName: "pdfSelection"

@@ -14,6 +14,9 @@ target_include_directories(tst_atrament_graph PRIVATE ${PROJECT_SOURCE_DIR}/test
 target_compile_definitions(tst_atrament_graph PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_picture SOURCES tst_atrament_picture.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_picture PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_pdfpages SOURCES tst_atrament_pdfpages.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_pdfpages PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+set_tests_properties(tst_atrament_pdfpages PROPERTIES TIMEOUT 120)
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -108,6 +111,18 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_picture PHONE
         ARGS --demo --route "{\"view\":\"page\",\"path\":\"assets/plan-mieszkania.svg\"}"
             --editor-script picture-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
+    # The PDF viewer's pages drawn by Atrament (qml/dev/PdfAtramentSelfTest.qml) over a folder holding
+    # tests/data/pdf/wyklad.pdf: the first page in place, the pages following the scroll, Ctrl+=.
+    set(_pdf_vault ${CMAKE_CURRENT_BINARY_DIR}/pdf-atrament-vault)
+    add_test(NAME tst_views_qml_atrament_pdf_vault COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/tests/data/pdf/wyklad.pdf ${_pdf_vault}/wyklad.pdf)
+    set_tests_properties(tst_views_qml_atrament_pdf_vault PROPERTIES FIXTURES_SETUP tst_views_qml_atrament_pdf_vault)
+    brulion_atrament_selftest(tst_views_qml_atrament_pdf PHONE
+        ARGS --vault ${_pdf_vault} --route "{\"view\":\"page\",\"path\":\"wyklad.pdf\"}"
+            --editor-script pdf-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
+    foreach(_t tst_views_qml_atrament_pdf tst_views_qml_atrament_pdf_phone)
+        set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_pdf_vault)
+    endforeach()
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE

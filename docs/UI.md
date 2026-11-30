@@ -6258,6 +6258,10 @@ provider `pdfview` (`image://pdfview/<file>?page=N&v=<mtime-size>&w=…&h=…[&c
 zoomed in, the visible part comes at full resolution as a detail picture once the view stops moving
 (150 ms). Under the last page the notes that embed or link the PDF (`ContentBacklinks`; not while
 the wide window's side panel lists them), "Showing the first 20 000 pages." beyond that many.
+With `viewsAtrament` the pages — the paper, the base and detail pictures (`PdfPagePictures`, the
+provider's drawing by the same URLs), the hits, the selection — are drawn by Atrament under the
+Flickable (`ContentPdfAtramentPages.qml`, docs/ATRAMENT.md "Views of the notebook", PDF), the input
+and the rest of the viewer as here.
 
 * **Zoom**: pinch (the pages scaled on the GPU while the fingers move, drawn again once at the end,
   around the fingers), double tap (fit width ↔ twice that, around the tap), Ctrl+wheel (the same

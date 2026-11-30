@@ -3,7 +3,8 @@
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
 // over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
 // `view: "tags"` — TagListView over the TagListModel —, `view: "graph"` — LinkGraphView over the
-// GraphModel —, the model-less `"picture"` (PictureView: a picture attachment) —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
+// GraphModel —, the model-less `"picture"` (PictureView: a picture attachment) —, `view: "pdfpages"` — PdfPagesView over
+// the PDF viewer's PdfViewModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
 // `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —, `view: "extension"` —
 // an extension's view, ExtensionPageView over the shell's ExtensionViewModel —, the model-less
@@ -31,6 +32,8 @@
 #include "graphmodel.h"
 #include "graphview.h"
 #include "pagesview.h"
+#include "pdfpagesview.h"
+#include "pdfviewmodel.h"
 #include "pictureview.h"
 #include "searchfield.h"
 #include "searchmodel.h"
@@ -201,6 +204,7 @@ void configure(views::PagesView &v, QQmlEngine *engine)
 }
 void configure(views::TagListView &, QQmlEngine *) { }
 void configure(views::LinkGraphView &, QQmlEngine *) { }
+void configure(views::PdfPagesView &, QQmlEngine *) { }
 void configure(views::PictureView &, QQmlEngine *)
 {
     AtramentView::provideDrawingPictures(); // (a drawing opened as a page: its preview)
@@ -266,6 +270,7 @@ const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::Tas
                        {u"tags", &make<views::TagListView, brulion::content::TagListModel>},
                        {u"graph", &make<views::LinkGraphView, brulion::planning::GraphModel>},
                        {u"picture", &makeAlone<views::PictureView>},
+                       {u"pdfpages", &make<views::PdfPagesView, brulion::pdfview::PdfViewModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
                        {u"bottomnav", &makeAlone<views::BottomNavView>},
