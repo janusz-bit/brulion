@@ -2874,8 +2874,24 @@ the theme's tokens and nothing visual is written into a view as a number:
       settings' caps had it too; both fixed in `keycaps.h`, its frame 2 px at the bottom as BKbd's). **Not yet**: an extension item's tooltip on hover (Atrament has
       no tooltips yet; its words reach screen readers), the extension buttons as Tab stops with
       the focus ring and Enter / Space (the bar is no Tab stop: `activeFocusOnTab: false`).
-
-
+    * **Slice 3, the toasts (design, 2026-11-30)**: BToastHost's stack as
+      `views/atrament/toasts.h` (`ToastsView`, the model-less kind `"toasts"`), hosted by
+      `qml/components/BToastHostAtrament.qml` in the ListView's place where Atrament's views are on.
+      The host keeps what it has — the ToastListModel, each toast's timer (paused while hovered),
+      showToast / dismiss / clear and their signals — and gives the view the toasts in the look
+      (`{id, text, kind, actionText}`, newest first, `atTop`): BToast's pill each — the inverse
+      surface, the kind's icon in its colour, the message wrapping (plain text), the action's words
+      in the action colour, a close button —, at most 480 wide (as wide as the window less its
+      margins when compact), stacked up from the bottom (`atTop`: the newest at the top). What it
+      asks: `action {id}`, `close {id}`, `hover {id, on}` (the host pauses that timer). The view is
+      as large as the stack, not the window (its height told, the host sizes and places it), so the
+      pointer and the hover over everything else are the views'; a press leaves the keyboard where
+      it was (`focusOnPress: false`): a toast never takes it. For screen readers each toast an
+      alert with its words (the host's polite announcement stays), its buttons buttons. Tests: the
+      pills' sizes and order (bottom up, at top), the kinds' icons and colours, the wrap, a click's
+      action and close, hover, the accessibility tree; the self-test at 1280 × 800 and on a phone
+      (a toast with an action shown, its button pressed, the next one's close). **Not yet**: the
+      enter and leave animations (opacity, scale: Atrament's own animations come with M4's core).
 ### After the three views
 
 The order after Tasks, Search and Calendar, each behind `viewsAtrament` until it passes its own
