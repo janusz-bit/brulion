@@ -223,7 +223,30 @@ async function check(args, url) {
       await settle(cdp, 150);
       expect((await focusedText(cdp)) === 'jaźń', 'a paste event replaces the selection', JSON.stringify(await focusedText(cdp)));
       await shot('typed');
+
+      // The page's focus gone and back (another tab, a click outside): a click on the field, still
+      // Atrament's focused one, gives the keyboard back to the textarea — an input method needs it.
+      await evaluate(cdp, "document.activeElement.blur(); document.getElementById('atrament').focus()");
+      await click(cdp, ...SEARCH);
+      await settle(cdp, 150);
+      expect(await evaluate(cdp, 'document.activeElement.tagName') === 'TEXTAREA',
+        'a click on the focused field takes the keyboard back', await evaluate(cdp, 'document.activeElement.tagName'));
+      await cdp.send('Input.imeSetComposition', { text: 'ż', selectionStart: 1, selectionEnd: 1 });
+      await cdp.send('Input.insertText', { text: 'ż' });
+      await settle(cdp, 150);
+      expect((await focusedText(cdp)).endsWith('ż'), 'and its composition reaches the field', JSON.stringify(await focusedText(cdp)));
     }
+
+    // Zoom (here CSS zoom; a browser's zoom and another screen change the same box): the canvas
+    // is drawn at its device pixels. (Headless Chromium's device metrics emulation does not change
+    // that box, so a ratio of 2 alone is not checked here.)
+    await evaluate(cdp, "document.documentElement.style.zoom = '1.5'");
+    await settle(cdp, 300);
+    const zoomed = await evaluate(cdp, "(() => { const c = document.getElementById('atrament'); return [c.width, c.height]; })()");
+    expect(zoomed[0] === 1.5 * W && zoomed[1] === 1.5 * H, 'zoom draws the canvas at its device pixels', JSON.stringify(zoomed));
+    await evaluate(cdp, "document.documentElement.style.zoom = ''");
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+    await settle(cdp, 300);
 
     // The long list: the wheel, then a finger.
     await click(cdp, 100, 176);

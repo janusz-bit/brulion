@@ -18,6 +18,7 @@ addToLibrary({
     // was, how long each took (the elements, layout, scene, CPU raster and putImageData; ms).
     frames: 0,
     firstFrameAt: null,
+    scale: null, // device px per CSS px of the canvas (its ResizeObserver), null: devicePixelRatio
     frameTimes: [],
     sentinel: ' ',
 
@@ -267,15 +268,23 @@ addToLibrary({
           W.text(5, e.clipboardData.getData('text/plain'));
         }
       });
-      window.addEventListener('resize', () => _atrament_web_resized());
-      // A change of devicePixelRatio (zoom, another screen) is no resize of the window.
-      const watchScale = () => {
-        matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
-          _atrament_web_resized();
-          watchScale();
-        }, { once: true });
-      };
-      watchScale();
+      // The canvas's size in device pixels: its CSS size or the device pixel ratio changed (a
+      // resize, zoom, another screen) — one observer for both.
+      // Its scale is what the observer says: device pixels over CSS pixels (CSS zoom included);
+      // a browser without the device-pixel box (Safari) observes the CSS box, the scale then
+      // devicePixelRatio (and a change of it alone unseen there).
+      const observer = new ResizeObserver((entries) => {
+        const e = entries[entries.length - 1];
+        const device = e.devicePixelContentBoxSize && e.devicePixelContentBoxSize[0];
+        const css = e.contentBoxSize && e.contentBoxSize[0];
+        W.scale = device && css && css.inlineSize > 0 ? device.inlineSize / css.inlineSize : null;
+        _atrament_web_resized();
+      });
+      try {
+        observer.observe(c, { box: 'device-pixel-content-box' });
+      } catch {
+        observer.observe(c);
+      }
     },
   },
 
@@ -345,7 +354,7 @@ addToLibrary({
 
   atrament_web_width: () => AtramentWeb.canvas.clientWidth,
   atrament_web_height: () => AtramentWeb.canvas.clientHeight,
-  atrament_web_dpr: () => window.devicePixelRatio || 1,
+  atrament_web_dpr: () => AtramentWeb.scale || window.devicePixelRatio || 1,
 
   atrament_web_request_frame: function () {
     const W = AtramentWeb;

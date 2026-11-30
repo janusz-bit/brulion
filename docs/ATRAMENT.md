@@ -3119,7 +3119,9 @@ through `scripts/atrament-cross`, the Qt-free build the Win32 platform shares). 
   marked (`replaceAndMarkText`), its end or typed text committed (`replaceText`),
   `deleteContentBackward` as Backspace, a paste as the clipboard and then ctrl-v.
 * **`webplatform`** (Emscripten only): **WebPlatform** — one window, the page's `<canvas
-  id="atrament">` at its CSS size and `devicePixelRatio`; frames at `requestAnimationFrame`; tasks
+  id="atrament">` at its CSS size, its scale the canvas's own device pixels over its CSS pixels
+  (a `ResizeObserver` of its `device-pixel-content-box`: a resize, the browser's zoom, another
+  screen; `devicePixelRatio` where a browser lacks that box); frames at `requestAnimationFrame`; tasks
   and timers as `emscripten_set_timeout` (cancelled by id); the scene drawn by the CPU renderer (D6)
   into a RasterTarget at device pixels and shown with `putImageData` as it is (cleared to opaque
   white, a frame stays opaque, and an opaque pixel's premultiplied bytes are ImageData's straight
@@ -3164,9 +3166,11 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 22 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 25 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, Android's `input` events,
-ctrl-a ctrl-c and the `copy` event's text, a `paste` event, the wheel and a finger scrolling the
+ctrl-a ctrl-c and the `copy` event's text, a `paste` event, the keyboard back on the textarea after the
+page's focus left and came back (and a composition through it), the canvas at its device pixels
+when zoomed, the wheel and a finger scrolling the
 long list, and the browser's own accessibility tree (`Accessibility.getFullAXTree`: what a screen
 reader reads) — the enable button (out of sight, shown when the keyboard reaches it), the gallery's tabs and heading once it is pressed, a tab chosen
 by a click on its hidden element and marked selected.
