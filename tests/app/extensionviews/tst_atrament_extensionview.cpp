@@ -410,6 +410,19 @@ private Q_SLOTS:
         m_tw->settle();
         QVERIFY(filled(quadsIn(walk), at::rgb(0x000001)));
         QVERIFY(!filled(quadsIn(walk), at::rgb(0xfffffe)));
+        // And off again.
+        QVERIFY(m_tw->simulateClick(walk.center()));
+        QTRY_COMPARE(said(), u"said: walk=false"_s);
+    }
+
+    void theModelGoneMidway()
+    {
+        // The page closed (its model deleted) while the view still draws: nothing left to show,
+        // no harm.
+        m_model.reset();
+        m_view.update(*m_app, [](ExtensionPageView &, at::Context<ExtensionPageView> &cx) { cx.notify(); });
+        m_tw->settle();
+        QCOMPARE(m_view.read(*m_app).drawnRows(), 0);
     }
 
     void markdownAsANoteShowsIt()
@@ -592,6 +605,37 @@ private Q_SLOTS:
         m_tw->simulateTyping(u"90,5");
         QVERIFY(m_tw->simulateKeystrokes(u"enter"));
         QTRY_COMPARE(said(), u"said: weight=90.5"_s);
+        m_tw->settle();
+        // ↑ / ↓ in the number step it (onto the step's grid); − steps down.
+        QVERIFY(m_tw->simulateKeystrokes(u"up"));
+        QTRY_COMPARE(said(), u"said: weight=92.5"_s);
+        m_tw->settle();
+        QVERIFY(m_tw->simulateKeystrokes(u"down"));
+        QTRY_COMPARE(said(), u"said: weight=90"_s);
+        m_tw->settle();
+        const at::AccessibilityNode *less = node(at::Role::Button, u"Less: 90 kg");
+        QVERIFY2(less, qPrintable(dump()));
+        QVERIFY(m_tw->simulateClick(less->bounds.center()));
+        QTRY_COMPARE(said(), u"said: weight=87.5"_s);
+        m_tw->settle();
+        // What is typed goes first, then the step from it.
+        QVERIFY(m_tw->simulateClick(weight.center()));
+        QVERIFY(m_tw->simulateKeystrokes(u"ctrl-a"));
+        m_tw->simulateTyping(u"50");
+        QVERIFY(m_tw->simulateClick({weight.right() - 10, weight.center().y}));
+        QTRY_COMPARE(said(), u"said: weight=52.5"_s);
+        m_tw->settle();
+        // Typed and left (the focus elsewhere): what was typed is written.
+        QVERIFY(m_tw->simulateClick(weight.center()));
+        QVERIFY(m_tw->simulateKeystrokes(u"ctrl-a"));
+        m_tw->simulateTyping(u"60");
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Note)));
+        QTRY_COMPARE(said(), u"said: weight=60"_s);
+        m_tw->settle();
+        // An empty text field's Enter gives nothing.
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QTest::qWait(20);
+        QCOMPARE(said(), u"said: weight=60"_s);
         // The select and the date ask the host: its menu, its calendar.
         m_tw->settle();
         QVERIFY(m_tw->simulateClick(centre(FieldsLine, Weather)));
