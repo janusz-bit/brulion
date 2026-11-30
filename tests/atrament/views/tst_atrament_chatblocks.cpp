@@ -28,6 +28,7 @@ private Q_SLOTS:
     void listItems();
     void codeRuleTableQuote();
     void inlineRuns();
+    void tableCells();
     void emptyAndMalformed();
 };
 
@@ -77,7 +78,8 @@ void TestAtramentChatBlocks::codeRuleTableQuote()
     QCOMPARE(b[0].code, u"int x = 1;\nreturn x;"_s);
     QVERIFY(b[1].kind == ChatBlockKind::Rule);
     QVERIFY(b[2].kind == ChatBlockKind::Table);
-    QVERIFY(b[2].code.startsWith(u"| a | b |"_s));
+    QCOMPARE(int(b[2].table.header.size()), 2);
+    QCOMPARE(int(b[2].table.rows.size()), 1);
     QVERIFY(b[3].kind == ChatBlockKind::Quote);
     QCOMPARE(b[3].text.text, u"Cytat z\u00A0„Lalki”"_s);
 }
@@ -98,6 +100,38 @@ void TestAtramentChatBlocks::inlineRuns()
     }
     QVERIFY(hasBold);
     QVERIFY(hasLink);
+}
+
+// A table's cells, each its rendered text (a link, bold); a short row filled up to the header's
+// columns; each column's alignment and its share of the width (its longest cell's characters, 4…40).
+void TestAtramentChatBlocks::tableCells()
+{
+    const std::vector<ChatBlock> b = blocks(u"| Krok | **Wynik** | Uwagi |\n|:---|---:|:-:|\n"
+                                            u"| 1. `nixos` | zobacz [[Spis treści]] | x |\n| 2 |\n"_s
+                                            + u"| 3 | "_s + QString(60, u'ż') + u" | |"_s);
+    QCOMPARE(int(b.size()), 1);
+    QVERIFY(b[0].kind == ChatBlockKind::Table);
+    const ChatTable &t = b[0].table;
+    QCOMPARE(int(t.header.size()), 3);
+    QCOMPARE(t.header[0].text, u"Krok"_s);
+    QCOMPARE(t.header[1].text, u"Wynik"_s);
+    QVERIFY(t.header[1].elements.size() > 0);
+    QCOMPARE(int(t.rows.size()), 3);
+    QCOMPARE(t.rows[0][0].text, u"1. nixos"_s);
+    bool linked = false;
+    for (const markdown::RenderedElement &e : t.rows[0][1].elements)
+        linked = linked || !e.href.isEmpty();
+    QVERIFY(linked);
+    QCOMPARE(int(t.rows[1].size()), 3);
+    QCOMPARE(t.rows[1][2].text, QString());
+    QCOMPARE(int(t.aligns.size()), 3);
+    QVERIFY(t.aligns[0] == calc::TableAlign::Left);
+    QVERIFY(t.aligns[1] == calc::TableAlign::Right);
+    QVERIFY(t.aligns[2] == calc::TableAlign::Center);
+    QCOMPARE(int(t.weights.size()), 3);
+    QCOMPARE(t.weights[0], 8);  // "1. nixos"
+    QCOMPARE(t.weights[1], 40); // 60 characters, at most 40
+    QCOMPARE(t.weights[2], 5);  // "Uwagi"
 }
 
 // Nothing: no blocks; an unclosed fence: a code block to the end; blank lines only: none.

@@ -24,5 +24,6 @@ qt_add_library(brulion_views_atrament STATIC
     partrecorder.h
 )
 target_include_directories(brulion_views_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui)
+target_link_libraries(brulion_views_atrament PUBLIC brulion_planning brulion_content brulion_editor_atrament brulion_atrament_ui Qt6::Core Qt6::Gui
+    brulion_core_calc)
 brulion_set_warnings(brulion_views_atrament)

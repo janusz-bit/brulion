@@ -6,6 +6,8 @@
 #include <QRegularExpression>
 #include <QStringList>
 
+#include <algorithm>
+#include <optional>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -33,6 +35,31 @@ constexpr std::pair<BlockKind, ChatBlockKind> kKinds[] = {
         {BlockKind::Frontmatter, ChatBlockKind::Code}, {BlockKind::Rule, ChatBlockKind::Rule},
         {BlockKind::Table, ChatBlockKind::Table}};
 
+// A table's cells rendered, each column's share of the width (its longest cell's characters).
+ChatTable tableOf(const QString &body, const markdown::InlineRenderer &renderer)
+{
+    ChatTable t;
+    const std::optional<calc::TableModel> model = calc::parseTable(body);
+    if (!model)
+        return t;
+    const auto cell = [&renderer](const QString &text) { return renderer.renderBlockRuns(text, BlockKind::Paragraph); };
+    t.aligns.assign(model->aligns.cbegin(), model->aligns.cend());
+    for (const QString &h : model->header)
+        t.header.push_back(cell(h));
+    for (const QStringList &row : model->rows) {
+        std::vector<markdown::RenderedText> &cells = t.rows.emplace_back();
+        for (const QString &c : row)
+            cells.push_back(cell(c));
+    }
+    for (std::size_t c = 0; c < t.header.size(); ++c) {
+        qsizetype longest = t.header[c].text.size();
+        for (const std::vector<markdown::RenderedText> &row : t.rows)
+            longest = std::max(longest, row[c].text.size());
+        t.weights.push_back(int(std::clamp<qsizetype>(longest, 4, 40)));
+    }
+    return t;
+}
+
 ChatBlockKind kindOf(BlockKind kind)
 {
     for (const auto &[page, chat] : kKinds)
@@ -57,7 +84,7 @@ std::vector<ChatBlock> chatBlocks(const QString &markdown, const markdown::Rende
             block.lang = b.lang;
             block.code = b.kind == BlockKind::Code ? markdown::fencedCode(b.body) : b.body;
         } else if (block.kind == ChatBlockKind::Table) {
-            block.code = b.body;
+            block.table = tableOf(b.body, renderer);
         } else if (block.kind != ChatBlockKind::Rule) {
             block.text = renderer.renderBlockRuns(b.body, b.kind);
             block.level = b.headingLevel;
