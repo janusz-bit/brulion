@@ -1,6 +1,7 @@
 #include "webgpurenderer.h"
 
 #include "gpu/environment.h"
+#include "gpu/gpulog.h"
 #include "handle.h"
 #include "pagesync.h"
 
@@ -166,7 +167,7 @@ Answer<WGPUAdapter> requestAdapter(WebGpuDevice::Handles &h, bool fallback)
 
 void reportUncapturedError(const WGPUDevice *, WGPUErrorType, WGPUStringView message, void *, void *)
 {
-    std::fprintf(stderr, "atrament webgpu: %s\n", text(message).c_str());
+    gpuLog("atrament webgpu: " + text(message));
 }
 
 Answer<WGPUDevice> requestDevice(WebGpuDevice::Handles &h)
@@ -357,6 +358,7 @@ struct WebGpuRenderer::State {
     std::size_t makePicture(PictureMirror &m, const ImageData &image);
     void uploadFrame(const GpuFrame &frame, float opacity);
     void encode(const GpuFrame &frame, WGPUTextureView target, Color clear, Stats &stats);
+    bool rejected();
     WGPUBindGroup pageGroup(GpuTexture texture) const;
     WGPUBindGroup groupOf(const GpuBatch &batch) const;
 };
@@ -582,6 +584,11 @@ void WebGpuRenderer::State::uploadFrame(const GpuFrame &frame, float opacity)
 // instanced draw per batch.
 void WebGpuRenderer::State::encode(const GpuFrame &frame, WGPUTextureView target, Color clear, Stats &stats)
 {
+#if defined(ATRAMENT_WGPU_NATIVE)
+    // wgpu-native aborts the process when a submission is rejected (wgpuQueueSubmit's errors are
+    // fatal): the frame's validation errors are caught here, and a rejected frame is not submitted.
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+#endif
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
     const double a = std::clamp(double(clear.a), 0.0, 1.0);
     const auto c = [a](float v) { return std::clamp(double(v), 0.0, 1.0) * a; };
@@ -617,9 +624,38 @@ void WebGpuRenderer::State::encode(const GpuFrame &frame, WGPUTextureView target
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
-    wgpuQueueSubmit(queue, 1, &commands);
+    if (rejected()) {
+        stats = {};
+        valid = false; // (its presenter falls to the CPU renderer)
+    } else {
+        wgpuQueueSubmit(queue, 1, &commands);
+    }
     wgpuCommandBufferRelease(commands);
     wgpuCommandEncoderRelease(encoder);
+}
+
+// The validation scope encode() pushed: an error in it is said (once) and the frame rejected. (The
+// browser's WebGPU reports such errors without ending the page, as does Dawn: nothing to catch.)
+bool WebGpuRenderer::State::rejected()
+{
+#if defined(ATRAMENT_WGPU_NATIVE)
+    std::string error;
+    WGPUPopErrorScopeCallbackInfo callback = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType type, WGPUStringView message, void *userdata1,
+                           void *) {
+        if (type != WGPUErrorType_NoError)
+            *static_cast<std::string *>(userdata1) = text(message).empty() ? "an error" : text(message);
+    };
+    callback.userdata1 = &error;
+    wgpuDevicePopErrorScope(device, callback); // (wgpu-native answers at once)
+    if (error.empty())
+        return false;
+    gpuLog("atrament webgpu: a frame the GPU rejected, not submitted: " + error);
+    return true;
+#else
+    return false;
+#endif
 }
 
 void WebGpuRenderer::render(const GpuFrame &frame, Atlas &atlas, Atlas &pathAtlas, void *targetView, Color clear,

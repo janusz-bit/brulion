@@ -1,6 +1,7 @@
 #include "gpupresenter.h"
 
 #include "gpu/environment.h"
+#include "gpu/gpulog.h"
 #include "gpu/unavailablememory.h"
 
 #if defined(ATRAMENT_HAS_WEBGPU)
@@ -60,7 +61,7 @@ namespace {
 void fail(GpuPresenter::State &s, const std::string &why)
 {
     s.status = GpuPresenter::Status::Failed;
-    std::fprintf(stderr, "atrament: the CPU renderer draws (no GPU renderer: %s)\n", why.c_str());
+    gpuLog("atrament: the CPU renderer draws (no GPU renderer: " + why + ")");
 }
 
 // The process's device, made once (the first window that needs it asks, every window waiting
@@ -84,7 +85,7 @@ void deliver(GpuPresenter::State &s, const SharedDevice &d)
 #if defined(ATRAMENT_HAS_WEBGL2)
     if (!d.device) {
         // No WebGPU here: WebGL2 on the same canvas (its context is made at the first present).
-        std::fprintf(stderr, "atrament: no WebGPU (%s): the WebGL2 renderer draws\n", d.error.c_str());
+        gpuLog("atrament: no WebGPU (" + d.error + "): the WebGL2 renderer draws");
         s.webgl2 = true;
         s.status = GpuPresenter::Status::Ready;
         return;
@@ -206,7 +207,11 @@ bool presentWithWebGpu(GpuPresenter::State &s, const NativeSurface &native, cons
         }
     }
     // (Outdated or lost: configured again at the next frame; the CPU draws this one.)
-    return s.surface->present(scene, atlas, width, height, clear);
+    if (s.surface->present(scene, atlas, width, height, clear))
+        return true;
+    if (!s.surface->renderer().isValid())
+        fail(s, "the GPU rejected a frame"); // (for good: the CPU renderer's frames from now on)
+    return false;
 }
 
 } // namespace

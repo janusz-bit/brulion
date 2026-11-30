@@ -46,6 +46,7 @@ private Q_SLOTS:
     void picturesUploadedOnce();
     void opacity();
     void offscreenTargetKeepsTheLastFrame();
+    void anInvalidFrameIsNeverSubmitted();
     void aCanvasOutsideTheBrowser();
     void backendChosenByTheEnvironment();
 
@@ -208,6 +209,25 @@ void TestAtramentGpu::offscreenTargetKeepsTheLastFrame()
     cpu.resize(120, 60);
     RasterRenderer().render(second, atlas, cpu, white());
     check(*gpu, cpu, m_backend, {}, m_maxDifference, QStringLiteral("atrament-gpu"));
+}
+
+// A frame the GPU rejects while it is encoded (here: a renderer made for another format than its
+// target's) is not submitted — wgpu-native aborts the process on a rejected submission (the
+// Android stream's GL backend did); the renderer turns invalid, so its presenter falls to the CPU.
+void TestAtramentGpu::anInvalidFrameIsNeverSubmitted()
+{
+    Atlas atlas;
+    WebGpuRenderer renderer(*m_device, 0x1B); // WGPUTextureFormat_BGRA8Unorm
+    GpuFrameBuilder builder;
+    WebGpuOffscreen target(*m_device, 40, 20); // RGBA8Unorm
+    QVERIFY(renderer.isValid());
+    Scene scene;
+    scene.insert(quad(Rect::fromXYWH(0, 0, 40, 20), rgb(0xcc3333)));
+    renderer.render(builder.build(scene, atlas, 40, 20), atlas, builder.pathAtlas(), target.view(), white());
+    QVERIFY(!renderer.isValid());
+    QCOMPARE(renderer.stats().batches, std::size_t(0));
+    renderer.render(builder.build(scene, atlas, 40, 20), atlas, builder.pathAtlas(), target.view(), white());
+    target.finish(); // (the device still works)
 }
 
 QTEST_GUILESS_MAIN(TestAtramentGpu)

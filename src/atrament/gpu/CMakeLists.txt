@@ -2,7 +2,7 @@
 # (GpuFrameBuilder, shared by every GPU renderer — the Qt host's QRhi one and the standalone
 # WebGPU one). No Qt (D2).
 brulion_add_atrament_module(gpu
-    SOURCES gpuframe.cpp gpuframe.h environment.h
+    SOURCES gpuframe.cpp gpuframe.h environment.h gpulog.h
     DEPS scene)
 
 # The standalone WebGPU renderer (webgpurenderer.h), wherever a webgpu.h implementation is:
@@ -78,6 +78,8 @@ else()
     target_include_directories(brulion_atrament_webgpu SYSTEM PUBLIC ${BRULION_WEBGPU_INCLUDE_DIR})
     target_link_libraries(brulion_atrament_webgpu PUBLIC ${BRULION_WEBGPU_LIBRARY})
     if(ANDROID)
+        # (gpu/gpulog.h: logcat)
+        target_link_libraries(brulion_atrament_webgpu PUBLIC log)
         # wgpu-native's OpenGL ES backend (scripts/wgpu-native-android.sh with
         # BRULION_WGPU_BACKENDS=vulkan,gles) sizes the window's buffers: ANativeWindow_* of libandroid.
         target_link_libraries(brulion_atrament_webgpu PUBLIC android)
