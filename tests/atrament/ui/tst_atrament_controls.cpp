@@ -106,6 +106,49 @@ struct View {
     }
 };
 
+// A window decorated by the app (decorations() Client): its title bar over the content, the
+// window's edges around both; the platform's buttons and maximized state read as it renders.
+struct ClientFrame {
+    int closes = 0;
+    std::u16string title = u"Brulion — Dziennik";
+    AnyElement render(Window &w, Context<ClientFrame> &cx)
+    {
+        const PlatformWindow *p = w.platformWindow();
+        return windowEdges(div().sizeFull().flexCol().bg(rgb(0xffffff))
+                                   .child(titleBar(ElementId(u"title"), title, p->titleBarButtons(),
+                                                   p->isMaximized(),
+                                                   cx.listener([](ClientFrame &f, Window &, Context<ClientFrame> &) {
+                                                       ++f.closes;
+                                                   }),
+                                                   TitleBarWords{u"Minimalizuj", u"Maksymalizuj", u"Przywróć", u"Zamknij"}))
+                                   .child(div().flex1()));
+    }
+};
+
+struct FrameHarness {
+    std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw;
+    Entity<ClientFrame> view;
+    explicit FrameHarness(TitleBarButtons buttons = {}) : tw(platform->newWindow({600, 400}, 1))
+    {
+        tw.setDecorations(PlatformWindow::Decorations::Client);
+        tw.setTitleBarButtons(std::move(buttons));
+        view = app.newEntity<ClientFrame>();
+        app.openWindow(tw, view);
+        window().setAccessibilityEnabled(true);
+        tw.settle();
+    }
+    Window &window() { return *app.windows().front(); }
+    const AccessibilityNode *node(Role role, std::u16string_view name)
+    {
+        for (const AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == role && n->name == name)
+                return n;
+        return nullptr;
+    }
+};
+
 struct Harness {
     std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
     App app{platform, loadFonts()};
@@ -191,6 +234,11 @@ private Q_SLOTS:
     void sliderKeys();
     void sliderShares();
     void spinnerStandsStillWithReducedMotion();
+    void titleBarMovesAndMaximizes();
+    void titleBarButtonsWhereThePlatformPutsThem();
+    void windowEdgesResize();
+    void titleBarGlyphsDrawn();
+    void longTitleLeavesTheButtons();
 };
 
 void TestAtramentControls::switchToggles()
@@ -709,6 +757,139 @@ void TestAtramentControls::spinnerStandsStillWithReducedMotion()
     const Pixel bottom = tw.pixel(20, 33);
     QVERIFY2(top.b > 200 && top.r < 60, qPrintable(QString::number(top.r)));
     QVERIFY2(bottom.r > 150, qPrintable(QString::number(bottom.r))); // the faint ring only
+}
+
+// A press on the title bar (not a button) moves the window; a double click maximizes it, another
+// restores it; the title centred in the window.
+void TestAtramentControls::titleBarMovesAndMaximizes()
+{
+    FrameHarness h;
+    const AccessibilityNode *bar = h.node(Role::Group, u"Brulion — Dziennik");
+    QVERIFY(bar);
+    QVERIFY(bar->bounds.top() >= 0 && bar->bounds.height() >= 30 && bar->bounds.width() > 500);
+    const float y = bar->bounds.center().y; // (a node lives as long as its frame)
+    h.tw.simulateMouseDown({300, y});
+    h.tw.simulateMouseUp({300, y});
+    QCOMPARE(h.tw.moves(), 1);
+    QVERIFY(!h.tw.isMaximized());
+    h.tw.simulateClick({300, y}, MouseButton::Left, {}, 2);
+    QVERIFY(h.tw.isMaximized());
+    QVERIFY(h.node(Role::Button, u"Przywróć")); // (the maximize button restores now)
+    h.tw.simulateClick({300, y}, MouseButton::Left, {}, 2);
+    QVERIFY(!h.tw.isMaximized());
+    QVERIFY(h.node(Role::Button, u"Maksymalizuj"));
+}
+
+// The buttons the platform asks for, on its sides (GNOME's default: close alone at the right;
+// another layout: close at the left); a button's click does its own and never moves the window.
+void TestAtramentControls::titleBarButtonsWhereThePlatformPutsThem()
+{
+    FrameHarness h({{}, {TitleButton::Close}});
+    QVERIFY(!h.node(Role::Button, u"Minimalizuj"));
+    const AccessibilityNode *close = h.node(Role::Button, u"Zamknij");
+    QVERIFY(close);
+    QVERIFY(close->bounds.left() > 500);
+    h.tw.simulateClick(close->bounds.center());
+    QCOMPARE(h.view.read(h.app).closes, 1);
+    QCOMPARE(h.tw.moves(), 0);
+
+    FrameHarness left({{TitleButton::Close, TitleButton::Minimize}, {TitleButton::Maximize}});
+    const AccessibilityNode *leftClose = left.node(Role::Button, u"Zamknij");
+    const AccessibilityNode *minimize = left.node(Role::Button, u"Minimalizuj");
+    const AccessibilityNode *maximize = left.node(Role::Button, u"Maksymalizuj");
+    QVERIFY(leftClose && minimize && maximize);
+    QVERIFY(leftClose->bounds.right() < 100 && leftClose->bounds.left() < minimize->bounds.left());
+    QVERIFY(maximize->bounds.left() > 500);
+    const ControlLook look;
+    QCOMPARE(leftClose->bounds.left(), look.titleBarPadding);
+    QCOMPARE(minimize->bounds.left() - leftClose->bounds.right(), look.titleButtonGap);
+    QCOMPARE(maximize->bounds.right(), 600 - look.titleBarPadding);
+    QCOMPARE(maximize->bounds.width(), look.titleButtonSize);
+    const Point minimizeAt = minimize->bounds.center(), maximizeAt = maximize->bounds.center();
+    left.tw.simulateClick(minimizeAt);
+    QCOMPARE(left.tw.minimizes(), 1);
+    left.tw.simulateClick(maximizeAt);
+    QVERIFY(left.tw.isMaximized());
+    QCOMPARE(left.tw.moves(), 0);
+}
+
+// A press on the window's edge or corner starts the system's resize from there.
+void TestAtramentControls::windowEdgesResize()
+{
+    FrameHarness h;
+    using Edge = PlatformWindow::ResizeEdge;
+    // (Half a px in from the window's sides: an edge or a corner moved in by one would miss it; 14
+    // px along the top: past the 12 px corner, the top edge.)
+    const std::pair<Point, Edge> presses[] = {{{0.5f, 200}, Edge::Left},       {{599.5f, 200}, Edge::Right},
+                                              {{300, 399.5f}, Edge::Bottom},   {{300, 0.5f}, Edge::Top},
+                                              {{0.5f, 0.5f}, Edge::TopLeft},   {{599.5f, 399.5f}, Edge::BottomRight},
+                                              {{599.5f, 0.5f}, Edge::TopRight}, {{0.5f, 399.5f}, Edge::BottomLeft},
+                                              {{14, 0.5f}, Edge::Top},         {{11, 5}, Edge::TopLeft},
+                                              {{5.5f, 200}, Edge::Left}};
+    for (const auto &[at, edge] : presses) {
+        h.tw.simulateMouseDown(at);
+        h.tw.simulateMouseUp(at);
+        QCOMPARE(h.tw.resizes().back(), edge);
+    }
+    QCOMPARE(int(h.tw.resizes().size()), 11);
+    h.tw.simulateMouseDown({6.5f, 200}); // (inside the 6 px edge's end: the content's)
+    QCOMPARE(int(h.tw.resizes().size()), 11);
+    QCOMPARE(h.tw.moves(), 0); // (the edge over the title bar is the edge's)
+}
+
+// Each button's glyph where it belongs: minimize a line low in its round, maximize a square,
+// restore two, close a cross (both strokes), in the text's colour on the button's ground.
+void TestAtramentControls::titleBarGlyphsDrawn()
+{
+    // (The darkest of a 3 × 3 patch at a share of the button: the strokes are 1.4 px wide.)
+    const auto inked = [](TestWindow &tw, const AccessibilityNode *button, float x, float y) {
+        const Rect b = button->bounds;
+        int darkest = 255;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                darkest = std::min(darkest, int(tw.pixel(int(b.left() + b.width() * x) + dx, int(b.top() + b.height() * y) + dy).g));
+        return darkest < 0xb0;
+    };
+    FrameHarness h({{TitleButton::Close, TitleButton::Minimize}, {TitleButton::Maximize}});
+    const AccessibilityNode *close = h.node(Role::Button, u"Zamknij");
+    const AccessibilityNode *minimize = h.node(Role::Button, u"Minimalizuj");
+    const AccessibilityNode *maximize = h.node(Role::Button, u"Maksymalizuj");
+    QVERIFY(close && minimize && maximize);
+    QVERIFY(inked(h.tw, close, 0.41f, 0.41f) && inked(h.tw, close, 0.59f, 0.41f)); // both strokes
+    QVERIFY(inked(h.tw, close, 0.41f, 0.59f) && inked(h.tw, close, 0.59f, 0.59f));
+    QVERIFY(!inked(h.tw, close, 0.5f, 0.2f));
+    QVERIFY(inked(h.tw, minimize, 0.4f, 0.62f) && inked(h.tw, minimize, 0.6f, 0.62f));
+    QVERIFY(!inked(h.tw, minimize, 0.5f, 0.4f));
+    QVERIFY(inked(h.tw, maximize, 0.34f, 0.5f) && inked(h.tw, maximize, 0.66f, 0.5f)); // its sides
+    QVERIFY(inked(h.tw, maximize, 0.5f, 0.34f) && inked(h.tw, maximize, 0.5f, 0.66f));
+    QVERIFY(!inked(h.tw, maximize, 0.5f, 0.5f));
+    h.tw.setMaximized(true);
+    h.tw.settle();
+    const AccessibilityNode *restore = h.node(Role::Button, u"Przywróć");
+    QVERIFY(restore);
+    QVERIFY(inked(h.tw, restore, 0.58f, 0.26f)); // the back square's top (above maximize's)
+    QVERIFY(inked(h.tw, restore, 0.42f, 0.74f)); // the front square's bottom (below maximize's)
+    QVERIFY(!inked(h.tw, restore, 0.84f, 0.84f));
+}
+
+// A title too long for the bar is cut (ending with "…") before the buttons, which stay in place.
+void TestAtramentControls::longTitleLeavesTheButtons()
+{
+    FrameHarness h;
+    h.view.update(h.app, [](ClientFrame &f, Context<ClientFrame> &cx) {
+        f.title = std::u16string(80, u'ż') + u" — Brulion";
+        cx.notify();
+    });
+    h.tw.settle();
+    const ControlLook look;
+    const AccessibilityNode *minimize = h.node(Role::Button, u"Minimalizuj");
+    const AccessibilityNode *close = h.node(Role::Button, u"Zamknij");
+    QVERIFY(minimize && close);
+    QCOMPARE(close->bounds.right(), 600 - look.titleBarPadding);
+    // Nothing of the title drawn in the gap before the first button.
+    const float y = minimize->bounds.center().y;
+    for (float x = minimize->bounds.left() - look.titleGap + 2; x < minimize->bounds.left() - 1; ++x)
+        QVERIFY2(h.tw.pixel(int(x), int(y)).g > 0xe0, qPrintable(QString::number(x)));
 }
 
 QTEST_MAIN(TestAtramentControls)

@@ -37,11 +37,17 @@ struct ControlLook {
     float radius = 8;                   // Theme.radius
     float controlHeight = 34;           // a segmented choice's band: Theme.controlHeight (dense 30)
     bool touch = false;                 // a finger's sizes (Theme.touchUi: at least 44)
+    float titleBarHeight = 46;          // a client-side title bar (GNOME's header bar)
+    float titleButtonSize = 24;         // its round buttons
+    float titleBarPadding = 10;         // its sides' room
+    float titleButtonGap = 8;           // between its buttons
+    float titleGap = 10;                // between the title and the buttons
 };
 
 using ToggleListener = Fn<void(bool on, Window &, App &)>;
 using ChoiceListener = Fn<void(int index, Window &, App &)>;
 using ValueListener = Fn<void(float value, Window &, App &)>;
+using CloseListener = Fn<void(Window &, App &)>;
 
 // A row: `label` at its start, the track at its end (34 × 20; a finger's 40 × 24), the knob at the
 // end of the state with a check (on) or a cross (off) in it. A click — Space and Enter too, once
@@ -94,6 +100,26 @@ float steppedValue(float value, float min, float max, float step);
 // The segment a key picks from `selected` of `count` ("left", "right", "home", "end"); −1: not one
 // of those keys.
 int segmentAfterKey(std::u16string_view key, int selected, int count);
+
+// A client-side title bar's words for screen readers (the app's: Atrament has none of its own).
+struct TitleBarWords {
+    std::u16string minimize = u"Minimize";
+    std::u16string maximize = u"Maximize";
+    std::u16string restore = u"Restore";
+    std::u16string close = u"Close";
+};
+// A window's own title bar where the system draws none (PlatformWindow::decorations() Client:
+// GNOME, weston): `title` centred over the window, `buttons` on their sides
+// (PlatformWindow::titleBarButtons()), the rest of it the drag area — a press there moves the
+// window (startMove), a double click maximizes or restores it (`maximized`: isMaximized() as the
+// caller renders); minimize and maximize ask the platform, close calls `onClose` (closing is the
+// app's to decide). For screen readers a group named by the title, a button each.
+Div titleBar(ElementId id, std::u16string_view title, const TitleBarButtons &buttons, bool maximized,
+             CloseListener onClose, const TitleBarWords &words = {}, const ControlLook &look = {});
+// The window's edges and corners around `content`, `width` inside the window (a corner `corner`
+// square): a press there starts the system's resize from that edge (startResize) — a client-side
+// decorated window's frame.
+Div windowEdges(Div content, float width = 6, float corner = 12);
 
 // BSpinner: a faint ring and an arc of 100° on it turning once in 850 ms, `size` across, centred
 // at `c`, as it stands at `now` (the platform's clock: App::platform().now()). Whoever draws it asks

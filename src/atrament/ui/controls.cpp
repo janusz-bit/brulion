@@ -40,6 +40,155 @@ void paintSwitchMark(bool on, Rect knob, Color colour, Window &window)
     window.strokePath(path, PathTransform{}, style, colour);
 }
 
+// A title bar button's glyph: minimize a line, maximize a square, restore two, close a cross.
+void paintTitleGlyph(TitleButton button, bool maximized, Rect b, Color colour, Window &window)
+{
+    VectorPath path;
+    const float s = std::min(b.width(), b.height());
+    const Point o{b.center().x - s / 2, b.center().y - s / 2};
+    const auto at = [&](float x, float y) { return Point{o.x + s * x, o.y + s * y}; };
+    switch (button) {
+    case TitleButton::Minimize:
+        path.moveTo(at(0.33f, 0.62f));
+        path.lineTo(at(0.67f, 0.62f));
+        break;
+    case TitleButton::Maximize:
+        if (maximized) {
+            path.addRect(Rect{at(0.42f, 0.26f), {s * 0.32f, s * 0.32f}});
+            path.addRect(Rect{at(0.26f, 0.42f), {s * 0.32f, s * 0.32f}});
+        } else {
+            path.addRect(Rect{at(0.34f, 0.34f), {s * 0.32f, s * 0.32f}});
+        }
+        break;
+    case TitleButton::Close:
+        path.moveTo(at(0.35f, 0.35f));
+        path.lineTo(at(0.65f, 0.65f));
+        path.moveTo(at(0.65f, 0.35f));
+        path.lineTo(at(0.35f, 0.65f));
+        break;
+    }
+    StrokeStyle style;
+    style.width = 1.4f;
+    style.cap = LineCap::Round;
+    style.join = LineJoin::Round;
+    window.strokePath(path, PathTransform{}, style, colour);
+}
+
+// A title bar's button: its glyph in a round, the bar's move never started from it.
+Div titleButton(TitleButton button, bool maximized, const CloseListener &onClose, const TitleBarWords &words,
+                const ControlLook &look)
+{
+    const std::u16string &name = button == TitleButton::Minimize ? words.minimize
+                                 : button == TitleButton::Close  ? words.close
+                                 : maximized                     ? words.restore
+                                                                 : words.maximize;
+    const Color colour = look.text;
+    return div().id(ElementId(u"titlebutton", std::uint64_t(button)))
+            .size(look.titleButtonSize)
+            .flexShrink0()
+            .roundedFull()
+            .bg(look.band)
+            .hover([c = look.bandBorder](Style &s) { s.background = Background::solid(c); })
+            .role(Role::Button)
+            .ariaLabel(name)
+            .relative()
+            .onMouseDown(MouseButton::Left, [](const MouseDownEvent &, Window &w, App &) { w.stopPropagation(); })
+            .onClick([button, maximized, onClose](const ClickEvent &, Window &w, App &a) {
+                PlatformWindow *p = w.platformWindow();
+                if (button == TitleButton::Close)
+                    onClose(w, a);
+                else if (p && button == TitleButton::Minimize)
+                    p->minimize();
+                else if (p)
+                    p->setMaximized(!maximized);
+            })
+            .child(canvas([button, maximized, colour](Rect b, Window &w, App &) {
+                       paintTitleGlyph(button, maximized, b, colour, w);
+                   }).sizeFull());
+}
+
+// One side of a title bar: its buttons in order, as wide as the other side (the title centred).
+Div titleSide(const std::vector<TitleButton> &buttons, bool trailing, bool maximized, const CloseListener &onClose,
+              const TitleBarWords &words, const ControlLook &look)
+{
+    Div side = div().flex1().flexRow().itemsCenter().gap(look.titleButtonGap);
+    if (trailing)
+        std::move(side).justifyEnd();
+    for (TitleButton b : buttons)
+        std::move(side).child(titleButton(b, maximized, onClose, words, look));
+    return side;
+}
+
+} // namespace
+
+Div titleBar(ElementId id, std::u16string_view title, const TitleBarButtons &buttons, bool maximized,
+             CloseListener onClose, const TitleBarWords &words, const ControlLook &look)
+{
+    return div().id(id)
+            .flexRow()
+            .itemsCenter()
+            .flexShrink0()
+            .h(look.titleBarHeight)
+            .px(look.titleBarPadding)
+            .gap(look.titleGap)
+            .role(Role::Group)
+            .ariaLabel(title)
+            .onMouseDown(MouseButton::Left,
+                         [](const MouseDownEvent &e, Window &w, App &) {
+                             if (PlatformWindow *p = w.platformWindow()) {
+                                 if (e.clickCount == 2)
+                                     p->setMaximized(!p->isMaximized());
+                                 else
+                                     p->startMove();
+                             }
+                         })
+            .child(titleSide(buttons.leading, false, maximized, onClose, words, look))
+            .child(div().minW0()
+                           .flexShrink()
+                           .textSize(look.textSize)
+                           .fontSemibold()
+                           .textColor(look.text)
+                           .whitespaceNowrap()
+                           .lineClamp(1)
+                           .flexCol()
+                           .child(text(title)))
+            .child(titleSide(buttons.trailing, true, maximized, onClose, words, look));
+}
+
+namespace {
+
+// An edge or a corner of the window: a press starts the system's resize from it.
+Div resizeEdge(PlatformWindow::ResizeEdge edge, CursorStyle cursor)
+{
+    return div().absolute()
+            .cursor(cursor)
+            .onMouseDown(MouseButton::Left, [edge](const MouseDownEvent &, Window &w, App &) {
+                if (PlatformWindow *p = w.platformWindow())
+                    p->startResize(edge);
+                w.stopPropagation();
+            });
+}
+
+} // namespace
+
+Div windowEdges(Div content, float width, float corner)
+{
+    using Edge = PlatformWindow::ResizeEdge;
+    return div().relative()
+            .sizeFull()
+            .child(std::move(content))
+            .child(resizeEdge(Edge::Top, CursorStyle::ResizeUpDown).top(0).left(corner).right(corner).h(width))
+            .child(resizeEdge(Edge::Bottom, CursorStyle::ResizeUpDown).bottom(0).left(corner).right(corner).h(width))
+            .child(resizeEdge(Edge::Left, CursorStyle::ResizeLeftRight).left(0).top(corner).bottom(corner).w(width))
+            .child(resizeEdge(Edge::Right, CursorStyle::ResizeLeftRight).right(0).top(corner).bottom(corner).w(width))
+            .child(resizeEdge(Edge::TopLeft, CursorStyle::ResizeUpDown).top(0).left(0).size(corner))
+            .child(resizeEdge(Edge::TopRight, CursorStyle::ResizeUpDown).top(0).right(0).size(corner))
+            .child(resizeEdge(Edge::BottomLeft, CursorStyle::ResizeUpDown).bottom(0).left(0).size(corner))
+            .child(resizeEdge(Edge::BottomRight, CursorStyle::ResizeUpDown).bottom(0).right(0).size(corner));
+}
+
+namespace {
+
 // The slider's drag, kept across frames while it is drawn (its thumb's press to the release), and
 // the track's bounds as the last frame laid it out.
 struct SliderDrag {

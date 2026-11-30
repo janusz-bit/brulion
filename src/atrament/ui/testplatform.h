@@ -42,6 +42,20 @@ public:
     Modifiers modifiers() const override { return m_modifiers; }
     bool isActive() const override { return m_active; }
     void requestFrame() override { m_frameRequested = true; }
+    // A window the app decorates (decorations() Client) and its calls, recorded.
+    Decorations decorations() const override { return m_decorations; }
+    void setDecorations(Decorations decorations) { m_decorations = decorations; }
+    TitleBarButtons titleBarButtons() const override { return m_titleBarButtons; }
+    void setTitleBarButtons(TitleBarButtons buttons) { m_titleBarButtons = std::move(buttons); }
+    void startMove() override { ++m_moves; }
+    void startResize(ResizeEdge edge) override { m_resizes.push_back(edge); }
+    void minimize() override { ++m_minimizes; }
+    // (A maximize resizes the window: told as the system's would be.)
+    void setMaximized(bool on) override;
+    bool isMaximized() const override { return m_maximized; }
+    int moves() const { return m_moves; }
+    const std::vector<ResizeEdge> &resizes() const { return m_resizes; }
+    int minimizes() const { return m_minimizes; }
     // Drawn by advance() at the next step of the virtual clock, not by settle().
     void requestAnimationFrame() override { m_animationFrameRequested = true; }
     void present(const Scene &scene, Atlas &atlas) override;
@@ -134,6 +148,12 @@ private:
     bool m_active = true;
     Appearance m_appearance;
     Edges m_safeArea;
+    Decorations m_decorations = Decorations::Server;
+    TitleBarButtons m_titleBarButtons;
+    int m_moves = 0;
+    std::vector<ResizeEdge> m_resizes;
+    int m_minimizes = 0;
+    bool m_maximized = false;
     bool m_frameRequested = false;
     bool m_animationFrameRequested = false;
     PointerKind m_touchPointer = PointerKind::Touch;

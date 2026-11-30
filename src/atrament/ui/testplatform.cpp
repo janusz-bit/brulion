@@ -109,6 +109,14 @@ void TestWindow::setSafeArea(Edges insets)
     tell(m_callbacks.resized);
 }
 
+void TestWindow::setMaximized(bool on)
+{
+    // (Told at once, as a configure event comes later: no settle inside the press that asked.)
+    m_maximized = on;
+    if (m_callbacks.resized)
+        m_callbacks.resized();
+}
+
 bool TestWindow::send(const PlatformInput &input)
 {
     const bool handled = m_callbacks.input ? m_callbacks.input(input) : false;
