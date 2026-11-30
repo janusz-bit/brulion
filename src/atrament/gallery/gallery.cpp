@@ -126,9 +126,9 @@ AnyElement Gallery::sidebar(Window &window, Context<Gallery> &cx)
                         .textColor(selected ? t.text : t.muted)
                         .when(selected, [&](Div &&d) { return std::move(d).bg(t.raised); })
                         .hover([](Style &s) { s.background = Background::solid(theme().hover); })
-                        .onClick(cx.listener([i](Gallery &g, const ClickEvent &, Window &, Context<Gallery> &cx) {
+                        .onClick(cx.listener([i](Gallery &g, const ClickEvent &, Window &, Context<Gallery> &gcx) {
                             g.section = i;
-                            cx.notify();
+                            gcx.notify();
                         }))
                         .role(Role::Tab)
                         .selected(selected)
@@ -195,9 +195,9 @@ AnyElement Gallery::typography(Window &, Context<Gallery> &cx)
                 .borderColor(t.border)
                 .cursorPointer()
                 .hover([](Style &s) { s.background = Background::solid(theme().hover); })
-                .onClick(cx.listener([delta](Gallery &g, const ClickEvent &, Window &, Context<Gallery> &cx) {
+                .onClick(cx.listener([delta](Gallery &g, const ClickEvent &, Window &, Context<Gallery> &gcx) {
                     g.columnWidth = std::clamp(g.columnWidth + delta, 160.0f, 900.0f);
-                    cx.notify();
+                    gcx.notify();
                 }))
                 .ariaLabel(delta < 0 ? u"Węziej" : u"Szerzej") // not "minus węziej"
                 .child(label);
@@ -333,24 +333,24 @@ AnyElement Gallery::settingsControls(Context<Gallery> &cx)
     return card()
             .child(div().textSize(12).textColor(t.faint).child(u"Ustawienia: przełącznik, wybór, suwak (controls.h)"))
             .child(switchControl(u"sync", syncOn, u"Synchronizacja w tle",
-                                 cx.listener([](Gallery &g, bool on, Window &, Context<Gallery> &cx) {
+                                 cx.listener([](Gallery &g, bool on, Window &, Context<Gallery> &gcx) {
                                      g.syncOn = on;
-                                     cx.notify();
+                                     gcx.notify();
                                  }),
                                  look)
                            .trackFocus(m_switchFocus))
             .child(segmented(u"theme", themes, themeChoice, u"Motyw",
-                             cx.listener([](Gallery &g, int index, Window &, Context<Gallery> &cx) {
+                             cx.listener([](Gallery &g, int index, Window &, Context<Gallery> &gcx) {
                                  g.themeChoice = index;
-                                 cx.notify();
+                                 gcx.notify();
                              }),
                              look)
                            .trackFocus(m_choiceFocus))
             .child(div().textColor(t.muted).child(u"Rozmiar tekstu: " + number(int(textScale)) + u" %"))
             .child(slider(u"scale", textScale, 80, 150, 10, u"Rozmiar tekstu",
-                          cx.listener([](Gallery &g, float value, Window &, Context<Gallery> &cx) {
+                          cx.listener([](Gallery &g, float value, Window &, Context<Gallery> &gcx) {
                               g.textScale = value;
-                              cx.notify();
+                              gcx.notify();
                           }),
                           look)
                            .trackFocus(m_sliderFocus));
@@ -405,9 +405,9 @@ AnyElement Gallery::controls(Window &window, Context<Gallery> &cx)
                                         .flexWrap()
                                         .child(button(u"primary", u"Zapisz", t.accent, t.accentText, t.accentHover)
                                                        .onClick(cx.listener([](Gallery &g, const ClickEvent &, Window &,
-                                                                               Context<Gallery> &cx) {
+                                                                               Context<Gallery> &gcx) {
                                                            ++g.counter;
-                                                           cx.notify();
+                                                           gcx.notify();
                                                        })))
                                         .child(button(u"secondary", u"Anuluj", t.raised, t.text, t.hover)
                                                        .border(1)
@@ -419,9 +419,9 @@ AnyElement Gallery::controls(Window &window, Context<Gallery> &cx)
                                                        .checked(liked) // a toggle button
                                                        .ariaLabel(u"Lubię")
                                                        .onClick(cx.listener([](Gallery &g, const ClickEvent &, Window &,
-                                                                               Context<Gallery> &cx) {
+                                                                               Context<Gallery> &gcx) {
                                                            g.liked = !g.liked;
-                                                           cx.notify();
+                                                           gcx.notify();
                                                        }))))
                            .child(div().textColor(t.muted).child(u"Zapisano " + number(counter) + u" razy")))
             .child(card().child(div().textSize(12).textColor(t.faint).child(
@@ -436,10 +436,10 @@ AnyElement Gallery::controls(Window &window, Context<Gallery> &cx)
                                           .borderColor(focused ? t.accent : t.border)
                                           .cursorPointer()
                                           .onClick(cx.listener(
-                                                  [](Gallery &g, const ClickEvent &e, Window &, Context<Gallery> &cx) {
+                                                  [](Gallery &g, const ClickEvent &e, Window &, Context<Gallery> &gcx) {
                                                       if (e.isKeyboard || e.fromAccessibility) {
                                                           ++g.counter;
-                                                          cx.notify();
+                                                          gcx.notify();
                                                       }
                                                   }))
                                           .child(focused ? u"Ma fokus — Enter dodaje" : u"Bez fokusu")))
@@ -529,9 +529,9 @@ AnyElement Gallery::longList(Window &, Context<Gallery> &cx)
                                 .hover([](Style &s) { s.background = Background::solid(theme().raised); })
                                 .cursorPointer()
                                 .onClick([app, id, i](const ClickEvent &, Window &, App &) {
-                                    app->updateEntity<Gallery>(id, [i](Gallery &g, Context<Gallery> &cx) {
+                                    app->updateEntity<Gallery>(id, [i](Gallery &g, Context<Gallery> &gcx) {
                                         g.selectedRow = i;
-                                        cx.notify();
+                                        gcx.notify();
                                     });
                                 })
                                 .child(div()
