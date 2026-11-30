@@ -4156,6 +4156,36 @@ What it says:
   before the GPU: rastering only the damaged rectangle (the Window knows what changed; an API the
   framework's lead would add) and `putImageData` of only that rectangle.
 
+### The core in the browser without Qt Quick: M5's first step (2026-11-30)
+
+M5's gate for the browser is a first visit under 6 MB (docs/ATRAMENT.md "M5 in the browser"); step
+1 measures the core. `scripts/web-core-probe.sh` links every library of `src/core` whole
+(`--whole-archive`, `-Wl,--no-gc-sections`: nothing dropped as unreached) with Qt for
+WebAssembly 6.12's QtCore, QtNetwork and QtGui (the core's io module uses `QTextDocument`) into
+`brulion-core-probe`, MinSizeRel; `scripts/wasm-size-by-library.py` sums its functions' code by
+the static library that defined them (the name section of a `--profiling-funcs` link, the symbols
+`llvm-nm` lists in each `.a`).
+
+| the core, every function kept | |
+|---|---:|
+| the module without names: raw / gzip / brotli | 24.9 / 8.42 / **6.09 MB** |
+| its code | 16.3 MB |
+| of which Brulion's core (`brulion_core_*`) | 7.25 MB — `io` 1.53, `caldav` 0.62, `extensions` 0.56, `sync` 0.55, `markdown` 0.50, `index` 0.49 … |
+| QtCore and QtNetwork (with PCRE2, zlib) | 2.86 MB |
+| what M5 takes out: QtGui, QtSvg, FreeType, Qt's HarfBuzz, libjpeg, libpng and the rest | 4.90 MB |
+| Luau, zstd, miniz, BearSSL, qrcodegen | 0.51 MB |
+| libc, libc++, Emscripten's runtime | 0.81 MB |
+| the probe linked as an app would be, keeping only what its `main()` reaches (Qt's start alone) | 3.69 MB brotli |
+
+What it says, as bounds: the core with QtCore and QtNetwork, every function kept and what M5
+takes out left out, is ≈ 11.4 MB of code — about **4.3 MB brotli** in proportion; with Atrament's
+measured 1.03 MB (framework, HarfBuzz, fonts) the first visit's upper bound is ≈ 5.3 MB, under the
+gate before the linker drops a single unreached function of the core. The largest parts to look at
+are the core's `io` (imports and exports: documents, spreadsheets) and `caldav`, which the browser
+could load later, and QtGui's start, which keeps 2.3 MB of QtGui in even a program that never draws
+(the 3.69 MB of the empty probe): M5 removing QtGui removes that too. Steps 2–4 (the core with
+Atrament's PageView, today's `brulion.wasm` by module, the app's first visit) follow.
+
 ### Atrament's views against M3 (2026-11-29)
 
 The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", behind Settings →
