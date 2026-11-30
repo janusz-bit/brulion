@@ -29,3 +29,14 @@ target_compile_definitions(tst_atrament_wayland_sway PRIVATE BRULION_SOURCE_DIR=
 target_include_directories(tst_atrament_wayland_sway SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols
     ${PROJECT_BINARY_DIR}/src/atrament/wayland/protocols)
 
+
+# M4's gate on Linux (docs/ATRAMENT.md "M4's gate … split"): the app's entry (brulion-atrament,
+# src/app/entry) on a headless sway maps no libQt6Gui / libQt6Quick, and ends cleanly on SIGTERM —
+# the maps expected to fail until the gate is passed (ATRAMENT_M4_GATE=enforce makes it fail).
+if(TARGET brulion-atrament)
+    brulion_add_test(tst_atrament_m4gate SOURCES tst_atrament_m4gate.cpp headlesssway.cpp headlesssway.h
+        ${_seat_protocols} LIBS PkgConfig::ATRAMENT_WAYLAND_TEST Qt6::Gui)
+    add_dependencies(tst_atrament_m4gate brulion-atrament)
+    target_compile_definitions(tst_atrament_m4gate PRIVATE BRULION_APP="$<TARGET_FILE:brulion-atrament>")
+    target_include_directories(tst_atrament_m4gate SYSTEM PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/protocols)
+endif()

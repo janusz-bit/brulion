@@ -3384,6 +3384,45 @@ locale, a font loader (the APK's assets through a callback) and `savedState` —
 string (its route, scroll, a draft) the platform keeps across a process's death (Android's
 `onSaveInstanceState`) and gives back; Linux's entry gives none unless a session is restored.
 
+**Built on Linux** (2026-11-30, stream 3; the shape agreed with the lead and the Android stream):
+`src/app/entry/appentry.h` (`brulion_app_entry`) — `AppStart` as above, its notebook a UTF-8 string
+(a folder; on Android a SAF tree's URI) and `loadFonts` a callback filling the collection (the
+fallback families are the app's: makeApp sets them); `makeApp(platform, start)` returns an
+`AppEntry {start, app, error, state}` — the framework's App beside the app's own state (the shell's
+`Workspace` opened in C++, the days' `JournalListModel`, the root `JournalView` over the editor's
+model), not inside the App: the App is the framework's environment; each platform's main keeps the
+AppEntry. `openApp(entry, window)` opens the root in the window. The app's C++ is QtCore's (QTimer,
+socket notifiers, queued signals, deleteLater) while the window is Atrament's: Qt's loop runs as the
+platform's rounds — `freedesktop/qtdispatcher.h` (`brulion_atrament_qtdispatcher`, QtCore only), a
+`QAbstractEventDispatcherV2` over the platform's `EventLoop` (Qt's timers its timers, socket
+notifiers its watched fds — the loop now watches an fd's writing side too —, an event posted from
+any thread wakes its poll, a lost display ends the app). `brulion-atrament --vault <folder>
+[--profile <name>]` (`src/app/entry/linux`) is the entry on Wayland (X11 without a compositor):
+the profile and names as the Qt app's, the fonts from the source tree's assets/fonts (or
+BRULION_ATRAMENT_FONTS; `FontCollection::addFontFilesIn`), AT-SPI as the gallery's, SIGTERM / SIGINT
+ending the loop as closing the window does. Tests: `tst_atrament_qtdispatcher` (timers on time and
+stopped, an object's timers gone with it, each side of a socket, a post from another thread waking
+a waiting loop, deleteLater, the platform's tasks in Qt's loop, a lost display),
+`tst_atrament_eventloop` (an fd's two sides), `tst_app_entry` (a notebook's day drawn in the window,
+read from its accessibility tree; a notebook that cannot open), `tst_app_entry_linux` (the command
+line, the folders, the fonts' folder) and **`tst_atrament_m4gate`**: brulion-atrament on a headless
+sway shows its window, its `/proc/<pid>/maps` is read for libQt6Gui / libQt6Quick, SIGTERM ends it
+with code 0. The maps hold both today — an expected failure (`ATRAMENT_M4_GATE=enforce` makes it a
+failure) until the edges below are cut. **What pulls Qt Quick in** (lld `--why-extract`, measured
+2026-11-30; brulion-atrament needs Quick, Qml, Multimedia, OpenGL, poppler-qt6, LayerShellQt, Gui):
+(E1) AUTOMOC's one `mocs_compilation.cpp.o` per library — one QObject of brulion_content pulls
+every class's moc, through SearchResultModel the shell's, and through it AppController (Qml,
+Multimedia via media::Transcriber, the tray's layer shell): per-file moc includes cut it;
+(E2) `Workspace::attachAttachments` → workspacepdf → pdfview's PdfPagePictures → PdfViewImageProvider
+(a QQuickImageProvider), and `platform::pdfAvailable` → poppler-qt6; (E3) `planning::EventSource`'s
+moc → GraphItem / GraphScene (QQuickItem) — likely gone with E1; (E4) `shell/localai.cpp` →
+`ui::MemoryPolicy` (Quick, Qml) → NearView (a QQuickItem); (E5) QtGui itself, the lead's part
+(QImage, QColor, QTextDocument). The order proposed: E1, E4, E2, E3, each cut agreed with its
+owner first. **Not yet**: the shell as the root (the lead's, slice 7), the journal's looks from the
+theme's tokens (the defaults until the tokens come without QML), `saveState` (nothing kept yet),
+the window's app id `brulion-atrament` (the Qt app's is io.github.januszbit.brulion), fonts
+installed with the app (the source tree's today), `BRULION_ATRAMENT_APP` making it `brulion`.
+
 
 ### M4, step 1: Wayland without Qt (designed and built 2026-11-28)
 
