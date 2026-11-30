@@ -13,6 +13,8 @@ target_link_libraries(brulion-page-probe PRIVATE brulion_core_probe_reach brulio
 target_link_options(brulion-page-probe PRIVATE --profiling-funcs -sALLOW_MEMORY_GROWTH=1
     "SHELL:--preload-file ${PROJECT_SOURCE_DIR}/assets/fonts@/fonts"
     "SHELL:--exclude-file *.txt" "SHELL:--exclude-file *.md")
+# No Qt image or icon plugin (Qt Svg, libjpeg…): the browser decodes pictures, Atrament draws SVG.
+qt_import_plugins(brulion-page-probe EXCLUDE_BY_TYPE imageformats iconengines)
 brulion_set_warnings(brulion-page-probe)
 # The page: Atrament's canvas, Qt's loader (tests/atrament/web/atrament-web.mjs --page-probe opens it).
 configure_file(web/index.html ${CMAKE_CURRENT_BINARY_DIR}/index.html COPYONLY)

@@ -3,13 +3,16 @@
 // probe's), then the editor's rich Polish sample page (FakeEditorHost) through PageController and
 // drawn by Atrament's PageView on Atrament's web platform into the page's canvas, editable. What
 // the linker keeps is what the app's page reaches: QtCore, QtNetwork, QtGui (until M5's first cut),
-// the core, the editor's model, Atrament with HarfBuzz — measured by scripts/web-page-probe.sh.
+// the core, the editor's model, Atrament with HarfBuzz — measured by scripts/web-core-probe.sh
+// --page. Qt's image plugins (Svg, JPEG…) are not linked: pictures are the browser's decoders'
+// (Platform::decodeImageAsync), an SVG Atrament's (svgpicture.h), as M5 will have them.
 //
 // The fonts are the source tree's assets/fonts, preloaded at /fonts.
 #include "editorhost.h"
 #include "fakeeditorhost.h"
 #include "pagecontroller.h"
 #include "pageview.h"
+#include "picturecache.h"
 #include "reach.h"
 #include "text/fonts.h"
 #include "web/webplatform.h"
@@ -56,6 +59,8 @@ int main(int argc, char **argv)
     if (reachTheCore() != 0)
         return 1;
     static Page *page = new Page;
+    // The pictures by the browser's decoders (and SVG by Atrament): no Qt image plugin is linked.
+    PictureCache::shared()->setPlatform(page->platform);
     page->host.populateSample();
     page->controller.setHost(&page->host);
     page->controller.setPath(page->host.samplePath());

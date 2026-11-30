@@ -4264,6 +4264,24 @@ and files). The editor pulls in more of the core than a notebook's opening does 
 step 1's 1.9 MB: data views, Vim, diagrams, drawings), and the fonts' 0.55 MB are the whole
 `assets/fonts` — a subset to what the UI needs is step 4's.
 
+**Without Qt's image plugins** (2026-11-30, the same probe): pictures by the browser's decoders
+(`PictureCache::setPlatform`, `Platform::decodeImageAsync`) and an SVG drawn by Atrament
+(`svgpicture.h` over `SvgDocument`), so the probe imports no `imageformats` or `iconengines`
+plugin (`qt_import_plugins … EXCLUDE_BY_TYPE`): Qt Svg (0.30 MB of code, pulled in by the SVG
+icon engine) and libjpeg (0.25 MB) go.
+
+| the page probe | with Qt's image plugins | without |
+|---|---:|---:|
+| its code | 13.2 MB | 12.5 MB |
+| the module without names, brotli | 5.42 MB | **5.27 MB** |
+| the first visit transferred (20 Mbit/s, 40 ms, brotli) | 6.10 MB | **5.94 MB** |
+| the page's first frame (median of 5) | 4.95 s | 3.31 s (max 4.60 s) |
+
+The app's real page, with QtGui still in it, is under the 6 MB gate; without what M5's first cut
+takes out (QtGui's 2.49 MB, FreeType's 0.44, libpng's 0.09 of the 12.5 MB of code) ≈ 4.6 MB for the
+first visit in proportion. (The first frames vary with
+the machine's load between runs: the sizes are the measure.)
+
 ### Today's browser app by Qt module: what M5 takes out (2026-11-30)
 
 Step 3 of docs/ATRAMENT.md "M5 in the browser": today's `brulion.wasm` (`scripts/wasm-build.sh`,
