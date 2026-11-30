@@ -70,13 +70,15 @@ void fail(GpuPresenter::State &s, const std::string &why)
     gpuLog("atrament: the CPU renderer draws (no GPU renderer: " + why + ")");
 }
 
-// The process's device, made once (the first window that needs it asks, every window waiting
-// gets it): in the browser asynchronously.
+// The process's device: made by the first window that needs it, shared by every window that has
+// it (in the browser asynchronously). Only the presenters own it, so it goes with the last of them
+// — never in the static destructors at exit, when the Vulkan driver may be unloaded already (a
+// SIGTERM'd app crashed in wgpu's wait_for_fence there). A window opened after every other went
+// makes it again; a failure is remembered for the process.
 struct SharedDevice {
-    std::shared_ptr<WebGpuDevice> device;
-    std::string error;
+    std::weak_ptr<WebGpuDevice> device;
+    std::string error; // (not empty: the device could not be made)
     bool asked = false;
-    bool done = false;
     std::vector<std::weak_ptr<GpuPresenter::State>> waiting;
 };
 
@@ -86,47 +88,50 @@ SharedDevice &shared()
     return d;
 }
 
-void deliver(GpuPresenter::State &s, const SharedDevice &d)
+void deliver(GpuPresenter::State &s, const std::shared_ptr<WebGpuDevice> &device, const std::string &error)
 {
 #if defined(ATRAMENT_HAS_WEBGL2)
-    if (!d.device) {
+    if (!device) {
         // No WebGPU here: WebGL2 on the same canvas (its context is made at the first present).
-        gpuLog("atrament: no WebGPU (" + d.error + "): the WebGL2 renderer draws");
+        gpuLog("atrament: no WebGPU (" + error + "): the WebGL2 renderer draws");
         s.webgl2 = true;
         s.status = GpuPresenter::Status::Ready;
         return;
     }
 #endif
-    if (!d.device)
-        return fail(s, d.error);
-    s.device = d.device;
+    if (!device)
+        return fail(s, error);
+    s.device = device;
     s.status = GpuPresenter::Status::Ready;
 }
 
 void ask(const std::shared_ptr<GpuPresenter::State> &state)
 {
     SharedDevice &d = shared();
-    if (d.done)
-        return deliver(*state, d);
+    if (!d.error.empty())
+        return deliver(*state, nullptr, d.error);
+    if (std::shared_ptr<WebGpuDevice> device = d.device.lock())
+        return deliver(*state, device, {});
     d.waiting.push_back(state);
     if (d.asked)
         return;
     d.asked = true;
-    WebGpuDevice::createAsync([](std::unique_ptr<WebGpuDevice> device, std::string error) {
+    WebGpuDevice::createAsync([](std::unique_ptr<WebGpuDevice> made, std::string error) {
         SharedDevice &d = shared();
-        d.device = std::move(device);
-        d.error = std::move(error);
-        d.done = true;
+        const std::shared_ptr<WebGpuDevice> device(std::move(made)); // (held while it is handed out)
+        d.device = device;
+        d.error = device ? std::string() : (error.empty() ? std::string("no WebGPU device") : std::move(error));
+        d.asked = false;
         if (const std::filesystem::path &path = unavailableMemoryPath(); !path.empty()) {
             const GpuUnavailableMemory memory(path);
-            if (d.device)
+            if (device)
                 memory.forget();
             else
                 memory.remember(d.error, std::chrono::system_clock::now());
         }
         for (const auto &w : std::exchange(d.waiting, {}))
             if (auto s = w.lock())
-                deliver(*s, d);
+                deliver(*s, device, d.error);
     });
 }
 
