@@ -4,6 +4,7 @@
 #include "chattools.h"
 #include "codeprojects.h"
 #include "computerchats.h"
+#include "devicedirectory.h"
 #include "remoteprojects.h"
 #include "workspace.h"
 
@@ -224,6 +225,12 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     // The conversations the app on those computers runs (WorkspaceChats follows them).
     m_computerChats = new ComputerChats(this);
     m_computerChats->setTransport([this] { return transport(); });
+    // The user's devices: those hosts again, the devices they relay, this one.
+    m_devices = new DeviceDirectory(this);
+    m_devices->setTransport([this] { return transport(); });
+    m_devices->setThisDevice(deviceName(), deviceKind());
+    m_devices->setHostChats([this] { return m_computerChats->chats(); });
+    connect(m_computerChats, &ComputerChats::changed, m_devices, &DeviceDirectory::refresh);
     m_remoteProjects->setStorage(
             [this]() -> QByteArray {
                 LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
@@ -363,6 +370,17 @@ bool WorkspaceAgents::available()
     return false;
 #else
     return true;
+#endif
+}
+
+acp::DeviceKind WorkspaceAgents::deviceKind()
+{
+#if defined(Q_OS_ANDROID)
+    return acp::DeviceKind::Phone;
+#elif defined(Q_OS_WASM)
+    return acp::DeviceKind::Browser;
+#else
+    return acp::DeviceKind::Computer;
 #endif
 }
 
@@ -734,6 +752,10 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
     }
     m_remoteProjects->setComputers(computers);
     m_computerChats->setComputers(apps);
+    QList<DeviceDirectory::Host> hosts;
+    for (const ComputerChats::Computer &c : std::as_const(apps))
+        hosts.append({c.url, c.token, c.host.isEmpty() ? QUrl(c.url).host() : c.host, QString()});
+    m_devices->setHosts(hosts);
     Q_EMIT sessionChanged(QString());
 }
 

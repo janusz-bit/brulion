@@ -86,6 +86,8 @@ public:
     void setHeard(const QString &url, const Heard &heard);
 
     DeviceThreads *threads() const { return m_threads; }
+    /// The running, queued and asking threads of every device (over threads()).
+    ActiveThreads *activeThreads() const { return m_activeThreads; }
 
     /// The devices as DeviceThreads shows them, from what was heard (pure).
     static QList<DeviceSnapshot> snapshots(const DeviceSnapshot &self, const QList<Host> &hosts,
@@ -117,6 +119,7 @@ private:
     bool m_active = false;
     QTimer *m_timer = nullptr;
     DeviceThreads *m_threads = nullptr;
+    ActiveThreads *m_activeThreads = nullptr;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 

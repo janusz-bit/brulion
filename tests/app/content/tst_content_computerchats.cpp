@@ -14,6 +14,7 @@
 #include "chatmodels.h"
 #include "codeprojects.h"
 #include "computerchats.h"
+#include "devicethreads.h"
 #include "workspace.h"
 #include "workspaceagents.h"
 #include "workspacechats.h"
@@ -190,6 +191,33 @@ class TestComputerChats : public QObject {
     }
 
 private Q_SLOTS:
+    void theDevicesList()
+    {
+        // The user's devices (Workspace.deviceThreads): this device, and the computer whose app
+        // runs a turn with it under it; an older computer (GET devices 404) one device all the same.
+        auto ws = open();
+        WorkspaceChats *c = ws->chats();
+        shell::DeviceThreads *devices = ws->deviceThreads();
+        QVERIFY(devices);
+        QVERIFY(ws->activeThreads());
+        QTRY_VERIFY(m_computer.waiting(u"devices"_s));
+        m_computer.take(u"devices"_s)->done(FakeComputer::error(404, u"not_found"_s, u"Not found"_s));
+        poll(chats(1, {}), -1);
+        poll(chats(2, {row(u"running"_s)}), 1);
+        QTRY_VERIFY(c->isRunning(Path));
+        QTRY_COMPARE(devices->runningCount(), 1);
+        QStringList rows;
+        for (int r = 0; r < devices->rowCount(); ++r) {
+            const QModelIndex i = devices->index(r);
+            rows << devices->data(i, shell::DeviceThreads::RowKindRole).toString() + u' '
+                            + devices->data(i, shell::DeviceThreads::DeviceNameRole).toString();
+        }
+        QCOMPARE(rows.first(), u"device "_s + shell::WorkspaceAgents::deviceName()); // (this one first)
+        QVERIFY2(rows.contains(u"device nixos"_s), qPrintable(rows.join(u", "_s)));
+        QVERIFY2(rows.contains(u"thread nixos"_s), qPrintable(rows.join(u", "_s)));
+        QCOMPARE(ws->activeThreads()->rowCount(), 1);
+    }
+
     void followedAndSteered()
     {
         auto ws = open();

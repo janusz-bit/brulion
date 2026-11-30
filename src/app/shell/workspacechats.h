@@ -582,6 +582,10 @@ public:
     /// The AI agents of this device (AppSettings::acpAgents).
     void setAgents(const QList<AgentConfig> &agents);
     WorkspaceAgents *agents() const { return m_agents; }
+    /// This device's own conversations as another device sees them (acp::RemoteChat: those whose
+    /// turn runs, waits or asks here, and those that ended within acp::RecentChatMinutes) — the
+    /// device's row of the user's devices (devicedirectory.h).
+    QList<acp::RemoteChat> ownChats() const;
     int agentSerial() const { return m_agentSerial; }
     bool agentsAvailable() const;
     /// The partner is an AI agent ("acp:…").

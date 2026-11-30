@@ -75,6 +75,7 @@
 #include "acp/acp.h"
 #include "acp/apptunnel.h"
 #include "acp/codehost.h"
+#include "acp/devices.h"
 #include "acp/remote.h"
 #include "types.h"
 
@@ -100,6 +101,7 @@ class QTimer;
 namespace brulion::shell {
 
 class ComputerChats;
+class DeviceDirectory;
 class RemoteProjects;
 class Workspace;
 
@@ -164,6 +166,8 @@ public:
     /// writes names it (`computer:`). BRULION_DEVICE_NAME, when set, instead of the host's (two apps
     /// of one machine told apart, as in a test).
     static QString deviceName();
+    /// What this device is: a computer, a phone (Android), the browser (the web build).
+    static acp::DeviceKind deviceKind();
     /// Why a stream to `host` ended, as it follows "The AI agent “…” stopped: ".
     static QString remoteEndText(const QString &host, acp::RemoteStream::End why, const QString &detail);
     /// The error of a pairing or of the computer's info in words.
@@ -248,6 +252,9 @@ public:
     /// The conversations the app on those computers runs, followed and steered from here
     /// (computerchats.h: WorkspaceChats mirrors them).
     ComputerChats *computerChats() const { return m_computerChats; }
+    /// The user's devices and their threads (devicedirectory.h): the hosts paired here, the devices
+    /// they relay, this device.
+    DeviceDirectory *devices() const { return m_devices; }
     /// The partner ("acp:<id>") that answers a thread of `project` when `partner` is asked for: it,
     /// when it is an agent of the computer that has the project (this device's for one of its own);
     /// else the same agent there, else that computer's first; "" none.
@@ -655,6 +662,7 @@ private:
     AppControl m_appControl;
     RemoteProjects *m_remoteProjects = nullptr;
     ComputerChats *m_computerChats = nullptr;
+    DeviceDirectory *m_devices = nullptr;
     /// The folder each thread's session works in (another one now: a new session there).
     QHash<QString, QString> m_threadFolders;
 };

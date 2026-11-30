@@ -5,6 +5,7 @@
 #include "uilayout/uilayout.h"
 #include "vault/settingsnote.h"
 
+#include "devicedirectory.h"
 #include "indexworkers.h"
 #include "picturesize.h"
 #include "util/unicode.h"
@@ -154,6 +155,16 @@ QString pickedFileName(const QString &fileName)
 }
 
 } // namespace
+
+DeviceThreads *Workspace::deviceThreads() const
+{
+    return m_chats->agents()->devices()->threads();
+}
+
+ActiveThreads *Workspace::activeThreads() const
+{
+    return m_chats->agents()->devices()->activeThreads();
+}
 
 Workspace::Workspace(QObject *parent) : EditorHost(parent)
 {
