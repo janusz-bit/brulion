@@ -220,8 +220,9 @@ private Q_SLOTS:
         QCOMPARE(field(f.rows(), u"iconEmoji"_s), (QStringList{{}, {}, u"🦓"_s}));
         QCOMPARE(field(f.rows(), u"shortcut"_s), (QStringList{{}, {}, u"Ctrl+Z"_s}));
         for (const QVariant &r : f.rows())
-            QCOMPARE(r.toMap().keys(), (QStringList{u"iconEmoji"_s, u"iconName"_s, u"shortcut"_s, u"subtitle"_s,
-                                                    u"text"_s, u"titleMarkup"_s}));
+            QCOMPARE(r.toMap().keys(), (QStringList{u"iconEmoji"_s, u"iconName"_s, u"matches"_s, u"shortcut"_s,
+                                                    u"subtitle"_s, u"text"_s, u"titleMarkup"_s}));
+        QCOMPARE(f.rows().at(0).toMap().value(u"matches"_s).toList(), QVariantList());
 
         // Diacritics folded; the matched characters marked.
         f.setQuery(u"zolw"_s);
@@ -229,6 +230,8 @@ private Q_SLOTS:
         QCOMPARE(f.rows().at(0).toMap().value(u"text"_s).toString(), u"Żółw"_s);
         QCOMPARE(f.rows().at(0).toMap().value(u"titleMarkup"_s).toString(),
                  u"<b><font color=\"#2c6aa3\">Żółw</font></b>"_s);
+        // (The same characters as the title's indices: Atrament's palette marks them itself.)
+        QCOMPARE(f.rows().at(0).toMap().value(u"matches"_s).toList(), (QVariantList{0, 1, 2, 3}));
         QCOMPARE(f.sourceIndex(0), 1);
         QCOMPARE(f.itemString(0, u"path"_s), u"Zolw.md"_s);
         QCOMPARE(f.itemString(0, u"missing"_s), QString());
@@ -239,6 +242,7 @@ private Q_SLOTS:
         f.setQuery(u"zwierz"_s);
         QCOMPARE(field(f.rows(), u"text"_s), QStringList{u"Żółw"_s});
         QCOMPARE(f.rows().at(0).toMap().value(u"titleMarkup"_s).toString(), QString());
+        QCOMPARE(f.rows().at(0).toMap().value(u"matches"_s).toList(), QVariantList());
 
         // Extras after the matches, whatever the query.
         f.setExtras({row({{u"title"_s, u"Utwórz stronę „xyz”"_s}, {u"kind"_s, u"create"_s}, {u"name"_s, u"xyz"_s}})});

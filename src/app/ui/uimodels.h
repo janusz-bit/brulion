@@ -103,10 +103,11 @@ class PaletteFilter : public QObject {
     Q_PROPERTY(QString markColor READ markColor WRITE setMarkColor NOTIFY markColorChanged FINAL)
     /// The icon of rows whose item has none.
     Q_PROPERTY(QString defaultIcon READ defaultIcon WRITE setDefaultIcon NOTIFY defaultIconChanged FINAL)
-    /// { text, titleMarkup, subtitle, iconName, iconEmoji, shortcut } — strings, every key in every
+    /// { text, titleMarkup, subtitle, iconName, iconEmoji, shortcut, matches } — every key in every
     /// row (BListItem's property names): text = the item's title, titleMarkup = the title as rich
     /// text with the matched characters marked ("" when nothing is marked), iconName = its icon or
-    /// defaultIcon, iconEmoji = its emoji.
+    /// defaultIcon, iconEmoji = its emoji, matches = the marked characters' indices in the title
+    /// (a list of ints, empty when none: Atrament's palette marks them itself).
     Q_PROPERTY(QVariantList rows READ rows NOTIFY rowsChanged FINAL)
     Q_PROPERTY(int count READ count NOTIFY rowsChanged FINAL)
 

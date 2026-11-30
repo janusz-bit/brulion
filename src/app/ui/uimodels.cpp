@@ -331,13 +331,19 @@ void PaletteFilter::setExtras(const QVariantList &extras)
 
 void PaletteFilter::update()
 {
-    const auto row = [this](const QVariant &item, const QString &markup) {
+    const auto row = [this](const QVariant &item, const QString &markup, const QList<int> &positions) {
         const QVariantMap object = objectOf(item);
         const QString icon = textOf(object, u"icon"_s);
-        return QVariantMap{
-                {u"text"_s, textOf(object, u"title"_s)},        {u"titleMarkup"_s, markup},
-                {u"subtitle"_s, textOf(object, u"subtitle"_s)}, {u"iconName"_s, icon.isEmpty() ? m_defaultIcon : icon},
-                {u"iconEmoji"_s, textOf(object, u"emoji"_s)},   {u"shortcut"_s, textOf(object, u"shortcut"_s)}};
+        QVariantList matches;
+        for (const int p : positions)
+            matches.append(p);
+        return QVariantMap{{u"text"_s, textOf(object, u"title"_s)},
+                           {u"titleMarkup"_s, markup},
+                           {u"subtitle"_s, textOf(object, u"subtitle"_s)},
+                           {u"iconName"_s, icon.isEmpty() ? m_defaultIcon : icon},
+                           {u"iconEmoji"_s, textOf(object, u"emoji"_s)},
+                           {u"shortcut"_s, textOf(object, u"shortcut"_s)},
+                           {u"matches"_s, matches}};
     };
     m_rows.clear();
     m_sources.clear();
@@ -345,11 +351,11 @@ void PaletteFilter::update()
     for (const FuzzyRanked &r : ranked) {
         const QString markup =
                 r.positions.isEmpty() ? QString() : markMatchesHtml(m_titles.at(r.index), r.positions, m_markColor);
-        m_rows.append(row(m_items.at(r.index), markup));
+        m_rows.append(row(m_items.at(r.index), markup, r.positions));
         m_sources.append(r.index);
     }
     for (int i = 0; i < m_extras.size(); ++i) {
-        m_rows.append(row(m_extras.at(i), QString()));
+        m_rows.append(row(m_extras.at(i), QString(), {}));
         m_sources.append(-1 - i);
     }
     Q_EMIT rowsChanged();
