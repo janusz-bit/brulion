@@ -1,6 +1,41 @@
 # The GPU side of Atrament (docs/ATRAMENT.md "The GPU renderer"): a Scene as instanced batches
 # (GpuFrameBuilder, shared by every GPU renderer — the Qt host's QRhi one and the standalone
-# WebGPU one) and, where webgpu.h is found, the standalone WebGPU renderer. No Qt (D2).
+# WebGPU one). No Qt (D2).
 brulion_add_atrament_module(gpu
     SOURCES gpuframe.cpp gpuframe.h
     DEPS scene)
+
+# The standalone WebGPU renderer (webgpurenderer.h), wherever a webgpu.h implementation is:
+# Emscripten's emdawnwebgpu port in the browser; natively wgpu-native (the dev shell's, nixpkgs'
+# wgpu-native) or Dawn (libwebgpu_dawn), found as BRULION_WEBGPU_INCLUDE_DIR and
+# BRULION_WEBGPU_LIBRARY. None: no renderer (the platforms draw with the CPU renderer).
+if(EMSCRIPTEN)
+    set(_webgpu_found ON)
+else()
+    find_path(BRULION_WEBGPU_INCLUDE_DIR webgpu/webgpu.h)
+    find_library(BRULION_WEBGPU_LIBRARY NAMES wgpu_native webgpu_dawn)
+    set(_webgpu_found OFF)
+    if(BRULION_WEBGPU_INCLUDE_DIR AND BRULION_WEBGPU_LIBRARY)
+        set(_webgpu_found ON)
+    endif()
+endif()
+if(NOT _webgpu_found)
+    message(STATUS "Atrament: no webgpu.h implementation (wgpu-native or Dawn): no standalone GPU renderer")
+    return()
+endif()
+# The shaders compiled in: atrament.wgsl as a string.
+set(_wgsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/atrament.wgsl)
+set(_wgsl_cpp ${CMAKE_CURRENT_BINARY_DIR}/atramentwgsl.cpp)
+add_custom_command(OUTPUT ${_wgsl_cpp}
+    COMMAND ${CMAKE_COMMAND} -DIN=${_wgsl} -DOUT=${_wgsl_cpp} -P ${CMAKE_CURRENT_SOURCE_DIR}/embedwgsl.cmake
+    DEPENDS ${_wgsl} ${CMAKE_CURRENT_SOURCE_DIR}/embedwgsl.cmake VERBATIM)
+brulion_add_atrament_module(webgpu
+    SOURCES webgpurenderer.cpp webgpurenderer.h shaders/atrament.wgsl ${_wgsl_cpp}
+    DEPS gpu)
+if(EMSCRIPTEN)
+    target_compile_options(brulion_atrament_webgpu PUBLIC --use-port=emdawnwebgpu)
+    target_link_options(brulion_atrament_webgpu PUBLIC --use-port=emdawnwebgpu)
+else()
+    target_include_directories(brulion_atrament_webgpu SYSTEM PUBLIC ${BRULION_WEBGPU_INCLUDE_DIR})
+    target_link_libraries(brulion_atrament_webgpu PUBLIC ${BRULION_WEBGPU_LIBRARY})
+endif()
