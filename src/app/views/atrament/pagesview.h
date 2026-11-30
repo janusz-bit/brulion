@@ -41,6 +41,10 @@ namespace brulion::views::atr {
 // `folder` (a vault path) as shown: its first segment named by `names` where it has a name there
 // (the notebook's own folders in the interface's language), the rest as it is. Pure.
 QString shownFolder(const QString &folder, const QVariantMap &names);
+// The notebook's own folders in the interface's language, as the sidebar names them (ShellSidebar):
+// "templates", and "journals" while the journals folder (`journalsFolder`, "" for the default) has
+// that default name — the `names` of shownFolder() for the new look's views.
+QVariantMap systemFolderNames(const QString &journalsFolder);
 
 // AllPagesView.qml's look (Theme), its layout and the folder's subfolders.
 struct PagesLook {
@@ -71,7 +75,7 @@ struct PagesLook {
     std::u16string uiFamily;
 
     // From AtramentView.viewLook: its fields by name (the colours, the sizes, wide, folders,
-    // journalsFolder, folderNames, uiFamily).
+    // journalsFolder, folderNames, uiFamily; `systemFolders`: folderNames are systemFolderNames()).
     static PagesLook fromMap(const QVariantMap &look);
 };
 

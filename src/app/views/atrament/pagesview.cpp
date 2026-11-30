@@ -62,13 +62,23 @@ QString shownFolder(const QString &folder, const QVariantMap &names)
     return it->toString() + (slash < 0 ? QString() : folder.mid(slash));
 }
 
+QVariantMap systemFolderNames(const QString &journalsFolder)
+{
+    // (The words of AllPagesAtramentList, where they were first written.)
+    QVariantMap names{{u"templates"_s, QCoreApplication::translate("AllPagesAtramentList", "Templates")}};
+    if (journalsFolder.isEmpty() || journalsFolder == u"journals")
+        names.insert(u"journals"_s, QCoreApplication::translate("AllPagesAtramentList", "Journal"));
+    return names;
+}
+
 PagesLook PagesLook::fromMap(const QVariantMap &map)
 {
     PagesLook look = lookFrom(map, kColors, kSizes);
     look.wide = map.value(u"wide"_s, true).toBool();
     look.folders = map.value(u"folders"_s).toList();
     look.journalsFolder = map.value(u"journalsFolder"_s).toString();
-    look.folderNames = map.value(u"folderNames"_s).toMap();
+    look.folderNames = map.value(u"systemFolders"_s).toBool() ? systemFolderNames(look.journalsFolder)
+                                                             : map.value(u"folderNames"_s).toMap();
     return look;
 }
 

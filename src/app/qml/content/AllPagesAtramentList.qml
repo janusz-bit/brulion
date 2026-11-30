@@ -21,11 +21,6 @@ AtramentView {
     /// The folder's subfolders (AllPagesView.subfolders: {path, name, pages}).
     property list<var> folders: []
 
-    /// The journals folder has its default name (the new look names it in the interface's language).
-    readonly property bool journalsUnderDefaultName: {
-        const folder = "" + AppController.routeText(Workspace.config, "journalsFolder")
-        return folder === "" || folder === "journals"
-    }
     view: "pages"
     viewLook: ({
         background: Theme.bg,
@@ -50,10 +45,9 @@ AtramentView {
         folders: list.folders,
         journalsFolder: AppController.routeText(Workspace.config, "journalsFolder"),
         // The new look: the notebook's own folders under their default names ("journals",
-        // "templates", as Logseq names them) in the interface's language, as the sidebar shows them.
-        folderNames: !Theme.newLook ? ({})
-                     : list.journalsUnderDefaultName ? { journals: qsTr("Journal"), templates: qsTr("Templates") }
-                     : { templates: qsTr("Templates") },
+        // "templates", as Logseq names them) in the interface's language, as the sidebar shows them
+        // (views/atrament/pagesview.h systemFolderNames()).
+        systemFolders: Theme.newLook,
         uiFamily: Theme.fontUi
     })
     Accessible.role: Accessible.List

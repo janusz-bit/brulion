@@ -140,6 +140,7 @@ private Q_SLOTS:
     void shownFolders_data();
     void shownFolders();
     void systemFoldersNamedInTheNewLook();
+    void systemFolderNamesFromTheLook();
     void rowsFollowTheModel();
     void lookFromItsMap();
 };
@@ -366,6 +367,23 @@ void TestAtramentPages::systemFoldersNamedInTheNewLook()
     QVERIFY2(h.dump().contains(u"Dziennik"_s), qPrintable(h.dump()));
     // (The daily note's row: its folder column says Dziennik.)
     QVERIFY(h.pages().rowData(2).folder == u"journals"_s); // (the model's own path stays)
+}
+
+// The notebook's own folders named as the sidebar names them (systemFolderNames): "templates" always,
+// "journals" only while it is the journals folder's default name; the look's `systemFolders` takes
+// them (over a `folderNames` of the map), without it the map's own.
+void TestAtramentPages::systemFolderNamesFromTheLook()
+{
+    const QVariantMap both{{u"journals"_s, u"Journal"_s}, {u"templates"_s, u"Templates"_s}};
+    QCOMPARE(systemFolderNames(QString()), both);
+    QCOMPARE(systemFolderNames(u"journals"_s), both);
+    QCOMPARE(systemFolderNames(u"Dziennik"_s), (QVariantMap{{u"templates"_s, u"Templates"_s}}));
+    const QVariantMap own{{u"x"_s, u"y"_s}};
+    QCOMPARE(PagesLook::fromMap({{u"systemFolders"_s, true}, {u"folderNames"_s, own}}).folderNames, both);
+    QCOMPARE(PagesLook::fromMap({{u"systemFolders"_s, true}, {u"journalsFolder"_s, u"Dni"_s}}).folderNames,
+             (QVariantMap{{u"templates"_s, u"Templates"_s}}));
+    QCOMPARE(PagesLook::fromMap({{u"systemFolders"_s, false}, {u"folderNames"_s, own}}).folderNames, own);
+    QVERIFY(PagesLook::fromMap({}).folderNames.isEmpty());
 }
 
 // Rows inserted, removed and changed in the model: drawn as it says.
