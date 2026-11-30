@@ -6388,7 +6388,8 @@ void checkHabits(QQuickWindow *window, AppController *app, const Check &check)
     check(app->commands() && app->commands()->run(u"go.habits"_s), "the palette's command opens Habits");
     check(waitFor([&] { return app->currentView() == u"habits"; }, 3000), "the Habits view shows");
     QQuickItem *add = nullptr;
-    check(waitFor([&] { return (add = named(u"habitAdd"_s)) != nullptr; }, 3000), "it has “Add habit”");
+    // (The view's own header: b.ui.header's button, a run of "add".)
+    check(waitFor([&] { return (add = named(u"extensionHeaderButton"_s)) != nullptr; }, 3000), "it has “Add habit”");
     settle(400); // the view fades in
     QQuickItem *habitsView = enclosingOfType(add, "HabitsView");
     auto *model = habitsView ? habitsView->findChild<ExtensionViewModel *>(u"habitsModel"_s) : nullptr;

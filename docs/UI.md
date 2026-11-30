@@ -880,12 +880,14 @@ and their month grids need the width.
   (`paramKey: "month"`), drawn by `ShellExtensionView` ("Extension views" below) — no C++ of its
   own. It is on by default (`AppSettings.habitsEnabled`, `extensions/nawyki`; Settings →
   Extensions). Off, the view is an empty state, "Habits are off", with **Switch on**.
-* **Header** (QML, the list's `header`): the title, "Recurring points of the day, ticked in the
-  journal", **Add habit** (primary; an icon alone on narrow windows) and the month row — ‹ the
-  month's name › and, while another month is shown, **This month**; the view's error, when its
-  `render` fails, under it. Keys: N adds a habit, ← / → and PgUp / PgDn move the month. `month`
-  in the route shows that month; `open: "add"` asks Add habit's form once the notebook is read
-  (screenshots).
+* **Header** (the view's own, on its page: `params.shown == "page"`, docs/EXTENSIONS.md "Pages of
+  their own"): `b.ui.header` — the title, "Recurring points of the day, ticked in the journal",
+  **Add habit** (a run of `add` with "plus"; an icon alone on a phone) — and `b.ui.pager` — ‹ the
+  month's name › and, while another month is shown, **This month**; each the view drawn with
+  another `month` (HabitsView keeps it: `onViewRequested`). The view's error, when its `render`
+  fails, is HabitsView's line above it. Keys: N adds a habit (HabitsView), ← / → and PgUp / PgDn
+  move the month (the pager's). `month` in the route shows that month; `open: "add"` asks Add
+  habit's form once the notebook is read (screenshots).
 * **Lines** (what `nawyki` returns): "2 of 3 done today" (and "· 1 with a problem"), then a card per
   definition in the notebook's order (by path, then as written): a row of today's check (a tap
   ticks it, again opens it; a right-click or long press: Done today, Skip today, No check today,

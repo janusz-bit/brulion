@@ -9,7 +9,8 @@
 --   - [x] Medytacja #nawyk ✅ 2026-11-03      (in journals/2026-11-03.md)
 --
 -- View: month (params.month "YYYY-MM": a card per habit — today's check, the schedule, streaks,
--- the month's grid). Action: set { name, page, date, state }. Commands: add, tick (the palette);
+-- the month's grid; on the habits' page — params.shown "page" — the page's header and the month's
+-- pager first). Action: set { name, page, date, state }. Commands: add, tick (the palette);
 -- list, set, schedule (palette = false: brulion-cli habit … and tests run them with ctx.args).
 --
 -- Dates are local calendar days counted as day numbers (days since 1970-01-01) — no clock, no
@@ -62,6 +63,10 @@ local WRITTEN = {
 local INTERFACE = {
     pl = {
         title = "Nawyki",
+        pageSummary = "Codzienne punkty odhaczane w dzienniku",
+        previousMonth = "Poprzedni miesiąc",
+        nextMonth = "Następny miesiąc",
+        thisMonth = "Ten miesiąc",
         addLabel = "Nawyki: dodaj nawyk",
         tickLabel = "Nawyki: odhacz nawyk",
         doneOf = "%d z %d zrobione dziś",
@@ -127,6 +132,10 @@ local INTERFACE = {
     },
     en = {
         title = "Habits",
+        pageSummary = "Recurring points of the day, ticked in the journal",
+        previousMonth = "Previous month",
+        nextMonth = "Next month",
+        thisMonth = "This month",
         addLabel = "Habits: add a habit",
         tickLabel = "Habits: tick a habit",
         doneOf = "%d of %d done today",
@@ -192,6 +201,10 @@ local INTERFACE = {
     },
     de = {
         title = "Gewohnheiten",
+        pageSummary = "Wiederkehrende Tagespunkte, im Journal abgehakt",
+        previousMonth = "Vorheriger Monat",
+        nextMonth = "Nächster Monat",
+        thisMonth = "Dieser Monat",
         addLabel = "Gewohnheiten: Gewohnheit hinzufügen",
         tickLabel = "Gewohnheiten: Gewohnheit abhaken",
         doneOf = "%d von %d heute erledigt",
@@ -1286,22 +1299,53 @@ local function habitCard(nb, h: Habit, st, today: number, first: number, last: n
     })
 end
 
-local function monthView(params: { [string]: any }): Node
-    local T = ui()
-    local nb = notebook()
-    if #nb.habits == 0 then
-        return b.ui.column({ b.ui.empty(T.noHabits, T.noHabitsText, "flame"), b.ui.run(T.addHabit, "add") })
-    end
-    local today = dayOf(b.today()) :: number
-    local weekStart = b.weekStart()
-    local ty, tm = civil(today)
-    local y, m = ty, tm
+-- The month shown: params.month "YYYY-MM" (none, or not one: this month).
+local function shownMonth(params: { [string]: any }, ty: number, tm: number): (number, number)
     if type(params.month) == "string" then
         local ys, ms = string.match(params.month, "^(%d%d%d%d)%-(%d%d)$")
         if ys and tonumber(ms) :: number >= 1 and tonumber(ms) :: number <= 12 and tonumber(ys) :: number >= 1 then
-            y, m = tonumber(ys) :: number, tonumber(ms) :: number
+            return tonumber(ys) :: number, tonumber(ms) :: number
         end
     end
+    return ty, tm
+end
+
+-- On its own page (the habits' route: params.shown == "page") the month begins with the page's
+-- header — "Add habit" — and the month's pager: ‹ its name ›, "This month" while another shows; in
+-- a ```view block or a panel the view is its lines alone.
+local function onItsPage(params: { [string]: any }, y: number, m: number, now: { number }, lines: { Node }): Node
+    if params.shown ~= "page" then
+        return b.ui.column(lines)
+    end
+    local T = ui()
+    local function monthFrom(k: number): string
+        local n = y * 12 + (m - 1) + k
+        return string.format("%04d-%02d", n // 12, n % 12 + 1)
+    end
+    local nodes: { Node } = {
+        b.ui.header(T.title, { text = T.pageSummary, button = b.ui.run(T.addHabit, "add", { icon = "plus" }) }),
+        b.ui.pager(`{b.monthName(m)} {y}`, {
+            previous = { label = T.previousMonth, params = { month = monthFrom(-1) } },
+            next = { label = T.nextMonth, params = { month = monthFrom(1) } },
+            reset = if y ~= now[1] or m ~= now[2] then { label = T.thisMonth, params = {} } else nil,
+        }),
+    }
+    for _, line in lines do
+        table.insert(nodes, line)
+    end
+    return b.ui.column(nodes)
+end
+
+local function monthView(params: { [string]: any }): Node
+    local T = ui()
+    local nb = notebook()
+    local today = dayOf(b.today()) :: number
+    local ty, tm = civil(today)
+    local y, m = shownMonth(params, ty, tm)
+    if #nb.habits == 0 then
+        return onItsPage(params, y, m, { ty, tm }, { b.ui.empty(T.noHabits, T.noHabitsText, "flame"), b.ui.run(T.addHabit, "add") })
+    end
+    local weekStart = b.weekStart()
     local first = fromCivil(y, m, 1)
     local last = first + daysInMonth(y, m) - 1
     local done, due, problems = 0, 0, 0
@@ -1328,8 +1372,7 @@ local function monthView(params: { [string]: any }): Node
     for _, card in cards do
         table.insert(nodes, card)
     end
-    -- (The month and its arrows are the Habits view's header: HabitsView.qml.)
-    return b.ui.column(nodes)
+    return onItsPage(params, y, m, { ty, tm }, nodes)
 end
 
 -- Macros (docs/EXTENSIONS.md "Macros"): {{ext:nawyki/seria Czytanie}} — a habit's streak in any note.

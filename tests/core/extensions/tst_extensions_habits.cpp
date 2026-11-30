@@ -1256,6 +1256,46 @@ private Q_SLOTS:
                  u"2026-11"_s);
     }
 
+    void monthViewOnItsPage()
+    {
+        // On the habits' page (Tuesday 3 Nov 2026) the view begins with its header and the month's
+        // pager; in a block or a panel it is its lines alone.
+        QVERIFY(open({{u"Nawyki.md"_s, u"- Medytacja\n  habit:: codziennie\n"_s}}));
+        const QVariantList nodes = children(render({{u"shown"_s, u"page"_s}}));
+        const QVariantMap header = nodes.value(0).toMap();
+        QCOMPARE(header.value(u"type"_s).toString(), u"header"_s);
+        QCOMPARE(header.value(u"title"_s).toString(), u"Nawyki"_s);
+        QCOMPARE(header.value(u"text"_s).toString(), u"Codzienne punkty odhaczane w dzienniku"_s);
+        const QVariantMap add = header.value(u"button"_s).toMap();
+        QCOMPARE(add.value(u"command"_s).toString(), u"add"_s);
+        QCOMPARE(add.value(u"icon"_s).toString(), u"plus"_s);
+        const QVariantMap pager = nodes.value(1).toMap();
+        QCOMPARE(pager.value(u"type"_s).toString(), u"pager"_s);
+        QCOMPARE(pager.value(u"title"_s).toString(), u"listopad 2026"_s);
+        const auto monthOfWay = [](const QVariantMap &p, const QString &way) {
+            return p.value(way).toMap().value(u"params"_s).toMap().value(u"month"_s).toString();
+        };
+        QCOMPARE(monthOfWay(pager, u"previous"_s), u"2026-10"_s);
+        QCOMPARE(monthOfWay(pager, u"next"_s), u"2026-12"_s);
+        QCOMPARE(pager.value(u"previous"_s).toMap().value(u"label"_s).toString(), u"Poprzedni miesiąc"_s);
+        QVERIFY(!pager.contains(u"reset"_s)); // (this month)
+        QCOMPARE(nodes.value(2).toMap().value(u"type"_s).toString(), u"text"_s); // today's summary
+        // Another month, across the year's end: a way back to this one.
+        const QVariantMap january = children(render({{u"shown"_s, u"page"_s}, {u"month"_s, u"2027-01"_s}})).value(1).toMap();
+        QCOMPARE(january.value(u"title"_s).toString(), u"styczeń 2027"_s);
+        QCOMPARE(monthOfWay(january, u"previous"_s), u"2026-12"_s);
+        QCOMPARE(monthOfWay(january, u"next"_s), u"2027-02"_s);
+        QCOMPARE(january.value(u"reset"_s).toMap().value(u"label"_s).toString(), u"Ten miesiąc"_s);
+        QVERIFY(january.value(u"reset"_s).toMap().contains(u"params"_s));
+        QCOMPARE(children(render()).value(0).toMap().value(u"type"_s).toString(), u"text"_s);
+        QCOMPARE(children(render({{u"shown"_s, u"block"_s}})).value(0).toMap().value(u"type"_s).toString(), u"text"_s);
+        // No habits: the header and the pager over the empty state.
+        QVERIFY(open({{u"Inne.md"_s, u"- nic\n"_s}}));
+        const QVariantList empty = children(render({{u"shown"_s, u"page"_s}}));
+        QCOMPARE(empty.value(0).toMap().value(u"type"_s).toString(), u"header"_s);
+        QCOMPARE(empty.value(2).toMap().value(u"type"_s).toString(), u"empty"_s);
+    }
+
     void monthViewInEnglish()
     {
         Options o;
