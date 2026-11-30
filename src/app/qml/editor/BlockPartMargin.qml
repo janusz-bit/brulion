@@ -68,6 +68,7 @@ Item {
         x: Math.round(rightEdge - implicitWidth)
         y: Math.round(margin.lineY - height / 2)
         text: margin.label
+        textFormat: Text.PlainText
         font.family: Theme.fontMono
         font.pixelSize: Theme.textXs
         color: margin.labelColor
