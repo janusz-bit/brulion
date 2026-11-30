@@ -148,6 +148,7 @@ ExtensionPageLook ExtensionPageLook::fromMap(const QVariantMap &look)
     ExtensionPageLook l = views::atr::lookFrom(look, kColors, kSizes);
     l.touch = look.value(u"touch"_s).toBool();
     l.dark = look.value(u"dark"_s).toBool();
+    l.reducedMotion = look.value(u"reducedMotion"_s).toBool();
     l.today = look.value(u"today"_s).toString();
     l.weekStart = std::clamp(look.value(u"weekStart"_s, 1).toInt(), 1, 7);
     l.weekdays = look.value(u"weekdays"_s).toStringList();
@@ -168,11 +169,12 @@ ExtensionPageLook ExtensionPageLook::fromMap(const QVariantMap &look)
 
 ExtensionPageView::Part ExtensionPageView::partNamed(const QString &name)
 {
-    if (!name.startsWith(u"control"))
+    const bool submit = name.startsWith(u"submit");
+    if (!submit && !name.startsWith(u"control"))
         return kLine;
     bool ok = false;
-    const int index = name.mid(7).toInt(&ok);
-    return ok && index >= 0 ? index : kLine;
+    const int index = name.mid(submit ? 6 : 7).toInt(&ok);
+    return !ok || index < 0 ? kLine : submit ? index + kSubmit : index;
 }
 
 ExtensionPageView::ExtensionPageView(at::Context<ExtensionPageView> &cx, shell::ExtensionViewModel *model)
@@ -221,13 +223,16 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
                        [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
                            // A slider let go: its value to its action.
                            a.updateEntity<ExtensionPageView>(id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
+                               v.m_pointerHeld = false;
                                v.commitSlide();
                            });
                        })
             .onMouseDown(at::MouseButton::Left,
                          [id](const at::MouseDownEvent &, at::Window &, at::App &a) {
-                             // A press: no ring until the keyboard moves the focus again.
+                             // A press: no ring until the keyboard moves the focus again (and a
+                             // slider's value waits for the release).
                              a.updateEntity<ExtensionPageView>(id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
+                                 v.m_pointerHeld = true;
                                  if (std::exchange(v.m_keyboardFocus, false))
                                      c.notify();
                              });
@@ -243,6 +248,8 @@ bool ExtensionPageView::keyDown(const at::KeyDownEvent &e, at::Window &window, a
 {
     if (tabKey(e.keystroke, window, cx))
         return true;
+    if (typingInField(window))
+        return false; // (what is typed into a field is its own, never a button's key)
     const QString name = shortcutName(e.keystroke);
     return m_model && !name.isEmpty() && m_model->activateKey(name);
 }
@@ -272,6 +279,21 @@ at::Div ExtensionPageView::focusable(at::Div element, int row, int control)
             });
 }
 
+// The focus of a thing drawn already (none: not drawn yet).
+const at::FocusHandle *ExtensionPageView::drawnFocus(std::pair<int, int> at) const
+{
+    if (const auto field = m_fields.find(at); field != m_fields.end())
+        return &field->second.input.read(*m_app).focusHandle();
+    const auto handle = m_focusables.find(at);
+    return handle != m_focusables.end() ? &handle->second : nullptr;
+}
+
+bool ExtensionPageView::typingInField(const at::Window &window) const
+{
+    return std::any_of(m_fields.cbegin(), m_fields.cend(),
+                       [&](const auto &f) { return f.second.input.read(*m_app).focusHandle().isFocused(window); });
+}
+
 const at::FocusHandle &ExtensionPageView::focusOf(int row, int control)
 {
     // (A text field and a stepper's number have their TextInput's.)
@@ -299,8 +321,23 @@ bool reachable(const Variant &v)
             v);
 }
 
+// A page's part Tab stops at: a header's button, the tabs, a running timer's button, the pictures'
+// button while some wait.
+bool ExtensionPageView::partReachable(int row, const vt::LineContent &content) const
+{
+    if (const auto *h = std::get_if<vt::Header>(&content))
+        return h->button.has_value();
+    if (std::holds_alternative<vt::Tabs>(content))
+        return true;
+    if (std::holds_alternative<vt::Timer>(content))
+        return m_model->timerRemaining() > 0;
+    if (std::holds_alternative<vt::Pictures>(content))
+        return !m_model->picturesWaitingAt(row).isEmpty();
+    return false;
+}
+
 // What Tab goes through, in the order of the lines: a line's own link or button (its control 0),
-// each tappable control of a row.
+// each tappable control of a row, a page's part.
 std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
 {
     std::vector<std::pair<int, int>> out;
@@ -309,10 +346,13 @@ std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
         const vt::Line *line = m_model->typedLine(row);
         if (const auto *r = std::get_if<vt::Row>(&line->content)) {
             for (qsizetype i = 0; i < r->controls.size(); ++i) {
-                if (reachable(r->controls[i]))
+                const auto *select = std::get_if<vt::Select>(&r->controls[i]);
+                if (reachable(r->controls[i]) && !(select && select->options.isEmpty()))
                     out.emplace_back(row, int(i));
+                if (std::holds_alternative<vt::Input>(r->controls[i]))
+                    out.emplace_back(row, int(i) + kSubmit); // (its button)
             }
-        } else if (reachable(line->content)) {
+        } else if (reachable(line->content) || partReachable(row, line->content)) {
             out.emplace_back(row, 0);
         }
     }
@@ -323,8 +363,8 @@ std::vector<std::pair<int, int>> ExtensionPageView::focusOrder() const
 std::ptrdiff_t ExtensionPageView::focusedIn(const std::vector<std::pair<int, int>> &order, const at::Window &window) const
 {
     for (std::size_t i = 0; i < order.size(); ++i) {
-        const auto handle = m_focusables.find(order[i]);
-        if (handle != m_focusables.end() && handle->second.isFocused(window))
+        const at::FocusHandle *handle = drawnFocus(order[i]);
+        if (handle && handle->isFocused(window))
             return std::ptrdiff_t(i);
     }
     return -1;
@@ -760,20 +800,24 @@ at::AnyElement ExtensionPageView::button(int row, int control, const QString &la
 // framed one — its icon, its words; hover and press.
 // BButton's surface: its padding (a frame inside it), its corners, its colour with hover and press,
 // a framed one's frame darkening on hover (`bare`: none — a primary or a ghost button).
-at::Div ExtensionPageView::buttonPaint(at::Div d, bool bare, bool normal, at::Color surface) const
+at::Div ExtensionPageView::buttonPaint(at::Div d, bool bare, bool normal, at::Color surface, bool enabled) const
 {
-    // (One hover: the surface, and a framed one's frame.)
+    // (One hover: the surface, and a framed one's frame; none while it does nothing.)
     const std::optional<at::Color> frameHover = bare ? std::nullopt : std::optional(m_look.buttonBorderHover);
     at::Div painted = std::move(d) // (a new Div: a Div moved onto itself loses what it holds)
                 .px((normal ? 14 : 10) - (bare ? 0 : 1))
                 .rounded(m_look.radius)
                 .bg(surface)
-                .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
-                    s.background = at::Background::solid(c);
-                    if (frameHover)
-                        s.borderColor = *frameHover;
-                })
-                .active([c = over(m_look.pressed, surface)](at::Style &s) { s.background = at::Background::solid(c); });
+                .when(enabled, [&](at::Div &&x) {
+                    return std::move(x)
+                            .cursorPointer()
+                            .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
+                                s.background = at::Background::solid(c);
+                                if (frameHover)
+                                    s.borderColor = *frameHover;
+                            })
+                            .active([c = over(m_look.pressed, surface)](at::Style &s) { s.background = at::Background::solid(c); });
+                });
     return bare ? std::move(painted) : std::move(painted).border(1).borderColor(m_look.buttonBorder);
 }
 
@@ -794,7 +838,8 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
                                                               : std::pair{m_look.card, m_look.fg};
     const bool framed = style == ButtonStyle::Secondary;
     const bool normal = height > m_look.smallButtonHeight;
-    return buttonPaint(focusable(at::div(), row, control), !framed, normal, surface)
+    // (A button that does nothing — a select with nothing to choose — is dimmed, takes no focus.)
+    return buttonPaint(enabled ? focusable(at::div(), row, control) : at::div(), !framed, normal, surface, enabled)
             .disabled(!enabled)
             .opacity(enabled ? 1.0f : 0.5f)
             .flexRow()
@@ -806,7 +851,6 @@ at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QStr
             .textColor(ink)
             .textSize(normal ? m_look.textSize : m_look.smallSize)
             .fontMedium()
-            .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(name.isEmpty() ? label : name))
             .onClick([self, row, control, action](const at::ClickEvent &click, at::Window &w, at::App &) {
@@ -849,6 +893,11 @@ void ExtensionPageView::smallTap(int row, int control, SmallAction action, const
     case SmallAction::Date: askDate(row, control); break;
     case SmallAction::StopTimer: m_model->stopTimer(); break;
     case SmallAction::Pictures: m_model->showPictures(row); break;
+    case SmallAction::Submit:
+        m_app->updateEntity<ExtensionPageView>(m_id, [row, control](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
+            v.submitField(row, control - kSubmit);
+        });
+        break;
     case SmallAction::None: break;
     }
 }

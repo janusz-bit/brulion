@@ -46,7 +46,8 @@ void ExtensionPageView::followPictures(at::Context<ExtensionPageView> &cx)
     });
 }
 
-// While a picture from the internet loads, the view draws again every 33 ms (its spinner turns).
+// While a picture from the internet loads, the view draws again every 33 ms (its spinner turns;
+// every 100 ms with reduced motion, BSpinner's slower turn).
 void ExtensionPageView::keepTurning(at::Context<ExtensionPageView> &cx)
 {
     bool loading = false;
@@ -55,7 +56,8 @@ void ExtensionPageView::keepTurning(at::Context<ExtensionPageView> &cx)
         if (const auto *shown = m_model->picturesShownAt(row))
             loading = std::any_of(shown->cbegin(), shown->cend(), [](const auto &s) { return s.state == u"loading"; });
     }
-    m_turn = loading ? cx.setTimeout(33ms, [](ExtensionPageView &, at::Context<ExtensionPageView> &c) { c.notify(); })
+    m_turn = loading ? cx.setTimeout(m_look.reducedMotion ? 100ms : 33ms,
+                                     [](ExtensionPageView &, at::Context<ExtensionPageView> &c) { c.notify(); })
                      : at::Subscription();
 }
 
@@ -85,7 +87,7 @@ at::AnyElement ExtensionPageView::pictureBox(const vt::Picture &p, const shell::
     if (r.image)
         return at::img(r.image)
                 .objectFit(at::ObjectFit::Contain)
-                .alt(u16View(p.alt.isEmpty() ? p.caption : p.alt))
+                .alt(u16View(pictureName(p)))
                 .w(width - 2)
                 .h(height - 2);
     if (!r.failed)
@@ -98,12 +100,25 @@ at::AnyElement ExtensionPageView::boxMessage(const QString &text) const
     return at::div().px(12).textColor(m_look.muted).textCenter().lineClamp(3).child(at::text(u16View(text)));
 }
 
+// BSpinner: once around in 850 ms, in 2400 with reduced motion (drawn at a clock slowed so much).
 at::AnyElement ExtensionPageView::spinnerElement() const
 {
-    return at::canvas([size = m_look.iconSize + 4, colour = m_look.muted](at::Rect b, at::Window &w, at::App &a) {
-               at::paintSpinner(w, b.center(), size, colour, a.platform().now());
+    return at::canvas([size = m_look.iconSize + 4, colour = m_look.muted, calm = m_look.reducedMotion](at::Rect b, at::Window &w, at::App &a) {
+               const std::chrono::steady_clock::time_point now = a.platform().now();
+               const auto shown = calm ? std::chrono::steady_clock::time_point(now.time_since_epoch() * 850 / 2400) : now;
+               at::paintSpinner(w, b.center(), size, colour, shown);
            })
             .size(m_look.iconSize + 4);
+}
+
+// A picture's name for a screen reader: its words, else its caption, else its file's name.
+QString ExtensionPageView::pictureName(const vt::Picture &p)
+{
+    if (!p.alt.isEmpty())
+        return p.alt;
+    if (!p.caption.isEmpty())
+        return p.caption;
+    return QUrl(p.src).fileName();
 }
 
 // A picture's tile: its box (the picture, a spinner, or why it does not show) and its caption under
@@ -116,8 +131,9 @@ at::AnyElement ExtensionPageView::pictureTile(const vt::Picture &p, const shell:
                            .flexCol()
                            .gap(4)
                            .role(at::Role::Image)
-                           .ariaLabel(u16View(p.alt.isEmpty() ? p.caption : p.alt))
-                           .ariaDescription(u16View(pictureProblem(p, s)))
+                           .ariaLabel(u16View(pictureName(p)))
+                           .ariaDescription(u16View(s.state == u"loading" ? QCoreApplication::translate("BSpinner", "Loading")
+                                                                           : pictureProblem(p, s)))
                            .child(at::div()
                                           .w(width)
                                           .h(height)

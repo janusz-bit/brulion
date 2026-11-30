@@ -16,10 +16,13 @@
 //                                       host's menu over the model's menuLabels() at (x, y)
 //   "link"  {url}                       a link of a Markdown line: the host opens it as a note's
 //   "date"  {row, control, date}        a date's button: the host's calendar on that day ("": none)
+//   "tip"   {text, x, y, width, height} a heat cell's words in a tooltip over that rectangle (under
+//                                       the pointer, or tapped); text "": none shows
 //
 // (x, y: window px.) Keys while it has the focus: Tab and Shift+Tab go through its links, buttons,
-// menus and checks in order (a ring shows the focused one; Space and Enter press it); another key a
-// button names (`key`) taps that button (ExtensionViewModel::activateKey). For screen readers the view is a list named by the look's
+// menus, checks, fields and a page's parts in order (a ring shows the focused one; Space and Enter
+// press it); another key a button names (`key`) taps that button (ExtensionViewModel::activateKey)
+// — not while a field is typed into. For screen readers the view is a list named by the look's
 // `label`, a heading a heading, a button a button (its hint and shortcut said), a check a check box
 // named by its label, a link a link.
 #pragma once
@@ -102,6 +105,7 @@ struct ExtensionPageLook {
     float maximumWidth = 720; // the lines' widest (centred beyond)
     bool touch = false;       // Theme.touchUi: a finger's sizes, no key captions
     bool dark = false;        // Theme.dark (a chart's palette)
+    bool reducedMotion = false; // Theme.reducedMotion: a spinner's slower turn (BSpinner's)
     QString today;            // "YYYY-MM-DD" (DatesHelper.today: a month's ringed day)
     int weekStart = 1;        // the week's first day, 1 Monday … 7 Sunday (DatesHelper.weekStart)
     QStringList weekdays;     // the days' short names from it (DatesHelper.weekdayNamesFrom)
@@ -134,7 +138,10 @@ public:
     // "⋯") has it as its control 0.
     using Part = int;
     static constexpr Part kLine = -1;
-    // "line", or "control<n>" for a row's n-th control ("control0"); anything else: the line.
+    // A text field's button: the field's control + kSubmit ("submit<n>" by name).
+    static constexpr Part kSubmit = 1 << 16;
+    // "line", "control<n>" for a row's n-th control ("control0"), "submit<n>" for its text field's
+    // button; anything else: the line.
     static Part partNamed(const QString &name);
 
     ExtensionPageView(atrament::Context<ExtensionPageView> &cx, shell::ExtensionViewModel *model);
@@ -166,6 +173,9 @@ private:
     bool tabKey(const atrament::Keystroke &k, atrament::Window &window, atrament::Context<ExtensionPageView> &cx);
     atrament::Div focusable(atrament::Div element, int row, int control);
     const atrament::FocusHandle &focusOf(int row, int control);
+    const atrament::FocusHandle *drawnFocus(std::pair<int, int> at) const;
+    bool typingInField(const atrament::Window &window) const;
+    bool partReachable(int row, const extensions::ui::LineContent &content) const;
     std::vector<std::pair<int, int>> focusOrder() const;
     std::ptrdiff_t focusedIn(const std::vector<std::pair<int, int>> &order, const atrament::Window &window) const;
     static QString shortcutName(const atrament::Keystroke &k);
@@ -199,6 +209,10 @@ private:
         float label = 0, note = 0, step = 25;
     };
     HeatColumns heatColumns(int columns, bool notes, bool inCard) const;
+    std::pair<int, int> heatTip() const;
+    void hoverHeat(int row, int column, bool on, atrament::Context<ExtensionPageView> &cx);
+    void tapHeat(int row, int column, atrament::Context<ExtensionPageView> &cx);
+    void tellHeatTip(atrament::Context<ExtensionPageView> &cx);
     atrament::AnyElement dayCell(int row, const extensions::ui::Day &d, float side) const;
     // (extensionparts.cpp)
     atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Header &h);
@@ -213,6 +227,7 @@ private:
     atrament::AnyElement boxMessage(const QString &text) const;
     atrament::AnyElement pictureTile(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &s,
                                      float width, float height);
+    static QString pictureName(const extensions::ui::Picture &p);
     static QString pictureProblem(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &shown);
     atrament::AnyElement spinnerElement() const;
     struct DayInk {
@@ -240,7 +255,7 @@ private:
     atrament::AnyElement menuButton(int row, int control, const QString &label);
     // What a small button does: its action, its menu (a select's options), the host's calendar (a
     // date); nothing (faded).
-    enum class SmallAction { Tap, Menu, Date, Pictures, StopTimer, None };
+    enum class SmallAction { Tap, Menu, Date, Pictures, StopTimer, Submit, None };
     // BButton's look: framed on the card, on the accent (a run's), or bare (a timer's Skip).
     enum class ButtonStyle { Secondary, Primary, Ghost };
     // BButton (small, or as tall as `height`: normal) with its icon and words.
@@ -291,9 +306,9 @@ private:
                    atrament::Context<ExtensionPageView> &cx);
     void later(std::function<void(shell::ExtensionViewModel &)> f) const;
     atrament::AnyElement stepButton(int row, int index, const QString &icon, const QString &name, int direction) const;
-    atrament::AnyElement submitButton(int row, int index, const QString &label) const;
+    atrament::AnyElement submitButton(int row, int index, const QString &label);
     atrament::Div inputFrame(int row, int index, const atrament::Entity<atrament::TextInput> &input, bool multiline) const;
-    atrament::Div buttonPaint(atrament::Div d, bool bare, bool normal, atrament::Color surface) const;
+    atrament::Div buttonPaint(atrament::Div d, bool bare, bool normal, atrament::Color surface, bool enabled) const;
     void keepFields(atrament::Window &window, atrament::Context<ExtensionPageView> &cx);
     QString fieldText(int row, int control) const;
     void setFieldText(int row, int control, const QString &text);
@@ -301,6 +316,7 @@ private:
     void enterLater(int row, int control);
     void step(int row, int control, int direction);
     void commitSlide();
+    void slideTo(int row, int control, double value, atrament::Context<ExtensionPageView> &cx);
     const extensions::ui::Control *controlAt(int row, int control) const;
     QString formatNumber(double value) const;
     template<class Kind>
@@ -362,6 +378,10 @@ private:
         double value = 0;
     };
     std::optional<Slide> m_slide;
+    bool m_pointerHeld = false; // a press in the view not let go yet (a slider dragged)
+    // A heat map's cells by (line, column): the one under the pointer, the one tapped, the one
+    // whose tooltip the host was told of last ({-1, -1}: none).
+    std::pair<int, int> m_heatHovered{-1, -1}, m_heatTapped{-1, -1}, m_heatTold{-1, -1};
 };
 
 } // namespace brulion::extensionviews::atr

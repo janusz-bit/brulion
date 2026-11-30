@@ -118,6 +118,7 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "            b.ui.slider({ value = level, min = 0, max = 10, step = 2.5, label = \"Poziom\", action = \"level\" }),\n"
                         "            b.ui.date({ value = \"2026-11-21\", label = \"Dzień\", action = \"field\", args = { what = \"day\" } }),\n"
                         "            b.ui.toggle(walked, \"walk\", nil, { label = \"Spacer\" }),\n"
+                        "            b.ui.select({ options = {}, label = \"Pusto\", action = \"field\" }),\n"
                         "        }),\n"
                         "        b.ui.table({ \"Ćwiczenie\", \"Seria\", \"kg\" }, { { \"Siad\", \"5×5\", \"100\" } }),\n"
                         "        b.ui.chart({ kind = \"bar\", title = \"Ciężar\", labels = { \"pn\", \"wt\" }, series = { { name = \"kg\", values = { 80, 82.5 } } } }),\n"
@@ -178,6 +179,15 @@ class TestAtramentExtensionView : public QObject {
         return r ? r->center() : at::Point{-1, -1};
     }
     QString said() { return m_model->data(m_model->index(SaidLine), ExtensionViewModel::TextRole).toString(); }
+    // A focus ring around the point (the keyboard's focus is there).
+    bool ringAround(at::Point p)
+    {
+        const at::Color ring = m_view.read(*m_app).look().focusRing;
+        for (const at::Primitive &prim : m_tw->lastScene()->primitives())
+            if (const auto *sh = std::get_if<at::Shadow>(&prim); sh && sh->color == ring && sh->bounds.contains(p))
+                return true;
+        return false;
+    }
 
 private Q_SLOTS:
     void initTestCase() { editor::atr::setPageIconFolder(QStringLiteral(BRULION_SOURCE_DIR "/assets/icons")); }
@@ -325,6 +335,8 @@ private Q_SLOTS:
         QTest::newRow("no number") << u"controlx"_s << ExtensionPageView::kLine;
         QTest::newRow("below 0") << u"control-1"_s << ExtensionPageView::kLine;
         QTest::newRow("another word") << u"box"_s << ExtensionPageView::kLine;
+        QTest::newRow("a field's button") << u"submit2"_s << ExtensionPageView::kSubmit + 2;
+        QTest::newRow("a button of no number") << u"submit"_s << ExtensionPageView::kLine;
     }
     void partsByName()
     {
@@ -392,13 +404,6 @@ private Q_SLOTS:
     {
         // Tab: the row's check, its link, its button, then the open, the run, the "⋯" — a ring
         // around the focused one; Space and Enter press it (and nothing else a key names).
-        const auto ringAround = [this](at::Point p) {
-            const at::Color ring = m_view.read(*m_app).look().focusRing;
-            for (const at::Primitive &prim : m_tw->lastScene()->primitives())
-                if (const auto *sh = std::get_if<at::Shadow>(&prim); sh && sh->color == ring && sh->bounds.contains(p))
-                    return true;
-            return false;
-        };
         QVERIFY(m_tw->simulateClick(centre(HeadingLine, ExtensionPageView::kLine)));
         QVERIFY(!ringAround(centre(RowLine, 0)));
         QVERIFY(m_tw->simulateKeystrokes(u"tab"));
@@ -461,6 +466,13 @@ private Q_SLOTS:
         QTRY_COMPARE(said(), u"said: note=Zażółć"_s);
         m_tw->settle();
         QVERIFY2(node(at::Role::TextInput, u"Notatka"), qPrintable(dump()));
+        // Its button gives the text too.
+        m_tw->simulateTyping(u"Łąka");
+        const at::AccessibilityNode *add = node(at::Role::Button, u"Add");
+        QVERIFY2(add, qPrintable(dump()));
+        QVERIFY(m_tw->simulateClick(add->bounds.center()));
+        QTRY_COMPARE(said(), u"said: note=Łąka"_s);
+        m_tw->settle();
         // The stepper: + steps from the number shown; a number typed in and Enter is written.
         const at::Rect weight = *m_view.read(*m_app).partBounds(FieldsLine, Weight);
         QVERIFY(m_tw->simulateClick({weight.right() - 10, weight.center().y}));
@@ -478,6 +490,11 @@ private Q_SLOTS:
         QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"menu"_s);
         QCOMPARE(m_model->menuLabels(FieldsLine, Weather, QString()), (QStringList{u"Słońce"_s, u"Deszcz"_s}));
         QVERIFY2(node(at::Role::Button, u"Pogoda: Słońce"), qPrintable(dump()));
+        // A select with nothing to choose: dimmed and dead (no menu, no focus, no hover's look).
+        const at::AccessibilityNode *none = node(at::Role::Button, u"Pusto: Choose…");
+        QVERIFY2(none && none->states.disabled && !none->states.focusable, qPrintable(dump()));
+        m_tw->simulateClick(none->bounds.center());
+        QCOMPARE(m_asked.size(), 1);
         QVERIFY(m_tw->simulateClick(centre(FieldsLine, Day)));
         QCOMPARE(m_asked.size(), 2);
         QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"date"_s);
@@ -514,6 +531,58 @@ private Q_SLOTS:
         QCOMPARE(m_asked.last().value(u"control"_s).toInt(), int(Weather));
     }
 
+    void theKeyboardInFieldsAndPageParts()
+    {
+        enum { Note, Weight, Weather, Level, Day, Walk };
+        // A key a button names ("g": Dobrze) typed into a text field is the field's.
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Note)));
+        m_tw->simulateTyping(u"gęś");
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QTRY_COMPARE(said(), u"said: note=gęś"_s);
+        m_tw->settle();
+        // Tab goes on from the field: its button (BButton's: a stop of its own), then the stepper's
+        // number takes what is typed.
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(FieldsLine, ExtensionPageView::partNamed(u"submit0"_s))));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab ctrl-a"));
+        m_tw->simulateTyping(u"7");
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QTRY_COMPARE(said(), u"said: weight=7"_s);
+        m_tw->settle();
+        // The slider moved by a key: its action at once, on its step's grid.
+        QVERIFY(m_tw->simulateKeystrokes(u"tab tab"));
+        QVERIFY(ringAround(centre(FieldsLine, Level)));
+        QVERIFY(m_tw->simulateKeystrokes(u"right"));
+        QTRY_COMPARE(said(), u"said: level=7.5"_s);
+        m_tw->settle();
+        // A screen reader's step too (it hears the value as it shows, the label once: the slider's name).
+        const at::AccessibilityNode *slider = node(at::Role::Slider, u"Poziom");
+        QVERIFY2(slider, qPrintable(dump()));
+        QCOMPARE(str(slider->value), u"7,5"_s);
+        QVERIFY2(!node(at::Role::Text, u"Poziom"), qPrintable(dump()));
+        QVERIFY(window().performAccessibilityAction(slider->id, at::AccessibilityAction::Increment));
+        QTRY_COMPARE(said(), u"said: level=10"_s);
+        m_tw->settle();
+        // On past the date and the switch: the pictures' button, the header's, the tabs.
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Walk)));
+        QTRY_COMPARE(said(), u"said: walk=true"_s);
+        m_tw->settle();
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(PicturesLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(HeaderLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"enter")); // (its run starts the timer)
+        QTRY_VERIFY(m_model->timerRemaining() > 0);
+        m_tw->settle();
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(TabsLine, 0)));
+        // A running timer's button last.
+        QVERIFY(m_tw->simulateKeystrokes(u"tab"));
+        QVERIFY(ringAround(centre(TimerLine, 0)));
+        QVERIFY(m_tw->simulateKeystrokes(u"space"));
+        QTRY_COMPARE(m_model->timerRemaining(), 0);
+    }
+
     void tablesChartsHeatMapsAndMonths()
     {
         // A table's head and row as their cells, a chart as a picture described, a heat map's
@@ -525,7 +594,35 @@ private Q_SLOTS:
         QVERIFY(m_view.read(*m_app).partBounds(ChartLine, ExtensionPageView::kLine)->height() > 100);
         QVERIFY2(node(at::Role::Row, u"Nogi: 10"), qPrintable(dump()));
         QVERIFY2(node(at::Role::Cell, u"10"), qPrintable(dump()));
+        // A heat cell's words in the host's tooltip over it while the pointer rests on it (or once
+        // tapped, till tapped again).
+        const at::Rect hot = node(at::Role::Cell, u"10")->bounds;
+        const auto tip = [this] {
+            for (qsizetype i = m_asked.size() - 1; i >= 0; --i)
+                if (m_asked[i].value(u"action"_s) == u"tip"_s)
+                    return m_asked[i];
+            return QVariantMap();
+        };
+        QVERIFY(m_tw->simulateMouseMove(hot.center()));
+        QCOMPARE(tip().value(u"text"_s).toString(), u"10"_s);
+        QCOMPARE(tip().value(u"x"_s).toReal(), qreal(hot.left()));
+        QCOMPARE(tip().value(u"width"_s).toReal(), qreal(hot.width()));
+        m_tw->simulateMouseMove({hot.right() + 200, hot.bottom() + 200});
+        QCOMPARE(tip().value(u"text"_s).toString(), QString());
+        QVERIFY(m_tw->simulateClick(node(at::Role::Cell, u"10")->bounds.center()));
+        m_tw->simulateMouseMove({hot.right() + 200, hot.bottom() + 200});
+        QCOMPARE(tip().value(u"text"_s).toString(), u"10"_s); // (tapped: it stays)
+        QVERIFY(m_tw->simulateClick(node(at::Role::Cell, u"10")->bounds.center()));
+        m_tw->simulateMouseMove({hot.right() + 200, hot.bottom() + 200});
+        QCOMPARE(tip().value(u"text"_s).toString(), QString());
+        m_asked.clear();
         QVERIFY2(node(at::Role::Table, u"Listopad"), qPrintable(dump()));
+        // Its weeks rows of the table: six in November 2026 from Monday (the 1st a Sunday, the 30th a Monday).
+        const at::Rect month = node(at::Role::Table, u"Listopad")->bounds;
+        int weeks = 0;
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            weeks += n->role == at::Role::Row && month.contains(n->bounds.center()) ? 1 : 0;
+        QCOMPARE(weeks, 6);
         const at::AccessibilityNode *day = node(at::Role::Button, u"2026-11-03: done");
         QVERIFY2(day, qPrintable(dump()));
         QVERIFY2(node(at::Role::Cell, u"2026-11-04: missed"), qPrintable(dump()));
@@ -570,12 +667,15 @@ private Q_SLOTS:
             if (n->role == at::Role::Image && str(n->description) == u"Picture from example.org"_s)
                 dog = n;
         QVERIFY2(dog, qPrintable(dump()));
+        QCOMPARE(str(dog->name), u"pies.png"_s); // (no words of its own: its file's name)
         const at::AccessibilityNode *show = node(at::Role::Button, u"Show the pictures");
         QVERIFY2(show, qPrintable(dump()));
         QVERIFY(m_tw->simulateClick(show->bounds.center()));
         QCOMPARE(m_pictures.web.size(), 1); // asked for
         m_tw->settle();
         QVERIFY2(!node(at::Role::Button, u"Show the pictures"), qPrintable(dump())); // (none waits now)
+        const at::AccessibilityNode *loading = node(at::Role::Image, u"pies.png");
+        QVERIFY2(loading && str(loading->description) == u"Loading"_s, qPrintable(dump())); // (BSpinner's word)
     }
 
     void aPagesOwnParts()

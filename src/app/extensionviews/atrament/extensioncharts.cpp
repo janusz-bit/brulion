@@ -188,23 +188,90 @@ at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::HeatmapHead
             .child(std::move(names).ariaHidden());
 }
 
+// The heat cell whose words show in the host's tooltip: the one under the pointer, else the one
+// tapped (HeatLine's tip) — told to the host when it changes ("tip": its words over the cell, ""
+// none).
+std::pair<int, int> ExtensionPageView::heatTip() const
+{
+    return m_heatHovered.first >= 0 ? m_heatHovered : m_heatTapped;
+}
+
+void ExtensionPageView::hoverHeat(int row, int column, bool on, at::Context<ExtensionPageView> &cx)
+{
+    const std::pair<int, int> cell{row, column};
+    if (on)
+        m_heatHovered = cell;
+    else if (m_heatHovered == cell)
+        m_heatHovered = {-1, -1};
+    tellHeatTip(cx);
+}
+
+void ExtensionPageView::tapHeat(int row, int column, at::Context<ExtensionPageView> &cx)
+{
+    const std::pair<int, int> cell{row, column};
+    m_heatTapped = m_heatTapped == cell ? std::pair{-1, -1} : cell;
+    tellHeatTip(cx);
+}
+
+void ExtensionPageView::tellHeatTip(at::Context<ExtensionPageView> &cx)
+{
+    const std::pair<int, int> tip = heatTip();
+    if (tip == m_heatTold)
+        return;
+    m_heatTold = tip;
+    cx.notify(); // (its cell framed)
+    const vt::Line *line = m_model && tip.first >= 0 ? m_model->typedLine(tip.first) : nullptr;
+    const auto *heat = line ? std::get_if<vt::HeatmapRow>(&line->content) : nullptr;
+    const std::optional<at::Rect> bounds = heat ? partBounds(tip.first, tip.second) : std::nullopt;
+    if (!onAction)
+        return;
+    if (!bounds || tip.second >= heat->cells.size()) {
+        onAction(u"tip"_s, {{u"text"_s, QString()}});
+        return;
+    }
+    onAction(u"tip"_s, {{u"text"_s, heat->cells[tip.second].text},
+                        {u"x"_s, bounds->left()},
+                        {u"y"_s, bounds->top()},
+                        {u"width"_s, bounds->width()},
+                        {u"height"_s, bounds->height()}});
+}
+
 // A row: its label, a cell per column tinted by its level (the accent at 22, 45, 70, 100 %; none:
-// the sunken surface with a hairline), its note after them.
-at::AnyElement ExtensionPageView::lineOf(int, bool inCard, const vt::HeatmapRow &r)
+// the sunken surface with a hairline; the tooltip's in the text's colour), its note after them.
+at::AnyElement ExtensionPageView::lineOf(int row, bool inCard, const vt::HeatmapRow &r)
 {
     const HeatColumns c = heatColumns(int(r.cells.size()), r.notes, inCard);
     const float cell = c.step - 3;
     static constexpr std::array<float, 5> kShares{0, 0.22f, 0.45f, 0.7f, 1};
+    const at::EntityId id = m_id;
+    const std::pair<int, int> tip = heatTip();
     at::Div cells = at::div().flexRow().gap(3);
-    for (const vt::HeatCell &h : r.cells) {
+    for (int column = 0; column < int(r.cells.size()); ++column) {
+        const vt::HeatCell &h = r.cells[column];
         const bool empty = h.level <= 0;
-        std::move(cells).child(at::div()
-                                       .size(cell)
-                                       .rounded(std::min(4.0f, cell / 4))
-                                       .bg(empty ? m_look.sunken : m_look.accent.fadedBy(kShares[std::size_t(std::clamp(h.level, 0, 4))]))
-                                       .when(empty, [this](at::Div &&d) { return std::move(d).border(1).borderColor(m_look.cardBorder); })
-                                       .role(at::Role::Cell)
-                                       .ariaLabel(u16View(h.text)));
+        const bool tipped = tip == std::pair{row, column};
+        std::move(cells).child(
+                at::div()
+                        .relative()
+                        .size(cell)
+                        .rounded(std::min(4.0f, cell / 4))
+                        .bg(empty ? m_look.sunken : m_look.accent.fadedBy(kShares[std::size_t(std::clamp(h.level, 0, 4))]))
+                        .when(empty || tipped,
+                              [&](at::Div &&d) { return std::move(d).border(1).borderColor(tipped ? m_look.fg : m_look.cardBorder); })
+                        .role(at::Role::Cell)
+                        .ariaLabel(u16View(h.text))
+                        .onHover([id, row, column](bool on, at::Window &, at::App &a) {
+                            a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+                                v.hoverHeat(row, column, on, cx);
+                            });
+                        })
+                        .onClick([id, row, column](const at::ClickEvent &, at::Window &w, at::App &a) {
+                            a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
+                                v.tapHeat(row, column, cx);
+                            });
+                            w.stopPropagation();
+                        })
+                        .child(tracker(row, column)));
     }
     const QString name = r.note.isEmpty() ? r.label : r.label + u": "_s + r.note;
     return at::div()
@@ -319,8 +386,9 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Month &m)
     at::Div heads = at::div().flexRow().gap(gap).textSize(m_look.captionSize).textColor(m_look.muted).ariaHidden();
     for (int i = 0; i < 7; ++i)
         std::move(heads).child(at::div().w(side).flexCol().itemsCenter().child(at::text(u16View(m_look.weekdays.value(i)))));
+    // (Each week a row of the table for a screen reader.)
     at::Div weeks = at::div().flexCol().gap(gap);
-    at::Div week = at::div().flexRow().gap(gap);
+    at::Div week = at::div().flexRow().gap(gap).role(at::Role::Row);
     int slot = 0;
     for (; slot < offset; ++slot)
         std::move(week).child(at::div().size(side));
@@ -328,7 +396,7 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Month &m)
         std::move(week).child(dayCell(row, d, side));
         if (++slot % 7 == 0) {
             std::move(weeks).child(std::move(week));
-            week = at::div().flexRow().gap(gap);
+            week = at::div().flexRow().gap(gap).role(at::Role::Row);
         }
     }
     if (slot % 7 != 0)

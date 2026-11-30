@@ -101,7 +101,9 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Tabs &t)
                         const QString &icon = icons[std::size_t(index)];
                         return icon.isEmpty() ? at::AnyElement{} : editor::atr::iconElement(icon, iconSize, ink);
                     }),
-            row, 0));
+            row, 0)
+                                               .relative()
+                                               .child(tracker(row, 0)));
 }
 
 // The extension's running timer: its icon, its label and the time left, its button that stops it

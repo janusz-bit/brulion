@@ -174,6 +174,23 @@ void ExtensionPageView::step(int row, int control, int direction)
     });
 }
 
+// A slider's value asked for: shown at once; its action gets it once the press that drags it is let
+// go — at once from a key or a screen reader's step (no press held after the event: the view's
+// press listener runs after the slider's).
+void ExtensionPageView::slideTo(int row, int control, double value, at::Context<ExtensionPageView> &cx)
+{
+    m_slide = Slide{row, control, value};
+    cx.notify();
+    if (!m_model)
+        return;
+    QTimer::singleShot(0, m_model.data(), [app = m_app, id = m_id] {
+        withView(*app, id, [](ExtensionPageView &v) {
+            if (!v.m_pointerHeld)
+                v.commitSlide();
+        });
+    });
+}
+
 // A slider let go (or moved by a key): its value on its grid to its action, if it is another.
 void ExtensionPageView::commitSlide()
 {
@@ -206,7 +223,8 @@ at::AnyElement ExtensionPageView::caption(const QString &text) const
 {
     if (text.isEmpty())
         return {};
-    return at::div().textSize(m_look.smallSize).textColor(m_look.muted).lineClamp(1).whitespaceNowrap().child(
+    // (Its field is named by it: a screen reader hears it once, as the field's name.)
+    return at::div().textSize(m_look.smallSize).textColor(m_look.muted).lineClamp(1).whitespaceNowrap().ariaHidden().child(
             at::text(u16View(text)));
 }
 
@@ -227,28 +245,11 @@ at::Div ExtensionPageView::fieldFrame(at::Div content, const at::FocusHandle &fo
             });
 }
 
-// A text field's button (BButton's small primary one: "Add" unless it names its own).
-at::AnyElement ExtensionPageView::submitButton(int row, int index, const QString &label) const
+// A text field's button (BButton's small primary one: "Add" unless it names its own), a thing of
+// its own for Tab and its part (its field's control + kSubmit).
+at::AnyElement ExtensionPageView::submitButton(int row, int index, const QString &label)
 {
-    const QString words = label.isEmpty() ? tr("Add") : label;
-    return at::div()
-            .flexRow()
-            .itemsCenter()
-            .px(10)
-            .h(m_look.smallButtonHeight)
-            .rounded(m_look.radius)
-            .bg(m_look.accentSolid)
-            .textColor(m_look.onAccent)
-            .textSize(m_look.smallSize)
-            .fontMedium()
-            .cursorPointer()
-            .role(at::Role::Button)
-            .ariaLabel(u16View(words))
-            .onClick([id = m_id, row, index](const at::ClickEvent &, at::Window &w, at::App &a) {
-                withView(a, id, [row, index](ExtensionPageView &v) { v.submitField(row, index); });
-                w.stopPropagation();
-            })
-            .child(at::text(u16View(words)));
+    return smallButton(row, index + kSubmit, label.isEmpty() ? tr("Add") : label, {}, SmallAction::Submit, {}, ButtonStyle::Primary);
 }
 
 // What is typed, in BTextField's frame: one line as tall as a control, or several (Ctrl+Enter gives
@@ -371,7 +372,8 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const 
 
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, const vt::Toggle &t)
 {
-    // BSwitch: a tap asks for the other state — the next drawing shows what the script says.
+    // BSwitch: a tap asks for the other state — the next drawing shows what the script says; on a
+    // touch screen a finger's height (BSwitch's touch target).
     const ExtensionPageView *self = this;
     at::ControlLook look;
     look.text = m_look.fg;
@@ -387,6 +389,7 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
                              look),
                      row, index)
             .relative()
+            .when(m_look.touch, [this](at::Div &&d) { return std::move(d).minH(m_look.controlHeight); })
             .when(place.alone, [](at::Div &&d) { return std::move(d).wFull(); })
             .child(tracker(row, index));
 }
@@ -405,15 +408,12 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
     at::Div track = at::slider(u"slider", float(value), float(s.min), float(s.max), float(s.step), u16View(s.label),
                                [id, row, index](float to, at::Window &, at::App &a) {
                                    a.updateEntity<ExtensionPageView>(id, [&](ExtensionPageView &v, at::Context<ExtensionPageView> &c) {
-                                       v.m_slide = Slide{row, index, double(to)};
-                                       c.notify();
+                                       v.slideTo(row, index, double(to), c);
                                    });
                                },
                                look)
                             .flex1()
-                            .onKeyDown([id](const at::KeyDownEvent &, at::Window &, at::App &a) {
-                                withView(a, id, [](ExtensionPageView &v) { v.commitSlide(); }); // (a key's change at once)
-                            });
+                            .ariaValue(u16View(shown)); // ("82,5 kg", as it shows)
     return at::div()
             .relative()
             .flexCol()

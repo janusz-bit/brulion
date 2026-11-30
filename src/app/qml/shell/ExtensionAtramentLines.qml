@@ -8,7 +8,8 @@ import Brulion
 // lines of ShellExtensionView's ExtensionView model as an Atrament list
 // (extensionviews/atrament/extensionpageview.h). ShellExtensionView loads it by file name where
 // Atrament is built and shows it under its header in place of its delegates; a tap goes to the
-// model itself, what opens over the page (viewAction "menu") to ShellExtensionView's openMenu.
+// model itself, what opens over the page (viewAction "menu") to ShellExtensionView's openMenu; a
+// heat cell's tooltip ("tip") shows here.
 AtramentView {
     id: lines
 
@@ -79,6 +80,7 @@ AtramentView {
         maximumWidth: lines.maximumWidth,
         touch: Theme.touchUi,
         dark: Theme.dark,
+        reducedMotion: Theme.reducedMotion,
         today: DatesHelper.today,
         weekStart: DatesHelper.weekStart,
         weekdays: DatesHelper.weekdayNamesFrom(DatesHelper.weekStart, "short", ""),
@@ -88,5 +90,27 @@ AtramentView {
     })
     Accessible.role: Accessible.List
     Accessible.name: lines.label
-    onViewAction: (action, args) => QmlCall.call2(lines.extensionView, "atramentAction", action, args)
+    onViewAction: (action, args) => {
+        if (action !== "tip") {
+            QmlCall.call2(lines.extensionView, "atramentAction", action, args)
+            return
+        }
+        // A heat cell's words over it (HeatLine's BToolTip); "": none.
+        tipArgs.map = args
+        tipAnchor.x = AppController.routeInt(tipArgs.map, "x", 0)
+        tipAnchor.y = AppController.routeInt(tipArgs.map, "y", 0)
+        tipAnchor.width = AppController.routeInt(tipArgs.map, "width", 0)
+        tipAnchor.height = AppController.routeInt(tipArgs.map, "height", 0)
+        heatTip.text = AppController.routeText(tipArgs.map, "text")
+    }
+    MapHolder {
+        id: tipArgs
+    }
+    Item {
+        id: tipAnchor
+        BToolTip {
+            id: heatTip
+            visible: text !== ""
+        }
+    }
 }
