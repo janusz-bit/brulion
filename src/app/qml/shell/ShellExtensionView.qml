@@ -251,7 +251,8 @@ ListView {
     readonly property bool usesAtrament: !list.embedded && DeviceInfo.atrament
                                          && (AppSettings.viewsAtrament || DevTools.atramentViews)
     /// What Atrament's lines ask of the list (ExtensionAtramentLines' viewAction): "menu" {row,
-    /// control, date, x, y} opens the menu there, "link" {url} opens a Markdown line's link.
+    /// control, date, x, y} opens the menu there, "link" {url} opens a Markdown line's link, "date"
+    /// {row, control, date} the date control's calendar.
     MapHolder { id: atramentArgs }
     function atramentAction(action: string, args: var): void {
         // (The map through a MapHolder, every value read before any call: compiled QML.)
@@ -267,6 +268,8 @@ ListView {
             list.openMenu(row, control, date, item, x, y)
         else if (action === "link" && url !== "")
             linkTools.openLink(url, "", false)
+        else if (action === "date")
+            list.openDate(row, control, date)
     }
     // The lines drawn by Atrament, under the header, loaded by file name — it exists only where
     // Atrament is built.

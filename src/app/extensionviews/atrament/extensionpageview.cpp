@@ -25,7 +25,6 @@ namespace {
 QString tr(const char *text) { return QCoreApplication::translate("ShellExtensionView", text); }
 
 constexpr float kGap = 8;    // between a row's controls (Theme.space2)
-const vt::ButtonLook kPrimary{{}, {}, {}, vt::Tone::None, true}; // a run's button
 constexpr float kRowPad = 12; // inside a row's own card (Theme.space3)
 
 // The look's colours and sizes by name (AtramentView.viewLook: ShellExtensionView's Theme tokens).
@@ -57,6 +56,8 @@ const views::atr::ColorField<ExtensionPageLook> kColors[] = {
         {"track", &ExtensionPageLook::track},
         {"buttonBorder", &ExtensionPageLook::buttonBorder},
         {"buttonBorderHover", &ExtensionPageLook::buttonBorderHover},
+        {"switchOff", &ExtensionPageLook::switchOff},
+        {"switchKnob", &ExtensionPageLook::switchKnob},
 };
 const views::atr::SizeField<ExtensionPageLook> kSizes[] = {
         {"textSize", &ExtensionPageLook::textSize},
@@ -123,27 +124,17 @@ QString keyCaption(const QString &key, bool touch)
     return caption ? tr(caption) : key.toUpper();
 }
 
-// What a check is for a screen reader (ShellExtensionView.checkStateLabel).
-QString checkStateWords(vt::CheckState state)
-{
-    switch (state) {
-    case vt::CheckState::Done: return tr("done");
-    case vt::CheckState::Skipped: return tr("skipped");
-    case vt::CheckState::Open: break;
-    }
-    return tr("not done");
-}
-
-// The task box's status of a check: done, cancelled (skipped), to do.
-QString boxStatus(vt::CheckState state)
-{
-    switch (state) {
-    case vt::CheckState::Done: return u"done"_s;
-    case vt::CheckState::Skipped: return u"cancelled"_s;
-    case vt::CheckState::Open: break;
-    }
-    return u"todo"_s;
-}
+// A check's state as a screen reader is told it (ShellExtensionView.checkStateLabel) and as the
+// task box draws it, in the order of vt::CheckState.
+struct CheckLook {
+    const char *words;
+    const char16_t *box;
+};
+constexpr std::array<CheckLook, 3> kCheckLooks{{{QT_TRANSLATE_NOOP("ShellExtensionView", "not done"), u"todo"},
+                                                {QT_TRANSLATE_NOOP("ShellExtensionView", "done"), u"done"},
+                                                {QT_TRANSLATE_NOOP("ShellExtensionView", "skipped"), u"cancelled"}}};
+QString checkStateWords(vt::CheckState state) { return tr(kCheckLooks[std::size_t(state)].words); }
+QString boxStatus(vt::CheckState state) { return QString::fromUtf16(kCheckLooks[std::size_t(state)].box); }
 
 } // namespace
 
@@ -204,11 +195,19 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
 {
     m_parts.clear();
     m_viewWidth = window.viewportSize().width;
+    keepFields(window, cx);
     if (!m_focus)
         m_focus = cx.newFocusHandle();
     const QString label = m_look.label;
     const at::EntityId id = cx.entityId();
     return views::atr::keyedList(this, id, m_focus, m_rows, u"extension", u16View(label))
+            .onMouseUp(at::MouseButton::Left,
+                       [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
+                           // A slider let go: its value to its action.
+                           a.updateEntity<ExtensionPageView>(id, [](ExtensionPageView &v, at::Context<ExtensionPageView> &) {
+                               v.commitSlide();
+                           });
+                       })
             .onMouseDown(at::MouseButton::Left,
                          [id](const at::MouseDownEvent &, at::Window &, at::App &a) {
                              // A press: no ring until the keyboard moves the focus again.
@@ -259,21 +258,27 @@ at::Div ExtensionPageView::focusable(at::Div element, int row, int control)
 
 const at::FocusHandle &ExtensionPageView::focusOf(int row, int control)
 {
+    // (A text field and a stepper's number have their TextInput's.)
+    if (const auto field = m_fields.find({row, control}); field != m_fields.end())
+        return field->second.input.read(*m_app).focusHandle();
     at::FocusHandle &handle = m_focusables[{row, control}];
     if (!handle)
         handle = m_app->newFocusHandle();
     return handle;
 }
 
-// What Tab reaches: a link, a button (one without an action too), an open, a run, a "⋯", a check.
+// What Tab reaches: a link, a button (one without an action too), an open, a run, a "⋯", a check,
+// each field.
+template<class T, class... Kinds>
+constexpr bool kOneOf = (std::is_same_v<T, Kinds> || ...);
+
 template<class Variant>
 bool reachable(const Variant &v)
 {
     return std::visit(
             [](const auto &k) {
-                using K = std::decay_t<decltype(k)>;
-                return std::is_same_v<K, vt::Link> || std::is_same_v<K, vt::Button> || std::is_same_v<K, vt::Open>
-                       || std::is_same_v<K, vt::Run> || std::is_same_v<K, vt::MenuButton> || std::is_same_v<K, vt::Check>;
+                return kOneOf<std::decay_t<decltype(k)>, vt::Link, vt::Button, vt::Open, vt::Run, vt::MenuButton, vt::Check,
+                              vt::Input, vt::Stepper, vt::Select, vt::Slider, vt::DateField, vt::Toggle>;
             },
             v);
 }
@@ -333,14 +338,14 @@ bool ExtensionPageView::tabKey(const at::Keystroke &k, at::Window &window, at::C
     return true;
 }
 
-void ExtensionPageView::tap(int row, int control) const
+void ExtensionPageView::tap(int row, int control, double value) const
 {
     if (!m_model)
         return;
     if (control < 0)
         m_model->activate(row);
     else
-        m_model->activateControl(row, control, 0);
+        m_model->activateControl(row, control, value);
 }
 
 void ExtensionPageView::askMenu(int row, int control, const QString &date, at::Point at) const
@@ -445,7 +450,8 @@ at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Open &o)
 }
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::Run &r)
 {
-    return at::div().flexRow().justifyCenter().child(button(row, -1, r.label, kPrimary));
+    return at::div().flexRow().justifyCenter().child(
+            smallButton(row, -1, r.label, {}, SmallAction::Tap, {}, ButtonStyle::Primary, m_look.controlHeight));
 }
 at::AnyElement ExtensionPageView::lineOf(int row, bool, const vt::MenuButton &m)
 {
@@ -492,7 +498,8 @@ at::AnyElement ExtensionPageView::textLine(const vt::Text &t) const
 
 at::AnyElement ExtensionPageView::empty(const vt::Empty &e) const
 {
-    // BEmptyState: its icon (the gym's dumbbell without one), the title and the sentence, centred.
+    // BEmptyState: its icon (the gym's dumbbell without one) in a 64-px round badge, the title, the
+    // sentence, centred, 12 px apart (and 4 more under the badge).
     return at::div()
             .wFull()
             .flexCol()
@@ -504,9 +511,21 @@ at::AnyElement ExtensionPageView::empty(const vt::Empty &e) const
                            .maxW(440)
                            .flexCol()
                            .itemsCenter()
-                           .gap(8)
+                           .gap(12)
                            .textCenter()
-                           .child(editor::atr::iconElement(e.icon.isEmpty() ? u"dumbbell"_s : e.icon, 40, m_look.faint))
+                           .child(at::div()
+                                          .size(64)
+                                          .mb(4)
+                                          .roundedFull()
+                                          .bg(m_look.sunken)
+                                          .border(1)
+                                          .borderColor(m_look.cardBorder)
+                                          .flexCol()
+                                          .itemsCenter()
+                                          .justifyCenter()
+                                          .ariaHidden()
+                                          .child(editor::atr::iconElement(e.icon.isEmpty() ? u"dumbbell"_s : e.icon, 28,
+                                                                          m_look.faint)))
                            .child(at::div()
                                           .role(at::Role::Heading)
                                           .ariaLevel(2)
@@ -723,40 +742,95 @@ at::AnyElement ExtensionPageView::button(int row, int control, const QString &la
 
 // A row's button without a look of its own (no key, tone, hint or primary): BButton's small
 // framed one — its icon, its words; hover and press.
-at::AnyElement ExtensionPageView::smallButton(int row, int control, const QString &label, const QString &icon)
+// BButton's surface: its padding (a frame inside it), its corners, its colour with hover and press,
+// a framed one's frame darkening on hover.
+at::Div ExtensionPageView::buttonPaint(at::Div d, bool primary, bool normal, at::Color surface) const
+{
+    // (One hover: the surface, and a framed one's frame.)
+    const std::optional<at::Color> frameHover = primary ? std::nullopt : std::optional(m_look.buttonBorderHover);
+    at::Div painted = std::move(d) // (a new Div: a Div moved onto itself loses what it holds)
+                .px((normal ? 14 : 10) - (primary ? 0 : 1))
+                .rounded(m_look.radius)
+                .bg(surface)
+                .hover([c = over(m_look.hover, surface), frameHover](at::Style &s) {
+                    s.background = at::Background::solid(c);
+                    if (frameHover)
+                        s.borderColor = *frameHover;
+                })
+                .active([c = over(m_look.pressed, surface)](at::Style &s) { s.background = at::Background::solid(c); });
+    return primary ? std::move(painted) : std::move(painted).border(1).borderColor(m_look.buttonBorder);
+}
+
+at::AnyElement ExtensionPageView::smallButton(int row, int control, const QString &label, const QString &icon,
+                                              SmallAction action, const QString &name, ButtonStyle style, float height)
+{
+    return touchTarget(paintedButton(row, control, label, icon, action, name, style, height), height, row, control, action);
+}
+
+at::AnyElement ExtensionPageView::paintedButton(int row, int control, const QString &label, const QString &icon,
+                                                SmallAction action, const QString &name, ButtonStyle style, float height)
 {
     const ExtensionPageView *self = this;
-    return focusable(at::div(), row, control)
-            .relative()
+    const bool enabled = action != SmallAction::None;
+    const bool primary = style == ButtonStyle::Primary;
+    const auto [surface, ink] = primary ? std::pair{m_look.accentSolid, m_look.onAccent} : std::pair{m_look.card, m_look.fg};
+    const bool normal = height > m_look.smallButtonHeight;
+    return buttonPaint(focusable(at::div(), row, control), primary, normal, surface)
+            .disabled(!enabled)
+            .opacity(enabled ? 1.0f : 0.5f)
             .flexRow()
             .itemsCenter()
             .justifyCenter()
-            .gap(5)
-            .px(10 - 1)
-            .h(m_look.smallButtonHeight)
+            .gap(normal ? 7 : 5)
+            .h(height > 0 ? height : m_look.smallButtonHeight)
             .minW0()
-            .rounded(m_look.radius)
-            .bg(m_look.card)
-            .border(1)
-            .borderColor(m_look.buttonBorder)
-            .hover([c = over(m_look.hover, m_look.card), b = m_look.buttonBorderHover](at::Style &s) {
-                s.background = at::Background::solid(c);
-                s.borderColor = b;
-            })
-            .active([c = over(m_look.pressed, m_look.card)](at::Style &s) { s.background = at::Background::solid(c); })
-            .textSize(m_look.smallSize)
+            .textColor(ink)
+            .textSize(normal ? m_look.textSize : m_look.smallSize)
             .fontMedium()
             .cursorPointer()
             .role(at::Role::Button)
-            .ariaLabel(u16View(label))
-            .onClick([self, row, control](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->tap(row, control);
+            .ariaLabel(u16View(name.isEmpty() ? label : name))
+            .onClick([self, row, control, action](const at::ClickEvent &click, at::Window &w, at::App &) {
+                self->smallTap(row, control, action, click);
                 w.stopPropagation();
             })
             .when(!icon.isEmpty(),
-                  [&](at::Div &&d) { return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, m_look.fg)); })
+                  [&](at::Div &&d) { return std::move(d).child(editor::atr::iconElement(icon, m_look.iconSize, ink)); })
             .child(at::div().minW0().lineClamp(1).child(at::text(u16View(label))))
-            .child(tracker(row, control));
+            .child(tracker(row, std::max(control, 0)));
+}
+
+// On touch screens a small button stands in a finger's target, as tall as a control (BButton's hit
+// area around its frame): a tap beside its frame within it is the button's too.
+at::AnyElement ExtensionPageView::touchTarget(at::AnyElement button, float height, int row, int control, SmallAction action) const
+{
+    const float room = m_look.controlHeight - (height > 0 ? height : m_look.smallButtonHeight);
+    if (!m_look.touch || room <= 0 || action == SmallAction::None)
+        return button;
+    const ExtensionPageView *self = this;
+    return at::div()
+            .flexCol()
+            .justifyCenter()
+            .h(m_look.controlHeight)
+            .onClick([self, row, control, action](const at::ClickEvent &click, at::Window &w, at::App &) {
+                self->smallTap(row, control, action, click);
+                w.stopPropagation();
+            })
+            .child(std::move(button));
+}
+
+// A small button's tap: its action, its menu (a select's options) or the host's calendar (a date).
+void ExtensionPageView::smallTap(int row, int control, SmallAction action, const at::ClickEvent &click) const
+{
+    if (action == SmallAction::Tap) {
+        tap(row, control);
+    } else if (action == SmallAction::Menu) {
+        askMenu(row, control, QString(), menuPoint(click, row, control));
+    } else if (action == SmallAction::Date && onAction) {
+        const vt::Control *c = controlAt(row, control);
+        const auto *date = c ? std::get_if<vt::DateField>(c) : nullptr;
+        onAction(u"date"_s, {{u"row"_s, row}, {u"control"_s, control}, {u"date"_s, date ? date->value : QString()}});
+    }
 }
 
 // Where a menu opens: at the pointer, or — opened with the keyboard or by a screen reader — under
@@ -864,7 +938,7 @@ at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace place, 
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::Run &r)
 {
-    return button(row, index, r.label, kPrimary);
+    return smallButton(row, index, r.label, {}, SmallAction::Tap, {}, ButtonStyle::Primary);
 }
 at::AnyElement ExtensionPageView::controlOf(int row, int index, RowPlace, const vt::MenuButton &m)
 {

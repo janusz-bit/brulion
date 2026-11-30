@@ -53,6 +53,8 @@ AtramentView {
         track: Theme.fg.alpha(Theme.dark ? 0.10 : 0.08),
         buttonBorder: Theme.borderStrong,
         buttonBorderHover: Theme.borderControl,
+        switchOff: Theme.borderControl,
+        switchKnob: Theme.switchThumb,
         boxOpen: Theme.borderStrong,
         boxClosed: Theme.accent,
         boxMark: Theme.bg,

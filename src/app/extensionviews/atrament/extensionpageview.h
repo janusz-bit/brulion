@@ -15,6 +15,7 @@
 //   "menu"  {row, control, date, x, y}  a "⋯", a check's menu (a right-click, a long press): the
 //                                       host's menu over the model's menuLabels() at (x, y)
 //   "link"  {url}                       a link of a Markdown line: the host opens it as a note's
+//   "date"  {row, control, date}        a date's button: the host's calendar on that day ("": none)
 //
 // (x, y: window px.) Keys while it has the focus: Tab and Shift+Tab go through its links, buttons,
 // menus and checks in order (a ring shows the focused one; Space and Enter press it); another key a
@@ -30,6 +31,7 @@
 #include "renderedspans.h"
 #include "taskbox.h"
 #include "ui/atrament.h"
+#include "ui/textinput.h"
 
 #include <QPointer>
 #include <QString>
@@ -74,6 +76,8 @@ struct ExtensionPageLook {
     atrament::Color track = atrament::rgba(0x1f232814);            // a progress bar's: Theme.fg at 8 % (10 % dark)
     atrament::Color buttonBorder = atrament::rgb(0x8c959f);        // a small button's frame: Theme.borderStrong
     atrament::Color buttonBorderHover = atrament::rgb(0x6e7781);   // hovered: Theme.borderControl
+    atrament::Color switchOff = atrament::rgb(0x6e7781);           // a switch off: Theme.borderControl
+    atrament::Color switchKnob = atrament::rgb(0xffffff);          // Theme.switchThumb
     views::atr::TaskBoxInk box{atrament::rgb(0x8c959f), atrament::rgb(0x3b5bdb), atrament::rgb(0xffffff)};
     float textSize = 14;      // Theme.textBase
     float smallSize = 12;     // Theme.textSm
@@ -136,6 +140,8 @@ public:
 
     // What opens over the page (above).
     std::function<void(const QString &action, const QVariantMap &args)> onAction;
+    // A day in the app's short words ("Sat, Nov 21": DatesHelper.formatShort); none: the date as it is.
+    std::function<QString(const QString &date)> formatDate;
 
     std::optional<atrament::Rect> partBounds(int row, Part part) const { return m_parts.bounds(row, part); }
     int drawnRows() const { return m_parts.rows(); }
@@ -190,7 +196,19 @@ private:
     atrament::AnyElement button(int row, int control, const QString &label, const extensions::ui::ButtonLook &look,
                                 ButtonWidth width = {});
     atrament::AnyElement menuButton(int row, int control, const QString &label);
-    atrament::AnyElement smallButton(int row, int control, const QString &label, const QString &icon);
+    // What a small button does: its action, its menu (a select's options), the host's calendar (a
+    // date); nothing (faded).
+    enum class SmallAction { Tap, Menu, Date, None };
+    // BButton's look: framed on the card, or on the accent (a run's).
+    enum class ButtonStyle { Secondary, Primary };
+    // BButton (small, or as tall as `height`: normal) with its icon and words.
+    atrament::AnyElement smallButton(int row, int control, const QString &label, const QString &icon,
+                                     SmallAction action = SmallAction::Tap, const QString &name = {},
+                                     ButtonStyle style = ButtonStyle::Secondary, float height = 0);
+    void smallTap(int row, int control, SmallAction action, const atrament::ClickEvent &click) const;
+    atrament::AnyElement paintedButton(int row, int control, const QString &label, const QString &icon, SmallAction action,
+                                       const QString &name, ButtonStyle style, float height);
+    atrament::AnyElement touchTarget(atrament::AnyElement button, float height, int row, int control, SmallAction action) const;
     atrament::Div buttonWords(const QString &label, const extensions::ui::ButtonLook &look, atrament::Color ink,
                               const QString &caption) const;
     atrament::Point menuPoint(const atrament::ClickEvent &click, int row, int control) const;
@@ -206,6 +224,42 @@ private:
     atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Run &r);
     atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::MenuButton &m);
     atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Progress &p);
+    // The fields (extensionfields.cpp).
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Input &in);
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Stepper &s);
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Select &s);
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::DateField &d);
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Toggle &t);
+    atrament::AnyElement controlOf(int row, int index, RowPlace place, const extensions::ui::Slider &s);
+    atrament::AnyElement caption(const QString &text) const;
+    atrament::Div fieldFrame(atrament::Div content, const atrament::FocusHandle &focus) const;
+    struct Field {
+        atrament::Entity<atrament::TextInput> input;
+        atrament::Subscription submitted;
+        QString shown; // the text the script gave it last
+    };
+    Field &field(int row, int control, bool multiline, atrament::Context<ExtensionPageView> &cx);
+    struct FieldWords {
+        QString text, placeholder, label;
+        bool multiline = false;
+    };
+    std::optional<FieldWords> fieldWords(const extensions::ui::Control &c) const;
+    bool keepField(int row, int control, const FieldWords &words, atrament::Window &window,
+                   atrament::Context<ExtensionPageView> &cx);
+    void later(std::function<void(shell::ExtensionViewModel &)> f) const;
+    atrament::AnyElement stepButton(int row, int index, const QString &icon, const QString &name, int direction) const;
+    atrament::AnyElement submitButton(int row, int index, const QString &label) const;
+    atrament::Div inputFrame(int row, int index, const atrament::Entity<atrament::TextInput> &input, bool multiline) const;
+    atrament::Div buttonPaint(atrament::Div d, bool primary, bool normal, atrament::Color surface) const;
+    void keepFields(atrament::Window &window, atrament::Context<ExtensionPageView> &cx);
+    QString fieldText(int row, int control) const;
+    void setFieldText(int row, int control, const QString &text);
+    void submitField(int row, int control);
+    void enterLater(int row, int control);
+    void step(int row, int control, int direction);
+    void commitSlide();
+    const extensions::ui::Control *controlAt(int row, int control) const;
+    QString formatNumber(double value) const;
     template<class Kind>
     atrament::AnyElement controlOf(int, int, RowPlace, const Kind &kind)
     {
@@ -217,8 +271,9 @@ private:
     atrament::AnyElement progress(const extensions::ui::Progress &p) const;
     atrament::AnyElement notYet(const QString &kind) const;
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == kLine); }
-    // A tap of the line `row` (control −1) or its control: the model's.
-    void tap(int row, int control) const;
+    // A tap of the line `row` (control −1) or its control (a switch's: `value` the state asked for):
+    // the model's.
+    void tap(int row, int control, double value = 0) const;
     void askMenu(int row, int control, const QString &date, atrament::Point at) const;
     atrament::Color toneColor(extensions::ui::Tone tone, bool muted) const;
 
@@ -234,6 +289,15 @@ private:
     float m_viewWidth = 0;        // the window's, as the last frame laid it out
     bool m_keyboardFocus = false; // the keyboard moved the focus last (its ring shows)
     std::map<QString, markdown::RenderedText> m_rendered; // Markdown's runs by their rich text
+    std::map<std::pair<int, int>, Field> m_fields;        // the text fields and steppers' numbers
+    std::pair<int, int> m_editing{-1, -1};                // the field typed into in the last frame
+    // A slider being dragged: the value under the finger until it is let go.
+    struct Slide {
+        int row = -1;
+        int control = -1;
+        double value = 0;
+    };
+    std::optional<Slide> m_slide;
 };
 
 } // namespace brulion::extensionviews::atr

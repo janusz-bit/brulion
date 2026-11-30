@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -50,6 +51,7 @@ QString str(std::u16string_view s) { return QString(reinterpret_cast<const QChar
 const QString kPage = u"Rozszerzenia/Widok.md"_s;
 const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "local said = \"\"\n"
+                        "local weight, level, walked = 80, 5, false\n"
                         "b.view(\"v\", function(params)\n"
                         "    return b.ui.column({\n"
                         "        b.ui.heading(\"Dziś\"),\n"
@@ -73,13 +75,27 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "        b.ui.markdown(\"**Następne:** [[Książki]]\\n\\n- jeden\\n- dwa\", { size = \"large\" }),\n"
                         "        b.ui.empty(\"Pusto\", \"Nic tu nie ma.\", \"inbox\"),\n"
                         "        b.ui.button(\"Usuń\", \"tick\", { what = \"danger\" }, { tone = \"danger\" }),\n"
+                        "        b.ui.row({\n"
+                        "            b.ui.input({ placeholder = \"Co?\", label = \"Notatka\", action = \"field\", args = { what = \"note\" } }),\n"
+                        "            b.ui.stepper({ value = weight, step = 2.5, unit = \"kg\", action = \"weigh\" }),\n"
+                        "            b.ui.select({ options = { { label = \"Słońce\", value = \"sun\" }, \"Deszcz\" }, value = \"sun\", label = \"Pogoda\", action = \"field\", args = { what = \"weather\" } }),\n"
+                        "            b.ui.slider({ value = level, min = 0, max = 10, step = 2.5, label = \"Poziom\", action = \"level\" }),\n"
+                        "            b.ui.date({ value = \"2026-11-21\", label = \"Dzień\", action = \"field\", args = { what = \"day\" } }),\n"
+                        "            b.ui.toggle(walked, \"walk\", nil, { label = \"Spacer\" }),\n"
+                        "        }),\n"
                         "    })\n"
-                        "end, { tick = function(a) said = a.what end })\n"
+                        "end, {\n"
+                        "    tick = function(a) said = a.what end,\n"
+                        "    field = function(a) said = `{a.what}={a.value}` end,\n"
+                        "    weigh = function(a) weight = a.value; said = `weight={a.value}` end,\n"
+                        "    level = function(a) level = a.value; said = `level={a.value}` end,\n"
+                        "    walk = function(a) walked = a.value; said = `walk={a.value}` end,\n"
+                        "})\n"
                         "b.command(\"start\", function() said = \"start\" end)\n"
                         "```\n"_s;
 
 // The view's lines by their place.
-enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine };
+enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine };
 
 } // namespace
 
@@ -153,7 +169,8 @@ private Q_SLOTS:
 
         m_platform = std::make_shared<at::TestPlatform>();
         m_app = std::make_unique<at::App>(m_platform, loadFonts());
-        m_tw = &m_platform->newWindow({720, 900}, 1);
+        m_tw = &m_platform->newWindow({720, 1600}, 1); // (every line of the view on screen)
+        m_tw->setRasterize(false); // (the scene is what these tests read: no pixels needed)
         m_view = m_app->newEntity<ExtensionPageView>(m_model.get());
         m_view.update(*m_app, [this](ExtensionPageView &v, at::Context<ExtensionPageView> &cx) {
             v.onAction = [this](const QString &action, QVariantMap args) {
@@ -181,7 +198,7 @@ private Q_SLOTS:
 
     void everyLineIsDrawn()
     {
-        QCOMPARE(m_model->rowCount(), DangerLine + 1);
+        QCOMPARE(m_model->rowCount(), FieldsLine + 1);
         QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
         // What a screen reader is told of each line.
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
@@ -368,6 +385,55 @@ private Q_SLOTS:
         QVERIFY(styled.height() > plain.height());
         QVERIFY(m_tw->simulateClick(plain.center()));
         QCOMPARE(said(), u"said: plain"_s);
+    }
+
+    void fieldsTakeWhatIsTypedOrChosen()
+    {
+        enum { Note, Weight, Weather, Level, Day, Walk };
+        // A text field: typed into, Enter gives its text to the action, the field emptied.
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Note)));
+        m_tw->simulateTyping(u"Zażółć");
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QTRY_COMPARE(said(), u"said: note=Zażółć"_s);
+        m_tw->settle();
+        QVERIFY2(node(at::Role::TextInput, u"Notatka"), qPrintable(dump()));
+        // The stepper: + steps from the number shown; a number typed in and Enter is written.
+        const at::Rect weight = *m_view.read(*m_app).partBounds(FieldsLine, Weight);
+        QVERIFY(m_tw->simulateClick({weight.right() - 10, weight.center().y}));
+        QTRY_COMPARE(said(), u"said: weight=82.5"_s);
+        m_tw->settle();
+        QVERIFY(m_tw->simulateClick(weight.center()));
+        QVERIFY(m_tw->simulateKeystrokes(u"ctrl-a"));
+        m_tw->simulateTyping(u"90,5");
+        QVERIFY(m_tw->simulateKeystrokes(u"enter"));
+        QTRY_COMPARE(said(), u"said: weight=90.5"_s);
+        // The select and the date ask the host: its menu, its calendar.
+        m_tw->settle();
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Weather)));
+        QCOMPARE(m_asked.size(), 1);
+        QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"menu"_s);
+        QCOMPARE(m_model->menuLabels(FieldsLine, Weather, QString()), (QStringList{u"Słońce"_s, u"Deszcz"_s}));
+        QVERIFY2(node(at::Role::Button, u"Pogoda: Słońce"), qPrintable(dump()));
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Day)));
+        QCOMPARE(m_asked.size(), 2);
+        QCOMPARE(m_asked.last().value(u"action"_s).toString(), u"date"_s);
+        QCOMPARE(m_asked.last().value(u"date"_s).toString(), u"2026-11-21"_s);
+        // The switch asks for the other state.
+        QVERIFY(m_tw->simulateClick(centre(FieldsLine, Walk)));
+        QTRY_COMPARE(said(), u"said: walk=true"_s);
+        m_tw->settle();
+        const at::AccessibilityNode *walk = node(at::Role::Switch, u"Spacer");
+        QVERIFY2(walk, qPrintable(dump()));
+        // The slider: dragged, its action once let go, on its step's grid.
+        const at::Rect level = *m_view.read(*m_app).partBounds(FieldsLine, Level);
+        const float y = level.bottom() - 8;
+        QVERIFY(m_tw->simulateMouseDown({level.left() + 4, y}));
+        QVERIFY(m_tw->simulateMouseMove({level.left() + 0.8f * (level.width() - 60), y}, at::MouseButton::Left));
+        QCOMPARE(said(), u"said: walk=true"_s); // nothing yet
+        QVERIFY(m_tw->simulateMouseUp({level.left() + 0.8f * (level.width() - 60), y}));
+        QTRY_VERIFY(said().startsWith(u"said: level="_s));
+        const double chosen = said().mid(12).toDouble();
+        QCOMPARE(std::fmod(chosen, 2.5), 0.0);
     }
 
     void menusAreAskedOfTheHost()

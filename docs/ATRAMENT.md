@@ -2895,7 +2895,17 @@ view passes its self-test on the desktop and the phone:
    through the real model on the test platform). Not yet: Markdown links reached by Tab (as in the
    QML list), the focus kept on a control when the view's kinds change.
 3. **Fields**: stepper (its number typed in as well), input (`TextInput`), select, slider, date,
-   toggle — `controls.h`'s switch and slider where they fit.
+   toggle — `controls.h`'s switch and slider where they fit. **Built** (2026-11-30;
+   `extensionfields.cpp`): a text field and a stepper's number are `TextInput`s kept per line and
+   control (what is typed, the caret and the touch keyboard survive a drawing; the script's text
+   replaces it only while it is not typed into), in BTextField's frame (hover, the focus ring);
+   Enter (Ctrl+Enter with several lines) or the button submits, a stepper's − / + and ↑ / ↓ step
+   from what is typed, leaving its number writes it; a select's options and a date's calendar are
+   the host's (viewAction "menu", "date"); a slider gives its value once let go or at once from a
+   key; a switch asks for the other state. On touch screens a small button stands in a finger's
+   target. Checked against the QML list on the gym's catalog, desktop and phone (within 2 px). The
+   model's calls are made after the event or the drawing that asked for them (the model draws the
+   view again).
 4. **Pictures and charts**: table, chart (the editor's `DiagramElement`), heat map, month,
    pictures (the editor's picture cache).
 5. **Pages of their own**: `header`, `tabs`, `timer` in `b.ui` and in both drawers; the gym, the

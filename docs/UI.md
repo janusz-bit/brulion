@@ -1271,7 +1271,11 @@ long press, the Menu key or Shift+F10) and a Markdown line's link are asked of S
 keyboard, at the pointer otherwise; "link" {url} → its PageTools). Keyboard: Tab and Shift+Tab go
 through the links, buttons, "⋯" and checks in order, a ring in `Theme.focusRing` around the focused
 one only after the keyboard moved the focus (a click shows none), Space and Enter press it; another
-key a button names taps that button. Kinds a later step draws show their kind's name faintly.
+key a button names taps that button. The fields (`extensionfields.cpp`) as the controls above: a
+text field and a stepper's number are Atrament `TextInput`s kept per line and control, a select's
+options and a date's calendar ("date" {row, control, date} → `openDate`) are ShellExtensionView's,
+a slider's action gets its value once let go, a switch asks for the other state. Kinds a later step
+draws show their kind's name faintly.
 
 ## Extensions
 

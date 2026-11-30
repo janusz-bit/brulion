@@ -185,7 +185,10 @@ std::function<QString(const QString &)> journalDayWords(QQmlEngine *engine)
 // What a view needs from the app beside its model (its hooks).
 void configure(views::TasksView &, QQmlEngine *) { }
 #ifdef BRULION_HAS_EXTENSION_VIEWS_ATRAMENT
-void configure(brulion::extensionviews::atr::ExtensionPageView &, QQmlEngine *) { }
+void configure(brulion::extensionviews::atr::ExtensionPageView &v, QQmlEngine *engine)
+{
+    v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatShort);
+}
 #endif
 void configure(views::SearchResultsView &v, QQmlEngine *engine)
 {
