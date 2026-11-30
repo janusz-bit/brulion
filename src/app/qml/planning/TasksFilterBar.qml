@@ -6,13 +6,17 @@ import Brulion
 // TasksFilterBar — the filters of TasksView as chips: status, tag, page, folder, priority and the
 // sort order (menus; tags, pages and folders through a searchable list — a big vault has many),
 // a text search, "Clear" and "Show as query". A chosen filter is a selected chip with an × to
-// remove it. The chips wrap on narrow windows.
+// remove it. The chips wrap on narrow windows (in the new look: one row scrolling sideways).
 //
 //   TasksFilterBar { tasks: taskModel; onQueryRequested: queryDialog.open() }
 ColumnLayout {
     id: root
 
     required property TaskListModel tasks
+
+    /// The new look on a narrow window (docs/REDESIGN.md "Tasks": the filters as one row of chips
+    /// scrolling sideways): never wrapped into a second row.
+    readonly property bool chipsInOneRow: Theme.newLook && Theme.compact
 
     signal queryRequested()
     /// "Time spent": the time summary of the listed tasks (TasksTimeDialog).
@@ -121,8 +125,21 @@ ColumnLayout {
         }
     }
 
-    Flow {
+    Flickable {
+        id: chipScroller
+        objectName: "tasksFilterChips"
         Layout.fillWidth: true
+        Layout.preferredHeight: chipFlow.height
+        contentWidth: root.chipsInOneRow ? chipFlow.childrenRect.width : width
+        contentHeight: chipFlow.height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: root.chipsInOneRow
+        clip: root.chipsInOneRow
+    Flow {
+        id: chipFlow
+        // (One row: as wide as its chips need; else wrapped at the bar's width.)
+        width: root.chipsInOneRow ? 100000 : chipScroller.width
         spacing: 6
 
         BChip {
@@ -190,6 +207,7 @@ ColumnLayout {
             text: qsTr("Clear filters")
             onClicked: root.tasks.clearFilters()
         }
+    }
     }
 
     BMenu {
