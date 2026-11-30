@@ -2910,6 +2910,26 @@ MSVC's frame agree within the goldens' tolerance.
 suggestions), UIA's text pattern (a field's text ranges for a screen reader's caret), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
 (`WM_POINTER`), drag and drop, a layered window's own decorations, the app itself on it.
 
+### M4: Wayland in full
+
+After step 1, `src/atrament/wayland/` grows to what a desktop application needs on Wayland, one
+protocol at a time, each behind the platform it is in (no Qt), each tested on a compositor:
+
+* **The test bed** (2026-11-30): `tst_atrament_wayland_sway` runs a headless sway (wlroots'
+  headless backend, the pixman renderer, no input devices; `tests/atrament/wayland/headlesssway.h`)
+  and a second client that is its seat's user — a virtual pointer (wlr-virtual-pointer), a virtual
+  keyboard with a real XKB layout (virtual-keyboard-v1) and an input method (input-method-v2), their
+  XML in `tests/atrament/wayland/protocols/` (wlroots', MIT). Input reaches the window under test
+  through the compositor, as a person's does: a click on an element, the Polish layout's AltGr+a
+  typed as ą, Ctrl+A as a shortcut. Weston's headless backend has no seat, so it keeps step 1's
+  tests (frames, buffers, the loop). The flake's dev shell has both compositors; the Nix sandbox and
+  the Ubuntu jobs have neither, and the tests skip there. `atrament_wayland_protocol()`
+  (src/atrament/wayland/CMakeLists.txt) generates a protocol's client code, for the platform and
+  for the tests.
+* **Lifetimes**: a platform's window outlives the app's window on it (the app's window detaches
+  from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
+  window before the App.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,

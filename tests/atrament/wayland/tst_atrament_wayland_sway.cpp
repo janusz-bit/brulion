@@ -1,0 +1,151 @@
+// Atrament's Wayland platform on a compositor with a seat (docs/ATRAMENT.md "M4: Wayland in full"):
+// a headless sway and a virtual seat (headlesssway.h) — the pointer's clicks reach the element
+// under them, the keyboard types through the compositor's keymap (the Polish layout: AltGr+a is
+// ą), shortcuts reach the field. Skipped without `sway` on PATH (nix shell nixpkgs#sway).
+#include "ui/atrament.h"
+#include "wayland/waylandplatform.h"
+
+#include "headlesssway.h"
+#include "testfonts.h"
+
+#include <QtTest>
+
+#include <linux/input-event-codes.h>
+
+using namespace brulion::atrament;
+using namespace brulion::atrament::wayland;
+using namespace brulion::atrament::wayland::test;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QString q(std::u16string_view s)
+{
+    return QString::fromUtf16(s.data(), qsizetype(s.size()));
+}
+
+// A band that counts its clicks and a search field under it.
+struct View {
+    Entity<TextInput> search;
+    int clicks = 0;
+
+    explicit View(Context<View> &cx)
+        : search(cx.newEntity<TextInput>(
+                  TextInputOptions{u"Szukaj…", false, InputHandler::Purpose::Text, {}, u"Szukaj"}))
+    { }
+
+    AnyElement render(Window &, Context<View> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(10)
+                .gap(10)
+                .textSize(16)
+                .bg(rgb(0xffffff))
+                .child(div().id(u"band")
+                               .w(100)
+                               .h(40)
+                               .bg(rgb(0xff8000))
+                               .onClick(cx.listener([](View &v, const ClickEvent &, Window &, Context<View> &c) {
+                                   ++v.clicks;
+                                   c.notify();
+                               })))
+                .child(div().h(30).child(search));
+    }
+};
+
+constexpr auto kWait = std::chrono::seconds(10);
+
+// sway, the platform on it, the view in a window filling the output, and the seat.
+struct Fixture {
+    HeadlessSway sway;
+    std::shared_ptr<WaylandPlatform> platform;
+    std::unique_ptr<App> app;
+    std::unique_ptr<PlatformWindow> host;
+    Entity<View> view;
+    Window *window = nullptr;
+    std::unique_ptr<VirtualSeat> seat;
+
+    bool start()
+    {
+        if (!sway.start())
+            return false;
+        platform = std::shared_ptr<WaylandPlatform>(WaylandPlatform::connect(sway.socket().constData()));
+        if (!platform)
+            return false;
+        app = std::make_unique<App>(platform, loadFonts());
+        view = app->newEntity<View>();
+        host = platform->openWindow({u"Atrament — sway", {400, 300}});
+        window = &app->openWindow(*host, view);
+        seat = std::make_unique<VirtualSeat>(sway.socket());
+        // Mapped: the compositor's size (the whole output), drawn, the keyboard's focus.
+        return seat->ok()
+               && platform->runUntil(
+                       [&] {
+                           return host->contentSize() == Size{1200, 900} && platform->framesPresented() > 0
+                                  && host->isActive();
+                       },
+                       kWait);
+    }
+    ~Fixture()
+    {
+        seat.reset();
+        // The view's handle into the app goes first, the app's window before the platform's.
+        view = {};
+        app.reset();
+        host.reset();
+        platform.reset();
+    }
+    const View &read() { return view.read(*app); }
+    const TextInput &search() { return read().search.read(*app); }
+    bool until(const std::function<bool()> &done) { return platform->runUntil(done, kWait); }
+};
+
+} // namespace
+
+class TestAtramentWaylandSway : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void init()
+    {
+        if (!HeadlessSway::available())
+            QSKIP("no sway on PATH (nix shell nixpkgs#sway)");
+    }
+    void clicksReachTheElement();
+    void typingThroughTheKeymap();
+};
+
+void TestAtramentWaylandSway::clicksReachTheElement()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    f.seat->click({50, 30}); // on the band (10, 10, 100 × 40)
+    QVERIFY(f.until([&] { return f.read().clicks == 1; }));
+    QCOMPARE(f.host->mousePosition(), (Point{50, 30}));
+    f.seat->click({300, 30}); // beside it
+    f.seat->click({60, 20});
+    QVERIFY(f.until([&] { return f.read().clicks == 2; }));
+    QCOMPARE(f.read().clicks, 2);
+}
+
+void TestAtramentWaylandSway::typingThroughTheKeymap()
+{
+    Fixture f;
+    QVERIFY2(f.start(), f.sway.log().constData());
+    if (!f.seat->setLayout("pl"))
+        QSKIP("no XKB data to compile the Polish layout from (xkeyboard-config)");
+    f.seat->click({200, 75}); // into the field (10, 60, 1180 × 30)
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    f.seat->tap(KEY_Z);
+    f.seat->chord(KEY_RIGHTALT, KEY_A); // AltGr+a: ą
+    f.seat->chord(KEY_LEFTSHIFT, KEY_L);
+    QVERIFY2(f.until([&] { return f.search().text() == u"ząL"; }), qPrintable(q(f.search().text())));
+    // A shortcut, not text: Ctrl+A selects it all, Backspace removes it.
+    f.seat->chord(KEY_LEFTCTRL, KEY_A);
+    f.seat->tap(KEY_BACKSPACE);
+    QVERIFY2(f.until([&] { return f.search().text().empty(); }), qPrintable(q(f.search().text())));
+}
+
+QTEST_GUILESS_MAIN(TestAtramentWaylandSway)
+#include "tst_atrament_wayland_sway.moc"

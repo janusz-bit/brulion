@@ -1,0 +1,374 @@
+#include "headlesssway.h"
+
+#include "input-method-unstable-v2-client-protocol.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+
+#include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QStandardPaths>
+#include <QTest>
+
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+
+#include <csignal>
+#include <cstring>
+
+using namespace Qt::StringLiterals;
+
+namespace brulion::atrament::wayland::test {
+
+// --- HeadlessSway ---------------------------------------------------------------------------------
+
+bool HeadlessSway::available()
+{
+    return !QStandardPaths::findExecutable(u"sway"_s).isEmpty();
+}
+
+// (A short folder: a Unix socket's path has room for 107 bytes.)
+HeadlessSway::HeadlessSway() : m_runtime(u"/tmp/atrament-sway-XXXXXX"_s) { }
+
+HeadlessSway::~HeadlessSway()
+{
+    m_process.terminate();
+    if (!m_process.waitForFinished(5000))
+        m_process.kill();
+    m_process.waitForFinished(2000);
+}
+
+namespace {
+
+// The compositor's configuration: one output, windows without borders; false: not written.
+bool writeConfig(const QString &path, int width, int height, double scale)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly)
+           && file.write(u"output HEADLESS-1 resolution %1x%2 position 0 0 scale %3\n"
+                         "default_border none\ndefault_floating_border none\nfocus_follows_mouse no\n"_s.arg(width)
+                                 .arg(height)
+                                 .arg(scale)
+                                 .toUtf8())
+                      > 0;
+}
+
+// Headless (no outputs nor input devices of the machine's), in its own runtime folder.
+QProcessEnvironment swayEnvironment(const QString &runtime)
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    for (const QString &name : {u"WAYLAND_DISPLAY"_s, u"DISPLAY"_s, u"SWAYSOCK"_s, u"I3SOCK"_s})
+        env.remove(name);
+    env.insert(u"XDG_RUNTIME_DIR"_s, runtime);
+    env.insert(u"WLR_BACKENDS"_s, u"headless"_s);
+    env.insert(u"WLR_RENDERER"_s, u"pixman"_s);
+    env.insert(u"WLR_LIBINPUT_NO_DEVICES"_s, u"1"_s);
+    return env;
+}
+
+// The socket the compositor made in `runtime` (wayland-N, not its lock), or empty.
+QByteArray socketIn(const QString &runtime)
+{
+    const QStringList sockets = QDir(runtime).entryList({u"wayland-*"_s}, QDir::System);
+    for (const QString &s : sockets)
+        if (!s.endsWith(u".lock"))
+            return QDir(runtime).filePath(s).toLocal8Bit();
+    return {};
+}
+
+} // namespace
+
+bool HeadlessSway::start(int width, int height, double scale)
+{
+    const QString config = m_runtime.filePath(u"sway.conf"_s);
+    if (!m_runtime.isValid() || !available() || !writeConfig(config, width, height, scale))
+        return false;
+    m_process.setProcessEnvironment(swayEnvironment(m_runtime.path()));
+    m_process.setProcessChannelMode(QProcess::MergedChannels);
+    // (Gone with the test, even when it crashes: no compositor left behind.)
+    m_process.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGTERM); });
+    m_process.start(QStandardPaths::findExecutable(u"sway"_s), {u"-c"_s, config});
+    if (!m_process.waitForStarted())
+        return false;
+    QElapsedTimer t;
+    t.start();
+    while (m_socket.isEmpty() && t.elapsed() < 15000 && m_process.state() == QProcess::Running) {
+        QTest::qWait(20);
+        m_socket = socketIn(m_runtime.path());
+    }
+    return !m_socket.isEmpty();
+}
+
+QByteArray HeadlessSway::log()
+{
+    return m_process.readAll();
+}
+
+// --- VirtualSeat ----------------------------------------------------------------------------------
+
+struct VirtualSeat::State {
+    wl_display *display = nullptr;
+    wl_registry *registry = nullptr;
+    wl_seat *seat = nullptr;
+    zwlr_virtual_pointer_manager_v1 *pointerManager = nullptr;
+    zwp_virtual_keyboard_manager_v1 *keyboardManager = nullptr;
+    zwp_input_method_manager_v2 *imManager = nullptr;
+    zwlr_virtual_pointer_v1 *pointer = nullptr;
+    zwp_virtual_keyboard_v1 *keyboard = nullptr;
+    zwp_input_method_v2 *im = nullptr;
+    xkb_context *xkb = nullptr;
+    xkb_keymap *keymap = nullptr;
+    xkb_state *state = nullptr;
+    int width = 0;
+    int height = 0;
+    // The input method's state, as its events build it (applied at `done`).
+    struct Im {
+        bool active = false;
+        QString surrounding;
+        int cursor = 0;
+        int anchor = 0;
+    } pending, current;
+    int done = 0;
+    QElapsedTimer clock;
+
+    std::uint32_t now() const { return std::uint32_t(clock.elapsed()); }
+};
+
+namespace {
+
+using State = VirtualSeat::State;
+
+void global(void *data, wl_registry *registry, std::uint32_t name, const char *interface, std::uint32_t)
+{
+    auto &s = *static_cast<State *>(data);
+    if (std::strcmp(interface, wl_seat_interface.name) == 0 && !s.seat)
+        s.seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, 1));
+    else if (std::strcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0)
+        s.pointerManager = static_cast<zwlr_virtual_pointer_manager_v1 *>(
+                wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 1));
+    else if (std::strcmp(interface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
+        s.keyboardManager = static_cast<zwp_virtual_keyboard_manager_v1 *>(
+                wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1));
+    else if (std::strcmp(interface, zwp_input_method_manager_v2_interface.name) == 0)
+        s.imManager = static_cast<zwp_input_method_manager_v2 *>(
+                wl_registry_bind(registry, name, &zwp_input_method_manager_v2_interface, 1));
+}
+void globalRemove(void *, wl_registry *, std::uint32_t) { }
+const wl_registry_listener kRegistry{global, globalRemove};
+
+void imActivate(void *data, zwp_input_method_v2 *)
+{
+    // (activate resets the state: what follows describes the newly enabled text input.)
+    auto &s = *static_cast<State *>(data);
+    s.pending = {};
+    s.pending.active = true;
+}
+void imDeactivate(void *data, zwp_input_method_v2 *)
+{
+    static_cast<State *>(data)->pending.active = false;
+}
+void imSurrounding(void *data, zwp_input_method_v2 *, const char *text, std::uint32_t cursor, std::uint32_t anchor)
+{
+    auto &s = *static_cast<State *>(data);
+    s.pending.surrounding = QString::fromUtf8(text);
+    s.pending.cursor = int(cursor);
+    s.pending.anchor = int(anchor);
+}
+void imCause(void *, zwp_input_method_v2 *, std::uint32_t) { }
+void imContentType(void *, zwp_input_method_v2 *, std::uint32_t, std::uint32_t) { }
+void imDone(void *data, zwp_input_method_v2 *)
+{
+    auto &s = *static_cast<State *>(data);
+    s.current = s.pending;
+    ++s.done;
+}
+void imUnavailable(void *data, zwp_input_method_v2 *)
+{
+    static_cast<State *>(data)->current.active = false;
+}
+const zwp_input_method_v2_listener kIm{imActivate,    imDeactivate, imSurrounding, imCause,
+                                       imContentType, imDone,       imUnavailable};
+
+} // namespace
+
+VirtualSeat::VirtualSeat(const QByteArray &socket, int width, int height) : m(std::make_unique<State>())
+{
+    m->clock.start();
+    m->width = width;
+    m->height = height;
+    m->display = wl_display_connect(socket.constData());
+    if (!m->display)
+        return;
+    m->registry = wl_display_get_registry(m->display);
+    wl_registry_add_listener(m->registry, &kRegistry, m.get());
+    wl_display_roundtrip(m->display);
+    if (!m->seat || !m->pointerManager || !m->keyboardManager)
+        return;
+    m->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(m->pointerManager, m->seat);
+    m->keyboard = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(m->keyboardManager, m->seat);
+    if (m->imManager) {
+        m->im = zwp_input_method_manager_v2_get_input_method(m->imManager, m->seat);
+        zwp_input_method_v2_add_listener(m->im, &kIm, m.get());
+    }
+    m->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    setLayout("us");
+    sync();
+}
+
+VirtualSeat::~VirtualSeat()
+{
+    if (!m->display)
+        return;
+    if (m->im)
+        zwp_input_method_v2_destroy(m->im);
+    if (m->keyboard)
+        zwp_virtual_keyboard_v1_destroy(m->keyboard);
+    if (m->pointer)
+        zwlr_virtual_pointer_v1_destroy(m->pointer);
+    if (m->state)
+        xkb_state_unref(m->state);
+    if (m->keymap)
+        xkb_keymap_unref(m->keymap);
+    if (m->xkb)
+        xkb_context_unref(m->xkb);
+    wl_display_roundtrip(m->display);
+    wl_display_disconnect(m->display);
+}
+
+bool VirtualSeat::ok() const
+{
+    return m->display && m->pointer && m->keyboard && m->keymap;
+}
+
+void VirtualSeat::sync()
+{
+    wl_display_roundtrip(m->display);
+}
+
+void VirtualSeat::moveTo(QPointF at)
+{
+    zwlr_virtual_pointer_v1_motion_absolute(m->pointer, m->now(), std::uint32_t(at.x()), std::uint32_t(at.y()),
+                                            std::uint32_t(m->width), std::uint32_t(m->height));
+    zwlr_virtual_pointer_v1_frame(m->pointer);
+    sync();
+}
+
+void VirtualSeat::button(std::uint32_t code, bool pressed)
+{
+    zwlr_virtual_pointer_v1_button(m->pointer, m->now(), code,
+                                   pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_frame(m->pointer);
+    sync();
+}
+
+void VirtualSeat::click(QPointF at, std::uint32_t code)
+{
+    moveTo(at);
+    button(code, true);
+    button(code, false);
+}
+
+void VirtualSeat::scroll(double dy)
+{
+    zwlr_virtual_pointer_v1_axis(m->pointer, m->now(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(dy));
+    zwlr_virtual_pointer_v1_frame(m->pointer);
+    sync();
+}
+
+bool VirtualSeat::setLayout(const char *layout)
+{
+    const xkb_rule_names names{nullptr, nullptr, layout, nullptr, nullptr};
+    xkb_keymap *keymap = xkb_keymap_new_from_names(m->xkb, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (!keymap)
+        return false;
+    if (m->state)
+        xkb_state_unref(m->state);
+    if (m->keymap)
+        xkb_keymap_unref(m->keymap);
+    m->keymap = keymap;
+    m->state = xkb_state_new(keymap);
+    char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+    const std::size_t size = std::strlen(text) + 1;
+    const int fd = memfd_create("virtual-keymap", MFD_CLOEXEC);
+    const bool written = fd >= 0 && write(fd, text, size) == ssize_t(size);
+    std::free(text);
+    if (written)
+        zwp_virtual_keyboard_v1_keymap(m->keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, std::uint32_t(size));
+    if (fd >= 0)
+        close(fd);
+    sync();
+    return written;
+}
+
+void VirtualSeat::key(std::uint32_t evdev, bool pressed)
+{
+    zwp_virtual_keyboard_v1_key(m->keyboard, m->now(), evdev,
+                                pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+    xkb_state_update_key(m->state, evdev + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+    zwp_virtual_keyboard_v1_modifiers(m->keyboard, xkb_state_serialize_mods(m->state, XKB_STATE_MODS_DEPRESSED),
+                                      xkb_state_serialize_mods(m->state, XKB_STATE_MODS_LATCHED),
+                                      xkb_state_serialize_mods(m->state, XKB_STATE_MODS_LOCKED),
+                                      xkb_state_serialize_layout(m->state, XKB_STATE_LAYOUT_EFFECTIVE));
+    sync();
+}
+
+void VirtualSeat::tap(std::uint32_t evdev)
+{
+    key(evdev, true);
+    key(evdev, false);
+}
+
+void VirtualSeat::chord(std::uint32_t modifier, std::uint32_t evdev)
+{
+    key(modifier, true);
+    tap(evdev);
+    key(modifier, false);
+}
+
+bool VirtualSeat::imActive() const
+{
+    return m->current.active;
+}
+QString VirtualSeat::surroundingText() const
+{
+    return m->current.surrounding;
+}
+int VirtualSeat::surroundingCursor() const
+{
+    return m->current.cursor;
+}
+int VirtualSeat::surroundingAnchor() const
+{
+    return m->current.anchor;
+}
+int VirtualSeat::imDone() const
+{
+    return m->done;
+}
+
+void VirtualSeat::preedit(const QString &text, int cursorBegin, int cursorEnd)
+{
+    zwp_input_method_v2_set_preedit_string(m->im, text.toUtf8().constData(), cursorBegin, cursorEnd);
+}
+
+void VirtualSeat::commitString(const QString &text)
+{
+    zwp_input_method_v2_commit_string(m->im, text.toUtf8().constData());
+}
+
+void VirtualSeat::deleteSurrounding(int beforeBytes, int afterBytes)
+{
+    zwp_input_method_v2_delete_surrounding_text(m->im, std::uint32_t(beforeBytes), std::uint32_t(afterBytes));
+}
+
+void VirtualSeat::commitIm()
+{
+    zwp_input_method_v2_commit(m->im, std::uint32_t(m->done));
+    sync();
+}
+
+} // namespace brulion::atrament::wayland::test

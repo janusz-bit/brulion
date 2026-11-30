@@ -117,16 +117,25 @@
         # The packages' compiler: `cc` / `c++` are Clang, linking with lld (scripts/dev-build.sh).
         default = pkgs.mkShell.override { stdenv = brulionStdenv pkgs; } {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.brulion ];
-          packages = with pkgs; [
-            ccache
-            clang-tools
-            gdb
-            wgpu-native # webgpu.h + libwgpu_native: Atrament's standalone WebGPU renderer (src/atrament/gpu)
-            wgpu-native.dev
-            llama-cpp-vulkan # embedbench on the GPU (scripts/semantic/embedbench, docs/SEMANTIC.md); the app builds its own (3rdparty/llama)
-            qt6.qttools
-            nixfmt
-          ];
+          packages =
+            with pkgs;
+            [
+              ccache
+              clang-tools
+              gdb
+              wgpu-native # webgpu.h + libwgpu_native: Atrament's standalone WebGPU renderer (src/atrament/gpu)
+              wgpu-native.dev
+              llama-cpp-vulkan # embedbench on the GPU (scripts/semantic/embedbench, docs/SEMANTIC.md); the app builds its own (3rdparty/llama)
+              qt6.qttools
+              nixfmt
+            ]
+            # Headless compositors for Atrament's Wayland platform's tests (tests/atrament/wayland):
+            # weston (no seat) and sway, whose seat takes the tests' virtual pointer, keyboard and
+            # input method.
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              sway
+              weston
+            ];
           # Run the unwrapped binaries from ./build: point Qt at the plugins/QML modules.
           QT_PLUGIN_PATH = lib.makeSearchPath pkgs.qt6.qtbase.qtPluginPrefix (
             with pkgs.qt6;

@@ -10,6 +10,8 @@
 #include "gpu/webgpurenderer.h"
 #endif
 
+#include "testfonts.h"
+
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include <QElapsedTimer>
@@ -29,6 +31,7 @@
 
 using namespace brulion::atrament;
 using namespace brulion::atrament::wayland;
+using brulion::atrament::wayland::test::loadFonts;
 using namespace Qt::StringLiterals;
 
 namespace {
@@ -36,19 +39,6 @@ namespace {
 QString str(std::u16string_view s)
 {
     return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size()));
-}
-
-std::shared_ptr<FontCollection> loadFonts()
-{
-    static std::shared_ptr<FontCollection> fonts = [] {
-        auto f = std::make_shared<FontCollection>();
-        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/";
-        for (const char *file : {"ui/BrulionInter-Regular.ttf", "ui/BrulionInter-Bold.ttf"})
-            f->addFontFile(dir + file);
-        f->setFallbackFamilies({u"Brulion Inter"});
-        return f;
-    }();
-    return fonts;
 }
 
 // A small view: a coloured band and a counter of clicks.
@@ -468,13 +458,14 @@ void TestAtramentWayland::windowOnHeadlessWeston()
     QVERIFY2(platform, compositor.process.readAll().constData());
     auto shared = std::shared_ptr<WaylandPlatform>(platform.release());
     {
-        App app{shared, loadFonts()};
-        Entity<Probe> probe = app.newEntity<Probe>();
+        // (The platform's windows outlive the app's: its windows detach from them when it goes.)
         WindowOptions options;
         options.title = u"Atrament — próba";
         options.size = {320, 200};
         std::unique_ptr<PlatformWindow> host = shared->openWindow(options);
         QVERIFY(host);
+        App app{shared, loadFonts()};
+        Entity<Probe> probe = app.newEntity<Probe>();
         Window &window = app.openWindow(*host, probe);
         // Posted tasks and timers run in the loop; the window is configured and draws frames.
         int posted = 0;
@@ -516,10 +507,11 @@ void TestAtramentWayland::windowOnHeadlessWeston()
         {
             std::unique_ptr<PlatformWindow> other = shared->openWindow(options);
             Entity<Probe> second = app.newEntity<Probe>();
-            app.openWindow(*other, second);
+            Window &otherWindow = app.openWindow(*other, second);
             QVERIFY(shared->runUntil([&] { return other->contentSize().width > 0 && shared->framesPresented() > 0; },
                                      std::chrono::seconds(10)));
             other->requestFrame();
+            app.closeWindow(otherWindow); // (the host detaches its window before it goes)
             other.reset();
         }
         const int frames = shared->framesPresented();
