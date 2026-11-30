@@ -47,6 +47,15 @@ addToLibrary({
     appearance() {
       return AtramentWeb.queries.reduce((bits, [q, bit]) => (matchMedia(q).matches ? bits | bit : bits), 0);
     },
+    // A picker for the tests (atrament_web_pick_for_test): its answer lands in testPicked.
+    pickForTest(kind, mime) {
+      AtramentWeb.testPicked = null;
+      return AtramentWeb.withString(mime || '', (p, n) => _atrament_web_pick_for_test(kind, p, n));
+    },
+    // A file of the module's file system as text (tests).
+    readFile(path) {
+      return FS.readFile(path, { encoding: 'utf8' });
+    },
     // The module's linear memory (measurements).
     memoryBytes() {
       return HEAPU8.length;
@@ -330,7 +339,7 @@ addToLibrary({
     },
   },
 
-  atrament_web_attach__deps: ['$AtramentWeb', '$stringToUTF16', '$UTF16ToString', 'malloc', 'free'],
+  atrament_web_attach__deps: ['$AtramentWeb', '$stringToUTF16', '$UTF16ToString', '$FS', 'malloc', 'free'],
   atrament_web_attach: function () {
     const W = AtramentWeb;
     W.canvas = document.getElementById('atrament');
@@ -394,6 +403,57 @@ addToLibrary({
   },
 
   atrament_web_appearance: () => AtramentWeb.appearance(),
+
+  // A file input for WebPlatform::pickFiles: the chosen files written under /picked/<id>/ (their
+  // folders kept for a folder's), their paths back to atrament_web_picked; nothing chosen
+  // (cancelled): an empty answer.
+  atrament_web_pick__deps: ['$UTF16ToString', '$FS', '$stringToUTF8', '$lengthBytesUTF8', 'malloc', 'free'],
+  atrament_web_pick: function (id, accept, acceptLength, multiple, directory) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = UTF16ToString(accept, acceptLength * 2);
+    input.multiple = !!multiple;
+    input.webkitdirectory = !!directory;
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    const answer = (paths) => {
+      input.remove();
+      const text = paths.join('\n');
+      const bytes = lengthBytesUTF8(text) + 1;
+      const p = _malloc(bytes);
+      stringToUTF8(text, p, bytes);
+      try {
+        _atrament_web_picked(id, p);
+      } finally {
+        _free(p);
+      }
+    };
+    // A file's name as a path part: no separators, no newlines, never "." or "..".
+    const safe = (name) => {
+      const s = name.replace(/[\/\n\r\0]/g, '_');
+      return s === '.' || s === '..' || !s ? '_' : s;
+    };
+    input.addEventListener('change', async () => {
+      const root = `/picked/${id}`;
+      const paths = [];
+      for (const file of input.files) {
+        const parts = (file.webkitRelativePath || file.name).split('/').map(safe);
+        const path = `${root}/${parts.join('/')}`;
+        FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+        FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+        paths.push(path);
+      }
+      answer(paths);
+    }, { once: true });
+    input.addEventListener('cancel', () => answer([]), { once: true });
+    input.click();
+  },
+
+  atrament_web_test_picked__deps: ['$UTF8ToString'],
+  atrament_web_test_picked: function (paths) {
+    const text = UTF8ToString(paths);
+    AtramentWeb.testPicked = text ? text.split('\n') : [];
+  },
 
   atrament_web_width: () => AtramentWeb.canvas.clientWidth,
   atrament_web_height: () => AtramentWeb.canvas.clientHeight,

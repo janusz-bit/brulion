@@ -42,6 +42,12 @@ public:
     // The app's copies go to the page (navigator.clipboard where allowed, the next `copy` event);
     // a `paste` event's text comes back here before its ctrl-v.
     void writeClipboard(std::u16string_view text) override;
+    // The page's <input type=file>: the chosen files written into the module's file system under
+    // /picked/<n>/ (a page's files have no paths), those paths to `done`; empty when cancelled. No
+    // SaveFile (the browser saves by downloading): false.
+    bool pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done) override;
+    // (For the page: a pick's answer, its paths separated by newlines.)
+    void picked(int id, std::string_view paths);
     std::optional<std::u16string> readClipboard() override { return m_clipboard; }
     void setClipboardFromPage(std::u16string_view text) { m_clipboard = std::u16string(text); }
 
@@ -60,6 +66,8 @@ private:
         std::function<void()> task;
     };
     std::map<TimerId, Timer> m_timers;
+    std::map<int, std::function<void(std::vector<std::string>)>> m_picks;
+    int m_nextPick = 1;
     TimerId m_nextTimer = 1;
     std::optional<std::u16string> m_clipboard;
 };

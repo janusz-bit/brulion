@@ -282,6 +282,30 @@ async function check(args, url) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
     await settle(cdp, 300);
 
+    // The system's file picker (Platform::pickFiles): the page's file input, the chosen file written
+    // into the module's file system with its Polish name and text, its path the answer.
+    const chosen = join(tmpdir(), `atrament-web-pick-${process.pid}`);
+    mkdirSync(chosen, { recursive: true });
+    const file = join(chosen, 'Zażółć gęślą.md');
+    writeFileSync(file, '# Jaźń\n- [ ] zadanie\n');
+    await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    const opened = new Promise((resolve) => cdp.on((m) => { if (m.method === 'Page.fileChooserOpened') resolve(m.params); }));
+    await cdp.send('Runtime.evaluate', { expression: "window.atramentWeb.pickForTest(0, 'text/markdown')", userGesture: true });
+    const chooser = await Promise.race([opened, sleep(5000).then(() => null)]);
+    expect(chooser !== null && chooser.mode === 'selectSingle', 'pickFiles opens the browser\'s file chooser',
+      chooser ? chooser.mode : 'none');
+    if (chooser) {
+      await cdp.send('DOM.setFileInputFiles', { files: [file], backendNodeId: chooser.backendNodeId });
+      const paths = await waitFor(cdp, 'window.atramentWeb.testPicked', 10, 'the picked paths');
+      const text = paths.length === 1 ? await evaluate(cdp, `window.atramentWeb.readFile(${JSON.stringify(paths[0])})`) : null;
+      expect(paths.length === 1 && paths[0].endsWith('/Zażółć gęślą.md') && text === '# Jaźń\n- [ ] zadanie\n',
+        'the chosen file comes back as a path in the module\'s files', JSON.stringify(paths));
+    }
+    await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false });
+    rmSync(chosen, { recursive: true, force: true });
+    // Saving has no file input: no picker.
+    expect(await evaluate(cdp, "window.atramentWeb.pickForTest(3, '')") === 0, 'no picker for saving');
+
     // The long list: the wheel, then a finger.
     await click(cdp, 100, 176);
     await settle(cdp);

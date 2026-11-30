@@ -212,6 +212,7 @@ private Q_SLOTS:
     void damageToPut();
     void touchpadPinchFromCtrlWheel();
     void twoFingersPinch();
+    void fileInputFromAPickRequest();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -891,6 +892,27 @@ void TestAtramentWeb::twoFingersPinch()
     // Lifting the fingers without a pinch going: nothing.
     h.input.fingersUp();
     QCOMPARE(seen.size(), std::size_t(6));
+}
+
+void TestAtramentWeb::fileInputFromAPickRequest()
+{
+    FilePickRequest r;
+    r.mimeTypes = {u"image/*", u"application/pdf"};
+    const auto one = fileInputOptions(r);
+    QVERIFY(one);
+    QCOMPARE(one->accept, std::u16string(u"image/*,application/pdf"));
+    QVERIFY(!one->multiple);
+    QVERIFY(!one->directory);
+    r.kind = FilePickRequest::Kind::OpenFiles;
+    r.mimeTypes = {};
+    const auto many = fileInputOptions(r);
+    QVERIFY(many && many->multiple && many->accept.empty());
+    r.kind = FilePickRequest::Kind::OpenFolder;
+    const auto folder = fileInputOptions(r);
+    QVERIFY(folder && folder->directory && folder->multiple);
+    // Saving has no file input (the browser saves by downloading): no picker.
+    r.kind = FilePickRequest::Kind::SaveFile;
+    QVERIFY(!fileInputOptions(r));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

@@ -3863,7 +3863,7 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 32 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 35 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
 and an autocorrect replacing a word in it (a composition over a replacement range), Android's
 `input` events,
@@ -3894,6 +3894,13 @@ fractional pixel steps (`isTouchpadPinch`; a mouse's ctrl+wheel in whole notches
 steps of `exp(−deltaY / 100)` ended after 150 ms without one, the page's own zoom prevented; two
 fingers on the canvas, their distance's ratio from step to step around their middle, the first
 finger's touch cancelled (no drag, no tap) and nothing more until every finger is up.
+
+**The file picker** (`Platform::pickFiles`, M5): the page's `<input type=file>` (`accept` from the
+request's MIME types, `multiple` for several, `webkitdirectory` for a folder: every file under
+it); the chosen files are written into the module's file system under `/picked/<n>/` (a page's
+files have no paths; a folder's own folders kept, names without separators), those paths to
+`done`; its `cancel` event an empty answer. SaveFile has no file input (the browser saves by
+downloading): false.
 
 **Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), the pen, a second window, drag and drop (a drop API in
 `ui/platform.h`), fonts fetched when first needed (the gallery shows every face at once; the app's

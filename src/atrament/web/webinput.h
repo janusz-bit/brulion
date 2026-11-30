@@ -85,6 +85,16 @@ bool isTouchpadPinch(unsigned mask, int deltaMode, double deltaY);
 // The scale of one pinch step from its wheel delta (fingers apart: deltaY < 0, larger).
 float pinchScale(double deltaY);
 
+// A picker request as the page's <input type=file>: its `accept` (the MIME types, comma-separated),
+// `multiple`, and `webkitdirectory` for a folder (every file under it); nullopt for SaveFile, which
+// a file input cannot do (the browser saves by downloading).
+struct FileInputOptions {
+    std::u16string accept;
+    bool multiple = false;
+    bool directory = false;
+};
+std::optional<FileInputOptions> fileInputOptions(const FilePickRequest &request);
+
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };
 

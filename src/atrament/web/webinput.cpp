@@ -166,6 +166,19 @@ float pinchScale(double deltaY)
     return float(std::exp(-deltaY / 100));
 }
 
+std::optional<FileInputOptions> fileInputOptions(const FilePickRequest &request)
+{
+    using Kind = FilePickRequest::Kind;
+    if (request.kind == Kind::SaveFile)
+        return std::nullopt;
+    FileInputOptions o;
+    for (const std::u16string &type : request.mimeTypes)
+        o.accept += (o.accept.empty() ? u"" : u",") + type;
+    o.directory = request.kind == Kind::OpenFolder;
+    o.multiple = request.kind != Kind::OpenFile;
+    return o;
+}
+
 Appearance appearanceFromMask(unsigned mask)
 {
     Appearance a;

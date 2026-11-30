@@ -30,6 +30,8 @@ void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
 // The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
 void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
+// Shows a file input (webinput.h FileInputOptions); its answer comes to atrament_web_picked.
+void atrament_web_pick(int id, const char16_t *accept, int acceptLength, int multiple, int directory);
 // The page's media queries as AppearanceBits (webinput.h).
 int atrament_web_appearance();
 // The textarea's mirror of the focused field (WebInput::mirror): its text, base, selection.
@@ -253,6 +255,32 @@ void WebPlatform::bridgeAccessibility(Window &window)
         g_window->bridge(window);
 }
 
+bool WebPlatform::pickFiles(const FilePickRequest &request, std::function<void(std::vector<std::string>)> done)
+{
+    const std::optional<FileInputOptions> input = fileInputOptions(request);
+    if (!input || !done)
+        return false;
+    const int id = m_nextPick++;
+    m_picks[id] = std::move(done);
+    atrament_web_pick(id, input->accept.data(), int(input->accept.size()), input->multiple, input->directory);
+    return true;
+}
+
+void WebPlatform::picked(int id, std::string_view paths)
+{
+    auto pick = m_picks.extract(id); // (none: answered already)
+    if (!pick)
+        return;
+    std::vector<std::string> chosen;
+    for (std::size_t start = 0; start < paths.size();) {
+        const std::size_t end = std::min(paths.find('\n', start), paths.size());
+        if (end > start)
+            chosen.emplace_back(paths.substr(start, end - start));
+        start = end + 1;
+    }
+    pick.mapped()(std::move(chosen));
+}
+
 void WebPlatform::writeClipboard(std::u16string_view text)
 {
     m_clipboard = std::u16string(text);
@@ -282,6 +310,33 @@ EMSCRIPTEN_KEEPALIVE void atrament_web_resized()
 {
     if (g_window)
         g_window->resized();
+}
+
+// A file input's answer (WebPlatform::pickFiles): the paths it wrote, separated by newlines; empty
+// when cancelled.
+EMSCRIPTEN_KEEPALIVE void atrament_web_picked(int id, const char *paths)
+{
+    if (brulion::atrament::web::g_platform)
+        brulion::atrament::web::g_platform->picked(id, paths ? paths : "");
+}
+
+// For the page's tests (atramentWeb.pickForTest): pickFiles of a kind and MIME types, the answer
+// handed back to the page (atrament_web_test_picked).
+void atrament_web_test_picked(const char *paths);
+EMSCRIPTEN_KEEPALIVE int atrament_web_pick_for_test(int kind, const char16_t *mime, int mimeLength)
+{
+    if (!brulion::atrament::web::g_platform)
+        return 0;
+    brulion::atrament::FilePickRequest request;
+    request.kind = brulion::atrament::FilePickRequest::Kind(kind);
+    if (mimeLength > 0)
+        request.mimeTypes.emplace_back(view(mime, mimeLength));
+    return brulion::atrament::web::g_platform->pickFiles(request, [](std::vector<std::string> paths) {
+        std::string joined;
+        for (const std::string &p : paths)
+            joined += (joined.empty() ? "" : "\n") + p;
+        atrament_web_test_picked(joined.c_str());
+    });
 }
 
 // The page's colour scheme, motion or contrast preference changed.
