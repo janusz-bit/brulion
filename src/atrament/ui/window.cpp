@@ -905,6 +905,10 @@ bool Window::dispatchInput(const PlatformInput &input)
 {
     if (!m_platform)
         return false;
+    // A key for an element focused since the drawn frame (focus() and then a key before the frame
+    // came): that frame first, so the key goes along the new focus's path to its own listeners.
+    if (!isMouseEvent(input) && !focusDrawn())
+        draw();
     m_defaultPrevented = false;
     return m_app.update([&] {
         if (!isMouseEvent(input))

@@ -123,6 +123,23 @@ struct Watcher {
     }
 };
 
+// A field shown only once asked (a popup's, a rename's): focused in the same update it appears.
+struct LateField {
+    FocusHandle focus;
+    bool shown = false;
+    std::vector<std::u16string> log;
+    explicit LateField(Context<LateField> &cx) : focus(cx.newFocusHandle()) { }
+    AnyElement render(Window &, Context<LateField> &cx)
+    {
+        return div().sizeFull().when(shown, [&](Div &&d) {
+            return std::move(d).child(div().w(100).h(30).trackFocus(focus).onKeyDown(
+                    cx.listener([](LateField &self, const KeyDownEvent &e, Window &, Context<LateField> &) {
+                        self.log.push_back(u"key:" + e.keystroke.toString());
+                    })));
+        });
+    }
+};
+
 struct Keys {
     FocusHandle focus;
     std::vector<std::u16string> log;
@@ -424,6 +441,7 @@ private Q_SLOTS:
     void releaseOutsideIsNoClick();
     void cursorFollowsHover();
     void keysFocusAndBindings();
+    void keyBeforeTheFrameReachesTheNewFocus();
     void keySequences();
     void captureSeesKeysFirst();
     void siblingsKeepTheirKeys_data();
@@ -649,6 +667,24 @@ void TestAtramentUi::keysFocusAndBindings()
     w.blur();
     h.tw.settle();
     QVERIFY(!keys.read(h.app).focus.isFocused(w));
+}
+
+// A key typed right after an element is focused that the drawn frame does not have yet (a field
+// shown and focused in one update, the key before the next frame — the Linux platform's report):
+// the window draws that frame first, so the key reaches the field, not the old focus path.
+void TestAtramentUi::keyBeforeTheFrameReachesTheNewFocus()
+{
+    Harness h;
+    Entity<LateField> view = h.app.newEntity<LateField>();
+    Window &w = h.open(view);
+    view.update(h.app, [&w](LateField &v, Context<LateField> &cx) {
+        v.shown = true;
+        cx.notify();
+        w.focus(v.focus);
+    });
+    // (No settle: the frame with the field is not drawn yet.)
+    h.tw.simulateKeystrokes(u"x");
+    QCOMPARE(view.read(h.app).log, std::vector<std::u16string>{u"key:x"});
 }
 
 void TestAtramentUi::keySequences()
