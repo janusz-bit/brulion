@@ -66,6 +66,23 @@ struct ClickCounter {
 // SetDIBitsToDevice and UpdateLayeredWindow take), rows `strideBytes` apart.
 void copyToDib(const RasterTarget &frame, std::uint32_t *dib, int strideBytes);
 
+// What an IMM32 WM_IME_COMPOSITION carried (ImmGetCompositionStringW): the text committed
+// (GCS_RESULTSTR), the text being composed (GCS_COMPSTR) and the caret in it (GCS_CURSORPOS; -1
+// none: its end).
+struct ImeComposition {
+    std::optional<std::u16string> result;
+    std::optional<std::u16string> composing;
+    int cursor = -1;
+};
+// Into the focused element: the result replaces the marked text (or the selection), then the
+// composition is marked with the caret at `cursor`; an empty composition leaves nothing marked.
+void applyComposition(InputHandler &handler, const ImeComposition &composition);
+// The composition ended (WM_IME_ENDCOMPOSITION): text still marked was cancelled, and goes.
+void endComposition(InputHandler &handler);
+// Where the input method's candidate window goes (device px): under the marked text's start while
+// composing, else under the caret; nullopt: the element cannot tell.
+std::optional<Rect> candidateRect(InputHandler &handler, float scale);
+
 // The system cursor (IDC_ARROW, IDC_IBEAM… as its resource number) shown for a style; 0: none.
 std::uint32_t cursorIdOf(CursorStyle style);
 

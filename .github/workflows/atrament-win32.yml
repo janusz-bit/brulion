@@ -36,7 +36,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $env:BRULION_ATRAMENT_WIN32_OUT = "$PWD\out"
-          ctest --test-dir build-atrament --output-on-failure --timeout 600
+          ctest --test-dir build-atrament --verbose --timeout 600
       - name: The screen grabs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7

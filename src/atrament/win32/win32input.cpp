@@ -124,6 +124,46 @@ void copyToDib(const RasterTarget &frame, std::uint32_t *dib, int strideBytes)
     }
 }
 
+void applyComposition(InputHandler &handler, const ImeComposition &composition)
+{
+    if (composition.result)
+        handler.replaceText(std::nullopt, *composition.result);
+    if (!composition.composing)
+        return;
+    const std::u16string &text = *composition.composing;
+    if (text.empty()) {
+        // (Nothing composed any more: the marked text goes, nothing is left marked.)
+        if (handler.markedRange())
+            handler.replaceText(std::nullopt, u"");
+        return;
+    }
+    const int length = int(text.size());
+    const int caret = composition.cursor < 0 ? length : std::min(composition.cursor, length);
+    handler.replaceAndMarkText(std::nullopt, text, Range{caret, caret});
+}
+
+void endComposition(InputHandler &handler)
+{
+    if (handler.markedRange())
+        handler.replaceText(std::nullopt, u"");
+}
+
+std::optional<Rect> candidateRect(InputHandler &handler, float scale)
+{
+    int at = 0;
+    if (const auto marked = handler.markedRange())
+        at = marked->start;
+    else if (const auto selection = handler.selection())
+        at = selection->focus;
+    else
+        return std::nullopt;
+    const auto bounds = handler.boundsForRange(Range{at, at});
+    if (!bounds)
+        return std::nullopt;
+    return Rect::fromXYWH(bounds->origin.x * scale, bounds->origin.y * scale,
+                          std::max(1.0f, bounds->size.width * scale), bounds->size.height * scale);
+}
+
 namespace {
 
 std::uint32_t idOf(LPCWSTR resource)

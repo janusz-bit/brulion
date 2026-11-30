@@ -5,6 +5,9 @@
 #include "win32/win32input.h"
 
 #include <windows.h>
+
+// (After windows.h, which it needs.)
+#include <imm.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -57,6 +60,17 @@ std::u16string charsAfterKey(HWND hwnd)
     return text;
 }
 
+// A string of the input method context's composition (GCS_RESULTSTR, GCS_COMPSTR).
+std::u16string compositionString(HIMC context, DWORD which)
+{
+    const LONG bytes = ImmGetCompositionStringW(context, which, nullptr, 0);
+    if (bytes <= 0)
+        return {};
+    std::u16string text(std::size_t(bytes) / sizeof(char16_t), u'\0');
+    ImmGetCompositionStringW(context, which, text.data(), DWORD(bytes));
+    return text;
+}
+
 } // namespace
 
 // --- the platform's state ----------------------------------------------------------------------
@@ -89,6 +103,7 @@ public:
     void present(const Scene &scene, Atlas &atlas) override;
     void setCursor(CursorStyle cursor) override;
     void setTitle(std::u16string_view title) override;
+    void inputStateChanged() override;
 
     HWND hwnd() const { return m_hwnd; }
     bool closed() const { return m_closed; }
@@ -105,6 +120,9 @@ private:
     bool keyDown(WPARAM wParam, LPARAM lParam);
     bool keyUp(WPARAM wParam);
     bool typed(char16_t unit);
+    InputHandler *inputHandler() const { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; }
+    bool composition(LPARAM lParam);
+    void placeCandidateWindow();
 
     Win32Platform &m_platform;
     HWND m_hwnd = nullptr;
@@ -381,6 +399,54 @@ bool Win32Window::typed(char16_t unit)
     return send(KeyDownEvent{keystrokeOf(key), false});
 }
 
+void Win32Window::inputStateChanged()
+{
+    // The input method only where text is typed (not into a password); its window by the caret.
+    InputHandler *handler = inputHandler();
+    const bool takesText = handler && handler->purpose() != InputHandler::Purpose::Password;
+    ImmAssociateContextEx(m_hwnd, nullptr, takesText ? IACE_DEFAULT : 0);
+    if (takesText)
+        placeCandidateWindow();
+}
+
+void Win32Window::placeCandidateWindow()
+{
+    InputHandler *handler = inputHandler();
+    const auto rect = handler ? candidateRect(*handler, m_scale) : std::nullopt;
+    if (!rect)
+        return;
+    HIMC context = ImmGetContext(m_hwnd);
+    if (!context)
+        return;
+    const RECT exclude{LONG(rect->left()), LONG(rect->top()), LONG(std::ceil(rect->right())),
+                       LONG(std::ceil(rect->bottom()))};
+    COMPOSITIONFORM form{CFS_EXCLUDE, {exclude.left, exclude.top}, exclude};
+    ImmSetCompositionWindow(context, &form);
+    CANDIDATEFORM candidate{0, CFS_EXCLUDE, {exclude.left, exclude.bottom}, exclude};
+    ImmSetCandidateWindow(context, &candidate);
+    ImmReleaseContext(m_hwnd, context);
+}
+
+bool Win32Window::composition(LPARAM lParam)
+{
+    InputHandler *handler = inputHandler();
+    HIMC context = handler ? ImmGetContext(m_hwnd) : nullptr;
+    if (!context)
+        return false;
+    ImeComposition c;
+    if (lParam & GCS_RESULTSTR)
+        c.result = compositionString(context, GCS_RESULTSTR);
+    // (No flags: the composition was emptied — Escape.)
+    if ((lParam & GCS_COMPSTR) || !(lParam & GCS_RESULTSTR))
+        c.composing = compositionString(context, GCS_COMPSTR);
+    if (lParam & GCS_CURSORPOS)
+        c.cursor = ImmGetCompositionStringW(context, GCS_CURSORPOS, nullptr, 0);
+    ImmReleaseContext(m_hwnd, context);
+    applyComposition(*handler, c);
+    placeCandidateWindow();
+    return true;
+}
+
 LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
 {
     switch (message) {
@@ -442,7 +508,31 @@ LRESULT Win32Window::handle(UINT message, WPARAM wParam, LPARAM lParam)
             return TRUE;
         }
         break;
-    case WM_KEYDOWN: keyDown(wParam, lParam); return 0;
+    // The input method: its composition drawn in the field (marked), its candidates by it.
+    case WM_IME_SETCONTEXT:
+        if (inputHandler())
+            lParam &= ~LPARAM(ISC_SHOWUICOMPOSITIONWINDOW);
+        break;
+    case WM_IME_STARTCOMPOSITION:
+        if (!inputHandler())
+            break;
+        placeCandidateWindow();
+        return 0;
+    case WM_IME_COMPOSITION:
+        if (composition(lParam))
+            return 0; // (no WM_IME_CHAR: the result is in)
+        break;
+    case WM_IME_ENDCOMPOSITION:
+        if (InputHandler *handler = inputHandler()) {
+            endComposition(*handler);
+            return 0;
+        }
+        break;
+    case WM_KEYDOWN:
+        if (wParam == VK_PROCESSKEY)
+            break; // (a key the input method took)
+        keyDown(wParam, lParam);
+        return 0;
     case WM_SYSKEYDOWN:
         // (Alt+F4, Alt+Space and F10 go on to Windows unless a view took them.)
         if (keyDown(wParam, lParam))

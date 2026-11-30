@@ -13,6 +13,9 @@
 
 #include <windows.h>
 
+// (After windows.h, which it needs.)
+#include <imm.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -255,6 +258,104 @@ TEST(logicalPoints)
     CHECK_EQ(p.x, 100.0f);
     CHECK_EQ(p.y, 50.0f);
     CHECK_EQ(logicalPoint(-3, 9, 1).x, -3.0f);
+}
+
+// --- the input method (IMM32's messages into the focused element) --------------------------------
+
+namespace {
+
+std::shared_ptr<FontCollection> loadFonts();
+
+// A text field on the test platform, focused: the element an input method types into.
+struct Field {
+    Entity<TextInput> input;
+    explicit Field(Context<Field> &cx)
+        : input(cx.newEntity<TextInput>(TextInputOptions{u"Pole", false, InputHandler::Purpose::Text, {}, {}}))
+    { }
+    AnyElement render(Window &, Context<Field> &) { return div().sizeFull().p(10).textSize(16).child(input); }
+};
+
+struct FieldOnTestPlatform {
+    std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
+    App app{platform, loadFonts()};
+    TestWindow &tw = platform->newWindow({300, 100});
+    Entity<Field> field = app.newEntity<Field>();
+    FieldOnTestPlatform()
+    {
+        app.openWindow(tw, field);
+        tw.settle();
+        tw.simulateClick({20, 20});
+    }
+    InputHandler &handler() { return *tw.callbacks().inputHandler(); }
+    const TextInput &input() { return field.read(app).input.read(app); }
+    std::u16string text() { return input().text(); }
+};
+
+} // namespace
+
+TEST(compositionMarkedThenCommitted)
+{
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"Ala ");
+    // Pinyin, a Japanese IME, a Polish one with dead keys: the text composed is marked…
+    applyComposition(f.handler(), {std::nullopt, u"zaz", -1});
+    CHECK_EQ(f.text(), std::u16string(u"Ala zaz"));
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{4, 7}));
+    applyComposition(f.handler(), {std::nullopt, u"zażó", 2});
+    CHECK_EQ(f.text(), std::u16string(u"Ala zażó"));
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{4, 8}));
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{6, 6}));
+    // …and its result replaces it.
+    applyComposition(f.handler(), {u"zażółć", std::nullopt, -1});
+    CHECK_EQ(f.text(), std::u16string(u"Ala zażółć"));
+    CHECK(!f.handler().markedRange());
+    CHECK(f.handler().selection() == std::optional<InputHandler::Selection>(InputHandler::Selection{10, 10}));
+    endComposition(f.handler());
+    CHECK_EQ(f.text(), std::u16string(u"Ala zażółć"));
+}
+
+TEST(compositionResultAndANewOne)
+{
+    // One message may commit a phrase and start the next.
+    FieldOnTestPlatform f;
+    applyComposition(f.handler(), {std::nullopt, u"ni", -1});
+    applyComposition(f.handler(), {u"你", u"h", -1});
+    CHECK_EQ(f.text(), std::u16string(u"你h"));
+    CHECK(f.handler().markedRange() == std::optional<Range>(Range{1, 2}));
+}
+
+TEST(compositionCancelled)
+{
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"x");
+    applyComposition(f.handler(), {std::nullopt, u"kan", -1});
+    // Escape: the composition emptied, then ended.
+    applyComposition(f.handler(), {std::nullopt, u"", -1});
+    CHECK_EQ(f.text(), std::u16string(u"x"));
+    CHECK(!f.handler().markedRange());
+    applyComposition(f.handler(), {std::nullopt, u"kan", -1});
+    endComposition(f.handler()); // (ended with no result: gone)
+    CHECK_EQ(f.text(), std::u16string(u"x"));
+    CHECK(!f.handler().markedRange());
+}
+
+TEST(candidateWindowUnderTheText)
+{
+    FieldOnTestPlatform f;
+    f.tw.simulateCommit(u"Ala ");
+    const auto caret = candidateRect(f.handler(), 1);
+    CHECK(caret.has_value());
+    applyComposition(f.handler(), {std::nullopt, u"kot", -1});
+    const auto marked = candidateRect(f.handler(), 1);
+    const auto doubled = candidateRect(f.handler(), 2);
+    CHECK(marked && doubled);
+    if (caret && marked && doubled) {
+        // Composing: at the marked text's start — where the caret was before it.
+        CHECK(std::abs(marked->origin.x - caret->origin.x) < 0.5f);
+        CHECK(marked->size.height > 0);
+        CHECK(std::abs(doubled->origin.x - 2 * marked->origin.x) < 0.5f);
+        CHECK(std::abs(doubled->size.height - 2 * marked->size.height) < 0.5f);
+    }
 }
 
 // --- a window -----------------------------------------------------------------------------------
@@ -586,6 +687,32 @@ TEST(typingThroughMessages)
     PostMessageW(live.hwnd, WM_KEYUP, VK_BACK, LPARAM(0xC0000001));
     CHECK(live.waitFor([&] { return text() == u"ąż"; }));
     CHECK_EQ(text(), std::u16string(u"ąż"));
+}
+
+TEST(inputMethodThroughTheWindow)
+{
+    // IMM32 as an input method drives it: a composition set on the window's context, then
+    // completed (Windows' and Wine's IMM answer ImmSetCompositionString with the messages).
+    Live<Probe> live({300, 160});
+    const auto field = [&]() -> const TextInput & { return live.view.read(*live.app).field.read(*live.app); };
+    live.click({30, 70});
+    live.waitFor([] { return false; }, 100ms);
+    HIMC context = ImmGetContext(live.hwnd);
+    if (!context)
+        SKIP("no input method context");
+    ImmSetOpenStatus(context, TRUE);
+    const std::u16string composing = u"zaż";
+    ImmSetCompositionStringW(context, SCS_SETSTR, const_cast<char16_t *>(composing.data()),
+                             DWORD(composing.size() * sizeof(char16_t)), nullptr, 0);
+    if (!live.waitFor([&] { return field().text() == composing; }, 2s)) {
+        ImmReleaseContext(live.hwnd, context);
+        SKIP("the input method context answered no ImmSetCompositionString");
+    }
+    CHECK(field().markedRange() == std::optional<Range>(Range{0, 3}));
+    ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+    CHECK(live.waitFor([&] { return !field().markedRange(); }, 2s));
+    CHECK_EQ(field().text(), composing);
+    ImmReleaseContext(live.hwnd, context);
 }
 
 TEST(tasksAndTimers)
