@@ -3554,7 +3554,9 @@ visually hidden; the page's own `#atrament-a11y-enable` in its language, else an
 activated — what Flutter's web engine does. It shows where the keyboard reaches it (a skip link's
 pattern); keys pressed while a screen reader's focus is on a node go to Atrament; the layer and the
 textarea are `translate="no"` (a page translator would change names apart from the canvas's text).
-The gallery's page: `color-scheme: dark`, `theme-color`, zoom never blocked, no rubber band with a
+The gallery's page: a service worker (`sw.js`: the site cached at its install, served from the
+cache and refreshed in the background — a repeat visit's first frame in 0.1 s with nothing
+downloaded), `color-scheme: dark`, `theme-color`, zoom never blocked, no rubber band with a
 fine pointer, the canvas's gestures its own (`touch-action: none`).
 
 **Tests.** `tst_atrament_web` (natively, 22 functions): keys, AltGr, Ctrl on another layout

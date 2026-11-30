@@ -4137,6 +4137,11 @@ Chromium, 4× CPU, the page's own time for a frame — the GPU's work is submitt
 | a keystroke | **3.1 / 5.1 ms** | 21.3 / 29.3 ms |
 | the first visit, brotli | 1.056 MB (+26 kB: emdawnwebgpu's bindings, the renderer, the shaders) | |
 
+A repeat visit (the gallery's service worker, `src/atrament/gallery/web/sw.js`: the site cached at
+its install, then served from the cache and refreshed in the background): the first frame **98 ms**
+after the navigation with **0 bytes** from the network, against 1.0–1.5 s and 1.04 MB on a first
+visit at 20 Mbit/s (load 10–13).
+
 The build's choice, at a similar load (10–13) and 4× CPU, frame median / p95 in ms:
 
 | build | wasm brotli | scroll step | keystroke |

@@ -29,5 +29,10 @@
       Module.arguments.push(`--${name}`, params.get(name));
 </script>
 <script src="atrament-gallery-web.js"></script>
+<script>
+  // Repeat visits from the cache (sw.js); a page opened from disk or without a secure origin has none.
+  if ('serviceWorker' in navigator && window.isSecureContext)
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
 </body>
 </html>

@@ -21,7 +21,8 @@
 // --webgl2: the same through the GPU stream's WebGL2 fallback (?renderer=webgl2, Chromium without
 // WebGPU's flags).
 // --bench: the files' sizes raw / gzip / brotli; first visits (a fresh profile each, the network
-// emulated at --throttle kbit/s,RTT ms) until the first frame; then, at --cpu-throttle, the frames
+// emulated at --throttle kbit/s,RTT ms) until the first frame; a repeat visit (the service worker's
+// cache); then, at --cpu-throttle, the frames
 // of a scroll of the long list (wheel steps) and of typing: each frame's time (elements, layout,
 // scene, CPU raster, putImageData) as median / p95, and the module's linear memory after them.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -454,6 +455,35 @@ async function firstVisit(args, url, n) {
   }
 }
 
+// A repeat visit: the first visit in a fresh profile (the service worker installs and caches the
+// site), then the page loaded again in it; its first frame and what it downloaded.
+async function repeatVisit(args, url) {
+  const profile = join(tmpdir(), `atrament-web-repeat-${process.pid}`);
+  rmSync(profile, { recursive: true, force: true });
+  const b = await openPage(url, profile, { throttle: args.throttle });
+  try {
+    await b.cdp.send('Network.setCacheDisabled', { cacheDisabled: false });
+    await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame');
+    await waitFor(b.cdp, `navigator.serviceWorker.ready.then(async () => {
+      const c = await caches.open('atrament-gallery');
+      return (await c.keys()).length >= 4;
+    })`, 30, 'the service worker\'s cache');
+    await b.cdp.send('Page.navigate', { url });
+    await sleep(200);
+    await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame again');
+    return await evaluate(b.cdp, `(() => {
+      const res = performance.getEntriesByType('resource');
+      const nav = performance.getEntriesByType('navigation')[0];
+      return { first_frame_ms: window.atramentWeb.firstFrameAt,
+        transferred_bytes: (nav ? nav.transferSize : 0) + res.reduce((t, r) => t + r.transferSize, 0),
+        from_service_worker: res.filter((r) => r.workerStart > 0).length };
+    })()`);
+  } finally {
+    await b.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+}
+
 async function frameTimes(args, url) {
   const profile = join(tmpdir(), `atrament-web-frames-${process.pid}`);
   rmSync(profile, { recursive: true, force: true });
@@ -509,6 +539,9 @@ async function bench(args, url) {
   console.log(`first visit (${args.encoding}${args.throttle ? `, ${args.throttle}` : ''}): first frame ` +
     `${result.first_visit.median_first_frame_ms} ms median (max ${result.first_visit.max_first_frame_ms}), ` +
     `${result.first_visit.transferred_bytes} bytes transferred`);
+  result.repeat_visit = await repeatVisit(args, url);
+  console.log(`repeat visit: first frame ${round(result.repeat_visit.first_frame_ms)} ms, ` +
+    `${result.repeat_visit.transferred_bytes} bytes transferred, ${result.repeat_visit.from_service_worker} files from the service worker`);
   result.frames = await frameTimes(args, url);
   console.log(`frames at ${args.cpuThrottle}× CPU: scroll ${JSON.stringify(result.frames.scroll)}, typing ` +
     `${JSON.stringify(result.frames.typing)}; wasm memory ${result.frames.wasm_memory_mb} MB`);

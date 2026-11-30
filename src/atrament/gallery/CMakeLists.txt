@@ -48,6 +48,7 @@ if(TARGET brulion_atrament_webplatform)
         -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web -sEXIT_RUNTIME=0)
     brulion_set_warning_flags(atrament-gallery-web)
     configure_file(web/index.html ${_web}/index.html COPYONLY)
+    configure_file(web/sw.js ${_web}/sw.js COPYONLY)
 endif()
 
 if(NOT TARGET brulion_atrament_qt)
