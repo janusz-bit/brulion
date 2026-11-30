@@ -14,7 +14,9 @@
 #include <xcb/xcb.h>
 #include <xcb/xtest.h>
 
+#if defined(ATRAMENT_DBUS)
 #include <dbus/dbus.h>
+#endif
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -672,6 +674,7 @@ void TestAtramentX11::copyAndPaste()
 // surrounding text and where the caret is on the screen, gives it the field's keys; the method
 // takes "z" and answers with a preedit, then commits "ż"; it lets "x" through and gives "q" back
 // (both typed by the platform itself).
+#if defined(ATRAMENT_DBUS)
 namespace {
 
 // The test's IBus (libdbus on a thread of its own: the platform's calls block for its answers).
@@ -825,6 +828,12 @@ void TestAtramentX11::inputMethodOverIbus()
                              "SetCursorLocation", "ProcessKeyEvent"})
         QVERIFY2(ibus.called(call), call);
 }
+#else
+void TestAtramentX11::inputMethodOverIbus()
+{
+    QSKIP("built without libdbus: no IBus");
+}
+#endif
 
 // The gallery as its own program with no Qt library: its four sections drawn on the server.
 void TestAtramentX11::galleryWithoutQt()

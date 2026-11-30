@@ -16,6 +16,10 @@
 #include <string>
 #include <vector>
 
+namespace brulion::atrament {
+class Window; // (exposeAccessibility's: without AT-SPI, nothing includes it)
+}
+
 namespace brulion::atrament::freedesktop {
 
 class LoopPlatform : public Platform {
