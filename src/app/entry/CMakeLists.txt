@@ -32,3 +32,14 @@ if(TARGET brulion_atrament_qtloophost AND (TARGET brulion_atrament_wayland OR TA
     target_compile_definitions(brulion-atrament PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
     brulion_set_warnings(brulion-atrament)
 endif()
+
+# libbrulionatrament.so — the entry on Android (android/brulionprogram.cpp): the program the view of
+# Atrament's own Android platform shows (android/androidprogram.h), QtCore riding the main looper.
+# Packaged with QtCore only by scripts/atrament-android-app.sh (src/app/entry/android/apk).
+if(ANDROID AND TARGET brulion_atrament_android_ndk AND TARGET brulion_atrament_qtloop)
+    add_library(brulionatrament SHARED android/brulionprogram.cpp)
+    target_link_libraries(brulionatrament PRIVATE brulion_app_entry brulion_atrament_android_ndk brulion_atrament_qtloop)
+    # (Only the shared libraries its code uses — M4's gate — and only JNI's entry points out.)
+    target_link_options(brulionatrament PRIVATE LINKER:--as-needed -Wl,--gc-sections)
+    brulion_set_warnings(brulionatrament)
+endif()

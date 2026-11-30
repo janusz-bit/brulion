@@ -3734,10 +3734,24 @@ kept readable and writable across restarts (`takePersistableUriPermission`), the
 content:// URIs, none when cancelled — on the main thread. On the emulator the folder's and the
 file's pickers are DocumentsUI and Back answers with nothing chosen (37 checks). Choosing in
 DocumentsUI is the phone's check. M4's gate on Android is checked by the emulator test: the gallery's
-process maps no Qt library (318 libraries read from its `/proc/<pid>/maps`), and with
-`ATRAMENT_M4_APP_APK=<Brulion's x86_64 APK>` the app's own — today an expected failure (it loads
-libQt6Gui, libQt6Quick and Controls 2) until the app's entry in Atrament (makeApp / openApp);
-`ATRAMENT_M4_GATE=enforce` makes it a failure then. The Android job prints each APK's size
+process maps no Qt library (its `/proc/<pid>/maps`; the libraries stored uncompressed in the APK are
+mapped from base.apk, named by the APK's entry at the mapping's offset — and its own library must be
+among them), and with `ATRAMENT_M4_APP_APK=<APK>` the app's own. **The app's entry on Android**
+(2026-11-30, `src/app/entry/android`): `openAndroidProgram` (`android/androidprogram.h`) is
+Brulion's program — Qt's application once per process, `QCoreApplication` never exec'ed, its
+`qtloop::QtDispatcher` riding a `droid::Looper` of the process's (a view's platform lives only as
+long as its view); `makeApp` / `openApp` over the view's platform, the notebook for now in the app's
+files (`<filesDir>/notebook`), the fonts from the APK's assets. `scripts/atrament-android-app.sh`
+builds `libbrulionatrament.so` with `scripts/android-build.sh` (`BRULION_ANDROID_TARGETS`), packs it
+with what it needs (read from NEEDED: QtCore, QtNetwork, QtGui, libc++_shared, stripped) and
+Qt6Android.jar (QtCore's JNI_OnLoad registers natives on its classes; `BrulionActivity` loads
+QtCore by name first, so that JNI_OnLoad runs) into `src/app/entry/android/apk`. On the emulator
+(x86_64, API 36) it opens its notebook and draws the day (`Displayed … +784ms`); it maps
+libQt6Core, libQt6Network and libQt6Gui, no QtQuick, QtQml or Controls — the expected failure is
+QtGui's, as on Linux (`tst_atrament_m4gate`), until the app's C++ leaves it (the clipboard, QColor,
+QImage, QGuiApplication in the shell's objects); `ATRAMENT_M4_GATE=enforce` makes it a failure. The
+APK is 63 MB (x86_64, libraries uncompressed; libbrulionatrament.so 44 MB stripped): M5's 20 MB is
+ahead. The Android job prints each APK's size
 against M5's 20 MB. The GPU renderer's OpenGL ES fallback on the emulator (2026-11-30,
 `debug.atrament.webgpu.backend=gl`, wgpu-native built with GLES): the APK builds (x86_64, 9.1 MB),
 the gallery starts and aborts at its first present — `wgpuQueueSubmit` fails

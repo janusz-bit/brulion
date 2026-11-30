@@ -37,6 +37,8 @@
 #   BRULION_ANDROID_UNIT_TESTS=1 also run the Kotlin unit tests (android/tests)
 #   BRULION_ANDROID_LINT=1       also run Android lint and list the issues in Brulion's files
 #   BRULION_ANDROID_SELFTEST=1   also build the bridge self-test APK (same package as the app!)
+#   BRULION_ANDROID_TARGETS      only build these CMake targets (space-separated), no APK signed:
+#                                e.g. brulionatrament for scripts/atrament-android-app.sh
 #                                for scripts/android-emulator-test.sh
 #   BRULION_ANDROID_VERSION_CODE versionCode (default major*1000000 + minor*1000 + patch)
 #   BRULION_ANDROID_ID_SUFFIX=.test  an APK that installs beside a released Brulion instead of
@@ -501,6 +503,12 @@ selftest_build=$BUILD_DIR/src/platform/android/selftest/android-build
 rm -rf -- "$android_build/build/outputs" "$selftest_build/build/outputs" \
   "$android_build/brulion.apk" "$android_build/brulion.aab" "$selftest_build/brulion_android_selftest.apk"
 
+if [[ -n ${BRULION_ANDROID_TARGETS:-} ]]; then
+  read -r -a targets <<<"$BRULION_ANDROID_TARGETS"
+  info "Building ${targets[*]} (-j$JOBS)"
+  cmake --build "$BUILD_DIR" --parallel "$JOBS" --target "${targets[@]}"
+  exit 0
+fi
 targets=(brulion_make_apk)
 [[ ${BRULION_ANDROID_AAB:-0} == 1 ]] && targets+=(brulion_make_aab)
 [[ ${BRULION_ANDROID_SELFTEST:-0} == 1 ]] && targets+=(brulion_android_selftest_make_apk)

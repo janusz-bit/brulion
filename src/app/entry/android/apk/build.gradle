@@ -1,0 +1,64 @@
+// Brulion's APK without Qt Quick (docs/ATRAMENT.md "The app's entry", M4's gate): AtramentView's
+// Kotlin (src/atrament/android/kotlin) and BrulionActivity here; the native libraries prebuilt by
+// scripts/atrament-android-app.sh into ATRAMENT_APP_BUILD/jniLibs (libbrulionatrament.so, QtCore and
+// what they need); Qt's Java classes (Qt6Android.jar: QtCore's JNI_OnLoad registers natives on
+// them) from ATRAMENT_QT_ANDROID_JAR; the app's fonts as assets.
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.2.1'
+    }
+}
+
+apply plugin: 'com.android.application'
+
+def brulionRoot = file('../../../../..')
+def out = file(System.getenv('ATRAMENT_APP_BUILD') ?: "$brulionRoot/build-atrament-android-app/apk")
+layout.buildDirectory = new File(out, 'gradle')
+def fontAssets = new File(out, 'assets')
+
+tasks.register('fontAssets', Copy) {
+    from(new File(brulionRoot, 'assets/fonts')) {
+        include 'ui/*.ttf', 'BrulionEmoji.ttf', 'BrulionMath.otf'
+    }
+    into new File(fontAssets, 'fonts')
+}
+
+android {
+    namespace = 'io.github.januszbit.brulion.atrament'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'io.github.januszbit.brulion.atrament'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1'
+    }
+    buildTypes {
+        debug {
+            debuggable = true
+            jniDebuggable = false
+        }
+    }
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            kotlin.srcDirs = ['../../../../atrament/android/kotlin', 'kotlin']
+            assets.srcDirs = [fontAssets]
+            jniLibs.srcDirs = [new File(out, 'jniLibs')]
+        }
+    }
+    packaging {
+        jniLibs.useLegacyPackaging = false
+    }
+}
+
+dependencies {
+    implementation files(System.getenv('ATRAMENT_QT_ANDROID_JAR'))
+}
+
+tasks.named('preBuild') { dependsOn 'fontAssets' }
