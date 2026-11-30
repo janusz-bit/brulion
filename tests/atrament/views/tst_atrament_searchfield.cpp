@@ -107,6 +107,8 @@ void TestAtramentSearchField::typedTextTold()
     QVERIFY(field);
     QCOMPARE(str(field->name), u"Wyszukiwanie"_s);
     QCOMPARE(str(field->description), u"Szukaj we wszystkich notatkach…"_s);
+    // A search field for the keyboard: every letter as typed, no word predictions held back.
+    QCOMPARE(h.tw.inputHandler()->purpose(), at::InputHandler::Purpose::Search);
     // (A new look: its words in the next frame.)
     h.setLook({{u"placeholder"_s, u"Szukaj w Projekty…"_s}, {u"label"_s, u"Szukaj"_s}});
     field = h.node(at::Role::TextInput, u"");

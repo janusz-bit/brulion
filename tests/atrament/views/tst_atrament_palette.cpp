@@ -197,6 +197,8 @@ private Q_SLOTS:
     void typingTellsTheQueryAndTheMatchesAreMarked()
     {
         Harness h(usual());
+        // A search field for the keyboard: every letter as typed, no word predictions held back.
+        QCOMPARE(h.tw.inputHandler()->purpose(), at::InputHandler::Purpose::Search);
         h.tw.simulateTyping(u"zolw");
         QCOMPARE(h.lastAsked().value(u"action"_s).toString(), u"query"_s);
         QCOMPARE(h.lastAsked().value(u"text"_s).toString(), u"zolw"_s);

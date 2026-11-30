@@ -119,6 +119,7 @@ PaletteView::PaletteView(at::Context<PaletteView> &cx, ui::PaletteFilter *filter
     : m_id(cx.entityId()), m_filter(filter)
 {
     at::TextInputOptions options;
+    options.purpose = at::InputHandler::Purpose::Search; // (every letter as typed: no word predictions)
     options.caretColor = m_look.caret;
     options.selectionColor = m_look.selection;
     m_input = cx.newEntity<at::TextInput>(std::move(options));
