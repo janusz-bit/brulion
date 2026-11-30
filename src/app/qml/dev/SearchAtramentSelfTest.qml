@@ -83,6 +83,10 @@ Item {
             test.check(listView === null || QmlCall.integer(QmlCall.get(listView, "count")) === 0,
                        "the ListView has no rows: the results are Atrament's (" + test.model.count + ")")
             test.check(test.current() === 0, "the first result is current")
+            // (On touch a recent search picked leaves the keyboard to the results — SearchView's
+            // applyRecent —: the field is tapped first, as a phone's hardware keyboard needs.)
+            if (Theme.touchUi)
+                QmlCall.call(test.searchView, "focusField")
             events.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
         }
         if (test.at())
