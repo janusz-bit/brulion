@@ -274,6 +274,14 @@ void TestAtramentEditorMargin::ruleOnceOnAPage()
     QCOMPARE(rules[0].bounds.top(), 0.0f);
     QCOMPARE(rules[0].bounds.height(), 300.0f);
     QVERIFY(std::abs(rules[0].bounds.center().x - x) <= 0.5f);
+    // A wider rule: still centred on its place.
+    PageView::MarginLook wide = marginLook();
+    wide.ruleWidth = 6;
+    Harness w(Ticks, wide);
+    const std::vector<at::Quad> wideRules = quadsOf(w.tw, kRule);
+    QCOMPARE(wideRules.size(), std::size_t(1));
+    QCOMPARE(wideRules[0].bounds.left(), x - 3);
+    QCOMPARE(wideRules[0].bounds.width(), 6.0f);
     // A phone: at the edge, whatever the text's place.
     PageView::MarginLook phone = marginLook();
     phone.atEdge = true;
@@ -532,12 +540,12 @@ void TestAtramentEditorMargin::linieRingsStationsAndLines()
 {
     PageView::MarginLook off = marginLook();
     off.shown = false;
-    Harness h(u"- Rodzic\n  - Dziecko\n- Liść\n"_s, off, outlineLook());
+    Harness h(u"- Rodzic\n  - Dziecko\n    - Wnuk\n- Liść\n"_s, off, outlineLook());
     const PageMetrics &m = h.view().metrics();
     const PageView::OutlineLook o = outlineLook();
     const float level0 = m.contentX + m.gutter - m.bulletColumn / 2;
     // A leaf: a ring — its stroke in the line's colour, the page's inside.
-    const float leaf = h.lineCentre(2);
+    const float leaf = h.lineCentre(3);
     QVERIFY(near(h.at(level0 - o.ring / 2 + 1, leaf), kLine));
     QVERIFY(near(h.at(level0, leaf), at::rgb(0xffffff)));
     QVERIFY(!near(h.at(level0, leaf - o.station / 2 + 1), kLine));
@@ -552,28 +560,42 @@ void TestAtramentEditorMargin::linieRingsStationsAndLines()
     // Their shapes: rings of `ring` with a `ringStroke` stroke, the station `station` tall; the
     // lines `lineWidth` wide on the markers' centre, the parent's from under its station down.
     std::vector<at::Quad> rings = quadsOf(h.tw, kLine, true);
-    QCOMPARE(rings.size(), std::size_t(3));
+    QCOMPARE(rings.size(), std::size_t(4)); // (two stations, two rings)
     std::sort(rings.begin(), rings.end(),
               [](const at::Quad &a, const at::Quad &b) { return a.bounds.top() < b.bounds.top(); });
     QCOMPARE(rings[0].bounds.height(), o.station);
+    QCOMPARE(rings[1].bounds.height(), o.station);
     QCOMPARE(rings[2].bounds.height(), o.ring);
+    QCOMPARE(rings[3].bounds.height(), o.ring);
     for (const at::Quad &r : rings) {
         QCOMPARE(r.bounds.width(), o.ring);
         QCOMPARE(r.cornerRadii.topLeft, o.ring / 2);
         QCOMPARE(r.borderWidths.left, o.ringStroke);
     }
-    QVERIFY(std::abs(rings[2].bounds.center().x - level0) <= 0.5f);
+    QVERIFY(std::abs(rings[3].bounds.center().x - level0) <= 0.5f);
+    QVERIFY(std::abs(rings[2].bounds.center().x - (level0 + 2 * m.indentStep)) <= 0.5f);
     QVERIFY(std::abs(rings[0].bounds.center().y - parent) <= 1.0f);
+    // The parents' two from under their stations; through the child's row the first level's, through
+    // the grandchild's both levels'.
     const std::vector<at::Quad> lines = quadsOf(h.tw, kLine);
-    QCOMPARE(lines.size(), std::size_t(2)); // (the parent's, and through its child's row)
+    QCOMPARE(lines.size(), std::size_t(5));
     const float lineLeft = std::round(level0 - (o.lineWidth - 1) / 2);
     const std::optional<at::Rect> row0 = h.view().rowBounds(0);
     const std::optional<at::Rect> row1 = h.view().rowBounds(1);
-    QVERIFY(row0 && row1);
+    const std::optional<at::Rect> row2 = h.view().rowBounds(2);
+    QVERIFY(row0 && row1 && row2);
+    int secondLevel = 0;
     for (const at::Quad &line : lines) {
         QCOMPARE(line.bounds.width(), o.lineWidth);
-        QCOMPARE(line.bounds.left(), lineLeft);
+        QVERIFY(line.bounds.left() == lineLeft || line.bounds.left() == lineLeft + m.indentStep);
+        secondLevel += line.bounds.left() == lineLeft + m.indentStep ? 1 : 0;
     }
+    QCOMPARE(secondLevel, 2);
+    const auto through = std::find_if(lines.begin(), lines.end(), [&](const at::Quad &q) {
+        return q.bounds.left() == lineLeft + m.indentStep && q.bounds.top() == row2->top();
+    });
+    QVERIFY(through != lines.end());
+    QCOMPARE(through->bounds.bottom(), row2->bottom());
     const auto fromStation =
             std::find_if(lines.begin(), lines.end(), [&](const at::Quad &q) { return q.bounds.top() < row1->top(); });
     QVERIFY(fromStation != lines.end());
@@ -592,7 +614,7 @@ void TestAtramentEditorMargin::linieRingsStationsAndLines()
     QCOMPARE(h.columnsOf(kTodayLine, int(child)), 0);
     QCOMPARE(h.columnsOf(kLine, int(child)), 0);
     const std::vector<at::Quad> dots = quadsOf(h.tw, PagePalette{}.muted);
-    QCOMPARE(dots.size(), std::size_t(3));
+    QCOMPARE(dots.size(), std::size_t(4));
     for (const at::Quad &d : dots) {
         QCOMPARE(d.bounds.width(), 6.0f);
         QCOMPARE(d.cornerRadii.topLeft, 3.0f);
