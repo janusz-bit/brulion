@@ -21,6 +21,7 @@ qt_add_library(brulion_editor_atrament STATIC
     pagevim.cpp
     pagecode.cpp
     pageselection.cpp
+    pagemargin.cpp
     pagedrag.cpp
     editstyles.h editstyles.cpp
     foreignrows.h foreignrows.cpp

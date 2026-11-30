@@ -190,6 +190,62 @@ at::Color atColor(const QColor &c)
     return {float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())};
 }
 
+// The margin's and Linie's looks from AtramentView's `marginLook` map (missing keys: the defaults).
+std::pair<brulion::editor::atr::PageView::MarginLook, brulion::editor::atr::PageView::OutlineLook>
+marginLooks(const QVariantMap &map)
+{
+    using brulion::editor::atr::PageView;
+    auto colour = [&map](const char *key, at::Color fallback) {
+        const QVariant v = map.value(QString::fromLatin1(key));
+        const QColor c = v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
+        return c.isValid() ? atColor(c) : fallback;
+    };
+    auto number = [&map](const char *key, float fallback) {
+        bool ok = false;
+        const double d = map.value(QString::fromLatin1(key)).toDouble(&ok);
+        return ok && d >= 0 ? float(d) : fallback;
+    };
+    PageView::MarginLook m;
+    m.shown = map.value(QStringLiteral("shown")).toBool();
+    m.labels = map.value(QStringLiteral("labels"), true).toBool();
+    m.atEdge = map.value(QStringLiteral("atEdge")).toBool();
+    m.rule = colour("rule", m.rule);
+    m.reminder = colour("reminder", m.reminder);
+    m.overdue = colour("overdue", m.overdue);
+    m.agent = colour("agent", m.agent);
+    m.conflict = colour("conflict", m.conflict);
+    m.edit = colour("edit", m.edit);
+    m.reminderText = colour("reminderText", m.reminderText);
+    m.overdueText = colour("overdueText", m.overdueText);
+    m.agentText = colour("agentText", m.agentText);
+    m.conflictText = colour("conflictText", m.conflictText);
+    m.ground = colour("ground", m.ground);
+    m.ruleGap = number("ruleGap", m.ruleGap);
+    m.ruleEdge = number("ruleEdge", m.ruleEdge);
+    m.ruleWidth = number("ruleWidth", m.ruleWidth);
+    m.tickWidth = number("tickWidth", m.tickWidth);
+    m.tickHeight = number("tickHeight", m.tickHeight);
+    m.tickRadius = number("tickRadius", m.tickRadius);
+    m.dotSize = number("dotSize", m.dotSize);
+    m.dotRing = number("dotRing", m.dotRing);
+    m.labelGap = number("labelGap", m.labelGap);
+    m.labelSize = number("labelSize", m.labelSize);
+    if (const QString family = map.value(QStringLiteral("labelFamily")).toString(); !family.isEmpty())
+        m.labelFamily = std::u16string(reinterpret_cast<const char16_t *>(family.utf16()), std::size_t(family.size()));
+    m.target = number("target", m.target);
+    m.slide = number("slide", m.slide);
+    m.duration = int(number("duration", float(m.duration)));
+    PageView::OutlineLook o;
+    o.lines = map.value(QStringLiteral("lines")).toBool();
+    o.line = colour("line", o.line);
+    o.todayLine = colour("todayLine", o.todayLine);
+    o.lineWidth = number("lineWidth", o.lineWidth);
+    o.ring = number("ring", o.ring);
+    o.ringStroke = number("ringStroke", o.ringStroke);
+    o.station = number("station", o.station);
+    return {m, o};
+}
+
 int qtModifiers(const at::Modifiers &m)
 {
     Qt::KeyboardModifiers q;
@@ -431,6 +487,11 @@ QPointF AtramentView::taskBoxPoint(int row) const
     return pagePoint([&](const auto &page) { return page.taskBoxPoint(row); });
 }
 
+QPointF AtramentView::marginTickPoint(int row) const
+{
+    return pagePoint([&](const auto &page) { return page.marginTickPoint(row); });
+}
+
 void AtramentView::commitComposition()
 {
     // The input method's own word first (it keeps it outside the text), then the field's.
@@ -638,8 +699,10 @@ void AtramentView::applyStyle()
         if (m_ruleColor.isValid())
             p.rule = atColor(m_ruleColor);
         p.background = atColor(m_backgroundColor);
+        const auto margin = marginLooks(m_marginLook).first;
         m_journal->entity.update(runtime().app, [&](JournalView &journal, at::Context<JournalView> &cx) {
             journal.setPageStyle(m, p, float(m_documentGutter), cx);
+            journal.setMarginLook(margin, cx);
         });
     }
     forEachPage([this](const PageHandle &page) { styleOne(page); });
@@ -687,6 +750,10 @@ void AtramentView::styleOne(const PageHandle &handle)
         callouts.fill = float(m_calloutFill);
         callouts.radius = float(m_calloutRadius);
         page.setCalloutLook(callouts);
+        // The new look's margin and Linie (pagemargin.cpp).
+        const auto [margin, outline] = marginLooks(m_marginLook);
+        page.setMarginLook(margin, cx);
+        page.setOutlineLook(outline, cx);
         // The edited text coloured by the highlighter's rules (markdownstyles.h) in the code face.
         page.setEditStyles(std::make_shared<const EditStyler>(m_highlighterPalette, p.codeFamily), cx);
         PageView::CodeLook code;
@@ -1096,6 +1163,11 @@ void AtramentView::connectPageSignals(const PageHandle &handle)
                     relayed(guard, act, [](AtramentView &v, int row, int from, int to, bool menu, at::Point p) {
                         Q_EMIT v.reminderChipActivated(row, from, to, menu, p.x, p.y);
                     });
+            page.onMarginTick = relayed(guard, act,
+                                        [](AtramentView &v, int row, const QString &kind, const QString &link,
+                                           bool named, at::Point p) {
+                                            Q_EMIT v.marginTickActivated(row, kind, link, named, p.x, p.y);
+                                        });
             page.onVimKey = [guard] {
                 if (guard)
                     Q_EMIT guard->vimKeyHandled();

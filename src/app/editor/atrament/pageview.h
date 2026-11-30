@@ -48,6 +48,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <algorithm>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -149,6 +151,72 @@ public:
         atrament::Color tint(const QString &type) const;
     };
     void setCalloutLook(const CalloutLook &look);
+    // The margin of the new look (DESIGN.md "The margin"; BlockEditor's margin* values, BlockPartMargin):
+    // a full-height rule left of the text (a page's: a journal day's is the stream's, JournalView),
+    // each drawn row's tick — the most urgent of its BlockListModel marginTicks — on it level with
+    // its first line, its meta label beside it on the desktop, the edited row's dot ringed in the
+    // page's colour. A tick that appears on a row already shown lands (slides `slide` px in and
+    // fades in over `duration` ms; 0: at once). A click on a tick (its label) is onMarginTick's, a
+    // finger held on it too (`named`: name it). Off (`shown` false): nothing of it, nothing moves.
+    struct MarginLook {
+        bool shown = false;
+        bool labels = true; // the desktop's meta labels
+        atrament::Color rule = atrament::rgba(0xff7a666b);
+        atrament::Color reminder = atrament::rgb(0xf2b33d);
+        atrament::Color overdue = atrament::rgb(0xff5d5d);
+        atrament::Color agent = atrament::rgb(0xa58bff);
+        atrament::Color conflict = atrament::rgb(0x5b9dff);
+        atrament::Color edit = atrament::rgb(0xff7a66);
+        atrament::Color reminderText = atrament::rgb(0xf2b33d);
+        atrament::Color overdueText = atrament::rgb(0xf3877c);
+        atrament::Color agentText = atrament::rgb(0xa58bff);
+        atrament::Color conflictText = atrament::rgb(0x5b9dff);
+        atrament::Color ground = atrament::rgb(0xffffff); // the dot's ring: the page's colour
+        float ruleGap = 38;   // from the first level's text to the rule's centre
+        float ruleEdge = 10;  // the rule's least distance from the view's edge (a phone's place)
+        bool atEdge = false;  // the rule at ruleEdge whatever the text's place (a phone)
+        float ruleWidth = 1.5f;
+        float tickWidth = 11;
+        float tickHeight = 3;
+        float tickRadius = 2;
+        float dotSize = 9;
+        float dotRing = 2;
+        float labelGap = 5.5f; // between a label and its tick
+        float labelSize = 11;
+        std::u16string labelFamily; // the mono face ("": the code family)
+        float target = 24;          // a tick's hit area (a touch UI: the touch target)
+        float slide = 4;
+        int duration = 200;
+        // The rule's centre in a view whose text column starts at `contentX`, its first level's text
+        // `gutter` further in.
+        float ruleX(float contentX, float gutter) const
+        {
+            return atEdge ? ruleEdge : std::max(ruleEdge, contentX + gutter - ruleGap);
+        }
+        atrament::Color tickColor(std::u16string_view kind) const;
+        atrament::Color labelColor(std::u16string_view kind) const;
+    };
+    void setMarginLook(const MarginLook &look, atrament::Context<PageView> &cx);
+    const MarginLook &marginLook() const { return m_marginLook; }
+    // A tick of the margin clicked (`named` false) or held (true: a long press names it): row, the
+    // tick's kind and link (BlockListModel's marginTicks: the one drawn), a window point under it.
+    std::function<void(int row, const QString &kind, const QString &link, bool named, atrament::Point at)> onMarginTick;
+    // The outline style "Linie" (Theme.outlineLines; BlockPartBullet, BlockDelegate's guides): the
+    // outline's bullets as rings (`ring`, a `ringStroke` stroke), a block with children a capsule
+    // station `station` tall, indent guide lines `lineWidth` wide in `line` — `todayLine` in the
+    // journal's today (setJournalToday). Off: dots, no guide lines (as before).
+    struct OutlineLook {
+        bool lines = false;
+        atrament::Color line = atrament::rgb(0x9aa0a6);
+        atrament::Color todayLine = atrament::rgb(0xff7a66);
+        float lineWidth = 3;
+        float ring = 9;
+        float ringStroke = 2;
+        float station = 16;
+    };
+    void setOutlineLook(const OutlineLook &look, atrament::Context<PageView> &cx);
+    // A journal day that is today (JournalView): Linie's lines in its todayLine.
+    void setJournalToday(bool today, atrament::Context<PageView> &cx);
     // Code blocks drawn and edited by Atrament (docs/ATRAMENT.md M2 step 5, the first kind of
     // "Blocks with views"): CodeBlockView's sunken panel, its language label, the code in the code
     // face coloured by the highlighter's Code mode (Luau for ```luau / ```lua), edited in place
@@ -291,6 +359,9 @@ public:
     // middle, window px, by the last frame): what the self-tests in the app click (pagepoints.cpp).
     std::optional<atrament::Point> linkPoint(int row, const QString &hrefPart) const;
     std::optional<atrament::Point> taskBoxPoint(int row) const;
+    // The middle of drawn row `row`'s tick on the new look's margin (pagemargin.cpp; nothing
+    // without one).
+    std::optional<atrament::Point> marginTickPoint(int row) const;
     // Where the caret before offset `offset` of the edited field is (its middle, window px; nothing
     // when no block is edited or past its text): the self-tests click a word of the field there.
     std::optional<atrament::Point> editPoint(int offset) const;
@@ -497,6 +568,22 @@ private:
     int m_dragFocus = -1;
     void dragOver(atrament::Point p, atrament::Context<PageView> &cx);
     CalloutLook m_calloutLook;
+    // The margin and Linie (pagemargin.cpp).
+    MarginLook m_marginLook;
+    OutlineLook m_outlineLook;
+    bool m_journalToday = false;
+    // Per row: the kind of its tick the last frame drew ("" none), and when its tick landed (a
+    // landing in progress draws again until it ends).
+    std::unordered_map<quint64, QString> m_tickKinds;
+    std::unordered_map<quint64, std::chrono::steady_clock::time_point> m_tickLandings;
+    // The rule of a page (pageColumn); the margin's parts of row `row` (its tick, label and dot,
+    // `firstLine` its first line's centre from the row's top); Linie's guide lines of a row.
+    std::optional<atrament::AnyElement> marginRule() const;
+    void addMarginParts(atrament::Div &line, std::size_t row, const QModelIndex &index, float firstLine, bool edited);
+    void addOutlineLines(atrament::Div &line, const QModelIndex &index, float firstLine);
+    // The bullet of an outline's list item drawn by Linie: a ring, a capsule station for a block
+    // with children.
+    atrament::AnyElement linesBullet(bool station) const;
     bool m_drawsCode = false;
     CodeLook m_codeLook;
     std::shared_ptr<const EditStyler> m_styles;

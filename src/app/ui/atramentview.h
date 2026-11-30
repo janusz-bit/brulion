@@ -190,6 +190,13 @@ class AtramentView : public brulion::atrament::AtramentItem {
     // errorSize; uiFamily, title).
     Q_PROPERTY(bool drawsCalc MEMBER m_drawsCalc NOTIFY styleChanged FINAL)
     Q_PROPERTY(QVariantMap calcLook MEMBER m_calcLook NOTIFY styleChanged FINAL)
+    // The new look's margin and its outline style Linie (pageview.h MarginLook, OutlineLook; the
+    // QML editor's BlockEditor.margin* / linesRing… values, EditorAtramentPage): { shown, labels,
+    // atEdge, rule, reminder, overdue, agent, conflict, edit, reminderText, overdueText, agentText,
+    // conflictText, ground (colours), ruleGap, ruleEdge, ruleWidth, tickWidth, tickHeight, tickRadius,
+    // dotSize, dotRing, labelGap, labelSize, labelFamily, target, slide, duration; lines, line,
+    // todayLine, lineWidth, ring, ringStroke, station }. Without `shown` / `lines`: as before.
+    Q_PROPERTY(QVariantMap marginLook MEMBER m_marginLook NOTIFY styleChanged FINAL)
     // Charts and Mermaid diagrams, math formulas drawn and edited by Atrament (on by default; off:
     // the QML views host them), and their look: { panel, panelBorder, editingBorder, label, text,
     // muted, border, accent, danger (colours), dark, radius, framedPad, codeSize, codeLineHeight, labelSize,
@@ -382,6 +389,8 @@ public:
     // the self-tests click.
     Q_INVOKABLE QPointF linkPoint(int row, const QString &hrefPart) const;
     Q_INVOKABLE QPointF taskBoxPoint(int row) const;
+    // The middle of drawn row `row`'s tick on the new look's margin, (−1, −1) without one.
+    Q_INVOKABLE QPointF marginTickPoint(int row) const;
     // The middle of a part of the database view in `row` as the last frame drew it, (−1, −1) when
     // not drawn: what the self-tests click and drag — `part` "cell" (`index` the view's row, then
     // `column`), "card" (a board's card or a calendar's pill by the view's row), "group" (a board's
@@ -623,6 +632,9 @@ Q_SIGNALS:
     // A reminder chip of the edited text clicked (`menu` false: BlockEditor.editReminderInText) or
     // right-clicked / held (`menu` true: its menu) at (x, y): the token's editText range.
     void reminderChipActivated(int row, int from, int to, bool menu, qreal x, qreal y);
+    // A tick of the margin clicked (`named` false: BlockEditor.openMarginTick) or held (true: a long
+    // press names it) at (x, y) of this item: its kind and link (BlockListModel's marginTicks).
+    void marginTickActivated(int row, const QString &kind, const QString &link, bool named, qreal x, qreal y);
     // Vim took a key of the edited block (BlockEditor.afterVimKey).
     void vimKeyHandled();
     // "page": a key of the block selection asks the editor first (pageview.h SelectionCommand:
@@ -733,6 +745,7 @@ private:
     QVariantMap m_codeLook;
     bool m_drawsCalc = false;
     QVariantMap m_calcLook;
+    QVariantMap m_marginLook;
     bool m_drawsDiagrams = true;
     bool m_drawsMath = true;
     QVariantMap m_diagramLook;

@@ -243,6 +243,63 @@ AtramentView {
         dark: Theme.dark,
         uiFamily: Theme.fontUi
     })
+    // The new look's margin and Linie (BlockEditor's values: BlockPartMargin's, BlockPartBullet's,
+    // BlockDelegate's guide lines; pageview.h MarginLook, OutlineLook).
+    marginLook: ({
+        shown: editor ? editor.marginShown : false,
+        labels: editor ? editor.marginLabels : true,
+        atEdge: Theme.compact,
+        rule: Theme.marginRule,
+        reminder: Theme.marginTickReminder,
+        overdue: Theme.marginTickOverdue,
+        agent: Theme.marginTickAgent,
+        conflict: Theme.marginTickConflict,
+        edit: Theme.marginTickEdit,
+        reminderText: Theme.warningText,
+        overdueText: Theme.dangerText,
+        agentText: Theme.agent,
+        conflictText: Theme.marginTickConflict,
+        ground: Theme.bg,
+        ruleGap: editor ? editor.marginGap : 38,
+        ruleEdge: editor ? editor.marginEdge : 10,
+        ruleWidth: editor ? editor.marginRuleWidth : 1.5,
+        tickWidth: editor ? editor.marginTickWidth : 11,
+        tickHeight: editor ? editor.marginTickHeight : 3,
+        tickRadius: editor ? editor.marginTickRadius : 2,
+        dotSize: editor ? editor.marginDotSize : 9,
+        dotRing: editor ? editor.marginDotRing : 2,
+        labelGap: editor ? editor.marginLabelGap : 5.5,
+        labelSize: Theme.textXs,
+        labelFamily: Theme.fontMono,
+        target: Theme.touchUi ? Theme.touchTarget : 24,
+        slide: editor ? editor.marginSlide : 4,
+        duration: Theme.duration,
+        lines: editor ? editor.outlineLines : false,
+        line: Theme.fgFaint,
+        todayLine: Theme.accent,
+        lineWidth: editor ? editor.guideLineWidth : 3,
+        ring: editor ? editor.linesRing : 9,
+        ringStroke: editor ? editor.linesRingStroke : 2,
+        station: editor ? editor.linesStation : 16
+    })
+    // A tick of the margin: what it marks opens (BlockEditor.openMarginTick); a finger held on it
+    // names every state of its block, in a tooltip over it.
+    onMarginTickActivated: (row, kind, link, named, x, y) => {
+        if (!root.editor)
+            return
+        if (!named) {
+            root.editor.openMarginTick(row, kind, link, root, x, y)
+            return
+        }
+        tickTipAnchor.x = x
+        tickTipAnchor.y = y
+        tickTip.text = root.editor.marginNamesAt(row)
+        tickTip.open()
+    }
+    Item {
+        id: tickTipAnchor
+        BToolTip { id: tickTip }
+    }
     // The edited text's spell marks (and the drawn rows' with SpellCheck.wholePage), its Vim keys.
     spellCheck: SpellCheck
     spellColor: Theme.danger

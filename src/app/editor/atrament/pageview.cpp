@@ -434,10 +434,11 @@ at::AnyElement PageView::pageColumn()
 {
     PageView *self = this;
     const at::EntityId rootSelf = m_selfId;
-    return at::div()
-            .sizeFull()
-            .bg(m_palette.background)
-            .flexCol()
+    at::Div page = at::div().sizeFull().bg(m_palette.background).flexCol();
+    // The new look's margin rule, under the rows (pagemargin.cpp).
+    if (std::optional<at::AnyElement> rule = marginRule())
+        std::move(page).child(std::move(*rule));
+    return std::move(page)
             // A mouse's release ends a press that may have selected blocks (after the rows' click).
             .onMouseUp(at::MouseButton::Left,
                        [rootSelf](const at::MouseUpEvent &e, at::Window &, at::App &a) {
@@ -566,6 +567,13 @@ at::AnyElement PageView::renderRow(std::size_t row)
     const QString edge = index.data(BlockListModel::SelectionEdgeRole).toString();
     const at::EntityId menuSelf = m_selfId;
     const quint64 rowUid = index.data(BlockListModel::UidRole).toString().toULongLong();
+    // The middle of the row's first line from its top (the margin's tick, Linie's station).
+    float firstLineCentre = m.rowPad + m.lineHeight / 2;
+    if (view == u"heading")
+        firstLineCentre = m.rowPad
+                          + std::round(m.headingSizes[std::clamp(index.data(BlockListModel::HeadingLevelRole).toInt(), 0, 6)]
+                                       * 1.3f)
+                                    / 2;
     auto line = [&] {
         at::Div d = at::div().id(id).pl(m.contentX).py(m.rowPad);
         if (m_controller && !m_controller->readOnly()) {
@@ -603,6 +611,9 @@ at::AnyElement PageView::renderRow(std::size_t row)
             if (std::optional<at::AnyElement> band = selectionBand(int(row)))
                 std::move(d).child(std::move(*band));
         }
+        // The new look's Linie and margin (pagemargin.cpp): nothing unless their looks are on.
+        addOutlineLines(d, index, firstLineCentre);
+        addMarginParts(d, row, index, firstLineCentre, m_input && rowUid == m_editUid);
         return d;
     };
 
@@ -779,6 +790,8 @@ at::AnyElement PageView::renderRow(std::size_t row)
                                  .ariaHidden();
         if (numbered)
             std::move(bullet).child(at::text(u16View(number)));
+        else if (m_outlineLook.lines && !m.documentMode) // Linie: a ring, a parent's capsule station
+            std::move(bullet).child(linesBullet(index.data(BlockListModel::HasChildrenRole).toBool()));
         else
             std::move(bullet).child(at::div().size(6).rounded(3).bg(m_palette.muted));
         if (!m.documentMode && onBulletClick) {
