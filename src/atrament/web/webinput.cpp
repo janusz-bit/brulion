@@ -188,6 +188,48 @@ std::pair<int, int> fitWithin(int width, int height, int maxSide)
     return {std::max(1, int(std::lround(width * k))), std::max(1, int(std::lround(height * k)))};
 }
 
+std::vector<std::string> linesOf(std::string_view text)
+{
+    std::vector<std::string> lines;
+    for (std::size_t start = 0; start < text.size();) {
+        const std::size_t end = std::min(text.find('\n', start), text.size());
+        if (end > start)
+            lines.emplace_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return lines;
+}
+
+DropActions dropActionsFromDom(std::string_view effectAllowed)
+{
+    static constexpr std::pair<std::string_view, DropActions> kEffects[] = {
+            {"copy", DropActions(DropAction::Copy)},
+            {"move", DropActions(DropAction::Move)},
+            {"link", DropActions(DropAction::Link)},
+            {"copyMove", dropActions({DropAction::Copy, DropAction::Move})},
+            {"copyLink", dropActions({DropAction::Copy, DropAction::Link})},
+            {"linkMove", dropActions({DropAction::Link, DropAction::Move})},
+            {"all", dropActions({DropAction::Copy, DropAction::Move, DropAction::Link})},
+            {"uninitialized", dropActions({DropAction::Copy, DropAction::Move, DropAction::Link})},
+    };
+    for (const auto &[name, actions] : kEffects)
+        if (name == effectAllowed)
+            return actions;
+    return 0;
+}
+
+std::vector<std::string> dragTypesFromDom(std::string_view types)
+{
+    std::vector<std::string> out;
+    for (std::string type : linesOf(types)) {
+        if (type == "Files")
+            type = "text/uri-list";
+        if (std::find(out.begin(), out.end(), type) == out.end())
+            out.push_back(std::move(type));
+    }
+    return out;
+}
+
 void premultiply(std::vector<std::uint8_t> &rgba)
 {
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
@@ -445,6 +487,50 @@ void WebInput::mirrorEdited(const TextMirror &before, std::u16string_view after,
     h->replaceText(Range{before.base + int(d.from), before.base + int(d.to)}, d.inserted);
     const int n = h->textLength();
     h->setSelection({std::clamp(before.base + selectionStart, 0, n), std::clamp(before.base + selectionEnd, 0, n)});
+}
+
+// The action within what the source allows; none otherwise.
+DropAction WebInput::allowed(DropAction action) const
+{
+    return (m_dragAllowed & DropActions(action)) != 0 ? action : DropAction::None;
+}
+
+DropAction WebInput::dragEnter(Point position, std::string_view types, std::string_view effectAllowed)
+{
+    m_drop = {};
+    m_dragAllowed = dropActionsFromDom(effectAllowed);
+    const DragOffer offer{dragTypesFromDom(types), m_dragAllowed};
+    m_dragAction = allowed(dragEntered ? dragEntered(position, offer) : DropAction::None);
+    return m_dragAction;
+}
+
+DropAction WebInput::dragOver(Point position)
+{
+    m_dragAction = allowed(dragMoved ? dragMoved(position) : DropAction::None);
+    return m_dragAction;
+}
+
+void WebInput::dragLeave()
+{
+    m_dragAction = DropAction::None;
+    m_drop = {};
+    if (dragLeft)
+        dragLeft();
+}
+
+void WebInput::dropText(std::string mimeType, std::u16string text)
+{
+    m_drop.texts.emplace_back(std::move(mimeType), std::move(text));
+}
+
+bool WebInput::drop(Point position, std::string_view paths)
+{
+    DragData data = std::exchange(m_drop, {});
+    const DropAction action = std::exchange(m_dragAction, DropAction::None);
+    if (action == DropAction::None || !dropped)
+        return false;
+    data.files = linesOf(paths);
+    return dropped(position, data, action);
 }
 
 bool WebInput::stroke(const Keystroke &k)

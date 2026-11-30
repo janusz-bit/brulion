@@ -214,6 +214,12 @@ private Q_SLOTS:
     void twoFingersPinch();
     void fileInputFromAPickRequest();
     void decodedSizeAndPremultiplied();
+    void dropEffectsFromTheDom_data();
+    void dropEffectsFromTheDom();
+    void dragTypesAndLines();
+    void dragOverTheWindow();
+    void dropTextsAndFiles();
+    void dropRefusedOrLeft();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -928,6 +934,139 @@ void TestAtramentWeb::decodedSizeAndPremultiplied()
     std::vector<std::uint8_t> px{255, 128, 0, 255, 200, 100, 50, 128, 10, 20, 30, 0};
     premultiply(px);
     QCOMPARE(px, (std::vector<std::uint8_t>{255, 128, 0, 255, 100, 50, 25, 128, 0, 0, 0, 0}));
+}
+
+// A DataTransfer's effectAllowed as the actions a drop may take (the DOM's names).
+void TestAtramentWeb::dropEffectsFromTheDom_data()
+{
+    QTest::addColumn<QString>("effectAllowed");
+    QTest::addColumn<int>("actions");
+    const int copy = int(DropAction::Copy), move = int(DropAction::Move), link = int(DropAction::Link);
+    QTest::newRow("none") << u"none"_s << 0;
+    QTest::newRow("copy") << u"copy"_s << copy;
+    QTest::newRow("move") << u"move"_s << move;
+    QTest::newRow("link") << u"link"_s << link;
+    QTest::newRow("copyMove") << u"copyMove"_s << (copy | move);
+    QTest::newRow("copyLink") << u"copyLink"_s << (copy | link);
+    QTest::newRow("linkMove") << u"linkMove"_s << (link | move);
+    QTest::newRow("all") << u"all"_s << (copy | move | link);
+    QTest::newRow("uninitialized") << u"uninitialized"_s << (copy | move | link); // (from outside the page)
+    QTest::newRow("unknown") << u"wszystko"_s << 0;
+}
+
+void TestAtramentWeb::dropEffectsFromTheDom()
+{
+    QFETCH(QString, effectAllowed);
+    QFETCH(int, actions);
+    QCOMPARE(int(dropActionsFromDom(effectAllowed.toStdString())), actions);
+}
+
+// DataTransfer.types: files ("Files") are an offer's text/uri-list, as the other platforms say.
+void TestAtramentWeb::dragTypesAndLines()
+{
+    QCOMPARE(dragTypesFromDom("text/plain\nFiles\ntext/html"),
+             (std::vector<std::string>{"text/plain", "text/uri-list", "text/html"}));
+    QCOMPARE(dragTypesFromDom("Files\ntext/uri-list"), (std::vector<std::string>{"text/uri-list"}));
+    QVERIFY(dragTypesFromDom("").empty());
+    QCOMPARE(linesOf("/dropped/1/żółw.png\n\n/dropped/1/b.txt\n"),
+             (std::vector<std::string>{"/dropped/1/żółw.png", "/dropped/1/b.txt"}));
+    QVERIFY(linesOf("").empty());
+}
+
+namespace {
+
+// WebInput's drag and drop into a recording window: what it was told, what it answers.
+struct DragRig {
+    WebInput input;
+    DropAction answer = DropAction::Copy; // what the element under the pointer would take
+    std::vector<std::string> calls;
+    std::optional<DragOffer> offer;
+    std::optional<DragData> data;
+    DropAction chosen = DropAction::None;
+    bool takes = true;
+    DragRig()
+    {
+        input.dragEntered = [this](Point p, const DragOffer &o) {
+            calls.push_back("enter " + std::to_string(int(p.x)));
+            offer = o;
+            return answer;
+        };
+        input.dragMoved = [this](Point p) {
+            calls.push_back("move " + std::to_string(int(p.x)));
+            return answer;
+        };
+        input.dragLeft = [this] { calls.push_back("leave"); };
+        input.dropped = [this](Point p, const DragData &d, DropAction a) {
+            calls.push_back("drop " + std::to_string(int(p.x)));
+            data = d;
+            chosen = a;
+            return takes;
+        };
+    }
+};
+
+} // namespace
+
+// The element's answer is the dropEffect, within what the source allows.
+void TestAtramentWeb::dragOverTheWindow()
+{
+    DragRig r;
+    QCOMPARE(int(r.input.dragEnter({10, 5}, "text/plain\nFiles", "copyMove")), int(DropAction::Copy));
+    QCOMPARE(r.offer->mimeTypes, (std::vector<std::string>{"text/plain", "text/uri-list"}));
+    QCOMPARE(int(r.offer->allowed), int(DropAction::Copy) | int(DropAction::Move));
+    r.answer = DropAction::Move;
+    QCOMPARE(int(r.input.dragOver({20, 5})), int(DropAction::Move));
+    r.answer = DropAction::Link; // not allowed by the source: none
+    QCOMPARE(int(r.input.dragOver({30, 5})), int(DropAction::None));
+    QCOMPARE(r.calls, (std::vector<std::string>{"enter 10", "move 20", "move 30"}));
+    // No window listening: nothing taken.
+    WebInput bare;
+    QCOMPARE(int(bare.dragEnter({1, 1}, "Files", "all")), int(DropAction::None));
+    QCOMPARE(int(bare.dragOver({1, 1})), int(DropAction::None));
+    bare.dragLeave();
+    QVERIFY(!bare.drop({1, 1}, ""));
+}
+
+// The drop: its texts, then its files' paths (written by the page), with the last action answered.
+void TestAtramentWeb::dropTextsAndFiles()
+{
+    DragRig r;
+    r.input.dragEnter({10, 5}, "text/plain\nFiles", "all");
+    r.input.dragOver({40, 5});
+    r.input.dropText("text/plain", u"Zażółć gęślą jaźń");
+    r.input.dropText("text/uri-list", u"https://example.com/łąka");
+    QVERIFY(r.input.drop({40, 6}, "/dropped/3/łąka.png\n/dropped/3/notatka.md"));
+    QCOMPARE(r.calls.back(), std::string("drop 40"));
+    QCOMPARE(int(r.chosen), int(DropAction::Copy));
+    QCOMPARE(r.data->texts.size(), std::size_t(2));
+    QCOMPARE(r.data->texts[0].first, std::string("text/plain"));
+    QVERIFY(r.data->texts[0].second == u"Zażółć gęślą jaźń");
+    QCOMPARE(r.data->files, (std::vector<std::string>{"/dropped/3/łąka.png", "/dropped/3/notatka.md"}));
+    // The next drag starts empty.
+    r.input.dragEnter({10, 5}, "Files", "copy");
+    QVERIFY(r.input.drop({10, 5}, "/dropped/4/a.txt"));
+    QVERIFY(r.data->texts.empty());
+    QCOMPARE(r.data->files, (std::vector<std::string>{"/dropped/4/a.txt"}));
+}
+
+// A drop where the element took nothing, or after the drag left: not delivered as taken.
+void TestAtramentWeb::dropRefusedOrLeft()
+{
+    DragRig r;
+    r.answer = DropAction::None;
+    QCOMPARE(int(r.input.dragEnter({10, 5}, "text/plain", "copy")), int(DropAction::None));
+    QVERIFY(!r.input.drop({10, 5}, "")); // nothing would take it: not told
+    QCOMPARE(r.calls, (std::vector<std::string>{"enter 10"}));
+    r.answer = DropAction::Copy;
+    r.input.dragEnter({10, 5}, "text/plain", "copy");
+    r.input.dropText("text/plain", u"x");
+    r.input.dragLeave();
+    QCOMPARE(r.calls.back(), std::string("leave"));
+    QVERIFY(!r.input.drop({10, 5}, "")); // (left: the drag is over)
+    r.input.dragEnter({10, 5}, "text/plain", "copy");
+    r.takes = false;
+    QVERIFY(!r.input.drop({10, 5}, "")); // the element refused it at the drop
+    QVERIFY(r.data->texts.empty());      // (the text of the drag that left is gone)
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

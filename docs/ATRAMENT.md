@@ -4106,6 +4106,19 @@ the platform's clipboard), then the browser's `copy` event takes that text (and
 event, whose text becomes the platform's clipboard before the app gets ctrl-v — the browser gives a
 page the clipboard only in those events.
 
+**Drag and drop** (2026-11-30; `WebInput::dragEnter` … `drop`, the window's drag callbacks): the
+canvas's `dragenter` / `dragover` hand the DataTransfer's types (its files, "Files", as
+`text/uri-list`, as the other platforms offer them) and `effectAllowed` (`dropActionsFromDom`; a
+drag from another app is "uninitialized": any) to the window; the action the element under the
+point takes — within what the source allows — is the event's `dropEffect`, and only then is the
+browser's default prevented, so a drop where nothing takes it stays the browser's. At the drop its
+texts are read by type, its files written under `/dropped/<n>/` (as the picker's, the same
+`writeFiles`), and the window gets them with the action answered last. Tested natively
+(`tst_atrament_web`: the effects, the types, what the window is told and answers, a refused or
+left drag) and in Chromium (a DragEvent's DataTransfer with a text and a file: refused over the
+gallery, which takes no drop, the file written); a drop onto an element that takes one waits for
+the first such element (the app's attachments).
+
 **Accessibility** (D13's browser half; `web/webaccessibility.h`): the browser's screen readers read
 the page's DOM, so the window's tree becomes a hidden one — an element per node, absolutely placed
 over the canvas where the node is (so a phone's touch exploration finds it), with its ARIA role
@@ -4137,11 +4150,12 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 38 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 40 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
 and an autocorrect replacing a word in it (a composition over a replacement range), Android's
 `input` events,
-ctrl-a ctrl-c and the `copy` event's text, a `paste` event, the keyboard back on the textarea after the
+ctrl-a ctrl-c and the `copy` event's text, a `paste` event, a drag and drop from outside (refused
+where nothing takes it, its file written), the keyboard back on the textarea after the
 page's focus left and came back (and a composition through it), the canvas at its device pixels
 when zoomed, the wheel and a finger scrolling the
 long list, and the browser's own accessibility tree (`Accessibility.getFullAXTree`: what a screen
@@ -4182,8 +4196,8 @@ files have no paths; a folder's own folders kept, names without separators), tho
 `done`; its `cancel` event an empty answer. SaveFile has no file input (the browser saves by
 downloading): false.
 
-**Not yet**: WebGL2 (the GPU stream's fallback where there is no WebGPU), the pen, a second window, drag and drop (a drop API in
-`ui/platform.h`), fonts fetched when first needed (the gallery shows every face at once; the app's
+**Not yet**: the pen, a second window, a drop onto an element that takes one (none does yet; the
+drag's web side is above), fonts fetched when first needed (the gallery shows every face at once; the app's
 rarer faces could wait), a photo's EXIF orientation checked (the browser applies it; no test
 picture yet), and on real devices: Gboard's autocorrect and gesture typing on the
 mirror in Chrome on Android, Firefox's and Safari's input methods.

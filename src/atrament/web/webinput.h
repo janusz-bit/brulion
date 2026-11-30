@@ -103,6 +103,15 @@ std::pair<int, int> fitWithin(int width, int height, int maxSide);
 // ImageData's straight RGBA premultiplied in place (the decoders' contract).
 void premultiply(std::vector<std::uint8_t> &rgba);
 
+// The lines of `text` ('\n' between them), the empty ones left out: the page's lists of paths.
+std::vector<std::string> linesOf(std::string_view text);
+// A DataTransfer's effectAllowed as the actions a drop may take ("uninitialized", a drag from
+// outside the page: any; an unknown name: none).
+DropActions dropActionsFromDom(std::string_view effectAllowed);
+// A DataTransfer's types (newline-separated) as an offer's MIME types: its files ("Files") are
+// text/uri-list, as on the other platforms; each once.
+std::vector<std::string> dragTypesFromDom(std::string_view types);
+
 enum class MouseAction : std::uint8_t { Down, Up, Move, Leave };
 enum class TouchAction : std::uint8_t { Start, Move, End, Cancel };
 
@@ -149,6 +158,23 @@ public:
     void mirrorEdited(const TextMirror &before, std::u16string_view after, int selectionStart, int selectionEnd,
                       std::optional<std::u16string_view> composition);
 
+    // Drag and drop onto the canvas (PlatformWindow::Callbacks' drag and drop): the window's
+    // answers, none where nothing listens.
+    std::function<DropAction(Point, const DragOffer &)> dragEntered;
+    std::function<DropAction(Point)> dragMoved;
+    std::function<void()> dragLeft;
+    std::function<bool(Point, const DragData &, DropAction)> dropped;
+    // dragenter / dragover: the action the element under the point takes (the dropEffect the
+    // page answers), within what the source allows.
+    DropAction dragEnter(Point position, std::string_view types, std::string_view effectAllowed);
+    DropAction dragOver(Point position);
+    void dragLeave();
+    // The drop: each of its texts by type, then the files the page wrote (their paths,
+    // newline-separated) — given to the window with the action answered last; true when an
+    // element took it.
+    void dropText(std::string mimeType, std::u16string text);
+    bool drop(Point position, std::string_view paths);
+
     Point pointer() const { return m_pointer; }
     Modifiers modifiers() const { return m_modifiers; }
 
@@ -157,6 +183,7 @@ private:
     bool stroke(const Keystroke &keystroke);
 
     bool pinchStep(TouchPhase phase, Point center, float scale);
+    DropAction allowed(DropAction action) const;
 
     Point m_pointer;
     Modifiers m_modifiers;
@@ -166,6 +193,9 @@ private:
     float m_pinchDistance = 0;
     PointerKind m_pinchPointer = PointerKind::Touch;
     std::optional<MouseButton> m_pressed;
+    DropActions m_dragAllowed = 0;
+    DropAction m_dragAction = DropAction::None; // answered last (None: no drag, or refused)
+    DragData m_drop;                            // the drop's texts so far
 };
 
 } // namespace brulion::atrament::web

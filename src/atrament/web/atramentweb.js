@@ -37,6 +37,38 @@ addToLibrary({
         _free(p);
       }
     },
+    // Calls f(pointer) with `s` as UTF-8 (null-terminated) in the module's memory.
+    withUtf8(s, f) {
+      const bytes = lengthBytesUTF8(s) + 1;
+      const p = _malloc(bytes);
+      stringToUTF8(s, p, bytes);
+      try {
+        return f(p);
+      } finally {
+        _free(p);
+      }
+    },
+    // A file's name as a path part: no separators, no newlines, never "." or "..".
+    safeName(name) {
+      const s = name.replace(/[\/\n\r\0]/g, '_');
+      return s === '.' || s === '..' || !s ? '_' : s;
+    },
+    // Files written into the module's file system under `root` (folders kept: a picked folder's
+    // relative paths); their paths.
+    async writeFiles(root, files) {
+      const paths = [];
+      for (const file of files) {
+        const parts = (file.webkitRelativePath || file.name).split('/').map(AtramentWeb.safeName);
+        const path = `${root}/${parts.join('/')}`;
+        FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+        FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
+        paths.push(path);
+      }
+      return paths;
+    },
+    drops: 0,
+    // A drag's answer (DropAction's bits) as the DragEvent's dropEffect.
+    effects: { 1: 'copy', 2: 'move', 4: 'link' },
     at(e) {
       const r = AtramentWeb.canvas.getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
@@ -240,6 +272,33 @@ addToLibrary({
         _atrament_web_pointer(0, 3, x, y, 0, 0, W.mods(e), e.timeStamp);
       });
       c.addEventListener('contextmenu', (e) => e.preventDefault());
+      // Drag and drop onto the canvas (WebInput's drag*): the offer's types and allowed effects in,
+      // the action Atrament's element takes out as the dropEffect (none: the browser's default
+      // stays — no drop here). At the drop its texts, then its files written under /dropped/<n>/
+      // (as a picker's), their paths.
+      const drag = (kind) => (e) => {
+        const [x, y] = W.at(e);
+        const dt = e.dataTransfer;
+        const action = W.withUtf8([...dt.types].join('\n'), (types) =>
+          W.withUtf8(dt.effectAllowed || 'uninitialized', (allowed) => _atrament_web_drag(kind, x, y, types, allowed)));
+        dt.dropEffect = W.effects[action] || 'none';
+        if (action)
+          e.preventDefault();
+      };
+      c.addEventListener('dragenter', drag(0));
+      c.addEventListener('dragover', drag(1));
+      c.addEventListener('dragleave', () => _atrament_web_drag_leave());
+      c.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        const [x, y] = W.at(e);
+        const dt = e.dataTransfer;
+        // (The data is readable only now, before the files are read.)
+        for (const type of dt.types)
+          if (type !== 'Files')
+            W.withUtf8(type, (mime) => W.withString(dt.getData(type), (p, n) => _atrament_web_drop_text(mime, p, n)));
+        const paths = await W.writeFiles(`/dropped/${++W.drops}`, [...dt.files]);
+        W.withUtf8(paths.join('\n'), (p) => _atrament_web_drop(x, y, p));
+      });
       c.addEventListener('wheel', (e) => {
         const [x, y] = W.at(e);
         const handled = _atrament_web_wheel(x, y, e.deltaX, e.deltaY, e.deltaMode, W.mods(e));
@@ -351,7 +410,8 @@ addToLibrary({
     },
   },
 
-  atrament_web_attach__deps: ['$AtramentWeb', '$stringToUTF16', '$UTF16ToString', '$FS', 'malloc', 'free'],
+  atrament_web_attach__deps: ['$AtramentWeb', '$stringToUTF16', '$UTF16ToString', '$FS', '$stringToUTF8',
+    '$lengthBytesUTF8', 'malloc', 'free'],
   atrament_web_attach: function () {
     const W = AtramentWeb;
     W.canvas = document.getElementById('atrament');
@@ -419,7 +479,8 @@ addToLibrary({
   // A file input for WebPlatform::pickFiles: the chosen files written under /picked/<id>/ (their
   // folders kept for a folder's), their paths back to atrament_web_picked; nothing chosen
   // (cancelled): an empty answer.
-  atrament_web_pick__deps: ['$UTF16ToString', '$FS', '$stringToUTF8', '$lengthBytesUTF8', 'malloc', 'free'],
+  atrament_web_pick__deps: ['$AtramentWeb', '$UTF16ToString', '$FS', '$stringToUTF8', '$lengthBytesUTF8', 'malloc',
+    'free'],
   atrament_web_pick: function (id, accept, acceptLength, multiple, directory) {
     const input = document.createElement('input');
     input.type = 'file';
@@ -440,23 +501,8 @@ addToLibrary({
         _free(p);
       }
     };
-    // A file's name as a path part: no separators, no newlines, never "." or "..".
-    const safe = (name) => {
-      const s = name.replace(/[\/\n\r\0]/g, '_');
-      return s === '.' || s === '..' || !s ? '_' : s;
-    };
-    input.addEventListener('change', async () => {
-      const root = `/picked/${id}`;
-      const paths = [];
-      for (const file of input.files) {
-        const parts = (file.webkitRelativePath || file.name).split('/').map(safe);
-        const path = `${root}/${parts.join('/')}`;
-        FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
-        FS.writeFile(path, new Uint8Array(await file.arrayBuffer()));
-        paths.push(path);
-      }
-      answer(paths);
-    }, { once: true });
+    input.addEventListener('change', async () => answer(await AtramentWeb.writeFiles(`/picked/${id}`, input.files)),
+      { once: true });
     input.addEventListener('cancel', () => answer([]), { once: true });
     input.click();
   },

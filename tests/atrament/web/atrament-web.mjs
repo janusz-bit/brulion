@@ -327,6 +327,29 @@ async function check(args, url) {
     // Saving has no file input: no picker.
     expect(await evaluate(cdp, "window.atramentWeb.pickForTest(3, '')") === 0, 'no picker for saving');
 
+    // Drag and drop onto the canvas (DragEvents with a DataTransfer, as a drag from another app):
+    // over the gallery nothing takes a drop, so the dropEffect is none and the browser's default
+    // stays; the drop's handler reads its texts and writes its files under /dropped/<n>/.
+    const dnd = await evaluate(cdp, `(async () => {
+      const c = document.getElementById('atrament');
+      const dt = new DataTransfer();
+      dt.setData('text/plain', 'Zażółć gęślą jaźń');
+      dt.items.add(new File(['# Notatka\\nłąka'], 'notatka.md', { type: 'text/markdown' }));
+      const at = { clientX: 300, clientY: 300, bubbles: true, cancelable: true, dataTransfer: dt };
+      c.dispatchEvent(new DragEvent('dragenter', at));
+      const over = new DragEvent('dragover', at);
+      c.dispatchEvent(over);
+      c.dispatchEvent(new DragEvent('drop', at));
+      for (let i = 0; i < 50 && window.atramentWeb.drops < 1; i++) await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 50));
+      let file = null;
+      try { file = window.atramentWeb.readFile('/dropped/1/notatka.md'); } catch { /* not written */ }
+      return { effect: dt.dropEffect, prevented: over.defaultPrevented, file };
+    })()`, true);
+    expect(dnd.effect === 'none' && !dnd.prevented, 'a drag over nothing that takes it is refused (dropEffect none)',
+      JSON.stringify(dnd));
+    expect(dnd.file === '# Notatka\nłąka', 'a dropped file is written under /dropped/<n>/', JSON.stringify(dnd));
+
     // The long list: the wheel, then a finger.
     await click(cdp, 100, 176);
     await settle(cdp);

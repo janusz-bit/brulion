@@ -62,6 +62,19 @@ public:
         m_input.send = [this](const PlatformInput &in) { return m_callbacks.input && m_callbacks.input(in); };
         m_input.handler = [this] { return m_callbacks.inputHandler ? m_callbacks.inputHandler() : nullptr; };
         m_input.setClipboard = [this](std::u16string_view text) { m_platform.setClipboardFromPage(text); };
+        m_input.dragEntered = [this](Point p, const DragOffer &offer) {
+            return m_callbacks.dragEntered ? m_callbacks.dragEntered(p, offer) : DropAction::None;
+        };
+        m_input.dragMoved = [this](Point p) {
+            return m_callbacks.dragMoved ? m_callbacks.dragMoved(p) : DropAction::None;
+        };
+        m_input.dragLeft = [this] {
+            if (m_callbacks.dragLeft)
+                m_callbacks.dragLeft();
+        };
+        m_input.dropped = [this](Point p, const DragData &data, DropAction action) {
+            return m_callbacks.dropped && m_callbacks.dropped(p, data, action);
+        };
         g_window = this;
         atrament_web_attach();
         setTitle(options.title);
@@ -294,16 +307,8 @@ bool WebPlatform::pickFiles(const FilePickRequest &request, std::function<void(s
 void WebPlatform::picked(int id, std::string_view paths)
 {
     auto pick = m_picks.extract(id); // (none: answered already)
-    if (!pick)
-        return;
-    std::vector<std::string> chosen;
-    for (std::size_t start = 0; start < paths.size();) {
-        const std::size_t end = std::min(paths.find('\n', start), paths.size());
-        if (end > start)
-            chosen.emplace_back(paths.substr(start, end - start));
-        start = end + 1;
-    }
-    pick.mapped()(std::move(chosen));
+    if (pick)
+        pick.mapped()(linesOf(paths));
 }
 
 void WebPlatform::writeClipboard(std::u16string_view text)
@@ -384,6 +389,35 @@ EMSCRIPTEN_KEEPALIVE int atrament_web_pick_for_test(int kind, const char16_t *mi
 }
 
 // The page's colour scheme, motion or contrast preference changed.
+// Drag and drop onto the canvas (atramentweb.js; WebInput's drag*): dragenter (kind 0) and
+// dragover (1) answer the action taken (DropAction's bits; 0: none), the drop its texts one by one,
+// then the files' paths (newline-separated) — 1 when an element took it.
+EMSCRIPTEN_KEEPALIVE int atrament_web_drag(int kind, double x, double y, const char *types, const char *effectAllowed)
+{
+    if (!g_window)
+        return 0;
+    const Point p{float(x), float(y)};
+    brulion::atrament::web::WebInput &in = g_window->input();
+    return int(kind == 0 ? in.dragEnter(p, types, effectAllowed) : in.dragOver(p));
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_drag_leave()
+{
+    if (g_window)
+        g_window->input().dragLeave();
+}
+
+EMSCRIPTEN_KEEPALIVE void atrament_web_drop_text(const char *mimeType, const char16_t *text, int length)
+{
+    if (g_window)
+        g_window->input().dropText(mimeType, std::u16string(text, std::size_t(length)));
+}
+
+EMSCRIPTEN_KEEPALIVE int atrament_web_drop(double x, double y, const char *paths)
+{
+    return g_window && g_window->input().drop(Point{float(x), float(y)}, paths ? paths : "") ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE void atrament_web_appearance_changed()
 {
     if (g_window)
