@@ -178,6 +178,7 @@ Win32Window::~Win32Window()
     if (m_uia)
         m_uia->detach();
     m_tsf.reset();
+    m_gpu.reset();
     SetWindowLongPtrW(m_hwnd, GWLP_USERDATA, 0);
     DestroyWindow(m_hwnd);
 }
@@ -218,6 +219,15 @@ void Win32Window::present(const Scene &scene, Atlas &atlas)
     GetClientRect(m_hwnd, &client);
     const int w = std::max(1, int(client.right - client.left));
     const int h = std::max(1, int(client.bottom - client.top));
+    // The GPU renderer first (BRULION_ATRAMENT_RENDERER=gpu, where it is built and an adapter is);
+    // false: this frame through the DIB.
+    if (m_gpu.present(NativeSurface{NativeSurface::Win32{GetModuleHandleW(nullptr), m_hwnd}}, scene, atlas, w, h,
+                      white())) {
+        m_dib.clear(); // (WM_PAINT has no DIB to repaint: the swap chain shows the frame)
+        ValidateRect(m_hwnd, nullptr);
+        ++m_platform.m_frames;
+        return;
+    }
     if (m_target.width != w || m_target.height != h)
         m_target.resize(w, h);
     m_renderer.render(scene, atlas, m_target, white());
