@@ -16,3 +16,10 @@ if(TARGET brulion_atrament_webgpu)
         LIBS brulion_atrament_webgpu brulion_atrament_raster Qt6::Gui)
     target_include_directories(tst_atrament_gpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 endif()
+# The WebGL2 renderer (OpenGL ES 3.0) against the CPU renderer on a native GLES 3 context through
+# EGL (Mesa's surfaceless platform), where Atrament has it (src/atrament/gpu/CMakeLists.txt).
+if(TARGET brulion_atrament_webgl2 AND NOT EMSCRIPTEN)
+    brulion_add_test(tst_atrament_webgl2 SOURCES tst_atrament_webgl2.cpp framecases.h ../gpucases.h
+        LIBS brulion_atrament_webgl2 brulion_atrament_raster Qt6::Gui)
+    target_include_directories(tst_atrament_webgl2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+endif()

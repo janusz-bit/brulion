@@ -22,6 +22,38 @@ else()
         set(_webgpu_found ON)
     endif()
 endif()
+# The WebGL2 renderer (webgl2renderer.h): in the browser's GPU build, the browsers without WebGPU
+# (the GPU presenter falls back to it); natively wherever EGL and GLES 3 are (Linux: its test on
+# Mesa, tests/atrament/gpu/tst_atrament_webgl2).
+set(_glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/atrament.glsl)
+set(_glsl_cpp ${CMAKE_CURRENT_BINARY_DIR}/atramentglsl.cpp)
+set(_webgl2_libs "")
+set(_webgl2_found OFF)
+if(EMSCRIPTEN)
+    set(_webgl2_found ${BRULION_ATRAMENT_WEBGPU_WEB})
+elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(ATRAMENT_GLES3 QUIET IMPORTED_TARGET glesv2 egl)
+    endif()
+    if(ATRAMENT_GLES3_FOUND)
+        set(_webgl2_found ON)
+        set(_webgl2_libs PkgConfig::ATRAMENT_GLES3)
+    endif()
+endif()
+if(_webgl2_found)
+    add_custom_command(OUTPUT ${_glsl_cpp}
+        COMMAND ${CMAKE_COMMAND} -DIN=${_glsl} -DOUT=${_glsl_cpp} -DNAME=kAtramentGlsl
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/embedwgsl.cmake
+        DEPENDS ${_glsl} ${CMAKE_CURRENT_SOURCE_DIR}/embedwgsl.cmake VERBATIM)
+    brulion_add_atrament_module(webgl2
+        SOURCES webgl2renderer.cpp webgl2renderer.h pagesync.h shaders/atrament.glsl ${_glsl_cpp}
+        DEPS gpu LIBS ${_webgl2_libs})
+    if(EMSCRIPTEN)
+        target_link_options(brulion_atrament_webgl2 PUBLIC -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2)
+    endif()
+endif()
+
 # The platforms' hook (gpupresenter.h): always built; with the WebGPU renderer where it is.
 brulion_add_atrament_module(gpupresent
     SOURCES gpupresenter.cpp gpupresenter.h
