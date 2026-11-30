@@ -7,11 +7,12 @@ brulion: document
 
 Here you'll find what changed in every version of Brulion, newest first. Full release notes with downloads are on GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.36.0 — November 30, 2026
+## 0.36.1 — December 1, 2026
 
 **New**
 - **Views drawn by Atrament, now by default** — the lists, the calendar (a swipe turns the month and the week on the phone too), search, the AI chat's messages, Code mode's file view and diff, Settings, the graph (pinch to zoom), canvases, the PDF viewer, pictures, the sound and video screen, the drawing editor's paper, the gym's, flashcards' and habits' pages, embedded database views, the notices, the status bar and the phone's bottom bar. **Settings → Application → For developers → Draw the views with Atrament** turns it off.
-- **A new look to try** — **Settings → Appearance → New look**: true black and cool paper, notes in Literata, and a **margin** whose marks show a reminder (amber) or an overdue task (crimson); **Outline style → Lines** draws bullets as stations on a line.
+- **A new look to try** — **Settings → Appearance → New look**: true black and cool paper, notes in Literata, and a **margin** whose marks show a reminder (amber) or an overdue task (crimson); **Outline style → Lines** draws bullets as stations on a line. Tasks are in it (overdue first, chips that never cut, swipe for Tomorrow or Delete); All pages names the system folders in your language; the graph keeps its labels inside.
+- **Your notes' font in the editor drawn by Atrament** (Literata in the new look); SVG pictures in notes drawn by Brulion itself.
 - **For extensions** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` and an icon for `b.ui.run`.
 
 **Changes**
@@ -20,10 +21,11 @@ Here you'll find what changed in every version of Brulion, newest first. Full re
 - **Free memory given back** as soon as the app leaves the front.
 
 **Fixes**
-- Pasting a link no longer offers to save "1 picture from the internet"; adding a task to a page with a database view no longer closes the app; the graph zooms with two fingers on the phone again.
+- Pasting a link no longer offers to save "1 picture from the internet"; adding a task to a page with a database view no longer closes the app; the graph zooms with two fingers on the phone again; a click on the rail is no longer lost while the focus moves; pictures in a Word export kept as PNG or JPEG, turned the right way up.
 
 **Note**
-- Atrament on its own platforms draws through the graphics card on Linux with Wayland by default; screen readers, input methods, drag and drop and the system's file pickers work there.
+- Atrament on its own platforms draws through the graphics card on Linux with Wayland by default; screen readers, input methods, drag and drop and the system's file pickers work there; the journal opens on Android without Qt Quick (in your language, for a finger) and keeps its place; on Windows screen readers follow the caret through paragraphs and read the formatting.
+- 0.36.0 was tagged but not published: its release stopped on tests with November's dates.
 
 ## 0.35.0 — November 29, 2026
 

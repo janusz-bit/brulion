@@ -7,11 +7,12 @@ brulion: document
 
 Hier findest du, was sich in jeder Version von Brulion geändert hat, die neueste zuerst. Die vollständigen Versionshinweise mit Downloads stehen auf GitHub: https://github.com/janusz-bit/brulion/releases
 
-## 0.36.0 — 30. November 2026
+## 0.36.1 — 1. Dezember 2026
 
 **Neu**
 - **Ansichten mit Atrament gezeichnet, jetzt standardmäßig** — die Listen, der Kalender (Monat und Woche auch auf dem Telefon mit einem Wisch geblättert), die Suche, die Nachrichten des KI-Chats, Dateiansicht und Diff des Code-Modus, die Einstellungen, der Graph (mit zwei Fingern zoomen), Canvases, der PDF-Betrachter, Bilder, der Audio- und Videobildschirm, das Papier des Zeichen-Editors, die Seiten von Training, Karteikarten und Gewohnheiten, eingebettete Datenbankansichten, die Hinweise, die Statusleiste und die untere Leiste des Telefons. **Einstellungen → Anwendung → Für Entwickler → Ansichten mit Atrament zeichnen** schaltet es aus.
-- **Ein neues Aussehen zum Ausprobieren** — **Einstellungen → Darstellung → Neues Aussehen**: echtes Schwarz und kühles Papier, Notizen in Literata und ein **Rand**, dessen Marken eine Erinnerung (Bernstein) oder eine überfällige Aufgabe (Karmin) zeigen; **Gliederungsstil → Linien** zeichnet die Punkte wie Haltestellen einer Linie.
+- **Ein neues Aussehen zum Ausprobieren** — **Einstellungen → Darstellung → Neues Aussehen**: echtes Schwarz und kühles Papier, Notizen in Literata und ein **Rand**, dessen Marken eine Erinnerung (Bernstein) oder eine überfällige Aufgabe (Karmin) zeigen; **Gliederungsstil → Linien** zeichnet die Punkte wie Haltestellen einer Linie. Die Aufgaben sind schon darin (Überfälliges zuerst, Chips ohne abgeschnittene Wörter, Wischen für Morgen oder Löschen); Alle Seiten nennt die Systemordner in deiner Sprache; der Graph hält seine Beschriftungen im Bild.
+- **Die Schrift deiner Notizen im mit Atrament gezeichneten Editor** (Literata im neuen Aussehen); SVG-Bilder in Notizen zeichnet Brulion selbst.
 - **Für Erweiterungen** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` und ein Symbol für `b.ui.run`.
 
 **Änderungen**
@@ -20,10 +21,11 @@ Hier findest du, was sich in jeder Version von Brulion geändert hat, die neuest
 - **Freier Speicher zurückgegeben**, sobald die App nicht mehr im Vordergrund ist.
 
 **Korrekturen**
-- Ein eingefügter Link bietet nicht mehr an, „1 Bild aus dem Internet“ zu speichern; eine Aufgabe auf einer Seite mit Datenbankansicht schließt die App nicht mehr; der Graph zoomt auf dem Telefon wieder mit zwei Fingern.
+- Ein eingefügter Link bietet nicht mehr an, „1 Bild aus dem Internet“ zu speichern; eine Aufgabe auf einer Seite mit Datenbankansicht schließt die App nicht mehr; der Graph zoomt auf dem Telefon wieder mit zwei Fingern; ein Klick auf die Leiste der Ansichten geht nicht mehr verloren, während der Fokus wandert; Bilder im Word-Export bleiben PNG oder JPEG, richtig herum gedreht.
 
 **Hinweis**
-- Atrament zeichnet auf seinen eigenen Plattformen unter Linux mit Wayland standardmäßig über die Grafikkarte; Bildschirmleser, Eingabemethoden, Ziehen und Ablegen und die Dateiauswahl des Systems funktionieren dort.
+- Atrament zeichnet auf seinen eigenen Plattformen unter Linux mit Wayland standardmäßig über die Grafikkarte; Bildschirmleser, Eingabemethoden, Ziehen und Ablegen und die Dateiauswahl des Systems funktionieren dort; das Journal öffnet sich auf Android ohne Qt Quick (in deiner Sprache, für den Finger) und merkt sich die Stelle; unter Windows folgen Bildschirmleser dem Cursor durch Absätze und lesen die Formatierung.
+- Version 0.36.0 wurde getaggt, aber nicht veröffentlicht: ihre Veröffentlichung hielten Tests mit Novemberdaten an.
 
 ## 0.35.0 — 29. November 2026
 

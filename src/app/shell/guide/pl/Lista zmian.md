@@ -7,11 +7,12 @@ brulion: document
 
 Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wydań z plikami do pobrania są na GitHubie: https://github.com/janusz-bit/brulion/releases
 
-## 0.36.0 — 30 listopada 2026
+## 0.36.1 — 1 grudnia 2026
 
 **Nowe**
 - **Widoki rysowane Atramentem, teraz domyślnie** — listy, kalendarz (miesiąc i tydzień przewijane palcem także na telefonie), szukanie, wiadomości czatu z AI, podgląd pliku i różnice w trybie Kod, Ustawienia, graf (przybliżanie dwoma palcami), tablice, przeglądarka PDF, obrazki, ekran dźwięku i wideo, papier edytora rysunków, strony Siłowni, Fiszek i Nawyków, osadzone widoki bazodanowe, powiadomienia, pasek stanu i dolny pasek telefonu. **Ustawienia → Aplikacja → Dla programistów → Rysuj widoki Atramentem** to wyłącza.
-- **Nowy wygląd do wypróbowania** — **Ustawienia → Wygląd → Nowy wygląd**: prawdziwa czerń i chłodny papier, notatki Literatą i **margines**, którego znaczniki pokazują przypomnienie (bursztyn) albo zaległe zadanie (karmin); **Styl konspektu → Linie** rysuje punkty jak przystanki na linii.
+- **Nowy wygląd do wypróbowania** — **Ustawienia → Wygląd → Nowy wygląd**: prawdziwa czerń i chłodny papier, notatki Literatą i **margines**, którego znaczniki pokazują przypomnienie (bursztyn) albo zaległe zadanie (karmin); **Styl konspektu → Linie** rysuje punkty jak przystanki na linii. Zadania już w nim są (zaległe na górze, chipy bez ucinania, przesunięcie palcem: Jutro albo Usuń); Wszystkie strony nazywają foldery systemowe w Twoim języku; graf trzyma etykiety w środku.
+- **Czcionka notatek w edytorze rysowanym Atramentem** (w nowym wyglądzie Literata); obrazki SVG w notatkach rysuje sam Brulion.
 - **Dla rozszerzeń** — `b.ui.header`, `b.ui.tabs`, `b.ui.timer`, `b.ui.pager` i ikona dla `b.ui.run`.
 
 **Zmiany**
@@ -20,10 +21,11 @@ Tu znajdziesz zmiany w każdej wersji Brulionu, od najnowszej. Pełne opisy wyda
 - **Oddawanie wolnej pamięci**, gdy tylko aplikacja przestaje być na wierzchu.
 
 **Poprawki**
-- Wklejenie linku nie proponuje już zapisania „1 obrazka z internetu”; dodanie zadania na stronie z widokiem bazodanowym nie zamyka już aplikacji; graf na telefonie znowu przybliża się dwoma palcami.
+- Wklejenie linku nie proponuje już zapisania „1 obrazka z internetu”; dodanie zadania na stronie z widokiem bazodanowym nie zamyka już aplikacji; graf na telefonie znowu przybliża się dwoma palcami; kliknięcie na pasku widoków nie ginie, gdy przesuwa się fokus; obrazki w eksporcie do Worda zostają w PNG albo JPEG, właściwą stroną do góry.
 
 **Uwaga**
-- Atrament na własnych platformach domyślnie rysuje kartą graficzną na Linuksie z Waylandem; działają tam czytniki ekranu, metody wprowadzania, przeciąganie i systemowe okna wyboru plików.
+- Atrament na własnych platformach domyślnie rysuje kartą graficzną na Linuksie z Waylandem; działają tam czytniki ekranu, metody wprowadzania, przeciąganie i systemowe okna wyboru plików; dziennik otwiera się na Androidzie bez Qt Quick (w Twoim języku, pod palec) i pamięta miejsce; na Windows czytniki ekranu idą za kursorem przez akapity i czytają formatowanie.
+- Wersja 0.36.0 dostała tag, ale nie została opublikowana: jej wydanie zatrzymały testy z listopadowymi datami.
 
 ## 0.35.0 — 29 listopada 2026
 
