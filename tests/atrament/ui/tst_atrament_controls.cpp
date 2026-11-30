@@ -114,14 +114,15 @@ struct ClientFrame {
     AnyElement render(Window &w, Context<ClientFrame> &cx)
     {
         const PlatformWindow *p = w.platformWindow();
-        return windowEdges(div().sizeFull().flexCol().bg(rgb(0xffffff))
-                                   .child(titleBar(ElementId(u"title"), title, p->titleBarButtons(),
-                                                   p->isMaximized(),
-                                                   cx.listener([](ClientFrame &f, Window &, Context<ClientFrame> &) {
-                                                       ++f.closes;
-                                                   }),
-                                                   TitleBarWords{u"Minimalizuj", u"Maksymalizuj", u"Przywróć", u"Zamknij"}))
-                                   .child(div().flex1()));
+        return windowEdges(
+                div().sizeFull()
+                        .flexCol()
+                        .bg(rgb(0xffffff))
+                        .child(titleBar(
+                                ElementId(u"title"), title, p->titleBarButtons(), p->isMaximized(),
+                                cx.listener([](ClientFrame &f, Window &, Context<ClientFrame> &) { ++f.closes; }),
+                                TitleBarWords{u"Minimalizuj", u"Maksymalizuj", u"Przywróć", u"Zamknij"}))
+                        .child(div().flex1()));
     }
 };
 
@@ -820,12 +821,11 @@ void TestAtramentControls::windowEdgesResize()
     using Edge = PlatformWindow::ResizeEdge;
     // (Half a px in from the window's sides: an edge or a corner moved in by one would miss it; 14
     // px along the top: past the 12 px corner, the top edge.)
-    const std::pair<Point, Edge> presses[] = {{{0.5f, 200}, Edge::Left},       {{599.5f, 200}, Edge::Right},
-                                              {{300, 399.5f}, Edge::Bottom},   {{300, 0.5f}, Edge::Top},
-                                              {{0.5f, 0.5f}, Edge::TopLeft},   {{599.5f, 399.5f}, Edge::BottomRight},
-                                              {{599.5f, 0.5f}, Edge::TopRight}, {{0.5f, 399.5f}, Edge::BottomLeft},
-                                              {{14, 0.5f}, Edge::Top},         {{11, 5}, Edge::TopLeft},
-                                              {{5.5f, 200}, Edge::Left}};
+    const std::pair<Point, Edge> presses[] = {
+            {{0.5f, 200}, Edge::Left},        {{599.5f, 200}, Edge::Right},       {{300, 399.5f}, Edge::Bottom},
+            {{300, 0.5f}, Edge::Top},         {{0.5f, 0.5f}, Edge::TopLeft},      {{599.5f, 399.5f}, Edge::BottomRight},
+            {{599.5f, 0.5f}, Edge::TopRight}, {{0.5f, 399.5f}, Edge::BottomLeft}, {{14, 0.5f}, Edge::Top},
+            {{11, 5}, Edge::TopLeft},         {{5.5f, 200}, Edge::Left}};
     for (const auto &[at, edge] : presses) {
         h.tw.simulateMouseDown(at);
         h.tw.simulateMouseUp(at);
@@ -847,7 +847,9 @@ void TestAtramentControls::titleBarGlyphsDrawn()
         int darkest = 255;
         for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx)
-                darkest = std::min(darkest, int(tw.pixel(int(b.left() + b.width() * x) + dx, int(b.top() + b.height() * y) + dy).g));
+                darkest = std::min(
+                        darkest,
+                        int(tw.pixel(int(b.left() + b.width() * x) + dx, int(b.top() + b.height() * y) + dy).g));
         return darkest < 0xb0;
     };
     FrameHarness h({{TitleButton::Close, TitleButton::Minimize}, {TitleButton::Maximize}});

@@ -83,7 +83,8 @@ Div titleButton(TitleButton button, bool maximized, const CloseListener &onClose
                                  : maximized                     ? words.restore
                                                                  : words.maximize;
     const Color colour = look.text;
-    return div().id(ElementId(u"titlebutton", std::uint64_t(button)))
+    return div()
+            .id(ElementId(u"titlebutton", std::uint64_t(button)))
             .size(look.titleButtonSize)
             .flexShrink0()
             .roundedFull()
@@ -124,7 +125,8 @@ Div titleSide(const std::vector<TitleButton> &buttons, bool trailing, bool maxim
 Div titleBar(ElementId id, std::u16string_view title, const TitleBarButtons &buttons, bool maximized,
              CloseListener onClose, const TitleBarWords &words, const ControlLook &look)
 {
-    return div().id(id)
+    return div()
+            .id(id)
             .flexRow()
             .itemsCenter()
             .flexShrink0()
@@ -160,13 +162,12 @@ namespace {
 // An edge or a corner of the window: a press starts the system's resize from it.
 Div resizeEdge(PlatformWindow::ResizeEdge edge, CursorStyle cursor)
 {
-    return div().absolute()
-            .cursor(cursor)
-            .onMouseDown(MouseButton::Left, [edge](const MouseDownEvent &, Window &w, App &) {
-                if (PlatformWindow *p = w.platformWindow())
-                    p->startResize(edge);
-                w.stopPropagation();
-            });
+    return div().absolute().cursor(cursor).onMouseDown(MouseButton::Left,
+                                                       [edge](const MouseDownEvent &, Window &w, App &) {
+                                                           if (PlatformWindow *p = w.platformWindow())
+                                                               p->startResize(edge);
+                                                           w.stopPropagation();
+                                                       });
 }
 
 } // namespace
@@ -174,7 +175,8 @@ Div resizeEdge(PlatformWindow::ResizeEdge edge, CursorStyle cursor)
 Div windowEdges(Div content, float width, float corner)
 {
     using Edge = PlatformWindow::ResizeEdge;
-    return div().relative()
+    return div()
+            .relative()
             .sizeFull()
             .child(std::move(content))
             .child(resizeEdge(Edge::Top, CursorStyle::ResizeUpDown).top(0).left(corner).right(corner).h(width))

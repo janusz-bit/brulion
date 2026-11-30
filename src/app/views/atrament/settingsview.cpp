@@ -335,8 +335,8 @@ int swatchesPerLine(int count, float swatchWidth, float room)
 
 SettingsView::Part SettingsView::partNamed(const QString &name)
 {
-    return partFromNames<Part>(name, {{u"text"_s, Part::Text}, {u"control"_s, Part::Control}, {u"option"_s, Part::Option}},
-                               Part::Row);
+    return partFromNames<Part>(
+            name, {{u"text"_s, Part::Text}, {u"control"_s, Part::Control}, {u"option"_s, Part::Option}}, Part::Row);
 }
 
 SettingsView::SettingsView(at::Context<SettingsView> &cx, QObject *) : m_id(cx.entityId()), m_root(cx.newFocusHandle())

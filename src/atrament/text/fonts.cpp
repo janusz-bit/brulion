@@ -331,7 +331,8 @@ FaceId FontCollection::match(std::u16string_view family, FontWeight weight, Font
 {
     const auto sameKey = [family](const std::u16string &key) {
         return key.size() == family.size()
-                && std::equal(key.begin(), key.end(), family.begin(), [](char16_t k, char16_t c) { return k == asciiLower(c); });
+               && std::equal(key.begin(), key.end(), family.begin(),
+                             [](char16_t k, char16_t c) { return k == asciiLower(c); });
     };
     for (const Impl::Matched &m : d->matchCache) {
         if (m.weight.value == weight.value && m.style == style && sameKey(m.key))
@@ -342,7 +343,7 @@ FaceId FontCollection::match(std::u16string_view family, FontWeight weight, Font
     constexpr std::size_t kMaxMatches = 64;
     if (d->matchCache.size() >= kMaxMatches)
         d->matchCache.clear();
-    d->matchCache.push_back({ std::move(key), weight, style, face });
+    d->matchCache.push_back({std::move(key), weight, style, face});
     return face;
 }
 

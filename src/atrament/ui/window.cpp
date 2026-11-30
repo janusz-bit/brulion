@@ -584,7 +584,7 @@ HitboxId Window::insertHitbox(Rect bounds, HitboxBehavior behavior, bool pressab
 {
     if (!m_building)
         return 0;
-    m_building->hitboxes.push_back(Hitbox { bounds.intersected(contentMask()), behavior, pressable, contentMask() });
+    m_building->hitboxes.push_back(Hitbox{bounds.intersected(contentMask()), behavior, pressable, contentMask()});
     return HitboxId(m_building->hitboxes.size());
 }
 
@@ -593,7 +593,7 @@ Rect Window::grownHitBounds(Rect bounds) const
     const float minimum = m_app.platform().minimumHitSize();
     const float w = std::max(bounds.width(), minimum);
     const float h = std::max(bounds.height(), minimum);
-    return Rect { {bounds.center().x - w / 2, bounds.center().y - h / 2}, {w, h} };
+    return Rect{{bounds.center().x - w / 2, bounds.center().y - h / 2}, {w, h}};
 }
 
 namespace {
@@ -1091,7 +1091,7 @@ void Window::insertGlyph(const GlyphImage &image, float ix, float iy, Color colo
     if (image.tile.isEmpty())
         return;
     const Rect bounds = Rect::fromXYWH(ix + float(image.left), iy + float(image.top), float(image.tile.width),
-            float(image.tile.height));
+                                       float(image.tile.height));
     if (!bounds.intersects(mask.bounds))
         return;
     if (image.color) {
@@ -1185,7 +1185,7 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
     Atlas &atlas = m_app.atlas();
     TextLayout::PaintCache &cache = layout.paintCache();
     if (cache.atlas != &atlas || cache.evictions != atlas.evictions() || cache.scale != m_scale
-            || atlas.frame() - cache.frame >= kRefreshFrames || cache.glyphs.size() != glyphs.size()) {
+        || atlas.frame() - cache.frame >= kRefreshFrames || cache.glyphs.size() != glyphs.size()) {
         cache.atlas = &atlas;
         cache.evictions = atlas.evictions();
         cache.scale = m_scale;
@@ -1201,7 +1201,7 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
         float fontSize;
         float shift; // the run's baseline shift (decorations follow a raised or lowered run)
     };
-    std::vector<Segment> segments; // one line's, the vector kept for the next
+    std::vector<Segment> segments;              // one line's, the vector kept for the next
     const ContentMask glyphMask = deviceMask(); // the same for every glyph: nothing here clips
     for (const TextLine &line : layout.lines()) {
         const float top = origin.y + line.top;
@@ -1235,20 +1235,20 @@ void Window::paintTextGlyphs(const TextLayout &layout, Point origin, std::span<c
             const PositionedGlyph &g = glyphs[i];
             if (g.fontSize <= 0)
                 continue;
-            const Point device = Point { origin.x + g.position.x, origin.y + g.position.y } * m_scale;
+            const Point device = Point{origin.x + g.position.x, origin.y + g.position.y} * m_scale;
             const float ix = std::floor(device.x);
             const int subpixel = std::clamp(int((device.x - ix) * 4), 0, 3);
             const float iy = std::floor(device.y + 0.5f);
             TextLayout::PaintedGlyph &painted = cache.glyphs[i];
             if (painted.subpixel != subpixel) {
-                const std::optional<GlyphImage> image
-                        = m_app.textSystem().glyph(atlas, g.face, g.glyph, g.fontSize * m_scale, subpixel);
+                const std::optional<GlyphImage> image =
+                        m_app.textSystem().glyph(atlas, g.face, g.glyph, g.fontSize * m_scale, subpixel);
                 if (!image)
                     continue; // not remembered: looked up again next time
-                painted = { image->tile, image->left, image->top, std::int8_t(subpixel), image->color };
+                painted = {image->tile, image->left, image->top, std::int8_t(subpixel), image->color};
             }
-            insertGlyph(GlyphImage { painted.tile, painted.left, painted.top, painted.color }, ix, iy,
-                    styleOf(g.styleIndex).color, glyphMask);
+            insertGlyph(GlyphImage{painted.tile, painted.left, painted.top, painted.color}, ix, iy,
+                        styleOf(g.styleIndex).color, glyphMask);
         }
         for (const Segment &s : segments) {
             const TextPaintStyle &style = styleOf(s.style);

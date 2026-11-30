@@ -492,8 +492,8 @@ bool Div::isPressable() const
 
 bool Div::listensToPointer() const
 {
-    return !m_click.empty() || !m_mouseDown.empty() || !m_mouseUp.empty() || !m_mouseMove.empty()
-            || !m_scroll.empty() || !m_hoverListeners.empty() || !m_longPress.empty();
+    return !m_click.empty() || !m_mouseDown.empty() || !m_mouseUp.empty() || !m_mouseMove.empty() || !m_scroll.empty()
+           || !m_hoverListeners.empty() || !m_longPress.empty();
 }
 
 bool Div::styledByPointer() const

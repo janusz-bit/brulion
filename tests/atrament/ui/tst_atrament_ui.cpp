@@ -97,15 +97,18 @@ struct SmallButtons {
     {
         Div root = div().sizeFull().bg(white());
         for (int i = 0; i < 4; ++i)
-            std::move(root).child(div()
-                            .id(ElementId::number(std::uint64_t(i)))
+            std::move(root).child(
+                    div().id(ElementId::number(std::uint64_t(i)))
                             .absolute()
                             .left(i == 3 ? 40 : 40 + 30 * float(i))
                             .top(i == 3 ? 70 : 40)
                             .w(20)
                             .h(20)
                             .role(Role::Button)
-                            .ariaLabel(i == 0 ? u"a" : i == 1 ? u"b" : i == 2 ? u"c" : u"d")
+                            .ariaLabel(i == 0   ? u"a"
+                                       : i == 1 ? u"b"
+                                       : i == 2 ? u"c"
+                                                : u"d")
                             .disabled(i == 2)
                             .onClick(cx.listener([i](SmallButtons &self, const ClickEvent &, Window &,
                                                      Context<SmallButtons> &) { ++self.clicks[std::size_t(i)]; })));
@@ -162,36 +165,62 @@ struct DropTargets {
         const auto offers = [](const DragOffer &o, std::string_view mime) {
             return std::find(o.mimeTypes.begin(), o.mimeTypes.end(), mime) != o.mimeTypes.end();
         };
-        return div().sizeFull().relative()
-                .child(div().absolute().left(0).top(0).w(100).h(50)
+        return div()
+                .sizeFull()
+                .relative()
+                .child(div().absolute()
+                               .left(0)
+                               .top(0)
+                               .w(100)
+                               .h(50)
                                .onDragOver([offers](const DragOffer &o, Point, Window &, App &) {
                                    return offers(o, "text/uri-list") ? DropAction::Copy : DropAction::None;
                                })
-                               .onDrop([entity = cx.entity()](const DragData &d, DropAction, Point, Window &, App &app) {
-                                   entity.update(app, [&d](DropTargets &t, Context<DropTargets> &) { t.files = d.files; });
+                               .onDrop([entity = cx.entity()](const DragData &d, DropAction, Point, Window &,
+                                                              App &app) {
+                                   entity.update(app,
+                                                 [&d](DropTargets &t, Context<DropTargets> &) { t.files = d.files; });
                                    return !d.files.empty();
                                }))
-                .child(div().absolute().left(100).top(0).w(100).h(50)
+                .child(div().absolute()
+                               .left(100)
+                               .top(0)
+                               .w(100)
+                               .h(50)
                                .onDragOver([offers](const DragOffer &o, Point, Window &, App &) {
                                    return offers(o, "text/plain") ? DropAction::Move : DropAction::None;
                                })
-                               .onDrop([entity = cx.entity()](const DragData &d, DropAction a, Point, Window &, App &app) {
+                               .onDrop([entity = cx.entity()](const DragData &d, DropAction a, Point, Window &,
+                                                              App &app) {
                                    std::u16string plain;
                                    for (const auto &[mime, value] : d.texts)
                                        if (mime == "text/plain")
                                            plain = value + (a == DropAction::Move ? u" (move)" : u"");
-                                   entity.update(app, [&plain](DropTargets &t, Context<DropTargets> &) { t.text = plain; });
+                                   entity.update(app,
+                                                 [&plain](DropTargets &t, Context<DropTargets> &) { t.text = plain; });
                                    return !plain.empty();
                                }))
-                .child(div().absolute().left(150).top(60).w(40).h(30) // shows a drag over it, takes no drop
+                .child(div().absolute()
+                               .left(150)
+                               .top(60)
+                               .w(40)
+                               .h(30) // shows a drag over it, takes no drop
                                .onDragOver([](const DragOffer &, Point, Window &, App &) { return DropAction::Link; }))
-                .child(div().absolute().left(0).top(60).w(100).h(30)
+                .child(div().absolute()
+                               .left(0)
+                               .top(60)
+                               .w(100)
+                               .h(30)
                                // (its right end a button of its own: a press there is the button's)
-                               .child(div().absolute().left(80).top(0).w(20).h(30).onMouseDown(MouseButton::Left,
+                               .child(div().absolute().left(80).top(0).w(20).h(30).onMouseDown(
+                                       MouseButton::Left,
                                        [](const MouseDownEvent &, Window &w, App &) { w.stopPropagation(); }))
-                               .draggable(DragData{{{"text/plain", u"zażółć"}}, {}}, dropActions({DropAction::Copy, DropAction::Move}),
+                               .draggable(DragData{{{"text/plain", u"zażółć"}}, {}},
+                                          dropActions({DropAction::Copy, DropAction::Move}),
                                           [entity = cx.entity()](DropAction a, Window &, App &app) {
-                                              entity.update(app, [a](DropTargets &t, Context<DropTargets> &) { t.ended.push_back(a); });
+                                              entity.update(app, [a](DropTargets &t, Context<DropTargets> &) {
+                                                  t.ended.push_back(a);
+                                              });
                                           }));
     }
 };

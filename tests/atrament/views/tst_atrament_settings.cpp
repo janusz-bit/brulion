@@ -898,17 +898,22 @@ void TestAtramentSettings::optionsAsParts()
 {
     QCOMPARE(SettingsView::partNamed(u"option 2"_s), (SettingsView::Part{SettingsView::Part::Option, 2}));
     QCOMPARE(SettingsView::partNamed(u"control"_s), SettingsView::Part{SettingsView::Part::Control});
-    const QVariantMap checks{{u"key"_s, u"sidebar"_s},
-                             {u"kind"_s, u"checks"_s},
-                             {u"title"_s, u"Pasek boczny"_s},
-                             {u"options"_s, QVariantList{item(u"journals"_s, u"Dziennik"_s), item(u"calendar"_s, u"Kalendarz"_s),
-                                                         item(u"tasks"_s, u"Zadania"_s)}}};
+    const QVariantMap checks{
+            {u"key"_s, u"sidebar"_s},
+            {u"kind"_s, u"checks"_s},
+            {u"title"_s, u"Pasek boczny"_s},
+            {u"options"_s, QVariantList{item(u"journals"_s, u"Dziennik"_s), item(u"calendar"_s, u"Kalendarz"_s),
+                                        item(u"tasks"_s, u"Zadania"_s)}}};
     QVariantList items;
     for (const char16_t *name : {u"Dziennik", u"Kalendarz", u"Zadania", u"Szukaj", u"Menu"})
         items.append(item(QString::fromUtf16(name), QString::fromUtf16(name), u"calendar"_s));
-    const QVariantMap slots{{u"key"_s, u"bottomNav"_s}, {u"kind"_s, u"slots"_s}, {u"title"_s, u"Dolna nawigacja"_s}, {u"items"_s, items}};
+    const QVariantMap slots{{u"key"_s, u"bottomNav"_s},
+                            {u"kind"_s, u"slots"_s},
+                            {u"title"_s, u"Dolna nawigacja"_s},
+                            {u"items"_s, items}};
     for (bool compact : {false, true}) {
-        Harness h({{u"rows"_s, QVariantList{checks, slots}}, {u"compact"_s, compact}}, {compact ? 400.0f : 800.0f, 600});
+        Harness h({{u"rows"_s, QVariantList{checks, slots}}, {u"compact"_s, compact}},
+                  {compact ? 400.0f : 800.0f, 600});
         const at::AccessibilityNode *calendar = h.node(at::Role::CheckBox, u"Kalendarz");
         const at::AccessibilityNode *third = h.node(at::Role::Button, u"Button 3: Zadania");
         QVERIFY2(calendar && third, qPrintable(h.dump()));
