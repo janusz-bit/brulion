@@ -3562,7 +3562,10 @@ visually hidden; the page's own `#atrament-a11y-enable` in its language, else an
 activated — what Flutter's web engine does. It shows where the keyboard reaches it (a skip link's
 pattern); keys pressed while a screen reader's focus is on a node go to Atrament; the layer and the
 textarea are `translate="no"` (a page translator would change names apart from the canvas's text).
-The gallery's page: a service worker (`sw.js`: the site cached at its install, served from the
+The system's look and motion (`Platform::appearance()`): `prefers-color-scheme: dark`,
+`prefers-reduced-motion: reduce` and `prefers-contrast: more` / `forced-colors: active` from the
+page's media queries, a change of any of them `appearanceChanged` and a frame (no text scale: the
+browser's zoom is the device pixel ratio's). The gallery's page: a service worker (`sw.js`: the site cached at its install, served from the
 cache and refreshed in the background — a repeat visit's first frame in 0.1 s with nothing
 downloaded), `color-scheme: dark`, `theme-color`, zoom never blocked, no rubber band with a
 fine pointer, the canvas's gestures its own (`touch-action: none`).
@@ -3573,7 +3576,7 @@ into a real TextInput on the test platform (Polish typing, a composition marked 
 cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
 window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
 gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
---check` (CDP; 27 checks): the first frame, a click choosing a section, keys typing Polish letters,
+--check` (CDP; 29 checks): the first frame, a click choosing a section, keys typing Polish letters,
 Backspace, a composition (`Input.imeSetComposition`) shown then committed, the textarea mirroring the field around the caret
 and an autocorrect replacing a word in it (a composition over a replacement range), Android's
 `input` events,

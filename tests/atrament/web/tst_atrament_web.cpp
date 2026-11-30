@@ -208,6 +208,7 @@ private Q_SLOTS:
     void mirrorEditsReplaceTheirRange();
     void mirrorCompositionOverAWord();
     void mirrorSentinelIsBackspace();
+    void appearanceFromMediaQueries();
 };
 
 void TestAtramentWeb::namedKeys_data()
@@ -790,6 +791,18 @@ void TestAtramentWeb::mirrorSentinelIsBackspace()
     h.input.mirrorEdited(m, u"ab", 0, 0, std::nullopt);
     QCOMPARE(keys, std::vector<std::u16string>{u"backspace"});
     QCOMPARE(h.text(), std::u16string(u"ab"));
+}
+
+void TestAtramentWeb::appearanceFromMediaQueries()
+{
+    // The page's matchMedia results as bits: prefers-color-scheme dark, prefers-reduced-motion
+    // reduce, prefers-contrast more / forced-colors active.
+    QCOMPARE(appearanceFromMask(0), Appearance{});
+    QCOMPARE(appearanceFromMask(AppearanceDark), (Appearance{true, false, false, 1}));
+    QCOMPARE(appearanceFromMask(AppearanceReducedMotion), (Appearance{false, true, false, 1}));
+    QCOMPARE(appearanceFromMask(AppearanceHighContrast), (Appearance{false, false, true, 1}));
+    QCOMPARE(appearanceFromMask(AppearanceDark | AppearanceReducedMotion | AppearanceHighContrast),
+             (Appearance{true, true, true, 1}));
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWeb)

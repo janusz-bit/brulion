@@ -20,6 +20,13 @@ namespace brulion::atrament::web {
 // getModifierState("AltGraph")).
 enum ModifierBit : unsigned { ModCtrl = 1, ModAlt = 2, ModShift = 4, ModMeta = 8, ModAltGraph = 16 };
 
+// The page's media queries as bits (atramentweb.js): prefers-color-scheme: dark,
+// prefers-reduced-motion: reduce, prefers-contrast: more or forced-colors: active.
+enum AppearanceBit : unsigned { AppearanceDark = 1, AppearanceReducedMotion = 2, AppearanceHighContrast = 4 };
+// The system's look and motion as the platform reports it (ui/platform.h Appearance); the browser
+// tells no text scale (its zoom is the device pixel ratio's).
+Appearance appearanceFromMask(unsigned mask);
+
 // AltGr types a letter: Ctrl and Alt (as Windows browsers report AltGr) do not count with it.
 Modifiers modifiersFromMask(unsigned mask);
 

@@ -29,6 +29,8 @@ void atrament_web_set_title(const char16_t *text, int length);
 void atrament_web_write_clipboard(const char16_t *text, int length);
 // The textarea at the caret (window logical px) with an inputmode, or (`on` 0) the canvas focused.
 void atrament_web_text_input(int on, double x, double y, double width, double height, int purpose);
+// The page's media queries as AppearanceBits (webinput.h).
+int atrament_web_appearance();
 // The textarea's mirror of the focused field (WebInput::mirror): its text, base, selection.
 void atrament_web_mirror(const char16_t *text, int length, int base, int anchor, int focus);
 // The hidden DOM: offered (the enable button shown), then mirroring a snapshot (domSnapshot).
@@ -103,6 +105,13 @@ public:
             return;
         m_cursor = cursor;
         atrament_web_set_cursor(cssCursor(cursor).data());
+    }
+    Appearance appearance() const override { return appearanceFromMask(unsigned(atrament_web_appearance())); }
+    void appearanceChanged()
+    {
+        if (m_callbacks.appearanceChanged)
+            m_callbacks.appearanceChanged();
+        requestFrame();
     }
     void setTitle(std::u16string_view title) override { atrament_web_set_title(title.data(), int(title.size())); }
     void inputStateChanged() override
@@ -262,6 +271,13 @@ EMSCRIPTEN_KEEPALIVE void atrament_web_resized()
 {
     if (g_window)
         g_window->resized();
+}
+
+// The page's colour scheme, motion or contrast preference changed.
+EMSCRIPTEN_KEEPALIVE void atrament_web_appearance_changed()
+{
+    if (g_window)
+        g_window->appearanceChanged();
 }
 
 EMSCRIPTEN_KEEPALIVE void atrament_web_focus(int active)

@@ -301,6 +301,19 @@ async function check(args, url) {
     await settle(cdp, 500);
     expect((await pixels(cdp, 240, 120, 820, 560)).hash !== wheeled.hash, 'a finger scrolls the long list');
 
+    // The system's look and motion (Platform::appearance): the page's media queries, a change of
+    // them a new frame (the core ends its animations for reduced motion: its own tests).
+    const look = () => evaluate(cdp, 'window.atramentWeb.appearance()');
+    expect((await look()) === 0, 'no preference: a light, moving, normal-contrast look', String(await look()));
+    const f0 = await frames(cdp);
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' },
+      { name: 'prefers-color-scheme', value: 'dark' }] });
+    await settle(cdp, 300);
+    expect((await look()) === 3 && (await frames(cdp)) > f0, 'reduced motion and dark: reported, a frame drawn',
+      `${await look()}, ${(await frames(cdp)) - f0} frames`);
+    await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+    await settle(cdp, 300);
+
     // A screen reader: the page's button turns the tree on; the browser's own accessibility tree
     // (what NVDA, VoiceOver, TalkBack read) then has Atrament's nodes, and activating one — as a
     // screen reader clicks it — acts in Atrament.

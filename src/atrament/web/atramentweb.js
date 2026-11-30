@@ -41,6 +41,12 @@ addToLibrary({
       const r = AtramentWeb.canvas.getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
     },
+    // The system's look and motion as the page's media queries say (webinput.h AppearanceBit).
+    queries: [['(prefers-color-scheme: dark)', 1], ['(prefers-reduced-motion: reduce)', 2],
+      ['(prefers-contrast: more)', 4], ['(forced-colors: active)', 4]],
+    appearance() {
+      return AtramentWeb.queries.reduce((bits, [q, bit]) => (matchMedia(q).matches ? bits | bit : bits), 0);
+    },
     // The module's linear memory (measurements).
     memoryBytes() {
       return HEAPU8.length;
@@ -282,6 +288,8 @@ addToLibrary({
           W.text(5, e.clipboardData.getData('text/plain'));
         }
       });
+      for (const [q] of W.queries)
+        matchMedia(q).addEventListener('change', () => _atrament_web_appearance_changed());
       // The canvas's size in device pixels: its CSS size or the device pixel ratio changed (a
       // resize, zoom, another screen) — one observer for both.
       // Its scale is what the observer says: device pixels over CSS pixels (CSS zoom included);
@@ -364,6 +372,8 @@ addToLibrary({
   atrament_web_a11y_update: function (text, length) {
     AtramentWeb.a11yUpdate(UTF16ToString(text, length * 2));
   },
+
+  atrament_web_appearance: () => AtramentWeb.appearance(),
 
   atrament_web_width: () => AtramentWeb.canvas.clientWidth,
   atrament_web_height: () => AtramentWeb.canvas.clientHeight,

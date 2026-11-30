@@ -145,6 +145,15 @@ EventTime eventTime(double ms)
 
 } // namespace
 
+Appearance appearanceFromMask(unsigned mask)
+{
+    Appearance a;
+    a.dark = mask & AppearanceDark;
+    a.reducedMotion = mask & AppearanceReducedMotion;
+    a.highContrast = mask & AppearanceHighContrast;
+    return a;
+}
+
 Modifiers modifiersFromMask(unsigned mask)
 {
     Modifiers m;
