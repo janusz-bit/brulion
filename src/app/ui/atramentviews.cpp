@@ -1,7 +1,8 @@
 // AtramentView's views other than the editor's (docs/ATRAMENT.md "The views in Atrament (M3)"),
 // each a kind of kKinds: `view: "tasks"` — TasksView over the TaskListModel in `viewModel` —,
 // `view: "search"` — SearchResultsView over the SearchResultModel —, `view: "agenda"` — AgendaView
-// over the CalendarModel —, `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
+// over the CalendarModel —, `view: "pages"` — PagesView over the PageListModel (All pages) —,
+// `view: "month"`, `"week"`, `"daypanel"` — MonthView, WeekView,
 // DayPanelView over it —, `view: "codefile"` — CodeLinesView over Code mode's CodeFileDocument —,
 // `view: "chat"` — ChatTranscriptView over the AI chat's ChatMessageModel —,
 // the model-less `"searchfield"`, `"settings"` (a group of setting rows, its height told) and `"diff"`
@@ -22,6 +23,8 @@
 #include "daypanelview.h"
 #include "diffview.h"
 #include "monthview.h"
+#include "pagelistmodel.h"
+#include "pagesview.h"
 #include "searchfield.h"
 #include "searchmodel.h"
 #include "searchview.h"
@@ -141,6 +144,10 @@ void configure(views::SearchResultsView &v, QQmlEngine *engine)
 {
     v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
 }
+void configure(views::PagesView &v, QQmlEngine *engine)
+{
+    v.formatDate = dateWords(engine, &brulion::ui::DatesHelper::formatLong);
+}
 void configure(views::MonthView &, QQmlEngine *) { }
 void configure(views::SearchFieldView &, QQmlEngine *) { }
 void configure(views::SettingsView &, QQmlEngine *) { }
@@ -197,6 +204,7 @@ struct Kind {
 };
 const Kind kKinds[] = {{u"tasks", &make<views::TasksView, brulion::planning::TaskListModel>},
                        {u"search", &make<views::SearchResultsView, brulion::content::SearchResultModel>},
+                       {u"pages", &make<views::PagesView, brulion::content::PageListModel>},
                        {u"searchfield", &makeAlone<views::SearchFieldView>},
                        {u"settings", &makeAlone<views::SettingsView>},
                        {u"diff", &makeAlone<views::DiffView>},

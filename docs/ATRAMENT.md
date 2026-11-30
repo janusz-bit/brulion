@@ -2633,6 +2633,33 @@ clipboard protocols), then Android (GameActivity, our `InputConnection` in Kotli
 from the tree), X11 and Win32, the web last (a canvas with WebGPU / WebGL2, a hidden textarea for
 the IME) — each starting with the gallery and the test suite's golden frames on that platform.
 
+### Views of the notebook (stream 7)
+
+The views of the notebook other than the editor, Tasks, Search and Calendar, by the default journey:
+All pages, then Tags, the Graph, the file viewers (PDF through the present tiles, pictures,
+documents), sounds and videos, the canvas and drawings — each behind `viewsAtrament` with its own
+self-test, its model in C++ untouched, its look the QML view's (screenshots of both, desktop and
+phone, compared before it lands).
+
+1. **All pages** (2026-11-30; `src/app/views/atrament/pagesview.h`, `qml/content/AllPagesAtramentList.qml`):
+   AllPagesView's rows are Atrament's (`AtramentView { view: "pages"; viewModel: pages }`) under its
+   toolbar and column headers (QML): wide, a page a row of columns — its icon and title with the
+   filter's matches (`matchspans.h`, shared with Search), its folder, change, backlinks ("–" for none)
+   and tags, each cut with "…" (`lineClamp(1)` on a column stretched to its text), a thin line under
+   it; narrow, its title over "folder · change · N links · #tags". The folder's subfolders are the
+   list's header under "Folders" (their counts as BListItem's pill), scrolling with the pages; the
+   list's footer the ListView's bottom margin (a phone's floating bottom bar). A click opens a page
+   (Ctrl: a new tab), a middle click in a new tab, a right click or a finger held its menu
+   (AllPagesView's rowMenu at the point), a subfolder's click opens it, its menu likewise; the
+   filter's ↓ makes the first page current and gives the list the keys (with nothing focused in its
+   window the list takes them), ↑ / ↓ move, Enter opens (Ctrl+Enter: the side panel), ↑ on the first
+   goes back to the filter. For screen readers each page is the list's item named by its texts.
+   Tested by `tests/atrament/views/tst_atrament_pages` (9 functions: wide and narrow rows, clicks
+   and menus, the keys, the folders, the model's changes, the bottom margin, the look's map) and the
+   self-test `pages-atrament-selftest` (qml/dev/AllPagesAtramentSelfTest.qml, ctest
+   `tst_views_qml_atrament_pages`). Not yet: a page's own icon (BPageIcon: an emoji or a Lucide name
+   from Workspace.pageIconOf), the column headers drawn by Atrament.
+
 ### Extension views (stream 8)
 
 Luau extensions' views (`b.view`, `b.ui`) drawn by Atrament instead of `ShellExtensionView.qml`:

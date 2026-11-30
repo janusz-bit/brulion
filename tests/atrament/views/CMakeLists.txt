@@ -5,6 +5,8 @@ target_include_directories(tst_atrament_tasks PRIVATE ${PROJECT_SOURCE_DIR}/test
 target_compile_definitions(tst_atrament_tasks PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_search SOURCES tst_atrament_search.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_search PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+brulion_add_test(tst_atrament_pages SOURCES tst_atrament_pages.cpp LIBS brulion_views_atrament Qt6::Gui)
+target_compile_definitions(tst_atrament_pages PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -66,6 +68,19 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     set_tests_properties(tst_views_qml_atrament_chat PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_chat_home}/data;XDG_CONFIG_HOME=${_chat_home}/config;XDG_CACHE_HOME=${_chat_home}/cache;XDG_STATE_HOME=${_chat_home}/state${_chat_profile}"
         FIXTURES_REQUIRED views_chat_atrament_home TIMEOUT 300 PROCESSORS 2
+        FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
+    # All pages drawn by Atrament (qml/dev/AllPagesAtramentSelfTest.qml): the pages drawn, ↓ from the
+    # filter into the list, ↓, a page clicked.
+    set(_pages_home ${CMAKE_CURRENT_BINARY_DIR}/views-pages-atrament-home)
+    brulion_test_profile(_pages_profile views-pages-atrament)
+    add_test(NAME tst_views_qml_atrament_pages_home COMMAND ${CMAKE_COMMAND} -E rm -rf ${_pages_home} ${_pages_profile_DIRS})
+    set_tests_properties(tst_views_qml_atrament_pages_home PROPERTIES FIXTURES_SETUP views_pages_atrament_home)
+    add_test(NAME tst_views_qml_atrament_pages
+        COMMAND brulion --demo --route allPages --editor-script pages-atrament-selftest --atrament-views
+            --no-single-instance --size 1000x800 --now "2026-10-14 10:00" --locale pl)
+    set_tests_properties(tst_views_qml_atrament_pages PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;QML_IMPORT_PATH=${BRULION_TEST_QML_IMPORT_PATH};XDG_DATA_HOME=${_pages_home}/data;XDG_CONFIG_HOME=${_pages_home}/config;XDG_CACHE_HOME=${_pages_home}/cache;XDG_STATE_HOME=${_pages_home}/state${_pages_profile}"
+        FIXTURES_REQUIRED views_pages_atrament_home TIMEOUT 300 PROCESSORS 2
         FAIL_REGULAR_EXPRESSION "SELFTEST FAIL;TypeError;ReferenceError;Binding loop detected")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
     # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button — with the

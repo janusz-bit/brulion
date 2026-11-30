@@ -1,6 +1,7 @@
 #include "searchview.h"
 
 #include "lookmap.h"
+#include "matchspans.h"
 
 #include "pageicons.h"
 #include "searchmodel.h" // (its roles)
@@ -312,21 +313,7 @@ at::AnyElement SearchResultsView::caption(const QString &iconName, const QString
 at::AnyElement SearchResultsView::highlighted(const QString &text, const QVariantList &positions, at::Color match,
                                               int maxLines)
 {
-    std::vector<at::TextSpan> spans;
-    at::TextStyleRefinement marked;
-    marked.color = match;
-    marked.fontWeight = at::FontWeight{at::FontWeight::Bold};
-    for (const QVariant &p : positions) {
-        const int at = p.toInt();
-        if (at < 0 || at >= text.size())
-            continue;
-        // (Adjacent positions grow the last span: one span per matched word.)
-        if (!spans.empty() && spans.back().range.end == at)
-            spans.back().range.end = at + 1;
-        else
-            spans.push_back({at::Range{at, at + 1}, marked});
-    }
-    return at::text(u16View(text)).spans(spans).maxLines(maxLines);
+    return matchedText(text, positions, match, maxLines);
 }
 
 void SearchResultsView::act(const QString &action, const QVariantMap &args) const
