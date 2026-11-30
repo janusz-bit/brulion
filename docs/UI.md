@@ -5909,7 +5909,10 @@ and diagrams (shapes, arrows, text), on every platform.
   scaled and rendered again once the gesture rests; the stroke being drawn, a shape being dragged,
   a moved selection (hidden in the cached image meanwhile), the lasso and the selection's frame are
   drawn on top. `paint()` (maybe on the render thread) draws a snapshot taken in
-  `updatePaintNode()`, while the GUI thread waits. The paper and the elements are painted by
+  `updatePaintNode()`, while the GUI thread waits. With `viewsAtrament` the paper and the committed
+  elements — the cached image's part — are drawn by Atrament under the canvas
+  (`DrawingAtramentPaper.qml`, `DrawingCanvas.layerElsewhere`; docs/ATRAMENT.md "Views of the
+  notebook", Drawings), the canvas drawing only what is being made, transparent. The paper and the elements are painted by
   `drawingrender.h` (`paintPaper`, `paintElement`: fills, hatching, outlines with their dashes,
   arrowheads, text in the fonts `DrawingFonts.set(Theme.fontUi, Theme.fontMono)` names — families
   3 and 8 monospace —, pictures decoded once from the scene's files or a grey placeholder), shared

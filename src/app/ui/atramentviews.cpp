@@ -30,6 +30,8 @@
 #include "dateshelper.h"
 #include "daypanelview.h"
 #include "diffview.h"
+#include "drawingcanvas.h"
+#include "drawingpaperview.h"
 #include "graphmodel.h"
 #include "graphview.h"
 #include "mediascreenview.h"
@@ -217,6 +219,7 @@ void configure(views::LinkGraphView &, QQmlEngine *) { }
 void configure(views::PdfPagesView &, QQmlEngine *) { }
 void configure(views::MediaScreenView &, QQmlEngine *) { }
 void configure(views::CanvasBoardView &, QQmlEngine *) { }
+void configure(views::DrawingPaperView &, QQmlEngine *) { }
 void configure(views::PictureView &, QQmlEngine *)
 {
     AtramentView::provideDrawingPictures(); // (a drawing opened as a page: its preview)
@@ -288,6 +291,7 @@ const Kind kKinds[] = {
         {u"pdfpages", &make<views::PdfPagesView, brulion::pdfview::PdfViewModel>},
         {u"mediascreen", &makeAlone<views::MediaScreenView>},
         {u"canvasboard", &make<views::CanvasBoardView, brulion::canvasview::CanvasEditor>},
+        {u"drawingpaper", &make<views::DrawingPaperView, brulion::drawingview::DrawingCanvas>},
         {u"searchfield", &makeAlone<views::SearchFieldView>},
         {u"settings", &makeAlone<views::SettingsView>},
         {u"bottomnav", &makeAlone<views::BottomNavView>},

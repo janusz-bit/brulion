@@ -22,6 +22,9 @@ target_compile_definitions(tst_atrament_mediascreen PRIVATE BRULION_SOURCE_DIR="
 brulion_add_test(tst_atrament_canvasboard SOURCES tst_atrament_canvasboard.cpp LIBS brulion_views_atrament Qt6::Quick)
 target_compile_definitions(tst_atrament_canvasboard PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 set_tests_properties(tst_atrament_canvasboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+brulion_add_test(tst_atrament_drawingpaper SOURCES tst_atrament_drawingpaper.cpp LIBS brulion_views_atrament Qt6::Quick)
+target_compile_definitions(tst_atrament_drawingpaper PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+set_tests_properties(tst_atrament_drawingpaper PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 brulion_add_test(tst_atrament_searchfield SOURCES tst_atrament_searchfield.cpp LIBS brulion_views_atrament Qt6::Gui)
 target_compile_definitions(tst_atrament_searchfield PRIVATE BRULION_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 brulion_add_test(tst_atrament_settings SOURCES tst_atrament_settings.cpp LIBS brulion_views_atrament Qt6::Gui)
@@ -162,6 +165,18 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_canvas PHONE
         ARGS --demo --route "{\"view\":\"canvas\",\"path\":\"Projekty/Plan remontu.canvas\"}"
             --editor-script canvas-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
+    # The drawing editor's paper drawn by Atrament (qml/dev/DrawingAtramentSelfTest.qml) over a folder
+    # holding tests/data/drawing/excalidraw_shapes.svg: its elements on the layer, following the zoom.
+    set(_drawing_vault ${CMAKE_CURRENT_BINARY_DIR}/drawing-atrament-vault)
+    add_test(NAME tst_views_qml_atrament_drawing_vault COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/tests/data/drawing/excalidraw_shapes.svg ${_drawing_vault}/assets/Diagram.svg)
+    set_tests_properties(tst_views_qml_atrament_drawing_vault PROPERTIES FIXTURES_SETUP tst_views_qml_atrament_drawing_vault)
+    brulion_atrament_selftest(tst_views_qml_atrament_drawing PHONE
+        ARGS --vault ${_drawing_vault} --route "{\"view\":\"drawing\",\"path\":\"assets/Diagram.svg\"}"
+            --editor-script drawing-atrament-selftest --atrament-views --size 1000x800 --now "2026-10-14 10:00")
+    foreach(_t tst_views_qml_atrament_drawing tst_views_qml_atrament_drawing_phone)
+        set_property(TEST ${_t} APPEND PROPERTY FIXTURES_REQUIRED tst_views_qml_atrament_drawing_vault)
+    endforeach()
     # The link graph drawn by Atrament (qml/dev/GraphAtramentSelfTest.qml): its nodes drawn, a node
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE

@@ -895,7 +895,39 @@ void DrawingCanvas::itemChange(ItemChange change, const ItemChangeData &value)
 void DrawingCanvas::invalidateCache()
 {
     m_cacheValid = false;
+    if (m_layerElsewhere)
+        Q_EMIT layerChanged();
     update();
+}
+
+void DrawingCanvas::setLayerElsewhere(bool elsewhere)
+{
+    if (elsewhere == m_layerElsewhere)
+        return;
+    m_layerElsewhere = elsewhere;
+    m_cache = QImage(); // (not drawn any more, or drawn again)
+    setOpaquePainting(!elsewhere); // (transparent over the other renderer's paper)
+    Q_EMIT layerElsewhereChanged();
+    invalidateCache();
+}
+
+DrawingCanvas::Layer DrawingCanvas::layer() const
+{
+    return {&m_doc, &m_prepared, sceneToItem(), dark(), hiddenKeys(), drawing::backdropIndex(m_doc)};
+}
+
+QImage DrawingCanvas::picture(const QString &fileId, bool darkBackdrop) const
+{
+    auto it = m_pictures.find(fileId);
+    if (it == m_pictures.end())
+        it = m_pictures.insert(fileId, decodePicture(m_doc.files, fileId));
+    if (!darkBackdrop || it->isNull())
+        return *it;
+    const QString key = darkPictureKey(fileId);
+    auto dark = m_pictures.find(key);
+    if (dark == m_pictures.end())
+        dark = m_pictures.insert(key, darkImage(*it));
+    return *dark;
 }
 
 void DrawingCanvas::renderCache()
@@ -941,6 +973,10 @@ void DrawingCanvas::renderCache()
 
 void DrawingCanvas::drawIntoCache(qsizetype index)
 {
+    if (m_layerElsewhere) {
+        invalidateCache(); // (the other renderer draws the new element)
+        return;
+    }
     if (!m_cacheValid || m_cache.isNull() || m_cacheZoom != m_zoom || m_cacheCenter != m_center) {
         invalidateCache();
         return;
@@ -987,7 +1023,7 @@ void DrawingCanvas::prepareSnapshot()
 {
     const bool current = m_cacheValid && m_cacheZoom == m_zoom && m_cacheCenter == m_center
                          && m_cacheSize == QSizeF(width(), height());
-    if (!current && !m_interactingView)
+    if (!current && !m_interactingView && !m_layerElsewhere)
         renderCache();
     Snapshot s;
     s.cache = m_cache;
@@ -1003,6 +1039,7 @@ void DrawingCanvas::prepareSnapshot()
         s.cacheToItem = t;
     }
     s.paper = paperColor();
+    s.layerElsewhere = m_layerElsewhere;
     s.dark = dark();
     s.paperIsDark = paperIsDark();
     s.live = m_livePath;
@@ -1068,7 +1105,7 @@ void DrawingCanvas::prepareSnapshot()
 void DrawingCanvas::paintSnapshot(QPainter *painter, const QSizeF &size) const
 {
     const Snapshot &s = m_snapshot;
-    if (!s.cacheCurrent || s.cache.isNull())
+    if ((!s.cacheCurrent || s.cache.isNull()) && !s.layerElsewhere)
         painter->fillRect(QRectF(QPointF(0, 0), size), s.paper);
     if (!s.cache.isNull()) {
         painter->save();

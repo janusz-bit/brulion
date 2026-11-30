@@ -180,6 +180,11 @@ class DrawingCanvas : public QQuickPaintedItem {
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
     /// The paper's colour as shown (the drawing's, in the theme in force).
     Q_PROPERTY(QColor paperColor READ paperColor NOTIFY renderChanged FINAL)
+    /// The paper and the committed elements are drawn by another renderer under this item (the
+    /// drawing editor drawn by Atrament: views/atrament/drawingpaperview.h, from layer()): this item
+    /// draws only what is being made on top — a stroke, a shape, a moved selection, the lasso, the
+    /// selection's frame, the eraser — on a transparent background, and tells layerChanged().
+    Q_PROPERTY(bool layerElsewhere READ layerElsewhere WRITE setLayerElsewhere NOTIFY layerElsewhereChanged FINAL)
     /// The paper's colour as drawn, in light-theme terms ("Background colour…", appState
     /// `viewBackgroundColor`; set: "#rrggbb", an undo step, anything else ignored).
     Q_PROPERTY(QString paper READ paper WRITE setPaper NOTIFY paperChanged FINAL)
@@ -429,6 +434,25 @@ public:
 
     /// The drawing as it is now (tests).
     drawing::Drawing currentDrawing() const { return m_doc; }
+
+    bool layerElsewhere() const { return m_layerElsewhere; }
+    void setLayerElsewhere(bool elsewhere);
+    /// What the cached view shows, for the renderer that draws it instead (`layerElsewhere`): the
+    /// drawing, its elements prepared (in its order), the scene → item transform (a uniform scale
+    /// and a translation), the theme in force, the elements hidden while they are worked on (a
+    /// moved selection, erased elements, a text being edited: drawn on top or not at all), the
+    /// backdrop's index (−1 none). Valid until the next change (layerChanged(), viewChanged()).
+    struct Layer {
+        const drawing::Drawing *drawing = nullptr;
+        const QList<Prepared> *prepared = nullptr;
+        QTransform sceneToItem;
+        bool dark = false;
+        QSet<QString> hidden;
+        qsizetype backdrop = -1;
+    };
+    Layer layer() const;
+    /// A picture of the drawing's files decoded once (the canvas's own cache; null: none).
+    QImage picture(const QString &fileId, bool darkBackdrop) const;
     /// The decoded pictures and dark backdrops kept (tests: a replaced backdrop's are dropped).
     qsizetype keptPictures() const { return m_pictures.size() + m_darkBackdrops.size(); }
     /// Select the elements `ids` (with their groups and labels; tests, screenshots).
@@ -469,6 +493,9 @@ Q_SIGNALS:
     void panModeChanged();
     void interactiveChanged();
     void viewChanged();
+    void layerElsewhereChanged();
+    /// The paper or the committed elements changed (`layerElsewhere`: drawn again).
+    void layerChanged();
     void historyChanged();
     void modifiedChanged();
     void loadedChanged();
@@ -659,6 +686,7 @@ private:
     QColor m_paperDark = QColor(u"#121212");
     bool m_appDark = false;
     bool m_interactive = true;
+    bool m_layerElsewhere = false;
     bool m_editable = true;
     /// The file's format and, for an Excalidraw plugin file, its Markdown around the scene (the
     /// last loaded or taken in); m_writable false: shown only.
@@ -763,6 +791,7 @@ private:
     QTimer m_settle;
     double m_lastRenderMs = 0;
     struct Snapshot {
+        bool layerElsewhere = false; // the paper and the cache drawn elsewhere: transparent
         QImage cache;
         QTransform cacheToItem;
         bool cacheCurrent = false;

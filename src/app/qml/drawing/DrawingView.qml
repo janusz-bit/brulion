@@ -87,6 +87,11 @@ FocusScope {
     readonly property bool replacesBottomNav: toolbarDocked
     readonly property bool edgeSwipe: true
     readonly property alias canvas: canvas
+    /// The paper and the committed elements drawn by Atrament (Settings → Editor,
+    /// AppSettings.viewsAtrament, or `--atrament-views`; where Atrament is built): DrawingAtramentPaper
+    /// under the canvas (docs/ATRAMENT.md "Views of the notebook", Drawings).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
+    property var selfTestValues: ({})
 
     /// "" (editable), "loading", "readonly", "notDrawing", "corrupt", "missing".
     property string status: "loading"
@@ -868,11 +873,35 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
+            // Drawn by Atrament (usesAtrament): loaded by file name — it exists only where Atrament is
+            // built; the canvas draws on it only what is being made then.
+            Loader {
+                id: atramentPaper
+                objectName: "drawingAtramentPaper" // (the self-test)
+                anchors.fill: canvas
+                active: root.usesAtrament
+                visible: active && root.status === ""
+                source: active ? "DrawingAtramentPaper.qml" : ""
+                onLoaded: QmlCall.set(atramentPaper.item, "viewModel", canvas)
+            }
+            // Dev: the self-test of the paper drawn by Atrament (ctest tst_views_qml_atrament_drawing).
+            Loader {
+                id: atramentSelfTest
+                active: DevTools.editorScript === "drawing-atrament-selftest" && atramentPaper.item !== null
+                onActiveChanged: {
+                    if (!atramentSelfTest.active)
+                        return
+                    root.selfTestValues = { drawingView: root, canvas: canvas, list: atramentPaper.item }
+                    atramentSelfTest.setSource(Qt.resolvedUrl("../dev/DrawingAtramentSelfTest.qml"), root.selfTestValues)
+                }
+            }
+
             DrawingCanvas {
                 id: canvas
                 objectName: "drawingCanvas"
                 anchors.fill: parent
                 visible: root.status === ""
+                layerElsewhere: atramentPaper.item !== null
                 fingerDraws: root.fingerDraws
                 appDark: Theme.dark
                 selectionColor: Theme.info

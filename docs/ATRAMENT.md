@@ -3023,7 +3023,7 @@ phone, compared before it lands).
    map) and the self-test `picture-atrament-selftest` (ctest `tst_views_qml_atrament_picture` and
    `_picture_phone`: fitted, a click to its own pixels, another back). Screenshots of the QML and
    Atrament views at 1000×700 (light and dark) and 412×915: 0.02 % and 0.16 % of the pixels apart
-   (an SVG's edges smoothed at another fraction of a pixel). Not yet: the drawings' editor.
+   (an SVG's edges smoothed at another fraction of a pixel).
 5. **PDF** (2026-11-30, first step: the pages' drawing; `src/app/views/atrament/pdfpagesview.h`,
    `qml/content/ContentPdfAtramentPages.qml`): ContentPdfView's pages drawn by Atrament
    (`AtramentView { view: "pdfpages"; viewModel: pdf }`) under its Flickable — the paper framed on
@@ -3092,6 +3092,29 @@ phone, compared before it lands).
    the group's border smeared (1.5 px antialiased where Qt draws 2) and its sides 1 px off — now
    snapped as Qt does: the phone 3 pixels apart, the desktop the rounded corners' smoothing (and
    the status bar, Atrament's since the lead's step). Not yet: the cards.
+8. **Drawings** (2026-11-30, the editor's paper and committed elements; `src/app/views/atrament/drawingpaperview.h`,
+   `qml/drawing/DrawingAtramentPaper.qml`): what DrawingCanvas's cached image showed, drawn by
+   Atrament under it (`AtramentView { view: "drawingpaper"; viewModel: canvas }`): the paper's
+   colour and its lines or grid (a device pixel each where the cosmetic line falls, none closer than
+   6 px), and every element in view but those the canvas works on (`DrawingCanvas::layer()`: the
+   drawing, its prepared elements, the scene → item transform, the theme, the hidden keys, the
+   backdrop) — freehand lines, shapes, lines and arrows as paths (`vectorPathOf` a QPainterPath,
+   made once per version: area, ink, outline with round caps and joins and its dashes, hatching,
+   arrowheads; an element's opacity in its colours), text and pictures as the canvas painted them
+   (drawingrender.h paintElement into a picture of their box on whole device pixels, at the zoom
+   and the theme: the same fonts, rotation, flips, the backdrop's dark twin). DrawingCanvas got
+   `layerElsewhere` (no cache, no paper: transparent, `layerChanged()` where its cache would be
+   invalidated) and keeps every input and what is being made — a stroke, a shape, a moved
+   selection, the lasso, the frame, the eraser — on top. Tested by
+   `tests/atrament/views/tst_atrament_drawingpaper` (the path conversion; the canvas's own picture
+   and Atrament's the same but for under 1 % of the view's edges; the canvas transparent on the
+   layer; the camera; an element deleted) and the self-test `drawing-atrament-selftest` (ctest
+   `tst_views_qml_atrament_drawing` and `_drawing_phone` over tests/data/drawing/excalidraw_shapes.svg:
+   the elements on the layer, following the zoom). Screenshots of the QML and Atrament editors at
+   1000×700 light and dark and 412×915: first the text blurred (its picture at a fraction of a
+   pixel) — now on device pixels: 0.02–0.06 % of the pixels apart (thin hatching's and dotted
+   lines' smoothing). Not yet: the element being made drawn by Atrament, the input (the pen's
+   pressure, palm rejection, two fingers), the toolbars.
 
 ### Extension views (stream 8)
 
