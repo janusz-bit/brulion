@@ -6,4 +6,5 @@ brulion_add_atrament_module(base
         function.h
         geometry.h
         hash.h
+        textdiff.h
 )

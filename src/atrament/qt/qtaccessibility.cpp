@@ -1,5 +1,6 @@
 #include "qtaccessibility.h"
 
+#include "base/textdiff.h"
 #include "qthost.h"
 #include "text/textlayout.h"
 #include "ui/window.h"
@@ -203,15 +204,8 @@ struct TextChange {
 
 TextChange textChange(std::u16string_view before, std::u16string_view after)
 {
-    std::size_t prefix = 0;
-    while (prefix < before.size() && prefix < after.size() && before[prefix] == after[prefix])
-        ++prefix;
-    std::size_t suffix = 0;
-    while (suffix < before.size() - prefix && suffix < after.size() - prefix
-           && before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix])
-        ++suffix;
-    return {int(prefix), toQString(before.substr(prefix, before.size() - prefix - suffix)),
-            toQString(after.substr(prefix, after.size() - prefix - suffix))};
+    const TextDifference d = textDifference(before, after);
+    return {int(d.from), toQString(before.substr(d.from, d.to - d.from)), toQString(d.inserted)};
 }
 
 // The item's hosted children (qthost.h "Hosted children") as Qt Quick's accessibility sees them:
