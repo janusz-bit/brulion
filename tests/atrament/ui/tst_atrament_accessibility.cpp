@@ -40,11 +40,27 @@ QString q(std::u16string_view s)
     return QString::fromUtf16(s.data(), qsizetype(s.size()));
 }
 
+// Inter's regular, bold and italic faces: text attributes read a run's own face.
+std::shared_ptr<FontCollection> loadFontsWithBold()
+{
+    static std::shared_ptr<FontCollection> fonts = [] {
+        auto f = std::make_shared<FontCollection>();
+        const std::string dir = BRULION_SOURCE_DIR "/assets/fonts/ui/";
+        f->addFontFile(dir + "BrulionInter-Regular.ttf");
+        f->addFontFile(dir + "BrulionInter-Bold.ttf");
+        f->addFontFile(dir + "BrulionInter-Italic.ttf");
+        return f;
+    }();
+    return fonts;
+}
+
 struct Harness {
     std::shared_ptr<TestPlatform> platform = std::make_shared<TestPlatform>();
-    App app{platform, loadFonts()};
+    std::shared_ptr<FontCollection> fonts;
+    App app;
     TestWindow &tw;
-    explicit Harness(Size size = {240, 320}) : tw(platform->newWindow(size))
+    explicit Harness(Size size = {240, 320}, std::shared_ptr<FontCollection> f = loadFonts())
+        : fonts(std::move(f)), app(platform, fonts), tw(platform->newWindow(size))
     {
         tw.setRasterize(false); // the tree is what is tested, not pixels
     }
@@ -302,6 +318,41 @@ struct OneNode {
     }
 };
 
+// A paragraph in three looks — "Zażółć" red, "gęślą" bold, "jaźń" underlined and struck
+// through, italic — and a text input of its own size and colour.
+constexpr std::u16string_view kStyled = u"Zażółć gęślą jaźń";
+constexpr Color kRed = rgb(0xc0392b);
+constexpr Color kInk = rgb(0x1f2430);
+constexpr Color kBlue = rgb(0x2c6aa3);
+
+struct StyledText {
+    Entity<TextInput> field;
+    explicit StyledText(Context<StyledText> &cx)
+        : field(cx.newEntity<TextInput>(
+                  TextInputOptions{{}, false, InputHandler::Purpose::Text, u"Łucja Żółć", u"Imię"}))
+    { }
+    AnyElement render(Window &, Context<StyledText> &)
+    {
+        TextStyleRefinement red;
+        red.color = kRed;
+        TextStyleRefinement bold;
+        bold.fontWeight = FontWeight{FontWeight::Bold};
+        TextStyleRefinement marked;
+        marked.underline = UnderlineStyle{};
+        marked.strikethrough = true;
+        marked.fontStyle = FontStyle::Italic;
+        const std::vector<TextSpan> spans{TextSpan{Range{0, 6}, red}, TextSpan{Range{7, 12}, bold},
+                                          TextSpan{Range{13, 17}, marked}};
+        return div()
+                .sizeFull()
+                .flexCol()
+                .fontFamily(u"Brulion Inter")
+                .textColor(kInk)
+                .child(div().w(230).h(24).textSize(15).child(Text(kStyled).spans(spans)))
+                .child(div().w(200).h(30).textSize(18).textColor(kBlue).child(field));
+    }
+};
+
 } // namespace
 
 Q_DECLARE_METATYPE(Shown)
@@ -332,6 +383,10 @@ private Q_SLOTS:
     void focusedNodeFollowed();
     void scrollPages_data();
     void scrollPages();
+    void textAttributesOfStyledText();
+    void textAttributesAtRunBoundaries_data();
+    void textAttributesAtRunBoundaries();
+    void textAttributesOfATextInput();
 };
 
 void TestAtramentAccessibility::nothingBuiltWhenDisabled()
@@ -1067,6 +1122,87 @@ void TestAtramentAccessibility::scrollPages()
     QCOMPARE(s->scrollY, !horizontal);
     QCOMPARE(bool(s->actions & actionBit(AccessibilityAction::ScrollForward)), pages);
     QCOMPARE(bool(s->actions & actionBit(AccessibilityAction::ScrollBackward)), pages);
+}
+
+// --- text attributes (one place for UIA's TextPattern, later AT-SPI's and Android's)
+
+void TestAtramentAccessibility::textAttributesOfStyledText()
+{
+    Harness h({240, 320}, loadFontsWithBold());
+    Entity<StyledText> view = h.app.newEntity<StyledText>();
+    Window &w = h.open(view);
+    const AccessibilityNode *text = findNode(w.accessibilityTree(), Role::Text, kStyled);
+    QVERIFY(text);
+    const std::u16string_view inter = u"Brulion Inter"; // (the faces' own family name)
+
+    const TextAttributes red = textAttributesAt(*text, *h.fonts, 2);
+    QCOMPARE(red.range, (Range{0, 6}));
+    QCOMPARE(q(red.family), q(inter));
+    QCOMPARE(red.fontSize, 15.0f);
+    QCOMPARE(red.weight.value, FontWeight::Normal);
+    QCOMPARE(red.style, FontStyle::Normal);
+    QVERIFY(red.color == kRed);
+    QVERIFY(!red.underline && !red.strikethrough);
+
+    // The bold word: its weight is its face's (Inter Bold), its colour the paragraph's.
+    const TextAttributes bold = textAttributesAt(*text, *h.fonts, 9);
+    QCOMPARE(bold.range, (Range{7, 12}));
+    QCOMPARE(bold.weight.value, FontWeight::Bold);
+    QCOMPARE(q(bold.family), q(inter));
+    QVERIFY(bold.color == kInk);
+
+    const TextAttributes marked = textAttributesAt(*text, *h.fonts, 14);
+    QCOMPARE(marked.range, (Range{13, 17}));
+    QCOMPARE(marked.style, FontStyle::Italic);
+    QVERIFY(marked.underline && marked.strikethrough);
+    QCOMPARE(marked.weight.value, FontWeight::Normal);
+}
+
+void TestAtramentAccessibility::textAttributesAtRunBoundaries_data()
+{
+    QTest::addColumn<int>("offset");
+    QTest::addColumn<int>("start");
+    QTest::addColumn<int>("end");
+    QTest::newRow("the first character") << 0 << 0 << 6;
+    QTest::newRow("the last of a run") << 5 << 0 << 6;
+    QTest::newRow("a space between runs") << 6 << 6 << 7; // the paragraph's own look
+    QTest::newRow("a run's first character") << 7 << 7 << 12;
+    QTest::newRow("after the bold word") << 12 << 12 << 13;
+    QTest::newRow("the text's end") << 17 << 13 << 17; // (an empty range there: the last run's)
+    QTest::newRow("past the end") << 40 << 13 << 17;
+    QTest::newRow("before the start") << -3 << 0 << 6;
+}
+
+void TestAtramentAccessibility::textAttributesAtRunBoundaries()
+{
+    QFETCH(int, offset);
+    QFETCH(int, start);
+    QFETCH(int, end);
+    Harness h({240, 320}, loadFontsWithBold());
+    Entity<StyledText> view = h.app.newEntity<StyledText>();
+    Window &w = h.open(view);
+    const AccessibilityNode *text = findNode(w.accessibilityTree(), Role::Text, kStyled);
+    QVERIFY(text);
+    const Range got = textAttributesAt(*text, *h.fonts, offset).range;
+    QVERIFY2(got == (Range{start, end}), qPrintable(u"%1–%2"_s.arg(got.start).arg(got.end)));
+}
+
+void TestAtramentAccessibility::textAttributesOfATextInput()
+{
+    Harness h({240, 320}, loadFontsWithBold());
+    Entity<StyledText> view = h.app.newEntity<StyledText>();
+    Window &w = h.open(view);
+    const AccessibilityNode *input = findNode(w.accessibilityTree(), Role::TextInput);
+    QVERIFY(input);
+    const TextAttributes a = textAttributesAt(*input, *h.fonts, 3);
+    QCOMPARE(a.range, (Range{0, 10})); // "Łucja Żółć": one look
+    QCOMPARE(a.fontSize, 18.0f);
+    QVERIFY(a.color == kBlue);
+    QCOMPARE(a.weight.value, FontWeight::Normal);
+
+    // A node without laid-out text has no attributes: an empty range.
+    const AccessibilityNode *root = w.accessibilityTree().root();
+    QVERIFY(textAttributesAt(*root, *h.fonts, 0).range.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentAccessibility)

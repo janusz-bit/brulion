@@ -1,6 +1,7 @@
 #include "ui/accessibility.h"
 
 #include "base/hash.h"
+#include "text/textlayout.h"
 
 #include <algorithm>
 #include <array>
@@ -125,6 +126,56 @@ void AccessibilityTree::finish()
         if (n->states.focused)
             m_focused = n->treeIndex; // the deepest: an inner element tracking the same focus
     }
+}
+
+namespace {
+
+TextAttributes attributesOf(const AccessibilityNode &node, const FontCollection &fonts, const LaidOutRun &run)
+{
+    TextAttributes a;
+    a.range = {run.start, run.end};
+    a.fontSize = run.fontSize;
+    if (run.face != kNoFace) {
+        const FaceInfo &face = fonts.faceInfo(run.face);
+        a.family = face.family;
+        a.weight = face.weight;
+        a.style = face.style;
+    }
+    static const TextPaintStyle kDefault;
+    const std::span<const TextPaintStyle> styles = node.textStyles;
+    const TextPaintStyle &paint =
+            styles.empty() ? kDefault : styles[std::min<std::size_t>(run.styleIndex, styles.size() - 1)];
+    a.color = paint.color;
+    a.underline = paint.underline.has_value();
+    a.strikethrough = paint.strikethrough;
+    return a;
+}
+
+bool sameLook(const TextAttributes &a, const TextAttributes &b)
+{
+    return a.family == b.family && a.fontSize == b.fontSize && a.weight == b.weight && a.style == b.style
+           && a.color == b.color && a.underline == b.underline && a.strikethrough == b.strikethrough;
+}
+
+} // namespace
+
+TextAttributes textAttributesAt(const AccessibilityNode &node, const FontCollection &fonts, int offset)
+{
+    if (!node.textLayout || node.textLayout->runs().empty())
+        return {};
+    const std::vector<LaidOutRun> &runs = node.textLayout->runs();
+    const int at = std::clamp(offset, 0, std::max(0, runs.back().end - 1));
+    const auto found =
+            std::upper_bound(runs.begin(), runs.end(), at, [](int o, const LaidOutRun &run) { return o < run.end; });
+    const std::size_t index = std::size_t(std::min(found, runs.end() - 1) - runs.begin());
+    TextAttributes a = attributesOf(node, fonts, runs[index]);
+    // The neighbouring runs of the same look are one range (a span that changes nothing a screen
+    // reader hears, a link's run, a fallback face of the same family).
+    for (std::size_t k = index; k > 0 && sameLook(a, attributesOf(node, fonts, runs[k - 1])); --k)
+        a.range.start = runs[k - 1].start;
+    for (std::size_t k = index + 1; k < runs.size() && sameLook(a, attributesOf(node, fonts, runs[k])); ++k)
+        a.range.end = runs[k].end;
+    return a;
 }
 
 const AccessibilityNode *AccessibilityTree::find(AccessNodeId id) const

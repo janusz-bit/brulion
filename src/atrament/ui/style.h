@@ -100,6 +100,15 @@ struct TextStyle {
     }
 };
 
+// How a run of text is painted (TextLayout's glyphs carry an index into a span of these).
+struct TextPaintStyle {
+    Color color = black();
+    std::optional<UnderlineStyle> underline;
+    bool strikethrough = false;
+    std::optional<TextBackground> background; // a shape under the glyphs (ui/style.h)
+    bool overline = false;                    // a line over them, at the font's ascent
+};
+
 // Partial text style: what an element sets for its descendants.
 struct TextStyleRefinement {
     std::optional<std::u16string> fontFamily;

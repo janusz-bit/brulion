@@ -54,15 +54,6 @@ enum class HitboxBehavior : std::uint8_t {
     BlockMouse, // hit; nothing below it is (an opaque panel, a popup)
 };
 
-// How a run of text is painted (TextLayout's glyphs carry an index into a span of these).
-struct TextPaintStyle {
-    Color color = black();
-    std::optional<UnderlineStyle> underline;
-    bool strikethrough = false;
-    std::optional<TextBackground> background; // a shape under the glyphs (ui/style.h)
-    bool overline = false;                    // a line over them, at the font's ascent
-};
-
 class Window {
 public:
     Window(App &app, PlatformWindow &platform, AnyView root);
@@ -165,7 +156,8 @@ public:
     AccessibilityNode *adoptAccessibilityNode();
     // Text of the current element: into the name of a node named by its content (a button), else
     // a text node of its own.
-    void addAccessibilityText(std::u16string_view text, Rect bounds, const TextLayout *layout = nullptr);
+    void addAccessibilityText(std::u16string_view text, Rect bounds, const TextLayout *layout = nullptr,
+                              std::span<const TextPaintStyle> styles = {});
     // Nothing painted until the pop is in the tree (decoration).
     void pushAccessibilityHidden();
     void popAccessibilityHidden();

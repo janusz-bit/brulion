@@ -116,7 +116,8 @@ struct TextLine {
 };
 
 // A run as laid out (TextLayout::runs()): its text, the caller's style index, and how far its own
-// font — the run's face, not a fallback's — or its inline box reaches above and below the baseline.
+// font — the run's face, not a fallback's — or its inline box reaches above and below the baseline;
+// its face and size (FontRun's: what a screen reader reports as the text's font).
 struct LaidOutRun {
     int start = 0;
     int end = 0;
@@ -125,6 +126,8 @@ struct LaidOutRun {
     float descent = 0;
     bool inlineBox = false;
     float baselineShift = 0; // FontRun::baselineShift (px, up)
+    FaceId face = kNoFace;
+    float fontSize = 0; // logical px
 };
 
 // An inline box placed on its line (TextLayout::inlineBoxes()).

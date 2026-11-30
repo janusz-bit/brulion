@@ -303,7 +303,8 @@ AccessibilityNode *Window::adoptAccessibilityNode()
     return node;
 }
 
-void Window::addAccessibilityText(std::u16string_view text, Rect bounds, const TextLayout *layout)
+void Window::addAccessibilityText(std::u16string_view text, Rect bounds, const TextLayout *layout,
+                                  std::span<const TextPaintStyle> styles)
 {
     AccessibilityNode *node = currentAccessibilityNode();
     if (!node || text.empty())
@@ -329,6 +330,7 @@ void Window::addAccessibilityText(std::u16string_view text, Rect bounds, const T
     if (AccessibilityNode *t = beginAccessibilityNode(Role::Text, bounds)) {
         t->name = text;
         t->textLayout = layout;
+        t->textStyles = layout ? styles : std::span<const TextPaintStyle>();
         t->textOrigin = bounds.origin;
         endAccessibilityNode();
     }

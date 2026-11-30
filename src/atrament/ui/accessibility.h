@@ -19,6 +19,7 @@
 #include "base/function.h"
 #include "base/geometry.h"
 #include "ui/platform.h"
+#include "ui/style.h"
 
 #include <cstdint>
 #include <span>
@@ -160,6 +161,9 @@ struct AccessibilityNode {
     InputHandler::Selection selection;
     // Text laid out in this frame (character rectangles, hit tests): at textOrigin.
     const TextLayout *textLayout = nullptr;
+    // How its runs are painted, by LaidOutRun::styleIndex (the frame's, as textLayout): colour,
+    // underline, strike-through — textAttributesAt().
+    std::span<const TextPaintStyle> textStyles;
     Point textOrigin;
     // Scrolling: the scrolled offset of the content, its size, the visible part (window px).
     bool scrolls = false;
@@ -183,6 +187,24 @@ struct AccessibilityNode {
     bool nameFromContent = false; // text inside is appended to the name
     bool adoptable = false;       // a list's row: the row's root element describes it
 };
+
+// What a screen reader is told of a node's text at one offset (UIA's TextPattern attributes,
+// AT-SPI's text attributes, Android's spans): the font as the run's own face names it (family,
+// weight, style — a synthesized look is not the face's), its size, and the paint's colour,
+// underline and strike-through; `range` is the text around the offset with the same attributes.
+struct TextAttributes {
+    Range range; // empty: the node shows no laid-out text
+    std::u16string family;
+    float fontSize = 0; // logical px
+    FontWeight weight;
+    FontStyle style = FontStyle::Normal;
+    Color color;
+    bool underline = false;
+    bool strikethrough = false;
+};
+
+// The attributes of `node`'s text at `offset` (clamped into its text; its end: the last run's).
+TextAttributes textAttributesAt(const AccessibilityNode &node, const FontCollection &fonts, int offset);
 
 // The tree of one frame. Pointers into it are valid until the frame after the next one starts.
 class AccessibilityTree {

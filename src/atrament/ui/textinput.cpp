@@ -273,6 +273,7 @@ private:
         node->nameFromContent = false;
         node->selection = m_input->selection();
         node->textLayout = m_layout.get();
+        node->textStyles = std::span<const TextPaintStyle>(m_paint.data(), m_paint.size());
         node->textOrigin = bounds.origin;
         node->actions |= actionBit(AccessibilityAction::Click) | actionBit(AccessibilityAction::Focus)
                          | actionBit(AccessibilityAction::SetValue) | actionBit(AccessibilityAction::SetSelection)

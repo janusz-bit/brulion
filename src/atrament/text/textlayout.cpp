@@ -645,7 +645,7 @@ void TextLayout::Builder::wrap(TextLayout &layout, const FontCollection &fonts, 
         }
         layout.m_runs.push_back(LaidOutRun{runs[r].start, runs[r].end, runs[r].styleIndex, metrics[r].ascent,
                                            metrics[r].descent, runs[r].box.has_value(),
-                                           runs[r].box ? 0.0f : runs[r].shift});
+                                           runs[r].box ? 0.0f : runs[r].shift, runs[r].face, size});
         if (hb_font_t *font = fonts.hbFont(runs[r].face)) {
             hb_codepoint_t space = 0;
             if (hb_font_get_nominal_glyph(font, ' ', &space))

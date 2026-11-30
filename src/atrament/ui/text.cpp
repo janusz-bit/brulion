@@ -313,7 +313,8 @@ void Text::paint(Rect bounds, Window &window, App &)
     // (The whole text for a screen reader; the layout's offsets only when it shows all of it.)
     if (window.accessibilityEnabled())
         window.addAccessibilityText(text(), bounds,
-                m_layout && m_layout->length() == int(m_text.size()) ? m_layout.get() : nullptr);
+                                    m_layout && m_layout->length() == int(m_text.size()) ? m_layout.get() : nullptr,
+                                    std::span<const TextPaintStyle>(m_paint.data(), m_paint.size()));
     if (!m_layout)
         return;
     window.paintText(*m_layout, bounds.origin, std::span<const TextPaintStyle>(m_paint.data(), m_paint.size()));
