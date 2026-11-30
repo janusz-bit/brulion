@@ -80,6 +80,8 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
                     0, 1, ints[7], 1, false, flags and SELECTED != 0)
             }
             if (strings[5].isNotEmpty() && Build.VERSION.SDK_INT >= 30) info.stateDescription = strings[5]
+            info.liveRegion = ints[8]
+            if (strings[6].isNotEmpty()) info.paneTitle = strings[6]
             val bounds = android.graphics.Rect(floats[0].toInt(), floats[1].toInt(), floats[2].toInt(), floats[3].toInt())
             @Suppress("DEPRECATION")
             info.setBoundsInParent(bounds)
@@ -95,7 +97,7 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
                 else AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
         }
         // The actions, then the children.
-        var k = 8
+        var k = 9
         repeat(ints[k++]) { info.addAction(AccessibilityNodeInfo.AccessibilityAction(ints[k++], null)) }
         repeat(ints[k++]) { info.addChild(view, ints[k++]) }
         return info
@@ -132,6 +134,8 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
 
     // An event about a virtual view (from the native side's frame changes, or the focus here).
     fun send(type: Int, virtualViewId: Int, contentChangeTypes: Int) {
+        // (No service listening: Android refuses events — the tree is kept a while after one leaves.)
+        if (!view.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java).isEnabled) return
         val parent = view.parent ?: return
         val event = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(type) else {
             @Suppress("DEPRECATION")
@@ -139,7 +143,8 @@ internal class AtramentAccessibility(private val view: AtramentView) : Accessibi
         }
         event.packageName = view.context.packageName
         event.setSource(view, virtualViewId)
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) event.contentChangeTypes = contentChangeTypes
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+            event.contentChangeTypes = contentChangeTypes
         parent.requestSendAccessibilityEvent(view, event)
     }
 

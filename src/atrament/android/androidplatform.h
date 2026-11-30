@@ -43,6 +43,12 @@ public:
 
     // ViewConfiguration's values (in dp and ms), and the system's clipboard (ClipboardManager).
     void setGestureValues(float touchSlopDp, std::chrono::milliseconds doubleTap, std::chrono::milliseconds longPress);
+    // ViewConfiguration's scaled fling velocities, in dp/s.
+    void setFlingLimits(FlingLimits limits) { m_fling = limits; }
+    FlingLimits flingLimits() const override { return m_fling; }
+    // The system's share sheet (AtramentView's chooser); false without one.
+    bool share(const ShareRequest &request) override { return sharer && sharer(request); }
+    std::function<bool(const ShareRequest &)> sharer;
     std::function<void(std::u16string_view)> clipboardWriter;
     std::function<std::optional<std::u16string>()> clipboardReader;
 
@@ -65,6 +71,7 @@ private:
     TimerId m_nextTimer = 1;
     std::optional<std::u16string> m_ownClipboard; // without a system clipboard (tests)
     float m_touchSlop = 8;
+    FlingLimits m_fling;
     std::chrono::milliseconds m_doubleTap{300};
     std::chrono::milliseconds m_longPress{400};
 };
@@ -98,6 +105,10 @@ public:
     void setSurface(ANativeWindow *surface);
     void setSize(int widthPx, int heightPx, float density);
     void setActive(bool active);
+    // The system's look and motion (night mode, animations off, the font size); a change tells the
+    // window.
+    void setAppearance(const Appearance &appearance);
+    Appearance appearance() const override { return m_appearance; }
     // The view's input, already Atrament's; whether something took it.
     bool deliver(const PlatformInput &input);
     // Gives back what a redraw makes again (a real memory signal: onTrimMemory).
@@ -118,6 +129,7 @@ private:
     int m_widthPx = 1;
     int m_heightPx = 1;
     bool m_active = true;
+    Appearance m_appearance;
     bool m_wantFrame = false;
     bool m_vsyncPending = false;
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

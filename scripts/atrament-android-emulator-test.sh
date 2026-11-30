@@ -146,7 +146,7 @@ scale=$(python3 -I -c "print($density / 160)")
 view_at() { adb logcat -d -s Atrament:I | grep -o 'surface [0-9x]* px at [0-9]*,[0-9]*' | tail -n1 | sed 's/.* at //'; }
 # A point of the view in dp as the screen's px: `x y`.
 at() { local o; o=$(view_at); python3 -I -c "print(int(${o%,*} + $1 * $scale), int(${o#*,} + $2 * $scale))"; }
-inset_top() { (($(view_at | cut -d, -f2) > 0)); }
+inset_top() { local y; y=$(view_at | cut -d, -f2); [[ -n $y ]] && ((y > 0)); }
 
 # The compact sidebar's second section (Controls): its row at 14 + 42 + 19 dp.
 info "A tap on a section"
@@ -194,6 +194,17 @@ adb shell am send-trim-memory "$PKG" RUNNING_LOW >/dev/null 2>&1 || true
 adb shell am send-trim-memory "$PKG" BACKGROUND >/dev/null 2>&1 || true
 sleep 1
 check "a trim of memory survived" running
+
+info "The system's look and motion reach the window (Appearance)"
+appearance_has() { adb logcat -d -s Atrament:I | grep "appearance: $1" >/dev/null; }
+adb shell settings put system font_scale 1.3
+adb shell settings put global animator_duration_scale 0
+sleep 3
+check "the system's font size (text scale 1.30)" appearance_has "dark ., reduced motion ., text scale 1.30"
+check "animations off (reduced motion)" appearance_has "dark ., reduced motion 1"
+adb shell settings put system font_scale 1.0
+adb shell settings put global animator_duration_scale 1
+sleep 2
 
 info "The process ended in the background, then started again (its saved state)"
 adb shell input keyevent KEYCODE_HOME

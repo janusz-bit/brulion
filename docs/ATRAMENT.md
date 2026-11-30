@@ -3193,6 +3193,17 @@ core can give — for the lead:
 * **A pane's title.** A view that replaces the content (a section) has no name to announce:
   `.paneTitle(…)` → `setPaneTitle` and TYPE_WINDOW_STATE_CHANGED.
 
+The lead gave these (a74f3061: `Appearance`, `safeArea`, `share`, `flingLimits`, live regions,
+value words, panes, a field's box); Android's halves (2026-11-30): night mode, Remove animations
+(its own listener on Android 13+: it changes no configuration) and the font's scale reach
+`PlatformWindow::appearance()` at start and on every change; `flingLimits()` are
+ViewConfiguration's scaled velocities; `share()` opens the system's chooser for text (files wait
+for a content provider of the app's); a live region's politeness (`setLiveRegion`), a value's
+words (the state description), a pane's title (`setPaneTitle`, TYPE_WINDOW_STATE_CHANGED). The
+tree stays built half a minute after the last service leaves (UI Automator connects for each dump),
+and nothing is sent to Android while none listens. The safe area stays AtramentLayout's padding
+until a view draws behind the bars; the minimum hit size waits for the lead's core part.
+
 ### M4, Win32: Windows without Qt (built 2026-11-30)
 
 Atrament's own Windows platform: `src/atrament/win32/` (module `win32`, built on Windows only; no
