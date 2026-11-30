@@ -70,6 +70,7 @@ SearchFieldView::Part SearchFieldView::partNamed(const QString &name)
 SearchFieldView::SearchFieldView(at::Context<SearchFieldView> &cx, QObject *) : m_id(cx.entityId())
 {
     at::TextInputOptions options;
+    options.purpose = at::InputHandler::Purpose::Search; // (every letter as typed: no word predictions)
     options.caretColor = m_look.caret;
     options.selectionColor = m_look.selection;
     m_input = cx.newEntity<at::TextInput>(std::move(options));

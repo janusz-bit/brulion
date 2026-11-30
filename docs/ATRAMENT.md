@@ -2164,6 +2164,9 @@ the theme's tokens and nothing visual is written into a view as a number:
    `qml/content/SearchAtramentField.qml`, SearchView's `fieldAction()` and `focusField()`; the
    model-less kind is `makeAlone` beside `make` (both through `made`). A word being composed keeps
    its keys (↓ is the input method's then, not a move) and is not replaced by the host's query.
+   (2026-11-30) The field is a search field (`InputHandler::Purpose::Search`, as BSearchField's
+   `Qt.ImhNoPredictiveText`): a phone's keyboard offers no word predictions and gives each letter
+   as typed, so the results follow every key, not each committed word.
    Tested by `tst_atrament_searchfield` (8 functions: the focus and the name and placeholder for
    screen readers, a new look's words, typing told, a composed word once committed, the host's
    query not told back, the keys' actions as data and the caret they leave alone, Escape, the clear
@@ -2938,10 +2941,10 @@ the theme's tokens and nothing visual is written into a view as a number:
       review)**: BPalette's content — the search row, the results, the empty state, the keys'
       hints — as `views/atrament/palette.h` (`PaletteView`, the kind `"palette"` over BPalette's
       `PaletteFilter`), hosted by `qml/components/BPaletteAtrament.qml` in BPalette's
-      `contentItem` where Atrament's views are on (`usesAtrament`: `--atrament-views` until the field
-      has `InputHandler::Purpose::Search`, then `viewsAtrament` — the lead's condition: without it
-      a phone's keyboard composes words and the rows wait for each to be committed; the suite's
-      QML tests keep QML through `BRULION_TEST_QML_VIEWS`). One view for both of its users: Ctrl K's
+      `contentItem` where Atrament's views are on (`usesAtrament`: `viewsAtrament`; the suite's QML
+      tests keep QML through `BRULION_TEST_QML_VIEWS`). Its field is a search field
+      (`InputHandler::Purpose::Search`: no word predictions, the lead's condition for
+      `viewsAtrament`), so a phone's keyboard gives each letter as typed and the rows follow it. One view for both of its users: Ctrl K's
       BCommandPalette (CommandModel's commands) and Ctrl O's BQuickSwitcher (the pages, "Create
       page …", "Search the notes for …", ">" asking for the commands).
       * **What stays QML**: the popup itself — `T.Popup` in the overlay, modal, its scrim
@@ -3006,10 +3009,9 @@ the theme's tokens and nothing visual is written into a view as a number:
         the coverage atlas only (D7: COLRv1 later), so a row's emoji and an emoji in a subtitle
         are drawn in the text's colour through Brulion Emoji, as everywhere in Atrament, where
         QML's text shows the system's colour font; the subtitle's elide in the middle (a long
-        folder path keeps its start and its end in QML) — Atrament elides at the end only; no
-        predictive text in the field — `InputHandler::Purpose` has no search purpose
-        (`Qt::ImhNoPredictiveText`, BPalette's QML field's hint), so a phone's keyboard composes
-        a word and the rows follow when it is committed. The view works round none of them.
+        folder path keeps its start and its end in QML) — Atrament elides at the end only. The
+        view works round neither. (A third, no predictive text in the field, is done: the core's
+        `InputHandler::Purpose::Search`, `Qt::ImhNoPredictiveText` as BPalette's QML field's.)
       * **Tests**: `tst_atrament_palette` (rows and their marks, the caps, the keys — wrap, pages,
         Ctrl+N/P —, hover and click, the empty state, the hints and their absence on touch, the
         height told for few and many rows, the accessibility tree, both looks: the grouped heads

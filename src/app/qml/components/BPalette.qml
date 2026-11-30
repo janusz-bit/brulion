@@ -53,11 +53,8 @@ T.Popup {
     readonly property int resultCount: filter.count
     /// The filter (BPaletteAtrament's model).
     readonly property PaletteFilter filterModel: filter
-    /// Atrament draws the content (its height told: atramentHeight). Only with `--atrament-views`
-    /// for now: Settings' viewsAtrament once Atrament's field can ask for no predictive text
-    /// (InputHandler::Purpose::Search), or a phone's keyboard would hold back what is typed until a
-    /// word is committed (docs/ATRAMENT.md, the shell's slice 4).
-    readonly property bool usesAtrament: DeviceInfo.atrament && DevTools.atramentViews
+    /// Atrament draws the content (its height told: atramentHeight).
+    readonly property bool usesAtrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
     property real atramentHeight: 0
 
     signal itemActivated(var item)
