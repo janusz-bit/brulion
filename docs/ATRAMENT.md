@@ -2237,9 +2237,21 @@ the theme's tokens and nothing visual is written into a view as a number:
    codefile`, the file `tests/data/code/kalkulator.py`; ctest `tst_views_qml_atrament_codefile`:
    a click and the bar, Shift+click, the bar's Copy and Ctrl+C read back, a drag over the numbers,
    a right-click's menu, Esc, Ctrl+F, a line shown in the middle and marked, the first line in
-   view). **Not yet**: touch UIs (the ListView stays: a finger's drag over the numbers), the find
-   bar's matches are drawn (their segments) but not scrolled to by the view itself (CodeFileView's
-   showLine does), the diff.
+   view). **Not yet**: the find bar's matches are drawn (their segments) but not scrolled to by the
+   view itself (CodeFileView's showLine does), the diff.
+   **Touch (built, 2026-11-30)**: the lines drawn by Atrament on touch UIs too (CodeFileView's
+   `atrament` loses its `!Theme.touchUi`), a finger doing what it does on the ListView: a drag up or
+   down scrolls the lines (the list's own scroll, flung), a tap on a line selects it alone (the bar
+   shows: Comment…, Copy), a finger on the numbers selects from its line to the one it is over as
+   it moves and never scrolls (the gutter's `claimTouchDrag`, as the MouseArea's
+   `preventStealing`), a drag across moves the lines sideways — the numbers staying — once it is
+   past the platform's slop, from there on (`SidewaysScroll`'s finger: `fingerDown` / `fingerMove`
+   / `fingerUp`; a mouse never pans, it has the wheel and the bar), and its release selects nothing
+   (`HorizontalSwipe::isSwipe`, the calendar's). No menu on touch, as the ListView's (its right
+   click is a mouse's). Tests: `tst_atrament_codefile` (a tap, the numbers dragged without a
+   scroll, a drag up scrolling, a drag across the text moving it sideways and selecting nothing, a
+   mouse's drag across moving nothing) and the self-test's phone run
+   `tst_views_qml_atrament_codefile_phone` (412 × 915, touch).
 
 8. **Controls, for Settings** (design, 2026-11-28; the third of "After the three views" starts with
    its parts; `src/atrament/ui/controls.h`): SettingsView.qml is 103 setting rows of BSwitch,

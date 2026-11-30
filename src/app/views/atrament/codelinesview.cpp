@@ -1,6 +1,7 @@
 #include "codelinesview.h"
 
 #include "renderedspans.h"
+#include "swipe.h"
 
 #include <QAbstractItemModel>
 
@@ -158,9 +159,19 @@ at::AnyElement CodeLinesView::render(at::Window &window, at::Context<CodeLinesVi
                                        c.notify();
                                });
                            })
+                           // (A finger's press on the lines: they may follow it sideways.)
+                           .onMouseDown(at::MouseButton::Left,
+                                        [id](const at::MouseDownEvent &e, at::Window &, at::App &a) {
+                                            a.updateEntity<CodeLinesView>(
+                                                    id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) {
+                                                        if (!v.m_dragging)
+                                                            v.m_sideways.fingerDown(e);
+                                                    });
+                                        })
                            .onMouseMove([id](const at::MouseMoveEvent &e, at::Window &, at::App &a) {
-                               a.updateEntity<CodeLinesView>(
-                                       id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) { v.mouseMoved(e); });
+                               a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &c) {
+                                   v.mouseMoved(e, a.platform().touchSlop(), c);
+                               });
                            })
                            .onMouseUp(at::MouseButton::Left, [id](const at::MouseUpEvent &, at::Window &, at::App &a) {
                                a.updateEntity<CodeLinesView>(id, [](CodeLinesView &v, at::Context<CodeLinesView> &) {
@@ -205,13 +216,19 @@ void CodeLinesView::laidOut(at::Rect lines, at::Window &window)
     window.refresh();
 }
 
-// A move with the button held goes on with a drag over the numbers; one without ends it.
-void CodeLinesView::mouseMoved(const at::MouseMoveEvent &e)
+// A move with the button held goes on with a drag over the numbers, or a finger's across the lines
+// (drawn again as they move sideways); one without ends the drag.
+void CodeLinesView::mouseMoved(const at::MouseMoveEvent &e, float slop, at::Context<CodeLinesView> &cx)
 {
+    const float before = m_sideways.offset();
     if (e.pressedButton != at::MouseButton::Left)
         m_dragging = false;
     else if (m_dragging)
         dragTo(e.position.y);
+    else
+        m_sideways.fingerMove(e, slop);
+    if (m_sideways.offset() != before)
+        cx.notify();
 }
 
 // A line: its gutter, its text, tinted when marked or selected; a click selects it (Shift: up to
@@ -236,6 +253,8 @@ at::AnyElement CodeLinesView::renderLine(std::size_t row)
             .role(at::Role::ListItem)
             .ariaLabel(u16View(QString::number(line) + u' ' + text))
             .onClick([id, line](const at::ClickEvent &click, at::Window &w, at::App &a) {
+                if (HorizontalSwipe::isSwipe(click, a.platform().touchSlop()))
+                    return; // (a finger's drag across: the lines moved sideways)
                 a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) {
                     v.m_focus.focus(w);
                     v.act(u"select"_s, {{u"line"_s, line}, {u"extend"_s, click.up.modifiers.shift}});
@@ -271,6 +290,7 @@ at::AnyElement CodeLinesView::gutter(int row, int line, bool strong, at::Color f
             .pr(m_look.padding)
             .textColor(strong ? m_look.text : m_look.faint)
             .cursorPointer()
+            .claimTouchDrag() // (a finger on the numbers selects, never scrolls)
             .onMouseDown(at::MouseButton::Left,
                          [id, line](const at::MouseDownEvent &e, at::Window &w, at::App &a) {
                              a.updateEntity<CodeLinesView>(id, [&](CodeLinesView &v, at::Context<CodeLinesView> &) {

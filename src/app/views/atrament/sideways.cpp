@@ -1,6 +1,7 @@
 #include "sideways.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace at = brulion::atrament;
 
@@ -30,6 +31,29 @@ bool SidewaysScroll::setOffset(float x)
 bool SidewaysScroll::wheel(const at::ScrollWheelEvent &e)
 {
     return setOffset(m_x + (e.modifiers.shift && e.delta.x == 0 ? e.delta.y : e.delta.x));
+}
+
+void SidewaysScroll::fingerDown(const at::MouseDownEvent &e)
+{
+    if (e.pointer == at::PointerKind::Mouse)
+        m_finger.reset();
+    else
+        m_finger = Finger{e.position.x, m_x};
+}
+
+void SidewaysScroll::fingerMove(const at::MouseMoveEvent &e, float slop)
+{
+    if (!m_finger)
+        return;
+    const float dx = e.position.x - m_finger->x;
+    if (!m_finger->panning) {
+        if (std::abs(dx) <= slop)
+            return;
+        // (From the slop on: the lines do not jump by it.)
+        m_finger->panning = true;
+        m_finger->x += std::copysign(slop, dx);
+    }
+    setOffset(m_finger->offset - (e.position.x - m_finger->x));
 }
 
 // A scroller as wide as the view holding a strip as wide as the content: the platform's thumb.

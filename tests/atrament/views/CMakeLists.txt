@@ -253,8 +253,9 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
             --now "2026-10-14 10:00")
     # Code mode's file viewer with its lines drawn by Atrament, in the gallery
     # (qml/dev/CodeFileAtramentSelfTest.qml; tests/data/code/kalkulator.py): a click, Shift+click, the
-    # bar's Copy and Ctrl+C, a drag over the numbers, a right-click's menu, Esc, Ctrl+F, a line shown.
-    brulion_atrament_selftest(tst_views_qml_atrament_codefile
+    # bar's Copy and Ctrl+C, a drag over the numbers, a right-click's menu, Esc, Ctrl+F, a line shown;
+    # on a phone a tap, a finger on the numbers, the bar's Copy tapped, a drag up scrolling.
+    brulion_atrament_selftest(tst_views_qml_atrament_codefile PHONE
         ARGS --gallery --section codefile --editor-script codefile-atrament-selftest
             --atrament-views --size 1200x800
         ENV "BRULION_SELFTEST_DATA_DIR=${PROJECT_SOURCE_DIR}/tests/data")

@@ -204,6 +204,10 @@ private Q_SLOTS:
     void sidewaysScrollAlone();
     void dragEdges();
     void matchesAndTheMarkedNumber();
+    void fingerTapSelects();
+    void fingerOnTheNumbersSelectsWithoutScrolling();
+    void fingerUpScrolls();
+    void fingerAcrossMovesTheLinesSideways();
 };
 
 void TestAtramentCodeFile::linesDrawnWithNumbersAndColours()
@@ -623,6 +627,82 @@ void TestAtramentCodeFile::matchesAndTheMarkedNumber()
     h.setState();
     QVERIFY(h.inkIn(h.number(1), 0x20, 0x20, 0x20));
     QVERIFY(!h.inkIn(h.number(2), 0x20, 0x20, 0x20));
+}
+
+// Touch (docs/ATRAMENT.md step 7, "Touch"): a tap on a line selects it alone.
+void TestAtramentCodeFile::fingerTapSelects()
+{
+    Harness h;
+    const at::Point at = h.text(4).center();
+    h.tw.simulateTouchDown(at);
+    h.tw.simulateTouchUp(at);
+    QCOMPARE(h.first(), 5);
+    QCOMPARE(h.last(), 5);
+}
+
+// A finger on the numbers selects from its line to the one it is over, and scrolls nothing.
+void TestAtramentCodeFile::fingerOnTheNumbersSelectsWithoutScrolling()
+{
+    Harness h;
+    const at::Point from = h.number(6).center();
+    const at::Point to = h.number(2).center();
+    h.tw.simulateTouchDown(from);
+    h.tw.simulateTouchMove(h.number(4).center());
+    QCOMPARE(h.first(), 5);
+    QCOMPARE(h.last(), 7);
+    h.tw.simulateTouchMove(to);
+    h.tw.simulateTouchUp(to);
+    QCOMPARE(h.first(), 3);
+    QCOMPARE(h.last(), 7);
+    QCOMPARE(h.lines().currentRow(), 0);
+}
+
+// A finger's drag up over the lines scrolls them, selecting nothing.
+void TestAtramentCodeFile::fingerUpScrolls()
+{
+    Harness h;
+    h.tw.simulateTouchDrag(h.text(10).center(), h.text(1).center(), std::chrono::milliseconds(300));
+    h.tw.settle();
+    QVERIFY2(h.lines().currentRow() >= 5, qPrintable(QString::number(h.lines().currentRow())));
+    QCOMPARE(h.first(), 0);
+}
+
+// A finger's drag across a wide file moves the lines sideways from the slop on, the numbers staying,
+// and selects nothing; a mouse's drag across moves nothing (it has the wheel and the bar).
+void TestAtramentCodeFile::fingerAcrossMovesTheLinesSideways()
+{
+    Harness h(40, {300, 300});
+    h.model.addLine({segment(QString(200, u'x'))});
+    h.model.maxColumns = 200;
+    h.tw.settle();
+    const at::Rect number = h.number(2);
+    const at::Rect text = h.text(2);
+    const float y = text.center().y;
+    const float slop = h.platform->touchSlop();
+    h.tw.simulateTouchDown({250, y});
+    // A finger held (the lines have its press, past the tap's wait) and its jitter within the slop:
+    // nothing moves.
+    h.tw.advance(std::chrono::milliseconds(200));
+    h.tw.simulateTouchMove({250 - slop / 2, y});
+    QCOMPARE(h.lines().scrollX(), 0.0f);
+    for (float x = 240; x >= 100; x -= 10)
+        h.tw.simulateTouchMove({x, y});
+    QVERIFY2(std::abs(h.lines().scrollX() - (150 - slop)) < 0.5f, qPrintable(QString::number(h.lines().scrollX())));
+    h.tw.settle();
+    QCOMPARE(h.text(2).left(), text.left() - h.lines().scrollX()); // (drawn so)
+    QCOMPARE(h.number(2).left(), number.left());
+    // Back to the right: the lines follow.
+    h.tw.simulateTouchMove({150, y});
+    QVERIFY2(std::abs(h.lines().scrollX() - (100 - slop)) < 0.5f, qPrintable(QString::number(h.lines().scrollX())));
+    h.tw.simulateTouchUp({150, y});
+    QCOMPARE(h.first(), 0);
+    QVERIFY(h.actions.filter(u"select"_s).isEmpty());
+    // A mouse's drag across the text: nothing moves.
+    const float before = h.lines().scrollX();
+    h.tw.simulateMouseDown({250, y});
+    h.tw.simulateMouseMove({100, y}, at::MouseButton::Left);
+    h.tw.simulateMouseUp({100, y});
+    QCOMPARE(h.lines().scrollX(), before);
 }
 
 QTEST_MAIN(TestAtramentCodeFile)

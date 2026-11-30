@@ -11,9 +11,10 @@ import Brulion
 // with a click extends it, a drag over the numbers selects a range; Esc clears. Over a selection a
 // bar: "Comment…" (commentRequested(from, to)) and Copy (the lines); a right click has both and
 // "Copy the path with the lines". Ctrl+C copies the selected lines; Ctrl+F asks for the find bar.
-// With AppSettings.viewsAtrament (or `--atrament-views`) on a mouse UI the lines are drawn by
-// Atrament (CodeFileAtramentLines; docs/ATRAMENT.md "The views in Atrament (M3)", step 7): the
-// selection and the marked line stay this view's, what the lines ask comes to atramentAction().
+// With AppSettings.viewsAtrament (or `--atrament-views`) the lines are drawn by Atrament, on touch
+// UIs too (CodeFileAtramentLines; docs/ATRAMENT.md "The views in Atrament (M3)", step 7: a finger
+// scrolls, taps, selects over the numbers, moves the lines sideways): the selection and the marked
+// line stay this view's, what the lines ask comes to atramentAction().
 FocusScope {
     id: view
 
@@ -35,7 +36,7 @@ FocusScope {
     signal findRequested()
 
     readonly property int lineCount: view.document !== null ? view.document.lineCount : 0
-    readonly property bool atrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews) && !Theme.touchUi
+    readonly property bool atrament: DeviceInfo.atrament && (AppSettings.viewsAtrament || DevTools.atramentViews)
     /// The lines drawn by Atrament (null: the ListView's).
     property Item atramentLines: null
     /// The line menu is open (self-tests); closeMenu() closes it.

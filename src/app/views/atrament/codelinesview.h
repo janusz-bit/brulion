@@ -102,7 +102,7 @@ private:
     atrament::AnyElement lineText(int row, const QVariantList &segments);
     atrament::AnyElement linesArea();
     void laidOut(atrament::Rect lines, atrament::Window &window);
-    void mouseMoved(const atrament::MouseMoveEvent &e);
+    void mouseMoved(const atrament::MouseMoveEvent &e, float slop, atrament::Context<CodeLinesView> &cx);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Line); }
     bool keyDown(const atrament::KeyDownEvent &e);
     void dragTo(float y);
