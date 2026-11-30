@@ -1,9 +1,10 @@
 // Golden screenshots of the new look (docs/REDESIGN.md "Stage 5", DESIGN.md "Nocny 2"): the real
 // app (BRULION_BIN) with the sample notebook and `--new-look` takes a screenshot of the journal, a
 // page and Settings → Appearance on the desktop and the phone, light and dark, and of Settings,
-// Tasks and Search (a query's results) drawn by Atrament (`--atrament-views`, the default where it
-// is built; Tasks also in the old look, which stays as it was while the new one is a setting); each
-// is compared, shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
+// Tasks (also in the old look, which stays as it was while the new one is a setting), Search (a
+// query's results), the command palette and its switcher, and the extensions' pages (the habits,
+// the flashcards) drawn by Atrament (`--atrament-views`, the default where it is built); each is
+// compared, shrunk to an eighth of its size, with its golden in tests/data/goldens/newlook. Shrinking keeps
 // what the look is — the layers, the colours, where things are — and drops what differs between
 // machines (the font rasteriser's hinting, a caret's blink): a token or layout change fails, a
 // different FreeType does not.
@@ -157,6 +158,16 @@ void TestNewLookGoldens::shot_data()
             << page << desktop + QStringList{u"--theme"_s, u"dark"_s} + atramentEditor;
     QTest::addRow("journals-phone-light-lines-atrament-editor")
             << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--outline-style"_s, u"lines"_s} + atramentEditor;
+    // The command palette (Ctrl K, a command typed) and the switcher (Ctrl O) over the journal, and
+    // the extensions' pages (b.ui: the habits' month, the flashcards' decks), drawn by Atrament.
+    QTest::addRow("palette-desktop-dark-atrament")
+            << journals << desktop + QStringList{u"--theme"_s, u"dark"_s, u"--popup"_s, u"palette:zad"_s} + atrament;
+    QTest::addRow("switcher-phone-light-atrament")
+            << journals << phone + QStringList{u"--theme"_s, u"light"_s, u"--popup"_s, u"switcher:re"_s} + atrament;
+    QTest::addRow("habits-desktop-dark-atrament")
+            << u"habits"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    QTest::addRow("flashcards-phone-light-atrament")
+            << uR"({"view":"flashcards","tab":"decks"})"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
 }
 
 /// The app's screenshot of `route` (+ `extra`) after `delay` ms in a fresh home, shrunk; null on
