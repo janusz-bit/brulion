@@ -18,7 +18,10 @@
 // environment says BRULION_ATRAMENT_RENDERER=cpu (until the GPU renderer is the default). One WebGPU
 // device per process, made by the first window that needs it; each window's surface is made at
 // its first present and again when its native surface changes (Android's surfaceDestroyed /
-// surfaceCreated: call reset()).
+// surfaceCreated: call reset()). In the browser a canvas without WebGPU (no navigator.gpu, no
+// adapter) gets the WebGL2 renderer (gpu/webgl2renderer.h) instead: still Pending until the
+// WebGPU answer came, then Ready; BRULION_ATRAMENT_RENDERER=webgl2 (?renderer=webgl2) takes WebGL2
+// at once.
 
 #include "base/color.h"
 #include "scene/atlas.h"

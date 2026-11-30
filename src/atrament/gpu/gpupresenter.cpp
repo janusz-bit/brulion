@@ -5,6 +5,9 @@
 #if defined(ATRAMENT_HAS_WEBGPU)
 #include "webgpurenderer.h"
 #endif
+#if defined(ATRAMENT_HAS_WEBGL2)
+#include "webgl2renderer.h"
+#endif
 
 
 #include <cstdio>
@@ -22,6 +25,11 @@ struct GpuPresenter::State {
     bool asked = false;
     std::shared_ptr<WebGpuDevice> device;
     std::unique_ptr<WebGpuSurface> surface;
+#if defined(ATRAMENT_HAS_WEBGL2)
+    // The browser without WebGPU (or ?renderer=webgl2): the canvas's WebGL2 context instead.
+    bool webgl2 = false;
+    std::unique_ptr<WebGl2Surface> webgl2Surface;
+#endif
 };
 
 namespace {
@@ -50,6 +58,15 @@ SharedDevice &shared()
 
 void deliver(GpuPresenter::State &s, const SharedDevice &d)
 {
+#if defined(ATRAMENT_HAS_WEBGL2)
+    if (!d.device) {
+        // No WebGPU here: WebGL2 on the same canvas (its context is made at the first present).
+        std::fprintf(stderr, "atrament: no WebGPU (%s): the WebGL2 renderer draws\n", d.error.c_str());
+        s.webgl2 = true;
+        s.status = GpuPresenter::Status::Ready;
+        return;
+    }
+#endif
     if (!d.device)
         return fail(s, d.error);
     s.device = d.device;
@@ -92,6 +109,36 @@ bool GpuPresenter::requested()
 #endif
 }
 
+#if defined(ATRAMENT_HAS_WEBGL2)
+namespace {
+
+// ?renderer=webgl2: WebGL2 even where WebGPU is (tests, measurements).
+bool webgl2Asked()
+{
+    const char *renderer = std::getenv("BRULION_ATRAMENT_RENDERER");
+    return renderer && std::strcmp(renderer, "webgl2") == 0;
+}
+
+// A frame through the canvas's WebGL2 context, made at the first one.
+bool presentWithWebGl2(GpuPresenter::State &s, const NativeSurface &native, const Scene &scene, Atlas &atlas, int width,
+                       int height, Color clear)
+{
+    if (!s.webgl2Surface) {
+        const auto *canvas = std::get_if<NativeSurface::Canvas>(&native.handle);
+        std::string error = "WebGL2 draws only into a canvas";
+        if (canvas)
+            s.webgl2Surface = WebGl2Surface::create(canvas->selector, &error);
+        if (!s.webgl2Surface) {
+            fail(s, error);
+            return false;
+        }
+    }
+    return s.webgl2Surface->present(scene, atlas, width, height, clear);
+}
+
+} // namespace
+#endif
+
 bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atlas &atlas, int width, int height,
                            Color clear)
 {
@@ -101,10 +148,25 @@ bool GpuPresenter::present(const NativeSurface &native, const Scene &scene, Atla
         if (!requested())
             return false;
         s.status = Status::Pending;
-        ask(m_state);
+#if defined(ATRAMENT_HAS_WEBGL2)
+        if (webgl2Asked()) {
+            s.webgl2 = true;
+            s.status = Status::Ready;
+        }
+        if (!s.webgl2)
+#endif
+            ask(m_state);
     }
     if (s.status != Status::Ready)
         return false;
+#if defined(ATRAMENT_HAS_WEBGL2)
+    if (s.webgl2) {
+        if (!presentWithWebGl2(s, native, scene, atlas, width, height, clear))
+            return false;
+        ++m_frames;
+        return true;
+    }
+#endif
     if (!s.surface) {
         std::string error;
         s.surface = WebGpuSurface::create(*s.device, native, &error);
