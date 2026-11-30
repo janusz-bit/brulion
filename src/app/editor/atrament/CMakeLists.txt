@@ -1,7 +1,9 @@
 # brulion_editor_atrament — the block editor drawn by Atrament (docs/ATRAMENT.md "The block editor
-# in Atrament (M2)"): PageView, an Atrament view over BlockListModel, the rendered text's spans, and
-# ForeignRowHost — the QML delegates of the rows PageView does not draw placed over them in an
-# AtramentItem (foreignhost.h, through the Qt Quick host brulion_atrament_qt).
+# in Atrament (M2)"): PageView, an Atrament view over BlockListModel, and the rendered text's spans,
+# over the editor's model alone (brulion_editor_model: no Qt Quick, docs/ATRAMENT.md "M5, step 2").
+# brulion_editor_atrament_qt — ForeignRowHost: the QML delegates of the rows PageView does not draw
+# placed over them in an AtramentItem (foreignhost.h, through the Qt Quick host brulion_atrament_qt),
+# for the builds with Qt Quick.
 # Built where Atrament is (src/app/editor/CMakeLists.txt adds it when brulion_atrament_qt exists).
 qt_add_library(brulion_editor_atrament STATIC
     renderedspans.h renderedspans.cpp
@@ -22,7 +24,6 @@ qt_add_library(brulion_editor_atrament STATIC
     pagedrag.cpp
     editstyles.h editstyles.cpp
     foreignrows.h foreignrows.cpp
-    foreignhost.h foreignhost.cpp
     diagrampaint.h diagrampaint.cpp
     diagramrows.cpp
     mathrows.cpp
@@ -38,6 +39,11 @@ qt_add_library(brulion_editor_atrament STATIC
     databasetexts.h databasetexts.cpp
 )
 target_include_directories(brulion_editor_atrament PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor brulion_atrament_ui brulion_atrament_qt
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
+target_link_libraries(brulion_editor_atrament PUBLIC brulion_editor_model brulion_atrament_ui Qt6::Core Qt6::Gui)
 brulion_set_warnings(brulion_editor_atrament)
+
+qt_add_library(brulion_editor_atrament_qt STATIC foreignhost.h foreignhost.cpp)
+target_include_directories(brulion_editor_atrament_qt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(brulion_editor_atrament_qt PUBLIC brulion_editor_atrament brulion_editor brulion_atrament_qt
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
+brulion_set_warnings(brulion_editor_atrament_qt)

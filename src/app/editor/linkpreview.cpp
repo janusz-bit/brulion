@@ -7,56 +7,12 @@
 
 #include "dates/local.h"
 
-#include <QColor>
 #include <QDateTime>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
 
 namespace brulion::editor {
-
-namespace detail {
-
-namespace {
-
-QString colorString(const QVariant &v, const QString &fallback)
-{
-    // (An invalid variant reads as "": no colour either.)
-    const QColor c =
-            v.metaType() == QMetaType::fromType<QColor>() ? v.value<QColor>() : QColor::fromString(v.toString());
-    if (!c.isValid())
-        return fallback;
-    return c.name(c.alpha() == 255 ? QColor::HexRgb : QColor::HexArgb);
-}
-
-} // namespace
-
-markdown::Palette rendererPalette(const QVariantMap &map)
-{
-    markdown::Palette p;
-    const auto set = [&map](QString &colour, const QString &key) { colour = colorString(map.value(key), colour); };
-    set(p.link, u"link"_s);
-    set(p.unresolved, u"unresolved"_s);
-    set(p.muted, u"muted"_s);
-    set(p.codeBackground, u"codeBackground"_s);
-    set(p.highlightBackground, u"highlightBackground"_s);
-    const auto chip = [&set](markdown::ChipColors &c, const QString &name) {
-        set(c.foreground, name + u"Fg"_s);
-        set(c.background, name + u"Bg"_s);
-    };
-    chip(p.tag, u"tag"_s);
-    chip(p.due, u"due"_s);
-    chip(p.overdue, u"overdue"_s);
-    chip(p.scheduled, u"scheduled"_s);
-    chip(p.reminder, u"reminder"_s);
-    chip(p.alarm, u"alarm"_s);
-    chip(p.recurrence, u"recurrence"_s);
-    chip(p.done, u"done"_s);
-    chip(p.neutral, u"neutral"_s);
-    return p;
-}
-
-} // namespace detail
 
 LinkPreview::LinkPreview(QObject *parent) : QObject(parent), m_model(std::make_unique<BlockListModel>()) { }
 

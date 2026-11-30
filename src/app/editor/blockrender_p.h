@@ -28,7 +28,7 @@ QString richTextToPlain(const QString &html);
 
 /// The renderer's colours from QML's map (PageController.palette, LinkPreview.palette: link,
 /// unresolved, muted, codeBackground, highlightBackground, <chip>Fg / <chip>Bg — colour names or
-/// QColors; a missing or invalid one keeps the default). Defined in linkpreview.cpp.
+/// QColors; a missing or invalid one keeps the default).
 markdown::Palette rendererPalette(const QVariantMap &map);
 
 /// The macros of extensions `ctx` renders (one BlockListModel::renderContextFor() gave it, so the

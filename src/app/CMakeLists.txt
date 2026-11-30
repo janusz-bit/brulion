@@ -454,7 +454,7 @@ if(TARGET brulion_atrament_gallery)
     target_compile_definitions(brulion PRIVATE BRULION_HAS_ATRAMENT)
     # Pages drawn by Atrament (AtramentView { view: "page" }, AppSettings.editorAtrament).
     if(TARGET brulion_editor_atrament)
-        target_link_libraries(brulion PRIVATE brulion_editor_atrament)
+        target_link_libraries(brulion PRIVATE brulion_editor_atrament brulion_editor_atrament_qt)
         target_compile_definitions(brulion PRIVATE BRULION_HAS_ATRAMENT_EDITOR)
     endif()
 endif()

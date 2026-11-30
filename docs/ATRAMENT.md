@@ -4112,10 +4112,16 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
   its engine, the page's buffer — is the model's, source mode's text an interface
   (`VimSourceText`: `attachSource`, `setSourceShown`), and the QML type VimSession is
   `QmlVimSession` (`vimsession_qml.h`), which owns VimSourceBuffer over the TextEdit and its
-  `sourceEdit` (it detaches the buffer before it goes). PageView's link waits on the rest it
-  reaches of the QML side: `diagramrows.cpp`'s use of the QML diagram items' static words
-  (ChartView's and MermaidView's `tr` contexts, `dataFromMap`, `errorMessage`: to pure headers,
-  the contexts kept) and ForeignRowHost (the Qt host's: its own `brulion_editor_atrament_qt`).
+  `sourceEdit` (it detaches the buffer before it goes). Then the diagram blocks' words and data
+  (`diagramwords.h`: `readChart` — ChartView and PageView did its steps twice —,
+  `chartDataFromMap`, `mermaidErrorMessage`, `mermaidName`; their words in the QML items'
+  translation contexts, written out for lupdate), and **PageView's link** (2026-11-30):
+  `brulion_editor_atrament` links `brulion_editor_model` and Atrament's ui only; ForeignRowHost is
+  `brulion_editor_atrament_qt` (the app and the hosting tests add it); the renderer's palette from
+  QML's map moved from linkpreview.cpp (a QML item's) to blocklistmodel.cpp, where the other
+  `blockrender_p.h` functions are — the one link-time reach the include check had not shown.
+  Checked: `tst_atrament_editor` and `tst_atrament_vim` load no Qt Quick or QML library (ldd);
+  step 2 of M5 in the browser can build PageView over the model.
 
 ### M5: when the GPU renderer can be the default (data, GPU stream, 2026-11-30)
 
