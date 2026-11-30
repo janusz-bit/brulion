@@ -608,3 +608,4 @@ void ComputerChats::start(const QString &url, const QString &project, const QStr
 }
 
 } // namespace brulion::shell
+#include "moc_computerchats.cpp"

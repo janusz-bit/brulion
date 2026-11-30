@@ -1367,3 +1367,4 @@ void WorkspaceGitHub::forgetToken()
 }
 
 } // namespace brulion::shell
+#include "moc_workspacegithub.cpp"

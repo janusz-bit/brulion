@@ -147,3 +147,4 @@ bool WorkspaceComments::remove(const QString &id)
 }
 
 } // namespace brulion::shell
+#include "moc_workspacecomments.cpp"

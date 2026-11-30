@@ -492,3 +492,4 @@ ChatSchedules::HookOutcome ChatSchedules::runHook(const HookRequest &request)
 }
 
 } // namespace brulion::shell
+#include "moc_chatschedules.cpp"

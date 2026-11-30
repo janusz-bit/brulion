@@ -356,3 +356,4 @@ QVariantMap WritingSession::edit(const QString &text, int from, int to) const
 }
 
 } // namespace brulion::shell
+#include "moc_writingsession.cpp"

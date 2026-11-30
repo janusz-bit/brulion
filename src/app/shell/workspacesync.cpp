@@ -1240,3 +1240,4 @@ bool WorkspaceSync::discardConflictCopy(const QString &copy)
 }
 
 } // namespace brulion::shell
+#include "moc_workspacesync.cpp"

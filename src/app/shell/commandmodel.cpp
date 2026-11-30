@@ -1180,3 +1180,4 @@ bool CommandModel::run(const QString &id)
 }
 
 } // namespace brulion::shell
+#include "moc_commandmodel.cpp"

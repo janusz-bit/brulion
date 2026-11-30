@@ -184,3 +184,4 @@ void ViewTraits::takeFocus() const
 }
 
 } // namespace brulion::shell
+#include "moc_viewtraits.cpp"

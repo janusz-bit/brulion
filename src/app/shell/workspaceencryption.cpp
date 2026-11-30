@@ -833,3 +833,4 @@ bool WorkspaceEncryption::copySecret(const QString &text)
 }
 
 } // namespace brulion::shell
+#include "moc_workspaceencryption.cpp"

@@ -504,3 +504,4 @@ int RemoteProjects::revertTurn(const QString &id, const QString &worktree, const
 }
 
 } // namespace brulion::shell
+#include "moc_remoteprojects.cpp"

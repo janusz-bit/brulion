@@ -313,3 +313,4 @@ void ChatSecrets::dropGoneClients()
 }
 
 } // namespace brulion::shell
+#include "moc_chatsecrets.cpp"

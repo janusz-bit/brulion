@@ -250,3 +250,4 @@ QVariantList ChatLineage::children(const QString &path, int) const
 }
 
 } // namespace brulion::shell
+#include "moc_chatlineage.cpp"

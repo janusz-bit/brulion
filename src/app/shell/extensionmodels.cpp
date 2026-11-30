@@ -167,3 +167,4 @@ QString ExtensionConsoleModel::text() const
 }
 
 } // namespace brulion::shell
+#include "moc_extensionmodels.cpp"

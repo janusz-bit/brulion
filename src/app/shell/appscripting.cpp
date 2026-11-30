@@ -815,3 +815,4 @@ int AppScripting::revert(const QString &whoReverts)
 }
 
 } // namespace brulion::shell
+#include "moc_appscripting.cpp"

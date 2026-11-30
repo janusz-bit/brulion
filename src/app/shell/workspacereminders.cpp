@@ -666,3 +666,4 @@ bool WorkspaceReminders::sendTestNotification(const QString &title, const QStrin
 }
 
 } // namespace brulion::shell
+#include "moc_workspacereminders.cpp"

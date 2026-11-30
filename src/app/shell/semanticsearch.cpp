@@ -937,3 +937,4 @@ std::optional<semantic::Vector> SemanticSearch::queryVector(const QString &text)
 }
 
 } // namespace brulion::shell
+#include "moc_semanticsearch.cpp"

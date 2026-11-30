@@ -484,3 +484,4 @@ void AppLockController::lockNow()
 }
 
 } // namespace brulion::shell
+#include "moc_applockcontroller.cpp"

@@ -3620,3 +3620,4 @@ QVariantList WorkspaceChats::computerChats(int) const
 }
 
 } // namespace brulion::shell
+#include "moc_workspacechats.cpp"

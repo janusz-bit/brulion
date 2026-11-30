@@ -332,3 +332,4 @@ bool McpServerSupervisor::copy(const QString &text) const
 }
 
 } // namespace brulion::shell
+#include "moc_mcpserversupervisor.cpp"

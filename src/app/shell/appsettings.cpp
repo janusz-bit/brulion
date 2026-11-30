@@ -2782,3 +2782,4 @@ QString AppSettings::fileName() const
 }
 
 } // namespace brulion::shell
+#include "moc_appsettings.cpp"

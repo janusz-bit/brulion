@@ -496,3 +496,4 @@ void ReplaceSession::undoStep()
 }
 
 } // namespace brulion::shell
+#include "moc_replacesession.cpp"

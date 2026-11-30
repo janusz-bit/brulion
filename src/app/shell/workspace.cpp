@@ -2318,3 +2318,4 @@ QVariantList Workspace::switcherPages(const QString &query, int limit) const
 }
 
 } // namespace brulion::shell
+#include "moc_workspace.cpp"

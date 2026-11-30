@@ -257,3 +257,4 @@ void WorkspaceGit::finish(bool ok, const QString &message)
 }
 
 } // namespace brulion::shell
+#include "moc_workspacegit.cpp"

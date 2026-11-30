@@ -328,3 +328,4 @@ bool CodeThreads::othersActiveIn(const QString &path, const QString &folder) con
 }
 
 } // namespace brulion::shell
+#include "moc_codethreads.cpp"

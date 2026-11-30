@@ -171,3 +171,4 @@ QString WorkspaceCamera::storeAtEnd(const QString &page, const QString &file)
 }
 
 } // namespace brulion::shell
+#include "moc_workspacecamera.cpp"

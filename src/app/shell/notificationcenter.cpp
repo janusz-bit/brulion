@@ -316,3 +316,4 @@ void NotificationCenter::save()
 }
 
 } // namespace brulion::shell
+#include "moc_notificationcenter.cpp"

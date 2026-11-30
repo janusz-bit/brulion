@@ -129,3 +129,4 @@ void AppUpdates::onChecked(const QString &version)
 }
 
 } // namespace brulion::shell
+#include "moc_appupdates.cpp"

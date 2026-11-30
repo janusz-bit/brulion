@@ -90,3 +90,4 @@ void AiAsk::setBusy(bool busy)
 }
 
 } // namespace brulion::shell
+#include "moc_aiask.cpp"

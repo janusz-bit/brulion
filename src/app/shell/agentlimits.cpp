@@ -319,3 +319,4 @@ QVariantMap AgentLimits::state(const QString &partner, int) const
 }
 
 } // namespace brulion::shell
+#include "moc_agentlimits.cpp"

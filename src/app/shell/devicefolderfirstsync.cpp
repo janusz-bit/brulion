@@ -79,3 +79,4 @@ void DeviceFolderFirstSync::done(const sync::SyncReport &report)
 }
 
 } // namespace brulion::shell
+#include "moc_devicefolderfirstsync.cpp"

@@ -135,3 +135,4 @@ void AiReportDraft::update()
 }
 
 } // namespace brulion::shell
+#include "moc_aireportdraft.cpp"

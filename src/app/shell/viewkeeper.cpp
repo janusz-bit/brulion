@@ -146,3 +146,4 @@ QVariantMap ViewKeeper::takeState(const QString &key)
 }
 
 } // namespace brulion::shell
+#include "moc_viewkeeper.cpp"

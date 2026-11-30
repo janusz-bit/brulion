@@ -1422,3 +1422,4 @@ void ChatControl::answerQuestion(const QJsonObject &params, const Caller &caller
 }
 
 } // namespace brulion::shell
+#include "moc_chatcontrol.cpp"

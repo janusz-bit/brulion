@@ -444,3 +444,4 @@ void FolderTreeModel::saveExpanded()
 }
 
 } // namespace brulion::shell
+#include "moc_foldertreemodel.cpp"

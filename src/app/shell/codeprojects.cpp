@@ -751,3 +751,4 @@ void CodeProjects::save()
 }
 
 } // namespace brulion::shell
+#include "moc_codeprojects.cpp"

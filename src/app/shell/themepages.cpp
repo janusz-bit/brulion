@@ -415,3 +415,4 @@ QString ThemePages::exportCurrent()
 }
 
 } // namespace brulion::shell
+#include "moc_themepages.cpp"

@@ -467,3 +467,4 @@ QString ShortcutMap::sequenceForKey(int key, int modifiers) const
 }
 
 } // namespace brulion::shell
+#include "moc_shortcutmap.cpp"

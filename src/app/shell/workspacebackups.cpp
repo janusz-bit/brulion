@@ -1345,3 +1345,4 @@ void WorkspaceBackups::openFolder()
 }
 
 } // namespace brulion::shell
+#include "moc_workspacebackups.cpp"

@@ -446,3 +446,4 @@ int RecentNotebooks::dropVanishedTemporary()
 }
 
 } // namespace brulion::shell
+#include "moc_recentnotebooks.cpp"

@@ -2890,3 +2890,4 @@ QVariant AppController::propertyOf(QObject *object, const QString &name) const
 }
 
 } // namespace brulion::shell
+#include "moc_appcontroller.cpp"

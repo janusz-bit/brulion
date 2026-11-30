@@ -2951,3 +2951,4 @@ void WorkspaceAgents::reset()
 }
 
 } // namespace brulion::shell
+#include "moc_workspaceagents.cpp"

@@ -478,3 +478,4 @@ bool EncryptedPageHost::setTaskStatus(const QString &path, int line, const QStri
 }
 
 } // namespace brulion::shell
+#include "moc_encryptedpagehost.cpp"

@@ -1109,3 +1109,4 @@ void LocalAi::stopWork()
 }
 
 } // namespace brulion::shell
+#include "moc_localai.cpp"

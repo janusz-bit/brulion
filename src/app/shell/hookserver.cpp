@@ -210,3 +210,4 @@ void HookServer::announced()
 }
 
 } // namespace brulion::shell
+#include "moc_hookserver.cpp"

@@ -322,3 +322,4 @@ void ServerProcess::ended(int exitCode, bool crashed)
 }
 
 } // namespace brulion::shell
+#include "moc_serverprocess.cpp"

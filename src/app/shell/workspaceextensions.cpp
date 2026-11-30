@@ -2557,3 +2557,4 @@ QString WorkspaceExtensions::copyToNotebook(const QString &path, const QString &
 }
 
 } // namespace brulion::shell
+#include "moc_workspaceextensions.cpp"

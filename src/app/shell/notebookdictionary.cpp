@@ -98,3 +98,4 @@ void NotebookDictionary::take(const QStringList &words)
 }
 
 } // namespace brulion::shell
+#include "moc_notebookdictionary.cpp"

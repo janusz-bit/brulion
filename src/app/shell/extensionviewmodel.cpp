@@ -1392,3 +1392,4 @@ bool ExtensionViewModel::runAction(const QString &action, const QVariantMap &arg
 }
 
 } // namespace brulion::shell
+#include "moc_extensionviewmodel.cpp"

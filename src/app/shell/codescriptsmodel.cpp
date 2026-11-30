@@ -292,3 +292,4 @@ void CodeScriptsModel::save()
 }
 
 } // namespace brulion::shell
+#include "moc_codescriptsmodel.cpp"

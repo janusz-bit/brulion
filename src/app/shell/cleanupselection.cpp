@@ -102,3 +102,4 @@ QStringList CleanupSelection::routeTicks(const QVariantMap &route) const
 }
 
 } // namespace brulion::shell
+#include "moc_cleanupselection.cpp"

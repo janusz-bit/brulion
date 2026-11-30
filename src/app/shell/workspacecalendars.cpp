@@ -1750,3 +1750,4 @@ QStringList WorkspaceCalendars::pendingDeletions() const
 }
 
 } // namespace brulion::shell
+#include "moc_workspacecalendars.cpp"

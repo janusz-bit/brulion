@@ -143,3 +143,4 @@ void WebClipperSetup::disconnectBrowsers()
 }
 
 } // namespace brulion::shell
+#include "moc_webclippersetup.cpp"

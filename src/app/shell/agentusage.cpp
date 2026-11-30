@@ -350,3 +350,4 @@ QVariantMap AgentUsage::details(const QString &partner, int days, bool notebookO
 }
 
 } // namespace brulion::shell
+#include "moc_agentusage.cpp"

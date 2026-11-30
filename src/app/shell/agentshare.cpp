@@ -757,3 +757,4 @@ QVariantList AgentShare::offersFrom(const QJsonObject &config, const QString &ow
 }
 
 } // namespace brulion::shell
+#include "moc_agentshare.cpp"
