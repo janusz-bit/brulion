@@ -1,9 +1,12 @@
 # To do
 
-A list of ideas and known gaps, split into categories. The order means nothing. An item that gets
-done in the repository simply disappears from the list.
+A list of ideas and known gaps in two parts: **Now** — where the work goes (AI, Atrament, the new
+look) — and **Later**, everything else, for after them. Within a part the order means nothing. An
+item that gets done in the repository simply disappears from the list.
 
-## Features
+## Now
+
+### AI
 
 * **Code mode: what is still missing** — projects, AI agents' threads in a project's folder or a
   worktree of their own, the Changes panel with turn checkpoints, commits, pushes and pull requests,
@@ -125,6 +128,24 @@ done in the repository simply disappears from the list.
     it (a look at a picture is the tool's error there as in the app);
   * stores: F-Droid's and Google Play's rules for an app that downloads model weights under a
     licence that is not free software (a store build without it: `BRULION_LOCAL_AI=OFF`).
+
+### Atrament
+
+* **Atrament to the end of its plan** — M3 (no QML in the default journey), M4 (the app on its own
+  platforms: no QtGui or QtQuick loaded on Linux and Android) and M5 (Qt Quick, QML, Controls, Svg
+  and Pdf out of the build); each milestone's gate, the steps and what each step has not done yet
+  are in docs/ATRAMENT.md ("Roadmap").
+
+### The new look
+
+* **"Nowy wygląd" on every screen** — the design system in DESIGN.md, the screens, flows and the
+  order of work in docs/REDESIGN.md ("The setting and the order of work", "Screens"); behind
+  Settings → Wygląd → "Nowy wygląd" until every screen has it, then the default.
+
+## Later
+
+### Features
+
 * **Extensibility as in Emacs and TiddlyWiki: what is still missing** — extension pages, approval
   per device (of the version read), live reload, hooks (`save`, `change`, `task`, `journal`,
   `open`, `day`, `timer`), shared code, settings, timers, copies between notebooks, the type check
@@ -254,7 +275,7 @@ done in the repository simply disappears from the list.
   "All files access" (shown as available, opening it asks) and the rows' × as touch targets; in
   the browser build, the one notebook without the folder field.
 
-## Views and data
+### Views and data
 
 * **Database views: what remains** — dragging cards on a board and a calendar (the QML view's and,
   with `editorAtrament`, Atrament's own) was tested with the mouse and the offscreen self-tests, not
@@ -288,7 +309,7 @@ done in the repository simply disappears from the list.
   needs the notebook's link graph's PageRank in the extension), and the
   notes' review checked on a real phone.
 
-## Tasks and calendar
+### Tasks and calendar
 
 * **CalDAV calendars: what is still missing** — ICS subscriptions and CalDAV accounts (events shown,
   created and edited in the calendar, their VALARMs ringing, tasks synced both ways with task lines:
@@ -306,7 +327,7 @@ done in the repository simply disappears from the list.
   docs/UI.md); untried on a real phone: the long press on an edited chip with Android's and
   GrapheneOS's own text selection handles.
 
-## Capture
+### Capture
 
 * **Web Clipper in the stores** — the extension (clipper/, docs/CLIPPER.md) is loaded by hand today
   (a release attaches its Chromium ZIP and its unsigned Firefox XPI): publishing it in the Chrome
@@ -348,7 +369,7 @@ done in the repository simply disappears from the list.
   them out: the archive endpoint could add them), Airtable's tokens and attachment links, and
   NoteStore.sqlite of recent macOS versions (other columns, newer attachment types).
 
-## Search
+### Search
 
 * **Searching attachments — check on devices and further ideas.** The text of PDFs, documents
   (DOCX, PPTX, ODT, EPUB) and pictures in the whole-notebook search, OCR with Tesseract and the
@@ -368,7 +389,7 @@ done in the repository simply disappears from the list.
     Docs exports) on a phone and the AppImage — the extractor is tested on files built from the
     formats' XML, not on files of every producer.
 
-## Privacy and security
+### Privacy and security
 
 * **End-to-end encryption of sync: what is left** (docs/SYNC-ENCRYPTION.md; done: the design, the
   core, the setting with the password and the recovery key in the sync settings, unlocking on
@@ -398,7 +419,7 @@ done in the repository simply disappears from the list.
   document provider cannot rename (`TreeFolder.finishWrite`) has not met such a provider (every
   provider of the emulator renames) (docs/PERFORMANCE.md "Sync and import in bounded memory").
 
-## Sharing and collaboration
+### Sharing and collaboration
 
 * **Publishing: what remains** — publishing (docs/UI.md "Publishing", core `publish`,
   `brulion-cli publish`) is tested against in-memory servers. What remains: checking by hand against
@@ -431,7 +452,7 @@ done in the repository simply disappears from the list.
   * a sign-in without pasting a token (GitHub's device flow needs a registered OAuth app and is
     refused by browsers' CORS).
 
-## Platforms and distribution
+### Platforms and distribution
 
 * **iOS, iPadOS and macOS** — today only the browser version; Obsidian, Joplin, Anytype and others
   have apps there. On iOS alarms, access to the notebook folder and Syncthing would need solving.
@@ -453,7 +474,7 @@ done in the repository simply disappears from the list.
   the builds; the store texts (`fastlane/metadata/android/de/`); built-in folder names
   (Extensions, Flashcards, AI) and properties' keys stay English under a German interface.
 
-## Windows
+### Windows
 
 * **Signed files** — the installer and programs signed with a certificate, without the SmartScreen
   warning; then remove the "(test version)" label (docs/WINDOWS.md).
@@ -466,7 +487,7 @@ done in the repository simply disappears from the list.
   `runSync` now waits for it); a refusal that went away is noted too now ("a rename refused N
   time(s), then done"): once Windows runs show none, drop the retry.
 
-## Performance
+### Performance
 
 Details in docs/PERFORMANCE.md, "Next steps":
 * **Ready at once: what is left** (docs/PERFORMANCE.md "Ready at once") — a PDF and an encrypted page
