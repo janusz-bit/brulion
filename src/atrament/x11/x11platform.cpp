@@ -3,6 +3,7 @@
 #include "freedesktop/eventloop.h"
 #include "freedesktop/xkbinput.h"
 #include "raster/raster.h"
+#include "x11/x11clipboard.h"
 #include "x11/x11input.h"
 
 #include <xcb/xcb.h>
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 
 namespace brulion::atrament::x11 {
@@ -103,7 +105,10 @@ struct X11Platform::State {
     xcb_atom_t netWmName = 0;
     xcb_atom_t utf8String = 0;
     float scale = 1;
-    std::uint16_t keyState = 0; // the modifiers of the last key event
+    std::uint16_t keyState = 0;                   // the modifiers of the last key event
+    xcb_timestamp_t inputTime = XCB_CURRENT_TIME; // the last key's or button's (a copy names it)
+    Selections selections;
+    std::deque<xcb_generic_event_t *> deferred; // read while a paste waited: the loop's next
     bool lost = false;
     EventLoop *loop = nullptr; // (the platform's)
     InputRouter input;
@@ -225,6 +230,7 @@ std::unique_ptr<X11Platform> X11Platform::connect(const char *name)
     if (xcb_cursor_context_new(c, s.screen, &s.cursors) < 0)
         s.cursors = nullptr;
     s.invisible = makeInvisibleCursor(c, s.screen->root);
+    s.selections.attach(c, s.screen->root);
     if (!xkb_x11_setup_xkb_extension(c, XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION,
                                      XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, nullptr, nullptr, nullptr, nullptr))
         return nullptr;
@@ -256,12 +262,25 @@ X11Platform::~X11Platform()
         xcb_free_cursor(s.connection, s.invisible);
     if (s.cursors)
         xcb_cursor_context_free(s.cursors);
+    s.selections.detach();
+    for (xcb_generic_event_t *e : s.deferred)
+        std::free(e);
     xcb_disconnect(s.connection);
 }
 
 std::unique_ptr<PlatformWindow> X11Platform::openWindow(const WindowOptions &options)
 {
     return std::make_unique<X11Window>(*this, options);
+}
+
+void X11Platform::writeClipboard(std::u16string_view text)
+{
+    m->selections.write(text, m->inputTime);
+}
+
+std::optional<std::u16string> X11Platform::readClipboard()
+{
+    return m->selections.read(std::chrono::milliseconds(1000), m->deferred);
 }
 
 std::uint32_t X11Platform::xWindowOf(const PlatformWindow &window)
@@ -273,6 +292,12 @@ std::uint32_t X11Platform::xWindowOf(const PlatformWindow &window)
 bool X11Platform::round(std::chrono::milliseconds wait)
 {
     State &s = *m;
+    while (!s.deferred.empty()) { // (read while a paste waited)
+        xcb_generic_event_t *e = s.deferred.front();
+        s.deferred.pop_front();
+        dispatch(e);
+        std::free(e);
+    }
     xcb_flush(s.connection);
     // (Events already read wait in xcb's queue: no wait then.)
     xcb_generic_event_t *queued = xcb_poll_for_queued_event(s.connection);
@@ -336,6 +361,7 @@ void onMotion(State &s, const xcb_generic_event_t *e)
 void onButton(State &s, const xcb_generic_event_t *e)
 {
     const auto &x = as<xcb_button_press_event_t>(e);
+    s.inputTime = x.time;
     const bool pressed = (e->response_type & 0x7f) == XCB_BUTTON_PRESS;
     s.input.pointerMotion(pointOf(x.event_x, x.event_y, s.scale));
     if (const std::optional<WheelStep> step = wheelStep(x.detail)) {
@@ -348,6 +374,7 @@ void onButton(State &s, const xcb_generic_event_t *e)
 void onKey(State &s, const xcb_generic_event_t *e)
 {
     const auto &x = as<xcb_key_press_event_t>(e);
+    s.inputTime = x.time;
     // (The state before the key: its modifiers and its group, bits 13–14; told when it changed.)
     if (x.state != s.keyState) {
         s.keyState = x.state;
@@ -398,6 +425,8 @@ const std::array<Handler, 35> kHandlers = [] {
 void X11Platform::dispatch(void *event)
 {
     const auto *e = static_cast<const xcb_generic_event_t *>(event);
+    if (m->selections.handle(e))
+        return;
     const std::size_t type = e->response_type & 0x7f;
     if (type < kHandlers.size() && kHandlers[type])
         kHandlers[type](*m, e);

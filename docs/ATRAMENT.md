@@ -3537,8 +3537,16 @@ Tested by `tst_atrament_x11`: buttons, the wheel, the cursors' names, Xft.dpi's 
 window's first frame read back from the server, a change and a resize drawn again; XTEST's input
 (the server's own devices): a click on the band, typing in the focused field with Shift,
 Ctrl+A and Backspace; the hand and the I-beam over the band and the field; the window manager's
-close; the gallery's four sections with no Qt (its `ldd`); valgrind: 0 errors. **Not yet**: the
-selections (CLIPBOARD, PRIMARY), XIM / IBus for input methods, drag and drop, MIT-SHM, the
+close; the gallery's four sections with no Qt (its `ldd`); valgrind: 0 errors.
+
+The clipboard (`x11clipboard.h`) is the CLIPBOARD selection, as ICCCM has it: a copy owns it on
+a window of its own and answers TARGETS, UTF8_STRING, text/plain;charset=utf-8 and STRING (UTF-8);
+a paste converts it into a property of that window and reads it, the server's other events kept
+for the loop meanwhile; while this process owns it, its own text. Tested on Xvfb with another
+application on a thread of its own: the field's Ctrl+C read back, its Ctrl+V of the other's copy
+("zażółć gęślą", "jaźń"). Found by valgrind: an event sent is 32 bytes and SelectionNotify's
+struct has 24 — sent from a zeroed 32-byte buffer. **Not yet**: PRIMARY (the middle click), INCR
+(text above a request's size), XIM / IBus for input methods, drag and drop, MIT-SHM, the
 window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
 changing while running.
 

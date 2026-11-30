@@ -21,8 +21,11 @@
 
 #include <sys/prctl.h>
 
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
+#include <thread>
 
 #include <linux/input-event-codes.h>
 
@@ -187,6 +190,90 @@ struct Client {
     }
 };
 
+// Another application's clipboard on a thread of its own (the platform's loop answers it
+// meanwhile): reading the CLIPBOARD's text, or owning it with a text and answering its requests.
+struct OtherApplication {
+    QByteArray display;
+    std::atomic<bool> stop = false;
+    static xcb_atom_t atom(xcb_connection_t *c, const char *name)
+    {
+        xcb_intern_atom_reply_t *r =
+                xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, std::uint16_t(std::strlen(name)), name), nullptr);
+        const xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+        std::free(r);
+        return a;
+    }
+    static xcb_window_t window(xcb_connection_t *c)
+    {
+        const xcb_window_t w = xcb_generate_id(c);
+        xcb_create_window(c, XCB_COPY_FROM_PARENT, w, xcb_setup_roots_iterator(xcb_get_setup(c)).data->root, 0, 0, 1, 1,
+                          0, XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0, nullptr);
+        return w;
+    }
+    // The clipboard's UTF-8 text, as xclip -o reads it (empty: none).
+    QString read()
+    {
+        xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
+        const xcb_window_t w = window(c);
+        const xcb_atom_t property = atom(c, "OTHER");
+        xcb_convert_selection(c, w, atom(c, "CLIPBOARD"), atom(c, "UTF8_STRING"), property, XCB_CURRENT_TIME);
+        xcb_flush(c);
+        QString text;
+        while (xcb_generic_event_t *e = xcb_wait_for_event(c)) {
+            const bool notified = (e->response_type & 0x7f) == XCB_SELECTION_NOTIFY;
+            const bool converted = notified && reinterpret_cast<xcb_selection_notify_event_t *>(e)->property;
+            std::free(e);
+            if (!notified)
+                continue;
+            if (converted) {
+                xcb_get_property_reply_t *r = xcb_get_property_reply(
+                        c, xcb_get_property(c, 1, w, property, XCB_ATOM_ANY, 0, 1 << 20), nullptr);
+                text = QString::fromUtf8(static_cast<const char *>(xcb_get_property_value(r)),
+                                         xcb_get_property_value_length(r));
+                std::free(r);
+            }
+            break;
+        }
+        xcb_disconnect(c);
+        return text;
+    }
+    // Owns the clipboard with `text` and answers UTF8_STRING requests until `stop`.
+    void copy(const QString &text, std::atomic<bool> &owning)
+    {
+        xcb_connection_t *c = xcb_connect(display.constData(), nullptr);
+        const xcb_window_t w = window(c);
+        const xcb_atom_t clipboard = atom(c, "CLIPBOARD");
+        xcb_set_selection_owner(c, w, clipboard, XCB_CURRENT_TIME);
+        xcb_flush(c);
+        owning = true;
+        const QByteArray utf8 = text.toUtf8();
+        while (!stop) {
+            xcb_generic_event_t *e = xcb_poll_for_event(c);
+            if (!e) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                continue;
+            }
+            if ((e->response_type & 0x7f) == XCB_SELECTION_REQUEST) {
+                const auto *r = reinterpret_cast<xcb_selection_request_event_t *>(e);
+                xcb_change_property(c, XCB_PROP_MODE_REPLACE, r->requestor, r->property, r->target, 8,
+                                    std::uint32_t(utf8.size()), utf8.constData());
+                alignas(xcb_selection_notify_event_t) char event[32] = {}; // (sent: 32 bytes)
+                auto &n = *reinterpret_cast<xcb_selection_notify_event_t *>(event);
+                n.response_type = XCB_SELECTION_NOTIFY;
+                n.requestor = r->requestor;
+                n.selection = r->selection;
+                n.target = r->target;
+                n.property = r->property;
+                n.time = r->time;
+                xcb_send_event(c, 0, r->requestor, XCB_EVENT_MASK_NO_EVENT, event);
+                xcb_flush(c);
+            }
+            std::free(e);
+        }
+        xcb_disconnect(c);
+    }
+};
+
 constexpr auto kWait = std::chrono::seconds(10);
 
 // The server, the platform on it, the view in a 400 × 300 window, the test's client.
@@ -240,6 +327,7 @@ private Q_SLOTS:
     void inputOnXvfb();
     void cursorOnXvfb();
     void closedByTheWindowManager();
+    void copyAndPaste();
     void galleryWithoutQt();
 };
 
@@ -394,6 +482,48 @@ void TestAtramentX11::closedByTheWindowManager()
     f.client->askToClose(f.xWindow());
     QVERIFY(f.until([&] { return closed; }));
     QCOMPARE(f.platform->run(), 0);
+}
+
+// The clipboard is the CLIPBOARD selection: what the field copies another application reads, and
+// what another application copies the field pastes — Polish letters both ways.
+void TestAtramentX11::copyAndPaste()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY(f.start());
+    f.client->focus(f.xWindow());
+    f.client->click(200, 75);
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    // (The field's own text: what it copies.)
+    Entity<TextInput> search = f.read().search;
+    search.update(*f.app, [](TextInput &t, Context<TextInput> &tc) { t.setText(u"zażółć gęślą", tc); });
+    const int frames = f.platform->framesPresented();
+    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
+    f.client->chord(KEY_LEFTCTRL, KEY_A);
+    f.client->chord(KEY_LEFTCTRL, KEY_C);
+    QVERIFY(f.until([&] { return f.platform->readClipboard() == u"zażółć gęślą"; }));
+    OtherApplication other{f.server.display};
+    QString read;
+    std::atomic<bool> done = false;
+    std::thread reader([&] {
+        read = other.read();
+        done = true;
+    });
+    QVERIFY(f.until([&] { return done.load(); }));
+    reader.join();
+    QCOMPARE(read, u"zażółć gęślą"_s);
+    // Another application copies: the field pastes its text.
+    std::atomic<bool> owning = false;
+    std::thread owner([&] { other.copy(u"jaźń"_s, owning); });
+    QVERIFY(f.until([&] { return owning.load(); }));
+    QVERIFY(f.until([&] { return !f.platform->readClipboard() || *f.platform->readClipboard() == u"jaźń"; }));
+    f.client->chord(KEY_LEFTCTRL, KEY_A);
+    f.client->chord(KEY_LEFTCTRL, KEY_V);
+    const bool pasted = f.until([&] { return f.search().text() == u"jaźń"; });
+    other.stop = true;
+    owner.join();
+    QVERIFY2(pasted, qPrintable(q(f.search().text())));
 }
 
 // The gallery as its own program with no Qt library: its four sections drawn on the server.

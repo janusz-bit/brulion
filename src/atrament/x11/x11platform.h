@@ -32,9 +32,9 @@ public:
     X11Platform &operator=(const X11Platform &) = delete;
 
     std::unique_ptr<PlatformWindow> openWindow(const WindowOptions &options) override;
-    // (The process's own until the selections are done.)
-    void writeClipboard(std::u16string_view text) override { m_clipboard = std::u16string(text); }
-    std::optional<std::u16string> readClipboard() override { return m_clipboard; }
+    // The CLIPBOARD selection (x11clipboard.h).
+    void writeClipboard(std::u16string_view text) override;
+    std::optional<std::u16string> readClipboard() override;
 
     // For tests: frames presented, the X window of a platform window, the cursor last set (its
     // theme name; empty: hidden).
@@ -52,7 +52,6 @@ private:
     void dispatch(void *event);
 
     std::unique_ptr<State> m;
-    std::optional<std::u16string> m_clipboard;
     int m_frames = 0;
     std::string m_cursorShown;
 };
