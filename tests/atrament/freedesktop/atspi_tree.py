@@ -16,10 +16,12 @@ from gi.repository import GLib
 
 def application(name):
     desktop = pyatspi.Registry.getDesktop(0)
+    seen = []
     for app in desktop:
         if app is not None and app.name == name:
             return app
-    raise SystemExit("no application " + name)
+        seen.append(None if app is None else app.name)
+    raise SystemExit("no application %s among %r" % (name, seen))
 
 
 def walk(obj, depth):

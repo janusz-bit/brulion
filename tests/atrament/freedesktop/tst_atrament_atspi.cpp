@@ -15,6 +15,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <poll.h>
@@ -96,19 +97,36 @@ struct A11yBus {
     QProcess launcher;
     QProcess registry;
     QString address;
+    // The launcher's own runtime directory: it puts the accessibility bus's socket at
+    // $XDG_RUNTIME_DIR/at-spi/bus_<display> — in the user's, that replaced the desktop's own bus
+    // (and tests running at once shared one bus).
+    QTemporaryDir runtime{u"/tmp/a11y-XXXXXX"_s}; // (short: a socket's path has 108 bytes)
+
+    // The environment of the bus's processes and the test's AT-SPI clients: the private session
+    // bus and runtime directory only — no display (the launcher would publish its bus on the
+    // display's root window, where libatspi looks before the session bus) and no accessibility bus
+    // of the user's.
+    QProcessEnvironment environment() const
+    {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        for (const QString &name : {u"DISPLAY"_s, u"WAYLAND_DISPLAY"_s, u"AT_SPI_BUS_ADDRESS"_s})
+            env.remove(name);
+        env.insert(u"DBUS_SESSION_BUS_ADDRESS"_s, address);
+        env.insert(u"XDG_RUNTIME_DIR"_s, runtime.path());
+        return env;
+    }
     bool start()
     {
         const QString daemon = QStandardPaths::findExecutable(u"dbus-daemon"_s);
         const QString bus = launcherPath();
-        if (daemon.isEmpty() || bus.isEmpty())
+        if (daemon.isEmpty() || bus.isEmpty() || !runtime.isValid())
             return false;
         session.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
         session.start(daemon, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
         if (!session.waitForStarted() || !session.waitForReadyRead(10000))
             return false;
         address = QString::fromUtf8(session.readLine()).trimmed();
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(u"DBUS_SESSION_BUS_ADDRESS"_s, address);
+        const QProcessEnvironment env = environment();
         launcher.setProcessEnvironment(env);
         launcher.setProcessChannelMode(QProcess::MergedChannels);
         launcher.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
@@ -304,8 +322,7 @@ void TestAtramentAtspi::readByPyatspi()
     // pyatspi runs while this thread answers its calls (the bridge's fd polled, frames settled).
     const auto run = [&](const QStringList &arguments) {
         QProcess p;
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(u"DBUS_SESSION_BUS_ADDRESS"_s, bus.address);
+        const QProcessEnvironment env = bus.environment();
         p.setProcessEnvironment(env);
         p.setProcessChannelMode(QProcess::MergedChannels);
         p.start(python,
@@ -365,8 +382,7 @@ void TestAtramentAtspi::readByPyatspi()
         if (n->role == Role::TextInput)
             fieldNode = n->id;
     QProcess listener;
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(u"DBUS_SESSION_BUS_ADDRESS"_s, bus.address);
+    const QProcessEnvironment env = bus.environment();
     listener.setProcessEnvironment(env);
     listener.setProcessChannelMode(QProcess::MergedChannels);
     listener.start(python, {QStringLiteral(BRULION_SOURCE_DIR "/tests/atrament/freedesktop/atspi_tree.py"), u"events"_s,
