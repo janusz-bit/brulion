@@ -202,6 +202,9 @@ public:
         std::function<DropAction(Point)> dragMoved;
         std::function<void()> dragLeft;
         std::function<bool(Point, const DragData &, DropAction)> dropped;
+        // The app's drag (startDrag true) ended: the action its target chose (None: refused or
+        // cancelled), told once — Wayland's dnd_finished / cancelled, XdndFinished.
+        std::function<void(DropAction)> dragEnded;
     };
     void setCallbacks(Callbacks callbacks) { m_callbacks = std::move(callbacks); }
     const Callbacks &callbacks() const { return m_callbacks; }

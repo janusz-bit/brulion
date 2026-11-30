@@ -85,6 +85,24 @@ Div &&Div::onLongPress(LongPressListener f) &&
     return std::move(*this);
 }
 
+Div &&Div::onDragOver(Window::DragOverListener f) &&
+{
+    m_dragOver = f;
+    return std::move(*this);
+}
+
+Div &&Div::onDrop(Window::DropListener f) &&
+{
+    m_drop = f;
+    return std::move(*this);
+}
+
+Div &&Div::draggable(DragData data, DropActions allowed, Window::DragEndedListener ended) &&
+{
+    m_draggable = Arena::current()->make<Draggable>(Draggable{std::move(data), allowed, std::move(ended)});
+    return std::move(*this);
+}
+
 Div &&Div::claimTouchDrag() &&
 {
     m_claimTouchDrag = true;
@@ -472,11 +490,25 @@ bool Div::isPressable() const
     return !m_click.empty() && !isDisabled();
 }
 
+bool Div::listensToPointer() const
+{
+    return !m_click.empty() || !m_mouseDown.empty() || !m_mouseUp.empty() || !m_mouseMove.empty()
+            || !m_scroll.empty() || !m_hoverListeners.empty() || !m_longPress.empty();
+}
+
+bool Div::styledByPointer() const
+{
+    return m_style.cursor || m_hoverStyle || m_activeStyle;
+}
+
+bool Div::takesDrags() const
+{
+    return m_claimTouchDrag || m_dragOver || m_draggable;
+}
+
 bool Div::needsHitbox() const
 {
-    return m_blockMouse || m_focus || isScrollable() || m_style.cursor || m_hoverStyle || m_activeStyle
-            || !m_click.empty() || !m_mouseDown.empty() || !m_mouseUp.empty() || !m_mouseMove.empty()
-            || !m_scroll.empty() || !m_hoverListeners.empty() || !m_longPress.empty() || m_claimTouchDrag;
+    return m_blockMouse || m_focus || isScrollable() || styledByPointer() || listensToPointer() || takesDrags();
 }
 
 NodeId Div::requestLayout(Window &window, App &app)
@@ -573,6 +605,7 @@ void Div::paint(Rect bounds, Window &window, App &app)
     if (node)
         window.pushDispatchNode(m_focus.id(), m_keyContext);
     registerMouseListeners(window);
+    registerDragAndDrop(window);
     registerKeyListeners(window);
     const AccessibilityScope access = beginAccessibility(bounds, window);
     paintChildren(bounds, window, app);
@@ -696,6 +729,62 @@ bool Div::ThumbDrag::press(Point p, const ScrollState &st)
         }
     }
     return false;
+}
+
+namespace {
+
+// A mouse press on a draggable element, kept across frames: down where, and whether its drag began.
+struct DragPress {
+    bool down = false;
+    bool started = false;
+    Point at;
+    void press(const MouseDownEvent &e, bool onTheElement)
+    {
+        if (e.button == MouseButton::Left && e.pointer == PointerKind::Mouse && onTheElement)
+            *this = DragPress{true, false, e.position};
+    }
+    // The press moved past `slop` with its button held: the drag begins (once a press).
+    bool movedPast(const MouseMoveEvent &e, float slop)
+    {
+        if (!down || started || e.pressedButton != MouseButton::Left)
+            return false;
+        const Point d = e.position - at;
+        started = std::max(std::abs(d.x), std::abs(d.y)) > slop;
+        return started;
+    }
+};
+
+} // namespace
+
+// Drag and drop: a drop target's listeners (Window::onDrag) and a draggable element's press,
+// moved past the platform's slop, starting the platform's drag of its data.
+void Div::registerDragAndDrop(Window &window)
+{
+    if (m_dragOver)
+        window.onDrag(m_hitbox, m_dragOver, m_drop);
+    if (!m_draggable)
+        return;
+    DragPress *press = &window.elementState<DragPress>();
+    const Draggable *drag = m_draggable;
+    const HitboxId hitbox = m_hitbox;
+    window.onMouseEvent([press, drag, hitbox](const PlatformInput &input, DispatchPhase phase, Window &w, App &app) {
+        if (phase != DispatchPhase::Bubble)
+            return;
+        if (const auto *down = std::get_if<MouseDownEvent>(&input))
+            press->press(*down, w.isHovered(hitbox));
+        else if (std::holds_alternative<MouseUpEvent>(input))
+            press->down = false;
+        else if (const auto *move = std::get_if<MouseMoveEvent>(&input);
+                 move && press->movedPast(*move, app.platform().touchSlop()))
+            startPlatformDrag(*drag, w);
+    });
+}
+
+void Div::startPlatformDrag(const Draggable &drag, Window &window)
+{
+    PlatformWindow *p = window.platformWindow();
+    if (p && p->startDrag(drag.data, drag.allowed))
+        window.onDragEnded(drag.ended);
 }
 
 bool Div::ThumbDrag::move(Point p, ScrollState &st) const

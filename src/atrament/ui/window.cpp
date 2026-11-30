@@ -46,6 +46,17 @@ Window::Window(App &app, PlatformWindow &platform, AnyView root)
     };
     callbacks.activeChanged = [this](bool) { refresh(); };
     callbacks.inputHandler = [this] { return inputHandler(); };
+    callbacks.dragEntered = [this](Point p, const DragOffer &offer) {
+        m_dragOffer = offer;
+        return dragOver(p);
+    };
+    callbacks.dragMoved = [this](Point p) { return dragOver(p); };
+    callbacks.dragLeft = [this] { m_dragOffer.reset(); };
+    callbacks.dropped = [this](Point p, const DragData &data, DropAction action) { return drop(p, data, action); };
+    callbacks.dragEnded = [this](DropAction action) {
+        if (DragEndedListener ended = std::exchange(m_dragEnded, {}))
+            m_app.update([&] { ended(action, *this, m_app); });
+    };
     // (Taken at once: a fling's next step, before the frame's layout, ends it with animations off.)
     callbacks.appearanceChanged = [this] {
         m_appearance = m_platform->appearance();
@@ -734,6 +745,40 @@ void Window::onLongPress(HitboxId hitbox, LongPressListener listener)
 {
     if (m_building && hitbox)
         m_building->longPressListeners.push_back(Frame::LongPressEntry{hitbox, listener});
+}
+
+void Window::onDrag(HitboxId hitbox, DragOverListener over, DropListener drop)
+{
+    if (m_building)
+        m_building->dropTargets.push_back(Frame::DropEntry{hitbox, over, drop});
+}
+
+DropAction Window::dragOver(Point position)
+{
+    if (!m_dragOffer)
+        return DropAction::None;
+    return m_app.update([&] {
+        const Frame &f = rendered();
+        for (HitboxId h : hitsAt(f, position))
+            for (const Frame::DropEntry &e : f.dropTargets)
+                if (e.hitbox == h)
+                    if (const DropAction a = e.over(*m_dragOffer, position, *this, m_app); a != DropAction::None)
+                        return a;
+        return DropAction::None;
+    });
+}
+
+bool Window::drop(Point position, const DragData &data, DropAction action)
+{
+    m_dragOffer.reset();
+    return m_app.update([&] {
+        const Frame &f = rendered();
+        for (HitboxId h : hitsAt(f, position))
+            for (const Frame::DropEntry &e : f.dropTargets)
+                if (e.hitbox == h && e.drop && e.drop(data, action, position, *this, m_app))
+                    return true;
+        return false;
+    });
 }
 
 void Window::onAction(std::u16string_view action, ActionListener listener)

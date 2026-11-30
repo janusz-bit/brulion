@@ -151,6 +151,51 @@ struct Watcher {
     }
 };
 
+// Drag and drop: a files' target (left, 0–100) taking file lists as a copy, a text target (right,
+// 100–200) taking plain text as a move, a draggable note (bottom left, y 60–90) dragging its text.
+struct DropTargets {
+    std::vector<std::string> files;
+    std::u16string text;
+    std::vector<DropAction> ended; // the note's drags, as their drops ended them
+    AnyElement render(Window &, Context<DropTargets> &cx)
+    {
+        const auto offers = [](const DragOffer &o, std::string_view mime) {
+            return std::find(o.mimeTypes.begin(), o.mimeTypes.end(), mime) != o.mimeTypes.end();
+        };
+        return div().sizeFull().relative()
+                .child(div().absolute().left(0).top(0).w(100).h(50)
+                               .onDragOver([offers](const DragOffer &o, Point, Window &, App &) {
+                                   return offers(o, "text/uri-list") ? DropAction::Copy : DropAction::None;
+                               })
+                               .onDrop([entity = cx.entity()](const DragData &d, DropAction, Point, Window &, App &app) {
+                                   entity.update(app, [&d](DropTargets &t, Context<DropTargets> &) { t.files = d.files; });
+                                   return !d.files.empty();
+                               }))
+                .child(div().absolute().left(100).top(0).w(100).h(50)
+                               .onDragOver([offers](const DragOffer &o, Point, Window &, App &) {
+                                   return offers(o, "text/plain") ? DropAction::Move : DropAction::None;
+                               })
+                               .onDrop([entity = cx.entity()](const DragData &d, DropAction a, Point, Window &, App &app) {
+                                   std::u16string plain;
+                                   for (const auto &[mime, value] : d.texts)
+                                       if (mime == "text/plain")
+                                           plain = value + (a == DropAction::Move ? u" (move)" : u"");
+                                   entity.update(app, [&plain](DropTargets &t, Context<DropTargets> &) { t.text = plain; });
+                                   return !plain.empty();
+                               }))
+                .child(div().absolute().left(150).top(60).w(40).h(30) // shows a drag over it, takes no drop
+                               .onDragOver([](const DragOffer &, Point, Window &, App &) { return DropAction::Link; }))
+                .child(div().absolute().left(0).top(60).w(100).h(30)
+                               // (its right end a button of its own: a press there is the button's)
+                               .child(div().absolute().left(80).top(0).w(20).h(30).onMouseDown(MouseButton::Left,
+                                       [](const MouseDownEvent &, Window &w, App &) { w.stopPropagation(); }))
+                               .draggable(DragData{{{"text/plain", u"zażółć"}}, {}}, dropActions({DropAction::Copy, DropAction::Move}),
+                                          [entity = cx.entity()](DropAction a, Window &, App &app) {
+                                              entity.update(app, [a](DropTargets &t, Context<DropTargets> &) { t.ended.push_back(a); });
+                                          }));
+    }
+};
+
 // A field shown only once asked (a popup's, a rename's): focused in the same update it appears.
 struct LateField {
     FocusHandle focus;
@@ -475,6 +520,10 @@ private Q_SLOTS:
     void grownTargetsForScreenReaders();
     void keysFocusAndBindings();
     void keyBeforeTheFrameReachesTheNewFocus();
+    void dragOverAsksTheElementUnderIt();
+    void dropGivesTheData();
+    void draggableStartsPastTheSlop();
+    void hitboxesOnlyWhereInputIsTaken();
     void keySequences();
     void captureSeesKeysFirst();
     void siblingsKeepTheirKeys_data();
@@ -809,6 +858,111 @@ void TestAtramentUi::grownTargetsForScreenReaders()
     QCOMPARE(a->bounds.height(), 48.0f);
     QCOMPARE(a->bounds.center().x, 50.0f);
     QCOMPARE(a->bounds.center().y, 50.0f);
+}
+
+// A drag over the window: the element under it says what a drop would do from the offer's MIME
+// types alone (no data yet); none where nothing takes it; after it leaves, nothing.
+void TestAtramentUi::dragOverAsksTheElementUnderIt()
+{
+    Harness h({200, 100});
+    Entity<DropTargets> view = h.app.newEntity<DropTargets>();
+    h.open(view);
+    const DragOffer files{{"text/uri-list"}, dropActions({DropAction::Copy, DropAction::Move})};
+    QCOMPARE(h.tw.simulateDragEnter({50, 25}, files), DropAction::Copy);
+    QCOMPARE(h.tw.simulateDragMove({150, 25}), DropAction::None); // the text target takes no files
+    QCOMPARE(h.tw.simulateDragMove({50, 80}), DropAction::None);  // nothing to drop on
+    QCOMPARE(h.tw.simulateDragMove({40, 20}), DropAction::Copy);
+    h.tw.simulateDragLeave();
+    QCOMPARE(h.tw.simulateDragMove({40, 20}), DropAction::None);
+    QCOMPARE(h.tw.simulateDragEnter({150, 25}, DragOffer{{"text/plain"}, dropActions({DropAction::Move})}),
+             DropAction::Move);
+}
+
+// The drop: the data, read only now, to the element under it, which says whether it took it.
+void TestAtramentUi::dropGivesTheData()
+{
+    Harness h({200, 100});
+    Entity<DropTargets> view = h.app.newEntity<DropTargets>();
+    h.open(view);
+    h.tw.simulateDragEnter({50, 25}, DragOffer{{"text/uri-list"}, dropActions({DropAction::Copy})});
+    QVERIFY(h.tw.simulateDrop({50, 25}, DragData{{}, {"/home/ja/Notatki/łąka.md"}}, DropAction::Copy));
+    QCOMPARE(view.read(h.app).files, std::vector<std::string>{"/home/ja/Notatki/łąka.md"});
+    h.tw.simulateDragEnter({150, 25}, DragOffer{{"text/plain"}, dropActions({DropAction::Move})});
+    QVERIFY(h.tw.simulateDrop({150, 25}, DragData{{{"text/plain", u"gęś"}}, {}}, DropAction::Move));
+    QCOMPARE(view.read(h.app).text, std::u16string(u"gęś (move)"));
+    h.tw.simulateDragEnter({50, 80}, DragOffer{{"text/plain"}, dropActions({DropAction::Copy})});
+    QVERIFY(!h.tw.simulateDrop({50, 80}, DragData{{{"text/plain", u"nic"}}, {}}, DropAction::Copy));
+    // A target that only shows the drag over it takes no drop; after a drop the offer is gone.
+    QCOMPARE(h.tw.simulateDragEnter({170, 75}, DragOffer{{"text/plain"}, dropActions({DropAction::Link})}),
+             DropAction::Link);
+    QVERIFY(!h.tw.simulateDrop({170, 75}, DragData{{{"text/plain", u"nic"}}, {}}, DropAction::Link));
+    QCOMPARE(h.tw.simulateDragMove({170, 75}), DropAction::None);
+}
+
+// A press on a draggable element moved past the platform's slop starts the platform's drag of its
+// data, once; a smaller move starts none.
+void TestAtramentUi::draggableStartsPastTheSlop()
+{
+    Harness h({200, 100});
+    Entity<DropTargets> view = h.app.newEntity<DropTargets>();
+    h.open(view);
+    h.tw.simulateMouseMove({20, 75});
+    h.tw.simulateMouseDown({20, 75});
+    h.tw.simulateMouseMove({21, 76}, MouseButton::Left);
+    h.tw.simulateMouseMove({28, 75}, MouseButton::Left); // the slop itself (8 px): not past it
+    QCOMPARE(int(h.tw.startedDrags().size()), 0);
+    // Released there, then a press elsewhere dragged: not the note's.
+    h.tw.simulateMouseUp({28, 75});
+    h.tw.simulateMouseDown({150, 25});
+    h.tw.simulateMouseMove({150, 60}, MouseButton::Left);
+    h.tw.simulateMouseUp({150, 60});
+    QCOMPARE(int(h.tw.startedDrags().size()), 0);
+    // A press on the note's button (it keeps its press) drags nothing.
+    h.tw.simulateMouseDown({90, 75});
+    h.tw.simulateMouseMove({90, 95}, MouseButton::Left);
+    h.tw.simulateMouseUp({90, 95});
+    QCOMPARE(int(h.tw.startedDrags().size()), 0);
+    h.tw.simulateMouseDown({20, 75});
+    h.tw.simulateMouseMove({40, 75}, MouseButton::Left);
+    h.tw.simulateMouseMove({60, 75}, MouseButton::Left);
+    QCOMPARE(int(h.tw.startedDrags().size()), 1);
+    QCOMPARE(h.tw.startedDrags().front().texts.front().second, std::u16string(u"zażółć"));
+    h.tw.simulateMouseUp({60, 75});
+    // The drop's end told to the source once: a Move (its original goes).
+    h.tw.simulateDragEnded(DropAction::Move);
+    h.tw.simulateDragEnded(DropAction::Copy);
+    QCOMPARE(view.read(h.app).ended, std::vector<DropAction>{DropAction::Move});
+    // A press elsewhere drags nothing.
+    h.tw.simulateMouseDown({150, 25});
+    h.tw.simulateMouseMove({180, 25}, MouseButton::Left);
+    QCOMPARE(int(h.tw.startedDrags().size()), 1);
+    // Where the platform has no drag and drop, nothing waits for an end.
+    h.tw.setDragAndDrop(false);
+    h.tw.simulateMouseUp({180, 25});
+    h.tw.simulateMouseDown({20, 75});
+    h.tw.simulateMouseMove({60, 75}, MouseButton::Left);
+    QCOMPARE(int(h.tw.startedDrags().size()), 2);
+    h.tw.simulateDragEnded(DropAction::Copy);
+    QCOMPARE(view.read(h.app).ended, std::vector<DropAction>{DropAction::Move});
+}
+
+// Elements that take no input get no hitbox (the hit test walks only what can answer).
+void TestAtramentUi::hitboxesOnlyWhereInputIsTaken()
+{
+    struct Plain {
+        AnyElement render(Window &, Context<Plain> &cx)
+        {
+            Div root = div().sizeFull();
+            for (int i = 0; i < 5; ++i)
+                std::move(root).child(div().w(10).h(10).bg(kRed));
+            return std::move(root).child(div().w(10).h(10).onClick(
+                    cx.listener([](Plain &, const ClickEvent &, Window &, Context<Plain> &) { })));
+        }
+    };
+    Harness h;
+    Entity<Plain> view = h.app.newEntity<Plain>();
+    Window &w = h.open(view);
+    QCOMPARE(w.lastFrameStats().hitboxes, std::size_t(1));
 }
 
 void TestAtramentUi::keySequences()

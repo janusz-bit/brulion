@@ -109,6 +109,45 @@ void TestWindow::setSafeArea(Edges insets)
     tell(m_callbacks.resized);
 }
 
+bool TestWindow::startDrag(const DragData &data, DropActions)
+{
+    m_startedDrags.push_back(data);
+    return m_dragAndDrop;
+}
+
+DropAction TestWindow::simulateDragEnter(Point p, const DragOffer &offer)
+{
+    const DropAction a = m_callbacks.dragEntered ? m_callbacks.dragEntered(p, offer) : DropAction::None;
+    settle();
+    return a;
+}
+
+DropAction TestWindow::simulateDragMove(Point p)
+{
+    const DropAction a = m_callbacks.dragMoved ? m_callbacks.dragMoved(p) : DropAction::None;
+    settle();
+    return a;
+}
+
+void TestWindow::simulateDragLeave()
+{
+    tell(m_callbacks.dragLeft);
+}
+
+void TestWindow::simulateDragEnded(DropAction action)
+{
+    if (m_callbacks.dragEnded)
+        m_callbacks.dragEnded(action);
+    settle();
+}
+
+bool TestWindow::simulateDrop(Point p, const DragData &data, DropAction action)
+{
+    const bool taken = m_callbacks.dropped && m_callbacks.dropped(p, data, action);
+    settle();
+    return taken;
+}
+
 void TestWindow::setMaximized(bool on)
 {
     // (Told at once, as a configure event comes later: no settle inside the press that asked.)

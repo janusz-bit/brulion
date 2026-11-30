@@ -56,6 +56,16 @@ public:
     int moves() const { return m_moves; }
     const std::vector<ResizeEdge> &resizes() const { return m_resizes; }
     int minimizes() const { return m_minimizes; }
+    // Drag and drop: the app's drags started (recorded; true unless setDragAndDrop(false)), and a
+    // drag from outside over the window — each as the platform tells it, settling afterwards.
+    bool startDrag(const DragData &data, DropActions allowed) override;
+    const std::vector<DragData> &startedDrags() const { return m_startedDrags; }
+    void setDragAndDrop(bool available) { m_dragAndDrop = available; }
+    DropAction simulateDragEnter(Point p, const DragOffer &offer);
+    DropAction simulateDragMove(Point p);
+    void simulateDragLeave();
+    bool simulateDrop(Point p, const DragData &data, DropAction action);
+    void simulateDragEnded(DropAction action);
     // Drawn by advance() at the next step of the virtual clock, not by settle().
     void requestAnimationFrame() override { m_animationFrameRequested = true; }
     void present(const Scene &scene, Atlas &atlas) override;
@@ -154,6 +164,8 @@ private:
     std::vector<ResizeEdge> m_resizes;
     int m_minimizes = 0;
     bool m_maximized = false;
+    std::vector<DragData> m_startedDrags;
+    bool m_dragAndDrop = true;
     bool m_frameRequested = false;
     bool m_animationFrameRequested = false;
     PointerKind m_touchPointer = PointerKind::Touch;

@@ -119,6 +119,14 @@ public:
     // cancelled, no click follows.
     using LongPressListener = Fn<void(Point position, Window &, App &)>;
     Div &&onLongPress(LongPressListener f) &&;
+    // Drag and drop (PlatformWindow's drag callbacks): what a drop here would do, from the offer's
+    // MIME types alone (DropAction::None: refused); the drop's data, true when taken.
+    Div &&onDragOver(Window::DragOverListener f) &&;
+    Div &&onDrop(Window::DropListener f) &&;
+    // A press on it with the mouse moved past the platform's slop starts the platform's drag of
+    // `data` (PlatformWindow::startDrag), once a press; `ended`: told the action the drop chose
+    // (Window::onDragEnded).
+    Div &&draggable(DragData data, DropActions allowed, Window::DragEndedListener ended = {}) &&;
     // A finger's or a pen's press on it is its own drag from the start (Window::claimTouchDrag): its
     // mouse listeners get the press at once and every move, never a scroll of a container around
     // it, no long press — a grip, a thumb, a handle.
@@ -283,6 +291,19 @@ private:
     ArenaVector<ScrollListener> m_scroll;
     ArenaVector<HoverListener> m_hoverListeners;
     ArenaVector<LongPressListener> m_longPress;
+    Window::DragOverListener m_dragOver;
+    Window::DropListener m_drop;
+    struct Draggable {
+        DragData data;
+        DropActions allowed = 0;
+        Window::DragEndedListener ended;
+    };
+    Draggable *m_draggable = nullptr; // in the frame arena
+    void registerDragAndDrop(Window &window);
+    static void startPlatformDrag(const Draggable &drag, Window &window);
+    bool listensToPointer() const; // a click's, a press's, a move's, a scroll's, a hover's, a long press's
+    bool styledByPointer() const;  // a cursor, a hover's or a press's style
+    bool takesDrags() const;       // a finger's drag claimed, a drop target, a draggable
     ArenaVector<KeyDownListener> m_keyDown;
     ArenaVector<KeyDownListener> m_captureKeyDown;
     ArenaVector<KeyUpListener> m_keyUp;

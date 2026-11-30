@@ -253,6 +253,17 @@ public:
     // "Touch", Long press): the topmost listener under it runs, its press is cancelled (the
     // release clicks nothing) and the finger scrolls nothing until it lifts.
     using LongPressListener = Fn<void(Point position, Window &, App &)>;
+    // Drag and drop over the element of a hitbox (Div::onDragOver / onDrop): what a drop there
+    // would do, from the offer's MIME types (DropAction::None: refused); the drop, true when taken
+    // (none: a target that only shows the drag over it).
+    using DragOverListener = Fn<DropAction(const DragOffer &, Point, Window &, App &)>;
+    using DropListener = Fn<bool(const DragData &, DropAction, Point, Window &, App &)>;
+    void onDrag(HitboxId hitbox, DragOverListener over, DropListener drop);
+    // The app's drag the platform started (PlatformWindow::startDrag true): `ended` is called once
+    // with the action its target chose (None: refused or cancelled) — the source of a Move
+    // removes what it dragged. Kept past frames (a std::function).
+    using DragEndedListener = std::function<void(DropAction, Window &, App &)>;
+    void onDragEnded(DragEndedListener ended) { m_dragEnded = std::move(ended); }
     void onLongPress(HitboxId hitbox, LongPressListener listener);
     // From a long-press listener: the finger goes on as a drag of the elements' — its moves and its
     // release reach the mouse listeners (the press was cancelled: the release clicks nothing), and
@@ -381,6 +392,12 @@ private:
             LongPressListener listener;
         };
         std::vector<LongPressEntry> longPressListeners; // in paint order
+        struct DropEntry {
+            HitboxId hitbox;
+            DragOverListener over;
+            DropListener drop;
+        };
+        std::vector<DropEntry> dropTargets;
         std::vector<HitboxId> touchDragClaims;          // claimTouchDrag()
         std::vector<ScrollTarget> scrollTargets; // in prepaint order: outer containers first
         std::uint64_t inputFocus = 0;
@@ -401,6 +418,12 @@ private:
 
     void computeHitTest(Frame &frame, Point position);
     std::vector<HitboxId> hitsAt(const Frame &frame, Point position) const;
+    // A drag over `position` (the offer the platform told as it entered): the topmost drop
+    // target's answer; the drop on it.
+    DropAction dragOver(Point position);
+    bool drop(Point position, const DragData &data, DropAction action);
+    std::optional<DragOffer> m_dragOffer; // a drag over the window, from its entry to its leave
+    DragEndedListener m_dragEnded;        // the app's drag in progress
     // The pressable hitbox above `floor` whose grown box holds `position`, the nearest drawn box
     // first, the topmost of equally near ones (0: none).
     HitboxId nearestGrownHit(const Frame &frame, Point position, std::size_t floor) const;
