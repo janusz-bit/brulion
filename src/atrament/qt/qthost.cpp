@@ -1151,43 +1151,47 @@ void AtramentItem::takeFocusOnPress(Point p)
         forceActiveFocus(Qt::MouseFocusReason);
 }
 
-void AtramentItem::pointerPressed(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer, EventTime time)
+bool AtramentItem::pointerPressed(const PointerButton &press)
 {
     if (m_focusOnPress)
-        takeFocusOnPress(p);
+        takeFocusOnPress(press.position);
     // A press ends a composition: the input method commits it first, as Qt's own fields have it
     // (Android does on its own at a touch elsewhere).
     if (InputHandler *h = inputHandler(); h && h->markedRange())
         QGuiApplication::inputMethod()->commit();
     MouseDownEvent e;
-    e.button = button;
-    e.position = p;
-    e.modifiers = modifiers;
-    e.clickCount = clickCountFor(p, button, pointer);
-    e.pointer = pointer;
-    e.time = time;
-    m_mouse = p;
-    m_pressedButton = button;
-    m_pressedPointer = pointer;
-    send(e);
+    e.button = press.button;
+    e.position = press.position;
+    e.modifiers = press.modifiers;
+    e.clickCount = clickCountFor(press.position, press.button, press.pointer);
+    e.pointer = press.pointer;
+    e.time = press.time;
+    m_mouse = press.position;
+    // Nothing of the window's under it took it: no press of the window's to end later, its
+    // release goes wherever the press does (an item under this one).
+    if (!send(e))
+        return false;
+    m_pressedButton = press.button;
+    m_pressedPointer = press.pointer;
+    return true;
 }
 
-void AtramentItem::pointerReleased(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer,
-                                   EventTime time)
+void AtramentItem::pointerReleased(const PointerButton &release)
 {
     MouseUpEvent e;
-    e.button = button;
-    e.position = p;
-    e.modifiers = modifiers;
+    e.button = release.button;
+    e.position = release.position;
+    e.modifiers = release.modifiers;
     e.clickCount = m_clickCount;
-    e.pointer = pointer;
-    e.time = time;
-    m_mouse = p;
-    if (m_pressedButton == button)
+    e.pointer = release.pointer;
+    e.time = release.time;
+    m_mouse = release.position;
+    if (m_pressedButton == release.button)
         m_pressedButton.reset();
     send(e);
     // A tap in the field brings its keyboard back; a finger's drag that scrolled was no tap.
-    if (e.button == MouseButton::Left && !(m_window && pointer != PointerKind::Mouse && m_window->touchScrolled()))
+    if (e.button == MouseButton::Left
+        && !(m_window && release.pointer != PointerKind::Mouse && m_window->touchScrolled()))
         showInputPanelAt(e.position);
 }
 
@@ -1205,16 +1209,25 @@ void AtramentItem::cancelPointer()
     send(e);
 }
 
-void AtramentItem::mousePressEvent(QMouseEvent *event)
+std::optional<AtramentItem::PointerButton> AtramentItem::pointerButtonFromQt(const QMouseEvent *event)
 {
     const auto button = buttonFromQt(event->button());
-    if (!button) {
-        event->ignore();
-        return;
-    }
-    pointerPressed(*button, {float(event->position().x()), float(event->position().y())},
-                   modifiersFromQt(event->modifiers()), pointerFromQt(event), EventTime(event->timestamp()));
-    event->accept(); // keep the grab, so the release comes here
+    if (!button)
+        return std::nullopt;
+    return PointerButton{*button,
+                         {float(event->position().x()), float(event->position().y())},
+                         modifiersFromQt(event->modifiers()),
+                         pointerFromQt(event),
+                         EventTime(event->timestamp())};
+}
+
+void AtramentItem::mousePressEvent(QMouseEvent *event)
+{
+    // Taken: keep the grab, so the release comes here; over nothing of the window's (or with a
+    // button it has no name for), the press goes on to the items under this one (beside a
+    // toast's pill: the list under the stack).
+    const auto press = pointerButtonFromQt(event);
+    event->setAccepted(press && pointerPressed(*press));
 }
 
 void AtramentItem::mouseDoubleClickEvent(QMouseEvent *event)
@@ -1225,11 +1238,8 @@ void AtramentItem::mouseDoubleClickEvent(QMouseEvent *event)
 
 void AtramentItem::mouseReleaseEvent(QMouseEvent *event)
 {
-    const auto button = buttonFromQt(event->button());
-    if (!button)
-        return;
-    pointerReleased(*button, {float(event->position().x()), float(event->position().y())},
-                    modifiersFromQt(event->modifiers()), pointerFromQt(event), EventTime(event->timestamp()));
+    if (const auto release = pointerButtonFromQt(event))
+        pointerReleased(*release);
 }
 
 void AtramentItem::mouseUngrabEvent()
@@ -1246,45 +1256,56 @@ void AtramentItem::touchEvent(QTouchEvent *event)
         cancelPointer();
         return;
     }
-    const Modifiers modifiers = modifiersFromQt(event->modifiers());
-    if (m_touchId >= 0 && std::none_of(event->points().cbegin(), event->points().cend(), [this](const QEventPoint &p) {
-            return p.id() == m_touchId;
-        }))
+    const auto followed = [this](const QEventPoint &p) { return p.id() == m_touchId; };
+    if (m_touchId >= 0 && std::none_of(event->points().cbegin(), event->points().cend(), followed))
         cancelPointer(); // the finger the item followed is gone without its release (a lost grab)
-    for (const QEventPoint &point : event->points()) {
-        const Point p{float(point.position().x()), float(point.position().y())};
-        const EventTime time(point.timestamp() ? point.timestamp() : event->timestamp());
-        if (m_touchId < 0) {
-            // The first finger down is the pointer (until it lifts); more fingers are ignored.
-            if (point.state() == QEventPoint::State::Pressed) {
-                // Pressed on a hosted child that took nothing: the item's own press from here on
-                // (the window starts afresh).
-                if (point.id() == m_hostedTouch.id)
-                    m_hostedTouch = {};
-                m_touchId = point.id();
-                pointerPressed(MouseButton::Left, p, modifiers, PointerKind::Touch, time);
-            }
-            continue;
-        }
-        if (point.id() != m_touchId)
-            continue;
-        if (point.state() == QEventPoint::State::Updated) {
-            MouseMoveEvent e;
-            e.position = p;
-            e.modifiers = modifiers;
-            e.pressedButton = MouseButton::Left;
-            e.pointer = PointerKind::Touch;
-            e.time = time;
-            m_mouse = p;
-            const bool wasScrolling = m_window && m_window->touchScrolling();
-            send(e);
-            if (!wasScrolling && m_window && m_window->touchScrolling())
-                cancelHostedGrabbers(event, point); // a scroll taps no hosted child either
-        } else if (point.state() == QEventPoint::State::Released) {
-            m_touchId = -1;
-            pointerReleased(MouseButton::Left, p, modifiers, PointerKind::Touch, time);
-        }
+    const Modifiers modifiers = modifiersFromQt(event->modifiers());
+    for (const QEventPoint &point : event->points())
+        touchPoint(event, point,
+                   {MouseButton::Left,
+                    {float(point.position().x()), float(point.position().y())},
+                    modifiers,
+                    PointerKind::Touch,
+                    EventTime(point.timestamp() ? point.timestamp() : event->timestamp())});
+}
+
+void AtramentItem::touchPoint(QTouchEvent *event, const QEventPoint &point, const PointerButton &at)
+{
+    if (m_touchId < 0) {
+        // The first finger down is the pointer (until it lifts); more fingers are ignored.
+        if (point.state() != QEventPoint::State::Pressed)
+            return;
+        // Pressed on a hosted child that took nothing: the item's own press from here on (the
+        // window starts afresh).
+        if (point.id() == m_hostedTouch.id)
+            m_hostedTouch = {};
+        m_touchId = point.id();
+        pointerPressed(at);
+        return;
     }
+    if (point.id() != m_touchId)
+        return;
+    if (point.state() == QEventPoint::State::Updated) {
+        touchMoved(event, point, at);
+    } else if (point.state() == QEventPoint::State::Released) {
+        m_touchId = -1;
+        pointerReleased(at);
+    }
+}
+
+void AtramentItem::touchMoved(QTouchEvent *event, const QEventPoint &point, const PointerButton &at)
+{
+    MouseMoveEvent e;
+    e.position = at.position;
+    e.modifiers = at.modifiers;
+    e.pressedButton = MouseButton::Left;
+    e.pointer = PointerKind::Touch;
+    e.time = at.time;
+    m_mouse = at.position;
+    const bool wasScrolling = m_window && m_window->touchScrolling();
+    send(e);
+    if (!wasScrolling && m_window && m_window->touchScrolling())
+        cancelHostedGrabbers(event, point); // a scroll taps no hosted child either
 }
 
 void AtramentItem::touchUngrabEvent()

@@ -40,6 +40,9 @@ QString q(std::u16string_view s)
 struct View {
     Entity<TextInput> search;
     Entity<TextInput> note;
+    // The window's releases, ended and cancelled.
+    int releases = 0;
+    int cancelled = 0;
 
     explicit View(Context<View> &cx)
         : search(cx.newEntity<TextInput>(
@@ -57,7 +60,14 @@ struct View {
                 .gap(10)
                 .textSize(16)
                 .child(div().h(30).child(search))
-                .child(div().h(80).child(note));
+                .child(div().h(80).child(note))
+                .child(canvas([this](Rect, Window &w, App &) {
+                    // The window's every release (a cancelled one is over nothing: no element's).
+                    w.onMouseEvent([this](const PlatformInput &input, DispatchPhase phase, Window &, App &) {
+                        if (const auto *up = std::get_if<MouseUpEvent>(&input); up && phase == DispatchPhase::Bubble)
+                            ++(up->cancelled ? cancelled : releases);
+                    });
+                }));
     }
 };
 
@@ -158,6 +168,9 @@ private Q_SLOTS:
     void pressEndsTheComposition();
     void anotherFieldEndsTheComposition();
     void pressLeavesTheFocusWhenAsked();
+    void pressOverNothingGoesThrough();
+    void unnamedButtonGoesThrough();
+    void releaseEndsThePress();
 };
 
 void TestAtramentQtInput::initTestCase()
@@ -472,6 +485,64 @@ void TestAtramentQtInput::pressLeavesTheFocusWhenAsked()
     f.item->setFocusOnPress(true);
     f.click(kNote);
     QVERIFY(f.item->hasActiveFocus());
+}
+
+namespace {
+// A Qt Quick item under the Atrament item that counts the presses it gets.
+class PressCounter : public QQuickItem {
+public:
+    explicit PressCounter(QQuickItem *parent) : QQuickItem(parent) { setAcceptedMouseButtons(Qt::AllButtons); }
+    int presses = 0;
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        ++presses;
+        event->accept();
+    }
+};
+} // namespace
+
+// A press over nothing of the window's (no element there takes it) goes on to the items under the
+// Atrament item — a toast's stack leaves the list under it clickable beside its pills —; one on an
+// element stays the window's.
+void TestAtramentQtInput::pressOverNothingGoesThrough()
+{
+    Fixture f;
+    PressCounter under(f.window.contentItem());
+    under.setSize(QSizeF(320, 200));
+    under.setZ(-1);
+    f.click(QPoint(300, 190)); // (below the note: nothing there)
+    QCOMPARE(under.presses, 1);
+    f.click(kNote);
+    QCOMPARE(under.presses, 1);
+}
+
+// A button the window has no name for is none of its presses: it goes on to the items under.
+void TestAtramentQtInput::unnamedButtonGoesThrough()
+{
+    Fixture f;
+    PressCounter under(f.window.contentItem());
+    under.setSize(QSizeF(320, 200));
+    under.setZ(-1);
+    QTest::mousePress(&f.window, Qt::ExtraButton5, {}, kNote);
+    QTest::mouseRelease(&f.window, Qt::ExtraButton5, {}, kNote);
+    QCOMPARE(under.presses, 1);
+}
+
+// The release ends the press: Qt Quick's ungrab after it cancels nothing; an ungrab while the
+// button is down cancels the press (the window hears a cancelled release).
+void TestAtramentQtInput::releaseEndsThePress()
+{
+    Fixture f;
+    f.click(kNote);
+    QCOMPARE(f.view.read(f.app).releases, 1);
+    QCOMPARE(f.view.read(f.app).cancelled, 0);
+    QTest::mousePress(&f.window, Qt::LeftButton, {}, kNote);
+    f.item->ungrabMouse();
+    QCOMPARE(f.view.read(f.app).cancelled, 1);
+    QTest::mouseRelease(&f.window, Qt::LeftButton, {}, kNote);
+    QCOMPARE(f.view.read(f.app).releases, 1);
 }
 
 QTEST_MAIN(TestAtramentQtInput)

@@ -211,9 +211,22 @@ private:
     InputHandler *inputHandler() const;
     void showInputPanelAt(Point p);
     int clickCountFor(Point p, MouseButton button, PointerKind pointer);
-    // A press and a release of the mouse, a pen or the finger.
-    void pointerPressed(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer, EventTime time);
-    void pointerReleased(MouseButton button, Point p, Modifiers modifiers, PointerKind pointer, EventTime time);
+    // A press or a release of the mouse, a pen or the finger.
+    struct PointerButton {
+        MouseButton button = MouseButton::Left;
+        Point position;
+        Modifiers modifiers;
+        PointerKind pointer = PointerKind::Mouse;
+        EventTime time{};
+    };
+    static std::optional<PointerButton> pointerButtonFromQt(const QMouseEvent *event);
+    // The press sent to the window; false: nothing of the window's took it.
+    bool pointerPressed(const PointerButton &press);
+    void pointerReleased(const PointerButton &release);
+    // One finger of a touch event, as the pointer's press, move or release (the first finger down
+    // is the pointer).
+    void touchPoint(QTouchEvent *event, const QEventPoint &point, const PointerButton &at);
+    void touchMoved(QTouchEvent *event, const QEventPoint &point, const PointerButton &at);
     // The press in progress ends without a release (its grab was taken, the touch cancelled).
     void cancelPointer();
     bool gpuAvailable() const;

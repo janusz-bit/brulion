@@ -577,6 +577,7 @@ private Q_SLOTS:
     void pinchToTheElementUnderItsCenter();
     void fingersPinchingLeaveNoHover();
     void wheelTakenOnlyWhenUsed();
+    void pressTakenOnlyWhereSomethingTakesIt();
 };
 
 void TestAtramentUi::keystrokeParse_data()
@@ -1591,6 +1592,41 @@ void TestAtramentUi::wheelTakenOnlyWhenUsed()
     QVERIFY(!h.tw.simulatePinch({75, 15}, 1.5f, TouchPhase::Moved));
     // A press over the button stays the window's (only a wheel and a pinch need a user).
     QVERIFY(h.tw.simulateMouseDown({75, 15}));
+}
+
+// A press is the window's where something takes presses — a click's element, a field, a scroll
+// container —; over an element that only follows the pointer (a hover, a cursor) it is not, and
+// goes on to what holds the window (a toast's body leaves the list under it clickable, as BToast's).
+namespace {
+struct PressPlaces {
+    explicit PressPlaces(Context<PressPlaces> &) { }
+    AnyElement render(Window &, Context<PressPlaces> &)
+    {
+        return div()
+                .sizeFull()
+                .child(div().absolute().left(0).top(0).size(30).onHover([](bool, Window &, App &) { }))
+                .child(div().absolute().left(40).top(0).size(30).cursorPointer())
+                .child(div().absolute().left(0).top(40).size(30).onClick([](const ClickEvent &, Window &, App &) { }))
+                .child(div().absolute().left(40).top(40).size(30).onMouseDown(
+                        MouseButton::Left, [](const MouseDownEvent &, Window &, App &) { }));
+    }
+};
+} // namespace
+
+void TestAtramentUi::pressTakenOnlyWhereSomethingTakesIt()
+{
+    Harness h({100, 100});
+    Entity<PressPlaces> view = h.app.newEntity<PressPlaces>();
+    h.open(view);
+    QVERIFY(!h.tw.simulateMouseDown({15, 15})); // (a hover only)
+    h.tw.simulateMouseUp({15, 15});
+    QVERIFY(!h.tw.simulateMouseDown({55, 15})); // (a cursor only)
+    h.tw.simulateMouseUp({55, 15});
+    QVERIFY(h.tw.simulateMouseDown({15, 55}));
+    h.tw.simulateMouseUp({15, 55});
+    QVERIFY(h.tw.simulateMouseDown({55, 55}));
+    h.tw.simulateMouseUp({55, 55});
+    QVERIFY(!h.tw.simulateMouseDown({90, 90})); // (nothing)
 }
 
 QTEST_GUILESS_MAIN(TestAtramentUi)

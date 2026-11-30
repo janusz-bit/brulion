@@ -602,11 +602,12 @@ ContentMask Window::deviceMask() const
 
 // --- hit testing
 
-HitboxId Window::insertHitbox(Rect bounds, HitboxBehavior behavior, bool pressable)
+HitboxId Window::insertHitbox(Rect bounds, HitboxBehavior behavior, bool pressable, bool takesPress)
 {
     if (!m_building)
         return 0;
-    m_building->hitboxes.push_back(Hitbox{bounds.intersected(contentMask()), behavior, pressable, contentMask()});
+    m_building->hitboxes.push_back(
+            Hitbox{bounds.intersected(contentMask()), behavior, pressable, contentMask(), takesPress});
     return HitboxId(m_building->hitboxes.size());
 }
 
@@ -1001,11 +1002,18 @@ Point pointerAfter(const PlatformInput &input)
 
 // Whether `input` is the window's: a wheel or a pinch only when something used it (a container
 // scrolled, a listener stopped it) — one nobody used goes on to what holds the window, the page
-// around an embedded view scrolls —, a press, a move, a release when it is over a hitbox.
-bool takenByWindow(const PlatformInput &input, bool overHitbox, bool stopped)
+// around an embedded view scrolls —; a press or a release when something under it takes presses
+// (not an element that only follows the pointer: a toast's body leaves the list under it
+// clickable); a move when it is over a hitbox.
+bool takenByWindow(const PlatformInput &input, bool overHitbox, bool overPressTaker, bool stopped)
 {
-    const bool needsUse = std::holds_alternative<ScrollWheelEvent>(input) || std::holds_alternative<PinchEvent>(input);
-    return (!needsUse && overHitbox) || stopped;
+    if (stopped)
+        return true;
+    if (std::holds_alternative<ScrollWheelEvent>(input) || std::holds_alternative<PinchEvent>(input))
+        return false;
+    if (std::holds_alternative<MouseDownEvent>(input) || std::holds_alternative<MouseUpEvent>(input))
+        return overPressTaker;
+    return overHitbox;
 }
 
 } // namespace
@@ -1030,7 +1038,9 @@ bool Window::dispatchMouse(const PlatformInput &input)
     for (std::size_t i = f.mouseListeners.size(); i-- > 0 && m_propagate;)
         f.mouseListeners[i](input, DispatchPhase::Bubble, *this, m_app);
     updateCursor();
-    return takenByWindow(input, !f.hitTest.empty(), !m_propagate);
+    const bool overPressTaker = std::any_of(f.hitTest.begin(), f.hitTest.end(),
+                                            [&f](HitboxId id) { return f.hitboxes[id - 1].takesPress; });
+    return takenByWindow(input, !f.hitTest.empty(), overPressTaker, !m_propagate);
 }
 
 // A pinch's step to the elements under its center; it ends a fling, and fingers' leave no hover.

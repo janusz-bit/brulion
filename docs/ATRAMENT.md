@@ -3297,6 +3297,16 @@ cost asked first; the rest below as each lands.
   failure). *A switch's row on touch*: 32 px; a switch's and a check box's rows are BSwitch's and
   BCheckBox's now — 28 px at least, 44 on touch (`toggleRowHeight`;
   `tst_atrament_controls::rowsATouchTargetOnTouch`).
+* **A press over nothing that takes presses** (2026-11-30, with the toasts): an Atrament item laid
+  over Qt Quick's (BToastHost's stack over the page) answered "handled" for a press anywhere over a
+  hitbox, and the Qt host accepted every press — the list under the stack lost its clicks (the
+  tasks view's chips beside a toast's pill). A press is now the window's only over a hitbox that
+  takes presses (`Hitbox::takesPress`, `Div::takesPresses`: a click, mouse-down or drag listener,
+  a focusable or a scrolling element, one that blocks the mouse); over a hover-only or a
+  cursor-only one or over nothing the host ignores it, Qt Quick hands it to the items under, and
+  its release goes there too (the item keeps no pressed button for it). A finger stays the item's
+  whole (`tst_atrament_ui::pressTakenOnlyWhereSomethingTakesIt`,
+  `tst_atrament_qt_input::pressOverNothingGoesThrough`).
 
 **M4's gate — the app runs with no QtGui / QtQuick loaded on Linux and Android — split**:
 * **The lead (core, shell)**: M3's end — every view of the default journey and the shell drawn by

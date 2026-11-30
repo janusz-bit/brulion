@@ -513,6 +513,13 @@ bool Div::listensToPresses() const
     return anyNonEmpty(m_click, m_mouseDown, m_mouseUp, m_longPress);
 }
 
+// A press over it is the window's: it blocks the pointer, takes the focus, scrolls, listens to
+// presses or a drag's moves, or is dragged (not an element that only follows the pointer).
+bool Div::takesPresses() const
+{
+    return m_blockMouse || m_focus || isScrollable() || listensToPresses() || !m_mouseMove.empty() || takesDrags();
+}
+
 bool Div::listensToPointer() const
 {
     return listensToPresses() || anyNonEmpty(m_mouseMove, m_scroll, m_hoverListeners, m_pinch);
@@ -568,7 +575,7 @@ void Div::prepaint(Rect bounds, Window &window, App &app)
         (void)window.elementState<InteractState>(); // keep it alive
     if (needsHitbox())
         m_hitbox = window.insertHitbox(bounds, m_blockMouse ? HitboxBehavior::BlockMouse : HitboxBehavior::Normal,
-                                       isPressable());
+                                       isPressable(), takesPresses());
 
     const Point scroll = isScrollable() ? prepaintScroll(bounds, window) : Point{};
     prepaintChildren(bounds, scroll, window, app);

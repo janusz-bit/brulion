@@ -230,7 +230,8 @@ public:
 
     // `pressable`: a press there does something (a click's element): it grows to the platform's
     // minimumHitSize() where the drawn box is smaller (hitsAt).
-    HitboxId insertHitbox(Rect bounds, HitboxBehavior behavior = HitboxBehavior::Normal, bool pressable = false);
+    HitboxId insertHitbox(Rect bounds, HitboxBehavior behavior = HitboxBehavior::Normal, bool pressable = false,
+                          bool takesPress = true);
     // A pressable element's box as the platform's minimum grows it: centred on `bounds`, each side
     // at least minimumHitSize() (a screen reader's box of a small button).
     Rect grownHitBounds(Rect bounds) const;
@@ -359,6 +360,9 @@ private:
         HitboxBehavior behavior = HitboxBehavior::Normal;
         bool pressable = false;
         Rect mask; // the content mask it was inserted in (a grown box stays inside it)
+        // A press over it is the window's (false: an element that only follows the pointer — a
+        // hover, a cursor —, whose presses go on to what holds the window).
+        bool takesPress = true;
     };
     struct CursorRequest {
         HitboxId hitbox;

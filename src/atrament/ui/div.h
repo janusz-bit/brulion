@@ -306,6 +306,7 @@ private:
     void registerDragAndDrop(Window &window);
     void registerPinch(Window &window);
     static void startPlatformDrag(const Draggable &drag, Window &window);
+    bool takesPresses() const;
     bool listensToPresses() const;
     bool listensToPointer() const; // a click's, a press's, a move's, a scroll's, a hover's, a long press's
     bool styledByPointer() const;  // a cursor, a hover's or a press's style
