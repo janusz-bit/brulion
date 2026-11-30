@@ -2,6 +2,7 @@
 // docs/CLI.md "AI agents for other devices").
 #include "acphost.h"
 
+#include "acpdevices.h"
 #include "acpterminals.h"
 
 #include "acptrust.h"
@@ -289,7 +290,8 @@ QJsonObject HostState::toJson() const
                                 {u"name"_s, d.name},
                                 {u"tokenHash"_s, d.tokenHash},
                                 {u"created"_s, timeText(d.created)},
-                                {u"lastUsed"_s, timeText(d.lastUsed)}});
+                                {u"lastUsed"_s, timeText(d.lastUsed)},
+                                {u"scopes"_s, QJsonArray::fromStringList(acp::scopeNames(d.scopes))}});
     QJsonObject o{{u"format"_s, u"brulion-acp-host"_s}, {u"version"_s, 1}, {u"devices"_s, list}};
     if (!pairingHash.isEmpty())
         o.insert(u"pairing"_s, QJsonObject{{u"hash"_s, pairingHash},
@@ -308,6 +310,12 @@ HostState HostState::fromJson(const QJsonObject &o)
         PairedDevice device{d.value(u"id"_s).toString(), d.value(u"name"_s).toString(),
                             d.value(u"tokenHash"_s).toString(), timeOf(d.value(u"created"_s)),
                             timeOf(d.value(u"lastUsed"_s))};
+        if (d.contains(u"scopes"_s)) {
+            QStringList names;
+            for (const QJsonValue &n : d.value(u"scopes"_s).toArray())
+                names << n.toString();
+            device.scopes = acp::scopesFrom(names).value_or(acp::Scopes()); // (an unknown one: none)
+        }
         if (!device.id.isEmpty() && device.tokenHash.size() == 64)
             s.devices.append(device);
     }
@@ -657,8 +665,13 @@ AcpHost::AcpHost(Context &context, notebook::Notebook *notebook, AcpHostOptions 
     , m_notebook(notebook)
     , m_options(std::move(options))
     , m_terminals(new AcpTerminals(this))
+    , m_devices(new AcpDevices(
+              m_options.stateFile.isEmpty() ? QString()
+                                            : QFileInfo(m_options.stateFile).dir().filePath(u"acp-devices"_s),
+              [this] { return now(); }, this))
 {
     m_terminals->setMaxWaitSeconds(m_options.maxWaitSeconds);
+    m_devices->setRelayWaitSeconds(m_options.deviceRelaySeconds);
 }
 
 AcpHost::~AcpHost()
@@ -1046,9 +1059,19 @@ std::optional<http::Response> AcpHost::onHeaders(const http::Request &head, qint
         *maxBody = head.method == "POST" ? 4096 : 0;
         return std::nullopt;
     }
-    // The app's own conversations (acp/appchats.h).
+    // The app's own conversations (acp/appchats.h), the devices relayed (acp/devices.h).
     if (parts.at(0) == u"chats")
         return chatsHeaders(parts, head.method, maxBody);
+    if (parts.at(0) == u"devices") {
+        const bool get = parts.size() == 1 || (parts.size() == 2 && parts.at(1) == u"inbox");
+        const bool post = parts.size() == 2 && (parts.at(1) == u"publish" || parts.at(1) == u"done");
+        if (!get && !post)
+            return apiError(404, u"not_found"_s, u"Not found"_s);
+        if (head.method != (get ? "GET" : "POST"))
+            return apiError(405, u"method"_s, u"Method not allowed"_s);
+        *maxBody = parts.value(1) == u"publish" ? 4 * 1024 * 1024 : get ? 0 : 4096;
+        return std::nullopt;
+    }
     // Code mode's projects (acp/codehost.h).
     if (parts.at(0) == u"projects")
         return projectsHeaders(parts, head.method, maxBody);
@@ -1120,6 +1143,10 @@ void AcpHost::onRequest(const http::Request &request, const http::Reply &rawRepl
     }
     if (parts.at(0) == u"terminals") {
         m_terminals->request(who.id, parts, request, reply);
+        return;
+    }
+    if (parts.at(0) == u"devices") {
+        devicesRequest(who, parts, request, reply);
         return;
     }
     if (parts.at(0) == u"chats") {
@@ -1283,6 +1310,7 @@ http::Response AcpHost::info() const
         features.append(QString(acp::TerminalFeature));
     if (appLinked())
         features.append(QString(acp::ChatsFeature));
+    features.append(QString(acp::DevicesFeature));
     QJsonArray agents;
     for (const HostAgent &a : m_options.agents)
         agents.append(QJsonObject{{u"id"_s, a.id}, {u"name"_s, a.name}, {u"command"_s, a.command}});
@@ -1852,6 +1880,7 @@ void AcpHost::maintain()
     for (const PairedDevice &d : m_store->state().devices)
         pairedIds.append(d.id);
     m_terminals->keepDevices(pairedIds);
+    m_devices->keepDevices(pairedIds);
     for (Stream *s : m_streams.values()) {
         const bool paired = pairedIds.contains(s->device);
         if (!paired) {
@@ -1998,9 +2027,78 @@ http::Response AcpHost::chatPage(const http::Request &request) const
     return http::Response::json(200, QJsonObject{{u"path"_s, vaultPath}, {u"text"_s, current.text}});
 }
 
+void AcpHost::devicesRequest(const PairedDevice &device, const QStringList &parts, const http::Request &request,
+                             const http::Reply &reply)
+{
+    const AcpDevices::Asker asker{device.id, device.scopes};
+    if (parts.size() == 1) {
+        // GET devices: this host (its app's state) and the devices that publish here.
+        acp::RemoteDevice self;
+        self.id = u"host"_s;
+        self.name = QSysInfo::machineHostName();
+        self.app = appLinked();
+        self.lastSeen = now();
+        if (appLinked())
+            self.features << QString(acp::ChatsFeature);
+        QHash<QString, QString> paired;
+        for (const PairedDevice &d : m_store->state().devices)
+            paired.insert(d.id, d.name);
+        reply.send(m_devices->list(asker, self, paired));
+        return;
+    }
+    if (parts.at(1) == u"inbox") {
+        const int wait =
+                std::clamp(queryValue(request, u"wait"_s).value_or(u"0"_s).toInt(), 0, m_options.maxWaitSeconds);
+        m_devices->inbox(device.id, wait, reply);
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(request.body);
+    if (!doc.isObject()) {
+        reply.send(apiError(400, u"bad_request"_s, u"A JSON object is needed"_s));
+        return;
+    }
+    reply.send(parts.at(1) == u"publish" ? m_devices->publish(device.id, doc.object())
+                                         : m_devices->done(device.id, doc.object()));
+}
+
+// chats/… for a device that publishes here (`target`, its id: GET's `device`, a POST's "device").
+void AcpHost::deviceChatsRequest(const PairedDevice &device, const QString &target, const QStringList &parts,
+                                 const http::Request &request, const http::Reply &reply)
+{
+    const AcpDevices::Asker asker{device.id, device.scopes};
+    if (parts.size() == 1) {
+        bool ok = true;
+        const qint64 since = queryValue(request, u"since"_s).value_or(u"-1"_s).toLongLong(&ok);
+        const int wait =
+                std::clamp(queryValue(request, u"wait"_s).value_or(u"0"_s).toInt(), 0, m_options.maxWaitSeconds);
+        m_devices->chats(asker, target, ok ? since : -1, wait, queryValue(request, u"path"_s).value_or(QString()),
+                         reply);
+        return;
+    }
+    if (parts.size() == 2 && parts.at(1) == u"page") {
+        reply.send(apiError(404, u"not_found"_s, u"A device's page comes with the notebook's sync"_s));
+        return;
+    }
+    m_devices->relay(asker, target, parts.join(u'/'), QJsonDocument::fromJson(request.body).object(), reply);
+}
+
 void AcpHost::chatsRequest(const PairedDevice &device, const QStringList &parts, const http::Request &request,
                            const http::Reply &reply)
 {
+    // Another device's (one that publishes here)?
+    const QString target = request.method == "GET"
+                                   ? queryValue(request, u"device"_s).value_or(QString())
+                                   : QJsonDocument::fromJson(request.body).object().value(u"device"_s).toString();
+    if (!target.isEmpty() && target != u"host") {
+        deviceChatsRequest(device, target, parts, request, reply);
+        return;
+    }
+    // This host's app: what this device may do here.
+    if (const std::optional<acp::Scope> needed = acp::scopeFor(parts.join(u'/'));
+        needed && !device.scopes.testFlag(*needed)) {
+        reply.send(apiError(403, u"scope"_s, acp::scopeNames(*needed).value(0)));
+        return;
+    }
     if (!appLinked()) {
         reply.send(appUnavailable());
         return;
@@ -3864,16 +3962,19 @@ Result acpClients(Call &call)
     QJsonArray devices;
     QString text;
     for (const PairedDevice &d : store.state().devices) {
+        const QStringList scopes = acp::scopeNames(d.scopes);
         devices.append(QJsonObject{{u"id"_s, d.id},
                                    {u"name"_s, d.name},
                                    {u"paired"_s, timeText(d.created)},
-                                   {u"lastUsed"_s, timeText(d.lastUsed)}});
-        text += u"%1  %2  %3  %4\n"_s.arg(
+                                   {u"lastUsed"_s, timeText(d.lastUsed)},
+                                   {u"scopes"_s, QJsonArray::fromStringList(scopes)}});
+        text += u"%1  %2  [%5]  %3  %4\n"_s.arg(
                 d.id, d.name,
                 QCoreApplication::translate("brulion::cli", "paired %1")
                         .arg(QLocale().toString(d.created.toLocalTime(), QLocale::ShortFormat)),
                 QCoreApplication::translate("brulion::cli", "last used %1")
-                        .arg(QLocale().toString(d.lastUsed.toLocalTime(), QLocale::ShortFormat)));
+                        .arg(QLocale().toString(d.lastUsed.toLocalTime(), QLocale::ShortFormat)),
+                scopes.join(u','));
     }
     if (devices.isEmpty())
         text = QCoreApplication::translate("brulion::cli", "No devices are paired.") + u'\n';
@@ -3886,6 +3987,52 @@ Result acpClients(Call &call)
                    text);
 }
 
+// `acp grant <device> see,steer`: what a paired device may do (its scopes, all of them replaced).
+Result acpGrant(Call &call)
+{
+    std::optional<Error> error;
+    const QString file = hostStateFile(call.ctx, call.args, &error);
+    if (error)
+        return failWith(*error);
+    const QString target = call.str(u"device"_s).trimmed();
+    QStringList names;
+    for (const QString &n : call.str(u"scopes"_s).split(u',', Qt::SkipEmptyParts))
+        names << n.trimmed();
+    QString unknown;
+    const std::optional<acp::Scopes> scopes = acp::scopesFrom(names, &unknown);
+    if (!scopes)
+        return call.fail(ExitUsage, u"bad_scope"_s,
+                         QCoreApplication::translate("brulion::cli", "No scope %1: see, steer, start").arg(unknown));
+    HostStateStore store(file);
+    bool found = false;
+    QString writeError;
+    const bool written = store.update(
+            [&](HostState &s) {
+                for (PairedDevice &d : s.devices)
+                    if (d.id == target) {
+                        d.scopes = *scopes;
+                        found = true;
+                    }
+                return found;
+            },
+            &writeError);
+    if (!written && found)
+        return call.fail(ExitUnavailable, u"cannot_write"_s,
+                         QCoreApplication::translate("brulion::cli", "Cannot write %1: %2").arg(file, writeError),
+                         {{u"path"_s, file}});
+    if (!found)
+        return call.fail(ExitNotFound, u"not_found"_s,
+                         QCoreApplication::translate("brulion::cli", "No device %1").arg(target),
+                         {{u"device"_s, target}});
+    const QStringList granted = acp::scopeNames(*scopes);
+    return call.ok(QJsonObject{{u"stateFile"_s, file},
+                               {u"device"_s, target},
+                               {u"scopes"_s, QJsonArray::fromStringList(granted)}},
+                   QCoreApplication::translate("brulion::cli", "%1 may: %2")
+                                   .arg(target, granted.isEmpty() ? u"-"_s : granted.join(u", "_s))
+                           + u'\n');
+}
+
 Result acpRevoke(Call &call)
 {
     std::optional<Error> error;
@@ -3894,6 +4041,34 @@ Result acpRevoke(Call &call)
         return failWith(*error);
     const QString target = call.str(u"device"_s).trimmed();
     const bool all = call.flag(u"all"_s);
+    // `--scope steer`: only that is taken back, the device stays paired.
+    if (const QString scope = call.str(u"scope"_s).trimmed(); !scope.isEmpty()) {
+        QString unknown;
+        const std::optional<acp::Scopes> taken = acp::scopesFrom({scope}, &unknown);
+        if (!taken || all || target.isEmpty())
+            return call.fail(
+                    ExitUsage, u"bad_scope"_s,
+                    QCoreApplication::translate("brulion::cli", "Name a device and one scope: see, steer, start"));
+        HostStateStore store(file);
+        bool found = false;
+        QString writeError;
+        store.update(
+                [&](HostState &s) {
+                    for (PairedDevice &d : s.devices)
+                        if (d.id == target) {
+                            d.scopes &= ~*taken;
+                            found = true;
+                        }
+                    return found;
+                },
+                &writeError);
+        if (!found)
+            return call.fail(ExitNotFound, u"not_found"_s,
+                             QCoreApplication::translate("brulion::cli", "No device %1").arg(target),
+                             {{u"device"_s, target}});
+        return call.ok(QJsonObject{{u"stateFile"_s, file}, {u"device"_s, target}, {u"revokedScope"_s, scope}},
+                       QCoreApplication::translate("brulion::cli", "%1 may no longer: %2").arg(target, scope) + u'\n');
+    }
     if (target.isEmpty() == !all)
         return call.fail(ExitUsage, u"revoke_what"_s,
                          QCoreApplication::translate("brulion::cli", "Name a device (acp clients), or give --all"));
@@ -4118,10 +4293,26 @@ void addAcpHostCommands(QList<Command> &out)
     out.append(make(u"acp.revoke"_s, QT_TRANSLATE_NOOP("brulion::cli", "Unpair devices of acp serve"), acpRevoke,
                     {positional(u"device"_s, ArgType::String,
                                 QT_TRANSLATE_NOOP("brulion::cli", "A device (dev_…) from acp clients"), false),
-                     flag(u"all"_s, QT_TRANSLATE_NOOP("brulion::cli", "Unpair every device")), stateFileOption()},
+                     flag(u"all"_s, QT_TRANSLATE_NOOP("brulion::cli", "Unpair every device")),
+                     option(u"scope"_s, ArgType::String,
+                            QT_TRANSLATE_NOOP("brulion::cli",
+                                              "Only take this back (see, steer, start): the device stays paired")),
+                     stateFileOption()},
                     QT_TRANSLATE_NOOP("brulion::cli",
                                       "Its token stops working at once, also in a running server, and its agents "
                                       "stop; the device has to pair again.")));
+    out.append(make(
+            u"acp.grant"_s, QT_TRANSLATE_NOOP("brulion::cli", "What a device paired with acp serve may do"), acpGrant,
+            {positional(u"device"_s, ArgType::String,
+                        QT_TRANSLATE_NOOP("brulion::cli", "A device (dev_…) from acp clients"), true),
+             positional(u"scopes"_s, ArgType::String,
+                        QT_TRANSLATE_NOOP("brulion::cli",
+                                          "Comma-separated: see (its threads), steer (answer, stop, send), "
+                                          "start (new threads); none: \"\""),
+                        true),
+             stateFileOption()},
+            QT_TRANSLATE_NOOP("brulion::cli", "Replaces what it may do, here and on the devices this server relays; "
+                                              "at once, also in a running server.")));
 }
 
 int serveAcpHost(Context &context, const Command &command, const QJsonObject &args,

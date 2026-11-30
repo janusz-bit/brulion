@@ -81,6 +81,7 @@
 
 #include "acp/apptunnel.h"
 #include "acp/codehost.h"
+#include "acp/devices.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -145,6 +146,9 @@ struct PairedDevice {
     QString tokenHash; ///< SHA-256 of its token, hex
     QDateTime created;
     QDateTime lastUsed;
+    /// What it may do on the threads here and of the devices relayed (acp grant / revoke --scope); a
+    /// device paired before scopes existed has all three.
+    acp::Scopes scopes = acp::AllScopes;
 };
 
 struct HostState {
@@ -316,6 +320,8 @@ struct AcpHostOptions {
     /// GET chats waiting for the app at once at most, and of one device.
     int maxChatPolls = 32;
     int maxChatPollsPerDevice = 4;
+    /// How long a request relayed to a device that publishes here waits for it (tests: shorter).
+    int deviceRelaySeconds = acp::InboxWaitSeconds;
     QString tlsCertificate;
     QString tlsKey;
     QStringList allowedHosts;
@@ -503,6 +509,10 @@ private:
     /// onHeaders() of `chats/…`: refused (404, 405), or the body it may have.
     static std::optional<http::Response> chatsHeaders(const QStringList &parts, const QByteArray &method,
                                                       qint64 *maxBody);
+    void devicesRequest(const PairedDevice &device, const QStringList &parts, const http::Request &request,
+                        const http::Reply &reply);
+    void deviceChatsRequest(const PairedDevice &device, const QString &target, const QStringList &parts,
+                            const http::Request &request, const http::Reply &reply);
     void chatsRequest(const PairedDevice &device, const QStringList &parts, const http::Request &request,
                       const http::Reply &reply);
     /// `method` of the app with `params`: `answer` makes the device's answer of the app's result, or
@@ -554,6 +564,7 @@ private:
     std::unique_ptr<HostStateStore> m_store;
     std::unique_ptr<HostProjectsStore> m_projects; ///< Code mode's projects (--projects; null none)
     AcpTerminals *m_terminals = nullptr;           ///< their threads' terminals for devices (a child)
+    class AcpDevices *m_devices = nullptr;         ///< the devices published here, their inboxes (a child)
     std::unique_ptr<gitcli::Client> m_git;
     int m_nextTicket = 1; ///< of held messages that wait for a check or a checkpoint
     QString m_root;
