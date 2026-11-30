@@ -2850,7 +2850,10 @@ view passes its self-test on the desktop and the phone:
 
 The platform streams asked (Android's native audit, the web's, Windows' appearance, the GPU's
 measures); each is an addition — a defaulted virtual, a field, a builder — so no platform breaks,
-and each comes with the test platform's and the Qt host's side, so it is no dead code:
+and each comes with the test platform's and the Qt host's side, so it is no dead code. **Built
+2026-11-30**: the appearance with reduced motion, sharing, the safe area and the fling's limits
+(described under "Architecture", where the platform interface is) and the glyph lookup the scene's
+cost asked first; the rest below as each lands.
 
 * **The window's appearance** — night mode, reduced motion, high contrast, the text's scale (Android's
   `fontScale` and nonlinear scale, Windows' text size, the web's `prefers-*`): `struct Appearance
