@@ -1,0 +1,432 @@
+// Atrament on X11 without Qt (src/atrament/x11; docs/ATRAMENT.md "M4: X11"): the pure parts — X's
+// buttons as evdev's, the wheel's buttons, the cursor theme's names, Xft.dpi as the scale — and,
+// where `Xvfb` is on PATH, a virtual X server: a window maps and its frames are what the server
+// shows (its pixels read back), the input of XTEST (as a person's: the server's own devices) reaches
+// the element under it and the focused field, the cursor follows the element, a close from the
+// window manager's protocol closes it, and the gallery runs with no Qt library.
+#include "freedesktop/xkbinput.h"
+#include "ui/atrament.h"
+#include "x11/x11input.h"
+#include "x11/x11platform.h"
+
+#include <xcb/xcb.h>
+#include <xcb/xtest.h>
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QtTest>
+
+#include <sys/prctl.h>
+
+#include <csignal>
+#include <cstdlib>
+
+#include <linux/input-event-codes.h>
+
+using namespace brulion::atrament;
+using namespace brulion::atrament::x11;
+using namespace Qt::StringLiterals;
+
+namespace {
+
+QString q(std::u16string_view s)
+{
+    return QString::fromUtf16(s.data(), qsizetype(s.size()));
+}
+
+std::shared_ptr<FontCollection> loadFonts()
+{
+    static std::shared_ptr<FontCollection> fonts = [] {
+        auto f = std::make_shared<FontCollection>();
+        f->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionInter-Regular.ttf");
+        f->setFallbackFamilies({u"Brulion Inter"});
+        return f;
+    }();
+    return fonts;
+}
+
+// A band that counts its clicks (a pointing hand over it), a search field under it.
+struct View {
+    Entity<TextInput> search;
+    int clicks = 0;
+    explicit View(Context<View> &cx)
+        : search(cx.newEntity<TextInput>(
+                  TextInputOptions{u"Szukaj…", false, InputHandler::Purpose::Text, {}, u"Szukaj"}))
+    { }
+    AnyElement render(Window &, Context<View> &cx)
+    {
+        return div()
+                .sizeFull()
+                .flexCol()
+                .p(10)
+                .gap(10)
+                .textSize(16)
+                .bg(rgb(0x2060c0))
+                .child(div().id(u"band")
+                               .w(100)
+                               .h(40)
+                               .bg(rgb(0xff8000))
+                               .cursorPointer()
+                               .onClick(cx.listener([](View &v, const ClickEvent &, Window &, Context<View> &c) {
+                                   ++v.clicks;
+                                   c.notify();
+                               })))
+                .child(div().h(30).bg(rgb(0xffffff)).child(search));
+    }
+};
+
+// A virtual X server on a display of its own (gone with the test, however it ends).
+struct Xvfb {
+    QProcess process;
+    QByteArray display;
+    static bool available() { return !QStandardPaths::findExecutable(u"Xvfb"_s).isEmpty(); }
+    bool start()
+    {
+        int n = 90 + int(QCoreApplication::applicationPid() % 400);
+        while (QFileInfo::exists(u"/tmp/.X%1-lock"_s.arg(n)) || QFileInfo::exists(u"/tmp/.X11-unix/X%1"_s.arg(n)))
+            ++n;
+        display = ":" + QByteArray::number(n);
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
+        process.start(QStandardPaths::findExecutable(u"Xvfb"_s),
+                      {QString::fromLatin1(display), u"-screen"_s, u"0"_s, u"1200x900x24"_s, u"-nolisten"_s, u"tcp"_s});
+        if (!process.waitForStarted())
+            return false;
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 10000 && process.state() == QProcess::Running) {
+            if (QFileInfo::exists(u"/tmp/.X11-unix/X%1"_s.arg(n)))
+                return true;
+            QTest::qWait(20);
+        }
+        return false;
+    }
+    ~Xvfb()
+    {
+        process.terminate();
+        process.waitForFinished(5000);
+    }
+};
+
+// The test's own client: XTEST input, the window's pixels, the window manager's messages.
+struct Client {
+    xcb_connection_t *c = nullptr;
+    xcb_screen_t *screen = nullptr;
+    explicit Client(const QByteArray &display)
+    {
+        c = xcb_connect(display.constData(), nullptr);
+        screen = xcb_setup_roots_iterator(xcb_get_setup(c)).data;
+    }
+    ~Client() { xcb_disconnect(c); }
+    void fake(std::uint8_t type, std::uint8_t detail, std::int16_t x = 0, std::int16_t y = 0)
+    {
+        xcb_test_fake_input(c, type, detail, XCB_CURRENT_TIME, screen->root, x, y, 0);
+        xcb_flush(c);
+    }
+    void moveTo(int x, int y) { fake(XCB_MOTION_NOTIFY, 0, std::int16_t(x), std::int16_t(y)); }
+    void click(int x, int y)
+    {
+        moveTo(x, y);
+        fake(XCB_BUTTON_PRESS, 1);
+        fake(XCB_BUTTON_RELEASE, 1);
+    }
+    void key(std::uint32_t evdev, bool pressed)
+    {
+        fake(pressed ? XCB_KEY_PRESS : XCB_KEY_RELEASE, std::uint8_t(evdev + 8));
+    }
+    void tap(std::uint32_t evdev)
+    {
+        key(evdev, true);
+        key(evdev, false);
+    }
+    void chord(std::uint32_t modifier, std::uint32_t evdev)
+    {
+        key(modifier, true);
+        tap(evdev);
+        key(modifier, false);
+    }
+    // The keyboard's focus given to a window (a window manager's job; Xvfb has none).
+    void focus(std::uint32_t window)
+    {
+        xcb_set_input_focus(c, XCB_INPUT_FOCUS_POINTER_ROOT, window, XCB_CURRENT_TIME);
+        xcb_flush(c);
+    }
+    // A pixel the server shows in a window (0xRRGGBB).
+    std::uint32_t pixel(std::uint32_t window, int x, int y)
+    {
+        xcb_get_image_reply_t *r = xcb_get_image_reply(
+                c, xcb_get_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, window, std::int16_t(x), std::int16_t(y), 1, 1, ~0u),
+                nullptr);
+        std::uint32_t value = 0;
+        if (r && xcb_get_image_data_length(r) >= 4)
+            std::memcpy(&value, xcb_get_image_data(r), 4);
+        std::free(r);
+        return value & 0xffffff;
+    }
+    // The window manager's close (WM_DELETE_WINDOW).
+    void askToClose(std::uint32_t window)
+    {
+        const auto atom = [this](const char *name) {
+            xcb_intern_atom_reply_t *r =
+                    xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, std::uint16_t(std::strlen(name)), name), nullptr);
+            const xcb_atom_t a = r->atom;
+            std::free(r);
+            return a;
+        };
+        xcb_client_message_event_t e{};
+        e.response_type = XCB_CLIENT_MESSAGE;
+        e.format = 32;
+        e.window = window;
+        e.type = atom("WM_PROTOCOLS");
+        e.data.data32[0] = atom("WM_DELETE_WINDOW");
+        xcb_send_event(c, 0, window, XCB_EVENT_MASK_NO_EVENT, reinterpret_cast<const char *>(&e));
+        xcb_flush(c);
+    }
+};
+
+constexpr auto kWait = std::chrono::seconds(10);
+
+// The server, the platform on it, the view in a 400 × 300 window, the test's client.
+struct Fixture {
+    Xvfb server;
+    std::shared_ptr<X11Platform> platform;
+    std::unique_ptr<PlatformWindow> host;
+    std::unique_ptr<App> app;
+    Entity<View> view;
+    Window *window = nullptr;
+    std::unique_ptr<Client> client;
+    bool start()
+    {
+        if (!server.start())
+            return false;
+        platform = std::shared_ptr<X11Platform>(X11Platform::connect(server.display.constData()));
+        if (!platform)
+            return false;
+        host = platform->openWindow({u"Atrament — X11", {400, 300}});
+        app = std::make_unique<App>(platform, loadFonts());
+        view = app->newEntity<View>();
+        window = &app->openWindow(*host, view);
+        client = std::make_unique<Client>(server.display);
+        return platform->runUntil([&] { return platform->framesPresented() > 0; }, kWait);
+    }
+    ~Fixture()
+    {
+        client.reset();
+        view = {};
+        app.reset();
+        host.reset();
+    }
+    std::uint32_t xWindow() const { return X11Platform::xWindowOf(*host); }
+    const View &read() { return view.read(*app); }
+    const TextInput &search() { return read().search.read(*app); }
+    bool until(const std::function<bool()> &done) { return platform->runUntil(done, kWait); }
+};
+
+} // namespace
+
+class TestAtramentX11 : public QObject {
+    Q_OBJECT
+private Q_SLOTS:
+    void buttons();
+    void wheel();
+    void cursors();
+    void scales_data();
+    void scales();
+    void noServer();
+    void windowOnXvfb();
+    void inputOnXvfb();
+    void cursorOnXvfb();
+    void closedByTheWindowManager();
+    void galleryWithoutQt();
+};
+
+void TestAtramentX11::buttons()
+{
+    QCOMPARE(evdevButton(1), std::uint32_t(BTN_LEFT));
+    QCOMPARE(evdevButton(2), std::uint32_t(BTN_MIDDLE));
+    QCOMPARE(evdevButton(3), std::uint32_t(BTN_RIGHT));
+    QCOMPARE(evdevButton(8), std::uint32_t(BTN_SIDE));
+    QCOMPARE(evdevButton(9), std::uint32_t(BTN_EXTRA));
+    for (std::uint8_t b : {0, 4, 5, 6, 7, 10, 255})
+        QCOMPARE(evdevButton(b), 0u);
+}
+
+void TestAtramentX11::wheel()
+{
+    QCOMPARE(wheelStep(4), (WheelStep{0, -40}));
+    QCOMPARE(wheelStep(5), (WheelStep{0, 40}));
+    QCOMPARE(wheelStep(6), (WheelStep{1, -40}));
+    QCOMPARE(wheelStep(7), (WheelStep{1, 40}));
+    for (std::uint8_t b : {0, 1, 3, 8, 9})
+        QVERIFY(!wheelStep(b));
+}
+
+// Every style has its theme's CSS name and X's old one; None is the invisible cursor.
+void TestAtramentX11::cursors()
+{
+    QCOMPARE(QString::fromLatin1(cursorNames(CursorStyle::Arrow)->name), u"default"_s);
+    QCOMPARE(QString::fromLatin1(cursorNames(CursorStyle::Arrow)->fallback), u"left_ptr"_s);
+    QCOMPARE(QString::fromLatin1(cursorNames(CursorStyle::IBeam)->fallback), u"xterm"_s);
+    QCOMPARE(QString::fromLatin1(cursorNames(CursorStyle::PointingHand)->name), u"pointer"_s);
+    QCOMPARE(QString::fromLatin1(cursorNames(CursorStyle::Wait)->name), u"wait"_s);
+    QVERIFY(!cursorNames(CursorStyle::None));
+    for (std::uint8_t k = 0; k < std::uint8_t(CursorStyle::None); ++k) {
+        const std::optional<CursorNames> n = cursorNames(CursorStyle(k));
+        QVERIFY(n && n->name && n->fallback && *n->name && *n->fallback);
+    }
+}
+
+void TestAtramentX11::scales_data()
+{
+    QTest::addColumn<QString>("resources");
+    QTest::addColumn<float>("scale");
+    QTest::newRow("none") << QString() << 1.0f;
+    QTest::newRow("96") << u"Xft.dpi:\t96\n"_s << 1.0f;
+    QTest::newRow("144 among others") << u"Xcursor.size: 24\nXft.dpi: 144\nXft.antialias: 1\n"_s << 1.5f;
+    QTest::newRow("192, last line without newline") << u"Xft.hinting: 1\nXft.dpi:192"_s << 2.0f;
+    QTest::newRow("a fraction") << u"Xft.dpi: 120.0\n"_s << 1.25f;
+    QTest::newRow("nonsense") << u"Xft.dpi: lots\n"_s << 1.0f;
+    QTest::newRow("too small") << u"Xft.dpi: 1\n"_s << 1.0f;
+    QTest::newRow("a key that only starts alike") << u"Xft.dpix: 192\n"_s << 1.0f;
+}
+
+void TestAtramentX11::scales()
+{
+    QFETCH(QString, resources);
+    QFETCH(float, scale);
+    QCOMPARE(scaleFromResources(resources.toStdString()), scale);
+}
+
+void TestAtramentX11::noServer()
+{
+    QVERIFY(!X11Platform::connect(":4242"));
+}
+
+// The window maps, its first frame is what the server shows: the band orange at its place, the
+// rest blue; a change is drawn again, and so is a new size.
+void TestAtramentX11::windowOnXvfb()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY2(f.start(), f.server.process.readAll().right(2000).constData());
+    QCOMPARE(f.host->contentSize(), (Size{400, 300}));
+    QCOMPARE(f.client->pixel(f.xWindow(), 20, 20), 0xff8000u);
+    QCOMPARE(f.client->pixel(f.xWindow(), 300, 20), 0x2060c0u);
+    const int frames = f.platform->framesPresented();
+    f.view.update(*f.app, [](View &v, Context<View> &c) {
+        ++v.clicks;
+        c.notify();
+    });
+    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
+    // Resized (as a window manager does): the new size is the view's, drawn at it.
+    const std::uint32_t size[] = {500, 350};
+    xcb_configure_window(f.client->c, f.xWindow(), XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+    xcb_flush(f.client->c);
+    QVERIFY(f.until([&] { return f.host->contentSize() == Size{500, 350}; }));
+    QVERIFY(f.until([&] { return f.window->viewportSize() == Size{500, 350}; }));
+    QVERIFY(f.until([&] { return f.client->pixel(f.xWindow(), 480, 330) == 0x2060c0u; }));
+}
+
+// XTEST's input — the server's own devices: a click on the band, typing in the focused field
+// (Shift for a capital), Ctrl+A and Backspace as shortcuts.
+void TestAtramentX11::inputOnXvfb()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY2(f.start(), f.server.process.readAll().right(2000).constData());
+    f.client->click(50, 30);
+    QVERIFY(f.until([&] { return f.read().clicks == 1; }));
+    QCOMPARE(f.host->mousePosition(), (Point{50, 30}));
+    f.client->focus(f.xWindow());
+    QVERIFY(f.until([&] { return f.host->isActive(); }));
+    f.client->click(200, 75);
+    QVERIFY(f.until([&] { return f.search().focusHandle().isFocused(*f.window); }));
+    // (Keys reach the focused element of the frame drawn: the one after the focus, as a person's
+    // keys do — the Window drops keys between a focus and its frame, docs/ATRAMENT.md.)
+    const int frames = f.platform->framesPresented();
+    QVERIFY(f.until([&] { return f.platform->framesPresented() > frames; }));
+    f.client->tap(KEY_Z);
+    f.client->tap(KEY_A);
+    f.client->chord(KEY_LEFTSHIFT, KEY_L);
+    QVERIFY2(f.until([&] { return f.search().text() == u"zaL"; }), qPrintable(q(f.search().text())));
+    f.client->chord(KEY_LEFTCTRL, KEY_A);
+    f.client->tap(KEY_BACKSPACE);
+    QVERIFY2(f.until([&] { return f.search().text().empty(); }), qPrintable(q(f.search().text())));
+}
+
+// The cursor from the theme (or X's own font when there is none): the hand over the band, the
+// I-beam over the field.
+void TestAtramentX11::cursorOnXvfb()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY2(f.start(), f.server.process.readAll().right(2000).constData());
+    f.client->moveTo(50, 30);
+    QVERIFY2(f.until([&] { return f.platform->cursorShown() == "pointer" || f.platform->cursorShown() == "hand2"; }),
+             f.platform->cursorShown().c_str());
+    f.client->moveTo(200, 75);
+    QVERIFY2(f.until([&] { return f.platform->cursorShown() == "text" || f.platform->cursorShown() == "xterm"; }),
+             f.platform->cursorShown().c_str());
+}
+
+// The window manager asks the window to close (WM_DELETE_WINDOW): it is closed, run() returns.
+void TestAtramentX11::closedByTheWindowManager()
+{
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Fixture f;
+    QVERIFY2(f.start(), f.server.process.readAll().right(2000).constData());
+    bool closed = false;
+    PlatformWindow::Callbacks callbacks = f.host->callbacks();
+    auto previous = callbacks.closed;
+    callbacks.closed = [&closed, previous] {
+        closed = true;
+        if (previous)
+            previous();
+    };
+    f.host->setCallbacks(callbacks);
+    f.client->askToClose(f.xWindow());
+    QVERIFY(f.until([&] { return closed; }));
+    QCOMPARE(f.platform->run(), 0);
+}
+
+// The gallery as its own program with no Qt library: its four sections drawn on the server.
+void TestAtramentX11::galleryWithoutQt()
+{
+#ifndef ATRAMENT_GALLERY_X11
+    QSKIP("no atrament-gallery-x11 in this build");
+#else
+    const QString gallery = QStringLiteral(ATRAMENT_GALLERY_X11);
+    if (const QString ldd = QStandardPaths::findExecutable(u"ldd"_s); !ldd.isEmpty()) {
+        QProcess libs;
+        libs.start(ldd, {gallery});
+        QVERIFY(libs.waitForFinished(30000));
+        const QString linked = QString::fromLocal8Bit(libs.readAllStandardOutput());
+        QVERIFY2(linked.contains(u"libxcb"_s), qPrintable(linked));
+        QVERIFY2(!linked.contains(u"libQt"_s), qPrintable(linked));
+    }
+    if (!Xvfb::available())
+        QSKIP("no Xvfb on PATH (nix shell nixpkgs#xvfb)");
+    Xvfb server;
+    QVERIFY2(server.start(), server.process.readAll().right(2000).constData());
+    for (const char *section : {"0", "1", "2", "3"}) {
+        QProcess run;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"DISPLAY"_s, QString::fromLatin1(server.display));
+        run.setProcessEnvironment(env);
+        run.setProcessChannelMode(QProcess::MergedChannels);
+        run.start(gallery, {u"--section"_s, QString::fromLatin1(section), u"--quit-after-frames"_s, u"1"_s});
+        QVERIFY(run.waitForFinished(30000));
+        QVERIFY2(run.exitStatus() == QProcess::NormalExit && run.exitCode() == 0, run.readAll().constData());
+    }
+#endif
+}
+
+QTEST_GUILESS_MAIN(TestAtramentX11)
+#include "tst_atrament_x11.moc"

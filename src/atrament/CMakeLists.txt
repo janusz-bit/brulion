@@ -28,7 +28,7 @@ function(brulion_add_atrament_module name)
     brulion_set_warning_flags(brulion_atrament_${name})
 endfunction()
 
-foreach(_area base scene raster text layout ui gpu freedesktop wayland android win32 web qt gallery)
+foreach(_area base scene raster text layout ui gpu freedesktop wayland x11 android win32 web qt gallery)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_area}/CMakeLists.txt)
         add_subdirectory(${_area})
     endif()

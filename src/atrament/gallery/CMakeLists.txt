@@ -17,6 +17,13 @@ if(TARGET brulion_atrament_wayland)
     set_target_properties(atrament-gallery-wayland PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     brulion_set_warning_flags(atrament-gallery-wayland)
 endif()
+if(TARGET brulion_atrament_x11)
+    add_executable(atrament-gallery-x11 x11main.cpp)
+    target_link_libraries(atrament-gallery-x11 PRIVATE brulion_atrament_galleryview brulion_atrament_x11)
+    target_compile_definitions(atrament-gallery-x11 PRIVATE BRULION_ATRAMENT_FONTS="${PROJECT_SOURCE_DIR}/assets/fonts")
+    set_target_properties(atrament-gallery-x11 PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    brulion_set_warning_flags(atrament-gallery-x11)
+endif()
 
 # On Windows with no Qt loaded (docs/ATRAMENT.md "M4, Win32").
 if(TARGET brulion_atrament_win32)

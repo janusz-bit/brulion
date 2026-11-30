@@ -3492,6 +3492,34 @@ memory < 60 MB, a first browser visit < 6 MB):
   the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
   views and extensions (their last QML views, which keep M5 waiting as they kept M4).
 
+### M4: X11
+
+`src/atrament/x11/` (module `x11`: xcb, xcb-xkb, xcb-cursor, xkbcommon-x11; no Qt) for the
+desktops still on X: a window (WM_DELETE_WINDOW closes it, _NET_WM_NAME and WM_CLASS name it)
+whose frames the CPU renderer draws and xcb puts as images in bands a request holds, at most one
+every 16 ms (no vertical blank to wait for); the pointer and the wheel's buttons, X's buttons as
+evdev's for freedesktop's router; the keyboard's keymap read from the server (XKB) and given to
+the router, its state from each key event's, the server's own repeat (XKB's detectable
+auto-repeat: no release between); the cursor from the theme by its CSS name or X's old one
+(`cursorNames`; None invisible); the scale from Xft.dpi (`scaleFromResources`). The loop and the
+Platform are freedesktop's (`loopplatform.h`, shared with Wayland). `atrament-gallery-x11` shows
+the gallery with no Qt library.
+
+Tested by `tst_atrament_x11`: buttons, the wheel, the cursors' names, Xft.dpi's rows (none, 96,
+144 among others, 192 on a last line, a fraction, nonsense); and on Xvfb (in the dev shell) a
+window's first frame read back from the server, a change and a resize drawn again; XTEST's input
+(the server's own devices): a click on the band, typing in the focused field with Shift,
+Ctrl+A and Backspace; the hand and the I-beam over the band and the field; the window manager's
+close; the gallery's four sections with no Qt (its `ldd`); valgrind: 0 errors. **Not yet**: the
+selections (CLIPBOARD, PRIMARY), XIM / IBus for input methods, drag and drop, MIT-SHM, the
+window manager's frame states (_NET_WM_STATE), XInput 2 (touch, smooth scrolling), Xft.dpi
+changing while running.
+
+**For the lead** (found by both platforms' tests): `Window::dispatchKey` takes the focus path from
+the rendered frame, so keys that arrive between a `focus()` (a click on a field) and the next frame
+are dropped — the tests wait for that frame before typing. A synthetic typist (xdotool, an
+input method's burst) right after a click loses its first keys.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,

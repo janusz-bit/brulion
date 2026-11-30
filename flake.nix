@@ -137,6 +137,7 @@
               weston
               wl-clipboard
               fcitx5
+              xvfb # (Atrament's X11 platform's tests: tests/atrament/x11)
             ];
           # Run the unwrapped binaries from ./build: point Qt at the plugins/QML modules.
           QT_PLUGIN_PATH = lib.makeSearchPath pkgs.qt6.qtbase.qtPluginPrefix (
