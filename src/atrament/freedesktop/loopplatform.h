@@ -2,11 +2,13 @@
 // What Atrament's own Linux platforms (Wayland, X11) share as a Platform: the main loop
 // (eventloop.h) behind post / postDelayed / cancel / now, and run / runUntil over the platform's
 // own round — one wait for its display's events, which it reads and dispatches.
+#include "freedesktop/appearance.h"
 #include "freedesktop/eventloop.h"
 #include "ui/platform.h"
 
 #include <chrono>
 #include <functional>
+#include <optional>
 
 namespace brulion::atrament::freedesktop {
 
@@ -34,6 +36,15 @@ public:
         return EventLoop::runUntil([this](std::chrono::milliseconds wait) { return round(wait); }, done, timeout);
     }
 
+    // How the desktop is set to look and move (xdg-desktop-portal's settings, read once): for
+    // the views to follow — dark, high contrast, no animations.
+    const SystemAppearance &appearance()
+    {
+        if (!m_appearance)
+            m_appearance = readPortalAppearance();
+        return *m_appearance;
+    }
+
 protected:
     EventLoop &loop() { return m_loop; }
     // One wait of at most `wait` for the display's events, read and dispatched, then the loop's
@@ -44,6 +55,7 @@ protected:
 
 private:
     EventLoop m_loop;
+    std::optional<SystemAppearance> m_appearance;
 };
 
 } // namespace brulion::atrament::freedesktop

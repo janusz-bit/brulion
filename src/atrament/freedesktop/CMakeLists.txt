@@ -14,6 +14,13 @@ if(NOT ATRAMENT_XKB_FOUND)
     return()
 endif()
 brulion_add_atrament_module(freedesktop
-    SOURCES eventloop.cpp eventloop.h loopplatform.h xkbinput.cpp xkbinput.h
+    SOURCES appearance.cpp appearance.h eventloop.cpp eventloop.h loopplatform.h xkbinput.cpp xkbinput.h
     DEPS ui raster
     LIBS PkgConfig::ATRAMENT_XKB)
+# The desktop's appearance from xdg-desktop-portal's settings, where libdbus is found (else the
+# defaults: appearance.h).
+pkg_check_modules(ATRAMENT_DBUS QUIET IMPORTED_TARGET dbus-1)
+if(ATRAMENT_DBUS_FOUND)
+    target_link_libraries(brulion_atrament_freedesktop PRIVATE PkgConfig::ATRAMENT_DBUS)
+    target_compile_definitions(brulion_atrament_freedesktop PRIVATE ATRAMENT_DBUS)
+endif()

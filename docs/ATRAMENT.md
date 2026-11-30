@@ -3492,6 +3492,19 @@ memory < 60 MB, a first browser visit < 6 MB):
   the own renderers only), the Android and web streams (their decoders and pickers, the sizes),
   views and extensions (their last QML views, which keep M5 waiting as they kept M4).
 
+### M4: the desktop's appearance on Linux
+
+`freedesktop/appearance.h` reads how the user set the desktop to look and move from
+xdg-desktop-portal's Settings on the session bus, as GTK, Qt and Electron do:
+`org.freedesktop.appearance` `color-scheme` (1: prefers dark) and `contrast` (1: high), and
+`org.gnome.desktop.interface` `enable-animations` (false: reduced motion) — the same
+`SystemAppearance` as Win32's. `LoopPlatform::appearance()` gives it to both Linux platforms
+(read once; libdbus where the build finds it, the defaults otherwise). Tested by
+`tst_atrament_appearance`: the mapping, and a fake portal on a private bus (dark, high contrast,
+animations off; a portal with only the colour scheme; a value of another type; no portal).
+**Not yet**: the portal's SettingChanged (a change while running), and the views following it —
+a `Platform::appearance()` in `ui/platform.h` for Win32, Linux and Android alike is the lead's.
+
 ### M4: X11
 
 `src/atrament/x11/` (module `x11`: xcb, xcb-xkb, xcb-cursor, xkbcommon-x11; no Qt) for the
