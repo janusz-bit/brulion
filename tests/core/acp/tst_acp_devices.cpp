@@ -237,6 +237,22 @@ private Q_SLOTS:
         QCOMPARE(error.status, 404);
     }
 
+    void aDevicesChats()
+    {
+        // GET chats of a device that publishes through the host: appchats' long poll, the device named.
+        FakeHost host;
+        RemoteChats got;
+        fetchRemoteChats(
+                &host, Base, u"tok"_s, 6, 10, u"AI/x.md"_s, [&](const RemoteChats &c, const RemoteError &) { got = c; },
+                u"dev_7f3a"_s);
+        FakeHost::Pending poll = host.take();
+        QCOMPARE(poll.endpoint(), u"chats"_s);
+        QCOMPARE(poll.query().queryItemValue(u"device"_s), u"dev_7f3a"_s);
+        QCOMPARE(poll.query().queryItemValue(u"since"_s), u"6"_s);
+        poll.done(FakeHost::json(200, publication().chats.toJson()));
+        QCOMPARE(got, publication().chats);
+    }
+
     void theInboxLongPoll()
     {
         FakeHost host;
