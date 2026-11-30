@@ -34,6 +34,9 @@
 
 #include <memory>
 
+// (Its properties' types for moc, which sees only their declaration here.)
+Q_MOC_INCLUDE("blocklistmodel.h")
+
 class QQmlComponent;
 class QQmlPropertyMap;
 

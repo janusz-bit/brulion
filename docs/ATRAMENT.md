@@ -4103,7 +4103,13 @@ vimpagebuffer (`editorhost` is its own library already, `brulion_editorhost`: th
   call, while QML makes `QueryResults` / `ViewResults`, their subclasses with the parser status —
   `QueryResultModel` and `ViewResultModel` uncreatable in QML, so none is made without it), the
   library, PageView's link — each with the whole editor's tests; the web stream builds step 2 on
-  it. **Built**: the first two (2026-11-30).
+  it. **Built**: the first three (2026-11-30) — `brulion_editor_model` holds 30 files and links
+  QtCore and QtGui only (three QML items' headers got `Q_MOC_INCLUDE` for their properties' types,
+  which moc had found in the same target before). PageView's link waits on what it still reaches
+  of the QML side: `VimSession` (its source mode's `QQuickItem` and `VimSourceBuffer` go to a QML
+  subclass, the session's engine and page buffer to the model), `diagramrows.cpp`'s includes of
+  the QML diagram items (the core's `diagram/` and `chart/` instead) and ForeignRowHost (the Qt
+  host's: its own `brulion_editor_atrament_qt`).
 
 ### M5: when the GPU renderer can be the default (data, GPU stream, 2026-11-30)
 

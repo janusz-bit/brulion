@@ -35,6 +35,9 @@
 
 #include <vector>
 
+// (Its properties' types for moc, which sees only their declaration here.)
+Q_MOC_INCLUDE("blocklistmodel.h")
+
 namespace brulion::editor {
 
 class BlockListModel;

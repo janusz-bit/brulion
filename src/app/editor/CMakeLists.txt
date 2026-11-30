@@ -34,19 +34,22 @@ if(NOT TARGET brulion_editorhost)
     brulion_set_warnings(brulion_editorhost)
 endif()
 
-qt_add_library(brulion_editor STATIC
+# brulion_editor_model — the editor's model without Qt Quick or QML (docs/ATRAMENT.md "M5, step
+# 2"): BlockListModel, PageController and what they use, the result models, the rows' heights and
+# the scroll anchor, the selection over days, the spell marks, the pure helpers. It links no Qt
+# Quick and no QML, so an include of either fails to compile here; the editor drawn by Atrament
+# (PageView) needs only this. brulion_editor (the QML editor's items and bridges) links it.
+qt_add_library(brulion_editor_model STATIC
     blocktext.h blocktext.cpp
     inputrules.h inputrules.cpp
     blockrender_p.h
     blocklistmodel.h blocklistmodel.cpp blocklistmodel_transclusions.cpp
-    blockrowdata.h blockrowdata.cpp
     queryhost.h
     queryresultmodel.h queryresultmodel.cpp
     viewresultmodel.h viewresultmodel.cpp
-    resultmodels_qml.h
     pagecontroller.h pagecontroller.cpp pagecontroller_selection.cpp pagecontroller_properties.cpp
     pagecontroller_find.cpp pagecontroller_vim.cpp
-    vimsession.h vimsession.cpp vimpagebuffer.h vimpagebuffer.cpp vimsourcebuffer.h vimsourcebuffer.cpp
+    vimpagebuffer.h vimpagebuffer.cpp
     notefind.h notefind.cpp
     lazyhtmlmimedata.h lazyhtmlmimedata.cpp
     streamselection.h streamselection.cpp
@@ -54,23 +57,42 @@ qt_add_library(brulion_editor STATIC
     streamfind.h streamfind.cpp
     dayclock.h dayclock.cpp
     markdownstyles.h markdownstyles.cpp
-    markdownhighlighter.h markdownhighlighter.cpp
     spellcheck.h spellcheck.cpp
     spellmarks.h spellmarks.cpp
     richtext_p.h
-    richtextpills.h richtextpills.cpp
-    richtextlinks.h richtextlinks.cpp
     renderedtextref.h
-    renderedtextitem.h renderedtextitem.cpp
     rowheighttree.h rowheighttree.cpp
     scrollanchor.h scrollanchor.cpp
     pagerows.h pagerows.cpp
+    suggestionmodel.h suggestionmodel.cpp
+    fakeeditorhost.h fakeeditorhost.cpp
+)
+target_include_directories(brulion_editor_model PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(brulion_editor_model
+    PUBLIC Qt6::Core Qt6::Gui brulion_editorhost brulion_core_markdown brulion_core_spell brulion_core_vim
+    PRIVATE brulion_core_calc brulion_core_dates brulion_core_text brulion_core_util brulion_core_index
+            brulion_core_webpicture brulion_core_drawing
+            brulion_core_notebook brulion_core_stats brulion_core_syntax brulion_core_views brulion_core_media
+            brulion_core_io brulion_platform)
+if(TARGET brulion_core_sync)
+    target_link_libraries(brulion_editor_model PRIVATE brulion_core_sync)
+    target_compile_definitions(brulion_editor_model PRIVATE BRULION_EDITOR_HAVE_SYNC_MERGE=1)
+endif()
+qt_extract_metatypes(brulion_editor_model)
+brulion_set_warnings(brulion_editor_model)
+
+qt_add_library(brulion_editor STATIC
+    blockrowdata.h blockrowdata.cpp
+    resultmodels_qml.h
+    vimsession.h vimsession.cpp vimsourcebuffer.h vimsourcebuffer.cpp
+    markdownhighlighter.h markdownhighlighter.cpp
+    richtextpills.h richtextpills.cpp
+    richtextlinks.h richtextlinks.cpp
+    renderedtextitem.h renderedtextitem.cpp
     hostedrow.h hostedrow.cpp
     pageitem.h pageitem.cpp
     journaldayitem.h journaldayitem.cpp
     linkpreview.h linkpreview.cpp
-    suggestionmodel.h suggestionmodel.cpp
-    fakeeditorhost.h fakeeditorhost.cpp
     editorinput.h editorinput.cpp
     sourceinputrules.h sourceinputrules.cpp
     sourcetextsync.h sourcetextsync.cpp
@@ -80,7 +102,7 @@ qt_add_library(brulion_editor STATIC
 )
 target_include_directories(brulion_editor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(brulion_editor
-    PUBLIC Qt6::Core Qt6::Gui Qt6::Quick brulion_editorhost brulion_core_markdown brulion_core_spell
+    PUBLIC Qt6::Core Qt6::Gui Qt6::Quick brulion_editor_model brulion_editorhost brulion_core_markdown brulion_core_spell
     PRIVATE brulion_core_calc brulion_core_dates brulion_core_text brulion_core_util brulion_core_index
             brulion_core_webpicture brulion_core_drawing
             brulion_core_notebook brulion_core_stats brulion_core_syntax brulion_core_views brulion_core_media
