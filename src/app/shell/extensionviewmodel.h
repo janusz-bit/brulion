@@ -235,6 +235,19 @@ public:
                        ? &m_lines[row].blocks
                        : nullptr;
     }
+    /// Where a picture of a pictures line is shown from now.
+    struct PictureShown {
+        QString state; ///< "ready" (url) | "loading" | "ask" | "failed" (error) | "missing"
+        QString url, error;
+        bool operator==(const PictureShown &) const = default;
+    };
+    /// The pictures line `row`'s pictures as shown now (null: it is none) and what its pictures
+    /// from the internet wait for ("ask", "failed" or "").
+    const QList<PictureShown> *picturesShownAt(int row) const
+    {
+        return picturesAt(row) ? &m_lines[row].pictures : nullptr;
+    }
+    QString picturesWaitingAt(int row) const { return picturesAt(row) ? m_lines[row].waiting : QString(); }
     /// The lines are being changed (render()): taps do nothing meanwhile.
     bool updating() const { return m_updating; }
 
@@ -309,12 +322,6 @@ Q_SIGNALS:
     void viewRequested(const QString &view, const QVariantMap &params);
 
 private:
-    /// Where a picture of a pictures line is shown from now.
-    struct PictureShown {
-        QString state; ///< "ready" (url) | "loading" | "ask" | "failed" (error) | "missing"
-        QString url, error;
-        bool operator==(const PictureShown &) const = default;
-    };
     struct Line {
         extensions::ui::Line view;
         QList<MarkdownBlock> blocks;  // a markdown line's blocks,

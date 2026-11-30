@@ -200,6 +200,17 @@ private:
     };
     HeatColumns heatColumns(int columns, bool notes, bool inCard) const;
     atrament::AnyElement dayCell(int row, const extensions::ui::Day &d, float side) const;
+    // (extensionpictures.cpp)
+    atrament::AnyElement lineOf(int row, bool inCard, const extensions::ui::Pictures &p);
+    void followPictures(atrament::Context<ExtensionPageView> &cx);
+    void keepTurning(atrament::Context<ExtensionPageView> &cx);
+    atrament::AnyElement pictureBox(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &shown,
+                                    float width, float height);
+    atrament::AnyElement boxMessage(const QString &text) const;
+    atrament::AnyElement pictureTile(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &s,
+                                     float width, float height);
+    static QString pictureProblem(const extensions::ui::Picture &p, const shell::ExtensionViewModel::PictureShown &shown);
+    atrament::AnyElement spinnerElement() const;
     struct DayInk {
         atrament::Color fill, number;
     };
@@ -225,7 +236,7 @@ private:
     atrament::AnyElement menuButton(int row, int control, const QString &label);
     // What a small button does: its action, its menu (a select's options), the host's calendar (a
     // date); nothing (faded).
-    enum class SmallAction { Tap, Menu, Date, None };
+    enum class SmallAction { Tap, Menu, Date, Pictures, None };
     // BButton's look: framed on the card, or on the accent (a run's).
     enum class ButtonStyle { Secondary, Primary };
     // BButton (small, or as tall as `height`: normal) with its icon and words.
@@ -315,6 +326,10 @@ private:
     views::atr::PartRecorder<Part> m_parts;
     float m_viewWidth = 0;        // the window's, as the last frame laid it out
     bool m_keyboardFocus = false; // the keyboard moved the focus last (its ring shows)
+    float m_scale = 1;            // the window's (pictures decoded in device pixels)
+    bool m_picturesFollowed = false;
+    int m_pictureSubscription = 0;  // the picture cache's "a picture came"
+    atrament::Subscription m_turn;  // the next frame while a picture loads
     std::map<QString, markdown::RenderedText> m_rendered; // Markdown's runs by their rich text
     std::map<std::pair<int, int>, Field> m_fields;        // the text fields and steppers' numbers
     // A chart line's scenes by the widths it was laid out at, while its numbers stay.

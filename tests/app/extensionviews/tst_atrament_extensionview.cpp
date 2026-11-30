@@ -12,8 +12,10 @@
 #include "ui/testplatform.h"
 #include "util/paths.h"
 #include "vault/vault.h"
+#include "editorhost.h"
 
 #include <QColor>
+#include <QImage>
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
@@ -46,6 +48,40 @@ std::shared_ptr<at::FontCollection> loadFonts()
 }
 
 QString str(std::u16string_view s) { return QString(reinterpret_cast<const QChar *>(s.data()), qsizetype(s.size())); }
+
+// What shows the view's pictures in place of the Workspace: the notebook's files under `dir`, the
+// pictures from the internet "ask" until loadWebPicture() makes one "loading".
+class PictureHost : public brulion::EditorHost {
+public:
+    QString dir;
+    QHash<QString, QVariantMap> web;
+
+    QVariantMap webPicture(const QString &url) const override { return web.value(url, {{u"state"_s, u"ask"_s}}); }
+    void loadWebPicture(const QString &url, bool) override
+    {
+        web.insert(url, {{u"state"_s, u"loading"_s}});
+        Q_EMIT webPictureChanged(url);
+    }
+    QUrl assetUrl(const QString &path) const override { return QUrl::fromLocalFile(dir + u'/' + path); }
+    QString read(const QString &, bool *ok) override
+    {
+        if (ok)
+            *ok = false;
+        return {};
+    }
+    bool write(const QString &, const QString &) override { return false; }
+    QVariantList suggestPages(const QString &, int) const override { return {}; }
+    QVariantList suggestBlocks(const QString &, int) const override { return {}; }
+    QVariantList suggestTags(const QString &, int) const override { return {}; }
+    QString resolveLink(const QString &, const QString &) const override { return {}; }
+    QString blockText(const QString &) const override { return {}; }
+    QString ensureBlockId(const QString &, int) override { return {}; }
+    QVariantList templates() const override { return {}; }
+    QString saveAttachment(const QString &, const QByteArray &) override { return {}; }
+    QVariantMap vaultConfig() const override { return {}; }
+    void navigate(const QVariantMap &, bool) override { }
+    void openUrl(const QUrl &) override { }
+};
 
 // The view of the tests: a word for what each action got in its last line.
 const QString kPage = u"Rozszerzenia/Widok.md"_s;
@@ -90,6 +126,7 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "            [\"2026-11-03\"] = { state = \"done\", action = \"field\", args = { what = \"day3\" }, menu = { { label = \"Dziennik\", journal = \"2026-11-03\" } } },\n"
                         "            [\"2026-11-04\"] = { state = \"missed\" },\n"
                         "        } }),\n"
+                        "        b.ui.pictures({ { src = \"assets/kot.png\", alt = \"Kot\", caption = \"Mruczek\" }, \"https:\" .. \"//example.org/pies.png\" }, { label = \"Zwierzęta\" }),\n"
                         "    })\n"
                         "end, {\n"
                         "    tick = function(a) said = a.what end,\n"
@@ -102,7 +139,7 @@ const QString kSource = u"---\ntags: [extension]\n---\n```luau\n"
                         "```\n"_s;
 
 // The view's lines by their place.
-enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine };
+enum LineAt { HeadingLine, StreakLine, StatsLine, RowLine, DividerLine, ProgressLine, OpenLine, RunLine, MenuLine, SaidLine, MarkdownLine, EmptyLine, DangerLine, FieldsLine, TableHeadLine, TableRowLine, ChartLine, HeatHeadLine, HeatRowLine, MonthLine, PicturesLine };
 
 } // namespace
 
@@ -114,6 +151,7 @@ class TestAtramentExtensionView : public QObject {
     std::unique_ptr<VaultIndex> m_index;
     std::unique_ptr<WorkspaceExtensions> m_ext;
     std::unique_ptr<ExtensionViewModel> m_model;
+    PictureHost m_pictures;
 
     std::shared_ptr<at::TestPlatform> m_platform;
     std::unique_ptr<at::App> m_app;
@@ -162,6 +200,15 @@ private Q_SLOTS:
         });
         m_ext->attach(m_vault.get(), m_index.get());
         m_ext->indexReady();
+        // A picture of the notebook (the index knows it), the pictures' host.
+        QDir().mkpath(dir + u"/assets"_s);
+        QImage kot(60, 40, QImage::Format_RGB32);
+        kot.fill(QColor(0xe0, 0x80, 0x30));
+        QVERIFY(kot.save(dir + u"/assets/kot.png"_s));
+        m_index->update(u"assets/kot.png"_s, QString());
+        m_pictures.dir = dir;
+        m_pictures.web.clear();
+        m_ext->setPictureHost(&m_pictures);
         QVERIFY(m_vault->writeText(kPage, kSource, ChangeSource::User));
         QTRY_VERIFY(!m_ext->pageState(kPage).isEmpty());
         m_ext->approve(kPage);
@@ -198,6 +245,8 @@ private Q_SLOTS:
 
     void cleanup()
     {
+        if (m_ext)
+            m_ext->setPictureHost(nullptr);
         m_view = {};
         m_app.reset();
         m_platform.reset();
@@ -209,7 +258,7 @@ private Q_SLOTS:
 
     void everyLineIsDrawn()
     {
-        QCOMPARE(m_model->rowCount(), MonthLine + 1);
+        QCOMPARE(m_model->rowCount(), PicturesLine + 1);
         QCOMPARE(m_view.read(*m_app).drawnRows(), m_model->rowCount());
         // What a screen reader is told of each line.
         QVERIFY2(node(at::Role::List, u"Widok"), qPrintable(dump()));
@@ -489,6 +538,40 @@ private Q_SLOTS:
         QCOMPARE(m_asked.size(), 1);
         QCOMPARE(m_asked[0].value(u"date"_s).toString(), u"2026-11-03"_s);
         QCOMPARE(m_model->menuLabels(MonthLine, -1, u"2026-11-03"_s), QStringList{u"Dziennik"_s});
+    }
+
+    void picturesInTheirBoxes()
+    {
+        // The notebook's picture fitted into its box once decoded (the cache tells the view); one
+        // from the internet waits to be allowed: "Show the pictures", then a spinner while it loads.
+        const at::Rect line = *m_view.read(*m_app).partBounds(PicturesLine, ExtensionPageView::kLine);
+        const auto picture = [this] {
+            for (const at::Primitive &p : m_tw->lastScene()->primitives())
+                if (std::holds_alternative<at::Picture>(p))
+                    return true;
+            return false;
+        };
+        const QVariantList items = m_model->data(m_model->index(PicturesLine), ExtensionViewModel::ItemsRole).toList();
+        QCOMPARE(items.value(0).toMap().value(u"state"_s).toString(), u"ready"_s);
+        // (Decoded on the cache's worker: the window draws what came.)
+        QTRY_VERIFY2((m_tw->settle(), picture()), qPrintable(dump()));
+        const at::AccessibilityNode *kot = node(at::Role::Image, u"Kot");
+        QVERIFY2(kot, qPrintable(dump()));
+        QVERIFY(str(kot->description).isEmpty()); // (it shows)
+        // Two pictures: each half the line, less the gap.
+        QVERIFY(kot->bounds.width() < line.width() / 2);
+        QVERIFY(kot->bounds.width() > line.width() / 2 - 20);
+        const at::AccessibilityNode *dog = nullptr;
+        for (const at::AccessibilityNode *n : window().accessibilityTree().nodes())
+            if (n->role == at::Role::Image && str(n->description) == u"Picture from example.org"_s)
+                dog = n;
+        QVERIFY2(dog, qPrintable(dump()));
+        const at::AccessibilityNode *show = node(at::Role::Button, u"Show the pictures");
+        QVERIFY2(show, qPrintable(dump()));
+        QVERIFY(m_tw->simulateClick(show->bounds.center()));
+        QCOMPARE(m_pictures.web.size(), 1); // asked for
+        m_tw->settle();
+        QVERIFY2(!node(at::Role::Button, u"Show the pictures"), qPrintable(dump())); // (none waits now)
     }
 
     void menusAreAskedOfTheHost()

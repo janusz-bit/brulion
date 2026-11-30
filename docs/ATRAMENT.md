@@ -2913,7 +2913,11 @@ view passes its self-test on the desktop and the phone:
    and described, a heat map's cells by level (each named by what it says), a month's days in
    their weeks from the notebook's first day (`viewLook`'s `weekStart`, `weekdays`, `today`),
    tapped, their menus on a right-click or a long press. Checked against the QML list on the
-   gym's volume and the habits.
+   gym's volume and the habits. The pictures too (`extensionpictures.cpp`): 3:2 boxes on the sunken
+   surface, two or four to a line, each fitted from the editor's picture cache at its box's size
+   (the view drawn again when one is decoded), a spinner while one from the internet loads, why one
+   does not show in its place and as its description, "Show the pictures" / "Try again" for those
+   that wait (`ExtensionViewModel::showPictures`).
 5. **Pages of their own**: `header`, `tabs`, `timer` in `b.ui` and in both drawers; the gym, the
    flashcards and the habits moved onto them, their routes the generic `ExtensionRouteView`.
 6. **Embedded**: a ```` ```view ```` block and the side panel's sections drawn by the same view, as

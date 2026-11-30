@@ -3,6 +3,7 @@
 #include "extensionviewmodel.h"
 #include "lookmap.h"
 #include "pageicons.h"
+#include "picturecache.h"
 #include "workspaceextensions.h"
 
 #include <QCoreApplication>
@@ -184,7 +185,11 @@ ExtensionPageView::ExtensionPageView(at::Context<ExtensionPageView> &cx, shell::
     m_rows.followFor(model, cx, [](ExtensionPageView &) { });
 }
 
-ExtensionPageView::~ExtensionPageView() = default;
+ExtensionPageView::~ExtensionPageView()
+{
+    if (m_picturesFollowed)
+        editor::atr::PictureCache::shared()->unsubscribe(m_pictureSubscription);
+}
 
 void ExtensionPageView::setLook(ExtensionPageLook look, at::Context<ExtensionPageView> &cx)
 {
@@ -203,7 +208,10 @@ at::AnyElement ExtensionPageView::render(at::Window &window, at::Context<Extensi
 {
     m_parts.clear();
     m_viewWidth = window.viewportSize().width;
+    m_scale = window.scaleFactor();
     keepFields(window, cx);
+    followPictures(cx);
+    keepTurning(cx);
     if (!m_focus)
         m_focus = cx.newFocusHandle();
     const QString label = m_look.label;
@@ -834,6 +842,9 @@ void ExtensionPageView::smallTap(int row, int control, SmallAction action, const
         tap(row, control);
     } else if (action == SmallAction::Menu) {
         askMenu(row, control, QString(), menuPoint(click, row, control));
+    } else if (action == SmallAction::Pictures) {
+        if (m_model)
+            m_model->showPictures(row);
     } else if (action == SmallAction::Date && onAction) {
         const vt::Control *c = controlAt(row, control);
         const auto *date = c ? std::get_if<vt::DateField>(c) : nullptr;
