@@ -19,6 +19,12 @@ if [[ ! -d "$src/.git" ]]; then
   git clone -q --depth 1 --branch "$version" --recurse-submodules --shallow-submodules \
     https://github.com/gfx-rs/wgpu-native.git "$src"
 fi
+# Git Bash's /usr/bin/link (coreutils) comes before MSVC's link.exe on PATH: cargo gets MSVC's,
+# the one beside cl.exe, by its full path.
+if [[ -z "${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER:-}" ]] && cl=$(command -v cl.exe); then
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(dirname "$cl")/link.exe"
+  export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+fi
 (
   cd "$src"
   CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_OPT_LEVEL=s \
