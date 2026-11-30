@@ -4,7 +4,8 @@
 #   brulion_add_atrament_module(<area> SOURCES ... [DEPS <other areas>] [LIBS <other targets>])
 # which makes the static library `brulion_atrament_<area>`. Areas are picked up automatically,
 # in dependency order (the list below), so they never edit this file. None of them uses Qt
-# (docs/ATRAMENT.md D2) except `qt` (the Qt Quick host) and `gallery` (its developer app).
+# (docs/ATRAMENT.md D2) except `qt` (the Qt Quick host), `gallery` (its developer app) and `qtloop`
+# (QtCore's dispatcher over a platform's loop, for the app's entry).
 #
 # HarfBuzz shapes the text and gives the glyphs' outlines (D7): the vendored one, brulion_harfbuzz
 # (3rdparty/harfbuzz, added by the top-level CMakeLists.txt).
@@ -28,7 +29,7 @@ function(brulion_add_atrament_module name)
     brulion_set_warning_flags(brulion_atrament_${name})
 endfunction()
 
-foreach(_area base scene raster text layout ui gpu freedesktop wayland x11 android win32 web qt gallery)
+foreach(_area base scene raster text layout ui gpu qtloop freedesktop wayland x11 android win32 web qt gallery)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_area}/CMakeLists.txt)
         add_subdirectory(${_area})
     endif()
