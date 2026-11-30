@@ -9,6 +9,8 @@
 #include "x11/x11input.h"
 #include "x11/x11platform.h"
 
+#include "../freedesktop/testbus.h"
+
 #include <xcb/xcb.h>
 #include <xcb/xtest.h>
 
@@ -789,9 +791,11 @@ void TestAtramentX11::inputMethodOverIbus()
     const QString daemon = QStandardPaths::findExecutable(u"dbus-daemon"_s);
     if (daemon.isEmpty())
         QSKIP("no dbus-daemon on PATH");
+    QTemporaryDir busDir;
     QProcess bus;
     bus.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
-    bus.start(daemon, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
+    // (A bus that activates nothing: the platform asks the portal for the desktop's appearance.)
+    bus.start(daemon, test::privateBusArguments(QDir(busDir.path())));
     QVERIFY(bus.waitForStarted() && bus.waitForReadyRead(10000));
     const QString address = QString::fromUtf8(bus.readLine()).trimmed();
     // The method on a thread of its own (its bus served while the platform's loop runs).

@@ -18,6 +18,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "testbus.h"
+
 #include <poll.h>
 #include <sys/prctl.h>
 
@@ -122,7 +124,7 @@ struct A11yBus {
         if (daemon.isEmpty() || bus.isEmpty() || !runtime.isValid())
             return false;
         session.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
-        session.start(daemon, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
+        session.start(daemon, test::privateBusArguments(QDir(runtime.path()))); // (activates nothing)
         if (!session.waitForStarted() || !session.waitForReadyRead(10000))
             return false;
         address = QString::fromUtf8(session.readLine()).trimmed();
