@@ -2705,6 +2705,70 @@ Atrament never draws under the system bars; an app that wants its background beh
 (edge to edge with the content inset) needs `PlatformWindow::safeArea()` (insets in logical px,
 `Callbacks::resized` when they change) and `Window::safeArea()` for its views.
 
+### M4, Win32: Windows without Qt (built 2026-11-30)
+
+Atrament's own Windows platform: `src/atrament/win32/` (module `win32`, built on Windows only; no
+Qt), implementing `ui/platform.h` as the Wayland platform does:
+
+* **Win32Platform**: a window class without `CS_DBLCLKS` (clicks are counted by the platform),
+  the process per-monitor DPI aware (V2), and the loop: `MsgWaitForMultipleObjectsEx` until the
+  nearest timer, the messages translated and dispatched, then `ui/taskqueue.h` — the queue of
+  posted tasks and timers both own platforms can share (a message-only window wakes the loop for
+  a task posted from any thread; inside a move or resize loop a timer runs the queue). The
+  clipboard is Windows' (`CF_UNICODETEXT`, waited for a little while another program holds it).
+* **A window**: `WS_OVERLAPPEDWINDOW`, its client area the size asked for at the monitor's scale
+  (`AdjustWindowRectExForDpi`); `WM_DPICHANGED` takes Windows' suggested rectangle and the new
+  scale. `requestFrame()` posts a message to the window (one at a time);
+  `requestAnimationFrame()` asks again 16 ms on. `present()` rasterizes the Scene with the CPU
+  renderer (D6) at the client area's device size and puts it on the screen with
+  `SetDIBitsToDevice` (premultiplied RGBA → a top-down BGRA DIB); `WM_PAINT` and `WM_PRINTCLIENT`
+  (PrintWindow) repaint the last frame. `WM_CLOSE` → Callbacks::closed; the HWND goes with the
+  PlatformWindow. Cursors are the system's (`IDC_*`; no grabbing hand: the pointing one and the
+  four arrows).
+* **Input**: mouse messages → MouseMove / Down / Up (captured while a button is held; double and
+  triple clicks in `GetDoubleClickTime` and the `SM_CXDOUBLECLK` rectangle), `WM_MOUSELEAVE` →
+  MouseExit, wheels in lines of 40 px (`SPI_GETWHEELSCROLLLINES` / `…CHARS`; a page a notch).
+  `WM_KEYDOWN` takes the `WM_CHAR`s `TranslateMessage` queued after it, so a KeyDown carries the
+  typed text as on the other platforms; keys are named as the Qt host names them, AltGr (Ctrl+Alt
+  typing printable text) is its character with neither modifier (ą, Ż on a Polish keyboard),
+  Alt alone types nothing (`WM_SYSCHAR`), a `WM_CHAR` no key took (another program's, a surrogate
+  pair) is typed as itself. Keys a view does not take with Alt go on to Windows (Alt+F4).
+* **The input method (IMM32)**: `WM_IME_COMPOSITION` into the focused element's InputHandler —
+  the result replaces the marked text (or the selection), the composition is marked with its
+  caret, an emptied one or an end without a result removes what is marked; Windows' own
+  composition window is not shown (`ISC_SHOWUICOMPOSITIONWINDOW` cleared), the candidate window
+  is placed under the marked text or the caret (`CFS_EXCLUDE`), the IME context is associated
+  only while a field that takes text (not a password) is focused, `VK_PROCESSKEY` is the IME's.
+  TSF input methods reach it through Windows' IMM32 bridge.
+
+The pure parts are their own functions (`win32input.h`): virtual keys to Keystrokes, the
+modifiers, button messages, wheel deltas, the click counter, pixels into a DIB, cursors, the
+composition into an InputHandler and the candidate rectangle. `atrament-gallery-win32` shows the
+gallery with no Qt (`gallery/standalone.h`: one main for every own platform; the platform's window
+outlives the App).
+
+**Testing.** `tst_atrament_win32` has a runner of its own (`tests/atrament/win32/check.h`, no
+QtTest), so the same test runs in the Windows job (MSVC), in the quick workflow
+`.github/workflows/atrament-win32.yml` (Atrament alone with MSVC — `scripts/atrament-cross`,
+no Qt: about a minute; on a push to `diag/atrament-win32` or by hand) and on Linux under Wine:
+`scripts/atrament-win32-cross.sh --test` cross-compiles Atrament alone with mingw-w64 from Nix
+(static `.exe`) and runs it on a private Xvfb (`--run '<command>'` for anything else; ctest in
+`build-win32` uses Wine as its emulator, so `quality.py mutate` works there). 25 tests: the pure
+parts, then live windows — the frame on the screen (PrintWindow) equal to the CPU renderer's
+frame of the same view and to its golden image (`goldens/sample.ppm`, binary PPM: no image
+library; `BRULION_ATRAMENT_UPDATE_GOLDENS=1` writes it, `BRULION_ATRAMENT_WIN32_OUT=<dir>` keeps
+the screen grabs), a resize, `WM_DPICHANGED` at 1.5×, clicks and a double click, characters and
+an emoji typed through `WM_CHAR` and Backspace through `WM_KEYDOWN`, an IMM32 composition set on
+the window's context and completed, tasks and timers (another thread, a cancelled one), the
+clipboard with Polish text, `WM_CLOSE` ending `run()`, and the gallery's four sections run as a
+program whose PE import table names no Qt DLL. Both the golden made under Wine (mingw-w64) and
+MSVC's frame agree within the goldens' tolerance.
+
+**Not yet**: TSF directly (`ITfThreadMgr` and a text store: reconversion, the touch keyboard's
+suggestions), UI Automation (the accessibility tree as UIA providers — AccessKit's Windows
+adapter or our own), the GPU renderer (D3D12 through Dawn: the GPU stream), touch and pen
+(`WM_POINTER`), drag and drop, a layered window's own decorations, the app itself on it.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,
