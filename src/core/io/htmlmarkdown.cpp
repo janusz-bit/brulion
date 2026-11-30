@@ -9,17 +9,9 @@
 #include "markdown/math.h"
 #include "markdown/properties.h"
 
-#include <QBrush>
-#include <QColor>
-#include <QFont>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
-#include <QTextBlock>
-#include <QTextDocument>
-#include <QTextFrame>
-#include <QTextList>
-#include <QTextTable>
 #include <QUrl>
 
 #include <algorithm>
@@ -30,25 +22,12 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-// Private-use characters carrying information through QTextDocument.
+// Private-use characters carrying information through the prepared HTML (prepare()).
 constexpr char16_t UncheckedBox = 0xE000;
 constexpr char16_t CheckedBox = 0xE001;
 constexpr char16_t LangOpen = 0xE002;
 constexpr char16_t LangClose = 0xE003;
-/// First character of the number prefix that marks the list formats of the parts of a list
-/// split by ListSplitter (followed by a nonce and the number of the split list).
-constexpr char16_t ListPartMarker = 0xE004;
 const QString ImageScheme = u"brulion-img:"_s;
-/// Lists with more items are split before QTextDocument parses them (see splitLongLists()).
-constexpr int MaxListItems = 50;
-/// Right margin given to every <blockquote>; QTextDocument adds the margins of nested quotes.
-constexpr int QuoteMargin = 37;
-
-/// QTextDocument that never loads a resource (no local files, no network).
-class SafeDocument : public QTextDocument {
-protected:
-    QVariant loadResource(int, const QUrl &) override { return {}; }
-};
 
 // --- pre-processing ----------------------------------------------------------------------------
 
@@ -403,12 +382,11 @@ Prepared prepare(const QString &html, const HtmlToMarkdownOptions &options)
         s = embedsAsLinks(s);
     s = detail::removeElements(s, {u"script"_s, u"style"_s, u"noscript"_s, u"template"_s, u"iframe"_s, u"object"_s,
                                    u"embed"_s, u"svg"_s, u"math"_s, u"canvas"_s, u"video"_s, u"audio"_s});
-    s = detail::limitNesting(s);
     for (const QStringView dropped : {u"link", u"meta", u"base", u"script", u"style", u"iframe", u"object", u"embed",
                                       u"source", u"track", u"param"})
         s = replaceTags(s, dropped, [](QStringView) { return QString(); });
-    // HTML5's sections and groups are unknown to QTextDocument, which would run their texts
-    // together: blocks. A figure's caption is a paragraph of its own, in italics.
+    // HTML5's sections and groups: blocks, so their texts never run together. A figure's caption is a paragraph of its
+    // own, in italics.
     for (const QStringView block : {u"article", u"section", u"header", u"footer", u"nav", u"aside", u"main", u"figure",
                                     u"details", u"address", u"hgroup", u"search"})
         s = replaceTags(s, block, [](QStringView) { return u"<div>"_s; });
@@ -426,9 +404,6 @@ Prepared prepare(const QString &html, const HtmlToMarkdownOptions &options)
         p.images.append(HtmlImage{pictureSource(attrs), attribute(attrs, u"alt"_s).value_or(QString()).trimmed()});
         return u"<img src=\""_s + ImageScheme + QString::number(p.images.size() - 1) + u"\">"_s;
     });
-    // Quote levels are read back from the accumulated right margin (see quoteLevel()).
-    const QString quoteTag = u"<blockquote style=\"margin-right:"_s + QString::number(QuoteMargin) + u"px\">"_s;
-    s = replaceTags(s, u"blockquote", [&](QStringView) { return quoteTag; });
     s = replaceTags(s, u"mark", [](QStringView) { return u"<span style=\"background-color:#fff59d\">"_s; });
     s.replace(markClose, u"</span>"_s);
     // GitHub: <div class="highlight highlight-source-python"><pre>…
@@ -454,488 +429,6 @@ Prepared prepare(const QString &html, const HtmlToMarkdownOptions &options)
     return p;
 }
 
-// --- long lists --------------------------------------------------------------------------------
-//
-// QTextDocument (Qt 6.11) needs time quadratic in the number of items of one list: every item
-// added marks all blocks of its list dirty (QTextBlockGroupPrivate::markBlocksDirty) and
-// QTextList::itemNumber() is a linear search. Long lists are therefore split into consecutive
-// lists before parsing. To split exactly where QTextDocument would see a new item of the same
-// list, ListSplitter follows the tokenizer and the tree building of QTextHtmlParser (qtbase
-// src/gui/text/qtexthtmlparser.cpp: parse(), parseTag(), parseCloseTag(), parseWord(),
-// parseAttributes(), resolveParent()); CSS cannot change the structure there (displayMode comes
-// only from the element table). Whatever it does not follow exactly makes it leave the HTML
-// alone.
-
-enum class Element : quint8 {
-    Other,
-    P,
-    Li,
-    Ul,
-    Ol,
-    Td,
-    Th,
-    Tr,
-    Table,
-    Thead,
-    Tbody,
-    Tfoot,
-    Caption,
-    Dd,
-    Dt,
-    Dl,
-    Body,
-    Head,
-};
-
-struct ElementInfo {
-    Element element = Element::Other;
-    bool block = false; ///< QTextHtmlElement::DisplayBlock
-    bool none = false;  ///< QTextHtmlElement::DisplayNone
-    bool empty = false; ///< QTextHtmlParserNode::mayNotHaveChildren()
-};
-
-/// QTextHtmlParser's element table (only what decides the structure).
-ElementInfo elementInfo(const QString &name)
-{
-    using E = Element;
-    static const QHash<QString, ElementInfo> table = {
-            {u"p"_s, {E::P, true}},
-            {u"li"_s, {E::Li, true}},
-            {u"ul"_s, {E::Ul, true}},
-            {u"ol"_s, {E::Ol, true}},
-            {u"td"_s, {E::Td, true}},
-            {u"th"_s, {E::Th, true}},
-            {u"tr"_s, {E::Tr}},
-            {u"table"_s, {E::Table}},
-            {u"thead"_s, {E::Thead}},
-            {u"tbody"_s, {E::Tbody}},
-            {u"tfoot"_s, {E::Tfoot}},
-            {u"caption"_s, {E::Caption, true}},
-            {u"dd"_s, {E::Dd, true}},
-            {u"dt"_s, {E::Dt, true}},
-            {u"dl"_s, {E::Dl, true}},
-            {u"body"_s, {E::Body, true}},
-            {u"qt"_s, {E::Body, true}},
-            {u"head"_s, {E::Head, false, true}},
-            {u"blockquote"_s, {E::Other, true}},
-            {u"center"_s, {E::Other, true}},
-            {u"div"_s, {E::Other, true}},
-            {u"h1"_s, {E::Other, true}},
-            {u"h2"_s, {E::Other, true}},
-            {u"h3"_s, {E::Other, true}},
-            {u"h4"_s, {E::Other, true}},
-            {u"h5"_s, {E::Other, true}},
-            {u"h6"_s, {E::Other, true}},
-            {u"pre"_s, {E::Other, true}},
-            {u"hr"_s, {E::Other, true, false, true}},
-            {u"img"_s, {E::Other, false, false, true}},
-            {u"br"_s, {E::Other, false, false, true}},
-            {u"meta"_s, {E::Other, false, true, true}},
-            {u"link"_s, {E::Other, false, true}},
-            {u"script"_s, {E::Other, false, true}},
-            {u"style"_s, {E::Other, false, true}},
-            {u"title"_s, {E::Other, false, true}},
-    };
-    return table.value(name);
-}
-
-/// QTextHtmlParserNode::allowedInContext()
-bool allowedIn(Element element, Element parent)
-{
-    using E = Element;
-    switch (element) {
-    case E::Dd:
-    case E::Dt: return parent == E::Dl;
-    case E::Tr: return parent == E::Table || parent == E::Thead || parent == E::Tbody || parent == E::Tfoot;
-    case E::Th:
-    case E::Td: return parent == E::Tr;
-    case E::Thead:
-    case E::Tbody:
-    case E::Tfoot:
-    case E::Caption: return parent == E::Table;
-    case E::Body: return parent != E::Head;
-    default: return true;
-    }
-}
-
-class ListSplitter {
-public:
-    explicit ListSplitter(const QString &html) : m_txt(html), m_len(html.size()) { }
-
-    struct Result {
-        QString html;
-        int parts = 0;  ///< number of lists split
-        QString prefix; ///< number prefix of the parts' list formats, followed by the list's number
-    };
-
-    /// The HTML with every list of more than `maxItems` items split.
-    Result split(int maxItems)
-    {
-        Result r{m_txt, 0, {}};
-        // <!--StartFragment-->: Qt parses only the fragment; qrichtext: every node keeps white space.
-        if (maxItems < 1 || !mayHaveLongList(maxItems) || m_txt.contains(u"<!--StartFragment-->"_s)
-            || m_txt.contains(u"qrichtext"_s, Qt::CaseInsensitive))
-            return r;
-        if (!scan())
-            return r;
-        struct Insert {
-            qsizetype from;
-            qsizetype to; ///< replaced range [from, to)
-            QString text;
-        };
-        QList<Insert> inserts;
-        // The nonce keeps a document from posing as a part of a split list (`-qt-list-number-prefix`
-        // in its own style attributes); it is a hash of the document, so the result is reproducible.
-        r.prefix = QChar(ListPartMarker) + QString::number(qHash(QStringView(m_txt), 0), 16) + u':';
-        for (const List &l : std::as_const(m_lists)) {
-            if (!l.clean || l.ownText || l.keepsWhiteSpace || l.items.size() <= maxItems)
-                continue;
-            const QString name = l.ordered ? u"ol"_s : u"ul"_s;
-            const QStringView attrs = QStringView(m_txt).sliced(l.attrsStart, l.attrsEnd - l.attrsStart);
-            const QString marker =
-                    u" style=\"-qt-list-number-prefix:'"_s + r.prefix + QString::number(r.parts) + u"';"_s;
-            ++r.parts;
-            inserts.append(Insert{l.tagStart, l.tagEnd, u'<' + name + attrs + marker + u" margin-bottom:0px\">"_s});
-            for (qsizetype i = maxItems; i < l.items.size(); i += maxItems) {
-                const bool last = i + maxItems >= l.items.size();
-                const qsizetype at = l.items[i];
-                inserts.append(Insert{at, at,
-                                      u"</"_s + name + u"><"_s + name + attrs + marker + u" margin-top:0px"_s
-                                              + (last ? u"\">"_s : u"; margin-bottom:0px\">"_s)});
-            }
-        }
-        if (inserts.isEmpty())
-            return r;
-        std::ranges::sort(inserts, {}, &Insert::from);
-        QString out;
-        qsizetype last = 0;
-        for (const Insert &in : std::as_const(inserts)) {
-            out += QStringView(m_txt).sliced(last, in.from - last);
-            out += in.text;
-            last = in.to;
-        }
-        out += QStringView(m_txt).sliced(last);
-        r.html = std::move(out);
-        return r;
-    }
-
-private:
-    struct Open {
-        QString name; ///< tag as QTextHtmlParser keeps it (lower case)
-        Element element = Element::Other;
-        bool block = false;
-        bool none = false;
-        bool pre = false; ///< white-space may be pre / pre-wrap (inherited)
-        int list = -1;    ///< index into m_lists for <ul>/<ol>
-    };
-    struct List {
-        bool ordered = false;
-        bool clean = false;   ///< the start tag can be written again with more attributes
-        bool ownText = false; ///< text right after the start tag: the list gets a block (with its margins)
-        /// An element inside keeps white space (white-space: pre / pre-wrap): after it an empty
-        /// block keeps QTextHtmlImporter's "preserve white space" state, which a new list resets.
-        bool keepsWhiteSpace = false;
-        qsizetype tagStart = 0;
-        qsizetype attrsStart = 0;
-        qsizetype attrsEnd = 0;
-        qsizetype tagEnd = 0;
-        QList<qsizetype> items; ///< offsets of the '<' of the <li> that are children of the list
-    };
-
-    /// Can any list have more than `maxItems` items? Counts "<li" (QTextHtmlParser allows
-    /// spaces after '<'); cheap, so that ordinary documents are not scanned.
-    bool mayHaveLongList(int maxItems) const
-    {
-        int count = 0;
-        for (qsizetype i = m_txt.indexOf(u'<'); i >= 0; i = m_txt.indexOf(u'<', i + 1)) {
-            qsizetype k = i + 1;
-            while (k < m_len && m_txt[k].isSpace())
-                ++k;
-            if (k + 1 < m_len && (m_txt[k] == u'l' || m_txt[k] == u'L')
-                && (m_txt[k + 1] == u'i' || m_txt[k + 1] == u'I') && ++count > maxItems)
-                return true;
-        }
-        return false;
-    }
-
-    bool hasPrefix(QChar c, qsizetype lookahead = 0) const
-    {
-        return m_pos + lookahead < m_len && m_txt[m_pos + lookahead] == c;
-    }
-
-    void eatSpace()
-    {
-        while (m_pos < m_len && m_txt[m_pos].isSpace() && m_txt[m_pos] != QChar::ParagraphSeparator)
-            ++m_pos;
-    }
-
-    /// QTextHtmlParser::parseWord(). Entities are not decoded (`entity` is set when the word has
-    /// one); a decoded entity never ends a word there, so the word ends at the same place.
-    QString parseWord(bool *entity)
-    {
-        QString word;
-        if (hasPrefix(u'"')) {
-            ++m_pos;
-            while (m_pos < m_len) {
-                const QChar c = m_txt[m_pos++];
-                if (c == u'"')
-                    break;
-                *entity = *entity || c == u'&';
-                word += c;
-            }
-        } else if (hasPrefix(u'\'')) {
-            ++m_pos;
-            while (m_pos < m_len) {
-                const QChar c = m_txt[m_pos++];
-                if (c == u'\'' && m_txt[m_pos - 2] != u'\\')
-                    break;
-                word += c;
-            }
-        } else {
-            while (m_pos < m_len) {
-                const QChar c = m_txt[m_pos++];
-                if (c == u'>' || (c == u'/' && hasPrefix(u'>')) || c == u'<' || c == u'=' || c.isSpace()) {
-                    --m_pos;
-                    break;
-                }
-                *entity = *entity || c == u'&';
-                word += c;
-            }
-        }
-        return word;
-    }
-
-    /// QTextHtmlParser::parseAttributes(); true when a `style` attribute may set `white-space`
-    /// (or an attribute name has an entity: it may be `style`).
-    bool parseAttributes()
-    {
-        bool whiteSpace = false;
-        while (m_pos < m_len) {
-            eatSpace();
-            if (hasPrefix(u'>') || hasPrefix(u'/'))
-                break;
-            bool keyEntity = false;
-            const QString key = parseWord(&keyEntity);
-            if (key.isEmpty())
-                break;
-            QString value;
-            eatSpace();
-            if (hasPrefix(u'=')) {
-                ++m_pos;
-                eatSpace();
-                bool valueEntity = false;
-                value = parseWord(&valueEntity);
-            }
-            if (keyEntity
-                || (key.compare(u"style"_s, Qt::CaseInsensitive) == 0
-                    && (value.contains(u"white-space"_s, Qt::CaseInsensitive)
-                        || value.contains(u"whitespace"_s, Qt::CaseInsensitive) || value.contains(u'\\')
-                        || value.contains(u'&'))))
-                whiteSpace = true;
-        }
-        return whiteSpace;
-    }
-
-    /// Follow the document; false when the structure cannot be followed exactly.
-    bool scan()
-    {
-        while (m_pos < m_len) {
-            qsizetype lt = m_txt.indexOf(u'<', m_pos);
-            if (lt < 0)
-                lt = m_len;
-            // Text goes to the node created last: a list's own text when nothing but comments
-            // came after its start tag (QTextHtmlImporter then gives the list a block).
-            if (m_textList >= 0 && !QStringView(m_txt).sliced(m_pos, lt - m_pos).trimmed().isEmpty())
-                m_lists[m_textList].ownText = true;
-            if (lt == m_len)
-                break;
-            m_pos = lt + 1;
-            if (!parseTag(lt))
-                return false;
-        }
-        return true;
-    }
-
-    bool parseTag(qsizetype lt)
-    {
-        eatSpace();
-        if (hasPrefix(u'!')) {
-            ++m_pos;
-            if (hasPrefix(u'-') && hasPrefix(u'-', 1)) {
-                m_pos += 2;
-                const qsizetype end = m_txt.indexOf(u"-->"_s, m_pos);
-                m_pos = end >= 0 ? end + 3 : m_len;
-            } else {
-                skipPast(u'>');
-            }
-            return true;
-        }
-        m_textList = -1; // a node is created (comments create none)
-        bool entity = false;
-        if (hasPrefix(u'/')) {
-            ++m_pos;
-            const QString name = parseWord(&entity).toLower().trimmed();
-            skipPast(u'>');
-            // A void element's end tag can close the element opened after it (parseCloseTag()
-            // looks at the node created before the last one): not followed here.
-            if (entity || name == u"br" || name == u"img" || name == u"hr" || name == u"meta")
-                return false;
-            if (name.isEmpty())
-                return true;
-            for (qsizetype i = qsizetype(m_open.size()) - 1; i >= 0; --i) {
-                if (m_open[i].name == name) {
-                    m_open.resize(i);
-                    break;
-                }
-            }
-            return true;
-        }
-        const QString name = parseWord(&entity).toLower();
-        if (entity)
-            return false; // `<u&#108;>` is a <ul> for QTextHtmlParser
-        const qsizetype attrsStart = m_pos;
-        const bool whiteSpaceStyle = m_pos < m_len && m_txt[m_pos].isSpace() && parseAttributes();
-        const qsizetype attrsEnd = m_pos;
-        bool closed = false;
-        while (m_pos < m_len && m_txt[m_pos] != u'>') {
-            closed = closed || m_txt[m_pos] == u'/';
-            ++m_pos;
-        }
-        const bool ended = m_pos < m_len;
-        ++m_pos;
-        if (name.isEmpty())
-            return true; // a node without a tag never becomes a parent
-        const ElementInfo info = elementInfo(name);
-        const qsizetype parent = resolveParent(info.element);
-        if (info.element == Element::Li && parent >= 0 && m_open[parent].list >= 0)
-            m_lists[m_open[parent].list].items.append(lt);
-        m_open.resize(parent + 1);
-        const bool parentNone = parent >= 0 && m_open[parent].none;
-        // <pre> is white-space: pre; <br> is pre-wrap but always inserts a line separator.
-        const bool pre = (parent >= 0 && m_open[parent].pre) || name == u"pre" || whiteSpaceStyle;
-        if (pre) {
-            // Innermost first: the lists around a marked list are marked already (linear time).
-            for (auto o = m_open.crbegin(); o != m_open.crend(); ++o) {
-                if (o->list >= 0 && std::exchange(m_lists[o->list].keepsWhiteSpace, true))
-                    break;
-            }
-        }
-        Open node{name, info.element, info.block && !parentNone, info.none || parentNone, pre, -1};
-        if (info.empty || closed) // closed again at once
-            return true;
-        if (info.element == Element::Ul || info.element == Element::Ol) {
-            static const QRegularExpression plainAttributes(
-                    u"\\A(?:[ \\t\\n\\r\\f]+[A-Za-z_:][-A-Za-z0-9_:.]*(?:[ \\t\\n\\r\\f]*=[ \\t\\n\\r\\f]*"
-                    u"(?:\"[^\"]*\"|'[^'\\\\]*'|[A-Za-z0-9_.:#%+,;-]+))?)*[ \\t\\n\\r\\f]*\\z"_s);
-            List l;
-            l.ordered = info.element == Element::Ol;
-            l.keepsWhiteSpace = pre;
-            l.tagStart = lt;
-            l.attrsStart = attrsStart;
-            l.attrsEnd = attrsEnd;
-            l.tagEnd = m_pos;
-            // Everything up to '>' must be attributes QTextHtmlParser reads to the end, so that
-            // attributes appended to a copy of the tag are read too.
-            l.clean = ended
-                      && plainAttributes.matchView(QStringView(m_txt).sliced(attrsStart, m_pos - 1 - attrsStart))
-                                 .hasMatch();
-            node.list = int(m_lists.size());
-            m_textList = node.list;
-            m_lists.append(l);
-        }
-        m_open.push_back(std::move(node));
-        return true;
-    }
-
-    void skipPast(QChar c)
-    {
-        while (m_pos < m_len) {
-            if (m_txt[m_pos++] == c)
-                break;
-        }
-    }
-
-    /// QTextHtmlParser::resolveParent(): index in m_open of the parent of a new `element`
-    /// (-1: the root); may insert the <table>/<tr> QTextHtmlParser adds for a lone <td>/<tr>.
-    qsizetype resolveParent(Element element)
-    {
-        qsizetype p = qsizetype(m_open.size()) - 1;
-        const auto hasAncestor = [&](Element e) {
-            for (qsizetype n = p; n >= 0; --n) {
-                if (m_open[n].element == e)
-                    return true;
-            }
-            return false;
-        };
-        // The inserted nodes keep the default display (inline) of QTextHtmlParserNode (and are
-        // taken to keep white space like their parent).
-        const bool pre = p >= 0 && m_open[p].pre;
-        if (element == Element::Td && !hasAncestor(Element::Tr)) {
-            m_open.push_back(Open{.name = u"table"_s, .element = Element::Table, .pre = pre});
-            m_open.push_back(Open{.name = u"tr"_s, .element = Element::Tr, .pre = pre});
-            p += 2;
-        }
-        if (element == Element::Tr && !hasAncestor(Element::Table)) {
-            m_open.push_back(Open{.name = u"table"_s, .element = Element::Table, .pre = pre});
-            p += 1;
-        }
-        if (element == Element::P) {
-            qsizetype n = p;
-            while (n >= 0 && !m_open[n].block)
-                --n;
-            if (n >= 0 && m_open[n].element == Element::P)
-                p = n;
-        }
-        if ((element == Element::P || element == Element::Li) && p >= 0 && m_open[p].element == element)
-            --p;
-        while (p >= 0 && !allowedIn(element, m_open[p].element))
-            --p;
-        return p;
-    }
-
-    const QString &m_txt;
-    const qsizetype m_len;
-    qsizetype m_pos = 0;
-    std::vector<Open> m_open; ///< the open elements, outermost first (the root is not included)
-    QList<List> m_lists;
-    int m_textList = -1; ///< the list whose start tag was the last tag (comments aside)
-};
-
-/// Number of the first item of a list (`<ol start="5">`; 1 when not given).
-qint64 listStart(const QTextListFormat &lf)
-{
-    return lf.hasProperty(QTextFormat::ListStart) ? lf.start() : 1;
-}
-
-/// Number of the first item of each part of a list that ListSplitter split (`split`): the parts
-/// continue the numbering of the list as QTextDocument counts its items.
-QHash<const QTextList *, qint64> listPartStarts(const QTextDocument &doc, const ListSplitter::Result &split)
-{
-    QHash<int, qint64> next; // split list -> number of its next item
-    QHash<const QTextList *, qint64> starts;
-    QSet<const QTextList *> seen;
-    for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
-        const QTextList *list = b.textList();
-        if (!list || seen.contains(list))
-            continue;
-        seen.insert(list);
-        const QTextListFormat lf = list->format();
-        const QString prefix = lf.numberPrefix();
-        if (!prefix.startsWith(split.prefix))
-            continue;
-        bool ok = false;
-        const int id = QStringView(prefix).sliced(split.prefix.size()).toInt(&ok);
-        if (!ok || id < 0 || id >= split.parts)
-            continue;
-        const qint64 start = next.value(id, listStart(lf));
-        starts.insert(list, start);
-        next.insert(id, start + list->count());
-    }
-    return starts;
-}
-
-// --- inline ------------------------------------------------------------------------------------
-
 bool isMonospaceFamily(const QString &family)
 {
     static const QStringList mono = {
@@ -956,27 +449,6 @@ struct Style {
 
     bool operator==(const Style &) const = default;
 };
-
-Style styleOf(const QTextCharFormat &cf, bool boldImplied)
-{
-    Style s;
-    s.bold = !boldImplied && cf.fontWeight() >= QFont::DemiBold;
-    s.italic = cf.fontItalic();
-    s.strike = cf.fontStrikeOut();
-    s.code = cf.fontFixedPitch();
-    if (!s.code) {
-        const QStringList families = cf.fontFamilies().toStringList();
-        s.code = std::ranges::any_of(families, isMonospaceFamily);
-    }
-    const QBrush bg = cf.background();
-    if (bg.style() != Qt::NoBrush) {
-        const QColor c = bg.color();
-        s.highlight = c.alpha() > 0 && c != QColor(Qt::white);
-    }
-    if (cf.isAnchor())
-        s.href = cf.anchorHref();
-    return s;
-}
 
 struct Run {
     Style style;
@@ -1020,12 +492,6 @@ public:
         : m_images(images), m_options(options)
     { }
 
-    /// Markdown of a block's content; `taskState` receives a leading checkbox (removed).
-    QString block(const QTextBlock &block, bool boldImplied, std::optional<bool> *taskState = nullptr) const
-    {
-        return write(collect(block, boldImplied), taskState);
-    }
-
     /// Markdown of runs of text and images (a block's content, however it was read).
     QString write(QList<Run> runs, std::optional<bool> *taskState = nullptr) const
     {
@@ -1057,36 +523,7 @@ public:
             out += piece;
     }
 
-    /// A QTextDocument block's runs.
-    QList<Run> runs(const QTextBlock &block, bool boldImplied) const { return collect(block, boldImplied); }
-
 private:
-    QList<Run> collect(const QTextBlock &block, bool boldImplied) const
-    {
-        QList<Run> runs;
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const QTextFragment fragment = it.fragment();
-            if (!fragment.isValid())
-                continue;
-            const QTextCharFormat cf = fragment.charFormat();
-            const Style style = styleOf(cf, boldImplied);
-            if (cf.isImageFormat()) {
-                // Identical images side by side share a fragment: a run for each of its characters.
-                const QString name = cf.toImageFormat().name();
-                const int index =
-                        name.startsWith(ImageScheme) ? QStringView(name).sliced(ImageScheme.size()).toInt() : -1;
-                for (int k = 0; k < fragment.length(); ++k)
-                    runs.append(Run{style, QString(), index});
-                continue;
-            }
-            if (!runs.isEmpty() && runs.last().image < 0 && runs.last().style == style)
-                runs.last().text += fragment.text();
-            else
-                runs.append(Run{style, fragment.text(), -1});
-        }
-        return runs;
-    }
-
     static std::optional<bool> takeCheckbox(QList<Run> &runs)
     {
         for (Run &r : runs) {
@@ -1195,17 +632,6 @@ private:
 
 // --- blocks ------------------------------------------------------------------------------------
 
-/// Blockquote nesting of a block: QTextDocument marks only the first block of a quote with
-/// BlockQuoteLevel, but accumulates the margins of all enclosing quotes.
-int quoteLevel(const QTextBlockFormat &bf)
-{
-    const qreal right = bf.rightMargin();
-    if (right < QuoteMargin)
-        return 0;
-    const int level = qRound(right / QuoteMargin);
-    return qAbs(right - level * QuoteMargin) < 0.5 ? std::min(level, 8) : 0;
-}
-
 enum class Kind { Paragraph, Heading, List, Code, Table, Rule, Blank };
 
 struct OutBlock {
@@ -1226,24 +652,7 @@ QString taskMarker(bool checked)
 
 class BlockWriter {
 public:
-    BlockWriter(const QList<HtmlImage> &images, const HtmlToMarkdownOptions &options,
-                QHash<const QTextList *, qint64> listStarts = {})
-        : m_inline(images, options), m_listStarts(std::move(listStarts))
-    { }
-
-    void frame(QTextFrame *frame)
-    {
-        for (auto it = frame->begin(); !it.atEnd(); ++it) {
-            if (QTextFrame *child = it.currentFrame()) {
-                if (auto *table = qobject_cast<QTextTable *>(child))
-                    this->table(table);
-                else
-                    this->frame(child);
-            } else if (it.currentBlock().isValid()) {
-                block(it.currentBlock());
-            }
-        }
-    }
+    BlockWriter(const QList<HtmlImage> &images, const HtmlToMarkdownOptions &options) : m_inline(images, options) { }
 
     QString markdown() const
     {
@@ -1417,42 +826,7 @@ public:
     }
 
 private:
-    // --- QTextDocument's blocks ---------------------------------------------------------------------
-
-    void block(const QTextBlock &b)
-    {
-        const QTextBlockFormat bf = b.blockFormat();
-        const int quote = quoteLevel(bf);
-        if (bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth)) {
-            rule(quote);
-            return;
-        }
-        if (bf.nonBreakableLines()) {
-            QString text = b.text();
-            text.replace(QChar::LineSeparator, u'\n').replace(QChar::Nbsp, u' ');
-            codeLines(std::move(text), quote, bf.topMargin() > 0, bf.bottomMargin() > 0);
-            return;
-        }
-        if (QTextList *list = b.textList()) {
-            const QTextListFormat lf = list->format();
-            std::optional<qint64> number;
-            // `<ol start="5">` counts from 5; the parts of a split list continue its numbering.
-            if (lf.style() <= QTextListFormat::ListDecimal)
-                number = list->itemNumber(b) + m_listStarts.value(list, listStart(lf));
-            std::optional<bool> checkbox;
-            if (const auto m = bf.marker(); m != QTextBlockFormat::MarkerType::NoMarker)
-                checkbox = m == QTextBlockFormat::MarkerType::Checked;
-            listItem(m_inline.runs(b, false), number, lf.indent(), checkbox, quote);
-            return;
-        }
-        const int level = bf.headingLevel();
-        if (level >= 1 && level <= 6) {
-            heading(level, m_inline.runs(b, true), quote);
-            return;
-        }
-        paragraph(m_inline.runs(b, false), quote, bf.topMargin() <= 0, bf.bottomMargin() <= 0);
-    }
-
+private:
     /// A list item: `marker` before its first line, its other lines indented under it.
     void addItem(int quote, const QString &indent, const QString &marker, const QString &text)
     {
@@ -1463,32 +837,9 @@ private:
         add(std::move(item));
     }
 
-    void table(QTextTable *t)
-    {
-        QList<QList<std::optional<QList<QList<Run>>>>> rows;
-        for (int r = 0; r < t->rows(); ++r) {
-            QList<std::optional<QList<QList<Run>>>> row;
-            for (int c = 0; c < t->columns(); ++c) {
-                const QTextTableCell cell = t->cellAt(r, c);
-                if (!cell.isValid() || cell.row() != r || cell.column() != c) {
-                    row.append(std::nullopt);
-                    continue;
-                }
-                QList<QList<Run>> paragraphs;
-                for (auto it = cell.begin(); !it.atEnd(); ++it)
-                    if (it.currentBlock().isValid())
-                        paragraphs.append(m_inline.runs(it.currentBlock(), false));
-                row.append(std::move(paragraphs));
-            }
-            rows.append(std::move(row));
-        }
-        table(rows);
-    }
-
     void add(OutBlock b) { m_blocks.append(std::move(b)); }
 
     InlineWriter m_inline;
-    QHash<const QTextList *, qint64> m_listStarts; ///< see listPartStarts()
     QList<OutBlock> m_blocks;
 };
 
@@ -1574,6 +925,7 @@ private:
         bool explicitEmpty = false;   ///< an element of its own: an empty one is a blank block
         std::optional<qint64> number; ///< an ordered list item's
         int list = -1;                ///< an item's list (index into m_lists)
+        std::optional<bool> checkbox; ///< an item's own (`<li class="checked">`: Qt's HTML)
         int indent = 0;
         QList<Run> runs;
         // Ended by its end tag, but not yet followed by another block: QTextDocument puts an
@@ -1754,7 +1106,7 @@ private:
         }
         switch (b.kind) {
         case BlockKind::Heading: m_writer.heading(b.level, std::move(b.runs), b.quote); break;
-        case BlockKind::Item: m_writer.listItem(std::move(b.runs), b.number, b.indent, std::nullopt, b.quote); break;
+        case BlockKind::Item: m_writer.listItem(std::move(b.runs), b.number, b.indent, b.checkbox, b.quote); break;
         case BlockKind::Paragraph: m_writer.paragraph(std::move(b.runs), b.quote, b.tightTop, b.tightBottom); break;
         }
     }
@@ -1785,8 +1137,6 @@ private:
         }
         const QString &t = n.name;
         if (index != 0 && isDropped(t))
-            return;
-        if (depth > 200) // (the parser's depth keeps this shallow; a guard all the same)
             return;
         if (m_pre) {
             if (t == u"br")
@@ -1854,6 +1204,9 @@ private:
             Block item = blockOf(BlockKind::Item, m_quote);
             item.indent = int(m_lists.size());
             item.list = int(m_lists.size()) - 1;
+            const QString cls = n.attribute(u"class").value_or(QString());
+            if (cls == u"checked" || cls == u"unchecked")
+                item.checkbox = cls == u"checked";
             startBlock(std::move(item));
             for (const int c : n.children)
                 walk(c, style, depth + 1);
@@ -2639,72 +1992,26 @@ QString detail::codeFenceFor(QStringView code)
     return QString(std::max<qsizetype>(3, longestRun(code, u'`') + 1), u'`');
 }
 
-QString detail::splitLongLists(const QString &html, int maxItems, int *parts)
-{
-    ListSplitter::Result r = ListSplitter(html).split(maxItems);
-    if (parts)
-        *parts = r.parts;
-    return std::move(r.html);
-}
-
-QString detail::htmlToPlainTextWithListLimit(const QString &html, int maxListItems)
-{
-    if (qEnvironmentVariable("BRULION_HTML_READER") == u"own") { // (M5's parity run: the own reader)
-        const html::Document tree = html::Document::parse(prepare(html, {}).html);
-        PlainSink sink;
-        TreeReader<PlainSink>(tree, sink).read();
-        return sink.text();
-    }
-    SafeDocument doc;
-    doc.setHtml(splitLongLists(prepare(html, {}).html, maxListItems));
-    QString text = doc.toPlainText();
-    text.replace(QChar::Nbsp, u' ').replace(QChar::LineSeparator, u'\n').replace(QChar::ParagraphSeparator, u'\n');
-    text.remove(QChar::ObjectReplacementCharacter);
-    text.replace(QChar(UncheckedBox), u"[ ]"_s).replace(QChar(CheckedBox), u"[x]"_s);
-    // A code block's language is no text of it.
-    static const QRegularExpression language(QString(QChar(LangOpen)) + u"[^"_s + QChar(LangClose) + u"]*"_s
-                                             + QChar(LangClose));
-    text.remove(language);
-    return text;
-}
-
-HtmlMarkdown detail::htmlToMarkdownWithListLimit(const QString &html, const HtmlToMarkdownOptions &options,
-                                                 int maxListItems)
-{
-    const Prepared prepared = prepare(html, options);
-    if (qEnvironmentVariable("BRULION_HTML_READER") == u"own") { // (M5's parity run: the own reader)
-        const html::Document tree = html::Document::parse(prepared.html);
-        BlockWriter writer(prepared.images, options);
-        TreeReader<BlockWriter>(tree, writer).read();
-        HtmlMarkdown out;
-        out.markdown = escapeTextFormulas(putFormulas(writer.markdown(), prepared.formulas));
-        if (options.mathFormulas)
-            out.markdown.remove(QChar(FormulaOpen)).remove(QChar(FormulaClose));
-        out.title = tree.title();
-        return out;
-    }
-    const ListSplitter::Result split = ListSplitter(prepared.html).split(maxListItems);
-    SafeDocument doc;
-    doc.setHtml(split.html);
-    BlockWriter writer(prepared.images, options,
-                       split.parts > 0 ? listPartStarts(doc, split) : QHash<const QTextList *, qint64>());
-    writer.frame(doc.rootFrame());
-    HtmlMarkdown out;
-    out.markdown = escapeTextFormulas(putFormulas(writer.markdown(), prepared.formulas));
-    if (options.mathFormulas)
-        out.markdown.remove(QChar(FormulaOpen)).remove(QChar(FormulaClose));
-    out.title = doc.metaInformation(QTextDocument::DocumentTitle).simplified();
-    return out;
-}
-
 QString htmlToPlainText(const QString &html)
 {
-    return detail::htmlToPlainTextWithListLimit(html, MaxListItems);
+    const html::Document tree = html::Document::parse(prepare(html, {}).html);
+    PlainSink sink;
+    TreeReader<PlainSink>(tree, sink).read();
+    return sink.text();
 }
 
 HtmlMarkdown htmlToMarkdown(const QString &html, const HtmlToMarkdownOptions &options)
 {
-    return detail::htmlToMarkdownWithListLimit(html, options, MaxListItems);
+    const Prepared prepared = prepare(html, options);
+    const html::Document tree = html::Document::parse(prepared.html);
+    BlockWriter writer(prepared.images, options);
+    TreeReader<BlockWriter>(tree, writer).read();
+    HtmlMarkdown out;
+    out.markdown = detail::escapeTextFormulas(putFormulas(writer.markdown(), prepared.formulas));
+    if (options.mathFormulas)
+        out.markdown.remove(QChar(detail::FormulaOpen)).remove(QChar(detail::FormulaClose));
+    out.title = tree.title();
+    return out;
 }
 
 } // namespace brulion::io

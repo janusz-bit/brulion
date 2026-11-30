@@ -25,8 +25,6 @@ using namespace Qt::StringLiterals;
 
 namespace {
 
-constexpr int NoListLimit = std::numeric_limits<int>::max();
-
 /// The parts joined in order. The parts of a braced list are evaluated from left to right; the
 /// operands of `+` are not sequenced, so with random parts the documents would depend on the
 /// compiler (GCC on aarch64 and on x86_64 build different ones).
@@ -41,11 +39,12 @@ QString cat(std::initializer_list<QString> parts)
 /// KaTeX's output of a formula: the MathML with the TeX source, then its HTML copy.
 QString katex(const QString &tex, const QString &mathml, bool display = false)
 {
-    const QString span = u"<span class=\"katex\"><span class=\"katex-mathml\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\""_s
-                         + (display ? u" display=\"block\""_s : QString()) + u"><semantics><mrow>"_s + mathml
-                         + u"</mrow><annotation encoding=\"application/x-tex\">"_s + tex
-                         + u"</annotation></semantics></math></span><span class=\"katex-html\" aria-hidden=\"true\">"
-                           "<span class=\"base\"><span class=\"mord mathnormal\">ZDUBLOWANE</span></span></span></span>"_s;
+    const QString span =
+            u"<span class=\"katex\"><span class=\"katex-mathml\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\""_s
+            + (display ? u" display=\"block\""_s : QString()) + u"><semantics><mrow>"_s + mathml
+            + u"</mrow><annotation encoding=\"application/x-tex\">"_s + tex
+            + u"</annotation></semantics></math></span><span class=\"katex-html\" aria-hidden=\"true\">"
+              "<span class=\"base\"><span class=\"mord mathnormal\">ZDUBLOWANE</span></span></span></span>"_s;
     return display ? u"<span class=\"katex-display\">"_s + span + u"</span>"_s : span;
 }
 
@@ -216,7 +215,6 @@ class TestIoHtml : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-
     void convert_data()
     {
         QTest::addColumn<QString>("html");
@@ -273,9 +271,10 @@ private Q_SLOTS:
         QTest::newRow("images") << u"<p><img src=\"https://x.org/a.png\" alt=\"Obraz\"> "
                                    u"<img src=\"data:image/png;base64,AAAA\"> <img src=\"local dir/b.png\"></p>"_s
                                 << u"![Obraz](https://x.org/a.png) ![](local%20dir/b.png)\n"_s;
-        QTest::newRow("table") << u"<table><tr><th>Nazwa</th><th>Cena</th></tr>"
-                                  u"<tr><td>a|b</td><td>5 <b>zł</b></td></tr><tr><td></td><td>x<br>y</td></tr></table>"_s
-                               << u"| Nazwa | Cena |\n| --- | --- |\n| a\\|b | 5 **zł** |\n|  | x y |\n"_s;
+        QTest::newRow("table")
+                << u"<table><tr><th>Nazwa</th><th>Cena</th></tr>"
+                   u"<tr><td>a|b</td><td>5 <b>zł</b></td></tr><tr><td></td><td>x<br>y</td></tr></table>"_s
+                << u"| Nazwa | Cena |\n| --- | --- |\n| a\\|b | 5 **zł** |\n|  | x y |\n"_s;
         QTest::newRow("pre with language")
                 << u"<pre><code class=\"language-cpp\">int x = 1;\nreturn x;</code></pre><p>po</p>"_s
                 << u"```cpp\nint x = 1;\nreturn x;\n```\n\npo\n"_s;
@@ -379,14 +378,15 @@ private Q_SLOTS:
     {
         QTest::addColumn<QString>("html");
         QTest::addColumn<QString>("markdown");
-        const QString fraction = u"<mi>x</mi><mo>=</mo><mfrac><mrow><mo>−</mo><mi>b</mi></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac>"_s;
+        const QString fraction =
+                u"<mi>x</mi><mo>=</mo><mfrac><mrow><mo>−</mo><mi>b</mi></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac>"_s;
         // KaTeX: the annotation's TeX; the rendered copy is dropped.
-        QTest::newRow("katex inline")
-                << u"<p>Niech "_s + katex(u"x = \\frac{-b}{2a}"_s, fraction) + u" będzie pierwiastkiem równania.</p>"_s
-                << u"Niech $x = \\frac{-b}{2a}$ będzie pierwiastkiem równania.\n"_s;
-        QTest::newRow("katex display")
-                << u"<p>Wzór Einsteina:</p><p>"_s + katex(u"E = mc^{2}"_s, u"<mi>E</mi>"_s, true) + u"</p><p>wiąże masę z energią.</p>"_s
-                << u"Wzór Einsteina:\n\n$$E = mc^{2}$$\n\nwiąże masę z energią.\n"_s;
+        QTest::newRow("katex inline") << u"<p>Niech "_s + katex(u"x = \\frac{-b}{2a}"_s, fraction)
+                                                 + u" będzie pierwiastkiem równania.</p>"_s
+                                      << u"Niech $x = \\frac{-b}{2a}$ będzie pierwiastkiem równania.\n"_s;
+        QTest::newRow("katex display") << u"<p>Wzór Einsteina:</p><p>"_s + katex(u"E = mc^{2}"_s, u"<mi>E</mi>"_s, true)
+                                                  + u"</p><p>wiąże masę z energią.</p>"_s
+                                       << u"Wzór Einsteina:\n\n$$E = mc^{2}$$\n\nwiąże masę z energią.\n"_s;
         QTest::newRow("katex display in a paragraph")
                 << u"<p>Wynik: "_s + katex(u"\\sum_{i=1}^{n} i"_s, u"<mi>i</mi>"_s, true) + u" — tyle.</p>"_s
                 << u"Wynik:\n\n$$\\sum_{i=1}^{n} i$$\n\n— tyle.\n"_s;
@@ -403,11 +403,14 @@ private Q_SLOTS:
                 << u"**$x$** i [$y$](https://matma.example/)\n"_s;
         // MathJax 3: the assistive MathML (no TeX in it), converted; display="true" is a block.
         QTest::newRow("mathjax 3 inline")
-                << u"<p>Kwadrat <mjx-container class=\"MathJax\" jax=\"CHTML\"><mjx-math class=\"MJX-TEX\"><mjx-msup><mjx-mi class=\"mjx-i\"><mjx-c class=\"mjx-c1D465\"></mjx-c></mjx-mi></mjx-msup></mjx-math>"
+                << u"<p>Kwadrat <mjx-container class=\"MathJax\" jax=\"CHTML\"><mjx-math "
+                   u"class=\"MJX-TEX\"><mjx-msup><mjx-mi class=\"mjx-i\"><mjx-c "
+                   u"class=\"mjx-c1D465\"></mjx-c></mjx-mi></mjx-msup></mjx-math>"
                    "<mjx-assistive-mml unselectable=\"on\" display=\"inline\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\"><msup><mi>x</mi><mn>2</mn></msup></math></mjx-assistive-mml></mjx-container> rośnie.</p>"_s
                 << u"Kwadrat $x^2$ rośnie.\n"_s;
         QTest::newRow("mathjax 3 display")
-                << u"<mjx-container class=\"MathJax\" jax=\"SVG\" display=\"true\"><svg width=\"10\"><title>x</title><g><text>ZDUBLOWANE</text></g></svg>"
+                << u"<mjx-container class=\"MathJax\" jax=\"SVG\" display=\"true\"><svg "
+                   u"width=\"10\"><title>x</title><g><text>ZDUBLOWANE</text></g></svg>"
                    "<mjx-assistive-mml unselectable=\"on\" display=\"block\"><math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\"><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>a</mi><mi>i</mi></msub></math></mjx-assistive-mml></mjx-container>"_s
                 << u"$$\\sum_{i=1}^{n}a_i$$\n"_s;
         QTest::newRow("mathjax 3 data attribute")
@@ -417,11 +420,13 @@ private Q_SLOTS:
                 << u"<p>Dla <mjx-container><mjx-math>β2</mjx-math></mjx-container> mamy</p>"_s << u"Dla β2 mamy\n"_s;
         // MathJax 2: the script's TeX; the rendered spans are dropped, the display one a block.
         QTest::newRow("mathjax 2 inline")
-                << u"<p>Suma <span class=\"MathJax_Preview\" style=\"color: inherit;\"></span><span class=\"MathJax\" id=\"MathJax-Element-1-Frame\" tabindex=\"0\"><nobr><span>ZDUBLOWANE</span></nobr>"
+                << u"<p>Suma <span class=\"MathJax_Preview\" style=\"color: inherit;\"></span><span class=\"MathJax\" "
+                   u"id=\"MathJax-Element-1-Frame\" tabindex=\"0\"><nobr><span>ZDUBLOWANE</span></nobr>"
                    "<span class=\"MJX_Assistive_MathML\"><math><mi>α</mi></math></span></span><script type=\"math/tex\" id=\"MathJax-Element-1\">\\alpha + \\beta</script> jest.</p>"_s
                 << u"Suma $\\alpha + \\beta$ jest.\n"_s;
         QTest::newRow("mathjax 2 display")
-                << u"<p>Całka:</p><div class=\"MathJax_Display\"><span class=\"MathJax\" id=\"f\">ZDUBLOWANE</span></div>"
+                << u"<p>Całka:</p><div class=\"MathJax_Display\"><span class=\"MathJax\" "
+                   u"id=\"f\">ZDUBLOWANE</span></div>"
                    "<script type=\"math/tex; mode=display\" id=\"MathJax-Element-2\">\\int_0^1 x\\,dx = \\tfrac{1}{2}</script>"_s
                 << u"Całka:\n\n$$\\int_0^1 x\\,dx = \\tfrac{1}{2}$$\n"_s;
         QTest::newRow("mathjax 2 mathml script")
@@ -433,7 +438,8 @@ private Q_SLOTS:
                 << u"<p>x<script type=\"text/javascript\">var math = 1;</script>y</p>"_s << u"xy\n"_s;
         // The extension's copy of a page's math scripts (Readability removes scripts).
         QTest::newRow("math source element after MathJax 2's rendering")
-                << u"<p>Suma <span class=\"MathJax_Preview\"></span><span class=\"MathJax\" id=\"f\"><span>ZDUBLOWANE</span></span>"
+                << u"<p>Suma <span class=\"MathJax_Preview\"></span><span class=\"MathJax\" "
+                   u"id=\"f\"><span>ZDUBLOWANE</span></span>"
                    "<brulion-math-source type=\"math/tex\" id=\"f2\">\\alpha</brulion-math-source> jest.</p>"_s
                 << u"Suma $\\alpha$ jest.\n"_s;
         QTest::newRow("math source element")
@@ -442,9 +448,13 @@ private Q_SLOTS:
                 << u"Wzór $a < b$ i\n\n$$c^2$$\n"_s;
         // Wikipedia: the MathML with its annotation, or only the fallback picture's alt.
         QTest::newRow("wikipedia mathml")
-                << u"<p>Pole koła wynosi <span class=\"mwe-math-element mwe-math-element-inline\"><span class=\"mwe-math-mathml-inline mwe-math-mathml-a11y\" style=\"display: none;\">"
-                   "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" alttext=\"{\\displaystyle \\pi r^{2}}\"><semantics><mrow class=\"MJX-TeXAtom-ORD\"><mstyle displaystyle=\"true\" scriptlevel=\"0\"><mi>π</mi><msup><mi>r</mi><mrow><mn>2</mn></mrow></msup></mstyle></mrow>"
-                   "<annotation encoding=\"application/x-tex\">{\\displaystyle \\pi r^{2}}</annotation></semantics></math></span>"
+                << u"<p>Pole koła wynosi <span class=\"mwe-math-element mwe-math-element-inline\"><span "
+                   u"class=\"mwe-math-mathml-inline mwe-math-mathml-a11y\" style=\"display: none;\">"
+                   "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" alttext=\"{\\displaystyle \\pi "
+                   "r^{2}}\"><semantics><mrow class=\"MJX-TeXAtom-ORD\"><mstyle displaystyle=\"true\" "
+                   "scriptlevel=\"0\"><mi>π</mi><msup><mi>r</mi><mrow><mn>2</mn></mrow></msup></mstyle></mrow>"
+                   "<annotation encoding=\"application/x-tex\">{\\displaystyle \\pi "
+                   "r^{2}}</annotation></semantics></math></span>"
                    "<img src=\"https://wikimedia.example/svg/abc\" class=\"mwe-math-fallback-image-inline\" aria-hidden=\"true\" alt=\"{\\displaystyle \\pi r^{2}}\"></span>.</p>"_s
                 << u"Pole koła wynosi $\\pi r^{2}$.\n"_s;
         QTest::newRow("wikipedia fallback picture only")
@@ -474,8 +484,8 @@ private Q_SLOTS:
                 << u"<div class=\"math\">Matematyka dla dzieci</div>"_s << u"Matematyka dla dzieci\n"_s;
         // The text around: touching letters get a space, dollars of the text never join a formula.
         QTest::newRow("a letter touches a formula")
-                << u"<p>wektor"_s + katex(u"v"_s, u"<mi>v</mi>"_s) + u", "_s + katex(u"x"_s, u"<mi>x</mi>"_s) + u"ów i "_s
-                           + katex(u"a"_s, u"<mi>a</mi>"_s) + katex(u"b"_s, u"<mi>b</mi>"_s) + u"</p>"_s
+                << u"<p>wektor"_s + katex(u"v"_s, u"<mi>v</mi>"_s) + u", "_s + katex(u"x"_s, u"<mi>x</mi>"_s)
+                           + u"ów i "_s + katex(u"a"_s, u"<mi>a</mi>"_s) + katex(u"b"_s, u"<mi>b</mi>"_s) + u"</p>"_s
                 << u"wektor $v$, $x$ ów i $a$ $b$\n"_s;
         QTest::newRow("prices beside a formula")
                 << u"<p>Cena $10 i "_s + katex(u"x"_s, u"<mi>x</mi>"_s) + u", razem 15$</p>"_s
@@ -494,15 +504,12 @@ private Q_SLOTS:
                 << u"| wartość | wzór |\n| --- | --- |\n| moduł | $\\vert x\\vert + \\Vert v\\Vert$ |\n"_s;
         // Code is code.
         QTest::newRow("math in code stays")
-                << u"<pre><code>"_s + katex(u"x"_s, u"<mi>x</mi>"_s) + u"</code></pre>"_s
-                << QString();
+                << u"<pre><code>"_s + katex(u"x"_s, u"<mi>x</mi>"_s) + u"</code></pre>"_s << QString();
         QTest::newRow("dollars in a code block stay")
-                << u"<article><pre><code>cena = $5 + $x$</code></pre></article>"_s
-                << u"```\ncena = $5 + $x$\n```\n"_s;
+                << u"<article><pre><code>cena = $5 + $x$</code></pre></article>"_s << u"```\ncena = $5 + $x$\n```\n"_s;
         // Hostile input: our own marks and slots in a page, unclosed containers, a formula source
         // that is not TeX.
-        QTest::newRow("slots in the page")
-                << u"<p>a\uE0F40\uE0F5b\uE0F2c\uE0F3d</p>"_s << u"a0bcd\n"_s;
+        QTest::newRow("slots in the page") << u"<p>a\uE0F40\uE0F5b\uE0F2c\uE0F3d</p>"_s << u"a0bcd\n"_s;
         QTest::newRow("an unclosed container still converts the math in it")
                 << u"<p>x<span class=\"katex\"><span class=\"katex-mathml\"><math><annotation encoding=\"application/x-tex\">y</annotation></math></p><p>z</p>"_s
                 << u"x $y$\n\nz\n"_s;
@@ -545,26 +552,32 @@ private Q_SLOTS:
         row("a fraction", u"<mfrac><mn>1</mn><mn>2</mn></mfrac>"_s, u"\\frac{1}{2}"_s);
         row("a binomial", u"<mfrac linethickness=\"0\"><mi>n</mi><mi>k</mi></mfrac>"_s, u"\\binom{n}{k}"_s);
         row("a root with an index", u"<mroot><mi>x</mi><mn>3</mn></mroot>"_s, u"\\sqrt[3]{x}"_s);
-        row("a power of a sum", u"<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup>"_s,
-            u"(a+b)^2"_s);
-        row("a power of a sum without brackets", u"<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>"_s,
-            u"{a+b}^2"_s);
+        row("a power of a sum",
+            u"<msup><mrow><mo>(</mo><mi>a</mi><mo>+</mo><mi>b</mi><mo>)</mo></mrow><mn>2</mn></msup>"_s, u"(a+b)^2"_s);
+        row("a power of a sum without brackets",
+            u"<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>"_s, u"{a+b}^2"_s);
         row("a power of a number", u"<msup><mn>12</mn><mn>2</mn></msup>"_s, u"{12}^2"_s);
         row("an index and an exponent", u"<msubsup><mi>x</mi><mi>i</mi><mn>10</mn></msubsup>"_s, u"x_i^{10}"_s);
         row("a script of a script", u"<msup><msub><mi>x</mi><mi>i</mi></msub><mn>2</mn></msup>"_s, u"{x_i}^2"_s);
-        row("a sum", u"<munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>n</mi></munderover><msup><mi>q</mi><mi>k</mi></msup>"_s,
+        row("a sum",
+            u"<munderover><mo>∑</mo><mrow><mi>k</mi><mo>=</mo><mn>0</mn></mrow><mi>n</mi></munderover><msup><mi>q</mi><mi>k</mi></msup>"_s,
             u"\\sum_{k=0}^{n}q^k"_s);
-        row("an integral", u"<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo><mi>d</mi><mi>x</mi>"_s,
+        row("an integral",
+            u"<msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup><mi>f</mi><mo>(</mo><mi>x</mi><mo>)</mo><mi>d</mi><mi>x</mi>"_s,
             u"\\int_{0}^{1}f(x)dx"_s);
-        row("a limit", u"<munder><mi>lim</mi><mrow><mi>x</mi><mo>→</mo><mn>0</mn></mrow></munder><mfrac><mrow><mi>sin</mi><mo>⁡</mo><mi>x</mi></mrow><mi>x</mi></mfrac>"_s,
+        row("a limit",
+            u"<munder><mi>lim</mi><mrow><mi>x</mi><mo>→</mo><mn>0</mn></mrow></munder><mfrac><mrow><mi>sin</mi><mo>⁡</mo><mi>x</mi></mrow><mi>x</mi></mfrac>"_s,
             u"\\lim_{x\\to0}\\frac{\\sin x}{x}"_s);
-        row("accents", u"<mover><mi>x</mi><mo>¯</mo></mover><mover><mi>v</mi><mo>→</mo></mover><mover accent=\"true\"><mi>a</mi><mo>^</mo></mover>"_s,
+        row("accents",
+            u"<mover><mi>x</mi><mo>¯</mo></mover><mover><mi>v</mi><mo>→</mo></mover><mover accent=\"true\"><mi>a</mi><mo>^</mo></mover>"_s,
             u"\\overline{x}\\vec{v}\\hat{a}"_s);
-        row("an underline and an overset", u"<munder><mi>x</mi><mo>_</mo></munder><mover><mo>=</mo><mi>def</mi></mover>"_s,
+        row("an underline and an overset",
+            u"<munder><mi>x</mi><mo>_</mo></munder><mover><mo>=</mo><mi>def</mi></mover>"_s,
             u"\\underline{x}\\overset{\\mathrm{def}}{=}"_s);
         row("Greek letters", u"<mi>α</mi><mi>β</mi><mi>Ω</mi><mi>φ</mi><mi>ϕ</mi><mi>ε</mi>"_s,
             u"\\alpha\\beta\\Omega\\varphi\\phi\\varepsilon"_s);
-        row("a word as an identifier", u"<mi>abc</mi><mi mathvariant=\"normal\">d</mi><mi mathvariant=\"bold\">v</mi>"_s,
+        row("a word as an identifier",
+            u"<mi>abc</mi><mi mathvariant=\"normal\">d</mi><mi mathvariant=\"bold\">v</mi>"_s,
             u"\\mathrm{abc}\\mathrm{d}\\mathbf{v}"_s);
         row("mathematical alphanumerics", u"<mi>𝑥</mi><mi>𝔸</mi><mi>ℝ</mi>"_s, u"x\\mathbb{A}\\mathbb{R}"_s);
         row("text with Polish letters and specials", u"<mtext>dla każdego_x &amp; 50%</mtext>"_s,
@@ -572,13 +585,17 @@ private Q_SLOTS:
         row("spaces", u"<mi>a</mi><mspace width=\"1em\"></mspace><mi>b</mi><mtext> </mtext><mi>c</mi>"_s,
             u"a\\quad b\\ c"_s);
         row("a decimal comma", u"<mn>0,5</mn><mo>+</mo><mn>1.5</mn>"_s, u"0{,}5+1.5"_s);
-        row("a matrix", u"<mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr></mtable><mo>)</mo></mrow>"_s,
+        row("a matrix",
+            u"<mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>0</mn></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mn>1</mn></mtd></mtr></mtable><mo>)</mo></mrow>"_s,
             u"\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}"_s);
-        row("cases", u"<mrow><mo>{</mo><mtable><mtr><mtd><mi>x</mi></mtd><mtd><mtext>dla </mtext><mi>x</mi><mo>&gt;</mo><mn>0</mn></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mtext>w p.p.</mtext></mtd></mtr></mtable></mrow>"_s,
+        row("cases",
+            u"<mrow><mo>{</mo><mtable><mtr><mtd><mi>x</mi></mtd><mtd><mtext>dla </mtext><mi>x</mi><mo>&gt;</mo><mn>0</mn></mtd></mtr><mtr><mtd><mn>0</mn></mtd><mtd><mtext>w p.p.</mtext></mtd></mtr></mtable></mrow>"_s,
             u"\\begin{cases} x & \\text{dla }x>0 \\\\ 0 & \\text{w p.p.} \\end{cases}"_s);
         row("fences", u"<mfenced open=\"[\" close=\"]\"><mi>a</mi><mi>b</mi></mfenced>"_s, u"[a,b]"_s);
         row("a braced set", u"<mo>{</mo><mn>1</mn><mo>,</mo><mn>2</mn><mo>}</mo>"_s, u"\\{1,2\\}"_s);
-        row("semantics without TeX", u"<semantics><mrow><mi>y</mi></mrow><annotation encoding=\"MathML-Content\">ignored</annotation></semantics>"_s, u"y"_s);
+        row("semantics without TeX",
+            u"<semantics><mrow><mi>y</mi></mrow><annotation encoding=\"MathML-Content\">ignored</annotation></semantics>"_s,
+            u"y"_s);
         row("an old square root", u"<mo>√</mo><mn>2</mn>"_s, u"\\sqrt{2}"_s);
         row("a control word before a letter", u"<mi>π</mi><mi>r</mi><mo>≤</mo><mi>x</mi>"_s, u"\\pi r\\le x"_s);
         row("an unknown element's text", u"<mglyph>ż</mglyph>"_s, u"\\text{ż}"_s);
@@ -708,10 +725,11 @@ private Q_SLOTS:
                 return u"[["_s + label + u"]]"_s;
             return std::nullopt;
         };
-        const HtmlMarkdown r = htmlToMarkdown(u"<p><img src=\"/etc/passwd\"><img src=\"file:///dev/zero\" alt=\"zero\">"
-                                              u"<img src='data:image/png;base64,iVBO' alt=\"Wykres &amp; dane\"></p>"
-                                              u"<p><a href=\"inna.html\">Inna</a> <a href=\"https://x.org\">x</a></p>"_s,
-                                              o);
+        const HtmlMarkdown r =
+                htmlToMarkdown(u"<p><img src=\"/etc/passwd\"><img src=\"file:///dev/zero\" alt=\"zero\">"
+                               u"<img src='data:image/png;base64,iVBO' alt=\"Wykres &amp; dane\"></p>"
+                               u"<p><a href=\"inna.html\">Inna</a> <a href=\"https://x.org\">x</a></p>"_s,
+                               o);
         QCOMPARE(seen.size(), 3);
         QCOMPARE(seen[0].src, u"/etc/passwd"_s);
         QCOMPARE(seen[1].src, u"file:///dev/zero"_s);
@@ -866,76 +884,26 @@ private Q_SLOTS:
     {
         QFETCH(QString, html);
         QFETCH(QString, markdown);
-        int parts = 0;
-        detail::splitLongLists(html, 100, &parts);
-        QVERIFY(parts > 0);
         QCOMPARE(htmlToMarkdown(html).markdown, markdown);
-        QCOMPARE(detail::htmlToMarkdownWithListLimit(html, {}, NoListLimit).markdown, markdown);
-        QCOMPARE(htmlToPlainText(html), detail::htmlToPlainTextWithListLimit(html, NoListLimit));
     }
 
-    void splitListsKeepOutput()
+    void generatedDocumentsConvert()
     {
-        // Property: splitting lists (after every item, or every 2nd / 3rd) changes nothing in the
-        // Markdown or the plain text of any document.
-        constexpr int Documents = 1500;
+        // Property: hostile documents (lists in their thousands of shapes, unclosed and stray tags,
+        // comments, `<` in text, checkbox classes, pre, tables) convert, and nothing of the
+        // conversion's own markers leaks into the Markdown or the plain text.
         HtmlListGenerator gen(20261017);
-        int split = 0; // documents with a list split after every item
-        for (int n = 0; n < Documents; ++n) {
+        for (int n = 0; n < 1500; ++n) {
             const QString html = gen.document();
-            const QString whole = detail::htmlToMarkdownWithListLimit(html, {}, NoListLimit).markdown;
-            for (const int limit : {1, 2, 3}) {
-                int parts = 0;
-                detail::splitLongLists(html, limit, &parts);
-                if (limit == 1 && parts > 0)
-                    ++split;
-                const QString md = detail::htmlToMarkdownWithListLimit(html, {}, limit).markdown;
-                QVERIFY2(md == whole,
-                         qPrintable(u"limit %1, html:\n%2\nwhole:\n%3\nsplit:\n%4"_s.arg(limit).arg(html, whole, md)));
+            const QString md = htmlToMarkdown(html).markdown;
+            const QString text = htmlToPlainText(html);
+            for (const QString &out : {md, text}) {
+                QVERIFY2(!out.contains(u"brulion-img:"_s), qPrintable(html));
+                QVERIFY2(std::ranges::none_of(out,
+                                              [](QChar c) { return c.unicode() >= 0xE000 && c.unicode() <= 0xE003; }),
+                         qPrintable(html));
             }
-            const QString text = detail::htmlToPlainTextWithListLimit(html, NoListLimit);
-            QVERIFY2(detail::htmlToPlainTextWithListLimit(html, 1) == text, qPrintable(html));
         }
-        QVERIFY2(split > Documents / 4, qPrintable(QString::number(split))); // the splitting was exercised
-    }
-
-    void splitLongListsLeavesOthers_data()
-    {
-        QTest::addColumn<QString>("html");
-        const QString items = u"<li>a</li>"_s.repeated(5);
-        QTest::newRow("short list") << u"<ul>"_s + u"<li>a</li>"_s.repeated(3) + u"</ul>"_s;
-        QTest::newRow("start fragment") << u"<!--StartFragment--><ul>"_s + items + items + u"</ul>"_s;
-        QTest::newRow("void end tag") << u"<ul>"_s + items + u"</br>"_s + items + u"</ul>"_s;
-        QTest::newRow("entity in a tag name") << u"<ul>"_s + items + u"<l&#105;>b"_s + items + u"</ul>"_s;
-        QTest::newRow("slash in the start tag") << u"<ul / class=x>"_s + items + items + u"</ul>"_s;
-        QTest::newRow("unquoted value with a quote") << u"<ul class=a\"b>"_s + items + items + u"</ul>"_s;
-        QTest::newRow("single quote after backslash") << u"<ol title='a\\'>"_s + items + items + u"</ol>"_s;
-        QTest::newRow("items inside an inline element") << u"<ul><li><b>x"_s + items + items + u"</ul>"_s;
-        QTest::newRow("no list") << u"<p>"_s + u"<li>a"_s.repeated(10) + u"</p>"_s;
-    }
-
-    void splitLongListsLeavesOthers()
-    {
-        QFETCH(QString, html);
-        int parts = -1;
-        QCOMPARE(detail::splitLongLists(html, 3, &parts), html);
-        QCOMPARE(parts, 0);
-    }
-
-    void splitLongListsSplitsAtItems()
-    {
-        int parts = 0;
-        QString split = detail::splitLongLists(u"<OL start=3 class=\"x\">\n<li>a<li>b</li> <li>c<ol><li>d</ol>e</ol>"_s,
-                                               2, &parts);
-        QCOMPARE(parts, 1);
-        // The parts' number prefix: a marker, a nonce (hash of the document), the list's number.
-        static const QRegularExpression nonce(u"\uE004[0-9a-f]+:"_s);
-        QVERIFY(split.contains(nonce));
-        split.replace(nonce, u"#:"_s);
-        QCOMPARE(
-                split,
-                u"<ol start=3 class=\"x\" style=\"-qt-list-number-prefix:'#:0'; margin-bottom:0px\">\n<li>a<li>b</li> "
-                u"</ol><ol start=3 class=\"x\" style=\"-qt-list-number-prefix:'#:0'; margin-top:0px\"><li>c<ol><li>d</ol>e</ol>"_s);
     }
 
     void listPartPrefixCannotBeForged()

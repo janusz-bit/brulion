@@ -1,5 +1,5 @@
 // HTML -> Brulion Markdown (docs/SYNTAX.md) for importers (Evernote ENML, HTML files, rich text
-// of other apps). Part of the io module — see io/io.h for the overview. Uses QtGui.
+// of other apps). Part of the io module — see io/io.h for the overview. QtCore only (io/htmldom.h).
 #pragma once
 
 #include <QString>
@@ -44,16 +44,16 @@ struct HtmlMarkdown {
     QString title;    ///< the document's <title>, empty when none
 };
 
-/// Convert HTML to Markdown. The HTML is parsed by QTextDocument (never loading any resource:
-/// no files, no network; scripts and styles are dropped) and Markdown is written from the
-/// document model: headings, paragraphs (`<div>` lines stay lines), bullet / numbered / nested
+/// Convert HTML to Markdown. The HTML is parsed by the io module's own parser (io/htmldom.h:
+/// never loading any resource — no files, no network; scripts and styles are dropped) and
+/// Markdown is written from its tree: headings, paragraphs (`<div>` lines stay lines), bullet / numbered / nested
 /// lists, checkboxes (`<input type="checkbox">` -> `- [ ]` / `- [x]`), **bold**, *italic*,
 /// ~~strike~~, ==highlight== (`<mark>`, background colour), `code`, fenced code (`<pre>`, with
 /// the language of `class="language-x"` / `lang-x` on the `<code>` or the `<pre>`, `data-lang`,
 /// `data-language`, `lang`, GitHub's `highlight-source-x` around it), blockquotes, rules, GFM
 /// tables (`|` escaped), links and images (a lazily loaded picture by its `data-src`,
 /// `data-lazy-src`, `data-original` or the largest `srcset` candidate when `src` is empty or a
-/// data: placeholder). The HTML5 elements QTextDocument does not know — `article`, `section`,
+/// data: placeholder). The HTML5 sections and groups — `article`, `section`,
 /// `header`, `footer`, `nav`, `aside`, `main`, `figure`, `details`, `address`, `hgroup`, `search`
 /// — are blocks, so their texts never run together; a `<figcaption>` is a paragraph of its own in
 /// italics, a `<summary>` one in bold. Text is escaped so it is not read as Markdown syntax, also where its dollars
