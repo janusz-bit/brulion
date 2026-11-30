@@ -3101,6 +3101,88 @@ protocol at a time, each behind the platform it is in (no Qt), each tested on a 
   from it when the app or `closeWindow` ends it) — the gallery and the tests open the platform's
   window before the App.
 
+### M4, the browser: Atrament on a canvas without Qt (built 2026-11-30)
+
+Atrament's own browser platform: `src/atrament/web/`, Emscripten, no Qt — the gallery as
+`atrament-gallery-web`, a static site of four files (`scripts/atrament-web-build.sh`; Atrament alone
+through `scripts/atrament-cross`, the Qt-free build the Win32 platform shares). Two modules:
+
+* **`web`** (pure, built everywhere, tested natively by `tst_atrament_web`): the DOM's
+  `KeyboardEvent.key` / `code` as the Qt host's Keystrokes (`ArrowLeft` → `left`, `F5` → `f5`, a
+  letter lower-case with its typed text; AltGr's letters — Windows browsers report AltGr as Ctrl+Alt
+  — typed, not shortcuts; with Ctrl or Super on a layout whose key is no ASCII letter, the key's
+  position: Ctrl+С on a Russian layout is `ctrl-c`; modifiers alone, dead keys and the input
+  method's `Process` / `Unidentified` are none), mouse buttons, the wheel's three delta modes (lines
+  of 40 px, pages of the view), CSS cursors — and **WebInput**, the page's events as PlatformInput
+  (the mouse with the browser's own click count, the first finger as a touch pointer, a cancelled
+  touch as a cancelled release) and the hidden textarea's text as InputHandler calls: a composition
+  marked (`replaceAndMarkText`), its end or typed text committed (`replaceText`),
+  `deleteContentBackward` as Backspace, a paste as the clipboard and then ctrl-v.
+* **`webplatform`** (Emscripten only): **WebPlatform** — one window, the page's `<canvas
+  id="atrament">` at its CSS size and `devicePixelRatio`; frames at `requestAnimationFrame`; tasks
+  and timers as `emscripten_set_timeout` (cancelled by id); the scene drawn by the CPU renderer (D6)
+  into a RasterTarget at device pixels and shown with `putImageData` as it is (cleared to opaque
+  white, a frame stays opaque, and an opaque pixel's premultiplied bytes are ImageData's straight
+  ones: no copy) — and its page half, `atramentweb.js` (an Emscripten `--js-library`): the DOM's
+  listeners hand their events over as numbers and UTF-16 strings.
+
+**Text and the keyboard.** A hidden `<textarea>` takes the keyboard while an element takes text
+(`inputStateChanged`: placed at the caret, so the input method's candidate window and a phone's
+keyboard know where, with an `inputmode` from the element's purpose); otherwise the focusable canvas
+has it. A key that types is the keydown's (its default prevented, so the textarea stays empty); the
+input method's keys (`isComposing`, keyCode 229) are left to it: `compositionupdate` marks its text,
+`compositionend` commits it. Android's keyboards in Chrome send no keys but `input` events
+(`insertText`, `deleteContentBackward`, `insertLineBreak`); the textarea holds one space, so a
+Backspace at the start of a field still arrives. **The clipboard**: ctrl-c lets the app copy (into
+the platform's clipboard), then the browser's `copy` event takes that text (and
+`navigator.clipboard.writeText` where the page may, for a menu's Copy); ctrl-v waits for the `paste`
+event, whose text becomes the platform's clipboard before the app gets ctrl-v — the browser gives a
+page the clipboard only in those events.
+
+**Accessibility** (D13's browser half; `web/webaccessibility.h`): the browser's screen readers read
+the page's DOM, so the window's tree becomes a hidden one — an element per node, absolutely placed
+over the canvas where the node is (so a phone's touch exploration finds it), with its ARIA role
+(`button`, `checkbox`, `tab`, `textbox`, `heading` with `aria-level`, `slider` with its values…;
+static text as text), its name as `aria-label`, its states (`aria-checked`, `aria-selected`,
+`aria-disabled`, `aria-expanded`, `aria-readonly`); the focused node is the canvas's
+`aria-activedescendant` and names the textarea that takes its text. A screen reader's click on an
+element and its focus come back as Click and Focus actions. C++ gives the page a snapshot (one line
+a node, tab-separated, ids in hexadecimal: a JavaScript number has 53 bits) after each frame that
+changed the tree; the page's script moves an element only when it is not where it belongs, so a
+frame that changed nothing changes no DOM. No browser tells a page that a screen reader runs: the
+tree is off until the page's "enable accessibility" button (the first thing a screen reader finds,
+visually hidden; the page's own `#atrament-a11y-enable` in its language, else an English one) is
+activated — what Flutter's web engine does. It shows where the keyboard reaches it (a skip link's
+pattern); keys pressed while a screen reader's focus is on a node go to Atrament; the layer and the
+textarea are `translate="no"` (a page translator would change names apart from the canvas's text).
+The gallery's page: `color-scheme: dark`, `theme-color`, zoom never blocked, no rubber band with a
+fine pointer, the canvas's gestures its own (`touch-action: none`).
+
+**Tests.** `tst_atrament_web` (natively, 22 functions): keys, AltGr, Ctrl on another layout
+(Russian, German, AZERTY's digits), the letters' lower case, buttons, wheel modes, cursors, WebInput
+into a real TextInput on the test platform (Polish typing, a composition marked then committed or
+cancelled, Android's text and Backspace, a paste), ARIA roles and the DOM snapshot of a real
+window's tree (a checkbox clicked by its id unchecked in the next one), node ids both ways, the
+gallery's font folder and options. In headless Chromium, `tests/atrament/web/atrament-web.mjs
+--check` (CDP; 22 checks): the first frame, a click choosing a section, keys typing Polish letters,
+Backspace, a composition (`Input.imeSetComposition`) shown then committed, Android's `input` events,
+ctrl-a ctrl-c and the `copy` event's text, a `paste` event, the wheel and a finger scrolling the
+long list, and the browser's own accessibility tree (`Accessibility.getFullAXTree`: what a screen
+reader reads) — the enable button (out of sight, shown when the keyboard reaches it), the gallery's tabs and heading once it is pressed, a tab chosen
+by a click on its hidden element and marked selected.
+
+**Measured** (docs/PERFORMANCE.md "Atrament in the browser"): the first visit is 1.03 MB with
+brotli (the wasm 0.46 MB, the fonts 0.55 MB) against 13.5–17 MB of Qt for WebAssembly's Brulion,
+its first frame 0.64 s after the navigation at 20 Mbit/s; with the CPU throttled 4×, a scroll
+step's frame 6.8 ms and a keystroke's 21 ms (median), every frame the whole window's CPU raster —
+WebAssembly SIMD (`-msimd128`) and `-O3` made them 4× and 9× faster than `-Os` without.
+
+**Not yet**: WebGPU / WebGL2 (the GPU stream's renderer: until then every frame is a whole-window
+CPU raster), damage (only the changed rectangle rastered and put), the pen, pinch zoom, a second
+window, the textarea mirroring the field's text around the caret (Gboard's autocorrect and
+suggestions want it), drag and drop, IME on a real phone (Gboard in Chrome on Android) and in
+Firefox and Safari.
+
 ## Risks
 
 * **Input methods on Android** are the hardest single part (composition regions, autocorrect,

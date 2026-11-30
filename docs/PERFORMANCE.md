@@ -4098,6 +4098,64 @@ to apply), at the cost of the program's address randomisation, which the hardene
 on purpose (docs/ARCHITECTURE.md "Build, test, packaging": hardening). Kept as it is: one process
 of Brulion runs at a time on a desktop; `brulion-cli` and Android's background check are the others.
 
+### Atrament in the browser (2026-11-30)
+
+Atrament's gallery on its own browser platform, no Qt (docs/ATRAMENT.md "M4, the browser"):
+`atrament-gallery-web` built by `scripts/atrament-web-build.sh` (Emscripten 5.0.5, Release `-O3
+-msimd128`) and measured by `tests/atrament/web/atrament-web.mjs --bench` in headless Chromium at
+1100 × 800 (CSS px, scale 1): sizes compressed as a CDN would (gzip -9, brotli 11), first visits in a
+fresh profile each with the network at 20 Mbit/s and 40 ms (`--throttle 20000,40`) until the first
+frame is on the canvas, then — the CPU throttled 4× as the phone stand-in — 60 wheel steps of the long
+list and 17 letters typed into a field, each frame's time (elements, layout, scene, the whole
+window's CPU raster and `putImageData`). The machine was shared with other builds (load 10–37 on 16
+cores): the frame times are of one run each and move with it; sizes and bytes do not.
+
+Measured on 2026-11-30 at load 7–9 (5 first visits; the frames of one run):
+
+| first visit | raw | gzip | brotli |
+|---|---:|---:|---:|
+| `atrament-gallery-web.wasm` (Atrament, HarfBuzz, the gallery, the accessibility bridge) | 1.63 MB | 0.60 MB | 0.46 MB |
+| `.js` (Emscripten's runtime, the page's half `atramentweb.js`) | 80 kB | 23 kB | 20 kB |
+| `.data` (the fonts: Inter ×6, Literata ×4, JetBrains Mono ×2, Emoji, Math) | 1.62 MB | 0.83 MB | 0.55 MB |
+| all, with the page | 3.33 MB | 1.45 MB | **1.03 MB** |
+| Brulion on Qt for WebAssembly, the whole app (gzip, "web first visit" above) | | 13.5 MB | |
+| GPUI's prototype, wasm with 0.7 MB of fonts (docs/GPUI-EVALUATION.md on `t3/gpui-evaluation`) | 9.7 MB | 3.65 MB | 2.53 MB |
+
+| | Atrament | GPUI's prototype (its report, no network throttling) |
+|---|---:|---:|
+| navigation → first frame, 20 Mbit/s and 40 ms | **641 ms** (max 661) | 759 ms (unthrottled) |
+| a scroll step's frame at 4× CPU, median / p95 | 6.8 / 10.2 ms (CPU raster, whole window) | 6.0 / 6.9 ms (GPU, SwiftShader) |
+| a keystroke's frame at 4× CPU, median / p95 | 21.1 / 22.5 ms | 4.9 / 7.5 ms |
+| wasm linear memory after both | 16.4 MB | 14.7 MB |
+
+The build's choice, at a similar load (10–13) and 4× CPU, frame median / p95 in ms:
+
+| build | wasm brotli | scroll step | keystroke |
+|---|---:|---:|---:|
+| MinSizeRel (`-Os`), no SIMD (load 21–37) | 352 kB | 39.6 / 86 | 224 / 348 |
+| `-Os -msimd128` (load 26) | 350 kB | 24.0 / 55 | 111 / 213 |
+| `-Os -msimd128` | 350 kB | 10.4 / 12.8 | 50.0 / 53.1 |
+| `-O2 -msimd128` | 406 kB | 16.4 / 19.5 | 38.4 / 42.2 |
+| **`-O3 -msimd128`** | 412 kB | **9.5 / 11.9** | **23.8 / 26.2** |
+
+What it says:
+
+* **A first visit of Atrament is about a thirteenth of Qt for WebAssembly's** and under the M5 gate
+  of 6 MB with room for the app around it: the framework with HarfBuzz is 0.46 MB brotli, the
+  fonts more than that. The first frame came 0.64 s after the navigation at 20 Mbit/s (1.0–1.2 s
+  in the earlier runs, the machine at load 21–37), most of it the download (≈ 0.4 s for 1.03 MB
+  at 20 Mbit/s plus the round trips), then compiling and the first frame's shaping.
+* **WebAssembly SIMD** (every browser since 2021–23: Chrome 91, Firefox 89, Safari 16.4) turns the
+  CPU renderer's vector paths (`raster.cpp`'s `vector_size` lanes) into wasm's v128 instead of
+  scalar code: 2× on every frame. `-O3` against `-Os` costs 62 kB brotli and halves a keystroke's
+  frame again (the text system's shaping and line layout inline).
+* **A frame is the whole window's CPU raster** (1100 × 800 = 0.9 Mpx a frame), shown with
+  `putImageData` without a copy (an opaque frame's premultiplied bytes are ImageData's): until the
+  GPU stream's WebGPU / WebGL2 renderer, a scroll step is as quick as GPUI's on SwiftShader, a
+  keystroke 4× slower (its frame shapes and lays out the field's line again). Two cheaper steps
+  before the GPU: rastering only the damaged rectangle (the Window knows what changed; an API the
+  framework's lead would add) and `putImageData` of only that rectangle.
+
 ### Atrament's views against M3 (2026-11-29)
 
 The views drawn by Atrament (docs/ATRAMENT.md "The views in Atrament (M3)", behind Settings →
