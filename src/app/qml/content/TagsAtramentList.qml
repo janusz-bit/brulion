@@ -33,7 +33,8 @@ AtramentView {
         badgeText: Theme.chipNeutralFg,
         textSize: Theme.textBase,
         smallSize: Theme.textXs,
-        rowHeight: Theme.listItemHeightTwoLine,
+        // (The new look: one line a tag, DESIGN.md "Rows".)
+        rowHeight: Theme.newLook ? Theme.listItemHeight : Theme.listItemHeightTwoLine,
         sideMargin: list.sideMargin,
         indent: Theme.touchUi ? 22 : 20,
         bottomMargin: Theme.narrow ? Theme.space16 + Theme.space8 : Theme.space6,
@@ -42,7 +43,13 @@ AtramentView {
         gap: Theme.touchUi ? 14 : 10,
         buttonSize: Theme.touchUi ? 36 : 28,
         nested: list.nested,
-        uiFamily: Theme.fontUi
+        uiFamily: Theme.fontUi,
+        // (The new look, Theme.newLook — DESIGN.md "Rows (menu-sheet style)", docs/REDESIGN.md
+        // "Screens → Tags": its fields from `newLook` on; off, the view reads none of them.)
+        newLook: Theme.newLook,
+        guide: Theme.guide,
+        metaSize: Theme.textXs,
+        metaFamily: Theme.fontMono
     })
     Accessible.role: Accessible.List
     Accessible.name: qsTr("Tags")

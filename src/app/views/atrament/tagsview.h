@@ -57,7 +57,17 @@ struct TagsLook {
     bool nested = false;      // sorted A–Z, not filtered: nested tags by their last part, indented
     std::u16string uiFamily;
 
-    // From AtramentView.viewLook: its fields by name (the colours, the sizes, nested, uiFamily).
+    // The new look (Theme.newLook; DESIGN.md "Rows (menu-sheet style)", docs/REDESIGN.md "Screens →
+    // Tags"): one line a tag — the "#" in ink faint, the name, the page it names in meta, its count
+    // trailing in meta —, a sub-tag's guide under each ancestor's "#"; off, the fields below are not
+    // read.
+    bool newLook = false;
+    atrament::Color guide = atrament::rgba(0x8c959f40); // Theme.guide
+    float metaSize = 11;                                // Theme.textXs
+    std::u16string metaFamily;                          // Theme.fontMono
+
+    // From AtramentView.viewLook: its fields by name (the colours, the sizes, nested, uiFamily; the
+    // new look's newLook, guide, metaSize, metaFamily).
     static TagsLook fromMap(const QVariantMap &look);
 };
 
@@ -97,7 +107,10 @@ public:
 
 private:
     atrament::AnyElement renderRow(std::size_t row);
+    atrament::Div rowFrame(int row, const RowData &d, bool current, bool nested) const;
+    atrament::AnyElement newLookRow(int row, const RowData &d, bool current, bool nested);
     atrament::AnyElement trailing(int row, const RowData &d, bool current);
+    atrament::AnyElement overviewButton(int row, const QString &tag);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part == Part::Row); }
     bool keyDown(const atrament::KeyDownEvent &e, atrament::Context<TagListView> &cx);
     void act(const QString &action, const QVariantMap &args) const;

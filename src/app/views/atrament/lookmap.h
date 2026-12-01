@@ -160,6 +160,27 @@ inline atrament::Div inUiFont(atrament::Div &&root, const ThemeTokens &tokens)
     return std::move(root);
 }
 
+// A ghost button (DESIGN.md "Buttons": an icon or a word, its hover a layer up): its corners, the
+// hover's colour, its name for screen readers, `clicked` on a click (the click kept from the row
+// under it). Its size and content are the caller's.
+template<class Clicked>
+atrament::Div ghostButton(float radius, atrament::Color hover, const QString &name, Clicked clicked)
+{
+    return atrament::div()
+            .relative()
+            .flexRow()
+            .itemsCenter()
+            .rounded(radius)
+            .hover([hover](atrament::Style &s) { s.background = atrament::Background::solid(hover); })
+            .cursorPointer()
+            .role(atrament::Role::Button)
+            .ariaLabel(name.toStdU16String())
+            .onClick([clicked](const atrament::ClickEvent &, atrament::Window &w, atrament::App &) {
+                clicked();
+                w.stopPropagation();
+            });
+}
+
 // A request's arguments with the pointer where it was asked (x, y: a menu opened there).
 inline QVariantMap withPointer(QVariantMap args, atrament::Point at)
 {
@@ -218,6 +239,16 @@ Look withFieldsFrom(Look t, const QVariantMap &map, const std::pair<const char *
         if (const QString name = QString::fromLatin1(key); map.contains(name))
             t.*field = read(map.value(name));
     return t;
+}
+
+// lookFrom with the look's switches and its font families too (a field the map lacks keeps its
+// default).
+template<class Look, std::size_t C, std::size_t S, std::size_t F, std::size_t T>
+Look lookFrom(const QVariantMap &look, const ColorField<Look> (&colors)[C], const SizeField<Look> (&sizes)[S],
+              const FlagField<Look> (&flags)[F], const TextField<Look> (&families)[T])
+{
+    return withFieldsFrom(lookFrom(look, colors, sizes, flags), look, families,
+                          [](const QVariant &v) { return v.toString().toStdU16String(); });
 }
 
 // A look's text field by name (a path, a name: what a view is told beside its colours and sizes).

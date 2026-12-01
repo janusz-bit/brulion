@@ -12,6 +12,8 @@
 #include <QStandardItemModel>
 #include <QTest>
 
+#include <cmath>
+#include <functional>
 #include <memory>
 
 using namespace brulion;
@@ -63,13 +65,14 @@ struct Harness {
     at::Entity<TagListView> view;
     QStringList actions;
 
-    explicit Harness(bool nested = false) : tw(platform->newWindow({600, 700}, 1))
+    explicit Harness(bool nested = false, const std::function<void(TagsLook &)> &styled = {})
+        : tw(platform->newWindow({600, 700}, 1))
     {
         model.appendRow(tag(u"praca"_s, u"Praca"_s, 12, 5, 0, u"Praca"_s, u"Praca"_s, {0, 1}));
         model.appendRow(tag(u"praca/projekt"_s, u"Praca/projekt"_s, 4, 2, 1, u"projekt"_s, u"Projekty firmy"_s));
         model.appendRow(tag(u"zakupy"_s, u"zakupy"_s, 1, 1, 0, u"zakupy"_s));
         view = app.newEntity<TagListView>(&model);
-        view.update(app, [this, nested](TagListView &v, at::Context<TagListView> &cx) {
+        view.update(app, [this, nested, styled](TagListView &v, at::Context<TagListView> &cx) {
             v.onAction = [this](const QString &action, const QVariantMap &args) {
                 QStringList parts{action};
                 for (auto it = args.cbegin(); it != args.cend(); ++it)
@@ -79,6 +82,8 @@ struct Harness {
             TagsLook look;
             look.nested = nested;
             look.match = at::rgb(0xd03050);
+            if (styled)
+                styled(look);
             v.setLook(look, cx);
         });
         app.openWindow(tw, view);
@@ -93,6 +98,14 @@ struct Harness {
     {
         tw.simulateKeystrokes(k);
         tw.settle();
+    }
+    int quads(at::Color colour)
+    {
+        int n = 0;
+        for (const at::Primitive &p : tw.lastScene()->primitives())
+            if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == colour)
+                ++n;
+        return n;
     }
     int glyphs(at::Color colour)
     {
@@ -116,8 +129,24 @@ private Q_SLOTS:
     void subtitles_data();
     void subtitles();
     void rowsFollowTheModel();
+    void newLookRows();
+    void newLookSubTagsGuided();
+    void oldLookUnchanged();
     void lookFromItsMap();
 };
+
+namespace {
+
+// The new look's fields (Theme.newLook; DESIGN.md "Rows"), distinct colours.
+void newLookFields(TagsLook &look, bool on)
+{
+    look.newLook = on;
+    look.guide = at::rgb(0x2a2b2c);
+    look.metaSize = 11;
+    look.metaFamily = u"Brulion Inter";
+}
+
+} // namespace
 
 // Each tag the list's item: its name, "N notes" (and the page it names when titled otherwise), its
 // count, the overview's button; the filter's matches in the accent and bold.
@@ -236,6 +265,71 @@ void TestAtramentTags::rowsFollowTheModel()
     QCOMPARE(h.tags().rowData(99).tag, QString());
 }
 
+// The new look's row (DESIGN.md "Rows (menu-sheet style)"): the "#" in ink faint, the name, the page
+// it names after it in meta, its count trailing in meta (no badge's pill) before the overview's
+// button; one line, read by screen readers as the name, its notes and its count.
+void TestAtramentTags::newLookRows()
+{
+    Harness h(false, [](TagsLook &l) { newLookFields(l, true); });
+    const TagsLook &look = h.tags().look();
+    QCOMPARE(h.tags().drawnRows(), 3);
+    const QString dump = h.dump();
+    for (const QString &item : {u"listItem \"Praca, 5 note(s), 12\""_s,
+                                u"listItem \"Praca/projekt, 2 note(s) · → Projekty firmy, 4\""_s,
+                                u"listItem \"zakupy, 1 note(s), 1\""_s})
+        QVERIFY2(dump.contains(item), qPrintable(item + u" in "_s + dump));
+    QCOMPARE(h.quads(look.badge), 0);
+    QCOMPARE(h.glyphs(look.badgeText), 0);
+    QCOMPARE(h.glyphs(look.tag), 0); // (the "#" in ink faint)
+    QCOMPARE(h.glyphs(look.match), 2); // ("Pr")
+    // The count in meta, its line's end before the overview's button; the name and the count on
+    // one line.
+    const at::Rect count = h.part(0, TagListView::Part::Badge);
+    QVERIFY(count.right() <= h.part(0, TagListView::Part::Overview).left());
+    QVERIFY(std::abs(count.center().y - h.part(0, TagListView::Part::Title).center().y) < 1.0f);
+    QVERIFY(h.glyphs(look.faint) >= 4); // (the counts "12", "4", "1")
+    QCOMPARE(h.part(0, TagListView::Part::Row).height(), look.rowHeight);
+    // "→ Projekty firmy" (ink muted) only where the tag names a page of another title.
+    auto mutedIn = [&](int row) {
+        const at::Rect r = h.part(row, TagListView::Part::Row);
+        int n = 0;
+        for (const at::Primitive &p : h.tw.lastScene()->primitives())
+            if (const auto *g = std::get_if<at::MonochromeSprite>(&p); g && g->color == look.muted && r.contains(g->bounds.center()))
+                ++n;
+        return n;
+    };
+    QCOMPARE(mutedIn(0), 0); // ("Praca" names "Praca")
+    QVERIFY(mutedIn(1) >= 10);
+    QCOMPARE(mutedIn(2), 0);
+}
+
+// The new look, nested (sorted A–Z, not filtered): a sub-tag under its tag, indented, a guide line
+// under each ancestor's "#" the row's height.
+void TestAtramentTags::newLookSubTagsGuided()
+{
+    Harness h(true, [](TagsLook &l) { newLookFields(l, true); });
+    const TagsLook &look = h.tags().look();
+    QCOMPARE(h.part(1, TagListView::Part::Title).left(), h.part(0, TagListView::Part::Title).left() + look.indent);
+    QCOMPARE(h.quads(look.guide), 1);
+    const at::Rect row = h.part(1, TagListView::Part::Row);
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *q = std::get_if<at::Quad>(&p); q && q->background.color == look.guide) {
+            QCOMPARE(q->bounds.height(), row.height());
+            QVERIFY(std::abs(q->bounds.center().x - (row.left() + 8 + look.iconSize / 2)) <= 0.5f); // (on whole pixels)
+        }
+}
+
+// With the new look off its fields change nothing: the same frame as a look without them.
+void TestAtramentTags::oldLookUnchanged()
+{
+    for (const bool nested : {false, true}) {
+        Harness before(nested);
+        Harness after(nested, [](TagsLook &l) { newLookFields(l, false); });
+        QVERIFY(before.tw.lastScene()->primitives() == after.tw.lastScene()->primitives());
+        QCOMPARE(after.dump(), before.dump());
+    }
+}
+
 void TestAtramentTags::lookFromItsMap()
 {
     const TagsLook look = TagsLook::fromMap({{u"tag"_s, QColor(u"#405060"_s)},
@@ -244,6 +338,10 @@ void TestAtramentTags::lookFromItsMap()
                                              {u"bottomMargin"_s, 96},
                                              {u"nested"_s, true},
                                              {u"buttonSize"_s, 36},
+                                             {u"newLook"_s, true},
+                                             {u"guide"_s, QColor(u"#2a2b2c"_s)},
+                                             {u"metaSize"_s, 11},
+                                             {u"metaFamily"_s, u"Brulion Mono"_s},
                                              {u"uiFamily"_s, u"Brulion Inter"_s}});
     QCOMPARE(look.tag, at::rgb(0x405060));
     QCOMPARE(look.rowHeight, 64.0f);
@@ -252,7 +350,12 @@ void TestAtramentTags::lookFromItsMap()
     QVERIFY(look.nested);
     QCOMPARE(look.buttonSize, 36.0f);
     QCOMPARE(look.uiFamily, std::u16string(u"Brulion Inter"));
+    QVERIFY(look.newLook);
+    QCOMPARE(look.guide, at::rgb(0x2a2b2c));
+    QCOMPARE(look.metaSize, 11.0f);
+    QCOMPARE(look.metaFamily, std::u16string(u"Brulion Mono"));
     QVERIFY(!TagsLook::fromMap({}).nested);
+    QVERIFY(!TagsLook::fromMap({}).newLook);
 }
 
 QTEST_MAIN(TestAtramentTags)

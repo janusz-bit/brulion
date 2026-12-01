@@ -338,25 +338,14 @@ at::AnyElement AgendaView::journalButton(int row, const RowData &d)
 {
     const AgendaView *self = this;
     const QString date = d.date;
-    return at::div()
-            .relative()
+    return ghostButton(m_look.radius, m_look.hover, dayWords("Open the journal of %1").arg(d.longLabel),
+                       [self, date] { self->act(u"journal"_s, {{u"date"_s, date}}); })
             .flexShrink0()
-            .flexRow()
-            .itemsCenter()
             .gap(6)
             .px(10)
             .py(4)
-            .rounded(m_look.radius)
-            .hover([look = m_look.hover](at::Style &s) { s.background = at::Background::solid(look); })
             .textSize(m_look.smallSize)
             .fontMedium()
-            .cursorPointer()
-            .role(at::Role::Button)
-            .ariaLabel(u16View(dayWords("Open the journal of %1").arg(d.longLabel)))
-            .onClick([self, date](const at::ClickEvent &, at::Window &w, at::App &) {
-                self->act(u"journal"_s, {{u"date"_s, date}});
-                w.stopPropagation();
-            })
             .child(editor::atr::iconElement(u"book-open"_s, 16, m_look.muted))
             .child(at::text(u16View(dayWords("Journal"))))
             .child(tracker(row, {Part::Journal}));
