@@ -3,6 +3,9 @@
 // without the WebGPU renderer, always the CPU's.
 
 #include "gpu/gpupresenter.h"
+#if defined(ATRAMENT_HAS_WEBGPU)
+#include "gpu/webgpurenderer.h"
+#endif
 #include "gpu/unavailablememory.h"
 #include "gpucases.h"
 
@@ -63,6 +66,9 @@ void TestAtramentGpuPresenter::aSurfaceThatCannotPresentLeavesTheCpu()
     QVERIFY(!gpu.present(NativeSurface{NativeSurface::Canvas{"#c"}}, scene, atlas, 10, 10, white()));
     QCOMPARE(gpu.status(), GpuPresenter::Status::Failed);
     QCOMPARE(gpu.framesPresented(), 0);
+    // Nothing of WebGPU stays for a window the CPU draws: its instance, adapter and device (3 MB
+    // of heap on Mesa's Vulkan) went with the failure.
+    QCOMPARE(WebGpuDevice::alive(), 0);
 #endif
 }
 

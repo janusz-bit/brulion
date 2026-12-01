@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -92,10 +93,23 @@ struct WebGpuDevice::Handles {
     }
 };
 
-WebGpuDevice::WebGpuDevice() : m_handles(std::make_unique<Handles>()) { }
+namespace {
+std::atomic<int> s_devicesAlive{0};
+} // namespace
+
+int WebGpuDevice::alive()
+{
+    return s_devicesAlive.load();
+}
+
+WebGpuDevice::WebGpuDevice() : m_handles(std::make_unique<Handles>())
+{
+    ++s_devicesAlive;
+}
 
 WebGpuDevice::~WebGpuDevice()
 {
+    --s_devicesAlive;
     if (m_handles->queue)
         wgpuQueueRelease(m_handles->queue);
     if (m_handles->device)

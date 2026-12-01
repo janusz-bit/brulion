@@ -44,6 +44,9 @@ public:
     WebGpuDevice(const WebGpuDevice &) = delete;
     WebGpuDevice &operator=(const WebGpuDevice &) = delete;
 
+    // How many devices live now (each holds its instance and adapter).
+    static int alive();
+
     std::string adapterName() const { return m_adapterName; }
     std::string backendName() const { return m_backendName; }
 

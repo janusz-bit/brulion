@@ -67,6 +67,9 @@ void fail(GpuPresenter::State &s, const std::string &why)
 #if defined(ATRAMENT_HAS_WEBGL2)
     s.webgl2Surface.reset();
 #endif
+    // And its share of the device: the last window drawing on the CPU lets the instance, the
+    // adapter and the device go (megabytes of the driver's heap kept for nothing).
+    s.device.reset();
     gpuLog("atrament: the CPU renderer draws (no GPU renderer: " + why + ")");
 }
 
