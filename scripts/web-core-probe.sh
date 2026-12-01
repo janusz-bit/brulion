@@ -44,7 +44,8 @@ if [[ -e /etc/NIXOS && -z ${BRULION_WASM_IN_NIX_SHELL:-} ]]; then
 fi
 if [[ -n $page ]]; then
     build=${build:-build-web-page-probe}
-    options=(-DBRULION_ATRAMENT=ON -DBRULION_WEB_PAGE_PROBE=ON)
+    # Drawn by Atrament's GPU renderer (WebGPU, WebGL2 where it is not; ?renderer=cpu the CPU's).
+    options=(-DBRULION_ATRAMENT=ON -DBRULION_WEB_PAGE_PROBE=ON -DBRULION_ATRAMENT_WEBGPU_WEB=ON)
     probes=(brulion-page-probe)
 else
     build=${build:-build-web-core-probe}
@@ -58,6 +59,8 @@ if [[ ! -f $build/build.ninja ]]; then
     cmake -S . -B "$build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$QT_WASM/lib/cmake/Qt6/qt.toolchain.cmake" \
         -DCMAKE_BUILD_TYPE=MinSizeRel -DQT_HOST_PATH="$QT_HOST" -DBRULION_BUILD_APP=OFF \
         "${options[@]}" >&2
+else
+    cmake -B "$build" "${options[@]}" >/dev/null # (a build dir from before an option was added)
 fi
 nice cmake --build "$build" --target "${probes[@]}" -j"${JOBS:-8}" >&2
 # Both probes: every function kept (the upper bound), and what a notebook's opening reaches (the

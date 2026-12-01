@@ -7,6 +7,9 @@
 // --page. Qt's image plugins (Svg, JPEG…) are not linked: pictures are the browser's decoders'
 // (Platform::decodeImageAsync), an SVG Atrament's (svgpicture.h), as M5 will have them.
 //
+// Drawn by the GPU (WebGPU, WebGL2 where it is not) unless the page says ?renderer=cpu
+// (scripts/web-core-probe.sh builds it with BRULION_ATRAMENT_WEBGPU_WEB).
+//
 // The first frame's fonts are preloaded at /fonts (CMakeLists.txt: Inter Regular and Bold, Brulion
 // Emoji, Brulion Math); the others are fetched from the site's fonts/ as the page runs and added
 // together with App::addFonts once all have come (the page draws again with them, once).
@@ -26,6 +29,7 @@
 #include <emscripten.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -99,10 +103,22 @@ void fetchLaterFonts()
                                    });
 }
 
+// The page's ?renderer=cpu|gpu|webgl2 as BRULION_ATRAMENT_RENDERER, which the GPU presenter reads
+// (gpu/gpupresenter.h: WebGPU, else WebGL2, else the CPU renderer).
+void rendererFromThePage()
+{
+    static const char *const renderers[] = {"cpu", "gpu", "webgl2"};
+    const int chosen = EM_ASM_INT(
+            { return ([ 'cpu', 'gpu', 'webgl2' ]).indexOf(new URLSearchParams(location.search).get('renderer')); });
+    if (chosen >= 0)
+        setenv("BRULION_ATRAMENT_RENDERER", renderers[chosen], 1);
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
+    rendererFromThePage();
     static auto *qt = new QGuiApplication(argc, argv);
     (void)qt;
     if (reachTheCore() != 0)

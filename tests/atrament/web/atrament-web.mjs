@@ -11,12 +11,14 @@
 //       [--throttle 20000,40] [--cpu-throttle 4] [--renderer cpu|gpu|webgl2] [--out results.json]
 //       [--first-visit-only | --no-frames]   (another site with Atrament's web platform, the page
 //       probe's: its first visits only, or the repeat visit too — not the gallery's frames)
-//   node tests/atrament/web/atrament-web.mjs --dist DIR --check-page [--shots DIR]
+//   node tests/atrament/web/atrament-web.mjs --dist DIR --check-page [--gpu] [--webgl2] [--shots DIR]
 //
 // --check-page (the page probe's site, scripts/web-core-probe.sh --page: the app's page drawn by
 // PageView without Qt Quick): the first frame, the core's work and the page printed, the sample
 // page's rows drawn by Atrament as in the app (only its properties foreign, the app's QML row),
-// no exception.
+// no exception. With --gpu / --webgl2: the page (its later fonts come) drawn by WebGPU / WebGL2
+// against ?renderer=cpu, as the gallery's sections below; --webgl2 on a page without navigator.gpu
+// (the GPU presenter's fallback by itself, said on the console).
 //
 // --check (exit code 1 on a failure): the first frame drawn, a click choosing a section, keys typed
 // into a field (Polish letters, Backspace), an input method's composition (CDP's imeSetComposition:
@@ -76,7 +78,8 @@ const SEARCH = [600, 602];
 const WEBGPU_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader',
   '--use-webgpu-adapter=swiftshader'];
 
-async function openPage(url, profile, { throttle, cpuThrottle, webgpu } = {}) {
+// `hideWebGpu`: no navigator.gpu on the page (a browser without WebGPU, whatever Chromium has).
+async function openPage(url, profile, { throttle, cpuThrottle, webgpu, hideWebGpu } = {}) {
   const b = await launchChromium(profile, { args: [`--window-size=${W},${H}`, '--lang=pl-PL', ...(webgpu ? WEBGPU_ARGS : [])] });
   const problems = [];
   b.cdp.on((msg) => {
@@ -90,6 +93,9 @@ async function openPage(url, profile, { throttle, cpuThrottle, webgpu } = {}) {
   await b.cdp.send('Network.enable');
   await b.cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
   await b.cdp.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  if (hideWebGpu)
+    await b.cdp.send('Page.addScriptToEvaluateOnNewDocument',
+      { source: "Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined });" });
   if (throttle) {
     const [kbps, rtt] = throttle.split(',').map(Number);
     await b.cdp.send('Network.emulateNetworkConditions', { offline: false, latency: rtt || 0,
@@ -600,42 +606,62 @@ function decodePng(buf) {
   return { width, height, data: out };
 }
 
-async function sectionShot(url, profile, section, renderer, webgpu = true) {
-  const b = await openPage(`${url}?section=${section}${renderer ? `&renderer=${renderer}` : ''}`, profile, { webgpu });
+// One view's screenshot: `query` the page's (?section=n, ?renderer=…), `ready` what to wait for
+// besides the first frame (the page probe's later fonts).
+async function viewShot(url, profile, query, { webgpu, hideWebGpu, ready }) {
+  const b = await openPage(`${url}?${query}`, profile, { webgpu, hideWebGpu });
+  const printed = [];
+  b.cdp.on((m) => {
+    if (m.method === 'Runtime.consoleAPICalled')
+      printed.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  });
   try {
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.frames > 0', 60, 'the first frame');
+    if (ready) await waitFor(b.cdp, ready, 60, ready);
     await settle(b.cdp, 500, 30);
     await mouse(b.cdp, 'mouseMoved', W - 2, H - 2, { button: 'none' }); // no hover anywhere
     await settle(b.cdp, 300, 10);
     const gpuFrames = await evaluate(b.cdp, 'window.atramentWeb.gpuFrames || 0');
     const r = await b.cdp.send('Page.captureScreenshot', { format: 'png' });
-    return { gpuFrames, png: Buffer.from(r.data, 'base64'), problems: b.problems };
+    return { gpuFrames, png: Buffer.from(r.data, 'base64'), problems: b.problems, printed };
   } finally {
     await b.close();
     rmSync(profile, { recursive: true, force: true });
   }
 }
 
+// The gallery's sections, or (--check-page) the page probe's page once its later fonts came.
+const galleryViews = [0, 1, 2, 3].map((n) => ({ name: `section${n}`, query: `section=${n}` }));
+const pageViews = [{ name: 'page', query: '', ready: 'window.brulionLaterFonts !== undefined' }];
+
 // `renderer`: the page's ?renderer for the GPU side (null: its default, WebGPU); `webgpu`: Chromium
-// with WebGPU's flags.
-async function gpuCheck(args, url, { renderer = null, webgpu = true } = {}) {
+// with WebGPU's flags; `hideWebGpu`: a page without navigator.gpu, where the GPU presenter falls back
+// to WebGL2 by itself.
+async function gpuCheck(args, url, { renderer = null, webgpu = true, hideWebGpu = false, views = galleryViews } = {}) {
   const failures = [];
   const expect = (ok, what, detail = '') => {
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail ? `  (${detail})` : ''}`);
     if (!ok) failures.push(what);
   };
-  for (const section of [0, 1, 2, 3]) {
-    const gpu = await sectionShot(url, join(tmpdir(), `atrament-web-gpu-${process.pid}`), section, renderer, webgpu);
-    const cpu = await sectionShot(url, join(tmpdir(), `atrament-web-cpu-${process.pid}`), section, 'cpu', webgpu);
+  const query = (view, r) => [view.query, r ? `renderer=${r}` : ''].filter(Boolean).join('&');
+  for (const view of views) {
+    const gpu = await viewShot(url, join(tmpdir(), `atrament-web-gpu-${process.pid}`), query(view, renderer),
+      { webgpu, hideWebGpu, ready: view.ready });
+    const cpu = await viewShot(url, join(tmpdir(), `atrament-web-cpu-${process.pid}`), query(view, 'cpu'),
+      { webgpu, ready: view.ready });
     if (args.shots) {
       mkdirSync(args.shots, { recursive: true });
-      writeFileSync(join(args.shots, `section${section}-${renderer || 'gpu'}.png`), gpu.png);
-      writeFileSync(join(args.shots, `section${section}-cpu.png`), cpu.png);
+      writeFileSync(join(args.shots, `${view.name}-${renderer || (hideWebGpu ? 'fallback' : 'gpu')}.png`), gpu.png);
+      writeFileSync(join(args.shots, `${view.name}-cpu.png`), cpu.png);
     }
-    expect(gpu.gpuFrames > 0 && cpu.gpuFrames === 0, `section ${section}: the GPU drew it, ?renderer=cpu the CPU`,
+    expect(gpu.gpuFrames > 0 && cpu.gpuFrames === 0, `${view.name}: the GPU drew it, ?renderer=cpu the CPU`,
       `${gpu.gpuFrames} / ${cpu.gpuFrames} GPU frames`);
+    if (hideWebGpu) {
+      const said = gpu.printed.find((l) => l.includes('no WebGPU')) ?? '';
+      expect(said.includes('the WebGL2 renderer draws'), `${view.name}: without WebGPU, WebGL2 by itself`, said);
+    }
     const a = decodePng(gpu.png), b = decodePng(cpu.png);
-    // (The footer — frame count and timings, different by design — left out: its last 30 px.)
+    // (The gallery's footer — frame count and timings, different by design — left out: its last 30 px.)
     let worst = 0, over = 0;
     for (let i = 0; i < a.width * (a.height - 30) * 4; i += 4)
       for (let ch = 0; ch < 3; ch++) {
@@ -643,9 +669,9 @@ async function gpuCheck(args, url, { renderer = null, webgpu = true } = {}) {
         worst = Math.max(worst, d);
         if (d > 2) over++;
       }
-    expect(over === 0, `section ${section}: GPU and CPU frames within 2 levels`,
+    expect(over === 0, `${view.name}: GPU and CPU frames within 2 levels`,
       `${over} channel values beyond, worst ${worst}`);
-    expect(gpu.problems.length === 0 && cpu.problems.length === 0, `section ${section}: no exception`,
+    expect(gpu.problems.length === 0 && cpu.problems.length === 0, `${view.name}: no exception`,
       [...gpu.problems, ...cpu.problems].join(' | ').slice(0, 200));
   }
   console.log(failures.length ? `${failures.length} check(s) failed` : 'all checks passed');
@@ -673,12 +699,19 @@ function sizes(dist) {
   return rows;
 }
 
+// The page as --renderer asks for it (cpu, gpu: WebGPU on SwiftShader, webgl2; none: the page's
+// default in Chromium without WebGPU's flags).
+const rendered = (args, url) => [args.renderer ? `${url}?renderer=${args.renderer}` : url,
+  { webgpu: args.renderer === 'gpu' }];
+
 async function firstVisit(args, url, n) {
   const profile = join(tmpdir(), `atrament-web-bench-${process.pid}-${n}`);
   rmSync(profile, { recursive: true, force: true });
-  const b = await openPage(url, profile, { throttle: args.throttle });
+  const [page, options] = rendered(args, url);
+  const b = await openPage(page, profile, { ...options, throttle: args.throttle });
   try {
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame');
+    // (The memory as the first frame left it: the module's linear memory and the page's JS heap.)
     return await evaluate(b.cdp, `(() => {
       const nav = performance.getEntriesByType('navigation')[0];
       const res = performance.getEntriesByType('resource');
@@ -686,7 +719,10 @@ async function firstVisit(args, url, n) {
       return { first_frame_ms: first,
         transferred_bytes: (nav ? nav.transferSize : 0)
           + res.filter((r) => r.responseEnd <= first).reduce((t, r) => t + r.transferSize, 0),
-        first_frame_build_ms: window.atramentWeb.frameTimes[0] ?? null };
+        first_frame_build_ms: window.atramentWeb.frameTimes[0] ?? null,
+        gpu: (window.atramentWeb.gpuFrames || 0) > 0,
+        wasm_memory_bytes: window.atramentWeb.memoryBytes(),
+        js_heap_bytes: performance.memory ? performance.memory.usedJSHeapSize : null };
     })()`);
   } finally {
     await b.close();
@@ -699,7 +735,8 @@ async function firstVisit(args, url, n) {
 async function repeatVisit(args, url) {
   const profile = join(tmpdir(), `atrament-web-repeat-${process.pid}`);
   rmSync(profile, { recursive: true, force: true });
-  const b = await openPage(url, profile, { throttle: args.throttle });
+  const [page, options] = rendered(args, url);
+  const b = await openPage(page, profile, { ...options, throttle: args.throttle });
   try {
     await b.cdp.send('Network.setCacheDisabled', { cacheDisabled: false });
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame');
@@ -708,7 +745,7 @@ async function repeatVisit(args, url) {
       const names = await caches.keys();
       return names.length > 0 && (await (await caches.open(names[0])).keys()).length >= 4;
     })`, 30, 'the service worker\'s cache', true);
-    await b.cdp.send('Page.navigate', { url });
+    await b.cdp.send('Page.navigate', { url: page });
     await sleep(200);
     await waitFor(b.cdp, 'window.atramentWeb && window.atramentWeb.firstFrameAt', args.timeout, 'the first frame again');
     return await evaluate(b.cdp, `(() => {
@@ -774,11 +811,14 @@ async function bench(args, url) {
     console.log(`${r.file.padEnd(26)} ${String(r.raw).padStart(9)} ${String(r.gzip).padStart(9)} ${String(r.br).padStart(9)}`);
   for (let i = 0; i < args.loads; i++) result.visits.push(await firstVisit(args, url, i));
   const ff = result.visits.map((v) => v.first_frame_ms);
+  const mb = (key) => round(quantile(result.visits.map((v) => v[key] ?? 0), 0.5) / 1048576);
   result.first_visit = { median_first_frame_ms: round(quantile(ff, 0.5)), max_first_frame_ms: round(Math.max(...ff)),
-    transferred_bytes: result.visits[0]?.transferred_bytes ?? null };
+    transferred_bytes: result.visits[0]?.transferred_bytes ?? null, gpu: result.visits.every((v) => v.gpu),
+    wasm_memory_mb: mb('wasm_memory_bytes'), js_heap_mb: mb('js_heap_bytes') };
   console.log(`first visit (${args.encoding}${args.throttle ? `, ${args.throttle}` : ''}): first frame ` +
     `${result.first_visit.median_first_frame_ms} ms median (max ${result.first_visit.max_first_frame_ms}), ` +
-    `${result.first_visit.transferred_bytes} bytes transferred`);
+    `${result.first_visit.transferred_bytes} bytes transferred, ${result.first_visit.gpu ? 'GPU' : 'CPU'} frames, ` +
+    `wasm memory ${result.first_visit.wasm_memory_mb} MB, JS heap ${result.first_visit.js_heap_mb} MB`);
   if (args.firstVisitOnly) {
     // (A site that is not the gallery: no service worker, no gallery to scroll.)
     if (args.out) writeFileSync(args.out, JSON.stringify(result, null, 2));
@@ -809,8 +849,11 @@ let ok = true;
 try {
   if (args.check) ok = (await check(args, url)) && ok;
   if (args.checkPage) ok = (await checkPage(args, url)) && ok;
-  if (args.gpu) ok = (await gpuCheck(args, url)) && ok;
-  if (args.webgl2) ok = (await gpuCheck(args, url, { renderer: 'webgl2', webgpu: false })) && ok;
+  const views = args.checkPage ? pageViews : galleryViews;
+  if (args.gpu) ok = (await gpuCheck(args, url, { views })) && ok;
+  // (The page probe: the fallback itself — a page without WebGPU and no ?renderer.)
+  const webgl2 = args.checkPage ? { hideWebGpu: true } : { renderer: 'webgl2' };
+  if (args.webgl2) ok = (await gpuCheck(args, url, { ...webgl2, webgpu: false, views })) && ok;
   if (args.bench) ok = (await bench(args, url)) && ok;
 } finally {
   server.close();

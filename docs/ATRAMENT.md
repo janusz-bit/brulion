@@ -242,8 +242,13 @@ every platform.
   (BRULION_ATRAMENT_RENDERER=webgl2) takes it at once; the web platform needed no change.
   Natively the same code runs on any GLES 3 context, which is how it is tested: on EGL's
   surfaceless platform, no browser. It adds 9.7 kB brotli to the page (JS 4.5, wasm 5.2).
+* **A browser with no WebGPU at all** (2026-12-01): where `navigator.gpu` is missing (Firefox and
+  Safari before their WebGPU) emdawnwebgpu's `requestAdapter` threw and never answered, so no
+  frame came; `WebGpuDevice::createAsync` asks for `navigator.gpu` first and answers "no WebGPU in
+  this browser", and WebGL2 draws — `atrament-web.mjs --check-page --webgl2` hides `navigator.gpu`
+  and checks it on the page probe.
 * **Not yet:** WebGL2's context loss (`webglcontextlost`: a lost context makes `present` false, no retry) and
-  real Firefox/Safari without WebGPU, Dawn measured (build cost, size: wgpu-native builds on every
+  real Firefox/Safari measured, Dawn measured (build cost, size: wgpu-native builds on every
   CI job and its Android build from source is 3.2 MB, so there was no need yet). The present's CPU
   is 0.2 ms in the window (above); the rest of a frame's time is the scene's and the editor's.
 
@@ -4426,7 +4431,10 @@ files, notifications). Measured in four steps, each a number in docs/PERFORMANCE
    CMake adds only the model and PageView where Qt Quick is not (`src/app/editor/CMakeLists.txt`),
    Atrament's web platform links beside QtCore in this probe only (`BRULION_WEB_PAGE_PROBE`).
    Since 2026-12-01 the probe draws the page as the app does (its rows' switches on; only the
-   properties a foreign row), checked in Chromium by `atrament-web.mjs --check-page`.
+   properties a foreign row), checked in Chromium by `atrament-web.mjs --check-page`, and by the
+   GPU (`BRULION_ATRAMENT_WEBGPU_WEB`: WebGPU, WebGL2 where it is not, `?renderer=cpu` the CPU's):
+   `--check-page --gpu --webgl2` holds the page drawn by WebGPU and by WebGL2's fallback within 2
+   levels of the CPU renderer.
 3. **What leaves with Qt Quick** (done 2026-11-30; docs/PERFORMANCE.md "Today's browser app by Qt
    module": ≈ 64 % of today's code, the compiled QML alone 46 %): the same breakdown of today's
    `brulion.wasm` (a build with `--profiling-funcs`) by Qt module and by the QML compiled to C++ —
