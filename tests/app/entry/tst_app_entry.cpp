@@ -186,6 +186,67 @@ private Q_SLOTS:
                                  10000);
     }
 
+    // A place deep in a long day (a phone's narrow window: its blocks wrap) comes back there once the
+    // day's note is read and measured — not the day below it (the Android stream's report: the next
+    // day at the top when the offset was most of the day's height).
+    void savedPlaceDeepInADayHolds()
+    {
+        QTemporaryDir dir;
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        QByteArray note;
+        for (int b = 0; b < 40; ++b)
+            note += "- dziś, blok " + QByteArray::number(b) + ": zażółć gęślą jaźń, a potem jeszcze trochę tekstu\n";
+        write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(today)), note);
+        for (int d = 1; d <= 3; ++d)
+            write(dir.filePath(u"Notatki/journals/%1.md"_s.arg(QDate::currentDate().addDays(-d).toString(Qt::ISODate))),
+                  "- inny dzień " + QByteArray::number(d) + "\n");
+        int fontLoads = 0;
+        // The topmost text shown (a day's block or its heading).
+        const auto topText = [](at::TestWindow &window, at::Window *w) {
+            window.settle();
+            window.draw();
+            QString top;
+            float y = 1e9f;
+            for (const at::AccessibilityNode *n : w->accessibilityTree().nodes())
+                if (n->role == at::Role::Text && n->bounds.origin.y >= 0 && n->bounds.origin.y < y) {
+                    y = n->bounds.origin.y;
+                    top = str(n->name);
+                }
+            return top;
+        };
+        std::string saved;
+        QString shown;
+        {
+            auto platform = std::make_shared<at::TestPlatform>();
+            AppEntry entry = makeApp(platform, startIn(dir, &fontLoads));
+            at::TestWindow &window = platform->newWindow({360, 640}, 1);
+            const OpenedApp opened = openApp(entry, window);
+            opened.window->setAccessibilityEnabled(true);
+            QTRY_VERIFY_WITH_TIMEOUT(topText(window, opened.window).contains(u"dziś, blok"), 10000);
+            // Down most of today, in small steps.
+            for (int i = 0; i < 60 && !topText(window, opened.window).contains(u"blok 3"); ++i)
+                window.simulateScroll({180, 320}, {0, 40});
+            saved = opened.saveState();
+            shown = topText(window, opened.window);
+        }
+        QVERIFY2(QString::fromStdString(saved).contains(today), saved.c_str());
+        QVERIFY2(shown.contains(u"dziś, blok 3"), qPrintable(shown));
+        AppStart again = startIn(dir, &fontLoads);
+        again.savedState = saved;
+        auto platform = std::make_shared<at::TestPlatform>();
+        AppEntry entry = makeApp(platform, std::move(again));
+        // (As a phone's view starts: its window sized only after the app opened in it.)
+        at::TestWindow &window = platform->newWindow({1, 1}, 1);
+        const OpenedApp opened = openApp(entry, window);
+        opened.window->setAccessibilityEnabled(true);
+        window.settle();
+        window.resize({360, 640});
+        QTRY_VERIFY_WITH_TIMEOUT(!topText(window, opened.window).isEmpty(), 10000);
+        QTest::qWait(300); // (the note read, its rows measured)
+        QCOMPARE(opened.saveState(), saved);
+        QCOMPARE(topText(window, opened.window), shown);
+    }
+
     // A saved state the app cannot use (broken, another kind, a day no longer listed): the journal
     // opens at today as without one.
     void unusableSavedState_data()
