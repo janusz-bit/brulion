@@ -55,6 +55,7 @@ namespace brulion {
 struct VaultChange;
 namespace tailscale {
 class LocalApi;
+struct Status;
 }
 } // namespace brulion
 
@@ -205,6 +206,17 @@ public:
     /// (`ownUrl`, `ownHost`), not an agent `added` already ({url, remote} of the agents here).
     static QVariantList offersFrom(const QJsonObject &config, const QString &ownUrl, const QString &ownHost,
                                    const QList<std::pair<QString, QString>> &added);
+    /// A computer of the user's in the tailnet where Brulion may share its agents: acp serve's
+    /// address there on `port` and its name.
+    struct TailnetComputer {
+        QString url;
+        QString name;
+        friend bool operator==(const TailnetComputer &, const TailnetComputer &) = default;
+    };
+    /// … of tailscaled's `status`: the user's own devices (Self's user), online, not a phone.
+    static QList<TailnetComputer> tailnetComputers(const tailscale::Status &status, quint16 port = DefaultPort);
+    /// Asks this computer's tailscaled (nothing where there is none: a phone, the browser).
+    void findTailnetComputers(std::function<void(const QList<TailnetComputer> &computers)> done);
 
 Q_SIGNALS:
     void changed();

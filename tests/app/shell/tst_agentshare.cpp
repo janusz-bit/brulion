@@ -26,6 +26,7 @@
 #include "acp/codehost.h"
 #include "acp/devices.h"
 #include "acp/remote.h"
+#include "tailscale/tailscale.h"
 #include "faketailscaled.h"
 #include "sync/http.h"
 #include "tailscale/localapi.h"
@@ -226,6 +227,31 @@ private Q_SLOTS:
         // On nixos itself: its own offer is no offer (by its name, by its address).
         QCOMPARE(AgentShare::offersFrom(config, QString(), u"NIXOS"_s, {}).size(), 1);
         QCOMPARE(AgentShare::offersFrom(config, u"http://nixos.tail1ea20e.ts.net:8790"_s, u"inny"_s, {}).size(), 1);
+    }
+
+    void theTailnetsComputers()
+    {
+        // tailscaled's peers that may share agents: the user's own (Self's user), online, not a
+        // phone — acp serve's address there on the default port, their names.
+        tailscale::Status s;
+        s.userId = 7;
+        const auto peer = [](const QString &dns, const QString &name, const QString &os, bool online, qint64 user) {
+            tailscale::Peer p;
+            p.dnsName = dns;
+            p.hostName = name;
+            p.os = os;
+            p.online = online;
+            p.userId = user;
+            return p;
+        };
+        s.peers = {peer(u"laptop.tail1.ts.net"_s, u"Laptop Łucji"_s, u"linux"_s, true, 7),
+                   peer(u"pixel.tail1.ts.net"_s, u"Pixel"_s, u"android"_s, true, 7),
+                   peer(u"stary.tail1.ts.net"_s, u"stary"_s, u"windows"_s, false, 7),
+                   peer(u"obcy.tail1.ts.net"_s, u"obcy"_s, u"linux"_s, true, 8),
+                   peer(u"bez-nazwy.tail1.ts.net"_s, QString(), u"macOS"_s, true, 7)};
+        QCOMPARE(AgentShare::tailnetComputers(s),
+                 (QList<AgentShare::TailnetComputer>{{u"http://laptop.tail1.ts.net:8790"_s, u"Laptop Łucji"_s},
+                                                     {u"http://bez-nazwy.tail1.ts.net:8790"_s, u"bez-nazwy"_s}}));
     }
 
     // ---- the whole of it, with brulion-cli ------------------------------------------------------

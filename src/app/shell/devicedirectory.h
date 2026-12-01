@@ -26,6 +26,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 
 #include <functional>
@@ -76,6 +77,10 @@ public:
     void setTransport(std::function<sync::HttpTransport *()> transport) { m_transport = std::move(transport); }
     void setHosts(const QList<Host> &hosts);
     void setOffers(const QList<Offer> &offers);
+    /// The user's own computers in the tailnet (tailscaled's peers: their acp serve's address on the
+    /// default port, their names): each one not paired here asked GET info once — one that answers as
+    /// Brulion does (a token wanted) listed as not paired, as the notebook's offers are.
+    void setTailnetPeers(const QList<Offer> &peers);
     /// This device: its name and kind, its own conversations now (WorkspaceChats', as chatLive lists
     /// them), when its user last used it.
     void setThisDevice(const QString &name, acp::DeviceKind kind);
@@ -136,6 +141,8 @@ private:
     std::function<QDateTime()> m_now;
     QList<Host> m_hosts;
     QList<Offer> m_offers;
+    QList<Offer> m_tailnetOffers;  // tailnet peers that answered as Brulion
+    QSet<QString> m_tailnetAsked; // … asked already (their addresses)
     QHash<QString, Heard> m_heard;        // by host url
     QHash<QString, Heard> m_known;        // … kept from before (devices/known), read once
     bool m_knownLoaded = false;

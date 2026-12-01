@@ -28,6 +28,15 @@
 namespace brulion::tailscale {
 
 /// This computer in its tailnet (GET /localapi/v0/status, `tailscale status --json`).
+/// Another device of the tailnet (the status's Peer).
+struct Peer {
+    QString dnsName;  ///< "laptop.tail1ea20e.ts.net" (lower case, no trailing dot)
+    QString hostName; ///< "Laptop Łucji"
+    QString os;       ///< "linux", "android", "windows" …
+    bool online = false;
+    qint64 userId = 0; ///< its user's (the same as Self's: the user's own device)
+};
+
 struct Status {
     QString backendState;          ///< "Running", "Stopped", "NeedsLogin", "Starting" …
     QString dnsName;               ///< "nixos.tail1ea20e.ts.net" (no trailing dot; "" without MagicDNS)
@@ -37,6 +46,7 @@ struct Status {
     QString login;       ///< its user's login ("janusz-bit@github"; "" unknown)
     QString displayName; ///< "Janusz Janusz"
     QString tailnet;     ///< CurrentTailnet.Name ("janusz-bit.github")
+    QList<Peer> peers;   ///< the other devices with a DNS name, in no order (MaxPeers at most)
     bool running() const { return backendState == QLatin1StringView("Running"); }
     /// Its IPv4 tailnet address (null without one).
     QHostAddress ipv4() const;

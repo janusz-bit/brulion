@@ -3389,6 +3389,9 @@ void WorkspaceChats::updateFollowing()
     m_agents->devices()->setActive(appActive());
     if (appActive())
         m_lastUsed = m_workspace ? m_workspace->now().toUTC() : QDateTime::currentDateTimeUtc();
+    // (The user's own computers in the tailnet, asked of tailscaled as the app comes to the front:
+    // offered in the devices' list once they answer as Brulion.)
+    findTailnetComputers();
     m_agents->publisher()->setActive(appActive(), m_workspace ? m_workspace->now() : QDateTime::currentDateTime());
 }
 
@@ -3507,6 +3510,23 @@ QVariantList WorkspaceChats::deviceAccess() const
     for (const DeviceAccess &a : rows)
         out << a.toMap();
     return out;
+}
+
+void WorkspaceChats::findTailnetComputers()
+{
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (!appActive() || (m_tailnetAskedAt.isValid() && m_tailnetAskedAt.msecsTo(now) < TailnetIntervalMs))
+        return;
+    m_tailnetAskedAt = now;
+    const QPointer<WorkspaceChats> self(this);
+    m_share->findTailnetComputers([self](const QList<AgentShare::TailnetComputer> &computers) {
+        if (!self)
+            return;
+        QList<DeviceDirectory::Offer> peers;
+        for (const AgentShare::TailnetComputer &c : computers)
+            peers.append({c.url, c.name});
+        self->m_agents->devices()->setTailnetPeers(peers);
+    });
 }
 
 bool WorkspaceChats::devicePublishes() const
