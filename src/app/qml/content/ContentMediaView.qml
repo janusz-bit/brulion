@@ -124,6 +124,9 @@ FocusScope {
         implicitHeight: barRow.implicitHeight + Theme.space3 * 2
         color: Theme.bg
         Rectangle {
+            // A hairline under the bar; none in the new look at night (DESIGN.md "The No Hairline
+            // Rule").
+            visible: !(Theme.newLook && Theme.dark)
             anchors.bottom: parent.bottom
             width: parent.width
             height: 1
@@ -195,7 +198,7 @@ FocusScope {
                 radius: Theme.radiusLg
                 // (Drawn by Atrament: its own card, rounded the same.)
                 color: root.usesAtrament ? "transparent" : root.video ? "#000000" : Theme.bgSunken
-                border.width: root.video || root.usesAtrament ? 0 : 1
+                border.width: root.video || root.usesAtrament || Theme.newLook && Theme.dark ? 0 : 1
                 border.color: Theme.borderSubtle
                 clip: true
                 Image {

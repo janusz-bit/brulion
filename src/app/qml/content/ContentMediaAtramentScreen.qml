@@ -21,7 +21,9 @@ AtramentView {
     view: "mediascreen"
     viewLook: ({
         card: Theme.bgSunken,
-        border: Theme.borderSubtle,
+        // (The new look at night: the card on Layer 2 with no frame — DESIGN.md "The No Hairline
+        // Rule"; on paper its hairline stays, Layer 2 being too close to Ground there.)
+        border: Theme.newLook && Theme.dark ? "transparent" : Theme.borderSubtle,
         playing: Theme.accent,
         icon: Theme.fgFaint,
         muted: Theme.fgMuted,
