@@ -31,6 +31,8 @@ struct AcpDevices::Device {
     std::optional<http::Reply> poll; // its inbox's long poll
     QTimer *pollTimer = nullptr;
     QList<ChatsWaiter *> waiters; // GET chats?device= waiting for a newer publication
+    QHash<QString, QDateTime> watched; // a conversation others follow (by its path's lower case) → until
+    QHash<QString, QString> watchedPath; // … its path as asked
 };
 
 struct AcpDevices::Pending {
@@ -45,8 +47,10 @@ namespace {
 QJsonObject chatsFor(const acp::DevicePublication &p, const QString &path)
 {
     acp::RemoteChats chats = p.chats;
-    if (!chats.detail || chats.detail->path != path)
-        chats.detail.reset();
+    chats.detail.reset();
+    for (const acp::RemoteChatDetail &d : p.details)
+        if (!path.isEmpty() && d.path.compare(path, Qt::CaseInsensitive) == 0)
+            chats.detail = d;
     return chats.toJson();
 }
 
@@ -120,15 +124,16 @@ http::Response AcpDevices::publish(const QString &id, const QJsonObject &body)
         save(id, d);
         answerWaiters(d);
     }
-    return http::Response::json(200, QJsonObject{});
+    return http::Response::json(200, QJsonObject{{u"watch"_s, QJsonArray::fromStringList(watching(d))}});
 }
 
 void AcpDevices::inbox(const QString &id, int waitSeconds, const http::Reply &reply)
 {
     Device &d = device(id);
     d.lastSeen = m_now();
-    if (d.poll && d.poll->alive())
-        d.poll->send(http::Response::json(200, QJsonObject{{u"requests"_s, QJsonArray()}})); // (a newer poll wins)
+    if (d.poll && d.poll->alive()) // (a newer poll wins)
+        d.poll->send(http::Response::json(
+                200, QJsonObject{{u"requests"_s, QJsonArray()}, {u"watch"_s, QJsonArray::fromStringList(watching(d))}}));
     d.poll = reply;
     if (!d.queued.isEmpty() || waitSeconds <= 0) {
         answerPoll(d);
@@ -153,8 +158,35 @@ void AcpDevices::answerPoll(Device &d)
     while (!d.queued.isEmpty() && requests.size() < acp::MaxInboxRequests)
         requests << d.queued.takeFirst().toJson();
     if (d.poll->alive())
-        d.poll->send(http::Response::json(200, QJsonObject{{u"requests"_s, requests}}));
+        d.poll->send(http::Response::json(
+                200, QJsonObject{{u"requests"_s, requests}, {u"watch"_s, QJsonArray::fromStringList(watching(d))}}));
     d.poll.reset();
+}
+
+QStringList AcpDevices::watching(const Device &d) const
+{
+    const QDateTime now = m_now();
+    QList<std::pair<QDateTime, QString>> live;
+    for (auto it = d.watched.begin(); it != d.watched.end(); ++it)
+        if (it.value() > now)
+            live.append({it.value(), d.watchedPath.value(it.key())});
+    std::ranges::sort(live, [](const auto &a, const auto &b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
+    QStringList out;
+    for (const auto &[until, path] : live)
+        if (out.size() < acp::MaxWatched)
+            out << path;
+    return out;
+}
+
+void AcpDevices::follow(Device &d, const QString &path, int waitSeconds)
+{
+    if (!acp::isRemoteChatPath(path))
+        return;
+    const bool added = !watching(d).contains(path, Qt::CaseInsensitive);
+    d.watched.insert(path.toLower(), m_now().addMSecs(std::max(waitSeconds, 0) * 1000LL + WatchKeepMs));
+    d.watchedPath.insert(path.toLower(), path);
+    if (added && d.poll)
+        answerPoll(d); // (it learns at once whose detail to publish)
 }
 
 http::Response AcpDevices::done(const QString &id, const QJsonObject &body)
@@ -195,6 +227,7 @@ void AcpDevices::chats(const Asker &asker, const QString &id, qint64 since, int 
         reply.send(apiError(403, u"scope"_s, u"see"_s));
         return;
     }
+    follow(*d, path, waitSeconds);
     if (since < d->last.chats.revision || waitSeconds <= 0) {
         reply.send(http::Response::json(200, chatsFor(d->last, path)));
         return;

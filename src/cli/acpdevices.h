@@ -8,6 +8,9 @@
 // 504 "device_asleep". What another device may do there is both sides' rule: its scopes on this host
 // (`Asker`) and the publishing device's `allow`. The last publication of each device is kept in the
 // state folder (`<state>/devices/<id>.json`), so a device asleep or gone still lists its threads.
+// A conversation another device follows (GET chats?device=&path=, its question's options, the answer
+// being written) is in the device's `watch` while asked for and WatchKeepMs after: the device
+// publishes its detail, its waiting inbox answered at once when one is added.
 #include "acp/devices.h"
 #include "http.h"
 
@@ -61,6 +64,9 @@ public:
     /// How long a relayed request waits for its device (tests make it short).
     void setRelayWaitSeconds(int seconds) { m_relayWaitSeconds = seconds; }
 
+    /// How long a conversation stays followed after a request for it (beyond its long poll's wait).
+    static constexpr qint64 WatchKeepMs = 30 * 1000;
+
 private:
     struct Device;
     struct Pending;
@@ -68,6 +74,9 @@ private:
     Device &device(const QString &id);
     acp::Scopes allowed(const Asker &asker, const Device &d) const;
     void answerPoll(Device &d);
+    /// The conversations of `d` others follow now (the newest first, MaxWatched at most).
+    QStringList watching(const Device &d) const;
+    void follow(Device &d, const QString &path, int waitSeconds);
     void answerWaiters(Device &d);
     void finish(const QString &request, http::Response response);
     void save(const QString &id, const Device &d) const;

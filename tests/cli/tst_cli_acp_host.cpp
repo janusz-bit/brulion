@@ -1602,6 +1602,38 @@ private Q_SLOTS:
         // The phone itself may not see the laptop's way in: it allowed only the laptop.
         QCOMPARE(http("GET", u"chats?since=-1&device="_s + laptopId, {}, bearer(phone)).status, 404);
 
+        // The laptop follows the conversation (its question's options, its diff: the detail). The
+        // phone's waiting inbox says so at once, the phone publishes that detail, the laptop's long
+        // poll has it.
+        QStringList watch{u"not yet"_s};
+        acp::fetchInbox(m_transport.get(), QUrl(m_base), phone, acp::InboxWaitSeconds,
+                        [&](const QList<acp::InboxRequest> &, const QStringList &w, const acp::RemoteError &) {
+                            watch = w;
+                        });
+        QTest::qWait(300); // (the poll waits there)
+        std::optional<acp::RemoteChats> followed;
+        acp::fetchRemoteChats(m_transport.get(), acp::deviceAddress(QUrl(m_base), phoneId), laptop,
+                              p.chats.revision, acp::InboxWaitSeconds, chat.path,
+                              [&](const acp::RemoteChats &c, const acp::RemoteError &) { followed = c; });
+        QTRY_COMPARE_WITH_TIMEOUT(watch, QStringList{chat.path}, 5000); // (long before the poll's own end)
+        QVERIFY(!followed); // (no detail of it yet: waiting)
+        acp::RemoteChatDetail detail;
+        detail.path = chat.path;
+        detail.state = u"asking"_s;
+        detail.question.text = chat.question;
+        detail.question.options = {u"Tak"_s, u"Nie"_s};
+        p.details = {detail};
+        const HttpResult published = http("POST", u"devices/publish"_s, QJsonDocument(p.toJson()).toJson(), bearer(phone));
+        QCOMPARE(published.status, 200);
+        QCOMPARE(published.json.value(u"watch"_s).toArray(), QJsonArray{chat.path}); // (what it publishes for)
+        QTRY_VERIFY_WITH_TIMEOUT(followed.has_value(), 5000);
+        QVERIFY(followed->detail);
+        QCOMPARE(followed->detail->question.options, (QStringList{u"Tak"_s, u"Nie"_s}));
+        // Another device's list has no detail it did not ask for.
+        QVERIFY(!acp::RemoteChats::fromJson(
+                         http("GET", u"chats?since=-1&device="_s + phoneId, {}, bearer(laptop)).json)
+                         ->detail);
+
         // An answer goes through the phone's inbox and comes back with its done.
         bool answered = false;
         acp::RemoteError answerError;

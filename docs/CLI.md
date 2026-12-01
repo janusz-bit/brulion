@@ -1324,14 +1324,18 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
 * `GET chats?device=<id>` and `POST chats/answer|send|start|stop|option|resume` with `"device"`: a
   publishing device's conversations (its last publication) and requests for it; without `device`,
   this host's app as before.
-* `POST devices/publish {revision, chats, detail?, active, lastActive, allow}` — a device that
-  cannot serve (a phone, the browser) sends its conversations, at most twice a second and every
-  60 s while its app runs; `allow` names which devices may see, steer or start there. Kept in
+* `POST devices/publish {revision, chats, details?, active, lastActive, allow}` → `{watch}` — a
+  device that cannot serve (a phone, the browser) sends its conversations, at most twice a second
+  and every 60 s while its app runs; `allow` names which devices may see, steer or start there;
+  `details` (8 at most) the full state of the conversations others follow — the question with its
+  options and diff, the answer being written, the plan, the waiting messages: `watch` names them
+  (a conversation asked for with `GET chats?device=&path=`, while asked and 30 s after). Kept in
   memory and in the notebook's device state (`devices/<id>.json`, the last one: a device asleep
   still shows), at most 64 devices and the `chats` limits of today.
-* `GET devices/inbox?wait=25` → `{requests: [{id, method, body}]}` (the publishing device's reverse
-  channel: what others ask of it) and `POST devices/done {id, ok, error?}`; a request waits for its
-  `done` 25 s, then 504 `device_asleep`.
+* `GET devices/inbox?wait=25` → `{requests: [{id, method, body}], watch}` (the publishing device's
+  reverse channel: what others ask of it, answered at once when someone starts following one of
+  its conversations) and `POST devices/done {id, ok, error?}`; a request waits for its `done` 25 s,
+  then 504 `device_asleep`.
 * **Scopes** per paired device (`acp-remote.json`): `see`, `steer`, `start`; a device paired before
   them has all three. `brulion-cli acp clients` lists them, `acp grant <device> see,steer` sets them
   (all at once; "" none), `acp revoke <device> --scope steer` takes one back (the device stays

@@ -8,7 +8,8 @@
 // ask of it from each host's inbox (GET devices/inbox, a long poll) and does it as the app's own
 // chat control does for a computer's sharing (chatAnswer, chatSend, chatStart, chatStop, chatOption,
 // chatResume: the user's requests, not an agent's), saying each one done or refused (POST
-// devices/done).
+// devices/done). The conversations others follow (each host's `watch`, with its answers) are
+// published with their details: the question's options, the answer being written.
 //
 // What it publishes and how a request is done are given (setLive(), setDispatch(): RemoteControl's
 // share grant in process, ChatControl), so it is tested without the app. An older host (404 on
@@ -66,8 +67,9 @@ public:
 
     void setTransport(std::function<sync::HttpTransport *()> transport) { m_transport = std::move(transport); }
     void setHosts(const QList<Host> &hosts);
-    /// What this device runs now (chatLive's answer: acp::RemoteChats' JSON).
-    void setLive(std::function<QJsonObject()> live) { m_live = std::move(live); }
+    /// What this device runs now (chatLive's answer: acp::RemoteChats' JSON), with the detail of the
+    /// conversation `path` ("" none).
+    void setLive(std::function<QJsonObject(const QString &path)> live) { m_live = std::move(live); }
     /// How a request of another device is done here (chatAnswer, chatSend … with their parameters).
     void setDispatch(Dispatch dispatch) { m_dispatch = std::move(dispatch); }
     void setKind(acp::DeviceKind kind) { m_kind = kind; }
@@ -86,14 +88,19 @@ public:
 private:
     struct Link;
     void publish(Link *l);
+    void published(Link *l, const QStringList &watch, const acp::RemoteError &e);
     void pollInbox(Link *l);
+    void polled(Link *l, const QList<acp::InboxRequest> &requests, const QStringList &watch,
+                const acp::RemoteError &e);
     void handle(Link *l, const acp::InboxRequest &request);
     Link *linkOf(const QString &url) const;
+    /// What a host said others follow there: published again when that changes.
+    void setWatch(Link *l, const QStringList &watch);
     sync::HttpTransport *transport() const { return m_transport ? m_transport() : nullptr; }
     acp::DevicePublication publication() const;
 
     std::function<sync::HttpTransport *()> m_transport;
-    std::function<QJsonObject()> m_live;
+    std::function<QJsonObject(const QString &path)> m_live;
     std::function<QDateTime()> m_now;
     Dispatch m_dispatch;
     QList<Link *> m_links;

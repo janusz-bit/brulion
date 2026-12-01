@@ -596,9 +596,12 @@ first, and nothing needs a phone to accept a connection.
    (how many turns), signed out). A device's threads come from its host (`GET chats?device=<id>`;
    for the host itself the parameter is left out, as v0.35.0's).
 3. **Publishing** (a phone, the browser): while the app runs, the device sends its conversations
-   to each host it is paired with (`POST devices/publish {revision, chats, detail?, active,
+   to each host it is paired with (`POST devices/publish {revision, chats, details?, active,
    lastActive}` — the same `RemoteChats` shape a host's app gives, the publisher's own
-   `WorkspaceChats` in the role of `ChatControl::chatLive`), again whenever they change (at most
+   `WorkspaceChats` in the role of `ChatControl::chatLive`; `details` the full state of the
+   conversations someone follows — the host's `watch`, given with its answers and the inbox's, the
+   inbox answered at once when another device opens one —, so a question's options, a plan or a
+   change to approve, the answer being written reach them), again whenever they change (at most
    twice a second) and every 60 s; going to the background it says so (`active: false`); Android
    keeps publishing while a turn runs (the foreground service that runs the model). The host keeps
    the last publication in memory and on disk (its device state), so a device asleep still shows
