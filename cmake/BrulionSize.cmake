@@ -65,8 +65,12 @@ function(brulion_enable_size_options)
     endif()
 endfunction()
 
+# brulion_order_startup(<target> [<order file in cmake/>]): the default is the Qt app's start's.
 function(brulion_order_startup target)
     set(_order "${PROJECT_SOURCE_DIR}/cmake/startup-order.txt")
+    if(ARGC GREATER 1)
+        set(_order "${PROJECT_SOURCE_DIR}/cmake/${ARGV1}")
+    endif()
     if(NOT BRULION_STARTUP_ORDER OR NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$"
             OR NOT CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD" OR NOT EXISTS "${_order}")
         return()

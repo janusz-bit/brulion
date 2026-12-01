@@ -18,6 +18,10 @@ The file lists, by their linker names:
   skipped by the linker, a function added since is laid out with "everything else": a stale file
   orders less, it never breaks a build.
 
+--atrament BIN (with --bin: the Qt app, which seeds the sample notebook) writes
+cmake/startup-order-atrament.txt instead: the functions brulion-atrament's start runs (the app's
+entry without Qt Quick, src/app/entry — its journal shown on a headless sway, then ended), each in
+the order the program has them; Android's libbrulionatrament.so is laid out by it (the same C++).
 How: the app runs under callgrind (valgrind) — every function that ran is known, none is sampled —
 driven by the benchmark probe (tests/bench/app), offscreen; a few minutes in all.
 
@@ -34,12 +38,15 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDER = os.path.join(ROOT, "cmake", "startup-order.txt")
+ATRAMENT_ORDER = os.path.join(ROOT, "cmake", "startup-order-atrament.txt")
 PAGE = "Witaj w Brulionie.md"  # the sample notebook's first page (--locale pl)
 NOW = "2026-10-14 10:00"       # the day the runs pretend it is (tests/bench/app/run-bench.py: NOW)
 
@@ -184,6 +191,63 @@ def record(binary, probe, vault, work, name, scenario, env):
     return max(files, key=os.path.getsize)
 
 
+ATRAMENT_HEADER = """\
+# The order of the app's functions without Qt Quick (src/app/entry: brulion-atrament, Android's
+# libbrulionatrament.so): what its start runs (lld's --symbol-ordering-file; cmake/BrulionSize.cmake).
+# Written by scripts/startup-order.py --atrament — do not edit; a name the program no longer has is
+# skipped.
+"""
+
+
+def headless_sway(work):
+    """A headless sway (wlroots: pixman, no input devices) in a runtime folder of its own: (process,
+    environment for its clients)."""
+    # (A short folder: a Unix socket's path has room for about 100 bytes.)
+    runtime = tempfile.mkdtemp(prefix="so-sway-")
+    config = os.path.join(work, "sway.conf")
+    open(config, "w").write("output HEADLESS-1 resolution 1100x800\n")
+    env = dict(os.environ, XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+               WLR_LIBINPUT_NO_DEVICES="1")
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("DISPLAY", None)
+    log = open(os.path.join(work, "sway.log"), "w")
+    sway = subprocess.Popen(["sway", "-c", config], env=env, stdout=log, stderr=log)
+    for _ in range(100):
+        sockets = [f for f in os.listdir(runtime) if f.startswith("wayland-") and not f.endswith(".lock")]
+        if sockets:
+            client = dict(env, WAYLAND_DISPLAY=os.path.join(runtime, sockets[0]))
+            return sway, client
+        time.sleep(0.1)
+    sway.kill()
+    sys.exit("startup-order: sway made no socket (nix shell nixpkgs#sway; its log: %s)" % log.name)
+
+
+def record_atrament(binary, vault, work, seconds):
+    """brulion-atrament's start under callgrind (the journal of `vault` shown), ended after `seconds`
+    by SIGTERM as a session's end ends it: the callgrind output's path."""
+    sway, env = headless_sway(work)
+    home = os.path.join(work, "home-atrament")
+    env.update(XDG_CONFIG_HOME=home + "/config", XDG_DATA_HOME=home + "/data", XDG_CACHE_HOME=home + "/cache",
+               XDG_STATE_HOME=home + "/state")
+    out = os.path.join(work, "callgrind-atrament.out")
+    try:
+        app = subprocess.Popen(["valgrind", "--tool=callgrind", "--demangle=no", "--callgrind-out-file=" + out,
+                                binary, "--vault", vault, "--profile", "startup-order"], env=env)
+        try:
+            app.wait(timeout=seconds)
+            sys.exit("startup-order: brulion-atrament ended by itself (code %d)" % app.returncode)
+        except subprocess.TimeoutExpired:
+            app.send_signal(signal.SIGTERM)
+            if app.wait(timeout=120) != 0:
+                sys.exit("startup-order: brulion-atrament ended with %d" % app.returncode)
+    finally:
+        sway.terminate()
+        shutil.rmtree(env["XDG_RUNTIME_DIR"], ignore_errors=True)
+    if not os.path.exists(out) or not os.path.getsize(out):
+        sys.exit("startup-order: callgrind wrote nothing for brulion-atrament")
+    return out
+
+
 def check(binary, order=ORDER, warn_below=None):
     functions, data = text_symbols(binary)
     listed = [line.strip() for line in open(order) if line.strip() and not line.startswith("#")]
@@ -196,10 +260,12 @@ def check(binary, order=ORDER, warn_below=None):
     if warn_below is not None and share < warn_below:
         # Stale: functions renamed or gone since it was written (new ones it cannot know of).
         # In GitHub Actions a warning of the run, on its summary page.
-        text = ("cmake/startup-order.txt is stale: %.0f %% of its names are in this build (under %g %%); "
+        # (The repository's file by its name; a test's stands for the Qt app's.)
+        name = os.path.relpath(order, ROOT) if os.path.abspath(order) == ATRAMENT_ORDER else "cmake/startup-order.txt"
+        text = ("%s is stale: %.0f %% of its names are in this build (under %g %%); "
                 "write it again: nix develop -c scripts/startup-order.py --bin <an optimised build>"
-                % (share, warn_below))
-        print(("::warning file=cmake/startup-order.txt::" if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: ")
+                % (name, share, warn_below))
+        print(("::warning file=%s::" % name if os.environ.get("GITHUB_ACTIONS") == "true" else "warning: ")
               + text)
     return 0 if len(known) * 2 >= len(listed) else 1
 
@@ -213,9 +279,15 @@ def main():
     ap.add_argument("--warn-below", type=float, metavar="PERCENT",
                     help="with --check: warn (in GitHub Actions: a warning of the run) when fewer of its names are in the build")
     ap.add_argument("--work", help="where the runs' files go (default: a temporary folder, removed)")
+    ap.add_argument("--atrament", metavar="BIN",
+                    help="brulion-atrament (an optimised build): write cmake/startup-order-atrament.txt from its start")
+    ap.add_argument("--atrament-seconds", type=int, default=150,
+                    help="with --atrament: how long its start runs under callgrind before it is ended")
     args = ap.parse_args()
     if args.check:
         return check(os.path.abspath(args.check), os.path.abspath(args.order), args.warn_below)
+    if args.atrament and args.out == ORDER:
+        args.out = ATRAMENT_ORDER
     if not args.bin:
         ap.error("--bin or --check")
     binary = os.path.abspath(args.bin)
@@ -227,7 +299,8 @@ def main():
     os.makedirs(work, exist_ok=True)
     try:
         probe_dir = os.path.join(work, "probe")
-        run([os.path.join(ROOT, "tests/bench/app/build-probe.sh"), probe_dir], check=True)
+        if not args.atrament:  # (brulion-atrament's start runs without the benchmark probe)
+            run([os.path.join(ROOT, "tests/bench/app/build-probe.sh"), probe_dir], check=True)
         probe = os.path.join(probe_dir, "libbenchprobe.so")
         # The sample notebook, seeded by the app itself (its own profile and folders).
         vault = os.path.join(work, "vault")
@@ -239,6 +312,20 @@ def main():
         run([binary, "--no-single-instance", "--profile", "startup-order", "--demo", "--vault", vault,
              "--locale", "pl", "--now", NOW, "--screenshot", os.path.join(work, "seed.png")],
             env=seed_env, check=True)
+        if args.atrament:
+            atrament = os.path.abspath(args.atrament)
+            functions, _ = text_symbols(atrament)
+            first = in_program_order(ran(record_atrament(atrament, vault, work, args.atrament_seconds), atrament),
+                                     functions)
+            if len(first) < 1000:
+                sys.exit("startup-order: only %d functions of the start found in %s — is it stripped?"
+                         % (len(first), atrament))
+            with open(args.out, "w") as f:
+                f.write(ATRAMENT_HEADER)
+                f.write("\n".join(first) + "\n")
+            print("%s: the start %d functions (%.1f MB)" % (os.path.relpath(args.out, ROOT), len(first),
+                                                           sum(functions[n][1] for n in first) / 1e6))
+            return 0
         tour_env = ["BENCH_SETTLE_MS=1000", "BENCH_REST_MS=500", "BENCH_PAGE=" + PAGE, "BENCH_QML_TYPES=1"]
         start_files = [record(binary, probe, vault, work, "start", "startup", [])]
         tour_files = [record(binary, probe, vault, work, "tour", "memory", tour_env),

@@ -70,6 +70,15 @@ if(BRULION_BASH AND TARGET brulion AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
                      ${PROJECT_SOURCE_DIR}/scripts/startup-order.py $<TARGET_FILE:brulion>)
     set_tests_properties(tst_scripts_startup_order PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+# The same for the app's entry without Qt Quick (cmake/startup-order-atrament.txt: brulion-atrament,
+# Android's libbrulionatrament.so).
+if(BRULION_BASH AND TARGET brulion-atrament)
+    add_test(NAME tst_scripts_startup_order_atrament
+             COMMAND ${BRULION_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tst_startup_order_atrament.sh
+                     ${PROJECT_SOURCE_DIR}/scripts/startup-order.py $<TARGET_FILE:brulion-atrament>
+                     ${PROJECT_SOURCE_DIR}/cmake/startup-order-atrament.txt)
+    set_tests_properties(tst_scripts_startup_order_atrament PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # scripts/vim-oracle.py (tst_vim's rows through real Vim, docs/UI.md "Vim mode"): its parts that
 # need no Vim (the rows read, the Vim script written), a short run when a vim is on PATH; needs

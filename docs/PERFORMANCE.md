@@ -3832,8 +3832,14 @@ used for a while —, "Spell checking", "Compiled QML"):
   133–141 / 135–139 ms). The app's QML self-tests ran for half an hour with the pages let go
   after every 0.3 s of idleness (`BRULION_IDLE_MS=300`).
 * **The functions a start runs are laid out first** (`cmake/startup-order.txt`, lld's
-  `--symbol-ordering-file`, optimised Linux builds): what a start runs, then what a tour of the
-  views and some typing run on top, and the compiled QML units of the files loaded by then.
+  `--symbol-ordering-file`, optimised Linux builds; the app's entry without Qt Quick —
+  brulion-atrament, Android's libbrulionatrament.so — by its own start's,
+  `cmake/startup-order-atrament.txt`, written by `scripts/startup-order.py --atrament`:
+  docs/ATRAMENT.md's M5 Android row; both written again before a release, from a build close to the
+  release's — RelWithDebInfo with its flags, at least -O2: a Debug build has functions a release
+  inlines and lacks the clones it makes): what a start runs,
+  then what a tour of the views and some typing run on top, and the compiled QML units of the files
+  loaded by then.
   Resident after a start, before anything is let go: code 32.0 → 9.4 MB, read-only data
   15.2 → 12.0 MB. `scripts/startup-order.py` writes the file in four minutes — the app under
   callgrind, driven by the benchmark probe: every function that ran, none sampled; a name the
