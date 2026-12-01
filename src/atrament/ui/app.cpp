@@ -305,6 +305,15 @@ void App::closeWindow(Window &window)
     defer([](App &app) { app.m_closingWindows.clear(); });
 }
 
+void App::addFonts(std::vector<FontSource> sources)
+{
+    FontCollection &fonts = m_textSystem->fonts();
+    const std::uint64_t before = fonts.generation();
+    fonts.addFonts(sources);
+    if (fonts.generation() != before)
+        refreshWindows();
+}
+
 void App::refreshWindows()
 {
     for (const auto &w : m_windows)

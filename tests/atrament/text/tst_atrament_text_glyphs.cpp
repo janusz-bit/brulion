@@ -57,6 +57,7 @@ private Q_SLOTS:
     void glyphImageInvalid();
     void layoutCacheHits();
     void layoutCacheGenerations();
+    void layoutAfterFontsAdded();
     void layoutCacheRewraps();
     void layoutCacheKeys();
 
@@ -310,6 +311,44 @@ void TestAtramentTextGlyphs::layoutCacheHits()
     system.endFrame();
     QCOMPARE(system.layout(text, runs, ParagraphStyle{100.0f, 0}).get(), a.get());
     QCOMPARE(system.cachedLayouts(), std::size_t(1));
+}
+
+// A font added between frames (the browser's fonts fetched after the first): the layouts cached
+// before it are not handed out again — the next one draws the character with the new face.
+void TestAtramentTextGlyphs::layoutAfterFontsAdded()
+{
+    auto fonts = std::make_shared<FontCollection>();
+    const FaceId inter = textfixtures::loadFace(*fonts, "ui/BrulionInter-Regular.ttf");
+    fonts->setFallbackFamilies({u"Brulion Emoji"});
+    TextSystem system(fonts);
+    const std::u16string text = u"Gęś 😀";
+    const FontRun runs[] = {run(int(text.size()), inter)};
+    const auto before = system.layout(text, runs, {});
+    QCOMPARE(before->glyphs().back().face, inter); // Inter's .notdef
+    QCOMPARE(before->glyphs().back().glyph, 0u);
+    QCOMPARE(system.layout(text, runs, {}).get(), before.get());
+    const std::vector<FaceId> emoji =
+            fonts->addFonts(std::vector<FontSource>{textfixtures::readFont("BrulionEmoji.ttf")});
+    QCOMPARE(emoji.size(), std::size_t(1));
+    const auto after = system.layout(text, runs, {});
+    QVERIFY(after.get() != before.get());
+    QCOMPARE(after->glyphs().back().face, emoji.front());
+    QVERIFY(after->glyphs().back().glyph != 0);
+    QCOMPARE(after->glyphs().front().face, inter);
+    // Cached again; the same font added again lays nothing out anew.
+    fonts->addFonts(std::vector<FontSource>{textfixtures::readFont("BrulionEmoji.ttf")});
+    QCOMPARE(system.layout(text, runs, {}).get(), after.get());
+    // Neither a layout of the previous frame nor its shaping for another width survives a change.
+    system.endFrame();
+    fonts->setFallbackFamilies({u"Brulion Inter"});
+    QVERIFY(system.layout(text, runs, {}).get() != after.get());
+    auto narrow = std::make_shared<FontCollection>();
+    const FaceId narrowInter = textfixtures::loadFace(*narrow, "ui/BrulionInter-Regular.ttf");
+    TextSystem rewrapped(narrow);
+    const FontRun narrowRuns[] = {run(int(text.size()), narrowInter)};
+    QCOMPARE(rewrapped.layout(text, narrowRuns, {})->glyphs().back().glyph, 0u);
+    const FaceId late = textfixtures::loadFace(*narrow, "BrulionEmoji.ttf");
+    QCOMPARE(rewrapped.layout(text, narrowRuns, ParagraphStyle{500.0f, 0})->glyphs().back().face, late);
 }
 
 void TestAtramentTextGlyphs::layoutCacheGenerations()

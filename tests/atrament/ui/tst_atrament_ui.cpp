@@ -528,6 +528,34 @@ struct Looks {
 
 Q_DECLARE_METATYPE(SiblingListens)
 
+namespace {
+
+// A line with a character its first font lacks (the browser's first frame, before the rest of the
+// fonts arrive).
+struct Greeting {
+    TextLayoutHandle handle;
+    AnyElement render(Window &, Context<Greeting> &)
+    {
+        return div()
+                .sizeFull()
+                .bg(white())
+                .textColor(black())
+                .fontFamily(u"Brulion Inter")
+                .child(Text(u"Cześć 😀").trackLayout(handle));
+    }
+};
+
+std::shared_ptr<const std::vector<std::uint8_t>> fontBytes(const char *relative)
+{
+    QFile file(QStringLiteral(BRULION_SOURCE_DIR "/assets/fonts/") + QLatin1String(relative));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray bytes = file.readAll();
+    return std::make_shared<const std::vector<std::uint8_t>>(bytes.begin(), bytes.end());
+}
+
+} // namespace
+
 class TestAtramentUi : public QObject {
     Q_OBJECT
 
@@ -558,6 +586,7 @@ private Q_SLOTS:
     void siblingsKeepTheirKeys_data();
     void siblingsKeepTheirKeys();
     void contextAroundTheFocus();
+    void fontsAddedDrawTheNextFrame();
     void opacityFadesItsBoxOnly();
     void inputHandlerTyping();
     void wheelScrolls();
@@ -1046,6 +1075,46 @@ void TestAtramentUi::siblingsKeepTheirKeys()
     h.tw.simulateKeystrokes(u"x ctrl-n");
     QCOMPARE(view.read(h.app).focusedHeard, 2);
     QCOMPARE(view.read(h.app).heard, 0);
+}
+
+// App::addFonts: a font that may change a text asks every window for a frame, which lays its text out
+// with the font; the same font again, or bytes that are no font, ask for none.
+void TestAtramentUi::fontsAddedDrawTheNextFrame()
+{
+    auto fonts = std::make_shared<FontCollection>();
+    fonts->addFontFile(BRULION_SOURCE_DIR "/assets/fonts/ui/BrulionInter-Regular.ttf");
+    fonts->setFallbackFamilies({u"Brulion Emoji"});
+    auto platform = std::make_shared<TestPlatform>();
+    App app(platform, fonts);
+    TestWindow &tw = platform->newWindow({200, 40}, 1);
+    TestWindow &other = platform->newWindow({200, 40}, 1);
+    Entity<Greeting> greeting = app.newEntity<Greeting>();
+    app.openWindow(tw, greeting);
+    app.openWindow(other, app.newEntity<Greeting>());
+    tw.settle();
+    other.settle();
+    const TextLayoutHandle &handle = greeting.read(app).handle;
+    QVERIFY(handle.layout());
+    QCOMPARE(handle.layout()->glyphs().back().glyph, 0u); // Inter's .notdef
+    const std::uint64_t generation = fonts->generation();
+
+    const auto emoji = fontBytes("BrulionEmoji.ttf");
+    QVERIFY(emoji);
+    app.addFonts({emoji});
+    QCOMPARE(fonts->generation(), generation + 1);
+    QVERIFY(tw.frameRequested());
+    QVERIFY(other.frameRequested());
+    QCOMPARE(tw.settle(), 1);
+    QCOMPARE(other.settle(), 1);
+    QCOMPARE(fonts->faceInfo(handle.layout()->glyphs().back().face).family, std::u16string(u"Brulion Emoji"));
+    QVERIFY(handle.layout()->glyphs().back().glyph != 0);
+
+    app.addFonts({emoji, FontFile{BRULION_SOURCE_DIR "/assets/fonts/BrulionEmoji.ttf"}});
+    app.addFonts({std::make_shared<const std::vector<std::uint8_t>>(64, 0)});
+    app.addFonts({});
+    QCOMPARE(fonts->generation(), generation + 1);
+    QVERIFY(!tw.frameRequested());
+    QVERIFY(!other.frameRequested());
 }
 
 void TestAtramentUi::contextAroundTheFocus()

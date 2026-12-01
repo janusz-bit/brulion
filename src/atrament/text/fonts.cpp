@@ -98,6 +98,77 @@ float metric(hb_font_t *font, hb_ot_metrics_tag_t tag)
     return float(value);
 }
 
+// OS/2's weight class and italic bits over what the subfamily's name says.
+void readOs2(hb_face_t *face, std::uint16_t &weight, bool &italic)
+{
+    const Table os2(face, HB_TAG('O', 'S', '/', '2'));
+    if (os2.length < 64)
+        return;
+    std::uint16_t w = readU16(os2.data + 4); // usWeightClass
+    if (w >= 1 && w <= 9)
+        w = std::uint16_t(w * 100); // the old 1–9 scale
+    if (w >= 1 && w <= 1000)
+        weight = w;
+    const std::uint16_t fsSelection = readU16(os2.data + 62);
+    italic = (fsSelection & 0x0001) || (fsSelection & 0x0200); // ITALIC, OBLIQUE
+}
+
+FaceInfo readFaceInfo(hb_face_t *face)
+{
+    FaceInfo info;
+    info.family = readName(face, HB_OT_NAME_ID_TYPOGRAPHIC_FAMILY);
+    if (info.family.empty())
+        info.family = readName(face, HB_OT_NAME_ID_FONT_FAMILY);
+    info.postscriptName = readName(face, HB_OT_NAME_ID_POSTSCRIPT_NAME);
+    std::u16string subfamily = readName(face, HB_OT_NAME_ID_TYPOGRAPHIC_SUBFAMILY);
+    if (subfamily.empty())
+        subfamily = readName(face, HB_OT_NAME_ID_FONT_SUBFAMILY);
+
+    bool italic = containsWord(subfamily, u"italic") || containsWord(subfamily, u"oblique");
+    std::uint16_t weight = weightFromSubfamily(subfamily);
+    readOs2(face, weight, italic);
+    info.weight = FontWeight{weight};
+    info.style = italic ? FontStyle::Italic : FontStyle::Normal;
+    const Table post(face, HB_TAG('p', 'o', 's', 't'));
+    if (post.length >= 16)
+        info.monospace = readU32(post.data + 12) != 0; // isFixedPitch
+    return info;
+}
+
+// HarfBuzz's metrics follow the rule of the contract: OS/2's typographic ascender, descender and
+// line gap when USE_TYPO_METRICS is set, else hhea's; underline from post, strikeout and x/cap
+// heights from OS/2 (with fallbacks measured from the glyphs).
+FontMetrics readMetrics(hb_font_t *font, int upem)
+{
+    const float em = float(upem);
+    FontMetrics m;
+    m.ascent = metric(font, HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER) / em;
+    m.descent = -metric(font, HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER) / em;
+    m.lineGap = std::max(0.0f, metric(font, HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP) / em);
+    m.underlinePosition = -metric(font, HB_OT_METRICS_TAG_UNDERLINE_OFFSET) / em;
+    m.underlineThickness = metric(font, HB_OT_METRICS_TAG_UNDERLINE_SIZE) / em;
+    m.strikeoutPosition = metric(font, HB_OT_METRICS_TAG_STRIKEOUT_OFFSET) / em;
+    m.strikeoutThickness = metric(font, HB_OT_METRICS_TAG_STRIKEOUT_SIZE) / em;
+    m.xHeight = metric(font, HB_OT_METRICS_TAG_X_HEIGHT) / em;
+    m.capHeight = metric(font, HB_OT_METRICS_TAG_CAP_HEIGHT) / em;
+    if (m.ascent <= 0 && m.descent <= 0) {
+        m.ascent = 0.8f; // a font without vertical metrics: something sensible
+        m.descent = 0.2f;
+    }
+    if (m.underlineThickness <= 0)
+        m.underlineThickness = 0.05f;
+    // Some fonts put the underline at or above the baseline (Brulion Emoji's post table says
+    // +1244 units): half the descent instead; a strikeout without a position goes through the
+    // middle of the x-height.
+    if (m.underlinePosition <= 0)
+        m.underlinePosition = std::max(m.descent / 2, m.underlineThickness);
+    if (m.strikeoutPosition <= 0)
+        m.strikeoutPosition = m.xHeight > 0 ? m.xHeight / 2 : m.ascent / 3;
+    if (m.strikeoutThickness <= 0)
+        m.strikeoutThickness = m.underlineThickness;
+    return m;
+}
+
 } // namespace
 
 struct FontCollection::Impl {
@@ -133,6 +204,22 @@ struct FontCollection::Impl {
         FaceId face;
     };
     mutable std::vector<Matched> matchCache;
+    // The font files added, each with its faces: the same file again gives them again.
+    struct File {
+        FontBytes bytes;
+        std::vector<FaceId> faces;
+    };
+    std::vector<File> files;
+    std::uint64_t generation = 0;
+
+    const File *known(const std::vector<std::uint8_t> &bytes) const
+    {
+        for (const File &file : files)
+            if (file.bytes->size() == bytes.size()
+                && (file.bytes.get() == &bytes || std::equal(bytes.begin(), bytes.end(), file.bytes->begin())))
+                return &file;
+        return nullptr;
+    }
 
     const Face *get(FaceId id) const { return id < faces.size() ? faces[id].get() : nullptr; }
 
@@ -199,6 +286,8 @@ std::vector<FaceId> FontCollection::addFontData(std::shared_ptr<const std::vecto
     std::vector<FaceId> added;
     if (!bytes || bytes->empty() || bytes->size() > std::size_t(std::numeric_limits<unsigned>::max()))
         return added;
+    if (const Impl::File *file = d->known(*bytes))
+        return file->faces;
     // The blob keeps a reference to the bytes for as long as HarfBuzz uses them.
     auto *keep = new std::shared_ptr<const std::vector<std::uint8_t>>(bytes);
     hb_blob_t *blob = hb_blob_create(
@@ -224,74 +313,38 @@ std::vector<FaceId> FontCollection::addFontData(std::shared_ptr<const std::vecto
         hb_font_set_scale(entry->font, entry->upem, entry->upem);
         hb_font_make_immutable(entry->font);
 
-        FaceInfo &info = entry->info;
-        info.family = readName(face, HB_OT_NAME_ID_TYPOGRAPHIC_FAMILY);
-        if (info.family.empty())
-            info.family = readName(face, HB_OT_NAME_ID_FONT_FAMILY);
-        info.postscriptName = readName(face, HB_OT_NAME_ID_POSTSCRIPT_NAME);
-        std::u16string subfamily = readName(face, HB_OT_NAME_ID_TYPOGRAPHIC_SUBFAMILY);
-        if (subfamily.empty())
-            subfamily = readName(face, HB_OT_NAME_ID_FONT_SUBFAMILY);
-
-        bool italic = containsWord(subfamily, u"italic") || containsWord(subfamily, u"oblique");
-        std::uint16_t weight = weightFromSubfamily(subfamily);
-        const Table os2(face, HB_TAG('O', 'S', '/', '2'));
-        if (os2.length >= 64) {
-            std::uint16_t w = readU16(os2.data + 4); // usWeightClass
-            if (w >= 1 && w <= 9)
-                w = std::uint16_t(w * 100); // the old 1–9 scale
-            if (w >= 1 && w <= 1000)
-                weight = w;
-            const std::uint16_t fsSelection = readU16(os2.data + 62);
-            italic = (fsSelection & 0x0001) || (fsSelection & 0x0200); // ITALIC, OBLIQUE
-        }
-        info.weight = FontWeight{weight};
-        info.style = italic ? FontStyle::Italic : FontStyle::Normal;
-        const Table post(face, HB_TAG('p', 'o', 's', 't'));
-        if (post.length >= 16)
-            info.monospace = readU32(post.data + 12) != 0; // isFixedPitch
-        entry->key = familyKey(info.family);
-
-        // HarfBuzz's metrics follow the rule of the contract: OS/2's typographic ascender,
-        // descender and line gap when USE_TYPO_METRICS is set, else hhea's; underline from post,
-        // strikeout and x/cap heights from OS/2 (with fallbacks measured from the glyphs).
-        const float em = float(entry->upem);
-        hb_font_t *font = entry->font;
-        FontMetrics &m = entry->metrics;
-        m.ascent = metric(font, HB_OT_METRICS_TAG_HORIZONTAL_ASCENDER) / em;
-        m.descent = -metric(font, HB_OT_METRICS_TAG_HORIZONTAL_DESCENDER) / em;
-        m.lineGap = std::max(0.0f, metric(font, HB_OT_METRICS_TAG_HORIZONTAL_LINE_GAP) / em);
-        m.underlinePosition = -metric(font, HB_OT_METRICS_TAG_UNDERLINE_OFFSET) / em;
-        m.underlineThickness = metric(font, HB_OT_METRICS_TAG_UNDERLINE_SIZE) / em;
-        m.strikeoutPosition = metric(font, HB_OT_METRICS_TAG_STRIKEOUT_OFFSET) / em;
-        m.strikeoutThickness = metric(font, HB_OT_METRICS_TAG_STRIKEOUT_SIZE) / em;
-        m.xHeight = metric(font, HB_OT_METRICS_TAG_X_HEIGHT) / em;
-        m.capHeight = metric(font, HB_OT_METRICS_TAG_CAP_HEIGHT) / em;
-        if (m.ascent <= 0 && m.descent <= 0) {
-            m.ascent = 0.8f; // a font without vertical metrics: something sensible
-            m.descent = 0.2f;
-        }
-        if (m.underlineThickness <= 0)
-            m.underlineThickness = 0.05f;
-        // Some fonts put the underline at or above the baseline (Brulion Emoji's post table says
-        // +1244 units): half the descent instead; a strikeout without a position goes through the
-        // middle of the x-height.
-        if (m.underlinePosition <= 0)
-            m.underlinePosition = std::max(m.descent / 2, m.underlineThickness);
-        if (m.strikeoutPosition <= 0)
-            m.strikeoutPosition = m.xHeight > 0 ? m.xHeight / 2 : m.ascent / 3;
-        if (m.strikeoutThickness <= 0)
-            m.strikeoutThickness = m.underlineThickness;
+        entry->info = readFaceInfo(face);
+        entry->key = familyKey(entry->info.family);
+        entry->metrics = readMetrics(entry->font, entry->upem);
 
         added.push_back(FaceId(d->faces.size()));
         d->faces.push_back(std::move(entry));
     }
     hb_blob_destroy(blob);
     if (!added.empty()) {
+        d->files.push_back({bytes, added});
         d->fallbackCache.clear();
         d->matchCache.clear(); // a new face may match better
+        ++d->generation;
     }
     return added;
+}
+
+std::vector<FaceId> FontCollection::addFonts(std::span<const FontSource> sources)
+{
+    std::vector<FaceId> added;
+    for (const FontSource &source : sources) {
+        const std::vector<FaceId> faces = std::holds_alternative<FontFile>(source)
+                                                  ? addFontFile(std::get<FontFile>(source).utf8Path)
+                                                  : addFontData(std::get<FontBytes>(source));
+        added.insert(added.end(), faces.begin(), faces.end());
+    }
+    return added;
+}
+
+std::uint64_t FontCollection::generation() const
+{
+    return d->generation;
 }
 
 namespace {
@@ -381,10 +434,14 @@ FaceId FontCollection::match(std::u16string_view family, FontWeight weight, Font
 
 void FontCollection::setFallbackFamilies(std::vector<std::u16string> families)
 {
-    d->fallbackKeys.clear();
+    std::vector<std::u16string> keys;
     for (const std::u16string &family : families)
-        d->fallbackKeys.push_back(familyKey(family));
+        keys.push_back(familyKey(family));
+    if (keys == d->fallbackKeys)
+        return;
+    d->fallbackKeys = std::move(keys);
     d->fallbackCache.clear();
+    ++d->generation;
 }
 
 FaceId FontCollection::faceFor(char32_t codepoint, FaceId preferred) const

@@ -249,6 +249,18 @@ struct TextSystem::Impl {
     };
     // The atlas keeps tiles, not where they go relative to the pen.
     std::unordered_map<std::uint64_t, Placement> placements;
+    // The fonts' generation the layouts were made in: another one (a font added, other fallback
+    // families) may draw any of them with other faces.
+    std::uint64_t fontsGeneration = 0;
+
+    void forgetLayoutsUnless(std::uint64_t generation)
+    {
+        if (generation == fontsGeneration)
+            return;
+        fontsGeneration = generation;
+        for (Map *map : {&current, &previous, &shapedCurrent, &shapedPrevious})
+            map->clear();
+    }
 };
 
 TextSystem::TextSystem(std::shared_ptr<FontCollection> fonts)
@@ -260,6 +272,7 @@ TextSystem::~TextSystem() = default;
 std::shared_ptr<const TextLayout> TextSystem::layout(std::u16string_view text, std::span<const FontRun> runs,
                                                      const ParagraphStyle &style)
 {
+    d->forgetLayoutsUnless(m_fonts->generation());
     const std::uint64_t shapedKey = hashRuns(text, runs);
     const std::uint64_t key = hashStyle(style, shapedKey);
     auto matches = [&](const Impl::Entry &e) {

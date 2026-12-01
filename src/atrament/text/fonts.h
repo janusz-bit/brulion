@@ -9,8 +9,10 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 struct hb_font_t;
@@ -52,6 +54,13 @@ struct FontMetrics {
     float capHeight = 0;
 };
 
+// A font to add: its file's bytes (a font the browser fetched) or the file's UTF-8 path.
+using FontBytes = std::shared_ptr<const std::vector<std::uint8_t>>;
+struct FontFile {
+    std::string utf8Path;
+};
+using FontSource = std::variant<FontBytes, FontFile>;
+
 class FontCollection {
 public:
     FontCollection();
@@ -65,6 +74,15 @@ public:
     // The font files directly in a folder (.ttf, .otf, .ttc in any case; none when it is missing),
     // added in the order of their names: their faces.
     std::vector<FaceId> addFontFilesIn(const std::string &utf8Dir);
+    // The faces of each source, in order (App::addFonts: the fonts that come after the first
+    // frame). A font file the collection has already — the same bytes, by any way — gives the
+    // faces it gave then and adds nothing.
+    std::vector<FaceId> addFonts(std::span<const FontSource> sources);
+
+    // Counts the changes that may change which face draws a text: an addition of faces, other
+    // fallback families. A cache of what was laid out or shaped keys on it (TextSystem); 0 for an
+    // empty collection, and a call that changes nothing leaves it.
+    std::uint64_t generation() const;
 
     std::size_t faceCount() const;
     const FaceInfo &faceInfo(FaceId face) const;

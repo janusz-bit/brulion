@@ -18,6 +18,7 @@
 // One thread: the App and everything it owns belong to the thread that made it.
 
 #include "scene/atlas.h"
+#include "text/fonts.h"
 #include "ui/element.h"
 #include "ui/keymap.h"
 #include "ui/platform.h"
@@ -218,6 +219,11 @@ public:
     TextSystem &textSystem() { return *m_textSystem; }
     Atlas &atlas() { return m_atlas; }
     Keymap &keymap() { return m_keymap; }
+    // Fonts that come after the first frame (the browser's, fetched once it is drawn): added to
+    // the text system's collection; when they may change a text (FontCollection::generation()),
+    // every window draws again with them. The same font again changes nothing. The App's thread
+    // only, as all of it (the browser calls it from a fetch's answer on the main loop).
+    void addFonts(std::vector<FontSource> sources);
 
     // --- entities
     template<class T, class... A>

@@ -4343,9 +4343,27 @@ files have no paths; a folder's own folders kept, names without separators), tho
 `done`; its `cancel` event an empty answer. SaveFile has no file input (the browser saves by
 downloading): false.
 
+**Fonts after the first frame** (2026-12-01, the web stream with the lead's agreement; the core's
+part): `App::addFonts(std::vector<FontSource>)` — a font's bytes (`FontBytes`, what a fetch gives)
+or its file (`FontFile`) — adds them to the text system's collection
+(`FontCollection::addFonts`), and when that may change a text every window draws again with them.
+`FontCollection::generation()` counts such changes (an addition of faces, other fallback
+families; 0 for an empty collection, monotonic, unchanged by a call that changes nothing): what
+caches a layout or shaping keys on it — `TextSystem` drops its layouts when it moves; the GPU
+stream's row cache keys on it too. Face ids stay valid (faces are only added), so the atlas keeps
+its glyphs. A font file the collection has already — the same bytes, compared whole, by any way —
+gives the faces it gave then and adds nothing: since then `addFontData` / `addFontFile` with a
+file added before return its faces instead of adding them again. The App's thread only.
+Tested in `tst_atrament_text_fonts` (generation, the same font again, another of the same size,
+malformed bytes), `tst_atrament_text_glyphs::layoutAfterFontsAdded` and
+`tst_atrament_ui::fontsAddedDrawTheNextFrame` (a character Inter lacks: .notdef in the first frame,
+the emoji face's glyph in the next).
+
 **Not yet**: the pen, a second window, a drop onto an element that takes one (none does yet; the
-drag's web side is above), fonts fetched when first needed (the gallery shows every face at once; the app's
-rarer faces could wait), and on real devices: Gboard's autocorrect and gesture typing on the
+drag's web side is above), the web side of the fonts after the first frame (the page's `.data`
+split into the first frame's faces and the rest, fetched once it is drawn, into
+`App::addFonts`; the gallery shows every face at once, the app's rarer faces could wait), and on
+real devices: Gboard's autocorrect and gesture typing on the
 mirror in Chrome on Android, Firefox's and Safari's input methods.
 
 ### M5 in the browser: measuring the first visit of the app without Qt Quick (plan, 2026-11-30)

@@ -6,6 +6,9 @@
 
 #include <QString>
 
+#include <fstream>
+#include <iterator>
+
 #include <memory>
 #include <string>
 #include <string_view>
@@ -17,6 +20,14 @@ using namespace brulion::atrament;
 inline std::string fontPath(std::string_view relative)
 {
     return std::string(BRULION_SOURCE_DIR) + "/assets/fonts/" + std::string(relative);
+}
+
+// A font file's bytes, as the browser hands a fetched font over (empty when it is missing).
+inline FontBytes readFont(std::string_view relative)
+{
+    std::ifstream file(fontPath(relative), std::ios::binary);
+    return std::make_shared<const std::vector<std::uint8_t>>(std::istreambuf_iterator<char>(file),
+                                                             std::istreambuf_iterator<char>());
 }
 
 inline FaceId loadFace(FontCollection &fonts, std::string_view relative)

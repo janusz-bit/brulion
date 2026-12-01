@@ -18,6 +18,28 @@ using textfixtures::qs;
 
 Q_DECLARE_METATYPE(brulion::atrament::FontStyle)
 
+namespace {
+
+// What happens to a collection of Inter Regular with Brulion Emoji as its fallback.
+enum class Change {
+    NewFont,
+    NewFontData,
+    SameBytes,
+    SameFontCopied,
+    SameFontByPath,
+    NewAndSame,
+    SameSize,
+    Malformed,
+    MissingFile,
+    Nothing,
+    NewFallbacks,
+    SameFallbacks,
+};
+
+} // namespace
+
+Q_DECLARE_METATYPE(Change)
+
 class TestAtramentTextFonts : public QObject {
     Q_OBJECT
 
@@ -30,6 +52,11 @@ private Q_SLOTS:
     void unknownFamily();
     void fallback();
     void fallbackWithoutFamilies();
+    void otherFallbacksAnswerAnew();
+    void generation_data();
+    void generation();
+    void addFontsFindsTheNewGlyph();
+    void addFontsTwiceGivesTheSameFaces();
     void metrics();
     void invalidFaces();
     void malformedData_data();
@@ -211,6 +238,129 @@ void TestAtramentTextFonts::fallbackWithoutFamilies()
     QCOMPARE(fonts.faceFor(U'ł', math), inter);
 }
 
+// A character asked for again after the fallback families changed: the new order answers, not
+// the cached answer of the old one.
+void TestAtramentTextFonts::otherFallbacksAnswerAnew()
+{
+    FontCollection fonts;
+    const FaceId emoji = textfixtures::loadFace(fonts, "BrulionEmoji.ttf");
+    const FaceId literata = textfixtures::loadFace(fonts, "ui/BrulionLiterata-Regular.ttf");
+    const FaceId inter = textfixtures::loadFace(fonts, "ui/BrulionInter-Regular.ttf");
+    QVERIFY(!fonts.hasGlyph(emoji, U'ł'));
+    fonts.setFallbackFamilies({u"Brulion Literata"});
+    QCOMPARE(fonts.faceFor(U'ł', emoji), literata);
+    fonts.setFallbackFamilies({u"Brulion Inter", u"Brulion Literata"});
+    QCOMPARE(fonts.faceFor(U'ł', emoji), inter);
+}
+
+// generation(): what may change which face draws a text counts once; what changes nothing — the
+// same font again, in any buffer or by its path, bytes that are no font, a missing file — does not.
+void TestAtramentTextFonts::generation_data()
+{
+    QTest::addColumn<Change>("change");
+    QTest::addColumn<int>("generations");
+    QTest::addColumn<int>("faces");
+    QTest::newRow("a new font") << Change::NewFont << 1 << 1;
+    QTest::newRow("a new font by addFontData") << Change::NewFontData << 1 << 1;
+    QTest::newRow("the same bytes again") << Change::SameBytes << 0 << 0;
+    QTest::newRow("the same font in another buffer") << Change::SameFontCopied << 0 << 0;
+    QTest::newRow("the same font by its path") << Change::SameFontByPath << 0 << 0;
+    QTest::newRow("a new font and the same one, at once") << Change::NewAndSame << 1 << 1;
+    QTest::newRow("another font of the same size") << Change::SameSize << 1 << 1;
+    QTest::newRow("bytes that are no font") << Change::Malformed << 0 << 0;
+    QTest::newRow("a missing file") << Change::MissingFile << 0 << 0;
+    QTest::newRow("nothing") << Change::Nothing << 0 << 0;
+    QTest::newRow("other fallback families") << Change::NewFallbacks << 1 << 0;
+    QTest::newRow("the same fallback families") << Change::SameFallbacks << 0 << 0;
+}
+
+void TestAtramentTextFonts::generation()
+{
+    QFETCH(Change, change);
+    QFETCH(int, generations);
+    QFETCH(int, faces);
+    FontCollection fonts;
+    QCOMPARE(fonts.generation(), std::uint64_t(0));
+    const FontBytes inter = textfixtures::readFont("ui/BrulionInter-Regular.ttf");
+    QCOMPARE(fonts.addFonts(std::vector<FontSource>{inter}).size(), std::size_t(1));
+    fonts.setFallbackFamilies({u"Brulion Emoji"});
+    const std::uint64_t before = fonts.generation();
+    QCOMPARE(before, std::uint64_t(2));
+    const std::size_t facesBefore = fonts.faceCount();
+    const FontBytes emoji = textfixtures::readFont("BrulionEmoji.ttf");
+    switch (change) {
+    case Change::NewFont: fonts.addFonts(std::vector<FontSource>{emoji}); break;
+    case Change::NewFontData: fonts.addFontData(emoji); break;
+    case Change::SameBytes: fonts.addFonts(std::vector<FontSource>{inter}); break;
+    case Change::SameFontCopied:
+        fonts.addFonts(std::vector<FontSource>{std::make_shared<const std::vector<std::uint8_t>>(*inter)});
+        break;
+    case Change::SameFontByPath:
+        fonts.addFonts(std::vector<FontSource>{FontFile{textfixtures::fontPath("ui/BrulionInter-Regular.ttf")}});
+        break;
+    case Change::NewAndSame: fonts.addFonts(std::vector<FontSource>{emoji, inter, emoji}); break;
+    case Change::SameSize: {
+        // Inter with its last byte changed: another file of the same size, never given Inter's face.
+        auto other = std::make_shared<std::vector<std::uint8_t>>(*inter);
+        other->back() ^= 0x01;
+        QVERIFY(fonts.addFonts(std::vector<FontSource>{FontBytes(other)}) != std::vector<FaceId>{0});
+        break;
+    }
+    case Change::Malformed:
+        fonts.addFonts(std::vector<FontSource>{std::make_shared<const std::vector<std::uint8_t>>(100, 0x42)});
+        break;
+    case Change::MissingFile: fonts.addFonts(std::vector<FontSource>{FontFile{"/nonexistent/źdźbło.ttf"}}); break;
+    case Change::Nothing: fonts.addFonts({}); break;
+    case Change::NewFallbacks: fonts.setFallbackFamilies({u"Brulion Emoji", u"Brulion Math"}); break;
+    case Change::SameFallbacks: fonts.setFallbackFamilies({u"Brulion Emoji"}); break;
+    }
+    QCOMPARE(int(fonts.generation() - before), generations);
+    QCOMPARE(int(fonts.faceCount() - facesBefore), faces);
+}
+
+// A character no face had: drawn by the font added later, from the next question on.
+void TestAtramentTextFonts::addFontsFindsTheNewGlyph()
+{
+    FontCollection fonts;
+    const std::vector<FaceId> inter =
+            fonts.addFonts(std::vector<FontSource>{FontFile{textfixtures::fontPath("ui/BrulionInter-Regular.ttf")}});
+    QCOMPARE(inter.size(), std::size_t(1));
+    fonts.setFallbackFamilies({u"Brulion Emoji"});
+    QCOMPARE(fonts.faceFor(0x1F600, inter.front()), kNoFace); // 😀
+    const auto glyphOf = [&](FaceId face, char32_t c) {
+        hb_codepoint_t glyph = 0;
+        return hb_font_get_nominal_glyph(fonts.hbFont(face), c, &glyph) ? glyph : 0;
+    };
+    const hb_codepoint_t zet = glyphOf(inter.front(), U'ż');
+    QVERIFY(zet != 0);
+    const std::vector<FaceId> emoji =
+            fonts.addFonts(std::vector<FontSource>{textfixtures::readFont("BrulionEmoji.ttf")});
+    QCOMPARE(emoji.size(), std::size_t(1));
+    QCOMPARE(fonts.faceInfo(emoji.front()).family, std::u16string(u"Brulion Emoji"));
+    QCOMPARE(fonts.faceFor(0x1F600, inter.front()), emoji.front());
+    QCOMPARE(fonts.faceFor(U'ż', inter.front()), inter.front());
+    // The first face is the same face after: its id, its family, its glyphs.
+    QCOMPARE(fonts.faceInfo(inter.front()).family, std::u16string(u"Brulion Inter"));
+    QCOMPARE(glyphOf(inter.front(), U'ż'), zet);
+}
+
+// A font added again gives the faces it gave the first time, whichever way it comes.
+void TestAtramentTextFonts::addFontsTwiceGivesTheSameFaces()
+{
+    FontCollection fonts;
+    const FontBytes emoji = textfixtures::readFont("BrulionEmoji.ttf");
+    const std::vector<FaceId> first = fonts.addFonts(std::vector<FontSource>{emoji});
+    QCOMPARE(first.size(), std::size_t(1));
+    QCOMPARE(fonts.addFonts(std::vector<FontSource>{emoji}), first);
+    QCOMPARE(fonts.addFontData(std::make_shared<const std::vector<std::uint8_t>>(*emoji)), first);
+    QCOMPARE(fonts.addFontFile(textfixtures::fontPath("BrulionEmoji.ttf")), first);
+    QCOMPARE(fonts.faceCount(), std::size_t(1));
+    // Two sources at once: the faces of each, in their order.
+    const FontBytes math = textfixtures::readFont("BrulionMath.otf");
+    const std::vector<FaceId> both = fonts.addFonts(std::vector<FontSource>{math, emoji});
+    QCOMPARE(both, (std::vector<FaceId>{1, first.front()}));
+}
+
 void TestAtramentTextFonts::metrics()
 {
     BundledFonts b;
@@ -302,6 +452,8 @@ void TestAtramentTextFonts::malformedData()
     }
     if (QTest::currentDataTag() != QByteArrayLiteral("scrambled tables"))
         QVERIFY(faces.empty());
+    // Rejected bytes change nothing a cache keys on.
+    QCOMPARE(fonts.generation(), std::uint64_t(faces.empty() ? 0 : 1));
     QVERIFY(fonts.addFontData(nullptr).empty());
     QVERIFY(fonts.addFontData(std::make_shared<std::vector<std::uint8_t>>()).empty());
 }
