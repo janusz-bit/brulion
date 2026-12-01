@@ -184,7 +184,9 @@ void PageListModel::refresh()
             p.title = note->title;
             p.folder = folder;
             p.aliases = note->aliases;
-            const FileStat st = stats.value(path);
+            // (A page that is not Markdown — a canvas, a base — is not among markdownFiles(): its own
+            // stat.)
+            const FileStat st = stats.contains(path) ? stats.value(path) : ws->vault()->stat(path).value_or(FileStat{});
             p.modified = st.mtime;
             p.size = st.size;
             p.backlinks = backlinks.value(path);
