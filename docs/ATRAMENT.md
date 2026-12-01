@@ -3178,8 +3178,14 @@ phone, compared before it lands).
    `Theme.newLook`; docs/REDESIGN.md "All pages, Tags, Graph"): the notebook's own folders under
    their default names ("journals", "templates") named in the interface's language in the folder
    rows and the folder column (the look's `folderNames`, `shownFolder()`, the sidebar's rule), and on
-   a narrow view the filter on its own line over one row of chips scrolling sideways; goldens
-   `pages-phone-light-atrament`, `graph-desktop-dark-atrament` (with the graph's labels below).
+   a narrow view the filter on its own line over one row of chips scrolling sideways; the rows as
+   DESIGN.md's "Rows" (2026-12-01, `PagesLook::newLook`): a page's last change and its backlinks in
+   meta (Theme.textXs, JetBrains Mono, ink faint) — narrow, the change at the title's line's end and
+   "folder · N links · #tags" under it —, no line under each row but one between the folders and the
+   pages, a folder's icon in ink faint and its count in meta without the pill; goldens
+   `pages-phone-light-atrament`, `pages-desktop-dark-atrament` and their `-oldlook` twins
+   (`tst_atrament_pages`'s `oldLookUnchanged`: the old look's frame the same with the new fields set;
+   the self-test's `tst_views_qml_atrament_pages_newlook`).
 2. **Tags** (2026-11-30; `src/app/views/atrament/tagsview.h`, `qml/content/TagsAtramentList.qml`):
    TagsView's list of every tag is Atrament's (`view: "tags"` over TagListModel) under its filter and
    sort (QML): a tag is its "#" (Theme.tagFg), its name with the filter's matches — sorted A–Z and not
@@ -3188,8 +3194,14 @@ phone, compared before it lands).
    target). A click opens the tag's page, the button its overview, ↓ from the filter / ↑ / ↓ /
    Enter as All pages (`listcursor.h`: the current row, one rule for both lists). Tested by
    `tests/atrament/views/tst_atrament_tags` (10 functions) and the self-test `tags-atrament-selftest`
-   (ctest `tst_views_qml_atrament_tags`). Not yet: the tag overview's route ("tag": its tagged
-   blocks rendered as the editor's).
+   (ctest `tst_views_qml_atrament_tags`). The new look (2026-12-01, `TagsLook::newLook`; DESIGN.md
+   "Rows", docs/REDESIGN.md "Screens → Tags"): one line a tag (Theme.listItemHeight) — its "#" in ink
+   faint, its name with the matches, "→ Page" in meta after it, its count trailing in meta (no badge)
+   and the overview's button —, read by screen readers as "name, N notes, count"; sorted A–Z, a
+   sub-tag under its tag with a 1-px guide (Theme.guide) under each ancestor's "#"; goldens
+   `tags-desktop-dark-atrament`, `tags-phone-light-atrament` and their `-oldlook` twins, the
+   self-test `tst_views_qml_atrament_tags_newlook`. Not yet: the tag overview's route ("tag": its
+   tagged blocks rendered as the editor's).
 3. **Graph** (2026-11-30; `src/app/views/atrament/graphview.h`, `qml/planning/GraphAtramentCanvas.qml`):
    the link graph's drawing is Atrament's (`view: "graph"` over GraphModel) in GraphItem's place,
    GraphView's overlays (the toolbar, the cards, the zoom buttons, the legend) staying QML. The rules
@@ -3212,7 +3224,14 @@ phone, compared before it lands).
    (2026-11-30, the core's PinchEvent): each step zooms at the pinch's centre — where a platform
    sends pinches (Android's, the own ones; not the Qt host yet). The new look moves the labels
    inside the view (never cut at the edge: `geometry::placeLabels(…, inside)`, each place clamped
-   before the overlap test). Not yet: the camera's animation
+   before the overlap test) and draws (2026-12-01, docs/REDESIGN.md "Screens → Graph") the pages'
+   dots in ink muted (journals ink faint, tags violet, a missing page a faint ring), each ringed in
+   Ground (1.5 px of the background around it: a dot stands clear of the lines under it), the links
+   in ink faint, today's daily note coral (the look's `todayDate`, GraphModel::Node's `date`), the
+   local graph's centre in coral, and a highlighted node with its neighbours lit in ink (their
+   pages' dots, its links, its ring), the others dimmed; GraphItem and the legend take the same
+   colours (not its rings nor today). Goldens `graph-desktop-dark-atrament` and its `-oldlook`
+   twin, the self-test `tst_views_qml_atrament_graph_newlook`. Not yet: the camera's animation
    (fitAll and centerOn jump), the card following a node while the layout moves.
 4. **Pictures** (2026-11-30; `src/app/views/atrament/pictureview.h`, `qml/content/ContentPictureAtrament.qml`):
    ContentPictureView's picture is Atrament's (`AtramentView { view: "picture" }`, model-less: the

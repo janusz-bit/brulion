@@ -155,6 +155,14 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_tags PHONE
         ARGS --demo --route tags --editor-script tags-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # All pages and the tag list in the new look (`--new-look`, docs/REDESIGN.md "Screens → All pages,
+    # Tags, Graph"): the same steps over their one-line rows with the counts in meta.
+    brulion_atrament_selftest(tst_views_qml_atrament_pages_newlook PHONE
+        ARGS --demo --route allPages --editor-script pages-atrament-selftest --atrament-views --new-look
+            --size 1000x800 --now "2026-10-14 10:00")
+    brulion_atrament_selftest(tst_views_qml_atrament_tags_newlook PHONE
+        ARGS --demo --route tags --editor-script tags-atrament-selftest --atrament-views --new-look
+            --size 1000x800 --now "2026-10-14 10:00")
     # A picture attachment drawn by Atrament (qml/dev/PictureAtramentSelfTest.qml): fitted, a click
     # showing its own pixels, another fitting it again.
     brulion_atrament_selftest(tst_views_qml_atrament_picture PHONE
@@ -237,6 +245,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     # clicked opening it (a finger: tapped once selecting, twice opening).
     brulion_atrament_selftest(tst_views_qml_atrament_graph PHONE
         ARGS --demo --route graph --editor-script graph-atrament-selftest --atrament-views
+            --size 1000x800 --now "2026-10-14 10:00")
+    # The same in the new look (`--new-look`, docs/REDESIGN.md "Screens → Graph"): the dots ringed in
+    # Ground, today coral, the highlight lit.
+    brulion_atrament_selftest(tst_views_qml_atrament_graph_newlook PHONE
+        ARGS --demo --route graph --editor-script graph-atrament-selftest --atrament-views --new-look
             --size 1000x800 --now "2026-10-14 10:00")
     # The Calendar's agenda drawn by Atrament (qml/dev/AgendaAtramentSelfTest.qml): tomorrow's task
     # ticked off by its box, a day picked by its header, ↓ and Enter, the Journal button — with the

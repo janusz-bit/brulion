@@ -145,10 +145,22 @@ void TestNewLookGoldens::shot_data()
             << appearance << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
     QTest::addRow("tasks-desktop-dark-atrament") << u"tasks"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
     QTest::addRow("tasks-phone-light-atrament") << u"tasks"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
-    // Stream 7's views (docs/REDESIGN.md "All pages, Tags, Graph"): the system folders in the
-    // interface's language and the chips in one row on a phone; the graph's labels inside the view.
-    QTest::addRow("pages-phone-light-atrament") << u"allPages"_s << phone + QStringList{u"--theme"_s, u"light"_s} + atrament;
-    QTest::addRow("graph-desktop-dark-atrament") << u"graph"_s << desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament;
+    // Stream 7: All pages, Tags, Graph (docs/REDESIGN.md "Screens → All pages, Tags, Graph"), each in
+    // both looks (`--old-look`): All pages' system folders in the interface's language, its chips in
+    // one row on a phone, the last change and the counts in meta; the tags as one-line rows with
+    // their counts in meta; the graph's dots ringed in Ground, its links in ink faint, today coral,
+    // its labels inside the view.
+    for (const bool old : {false, true}) {
+        const QStringList look = old ? QStringList{u"--old-look"_s} : QStringList();
+        const char *suffix = old ? "-oldlook" : "";
+        const QStringList darkDesktop = desktop + QStringList{u"--theme"_s, u"dark"_s} + atrament + look;
+        const QStringList lightPhone = phone + QStringList{u"--theme"_s, u"light"_s} + atrament + look;
+        QTest::addRow("pages-phone-light-atrament%s", suffix) << u"allPages"_s << lightPhone;
+        QTest::addRow("pages-desktop-dark-atrament%s", suffix) << u"allPages"_s << darkDesktop;
+        QTest::addRow("tags-desktop-dark-atrament%s", suffix) << u"tags"_s << darkDesktop;
+        QTest::addRow("tags-phone-light-atrament%s", suffix) << u"tags"_s << lightPhone;
+        QTest::addRow("graph-desktop-dark-atrament%s", suffix) << u"graph"_s << darkDesktop;
+    }
     // Search (docs/REDESIGN.md "Screens → Search and the palette"): the results of a query as rows
     // rendered like the note (chips and tags drawn), the kind's icon, the folder in meta, the field a
     // capsule.
