@@ -140,4 +140,77 @@ inline void opacity(const DrawFrame &draw)
     draw(scene, atlas, cpu, transparent(), Tolerance{3, 0, 3}, 0.5f);
 }
 
+// Two windows' renderers on one atlas: each marks the pages it copied clean; the other then takes
+// the whole page instead of a dirty rectangle that misses what was cleaned (gpu/pagesync.h).
+inline void atlasSharedByTwoRenderers(const DrawFrame &a, const DrawFrame &b)
+{
+    Atlas atlas(64);
+    std::vector<AtlasTile> tiles;
+    std::uint64_t key = 1;
+    const auto add = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            const auto tile = atlas.getOrInsert(key, AtlasKind::Alpha, [&] {
+                return std::optional(glyphBitmap(6 + int(key % 4), 9, 0.25f + float(key % 3) / 4));
+            });
+            ++key;
+            QVERIFY(tile);
+            tiles.push_back(*tile);
+        }
+    };
+    const auto draw = [&](const DrawFrame &renderer) {
+        Scene scene;
+        for (std::size_t i = 0; i < tiles.size(); ++i) {
+            MonochromeSprite s;
+            s.tile = tiles[i];
+            s.bounds = Rect::fromXYWH(2 + float(i % 12) * 10, 2 + float(i / 12) * 12, float(s.tile.width),
+                                      float(s.tile.height));
+            s.mask = everywhere();
+            s.color = black();
+            scene.insert(s);
+        }
+        RasterTarget cpu;
+        cpu.resize(124, 40);
+        RasterRenderer().render(scene, atlas, cpu, white());
+        return renderer(scene, atlas, cpu, white(), {}, 1);
+    };
+    add(6);
+    draw(a);
+    add(4);
+    draw(a); // a cleans the page
+    QVERIFY(!QTest::currentTestFailed());
+    draw(b); // b's first copy: whole
+    add(3);
+    draw(b); // b cleans: only b's copy is up to date from the dirty rectangle
+    QVERIFY(!QTest::currentTestFailed());
+    const FrameStats stats = draw(a); // a must take the whole page
+    QVERIFY(!QTest::currentTestFailed());
+    QCOMPARE(stats.uploadedBytes, std::size_t(64 * 64));
+}
+
+// A path drawn again at the same place within its pixel keeps its tile in the builder's path
+// atlas: the second frame uploads nothing.
+inline void pathTilesCached(const DrawFrame &draw)
+{
+    Atlas atlas;
+    const auto blob = [](float x, float y) {
+        PathBuilder b;
+        b.moveTo({x, y});
+        b.cubicTo({x + 30, y - 10}, {x + 40, y + 30}, {x + 10, y + 25});
+        b.close();
+        return std::move(b).build(rgba(0x3050c0c0), everywhere());
+    };
+    Scene scene;
+    for (const Point p : {Point{5.25f, 15}, Point{55.25f, 15}, Point{105.5f, 15}})
+        scene.insert(blob(p.x, p.y));
+    RasterTarget cpu;
+    cpu.resize(160, 60);
+    RasterRenderer().render(scene, atlas, cpu, white());
+    FrameStats stats = draw(scene, atlas, cpu, white(), {}, 1);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY(stats.uploadedBytes > 0);
+    stats = draw(scene, atlas, cpu, white(), {}, 1);
+    QCOMPARE(stats.uploadedBytes, std::size_t(0));
+}
+
 } // namespace framecases

@@ -99,6 +99,8 @@ private Q_SLOTS:
     void oneTexelWideChange();
     void picturesUploadedOnce();
     void opacity();
+    void atlasSharedByTwoRenderers();
+    void pathTilesCached();
     void picturesIdleLoseTheirTextures();
 
 private:
@@ -273,6 +275,16 @@ void TestAtramentWebGl2::picturesIdleLoseTheirTextures()
     for (int i = 0; i < 130; ++i)
         renderer.render(builder.build(empty, atlas, 16, 16), atlas, builder.pathAtlas(), 0, white());
     QCOMPARE(renderer.stats().textures, shown - 1);
+}
+
+void TestAtramentWebGl2::atlasSharedByTwoRenderers()
+{
+    framecases::atlasSharedByTwoRenderers(persistentRenderer(), persistentRenderer());
+}
+
+void TestAtramentWebGl2::pathTilesCached()
+{
+    framecases::pathTilesCached(persistentRenderer());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentWebGl2)

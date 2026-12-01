@@ -4628,7 +4628,9 @@ and what has to be true first:
   the `QSGRenderNode` in `qthost.cpp`, and Qt Shader Tools as a build dependency.
 * **Tests that move, not go**: `tst_atrament_qt`'s GPU-against-CPU cases run the shared scenes of
   `tests/atrament/gpucases.h`, which `tst_atrament_gpu` (WebGPU) and `tst_atrament_webgl2`
-  already run — nothing of the pixel coverage is lost; `tst_atrament_qt_item` (the item's
+  already run, and its frames over time — two renderers on one atlas, path tiles kept between
+  frames — run there too (`tests/atrament/gpu/framecases.h`, 2026-12-01) — nothing of the pixel
+  coverage is lost (its `scaleFactors` and `busyFrame` draw scenes of the same primitives); `tst_atrament_qt_item` (the item's
   geometry, input, the render node) goes with the item. The QRhi backends it compared (Vulkan,
   OpenGL, lavapipe, llvmpipe) map onto wgpu-native's (`BRULION_WEBGPU_BACKEND=vulkan|gl`) and
   WebGL2's GLES 3 on EGL.

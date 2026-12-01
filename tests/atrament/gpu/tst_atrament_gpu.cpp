@@ -45,6 +45,8 @@ private Q_SLOTS:
     void oneTexelWideChange();
     void picturesUploadedOnce();
     void opacity();
+    void atlasSharedByTwoRenderers();
+    void pathTilesCached();
     void offscreenTargetKeepsTheLastFrame();
     void anInvalidFrameIsNeverSubmitted();
     void aCanvasOutsideTheBrowser();
@@ -228,6 +230,16 @@ void TestAtramentGpu::anInvalidFrameIsNeverSubmitted()
     QCOMPARE(renderer.stats().batches, std::size_t(0));
     renderer.render(builder.build(scene, atlas, 40, 20), atlas, builder.pathAtlas(), target.view(), white());
     target.finish(); // (the device still works)
+}
+
+void TestAtramentGpu::atlasSharedByTwoRenderers()
+{
+    framecases::atlasSharedByTwoRenderers(persistentRenderer(), persistentRenderer());
+}
+
+void TestAtramentGpu::pathTilesCached()
+{
+    framecases::pathTilesCached(persistentRenderer());
 }
 
 QTEST_GUILESS_MAIN(TestAtramentGpu)
