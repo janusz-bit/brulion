@@ -14,6 +14,7 @@
 // a right-click on one; "week" {monday} the corner's week number; the keys of calendarkeys.h.
 #pragma once
 
+#include "calendarkeys.h"
 #include "lookmap.h"
 #include "modelrows.h"
 #include "partrecorder.h"
@@ -143,6 +144,9 @@ private:
     atrament::AnyElement column(int row, const DayData &d);
     atrament::AnyElement timedEntry(int row, int index, const DayData &d, float width);
     atrament::Div entryTime(const QVariantMap &entry, atrament::Color ink) const;
+    atrament::Color frameOf(bool event, atrament::Color calendar, atrament::Color ink) const;
+    atrament::AnyElement weekdayName(const DayData &d) const;
+    DayDisc discLook() const;
     atrament::Div mono(atrament::Div e) const;
     void paintHours(atrament::Rect bounds, atrament::Window &window) const;
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Column); }

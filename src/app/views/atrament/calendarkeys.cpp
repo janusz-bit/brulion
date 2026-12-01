@@ -47,15 +47,34 @@ std::optional<GridKey> gridKey(const atrament::Keystroke &k, int inWeek, const Q
                    inWeek, selected);
 }
 
+namespace {
+
+// A day's number's weight: bold when marked (today, selected), medium in the month unless quiet,
+// else regular.
+std::uint16_t discWeight(const DayDisc &look, bool marked, bool inMonth)
+{
+    namespace at = brulion::atrament;
+    if (marked)
+        return at::FontWeight::Bold;
+    return inMonth && !look.quiet ? at::FontWeight::Medium : at::FontWeight::Normal;
+}
+
+// A day's number's ink: on today's or the selected day's disc, else the text (another month's faint).
+atrament::Color discInk(const DayDisc &look, bool isToday, bool isSelected, bool inMonth)
+{
+    if (isToday || isSelected)
+        return isToday ? look.onToday : look.onSelected;
+    return inMonth ? look.text : look.faint;
+}
+
+} // namespace
+
 atrament::Div dayDisc(const DayDisc &look, int day, bool isToday, bool isSelected, bool inMonth)
 {
     namespace at = brulion::atrament;
-    const bool marked = isToday || isSelected;
     const at::Color disc = isToday ? look.today : isSelected ? look.selected : at::transparent();
-    const at::Color ink = marked ? (isToday ? look.onToday : look.onSelected) : inMonth ? look.text : look.faint;
-    const std::uint16_t weight = marked                ? at::FontWeight::Bold
-                                 : inMonth && !look.quiet ? at::FontWeight::Medium
-                                                          : at::FontWeight::Normal;
+    const at::Color ink = discInk(look, isToday, isSelected, inMonth);
+    const std::uint16_t weight = discWeight(look, isToday || isSelected, inMonth);
     at::Div number = at::div();
     if (!look.family.empty())
         std::move(number).fontFamily(look.family);

@@ -681,35 +681,15 @@ QString MonthView::chipIconOf(const QVariantMap &entry)
 // the cell's width — never cut; a click opens it.
 at::AnyElement MonthView::newChip(int row, int index, const DayData &d, const QVariantMap &entry)
 {
-    const QString variant = text(entry, "variant");
-    const bool event = variant == u"event";
+    const ChipColors colors = newChipColors(entry);
     const bool closed = entry.value(u"closed"_s).toBool();
-    const ChipColors colors = m_look.chip(closed ? u"done"_s : variant == u"alarm" ? u"reminder"_s : variant);
-    const QColor eventColor(text(entry, "color"));
-    const at::Color calendar = eventColor.isValid()
-                                       ? at::Color{float(eventColor.redF()), float(eventColor.greenF()), float(eventColor.blueF()), 1}
-                                       : m_look.muted;
-    const at::Color ink = event ? m_look.text : colors.text;
-    const bool quietIcon = !closed && (variant == u"due" || variant == u"scheduled" || entry.value(u"recurring"_s).toBool());
-    const QString icon = chipIconOf(entry);
     const QString time = newChipTime(entry);
     std::vector<at::TextSpan> spans;
-    if (!time.isEmpty()) {
-        at::TextStyleRefinement bold;
-        bold.fontWeight = at::FontWeight{at::FontWeight::Bold};
-        bold.fontSize = m_look.chipTimeSize;
-        if (!m_look.monoFamily.empty())
-            bold.fontFamily = m_look.monoFamily;
-        spans.push_back({at::Range{0, int(time.size())}, bold});
-    }
+    if (!time.isEmpty())
+        spans.push_back({at::Range{0, int(time.size())}, timeStyle()});
     const QString words = time.isEmpty() ? text(entry, "title") : time + u' ' + text(entry, "title");
     const MonthView *self = this;
     const QString date = d.date;
-    at::Div marker = at::div().h(m_look.chipLine).flexShrink0().flexRow().itemsCenter();
-    if (event)
-        std::move(marker).child(at::div().size(m_look.chipIcon / 2 + 1).roundedFull().bg(calendar));
-    else if (!icon.isEmpty())
-        std::move(marker).child(editor::atr::iconElement(icon, m_look.chipIcon, quietIcon ? m_look.faint : ink));
     return at::div()
             .id(at::ElementId(u"pill", quint64(index)))
             .relative()
@@ -721,11 +701,11 @@ at::AnyElement MonthView::newChip(int row, int index, const DayData &d, const QV
             .pr(4)
             .py(3)
             .rounded(m_look.radiusSm)
-            .bg(event ? at::Color{calendar.r, calendar.g, calendar.b, 0.2f} : colors.background)
+            .bg(colors.background)
             .textSize(m_look.tinySize)
             .lineHeight(m_look.chipLine)
             .fontWeight(closed ? at::FontWeight::Normal : at::FontWeight::Medium)
-            .textColor(ink)
+            .textColor(colors.text)
             .cursorPointer()
             .role(at::Role::Button)
             .ariaLabel(u16View(pillName(entry)))
@@ -734,9 +714,56 @@ at::AnyElement MonthView::newChip(int row, int index, const DayData &d, const QV
                     self->act(u"entry"_s, {{u"date"_s, date}, {u"entry"_s, entry}});
                 w.stopPropagation();
             })
-            .when(event || !icon.isEmpty(), [&marker](at::Div &&e) { return std::move(e).child(std::move(marker)); })
+            .child(chipMarker(entry, colors.text))
             .child(at::div().flex1().minW0().child(at::text(u16View(words)).spans(spans)))
             .child(tracker(row, {Part::Pill, index}));
+}
+
+// A chip's colours: its variant's (done's when closed, an alarm's the reminder's amber); an event's
+// its calendar's at a fifth under the ink.
+ChipColors MonthView::newChipColors(const QVariantMap &entry) const
+{
+    const QString variant = text(entry, "variant");
+    if (variant == u"event") {
+        const at::Color c = calendarColor(entry);
+        return {at::Color{c.r, c.g, c.b, 0.2f}, m_look.text};
+    }
+    const bool closed = entry.value(u"closed"_s).toBool();
+    return m_look.chip(closed ? u"done"_s : variant == u"alarm" ? u"reminder"_s : variant);
+}
+
+// An event's calendar's colour (none valid: muted).
+at::Color MonthView::calendarColor(const QVariantMap &entry) const
+{
+    const QColor c(text(entry, "color"));
+    return c.isValid() ? at::Color{float(c.redF()), float(c.greenF()), float(c.blueF()), 1} : m_look.muted;
+}
+
+// A chip's time: bold, smaller, in the mono font.
+at::TextStyleRefinement MonthView::timeStyle() const
+{
+    at::TextStyleRefinement bold;
+    bold.fontWeight = at::FontWeight{at::FontWeight::Bold};
+    bold.fontSize = m_look.chipTimeSize;
+    if (!m_look.monoFamily.empty())
+        bold.fontFamily = m_look.monoFamily;
+    return bold;
+}
+
+// A chip's marker on its first line: an event's dot in its calendar's colour, else its icon — faint
+// for an open due date, scheduled one or series, else in the chip's ink —; none: an empty element.
+at::AnyElement MonthView::chipMarker(const QVariantMap &entry, at::Color ink) const
+{
+    const QString variant = text(entry, "variant");
+    const QString icon = chipIconOf(entry);
+    if (variant != u"event" && icon.isEmpty())
+        return at::div();
+    at::Div marker = at::div().h(m_look.chipLine).flexShrink0().flexRow().itemsCenter();
+    if (variant == u"event")
+        return std::move(marker).child(at::div().size(m_look.chipIcon / 2 + 1).roundedFull().bg(calendarColor(entry)));
+    const bool closed = entry.value(u"closed"_s).toBool();
+    const bool quiet = !closed && (variant == u"due" || variant == u"scheduled" || entry.value(u"recurring"_s).toBool());
+    return std::move(marker).child(editor::atr::iconElement(icon, m_look.chipIcon, quiet ? m_look.faint : ink));
 }
 
 // A narrow cell's dots: one per kind of open entry in its colour, then how many entries the day

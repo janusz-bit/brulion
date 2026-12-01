@@ -307,25 +307,30 @@ at::AnyElement AgendaView::dayDisc(const RowData &d)
     const bool outlined = d.pastDay() && !d.isSelected;
     const at::Color disc = d.isToday ? m_look.today : d.isSelected ? m_look.selected : outlined ? at::transparent() : m_look.disc;
     const at::Color number = d.isToday ? m_look.onToday : d.isSelected ? m_look.onSelected : outlined ? m_look.muted : m_look.text;
-    return at::div()
-            .size(m_look.marker)
-            .flexShrink0()
-            .roundedFull()
-            .bg(disc)
-            .border(outlined ? 1.0f : 0.0f)
-            .borderColor(m_look.border)
-            .flexRow()
-            .itemsCenter()
-            .justifyCenter()
-            .textSize(m_look.numberSize)
-            .fontBold()
-            .fontFeatures(u"tnum")
-            // (The new look's numbers in the mono font: DESIGN.md "Meta".)
-            .when(m_look.newLook && !m_look.monoFamily.empty(),
-                  [family = m_look.monoFamily](at::Div &&e) { return std::move(e).fontFamily(family); })
-            .textColor(number)
-            .ariaHidden()
-            .child(at::text(u16View(QString::number(d.day))));
+    return inMono(at::div()
+                          .size(m_look.marker)
+                          .flexShrink0()
+                          .roundedFull()
+                          .bg(disc)
+                          .border(outlined ? 1.0f : 0.0f)
+                          .borderColor(m_look.border)
+                          .flexRow()
+                          .itemsCenter()
+                          .justifyCenter()
+                          .textSize(m_look.numberSize)
+                          .fontBold()
+                          .fontFeatures(u"tnum")
+                          .textColor(number)
+                          .ariaHidden()
+                          .child(at::text(u16View(QString::number(d.day)))));
+}
+
+// `e` in the mono font in the new look (its numbers: DESIGN.md "Meta"; none given: as it is).
+at::Div AgendaView::inMono(at::Div e) const
+{
+    if (m_look.newLook && !m_look.monoFamily.empty())
+        std::move(e).fontFamily(m_look.monoFamily);
+    return e;
 }
 
 // A day with a daily note: its "Journal" button (a ghost button, its icon and word).

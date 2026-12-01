@@ -320,6 +320,9 @@ void TestAtramentDayPanel::newLookToday()
     QVariantMap ringing = plan[1].toMap();
     ringing.insert(u"variant"_s, u"reminder"_s);
     plan[1] = ringing;
+    QVariantMap fuga = plan[0].toMap();
+    fuga.insert(u"dueLabel"_s, u"14 paź"_s); // (the plan's rows say no due date: it is the day's)
+    plan[0] = fuga;
     h.model.entries.insert(u"2026-10-14"_s, plan);
     newLook(h);
     const AgendaLook &look = h.panel().look();
@@ -336,6 +339,8 @@ void TestAtramentDayPanel::newLookToday()
     QVERIFY(h.part(DayPanelView::Part::Overdue, 0).top() > overdue.bottom() - 0.5f);
     QVERIFY(h.panel().partBounds(0, {DayPanelView::Part::Overdue, 4}));
     QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::Overdue, 5}));
+    QVERIFY(!dump.contains(u"14 paź"_s));
+    QCOMPARE(spritesIn(h, h.part(DayPanelView::Part::Overdue, 0), look.text), int(u"Zaległe0"_s.size())); // (not muted)
     QVERIFY(h.part(DayPanelView::Part::PlanHeader).top() > h.part(DayPanelView::Part::AllOverdue).bottom() - 0.5f);
     QVERIFY(h.part(DayPanelView::Part::Entry, 0).top() > h.part(DayPanelView::Part::PlanHeader).bottom() - 0.5f);
     QCOMPARE(spritesIn(h, h.part(DayPanelView::Part::Entry, 1), kAmber.text), int(u"18:00"_s.size() + u"Reminder"_s.size()));
@@ -381,6 +386,7 @@ void TestAtramentDayPanel::newLookClicksAndAnotherDay()
     for (const QString &text : {u"Write in journal"_s, u"No entry for this day yet."_s, u"Plan of the day  0"_s, u"Nothing planned"_s})
         QVERIFY2(dump.contains(text), qPrintable(text + u" in "_s + dump));
     QVERIFY(!h.panel().partBounds(0, {DayPanelView::Part::OverdueHeader}));
+    QCOMPARE(spritesIn(h, h.part(DayPanelView::Part::PlanHeader), h.panel().look().muted), int(u"Planoftheday0"_s.size()));
     QCOMPARE(spritesIn(h, at::Rect::fromXYWH(0, 0, 360, 60), h.panel().look().faint), int(u"16paź"_s.size() + u"Week42"_s.size()));
     // A tall day: the actions after the plan, not over it.
     QVariantList many;

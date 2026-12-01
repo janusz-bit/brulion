@@ -164,6 +164,10 @@ private:
     atrament::AnyElement newCell(int row, float cellHeight);
     atrament::AnyElement newCellTop(int row, const DayData &d, int hidden);
     atrament::AnyElement newChip(int row, int index, const DayData &d, const QVariantMap &entry);
+    ChipColors newChipColors(const QVariantMap &entry) const;
+    atrament::Color calendarColor(const QVariantMap &entry) const;
+    atrament::TextStyleRefinement timeStyle() const;
+    atrament::AnyElement chipMarker(const QVariantMap &entry, atrament::Color ink) const;
     atrament::AnyElement newMarks(const DayData &d);
 
 public:

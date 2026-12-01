@@ -531,9 +531,17 @@ void TestAtramentMonth::newLookChipsWrapWhole()
     QVERIFY(!h.month().partBounds(kToday, {MonthView::Part::More}));
     // A cell too low for any: none, all of them counted.
     QCOMPARE(m.chipsFitting(m.dayData(kBusy), look.disc + 10), 0);
-    // Clicks as the old look's: a chip opens its entry.
+    // A due date's icon faint, an untimed reminder's in its amber.
+    int faint = 0;
+    for (const at::Primitive &p : h.tw.lastScene()->primitives())
+        if (const auto *path = std::get_if<at::PathPrimitive>(&p); path && h.part(kTomorrow, MonthView::Part::Pill, 1).contains(path->bounds.center()))
+            faint += path->color == look.faint ? 1 : 100;
+    QVERIFY2(faint > 0 && faint < 100, qPrintable(QString::number(faint)));
+    // Clicks as the old look's: a chip opens its entry, a cell selects its day.
     h.tw.simulateClick(h.part(kTomorrow, MonthView::Part::Pill, 1).center());
-    QCOMPARE(h.actions, QStringList{u"entry date=2026-10-15 entry=Wymienić"_s});
+    const at::Rect third = h.part(3, MonthView::Part::Cell);
+    h.tw.simulateClick({third.center().x, third.bottom() - 4});
+    QCOMPARE(h.actions, (QStringList{u"entry date=2026-10-15 entry=Wymienić"_s, u"day date=2026-10-01"_s}));
 }
 
 // Today's disc coral (the look's today), the selected day's ink (its selected), one each; the week

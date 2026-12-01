@@ -507,8 +507,19 @@ void TestAtramentWeek::newLookRemindersAmberAlarmsBell()
     for (const at::Primitive &p : h.tw.lastScene()->primitives())
         if (const auto *q = std::get_if<at::Quad>(&p); q && alarm.contains(q->bounds.center()) && q->bounds.width() >= alarm.width() - 1)
             QVERIFY(q->borderColor.a == 0 || q->borderWidths.left == 0);
-    // The old look: no icon for an open reminder.
+    // The old look: no icon for an open reminder; an alarm in the alarm chip's colours.
     Harness old;
+    old.model.item(kToday)->setData(hours, CalendarModel::TimedRole);
+    old.view.update(old.app, [](WeekView &v, at::Context<WeekView> &cx) {
+        WeekLook l = v.look();
+        l.chips[u"reminder"_s] = {at::rgb(0xf6e7c8), at::rgb(0x8f5c00)};
+        l.chips[u"alarm"_s] = {at::rgb(0xf6e7c9), at::rgb(0x8f5c01)};
+        v.setLook(l, cx);
+        v.scrollToHour(0, cx);
+    });
+    old.tw.settle();
+    const at::Rect oldAlarm = old.part(kToday, WeekView::Part::Timed, 4);
+    QCOMPARE(old.quads(at::rgb(0xf6e7c9), oldAlarm.inset(at::Edges::all(-1))), 1);
     QCOMPARE(old.week().timeIcon(hours.first().toMap().value(u"entry"_s).toMap()), QString());
     QCOMPARE(old.week().timeIcon(hours.at(3).toMap().value(u"entry"_s).toMap()), u"x"_s);
 }

@@ -247,15 +247,7 @@ at::AnyElement WeekView::heads()
 // click opens its daily note.
 at::AnyElement WeekView::head(int row, const DayData &d)
 {
-    // (The new look: the names as the locale writes them, DESIGN.md "Sentence Case".)
-    const QString name = m_look.weekdays.value(d.dayOfWeek - 1);
-    const QString weekday = m_look.newLook ? name : name.toUpper();
-    DayDisc disc{m_look.today, m_look.onToday, m_look.selected, m_look.onSelected, m_look.text, m_look.faint, m_look.disc,
-                 m_look.numberSize, {}, false};
-    if (m_look.newLook) {
-        disc.family = m_look.monoFamily;
-        disc.quiet = true;
-    }
+
     const WeekView *self = this;
     const QString date = d.date;
     at::Div column =
@@ -272,13 +264,8 @@ at::AnyElement WeekView::head(int row, const DayData &d)
                                    .gap(m_look.headGap)
                                    .pt(m_look.headTop)
                                    .h(m_look.headerHeight)
-                                   .child(at::div()
-                                                  .textSize(m_look.newLook ? m_look.smallSize : m_look.tinySize)
-                                                  .fontWeight(m_look.newLook ? at::FontWeight::Medium : at::FontWeight::SemiBold)
-                                                  .whitespaceNowrap()
-                                                  .textColor(d.isToday ? m_look.todayName : m_look.newLook ? m_look.faint : m_look.muted)
-                                                  .child(at::text(u16View(weekday))))
-                                   .child(dayDisc(disc, d.day, d.isToday, d.isSelected)));
+                                   .child(weekdayName(d))
+                                   .child(dayDisc(discLook(), d.day, d.isToday, d.isSelected)));
     const int rows = allDayRows();
     for (int k = 0; k < std::min(rows, int(d.allDay.size())); ++k)
         std::move(column).child(allDayPill(row, k, d));
@@ -300,6 +287,32 @@ at::AnyElement WeekView::head(int row, const DayData &d)
             })
             .child(std::move(column))
             .child(tracker(row, {Part::Head}));
+}
+
+// A head's weekday: upper case and semi-bold (today's in the accent); the new look's as the locale
+// writes them (DESIGN.md "Sentence Case"), medium and faint.
+at::AnyElement WeekView::weekdayName(const DayData &d) const
+{
+    const QString name = m_look.weekdays.value(d.dayOfWeek - 1);
+    const bool fresh = m_look.newLook;
+    return at::div()
+            .textSize(fresh ? m_look.smallSize : m_look.tinySize)
+            .fontWeight(fresh ? at::FontWeight::Medium : at::FontWeight::SemiBold)
+            .whitespaceNowrap()
+            .textColor(d.isToday ? m_look.todayName : fresh ? m_look.faint : m_look.muted)
+            .child(at::text(u16View(fresh ? name : name.toUpper())));
+}
+
+// The heads' discs (calendarkeys.h); the new look's numbers in mono, a day not marked regular.
+DayDisc WeekView::discLook() const
+{
+    DayDisc disc{m_look.today, m_look.onToday, m_look.selected, m_look.onSelected, m_look.text, m_look.faint, m_look.disc,
+                 m_look.numberSize, {}, false};
+    if (m_look.newLook) {
+        disc.family = m_look.monoFamily;
+        disc.quiet = true;
+    }
+    return disc;
 }
 
 // An all-day entry's pill (the last row "+N more" when there are more); a click opens the entry.
@@ -450,10 +463,7 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
     QStringList name{text(t.entry, "time"), title};
     if (!state.isEmpty())
         name.append(state);
-    // (The new look: no frame — a chip parts by its shade, DESIGN.md "No Hairline".)
-    const at::Color frame = m_look.newLook ? at::transparent()
-                            : event        ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f}
-                                           : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f};
+    const at::Color frame = frameOf(event, calendar, ink);
     return at::div()
             .id(at::ElementId(u"timed", quint64(index)))
             .absolute()
@@ -483,6 +493,15 @@ at::AnyElement WeekView::timedEntry(int row, int index, const DayData &d, float 
             .child(entryTime(t.entry, ink))
             .child(at::text(u16View(title)).maxLines(2))
             .child(tracker(row, {Part::Timed, index}));
+}
+
+// A timed entry's frame: an event's in its calendar's colour, another's its ink's at a quarter; the
+// new look none — a chip parts by its shade (DESIGN.md "No Hairline").
+at::Color WeekView::frameOf(bool event, at::Color calendar, at::Color ink) const
+{
+    if (m_look.newLook)
+        return at::transparent();
+    return event ? at::Color{calendar.r, calendar.g, calendar.b, 0.6f} : at::Color{ink.r, ink.g, ink.b, ink.a * 0.25f};
 }
 
 QString WeekView::timeIcon(const QVariantMap &entry) const

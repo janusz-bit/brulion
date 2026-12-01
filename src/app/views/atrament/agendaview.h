@@ -186,6 +186,7 @@ private:
     atrament::AnyElement renderRow(std::size_t row);
     atrament::AnyElement header(int row, const RowData &d);
     atrament::AnyElement dayDisc(const RowData &d);
+    atrament::Div inMono(atrament::Div e) const;
     atrament::AnyElement journalButton(int row, const RowData &d);
     atrament::AnyElement entryRow(int row, int index, const RowData &d, const AgendaEntry &e);
     atrament::AnyElement tracker(int row, Part part) { return m_parts.tracker(row, part, part.kind == Part::Day); }
