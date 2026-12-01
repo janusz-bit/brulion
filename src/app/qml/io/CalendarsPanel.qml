@@ -99,12 +99,14 @@ ColumnLayout {
                 }
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: the task page typed is saved first.)
                 iconName: "refresh-cw"
                 label: qsTr("Refresh now")
                 enabled: panel.calendars !== null && !panel.calendars.running
                 onClicked: panel.calendars.refresh(source.sourceId)
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: the task page typed is saved first.)
                 iconName: AppController.routeFlag(source.modelData, "visible") ? "eye" : "eye-off"
                 label: AppController.routeFlag(source.modelData, "visible") ? qsTr("Shown in the calendar") : qsTr("Hidden in the calendar")
                 onClicked: panel.calendars.setCalendarVisible(source.sourceId, !AppController.routeFlag(source.modelData, "visible"))

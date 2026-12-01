@@ -93,6 +93,7 @@ BDialog {
                 visible: field.kind === "number"
                 spacing: Theme.space2
                 BIconButton {
+                    focusPolicy: Qt.StrongFocus // (The focus taken: the number typed is the setting before the step.)
                     label: qsTr("Less")
                     iconName: "minus"
                     onClicked: Workspace.extensions.setSetting(dialog.extension, field.key,
@@ -112,6 +113,7 @@ BDialog {
                     variant: "muted"
                 }
                 BIconButton {
+                    focusPolicy: Qt.StrongFocus // (The focus taken: the number typed is the setting before the step.)
                     label: qsTr("More")
                     iconName: "plus"
                     onClicked: Workspace.extensions.setSetting(dialog.extension, field.key, field.currentNumber + field.step)

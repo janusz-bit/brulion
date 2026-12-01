@@ -3127,6 +3127,7 @@ Item {
                     inputMethodHints: Qt.ImhPreferNumbers
                 }
                 BIconButton {
+                    focusPolicy: Qt.StrongFocus // (The focus taken: the time typed is saved first.)
                     objectName: "defaultReminderTimeClock"
                     iconName: "clock"
                     label: qsTr("Pick a time on a clock")

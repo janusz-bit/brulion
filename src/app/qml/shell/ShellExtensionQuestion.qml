@@ -214,6 +214,7 @@ BDialog {
             elide: Text.ElideRight
         }
         BIconButton {
+            focusPolicy: Qt.StrongFocus // (The focus taken: the number typed is the field's before the step.)
             label: qsTr("Less")
             iconName: "minus"
             onClicked: dialog.extensions.questionFields.step(field.index, -1)
@@ -233,6 +234,7 @@ BDialog {
             variant: "muted"
         }
         BIconButton {
+            focusPolicy: Qt.StrongFocus // (The focus taken: the number typed is the field's before the step.)
             label: qsTr("More")
             iconName: "plus"
             onClicked: dialog.extensions.questionFields.step(field.index, 1)

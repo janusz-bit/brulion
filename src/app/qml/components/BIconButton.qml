@@ -55,7 +55,15 @@ T.Button {
     rightInset: topInset
     padding: 0
 
-    focusPolicy: Qt.StrongFocus
+    // With a mouse a toolbar's button (Qt Widgets' QToolButton): the keyboard from Tab only. A click
+    // leaves it where it was (the page's editor), and no focus taken elsewhere while it is pressed
+    // can cancel the press (QQuickAbstractButton::focusOutEvent ungrabs: a view built ahead, the AI
+    // chat's field took it in tst_remote_control_qml findAndClick under load). On touch it takes the
+    // focus as before — at the release (QStyleHints::setFocusOnTouchRelease), so nothing cancels the
+    // tap — and what was typed (an input method's word being composed too) is committed before the
+    // tap acts. A button whose action needs a field's typed text committed first with a mouse too (a
+    // stepper's −/+ by a number field that commits on focus loss) takes Qt.StrongFocus, saying so.
+    focusPolicy: Theme.touchUi ? Qt.StrongFocus : Qt.TabFocus
     hoverEnabled: !Theme.touchUi
 
     Accessible.role: Accessible.Button

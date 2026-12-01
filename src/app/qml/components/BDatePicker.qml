@@ -305,6 +305,7 @@ T.Control {
                 onClicked: control.selectDate(DatesHelper.today)
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a date typed is applied before the month moves.)
                 iconName: "chevron-left"
                 label: qsTr("Previous month")
                 shortcut: "PgUp"
@@ -312,6 +313,7 @@ T.Control {
                 onClicked: control.shiftMonth(-1)
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a date typed is applied before the month moves.)
                 iconName: "chevron-right"
                 label: qsTr("Next month")
                 shortcut: "PgDown"

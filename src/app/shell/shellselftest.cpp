@@ -12450,6 +12450,33 @@ void checkViewsKept(QQuickWindow *window, AppController *app, const Check &check
                 },
                 3000);
     }
+    // An icon button (BIconButton) is a toolbar's: a mouse's click leaves the keyboard where it was,
+    // and goes through a focus taken while it is pressed — the page panel's button here (wide
+    // windows; its panel shown and hidden is what the click did).
+    if (QQuickItem *toggle = shownNamed(window->contentItem(), u"shellSidebarToggle"_s)) {
+        const auto panelShown = [&] { return shownNamed(window->contentItem(), u"sidebarTree"_s) != nullptr; };
+        const bool panelBefore = panelShown();
+        QQuickItem *keys = window->activeFocusItem();
+        uidriver::run(uidriver::mouseClick(window, pointIn(toggle)));
+        check(waitFor([&] { return panelShown() != panelBefore; }, 3000) && window->activeFocusItem() == keys,
+              "an icon button's click leaves the keyboard where it was");
+        uidriver::Gesture click = uidriver::mouseClick(window, pointIn(toggle));
+        if (click.size() == 3) {
+            const std::function<void()> press = click[1].act;
+            click[1].act = [press, mainPane] {
+                press();
+                mainPane->forceActiveFocus(); // (the thief: the keyboard taken mid-press)
+            };
+        }
+        uidriver::run(click);
+        const auto panelBack = [&] { return panelShown() == panelBefore; };
+        check(waitFor(panelBack, 3000), "and goes through a focus taken while it is pressed");
+        if (!panelBack()) { // (the panel as it was for the steps after this one)
+            uidriver::run(uidriver::mouseClick(window, pointIn(toggle)));
+            waitFor(panelBack, 3000);
+        }
+        uidriver::run(uidriver::mouseMove(window, QPointF(window->width() * 0.6, window->height() * 0.5)));
+    }
     // (The steps after this one start at home with no way back.)
     for (int i = 0; i < 20 && app->canGoBack(); ++i)
         sendKey(window, Qt::Key_Back);

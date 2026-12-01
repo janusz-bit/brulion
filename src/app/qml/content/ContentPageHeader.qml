@@ -303,6 +303,7 @@ Item {
         Row {
             spacing: 2
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a title being renamed is committed first.)
                 objectName: "pageTagOverview"
                 visible: header.tagInUse
                 iconName: "hash"
@@ -312,6 +313,7 @@ Item {
                 onClicked: AppController.navigate({ view: "tag", tag: header.tagKey, overview: true })
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a title being renamed is committed first.)
                 objectName: "noteModeToggle"
                 // A small header leaves it to the page menu ⋯ (also the top bar's More, the palette).
                 visible: header.loaded && !header.small && !header.readOnly
@@ -323,6 +325,7 @@ Item {
                 onClicked: header.modeToggleRequested()
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a title being renamed is committed first.)
                 visible: header.exists
                 iconName: "star"
                 label: header.favorite ? qsTr("Remove from favorites") : qsTr("Add to favorites")
@@ -647,6 +650,7 @@ Item {
             Layout.fillWidth: true
             spacing: 2
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a title being renamed is committed first.)
                 objectName: "periodicPrevious"
                 iconName: "chevron-left"
                 label: header.weekly ? qsTr("Previous week") : qsTr("Previous month")
@@ -654,6 +658,7 @@ Item {
                 onClicked: AppController.openPeriodicNote(header.periodicPeriod, header.periodicStart, -1)
             }
             BIconButton {
+                focusPolicy: Qt.StrongFocus // (The focus taken: a title being renamed is committed first.)
                 objectName: "periodicNext"
                 iconName: "chevron-right"
                 label: header.weekly ? qsTr("Next week") : qsTr("Next month")

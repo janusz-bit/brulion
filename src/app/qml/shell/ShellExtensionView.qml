@@ -1279,6 +1279,7 @@ ListView {
                 required property list<var> lineItems
                 contentHeight: pagerPrevious.height
                 BIconButton {
+                    focusPolicy: Qt.StrongFocus // (The focus taken: a stepper's number typed is entered first.)
                     id: pagerPrevious
                     objectName: "extensionPagerPrevious"
                     x: pagerLine.contentX
@@ -1297,6 +1298,7 @@ ListView {
                     variant: "label"
                 }
                 BIconButton {
+                    focusPolicy: Qt.StrongFocus // (The focus taken: a stepper's number typed is entered first.)
                     objectName: "extensionPagerNext"
                     x: pagerTitle.x + pagerTitle.width + Theme.space1
                     y: pagerLine.topPad
