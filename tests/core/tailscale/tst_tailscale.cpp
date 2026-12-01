@@ -14,6 +14,8 @@
 #include <QSignalSpy>
 #include <QSysInfo>
 #include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -70,6 +72,39 @@ private Q_SLOTS:
         QCOMPARE(s->addresses.size(), 2);
         QCOMPARE(s->addresses.first(), QHostAddress(u"100.108.227.25"_s)); // IPv4 first
         QCOMPARE(s->ipv4(), QHostAddress(u"100.108.227.25"_s));
+    }
+
+    void statusPeers()
+    {
+        // The other devices of the tailnet (Peer): the user's own computers among them found by
+        // their user, each with its name, its system, whether it is online; odd ones dropped.
+        QByteArray json = FakeTailscaled::statusJson(u"nixos.tail1ea20e.ts.net"_s, {u"100.108.227.25"_s}, kOwner);
+        QJsonObject o = QJsonDocument::fromJson(json).object();
+        QJsonObject peers;
+        peers.insert(u"nodekey:1"_s, QJsonObject{{u"DNSName"_s, u"Laptop-Łucji.tail1ea20e.ts.net."_s},
+                                                 {u"HostName"_s, u"Laptop Łucji"_s},
+                                                 {u"OS"_s, u"linux"_s},
+                                                 {u"Online"_s, true},
+                                                 {u"UserID"_s, 6448733692706832LL}});
+        peers.insert(u"nodekey:2"_s, QJsonObject{{u"DNSName"_s, u"pixel-9-pro.tail1ea20e.ts.net."_s},
+                                                 {u"HostName"_s, u"Pixel 9 Pro"_s},
+                                                 {u"OS"_s, u"android"_s},
+                                                 {u"Online"_s, false},
+                                                 {u"UserID"_s, 6448733692706832LL}});
+        peers.insert(u"nodekey:3"_s, QJsonObject{{u"HostName"_s, u"bez nazwy DNS"_s}});
+        peers.insert(u"nodekey:4"_s, u"nie obiekt"_s);
+        o.insert(u"Peer"_s, peers);
+        const std::optional<Status> s = parseStatus(QJsonDocument(o).toJson());
+        QVERIFY(s);
+        QCOMPARE(s->peers.size(), 2);
+        QCOMPARE(s->peers.at(0).dnsName, u"laptop-łucji.tail1ea20e.ts.net"_s); // (lower case, no dot)
+        QCOMPARE(s->peers.at(0).hostName, u"Laptop Łucji"_s);
+        QCOMPARE(s->peers.at(0).os, u"linux"_s);
+        QVERIFY(s->peers.at(0).online);
+        QCOMPARE(s->peers.at(0).userId, s->userId);
+        QVERIFY(!s->peers.at(1).online);
+        // None: an empty list.
+        QVERIFY(parseStatus(json)->peers.isEmpty());
     }
 
     void statusNotRunning()

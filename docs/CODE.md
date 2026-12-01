@@ -591,7 +591,11 @@ first, and nothing needs a phone to accept a connection.
      device once — by its id, whichever host lists it, the one that reached it last winning —, a
      device known only from the notebook's offers (`agentHosts`, `hostoffer.h`) or seen in the
      tailnet (tailscaled's peers, `tailscale::Status` extended past Self, probed at `GET
-     /acp/v1/info` on the default port) listed as **not paired** with a Pair action.
+     /acp/v1/info` on the default port) listed as **not paired** with a Pair action — built:
+     `tailscale::Status::peers`, `AgentShare::tailnetComputers()` (the user's own, online, not a
+     phone), `DeviceDirectory::setTailnetPeers()` (one that wants a token for GET info is Brulion;
+     asked once), as the app comes to the front at most every 5 minutes; Pair opens Settings'
+     pairing dialog with the address filled in.
    * An older host (v0.35.0: no feature `devices`) is one device, its threads from `GET chats` as
      today; nothing else is asked of it.
 2. **Each device's threads and agents.** Its AI chat's conversations and Code mode's threads (a

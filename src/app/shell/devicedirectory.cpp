@@ -154,6 +154,28 @@ void DeviceDirectory::setOffers(const QList<Offer> &offers)
     refresh();
 }
 
+void DeviceDirectory::setTailnetPeers(const QList<Offer> &peers)
+{
+    sync::HttpTransport *t = transport();
+    if (!t || m_sample)
+        return;
+    const std::weak_ptr<bool> alive = m_alive;
+    for (const Offer &peer : peers) {
+        if (m_tailnetAsked.contains(peer.url)
+            || std::ranges::any_of(m_hosts, [&peer](const Host &h) { return acp::sameHost(h.url, peer.url); }))
+            continue;
+        m_tailnetAsked.insert(peer.url);
+        acp::fetchRemoteInfo(t, QUrl(peer.url), QString(),
+                             [this, alive, peer](const acp::RemoteInfo &, const acp::RemoteError &e) {
+                                 // (acp serve wants a token for GET info: a Brulion computer.)
+                                 if (alive.expired() || !(e.status == 401 && e.code == u"unauthorized"))
+                                     return;
+                                 m_tailnetOffers.append(peer);
+                                 refresh();
+                             });
+    }
+}
+
 void DeviceDirectory::setThisDevice(const QString &name, acp::DeviceKind kind)
 {
     m_name = name;
@@ -363,8 +385,12 @@ void DeviceDirectory::refresh()
     self.lastActive = m_now();
     if (m_localChats)
         self.chats = m_localChats();
+    QList<Offer> offers = m_offers;
+    for (const Offer &o : std::as_const(m_tailnetOffers))
+        if (std::ranges::none_of(offers, [&o](const Offer &x) { return acp::sameHost(x.url, o.url); }))
+            offers << o;
     m_threads->setDevices(snapshots(self, m_hosts, m_heard, m_hostChats ? m_hostChats() : QList<ComputerChats::Chat>(),
-                                    m_offers, m_now()));
+                                    offers, m_now()));
 }
 
 QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, const QList<Host> &hosts,

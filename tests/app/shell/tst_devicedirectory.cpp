@@ -166,6 +166,38 @@ private Q_SLOTS:
         QCOMPARE(dir.threads()->waitingCount(), 1);
     }
 
+    void theTailnetsComputersOffered()
+    {
+        // The user's own computers in the tailnet (tailscaled's peers): one that answers as Brulion
+        // does (acp serve: GET info wants a token) is listed as not paired; one paired already, or
+        // that answers nothing, is not; asked once.
+        FakeHost host;
+        DeviceDirectory dir;
+        dir.setTransport([&host] { return &host; });
+        dir.setClock([] { return Now; });
+        dir.setThisDevice(u"Laptop"_s, acp::DeviceKind::Computer);
+        dir.setHosts({{Nixos, u"t1"_s, u"nixos"_s}});
+        const QString laptop = u"http://laptop-lucji.tail1ea20e.ts.net:8790"_s;
+        const QString printer = u"http://drukarka.tail1ea20e.ts.net:8790"_s;
+        dir.setTailnetPeers({{Nixos, u"nixos"_s}, {laptop, u"Laptop Łucji"_s}, {printer, u"drukarka"_s}});
+        QCOMPARE(host.pending.size(), 2); // (not nixos: paired)
+        for (FakeHost::Pending &p : host.pending)
+            QCOMPARE(p.endpoint(), u"info"_s);
+        FakeHost::Pending laptopInfo = host.take();
+        FakeHost::Pending printerInfo = host.take();
+        if (laptopInfo.request.url.host() != QUrl(laptop).host())
+            std::swap(laptopInfo, printerInfo);
+        laptopInfo.done(FakeHost::error(401, u"unauthorized"_s, u"A token is needed"_s));
+        printerInfo.done(FakeHost::error(404, u"not_found"_s, u"Not found"_s));
+        QStringList shown;
+        for (const DeviceSnapshot &d : dir.threads()->devices())
+            shown << d.name + u' ' + d.connection;
+        QCOMPARE(shown, (QStringList{u"Laptop online"_s, u"nixos offline"_s, u"Laptop Łucji notPaired"_s}));
+        // Told again: not asked again.
+        dir.setTailnetPeers({{laptop, u"Laptop Łucji"_s}, {printer, u"drukarka"_s}});
+        QVERIFY(host.pending.isEmpty());
+    }
+
     void whatWasHeardIsKept()
     {
         // The last answer of each host is kept in the notebook's device state (devices/known): the

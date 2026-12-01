@@ -27,6 +27,16 @@ ColumnLayout {
     visible: Workspace.deviceThreads.runningCount + Workspace.deviceThreads.waitingCount > 0
              || Workspace.deviceThreads.otherDevices > 0
 
+    /// The address of the computer being paired (an offer's row: "<url>#offer").
+    property string pairing
+    /// Settings' pairing dialog filled in with an offered computer's address (in a tailnet no code is
+    /// needed; else the computer's own code).
+    function pairOffer(id: string): void {
+        const at = Js.indexOf(id, "#")
+        devices.pairing = at > 0 ? Js.substring(id, 0, at) : id
+        AppController.navigate({ view: "settings", section: "extensions", pairUrl: devices.pairing })
+    }
+
     function isExpanded(id: string): bool {
         return devices.expanded.indexOf(id) >= 0
     }
@@ -85,8 +95,8 @@ ColumnLayout {
             open: devices.isExpanded(deviceRow.deviceId)
             current: devices.current
             onToggleRequested: devices.toggle(deviceRow.deviceId)
-            // (The computers the notebook offers are paired in Settings → AI agents, their Add.)
-            onPairRequested: AppController.navigate({ view: "settings", section: "extensions" })
+            // (Paired in Settings → AI agents: its pairing dialog, the address filled in.)
+            onPairRequested: devices.pairOffer(deviceRow.deviceId)
             onOpenRequested: (path, code) => devices.opened(path, code)
         }
     }

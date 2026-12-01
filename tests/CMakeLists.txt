@@ -134,6 +134,10 @@ function(brulion_tests_keep_qml_views dir)
     get_property(_tests DIRECTORY "${dir}" PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
         set_property(TEST "${_test}" DIRECTORY "${dir}" APPEND PROPERTY ENVIRONMENT "BRULION_TEST_QML_VIEWS=1")
+        # (Nor this machine's tailscaled: the app asks it for the user's computers in the tailnet
+        # and asks them — a test that wants one starts its own, FakeTailscaled, and says where.)
+        set_property(TEST "${_test}" DIRECTORY "${dir}" APPEND PROPERTY ENVIRONMENT
+                     "BRULION_TAILSCALE_SOCKET=${CMAKE_BINARY_DIR}/no-tailscaled.sock;BRULION_TAILSCALE_PROGRAM=")
     endforeach()
     get_property(_subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
     foreach(_subdir IN LISTS _subdirs)

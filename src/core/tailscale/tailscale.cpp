@@ -11,6 +11,9 @@ namespace brulion::tailscale {
 
 namespace {
 
+/// The tailnet's other devices a status lists at most.
+constexpr qsizetype kMaxPeers = 256;
+
 QString withoutTrailingDot(QString name)
 {
     while (name.endsWith(u'.'))
@@ -91,6 +94,19 @@ std::optional<Status> parseStatus(QByteArrayView json, QString *error)
     s.login = user.value(u"LoginName"_s).toString();
     s.displayName = user.value(u"DisplayName"_s).toString();
     s.tailnet = o->value(u"CurrentTailnet"_s).toObject().value(u"Name"_s).toString();
+    const QJsonObject peers = o->value(u"Peer"_s).toObject();
+    for (auto it = peers.begin(); it != peers.end() && s.peers.size() < kMaxPeers; ++it) {
+        const QJsonObject p = it.value().toObject();
+        Peer peer;
+        peer.dnsName = withoutTrailingDot(p.value(u"DNSName"_s).toString()).toLower();
+        if (peer.dnsName.isEmpty())
+            continue;
+        peer.hostName = p.value(u"HostName"_s).toString().left(100);
+        peer.os = p.value(u"OS"_s).toString().left(40);
+        peer.online = p.value(u"Online"_s).toBool();
+        peer.userId = idOf(p.value(u"UserID"_s));
+        s.peers << peer;
+    }
     return s;
 }
 

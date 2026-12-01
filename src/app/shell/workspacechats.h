@@ -624,6 +624,8 @@ public:
     Q_INVOKABLE void pairAgentHost(const QString &address, const QString &code);
     QVariantList deviceAccess() const;
     bool devicePublishes() const;
+    /// How often the tailnet's computers are asked of tailscaled at most (findTailnetComputers()).
+    static constexpr qint64 TailnetIntervalMs = 5 * 60 * 1000;
     /// Device `key` of deviceAccess() may (`on`) or may not see, steer or start (`scope`) here.
     Q_INVOKABLE void setDeviceScope(const QString &key, const QString &scope, bool on);
     /// … named "<scope> <key>" (a check box of the settings drawn by Atrament).
@@ -911,6 +913,9 @@ Q_SIGNALS:
     void dictationFailed(const QString &why);
 
 private:
+    /// The user's own computers in the tailnet to the devices' list (DeviceDirectory::setTailnetPeers).
+    void findTailnetComputers();
+    QDateTime m_tailnetAskedAt;
     /// Where a new thread works (startThread()).
     struct ThreadPlace {
         QString project;

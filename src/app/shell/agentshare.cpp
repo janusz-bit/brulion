@@ -149,6 +149,34 @@ void AgentShare::revokeAppGrant()
         m_revoke(token);
 }
 
+QList<AgentShare::TailnetComputer> AgentShare::tailnetComputers(const tailscale::Status &status, quint16 port)
+{
+    QList<TailnetComputer> out;
+    for (const tailscale::Peer &p : status.peers) {
+        if (p.userId != status.userId || !p.online || p.os == u"android" || p.os == u"ios")
+            continue;
+        out.append({u"http://%1:%2"_s.arg(p.dnsName).arg(port),
+                    p.hostName.isEmpty() ? p.dnsName.section(u'.', 0, 0) : p.hostName});
+    }
+    return out;
+}
+
+void AgentShare::findTailnetComputers(std::function<void(const QList<TailnetComputer> &)> done)
+{
+    if (!WorkspaceAgents::available()) // (a phone, the browser: no tailscaled to ask)
+        return;
+    if (!m_tailscale) {
+        if (!m_ownTailscale)
+            m_ownTailscale = std::make_unique<tailscale::LocalApi>();
+        m_tailscale = m_ownTailscale.get();
+    }
+    QPointer<AgentShare> self(this);
+    m_tailscale->status([self, done](const std::optional<tailscale::Status> &s, const QString &) {
+        if (self && s && s->running())
+            done(tailnetComputers(*s));
+    });
+}
+
 AgentShare::OwnHost AgentShare::ownHost() const
 {
     if (state() != u"running" || m_url.isEmpty() || m_ownToken.isEmpty())
