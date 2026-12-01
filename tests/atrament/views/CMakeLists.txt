@@ -143,6 +143,11 @@ if(TARGET brulion AND BRULION_DEV_QML_ENABLED AND NOT ANDROID AND NOT EMSCRIPTEN
     brulion_atrament_selftest(tst_views_qml_atrament_pages PHONE
         ARGS --demo --route allPages --editor-script pages-atrament-selftest --atrament-views
             --size 1000x800 --now "2026-10-14 10:00")
+    # The same in the new look (docs/REDESIGN.md "All pages, Tags, Graph"): on a phone the chips in one
+    # row fading at its edge, the sort button as tall as the chips.
+    brulion_atrament_selftest(tst_views_qml_atrament_pages_newlook PHONE
+        ARGS --demo --route allPages --editor-script pages-atrament-selftest --atrament-views --new-look
+            --size 1000x800 --now "2026-10-14 10:00")
     # The tag list drawn by Atrament (qml/dev/TagsAtramentSelfTest.qml): the tags drawn, ↓ from the
     # filter into the list, ↓, a tag clicked.
     brulion_atrament_selftest(tst_views_qml_atrament_tags PHONE

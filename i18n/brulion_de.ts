@@ -33319,6 +33319,11 @@ Klicken zum sofortigen Synchronisieren · Rechtsklick für die Synchronisierungs
         <source>No folders with tasks</source>
         <translation>Keine Ordner mit Aufgaben</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/planning/TasksFilterBar.qml" line="1"/>
+        <source>More</source>
+        <translation>Mehr</translation>
+    </message>
 </context>
 <context>
     <name>TasksQueryDialog</name>

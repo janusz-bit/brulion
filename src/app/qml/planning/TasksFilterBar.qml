@@ -17,6 +17,12 @@ ColumnLayout {
     /// The new look on a narrow window (docs/REDESIGN.md "Tasks": the filters as one row of chips
     /// scrolling sideways): never wrapped into a second row.
     readonly property bool chipsInOneRow: Theme.newLook && Theme.compact
+    /// A phone in the new look (the remake's phone-capture/tasks mockup, P1 "chrome stacking"): one
+    /// row of chips, the text filter behind a magnifier at its end, "Time spent" and "Show as query"
+    /// in its ⋯ menu.
+    readonly property bool phoneLook: chipsInOneRow && Theme.touchUi
+    /// The text filter opened by the magnifier (a phone in the new look; else always shown).
+    property bool searchOpen: false
 
     signal queryRequested()
     /// "Time spent": the time summary of the listed tasks (TasksTimeDialog).
@@ -62,7 +68,10 @@ ColumnLayout {
         default: return ""
         }
     }
-    function focusSearch(): void { search.forceActiveFocus() }
+    function focusSearch(): void {
+        root.searchOpen = true
+        search.forceActiveFocus()
+    }
     function pageTitle(path: string): string {
         return root.withoutMd(Js.sliceFrom(path, Js.lastIndexOf(path, "/") + 1))
     }
@@ -93,11 +102,13 @@ ColumnLayout {
     }
 
     RowLayout {
+        visible: !root.phoneLook || root.searchOpen || root.tasks.textFilter !== ""
         Layout.fillWidth: true
         spacing: Theme.space2
 
         BSearchField {
             id: search
+            objectName: "tasksFilterField"
             Layout.fillWidth: true
             Layout.maximumWidth: Theme.compact ? -1 : 360
             size: "small"
@@ -108,6 +119,7 @@ ColumnLayout {
         Item { Layout.fillWidth: !Theme.compact; visible: !Theme.compact }
         BButton {
             objectName: "tasksTimeButton"
+            visible: !root.phoneLook
             size: "small"
             variant: "ghost"
             iconName: "clock"
@@ -116,6 +128,7 @@ ColumnLayout {
             onClicked: root.timeRequested()
         }
         BButton {
+            visible: !root.phoneLook
             size: "small"
             variant: "ghost"
             iconName: "code"
@@ -125,6 +138,9 @@ ColumnLayout {
         }
     }
 
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Theme.space1
     Flickable {
         id: chipScroller
         objectName: "tasksFilterChips"
@@ -208,6 +224,61 @@ ColumnLayout {
             onClicked: root.tasks.clearFilters()
         }
     }
+    }
+    // (A phone in the new look: the filter's magnifier and the ⋯ menu at the row's end.)
+    BButton {
+        objectName: "tasksSearchButton"
+        visible: root.phoneLook
+        size: "small"
+        variant: "ghost"
+        iconName: "search"
+        Accessible.name: qsTr("Filter tasks…")
+        onClicked: {
+            if (root.searchOpen && root.tasks.textFilter === "") {
+                root.searchOpen = false
+                return
+            }
+            root.focusSearch()
+        }
+    }
+    BButton {
+        id: moreButton
+        visible: root.phoneLook
+        size: "small"
+        variant: "ghost"
+        iconName: "ellipsis"
+        Accessible.name: qsTr("More")
+        onClicked: moreMenu.popup(moreButton, 0, moreButton.height)
+    }
+    }
+    // (The row's end fading into the list's ground while chips go on past it: DESIGN.md "scrolls
+    // sideways and fades at its edge".)
+    Rectangle {
+        objectName: "tasksChipsFade"
+        parent: chipScroller
+        z: 2
+        anchors.right: parent.right
+        width: 24
+        height: chipScroller.height
+        visible: root.chipsInOneRow && chipScroller.contentX + chipScroller.width < chipScroller.contentWidth - 1
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: Theme.bg.alpha(0) }
+            GradientStop { position: 1; color: Theme.bg }
+        }
+    }
+    BMenu {
+        id: moreMenu
+        BMenuItem {
+            text: qsTr("Time spent")
+            iconName: "clock"
+            onTriggered: root.timeRequested()
+        }
+        BMenuItem {
+            text: qsTr("Show as query")
+            iconName: "code"
+            onTriggered: root.queryRequested()
+        }
     }
 
     BMenu {

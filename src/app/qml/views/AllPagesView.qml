@@ -263,13 +263,27 @@ FocusScope {
             }
             BButton {
                 id: sortButton
-                visible: !root.wide
+                objectName: "allPagesSort"
+                visible: !root.wide && !root.chipsInOneRow
                 iconName: pages.descending ? "arrow-down" : "arrow-up"
                 text: qsTr("Sort: %1").arg(root.sortLabel(pages.sortKey))
                 onClicked: sortMenu.popup(sortButton, 0, sortButton.height)
             }
+            // (In one row the sort is a chip like the others: one capsule height for the row.)
+            BChip {
+                id: sortChip
+                objectName: "allPagesSortChip"
+                visible: !root.wide && root.chipsInOneRow
+                interactive: true
+                iconName: pages.descending ? "arrow-down" : "arrow-up"
+                text: root.sortLabel(pages.sortKey)
+                height: Theme.controlHeight
+                Accessible.name: qsTr("Sort: %1").arg(root.sortLabel(pages.sortKey))
+                onClicked: sortMenu.popup(sortChip, 0, sortChip.height)
+            }
             BChip {
                 // In the journals folder its daily notes are always listed.
+                objectName: "allPagesJournalsChip"
                 visible: !pages.journalsFolderListed
                 text: qsTr("Journals")
                 iconName: "calendar-days"
@@ -305,12 +319,40 @@ FocusScope {
                 }
             }
             BButton {
+                objectName: "allPagesNewPage"
+                visible: !root.chipsInOneRow
                 variant: "primary"
                 iconName: "plus"
                 text: qsTr("New page")
                 onClicked: newPage.openIn(root.folder)
             }
+            // (In one row a chip too: every capsule of the row a chip's height.)
+            BChip {
+                objectName: "allPagesNewPageChip"
+                visible: root.chipsInOneRow
+                interactive: true
+                iconName: "plus"
+                text: qsTr("New page")
+                height: Theme.controlHeight
+                onClicked: newPage.openIn(root.folder)
+            }
         }
+        }
+        // (The row's end fading into the view's ground while chips go on past it: DESIGN.md "scrolls
+        // sideways and fades at its edge".)
+        Rectangle {
+            objectName: "allPagesChipsFade"
+            parent: chipScroller
+            z: 2
+            anchors.right: parent.right
+            width: 24
+            height: chipScroller.height
+            visible: root.chipsInOneRow && chipScroller.contentX + chipScroller.width < chipScroller.contentWidth - 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Theme.bg.alpha(0) }
+                GradientStop { position: 1; color: Theme.bg }
+            }
         }
 
         BText {

@@ -33595,6 +33595,11 @@ Kliknij, aby zsynchronizować teraz · prawy przycisk: centrum synchronizacji</t
         <source>No folders with tasks</source>
         <translation>Brak folderów z zadaniami</translation>
     </message>
+    <message>
+        <location filename="../src/app/qml/planning/TasksFilterBar.qml" line="1"/>
+        <source>More</source>
+        <translation>Więcej</translation>
+    </message>
 </context>
 <context>
     <name>TasksQueryDialog</name>

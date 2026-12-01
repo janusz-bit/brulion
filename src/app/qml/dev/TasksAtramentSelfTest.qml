@@ -158,6 +158,28 @@ Item {
             events.touchRelease(test.list, x - 160, y)
     }
     /// A finger's tap on a part of `row`.
+    /// A phone in the new look.
+    readonly property bool phoneLook: Theme.newLook && Theme.compact && Theme.touchUi
+    property Item _named: null
+    property point _middle: Qt.point(0, 0)
+    /// Whether the item named `name` in the view is shown (visible, with a size).
+    function shownNamed(name: string): bool {
+        test._named = DevTest.findItem(test.tasksView, name)
+        return test._named !== null && test._named.visible && test._named.width > 0 && test._named.height > 0
+    }
+    /// Whether the item named `name` is in the view and hidden.
+    function hiddenNamed(name: string): bool {
+        return DevTest.findItem(test.tasksView, name) !== null && !test.shownNamed(name)
+    }
+    /// A finger's tap at the middle of the item named `name` in the view.
+    function tapNamed(name: string): void {
+        test._named = DevTest.findItem(test.tasksView, name)
+        if (test._named === null)
+            return
+        test._middle = test._named.mapToItem(test.list, test._named.width / 2, test._named.height / 2)
+        events.touchPress(test.list, test._middle.x, test._middle.y)
+        events.touchRelease(test.list, test._middle.x, test._middle.y)
+    }
     function tap(row: int, part: string): void {
         const r = test.partRect(row, part)
         const x = r.x + r.width / 2
@@ -195,6 +217,19 @@ Item {
         }
         if (test.at() && DevTools.newLook !== true)
             test.check(Theme.newLook === false, "the new look switched on and off while the view lives")
+        // A phone in the new look (docs/REDESIGN.md "Tasks", the remake's phone-capture/tasks mockup):
+        // no add field (the pill's "+" adds), one row of chips fading at its edge, the text filter
+        // behind a magnifier that opens it.
+        if (test.phoneLook && test.at()) {
+            test.check(test.hiddenNamed("tasksQuickAdd"), "no add field above the list: the pill's + adds")
+            test.check(test.hiddenNamed("tasksFilterField"), "the text filter closed")
+            test.check(test.shownNamed("tasksChipsFade"), "the row of chips fades at its edge")
+            test.tapNamed("tasksSearchButton")
+        }
+        if (test.phoneLook && test.at())
+            test.waitFor(test.shownNamed("tasksFilterField"))
+        if (test.phoneLook && test.at())
+            test.check(test.shownNamed("tasksFilterField"), "the magnifier opens the text filter")
         if (test.at()) {
             const listView = QmlCall.object(test.tasksView, "listView")
             test.check(listView === null || QmlCall.integer(QmlCall.get(listView, "count")) === 0,

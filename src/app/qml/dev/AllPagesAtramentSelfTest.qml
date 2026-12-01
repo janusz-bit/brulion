@@ -27,6 +27,8 @@ Item {
     property int stepCursor: 0
     property bool stepDone: true
     property rect _rect: Qt.rect(0, 0, 0, 0)
+    property Item _named: null
+    property Item _chip: null
 
     DevEvents { id: events }
 
@@ -62,6 +64,21 @@ Item {
         }
         if (test.at() && DevTools.newLook !== true)
             test.check(Theme.newLook === false, "the new look switched on and off while the view lives")
+        // A phone in the new look: the row of chips fades at its edge, and every capsule in it is a
+        // chip's (the sort too).
+        if (Theme.newLook && Theme.compact && test.at()) {
+            test._named = DevTest.findItem(test.pagesView, "allPagesChipsFade")
+            test.check(test._named !== null && test._named.visible && test._named.width > 0, "the row of chips fades at its edge")
+            // (A button's capsule is taller than a chip's: the sort is a chip in the row.)
+            test._named = DevTest.findItem(test.pagesView, "allPagesSort")
+            test._chip = DevTest.findItem(test.pagesView, "allPagesSortChip")
+            test.check(test._named !== null && !test._named.visible && test._chip !== null && test._chip.visible,
+                       "the sort a chip in the row, not a button")
+            test._named = DevTest.findItem(test.pagesView, "allPagesNewPage")
+            test._chip = DevTest.findItem(test.pagesView, "allPagesNewPageChip")
+            test.check(test._named !== null && !test._named.visible && test._chip !== null && test._chip.visible,
+                       "\"New page\" a chip in the row, not a button")
+        }
         if (test.at()) {
             test.check(test.partRect(1, "row").height > 0, "the pages are drawn by Atrament: " + test.model.count)
             const listView = QmlCall.object(test.pagesView, "listView")
