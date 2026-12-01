@@ -166,6 +166,59 @@ private Q_SLOTS:
         QCOMPARE(dir.threads()->waitingCount(), 1);
     }
 
+    void whatWasHeardIsKept()
+    {
+        // The last answer of each host is kept in the notebook's device state (devices/known): the
+        // app started again with that host out of reach still lists its devices — by when they were
+        // last heard of — and their last conversations; a host unpaired meanwhile is not.
+        QByteArray stored;
+        const auto storage = [&stored](DeviceDirectory &dir) {
+            dir.setStorage([&stored] { return stored; }, [&stored](const QByteArray &json) { stored = json; });
+        };
+        {
+            FakeHost host;
+            DeviceDirectory dir;
+            storage(dir);
+            dir.setTransport([&host] { return &host; });
+            dir.setClock([] { return Now; });
+            dir.setHosts({{Nixos, u"t1"_s, u"nixos"_s}});
+            dir.setActive(true);
+            acp::RemoteDevices answer;
+            acp::RemoteDevice me;
+            me.id = u"host"_s;
+            answer.devices = {me, relayed(u"dev_7"_s, u"Pixel Jadwigi"_s, 30)};
+            dir.setHostChats([&dir] {
+                return dir.relayed().isEmpty()
+                               ? QList<ComputerChats::Chat>()
+                               : QList<ComputerChats::Chat>{{chat(u"Żółw"_s, u"asking"_s), dir.relayed().first().url,
+                                                             u"Pixel"_s}};
+            });
+            host.take().done(FakeHost::json(200, answer.toJson()));
+            QVERIFY(!stored.isEmpty());
+        }
+        // Started again an hour later, nixos not reached: its phone asleep, with its question.
+        FakeHost gone;
+        DeviceDirectory again;
+        storage(again);
+        again.setTransport([&gone] { return &gone; });
+        again.setClock([] { return Now.addSecs(3600); });
+        again.setThisDevice(u"Laptop"_s, acp::DeviceKind::Computer);
+        again.setHosts({{Nixos, u"t1"_s, u"nixos"_s}});
+        QStringList shown;
+        for (const DeviceSnapshot &d : again.threads()->devices())
+            shown << d.name + u' ' + d.connection;
+        QCOMPARE(shown, (QStringList{u"Laptop online"_s, u"nixos offline"_s, u"Pixel Jadwigi asleep"_s}));
+        QCOMPARE(again.threads()->waitingCount(), 1);
+        QCOMPARE(again.relayed().size(), 1); // (followed again once nixos answers)
+        // A host no longer paired: none of it.
+        DeviceDirectory other;
+        storage(other);
+        other.setClock([] { return Now; });
+        other.setHosts({{Stary, u"t2"_s, u"stary"_s}});
+        for (const DeviceSnapshot &d : other.threads()->devices())
+            QVERIFY2(d.name != u"Pixel Jadwigi", qPrintable(d.id));
+    }
+
     void askingTheHosts()
     {
         FakeHost host;
