@@ -18,8 +18,8 @@ T.AbstractButton {
     property string actionIcon
     property string actionLabel
     /// The title as written, a Label (DESIGN.md "Sentence Case": Inter 500, the count in mono) in
-    /// place of the small capitals; for the new look's headers.
-    property bool sentenceCase: false
+    /// place of the small capitals: every header in the new look.
+    property bool sentenceCase: Theme.newLook
     /// The title as shown.
     readonly property string shownText: sentenceCase ? text : Js.toUpperCase(text)
 
