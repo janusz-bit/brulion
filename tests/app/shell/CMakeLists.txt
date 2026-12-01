@@ -473,3 +473,6 @@ brulion_add_test(tst_shell_devicedirectory SOURCES tst_devicedirectory.cpp LIBS 
 # when they change (not more often than every half second), the inbox's requests done by the chat
 # control and said done or refused, an older host left alone.
 brulion_add_test(tst_shell_devicepublisher SOURCES tst_devicepublisher.cpp LIBS brulion_shell)
+# What each device may do on this one's threads (deviceaccess.h): a computer's paired devices with
+# their scopes, a phone's allow per device of its hosts, the allow each host is given.
+brulion_add_test(tst_shell_deviceaccess SOURCES tst_deviceaccess.cpp LIBS brulion_shell)

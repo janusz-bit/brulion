@@ -454,6 +454,24 @@ private Q_SLOTS:
         share->closePairing();
         QVERIFY(share->pairCode().isEmpty());
 
+        // Each paired device with what it may do here (Settings → AI → Devices): steer taken back,
+        // then that device unpaired alone.
+        QTRY_COMPARE_WITH_TIMEOUT(share->pairedDevices().size(), 1, kTimeoutMs);
+        const QVariantMap device = share->pairedDevices().first().toMap();
+        QCOMPARE(device.value(u"scopes"_s).toStringList(), (QStringList{u"see"_s, u"steer"_s, u"start"_s}));
+        QCOMPARE(device.value(u"name"_s).toString(), WorkspaceAgents::deviceName());
+        const QString id = device.value(u"id"_s).toString();
+        QVERIFY(id.startsWith(u"dev_"_s));
+        share->setDeviceScope(id, u"steer"_s, false);
+        QTRY_COMPARE_WITH_TIMEOUT(share->pairedDevices().value(0).toMap().value(u"scopes"_s).toStringList(),
+                                  (QStringList{u"see"_s, u"start"_s}), kTimeoutMs);
+        share->setDeviceScope(id, u"steer"_s, true);
+        QTRY_COMPARE_WITH_TIMEOUT(share->pairedDevices().value(0).toMap().value(u"scopes"_s).toStringList(),
+                                  (QStringList{u"see"_s, u"steer"_s, u"start"_s}), kTimeoutMs);
+        share->unpair(id);
+        QTRY_COMPARE_WITH_TIMEOUT(share->devices(), 0, kTimeoutMs);
+        QVERIFY(share->pairedDevices().isEmpty());
+
         // Every device unpaired.
         share->unpairAll();
         QTRY_COMPARE_WITH_TIMEOUT(share->devices(), 0, kTimeoutMs);

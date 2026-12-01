@@ -7,6 +7,7 @@
 #include "chattools.h"
 #include "codeprojects.h"
 #include "computerchats.h"
+#include "deviceaccess.h"
 #include "devicedirectory.h"
 #include "devicepublisher.h"
 #include "remoteprojects.h"
@@ -170,6 +171,10 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
         const AgentShare::OwnHost own = m_share->ownHost();
         m_agents->setOwnHost(own.url, own.token);
     });
+    // (What the other devices may do here: as they are paired, heard of, allowed.)
+    connect(m_share, &AgentShare::devicesChanged, this, &WorkspaceChats::deviceAccessChanged);
+    connect(m_agents->devices()->threads(), &DeviceThreads::modelReset, this, &WorkspaceChats::deviceAccessChanged);
+    connect(m_agents, &WorkspaceAgents::deviceAllowChanged, this, &WorkspaceChats::deviceAccessChanged);
     connect(this, &WorkspaceChats::stateChanged, m_agents->devices(), &DeviceDirectory::refresh);
     m_agents->setLineage([workspace](const QString &path) { return ChatLineage::depth(workspace, path); },
                          [workspace](const QString &path) { return !ChatLineage::writtenParent(workspace, path).isEmpty(); });
@@ -3491,6 +3496,34 @@ int WorkspaceChats::startThreadThere(const QString &project, const QString &text
                                          Q_EMIT self->threadStartedThere(request, path, error);
                                      });
     return request;
+}
+
+QVariantList WorkspaceChats::deviceAccess() const
+{
+    const QList<DeviceSnapshot> &known = m_agents->devices()->threads()->devices();
+    const QList<DeviceAccess> rows = WorkspaceAgents::publishes() ? allowedAccess(known, m_agents->deviceAllow())
+                                                                   : pairedAccess(m_share->pairedDevices(), known);
+    QVariantList out;
+    for (const DeviceAccess &a : rows)
+        out << a.toMap();
+    return out;
+}
+
+void WorkspaceChats::setDeviceScope(const QString &key, const QString &scope, bool on)
+{
+    const std::optional<acp::Scopes> one = acp::scopesFrom({scope});
+    if (!one || key.isEmpty())
+        return;
+    if (WorkspaceAgents::publishes())
+        m_agents->setDeviceScope(key, acp::Scope(int(*one)), on);
+    else
+        m_share->setDeviceScope(key, scope, on);
+}
+
+void WorkspaceChats::unpairDevice(const QString &key)
+{
+    if (!WorkspaceAgents::publishes() && !key.isEmpty())
+        m_share->unpair(key);
 }
 
 QString WorkspaceChats::computerFor(const QString &path) const

@@ -4,6 +4,7 @@
 #include "chattools.h"
 #include "codeprojects.h"
 #include "computerchats.h"
+#include "deviceaccess.h"
 #include "devicedirectory.h"
 #include "devicepublisher.h"
 #include "remoteprojects.h"
@@ -103,6 +104,8 @@ const QString CheckKey = u"\x1f" "check"_s;
 const QString StoreKey = u"acp/sessions"_s;
 /// The projects the computers paired here offered last (RemoteProjects).
 const QString RemoteProjectsKey = u"code/remoteProjects"_s;
+/// What this device allows each device of its hosts (deviceaccess.h allowJson()).
+const QString DeviceAllowKey = u"devices/allow"_s;
 /// The approvals of conversations ({path → mode}) and the mode chosen last ("" key).
 const QString ApprovalsKey = u"chat/approvals"_s;
 
@@ -240,8 +243,6 @@ WorkspaceAgents::WorkspaceAgents(Workspace *workspace, QObject *parent)
     m_publisher = new DevicePublisher(this);
     m_publisher->setTransport([this] { return transport(); });
     m_publisher->setKind(deviceKind());
-    // (Until the user says otherwise: what a paired device could always do.)
-    m_publisher->setAllow({{u"*"_s, acp::AllScopes}});
     m_remoteProjects->setStorage(
             [this]() -> QByteArray {
                 LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
@@ -774,6 +775,7 @@ void WorkspaceAgents::setAgents(const QList<AgentConfig> &agents)
     if (publishes())
         for (const ComputerChats::Computer &c : std::as_const(apps))
             publishTo.append({c.url, c.token});
+    m_publisher->setAllow(deviceAllow()); // (the notebook's: read again as its hosts are given)
     m_publisher->setHosts(publishTo);
     Q_EMIT sessionChanged(QString());
 }
@@ -785,6 +787,23 @@ void WorkspaceAgents::setOwnHost(const QString &url, const QString &token)
     m_ownUrl = url;
     m_ownToken = token;
     updateDeviceHosts();
+}
+
+QHash<QString, acp::Scopes> WorkspaceAgents::deviceAllow() const
+{
+    LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
+    return local ? allowFromJson(local->get(DeviceAllowKey).toObject()) : QHash<QString, acp::Scopes>();
+}
+
+void WorkspaceAgents::setDeviceScope(const QString &key, acp::Scope scope, bool on)
+{
+    LocalStore *local = m_workspace && m_workspace->vault() ? m_workspace->vault()->store() : nullptr;
+    if (!local || key.isEmpty())
+        return;
+    const QHash<QString, acp::Scopes> allow = withScope(deviceAllow(), key, scope, on);
+    local->set(DeviceAllowKey, allowJson(allow));
+    m_publisher->setAllow(allow);
+    Q_EMIT deviceAllowChanged();
 }
 
 void WorkspaceAgents::updateDeviceHosts()

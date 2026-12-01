@@ -104,6 +104,7 @@ qt_add_library(brulion_shell STATIC
     ${_brulion_shell_dir}/devicethreads.h ${_brulion_shell_dir}/devicethreads.cpp
     ${_brulion_shell_dir}/devicedirectory.h ${_brulion_shell_dir}/devicedirectory.cpp
     ${_brulion_shell_dir}/devicepublisher.h ${_brulion_shell_dir}/devicepublisher.cpp
+    ${_brulion_shell_dir}/deviceaccess.h ${_brulion_shell_dir}/deviceaccess.cpp
     ${_brulion_shell_dir}/codeconfig.cpp ${_brulion_shell_dir}/codeworktrees.cpp ${_brulion_shell_dir}/codeeditors.cpp
     ${_brulion_shell_dir}/codeclones.cpp
     ${_brulion_shell_dir}/codethreads.h ${_brulion_shell_dir}/codethreads.cpp

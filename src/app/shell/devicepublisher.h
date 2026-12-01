@@ -73,7 +73,8 @@ public:
     /// How a request of another device is done here (chatAnswer, chatSend … with their parameters).
     void setDispatch(Dispatch dispatch) { m_dispatch = std::move(dispatch); }
     void setKind(acp::DeviceKind kind) { m_kind = kind; }
-    /// Which devices may see, steer or start here ("*": every device paired with the host).
+    /// Which devices may see, steer or start here: a device of a host by "<url>#<id>" (each host is
+    /// given its own: deviceaccess.h allowFor()), "*" every other one (none: all).
     void setAllow(const QHash<QString, acp::Scopes> &allow);
     /// The app in front (`active`) and when its user last used it.
     void setActive(bool active, const QDateTime &lastActive);
@@ -97,7 +98,7 @@ private:
     /// What a host said others follow there: published again when that changes.
     void setWatch(Link *l, const QStringList &watch);
     sync::HttpTransport *transport() const { return m_transport ? m_transport() : nullptr; }
-    acp::DevicePublication publication() const;
+    acp::DevicePublication publication(const Link *to) const;
 
     std::function<sync::HttpTransport *()> m_transport;
     std::function<QJsonObject(const QString &path)> m_live;

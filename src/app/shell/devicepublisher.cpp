@@ -1,5 +1,7 @@
 #include "devicepublisher.h"
 
+#include "deviceaccess.h"
+
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -110,7 +112,7 @@ void DevicePublisher::setWatch(Link *l, const QStringList &watch)
     changed();
 }
 
-acp::DevicePublication DevicePublisher::publication() const
+acp::DevicePublication DevicePublisher::publication(const Link *to) const
 {
     acp::DevicePublication p;
     if (m_live) {
@@ -130,7 +132,7 @@ acp::DevicePublication DevicePublisher::publication() const
     p.kind = m_kind;
     p.active = m_active;
     p.lastActive = m_lastActive;
-    p.allow = m_allow;
+    p.allow = allowFor(m_allow, to->host.url);
     return p;
 }
 
@@ -141,7 +143,7 @@ void DevicePublisher::publish(Link *l)
         return;
     const std::weak_ptr<bool> alive = m_alive;
     const QString url = l->host.url;
-    acp::publishDevice(t, QUrl(url), l->host.token, publication(),
+    acp::publishDevice(t, QUrl(url), l->host.token, publication(l),
                        [this, alive, url](const QStringList &watch, const acp::RemoteError &e) {
                            if (Link *link = alive.expired() ? nullptr : linkOf(url))
                                published(link, watch, e);
