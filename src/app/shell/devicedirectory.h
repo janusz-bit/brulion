@@ -45,11 +45,13 @@ public:
     explicit DeviceDirectory(QObject *parent = nullptr);
     ~DeviceDirectory() override;
 
-    /// A host this device is paired with (as ComputerChats' computers).
+    /// A host this device is paired with (as ComputerChats' computers) — or its own (`own`: the
+    /// server this app runs, AgentShare; its devices listed, not itself).
     struct Host {
         QString url;
         QString token;
         QString name;
+        bool own = false;
         friend bool operator==(const Host &, const Host &) = default;
     };
     /// A host the notebook offers (hostoffer.h) that this device is not paired with.

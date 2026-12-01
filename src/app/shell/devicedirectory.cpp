@@ -227,7 +227,8 @@ QList<DeviceSnapshot> DeviceDirectory::snapshots(const DeviceSnapshot &self, con
     QHash<QString, qsizetype> byName; // a device relayed by two hosts: once (its name and kind)
     for (const Host &h : hosts) {
         const Heard hd = heard.value(h.url);
-        out << hostSnapshot(h, hd, hostChats);
+        if (!h.own) // (this app's own server: this device)
+            out << hostSnapshot(h, hd, hostChats);
         for (const acp::RemoteDevice &d : hd.list.devices) {
             if (!relays(hd.list, d))
                 continue;

@@ -164,6 +164,12 @@ WorkspaceChats::WorkspaceChats(Workspace *workspace, WorkspaceExtensions *extens
     };
     connect(m_share, &AgentShare::offersChanged, this, offersToDevices);
     offersToDevices();
+    // (This app's own server, while it shares: the devices that publish through it, listed and
+    // steered here as through any other host.)
+    connect(m_share, &AgentShare::changed, this, [this] {
+        const AgentShare::OwnHost own = m_share->ownHost();
+        m_agents->setOwnHost(own.url, own.token);
+    });
     connect(this, &WorkspaceChats::stateChanged, m_agents->devices(), &DeviceDirectory::refresh);
     m_agents->setLineage([workspace](const QString &path) { return ChatLineage::depth(workspace, path); },
                          [workspace](const QString &path) { return !ChatLineage::writtenParent(workspace, path).isEmpty(); });

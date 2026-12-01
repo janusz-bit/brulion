@@ -572,7 +572,8 @@ tested before the next:
 **host** is a device that serves (`brulion-cli acp serve`, which only a computer runs: docs/CLI.md "AI
 agents for other devices"). A device that cannot serve — a phone, the browser — **publishes**: it
 reaches out to the hosts it is paired with. Every device is a **client** of the hosts it is paired
-with, its own computer's host included (the app asks its own `acp serve` at 127.0.0.1 as any other).
+with, its own computer's host included (the app asks its own `acp serve` as any other — built:
+`AgentShare::ownHost()`, a token of the app's own in the server's environment, docs/CLI.md).
 One list is made of what the hosts say, so a phone's threads reach a second computer through the
 first, and nothing needs a phone to accept a connection.
 
@@ -581,8 +582,9 @@ first, and nothing needs a phone to accept a connection.
    * `GET devices` on a host: itself (`kind` computer, its app's state) and every device that
      publishes through it — `RemoteDevice {id, name, kind (computer | phone | browser), online,
      lastSeen, lastActive, features, scopes}`; `scopes` is what the asking device may do there
-     (below), and `you` names the asking device (a phone publishing there leaves itself out). The client keeps the last answer per host in the notebook's device state
-     (`devices/known`), so a host not reached still lists its devices with their last state.
+     (below), and `you` names the asking device (a phone publishing there leaves itself out).
+     The client keeps the last answer per host in the notebook's device state (`devices/known`),
+     so a host not reached still lists its devices with their last state.
    * The app's list (`shell/devicethreads.h`, `DeviceThreads`): this device first, then each other
      device once — by its id, whichever host lists it, the one that reached it last winning —, a
      device known only from the notebook's offers (`agentHosts`, `hostoffer.h`) or seen in the

@@ -1344,6 +1344,12 @@ user with its threads and agents, and acts on them. On the server (GET info's fe
   the scope it needs. They count for this host's app's conversations too.
 * A client of an older host (no feature `devices`) asks only `GET chats` as today; an older client
   of a new host sees the host's own conversations only.
+* **The app that started the server** is a client of it too: the desktop app's sharing puts a token
+  of its own in `BRULION_ACP_OWN_TOKEN` of the server's environment (a new one each start, taken
+  out at once as the grant is), and with it the app lists the devices that publish here and
+  follows and steers their threads as the device `host` — `GET info`, `GET devices`, `chats…` with
+  a `device`, nothing else (403 `own_app`), and the publishing device's `allow` counts as for any
+  device.
 
 ### Security notes
 

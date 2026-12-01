@@ -24,6 +24,7 @@
 
 #include "acp/appchats.h"
 #include "acp/codehost.h"
+#include "acp/devices.h"
 #include "acp/remote.h"
 #include "faketailscaled.h"
 #include "sync/http.h"
@@ -383,6 +384,25 @@ private Q_SLOTS:
             const QList<QByteArray> vars = environment.readAll().split('\0');
             QVERIFY(vars.contains("BRULION_APP_SHARE_TOKEN=" + granted.first().toUtf8()));
             QVERIFY(vars.contains("BRULION_APP_SOCKET=" + appKey.toUtf8()));
+            // This app as a client of its own server: a token of its own there too.
+            QCOMPARE(share->ownHost().url, url);
+            QVERIFY(!share->ownHost().token.isEmpty());
+            QVERIFY(vars.contains(QByteArray(acp::OwnAppTokenVariable) + '=' + share->ownHost().token.toUtf8()));
+        }
+        // With it the app lists the devices that publish there (as "host"), and nothing else.
+        {
+            std::optional<acp::RemoteDevices> devices;
+            acp::fetchRemoteDevices(&transport, QUrl(reachable), share->ownHost().token,
+                                    [&](const acp::RemoteDevices &d, const acp::RemoteError &e) {
+                                        devices = e.failed() ? acp::RemoteDevices() : d;
+                                    });
+            QTRY_VERIFY_WITH_TIMEOUT(devices.has_value(), kTimeoutMs);
+            QCOMPARE(devices->you, u"host"_s);
+            int status = 0;
+            const QJsonObject body{{u"agent"_s, u"fake"_s}};
+            transport.send(acp::remoteRequest("POST", QUrl(reachable), u"streams"_s, share->ownHost().token, &body),
+                           [&status](const sync::HttpResponse &response) { status = response.status; });
+            QTRY_COMPARE_WITH_TIMEOUT(status, 403, kTimeoutMs);
         }
         // Its agent (a stream of the device) never sees the grant.
         {
@@ -395,6 +415,7 @@ private Q_SLOTS:
             const QString env = readRaw(agentEnv);
             QVERIFY(!env.contains(u"BRULION_APP_SHARE_TOKEN"_s));
             QVERIFY(!env.contains(granted.first()));
+            QVERIFY(!env.contains(QString::fromLatin1(acp::OwnAppTokenVariable)));
             QVERIFY(!env.contains(u"BRULION_APP_SOCKET="_s + appKey));
         }
 #endif
